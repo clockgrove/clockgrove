@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { rm } from "node:fs/promises";
 import { performance } from "node:perf_hooks";
 import { parseArguments } from "../../simulator/cli/args.ts";
 import { EXIT_CODES, encodeEnvelope } from "../../simulator/cli/envelope.ts";
@@ -11,7 +12,9 @@ try {
       ? (await import("../../simulator/cli/commands/brief.ts")).BRIEF_COMMANDS
       : args[0] === "pack"
         ? (await import("../../simulator/cli/commands/pack.ts")).PACK_COMMANDS
-        : new Map();
+        : args[0] === "world"
+          ? await worldCommands()
+          : new Map();
   const parsed = parseArguments(args, commands);
   const outcome = parsed.ok ? await parsed.spec.run(parsed.options) : parsed.outcome;
   process.stdout.write(
@@ -27,4 +30,25 @@ try {
 } catch (error) {
   console.error(`clockgrove: internal defect: ${error instanceof Error ? error.stack : error}`);
   process.exitCode = 70;
+}
+
+async function worldCommands() {
+  const [{ BRIEF_COMMANDS }, { PACK_COMMANDS }] = await Promise.all([
+    import("../../simulator/cli/commands/brief.ts"),
+    import("../../simulator/cli/commands/pack.ts"),
+  ]);
+  return new Map([
+    [
+      "world check",
+      {
+        options: ["--brief", "--pack", "--out"],
+        async run(options) {
+          const checked = await BRIEF_COMMANDS.get("brief check").run(options);
+          if (checked.status !== "ok") return checked;
+          await rm(options["--out"], { force: true });
+          return PACK_COMMANDS.get("pack build").run(options);
+        },
+      },
+    ],
+  ]);
 }

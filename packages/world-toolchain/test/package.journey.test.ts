@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -50,6 +50,43 @@ it("packed toolchain builds the real fixture and standalone web target outside t
     expect(cli(["pack", "from-brief", "--brief", brief, "--out", pack]).status).toBe("ok");
     const artifact = path.join(scratch, "artifact.json");
     expect(cli(["pack", "build", "--pack", pack, "--out", artifact]).status).toBe("ok");
+    const combined = path.join(scratch, "combined.json");
+    await writeFile(combined, "previous derived output\n");
+    expect(
+      cli(["world", "check", "--brief", brief, "--pack", pack, "--out", combined]),
+    ).toMatchObject({
+      command: "world check",
+      status: "ok",
+      exitCode: 0,
+    });
+    expect(await readFile(combined)).toEqual(await readFile(artifact));
+    const invalidBrief = path.join(scratch, "invalid-brief.yaml");
+    await writeFile(
+      invalidBrief,
+      (await readFile(brief, "utf8")).replace("dimension: 2d", "dimension: 4d"),
+    );
+    const refused = spawnSync(
+      process.execPath,
+      [
+        path.join(installed, "bin/clockgrove.mjs"),
+        "world",
+        "check",
+        "--brief",
+        invalidBrief,
+        "--pack",
+        path.join(scratch, "missing-pack"),
+        "--out",
+        combined,
+      ],
+      { cwd: scratch, encoding: "utf8", env: { ...process.env, NODE_PATH: "" } },
+    );
+    expect(refused.status).toBe(1);
+    expect(JSON.parse(refused.stdout)).toMatchObject({
+      command: "world check",
+      status: "failed",
+      refusal: { code: "BRIEF_SCHEMA", path: "view.dimension" },
+    });
+    expect(await readFile(combined)).toEqual(await readFile(artifact));
     expect(JSON.parse(await readFile(path.join(pack, "map.json"), "utf8")).format).toBe(
       "clockgrove.brief-map/1",
     );

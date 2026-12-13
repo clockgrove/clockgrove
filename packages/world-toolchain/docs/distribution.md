@@ -10,6 +10,14 @@ Consumers pin the version. Exported `./clockgrove` and `./web` resolve to execut
 launch them with their own Node executable rather than finding Clockgrove on PATH. Brief and pack
 commands retain the simulator CLI envelope and refusal paths. Hosted runtime commands stay out.
 
+`world check --brief <file> --pack <directory> --out <artifact>` validates the brief, then
+rebuilds the pack artifact in the same process using the existing brief-check and pack-build
+implementations. After the brief passes, it removes the previous derived output before building;
+a rejected brief leaves that output untouched. It stops at the first refusal, retaining the
+original refusal code and path in the `world check` envelope. Success returns the ordinary
+pack-build result. Generated worlds use this fixed two-stage route before web generation and
+browser replay, avoiding a second toolchain process without skipping either validation.
+
 The web command copies prebuilt assets plus a caller-provided artifact, map and presentation into
 `--out`, with the package's LICENSE and THIRD_PARTY_NOTICES.txt, because the bundles redistribute
 third-party code. `--test` selects the game target's feedback/quest harness. Generation does not install
