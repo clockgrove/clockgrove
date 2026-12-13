@@ -55,7 +55,7 @@ it("packed plugin installs each harness layout with real bundled tools and prese
       ["claude", ".clockgrove/make-a-world/plugin/skills/make-a-world"],
       ["codex", ".agents/skills/make-a-world"],
       ["copilot", ".github/skills/make-a-world"],
-    ]) {
+    ] as const) {
       const project = path.join(scratch, harness);
       const args = ["--harness", harness, "--directory", project];
       const result = JSON.parse(bin("make-a-world-install", args));
