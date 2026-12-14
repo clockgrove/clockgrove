@@ -260,7 +260,11 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
                   readonly partitionFailures: number;
                 };
                 // Deferral depends on load; anything else that skips a due partition is a failure.
-                assert.equal(counts.notQuiescent, 0, "Snapshot sweep found a partition mid-command");
+                assert.equal(
+                  counts.notQuiescent,
+                  0,
+                  "Snapshot sweep found a partition mid-command",
+                );
                 assert.equal(counts.legacyHeads, 0, "Snapshot sweep found a legacy head");
                 assert.equal(counts.verificationFailures, 0, "Snapshot sweep verification failed");
                 assert.equal(counts.partitionFailures, 0, "Snapshot sweep partition failed");
