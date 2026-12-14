@@ -114,7 +114,12 @@ it("returns an authorized deterministic interval, traverses its exact citations 
               ),
             ),
             ...(type.startsWith("social.")
-              ? { attribution: { effectiveActorId: "fixture.dependent", causalRootActionId: key } }
+              ? {
+                  attribution: {
+                    effectiveActorId: "fixture.dependent",
+                    causalRootActionId: decodeOpaqueId(key, "ActionId"),
+                  },
+                }
               : {}),
             type,
             payload,
