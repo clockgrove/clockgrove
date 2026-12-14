@@ -969,7 +969,8 @@ CREATE FUNCTION clockgrove.runtime_private_spaces() RETURNS TABLE(world_id text,
 $$;
 
 -- World-wide timelines: those on which the caller reaches every space registered on the timeline or
--- any fork ancestor (a branch installs its partitions lazily, so its own rows are not every space),
+-- any fork ancestor up to the root (a branch installs its partitions lazily, so its own rows are not
+-- every space),
 -- and the owner step's timeline and its ancestors (`asWorldOwner`: the kernel's input has no privacy
 -- class, so the step reads every actor whoever issued the command).
 CREATE FUNCTION clockgrove.runtime_private_timelines() RETURNS TABLE(world_id text, timeline_id text)
@@ -986,10 +987,18 @@ CREATE FUNCTION clockgrove.runtime_private_timelines() RETURNS TABLE(world_id te
         ON (timeline.tenant_id, timeline.world_id, timeline.timeline_id) = (clockgrove.runtime_tenant_id(), lineage.world_id, lineage.ancestor_id)
      WHERE timeline.parent_timeline_id IS NOT NULL AND lineage.depth < 16
   ),
+  -- Only a walk that reaches the root timeline has seen every registered space; a deeper fork
+  -- chain is never world-wide.
+  rooted AS (
+    SELECT DISTINCT lineage.world_id, lineage.timeline_id FROM lineage JOIN clockgrove.timelines AS timeline
+        ON (timeline.tenant_id, timeline.world_id, timeline.timeline_id) = (clockgrove.runtime_tenant_id(), lineage.world_id, lineage.ancestor_id)
+     WHERE timeline.parent_timeline_id IS NULL
+  ),
   registered AS (
     SELECT DISTINCT lineage.world_id, lineage.timeline_id, part.space_id
       FROM lineage JOIN clockgrove.timeline_partitions AS part
         ON (part.tenant_id, part.world_id, part.timeline_id) = (clockgrove.runtime_tenant_id(), lineage.world_id, lineage.ancestor_id)
+     WHERE (lineage.world_id, lineage.timeline_id) IN (SELECT * FROM rooted)
   ),
   step(world_id, timeline_id, depth) AS (
     SELECT nullif(current_setting('app.world_step', true), ''), nullif(current_setting('app.world_step_timeline', true), ''), 0

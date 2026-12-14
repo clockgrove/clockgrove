@@ -262,14 +262,22 @@ BEGIN
       ('tenant-a', 'world-a', 'timeline-a', 'object-a', 'object', 'event-a-public', 'public_scene',
        'system:world:world-a'),
       ('tenant-a', 'world-a', 'timeline-a', 'space-a', 'space', 'event-a-public', 'public_scene',
+       'system:world:world-a'),
+      -- keeper and actor-x, the actors the conversation fixtures address, stand in space-a: a
+      -- session reaches only an actor placed in its own space (issue 1236).
+      ('tenant-a', 'world-a', 'timeline-a', 'keeper', 'actor', 'event-a-public', 'public_scene',
+       'system:world:world-a'),
+      ('tenant-a', 'world-a', 'timeline-a', 'actor-x', 'actor', 'event-a-public', 'public_scene',
        'system:world:world-a');
     INSERT INTO clockgrove.graph_edges (
       tenant_id, world_id, timeline_id, edge_id, edge_type, from_node, to_node, source_event_id,
       valid_from, recorded_from, access_class, principal_id
     )
-    SELECT tenant_id, world_id, timeline_id, 'edge-a', 'located-in', 'object-a', 'space-a', event_id,
+    SELECT tenant_id, world_id, timeline_id, edge.edge_id, 'located-in', edge.from_node, 'space-a', event_id,
            simulation_time, recorded_at, privacy_class, 'system:world:world-a'
-      FROM clockgrove.events
+      FROM clockgrove.events,
+           (VALUES ('edge-a', 'object-a'), ('edge-keeper', 'keeper'), ('edge-actor-x', 'actor-x'))
+             AS edge (edge_id, from_node)
      WHERE tenant_id = 'tenant-a' AND event_id = 'event-a-public';
     INSERT INTO clockgrove.graph_evidence (
       tenant_id, world_id, timeline_id, edge_id, event_id, role, access_class, principal_id

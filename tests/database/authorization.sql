@@ -882,8 +882,9 @@ BEGIN
                     'clockgrove.rule_pass_cursors', 'clockgrove.member_feed_cursors')
          AND context.tenant_id <> 'tenant-a' THEN
         expected := 0;
-      ELSIF target = 'clockgrove.graph_nodes' THEN
-        expected := CASE WHEN context.member THEN 2 ELSE 0 END;
+      ELSIF target IN ('clockgrove.graph_nodes', 'clockgrove.graph_edges') THEN
+        -- space-a, and object-a, keeper and actor-x located in it.
+        expected := CASE WHEN NOT context.member THEN 0 WHEN target = 'clockgrove.graph_nodes' THEN 4 ELSE 3 END;
       ELSE
         expected := CASE WHEN context.member THEN 1 ELSE 0 END;
       END IF;
@@ -4926,8 +4927,8 @@ BEGIN
     RAISE EXCEPTION 'a ceiling without public_scene read world graph rows';
   END IF;
   PERFORM pg_temp.act_as('tenant-a', 'principal-a', public_only);
-  IF (SELECT count(*) FROM clockgrove.graph_nodes) <> 4
-     OR (SELECT count(*) FROM clockgrove.graph_edges) <> 3
+  IF (SELECT count(*) FROM clockgrove.graph_nodes) <> 6
+     OR (SELECT count(*) FROM clockgrove.graph_edges) <> 5
      OR (SELECT count(*) FROM clockgrove.graph_evidence) <> 4
      OR (SELECT count(*) FROM clockgrove.graph_edges WHERE tenant_id <> 'tenant-a') <> 0 THEN
     RAISE EXCEPTION 'public_scene ceiling did not read exactly its own tenant world graph';
@@ -5272,9 +5273,10 @@ BEGIN
 
   PERFORM pg_temp.act_as('tenant-a', 'principal-a', wide);
   walk := clockgrove.traverse_world_graph('tenant-a', 'world-a', 'timeline-a', 'object-a', types, 'both', 4, 256, NULL);
-  IF jsonb_path_query_array(walk, '$.edges[*].edgeId') <> '["edge-hidden", "edge-secret", "edge-a"]'::jsonb
-     AND jsonb_path_query_array(walk, '$.edges[*].edgeId') <> '["edge-a", "edge-hidden", "edge-secret"]'::jsonb
-     OR jsonb_path_query_array(walk, '$.nodes[*].nodeId') <> '["object-a", "object-secret", "space-a"]'::jsonb THEN
+  -- keeper and actor-x stand in space-a too (seed.sql), two hops from object-a.
+  IF (SELECT jsonb_agg(edge ORDER BY edge) FROM jsonb_array_elements_text(jsonb_path_query_array(walk, '$.edges[*].edgeId')) AS edge)
+       <> '["edge-a", "edge-actor-x", "edge-hidden", "edge-keeper", "edge-secret"]'::jsonb
+     OR jsonb_path_query_array(walk, '$.nodes[*].nodeId') <> '["object-a", "object-secret", "space-a", "actor-x", "keeper"]'::jsonb THEN
     RAISE EXCEPTION 'a ceiling holding both classes walked %', walk;
   END IF;
   IF jsonb_path_query_array(walk, '$.edges[*] ? (@.edgeId == "edge-a").evidence[*].eventId') <> '["event-a-public"]'::jsonb THEN
@@ -5283,8 +5285,9 @@ BEGIN
 
   PERFORM pg_temp.act_as('tenant-a', 'principal-a', public_only);
   walk := clockgrove.traverse_world_graph('tenant-a', 'world-a', 'timeline-a', 'object-a', types, 'both', 4, 256, NULL);
-  IF jsonb_path_query_array(walk, '$.edges[*].edgeId') <> '["edge-a"]'::jsonb
-     OR jsonb_path_query_array(walk, '$.nodes[*].nodeId') <> '["object-a", "space-a"]'::jsonb THEN
+  IF (SELECT jsonb_agg(edge ORDER BY edge) FROM jsonb_array_elements_text(jsonb_path_query_array(walk, '$.edges[*].edgeId')) AS edge)
+       <> '["edge-a", "edge-actor-x", "edge-keeper"]'::jsonb
+     OR jsonb_path_query_array(walk, '$.nodes[*].nodeId') <> '["object-a", "space-a", "actor-x", "keeper"]'::jsonb THEN
     RAISE EXCEPTION 'a public_scene ceiling walked an edge or node above it: %', walk;
   END IF;
 

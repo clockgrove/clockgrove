@@ -338,7 +338,30 @@ it("reserves before governed delivery, preserves private provenance and isolates
       code: "delivery_target_invalid",
     });
     await owner.sql("UPDATE clockgrove.world_memberships SET revoked_at=NULL");
-    // Consent and its cumulative reservations outlive the original space's sessions.
+    // A session addresses an actor placed in its own space: the world moves the actor, closing its
+    // open located-in edge at the timeline's latest event and opening one to `space`.
+    const moveActor = (space: string, edgeId: string) =>
+      owner.sql(`WITH s AS (SELECT tenant_id,world_id,timeline_id,actor_id
+          FROM clockgrove.conversation_sessions WHERE session_id='${session.sessionId}'),
+        e AS (SELECT ev.* FROM clockgrove.events ev JOIN s USING (tenant_id,world_id,timeline_id)
+          ORDER BY ev.journal_position DESC LIMIT 1),
+        node AS (INSERT INTO clockgrove.graph_nodes
+            (tenant_id,world_id,timeline_id,node_id,node_kind,first_event_id,access_class,principal_id)
+          SELECT s.tenant_id,s.world_id,s.timeline_id,'${space}','space',e.event_id,e.privacy_class,
+            'system:world:'||s.world_id FROM s,e ON CONFLICT DO NOTHING),
+        closed AS (UPDATE clockgrove.graph_edges g SET valid_to=e.simulation_time,
+            recorded_to=e.recorded_at,ended_by_event_id=e.event_id FROM s,e
+          WHERE (g.tenant_id,g.world_id,g.timeline_id,g.from_node,g.edge_type)
+            =(s.tenant_id,s.world_id,s.timeline_id,s.actor_id,'located-in') AND g.valid_to IS NULL
+          RETURNING g.edge_id)
+        INSERT INTO clockgrove.graph_edges (tenant_id,world_id,timeline_id,edge_id,edge_type,from_node,
+          to_node,source_event_id,valid_from,recorded_from,access_class,principal_id)
+        SELECT s.tenant_id,s.world_id,s.timeline_id,'${edgeId}','located-in',s.actor_id,'${space}',
+          e.event_id,e.simulation_time,e.recorded_at,e.privacy_class,'system:world:'||s.world_id
+          FROM s,e WHERE (SELECT count(*) FROM closed)=1`);
+    // Consent and its cumulative reservations outlive the original space's sessions, when the actor
+    // moves to a second space.
+    await moveActor("delivery-second-space", "delivery-second-move");
     await owner.sql(`BEGIN;
       INSERT INTO clockgrove.timeline_partitions
         (tenant_id,world_id,timeline_id,partition_id,space_id)
@@ -396,6 +419,7 @@ it("reserves before governed delivery, preserves private provenance and isolates
     );
     await expect(reconfigure(9)).rejects.toMatchObject({ code: "delivery_target_invalid" });
     expect(await visibleConsent()).toEqual([]);
+    await moveActor(owner.scope.spaceId, "delivery-return-move");
 
     const { branchTimelineId } = await forkAsFixtureMember(owner, "preview-inbox-fork", {
       modelCallLimit: 1,

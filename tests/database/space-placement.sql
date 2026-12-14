@@ -70,6 +70,46 @@ INSERT INTO clockgrove.conversation_sessions
   VALUES ('tenant-a', 'sc-session', 'world-a', 'timeline-a', 'partition-a', 'space-a', 'actor-a', 'cognitive');
 INSERT INTO clockgrove.actor_activation_policies (tenant_id, world_id, timeline_id, space_id, actor_id, principal_id, configurations)
   VALUES ('tenant-a', 'world-a', 'timeline-a', 'space-a2', 'actor-a', 'principal-sa2', '[{"kind":"perception","enabled":true}]');
+-- N1: a chain of 20 forks below timeline-a, each installing only partition-a, with a member of
+-- space-a on c4 alone and actor-b2's perception on c20.
+DO $$
+DECLARE depth integer;
+BEGIN
+  FOR depth IN 1..20 LOOP
+    INSERT INTO clockgrove.timelines (tenant_id, world_id, timeline_id, kind, parent_timeline_id)
+      VALUES ('tenant-a', 'world-a', 'sc-c' || depth, 'branch', CASE depth WHEN 1 THEN 'timeline-a' ELSE 'sc-c' || (depth - 1) END);
+    INSERT INTO clockgrove.fork_manifests
+      SELECT (jsonb_populate_record(NULL::clockgrove.fork_manifests, to_jsonb(f) || jsonb_build_object(
+        'branch_timeline_id', 'sc-c' || depth, 'parent_timeline_id', CASE depth WHEN 1 THEN 'timeline-a' ELSE 'sc-c' || (depth - 1) END,
+        'fork_request_id', 'sc-fork-' || depth, 'command_id', 'trusted:fork:sc-fork-' || depth))).*
+        FROM clockgrove.fork_manifests AS f WHERE f.tenant_id = 'tenant-a' AND f.branch_timeline_id = 'branch-a';
+    INSERT INTO clockgrove.timeline_partitions (tenant_id, world_id, timeline_id, partition_id, space_id, head_sequence)
+      VALUES ('tenant-a', 'world-a', 'sc-c' || depth, 'partition-a', 'space-a', 0);
+  END LOOP;
+END $$;
+INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id)
+  VALUES ('tenant-a', 'principal-deep'), ('tenant-a', 'principal-gov'), ('tenant-a', 'principal-wide');
+INSERT INTO clockgrove.world_memberships (tenant_id, world_id, timeline_id, space_id, principal_id,
+    membership_id, persona_id, roles, grants, privacy_ceiling, committed_at)
+  VALUES ('tenant-a', 'world-a', 'sc-c4', 'space-a', 'principal-deep', 'membership-deep', 'persona-deep', '{}',
+    ARRAY['runtime:world-inspect'], '{"version":1,"allowedCategories":["private_cognition"]}', statement_timestamp() - interval '1 minute'),
+  -- N3: principal-wide is a member of both spaces of timeline-a.
+         ('tenant-a', 'world-a', 'timeline-a', 'space-a', 'principal-wide', 'membership-wide-a', 'persona-wide', '{}',
+    ARRAY['runtime:world-inspect'], '{"version":1,"allowedCategories":["private_cognition"]}', statement_timestamp() - interval '1 minute'),
+         ('tenant-a', 'world-a', 'timeline-a', 'space-a2', 'principal-wide', 'membership-wide-a2', 'persona-wide', '{}',
+    ARRAY['runtime:world-inspect'], '{"version":1,"allowedCategories":["private_cognition"]}', statement_timestamp() - interval '1 minute'),
+  -- N2: principal-gov governs space-a and only inspects space-a2.
+         ('tenant-a', 'world-a', 'timeline-a', 'space-a', 'principal-gov', 'membership-gov-a', 'persona-gov', '{}',
+    ARRAY['runtime:world-inspect', 'runtime:actor-govern'], '{"version":1,"allowedCategories":["private_cognition"]}', statement_timestamp() - interval '1 minute'),
+         ('tenant-a', 'world-a', 'timeline-a', 'space-a2', 'principal-gov', 'membership-gov-a2', 'persona-gov', '{}',
+    ARRAY['runtime:world-inspect'], '{"version":1,"allowedCategories":["private_cognition"]}', statement_timestamp() - interval '1 minute');
+INSERT INTO clockgrove.cognitive_events
+  SELECT (jsonb_populate_record(NULL::clockgrove.cognitive_events, to_jsonb(c) || jsonb_build_object(
+    'timeline_id', 'sc-c20', 'event_id', 'sc-sc-c20-actor-b2'))).*
+    FROM clockgrove.cognitive_events AS c WHERE c.event_id = 'sc-timeline-a-actor-b2';
+INSERT INTO clockgrove.conversation_sessions
+    (tenant_id, session_id, world_id, timeline_id, partition_id, space_id, actor_id, voice_mode)
+  VALUES ('tenant-a', 'sc-session-b2', 'world-a', 'timeline-a', 'partition-a2', 'space-a2', 'actor-b2', 'cognitive');
 SET LOCAL session_replication_role = origin;
 
 CREATE FUNCTION pg_temp.act(principal text, step_world text DEFAULT '', step_timeline text DEFAULT '') RETURNS void
@@ -227,6 +267,61 @@ DO $$ BEGIN
   IF NOT EXISTS (SELECT 1 FROM clockgrove.activation_perceptions('tenant-a', 'world-a', 'timeline-a', 'actor-a', 0, 8)) THEN
     PERFORM pg_temp.fail('F7-own');
   END IF;
+END $$;
+
+-- N1: a space-a member 20 forks down is not world-wide: its ancestry walk never reaches the root.
+SELECT pg_temp.act('principal-deep');
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM clockgrove.runtime_private_timelines()) OR pg_temp.events('sc-c20', 'actor-b2') <> 0 THEN
+    PERFORM pg_temp.fail('N1');
+  END IF;
+END $$;
+
+-- N2: a govern grant in space-a does not reach actor-b2, which stands in space-a2.
+SELECT pg_temp.act('principal-gov');
+DO $$ BEGIN
+  BEGIN
+    PERFORM clockgrove.set_actor_mute('world-a', 'timeline-a', 'space-a', 'actor-b2', '', true);
+    PERFORM pg_temp.fail('N2-set');
+  EXCEPTION WHEN sqlstate 'P0002' THEN NULL; END;
+  BEGIN
+    PERFORM clockgrove.read_actor_mute('world-a', 'timeline-a', 'space-a', 'actor-b2', '');
+    PERFORM pg_temp.fail('N2-read');
+  EXCEPTION WHEN sqlstate 'P0002' THEN NULL; END;
+  IF clockgrove.read_actor_mute('world-a', 'timeline-a', 'space-a', 'actor-a', '') IS NULL THEN
+    PERFORM pg_temp.fail('N2-own');
+  END IF;
+END $$;
+
+-- N3: a space-a member cannot open a session in space-a addressing actor-b2 from space-a2.
+SELECT pg_temp.act('principal-sa');
+DO $$ BEGIN
+  BEGIN
+    INSERT INTO clockgrove.conversation_participants (tenant_id, session_id, principal_id, persona_id)
+      VALUES ('tenant-a', 'sc-session-sa-b2', 'principal-sa', 'persona-principal-sa');
+    INSERT INTO clockgrove.conversation_sessions
+        (tenant_id, session_id, world_id, timeline_id, partition_id, space_id, actor_id, voice_mode)
+      VALUES ('tenant-a', 'sc-session-sa-b2', 'world-a', 'timeline-a', 'partition-a', 'space-a', 'actor-b2', 'cognitive');
+    PERFORM pg_temp.fail('N3');
+  EXCEPTION WHEN sqlstate 'P0002' THEN NULL; END;
+  -- actor-un is placed nowhere: only a world-wide caller addresses it.
+  BEGIN
+    INSERT INTO clockgrove.conversation_participants (tenant_id, session_id, principal_id, persona_id)
+      VALUES ('tenant-a', 'sc-session-sa-un', 'principal-sa', 'persona-principal-sa');
+    INSERT INTO clockgrove.conversation_sessions
+        (tenant_id, session_id, world_id, timeline_id, partition_id, space_id, actor_id, voice_mode)
+      VALUES ('tenant-a', 'sc-session-sa-un', 'world-a', 'timeline-a', 'partition-a', 'space-a', 'actor-un', 'cognitive');
+    PERFORM pg_temp.fail('N3-unplaced');
+  EXCEPTION WHEN sqlstate 'P0002' THEN NULL; END;
+END $$;
+SELECT pg_temp.act('principal-wide');
+DO $$ BEGIN
+  INSERT INTO clockgrove.conversation_participants (tenant_id, session_id, principal_id, persona_id)
+    VALUES ('tenant-a', 'sc-session-wide-un', 'principal-wide', 'persona-principal-wide');
+  INSERT INTO clockgrove.conversation_sessions
+      (tenant_id, session_id, world_id, timeline_id, partition_id, space_id, actor_id, voice_mode)
+    VALUES ('tenant-a', 'sc-session-wide-un', 'world-a', 'timeline-a', 'partition-a', 'space-a', 'actor-un', 'cognitive');
+EXCEPTION WHEN sqlstate 'P0002' THEN PERFORM pg_temp.fail('N3-wide');
 END $$;
 
 DO $$ BEGIN

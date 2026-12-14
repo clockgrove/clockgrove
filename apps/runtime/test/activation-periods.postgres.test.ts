@@ -66,9 +66,11 @@ beforeAll(async () => {
         membership_id, persona_id, roles, grants, privacy_ceiling, committed_at)
         VALUES ('tenant-p', 'world-p', 'timeline-p', 'space-a', 'principal-p', 'membership-p', 'persona-p',
         ARRAY['member'], ARRAY['runtime:world-command'],
-        '{"version":1,"allowedCategories":["public_scene","conversation"]}', statement_timestamp());
+        '{"version":1,"allowedCategories":["public_scene","conversation","private_cognition"]}', statement_timestamp());
       INSERT INTO clockgrove.conversation_participants (tenant_id, session_id, principal_id, persona_id)
         SELECT 'tenant-p', 'session-' || a, 'principal-p', 'persona-p' FROM unnest(ARRAY['${ACTORS.join("','")}']) a;
+      -- The actors stand in no space: only a member world-wide on the timeline addresses them.
+      SELECT set_config('app.tenant_id', 'tenant-p', false), set_config('app.principal_id', 'principal-p', false);
       INSERT INTO clockgrove.conversation_sessions (tenant_id, session_id, world_id, timeline_id,
         partition_id, space_id, actor_id, voice_mode)
         SELECT 'tenant-p', 'session-' || a, 'world-p', 'timeline-p', 'partition-a', 'space-a', a, 'cognitive'

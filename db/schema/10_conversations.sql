@@ -122,6 +122,7 @@ CREATE FUNCTION clockgrove.guard_conversation_session() RETURNS trigger
     AS $$
 DECLARE
   member text;
+  placed_space text;
 BEGIN
   IF TG_OP = 'INSERT' THEN
     -- Serialize admission with canonical physical commits, before reading death history.
@@ -135,6 +136,19 @@ BEGIN
     END IF;
     IF NEW.state <> 'active' OR NEW.message_count <> 0 OR NEW.title_artifact_id IS NOT NULL THEN
       RAISE EXCEPTION 'a session starts active, empty and untitled' USING ERRCODE = 'CG020';
+    END IF;
+    -- A session addresses an actor the timeline places in its own space (issue 1236): the
+    -- participant paths trust it. An actor placed nowhere is addressed only by the world's system
+    -- principal or a caller world-wide on the timeline, as its private rows are.
+    SELECT placed.space_id INTO placed_space
+      FROM clockgrove.space_placements(NEW.tenant_id, NEW.world_id, NEW.timeline_id) AS placed
+     WHERE placed.actor_id = NEW.actor_id;
+    IF placed_space IS DISTINCT FROM NEW.space_id AND (placed_space IS NOT NULL OR NOT (
+         clockgrove.runtime_tenant_id() = NEW.tenant_id AND (
+           clockgrove.runtime_principal_id() = 'system:world:' || NEW.world_id
+           OR (NEW.world_id, NEW.timeline_id) IN (SELECT r.world_id, r.timeline_id FROM clockgrove.runtime_private_timelines() AS r)))) THEN
+      RAISE EXCEPTION 'conversation not found: a session addresses an actor in its own space'
+        USING ERRCODE = 'P0002';
     END IF;
     IF NEW.wake_of IS NOT NULL AND NOT EXISTS (
       SELECT 1 FROM clockgrove.conversation_sessions AS configured
@@ -619,8 +633,10 @@ BEGIN
           AND m.privacy_ceiling -> 'allowedCategories' ? 'private_cognition') THEN
     RAISE EXCEPTION 'actor mute refused' USING ERRCODE = '42501';
   END IF;
-  -- An actor outside the caller's spaces reads as having no conversation (issue 1236).
-  IF NOT clockgrove.runtime_actor_visible(tenant, mute_world, mute_timeline, mute_actor) OR NOT EXISTS (
+  -- An actor the timeline does not place in the governed space reads as having no conversation
+  -- (issue 1236): a govern grant reaches only its own space's actors.
+  IF NOT EXISTS (SELECT 1 FROM clockgrove.space_placements(tenant, mute_world, mute_timeline) AS placed
+                  WHERE placed.actor_id = mute_actor AND placed.space_id = mute_space) OR NOT EXISTS (
        SELECT 1 FROM clockgrove.conversation_sessions s
         WHERE s.tenant_id = tenant AND s.world_id = mute_world
           AND s.timeline_id = mute_timeline AND s.actor_id = mute_actor
@@ -649,8 +665,10 @@ BEGIN
           AND m.privacy_ceiling -> 'allowedCategories' ? 'private_cognition') THEN
     RAISE EXCEPTION 'actor mute refused' USING ERRCODE = '42501';
   END IF;
-  -- An actor outside the caller's spaces reads as having no conversation (issue 1236).
-  IF NOT clockgrove.runtime_actor_visible(tenant, mute_world, mute_timeline, mute_actor) OR NOT EXISTS (
+  -- An actor the timeline does not place in the governed space reads as having no conversation
+  -- (issue 1236): a govern grant reaches only its own space's actors.
+  IF NOT EXISTS (SELECT 1 FROM clockgrove.space_placements(tenant, mute_world, mute_timeline) AS placed
+                  WHERE placed.actor_id = mute_actor AND placed.space_id = mute_space) OR NOT EXISTS (
        SELECT 1 FROM clockgrove.conversation_sessions s
         WHERE s.tenant_id = tenant AND s.world_id = mute_world
           AND s.timeline_id = mute_timeline AND s.actor_id = mute_actor

@@ -25,7 +25,8 @@ visible only when the session ceiling admits the class and one of these holds:
    owner step of the row's timeline or of a timeline forked from it (below);
 2. the caller **reaches the space the actor is placed in** on the row's timeline;
 3. the caller reaches **every space** registered in `timeline_partitions` on that timeline or any
-   of its fork ancestors. A branch installs partitions lazily, so its own rows never decide this.
+   of its fork ancestors, up to the root. A branch installs partitions lazily, so its own rows never
+   decide this, and a fork chain deeper than the 16-timeline walk is never world-wide.
    This is world-wide reach: an actor the graph places nowhere is visible through it, and through
    the system principal, only.
 
@@ -74,8 +75,12 @@ and `runtime_private_partitions()`). The row-level security of `actor_documents`
 `actor_policy_retirements`, `consolidation_jobs` (actor jobs), and the private branch of
 `actor_mutes` and `actor_mute_changes`, and the four partition-keyed tables test each row against
 it. `runtime_actor_visible` checks one actor: for the inspector branch of
-`runtime_actor_memory_reader`, the household read, `read_actor_mute` and `set_actor_mute`;
-`activation_perceptions` and `actor_muted` also admit the actor's conversation participants. A
+`runtime_actor_memory_reader` and the household read; `activation_perceptions` and `actor_muted`
+also admit the actor's conversation participants. `read_actor_mute` and `set_actor_mute` act only
+on an actor placed in the governed space they name. A new conversation session addresses an actor
+placed in the session's own space, or, when the actor is placed nowhere, is opened by the system
+principal or a world-wide caller; otherwise it refuses as `conversation_not_found`, because the
+participant paths trust the session's actor. A
 hidden actor reads as absent: a document read answers 404 `document_not_found`, a household read
 answers `subjective: "withheld"`, and a change set naming it refuses with `document_not_found`.
 None reveals that private rows exist.
@@ -91,4 +96,5 @@ claims, already gated by their source space.
   directly under the runtime role, the positive read in the member's own space, and world-wide
   reach. `tests/database/space-placement.sql` runs one attack per path under the runtime role:
   placement and world-wide reach through a fork, the fork cut, a branch revocation, actor mutes,
-  partition-keyed rows, appends, the owner step and activation perceptions.
+  partition-keyed rows, appends, the owner step, activation perceptions, a fork chain deeper
+  than the walk, mutes cited from another space and sessions addressing another space's actor.
