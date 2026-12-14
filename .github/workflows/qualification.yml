@@ -7,7 +7,10 @@ name: Qualification
 # the Wave 3 load curves. A failed scheduled run opens a P0 issue. It also records every receipt,
 # builds the immutable candidate and the evidence manifest as an early warning for the next cut
 # release candidate (a dispatched Quality run, issue 725). The advisories job looks up the locked
-# dependencies' advisories every night and keeps one issue open for new ones.
+# dependencies' advisories every night and keeps one issue open for new ones. A dispatch may name
+# one job in `only`: the other jobs and the `qualification` job are skipped, so that run is a
+# partial run and never a Qualification pass, and the `partial` job says so in the run's summary.
+run-name: ${{ inputs.only && inputs.only != 'all' && format('Qualification (only {0})', inputs.only) || 'Qualification' }}
 on:
   # Decision (2026-10-27): once a day; the `stale` job skips the day when this workflow already
   # succeeded on main's head. 03:17 UTC
@@ -15,6 +18,22 @@ on:
   schedule:
     - cron: "17 3 * * *"
   workflow_dispatch:
+    inputs:
+      only:
+        description: Run one job only (a partial run, never a Qualification pass)
+        type: choice
+        default: all
+        # Each job a dispatch runs; long-run brings long-run-start. The browser jobs run only on
+        # schedule.
+        options:
+          - all
+          - long-run
+          - qualification-commands
+          - wave1-long-runs
+          - fixture-soak
+          - wave3-load-curves
+          - wave7-local
+          - advisories
 
 concurrency:
   group: qualification-${{ github.ref }}
@@ -37,7 +56,9 @@ jobs:
     # manual run's success never skips that night's browser jobs. The concurrency
     # group queues this behind a run already qualifying main, so that run has finished. A few API
     # reads on the standard runner keep a skipped day off the paid QUALITY_RUNNER; a failed read
-    # fails this job and qualifies nothing.
+    # fails this job and qualifies nothing. A successful run qualifies the commit only when its
+    # `qualification` job passed: a dispatch of one job (`only`) skips that job, so its success
+    # never skips a night. The oldest run is read first: the later ones are mostly skipped days.
     if: ${{ github.event_name == 'schedule' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
@@ -54,10 +75,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           COMMIT: ${{ github.sha }}
         run: |
-          runs="repos/$GITHUB_REPOSITORY/actions/workflows/qualification.yml/runs?head_sha=$COMMIT&status=success&per_page=1"
-          found=$(gh api "$runs" --jq .total_count)
-          scheduled=$(gh api "$runs&event=schedule" --jq .total_count)
-          printf 'commit=%s successful runs=%s scheduled=%s\n' "$COMMIT" "$found" "$scheduled"
+          runs="repos/$GITHUB_REPOSITORY/actions/workflows/qualification.yml/runs?head_sha=$COMMIT&status=success"
+          found=0
+          ids=$(gh api --paginate "$runs&per_page=100" --jq '.workflow_runs[].id' | sort -n)
+          for id in $ids; do
+            passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs?per_page=100" --jq '[.jobs[] | select(.name == "qualification" and .conclusion == "success")] | length')
+            if [ "$passed" -gt 0 ]; then found=1; break; fi
+          done
+          scheduled=$(gh api "$runs&event=schedule&per_page=1" --jq .total_count)
+          printf 'commit=%s qualified=%s scheduled=%s\n' "$COMMIT" "$found" "$scheduled"
           {
             if [ "$found" -eq 0 ]; then echo qualify=true; else echo qualify=false; fi
             if [ "$scheduled" -eq 0 ]; then echo browsers=true; else echo browsers=false; fi
@@ -65,7 +91,7 @@ jobs:
 
   long-run-start:
     needs: [stale]
-    if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.stale.outputs.qualify == 'true') }}
+    if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.stale.outputs.qualify == 'true') && (github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'long-run') }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     outputs:
@@ -161,7 +187,7 @@ jobs:
 
   qualification-commands:
     needs: [stale]
-    if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.stale.outputs.qualify == 'true') }}
+    if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.stale.outputs.qualify == 'true') && (github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'qualification-commands') }}
     runs-on: ${{ vars.QUALITY_RUNNER || 'ubuntu-26.04' }}
     timeout-minutes: 120
     env:
@@ -271,7 +297,7 @@ jobs:
   qualification:
     # This exact job name is consumed by the Wave 0 release check.
     needs: [stale, long-run-start, long-run, qualification-commands]
-    if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.stale.outputs.qualify == 'true') }}
+    if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.stale.outputs.qualify == 'true') && (github.event_name != 'workflow_dispatch' || inputs.only == 'all') }}
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     steps:
@@ -348,7 +374,7 @@ jobs:
     # The Wave 1 30-day and one-year runs of green-lake-yard@1 and test-world@1 on Node and workerd
     # (plan §9.3, §13). A job of its own, so the year-long runs do not lengthen the canonical gate.
     needs: [stale]
-    if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.stale.outputs.qualify == 'true') }}
+    if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.stale.outputs.qualify == 'true') && (github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'wave1-long-runs') }}
     runs-on: ${{ vars.QUALITY_RUNNER || 'ubuntu-26.04' }}
     timeout-minutes: 150
     env:
@@ -406,7 +432,7 @@ jobs:
     # Dedicated lane for the four-cell 365-day fixture matrix (#959).
     # Existing scenario/native supervisors allow 30+52 minutes, with bootstrap headroom.
     needs: [stale]
-    if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.stale.outputs.qualify == 'true') }}
+    if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.stale.outputs.qualify == 'true') && (github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'fixture-soak') }}
     runs-on: ${{ vars.QUALITY_RUNNER || 'ubuntu-26.04' }}
     timeout-minutes: 100
     env:
@@ -442,7 +468,7 @@ jobs:
     # scripts/ci/qualify-wave3-load-curves.mjs), scaled up for a slower host by its calibration and
     # handed to the fixture as CLOCKGROVE_WAVE3_LOAD_CURVES_BOUND_MS.
     needs: [stale]
-    if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.stale.outputs.qualify == 'true') }}
+    if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.stale.outputs.qualify == 'true') && (github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'wave3-load-curves') }}
     runs-on: ${{ vars.QUALITY_RUNNER || 'ubuntu-26.04' }}
     timeout-minutes: 30
     env:
@@ -501,7 +527,7 @@ jobs:
 
   wave7-local:
     needs: [stale]
-    if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.stale.outputs.qualify == 'true') }}
+    if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.stale.outputs.qualify == 'true') && (github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'wave7-local') }}
     runs-on: ${{ vars.QUALITY_RUNNER || 'ubuntu-26.04' }}
     timeout-minutes: 120
     env:
@@ -557,6 +583,7 @@ jobs:
   # lookup's own 180 s limit and registry retries (scripts/supply-chain.mjs) plus the install fit
   # well within it.
   advisories:
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'advisories' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
@@ -686,6 +713,20 @@ jobs:
           if-no-files-found: error
           include-hidden-files: true
           retention-days: 90
+
+  # A dispatch of one job: the run's summary says it is partial. The run's result is that job's
+  # alone; skipped jobs fail nothing, and with `qualification` skipped neither `stale` nor the
+  # Wave 0 release check takes the run for a pass.
+  partial:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.only != 'all' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - name: Say that this run is partial
+        env:
+          ONLY: ${{ inputs.only }}
+        run: |
+          printf '## Partial run of `%s`\n\nOnly the `%s` job ran. The `qualification` job and every other job were skipped on purpose, so this run is not a Qualification pass.\n' "$ONLY" "$ONLY" | tee -a "$GITHUB_STEP_SUMMARY"
 
   # A failed nightly run opens one P0 issue, or comments on the open one, so a red night is never
   # silent (owner decision 2026-12-01: per-PR CI runs only the fast checks, so this run is the only
