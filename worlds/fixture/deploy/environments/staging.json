@@ -1,35 +1,35 @@
 {
   "environment": "staging",
   "resources": {
-    "worker": "clockgrove-clockgrove-test-world-staging-runtime",
+    "worker": "clockgrove-clockgrove-test-world--staging--runtime",
     "queues": {
       "worldReactions": {
-        "name": "clockgrove-clockgrove-test-world-staging-reactions",
-        "deadLetter": "clockgrove-clockgrove-test-world-staging-reactions-dlq"
+        "name": "clockgrove-clockgrove-test-world--staging--reactions",
+        "deadLetter": "clockgrove-clockgrove-test-world--staging--reactions-dlq"
       },
       "cognitiveIndexing": {
-        "name": "clockgrove-clockgrove-test-world-staging-indexing",
-        "deadLetter": "clockgrove-clockgrove-test-world-staging-indexing-dlq"
+        "name": "clockgrove-clockgrove-test-world--staging--indexing",
+        "deadLetter": "clockgrove-clockgrove-test-world--staging--indexing-dlq"
       },
       "externalEffects": {
-        "name": "clockgrove-clockgrove-test-world-staging-effects",
-        "deadLetter": "clockgrove-clockgrove-test-world-staging-effects-dlq"
+        "name": "clockgrove-clockgrove-test-world--staging--effects",
+        "deadLetter": "clockgrove-clockgrove-test-world--staging--effects-dlq"
       }
     },
     "buckets": {
-      "artifacts": "clockgrove-clockgrove-test-world-staging-artifacts",
-      "assets": "clockgrove-clockgrove-test-world-staging-assets",
-      "backups": "clockgrove-clockgrove-test-world-staging-backups"
+      "artifacts": "clockgrove-clockgrove-test-world--staging--artifacts",
+      "assets": "clockgrove-clockgrove-test-world--staging--assets",
+      "backups": "clockgrove-clockgrove-test-world--staging--backups"
     },
-    "hyperdrive": "clockgrove-clockgrove-test-world-staging-postgres",
-    "analytics": "clockgrove-clockgrove-test-world-staging-metrics",
-    "aiGateway": "clockgrove-clockgrove-test-world-staging-models",
-    "serviceToken": "clockgrove-clockgrove-test-world-staging-operations",
-    "turnstile": "clockgrove-clockgrove-test-world-staging-public",
+    "hyperdrive": "clockgrove-clockgrove-test-world--staging--postgres",
+    "analytics": "clockgrove-clockgrove-test-world--staging--metrics",
+    "aiGateway": "clockgrove-clockgrove-test-world--staging--models",
+    "serviceToken": "clockgrove-clockgrove-test-world--staging--operations",
+    "turnstile": "clockgrove-clockgrove-test-world--staging--public",
     "database": {
-      "project": "clockgrove-clockgrove-test-world-staging-postgres",
-      "branch": "clockgrove-clockgrove-test-world-staging-main",
-      "database": "clockgrove-clockgrove-test-world-staging-world",
+      "project": "clockgrove-clockgrove-test-world--staging--postgres",
+      "branch": "clockgrove-clockgrove-test-world--staging--main",
+      "database": "clockgrove-clockgrove-test-world--staging--world",
       "roles": {
         "migrations": "clockgrove_migrator",
         "runtime": "clockgrove_runtime",

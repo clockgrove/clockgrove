@@ -37,7 +37,9 @@ import {
   parseJsonFile,
   readWorld,
   readWorldEnvironment,
+  resourcePrefix,
   worldEnvironments,
+  worldSlug,
 } from "./world/repository.mjs";
 
 const usage = "infra:retire <environment> <40-character commit> --world <dir> [--delete]";
@@ -86,7 +88,7 @@ export function commitNames(config, wrangler, mainTf, scope) {
     .filter((name) => /\$\{(?:var\.environment|local\.prefix)\}/u.test(name))
     .map((name) =>
       name
-        .replaceAll("${local.prefix}", `clockgrove-${scope.world}-${scope.environment}`)
+        .replaceAll("${local.prefix}", resourcePrefix(scope.world, scope.environment).slice(0, -1))
         .replaceAll("${var.environment}", scope.environment),
     )
     .filter((name) => !name.includes("${"));
@@ -287,7 +289,7 @@ export async function retire(target, commit, options = {}) {
   const temporary = await mkdtemp(path.join(os.tmpdir(), `clockgrove-retire-${target}-`));
   try {
     try {
-      extract(worldRepository, commit, [deploy], temporary);
+      extract(worldRepository, commit, [deploy, `${prefix}manifest.json`], temporary);
     } catch {
       assert.fail(`commit ${commit} or its ${deploy}/ is not in the world's repository`);
     }
@@ -309,6 +311,22 @@ export async function retire(target, commit, options = {}) {
       `${commit}:${prefix}${files.wrangler}`,
     );
     const mainTf = await read("infra/opentofu/main.tf");
+    // The commit deployed this world: its manifest names the same world, so a repository that has
+    // since changed worlds retires nothing of the one it held before.
+    const oldManifest = parseJsonFile(
+      await read(`${prefix}manifest.json`),
+      `${commit}:${prefix}manifest.json`,
+    );
+    let oldSlug;
+    try {
+      oldSlug = worldSlug(oldManifest.id);
+    } catch {
+      oldSlug = undefined;
+    }
+    assert(
+      oldSlug === world.slug,
+      `commit ${commit} deploys another world than ${world.id}; refused`,
+    );
     await mkdir(path.join(infra, "environments"), { recursive: true });
     await writeFile(path.join(infra, `environments/${target}.json`), oldConfig);
     for (const id of ["cloudflareAccountId", "cloudflareZoneId"])
@@ -324,6 +342,11 @@ export async function retire(target, commit, options = {}) {
     );
     const scope = deployScope(world, target);
     const names = commitNames(old, wrangler, mainTf, scope);
+    // The Worker the commit publishes is the one its environment declares.
+    assert(
+      wrangler.name === old.resources.worker,
+      `commit ${commit}'s ${files.wrangler} names another Worker than its ${files.config}; refused`,
+    );
     // The names a destroy plan may delete: the commit's own names and those of the resources inside
     // its Neon project and zone (branch, database, roles, the runtime DNS record).
     const { database } = old.resources;
@@ -449,6 +472,19 @@ export async function retire(target, commit, options = {}) {
         );
         destroyed.push(`${change.address}${named.length ? ` (${named.join(", ")})` : ""}`);
       }
+      // This pair's state holds the commit's deployment: the plan deletes each of its buckets. An
+      // empty or other state proves nothing of the Worker, Workflows and buckets deleted outside
+      // OpenTofu, so retirement stops before them.
+      const planned = new Set(
+        (proposed.resource_changes ?? [])
+          .filter((change) => change.change.actions.includes("delete"))
+          .flatMap(plannedNames),
+      );
+      const unowned = buckets.filter((bucket) => !planned.has(bucket));
+      assert(
+        unowned.length === 0,
+        `the state of ${scope.world}/${target} holds no bucket ${unowned.join(", ")} of commit ${commit}; it did not deploy this world's ${target}; refused`,
+      );
       for (const address of destroyed) log(`OpenTofu destroys: ${address}`);
       if (!remove) {
         log(`dry run: nothing deleted; dispatch again with dry_run off to delete the above`);

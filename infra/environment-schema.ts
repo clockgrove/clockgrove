@@ -1,5 +1,9 @@
 import { z } from "zod";
 import { assertNoSecretValues } from "../scripts/check-secrets.mjs";
+import {
+  resourcePrefix as worldResourcePrefix,
+  environmentName as worldEnvironmentName,
+} from "../scripts/world/repository.mjs";
 
 // `local` and `ci` are Clockgrove's no-account modes; any other name belongs to a world repository.
 const environmentName = z.union([
@@ -29,10 +33,9 @@ const name = safe.pipe(
     }),
 );
 const reserved = ["local", "ci"];
-// Every name a deploy owns starts with this prefix, unique to the (world, environment) pair so two
-// worlds in one account never share a resource. Clockgrove's no-account `local` and `ci` have no world.
-export const resourcePrefix = (world: string | undefined, environment: string): string =>
-  world === undefined ? `clockgrove-${environment}-` : `clockgrove-${world}-${environment}-`;
+// Every name a deploy owns starts with the (world, environment) pair's prefix
+// (scripts/world/repository.mjs, resourcePrefix).
+export const resourcePrefix: (world: string | undefined, environment: string) => string = worldResourcePrefix;
 // The longest name OpenTofu derives from the prefix itself (infra/opentofu/main.tf).
 const derivedSuffixes = ["rate-limit", "waf"];
 const domain = safe.pipe(z.string().regex(/^(?:[a-z0-9-]+\.)+[a-z]{2,}$/));
@@ -145,6 +148,15 @@ const manifestShape = z.strictObject({
   });
 const schemaFor = (world: string | undefined) =>
   manifestShape.superRefine((manifest, context) => {
+    if (
+      world !== undefined &&
+      !reserved.includes(manifest.environment) &&
+      !worldEnvironmentName.test(manifest.environment)
+    )
+      context.addIssue({
+        code: "custom",
+        message: `${manifest.environment} is no world environment name (${worldEnvironmentName})`,
+      });
     if (reserved.includes(manifest.environment) !== (world === undefined))
       context.addIssue({
         code: "custom",
@@ -180,21 +192,20 @@ const schemaFor = (world: string | undefined) =>
       context.addIssue({ code: "custom", message: "queues must be distinct" });
     if (manifest.budgets.databaseMinCu > manifest.budgets.databaseMaxCu)
       context.addIssue({ code: "custom", message: "invalid database compute budget" });
-    const checkNames = (value: unknown): void => {
-      if (
-        typeof value === "string" &&
-        !value.startsWith(prefix) &&
-        value !== "aws-us-west-2" &&
-        !value.startsWith("clockgrove_")
-      )
+    // Every resource name, all but the database's fixed role names and its region, carries the
+    // pair's prefix.
+    const {
+      database: { roles: _roles, region: _region, ...database },
+      ...resources
+    } = manifest.resources;
+    const leaves = (value: unknown): unknown[] =>
+      typeof value === "object" && value !== null ? Object.values(value).flatMap(leaves) : [value];
+    for (const value of leaves({ ...resources, database }))
+      if (typeof value !== "string" || !value.startsWith(prefix))
         context.addIssue({
           code: "custom",
           message: `resource must use canonical environment prefix ${prefix}`,
         });
-      else if (typeof value === "object" && value !== null)
-        Object.values(value).forEach(checkNames);
-    };
-    checkNames(manifest.resources);
   });
 // Clockgrove's own no-account environments, `local` and `ci`.
 export const environmentSchema = schemaFor(undefined);

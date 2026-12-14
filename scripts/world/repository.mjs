@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { assertNoSecretValues } from "../check-secrets.mjs";
 
 // Node built-ins only at load: the release workflow's admission and selection steps import this
 // module on a fresh checkout with no dependencies installed. The Zod schema is loaded only to
@@ -10,21 +11,83 @@ const root = path.resolve(fileURLToPath(new URL("../..", import.meta.url)));
 
 // Clockgrove's no-account modes; their files stay in infra/environments/, never in a world.
 export const reservedEnvironments = ["local", "ci"];
-const environmentName = /^[a-z][a-z0-9-]{0,30}$/;
+// A world's environment name: lower-case letters and digits in runs joined by single hyphens, so
+// it holds no `--` and ends in no `-`, the boundary of the resource prefix below.
+export const environmentName = /^(?=.{1,31}$)[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/u;
 const commit = /^[0-9a-f]{40}$/;
 
-// A world's slug names its state namespace and prefixes its resources: the manifest id with each `.`
-// or `_` as `-`, so `clockgrove.test-world` becomes `clockgrove-test-world`. An id the slug would not
-// identify up to that one mapping (upper case, another character, an empty or leading-digit segment)
-// is refused rather than rewritten.
-const worldId = /^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$/u;
-export function worldSlug(id) {
-  if (typeof id !== "string" || !worldId.test(id))
-    throw new Error(
-      `${JSON.stringify(id)} is no world id a deploy can name: lower-case letters and digits, single . _ or - between them, starting with a letter`,
-    );
-  return id.replaceAll(/[._]/gu, "-");
+// The pack SDK's world identity (packages/world-pack-sdk/src/validation/shape.ts, IDENTITY) and
+// version (SEMVER): every id the SDK accepts is a world the deploy can name.
+const worldId = /^[a-z][a-z0-9-]*(?:\.[a-z0-9][a-z0-9-]*)+$/u;
+const packVersion = /^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$/u;
+// A slug is lower-case letters and digits in runs joined by single hyphens: no `--`, no outer `-`.
+export const slugShape = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
+
+// A world's slug names its state namespace and prefixes its resources, and is one-to-one with the
+// id. An id of one plain namespace and a name (`clockgrove.test-world`) keeps its words: the `.`
+// becomes `-` (`clockgrove-test-world`), and the namespace has no hyphen, so the first `-` marks
+// it. Any other id is escaped behind a leading `0`, which no plain slug has: letters stay, `.`
+// becomes `-`, a digit d becomes `0d` and a hyphen `0x` (`acme.red--fox` is `0acme-red0x0xfox`).
+const plainId = /^[a-z][a-z0-9]*\.[a-z0-9]+(?:-[a-z0-9]+)*$/u;
+const escapeCharacter = (character) =>
+  character === "."
+    ? "-"
+    : character === "-"
+      ? "0x"
+      : /[0-9]/u.test(character)
+        ? `0${character}`
+        : character;
+
+// The world's id from its slug, the inverse of worldSlug; undefined for no slug.
+export function worldIdOf(slug) {
+  if (typeof slug !== "string" || !slugShape.test(slug)) return undefined;
+  if (!slug.startsWith("0")) {
+    const at = slug.indexOf("-");
+    return at < 0 ? undefined : `${slug.slice(0, at)}.${slug.slice(at + 1)}`;
+  }
+  let id = "";
+  for (let index = 1; index < slug.length; index += 1) {
+    const character = slug[index];
+    if (character === "-") id += ".";
+    else if (character !== "0") id += character;
+    else {
+      const next = slug[(index += 1)];
+      if (next === "x") id += "-";
+      else if (next !== undefined && /[0-9]/u.test(next)) id += next;
+      else return undefined;
+    }
+  }
+  return id;
 }
+
+// A manifest's metadata, refused by field and never quoted: a value pasted there by mistake may be
+// a credential.
+function screen(value, field, shape, rule) {
+  if (typeof value !== "string" || !shape.test(value))
+    throw new Error(`manifest.json's ${field} is not ${rule}; its value is withheld`);
+  assertNoSecretValues(value, `manifest.json's ${field}`);
+  return value;
+}
+
+export function worldSlug(id) {
+  screen(id, "id", worldId, "a world id the pack SDK accepts");
+  const slug = plainId.test(id)
+    ? id.replace(".", "-")
+    : `0${[...id].map(escapeCharacter).join("")}`;
+  // The slug names only this id: decoding it gives the id back.
+  if (!slugShape.test(slug) || worldIdOf(slug) !== id)
+    throw new Error("manifest.json's id has no one-to-one slug; its value is withheld");
+  return slug;
+}
+
+// Every name a deploy owns starts with this prefix, unique to the (world, environment) pair so two
+// worlds in one account never share a resource. Neither a world's slug nor its environment name
+// holds `--` or ends in `-`, so `--` closes each: no pair's prefix begins another's (`acme.harbour`
+// with `blue-staging` is `clockgrove-acme-harbour--blue-staging--`, `acme.harbour-blue` with
+// `staging` is `clockgrove-acme-harbour-blue--staging--`). Clockgrove's no-account `local` and `ci`
+// have no world. infra/opentofu/main.tf builds the same prefix.
+export const resourcePrefix = (world, environment) =>
+  world === undefined ? `clockgrove-${environment}-` : `clockgrove-${world}--${environment}--`;
 
 const head = () =>
   execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
@@ -48,8 +111,9 @@ export async function readWorld(directory) {
   const absolute = path.resolve(directory);
   const manifestFile = path.join(absolute, "manifest.json");
   const manifest = parseJsonFile(await readFile(manifestFile, "utf8"), manifestFile);
-  if (typeof manifest.id !== "string" || typeof manifest.version !== "string")
-    throw new Error(`${absolute}: manifest.json names no world id and version`);
+  // Both are checked before any message or report names them.
+  const slug = worldSlug(manifest.id);
+  screen(manifest.version, "version", packVersion, "a pack version (major.minor.patch)");
   let pin;
   try {
     pin = (await readFile(path.join(absolute, "CLOCKGROVE_COMMIT"), "utf8")).replace(/\n$/, "");
@@ -73,7 +137,7 @@ export async function readWorld(directory) {
   return {
     directory: absolute,
     id: manifest.id,
-    slug: worldSlug(manifest.id),
+    slug,
     packVersion: manifest.version,
     clockgroveCommit: pin,
   };
@@ -85,7 +149,7 @@ export async function readWorldEnvironment(world, name, { validate = true } = {}
   if (reservedEnvironments.includes(name))
     throw new Error(`${world.id}: ${name} is Clockgrove's environment, not a world's`);
   if (typeof name !== "string" || !environmentName.test(name))
-    throw new Error(`${world.id}: ${name} is no environment name (${environmentName})`);
+    throw new Error(`${world.id}: ${name} is no world environment name (${environmentName})`);
   const files = {
     config: `deploy/environments/${name}.json`,
     secrets: `deploy/environments/${name}.secrets.json`,
@@ -111,6 +175,12 @@ export async function readWorldEnvironment(world, name, { validate = true } = {}
     throw new Error(
       `${world.id}: ${files.config} and ${files.secrets} must declare environment ${name}`,
     );
+  // The Worker, its bindings and its workflows are the ones the environment declares, under the
+  // pair's prefix and Cloudflare's name limit, before anything reads them to deploy or retire.
+  if (validate) {
+    const { checkWorldWrangler } = await import("../../infra/check-configuration.mjs");
+    await checkWorldWrangler(world, config, wrangler, files.wrangler);
+  }
   return { name, config, secrets, wrangler, files };
 }
 

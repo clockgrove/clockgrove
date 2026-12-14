@@ -4,6 +4,7 @@
 // memory and no response body is ever printed.
 import assert from "node:assert/strict";
 import { createHash, createHmac } from "node:crypto";
+import { environmentName, slugShape } from "../world/repository.mjs";
 
 const sha256 = (value) => createHash("sha256").update(value).digest("hex");
 const hmac = (key, value) => createHmac("sha256", key).update(value).digest();
@@ -156,12 +157,9 @@ const unescapeXml = (value) =>
 // the world's slug (scripts/world/repository.mjs, worldSlug). Neither part may hold a `/`, so two
 // pairs never share a key or a prefix.
 export const stateKeys = (world, environment) => {
+  assert(typeof world === "string" && slugShape.test(world), `no world slug: ${world}`);
   assert(
-    typeof world === "string" && /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/u.test(world),
-    `no world slug: ${world}`,
-  );
-  assert(
-    typeof environment === "string" && /^[a-z][a-z0-9-]{0,30}$/u.test(environment),
+    typeof environment === "string" && environmentName.test(environment),
     `no environment name: ${environment}`,
   );
   const base = `${world}/${environment}/`;

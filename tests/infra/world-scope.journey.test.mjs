@@ -17,7 +17,13 @@ import { root } from "../../scripts/ci/evidence.mjs";
 import { stateKeys } from "../../scripts/ci/state-store.mjs";
 import { commitNames } from "../../scripts/infra-retire.mjs";
 import { main as infraState } from "../../scripts/infra-state.mjs";
-import { readWorld, readWorldEnvironment, worldSlug } from "../../scripts/world/repository.mjs";
+import {
+  readWorld,
+  readWorldEnvironment,
+  resourcePrefix,
+  worldIdOf,
+  worldSlug,
+} from "../../scripts/world/repository.mjs";
 
 const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
 const mainTf = await readFile(path.join(root, "infra/opentofu/main.tf"), "utf8");
@@ -40,13 +46,14 @@ async function worldRepository(id) {
   });
   for (const file of ["deploy/environments/staging.json", "deploy/wrangler/staging.json"]) {
     const text = await readFile(path.join(dir, file), "utf8");
-    await writeFile(
-      path.join(dir, file),
+    // Outside the checkout the file names no `main`; the deploy sets it to Clockgrove's entry.
+    const { main: _main, ...json } = JSON.parse(
       text.replaceAll(
-        "clockgrove-clockgrove-test-world-staging-",
-        `clockgrove-${worldSlug(id)}-staging-`,
+        "clockgrove-clockgrove-test-world--staging--",
+        resourcePrefix(worldSlug(id), "staging"),
       ),
     );
+    await writeFile(path.join(dir, file), JSON.stringify(json));
   }
   await writeFile(path.join(dir, "manifest.json"), JSON.stringify({ id, version: "1.0.0" }));
   await writeFile(path.join(dir, "CLOCKGROVE_COMMIT"), `${head}\n`);
@@ -68,11 +75,101 @@ async function ownedNames(world) {
 }
 
 describe("world slug", () => {
-  it("derives the slug from the manifest id and refuses an id it would not identify", () => {
+  // Ids the pack SDK accepts (packages/world-pack-sdk/src/validation/shape.ts, IDENTITY) that a
+  // `.`-to-`-` mapping would merge.
+  const ids = [
+    "clockgrove.test-world",
+    "clockgrove-test.world",
+    "clockgrove.test.world",
+    "acme.blue-sea",
+    "acme.blue.sea",
+    "acme-blue.sea",
+    "acme.red--fox",
+    "acme.red-.fox",
+    "acme-.red-fox",
+    "acme.0x",
+    "acme.x0",
+    "a0.b",
+    "a.0b",
+    "acme.harbour",
+    "acme.harbour-blue",
+  ];
+
+  it("keeps a plain id's words and is one-to-one with every id the pack SDK accepts", () => {
     expect(worldSlug("clockgrove.test-world")).toBe("clockgrove-test-world");
-    expect(worldSlug("harbour_world")).toBe("harbour-world");
-    for (const id of ["Clockgrove.World", "a..b", "1world", "a/b", "world-", "", undefined])
-      expect(() => worldSlug(id)).toThrow(/no world id a deploy can name/u);
+    expect(worldSlug("harbour.world")).toBe("harbour-world");
+    expect(worldSlug("acme.blue-sea")).toBe("acme-blue-sea");
+    expect(worldSlug("acme.blue.sea")).toBe("0acme-blue-sea");
+    expect(worldSlug("acme.red--fox")).toBe("0acme-red0x0xfox");
+    const slugs = ids.map(worldSlug);
+    expect(new Set(slugs).size).toBe(ids.length);
+    for (const [index, slug] of slugs.entries()) {
+      expect(worldIdOf(slug)).toBe(ids[index]);
+      expect(slug).toMatch(/^[a-z0-9]+(?:-[a-z0-9]+)*$/u);
+    }
+  });
+
+  it("refuses an id the pack SDK refuses, without quoting it", () => {
+    for (const id of [
+      "Clockgrove.World",
+      "a..b",
+      "1world.x",
+      "a/b",
+      "world",
+      "harbour_world",
+      "",
+      undefined,
+    ])
+      expect(() => worldSlug(id)).toThrow(
+        /^manifest\.json's id is not a world id the pack SDK accepts; its value is withheld$/u,
+      );
+  });
+});
+
+describe("a world's manifest metadata", () => {
+  it("is screened before any message or report names it, and never quoted", async () => {
+    // A credential-shaped value the pack SDK's id shape admits, built at run time.
+    const pasted = ["sk", "proj", "abcdefghijklmnopqrstuvwx"].join("-");
+    const dir = await mkdtemp(path.join(os.tmpdir(), "clockgrove-scope-"));
+    temporaries.push(dir);
+    await writeFile(path.join(dir, "CLOCKGROVE_COMMIT"), `${"0".repeat(40)}\n`);
+    for (const manifest of [
+      { id: `acme.${pasted}`, version: "1.0.0" },
+      { id: "acme.world", version: pasted },
+      { id: "acme.world", version: 1 },
+    ]) {
+      await writeFile(path.join(dir, "manifest.json"), JSON.stringify(manifest));
+      const error = await readWorld(dir).then(
+        () => undefined,
+        (caught) => caught,
+      );
+      expect(error?.message).toMatch(/^manifest\.json's (?:id|version)/u);
+      expect(error.message).not.toContain(pasted);
+    }
+  });
+});
+
+describe("the (world, environment) boundary", () => {
+  it("gives two pairs that would read alike disjoint prefixes, neither beginning the other", () => {
+    const pairs = [
+      ["acme.harbour", "blue-staging"],
+      ["acme.harbour-blue", "staging"],
+      ["acme.harbour", "blue"],
+      ["acme.harbour-blue-staging", "x"],
+      ["acme.blue-sea", "staging"],
+      ["acme.blue.sea", "staging"],
+    ];
+    const prefixes = pairs.map(([id, environment]) => resourcePrefix(worldSlug(id), environment));
+    expect(prefixes[0]).toBe("clockgrove-acme-harbour--blue-staging--");
+    expect(prefixes[1]).toBe("clockgrove-acme-harbour-blue--staging--");
+    for (const [i, one] of prefixes.entries())
+      for (const [j, other] of prefixes.entries())
+        if (i !== j) expect([one, other, other.startsWith(one)]).toEqual([one, other, false]);
+  });
+
+  it("refuses a world environment name holding `--` or ending in `-`", async () => {
+    for (const name of ["blue--staging", "staging-"])
+      await expect(readWorldEnvironment(a, name)).rejects.toThrow(/no world environment name/u);
   });
 });
 
@@ -89,8 +186,8 @@ describe("two worlds with one environment name in one account and bucket", () =>
         expect(other.startsWith(key)).toBe(false);
       }
     const [namesA, namesB] = await Promise.all([ownedNames(a), ownedNames(b)]);
-    expect(namesA).toContain("clockgrove-clockgrove-test-world-staging-rate-limit");
-    expect(namesB).toContain("clockgrove-harbour-world-staging-runtime");
+    expect(namesA).toContain("clockgrove-clockgrove-test-world--staging--rate-limit");
+    expect(namesB).toContain("clockgrove-harbour-world--staging--runtime");
     expect(namesA.filter((name) => namesB.includes(name))).toEqual([]);
     for (const name of [...namesA, ...namesB])
       expect([name, name.length <= nameLimit]).toEqual([name, true]);
@@ -102,8 +199,63 @@ describe("two worlds with one environment name in one account and bucket", () =>
     const result = worldEnvironmentSchema("harbour-world").safeParse(config);
     expect(result.success).toBe(false);
     expect(JSON.stringify(result.error?.issues)).toMatch(
-      /canonical environment prefix clockgrove-harbour-world-staging-/u,
+      /canonical environment prefix clockgrove-harbour-world--staging--/u,
     );
+  });
+
+  it("holds every resource name to the prefix: the region literal is the database region's alone", async () => {
+    const { config } = await readWorldEnvironment(a, "staging");
+    const schema = worldEnvironmentSchema("clockgrove-test-world");
+    for (const change of [
+      (manifest) => {
+        manifest.resources.worker = "aws-us-west-2";
+      },
+      (manifest) => {
+        manifest.resources.buckets.assets = "aws-us-west-2";
+      },
+      (manifest) => {
+        manifest.resources.database.project = "clockgrove_runtime";
+      },
+    ]) {
+      const manifest = structuredClone(config);
+      change(manifest);
+      const result = schema.safeParse(manifest);
+      expect(result.success).toBe(false);
+      expect(JSON.stringify(result.error?.issues)).toMatch(/canonical environment prefix/u);
+    }
+  });
+
+  it("refuses a Wrangler file whose Worker, binding or workflow is not the environment's", async () => {
+    const file = path.join(a.directory, "deploy/wrangler/staging.json");
+    const original = await readFile(file, "utf8");
+    const other = resourcePrefix(b.slug, "staging");
+    try {
+      for (const change of [
+        (wrangler) => {
+          wrangler.name = `${other}runtime`;
+        },
+        (wrangler) => {
+          wrangler.workflows[0].name = `${other}provisioning`;
+        },
+        (wrangler) => {
+          wrangler.r2_buckets[0].bucket_name = `${other}artifacts`;
+        },
+        (wrangler) => {
+          wrangler.queues.producers[0].queue = `${other}reactions`;
+        },
+        (wrangler) => {
+          wrangler.workflows[0].name = `${wrangler.workflows[0].name}-${"x".repeat(20)}`;
+        },
+      ]) {
+        const wrangler = JSON.parse(original);
+        change(wrangler);
+        await writeFile(file, JSON.stringify(wrangler));
+        await expect(readWorldEnvironment(a, "staging")).rejects.toThrow();
+      }
+    } finally {
+      await writeFile(file, original);
+    }
+    await expect(readWorldEnvironment(a, "staging")).resolves.toBeTruthy();
   });
 
   it("refuses an over-long (world, environment) pair with the limit named, never truncating", async () => {
@@ -112,9 +264,9 @@ describe("two worlds with one environment name in one account and bucket", () =>
       "utf8",
     );
     const world = "a".repeat(40);
-    const prefix = `clockgrove-${world}-staging-`;
+    const prefix = resourcePrefix(world, "staging");
     const manifest = JSON.parse(
-      staging.replaceAll("clockgrove-clockgrove-test-world-staging-", prefix),
+      staging.replaceAll("clockgrove-clockgrove-test-world--staging--", prefix),
     );
     const result = worldEnvironmentSchema(world).safeParse(manifest);
     expect(result.success).toBe(false);

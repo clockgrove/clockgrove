@@ -19,7 +19,7 @@ variable "environment" {
   default = "local"
   validation {
     # `local` and `ci` are Clockgrove's; any other name is a world repository's environment.
-    condition     = contains(["local", "ci"], var.environment) || can(regex("^[a-z][a-z0-9-]{0,30}$", var.environment))
+    condition     = contains(["local", "ci"], var.environment) || (length(var.environment) <= 31 && can(regex("^[a-z][a-z0-9]*(-[a-z0-9]+)*$", var.environment)))
     error_message = "Use local, ci or a world environment name."
   }
 }
@@ -28,13 +28,15 @@ variable "world" {
   default = ""
   validation {
     # The world's slug (scripts/world/repository.mjs); empty for Clockgrove's local and ci.
-    condition     = var.world == "" || can(regex("^[a-z][a-z0-9]*(-[a-z0-9]+)*$", var.world))
+    condition     = var.world == "" || can(regex("^[a-z0-9]+(-[a-z0-9]+)*$", var.world))
     error_message = "Use the world's slug."
   }
 }
 locals {
-  # Unique to the (world, environment) pair, as infra/environment-schema.ts checks every declared name.
-  prefix = var.world == "" ? "clockgrove-${var.environment}" : "clockgrove-${var.world}-${var.environment}"
+  # Unique to the (world, environment) pair, as infra/environment-schema.ts checks every declared name:
+  # `--` closes the slug and the environment name, which hold none, so no pair's names begin another's.
+  # Each derived name is "${local.prefix}-<suffix>".
+  prefix = var.world == "" ? "clockgrove-${var.environment}" : "clockgrove-${var.world}--${var.environment}-"
   config = jsondecode(file("${path.module}/../environments/${var.environment}.json"))
   cloud  = !contains(["local", "ci"], var.environment)
   count  = local.cloud ? 1 : 0

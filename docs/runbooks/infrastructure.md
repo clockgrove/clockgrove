@@ -28,8 +28,8 @@ The deploy adds the `HYPERDRIVE` binding at publication; the backups bucket stay
 | Environment | Operation |
 | --- | --- |
 | `local`, `ci` | Local Wrangler, isolated PostgreSQL and fixture models; no cloud resources or secrets. |
-| `development` | `clockgrove-clockgrove-test-world-development-*` resources; deploys qualified main commits. |
-| `staging` | `clockgrove-clockgrove-test-world-staging-*` resources; the validation deployment of release candidates. |
+| `development` | `clockgrove-clockgrove-test-world--development--*` resources; deploys qualified main commits. |
+| `staging` | `clockgrove-clockgrove-test-world--staging--*` resources; the validation deployment of release candidates. |
 
 Clockgrove has no production deployment. A world's production environment belongs to that world's own deployment.
 
@@ -134,7 +134,7 @@ The deploy prints the cause, never secrets:
 
 ### Moving a deployment to the Clockgrove names
 
-Resources are named `clockgrove-<world>-<environment>-<resource>` (`<world>`: the manifest `id`, `.` and `_` as `-`), so worlds sharing an account never share a name. Names over 63 characters are refused, never truncated. A rename cannot happen in place: the plan review refuses replacing queues, buckets, Hyperdrive and the Neon database, which carry `prevent_destroy`; a zone holds one ruleset per phase; a renamed Worker is a new Worker. So a rename retires the old deployment and deploys fresh. The old names are in the last-deployed commit's files.
+Resources are named `clockgrove-<world>--<environment>--<resource>`, `<world>` being the slug of the manifest `id` (`scripts/world/repository.mjs`), so no two pairs share a name. Names over 63 characters are refused. A rename cannot happen in place: the plan review refuses replacing queues, buckets, Hyperdrive and the Neon database, which carry `prevent_destroy`; a zone holds one ruleset per phase; a renamed Worker is a new Worker. So a rename retires the old deployment and deploys fresh. The old names are in the last-deployed commit's files.
 
 **What it loses:** Durable Objects and Workflows; queued messages; uncopied R2 objects; the Neon database and its restore window; metrics history; generated passwords, Turnstile keys and the Access token; hand-set Worker secrets; availability from step 3 to step 6. The state bucket, GitHub environment, secrets and variables are kept.
 

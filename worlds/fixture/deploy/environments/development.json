@@ -1,35 +1,35 @@
 {
   "environment": "development",
   "resources": {
-    "worker": "clockgrove-clockgrove-test-world-development-runtime",
+    "worker": "clockgrove-clockgrove-test-world--development--runtime",
     "queues": {
       "worldReactions": {
-        "name": "clockgrove-clockgrove-test-world-development-reactions",
-        "deadLetter": "clockgrove-clockgrove-test-world-development-reactions-dlq"
+        "name": "clockgrove-clockgrove-test-world--development--reactions",
+        "deadLetter": "clockgrove-clockgrove-test-world--development--reactions-dlq"
       },
       "cognitiveIndexing": {
-        "name": "clockgrove-clockgrove-test-world-development-indexing",
-        "deadLetter": "clockgrove-clockgrove-test-world-development-indexing-dlq"
+        "name": "clockgrove-clockgrove-test-world--development--indexing",
+        "deadLetter": "clockgrove-clockgrove-test-world--development--indexing-dlq"
       },
       "externalEffects": {
-        "name": "clockgrove-clockgrove-test-world-development-effects",
-        "deadLetter": "clockgrove-clockgrove-test-world-development-effects-dlq"
+        "name": "clockgrove-clockgrove-test-world--development--effects",
+        "deadLetter": "clockgrove-clockgrove-test-world--development--effects-dlq"
       }
     },
     "buckets": {
-      "artifacts": "clockgrove-clockgrove-test-world-development-artifacts",
-      "assets": "clockgrove-clockgrove-test-world-development-assets",
-      "backups": "clockgrove-clockgrove-test-world-development-backups"
+      "artifacts": "clockgrove-clockgrove-test-world--development--artifacts",
+      "assets": "clockgrove-clockgrove-test-world--development--assets",
+      "backups": "clockgrove-clockgrove-test-world--development--backups"
     },
-    "hyperdrive": "clockgrove-clockgrove-test-world-development-postgres",
-    "analytics": "clockgrove-clockgrove-test-world-development-metrics",
-    "aiGateway": "clockgrove-clockgrove-test-world-development-models",
-    "serviceToken": "clockgrove-clockgrove-test-world-development-operations",
-    "turnstile": "clockgrove-clockgrove-test-world-development-public",
+    "hyperdrive": "clockgrove-clockgrove-test-world--development--postgres",
+    "analytics": "clockgrove-clockgrove-test-world--development--metrics",
+    "aiGateway": "clockgrove-clockgrove-test-world--development--models",
+    "serviceToken": "clockgrove-clockgrove-test-world--development--operations",
+    "turnstile": "clockgrove-clockgrove-test-world--development--public",
     "database": {
-      "project": "clockgrove-clockgrove-test-world-development-postgres",
-      "branch": "clockgrove-clockgrove-test-world-development-main",
-      "database": "clockgrove-clockgrove-test-world-development-world",
+      "project": "clockgrove-clockgrove-test-world--development--postgres",
+      "branch": "clockgrove-clockgrove-test-world--development--main",
+      "database": "clockgrove-clockgrove-test-world--development--world",
       "roles": {
         "migrations": "clockgrove_migrator",
         "runtime": "clockgrove_runtime",

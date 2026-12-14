@@ -174,7 +174,7 @@ describe("infrastructure validator", () => {
     // The environment-only prefix is no longer the world's: two worlds would share it.
     legacy.resources.worker = `clockgrove-${base.environment}-runtime`;
     expect(() => fixtureSchema.parse(legacy)).toThrow(
-      /canonical environment prefix clockgrove-clockgrove-test-world-development-/u,
+      /canonical environment prefix clockgrove-clockgrove-test-world--development--/u,
     );
     expect(() =>
       fixtureSchema.parse({

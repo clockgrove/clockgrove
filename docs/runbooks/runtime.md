@@ -614,7 +614,7 @@ shipping is out of scope.
 
 `RuntimeMetrics` (`packages/application/src/metrics.ts`) uses `analyticsEngineMetrics`
 (`cloudflare-metrics.ts`) for the Workers Analytics Engine `METRICS` binding
-(`clockgrove-<world>-<environment>-metrics`). Local runs/tests use `NO_METRICS` or `InMemoryRuntimeMetrics`.
+(`clockgrove-<world>--<environment>--metrics`). Local runs/tests use `NO_METRICS` or `InMemoryRuntimeMetrics`.
 Points contain blobs `[name, tenantId, worldId, label]`, doubles `[value, count]`, index `tenantId`.
 `RUNTIME_METRIC_LABELS` declares names and closed label sets; count 0 means none.
 

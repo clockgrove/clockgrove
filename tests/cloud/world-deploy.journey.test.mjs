@@ -21,16 +21,17 @@ const temporaries = [];
 afterAll(() => Promise.all(temporaries.map((dir) => rm(dir, { recursive: true, force: true }))));
 
 // The (world, environment) pair prefixes every name: world `scratch.harbour`, environment `production`.
-const name = (suffix) => `clockgrove-scratch-harbour-production-${suffix}`;
+const prefix = "clockgrove-scratch-harbour--production--";
+const name = (suffix) => `${prefix}${suffix}`;
 const queue = (base) => ({ name: name(base), deadLetter: name(`${base}-dlq`) });
 const production = {
   environment: "production",
   resources: {
     worker: name("runtime"),
     queues: {
-      worldReactions: queue("world-reactions"),
-      cognitiveIndexing: queue("cognitive-indexing"),
-      externalEffects: queue("external-effects"),
+      worldReactions: queue("reactions"),
+      cognitiveIndexing: queue("indexing"),
+      externalEffects: queue("effects"),
     },
     buckets: { artifacts: name("artifacts"), assets: name("assets"), backups: name("backups") },
     hyperdrive: name("postgres"),
@@ -137,6 +138,31 @@ const scratchManifest = {
   expectedSeedProjectionHash: "6e72d96a971ec05700c4f1d64d6c4dc06328d69cd0a983eb474288204be133d8",
 };
 
+// The world's Wrangler file: the fixture world's staging bindings under this pair's names and
+// production's variables, naming no `main` (the deploy sets Clockgrove's entry).
+async function scratchWrangler() {
+  const fixture = await readFile(
+    path.join(root, "worlds/fixture/deploy/wrangler/staging.json"),
+    "utf8",
+  );
+  const { main: _main, ...wrangler } = JSON.parse(
+    fixture.replaceAll("clockgrove-clockgrove-test-world--staging--", prefix),
+  );
+  const { authentication } = production;
+  return {
+    ...wrangler,
+    compatibility_date: production.compatibilityDate,
+    vars: {
+      ...wrangler.vars,
+      RUNTIME_ORIGIN: `https://${production.domains.runtime}`,
+      PROVIDER_ENVIRONMENT: authentication.providerEnvironment,
+      TRUSTED_ISSUERS: JSON.stringify(authentication.trustedIssuers),
+      CLIENT_ORIGINS: JSON.stringify(authentication.clientOrigins),
+      SAFETY_RULES: JSON.stringify(authentication.safetyRules),
+    },
+  };
+}
+
 async function scratchWorld(pin) {
   const dir = await mkdtemp(path.join(os.tmpdir(), "clockgrove-scratch-world-"));
   temporaries.push(dir);
@@ -149,7 +175,7 @@ async function scratchWorld(pin) {
   await writeFile(path.join(dir, "CLOCKGROVE_COMMIT"), `${pin}\n`);
   await write("deploy/environments/production.json", production);
   await write("deploy/environments/production.secrets.json", secrets);
-  await write("deploy/wrangler/production.json", { name: name("runtime") });
+  await write("deploy/wrangler/production.json", await scratchWrangler());
   return dir;
 }
 

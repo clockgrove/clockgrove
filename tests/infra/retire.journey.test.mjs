@@ -34,6 +34,9 @@ const env = {
 let repository;
 let oldCommit;
 let otherAccountCommit;
+let otherWorldCommit;
+// The world identity a commit's manifest holds; retire reads only its id.
+const manifestOf = (id) => JSON.stringify({ id, version: "1.0.0" });
 
 // A repository whose commits hold today's fixture-world staging environment and infra/ under the old
 // names, then another account.
@@ -48,7 +51,7 @@ beforeAll(async () => {
   const old = (file) =>
     readFile(path.join(root, file), "utf8").then((text) =>
       text
-        .replaceAll("clockgrove-clockgrove-test-world-staging-", "rw-staging-")
+        .replaceAll("clockgrove-clockgrove-test-world--staging--", "rw-staging-")
         .replaceAll('"${local.prefix}-', '"rw-${var.environment}-'),
     );
   for (const directory of [
@@ -63,6 +66,10 @@ beforeAll(async () => {
     "infra/opentofu/main.tf",
   ])
     await writeFile(path.join(repository, file), await old(file));
+  await writeFile(
+    path.join(repository, "worlds/fixture/manifest.json"),
+    manifestOf(fixtureWorld.id),
+  );
   git("add", ".");
   git("commit", "-qm", "old names");
   oldCommit = git("rev-parse", "HEAD");
@@ -70,6 +77,13 @@ beforeAll(async () => {
   await writeFile(manifest, (await readFile(manifest, "utf8")).replace(account, "1".repeat(32)));
   git("commit", "-qam", "another account");
   otherAccountCommit = git("rev-parse", "HEAD");
+  git("reset", "-q", "--hard", oldCommit);
+  await writeFile(
+    path.join(repository, "worlds/fixture/manifest.json"),
+    manifestOf("harbour.world"),
+  );
+  git("commit", "-qam", "another world");
+  otherWorldCommit = git("rev-parse", "HEAD");
 });
 afterAll(() => rm(repository, { recursive: true, force: true }));
 
@@ -310,6 +324,7 @@ it("retires an external world's commit from its own repository and its Clockgrov
             }),
       );
     await writeFile(at("CLOCKGROVE_COMMIT"), `${oldCommit}\n`);
+    await writeFile(at("manifest.json"), manifestOf("clockgrove.test-world"));
     git("add", ".");
     git("commit", "-qm", "deployed");
     const worldCommit = git("rev-parse", "HEAD");
@@ -382,6 +397,28 @@ it("refuses another account, an unknown environment, a held lock and a running d
   expect(world.changes).toEqual([]);
 });
 
+it("refuses a commit of another world before any request", async () => {
+  const world = fakeWorld();
+  for (const remove of [false, true])
+    await expect(retireWith(world, otherWorldCommit, remove)).rejects.toThrow(
+      `commit ${otherWorldCommit} deploys another world than clockgrove.test-world; refused`,
+    );
+  expect(world.requests).toBe(0);
+  expect(world.changes).toEqual([]);
+});
+
+it("deletes nothing when this pair's state does not hold the commit's deployment", async () => {
+  const world = fakeWorld();
+  // The pair's state is empty: the commit's Worker and buckets may be another world's.
+  world.tofu.clear();
+  for (const remove of [false, true])
+    await expect(retireWith(world, oldCommit, remove)).rejects.toThrow(
+      `the state of clockgrove-test-world/staging holds no bucket rw-staging-artifacts, rw-staging-assets, rw-staging-backups of commit ${oldCommit}; it did not deploy this world's staging; refused`,
+    );
+  expect(world.changes).toEqual([]);
+  expect([...world.scripts]).toContain("rw-staging-runtime");
+});
+
 it("refuses a destroy plan of another deployment than the commit's", async () => {
   const world = fakeWorld();
   // The state now holds the deployment under the clockgrove- names, made after the old one retired.
@@ -389,11 +426,11 @@ it("refuses a destroy plan of another deployment than the commit's", async () =>
   for (const [address, [kind, name]] of world.tofu)
     world.tofu.set(address, [
       kind,
-      name.replace("rw-staging-", "clockgrove-clockgrove-test-world-staging-"),
+      name.replace("rw-staging-", "clockgrove-clockgrove-test-world--staging--"),
     ]);
   for (const remove of [false, true])
     await expect(retireWith(world, oldCommit, remove)).rejects.toThrow(
-      `the destroy plan would delete cloudflare_queue.runtime["worldReactions"] named clockgrove-clockgrove-test-world-staging-reactions, which commit ${oldCommit} did not deploy`,
+      `the destroy plan would delete cloudflare_queue.runtime["worldReactions"] named clockgrove-clockgrove-test-world--staging--reactions, which commit ${oldCommit} did not deploy`,
     );
   expect(world.changes).toEqual([]);
   expect(world.tofu.size).toBe(8);

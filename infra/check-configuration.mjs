@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import {
   readWorld,
@@ -9,6 +10,8 @@ import {
   worldEnvironments,
 } from "../scripts/world/repository.mjs";
 import { environmentSchema, nameLimit, resourcePrefix, secretSchema } from "./environment-schema.ts";
+
+const rootDirectory = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
 
 export async function readJson(root, relative) {
   return JSON.parse(await readFile(path.join(root, relative), "utf8"));
@@ -132,6 +135,39 @@ export function verifyWrangler(config, manifest, surface, root, configPath) {
   }
 }
 
+// Workflows are named per account like the declared resources, so they carry the same
+// (world, environment) prefix and limit.
+function verifyWorkflowNames(wrangler, prefix, configPath) {
+  for (const { name } of wrangler.workflows ?? []) {
+    assert(
+      typeof name === "string" && name.startsWith(prefix),
+      `${configPath}: each workflow name must start with ${prefix}`,
+    );
+    assert(
+      name.length <= nameLimit,
+      `${configPath}: workflow ${name} is longer than ${nameLimit} characters, Cloudflare's name limit`,
+    );
+  }
+}
+
+const runtimeEntry = (root) => path.join(root, "apps/runtime/src/cloudflare-entry.ts");
+
+// One world environment's Wrangler file against its validated manifest and the runtime entry: the
+// Worker, every binding and every workflow are the environment's own, before a deploy publishes
+// them or a retire deletes them. A world outside the checkout cannot point at Clockgrove's entry;
+// the deploy sets `main` to it, so its file is checked as if it did, and so is one that names none.
+export async function checkWorldWrangler(world, manifest, wrangler, file, root = rootDirectory) {
+  const surface = deploymentSurface(await readFile(runtimeEntry(root), "utf8"));
+  const configPath = path.relative(root, path.join(world.directory, file));
+  const outside = configPath.startsWith("..") || path.isAbsolute(configPath);
+  const checked =
+    wrangler.main === undefined || outside
+      ? { ...wrangler, main: path.relative(path.dirname(path.join(root, configPath)), runtimeEntry(root)) }
+      : wrangler;
+  verifyWrangler(checked, manifest, surface, root, configPath);
+  verifyWorkflowNames(wrangler, resourcePrefix(world.slug, manifest.environment), configPath);
+}
+
 // The zone's rate-limiting rule for an environment, as OpenTofu must choose it from the manifest's
 // zone plan. Cloudflare Free allows only the Path field and 10-second periods and timeouts
 // (https://developers.cloudflare.com/waf/rate-limiting-rules/#availability); Pro and up also allow
@@ -227,19 +263,11 @@ export async function checkInfrastructure(root, worldDirectory = path.join(root,
       reservedEnvironments.includes(environment) ? {} : requiredSecrets,
     );
     verifyWrangler(wrangler, manifest, surface, root, configPath);
-    // Workflows are named per account like the declared resources, so they carry the same
-    // (world, environment) prefix and limit.
-    const prefix = resourcePrefix(
-      reservedEnvironments.includes(environment) ? undefined : world.slug,
-      environment,
+    verifyWorkflowNames(
+      wrangler,
+      resourcePrefix(reservedEnvironments.includes(environment) ? undefined : world.slug, environment),
+      configPath,
     );
-    for (const { name } of wrangler.workflows ?? []) {
-      assert(name.startsWith(prefix), `${configPath}: workflow ${name} must start with ${prefix}`);
-      assert(
-        name.length <= nameLimit,
-        `${configPath}: workflow ${name} is longer than ${nameLimit} characters, Cloudflare's name limit`,
-      );
-    }
     allQueues.push(
       ...Object.values(manifest.resources.queues).flatMap(({ name, deadLetter }) => [
         name,
