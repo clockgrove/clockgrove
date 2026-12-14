@@ -7,11 +7,12 @@ import {
 import {
   createWorldState,
   DomainValidationError,
+  decodeWorldScenario,
   personalitySchema,
   replayWorldEvents,
   type WorldEvent,
 } from "@clockgrove/domain";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   createWorldSchedules,
   DEFAULT_BELIEF_POLICY,
@@ -29,7 +30,7 @@ import {
   type WorldKernelInput,
   type WorldPerceptionPolicy,
 } from "../src/index.js";
-import { food, shelter, utilityWorld, WITH } from "./decisions.scenario.js";
+import { food, shelter, utilitySample, utilityWorld, WITH } from "./decisions.scenario.js";
 import { movementInput, mover, spatialFixture, startPayload, toPose } from "./spatial.scenario.js";
 
 const speaker = "elder";
@@ -1036,6 +1037,33 @@ describe("Teaching choice through the public simulation owner", () => {
 });
 
 describe("Deadline promises through ordinary world commands", () => {
+  it("round-trips a pending promise through JSON world input", () => {
+    const sample = utilitySample(
+      WITH({
+        actors: [
+          [speaker, null],
+          [learner, null],
+        ],
+      }),
+    );
+    const pending = {
+      promiseId: "json-promise",
+      promisorId: speaker,
+      recipientId: learner,
+      text: "Meet at the porch",
+      createdAt: "0",
+      deadline: "1000",
+    };
+    sample.initialState.promises = [pending];
+    const decoded = decodeWorldScenario(JSON.parse(JSON.stringify(sample)), "a".repeat(64));
+    expect(decoded.initialState.promises).toEqual([{ ...pending, createdAt: 0n, deadline: 1000n }]);
+    sample.initialState = JSON.parse(
+      JSON.stringify(decoded.initialState, (_key, value) =>
+        typeof value === "bigint" ? value.toString() : value,
+      ),
+    );
+    expect(decodeWorldScenario(sample, "a".repeat(64)).initialState).toEqual(decoded.initialState);
+  });
   it("admits pending promises only between creation and deadline, including equality", async () => {
     const initial = (await fixture()).partition.state;
     const pending = {
@@ -1190,7 +1218,25 @@ describe("Deadline promises through ordinary world commands", () => {
       }
       throw new Error("promise continuation did not finish");
     };
-    const full = run(4096);
+    const originalKeys = Object.keys;
+    let promiseValidations = 0;
+    const keys = vi.spyOn(Object, "keys").mockImplementation((value) => {
+      if (
+        value !== null &&
+        typeof value === "object" &&
+        "promiseId" in value &&
+        "deadline" in value
+      )
+        promiseValidations++;
+      return originalKeys(value);
+    });
+    let full: ReturnType<typeof run>;
+    try {
+      full = run(4096);
+    } finally {
+      keys.mockRestore();
+    }
+    expect(promiseValidations).toBeLessThanOrEqual(expiredIds.length);
     const bounded = run(12);
     expect(bounded.calls).toBeGreaterThan(1);
     expect(bounded.journal).toEqual(full.journal);

@@ -227,9 +227,24 @@ export function decodeWorldScenario(input: unknown, contentHash: string): WorldS
   if (raw.confrontations !== undefined) validateConfrontationState(raw.confrontations);
   if (raw.confrontationMemories !== undefined)
     validateConfrontationMemories(raw.confrontationMemories);
-  if (raw.promises !== undefined) validateWorldPromises(raw.promises);
+  const promises =
+    raw.promises === undefined
+      ? undefined
+      : list(raw.promises, "initialState.promises", (input, at) => {
+          const entry = object(
+            input,
+            ["promiseId", "promisorId", "recipientId", "text", "createdAt", "deadline"],
+            at,
+          );
+          return {
+            ...entry,
+            createdAt: decimal(entry.createdAt, `${at}.createdAt`) as SimTimeMs,
+            deadline: decimal(entry.deadline, `${at}.deadline`) as SimTimeMs,
+          };
+        });
+  if (promises !== undefined) validateWorldPromises(promises);
   const initialState: WorldState = {
-    ...(raw.promises === undefined ? {} : { promises: raw.promises }),
+    ...(promises === undefined ? {} : { promises }),
     ...(raw.confrontations === undefined ? {} : { confrontations: raw.confrontations }),
     ...(raw.confrontationMemories === undefined
       ? {}

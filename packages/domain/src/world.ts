@@ -98,7 +98,12 @@ import {
   validateLifecycleState,
 } from "./lifecycle/lifecycle.js";
 import { isSealedLifecycleLineage, sealLifecycleLineage } from "./lifecycle/sealed-lineage.js";
-import { type PromiseEventData, validateWorldPromises, type WorldPromise } from "./promises.js";
+import {
+  type PromiseEventData,
+  validateWorldPromise,
+  validateWorldPromises,
+  type WorldPromise,
+} from "./promises.js";
 import type { PurchaseEventData } from "./purchase.js";
 import type { RandomDrawMetadata } from "./random.js";
 import { type AnchorGraph, parseAnchorGraph } from "./spatial/anchors.js";
@@ -596,6 +601,7 @@ const validatedSpatial = new WeakMap<
   object,
   { readonly regions: WorldState["spatialRegions"]; readonly graphs: WorldState["anchorGraphs"] }
 >();
+const validatedPromises = new WeakSet<object>();
 const validatedParts = new WeakMap<object, WeakSet<object>>();
 
 function ownCanonicalCollection<K extends "spatialFrames" | "spatialRegions" | "anchorGraphs">(
@@ -628,7 +634,21 @@ export function validateWorldState(state: WorldState): void {
   }
   requireTime(state.simulationTime, "state.simulationTime");
   requireBasisPoints(state.weather.rainIntensity, "state.weather.rainIntensity");
-  if (Object.hasOwn(state, "promises")) validateWorldPromises(state.promises, state.simulationTime);
+  if (Object.hasOwn(state, "promises")) {
+    if (!Array.isArray(state.promises)) validateWorldPromises(state.promises);
+    const ids = new Set<string>();
+    for (const [index, promise] of state.promises!.entries()) {
+      if (!validatedPromises.has(promise)) {
+        validateWorldPromise(promise, index);
+        if (ownedFrozenValues.has(promise)) validatedPromises.add(promise);
+      }
+      if (promise.createdAt > state.simulationTime || promise.deadline < state.simulationTime)
+        throw new DomainValidationError(`state.promises[${index}].deadline`, "invalid promise");
+      if (ids.has(promise.promiseId))
+        throw new DomainValidationError(`state.promises[${index}].promiseId`, "invalid promise");
+      ids.add(promise.promiseId);
+    }
+  }
   if (Object.hasOwn(state, "confrontations")) validateConfrontationState(state.confrontations);
   if (Object.hasOwn(state, "confrontationMemories"))
     validateConfrontationMemories(state.confrontationMemories);
