@@ -259,8 +259,8 @@ it.skipIf(parent)(
   async () => {
     await withNativeWorldOwner(
       async (owner) => {
-        await owner.sql(`UPDATE clockgrove.world_memberships SET grants=grants || ARRAY['runtime:world-author','runtime:world-operate','runtime:world-inspect'],
-      privacy_ceiling=jsonb_set(privacy_ceiling,'{allowedCategories}',privacy_ceiling->'allowedCategories' || '["private_cognition","operator_evidence"]'::jsonb)
+        await owner.sql(`UPDATE clockgrove.world_memberships SET grants=ARRAY(SELECT DISTINCT unnest(grants || ARRAY['runtime:world-author','runtime:world-operate','runtime:world-inspect'])),
+      privacy_ceiling='{"version":1,"allowedCategories":["public_scene","private_cognition","operator_evidence"]}'
       WHERE principal_id='principal-runtime'`);
         const live = decodeOpaqueId(owner.scope.timelineId, "TimelineId");
         const cut = await forkFixtureWorld(owner, "settled-fork");
