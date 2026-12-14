@@ -389,7 +389,7 @@ export class PostgreSqlCausalInspector {
       if (!command) return view;
       const receipts = await withClientTransaction(this.client, { authorization }, async () => {
         const rows = await this.client.query(
-          `SELECT receipt FROM clockgrove.deliveries
+          `SELECT receipt,retry_count,last_retry_at FROM clockgrove.deliveries
          WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND space_id=$4
            AND ((request->'reason'->>'kind'='promise' AND request->'reason'->>'id'=$5)
              OR (request->'reason'->>'kind'='subscription' AND request->'reason'->>'id'=ANY($6::text[])))
@@ -404,9 +404,25 @@ export class PostgreSqlCausalInspector {
             64, // Match the activation journal page bound (postgres-activations.ts).
           ],
         );
-        return rows.rows.map((row) => (row as { receipt: DeliveryReceipt }).receipt);
+        return rows.rows.map((row) => ({
+          ...(row.receipt as DeliveryReceipt),
+          ...(Number(row.retry_count) === 0
+            ? {}
+            : {
+                deduplication: {
+                  disposition: "deduplicated" as const,
+                  count: Number(row.retry_count),
+                  lastEvaluatedAt: new Date(row.last_retry_at as string).toISOString(),
+                },
+              }),
+        }));
       });
-      const enriched = { ...command, deliveries: receipts };
+      if (receipts.length === 0) return view;
+      const enriched = {
+        ...command,
+        evidence: { ...command.evidence, deliveries: "operational" as const },
+        deliveries: receipts,
+      };
       return "receipt" in view ? enriched : { ...view, command: enriched };
     });
   }

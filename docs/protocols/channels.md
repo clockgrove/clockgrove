@@ -95,8 +95,8 @@ Checks on every request:
 | Proactive | Recipient consent per actor and world timeline, off by default, plus lifetime delivery units. |
 
 A request reserves delivery units before policy runs. Units bound this surface; they are not money.
-An exact retry reuses its reservation and outcome; a changed request under the same dedupe key is
-refused. Policy approves, delays for quiet hours, downgrades urgency or rejects (no consent, revoked
+Exact retries retain reservation and outcome; bounded counts and latest timestamps expose deduplication.
+Changed requests under the same dedupe key are refused. Policy approves, delays for quiet hours, downgrades urgency or rejects (no consent, revoked
 consent, exhausted budget).
 
 Quiet hours use the recipient's IANA timezone, including overnight ranges. Delay stores a pending

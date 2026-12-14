@@ -288,6 +288,11 @@ export class PostgreSqlGovernedDelivery implements GovernedDeliveryPort {
     if (existing.rows[0]) {
       const row = existing.rows[0] as Row;
       if (!row.matches) throw new DeliveryRefusedError("delivery_key_reused");
+      await this.client.query(
+        `UPDATE clockgrove.deliveries SET retry_count=LEAST(retry_count+1,9007199254740991),last_retry_at=$7
+         WHERE ${KEY} AND dedupe_key=$6`,
+        [...key(a, t), r.dedupeKey, this.instant().toISOString()],
+      );
       return { disposition: "deduplicated", receipt: row.receipt as DeliveryReceipt };
     }
     if (sink === "retired") throw new DeliveryRefusedError("delivery_target_invalid");

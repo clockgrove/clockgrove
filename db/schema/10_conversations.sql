@@ -205,6 +205,13 @@ CREATE FUNCTION clockgrove.guard_delivery_record() RETURNS trigger
     LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'clockgrove'
     AS $$ DECLARE units bigint; BEGIN
+  IF TG_OP='UPDATE' AND (NEW.retry_count,NEW.last_retry_at) IS DISTINCT FROM (OLD.retry_count,OLD.last_retry_at) THEN
+    IF (to_jsonb(NEW)-'retry_count'-'last_retry_at') IS DISTINCT FROM (to_jsonb(OLD)-'retry_count'-'last_retry_at')
+      OR NEW.retry_count<>LEAST(OLD.retry_count+1,9007199254740991)
+      OR NEW.last_retry_at IS NULL THEN
+      RAISE EXCEPTION 'retry evidence cannot change delivery decision'; END IF;
+    RETURN NEW;
+  END IF;
   IF TG_OP='UPDATE' AND (to_jsonb(NEW)-'receipt'-'status') IS DISTINCT FROM (to_jsonb(OLD)-'receipt'-'status') THEN
     RAISE EXCEPTION 'delivery request and reservation are immutable'; END IF;
   IF TG_OP='UPDATE' AND NOT (OLD.status='reserved' AND NEW.status IN ('approved','delayed','downgraded','rejected')
@@ -979,6 +986,10 @@ CREATE TABLE clockgrove.deliveries (
     request jsonb NOT NULL,
     receipt jsonb NOT NULL,
     status text NOT NULL,
+    -- Match the JavaScript-safe integer bound already used for reserved units.
+    retry_count bigint DEFAULT 0 NOT NULL CHECK (retry_count BETWEEN 0 AND 9007199254740991),
+    last_retry_at timestamp with time zone,
+    CONSTRAINT deliveries_retry_evidence CHECK ((retry_count=0) = (last_retry_at IS NULL)),
     CONSTRAINT deliveries_check CHECK (((((request ->> 'actorId'::text) = actor_id) AND ((request ->> 'sessionId'::text) = session_id) AND ((request ->> 'recipientPrincipalId'::text) = principal_id) AND ((request ->> 'dedupeKey'::text) = dedupe_key) AND ((request ->> 'contentArtifactId'::text) = content_artifact_id) AND ((request ->> 'privacyClass'::text) = privacy_class) AND (((request -> 'scope'::text) ->> 'tenantId'::text) = tenant_id) AND (((request -> 'scope'::text) ->> 'worldId'::text) = world_id) AND (((request -> 'scope'::text) ->> 'timelineId'::text) = timeline_id) AND (((request -> 'scope'::text) ->> 'spaceId'::text) = space_id) AND (((request -> 'budgetReservation'::text) ->> 'id'::text) = reservation_id) AND ((receipt -> 'request'::text) = request) AND ((receipt ->> 'status'::text) = status) AND (((receipt ->> 'reservedUnits'::text))::bigint = reserved_units)) IS TRUE)),
     CONSTRAINT deliveries_dedupe_key_check CHECK (((octet_length(dedupe_key) >= 1) AND (octet_length(dedupe_key) <= 1024))),
     CONSTRAINT deliveries_privacy_class_check CHECK ((privacy_class = 'conversation'::text)),
@@ -1532,7 +1543,7 @@ GRANT SELECT,INSERT ON TABLE clockgrove.conversation_turns TO clockgrove_runtime
 
 GRANT SELECT,INSERT ON TABLE clockgrove.deliveries TO clockgrove_runtime;
 
-GRANT UPDATE(receipt) ON TABLE clockgrove.deliveries TO clockgrove_runtime;
+GRANT UPDATE(receipt,retry_count,last_retry_at) ON TABLE clockgrove.deliveries TO clockgrove_runtime;
 
 GRANT UPDATE(status) ON TABLE clockgrove.deliveries TO clockgrove_runtime;
 

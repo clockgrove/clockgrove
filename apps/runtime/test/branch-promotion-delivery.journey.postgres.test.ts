@@ -143,7 +143,7 @@ it("keeps a private branch inbox inert while a fresh promoted live event wakes a
       FROM clockgrove.deliveries d JOIN clockgrove.delivery_sink_receipts s
           USING (tenant_id,world_id,timeline_id,actor_id,principal_id,dedupe_key)
       LEFT JOIN clockgrove.actor_activations a ON a.tenant_id=d.tenant_id AND a.world_id=d.world_id
-        AND a.timeline_id=d.timeline_id AND a.actor_id=d.actor_id AND a.activation_id=d.request->'reason'->>'id'
+        AND a.timeline_id=d.timeline_id AND a.actor_id=d.actor_id AND d.dedupe_key='activation:'||a.activation_id
       WHERE d.tenant_id=$1 AND d.world_id=$2 ORDER BY d.timeline_id,d.dedupe_key`,
         [scope.tenantId, scope.worldId],
       );
@@ -256,7 +256,7 @@ it("keeps a private branch inbox inert while a fresh promoted live event wakes a
             timeline_id: live,
             thread: "live-recipient",
             sink: "fake",
-            reason: { kind: "event" },
+            reason: { kind: "subscription", id: event },
             observer_event: event,
             causal_root: canonical[0]!.root,
           },
