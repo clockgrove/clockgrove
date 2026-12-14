@@ -174,6 +174,24 @@ export function workerSecrets(signingSecret, connections, issuerKeys, keyring) {
   };
 }
 
+/**
+ * The plain variables published with the Worker: the Wrangler file's own, with the runtime origin
+ * and authentication settings taken from the environment configuration.
+ * @param {{ domains: { runtime: string }, authentication: { providerEnvironment: string, trustedIssuers: unknown, clientOrigins: unknown, safetyRules: unknown } }} config
+ * @param {Record<string, string> | undefined} vars the Wrangler file's `vars`
+ * @returns {Record<string, string>}
+ */
+export function workerVariables(config, vars) {
+  return {
+    ...vars,
+    RUNTIME_ORIGIN: `https://${config.domains.runtime}`,
+    PROVIDER_ENVIRONMENT: config.authentication.providerEnvironment,
+    TRUSTED_ISSUERS: JSON.stringify(config.authentication.trustedIssuers),
+    CLIENT_ORIGINS: JSON.stringify(config.authentication.clientOrigins),
+    SAFETY_RULES: JSON.stringify(config.authentication.safetyRules),
+  };
+}
+
 export async function publishWorker(phase, executable, configFile, secrets) {
   const secretsFile = path.join(path.dirname(configFile), "worker-secrets.json");
   // Wrangler uploads these bindings with this exact Worker version. A separate secret update
@@ -810,11 +828,7 @@ async function runDeployment() {
       );
       wrangler.main = path.join(evidenceDirectory, "build/worker/cloudflare-entry.js");
       wrangler.hyperdrive = [{ binding: "HYPERDRIVE", id: hyperdrive }];
-      wrangler.vars.RUNTIME_ORIGIN = `https://${config.domains.runtime}`;
-      wrangler.vars.PROVIDER_ENVIRONMENT = config.authentication.providerEnvironment;
-      wrangler.vars.TRUSTED_ISSUERS = JSON.stringify(config.authentication.trustedIssuers);
-      wrangler.vars.CLIENT_ORIGINS = JSON.stringify(config.authentication.clientOrigins);
-      wrangler.vars.SAFETY_RULES = JSON.stringify(config.authentication.safetyRules);
+      wrangler.vars = workerVariables(config, wrangler.vars);
       assert.equal(
         config.authentication.providerEnvironment,
         target,

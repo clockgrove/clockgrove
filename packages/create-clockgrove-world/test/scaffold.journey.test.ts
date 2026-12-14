@@ -1,4 +1,4 @@
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -79,22 +79,6 @@ it("packed create bin scaffolds a real checked world and stores committed art in
       "../plugin/skills/make-a-world/references/look.json",
     );
 
-    const cli = (args: string[], extraEnv = {}) =>
-      run(
-        "npm",
-        [
-          "exec",
-          "--offline",
-          "--yes",
-          "--package",
-          tarball,
-          "--",
-          "create-clockgrove-world",
-          ...args,
-        ],
-        scratch,
-        extraEnv,
-      );
     const foreign = path.join(scratch, "foreign");
     run("git", ["init", "--initial-branch=main", foreign]);
     await writeFile(path.join(foreign, "staged.txt"), "caller staged content\n");
@@ -142,6 +126,17 @@ it("packed create bin scaffolds a real checked world and stores committed art in
         },
       },
     );
+    const installed = (await readdir(path.join(env.npm_config_cache, "_npx")))[0];
+    if (!installed) throw new Error("The packed CLI was not installed in the invocation cache");
+    const bin = path.join(
+      env.npm_config_cache,
+      "_npx",
+      installed,
+      "node_modules/create-clockgrove-world/bin/cli.mjs",
+    );
+    // The packed npm entrypoint was exercised above; reuse that same installation for refusals.
+    const cli = (args: string[], extraEnv = {}) =>
+      run(process.execPath, [bin, ...args], scratch, extraEnv);
     expect(created.stdout).toContain("World created and quest replay passed");
     expect(created.stdout).toContain("Published private world: https://github.com/octocat/world\n");
     expect(repositoryExists).toBe(true);
@@ -218,14 +213,6 @@ it("packed create bin scaffolds a real checked world and stores committed art in
     );
     expect(run("git", ["lfs", "ls-files"], world)).toContain("art/proof.png");
     expect(() => cli(["--brief", brief, "--dir", world])).toThrow("--dir must be empty");
-    const installed = (await readdir(path.join(env.npm_config_cache, "_npx")))[0];
-    if (!installed) throw new Error("The packed CLI was not installed in the invocation cache");
-    const bin = path.join(
-      env.npm_config_cache,
-      "_npx",
-      installed,
-      "node_modules/create-clockgrove-world/bin/cli.mjs",
-    );
     const gitOnly = path.join(scratch, "git-only");
     await mkdir(gitOnly);
     await symlink(run("which", ["git"]).trim(), path.join(gitOnly, "git"));
@@ -272,6 +259,22 @@ it("packed create bin scaffolds a real checked world and stores committed art in
     );
     expect(() => cli(["--brief", invalid, "--dir", path.join(scratch, "invalid-world")])).toThrow(
       '"path":"view.dimension"',
+    );
+    await writeFile(path.join(scratch, "artifact.json"), "unrelated parent artifact\n");
+    expect(run(process.execPath, [path.join(world, ".clockgrove/check.mjs")])).toContain(
+      "Quest replay passed: 17 steps",
+    );
+    await writeFile(path.join(world, "world-brief.yaml"), await readFile(invalid));
+    const checked = spawnSync(process.execPath, [path.join(world, ".clockgrove/check.mjs")], {
+      cwd: scratch,
+      env,
+      encoding: "utf8",
+      timeout: 30_000,
+    });
+    expect(checked.status).toBe(1);
+    expect(checked.stdout).toContain('"path":"view.dimension"');
+    expect(await readFile(path.join(scratch, "artifact.json"), "utf8")).toBe(
+      "unrelated parent artifact\n",
     );
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));

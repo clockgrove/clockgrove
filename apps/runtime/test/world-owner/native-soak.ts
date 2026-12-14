@@ -13,7 +13,7 @@ import { NATIVE_SOAK_MEASURES, startNativeSoak } from "../../../../packages/test
 // @ts-expect-error -- repository-local qualification helper has no declarations.
 import { validateSoakReport } from "../../../../packages/testkit/src/soak/report.mjs";
 import { applyBranchChangeset } from "../../src/branch-changesets.js";
-import { readEcologyMeasurements } from "../../src/ecology-measurements.js";
+import { readEcologyCut, type VerifiedEcologyCut } from "../../src/ecology-measurements.js";
 import { commitPhysicalPromotion, reviewPhysicalPromotion } from "../../src/transfer-promotion.js";
 import { configurePolicyWake, grantPolicyAccess } from "../policy-wake-fixture.js";
 import {
@@ -56,7 +56,8 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
   };
   try {
     for (const route of ["off", "scripted"] as const) {
-      const deadline = performance.now() + ROUTE_TIMEOUT_MS;
+      const routeStarted = performance.now();
+      const deadline = routeStarted + ROUTE_TIMEOUT_MS;
       let controls: Awaited<ReturnType<typeof runNativeSoakModes>> | undefined;
       await runNativeWorldOwnerProcess(FILE, "fixture/reference+soak-learning-off", {
         timeoutMs: ROUTE_TIMEOUT_MS,
@@ -75,6 +76,7 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
           ),
       });
       assert.ok(controls);
+      const controlsEnded = performance.now();
       const modes = controls;
       await writeFile(
         join(directory, `${route}-equivalence.json`),
@@ -104,6 +106,7 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
           ),
       });
       assert.ok(referenceModes);
+      const referenceEnded = performance.now();
       const reference = referenceModes;
       await writeFile(
         join(directory, `${route}-reference-equivalence.json`),
@@ -148,15 +151,22 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
               await owner.request("/owner-metrics", { scope: owner.scope });
               await owner.stop();
               // Physical relation sizes require quiescent writers and heap/TOAST maintenance.
-              const tables =
-                await query(`SELECT format('ALTER TABLE %I.%I SET (autovacuum_enabled=false%s)', n.nspname,c.relname,
+              const tables = await query(`SELECT format('%I.%I', n.nspname,c.relname) AS name,
+            format('ALTER TABLE %I.%I SET (autovacuum_enabled=false%s)', n.nspname,c.relname,
             CASE WHEN c.reltoastrelid=0 THEN '' ELSE ', toast.autovacuum_enabled=false' END) AS configure,
             format('VACUUM %I.%I', n.nspname,c.relname) AS vacuum FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
             WHERE n.nspname='clockgrove' AND c.relkind='r' ORDER BY c.oid`);
-              for (const row of tables.rows as { configure: string; vacuum: string }[]) {
+              const rows = tables.rows as { name: string; configure: string; vacuum: string }[];
+              for (const row of rows) {
                 await query(row.configure);
                 await query(row.vacuum);
               }
+              // Disabling autovacuum also disables autoanalyze. Without it the planner keeps the
+              // first day's statistics while the tables grow, and plans consolidation reads as if
+              // they were empty: their cost then grows with history. A deployment analyzes as its
+              // tables grow, so the soak does too, at each quiescent day boundary, after the day's
+              // sizes are measured. ANALYZE writes statistics to the catalog, not to these tables.
+              const analyze = `ANALYZE ${rows.map((row) => row.name).join(", ")}`;
               const envelopes = Object.fromEntries(
                 NATIVE_SOAK_MEASURES.map((name: string) => [
                   name,
@@ -181,11 +191,13 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
                 partitionId: decodeOpaqueId(scope.partitionId, "PartitionId"),
                 spaceId: decodeOpaqueId(scope.spaceId, "SpaceId"),
               };
+              // Each day's read validates and replays only past the cut the previous day verified.
+              let verifiedCut: VerifiedEcologyCut | undefined;
               const collector = await startNativeSoak({
                 query,
                 readEcology: (window: { fromSimulationTime: bigint; throughSequence: bigint }) =>
-                  owner.withSqlClient((client) =>
-                    readEcologyMeasurements(
+                  owner.withSqlClient(async (client) => {
+                    const read = await readEcologyCut(
                       client,
                       {
                         tenantId: replayScope.tenantId,
@@ -194,8 +206,11 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
                       },
                       replayScope,
                       { ...window, packHash: owner.world.artifact.contentHash },
-                    ),
-                  ),
+                      verifiedCut,
+                    );
+                    verifiedCut = read.cut;
+                    return read.measurements;
+                  }),
                 scope,
                 seed: owner.world.artifact.contentHash,
                 route,
@@ -229,6 +244,36 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
                   ...((await owner.request("/owner-metrics", { scope: owner.scope }))
                     .body as RuntimeMetricPoint[]),
                 );
+              // The production snapshot cron's sweep, with its own interval and limits: a deployment
+              // snapshots a partition every 2,000 events, so replay after a restart starts near the
+              // head. Every snapshot it writes is verified by exact replay first.
+              const snapshots = { written: 0 };
+              const sweepSnapshots = async (day: number) => {
+                const started = performance.now();
+                const swept = await owner.request("/snapshots/sweep", {});
+                assert.equal(swept.status, 200, "Snapshot sweep failed");
+                const counts = swept.body as {
+                  readonly written: number;
+                  readonly notQuiescent: number;
+                  readonly legacyHeads: number;
+                  readonly verificationFailures: number;
+                  readonly partitionFailures: number;
+                };
+                // Deferral depends on load; anything else that skips a due partition is a failure.
+                assert.equal(
+                  counts.notQuiescent,
+                  0,
+                  "Snapshot sweep found a partition mid-command",
+                );
+                assert.equal(counts.legacyHeads, 0, "Snapshot sweep found a legacy head");
+                assert.equal(counts.verificationFailures, 0, "Snapshot sweep verification failed");
+                assert.equal(counts.partitionFailures, 0, "Snapshot sweep partition failed");
+                snapshots.written += counts.written;
+                if (counts.written > 0)
+                  process.stdout.write(
+                    `${route} day${day} snapshot sweep wrote ${counts.written} in ${Math.round(performance.now() - started)} ms\n`,
+                  );
+              };
               const probe = async (input: string, root: string) => {
                 const { state } = await committed();
                 const alive = (id: string) =>
@@ -319,6 +364,7 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
                   }
                 }
                 await settleNativeSoak(owner);
+                await sweepSnapshots(day);
                 const totalConsolidations = await number(
                   "SELECT count(*) AS n FROM clockgrove.consolidation_jobs WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND space_id=$4 AND state='committed'",
                   [
@@ -342,6 +388,7 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
                 priorConsolidations = totalConsolidations;
                 metrics = [];
                 if (day < horizonDays) {
+                  await query(analyze);
                   await owner.start();
                   if (ARRIVALS.includes(day)) {
                     await arrive(owner, day, metrics);
@@ -360,7 +407,7 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
               );
               await writeFile(
                 join(directory, `${route}.json`),
-                `${JSON.stringify({ report, routines, arrivals, restart, attempts: attempts.rows, equivalenceBasis: reference.basis, equivalenceInvariant: reference.invariant, equivalenceProvenance: reference.provenance, equivalenceDifferences: reference.differences, equivalence: reference.runs, controlledEquivalence: modes, continuousState: encodeCanonicalNode(publicState((await committed()).state)) }, null, 2)}\n`,
+                `${JSON.stringify({ report, routines, arrivals, restart, snapshotsWritten: snapshots.written, attempts: attempts.rows, equivalenceBasis: reference.basis, equivalenceInvariant: reference.invariant, equivalenceProvenance: reference.provenance, equivalenceDifferences: reference.differences, equivalence: reference.runs, controlledEquivalence: modes, continuousState: encodeCanonicalNode(publicState((await committed()).state)) }, null, 2)}\n`,
               );
               const finalHash = await cut();
               const semanticHash = await nativeSoakSemanticHash(
@@ -382,8 +429,19 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
                 reference.runs[0]!.invariant,
                 "Measured reference world differs from continuous reference invariants",
               );
+              // Wall time against the route's deadline: the two mode runs, then the measured year.
+              const now = performance.now();
+              const timing = {
+                budgetMs: ROUTE_TIMEOUT_MS,
+                controlModesMs: Math.round(controlsEnded - routeStarted),
+                referenceModesMs: Math.round(referenceEnded - controlsEnded),
+                measuredMs: Math.round(now - referenceEnded),
+                routeMs: Math.round(now - routeStarted),
+              };
+              process.stdout.write(`${route} timing ${JSON.stringify(timing)}\n`);
               manifest.routes.push({
                 route,
+                timing,
                 report: `${route}.json`,
                 finalHash,
                 semanticHash,
@@ -396,6 +454,7 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
                 controlledEquivalence: modes.runs,
               });
               assert.ok(priorConsolidations > 0, "Native consolidation never executed");
+              assert.ok(snapshots.written > 0, "Native snapshot sweep never wrote a snapshot");
               // The outer finally retains this reference even when a verdict assertion throws.
               assert.equal(report.status, "passed", JSON.stringify(report.breaches));
               assert.deepEqual(

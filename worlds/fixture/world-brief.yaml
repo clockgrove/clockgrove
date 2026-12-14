@@ -46,3 +46,20 @@ target:
   engine: web
   platform: browser
   world: in-page
+
+confrontations:
+  - id: beacon.challenge
+    kind: standoff
+    resident: beacon.master
+    at: beacon.lamp
+    trigger: {kind: interact}
+    tell: The keeper glances toward the rain. Wait for an opening.
+    outcomes:
+      win:
+        playerTo: beacon.lamp
+        residentTo: beacon.cistern
+        memory: I yielded the lamp to the patient visitor.
+      lose:
+        playerTo: beacon.larder
+        residentTo: beacon.lamp
+        memory: The impatient visitor retreated to the larder.

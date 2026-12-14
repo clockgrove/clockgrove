@@ -20,6 +20,7 @@ export async function main(argv) {
       "cohort-margin": { type: "string" },
       "models-off": { type: "boolean", default: false },
       "reference-pack": { type: "string" },
+      "confidence-threshold": { type: "string" },
     },
     strict: true,
     allowPositionals: false,
@@ -34,6 +35,10 @@ export async function main(argv) {
     margin: values.margin,
     cohortMargin: values["cohort-margin"],
     modelsOff: values["models-off"],
+    confidenceThreshold:
+      values["confidence-threshold"] === undefined
+        ? undefined
+        : Number(values["confidence-threshold"]),
     referencePack:
       values["reference-pack"] === undefined ? undefined : resolve(values["reference-pack"]),
   });

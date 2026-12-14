@@ -3,6 +3,7 @@
 // merges into, and deadlines settle termination-resistant descendants; the license check reads SPDX
 // expressions, npm's legacy licenses array and exact-version verified records.
 import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import os from "node:os";
@@ -13,7 +14,13 @@ import { expect, it } from "vitest";
 import { overBudget } from "../../scripts/check-doc-budgets.mjs";
 import { assertCommitOnMain } from "../../scripts/ci/candidate-on-main.mjs";
 import { canonicalCommands } from "../../scripts/ci/canonical-commands.mjs";
-import { changeScope, commandEnvironment, shareCommands } from "../../scripts/ci/change-checks.mjs";
+import {
+  changeScope,
+  commandEnvironment,
+  editedTierFiles,
+  shareCommands,
+  unrunNotice,
+} from "../../scripts/ci/change-checks.mjs";
 import { checklist, validateExitChecklist } from "../../scripts/ci/checklist.mjs";
 import {
   collectEvidence,
@@ -23,7 +30,11 @@ import {
   runArguments,
   validateEvidence,
 } from "../../scripts/ci/evidence.mjs";
-import { wave0Dispositions, wave0StagingUrl } from "../../scripts/ci/freeze-wave0.mjs";
+import {
+  wave0Dispositions,
+  wave0StagingUrl,
+  writeWave0Manifest,
+} from "../../scripts/ci/freeze-wave0.mjs";
 import {
   installedNativeTools,
   validateNativeRecoveryProof,
@@ -395,6 +406,100 @@ it("a change runs the runtime, database and replay suites only when it affects t
   expect(names("database", runtime)).toEqual(["test-db", "db-verify"]);
   expect(names("database", { ...none, replay: true })).toEqual(["test-replay"]);
 });
+// Pull request 1260 rewrote a tier 1 runtime test that first ran on main: tier1.yml runs tier 1
+// only after the merge. A change now runs the tier 1 files it edits, and only those, before it.
+it("a change runs the tier 1 files it edits before the merge and names the tier 2 files it cannot", () =>
+  inTemporary("clockgrove-edited-tiers-", async (directory) => {
+    const lists = {
+      "apps/runtime": {
+        "test/journey.postgres.test.ts": 1,
+        "test/deleted.postgres.test.ts": 1,
+        "test/contract.test.ts": 0,
+        "test/year.long-run.test.ts": 2,
+        "test/outage.postgres.test.ts": 2,
+      },
+      "packages/simulator": { "test/cli/scenario.test.ts": 1 },
+      tests: { "infra/configuration.test.ts": 1, "ci/control.test.mjs": 1 },
+    };
+    for (const [list, files] of Object.entries(lists)) {
+      await mkdir(path.join(directory, list), { recursive: true });
+      const tiers = Object.entries(files).map(([file, tier]) => [file, { tier }]);
+      await writeFile(
+        path.join(directory, list, "test-tiers.json"),
+        JSON.stringify(Object.fromEntries(tiers)),
+      );
+      if (list !== "tests")
+        await writeFile(
+          path.join(directory, list, "package.json"),
+          JSON.stringify({ scripts: { test: "vitest run" } }),
+        );
+      for (const file of Object.keys(files).filter((file) => !file.includes("deleted"))) {
+        await mkdir(path.dirname(path.join(directory, list, file)), { recursive: true });
+        await writeFile(path.join(directory, list, file), "");
+      }
+    }
+    const edited = (...files) => editedTierFiles(files, directory);
+    const base = "a".repeat(40);
+    const suites = { runtime: true, database: false, replay: false };
+    const commands = (share, tier1) => shareCommands(share, changeScope([]), suites, base, tier1);
+    const tier0 = ["test-runtime", ["pnpm", "run", "test:runtime", "--changed", base]];
+
+    // An edited tier 1 runtime file is named to test:runtime, after the unchanged tier 0 selection.
+    const journey = "apps/runtime/test/journey.postgres.test.ts";
+    const runtime = edited(journey, "apps/runtime/test/deleted.postgres.test.ts");
+    expect(runtime).toEqual({ tier1: { "apps/runtime": [journey] }, unrun: [] });
+    expect(commands("runtime", runtime.tier1)).toEqual([
+      tier0,
+      ["test-tier1-runtime", ["pnpm", "run", "test:runtime", journey]],
+    ]);
+    expect(commands("tests", runtime.tier1)).toEqual(commands("tests", {}));
+    // Named files run whatever the tier, and with none selected a name matching no file fails.
+    const environment = { PATH: process.env.PATH, CLOCKGROVE_TEST_TIER: "0" };
+    expect(commandEnvironment("test-tier1-runtime", environment)).not.toHaveProperty(
+      "CLOCKGROVE_TEST_TIER",
+    );
+
+    // Source and tier 0 test edits select no tier 1 file: the module graph is tier 0's alone.
+    const source = edited("apps/runtime/src/world.ts", "apps/runtime/test/contract.test.ts");
+    expect(source).toEqual({ tier1: {}, unrun: [] });
+    expect(commands("runtime", source.tier1)).toEqual([tier0]);
+    expect(editedTierFiles(undefined, directory)).toEqual({ tier1: {}, unrun: [] });
+
+    // A package's tier 1 file is named to that package's test script, in the tests share.
+    const scenario = edited("packages/simulator/test/cli/scenario.test.ts");
+    expect(commands("tests", scenario.tier1).slice(1)).toEqual([
+      [
+        "test-tier1-packages/simulator",
+        ["pnpm", "--filter", "./packages/simulator", "run", "test", "test/cli/scenario.test.ts"],
+      ],
+    ]);
+    expect(commands("runtime", scenario.tier1)).toEqual([tier0]);
+
+    // A tier 2 edit selects nothing and is named with the Qualification job that runs it.
+    const year = "apps/runtime/test/year.long-run.test.ts";
+    const outage = "apps/runtime/test/outage.postgres.test.ts";
+    const nightly = edited(year, outage);
+    expect(nightly).toEqual({
+      tier1: {},
+      unrun: [
+        [year, 2],
+        [outage, 2],
+      ],
+    });
+    const notice = unrunNotice(nightly.unrun);
+    expect(notice).toContain(`\`${year}\` (tier 2): nightly Qualification, job \`long-run\``);
+    expect(notice).toContain(
+      `\`${outage}\` (tier 2): nightly Qualification, job \`qualification-commands\``,
+    );
+    expect(notice).toContain("-f only=<job>");
+    expect(unrunNotice([])).toBe("");
+
+    // infra-validate runs tests/infra's tier 1 file; a root tier 1 file with no package is named.
+    expect(edited("tests/infra/configuration.test.ts", "tests/ci/control.test.mjs")).toEqual({
+      tier1: {},
+      unrun: [["tests/ci/control.test.mjs", 1]],
+    });
+  }));
 // Issue 726: a change to the infrastructure runs the validator's own tier 1 test before merge.
 it("infra-validate runs every tier of the infra project while the other change checks run tier 0", () => {
   const environment = { PATH: process.env.PATH, CLOCKGROVE_TEST_TIER: "0" };
@@ -948,6 +1053,24 @@ it("freezes all 17 Wave 0 dispositions only with passing staging and candidate e
     "Missing passing evidence for check",
   );
 });
+
+it("writes the Wave 0 manifest once with a sha256sum-readable digest", () =>
+  inTemporary("wave0-manifest-", async (directory) => {
+    const manifest = { wave: 0, candidate: { commit: "c".repeat(40) }, exitChecklist: [] };
+    const { file, checksum } = await writeWave0Manifest(directory, manifest);
+    expect(file).toBe(path.join(directory, "wave0-manifest.json"));
+    const bytes = await readFile(file);
+    expect(JSON.parse(bytes.toString("utf8"))).toEqual(manifest);
+    const hex = createHash("sha256").update(bytes).digest("hex");
+    expect(checksum).toBe(`sha256:${hex}`);
+    expect(await readFile(path.join(directory, "wave0-manifest.json.sha256"), "utf8")).toBe(
+      `${hex}  wave0-manifest.json\n`,
+    );
+    await expect(writeWave0Manifest(directory, { ...manifest, wave: 1 })).rejects.toMatchObject({
+      code: "EEXIST",
+    });
+    expect((await readFile(file)).equals(bytes)).toBe(true);
+  }));
 
 // Word budgets (scripts/doc-word-budgets.json): each listed doc stays within its `wc -w` count.
 // `pnpm check` runs the same check first (scripts/check-doc-budgets.mjs).

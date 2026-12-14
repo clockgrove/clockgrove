@@ -142,7 +142,10 @@ use the existing `BRIEF_UNKNOWN_REFERENCE` and `BRIEF_DUPLICATE_ID` diagnostics 
 
 Generated packs compile these declarations into native local confrontation actions and resident
 memories. The [in-page host](in-page-host.md#local-confrontations) describes the finite turn
-controls, outcome placement and replay. Browser controls are separate from this native path.
+controls, outcome placement and replay. Generated player and resident travel capabilities let both
+participants reach declared encounter landmarks before interaction. `brief check` refuses
+`BRIEF_CONFRONTATION_DISTANCE` when travel between origin and any encounter/outcome destinations, or
+between those destinations, exceeds 60000 units: one native decision interval at 1000 units/second.
 Confrontations introduce no injury, health or weapon inventory.
 
 ## Check results

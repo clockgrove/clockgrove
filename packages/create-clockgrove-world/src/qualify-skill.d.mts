@@ -34,16 +34,26 @@ export function harnessCommand(
     plugin: string;
     picture?: string;
     response: string;
+    commands?: Record<string, string[]>;
+    toolDirectories?: string[];
   },
 ): string[];
 
 export function qualify(options: {
   harness: string;
   output: string;
-  tarball?: string;
 }): Promise<void>;
 
 export function qualificationEnvironment(
   inherited: Record<string, string | undefined>,
   options: { workspace: string; tools: string },
-): Record<string, string>;
+): Promise<Record<string, string>>;
+
+export function qualificationCandidate(source: string, expected?: string): string;
+
+export function qualificationToolDirectories(
+  inherited?: Record<string, string | undefined>,
+  workspace?: string,
+): string[];
+
+export function qualificationDestination(output: string): Promise<string>;

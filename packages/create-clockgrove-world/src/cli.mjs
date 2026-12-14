@@ -1,7 +1,16 @@
 #!/usr/bin/env node
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFile, cp, mkdir, readdir, readFile, realpath, writeFile } from "node:fs/promises";
+import {
+  copyFile,
+  cp,
+  mkdir,
+  readdir,
+  readFile,
+  realpath,
+  rename,
+  writeFile,
+} from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { parseArgs } from "node:util";
@@ -26,6 +35,27 @@ const run = (command, args, cwd, inherit = false, input = undefined) => {
     throw error;
   }
 };
+const runForeground = (command, args, cwd, capture = false) =>
+  new Promise((resolve, reject) => {
+    const child = spawn(command, args, {
+      cwd,
+      env: childEnv,
+      stdio: capture ? ["ignore", "pipe", "inherit"] : "inherit",
+    });
+    let output = "";
+    child.stdout?.setEncoding("utf8");
+    child.stdout?.on("data", (chunk) => {
+      output += chunk;
+    });
+    child.once("error", reject);
+    child.once("close", (code, signal) => {
+      if (code === 0) resolve(output);
+      else
+        reject(
+          new Error(`Command failed: ${command} ${args.join(" ")}${signal ? ` (${signal})` : ""}`),
+        );
+    });
+  });
 try {
   const publishing = process.argv[2] === "publish";
   const { values } = parseArgs({
@@ -124,46 +154,10 @@ try {
     const assetgrove = require
       .resolve("@clockgrove/assetgrove/package.json")
       .replace(/package\.json$/u, "dist/cli.js");
-    const init = ["init", "--directory", destination, `--world=${brief.name}`];
-    if (look) init.push("--look", look);
-    else if (brief.look.preset !== "neutral") init.push("--style-preset", brief.look.preset);
-    init.push("--harness", values.harness ?? "claude-code", "--json");
-    run(
-      process.execPath,
-      [path.join(import.meta.dirname, "assetgrove-init.mjs"), destination, ...init],
-      destination,
-    );
-    await writeFile(
-      path.join(destination, ".clockgrove/assetgrove-key-recipe.json"),
-      execFileSync(
-        process.execPath,
-        [path.join(path.dirname(assetgrove), "cli/key-recipe.js"), "--portable"],
-        {
-          cwd: destination,
-          env: childEnv,
-          encoding: "utf8",
-          input: JSON.stringify({
-            harness: values.harness ?? "claude-code",
-          }),
-        },
-      ),
-    );
-    const worldTemplate = path.join(packageRoot, "templates/world");
-    for (const entry of await readdir(worldTemplate, { withFileTypes: true })) {
-      const source = path.join(worldTemplate, entry.name);
-      // npm excludes .gitignore, so template dotfiles use a leading underscore.
-      const target = path.join(destination, entry.name.replace(/^_/u, "."));
-      if (entry.isDirectory()) await cp(source, target, { recursive: true });
-      else await writeFile(target, await readFile(source), { flag: "a" });
-    }
     const assetManifest = JSON.parse(
       await readFile(require.resolve("@clockgrove/assetgrove/package.json"), "utf8"),
     );
     const assetTarball = `assetgrove-${assetManifest.version}.tgz`;
-    await copyFile(
-      path.join(packageRoot, assetTarball),
-      path.join(destination, ".clockgrove", assetTarball),
-    );
     const pinned = JSON.parse(await readFile(path.join(toolchainRoot, "package.json"), "utf8"));
     const digest = createHash("sha256")
       .update(await readFile(toolchain))
@@ -176,19 +170,72 @@ try {
       path.join(destination, "README.md"),
       `# ${brief.name}\n\n${brief.pitch}\n\nRun npm ci --ignore-scripts, install Chromium with npx --no-install playwright-core install chromium, then npm run check.\n\nThe original brief is world-brief.yaml, editable source is pack/, and the web target builds in web/. Replay screenshots stay outside Git. Reference-only images belong in reference-images/.\n\nClockgrove ${pinned.version} at ${pinned.clockgroveRevision} is pinned by the vendored toolchain tarball (SHA-256 ${digest}). No globally installed Clockgrove is used. Assetgrove initialized the style bible and target profile.\n`,
     );
-    run(
-      process.execPath,
-      [cli, "pack", "from-brief", "--brief", "world-brief.yaml", "--out", "pack"],
-      destination,
-      true,
-    );
-    run(
-      "npm",
-      ["install", "--offline", "--ignore-scripts", "--no-audit", "--no-fund"],
-      destination,
-      true,
-    );
-    run("npm", ["run", "check"], destination, true);
+    // Archiving and installation own the vendored dependency and node_modules; initialization writes source.
+    // Await both terminal results even when a prerequisite or generation step refuses.
+    const prepared = await Promise.allSettled([
+      (async () => {
+        const archives = path.join(destination, ".clockgrove");
+        const packed = await runForeground(
+          "npm",
+          [
+            "pack",
+            path.dirname(require.resolve("@clockgrove/assetgrove/package.json")),
+            "--offline",
+            "--ignore-scripts",
+            "--silent",
+            "--pack-destination",
+            archives,
+          ],
+          destination,
+          true,
+        );
+        await rename(path.join(archives, packed.trim()), path.join(archives, assetTarball));
+        await runForeground(
+          "npm",
+          ["install", "--offline", "--ignore-scripts", "--no-audit", "--no-fund"],
+          destination,
+        );
+      })(),
+      (async () => {
+        const init = ["init", "--directory", destination, `--world=${brief.name}`];
+        if (look) init.push("--look", look);
+        else if (brief.look.preset !== "neutral") init.push("--style-preset", brief.look.preset);
+        init.push("--harness", values.harness ?? "claude-code", "--json");
+        run(
+          process.execPath,
+          [path.join(import.meta.dirname, "assetgrove-init.mjs"), destination, ...init],
+          destination,
+        );
+        await writeFile(
+          path.join(destination, ".clockgrove/assetgrove-key-recipe.json"),
+          `${JSON.stringify(
+            JSON.parse(
+              await readFile(
+                path.join(path.dirname(assetgrove), "cli/portable-key-recipes.json"),
+                "utf8",
+              ),
+            )[values.harness ?? "claude-code"],
+            null,
+            2,
+          )}\n`,
+        );
+        const worldTemplate = path.join(packageRoot, "templates/world");
+        for (const entry of await readdir(worldTemplate, { withFileTypes: true })) {
+          const source = path.join(worldTemplate, entry.name);
+          // npm excludes .gitignore, so template dotfiles use a leading underscore.
+          const target = path.join(destination, entry.name.replace(/^_/u, "."));
+          if (entry.isDirectory()) await cp(source, target, { recursive: true });
+          else await writeFile(target, await readFile(source), { flag: "a" });
+        }
+        await runForeground(
+          process.execPath,
+          [cli, "pack", "from-brief", "--brief", "world-brief.yaml", "--out", "pack"],
+          destination,
+        );
+      })(),
+    ]);
+    for (const result of prepared) if (result.status === "rejected") throw result.reason;
+    run(process.execPath, [path.join(destination, ".clockgrove/check.mjs")], destination, true);
     await verifyRepository();
     // Commit everything the world's own .gitignore allows. Plain `git add .` would also apply the
     // person's global excludes and could leave out scaffold files such as .clockgrove/*.tgz.

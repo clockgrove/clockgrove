@@ -37,6 +37,7 @@ import {
   parseSafetyRules,
   type RuntimeLogger,
   releaseRuntimeLogger,
+  runtimeLogRecord,
   type SafetyRuleName,
   SELF_CAPABILITIES,
   safeMcpNetworkRefusal,
@@ -1367,6 +1368,12 @@ export interface RuntimeEnvironment {
   readonly MODERATION_SHADOW_CONFIG?: string;
   /** Optional actor-reply shadow judging (issue 271); absent, replies are not judged. */
   readonly ACTOR_REPLY_SHADOW_CONFIG?: string;
+  /** OTLP/HTTP base URL for contentless moderation telemetry (issue 270); absent, nothing is exported. */
+  readonly TELEMETRY_OTLP_ENDPOINT?: string;
+  /** Bearer token sent to the OTLP endpoint, when it needs one. */
+  readonly TELEMETRY_OTLP_TOKEN?: string;
+  /** Keys principals' per-world telemetry pseudonyms; absent, telemetry carries no principal. */
+  readonly TELEMETRY_PSEUDONYM_KEY?: string;
   /** Signs scene join assertions and connection tickets; at least 32 characters. */
   readonly RUNTIME_SIGNING_SECRET?: string;
   /** Keys each usage webhook's signing secret (0083); absent, webhooks cannot be registered or delivered. */
@@ -1988,14 +1995,14 @@ function defaultRuntimeComposition(
   let identityLinks: IdentityLinkResolver | undefined;
   let identityLinking: IdentityLinkPort | undefined;
   try {
-    assertReaderConnection(env.HYPERDRIVE?.connectionString, "clockgrove_runtime");
+    const environment = env.PROVIDER_ENVIRONMENT ?? "";
     for (const [connection, role] of [
       [env.MANAGEMENT_DATABASE_URL, "clockgrove_management_reader"],
       [env.WORLD_AUTHORIZATION_DATABASE_URL, "clockgrove_world_reader"],
     ])
       assertReaderConnection(connection, role!);
-    if (!["local", "ci", "development", "staging"].includes(env.PROVIDER_ENVIRONMENT ?? ""))
-      throw new Error("invalid authentication configuration");
+    if (!["local", "ci", "development", "staging"].includes(environment))
+      throw new IdentityConfigurationError("invalid authentication configuration");
     const managementStorage = new URL(env.MANAGEMENT_DATABASE_URL!);
     const worldStorage = new URL(env.WORLD_AUTHORIZATION_DATABASE_URL!);
     if (
@@ -2004,16 +2011,16 @@ function defaultRuntimeComposition(
       worldStorage.pathname !== managementStorage.pathname ||
       worldStorage.searchParams.get("host") !== managementStorage.searchParams.get("host")
     )
-      throw new Error("mismatched authority storage");
-    if (new URL(env.HYPERDRIVE!.connectionString).pathname !== managementStorage.pathname)
-      throw new Error("mismatched canonical database");
-    if (!["local", "ci"].includes(env.PROVIDER_ENVIRONMENT!)) {
+      throw new IdentityConfigurationError("mismatched authority storage");
+    const deployed = !["local", "ci"].includes(environment);
+    assertCanonicalConnection(env.HYPERDRIVE?.connectionString, managementStorage, deployed);
+    if (deployed) {
       for (const connection of [managementStorage, worldStorage])
         if (
           connection.searchParams.get("sslmode") !== "verify-full" ||
           connection.searchParams.has("host")
         )
-          throw new Error("invalid direct PostgreSQL transport");
+          throw new IdentityConfigurationError("invalid direct PostgreSQL transport");
     }
     identityLinks = (issuer, subject) =>
       management((reader) => reader.resolveIdentity(issuer, subject));
@@ -2021,8 +2028,9 @@ function defaultRuntimeComposition(
       linkIdentity: (issuer, subject, principalId, linkedBy) =>
         management((reader) => reader.linkIdentity(issuer, subject, principalId, linkedBy)),
     };
-  } catch {
-    /* Missing/invalid configuration leaves no identity links: every token is refused. */
+  } catch (error) {
+    // Invalid configuration leaves no identity links, so every token is refused: say why.
+    reportIdentityConfiguration(error, authentication.codeVersion, env.PROVIDER_ENVIRONMENT);
   }
   return {
     authentication,
@@ -2031,21 +2039,110 @@ function defaultRuntimeComposition(
   };
 }
 
+/**
+ * Why the runtime has no identity links. Each cause is one of these fixed texts, which the log
+ * record carries as written: none may hold a value read from the configuration.
+ */
+type IdentityConfigurationFault =
+  | "invalid reader connection"
+  | "invalid authentication configuration"
+  | "mismatched authority storage"
+  | "invalid canonical connection"
+  | "mismatched canonical database"
+  | "invalid Hyperdrive binding"
+  | "invalid direct PostgreSQL transport"
+  | "identity configuration check failed";
+
+class IdentityConfigurationError extends Error {
+  override readonly name = "IdentityConfigurationError";
+  constructor(readonly fault: IdentityConfigurationFault) {
+    super(fault);
+  }
+}
+
+/** The causes this isolate has logged: the runtime composes on every request. */
+const reportedIdentityFaults = new Set<IdentityConfigurationFault>();
+
+/**
+ * Alert `identity_configuration_unavailable`, once per isolate for each cause. Only a fixed text is
+ * logged: any other error is named `identity configuration check failed`, and no connection string,
+ * or part of one, reaches the record.
+ */
+function reportIdentityConfiguration(
+  error: unknown,
+  codeVersion: string,
+  environment: string | undefined,
+): void {
+  const fault =
+    error instanceof IdentityConfigurationError
+      ? error
+      : new IdentityConfigurationError("identity configuration check failed");
+  if (reportedIdentityFaults.has(fault.fault)) return;
+  reportedIdentityFaults.add(fault.fault);
+  releaseRuntimeLogger(consoleRuntimeLogger, { codeVersion, environment }).log(
+    runtimeLogRecord("error", "identity_configuration_unavailable", {}, fault),
+  );
+}
+
+/**
+ * The canonical connection, by the kind its environment gives it; nothing is inferred from its host.
+ *
+ * In `local` and `ci` it is a PostgreSQL URL that names its own role and database (a direct URL, or
+ * Miniflare's Hyperdrive binding, which keeps both), so it must be `clockgrove_runtime` on the
+ * authority's database.
+ *
+ * In a deployed environment it is Cloudflare's Hyperdrive binding, whose connection string is an
+ * opaque placeholder: its role, password, host and database stand in for the origin and say nothing
+ * about it. Only its being a PostgreSQL URL is required, which the driver needs too. The origin's
+ * role and database are the deploy's Hyperdrive configuration (`infra/opentofu/main.tf`), proved by
+ * the deploy's read-only plan with no pending change; the direct authority connections are still
+ * checked in full.
+ */
+function assertCanonicalConnection(
+  connection: string | undefined,
+  authority: URL,
+  deployed: boolean,
+): void {
+  if (deployed) {
+    if (!["postgres:", "postgresql:"].includes(connectionUrl(connection)?.protocol ?? ""))
+      throw new IdentityConfigurationError("invalid Hyperdrive binding");
+    return;
+  }
+  assertReaderConnection(connection, "clockgrove_runtime", "invalid canonical connection");
+  if (new URL(connection).pathname !== authority.pathname)
+    throw new IdentityConfigurationError("mismatched canonical database");
+}
+
+function connectionUrl(connection: string | undefined): URL | undefined {
+  return connection !== undefined && URL.canParse(connection) ? new URL(connection) : undefined;
+}
+
 function assertReaderConnection(
   connection: string | undefined,
   role: string,
+  fault: IdentityConfigurationFault = "invalid reader connection",
 ): asserts connection is string {
-  const url = new URL(connection ?? "");
+  const url = connectionUrl(connection);
   if (
+    url === undefined ||
     !["postgres:", "postgresql:"].includes(url.protocol) ||
-    decodeURIComponent(url.username) !== role ||
+    connectionRole(url) !== role ||
     new Set(url.searchParams.keys()).size !== [...url.searchParams.keys()].length ||
     url.pathname.length < 2 ||
     url.hash !== "" ||
     [...url.searchParams.keys()].some((key) => !["host", "sslmode"].includes(key)) ||
     (url.searchParams.has("host") && !url.searchParams.get("host")?.startsWith("\0"))
   )
-    throw new Error("invalid reader connection");
+    throw new IdentityConfigurationError(fault);
+}
+
+/** The URL's role, or none when its encoding is malformed. */
+function connectionRole(url: URL): string | undefined {
+  try {
+    return decodeURIComponent(url.username);
+  } catch {
+    return undefined;
+  }
 }
 async function authenticationRead<T>(
   connection: string | undefined,

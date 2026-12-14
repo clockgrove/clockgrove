@@ -23,6 +23,7 @@ import {
   type LifecycleSeasonalHook,
   type LifecycleState,
 } from "./lifecycle/lifecycle.js";
+import { validateWorldPromises } from "./promises.js";
 import {
   type FixedPointVector,
   fixedPoint,
@@ -213,6 +214,7 @@ export function decodeWorldScenario(input: unknown, contentHash: string): WorldS
       "scriptedCognition",
       "confrontations",
       "confrontationMemories",
+      "promises",
       "lifecycle",
       "processes",
       "boundaryExchanges",
@@ -225,7 +227,24 @@ export function decodeWorldScenario(input: unknown, contentHash: string): WorldS
   if (raw.confrontations !== undefined) validateConfrontationState(raw.confrontations);
   if (raw.confrontationMemories !== undefined)
     validateConfrontationMemories(raw.confrontationMemories);
+  const promises =
+    raw.promises === undefined
+      ? undefined
+      : list(raw.promises, "initialState.promises", (input, at) => {
+          const entry = object(
+            input,
+            ["promiseId", "promisorId", "recipientId", "text", "createdAt", "deadline"],
+            at,
+          );
+          return {
+            ...entry,
+            createdAt: decimal(entry.createdAt, `${at}.createdAt`) as SimTimeMs,
+            deadline: decimal(entry.deadline, `${at}.deadline`) as SimTimeMs,
+          };
+        });
+  if (promises !== undefined) validateWorldPromises(promises);
   const initialState: WorldState = {
+    ...(promises === undefined ? {} : { promises }),
     ...(raw.confrontations === undefined ? {} : { confrontations: raw.confrontations }),
     ...(raw.confrontationMemories === undefined
       ? {}

@@ -83,7 +83,7 @@ Each `infra/environments/<environment>.json` holds resource names, domains, `clo
 - `local` and `ci` plan offline without credentials and must be empty.
 - `development` and `staging` need `CLOUDFLARE_API_TOKEN`, `NEON_API_KEY`, routing metadata and the [state settings](#opentofu-state).
 
-`pnpm test:cloud [environment]` (default `staging`) plans twice and expects the same digest and no change. A hosted environment's origin must also answer over HTTPS and refuse an unauthenticated runtime request with 401.
+`pnpm test:cloud [environment]` (default `staging`) plans twice, expecting the same digest and no change. A hosted environment's origin must answer over HTTPS and refuse an unauthenticated runtime request with 401. It also checks missed and duplicate deliveries.
 
 ## Setting up a hosted environment
 
@@ -127,7 +127,7 @@ The deploy withholds output that may hold secrets. What it prints names the caus
 | `… at neon_project.world[0] …: … not permitted on this account` | A setting the Neon plan refuses | Step 6 |
 | `Cloudflare account workers.dev subdomain unavailable …` | No workers.dev subdomain | Step 3a |
 | `database migrations` fails with `available pgvector extension must be exactly one of …; found <version>` | Neon ships an unaccepted pgvector version | Add it to `supportedPgvectorVersions` in `scripts/database/lib.mjs` |
-| `database migrations` fails with `the database already holds another clockgrove schema; …` | The environment was deployed with another baseline; a database is recreated from the baseline, never changed ([database runbook](database.md)) | Delete the Neon database (its data is lost), then dispatch again |
+| `database migrations` fails with `the database already holds another clockgrove schema; …` | Another baseline: a database is recreated, never changed ([database runbook](database.md)) | Delete the Neon database (its data is lost), run `tofu state rm 'neon_database.world[0]'` as [below](#a-removed-database-role), dispatch again |
 | `database migrations` refuses the `database locale` | Another locale | Recreate it as [printed](database.md#text-search-locale) |
 | `fixture world provisioning failed; <reason>` | What `<reason>` names | Fix it; dispatch again |
 | No successful dispatched Quality run | No candidate cut or finished | [Cut one](release.md#release-candidates) |

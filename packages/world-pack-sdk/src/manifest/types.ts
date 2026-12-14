@@ -85,7 +85,11 @@ export interface CapabilityDefinition {
   readonly id: string;
   readonly version: number;
   readonly kind: CapabilityKind;
-  readonly commands: readonly { readonly type: string; readonly version: number }[];
+  readonly commands: readonly {
+    readonly type: string;
+    readonly version: number;
+    readonly actorField?: string;
+  }[];
 }
 
 export interface SeedCommand {

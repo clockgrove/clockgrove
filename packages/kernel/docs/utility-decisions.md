@@ -66,6 +66,8 @@ the same space/frame; otherwise retain the original selection.
 Overrides preserve choice/timing draws and recheck after normal interval plus jitter.
 No added state/schedules/actions.
 
+[Confrontation returns](../../simulator/docs/in-page-host.md#confrontation-returns).
+
 Features (bigints):
 
 | Feature | Value |
