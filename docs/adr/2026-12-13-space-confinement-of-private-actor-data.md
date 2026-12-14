@@ -40,8 +40,10 @@ visible to the system principal, to a world-wide caller (3), or to a caller who 
 on the row's timeline.
 
 Membership in a space whose ceiling lacks `private_cognition` adds no reach, even when another
-membership supplies the session ceiling. The existing participant paths are unchanged: a
-conversation participant still reads the addressed actor's session documents and memories.
+membership supplies the session ceiling. A conversation participant reads the addressed actor's
+session documents and memories only while it may act in the session's space, by the caller rule
+below; when its membership there ends, every open session loses that reach at once. The session's
+own messages and turns stay readable to it.
 
 **Where an actor is placed.** Its latest `located-in` edge in the world graph, followed through
 the locations that hold it to a space node. Each link is the row timeline's own, else its nearest
@@ -57,8 +59,8 @@ policy-binding read already resolves an actor by its current `located-in`. Cross
 supported yet ([spatial movement](../../packages/kernel/docs/spatial-movement.md)), so this fixes
 the rule before it is reachable. Because the earlier history moves with the actor, cross-space
 moves need a fresh security review before they ship. That review also covers open sessions: a
-session keeps its participants' reach to its actor after the actor moves, though new and wake
-sessions in the old space refuse.
+session keeps its participants' reach to its actor after the actor moves, because the participant
+check is against the session's space, not the actor's; new and wake sessions in the old space refuse.
 
 **The world's owner step.** A command's kernel step, forks and the birth handoff load every
 actor's cognition whoever issued the command: the kernel's input has no privacy class, and its
@@ -82,9 +84,10 @@ also admit the actor's conversation participants. `read_actor_mute` and `set_act
 on an actor placed in the governed space they name. A new conversation session addresses an actor
 placed in the session's own space, and its caller is the world's system principal, a world-wide
 caller, or a member in force of that space (on a branch, its physical member); an actor placed
-nowhere is addressed only by the first two. Otherwise it refuses as `conversation_not_found`,
-because the participant paths trust the session's actor. A role that bypasses row security, with no
-tenant context, is outside this caller check. A
+nowhere is addressed only by the first two. Otherwise it refuses as `conversation_not_found`. The
+participant paths re-check the same rule against the session's space on each read. With a tenant
+but no principal the check refuses; a role that bypasses row security, with no tenant context, is
+outside it. A
 hidden actor reads as absent: a document read answers 404 `document_not_found`, a household read
 answers `subjective: "withheld"`, and a change set naming it refuses with `document_not_found`.
 None reveals that private rows exist.

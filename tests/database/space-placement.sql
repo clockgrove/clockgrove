@@ -1,7 +1,8 @@
 -- Space confinement of private actor data (issue 1236), as the superuser over seed.sql: one attack per
 -- way a space member could reach an actor outside its spaces, each run as the runtime role. timeline-a
 -- gets a second space, space-a2; branch-a is forked from it at partition-a's sequence 1 and installs
--- partition-a only. principal-sa is a member of space-a and principal-sa2 of space-a2, on timeline-a.
+-- partition-a only. principal-sa is a member of space-a and principal-sa2 of space-a2, on timeline-a;
+-- principal-ph is a member of space-a on timeline-a, which branch-a's cut records as its physical member.
 -- The failure names every attack that still gets through.
 BEGIN;
 SET LOCAL session_replication_role = replica;
@@ -9,10 +10,12 @@ INSERT INTO clockgrove.timeline_partitions (tenant_id, world_id, timeline_id, pa
   VALUES ('tenant-a', 'world-a', 'timeline-a', 'partition-a2', 'space-a2', 0),
          ('tenant-a', 'world-a', 'branch-a', 'partition-a', 'space-a', 0);
 UPDATE clockgrove.fork_manifests SET manifest = jsonb_build_object('partitionHeads', jsonb_build_array(
-    jsonb_build_object('partitionId', 'partition-a', 'spaceId', 'space-a', 'headSequence', '1')))
+    jsonb_build_object('partitionId', 'partition-a', 'spaceId', 'space-a', 'headSequence', '1'))),
+  physical_members = '{"space-a":{"principal-ph":{"membership":"membership-principal-ph-timeline-a",
+    "categories":["public_scene"],"grants":["runtime:world-inspect"]}}}'
  WHERE tenant_id = 'tenant-a' AND branch_timeline_id = 'branch-a';
 INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id)
-  SELECT 'tenant-a', p FROM unnest(ARRAY['principal-sa', 'principal-sa2', 'principal-sb', 'principal-rv', 'principal-shelter']) p;
+  SELECT 'tenant-a', p FROM unnest(ARRAY['principal-sa', 'principal-sa2', 'principal-sb', 'principal-rv', 'principal-shelter', 'principal-ph']) p;
 INSERT INTO clockgrove.world_memberships (tenant_id, world_id, timeline_id, space_id, principal_id,
     membership_id, persona_id, roles, grants, privacy_ceiling, committed_at, revoked_at)
   SELECT 'tenant-a', 'world-a', m.timeline_id, m.space_id, m.principal_id, 'membership-' || m.principal_id || '-' || m.timeline_id,
@@ -25,6 +28,7 @@ INSERT INTO clockgrove.world_memberships (tenant_id, world_id, timeline_id, spac
                ('principal-sb', 'branch-a', 'space-a', NULL),
                ('principal-shelter', 'branch-a', 'space-a', NULL),
                ('principal-rv', 'timeline-a', 'space-a', NULL),
+               ('principal-ph', 'timeline-a', 'space-a', NULL),
                ('principal-rv', 'branch-a', 'space-a', statement_timestamp() - interval '30 seconds')) AS m (principal_id, timeline_id, space_id, revoked_at);
 -- The graph. actor-a stands in space-a and actor-b2 in space-a2 (through room-1). actor-mv stood in
 -- space-a until partition-a's sequence 2 moved it to space-a2, after branch-a's cut. On branch-a,
@@ -127,18 +131,39 @@ $$;
 CREATE FUNCTION pg_temp.fail(finding text) RETURNS void LANGUAGE sql AS $$
   SELECT set_config('space.failed', coalesce(nullif(current_setting('space.failed', true), ''), '') || ' ' || finding, true);
 $$;
--- Whether `principal` may open a session (N3, N3b); a refusal is P0002 and rolls back its rows.
-CREATE FUNCTION pg_temp.opens(principal text, sid text, part text, space text, actor text) RETURNS boolean
+-- Whether `principal` may open a session (N3, N3b); a refusal is P0002 and rolls back its rows. An
+-- empty principal opens as the superuser, which bypasses row security, with the tenant set.
+CREATE FUNCTION pg_temp.opens(principal text, sid text, tl text, part text, space text, actor text) RETURNS boolean
   LANGUAGE plpgsql AS $$
 BEGIN
   PERFORM pg_temp.act(principal);
-  INSERT INTO clockgrove.conversation_participants (tenant_id, session_id, principal_id, persona_id)
-    VALUES ('tenant-a', sid, principal, 'persona-' || principal);
+  IF principal = '' THEN
+    RESET ROLE;
+  ELSE
+    INSERT INTO clockgrove.conversation_participants (tenant_id, session_id, principal_id, persona_id)
+      VALUES ('tenant-a', sid, principal, 'persona-' || principal);
+  END IF;
   INSERT INTO clockgrove.conversation_sessions
       (tenant_id, session_id, world_id, timeline_id, partition_id, space_id, actor_id, voice_mode)
-    VALUES ('tenant-a', sid, 'world-a', 'timeline-a', part, space, actor, 'cognitive');
+    VALUES ('tenant-a', sid, 'world-a', tl, part, space, actor, 'cognitive');
+  SET LOCAL ROLE clockgrove_runtime;
   RETURN true;
 EXCEPTION WHEN sqlstate 'P0002' THEN RETURN false;
+END $$;
+-- What `principal` reaches of actor-a through a session (M1): the memory reader, a document, a search
+-- row, and the mute bit without a refusal.
+CREATE FUNCTION pg_temp.reach(principal text) RETURNS boolean[] LANGUAGE plpgsql AS $$
+DECLARE mute boolean := true;
+BEGIN
+  PERFORM pg_temp.act(principal);
+  BEGIN
+    PERFORM clockgrove.actor_muted('tenant-a', 'world-a', 'timeline-a', 'actor-a', '');
+  EXCEPTION WHEN insufficient_privilege THEN mute := false;
+  END;
+  RETURN ARRAY[clockgrove.runtime_actor_memory_reader('tenant-a', 'world-a', 'timeline-a', 'actor-a'),
+    EXISTS (SELECT 1 FROM clockgrove.actor_documents WHERE (world_id, timeline_id, actor_id) = ('world-a', 'timeline-a', 'actor-a')),
+    EXISTS (SELECT 1 FROM clockgrove.cognitive_search WHERE (world_id, timeline_id, actor_id) = ('world-a', 'timeline-a', 'actor-a')),
+    mute];
 END $$;
 CREATE FUNCTION pg_temp.events(timeline text, actor text) RETURNS bigint LANGUAGE sql AS $$
   SELECT count(*) FROM clockgrove.cognitive_events WHERE tenant_id = 'tenant-a' AND timeline_id = timeline AND actor_id = actor;
@@ -314,18 +339,36 @@ END $$;
 
 -- N3, N3b: a session addresses an actor the timeline places in its own space, opened by a caller who
 -- may act there. actor-b2 stands in space-a2 and actor-un nowhere; principal-sa belongs to space-a
--- only, principal-wide to both spaces, principal-nm to none; world-sc-other is another world.
+-- only, principal-wide to both spaces, principal-nm to none; world-sc-other is another world. On
+-- branch-a, principal-rv's membership is revoked, principal-ph is a physical member and principal-sa
+-- is not; the empty principal has a tenant and no principal.
 SELECT pg_temp.fail(t.finding) FROM (VALUES
-    ('N3', 'principal-sa', 'sc-session-sa-b2', 'partition-a', 'space-a', 'actor-b2', false),
-    ('N3-unplaced', 'principal-sa', 'sc-session-sa-un', 'partition-a', 'space-a', 'actor-un', false),
-    ('N3-wide', 'principal-wide', 'sc-session-wide-un', 'partition-a', 'space-a', 'actor-un', true),
-    ('N3-other-system', 'system:world:world-sc-other', 'sc-session-other-system-un', 'partition-a', 'space-a', 'actor-un', false),
-    ('N3-system', 'system:world:world-a', 'sc-session-system-un', 'partition-a', 'space-a', 'actor-un', true),
-    ('N3b-space', 'principal-sa', 'sc-session-sa-a2', 'partition-a2', 'space-a2', 'actor-b2', false),
-    ('N3b-own', 'principal-sa', 'sc-session-sa-own', 'partition-a', 'space-a', 'actor-a', true),
-    ('N3b-none', 'principal-nm', 'sc-session-nm', 'partition-a', 'space-a', 'actor-a', false))
-  AS t (finding, principal, sid, part, space, actor, admitted)
- WHERE pg_temp.opens(t.principal, t.sid, t.part, t.space, t.actor) IS DISTINCT FROM t.admitted;
+    ('N3', 'principal-sa', 'sc-session-sa-b2', 'timeline-a', 'partition-a', 'space-a', 'actor-b2', false),
+    ('N3-unplaced', 'principal-sa', 'sc-session-sa-un', 'timeline-a', 'partition-a', 'space-a', 'actor-un', false),
+    ('N3-wide', 'principal-wide', 'sc-session-wide-un', 'timeline-a', 'partition-a', 'space-a', 'actor-un', true),
+    ('N3-other-system', 'system:world:world-sc-other', 'sc-session-other-system-un', 'timeline-a', 'partition-a', 'space-a', 'actor-un', false),
+    ('N3-system', 'system:world:world-a', 'sc-session-system-un', 'timeline-a', 'partition-a', 'space-a', 'actor-un', true),
+    ('N3b-space', 'principal-sa', 'sc-session-sa-a2', 'timeline-a', 'partition-a2', 'space-a2', 'actor-b2', false),
+    ('N3b-own', 'principal-sa', 'sc-session-sa-own', 'timeline-a', 'partition-a', 'space-a', 'actor-a', true),
+    ('N3b-none', 'principal-nm', 'sc-session-nm', 'timeline-a', 'partition-a', 'space-a', 'actor-a', false),
+    ('N3b-revoked', 'principal-rv', 'sc-session-rv', 'branch-a', 'partition-a', 'space-a', 'actor-a', false),
+    ('N3b-physical', 'principal-ph', 'sc-session-ph', 'branch-a', 'partition-a', 'space-a', 'actor-a', true),
+    ('N3b-unrecorded', 'principal-sa', 'sc-session-sa-branch', 'branch-a', 'partition-a', 'space-a', 'actor-a', false),
+    ('N3b-no-principal', '', 'sc-session-no-principal', 'timeline-a', 'partition-a', 'space-a', 'actor-a', false),
+    ('M1-session', 'principal-a2', 'sc-session-a2', 'timeline-a', 'partition-a', 'space-a', 'actor-a', true))
+  AS t (finding, principal, sid, tl, part, space, actor, admitted)
+ WHERE pg_temp.opens(t.principal, t.sid, t.tl, t.part, t.space, t.actor) IS DISTINCT FROM t.admitted;
+
+-- M1: reach through a surviving session ends with the caller's membership of its space. principal-sa's
+-- membership of space-a ends; principal-a2, a space-a member without the private class, keeps it.
+RESET ROLE;
+SET LOCAL session_replication_role = replica;
+UPDATE clockgrove.world_memberships SET revoked_at = statement_timestamp() WHERE principal_id = 'principal-sa';
+SET LOCAL session_replication_role = origin;
+SET LOCAL ROLE clockgrove_runtime;
+SELECT pg_temp.fail(t.finding) FROM (VALUES ('M1', 'principal-sa', false), ('M1-member', 'principal-a2', true))
+  AS t (finding, principal, reach)
+ WHERE pg_temp.reach(t.principal) IS DISTINCT FROM array_fill(t.reach, ARRAY[4]);
 
 DO $$ BEGIN
   IF coalesce(current_setting('space.failed', true), '') <> '' THEN

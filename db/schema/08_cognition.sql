@@ -316,6 +316,7 @@ CREATE FUNCTION clockgrove.actor_memory_scope(row_tenant_id text, row_session_id
          OR NOT clockgrove.actor_is_dead(session.tenant_id,session.world_id,session.timeline_id,session.actor_id))
        AND clockgrove.has_runtime_context(row_tenant_id)
        AND clockgrove.runtime_conversation_participant(row_tenant_id, row_session_id)
+       AND clockgrove.runtime_space_caller(session.tenant_id, session.world_id, session.timeline_id, session.space_id)
   ), ancestry (timeline_id, through_sequence) AS (
     SELECT turn.timeline_id, 9223372036854775807::bigint FROM turn
     UNION
@@ -1013,6 +1014,24 @@ CREATE FUNCTION clockgrove.runtime_private_timelines() RETURNS TABLE(world_id te
    GROUP BY registered.world_id, registered.timeline_id HAVING bool_and(spaces.space_id IS NOT NULL)
   UNION
   SELECT step.world_id, step.timeline_id FROM step WHERE step.world_id IS NOT NULL AND step.timeline_id IS NOT NULL
+$$;
+
+-- Whether the caller may act in space `s` of timeline `tl` (issue 1236): the world's system principal,
+-- a member in force of `s` (on a branch, its physical member), or a caller world-wide on the timeline;
+-- a NULL `s` admits only the first and last. Opening a session checks the actor's space, and every
+-- participant read the session's, so reach through a session ends with the caller's membership.
+CREATE FUNCTION clockgrove.runtime_space_caller(t text, w text, tl text, s text) RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+  SELECT coalesce(clockgrove.runtime_tenant_id() = t AND (
+    clockgrove.runtime_principal_id() = 'system:world:' || w
+    OR EXISTS (SELECT 1 FROM clockgrove.world_memberships AS m
+                WHERE (m.tenant_id, m.world_id, m.timeline_id, m.space_id, m.principal_id)
+                    = (t, w, tl, s, clockgrove.runtime_principal_id())
+                  AND clockgrove.membership_in_force(m))
+    OR clockgrove.physical_branch_member(t, w, tl, s, clockgrove.runtime_principal_id()) IS NOT NULL
+    OR (w, tl) IN (SELECT r.world_id, r.timeline_id FROM clockgrove.runtime_private_timelines() AS r)), false)
 $$;
 
 -- Where each node of a world stands as timeline `tl` sees it: its latest `located-in`, followed
@@ -1818,6 +1837,7 @@ REVOKE ALL ON FUNCTION clockgrove.runtime_world_cognition_reader(row_tenant_id t
 GRANT ALL ON FUNCTION clockgrove.runtime_world_cognition_reader(row_tenant_id text, row_world_id text) TO clockgrove_runtime;
 
 REVOKE ALL ON FUNCTION clockgrove.runtime_private_timelines() FROM PUBLIC;
+REVOKE ALL ON FUNCTION clockgrove.runtime_space_caller(t text, w text, tl text, s text) FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION clockgrove.runtime_private_actors() FROM PUBLIC;
 REVOKE ALL ON FUNCTION clockgrove.runtime_private_spaces() FROM PUBLIC;
