@@ -1,6 +1,6 @@
 import { decodeConversationSession } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
-import { advanceCommand } from "./world-fixture.js";
+import { advanceCommand, budgetPeriodStartingAt } from "./world-fixture.js";
 import {
   isNativeWorldOwnerChild,
   runNativeWorldOwnerProcess,
@@ -110,6 +110,9 @@ it.skipIf(!isNativeWorldOwnerChild())(
         compiledRoutine: "escalate",
         ...fields,
       });
+      // Every reservation count and budget refusal below shares one budget window, until the
+      // daily period the renewal check configures.
+      const budgetPeriodMs = budgetPeriodStartingAt(owner.clock.now());
       const configure = (
         id: string,
         kind: string,
@@ -119,7 +122,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
       ) =>
         post("configure", {
           configuration: configuration(id, kind, fields),
-          policy: { allowModel, modelBudget },
+          policy: { allowModel, modelBudget, budgetPeriodMs },
         });
       const refusal = async (fields: object, token = MEMBER) =>
         (
@@ -139,7 +142,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
           || '/' || (SELECT count(*) FROM clockgrove.conversation_turn_fibers)
           || '/' || (SELECT count(*) FROM clockgrove.conversation_messages)`,
         );
-      const policy = { allowModel: true, modelBudget: 10 };
+      const policy = { allowModel: true, modelBudget: 10, budgetPeriodMs };
       expect(
         await refusal(
           {
