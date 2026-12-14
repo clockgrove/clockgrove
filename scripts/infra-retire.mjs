@@ -347,6 +347,20 @@ export async function retire(target, commit, options = {}) {
       wrangler.name === old.resources.worker,
       `commit ${commit}'s ${files.wrangler} names another Worker than its ${files.config}; refused`,
     );
+    // Steps 3 and 4 delete the Worker (each Queue consumer is that Worker), its Workflows and the
+    // buckets outside OpenTofu, by the names the commit gives. Each must carry this pair's prefix,
+    // the one infra/environment-schema.ts enforces, or a commit could name another world's
+    // resource; every name is checked before the first request.
+    const pairPrefix = resourcePrefix(scope.world, scope.environment);
+    for (const name of [
+      wrangler.name,
+      ...(wrangler.workflows ?? []).map((workflow) => workflow?.name),
+      ...buckets,
+    ])
+      assert(
+        typeof name === "string" && name.startsWith(pairPrefix) && name.length > pairPrefix.length,
+        `commit ${commit} names ${typeof name === "string" ? name : "a resource"} outside this world's ${target} prefix ${pairPrefix}; refused`,
+      );
     // The names a destroy plan may delete: the commit's own names and those of the resources inside
     // its Neon project and zone (branch, database, roles, the runtime DNS record).
     const { database } = old.resources;
