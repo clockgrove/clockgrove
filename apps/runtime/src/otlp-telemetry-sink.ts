@@ -62,7 +62,7 @@ function judgementAttributes(event: ModerationJudgementEvent): Record<string, Va
     "clockgrove.world.id": event.worldId,
     "clockgrove.actor.id": event.actorId,
     "clockgrove.session.id": event.sessionId,
-    "clockgrove.message.id": event.messageId,
+    "clockgrove.judgement.id": event.judgementId,
     "clockgrove.moderation.policy_version": event.policyVersion,
     "clockgrove.moderation.model_alias": event.modelAlias,
     "clockgrove.moderation.model": event.model,
@@ -207,6 +207,8 @@ export function otlpTelemetrySink(
                 method: "POST",
                 headers,
                 body: JSON.stringify(body),
+                // One backend only: a redirect is dropped, never followed to another origin.
+                redirect: "manual",
                 signal: AbortSignal.timeout(OTLP_TIMEOUT_MS),
               })
                 .then((response) => response.body?.cancel())

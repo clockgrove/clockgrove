@@ -15,7 +15,11 @@ export interface ModerationJudgementEvent {
   readonly worldId: string;
   readonly actorId: string;
   readonly sessionId: string;
-  readonly messageId: string;
+  /**
+   * An engine-generated opaque ID correlating this judgement's log record and span. The client's
+   * message ID is never exported: it is caller-chosen and could carry text, a hash or a principal.
+   */
+  readonly judgementId: string;
   readonly policyVersion: string;
   readonly modelAlias: string;
   readonly model: string | null;
@@ -62,9 +66,14 @@ export type ModerationJudgement =
     }
   | { readonly source: "reply"; readonly record: ActorReplyShadowRecord };
 
-/** Lowercase hex HMAC-SHA-256 of `world:<worldId>\nprincipal:<principalId>`, first 32 characters. */
+/**
+ * Lowercase hex HMAC-SHA-256, first 32 characters, of the JSON array
+ * `["clockgrove.principal-pseudonym@1", tenantId, worldId, principalId]`: world and principal IDs
+ * are scoped by tenant, and the JSON tuple keeps the three unambiguous.
+ */
 export async function principalPseudonym(
   key: string | undefined,
+  tenantId: string,
   worldId: string,
   principalId: string,
 ): Promise<string | undefined> {
@@ -80,7 +89,9 @@ export async function principalPseudonym(
   const mac = await crypto.subtle.sign(
     "HMAC",
     hmac,
-    encoder.encode(`world:${worldId}\nprincipal:${principalId}`),
+    encoder.encode(
+      JSON.stringify(["clockgrove.principal-pseudonym@1", tenantId, worldId, principalId]),
+    ),
   );
   return Array.from(new Uint8Array(mac).subarray(0, 16), (byte) =>
     byte.toString(16).padStart(2, "0"),
@@ -98,7 +109,7 @@ export function moderationJudgementEvent(
     source: judgement.source,
     actorId: record.actorId,
     sessionId: record.sessionId,
-    messageId: record.messageId,
+    judgementId: crypto.randomUUID(),
     policyVersion: record.policyVersion,
     modelAlias: record.modelAlias,
     model: record.model,
@@ -183,10 +194,10 @@ export async function emitModerationJudgement(input: {
 }): Promise<void> {
   try {
     const { judgement } = input;
-    const worldId = judgement.source === "inbound" ? judgement.worldId : judgement.record.worldId;
+    const { tenantId, worldId } = judgement.source === "inbound" ? judgement : judgement.record;
     const event = moderationJudgementEvent(
       judgement,
-      await principalPseudonym(input.pseudonymKey, worldId, input.principalId),
+      await principalPseudonym(input.pseudonymKey, tenantId, worldId, input.principalId),
     );
     for (const point of moderationJudgementPoints(event)) recordMetric(input.metrics, point);
     input.sink.emit(event);

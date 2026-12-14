@@ -263,15 +263,16 @@ Every judgement is also exported as contentless telemetry, never a gate (`Teleme
 `packages/application/src/moderation-telemetry.ts`). Each closed `moderation.judgement` event
 becomes one OTLP log record, one `moderation_judgements` counter point and one span.
 
-- Fields: `source` (`inbound`/`reply`), opaque tenant, world, actor, session and message IDs, policy,
-  alias, model, status, disposition or severe answer, injection, categories, confidence, latency,
-  cost and `principal.pseudonym`. Never text, input hash, signature, evidence commitment or principal ID.
-- The pseudonym is the first 32 hex characters of HMAC-SHA-256 under `TELEMETRY_PSEUDONYM_KEY` of
-  `world:<worldId>\nprincipal:<principalId>`, so it differs per world. Without the key it is absent.
+- Fields: `source` (`inbound`/`reply`), opaque tenant, world, actor, session and engine judgement IDs, policy, alias, model, status, disposition or severe answer, injection, categories,
+  confidence, latency, cost and `principal.pseudonym`. Never text, input hash, signature, commitment,
+  client message ID or principal ID.
+- The pseudonym is 32 hex characters of HMAC-SHA-256 under `TELEMETRY_PSEUDONYM_KEY` of the JSON
+  array `["clockgrove.principal-pseudonym@1", tenantId, worldId, principalId]`, absent without the key.
 - The span `chat <model>` carries `gen_ai.operation.name` (`chat`), `gen_ai.provider.name` (gateway
   route), `gen_ai.request.model`, `gen_ai.agent.id` (actor), `gen_ai.conversation.id` (session),
-  usage when known, and `clockgrove.moderation.*`.
-- Failed exports are dropped. Without `TELEMETRY_OTLP_ENDPOINT` nothing is exported ([setup](../runbooks/runtime.md#moderation-telemetry)).
+  usage when known, `clockgrove.moderation.*`.
+- Failed or redirected exports drop. Without `TELEMETRY_OTLP_ENDPOINT` nothing is exported
+  ([setup](../runbooks/runtime.md#moderation-telemetry)).
 
 ### Reports
 
