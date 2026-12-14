@@ -186,6 +186,7 @@ it("packed plugin installs each harness layout with real bundled tools and prese
       ...gitEnvironment(),
       ASSETGROVE_CONFIG: settings,
       TMPDIR: path.join(scratch, "budget-temp"),
+      NODE_DISABLE_COMPILE_CACHE: "1",
       npm_config_offline: "true",
       npm_config_cache: process.env.SCAFFOLD_TEST_NPM_CACHE!,
     };
