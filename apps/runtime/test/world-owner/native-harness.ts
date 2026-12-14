@@ -150,6 +150,22 @@ const PRISTINE_BY_NAME: Readonly<Record<string, string>> = {
   "apps/runtime/test/durable-provisioning.postgres.test.ts":
     "its restore() recreates the database from `<database>_pristine` itself",
 };
+/**
+ * Test files whose runtime gets a new PostgreSQL session for every connection, with their reason.
+ * The bridge hands every other file's runtime a session another of its connections ended, reset
+ * with `DISCARD ALL`, as Hyperdrive pools them in production; idle ones then show in
+ * pg_stat_activity, and a login change reaches only new sessions.
+ */
+const FRESH_SESSIONS: Readonly<Record<string, string>> = {
+  "apps/runtime/test/world-owner.postgres.test.ts":
+    "it counts every clockgrove_runtime session in pg_stat_activity, idle ones included",
+  "apps/runtime/test/canonical-outage.postgres.test.ts":
+    "its outage refuses new runtime logins (CONNECTION LIMIT 0) and terminates the open sessions",
+  "apps/runtime/test/durable-catch-up.postgres.test.ts":
+    "its outage turns the clockgrove_runtime role's login off",
+  "apps/runtime/test/load-curves.long-run.test.ts":
+    "its curves measure the runtime with a session per connection up to the bridge's limit",
+};
 // One connection per request. workerd closes an idle keep-alive connection after 5 s; a request
 // that reuses it after the test's event loop was blocked longer (an in-process kernel step) races
 // that close and fails with "other side closed".
@@ -189,7 +205,7 @@ interface RuntimeWorld {
 interface BridgedFixture extends DatabaseFixture {
   withLoopbackTransport<T>(
     operation: (port: number) => Promise<T>,
-    bridgeConnections?: number,
+    options?: { readonly connections?: number | undefined; readonly reuseSessions?: boolean },
   ): Promise<T>;
 }
 interface NativeRuntime {
@@ -403,6 +419,7 @@ export async function runNativeWorldOwnerProcess(
           const { output, entry } = await bundle;
           // The child must not write the parent's Qualification evidence.
           const { CLOCKGROVE_WAVE2_EVIDENCE: _evidence, ...inherited } = process.env;
+          const bridge = { connections, reuseSessions: !Object.hasOwn(FRESH_SESSIONS, testFile) };
           await fixture.withLoopbackTransport(async (port) => {
             const native: NativeFixture = {
               tools: fixture.tools,
@@ -470,7 +487,7 @@ export async function runNativeWorldOwnerProcess(
             // output cap and full captured stderr for a failed native comparison.
             expect(result.error, result.stderr).toBeUndefined();
             expect(result.status, result.stderr).toBe(0);
-          }, connections);
+          }, bridge);
           expect(
             await truthOf(fixture)(
               "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND usename IN ('clockgrove_runtime','clockgrove_management_reader','clockgrove_world_reader')",

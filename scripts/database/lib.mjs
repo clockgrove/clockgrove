@@ -334,14 +334,17 @@ export function databaseFixture({
     captureFailureLog: () => captureDatabaseFailureLog(logPath, dedicated ? undefined : database),
     transport: socketDirectory === undefined ? "loopback" : "socket",
     socketDirectory,
-    withLoopbackTransport: (callback, bridgeConnections) => {
+    // `options`: the bridge's `connections` (16 by default) and whether it `reuseSessions`
+    // (native-transport.mjs).
+    withLoopbackTransport: (callback, options) => {
       if (!active()) throw new Error("disposable fixture is no longer active");
-      // PostgreSQL already listens on loopback TCP itself; no bridge is needed.
+      // PostgreSQL already listens on loopback TCP itself; no bridge is needed, and every
+      // connection is a new session.
       if (socketDirectory === undefined) return callback(port);
       return withOwnedPostgresWireBridge(
         `\0${socketDirectory.slice(1)}/.s.PGSQL.${port}`,
         callback,
-        bridgeConnections,
+        options,
       );
     },
   };
