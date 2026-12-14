@@ -12,6 +12,7 @@ test("Wave 8 registers the local proofs and runs the full soak and simulator con
     ["pnpm", "test:social"],
     ["pnpm", "test:ecology"],
     ["pnpm", "test:summaries"],
+    ["pnpm", "test:conversations"],
     ["pnpm", "test:e2e:north-star"],
     ["pnpm", "test:soak", "evidence/soak"],
     ["pnpm", "test:a11y"],

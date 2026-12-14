@@ -6,6 +6,8 @@ import path from "node:path";
 import Ajv from "ajv";
 import { validateSoakReport } from "../../packages/testkit/src/soak/report.mjs";
 
+import { readProductRubric, validateProductReport } from "../product-eval/report.mjs";
+
 const root = path.resolve(import.meta.dirname, "../..");
 const read = (file) => readFile(path.resolve(root, file));
 const json = async (file) => JSON.parse(await read(file));
@@ -131,7 +133,7 @@ async function soakEvidence(out) {
   return manifest;
 }
 
-function exitLines(commands) {
+export function exitLines(commands, report) {
   const local = (line, ...proofs) => ({
     line,
     proofs,
@@ -142,6 +144,22 @@ function exitLines(commands) {
     line,
     status: "downstream",
   });
+  const text = local(
+    "Observe, converse, investigate, influence and return in text",
+    "test:a11y",
+    "test:summaries",
+    "eval:product",
+  );
+  if (text.status === "passed") {
+    const observations = report.items.flatMap((item) => item.measures?.textJourneys ?? []);
+    const incomplete = ["observe", "converse", "investigate", "influence", "return"].filter(
+      (name) => !observations.find(({ journey }) => journey === name)?.completed,
+    );
+    if (incomplete.length) {
+      text.status = "incomplete";
+      text.incompleteJourneys = incomplete;
+    }
+  }
   const chain = "test:e2e:north-star";
   return [
     { line: "RW-0801 through RW-0810 merged", status: "pending", issue: 950 },
@@ -149,11 +167,7 @@ function exitLines(commands) {
     downstream("Pinned reference demo manifest"),
     local("Fixture platform manifest and neutrality", "test:scenarios", "conformance"),
     downstream("Living yard composition and original assets"),
-    local(
-      "Observe, converse, investigate, influence and return in text",
-      "test:a11y",
-      "test:summaries",
-    ),
+    text,
     local(
       "Lifecycle, household, ecology, rules and model-off routines",
       "test:lifecycle",
@@ -163,7 +177,7 @@ function exitLines(commands) {
       chain,
     ),
     local("Away summaries", "test:summaries"),
-    local("Four grounded interaction modes", "eval:product", "test:a11y"),
+    local("Four grounded interaction modes", "test:conversations"),
     local("Scripted and model-off north-star chain", chain),
     pending("Production-demo route"),
     pending("Live observation feed and MCP lookup"),
@@ -194,11 +208,11 @@ export async function writeWave8Manifest({ commit, out, declaration, commands })
     ? await json(`.qualification/product/${commit}/report.json`)
     : null;
   if (report) {
-    await validate("tests/evals/product/report.schema.json", report);
+    validateProductReport(report, await readProductRubric());
     assert.equal(report.candidate, commit);
     assert.equal(report.rubricHash, versions.evaluation);
   }
-  const checklist = exitLines(commands);
+  const checklist = exitLines(commands, report);
   const manifest = {
     manifestVersion: 1,
     candidate: { commit },

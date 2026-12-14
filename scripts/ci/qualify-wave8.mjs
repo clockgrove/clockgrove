@@ -23,6 +23,7 @@ export function wave8Commands(out) {
     "test:social",
     "test:ecology",
     "test:summaries",
+    "test:conversations",
     "test:e2e:north-star",
     "test:soak",
     "test:a11y",

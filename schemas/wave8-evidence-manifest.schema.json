@@ -148,6 +148,7 @@
         "test:social",
         "test:ecology",
         "test:summaries",
+        "test:conversations",
         "test:e2e:north-star",
         "test:soak",
         "test:a11y",
@@ -308,7 +309,20 @@
           "line",
           "status"
         ],
+        "if": {
+          "properties": {
+            "status": {
+              "const": "incomplete"
+            }
+          }
+        },
+        "then": {
+          "required": ["incompleteJourneys"]
+        },
         "properties": {
+          "incompleteJourneys": {
+            "$ref": "#/definitions/messages"
+          },
           "line": {
             "type": "string",
             "minLength": 1
@@ -317,6 +331,7 @@
             "enum": [
               "passed",
               "failed",
+              "incomplete",
               "pending",
               "downstream"
             ]
@@ -382,6 +397,7 @@
             "status": {
               "enum": [
                 "passed",
+                "incomplete",
                 "pending",
                 "downstream"
               ]

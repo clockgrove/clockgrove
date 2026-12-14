@@ -7,7 +7,7 @@ import path from "node:path";
 import test from "node:test";
 import Ajv from "ajv";
 import schema from "../../schemas/wave8-evidence-manifest.schema.json" with { type: "json" };
-import { writeWave8Manifest } from "../../scripts/ci/wave8-manifest.mjs";
+import { exitLines, writeWave8Manifest } from "../../scripts/ci/wave8-manifest.mjs";
 import declaration from "./wave8-entry.json" with { type: "json" };
 
 test("Wave 8 binds the frozen fixture evidence and separates failed local and pending hosted lines", async (t) => {
@@ -22,6 +22,7 @@ test("Wave 8 binds the frozen fixture evidence and separates failed local and pe
       "test:social",
       "test:ecology",
       "test:summaries",
+      "test:conversations",
       "test:e2e:north-star",
       "test:soak",
       "test:a11y",
@@ -69,4 +70,26 @@ test("Wave 8 binds the frozen fixture evidence and separates failed local and pe
     writeWave8Manifest({ out, commit, declaration, commands }),
     /scripted\.json/,
   );
+});
+
+test("Wave 8 separates successful suites from observed text completion and grounded mode coverage", () => {
+  const commands = {
+    "test:a11y": { status: "passed" },
+    "test:summaries": { status: "passed" },
+    "eval:product": { status: "passed" },
+    "test:conversations": { status: "failed" },
+  };
+  const textJourneys = ["observe", "converse", "investigate", "influence", "return", "why"].map(
+    (journey) => ({ journey, completed: journey !== "converse" && journey !== "why" }),
+  );
+  const rows = () => exitLines(commands, { items: [{ measures: { textJourneys } }] });
+  const text = () => rows().find((row) => row.line.startsWith("Observe,"));
+  const modes = () => rows().find((row) => row.line === "Four grounded interaction modes");
+  assert.equal(text().status, "incomplete");
+  assert.deepEqual(text().incompleteJourneys, ["converse"]);
+  assert.equal(modes().status, "failed");
+  textJourneys[1].completed = true;
+  commands["test:conversations"].status = "passed";
+  assert.equal(text().status, "passed");
+  assert.equal(modes().status, "passed");
 });
