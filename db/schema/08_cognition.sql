@@ -936,7 +936,7 @@ CREATE FUNCTION clockgrove.runtime_private_spaces() RETURNS TABLE(world_id text,
   granted AS (
     SELECT m.world_id, m.timeline_id, m.space_id FROM clockgrove.world_memberships AS m
      WHERE m.tenant_id = clockgrove.runtime_tenant_id() AND m.principal_id = clockgrove.runtime_principal_id()
-       AND clockgrove.has_runtime_context(m.tenant_id) AND clockgrove.membership_in_force(m)
+       AND clockgrove.membership_in_force(m)
        AND jsonb_typeof(m.privacy_ceiling->'allowedCategories') = 'array'
        AND m.privacy_ceiling->'allowedCategories' ? 'private_cognition'
   ),
@@ -948,6 +948,7 @@ CREATE FUNCTION clockgrove.runtime_private_spaces() RETURNS TABLE(world_id text,
   ),
   reach(world_id, timeline_id, depth) AS (
     SELECT DISTINCT granted.world_id, granted.timeline_id, 0 FROM granted
+     WHERE clockgrove.has_runtime_context(clockgrove.runtime_tenant_id())
     UNION ALL
     SELECT child.world_id, child.timeline_id, reach.depth + 1 FROM reach JOIN clockgrove.timelines AS child
         ON (child.tenant_id, child.world_id, child.parent_timeline_id) = (clockgrove.runtime_tenant_id(), reach.world_id, reach.timeline_id)
