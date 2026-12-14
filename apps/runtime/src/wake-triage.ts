@@ -28,10 +28,12 @@ import {
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { now } from "./clock.js";
 import { gatewayShadowDecider } from "./decision-shadow.js";
+import { modelSafetyIdentifier } from "./model-safety-identifier.js";
 import { policyWakeInputSets } from "./policy-wakes.js";
 
 interface WakeTriageEnvironment {
   readonly VERCEL_AI_GATEWAY_API_KEY?: string;
+  readonly RUNTIME_SIGNING_SECRET?: string;
 }
 
 /** The calendar day (YYYY-MM-DD) of an instant in an IANA time zone. */
@@ -73,7 +75,7 @@ export function wakeTriagePolicy(source: string | undefined): WakeTriagePolicy |
     .parse(JSON.parse(source));
 }
 export function wakeTriageDecider(
-  environment: Pick<WakeTriageEnvironment, "VERCEL_AI_GATEWAY_API_KEY">,
+  environment: Pick<WakeTriageEnvironment, "VERCEL_AI_GATEWAY_API_KEY" | "RUNTIME_SIGNING_SECRET">,
   policy: WakeTriagePolicy,
   fiber: TurnFiber,
 ): ShadowDecider | undefined {
@@ -92,6 +94,7 @@ export function wakeTriageDecider(
     },
     budget: new InMemoryModelBudget(() => policy.maxCostMicrousd),
     accounting: { record: () => undefined },
+    safetyIdentifier: modelSafetyIdentifier(environment.RUNTIME_SIGNING_SECRET),
     now,
   });
   return gatewayShadowDecider(gateway, {

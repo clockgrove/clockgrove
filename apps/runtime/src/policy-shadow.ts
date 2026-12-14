@@ -31,6 +31,7 @@ import {
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { now } from "./clock.js";
 import { gatewayShadowDecider } from "./decision-shadow.js";
+import { modelSafetyIdentifier } from "./model-safety-identifier.js";
 import type { PolicyWakeResult } from "./policy-wakes.js";
 import type { RuntimeScope } from "./types.js";
 import { wakeTriagePolicy } from "./wake-triage.js";
@@ -40,7 +41,10 @@ export const POLICY_SHADOW_MODEL = wakeTriagePolicy("{}")!.model;
 
 /** Shares the existing small decision-route defaults; a missing credential disables calls. */
 export function policyShadowDecider(
-  environment: { readonly VERCEL_AI_GATEWAY_API_KEY?: string },
+  environment: {
+    readonly VERCEL_AI_GATEWAY_API_KEY?: string;
+    readonly RUNTIME_SIGNING_SECRET?: string;
+  },
   fiber: TurnFiber,
 ): ShadowDecider | undefined {
   if (!environment.VERCEL_AI_GATEWAY_API_KEY) return undefined;
@@ -59,6 +63,7 @@ export function policyShadowDecider(
     },
     budget: new InMemoryModelBudget(() => alias.maxCostMicrousd),
     accounting: { record: () => undefined },
+    safetyIdentifier: modelSafetyIdentifier(environment.RUNTIME_SIGNING_SECRET),
     now,
   });
   return gatewayShadowDecider(gateway, {

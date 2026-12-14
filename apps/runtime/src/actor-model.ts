@@ -47,6 +47,7 @@ import {
 import { MCP_READ_TURN_DEFAULTS } from "@clockgrove/persistence";
 
 import { now } from "./clock.js";
+import { modelSafetyIdentifier } from "./model-safety-identifier.js";
 import type { BuiltCommandFields, WorldCommandInput } from "./world-commands.js";
 
 /** The actor's default alias (`packages/model-gateway/src/aliases.ts`). */
@@ -619,17 +620,21 @@ async function sendActorStep(
         outcomeCode: "cost_budget_exhausted",
         usage: callUsage(outcome.record),
       };
+    // A provider block is never routed around or retried: the turn ends here and opens a case.
+    const blocked = outcome.code === "refused" ? { providerBlocked: true as const } : {};
     if (!deps.researchEnabled) {
       if (outcome.retryable) throw new Error(`model_${outcome.code}`);
       return {
         text: `I could not form an answer just now, so I have not done anything in the ${deps.configuration?.sceneLabel ?? "scene"}.`,
         usage: callUsage(outcome.record),
+        ...blocked,
       };
     }
     return {
       text: "Model unavailable. I could not finish this turn.",
       outcomeCode: "model_unavailable",
       usage: callUsage(outcome.record),
+      ...blocked,
     };
   }
   const { reply, command } = outcome.value;
@@ -724,6 +729,7 @@ export interface ActorModelKeys {
   readonly ANTHROPIC_API_KEY?: string;
   readonly VERCEL_AI_GATEWAY_API_KEY?: string;
   readonly WORLD_MODEL_CONFIG?: string;
+  readonly RUNTIME_SIGNING_SECRET?: string;
 }
 
 let gateway: { readonly keys: string; readonly value: ModelGateway } | undefined;
@@ -734,7 +740,12 @@ export function actorGateway(keys: ActorModelKeys): ModelGateway | undefined {
   const vercel = keys.VERCEL_AI_GATEWAY_API_KEY || undefined;
   if (anthropic === undefined && vercel === undefined) return undefined;
   const configuration = actorModelConfiguration(keys.WORLD_MODEL_CONFIG);
-  const fingerprint = `${anthropic ?? ""}|${vercel ?? ""}|${keys.WORLD_MODEL_CONFIG ?? ""}`;
+  const fingerprint = JSON.stringify([
+    anthropic,
+    vercel,
+    keys.WORLD_MODEL_CONFIG,
+    keys.RUNTIME_SIGNING_SECRET,
+  ]);
   if (gateway?.keys === fingerprint) return gateway.value;
   const adapter = new AiSdkRouteAdapter((reference) =>
     reference === "ANTHROPIC_API_KEY"
@@ -748,6 +759,7 @@ export function actorGateway(keys: ActorModelKeys): ModelGateway | undefined {
     adapters: { "vercel-ai-gateway": adapter, anthropic: adapter },
     budget: new InMemoryModelBudget(() => PILOT_BUDGET_MICROUSD),
     accounting: { record: () => undefined },
+    safetyIdentifier: modelSafetyIdentifier(keys.RUNTIME_SIGNING_SECRET),
     now,
   });
   gateway = { keys: fingerprint, value };

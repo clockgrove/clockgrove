@@ -211,6 +211,7 @@ import {
   actorReplyShadowPolicy,
   moderationShadowDecider,
   moderationShadowPolicy,
+  openProviderBlockCase,
   shadowActorMessage,
   shadowActorReply,
 } from "./moderation-shadow.js";
@@ -3581,6 +3582,22 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
       checkpointed: (fiber, phase) => this.turnCheckpointed(fiber, phase),
       afterReply: (participant, fiber, reply, prompt) =>
         this.judgeActorReply(participant, fiber, reply, prompt),
+      providerBlocked: async (participant, fiber) => {
+        const { alias, aliases } = actorModelConfiguration(this.environment.WORLD_MODEL_CONFIG);
+        const policyVersion = aliases.find((item) => item.alias === alias)?.policyVersion ?? null;
+        await withWakeTriageClient(this.environment, (client) =>
+          openProviderBlockCase(client, participant, fiber, policyVersion),
+        ).catch(() =>
+          console.warn(
+            JSON.stringify({
+              event: "moderation-case-failed",
+              code: "provider-block-case-open-failed",
+              sessionId: fiber.sessionId,
+              messageId: fiber.messageId,
+            }),
+          ),
+        );
+      },
       authoredResponse: async (_participant, _fiber, input) => {
         const text = this.scriptedAnswer(input.prompt);
         return text === undefined
@@ -3625,6 +3642,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
                       worldId: fiber.scope.worldId,
                       record,
                     }),
+                  this.environment.MODERATION_CASE_CONFIG,
                 ),
               );
           } catch {

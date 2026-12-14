@@ -989,6 +989,7 @@ export function withIngestionPorts<T>(
     | "HYPERDRIVE"
     | "COGNITIVE_INDEXING_QUEUE"
     | "VERCEL_AI_GATEWAY_API_KEY"
+    | "RUNTIME_SIGNING_SECRET"
     | "WORLD_AUTHORIZATION_DATABASE_URL"
     | "WORLD_DO"
   >,
@@ -1002,7 +1003,14 @@ export function withIngestionPorts<T>(
       artifacts,
       pdf: unpdfExtractor,
       graphExtraction: (record, pages) =>
-        runSourceGraphExtraction(client, record, pages, env.VERCEL_AI_GATEWAY_API_KEY),
+        runSourceGraphExtraction(
+          client,
+          record,
+          pages,
+          env.VERCEL_AI_GATEWAY_API_KEY,
+          undefined,
+          env.RUNTIME_SIGNING_SECRET,
+        ),
       audioDuration: validateIngestionAudio,
       transcription: env.VERCEL_AI_GATEWAY_API_KEY
         ? new AiSdkTranscriptionAdapter((reference) =>
@@ -1366,6 +1374,8 @@ export interface RuntimeEnvironment {
   /** The world owner's pack size raises, JSON such as `{"resources":2048}`; absent, the defaults. */
   readonly WORLD_PACK_LIMITS?: string;
   readonly MODERATION_SHADOW_CONFIG?: string;
+  /** Calibrated moderation case thresholds (issue 270), a Worker secret; absent, no case opens. */
+  readonly MODERATION_CASE_CONFIG?: string;
   /** Optional actor-reply shadow judging (issue 271); absent, replies are not judged. */
   readonly ACTOR_REPLY_SHADOW_CONFIG?: string;
   /** OTLP/HTTP base URL for contentless moderation telemetry (issue 270); absent, nothing is exported. */

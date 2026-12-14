@@ -6,6 +6,7 @@ import {
   type ShadowDecider,
   type ShadowUsage,
 } from "./decision-shadow.js";
+import { calibrateModerationCaseThresholds } from "./moderation-cases.js";
 import { MODERATION_CATEGORY_CODES, type ModerationCategoryCode } from "./moderation-categories.js";
 
 export interface ModerationShadowPolicy {
@@ -362,7 +363,7 @@ export function moderationShadowReport(observations: readonly ModerationShadowOb
       };
     }),
   );
-  return {
+  const report = {
     mode: "shadow" as const,
     messages: observations.length,
     judged: records.length,
@@ -399,4 +400,5 @@ export function moderationShadowReport(observations: readonly ModerationShadowOb
     })),
     review,
   };
+  return { ...report, caseCalibration: calibrateModerationCaseThresholds(report) };
 }
