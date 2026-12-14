@@ -310,6 +310,27 @@ it("delivers a canonical proactive reply once with snapshotted intent, consent a
       reason: "consent_required",
       request: { reason: { kind: "promise", id: promiseId } },
     });
+    await consent(true);
+    await agent({ op: "fault", phase: "hold:context_ready" });
+    const approving = remind("note", "promise-approved");
+    await expect
+      .poll(() =>
+        owner.sql(
+          "SELECT count(*) FROM clockgrove.conversation_turn_fibers WHERE phase='context_ready'",
+        ),
+      )
+      .toBe("1");
+    await reminder("note", "missing-promise");
+    await agent({ op: "fault", phase: null });
+    await agent({ op: "release" });
+    const approved = await approving;
+    expect(JSON.parse(await receipt(String(approved.activationId)))).toMatchObject({
+      status: "approved",
+      reason: "allowed",
+      sink: "fake",
+      request: { reason: { kind: "promise", id: promiseId } },
+    });
+    await reminder("note");
     await consent(true, { startMinute: (minute + 1430) % 1440, endMinute: (minute + 10) % 1440 });
     const quietPromise = await remind("note", "promise-quiet");
     const delayed = JSON.parse(await receipt(String(quietPromise.activationId)));
@@ -332,26 +353,6 @@ it("delivers a canonical proactive reply once with snapshotted intent, consent a
     expect(await owner.sql("SELECT reserved_units FROM clockgrove.delivery_consent")).toBe(
       countBefore,
     );
-    await consent(true);
-    await agent({ op: "fault", phase: "hold:context_ready" });
-    const approving = remind("note", "promise-approved");
-    await expect
-      .poll(() =>
-        owner.sql(
-          "SELECT count(*) FROM clockgrove.conversation_turn_fibers WHERE phase='context_ready'",
-        ),
-      )
-      .toBe("1");
-    await reminder("note", "missing-promise");
-    await agent({ op: "fault", phase: null });
-    await agent({ op: "release" });
-    const approved = await approving;
-    expect(JSON.parse(await receipt(String(approved.activationId)))).toMatchObject({
-      status: "approved",
-      reason: "allowed",
-      sink: "fake",
-      request: { reason: { kind: "promise", id: promiseId } },
-    });
     const causal = await owner.request("/v1/runtime/causal-chain", {
       schemaVersion: 1,
       ...owner.scope,
@@ -392,6 +393,7 @@ it("delivers a canonical proactive reply once with snapshotted intent, consent a
     await owner.sql(
       "UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-command')",
     );
+    await reminder("note", "missing-promise");
     expect(await remind("note", "promise-missing")).toMatchObject({
       status: "noop",
       outcome: "promise_not_pending",
