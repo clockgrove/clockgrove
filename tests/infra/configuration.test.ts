@@ -300,6 +300,25 @@ describe("infrastructure validator", () => {
       expect(() => verifyWrangler(config, manifest, surface, root, file)).toThrow();
     }
   });
+  it("refuses a runtime Durable Object or Workflow bound to another world's Worker", async () => {
+    const surface = deploymentSurface(
+      await readFile(path.join(root, "apps/runtime/src/cloudflare-entry.ts"), "utf8"),
+    );
+    const manifest = await fixture();
+    const file = "worlds/fixture/deploy/wrangler/development.json";
+    const original = await readJson(root, file);
+    const objects = structuredClone(original);
+    objects.durable_objects.bindings[0].script_name =
+      "clockgrove-harbour-world--development--runtime";
+    expect(() => verifyWrangler(objects, manifest, surface, root, file)).toThrow(
+      `${file}: Durable Object binding WORLD_DO names another Worker through script_name`,
+    );
+    const workflows = structuredClone(original);
+    workflows.workflows[0].script_name = "clockgrove-harbour-world--development--runtime";
+    expect(() => verifyWrangler(workflows, manifest, surface, root, file)).toThrow(
+      `${file}: workflow binding ${original.workflows[0].binding} names another Worker through script_name`,
+    );
+  });
 });
 
 describe("hosted deploy inputs", () => {

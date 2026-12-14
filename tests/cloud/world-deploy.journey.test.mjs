@@ -138,28 +138,77 @@ const scratchManifest = {
   expectedSeedProjectionHash: "6e72d96a971ec05700c4f1d64d6c4dc06328d69cd0a983eb474288204be133d8",
 };
 
-// The world's Wrangler file: the fixture world's staging bindings under this pair's names and
-// production's variables, naming no `main` (the deploy sets Clockgrove's entry).
-async function scratchWrangler() {
-  const fixture = await readFile(
-    path.join(root, "worlds/fixture/deploy/wrangler/staging.json"),
-    "utf8",
-  );
-  const { main: _main, ...wrangler } = JSON.parse(
-    fixture.replaceAll("clockgrove-clockgrove-test-world--staging--", prefix),
-  );
+// The world's Wrangler file, written for this world alone (nothing from the checkout's worlds/):
+// the runtime's bindings under this pair's names and production's variables, naming no `main`
+// (the deploy sets Clockgrove's entry).
+const workflowNames = {
+  WORLD_PROVISIONING_WORKFLOW: ["provisioning", "WorldProvisioningWorkflow"],
+  WORLD_READINESS_WORKFLOW: ["readiness", "WorldReadinessWorkflow"],
+  WORLD_CATCH_UP_WORKFLOW: ["catch-up", "WorldCatchUpWorkflow"],
+  WORLD_PACK_UPGRADE_WORKFLOW: ["pack-upgrade", "WorldPackUpgradeWorkflow"],
+  INGESTION_WORKFLOW: ["ingestion", "IngestionWorkflow"],
+  CONSOLIDATION_WORKFLOW: ["consolidation", "ConsolidationWorkflow"],
+  AUTHORING_WORKFLOW: ["authoring", "AuthoringWorkflow"],
+  AGENT_JOB_WORKFLOW: ["agent-job", "AgentJobWorkflow"],
+  TRANSFER_RECOVERY_WORKFLOW: ["transfers", "TransferRecoveryWorkflow"],
+};
+const queueBindings = {
+  WORLD_REACTIONS: "reactions",
+  COGNITIVE_INDEXING: "indexing",
+  EXTERNAL_EFFECTS: "effects",
+};
+function scratchWrangler() {
   const { authentication } = production;
+  const objects = { WORLD_DO: "WorldDO", SPACE_DO: "SpaceDO", ACTOR_AGENT_DO: "ActorAgentDO" };
   return {
-    ...wrangler,
+    name: name("runtime"),
     compatibility_date: production.compatibilityDate,
+    compatibility_flags: ["nodejs_compat"],
+    workers_dev: false,
+    preview_urls: false,
+    durable_objects: {
+      bindings: Object.entries(objects).map(([binding, class_name]) => ({
+        name: binding,
+        class_name,
+      })),
+    },
+    migrations: [{ tag: "v1", new_sqlite_classes: Object.values(objects) }],
+    workflows: Object.entries(workflowNames).map(([binding, [suffix, class_name]]) => ({
+      binding,
+      name: name(suffix),
+      class_name,
+    })),
+    queues: {
+      producers: Object.entries(queueBindings).flatMap(([binding, base]) => [
+        { binding: `${binding}_QUEUE`, queue: name(base) },
+        { binding: `${binding}_DLQ`, queue: name(`${base}-dlq`) },
+      ]),
+      consumers: Object.values(queueBindings).map((base) => ({
+        queue: name(base),
+        dead_letter_queue: name(`${base}-dlq`),
+        max_retries: 30,
+      })),
+    },
     vars: {
-      ...wrangler.vars,
+      ...Object.fromEntries(
+        Object.entries(queueBindings).map(([binding, base]) => [
+          `${binding}_QUEUE_NAME`,
+          name(base),
+        ]),
+      ),
       RUNTIME_ORIGIN: `https://${production.domains.runtime}`,
       PROVIDER_ENVIRONMENT: authentication.providerEnvironment,
       TRUSTED_ISSUERS: JSON.stringify(authentication.trustedIssuers),
       CLIENT_ORIGINS: JSON.stringify(authentication.clientOrigins),
       SAFETY_RULES: JSON.stringify(authentication.safetyRules),
     },
+    analytics_engine_datasets: [{ binding: "METRICS", dataset: name("metrics") }],
+    r2_buckets: [
+      { binding: "ARTIFACTS_BUCKET", bucket_name: name("artifacts") },
+      { binding: "ASSETS_BUCKET", bucket_name: name("assets") },
+    ],
+    observability: { enabled: true, head_sampling_rate: 1 },
+    triggers: { crons: ["*/5 * * * *", "2,7,12,17,22,27,32,37,42,47,52,57 * * * *"] },
   };
 }
 
@@ -175,7 +224,7 @@ async function scratchWorld(pin) {
   await writeFile(path.join(dir, "CLOCKGROVE_COMMIT"), `${pin}\n`);
   await write("deploy/environments/production.json", production);
   await write("deploy/environments/production.secrets.json", secrets);
-  await write("deploy/wrangler/production.json", await scratchWrangler());
+  await write("deploy/wrangler/production.json", scratchWrangler());
   return dir;
 }
 

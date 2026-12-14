@@ -63,6 +63,17 @@ export function verifyWrangler(config, manifest, surface, root, configPath) {
     assert.equal(new Set(items.map((item) => item[key])).size, items.length, "duplicate binding");
     return Object.fromEntries(items.map((item) => [item[key], item.class_name]));
   };
+  // The runtime's own Durable Objects and Workflows run in this Worker: a `script_name` would bind
+  // the same names to another Worker, another world's in a shared account.
+  for (const [kind, items, key] of [
+    ["Durable Object", config.durable_objects?.bindings ?? [], "name"],
+    ["workflow", config.workflows ?? [], "binding"],
+  ])
+    for (const item of items)
+      assert(
+        item.script_name === undefined,
+        `${configPath}: ${kind} binding ${item[key]} names another Worker through script_name; the runtime's own must be in its own Worker`,
+      );
   const localObjects = manifest.environment === "local" ? surface.manifest.localDurableObjects : {};
   assert.deepEqual(pairs(config.durable_objects.bindings, "name"), {
     ...surface.manifest.durableObjects,

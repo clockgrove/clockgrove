@@ -105,6 +105,14 @@ export function commitNames(config, wrangler, mainTf, scope) {
   ].sort();
 }
 
+// A name a refusal may print: shaped as a resource name (lowercase words joined by hyphens, at most
+// 63 characters). Anything else, a credential pasted into a name field say, is withheld.
+export function shownName(name) {
+  return typeof name === "string" && /^(?=.{1,63}$)[a-z0-9]+(?:--?[a-z0-9]+)+$/u.test(name)
+    ? name
+    : "a value that is not a resource name (withheld)";
+}
+
 // The names a planned delete carries in its prior state: a resource's name, a queue's or a
 // bucket lifecycle's bucket name, a Worker route's script, an AI Gateway's id (its name).
 export function plannedNames({ type, change }) {
@@ -335,32 +343,38 @@ export async function retire(target, commit, options = {}) {
         config.safeIds[id],
         `commit ${commit} names a different Cloudflare ${id === "cloudflareAccountId" ? "account" : "zone"} for ${target} than ${files.config}; refused`,
       );
-    const buckets = Object.values(old.resources.buckets);
-    assert(
-      !buckets.includes(env.INFRA_STATE_BUCKET),
-      "the OpenTofu state bucket is one of the environment's buckets; refused",
-    );
+    const buckets = Object.values(old.resources.buckets ?? {});
     const scope = deployScope(world, target);
-    const names = commitNames(old, wrangler, mainTf, scope);
-    // The Worker the commit publishes is the one its environment declares.
-    assert(
-      wrangler.name === old.resources.worker,
-      `commit ${commit}'s ${files.wrangler} names another Worker than its ${files.config}; refused`,
-    );
     // Steps 3 and 4 delete the Worker (each Queue consumer is that Worker), its Workflows and the
     // buckets outside OpenTofu, by the names the commit gives. Each must carry this pair's prefix,
     // the one infra/environment-schema.ts enforces, or a commit could name another world's
-    // resource; every name is checked before the first request.
+    // resource; every name is checked before the first request, the Worker first, and a refusal
+    // names the offending one unless it is not shaped as a resource name.
     const pairPrefix = resourcePrefix(scope.world, scope.environment);
     for (const name of [
       wrangler.name,
+      old.resources.worker,
       ...(wrangler.workflows ?? []).map((workflow) => workflow?.name),
       ...buckets,
     ])
       assert(
         typeof name === "string" && name.startsWith(pairPrefix) && name.length > pairPrefix.length,
-        `commit ${commit} names ${typeof name === "string" ? name : "a resource"} outside this world's ${target} prefix ${pairPrefix}; refused`,
+        `commit ${commit} names ${shownName(name)} outside this world's ${target} prefix ${pairPrefix}; refused`,
       );
+    // The Worker the commit publishes is the one its environment declares.
+    assert(
+      wrangler.name === old.resources.worker,
+      `commit ${commit}'s ${files.wrangler} names another Worker than its ${files.config}; refused`,
+    );
+    assert(
+      buckets.length > 0,
+      `commit ${commit} names no bucket, so this pair's state cannot show it deployed them; refused`,
+    );
+    assert(
+      !buckets.includes(env.INFRA_STATE_BUCKET),
+      "the OpenTofu state bucket is one of the environment's buckets; refused",
+    );
+    const names = commitNames(old, wrangler, mainTf, scope);
     // The names a destroy plan may delete: the commit's own names and those of the resources inside
     // its Neon project and zone (branch, database, roles, the runtime DNS record).
     const { database } = old.resources;
@@ -402,47 +416,6 @@ export async function retire(target, commit, options = {}) {
       await writeFile(env.GITHUB_STEP_SUMMARY, `Newest state backup: \`${backup ?? "none"}\`\n`, {
         flag: "a",
       });
-
-    // What steps 3 and 4 delete.
-    const scripts = new Set((await cloudflare.list(`${account}/workers/scripts`)).map((s) => s.id));
-    const workerExists = scripts.has(wrangler.name);
-    // Cloudflare refuses to delete a Worker that still consumes a Queue (code 10064), so step 3
-    // first removes it from every Queue's consumers.
-    const consumers = workerExists
-      ? (await cloudflare.list(`${account}/queues`)).flatMap((queue) =>
-          (queue.consumers ?? [])
-            .filter(
-              (consumer) =>
-                (consumer.script ?? consumer.script_name ?? consumer.service) === wrangler.name,
-            )
-            .map((consumer) => ({
-              queue: queue.queue_name,
-              queueId: queue.queue_id,
-              consumerId: consumer.consumer_id,
-            })),
-        )
-      : [];
-    const workflowNames = new Set((wrangler.workflows ?? []).map(({ name }) => name));
-    const workflows = (await cloudflare.list(`${account}/workflows`))
-      .map(({ name }) => name)
-      .filter((name) => workflowNames.has(name));
-    const existingBuckets = new Set(
-      (await cloudflare.list(`${account}/r2/buckets`, { cursor: true })).map(({ name }) => name),
-    );
-    const objects = {};
-    for (const bucket of buckets.filter((name) => existingBuckets.has(name)))
-      objects[bucket] = (
-        await cloudflare.list(`${account}/r2/buckets/${bucket}/objects`, {
-          cursor: true,
-        })
-      ).map(({ key }) => key);
-    log(`Worker: ${workerExists ? wrangler.name : `${wrangler.name} (already gone)`}`);
-    for (const { queue } of consumers) log(`Queue consumer: ${queue} -> ${wrangler.name}`);
-    for (const name of workflows) log(`Workflow: ${name}`);
-    for (const [bucket, keys] of Object.entries(objects)) {
-      log(`bucket ${bucket}: ${keys.length} objects`);
-      for (const key of keys) log(`  object ${bucket}/${key}`);
-    }
 
     // The OpenTofu destroy, planned in the commit's own infra/ with its guards lifted only there.
     const work = path.join(infra, "opentofu");
@@ -489,16 +462,63 @@ export async function retire(target, commit, options = {}) {
       // This pair's state holds the commit's deployment: the plan deletes each of its buckets. An
       // empty or other state proves nothing of the Worker, Workflows and buckets deleted outside
       // OpenTofu, so retirement stops before them.
+      // Only an R2 bucket's own delete counts: a lifecycle, queue or route of the same name does not.
       const planned = new Set(
         (proposed.resource_changes ?? [])
-          .filter((change) => change.change.actions.includes("delete"))
-          .flatMap(plannedNames),
+          .filter(
+            (change) =>
+              change.type === "cloudflare_r2_bucket" && change.change.actions.includes("delete"),
+          )
+          .map((change) => change.change.before?.name),
       );
       const unowned = buckets.filter((bucket) => !planned.has(bucket));
       assert(
         unowned.length === 0,
         `the state of ${scope.world}/${target} holds no bucket ${unowned.join(", ")} of commit ${commit}; it did not deploy this world's ${target}; refused`,
       );
+      // Only now, with the state shown to hold the commit's deployment, are its resources read.
+      // What steps 3 and 4 delete.
+      const scripts = new Set(
+        (await cloudflare.list(`${account}/workers/scripts`)).map((s) => s.id),
+      );
+      const workerExists = scripts.has(wrangler.name);
+      // Cloudflare refuses to delete a Worker that still consumes a Queue (code 10064), so step 3
+      // first removes it from every Queue's consumers.
+      const consumers = workerExists
+        ? (await cloudflare.list(`${account}/queues`)).flatMap((queue) =>
+            (queue.consumers ?? [])
+              .filter(
+                (consumer) =>
+                  (consumer.script ?? consumer.script_name ?? consumer.service) === wrangler.name,
+              )
+              .map((consumer) => ({
+                queue: queue.queue_name,
+                queueId: queue.queue_id,
+                consumerId: consumer.consumer_id,
+              })),
+          )
+        : [];
+      const workflowNames = new Set((wrangler.workflows ?? []).map(({ name }) => name));
+      const workflows = (await cloudflare.list(`${account}/workflows`))
+        .map(({ name }) => name)
+        .filter((name) => workflowNames.has(name));
+      const existingBuckets = new Set(
+        (await cloudflare.list(`${account}/r2/buckets`, { cursor: true })).map(({ name }) => name),
+      );
+      const objects = {};
+      for (const bucket of buckets.filter((name) => existingBuckets.has(name)))
+        objects[bucket] = (
+          await cloudflare.list(`${account}/r2/buckets/${bucket}/objects`, {
+            cursor: true,
+          })
+        ).map(({ key }) => key);
+      log(`Worker: ${workerExists ? wrangler.name : `${wrangler.name} (already gone)`}`);
+      for (const { queue } of consumers) log(`Queue consumer: ${queue} -> ${wrangler.name}`);
+      for (const name of workflows) log(`Workflow: ${name}`);
+      for (const [bucket, keys] of Object.entries(objects)) {
+        log(`bucket ${bucket}: ${keys.length} objects`);
+        for (const key of keys) log(`  object ${bucket}/${key}`);
+      }
       for (const address of destroyed) log(`OpenTofu destroys: ${address}`);
       if (!remove) {
         log(`dry run: nothing deleted; dispatch again with dry_run off to delete the above`);

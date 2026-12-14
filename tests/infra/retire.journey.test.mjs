@@ -36,6 +36,8 @@ let oldCommit;
 let otherAccountCommit;
 let otherWorldCommit;
 let foreignWorkflowCommit;
+let foreignWorkerCommit;
+let secretWorkflowCommit;
 // The world identity a commit's manifest holds; retire reads only its id.
 const manifestOf = (id) => JSON.stringify({ id, version: "1.0.0" });
 
@@ -92,11 +94,33 @@ beforeAll(async () => {
   );
   git("commit", "-qam", "a Workflow of another world");
   foreignWorkflowCommit = git("rev-parse", "HEAD");
+  // A credential pasted where a Workflow's name belongs.
+  git("reset", "-q", "--hard", oldCommit);
+  await writeFile(
+    wrangler,
+    (await readFile(wrangler, "utf8")).replace(
+      '"clockgrove-clockgrove-test-world--staging--agent-job"',
+      '"Sk_Live_1234567890abcdefGHIJ_secret"',
+    ),
+  );
+  git("commit", "-qam", "a credential as a Workflow name");
+  secretWorkflowCommit = git("rev-parse", "HEAD");
+  // Only the Wrangler Worker names another world's staging.
+  git("reset", "-q", "--hard", oldCommit);
+  await writeFile(
+    wrangler,
+    (await readFile(wrangler, "utf8")).replace(
+      '"name": "clockgrove-clockgrove-test-world--staging--runtime"',
+      '"name": "clockgrove-harbour-world--staging--runtime"',
+    ),
+  );
+  git("commit", "-qam", "a Worker of another world");
+  foreignWorkerCommit = git("rev-parse", "HEAD");
 });
 afterAll(() => rm(repository, { recursive: true, force: true }));
 
 // The attribute holding each kind's name in a planned delete's prior state.
-const nameField = { queue: "queue_name", route: "script" };
+const nameField = { queue: "queue_name", route: "script", lifecycle: "bucket_name" };
 
 // The old deployment, as the two providers and the state bucket hold it, and every change made.
 function fakeWorld() {
@@ -156,6 +180,8 @@ function fakeWorld() {
     consumers: new Set(["clockgrove-clockgrove-test-world--staging--reactions"]),
     runs: [],
     requests: 0,
+    // Reads of the Cloudflare API: none may come before the state shows the commit's deployment.
+    cloudflareReads: 0,
     changes: [],
     lifted: undefined,
   };
@@ -191,6 +217,7 @@ function fakeWorld() {
         projects: owned("neon").map((name) => ({ id: "neon-1", name })),
       });
     expect(url.host).toBe("api.cloudflare.com");
+    world.cloudflareReads++;
     const route = url.pathname.replace(/^\/client\/v4\/(?:accounts|zones)\/[^/]+\//u, "");
     if (Number(url.searchParams.get("page") ?? 1) > 1) return listed([]);
     const objects = /^r2\/buckets\/([^/]+)\/objects\/?(.*)$/u.exec(route);
@@ -465,7 +492,44 @@ it("deletes nothing when this pair's state does not hold the commit's deployment
       `the state of clockgrove-test-world/staging holds no bucket clockgrove-clockgrove-test-world--staging--artifacts, clockgrove-clockgrove-test-world--staging--assets, clockgrove-clockgrove-test-world--staging--backups of commit ${oldCommit}; it did not deploy this world's staging; refused`,
     );
   expect(world.changes).toEqual([]);
+  expect(world.cloudflareReads).toBe(0);
   expect([...world.scripts]).toContain("clockgrove-clockgrove-test-world--staging--runtime");
+});
+
+it("refuses a Wrangler Worker of another world, naming it, before any request", async () => {
+  const world = fakeWorld();
+  for (const remove of [false, true])
+    await expect(retireWith(world, foreignWorkerCommit, remove)).rejects.toThrow(
+      `commit ${foreignWorkerCommit} names clockgrove-harbour-world--staging--runtime outside this world's staging prefix clockgrove-clockgrove-test-world--staging--; refused`,
+    );
+  expect(world.requests).toBe(0);
+  expect(world.changes).toEqual([]);
+});
+
+it("withholds a refused name that is not shaped as a resource name", async () => {
+  const world = fakeWorld();
+  const failure = retireWith(world, secretWorkflowCommit, true);
+  await expect(failure).rejects.toThrow(
+    `commit ${secretWorkflowCommit} names a value that is not a resource name (withheld) outside this world's staging prefix`,
+  );
+  await expect(failure).rejects.not.toThrow(/Sk_Live|abcdefGHIJ/u);
+  expect(world.requests).toBe(0);
+});
+
+it("does not take a lifecycle or queue of a bucket's name as the bucket in state", async () => {
+  const world = fakeWorld();
+  // The state lost the assets bucket; a lifecycle and a queue still carry its name.
+  const assets = "clockgrove-clockgrove-test-world--staging--assets";
+  world.tofu.delete('cloudflare_r2_bucket.artifacts["assets"]');
+  world.tofu.set('cloudflare_r2_bucket_lifecycle.retention["assets"]', ["lifecycle", assets]);
+  world.tofu.set('cloudflare_queue.runtime["assets"]', ["queue", assets]);
+  for (const remove of [false, true])
+    await expect(retireWith(world, oldCommit, remove)).rejects.toThrow(
+      `the state of clockgrove-test-world/staging holds no bucket ${assets} of commit ${oldCommit}`,
+    );
+  expect(world.changes).toEqual([]);
+  expect(world.cloudflareReads).toBe(0);
+  expect(world.buckets.get(assets).size).toBe(1);
 });
 
 it("refuses a destroy plan of another deployment than the commit's", async () => {
