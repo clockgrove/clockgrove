@@ -30,7 +30,7 @@ export const infrastructureScripts = [
   "scripts/test-cloud.mjs",
 ];
 const infrastructurePaths =
-  /^(?:infra|tests\/infra|tests\/cloud)\/|^\.github\/workflows\/(?:deploy|release)\.yml$|^scripts\/ci\/toolchain\.sh$/u;
+  /^(?:infra|tests\/infra|tests\/cloud|worlds\/[^/]+\/deploy)\/|^\.github\/workflows\/(?:deploy|release)\.yml$|^scripts\/ci\/toolchain\.sh$/u;
 // The full supply-chain check reads the lockfile and the registry: it runs when either it or the
 // checker itself changes. `pnpm check` already runs its working-tree checks on every change.
 const dependencyPaths = /^pnpm-lock\.yaml$|^scripts\/supply-chain\.mjs$/u;
