@@ -67,6 +67,15 @@ it("world-local session CLI persists triggered offers, one reminder and actual u
     });
     expect(() => pictureRun("offer", "pictures", "look-refinement")).toThrow();
     expect(await readFile(pictureFile, "utf8")).toBe(pictureRecord);
+    expect(JSON.parse(pictureRun("offer-trigger", "placeholder-art"))).toEqual({
+      id: "art",
+      trigger: "placeholder-art",
+      presentation: 1,
+    });
+    const offeredArt = JSON.parse(await readFile(pictureFile, "utf8"));
+    expect(offeredArt.offers.art).toEqual({ presentations: 1, used: false, lastSession: 1 });
+    expect(offeredArt.offers.github).toEqual({ presentations: 0, used: false, lastSession: null });
+    expect(offeredArt.offeredThisReply).toBe("art");
     await rm(pictureWorld, { recursive: true, force: true });
     run("start");
     expect(await state()).toEqual({

@@ -15,6 +15,7 @@ node <skill>/scripts/session.mjs start
 node <skill>/scripts/session.mjs begin-reply
 node <skill>/scripts/session.mjs offer notes first-play
 node <skill>/scripts/session.mjs use notes
+node <skill>/scripts/session.mjs offer-trigger placeholder-art
 node <skill>/scripts/session.mjs read
 ```
 
@@ -46,6 +47,11 @@ directly instead. Commit mutations immediately; never call `start` to manufactur
   }
 }
 ```
+
+`offer-trigger <trigger>` resolves the trigger to its capability and records that offer using
+the same bounds as `offer`. In particular, `offer-trigger placeholder-art` records `art` even
+when `pictures.used` is already true and the person has not accepted paid work. Run it in the
+placeholder-replacement reply, then present its returned offer without beginning paid setup.
 
 An offer is ignored when the person moves on without using it. Each identity gets one initial
 presentation and one reminder at the next occurrence of the same kind of trigger, even in the
