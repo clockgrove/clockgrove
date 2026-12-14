@@ -13,7 +13,6 @@ import { NATIVE_SOAK_MEASURES, startNativeSoak } from "../../../../packages/test
 // @ts-expect-error -- repository-local qualification helper has no declarations.
 import { validateSoakReport } from "../../../../packages/testkit/src/soak/report.mjs";
 import { applyBranchChangeset } from "../../src/branch-changesets.js";
-import { runtimeBindingManifest } from "../../src/cloudflare-entry.js";
 import { readEcologyCut, type VerifiedEcologyCut } from "../../src/ecology-measurements.js";
 import { commitPhysicalPromotion, reviewPhysicalPromotion } from "../../src/transfer-promotion.js";
 import { configurePolicyWake, grantPolicyAccess } from "../policy-wake-fixture.js";
@@ -242,26 +241,18 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
                   ...((await owner.request("/owner-metrics", { scope: owner.scope }))
                     .body as RuntimeMetricPoint[]),
                 );
-              // The production snapshot cron, with its own interval and limits: a deployment snapshots
-              // a partition every 2,000 events, so replay after a restart starts near the head.
+              // The production snapshot cron's sweep, with its own interval and limits: a deployment
+              // snapshots a partition every 2,000 events, so replay after a restart starts near the
+              // head. Every snapshot it writes is verified by exact replay first.
               const snapshots = { written: 0 };
               const sweepSnapshots = async () => {
-                assert.deepEqual(
-                  await owner.reconcileDispatches(runtimeBindingManifest.crons.snapshots),
-                  { outcome: "ok", noRetry: false },
-                );
-                const status = await owner.request("/catch-up/reconciliation-status", {});
-                const counts = (
-                  status.body as {
-                    readonly result: {
-                      readonly snapshots: {
-                        readonly written: number;
-                        readonly verificationFailures: number;
-                        readonly partitionFailures: number;
-                      };
-                    };
-                  }
-                ).result.snapshots;
+                const swept = await owner.request("/snapshots/sweep", {});
+                assert.equal(swept.status, 200, "Snapshot sweep failed");
+                const counts = swept.body as {
+                  readonly written: number;
+                  readonly verificationFailures: number;
+                  readonly partitionFailures: number;
+                };
                 assert.equal(counts.verificationFailures, 0, "Snapshot sweep verification failed");
                 assert.equal(counts.partitionFailures, 0, "Snapshot sweep partition failed");
                 snapshots.written += counts.written;
