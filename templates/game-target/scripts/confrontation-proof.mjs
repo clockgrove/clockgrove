@@ -1,28 +1,32 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import path from "node:path";
 import { launchBrowser } from "./browser.mjs";
 import { fixture } from "./fixture.mjs";
 
 const output = process.argv[2];
-const files = fixture(output);
-const dist = path.join(output, "web");
-execFileSync(
-  process.execPath,
-  [
-    path.join(import.meta.dirname, "build.mjs"),
-    "--test",
-    "--pack",
-    files.pack,
-    "--artifact",
-    files.artifact,
-    "--out",
-    dist,
-  ],
-  { timeout: 30_000, stdio: "pipe" },
-);
+let dist;
+const buildFixture = (directory, sideOn = false) => {
+  const files = fixture(directory, sideOn);
+  dist = path.join(directory, "web");
+  execFileSync(
+    process.execPath,
+    [
+      path.join(import.meta.dirname, "build.mjs"),
+      "--test",
+      "--pack",
+      files.pack,
+      "--artifact",
+      files.artifact,
+      "--out",
+      dist,
+    ],
+    { timeout: 30_000, stdio: "pipe" },
+  );
+};
+buildFixture(output);
 const server = createServer(async (request, response) => {
   try {
     const name = new URL(request.url, "http://localhost").pathname;
@@ -149,6 +153,74 @@ try {
     } finally {
       await context.close();
     }
+  }
+  const sideOn = path.join(output, "side-on");
+  await mkdir(sideOn);
+  buildFixture(sideOn, true);
+  const context = await browser.newContext();
+  try {
+    const page = await context.newPage();
+    await page.goto(`http://127.0.0.1:${server.address().port}/`);
+    await page.waitForFunction(() => Boolean(window.gameTarget));
+    const activate = async (name, key) => {
+      const button = page.getByRole("button", { name, exact: true });
+      await button.focus();
+      assert.equal(
+        await button.evaluate(
+          (element, pressed) => {
+            const event = new KeyboardEvent("keydown", {
+              key: pressed,
+              bubbles: true,
+              cancelable: true,
+            });
+            element.dispatchEvent(event);
+            return event.defaultPrevented;
+          },
+          key === "Space" ? " " : key,
+        ),
+        false,
+        "focused buttons retain native keyboard activation",
+      );
+      await button.press(key);
+    };
+    await activate("Meet resident", "Enter");
+    await page.waitForFunction(() => window.gameTarget.session.commands.length === 4);
+    await activate("Interact", "Space");
+    await page.getByText(/The keeper glances toward the rain/).waitFor();
+    assert.equal(await page.getByRole("button", { name: "Meet resident", exact: true }).count(), 1);
+    await activate("Wait", "Enter");
+    await page.getByText(/An opening/).waitFor();
+    await page.keyboard.press("ArrowRight");
+    await page.waitForFunction(() => window.gameTarget.session.commands.length === 8);
+    assert.deepEqual(
+      await page.evaluate(
+        () =>
+          window.gameTarget.session
+            .current()
+            .entities.find((entry) => entry.objectId === "brief.player").pose.coordinates,
+      ),
+      ["310", "0"],
+    );
+    assert.equal(await page.getByRole("button", { name: "Meet resident", exact: true }).count(), 1);
+    await activate("Meet resident", "Space");
+    await page.waitForFunction(() => window.gameTarget.session.commands.length === 10);
+    assert.deepEqual(
+      await page.evaluate(
+        () =>
+          window.gameTarget.session
+            .current()
+            .entities.find((entry) => entry.objectId === "brief.player").pose.coordinates,
+      ),
+      ["300", "0"],
+    );
+    assert.equal(
+      await page.evaluate(() => window.gameTarget.session.confrontations[0].phase),
+      "opening",
+    );
+    await activate("Act", "Space");
+    await page.getByText(/You won/).waitFor();
+  } finally {
+    await context.close();
   }
 } finally {
   await browser?.close();
