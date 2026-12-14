@@ -921,6 +921,22 @@ CREATE FUNCTION clockgrove.runtime_world_cognition_reader(row_tenant_id text, ro
          AND clockgrove.membership_in_force(membership)))
 $$;
 
+-- How a turn's memory retrieval answers for session `sid` (issue 1294): `readable` when the caller
+-- reads the session actor's memories; `unavailable` when it holds no membership in force in the
+-- session's world (nor is its system principal), so a lost membership never reads as "no matches";
+-- `absent` otherwise (a dead actor, or an actor outside the caller's spaces), which reveals nothing.
+-- It runs as the caller, so a session hidden from it returns no row, read as `absent`.
+CREATE FUNCTION clockgrove.actor_memory_access(t text, sid text) RETURNS text
+    LANGUAGE sql STABLE
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+  SELECT CASE
+    WHEN clockgrove.runtime_actor_memory_reader(s.tenant_id, s.world_id, s.timeline_id, s.actor_id) THEN 'readable'
+    WHEN clockgrove.runtime_world_cognition_reader(s.tenant_id, s.world_id) THEN 'absent'
+    ELSE 'unavailable' END
+  FROM clockgrove.conversation_sessions AS s WHERE s.tenant_id = t AND s.session_id = sid
+$$;
+
 -- Space confinement of private actor rows (issue 1236; docs/adr/2026-12-13-space-confinement-of-private-actor-data.md).
 -- The caller's private reach is computed once per statement as sets; policies test a row against
 -- them with an uncorrelated IN, never a per-row walk of the world graph.
@@ -1837,6 +1853,9 @@ GRANT ALL ON FUNCTION clockgrove.runtime_wake_triage_operator(t text, w text, tl
 
 REVOKE ALL ON FUNCTION clockgrove.runtime_world_cognition_reader(row_tenant_id text, row_world_id text) FROM PUBLIC;
 GRANT ALL ON FUNCTION clockgrove.runtime_world_cognition_reader(row_tenant_id text, row_world_id text) TO clockgrove_runtime;
+
+REVOKE ALL ON FUNCTION clockgrove.actor_memory_access(t text, sid text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.actor_memory_access(t text, sid text) TO clockgrove_runtime;
 
 REVOKE ALL ON FUNCTION clockgrove.runtime_private_timelines() FROM PUBLIC;
 REVOKE ALL ON FUNCTION clockgrove.runtime_space_caller(t text, w text, tl text, s text) FROM PUBLIC;
