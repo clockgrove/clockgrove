@@ -72,7 +72,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
           });
         }
         if (grants.includes("runtime:world-observe")) {
-          for (const action of ["repair-publication", "replay-message"])
+          for (const action of ["repair-publication", "replay-message", "reconcile-publication"])
             expect(
               await owner.request("/v1/runtime/actions", {
                 schemaVersion: 1,

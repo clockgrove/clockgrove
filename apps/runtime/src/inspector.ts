@@ -131,7 +131,11 @@ const MAX_ID_OCTETS = 1024;
 // which JSON escaping can produce from two IDs within 1024 octets each, is refused before any row.
 const MAX_ENTRY_ID_OCTETS = 2100;
 const SCOPE_KEYS = ["schemaVersion", "tenantId", "worldId", "timelineId", "spaceId"] as const;
-const OPERATOR_ACTIONS: readonly RuntimeOperatorAction[] = ["repair-publication", "replay-message"];
+const OPERATOR_ACTIONS: readonly RuntimeOperatorAction[] = [
+  "repair-publication",
+  "replay-message",
+  "reconcile-publication",
+];
 
 /** A strict version-1 envelope of exactly the scope keys plus `extra`; IDs 1 to 1024 octets. */
 function decodeScopedRequest(
@@ -205,8 +209,8 @@ export function decodeRuntimeStateInput(value: unknown): RuntimeStateInput {
 
 /**
  * Strict `{ schemaVersion: 1, tenantId, worldId, timelineId, spaceId, action, messageId }`, where
- * `action` is `repair-publication` or `replay-message` and `messageId` a world-reactions message's
- * semantic ID (its dispatch ID).
+ * `action` is `repair-publication`, `replay-message` or `reconcile-publication` and `messageId` a
+ * world-reactions message's semantic ID (its dispatch ID).
  */
 export function decodeRuntimeActionInput(value: unknown): RuntimeActionInput {
   const { scope, input } = decodeScopedRequest(value, ["action", "messageId"]);
@@ -1133,7 +1137,7 @@ function stateAccess(
 }
 
 /**
- * The two runtime operator actions (2026-10-27) under `runtime:world-operate`. Each is
+ * The runtime operator actions (2026-10-27) under `runtime:world-operate`. Each is
  * audited in `runtime_operator_actions` in the transaction that performs it; refusals are audited too.
  */
 export class PostgreSqlRuntimeOperator {
@@ -1142,6 +1146,13 @@ export class PostgreSqlRuntimeOperator {
     client: PostgreSqlClient,
     /** The world-reactions source Queue. */
     private readonly publish: (message: QueueEnvelope<unknown>) => Promise<void>,
+    /**
+     * The scheduled world-reactions reconciliation, restricted to one world: what the five-minute
+     * cron would sweep for it. It throws when that world's sweep fails.
+     */
+    private readonly reconcileWorld: (
+      world: Pick<RuntimeScope, "tenantId" | "worldId">,
+    ) => Promise<void>,
   ) {
     this.actions = new PostgreSqlRuntimeOperatorActions(client);
   }
@@ -1153,9 +1164,13 @@ export class PostgreSqlRuntimeOperator {
     assertWorldCommandContext(context, input.scope, OPERATE_GRANT);
     const authorization = worldAuthorization(context);
     await this.actions.admit(authorization);
-    return input.action === "repair-publication"
-      ? this.actions.repair(authorization, input)
-      : this.actions.replay(authorization, input, this.publish);
+    if (input.action === "repair-publication") return this.actions.repair(authorization, input);
+    if (input.action === "replay-message")
+      return this.actions.replay(authorization, input, this.publish);
+    const { tenantId, worldId } = input.scope;
+    return this.actions.reconcile(authorization, input, () =>
+      this.reconcileWorld({ tenantId, worldId }),
+    );
   }
 
   deny(

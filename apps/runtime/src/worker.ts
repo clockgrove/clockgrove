@@ -753,7 +753,7 @@ function graphRefusal(note: RequestNote, error: unknown): Response | undefined {
   return undefined;
 }
 
-/** An operator action's refusals by outcome; `repaired` and `replayed` answer 200. */
+/** An operator action's refusals by outcome; `repaired`, `replayed` and `reconciled` answer 200. */
 const ACTION_REFUSALS: Readonly<
   Partial<Record<RuntimeOperatorActionOutcome, readonly [RuntimeResponseCode, number]>>
 > = {

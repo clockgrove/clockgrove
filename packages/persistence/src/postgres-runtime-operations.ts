@@ -267,12 +267,16 @@ export class PostgreSqlRuntimeStateReader {
   }
 }
 
-export type RuntimeOperatorAction = "repair-publication" | "replay-message";
+export type RuntimeOperatorAction =
+  | "repair-publication"
+  | "replay-message"
+  | "reconcile-publication";
 
 /** What an authorized action did; `failed` is a server failure, recorded after the rollback. */
 export type RuntimeOperatorActionOutcome =
   | "repaired"
   | "replayed"
+  | "reconciled"
   | "not-found"
   | "not-failed"
   | "not-published"
@@ -291,11 +295,11 @@ export interface RuntimeOperatorActionTarget {
 }
 
 /**
- * The two operator actions on world-reactions messages (0031). Each runs in one transaction under
- * the caller's authority and appends its audit row to `runtime_operator_actions` in that same
+ * The operator actions on world-reactions messages (0031). Each runs in one transaction under the
+ * caller's authority and appends its audit row to `runtime_operator_actions` in that same
  * transaction, so no action changes anything without its row. Repair changes only the dispatch row's
- * status and lease fields; replay only sends the message again. Both enforce the per-principal limit
- * with `RuntimeActionRateLimitedError`.
+ * status and lease fields; replay only sends the message again; reconcile only runs the world's
+ * scheduled sweep. All enforce the per-principal limit with `RuntimeActionRateLimitedError`.
  */
 export class PostgreSqlRuntimeOperatorActions {
   constructor(private readonly client: PostgreSqlClient) {}
@@ -370,6 +374,34 @@ export class PostgreSqlRuntimeOperatorActions {
             correlationId: decodeOpaqueId(row.correlation_id, "CorrelationId"),
           }),
         );
+      return outcome;
+    });
+  }
+
+  /**
+   * Runs the scheduled world-reactions reconciliation of the message's world now. `reconcile` is the
+   * cron's own sweep, restricted to that world; the message only names the world and must be one of
+   * its world-reactions messages in the scope. As for replay, the audit row is written first, so the
+   * rate limit refuses before anything runs, and a failed sweep rolls it back and is recorded as
+   * `failed`. The sweep changes what the cron would change at that moment, and nothing else.
+   */
+  reconcile(
+    authorization: RuntimeAuthorizationContext,
+    target: RuntimeOperatorActionTarget,
+    reconcile: () => Promise<void>,
+  ): Promise<RuntimeOperatorActionOutcome> {
+    return this.audited(authorization, target, async (recordOutcome) => {
+      const { tenantId, worldId, timelineId, spaceId } = target.scope;
+      const result = await this.client.query(
+        `SELECT 1 FROM clockgrove.event_dispatches AS dispatch
+          WHERE dispatch.tenant_id = $1 AND dispatch.dispatch_id = $2
+            AND dispatch.channel = 'world-reactions' AND dispatch.world_id = $3
+            AND dispatch.timeline_id = $4 AND dispatch.space_id = $5`,
+        [tenantId, target.messageId, worldId, timelineId, spaceId],
+      );
+      const outcome = result.rows.length === 0 ? "not-found" : "reconciled";
+      await recordOutcome(outcome);
+      if (outcome === "reconciled") await reconcile();
       return outcome;
     });
   }
