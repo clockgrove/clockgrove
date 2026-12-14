@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { accessSync, constants, realpathSync } from "node:fs";
+import { accessSync, constants, realpathSync, statSync } from "node:fs";
 import {
   copyFile,
   lstat,
@@ -60,6 +60,7 @@ export function qualificationToolDirectories(inherited = process.env) {
     for (const directory of (inherited.PATH ?? "").split(path.delimiter)) {
       const candidate = path.resolve(directory, name);
       try {
+        if (!statSync(candidate).isFile()) continue;
         accessSync(candidate, constants.X_OK);
         executable = realpathSync(candidate);
         directories.add(path.dirname(candidate));

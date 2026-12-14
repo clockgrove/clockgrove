@@ -105,9 +105,19 @@ it("long evidence paths keep socket temp paths short and host tools visible in C
     );
     const bin = path.join(root, "bin");
     const resolved = path.join(root, "resolved");
-    await mkdir(bin);
+    const searchable = path.join(root, "searchable");
+    const linkedDirectories = path.join(root, "linked-directories");
+    const nonExecutable = path.join(root, "non-executable");
+    for (const directory of [bin, searchable, linkedDirectories, nonExecutable])
+      await mkdir(directory);
     const expected = [bin];
     for (const name of ["git", "git-lfs", "node"]) {
+      const searchableDirectory = path.join(searchable, name);
+      await mkdir(searchableDirectory, { mode: 0o755 });
+      await symlink(searchableDirectory, path.join(linkedDirectories, name));
+      const blocked = path.join(nonExecutable, name);
+      await writeFile(blocked, "#!/bin/sh\nexit 0\n");
+      await chmod(blocked, 0o644);
       const directory = path.join(resolved, name);
       await mkdir(directory, { recursive: true });
       const executable = path.join(directory, name);
@@ -116,7 +126,9 @@ it("long evidence paths keep socket temp paths short and host tools visible in C
       await symlink(executable, path.join(bin, name));
       expected.push(directory);
     }
-    const toolDirectories = qualificationToolDirectories({ PATH: bin });
+    const toolDirectories = qualificationToolDirectories({
+      PATH: [searchable, linkedDirectories, nonExecutable, bin].join(path.delimiter),
+    });
     expect(toolDirectories).toEqual(expected);
     const args = harnessCommand("claude", {
       prompt: "Fixture",
