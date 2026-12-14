@@ -399,6 +399,7 @@ it("delivers a canonical proactive reply once with snapshotted intent, consent a
       outcome: "promise_not_pending",
     });
     await reminder("note");
+    await consent(true);
     await activationPost("configure", {
       configuration: {
         id: "alias",
