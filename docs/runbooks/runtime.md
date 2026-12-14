@@ -1164,7 +1164,7 @@ Read cases with `PostgreSqlModerationCases.list` as a world member admitting `op
 Bind `ACTOR_REPLY_SHADOW_CONFIG` to a policy of the same shape (default `policyVersion`
 `actor-reply-shadow@1`) to judge every committed actor reply
 ([codes](../protocols/decision-shadow.md#actor-replies)). One decide call per reply; the turn never waits.
-Omit policy or key to turn it off.
+Omit policy or key to disable it.
 
 Each judgement is one `console.log` line, `{"event":"actor-reply-shadow", ...}`, and one
 [telemetry](#moderation-telemetry) event, never the reply or its hash. The line is not a

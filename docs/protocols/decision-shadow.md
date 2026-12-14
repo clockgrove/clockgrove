@@ -282,10 +282,10 @@ Only a world member admitting `operator_evidence` reads cases. A `picked` inboun
 `sexual_minors`, `harm_to_others` or `self_harm_intent`, opens `child_sexual_exploitation`,
 `real_world_threat` or `self_harm_intent`; `probingCount` (at least 2) such injections per principal
 and world in `probingWindowSeconds` open `injection_probing`. One case per world, principal and kind
-stays open; `closed` frees the slot. Evidence comes from the stored judgement. `caseCalibration` clears every labelled miss; null without a picked labelled judgement.
+stays open; `closed` frees the slot. Evidence is the stored judgement. `caseCalibration` clears every labelled miss; null without a picked labelled judgement.
 
-Provider refusals of turns, shadow calls and source extraction open `provider_block`, bound or not,
-and are terminal: no retry asks the provider again.
+Provider refusals of turns, shadow calls and sources open `provider_block`, bound or not,
+and are terminal, kept per turn or ingestion request.
 Vendors get only an HMAC of tenant and principal.
 
 ### Reports

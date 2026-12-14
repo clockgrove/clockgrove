@@ -133,14 +133,20 @@ export async function runSourceGraphExtraction(
       "SELECT stream.partition_id,stream.stream_id,state.simulation_time FROM clockgrove.streams stream JOIN clockgrove.partition_states state USING (tenant_id,world_id,timeline_id,partition_id,space_id) WHERE stream.tenant_id=$1 AND stream.world_id=$2 AND stream.timeline_id=$3 AND stream.space_id=$4 ORDER BY stream.stream_id LIMIT 1",
       [record.tenantId, record.worldId, record.timelineId, record.spaceId],
     );
+    // A request a provider refused once is never sent to a provider again (issue 270).
+    const refusal = await client.query(
+      "SELECT clockgrove.graph_provider_refusal($1,$2,false) AS refused",
+      [record.tenantId, record.requestId],
+    );
     return {
+      refused: (refusal.rows[0] as { refused: boolean }).refused,
       recorded: recorded.rows[0] as { payload: GraphExtractionRecord } | undefined,
       route: route.rows[0] as
         | { partition_id: string; stream_id: string; simulation_time: string }
         | undefined,
     };
   });
-  if (rows.recorded !== undefined) return;
+  if (rows.recorded !== undefined || rows.refused) return;
   if (rows.route === undefined) return;
   const scope: GraphExtractionScope = {
     ...record,
@@ -164,10 +170,18 @@ export async function runSourceGraphExtraction(
       safetyIdentifier: modelSafetyIdentifier(signingSecret),
       now,
     });
-  // A provider refusal opens the source's `provider_block` case against its submitting principal
-  // (issue 270). A pack's policy version that is not a bounded identifier is stored as null.
-  const refused = () =>
-    openIngestionProviderBlock(
+  // A provider refusal is recorded against the request first, so no retry or restarted Workflow
+  // asks a provider again; a failure to record it fails the step. It then opens the source's
+  // `provider_block` case against its submitting principal (issue 270). A pack's policy version
+  // that is not a bounded identifier is stored as null.
+  const refused = async () => {
+    await withClientTransaction(client, { authorization }, () =>
+      client.query("SELECT clockgrove.graph_provider_refusal($1,$2,true)", [
+        record.tenantId,
+        record.requestId,
+      ]),
+    );
+    await openIngestionProviderBlock(
       client,
       authorization,
       record,
@@ -175,6 +189,7 @@ export async function runSourceGraphExtraction(
         ? policy.alias.policyVersion
         : null,
     );
+  };
   try {
     await extractGraphProposals(
       {

@@ -1134,3 +1134,39 @@ END $$;
 
 REVOKE ALL ON FUNCTION clockgrove.open_ingestion_provider_block_case(text,text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.open_ingestion_provider_block_case(text,text,text) TO clockgrove_runtime;
+
+-- Issue 270: a provider refusal of a source's graph extraction or contradiction assessment is
+-- terminal for that request. It is recorded here, apart from its case (one open case per principal
+-- and kind may already hold the slot), and read before any graph model call, so neither a step's
+-- retry nor a restarted Workflow asks the provider again. Contentless; one row per request at most.
+CREATE TABLE clockgrove.graph_provider_refusals (
+    tenant_id text NOT NULL,
+    request_id text NOT NULL,
+    refused_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
+    CONSTRAINT graph_provider_refusals_pkey PRIMARY KEY (tenant_id, request_id),
+    CONSTRAINT graph_provider_refusals_request_fkey FOREIGN KEY (tenant_id, request_id) REFERENCES clockgrove.ingestion_requests(tenant_id, request_id)
+);
+
+ALTER TABLE clockgrove.graph_provider_refusals ENABLE ROW LEVEL SECURITY;
+ALTER TABLE ONLY clockgrove.graph_provider_refusals FORCE ROW LEVEL SECURITY;
+
+CREATE FUNCTION clockgrove.graph_provider_refusal(t text, r text, record boolean) RETURNS boolean
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+DECLARE q record;
+BEGIN
+  SELECT * INTO q FROM clockgrove.ingestion_requests WHERE tenant_id=t AND request_id=r;
+  IF NOT FOUND OR clockgrove.runtime_principal_id() IS DISTINCT FROM 'system:world:'||q.world_id
+    OR NOT clockgrove.runtime_can_access(t,q.privacy_class)
+    THEN RAISE EXCEPTION 'graph provider refusal refused'; END IF;
+  IF record THEN
+    INSERT INTO clockgrove.graph_provider_refusals (tenant_id, request_id) VALUES (t, r)
+      ON CONFLICT DO NOTHING;
+    RETURN true;
+  END IF;
+  RETURN EXISTS (SELECT 1 FROM clockgrove.graph_provider_refusals WHERE tenant_id=t AND request_id=r);
+END $$;
+
+REVOKE ALL ON FUNCTION clockgrove.graph_provider_refusal(text,text,boolean) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.graph_provider_refusal(text,text,boolean) TO clockgrove_runtime;

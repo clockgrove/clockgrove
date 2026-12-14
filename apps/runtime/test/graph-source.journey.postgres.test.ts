@@ -384,6 +384,16 @@ it("ingests text, gates attributed claims, journals contradictions and replays w
         refusing,
       );
       expect(refusals).toHaveLength(1);
+      // The refusal is durable: a restarted Workflow resuming the request asks no provider again.
+      await runSourceGraphExtraction(
+        client,
+        (await store.read(auth, envelope))!,
+        [{ text }],
+        undefined,
+        refusing,
+      );
+      expect(refusals).toHaveLength(1);
+      expect(await sql("SELECT count(*) FROM clockgrove.graph_provider_refusals")).toBe("1");
       expect(await sql("SELECT count(*) FROM clockgrove.graph_proposals")).toBe("0");
       expect(
         await sql(
@@ -394,7 +404,9 @@ it("ingests text, gates attributed claims, journals contradictions and replays w
       );
       // A refused contradiction assessment is terminal: the extraction step ends without error, so
       // the Workflow step's retries never ask the provider again, and the source keeps one case.
+      // The same source stands in for a fresh one: its refusal and case are cleared.
       await sql("DELETE FROM clockgrove.moderation_cases");
+      await sql("DELETE FROM clockgrove.graph_provider_refusals");
       for (let attempt = 0; attempt <= INGESTION_STEP_RETRIES; attempt += 1) {
         try {
           await runSourceGraphExtraction(
@@ -409,6 +421,14 @@ it("ingests text, gates attributed claims, journals contradictions and replays w
           // A thrown step is retried by Workflows, up to the ingestion step's retry limit.
         }
       }
+      // A restarted Workflow resuming the refused request makes no further model request either.
+      await runSourceGraphExtraction(
+        client,
+        (await store.read(auth, envelope))!,
+        [{ text }],
+        undefined,
+        refusingContradictions,
+      );
       expect(extractionCalls).toHaveLength(1);
       expect(contradictionCalls).toHaveLength(1);
       expect(await sql("SELECT count(*) FROM clockgrove.graph_proposals")).toBe("0");
@@ -422,6 +442,8 @@ it("ingests text, gates attributed claims, journals contradictions and replays w
           `SELECT content FROM clockgrove.ingestion_chunks WHERE request_id='${requestId}'`,
         ),
       ).toBe(text);
+      // The answering journey below reuses the same source, so its refusal is cleared first.
+      await sql("DELETE FROM clockgrove.graph_provider_refusals");
       enabled = true;
       const repeat = ingestionPort({
         withStore: async (operation) => operation(store),
