@@ -795,7 +795,16 @@ export function scoreUtility(
     selected?.action.kind === "stay" &&
     comfort === "comfortable" &&
     !familySafety &&
-    reflex.length === 0
+    reflex.length === 0 &&
+    !(state.confrontations ?? []).some(
+      (progress) =>
+        (progress.phase === "tell" || progress.phase === "opening") &&
+        policy.confrontations?.some(
+          (declaration) =>
+            declaration.id === progress.id &&
+            (declaration.residentId === actor.objectId || declaration.playerId === actor.objectId),
+        ),
+    )
   ) {
     const destinations = (state.confrontationMemories ?? [])
       .filter((memory) => memory.residentId === actor.objectId)
