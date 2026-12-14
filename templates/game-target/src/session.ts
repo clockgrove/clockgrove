@@ -15,14 +15,32 @@ const sha256 = async (bytes: Uint8Array) =>
     .map((byte) => byte.toString(16).padStart(2, "0"))
     .join("");
 
+const saveKey = "clockgrove.local-session";
+
+export async function clearSavedSession(
+  storage: Pick<Storage, "getItem" | "removeItem">,
+  saved: string | null | undefined,
+) {
+  const clear = () => {
+    if (storage.getItem(saveKey) !== saved)
+      throw new Error("Saved session changed in another session; reload before continuing");
+    storage.removeItem(saveKey);
+  };
+  if (typeof window !== "undefined") {
+    if (!navigator.locks)
+      throw new Error("Persistent sessions require browser locks in a secure context");
+    await navigator.locks.request(saveKey, clear);
+  } else clear();
+}
+
 export async function createSession(
   pack: TargetPack,
   target?: GameTarget,
-  storage?: Pick<Storage, "getItem" | "setItem">,
+  storage?: Pick<Storage, "getItem" | "setItem"> & Partial<Pick<Storage, "removeItem">>,
 ) {
   const identity = await sha256(encodeResource(pack.artifact));
-  const saveKey = "clockgrove.local-session";
   let saved = storage?.getItem(saveKey);
+  let reset = false;
   if (storage && typeof window !== "undefined" && !navigator.locks)
     throw new Error("Persistent sessions require browser locks in a secure context");
   const history =
@@ -104,6 +122,7 @@ export async function createSession(
   /** Runs one host step and returns the cues of its events; the caller applies them. */
   const runStep = async (input: unknown): Promise<Cue[]> => {
     if (paused || busy) throw new Error("Session paused or busy");
+    if (reset) throw new Error("Session reset; reload before continuing");
     if (commands.length >= SCENARIO_LIMITS.steps) throw new Error("Session step limit reached");
     busy = true;
     stepping = true;
@@ -284,6 +303,15 @@ export async function createSession(
   };
   return {
     step: exclusive(step),
+    reset: exclusive(async () => {
+      if (!storage?.removeItem) throw new Error("Reset requires persistent storage");
+      await clearSavedSession(
+        { getItem: (key) => storage.getItem(key), removeItem: (key) => storage.removeItem!(key) },
+        saved,
+      );
+      saved = null;
+      reset = true;
+    }),
     current,
     feedback,
     commands,
@@ -309,10 +337,20 @@ export async function createSession(
           participant.pose.coordinates.every(
             (value, index) => value === destination.pose.coordinates[index],
           );
-        if (arrived()) continue;
+        if (arrived() && participant.movement?.status !== "active") continue;
         const required = participant.movement?.status === "active" ? 3 : 2;
         if (commands.length > SCENARIO_LIMITS.steps - required)
           throw new Error("Session step limit reached");
+        // Drain pending decisions before travel, so a same-time decision cannot undo arrival.
+        await step({
+          kind: "advance",
+          key: `approach-decide-${commands.length}`,
+          mode: "fast-forward",
+          to: snapshot.state.simulationTime,
+        });
+        participant = (await host.snapshot()).state.entities.find(
+          (entry) => entry.objectId === actor,
+        )!;
         if (participant.movement?.status === "active") {
           await step({
             kind: "advance",
@@ -336,17 +374,6 @@ export async function createSession(
             destination: { kind: "pose", pose: destination.pose },
             unitsPerSecond: 1000n,
           },
-        });
-        const afterMove = await host.snapshot();
-        const moved = afterMove.state.entities.find((entry) => entry.objectId === actor)!;
-        await step({
-          kind: "advance",
-          key: `approach-arrive-${commands.length}`,
-          mode: "fast-forward",
-          to:
-            moved.movement?.status === "active"
-              ? movementCompletionTime(moved.movement.segment)
-              : afterMove.state.simulationTime,
         });
       }
     }),

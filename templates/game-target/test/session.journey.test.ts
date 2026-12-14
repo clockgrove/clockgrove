@@ -453,3 +453,46 @@ it("keeps already-arrived participants still, serializes relative displacement, 
     session.close();
   }
 });
+
+it("starts a shared-resident encounter at the accepted travel bound after an earlier loss", async () => {
+  const fixture = JSON.parse(
+    execFileSync(
+      process.execPath,
+      [
+        path.resolve(import.meta.dirname, "../../../packages/simulator/cli/clockgrove.mjs"),
+        "brief",
+        "check",
+        "--brief",
+        path.resolve(import.meta.dirname, "../../../worlds/fixture/world-brief.yaml"),
+      ],
+      { encoding: "utf8", timeout: 30_000 },
+    ),
+  ).result.brief;
+  for (const landmark of fixture.landmarks) landmark.at = [0, 0];
+  fixture.landmarks.find((entry: { id: string }) => entry.id === "beacon.cistern").at = [60000, 0];
+  fixture.confrontations.push({
+    ...structuredClone(fixture.confrontations[0]),
+    id: "beacon.second",
+    at: "beacon.cistern",
+  });
+  const session = await createSession(await loadCliFixture(JSON.stringify(fixture)));
+  try {
+    await session.approach("beacon.challenge");
+    await session.confront("beacon.challenge");
+    await session.confront("beacon.challenge", "act");
+    await session.approach("beacon.second");
+    await session.confront("beacon.second");
+    expect(session.confrontations.map((entry) => entry.phase)).toEqual(["lose", "tell"]);
+    expect(
+      session
+        .current()
+        .entities.filter((entry) => ["brief.player", "brief.actor-1"].includes(entry.objectId))
+        .map((entry) => entry.pose.coordinates),
+    ).toEqual([
+      ["60000", "0"],
+      ["60000", "0"],
+    ]);
+  } finally {
+    session.close();
+  }
+});

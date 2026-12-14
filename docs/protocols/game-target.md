@@ -80,6 +80,7 @@ subprocesses retain their 30-second deadlines. No remote service runs.
 Encounter panels read the validated world behavior policy. Meet resident moves the explicit player
 and resident to the authored landmark through their `brief.travel@1` native movement capability.
 Participants already there need no move; an existing walk finishes before the approach.
+Pending decisions drain before travel, preserving arrival for the next interaction.
 Brief checking bounds encounter travel to one decision interval. A resident engaged in one encounter
 refuses another until it ends.
 Interact reveals the tell. Wait once opens an opportunity; Act then wins. Acting early or waiting
@@ -88,7 +89,7 @@ again loses. Native consequences place participants and record resident memory.
 The local owner writes one `clockgrove.local-session` browser storage record with the exact artifact
 hash and SDK-resource-encoded ordered host inputs, bounded by the existing 256-step scenario limit.
 Reload seeds that artifact and replays inputs before connecting the scene client. Invalid or
-mismatched history surfaces an error; Start a new world clears the record. This is recoverable local
+mismatched history surfaces an error; Start a new world clears only the record this tab read. This is recoverable local
 simulation input, not hosted canonical history. Browser persistence requires secure-context Web Locks
 to serialize compare-and-replace across tabs. A stale writer must reload; a failed save restores the
 last saved host before reporting the error, so its action remains available to retry. Rendering and

@@ -116,6 +116,17 @@ try {
       if (stale) {
         await stale.getByRole("button", { name: "Wait", exact: true }).click();
         await stale.locator("#status").filter({ hasText: "changed in another session" }).waitFor();
+        const saved = await page.evaluate(() => localStorage.getItem("clockgrove.local-session"));
+        await stale.getByRole("button", { name: "Start a new world", exact: true }).click();
+        await stale.locator("#status").filter({ hasText: "changed in another session" }).waitFor();
+        assert.equal(
+          await stale.evaluate(() => localStorage.getItem("clockgrove.local-session")),
+          saved,
+        );
+        assert.equal(
+          await stale.evaluate(() => window.gameTarget.session.confrontations[0].phase),
+          "tell",
+        );
         await stale.close();
       }
       await page.reload();
@@ -123,6 +134,18 @@ try {
       await page.getByText(outcome === "win" ? /You won/ : /You lost/).waitFor();
       assert.deepEqual(await positions(), expected);
       assert.deepEqual(errors, []);
+      if (outcome === "win") {
+        await page.getByRole("button", { name: "Start a new world", exact: true }).click();
+        await page.waitForFunction(
+          () =>
+            Boolean(window.gameTarget) &&
+            window.gameTarget.session.confrontations[0].phase === "ready",
+        );
+        assert.equal(
+          await page.evaluate(() => localStorage.getItem("clockgrove.local-session")),
+          null,
+        );
+      }
     } finally {
       await context.close();
     }

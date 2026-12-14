@@ -1,6 +1,6 @@
 import { WebGraybox } from "./graybox.js";
 import { loadPack } from "./load.js";
-import { createSession, readFeedback, replayFeedback } from "./session.js";
+import { clearSavedSession, createSession, readFeedback, replayFeedback } from "./session.js";
 import type { Feedback } from "./target.js";
 
 declare const TEST_BUILD: boolean;
@@ -8,14 +8,21 @@ const canvas = document.querySelector<HTMLCanvasElement>("canvas")!;
 const status = document.querySelector<HTMLElement>("#status")!;
 const target = new WebGraybox(canvas, document.querySelector<HTMLElement>("#captions")!);
 const pack = await loadPack("./pack");
-document.querySelector("#new-world")!.addEventListener("click", () => {
-  localStorage.removeItem("clockgrove.local-session");
-  location.reload();
+const initialSaved = localStorage.getItem("clockgrove.local-session");
+let reset = () => clearSavedSession(localStorage, initialSaved);
+document.querySelector("#new-world")!.addEventListener("click", async () => {
+  try {
+    await reset();
+    location.reload();
+  } catch (error) {
+    status.textContent = String(error);
+  }
 });
 const session = await createSession(pack, target, localStorage).catch((error) => {
   status.textContent = String(error);
   throw error;
 });
+reset = session.reset;
 const encounters = document.querySelector<HTMLElement>("#encounters")!;
 const drawEncounters = () => {
   encounters.replaceChildren();
