@@ -107,6 +107,11 @@ function reason(value: unknown): ActivationReason {
     ["kind", reasonKind],
     ...fields.map((field) => [field, text(record[field], field)]),
   ]);
+  if (
+    reasonKind === "subscription" &&
+    (result.eventId.trim() !== result.eventId || result.eventId.includes("\0"))
+  )
+    invalid("eventId");
   if (new TextEncoder().encode(JSON.stringify(result)).length > 4096) invalid("reason");
   return result as unknown as ActivationReason;
 }

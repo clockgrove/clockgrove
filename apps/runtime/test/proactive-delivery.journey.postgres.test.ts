@@ -14,7 +14,7 @@ import {
   decodeConversationTranscript,
   decodeTalkReceipt,
 } from "@clockgrove/contracts";
-import { PostgreSqlGovernedDelivery } from "@clockgrove/persistence";
+import { PostgreSqlActivations, PostgreSqlGovernedDelivery } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
 import { truthOf } from "./world-fixture.js";
 import {
@@ -304,6 +304,26 @@ it("delivers a canonical proactive reply once with snapshotted intent, consent a
       );
     await consent(false);
     await reminder("note");
+    expect(
+      (
+        await owner.request("/v1/runtime/activations/wake", {
+          version: 1,
+          scope: owner.scope,
+          actorId,
+          wake: {
+            configurationId: "note",
+            causalRoot: "incompatible-perception",
+            reason: { kind: "perception", perceptionId: "seen" },
+            evidence: "wrong kind",
+          },
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      await owner.sql(
+        "SELECT count(*) FROM clockgrove.actor_activations WHERE causal_root='incompatible-perception'",
+      ),
+    ).toBe("0");
     const rejected = await remind("note", "promise-off");
     expect(JSON.parse(await receipt(String(rejected.activationId)))).toMatchObject({
       status: "rejected",
@@ -416,6 +436,33 @@ it("delivers a canonical proactive reply once with snapshotted intent, consent a
       },
       policy: { allowModel: true, modelBudget: 20 },
     });
+    const unrelatedEvent = await owner.sql(
+      "SELECT event_id FROM clockgrove.events WHERE event_type <> 'social.promised' ORDER BY event_id LIMIT 1",
+    );
+    for (const [subscriptionId, eventId] of [
+      ["alias", ` ${promiseId}:event:0 `],
+      ["alias", `${promiseId}:event:0\0`],
+      ["different-subscription", `${promiseId}:event:0`],
+      ["alias", unrelatedEvent],
+    ]) {
+      const refused = await owner.request("/v1/runtime/activations/wake", {
+        version: 1,
+        scope: owner.scope,
+        actorId,
+        wake: {
+          configurationId: "alias",
+          causalRoot: "invalid-subscription-cause",
+          reason: { kind: "subscription", subscriptionId, eventId },
+          evidence: "untrusted cause",
+        },
+      });
+      expect(refused.status).toBe(400);
+      expect(
+        await owner.sql(
+          "SELECT count(*) FROM clockgrove.actor_activations WHERE causal_root='invalid-subscription-cause'",
+        ),
+      ).toBe("0");
+    }
     const subscribed = await activationPost("wake", {
       wake: {
         configurationId: "alias",
@@ -428,6 +475,49 @@ it("delivers a canonical proactive reply once with snapshotted intent, consent a
       status: "approved",
       request: { reason: { kind: "subscription", id: `${promiseId}:event:0` } },
     });
+    const otherPromise = decodeTalkReceipt(
+      await post("/v1/runtime/talk", {
+        ...owner.scope,
+        sessionId: session.sessionId,
+        messageId: "other-commitment",
+        text: 'fixture:use world.command {"type":"social.promise","recipientId":"fixture.companion","text":"Another pending commitment","deadline":"8641000000"}',
+      }),
+    ).command;
+    expect(otherPromise).toMatchObject({ status: "committed" });
+    const deferredConfiguration = (id: string) => ({
+      id,
+      sessionId: session.sessionId,
+      kind: "scheduled_intention" as const,
+      nextWakeAt: Date.now() + 3600000,
+      intervalMs: null,
+      promiseId,
+      input: "Remember A",
+      priority: 1,
+      enabled: true,
+      compiledRoutine: "escalate" as const,
+      delivery: { urgency: "normal" as const, quietHoursBehavior: "delay" as const },
+    });
+    for (const id of ["edited-promise", "removed-promise"]) {
+      await owner.withSqlClient(async (client) => {
+        const store = new PostgreSqlActivations(client);
+        await store.configure(address, deferredConfiguration(id), {
+          allowModel: true,
+          modelBudget: 0,
+        });
+        expect(
+          await store.admit(address, {
+            configurationId: id,
+            causalRoot: id,
+            reason: { kind: "scheduled_intention", scheduleId: id },
+            evidence: "promise A",
+          }),
+        ).toMatchObject({
+          status: "deferred",
+          outcome: "budget_exhausted",
+          reason: { kind: "scheduled_intention", promiseId },
+        });
+      });
+    }
     const kept = decodeTalkReceipt(
       await post("/v1/runtime/talk", {
         ...owner.scope,
@@ -437,6 +527,38 @@ it("delivers a canonical proactive reply once with snapshotted intent, consent a
       }),
     ).command;
     expect(kept).toMatchObject({ status: "committed" });
+    for (const id of ["edited-promise", "removed-promise"]) {
+      await owner.withSqlClient(async (client) => {
+        const store = new PostgreSqlActivations(client);
+        const { promiseId: _original, ...configuration } = deferredConfiguration(id);
+        await store.configure(
+          address,
+          {
+            ...configuration,
+            ...(id === "edited-promise" ? { promiseId: otherPromise!.commandId! } : {}),
+          },
+          { allowModel: true, modelBudget: 20 },
+        );
+        expect(
+          await store.admit(address, {
+            configurationId: id,
+            causalRoot: id,
+            reason: { kind: "scheduled_intention", scheduleId: id },
+            evidence: "retry A",
+          }),
+        ).toMatchObject({
+          status: "noop",
+          outcome: "promise_not_pending",
+          reason: { kind: "scheduled_intention", promiseId },
+        });
+        expect(
+          await client.query(
+            "SELECT 1 FROM clockgrove.deliveries WHERE dedupe_key IN (SELECT 'activation:' || activation_id FROM clockgrove.actor_activations WHERE causal_root=$1)",
+            [id],
+          ),
+        ).toMatchObject({ rows: [] });
+      });
+    }
     expect(await remind("note", "promise-stale")).toMatchObject({
       status: "noop",
       outcome: "promise_not_pending",
