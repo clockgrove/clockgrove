@@ -100,9 +100,12 @@ export async function runTier1() {
       child.on("error", () => resolve(1));
       child.on("close", (status) => resolve(status ?? 1));
     });
-  // The package suites (about a minute, one package at a time) run beside the runtime suite: a
-  // native lane uses about one CPU (0.8–1.2 CPU-seconds a second), so its two lanes leave CI's four
-  // CPUs room, and tier 1 takes the runtime suite's time, not the sum (issue 1191).
+  // The package suites (one package at a time) run beside the runtime suite: a native lane uses
+  // about one CPU (0.8–1.2 CPU-seconds a second), so its two lanes leave CI's four CPUs room, and
+  // tier 1 takes the runtime suite's time, not the sum (issue 1191).
+  // `--only` runs the test tasks without the `check` (tsc --noEmit) and `transit` (no script) they
+  // depend on: neither writes a file a test reads, and the merge queue's Quality checks share ran
+  // `pnpm check` on this very commit, so repeating 14 type-checks here only slows the journeys.
   // Force execution: Turbo's test cache stores no JSON outputs. Continue independent suites on red.
   const [packages, runtime] = await Promise.all([
     run([
@@ -110,6 +113,7 @@ export async function runTier1() {
       "turbo",
       "run",
       "test",
+      "--only",
       "--cache-dir=.turbo/cache",
       "--concurrency=25%",
       "--force",

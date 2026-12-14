@@ -26,6 +26,13 @@ jobs:
     env:
       TURBO_FORCE: "true"
     steps:
+      # The CPU model tells a slow host draw from a regression in `Run tier 1`'s time (issue 1191).
+      - name: Record runner facts
+        env:
+          RUNNER_LABEL: ${{ vars.QUALITY_RUNNER || 'ubuntu-26.04' }}
+          RUNNER_NAME: ${{ runner.name }}
+        run: printf 'runner=%s label=%s cpus=%s cpu=%s\n' "$RUNNER_NAME" "$RUNNER_LABEL" "$(nproc)" "$(lscpu | sed -n 's/^Model name:[[:space:]]*//p' | head -n 1)"
+
       - name: Check out the commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
