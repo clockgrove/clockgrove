@@ -25,6 +25,7 @@ export type {
 } from "./scenario/index.js";
 export {
   runScenario,
+  runtimeLexemes,
   SCENARIO_BUNDLE_KIND,
   SCENARIO_BUNDLE_VERSION,
   SCENARIO_KIND,

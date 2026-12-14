@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { rm } from "node:fs/promises";
 import path from "node:path";
 import { digest } from "../ci/evidence.mjs";
-import { psql, psqlQuery, run, verifyPgvectorVersion } from "./lib.mjs";
+import { databaseCreateOptions, psql, psqlQuery, run, verifyPgvectorVersion } from "./lib.mjs";
 
 export async function canonicalSnapshot(tools, environment) {
   const tables = (
@@ -106,11 +106,7 @@ export async function withRestoredHistory(fixture, operation) {
     assert.equal(roles, "t|t|t|t", "destination cluster-global accepted roles missing");
     const before = await canonicalSnapshot(tools, environment);
     await run(tools.pg_dump, ["--format=custom", "--file", dump], { environment });
-    await psql(
-      tools,
-      admin,
-      `CREATE DATABASE ${destination.PGDATABASE} OWNER clockgrove_migrator TEMPLATE template0 ENCODING 'UTF8';`,
-    );
+    await psql(tools, admin, `CREATE DATABASE ${destination.PGDATABASE} ${databaseCreateOptions};`);
     created = true;
     await run(tools.pg_restore, ["--exit-on-error", "--dbname", destination.PGDATABASE, dump], {
       environment: destination,
