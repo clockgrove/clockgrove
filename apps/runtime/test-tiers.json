@@ -305,6 +305,11 @@
     "seconds": 4.1,
     "claim": "Original decision evidence is served after replacement, and privacy, missing history and corruption are audited distinctly"
   },
+  "test/decision-evidence/shadow-calibration.journey.test.ts": {
+    "tier": 0,
+    "seconds": 1.2,
+    "claim": "Reports per-cut agreement, statuses, latency and cost from logged shadow records, moving a cut only on enough evidence and listing recurring signatures; the committed fixture shadow data recommends the runtime's configured cuts"
+  },
   "test/decision-evidence/shadow.postgres.test.ts": {
     "tier": 0,
     "seconds": 3.1,

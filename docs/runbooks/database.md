@@ -84,15 +84,15 @@ Text search depends on the database's locale, so every engine-created or restore
 The engine stores no sign-in, session or credential; it verifies tokens from the world's trusted issuers. Migrator-owned `clockgrove_management` (`db/schema/02_authority.sql`) holds (issuer, subject) links to identities, principals and workspace membership. `clockgrove.world_memberships` (`db/schema/01_tenancy.sql`) holds committed membership, persona, scope, roles, grants and privacy ceiling.
 
 - Event identity is scoped to `(tenant_id, event_id)`, so one tenant cannot probe another's event IDs.
-- Readers use short read-only transactions and never use runtime or migrator credentials before authentication.
-- Unknown, uncommitted, revoked, malformed or mismatched facts refuse; every database admission through `world_memberships` applies `clockgrove.membership_in_force` (`scripts/check-membership-in-force.mjs`). A ban is also a revocation (CHECK `world_memberships_ban_revokes`); the reader returns a banned row without roles or grants.
+- Readers use short read-only transactions, never runtime or migrator credentials before authentication.
+- Unknown, uncommitted, revoked, malformed or mismatched facts refuse; each `world_memberships` read has `clockgrove.membership_in_force` as a top-level AND conjunct of its own WHERE, ON or policy (`scripts/check-membership-in-force.mjs`). A ban is also a revocation (CHECK `world_memberships_ban_revokes`); the reader returns a banned row without roles or grants.
 - The baseline seeds no participation or ready world.
 
 ### Connections
 
 The Hyperdrive adapter uses `pg` 8.23.1 with one connection per operation, closed in `finally`; cleanup rolls back unfinished transactions. A connection error seen during cleanup fails the operation.
 
-Closing a connection can hide a server termination the operation has not read: `pg-cloudflare` 1.4.1 drops undelivered data on Workers, and `pg` ignores the Terminate write's EPIPE on a Unix socket. So authentication and authorization reads (`authenticationRead` in `apps/runtime/src/cloudflare-entry.ts`) confirm their session with one `SELECT 1` on the same connection after a successful read. A termination fails that query on every transport and refuses the read (SQLSTATE 08006 when no server error arrives). Rule: an authority read that observes a termination refuses. Canonical state and journal reads do not confirm, since a later termination only causes a retry.
+Closing a connection can hide a server termination the operation has not read: `pg-cloudflare` 1.4.1 drops undelivered data on Workers, and `pg` ignores the Terminate write's EPIPE on a Unix socket. So authority reads (`authenticationRead`, `apps/runtime/src/cloudflare-entry.ts`) confirm their session with `SELECT 1` on the same connection after reading. A termination fails that query on every transport and refuses the read (SQLSTATE 08006 when no server error arrives). Rule: an authority read that observes a termination refuses. Canonical state and journal reads skip it: a later termination only causes a retry.
 
 In `socket` mode the test URL's `host` carries the NUL-prefixed abstract socket address, reached through pg's `stream` option.
 

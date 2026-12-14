@@ -47,8 +47,8 @@ export function wallClockDay(nowMs: number, zone: string): string {
 }
 export function wakeTriagePolicy(source: string | undefined): WakeTriagePolicy | undefined {
   if (source === undefined) return undefined;
-  // Decisions for the opt-in pilot: 65% confidence; $0.10 reserved per world/day and $0.001
-  // per call. Model and ceiling follow issue 111 and the existing decision alias defaults.
+  // Decisions for the opt-in pilot: 65% confidence, calibrated on logged fixture shadow data
+  // (docs/protocols/shadow-calibration.md); $0.10 reserved per world/day and $0.001 per call. Model and ceiling follow issue 111 and the existing decision alias defaults.
   return z
     .object({
       policyVersion: z.string().min(1).default("wake-triage@1"),

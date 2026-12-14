@@ -1,7 +1,10 @@
 import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { Client } from "@modelcontextprotocol/client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { expect, it } from "vitest";
 
 it("packed world preserves the budget and resolves the saved key recipe for the current developer", async () => {
@@ -51,6 +54,15 @@ it("packed world preserves the budget and resolves the saved key recipe for the 
         "Fixture author",
       ]),
     ).toContain("World created and quest replay passed");
+    const installedAsset = JSON.parse(
+      await readFile(path.join(world, "node_modules/@clockgrove/assetgrove/package.json"), "utf8"),
+    );
+    const archiveFiles = run("tar", [
+      "-tzf",
+      path.join(world, ".clockgrove", `assetgrove-${installedAsset.version}.tgz`),
+    ]).split("\n");
+    expect(archiveFiles).toContain("package/LICENSE");
+    expect(archiveFiles).toContain("package/THIRD_PARTY_NOTICES.txt");
     const profilePath = path.join(world, ".assetgrove/profile.json");
     const profile = JSON.parse(await readFile(profilePath, "utf8"));
     profile.spend = { ...profile.spend, projectLimitUsd: 3 };
@@ -102,10 +114,8 @@ it("packed world preserves the budget and resolves the saved key recipe for the 
     const registration = recipe.steps.find(
       (step: { id: string }) => step.id === "claude-code.user-scope",
     );
-    expect(registration.detail).toContain(
-      `node ${world}/node_modules/@clockgrove/assetgrove/dist/cli.js mcp`,
-    );
-    const registrationBinary = registration.detail.match(/node (.+) mcp/u)![1];
+    expect(registration.detail).toContain(`node ${world}/.clockgrove/key-recipe.mjs --mcp`);
+    const registrationBinary = path.join(world, "node_modules/@clockgrove/assetgrove/dist/cli.js");
     const pinnedAssetgrove = JSON.parse(
       await readFile(path.resolve(import.meta.dirname, "../package.json"), "utf8"),
     ).dependencies["@clockgrove/assetgrove"];
@@ -120,6 +130,71 @@ it("packed world preserves the budget and resolves the saved key recipe for the 
     expect(run(process.execPath, [registrationBinary, "--version"], world).trim()).toBe(
       pinnedAssetgrove,
     );
+    const search = path.dirname(
+      createRequire(import.meta.url).resolve("@clockgrove/assetgrove-search/package.json"),
+    );
+    await import("node:fs/promises").then(({ symlink }) =>
+      symlink(search, path.join(world, "node_modules/@clockgrove/assetgrove-search"), "dir"),
+    );
+    await writeFile(
+      settingsPath,
+      JSON.stringify({
+        format: "assetgrove-settings/2",
+        stateDir: currentState,
+        extensions: ["@clockgrove/assetgrove-search"],
+      }),
+    );
+    for (const denied of [settingsPath, path.join(currentState, "spend.jsonl")]) {
+      expect(() =>
+        run(
+          process.execPath,
+          [
+            "--permission",
+            `--allow-fs-read=${world}`,
+            "-e",
+            "require('node:fs').readFileSync(process.argv[1])",
+            denied,
+          ],
+          world,
+        ),
+      ).toThrow(/ERR_ACCESS_DENIED/u);
+    }
+    const serverEnv = { ...env, ASSETGROVE_CONFIG: settingsPath };
+    for (const name of [
+      "HTTP_PROXY",
+      "HTTPS_PROXY",
+      "ALL_PROXY",
+      "NODE_EXTRA_CA_CERTS",
+      "NODE_USE_SYSTEM_CA",
+      "NODE_OPTIONS",
+      "NODE_USE_ENV_PROXY",
+      "http_proxy",
+      "https_proxy",
+      "all_proxy",
+    ])
+      delete serverEnv[name as keyof typeof serverEnv];
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: [path.join(world, ".clockgrove/key-recipe.mjs"), "--mcp"],
+      cwd: scratch,
+      env: serverEnv,
+    });
+    const client = new Client({ name: "world-setup-test", version: "1" });
+    try {
+      await client.connect(transport);
+      const listed = await client.listTools();
+      expect(listed.tools.map((tool) => tool.name)).toContain("find");
+      const status = await client.callTool({
+        name: "spend",
+        arguments: { action: "status", profile: profilePath },
+      });
+      expect(status.structuredContent).toMatchObject({
+        ok: true,
+        project: { projectLimitUsd: 3, spentUsd: 0, remainingUsd: 3 },
+      });
+    } finally {
+      await client.close();
+    }
     expect(JSON.parse(await readFile(profilePath, "utf8")).spend.projectLimitUsd).toBe(3);
     run("git", ["add", ".assetgrove/profile.json"], world);
     run("git", ["commit", "-m", "Set world budget before key setup"], world);

@@ -5,6 +5,8 @@ import { testTimingPlugins } from "../../scripts/test-timings-config.mjs";
 export default defineConfig({
   plugins: testTimingPlugins(),
   test: {
+    // Package journeys share the runner's npm cache.
+    maxWorkers: 1,
     testTimeout: 30_000,
     hookTimeout: 30_000,
     expect: { poll: { timeout: 30_000 } },

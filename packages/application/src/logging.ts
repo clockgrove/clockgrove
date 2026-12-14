@@ -13,9 +13,9 @@
  * (answered scene observations and their server failures; the runtime-state inspection and operator
  * action routes' events, the two world-reactions alert events, and `messageId`). 5: the union of
  * both, so a version-5 record's shape is unambiguous. 6: `activation_hint_failed` and its
- * `recovered-by-poll` disposition.
+ * `recovered-by-poll` disposition. 7: `identity_configuration_unavailable`.
  */
-export const RUNTIME_LOG_SCHEMA_VERSION = 6;
+export const RUNTIME_LOG_SCHEMA_VERSION = 7;
 
 export type RuntimeLogEvent =
   // A server failure, written once by the component that caught its cause.
@@ -58,7 +58,10 @@ export type RuntimeLogEvent =
   | "partition_replay_verification_failed"
   | "partition_snapshot_failed"
   // A model, tool or MCP adapter call exercised by a fixture.
-  | "capability_adapter_called";
+  | "capability_adapter_called"
+  // Alert: the runtime's identity configuration is invalid, so it has no identity links and refuses
+  // every token. Written once per isolate for each cause; `error` names the cause in fixed words.
+  | "identity_configuration_unavailable";
 
 export type RuntimeLogLevel = "info" | "warn" | "error";
 

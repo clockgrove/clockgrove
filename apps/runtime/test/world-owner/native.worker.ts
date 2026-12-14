@@ -1834,9 +1834,14 @@ export default {
       });
     }
     if (pathname === "/snapshots/sweep") {
-      const { interval } = (await request.json()) as { readonly interval: string };
+      // Without an interval, the production cron's own sweep and interval.
+      const { interval } = (await request.json()) as { readonly interval?: string };
       const traced = { ...env, METRICS: recordedMetrics };
-      return Response.json(await sweepPartitionSnapshots(traced, BigInt(interval)));
+      return Response.json(
+        await (interval === undefined
+          ? sweepPartitionSnapshots(traced)
+          : sweepPartitionSnapshots(traced, BigInt(interval))),
+      );
     }
     if (pathname === "/snapshots/metrics") return Response.json(metricPoints.splice(0));
     if (pathname === "/artifacts") {
