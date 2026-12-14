@@ -102,10 +102,15 @@ it("long evidence paths keep socket temp paths short and host tools visible in C
   try {
     const evidenceDirectory = path.join(root, "evidence-".repeat(15));
     const workspace = path.join(evidenceDirectory, "workspace");
-    const environment = await qualificationEnvironment(process.env, {
-      workspace,
-      tools: path.join(workspace, "tools"),
-    });
+    const environment = await qualificationEnvironment(
+      {
+        ...process.env,
+        PATH: ["searchable", "linked-directories", "non-executable", "bin"]
+          .map((name) => path.join(root, name))
+          .join(path.delimiter),
+      },
+      { workspace, tools: path.join(workspace, "tools") },
+    );
     expect(evidenceDirectory.length).toBeGreaterThan(100);
     onTestFinished(() => rm(environment.TMPDIR!, { recursive: true, force: true }));
     expect(environment.TMPDIR!.startsWith(path.join(tmpdir(), "cgq-"))).toBe(true);
@@ -122,25 +127,40 @@ it("long evidence paths keep socket temp paths short and host tools visible in C
     const nonExecutable = path.join(root, "non-executable");
     for (const directory of [bin, searchable, linkedDirectories, nonExecutable])
       await mkdir(directory);
-    const expected = [bin];
-    for (const name of ["git", "git-lfs", "node"]) {
+    const nodePrefix = path.join(resolved, "node-prefix");
+    const npmRoot = path.join(resolved, "another-prefix/lib/node_modules/npm");
+    const expected = [
+      bin,
+      path.join(resolved, "git"),
+      path.join(resolved, "git-lfs"),
+      path.join(nodePrefix, "bin"),
+      nodePrefix,
+      path.join(npmRoot, "bin"),
+      npmRoot,
+    ];
+    for (const name of ["git", "git-lfs", "node", "npm", "npx"]) {
       const searchableDirectory = path.join(searchable, name);
       await mkdir(searchableDirectory, { mode: 0o755 });
       await symlink(searchableDirectory, path.join(linkedDirectories, name));
       const blocked = path.join(nonExecutable, name);
       await writeFile(blocked, "#!/bin/sh\nexit 0\n");
       await chmod(blocked, 0o644);
-      const directory = path.join(resolved, name);
+      const directory =
+        name === "node"
+          ? path.join(nodePrefix, "bin")
+          : name === "npm" || name === "npx"
+            ? path.join(npmRoot, "bin")
+            : path.join(resolved, name);
       await mkdir(directory, { recursive: true });
-      const executable = path.join(directory, name);
+      const executable = path.join(
+        directory,
+        name === "npm" || name === "npx" ? `${name}-cli.js` : name,
+      );
       await writeFile(executable, "#!/bin/sh\nexit 0\n");
       await chmod(executable, 0o755);
       await symlink(executable, path.join(bin, name));
-      expected.push(directory);
     }
-    const toolDirectories = qualificationToolDirectories({
-      PATH: [searchable, linkedDirectories, nonExecutable, bin].join(path.delimiter),
-    });
+    const toolDirectories = qualificationToolDirectories(environment);
     expect(toolDirectories).toEqual(expected);
     const args = harnessCommand("claude", {
       prompt: "Fixture",
