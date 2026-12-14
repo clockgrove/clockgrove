@@ -9,7 +9,8 @@
 //
 // For the missed delivery, a trigger refuses the message's post-commit claim, so the Queue never
 // receives it, until the fault is removed (or lapses) and the scheduled reconciliation publishes
-// it. Each command's effects are counted the same way: one committed receipt with its events, one
+// it: locally the cron itself, in the cloud suite the operator's `reconcile-publication`, which runs
+// the cron's sweep for the world at once. Each command's effects are counted the same way: one committed receipt with its events, one
 // world-reactions message, consumed once.
 import { decodeCanonicalNode, encodeCanonicalNode } from "@clockgrove/application";
 import type { CommandEnvelope } from "@clockgrove/contracts";
@@ -44,7 +45,8 @@ async function runtimeState(
     schemaVersion: 1,
     ...target.scope,
   });
-  expect(response.status).toBe(200);
+  // A refusal or failure names its code in the body; the assertion shows it.
+  expect(response.status, JSON.stringify(response.body)).toBe(200);
   if (!Array.isArray(response.body)) throw new Error("expected a canonical-node response");
   return decodeCanonicalNode(response.body) as RuntimeStateView;
 }
@@ -60,7 +62,7 @@ async function submitAdvance(
     authorityEpoch: "1",
     command: encodeCanonicalNode(target.advance(target.commandId, simulationTime + 60_000n)),
   });
-  expect(submitted.status).toBe(200);
+  expect(submitted.status, JSON.stringify(submitted.body)).toBe(200);
 }
 
 async function until(fact: () => Promise<boolean>, deadlineMs: number, what: string) {
@@ -78,8 +80,8 @@ export interface MissedDeliveryTarget
   > {
   /** Called once the claim was refused, before the fault is removed. */
   refused?(): Promise<void>;
-  /** Runs reconciliation once the fault is removed; a deployed runtime's cron needs nothing. */
-  reconcile?(): Promise<void>;
+  /** Runs the scheduled reconciliation once the fault is removed. */
+  reconcile(messageId: string): Promise<void>;
 }
 
 export async function missedQueueDelivery(target: MissedDeliveryTarget): Promise<void> {
@@ -114,7 +116,7 @@ export async function missedQueueDelivery(target: MissedDeliveryTarget): Promise
       `DROP TRIGGER IF EXISTS ${trigger} ON clockgrove.event_dispatches; DROP FUNCTION IF EXISTS ${fault}(); DROP SEQUENCE IF EXISTS ${fault}`,
     );
   }
-  await target.reconcile?.();
+  await target.reconcile(messageId);
   await until(
     async () => (await dispatch("count(*) FILTER (WHERE consumed_at IS NOT NULL)")) === "1",
     target.deadlineMs,
@@ -132,6 +134,25 @@ export function commandEffects(sql: (text: string) => Promise<string>, commandId
   return sql(
     `SELECT concat_ws('|', r.status, (SELECT count(*) FROM clockgrove.events e WHERE e.command_id = r.command_id) = cardinality(r.canonical_event_ids) AND cardinality(r.canonical_event_ids) > 0, (SELECT count(*) FROM clockgrove.event_dispatches d WHERE d.dispatch_id = r.command_id || ':dispatch:world-reactions'), (SELECT count(*) FROM clockgrove.event_dispatches d WHERE d.dispatch_id = r.command_id || ':dispatch:world-reactions' AND d.consumed_at IS NOT NULL)) FROM clockgrove.command_receipts r WHERE r.command_id = '${commandId}'`,
   );
+}
+
+/**
+ * The operator's `reconcile-publication` of a world-reactions message: the runtime runs the cron's
+ * world-reactions sweep for the message's world now. It needs `runtime:world-operate`.
+ */
+export async function reconcilePublication(
+  target: Pick<QueueDeliveryTarget, "request" | "scope">,
+  messageId: string,
+): Promise<void> {
+  const action = "reconcile-publication";
+  expect(
+    await target.request("/v1/runtime/actions", {
+      schemaVersion: 1,
+      ...target.scope,
+      action,
+      messageId,
+    }),
+  ).toEqual({ status: 200, body: { action, messageId, outcome: "reconciled" } });
 }
 
 export async function duplicateQueueDelivery(

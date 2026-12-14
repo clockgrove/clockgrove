@@ -162,8 +162,9 @@ Local worlds and tests use the built-in test issuer ([development runbook](devel
 decimal-string routing and authority epochs, and `command: encodeCanonicalNode(CommandEnvelope)`.
 The canonical-node `WorldCommandResult` answers 200 committed, 409 kernel refusal, 403 authorization
 refusal, 401 authentication refusal. `durable_state_corrupt` means stored state failed verification;
-`world_command_failed` and `owner_unavailable` are server or configuration failures. The
-[world-commands protocol](../protocols/runtime-world-commands.md) has the full boundary.
+`world_command_failed` and `owner_unavailable` are server or configuration failures,
+`database_unavailable` a PostgreSQL outage. See the
+[world-commands protocol](../protocols/runtime-world-commands.md).
 
 | Action | Grant |
 | --- | --- |
@@ -331,37 +332,37 @@ Every value carries an evidence class (`INSPECTOR_EVIDENCE_CLASSES`,
 - **Hydration.** A `hydration.revision` below `placement.projectionRevision` means the partition moved
   since; commands always hydrate from PostgreSQL.
 - **Redaction.** Without `public_scene`, `worldReactions` is `redacted: true`, `unconsumed: null`.
-- **Cost.** The unconsumed list reads the partial index `event_dispatches_unconsumed_world_reactions`,
-  so it does not grow with history.
+- **Cost.** The unconsumed list reads the partial index `event_dispatches_unconsumed_world_reactions`:
+  no growth with history.
 
 ### Runtime operator actions
 
 `POST /v1/runtime/actions` takes `{ schemaVersion: 1, tenantId, worldId, timelineId, spaceId, action,
-messageId }`. `messageId` is the dispatch ID (`<commandId>:dispatch:world-reactions`). Both actions
-need `runtime:world-operate` (`OPERATE_GRANT`, `apps/runtime/src/inspector.ts`); inspect or observe
-alone is refused 403.
+messageId }`, `messageId` being the dispatch ID (`<commandId>:dispatch:world-reactions`). Each
+action needs `runtime:world-operate` (`OPERATE_GRANT`); inspect or observe alone is refused 403.
 
 - **`repair-publication`** returns a `failed` publication to `pending`, due now, under the same
   message ID. It changes only `status`, `lease_owner`, `next_attempt_at`, `settled_at`; `attempts`
   keeps counting. A row not `failed`, or already consumed, answers 409 `publication_not_failed`. Fix
   the cause first.
 - **`replay-message`** resends a published message through its source Queue under its original ID. It
-  rebuilds the canonical envelope from the dispatch row and source event, never caller bytes. It
-  changes no row. A duplicate leaves the consumed disposition unchanged. An unpublished message
+  rebuilds the canonical envelope from the dispatch row and source event, never caller bytes, and
+  changes no row; a duplicate leaves the consumed disposition unchanged. An unpublished message
   answers 409 `message_not_published`.
-- **Codes.** 200 `{ action, messageId, outcome }` (`repaired` or `replayed`); 400
+- **`reconcile-publication`** runs the cron's world-reactions sweep now, for that world only.
+- **Codes.** 200 `{ action, messageId, outcome }` (`repaired`, `replayed`, `reconciled`); 400
   `invalid_runtime_action`; 401; 403 `authorization_refused`; 404 `message_not_found`; 409 as above;
   429 `runtime_action_rate_limited`; 500 `runtime_action_failed`; 503 `runtime_action_unavailable`.
 - **Audit.** Each authenticated, decodable action writes one immutable
   `clockgrove.runtime_operator_actions` row: scope, principal, action, message ID, time, and `allow`
-  with outcome (`repaired`, `replayed`, `not-found`, `not-failed`, `not-published`, `failed`) or
-  `deny` with reason. It commits with the repair, and before the replay's send (a failed send rolls
-  back and records `failed`). The runtime role writes only through `record_runtime_operator_action`.
+  with its outcome or `deny` with reason. It commits with the repair, and before the replay's send
+  or the sweep (a failure rolls back and records `failed`). The runtime role writes only through
+  `record_runtime_operator_action`.
   The audit is outside the journal: no event, receipt or authority decision.
 - **Limits.** 300 actions per principal per tenant per trailing hour. Rows kept 90 days; each action
   retires up to 100 expired ones.
 
-`apps/runtime/test/operator-inspector.postgres.test.ts` proves both actions: a payload over the
+`apps/runtime/test/operator-inspector.postgres.test.ts` proves them: a payload over the
 Queue's 128 KB limit fails publication, and a poison message dead-letters after its 31st attempt.
 
 ### Timeline clock operation
@@ -897,8 +898,8 @@ PostgreSQL too, authentication refuses 401 first (`hyperdrive.postgres.test.ts`)
 
 | Case | During the outage | After |
 | --- | --- | --- |
-| Command before commit | 500 `world_command_failed`, nothing written; retries fail the same | the exact retry commits once |
-| Command after commit, before response | 500 `world_command_failed` | the exact retry returns the stored receipt |
+| Command before commit | 503 `database_unavailable`, also on retry; nothing written | the exact retry commits once |
+| Command after commit, before response | 503 `database_unavailable` | the exact retry returns the stored receipt |
 | Recovery alarm | fails | completes and reconciles |
 | Inspector request | 503 `inspector_unavailable`, no audit row | served and audited once |
 | Alarm and catch-up step | refused, no canonical change | the alarm resumes; the cron reconciler restarts the exhausted Workflow; state, events and dispatches match an uninterrupted run |
@@ -1527,7 +1528,7 @@ server-to-client requests.
 | --- | --- |
 | `world_directory`, `world_status`, `entity_inspect`, `command_receipt`, `run_receipt`, `run_search`, `world_journal`, `event_why` | the existing read authorization of each API |
 | `runtime_state` | `runtime:world-inspect` and `operator_evidence`, with the inspector's redaction and RLS |
-| `runtime_action` (`repair-publication`, `replay-message`) | `runtime:world-operate`, with the actions API's audit and limits |
+| `runtime_action` | `runtime:world-operate`, with the actions API's audit and limits |
 | `command_submit` | the canonical command envelope ([world commands](../protocols/runtime-world-commands.md)) and its grants |
 | `changeset_prepare`, `changeset_apply` | always refused `changesets_unavailable_until_wave_7` |
 
