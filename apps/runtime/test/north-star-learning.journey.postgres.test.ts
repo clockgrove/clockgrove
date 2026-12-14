@@ -60,6 +60,13 @@ it.skipIf(!isNativeWorldOwnerChild())(
     expect(taught!.context).toEqual(control!.context);
     expect(taught!.lessons).toBe(2);
     expect(control!.lessons).toBe(0);
+    if (!taught || !("policy" in taught)) throw new Error("missing taught policy");
+    expect(trace!.policy.evaluations).toMatchObject(
+      taught.policy.evaluations.map(({ evaluation }) => ({
+        evaluatorVersion: evaluation.evaluatorVersion,
+        artifactHash: evaluation.binding.artifactHash,
+      })),
+    );
     await recordScripted(trace!, control!);
   },
   60000,

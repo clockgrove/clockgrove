@@ -1,7 +1,7 @@
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { describe, expect, it } from "vitest";
 import type { PostgreSqlClient } from "../src/index.js";
-import { PostgreSqlPersistenceTransactionPort } from "../src/index.js";
+import { asWorldOwner, PostgreSqlPersistenceTransactionPort } from "../src/index.js";
 
 describe("PostgreSQL transaction-local authorization", () => {
   it("installs all authority with local set_config calls", async () => {
@@ -29,7 +29,8 @@ describe("PostgreSQL transaction-local authorization", () => {
       "BEGIN",
       "SELECT set_config('app.tenant_id', $1, true)",
       "SELECT set_config('app.principal_id', $1, true)",
-      "SELECT set_config('app.privacy_ceiling', $1, true)",
+      `SELECT set_config('app.privacy_ceiling', $1, true), set_config('app.world_step', '', true),
+            set_config('app.world_step_timeline', '', true)`,
       "COMMIT",
     ]);
     expect(calls[3]?.[1]).toEqual([
@@ -57,5 +58,33 @@ describe("PostgreSQL transaction-local authorization", () => {
       ),
     ).rejects.toThrow("failed");
     expect(calls.at(-1)).toBe("ROLLBACK");
+  });
+
+  it("ends the world owner step when the step throws", async () => {
+    const calls: Array<readonly [string, readonly unknown[] | undefined]> = [];
+    const client: PostgreSqlClient = {
+      async query(text, values) {
+        calls.push([text, values]);
+        return { rows: [] };
+      },
+    };
+    const own = { version: 1 as const, allowedCategories: ["public_scene" as const] };
+    const authorization = {
+      tenantId: decodeOpaqueId("tenant-a", "TenantId"),
+      principalId: decodeOpaqueId("principal-a", "PrincipalId"),
+      privacyCeiling: own,
+    };
+    await expect(
+      asWorldOwner(client, authorization, { worldId: "world-a", timelineId: "timeline-a" }, () =>
+        Promise.reject(new Error("failed")),
+      ),
+    ).rejects.toThrow("failed");
+    expect(calls[0]?.[1]).toEqual([
+      '{"version":1,"allowedCategories":["public_scene","private_cognition"]}',
+      "world-a",
+      "timeline-a",
+    ]);
+    expect(calls.at(-1)?.[0]).toContain("set_config('app.world_step', '', true)");
+    expect(calls.at(-1)?.[1]).toEqual([JSON.stringify(own)]);
   });
 });

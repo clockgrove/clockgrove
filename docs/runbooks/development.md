@@ -1,7 +1,5 @@
 # Development reference
 
-Repository facts for contributors.
-
 ## Tools
 
 | Tool | Version | Needed for |
@@ -14,8 +12,8 @@ Repository facts for contributors.
 | OpenTofu | 1.13.1, on `PATH` | `infra:validate`, `infra:plan` |
 | Wrangler | root dev dependency | Installed by `pnpm install` |
 
-- mise is optional; it pins Node and pnpm.
-- On Ubuntu 26.04, `scripts/ci/toolchain.sh` installs PostgreSQL, pgvector, OpenTofu and its provider mirror; `--check` only verifies. CI uses the same script.
+- Optional mise pins Node and pnpm.
+- On Ubuntu 26.04, CI’s `scripts/ci/toolchain.sh` installs PostgreSQL, pgvector, OpenTofu and its provider mirror. `--check` only verifies.
 - `node scripts/bootstrap.mjs` checks every pin, including PostgreSQL, OpenTofu and hydrated Git LFS inputs (see [Local qualification](#local-qualification)).
 - Verify and install in a clean checkout:
 
@@ -38,9 +36,9 @@ Repository facts for contributors.
 
 ## Acceptance commands
 
-The root `package.json` scripts `check`, `test`, `test:db`, `test:runtime` and `verify:docs` are the canonical acceptance commands. Do not edit their bodies: every contributor and CI must mean the same thing by "passes".
+Keep CI and local acceptance identical. Never edit root `package.json` scripts `check`, `test`, `test:db`, `test:runtime` or `verify:docs`.
 
-Run `pnpm format` first; it applies Biome's formatting and safe fixes, which `pnpm check` only verifies. The full local gate, in order, on one frozen candidate:
+Apply Biome’s safe fixes and formatting with `pnpm format` (`pnpm check` only verifies). Then run in order on one frozen candidate:
 
 ```bash
 pnpm install --frozen-lockfile --ignore-scripts
@@ -62,7 +60,7 @@ Extend what the canonical scripts already run:
 - `scripts/check-boundaries.mjs` (run by `pnpm check`): repository-wide rules, including the test budget of [testing.md](testing.md) and the retention registry `db/retention.json` of [design-checklist.md](design-checklist.md). Every table with a BEFORE DELETE or TRUNCATE trigger needs a registry entry.
 - `scripts/check-determinism.mjs`: the determinism boundary (below).
 - `scripts/check-script-test-files.mjs`: every test file a `package.json` script names must exist.
-- A package's own `check` and `test` scripts in its `package.json`; Turbo discovers them.
+- A package's `check` and `test` scripts in its `package.json`; Turbo discovers them.
 - `vitest.workspace.ts` and `turbo.json`, for test discovery and task inputs. `pnpm check` names a missing `turbo.json` input ([Reused results](testing.md#reused-results)).
 
 ### Determinism boundary
@@ -84,7 +82,7 @@ Focused suites rerun files the canonical commands already run:
 - Projection and realtime: `test:projection`, `test:realtime`, `test:realtime:load`.
 - Conversations, models, capabilities and MCP: `test:conversations`, `test:cognition:fibers`, `test:model-gateway`, `test:capabilities`, `test:mcp`, `test:channels`, `test:security:mcp`, whose files `scripts/ci/qualify-wave5-scenarios.json` lists.
 
-`test:db` runs the runtime `*.postgres.test.ts` files that `scripts/database/test.mjs` names. A bare `test:runtime` excludes exactly those files. A run that names its files excludes nothing.
+`test:db` runs the runtime `*.postgres.test.ts` files `scripts/database/test.mjs` names. A bare `test:runtime` excludes exactly those files. A run naming its files excludes nothing.
 
 ### Qualification commands
 
@@ -97,25 +95,28 @@ Focused suites rerun files the canonical commands already run:
 | `pnpm run qualify:wave3:load-curves [<dir>]` | `wave3-load-curves.json`: the §19 load fixture alone, with a 10-minute wall-time bound ([runtime.md](runtime.md#runtime-budgets-and-load-curves)). |
 | `pnpm run qualify:wave3 [--qualification <dir>] [--load-curves <dir>] [--out <dir>]` | `wave3-evidence-manifest.json`; exit items: `scripts/ci/wave3-exit-checklist.json`. |
 | `pnpm run qualify:wave5 [--out <dir>]` | `wave5-manifest.json`, default `.qualification/wave5-<ms>/`. Runs the suites in `scripts/ci/qualify-wave5-scenarios.json` and `test:db` on the fixture world with every live model switch and provider key cleared. |
+| `pnpm qualify:wave8:local [--out <dir>]` | Local equivalent of `pnpm qualify:wave8:staging`. Use clean HEAD and fresh output. Nightly archives `wave8-manifest.json` in `wave8-local-evidence`. Hosting pending (#951). |
 
-Each manifest gives every exit item one disposition; validation recomputes each and refuses any that claims more than its evidence.
+Downstream, `clockgrove/raccoon-world` owns `test:visual`, `test:e2e:demo` and `test:world-pack:green-lake`. Pin the manifest’s commit for demo qualification.
+
+Validation recomputes each exit disposition and rejects unsupported claims.
 
 ### CI
 
 | Workflow | When | What |
 | --- | --- | --- |
 | Quality (`.github/workflows/quality.yml`, required check `quality`) | PRs, main pushes; dispatch [cuts a candidate](release.md#release-candidates) | Shares `checks`, `tests`, `runtime`, `database` run `node scripts/ci/change-checks.mjs run <share> <base>`. A candidate swaps `runtime` for `build`, recording receipts (`node scripts/bootstrap.mjs <dir> --only <names>`) into an evidence manifest. `quality` requires every share. |
-| Qualification (`.github/workflows/qualification.yml`) | Daily 03:17 UTC and dispatch; never required | Canonical commands, distributed long-run suites, `qualify:wave0`, Wave 1 long runs, Wave 3 load curves and advisory scan. Evidence retained 90 days. |
+| Qualification (`.github/workflows/qualification.yml`) | Daily 03:17 UTC and dispatch (`only`: one job, partial); never required | Canonical commands, distributed long-run suites, `qualify:wave0`, Wave 1 long runs, Wave 3 load curves, Wave 8 local qualification and advisory scan. Evidence retained 90 days. |
 | REUSE (`.github/workflows/reuse.yml`) | PRs, merge queue, main | `reuse lint`. |
 
-- Quality runs only the `test:runtime` files related to a change; `runtime.yml` runs all after merges.
+- Quality runs only a change's related `test:runtime` files; `runtime.yml` runs all post-merge. Main's push skips `runtime` and `database` for a queue-passed commit and base.
 - Only `templates/game-target/` launches a browser in Quality: its tier 0 side-on journey, per PR. Qualification's nightly `game-target-replay` runs `replay:quest`. Local runs reuse `~/.cache/ms-playwright`. The browser checker enforces this ([testing.md](testing.md#lasting-tests)).
-- A change runs `verify:supply-chain` only when it touches `pnpm-lock.yaml` or `scripts/supply-chain.mjs`, and the infrastructure checks only when it touches `infra/`, `tests/infra/`, `tests/cloud/`, deploy workflows or a file their scripts import.
-- A cut candidate fails unless `extensions.missingCommands` holds nothing but `test:runtime`.
+- Only `pnpm-lock.yaml` or `scripts/supply-chain.mjs` changes trigger `verify:supply-chain`. Infrastructure checks require changes to `infra/`, `tests/infra/`, `tests/cloud/`, deploy workflows or a file their scripts import.
+- Candidates allow only `test:runtime` in `extensions.missingCommands`.
 - The advisory scan files `advisories` or `advisory-scan-incomplete`, one issue each, then passes.
 - Command jobs use `QUALITY_RUNNER` (default `ubuntu-26.04`). Six standard long-run runners share 30 minutes. Rerun all jobs together for same-attempt evidence.
-- A scheduled Qualification run skips a main head it already passed. A failed scheduled run opens, or comments on, one `qualification-red` P0 issue.
-- Wave manifests are built when a release is cut, from a dispatched run's retained receipts.
+- Nightly skips previously qualified main commits. Failures open or update one `qualification-red` P0 issue.
+- Release cuts build wave manifests from a dispatched run's retained receipts.
 
 ### Repository checks
 

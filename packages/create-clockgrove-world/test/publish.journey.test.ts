@@ -244,6 +244,7 @@ it("publishes packed worlds with private API contracts, real LFS and interruptio
     const receipts = JSON.parse(
       await readFile(path.join(world, ".git/clockgrove-publish.json"), "utf8"),
     );
+    expect(receipts.destination).toEqual({ id: 100, fullName: "octocat/world" });
     expect(Object.keys(receipts.repositories[100])).toHaveLength(2);
     issues[0]!.body = "An edited issue body with its marker removed";
     issues[1]!.body = "Another removed marker";

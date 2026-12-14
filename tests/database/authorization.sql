@@ -882,8 +882,9 @@ BEGIN
                     'clockgrove.rule_pass_cursors', 'clockgrove.member_feed_cursors')
          AND context.tenant_id <> 'tenant-a' THEN
         expected := 0;
-      ELSIF target = 'clockgrove.graph_nodes' THEN
-        expected := CASE WHEN context.member THEN 2 ELSE 0 END;
+      ELSIF target IN ('clockgrove.graph_nodes', 'clockgrove.graph_edges') THEN
+        -- space-a, and object-a and the four seeded actors located in it.
+        expected := CASE WHEN NOT context.member THEN 0 WHEN target = 'clockgrove.graph_nodes' THEN 6 ELSE 5 END;
       ELSE
         expected := CASE WHEN context.member THEN 1 ELSE 0 END;
       END IF;
@@ -1903,7 +1904,6 @@ ROLLBACK;
 -- nothing. The guards admit one terminal disposition, in order, and refuse deletion.
 BEGIN;
 SELECT pg_temp.act_as('tenant-a', 'principal-a2');
-INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id) VALUES ('tenant-a', 'principal-a2');
 SELECT pg_temp.act_as('tenant-a', 'principal-a');
 INSERT INTO clockgrove.conversation_participants (tenant_id, session_id, principal_id, persona_id)
   VALUES ('tenant-a', 'session-r', 'principal-a', 'persona-a');
@@ -2030,7 +2030,6 @@ ROLLBACK;
 -- session and world, at most 512 a run (32 steps x 16 transitions a call); no one writes another session's rows or changes one.
 BEGIN;
 SELECT pg_temp.act_as('tenant-a', 'principal-a2');
-INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id) VALUES ('tenant-a', 'principal-a2');
 INSERT INTO clockgrove.conversation_participants (tenant_id, session_id, principal_id, persona_id)
   VALUES ('tenant-a', 'session-q', 'principal-a2', 'persona-a');
 INSERT INTO clockgrove.conversation_sessions (
@@ -2131,7 +2130,6 @@ BEGIN;
 SELECT pg_temp.act_as('tenant-a', 'principal-a3');
 INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id) VALUES ('tenant-a', 'principal-a3');
 SELECT pg_temp.act_as('tenant-a', 'principal-a2');
-INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id) VALUES ('tenant-a', 'principal-a2');
 INSERT INTO clockgrove.conversation_participants (tenant_id, session_id, principal_id, persona_id)
   VALUES ('tenant-a', 'session-d2', 'principal-a2', 'persona-a'),
          ('tenant-a', 'session-d3', 'principal-a2', 'persona-a');
@@ -2361,7 +2359,6 @@ ROLLBACK;
 -- segment only under the process's current lease epoch.
 BEGIN;
 SELECT pg_temp.act_as('tenant-a', 'principal-a2');
-INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id) VALUES ('tenant-a', 'principal-a2');
 SELECT pg_temp.act_as('tenant-a', 'principal-a');
 INSERT INTO clockgrove.conversation_participants (tenant_id, session_id, principal_id, persona_id)
   VALUES ('tenant-a', 'session-f', 'principal-a', 'persona-a');
@@ -4711,18 +4708,17 @@ BEGIN
           WHERE event_type = 'RelationshipRevised' AND tenant_id <> 'tenant-b') <> 0 THEN
     RAISE EXCEPTION 'another tenant read tenant-a relationships';
   END IF;
-  -- Within the tenant, relationships are read only in their own world: by its system principal or an
-  -- unrevoked member (principal-a), never by another world's system principal or a principal without
-  -- a membership, though both still read the tenant's other cognitive events (two perceptions and a
-  -- belief revision).
+  -- Within the tenant, relationships and every other cognitive event are read only in their own
+  -- world: by its system principal or an unrevoked member (principal-a), never by another world's
+  -- system principal or a principal without a membership (issue 1236).
   PERFORM pg_temp.act_as('tenant-a', 'principal-outsider', full_ceiling);
   INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id) VALUES ('tenant-a', 'principal-outsider');
   FOREACH command IN ARRAY ARRAY['system:world:world-x', 'principal-outsider'] LOOP
     PERFORM pg_temp.act_as('tenant-a', command, full_ceiling);
     IF (SELECT count(*) FROM clockgrove.actor_relationships) <> 0
        OR (SELECT count(*) FROM clockgrove.cognitive_events WHERE event_type = 'RelationshipRevised') <> 0
-       OR (SELECT count(*) FROM clockgrove.cognitive_events WHERE event_type <> 'RelationshipRevised') <> 3 THEN
-      RAISE EXCEPTION '% read world-a relationships, or lost its other cognitive events', command;
+       OR (SELECT count(*) FROM clockgrove.cognitive_events) <> 0 THEN
+      RAISE EXCEPTION '% read world-a cognition', command;
     END IF;
   END LOOP;
   FOREACH command IN ARRAY ARRAY['system:world:world-a', 'principal-a'] LOOP
@@ -4942,8 +4938,8 @@ BEGIN
     RAISE EXCEPTION 'a ceiling without public_scene read world graph rows';
   END IF;
   PERFORM pg_temp.act_as('tenant-a', 'principal-a', public_only);
-  IF (SELECT count(*) FROM clockgrove.graph_nodes) <> 4
-     OR (SELECT count(*) FROM clockgrove.graph_edges) <> 3
+  IF (SELECT count(*) FROM clockgrove.graph_nodes) <> 8
+     OR (SELECT count(*) FROM clockgrove.graph_edges) <> 7
      OR (SELECT count(*) FROM clockgrove.graph_evidence) <> 4
      OR (SELECT count(*) FROM clockgrove.graph_edges WHERE tenant_id <> 'tenant-a') <> 0 THEN
     RAISE EXCEPTION 'public_scene ceiling did not read exactly its own tenant world graph';
@@ -4979,8 +4975,11 @@ BEGIN
         'command_id', 'command-' || timeline, 'world_id', world, 'timeline_id', timeline))).*
     FROM clockgrove.authority_decisions AS decision WHERE command_id IN ('command-a', 'command-b');
 END $f$;
+-- Returns the rows written: none when the caller cannot read the source event (issue 1236).
 CREATE FUNCTION pg_temp.memory_index(event text, principal text, forged text DEFAULT NULL)
-RETURNS void LANGUAGE sql AS $f$
+RETURNS bigint LANGUAGE plpgsql AS $f$
+DECLARE written bigint;
+BEGIN
   INSERT INTO clockgrove.cognitive_search (tenant_id, world_id, timeline_id, actor_id, event_id, actor_sequence,
     source_kind, source_id, revision, epistemic, content, byte_length, source_hash, principal_id)
   SELECT tenant_id, world_id, timeline_id, actor_id, event_id, actor_sequence,
@@ -4990,7 +4989,10 @@ RETURNS void LANGUAGE sql AS $f$
          encode(sha256(convert_to(content, 'UTF8')), 'hex'), principal
     FROM clockgrove.cognitive_events,
          LATERAL coalesce(forged, clockgrove.cognitive_search_text(event_type, payload)) AS content
-   WHERE event_id = event
+   WHERE event_id = event;
+  GET DIAGNOSTICS written = ROW_COUNT;
+  RETURN written;
+END
 $f$;
 -- A belief revision (revision > 0) or an episode (0) mentioning a snack dish and food, then its
 -- projection row unless `indexed` is false; all as the world's system principal, as the cognition pass.
@@ -5073,7 +5075,6 @@ SELECT pg_temp.memory_event('tenant-a', 'world-a', timeline, 'actor-x', seq, eve
     AS t (timeline, seq, event, indexed);
 -- principal-a talks to actor-x on branch-1; principal-a2 on timeline-a, whose summary mentions food.
 SELECT pg_temp.act_as('tenant-a', 'principal-a2');
-INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id) VALUES ('tenant-a', 'principal-a2');
 INSERT INTO clockgrove.conversation_participants (tenant_id, session_id, principal_id, persona_id)
   VALUES ('tenant-a', 'session-m2', 'principal-a2', 'persona-a');
 INSERT INTO clockgrove.conversation_sessions (tenant_id, session_id, world_id, timeline_id, partition_id,
@@ -5101,6 +5102,7 @@ DECLARE
   talk text := '{"version":1,"allowedCategories":["conversation"]}';
   attempt record;
   statement text;
+  written bigint;
 BEGIN
   -- The exact candidates of each session, whether RLS admits only the session's actor (a Talk
   -- participant's ceiling) or the whole tenant's cognition: the WHERE clause scopes either way.
@@ -5154,8 +5156,12 @@ BEGIN
   ) AS t (label, actor, principal, event, forged) LOOP
     PERFORM pg_temp.act_as('tenant-a', attempt.actor);
     BEGIN
-      PERFORM pg_temp.memory_index(attempt.event, attempt.principal, attempt.forged);
-      RAISE EXCEPTION 'search row written: %', attempt.label USING ERRCODE = 'XX999';
+      -- Another world's principal no longer reads the source event at all (issue 1236); every other
+      -- attempt reads it and is refused by the writer policy.
+      written := pg_temp.memory_index(attempt.event, attempt.principal, attempt.forged);
+      IF written <> 0 OR attempt.label <> 'another world' THEN
+        RAISE EXCEPTION 'search row written, or its source hidden: %', attempt.label USING ERRCODE = 'XX999';
+      END IF;
     EXCEPTION WHEN insufficient_privilege THEN NULL;
     END;
   END LOOP;
@@ -5277,9 +5283,13 @@ BEGIN
 
   PERFORM pg_temp.act_as('tenant-a', 'principal-a', wide);
   walk := clockgrove.traverse_world_graph('tenant-a', 'world-a', 'timeline-a', 'object-a', types, 'both', 4, 256, NULL);
-  IF jsonb_path_query_array(walk, '$.edges[*].edgeId') <> '["edge-hidden", "edge-secret", "edge-a"]'::jsonb
-     AND jsonb_path_query_array(walk, '$.edges[*].edgeId') <> '["edge-a", "edge-hidden", "edge-secret"]'::jsonb
-     OR jsonb_path_query_array(walk, '$.nodes[*].nodeId') <> '["object-a", "object-secret", "space-a"]'::jsonb THEN
+  -- The four seeded actors stand in space-a too (seed.sql), two hops from object-a.
+  IF jsonb_path_query_array(walk, '$.edges[*].edgeId')
+       <> '["edge-hidden", "edge-secret", "edge-a", "edge-actor", "edge-actor-x", "edge-keeper", "edge-other-actor"]'::jsonb
+     AND jsonb_path_query_array(walk, '$.edges[*].edgeId')
+       <> '["edge-a", "edge-actor", "edge-actor-x", "edge-keeper", "edge-other-actor", "edge-hidden", "edge-secret"]'::jsonb
+     OR jsonb_path_query_array(walk, '$.nodes[*].nodeId')
+       <> '["object-a", "object-secret", "space-a", "actor", "actor-x", "keeper", "other-actor"]'::jsonb THEN
     RAISE EXCEPTION 'a ceiling holding both classes walked %', walk;
   END IF;
   IF jsonb_path_query_array(walk, '$.edges[*] ? (@.edgeId == "edge-a").evidence[*].eventId') <> '["event-a-public"]'::jsonb THEN
@@ -5288,8 +5298,10 @@ BEGIN
 
   PERFORM pg_temp.act_as('tenant-a', 'principal-a', public_only);
   walk := clockgrove.traverse_world_graph('tenant-a', 'world-a', 'timeline-a', 'object-a', types, 'both', 4, 256, NULL);
-  IF jsonb_path_query_array(walk, '$.edges[*].edgeId') <> '["edge-a"]'::jsonb
-     OR jsonb_path_query_array(walk, '$.nodes[*].nodeId') <> '["object-a", "space-a"]'::jsonb THEN
+  IF jsonb_path_query_array(walk, '$.edges[*].edgeId')
+       <> '["edge-a", "edge-actor", "edge-actor-x", "edge-keeper", "edge-other-actor"]'::jsonb
+     OR jsonb_path_query_array(walk, '$.nodes[*].nodeId')
+       <> '["object-a", "space-a", "actor", "actor-x", "keeper", "other-actor"]'::jsonb THEN
     RAISE EXCEPTION 'a public_scene ceiling walked an edge or node above it: %', walk;
   END IF;
 

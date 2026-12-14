@@ -649,6 +649,6 @@ EntitySelection and RecordedWhy require [grounding](answer-grounding.md).
 
 SDK [away summaries](living-yard-observation.md#away-summaries) expose `readAwaySummary(credential,scope,signal,afterEventId?)` and `markSummaryRead`.
 
-SDK [authoring workflow reads](authoring-workflow.md#client-workflow-read) expose `readAuthoringWorkflow` and its decoders; `tasks <applicationRunId>` requires `runtime:world-author`.
+[`readAuthoringWorkflow` decoders](authoring-workflow.md#client-workflow-read); [`startAuthoringWorkflow`](authoring-workflow.md#public-hand-authored-preview) creates applied previews, requiring existing scoped `runtime:world-author`, like `tasks <applicationRunId>`.
 
 [Ecology](ecology-observation.md); [Settings](settings.md).

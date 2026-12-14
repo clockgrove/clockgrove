@@ -320,12 +320,14 @@ sentence citing the event:
 
 `readAwaySummary` posts scope to `/v1/runtime/away-summary`: “Summary of events”, pack-ranked `deterministic-grouping`, citing authorized events and Why/flashback scopes.
 
-Each response covers at most 100 authorized settled public events. Pass optional `nextAfterEventId` as `afterEventId` to continue without acknowledgement; nonmaterial pages also continue. Continuations must be authorized, settled and unread.
+Pages cover ≤100 authorized settled public events. Pass `nextAfterEventId` as `afterEventId` even after nonmaterial pages. Continuations require authorized settled unread events.
 
-Simulation endpoints span cursor time and every page event, including lagging spaces. Initially use genesis/fork time; empty intervals have equal endpoints. Hidden events contribute nothing.
+Pending (at page end), broken and expired promises need attention. Kept promises remain history. Each cites its on-page events.
 
-One page statement shares authority; one delivery statement rechecks requested and contributing scopes together, refusing lost authority.
+Intervals span cursor (initially genesis/fork) and visible page times, including lagging spaces. Empty endpoints coincide.
 
-`markSummaryRead` posts `readThroughEventId` to `/v1/runtime/away-summary/read`. Any unread authorized receipt advances the member/world/timeline cursor, including later pages; branch cursors remain independent. Only acknowledgement writes a cursor.
+One page snapshot, then delivery rechecks requested and contributing scopes together.
+
+`markSummaryRead` posts `readThroughEventId` to `/v1/runtime/away-summary/read`. Only acknowledgement advances member/world/timeline cursors, accepting any unread authorized receipt across pages.
 
 [Ecology observation](ecology-observation.md) reads public weather, resources, vegetation and envelope status.

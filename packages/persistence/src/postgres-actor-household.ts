@@ -21,7 +21,8 @@ export async function readActorHousehold(
 ): Promise<ActorHouseholdView> {
   const { actorId, scope, after } = input;
   const route = [scope.tenantId, scope.worldId, scope.timelineId, actorId];
-  const visible = authorization.privacyCeiling.allowedCategories.includes("private_cognition");
+  const ceilingAdmits =
+    authorization.privacyCeiling.allowedCategories.includes("private_cognition");
   const readLimit = ACTOR_HOUSEHOLD_PAGE_SIZE + 1;
   try {
     return await withClientTransaction(
@@ -45,6 +46,19 @@ export async function readActorHousehold(
           route,
         );
         if (actor.rows.length === 0) throw new GraphNodeNotFoundError(actorId);
+        // Subjective ties need the actor in one of the caller's spaces (issue 1236), not only the ceiling.
+        const visible =
+          ceilingAdmits &&
+          Boolean(
+            (
+              (
+                await client.query(
+                  "SELECT clockgrove.runtime_actor_visible($1,$2,$3,$4) AS visible",
+                  route,
+                )
+              ).rows[0] as { visible: boolean }
+            ).visible,
+          );
 
         const rows: ActorHouseholdEdge[] = [];
         if (after?.kind !== "subjective") {

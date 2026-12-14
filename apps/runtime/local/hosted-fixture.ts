@@ -184,8 +184,18 @@ export function localWorldPrincipalRows(
         "local-product-guide",
         scope,
         [firstSpace],
-        ["runtime:actor-govern"],
+        ["runtime:actor-govern", "runtime:world-inspect"],
         ["private_cognition"],
+      ),
+      principalRows(
+        "product-investigator",
+        "principal-product-investigator",
+        issuer,
+        "local-product-investigator",
+        scope,
+        [firstSpace],
+        ["runtime:world-author", "runtime:world-inspect"],
+        ["private_cognition", "operator_evidence"],
       ),
     );
   }

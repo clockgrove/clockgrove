@@ -75,6 +75,7 @@ it("measures the labelled category and actor-reply sets on the configured decisi
       policyVersion: configured.policyVersion ?? "moderation-shadow@3",
       modelAlias: configured.modelAlias,
       model: configured.model,
+      // The runtime's calibrated default (docs/protocols/shadow-calibration.md).
       confidenceThreshold: configured.confidenceThreshold ?? 6500,
       maxCostMicrousd: configured.maxCostMicrousd ?? 1000,
     };

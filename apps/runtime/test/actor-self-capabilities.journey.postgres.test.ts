@@ -25,7 +25,7 @@ import {
 } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
 import { actorResponder, standingOf } from "../src/actor-model.js";
-import { advanceCommand } from "./world-fixture.js";
+import { advanceCommand, budgetPeriodStartingAt } from "./world-fixture.js";
 import {
   isNativeWorldOwnerChild,
   runNativeWorldOwnerProcess,
@@ -166,6 +166,8 @@ it.skipIf(!isNativeWorldOwnerChild())(
       const sessionId = decodeConversationSession(
         (await post("/v1/runtime/conversations/create", { actorId: ACTOR })).body,
       ).sessionId;
+      // The reservation count self.inspect reports below stays in one budget window.
+      const budgetPeriodMs = budgetPeriodStartingAt(owner.clock.now());
       const policy = (revokedCapabilities?: string[]) =>
         activations("configure", {
           // A low-priority witness subscription: it shares an event's wake with the actor's own
@@ -185,6 +187,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
           policy: {
             allowModel: true,
             modelBudget: 10,
+            budgetPeriodMs,
             ...(revokedCapabilities === undefined ? {} : { revokedCapabilities }),
           },
         });

@@ -9,12 +9,14 @@ name: Quality
 # the receipts into the evidence manifest; the Guarded release takes only such a run. Nightly
 # Qualification builds the same evidence as an early warning. Decision (owner, 2026-12-01): no
 # per-PR job runs 10 minutes or more. Test tiers (docs/runbooks/testing.md, "Test tiers", issue
-# 726): the change checks run tier 0 only, and the runtime, database and replay suites only when
+# 726): the change checks run tier 0, and before a merge also the tier 1 files the change itself
+# edits, by name; the runtime, database and replay suites only when
 # scripts/ci/affected.mjs says the change can affect them; test-runtime then runs only the tier 0
 # files Vitest's module graph relates to the change (issue 1142), in its own runtime share beside
 # the tests share (issue 1146). runtime.yml runs every tier 0
 # runtime file after each push to main, and tier1.yml runs tier 1; a red run of either opens a P0
-# issue there. Tier 2 is qualification.yml.
+# issue there. Tier 2 is qualification.yml. The merge queue moves main to the commit it tested, so
+# that push's runtime and database shares run nothing ("Look for the merge queue's Quality run").
 on:
   pull_request:
   # The merge queue checks each queued change on its commit atop the queue's base, as a pull
@@ -41,6 +43,10 @@ jobs:
     # Fork pull requests always get the standard runner: outsiders never spend the paid one.
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.QUALITY_RUNNER || 'ubuntu-26.04' }}
     timeout-minutes: 45
+    # actions: read is for the main push's lookup of the merge queue's run, below.
+    permissions:
+      contents: read
+      actions: read
     strategy:
       fail-fast: false
       matrix:
@@ -59,8 +65,41 @@ jobs:
         if: ${{ github.event_name == 'workflow_dispatch' }}
         run: printf 'CI_EVIDENCE_DIR=%s/quality-evidence\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
 
+      # The merge queue moves main to the very commit its merge_group run tested, so the push that
+      # follows would repeat that run's runtime and database shares: the same commit against the
+      # same base. Those two shares then run nothing and pass. They run as before unless both hold:
+      # a successful merge_group Quality run exists for this commit, and the push moved main from
+      # this commit's first parent, the base that run measured the change against (a push of
+      # several queued commits has an older base). A direct push has no such run. A failed read
+      # counts as no run. The checks and tests shares always run: they alone can save the Turbo
+      # cache pull requests restore, since a cache saved on a merge queue ref is out of a pull
+      # request's reach, and they run every task uncached.
+      - name: Look for the merge queue's Quality run of this commit
+        id: queued
+        if: ${{ github.event_name == 'push' && (matrix.share == 'runtime' || matrix.share == 'database') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ github.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          SHARE: ${{ matrix.share }}
+        run: |
+          runs="repos/$GITHUB_REPOSITORY/actions/workflows/quality.yml/runs?head_sha=$COMMIT&event=merge_group&status=success&per_page=1"
+          passed=$(gh api "$runs" --jq .total_count) || passed=unknown
+          parent=$(gh api "repos/$GITHUB_REPOSITORY/commits/$COMMIT" --jq '.parents[0].sha') || parent=unknown
+          printf 'commit=%s successful merge queue runs=%s first parent=%s push base=%s\n' "$COMMIT" "$passed" "$parent" "$PUSH_BEFORE"
+          skip=false
+          case "$passed" in
+            '' | *[!0-9]* | 0) ;;
+            *) if [ "$parent" = "$PUSH_BEFORE" ]; then skip=true; fi ;;
+          esac
+          printf 'skip=%s\n' "$skip" >> "$GITHUB_OUTPUT"
+          if [ "$skip" = true ]; then
+            printf 'The merge queue already ran the %s share for this commit; it runs nothing here.\n' "$SHARE" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
       # A pull request's checks share needs no LFS media and only its merge commit's parents.
       - name: Check out the commit
+        if: ${{ steps.queued.outputs.skip != 'true' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           lfs: ${{ matrix.share != 'checks' || github.event_name == 'workflow_dispatch' }}
@@ -97,7 +136,7 @@ jobs:
       # PostgreSQL, pgvector and OpenTofu: the checks share needs them only for the infrastructure
       # checks or a cut candidate.
       - name: Set up pinned toolchain
-        if: ${{ matrix.share != 'checks' || github.event_name == 'workflow_dispatch' || steps.scope.outputs.infrastructure == 'true' }}
+        if: ${{ steps.queued.outputs.skip != 'true' && (matrix.share != 'checks' || github.event_name == 'workflow_dispatch' || steps.scope.outputs.infrastructure == 'true') }}
         uses: ./.github/actions/toolchain
 
       - name: Enable committed pnpm toolchain
@@ -106,7 +145,7 @@ jobs:
 
       # A cut candidate's checks share installs through bootstrap, which records the install receipt.
       - name: Install the locked dependencies
-        if: ${{ matrix.share != 'checks' || github.event_name != 'workflow_dispatch' }}
+        if: ${{ steps.queued.outputs.skip != 'true' && (matrix.share != 'checks' || github.event_name != 'workflow_dispatch') }}
         run: pnpm install --frozen-lockfile --ignore-scripts
 
       # Turbo's task cache (docs/runbooks/testing.md, "Reused results"). A pull request restores the
@@ -126,7 +165,7 @@ jobs:
         run: printf 'TURBO_CACHE=local:r\n' >> "$GITHUB_ENV"
 
       - name: Run the change checks (${{ matrix.share }})
-        if: ${{ github.event_name != 'workflow_dispatch' }}
+        if: ${{ steps.queued.outputs.skip != 'true' && github.event_name != 'workflow_dispatch' }}
         env:
           SHARE: ${{ matrix.share }}
         run: node scripts/ci/change-checks.mjs run "$SHARE" "$CONTRACT_BASE_COMMIT"

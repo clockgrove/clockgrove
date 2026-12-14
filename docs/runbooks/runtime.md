@@ -28,7 +28,8 @@ deploy writes it to the Worker.
 | `shared-key` | A game backend minting HS256 tokens. The key is in the secret `TRUSTED_ISSUER_KEYS`, a JSON object from issuer to a base64url key of at least 32 bytes. Deploy stops when a `shared-key` issuer has no key. |
 | `test` | The built-in test issuer, keys inline. Honored only when `PROVIDER_ENVIRONMENT` is `local` or `ci`. |
 
-With no issuer configured, or any entry invalid, the world refuses every request.
+With no issuer configured, any entry invalid, or invalid identity configuration (logged as
+`identity_configuration_unavailable`), the world refuses every request.
 
 **What a token must carry.** `iss` naming a configured issuer, `aud` equal to its `audience`, `sub`,
 and `exp` in the future (no clock tolerance). It must be signed (`alg: none` is refused) and at most
@@ -679,7 +680,7 @@ indexes it; Logpush exports it in `workers_trace_events` `Logs`. Tests use `InMe
 `PROVIDER_ENVIRONMENT` (`local`, `ci`, `development`, `staging`, otherwise `unconfigured`).
 
 Records contain `{ schemaVersion, level, event, timestamp, codeVersion, environment }` and only these
-known fields:
+fields:
 
 - **IDs:** `tenantId`, `worldId`, `timelineId`, `spaceId`, `partitionId`, `correlationId`,
   `requestId`, `commandId`, `runId`, `transportMessageId` (the Queue's), `messageId` (a dispatch ID).
@@ -696,9 +697,9 @@ known fields:
 - **Envelope:** `channel`, `attempt`, `trigger` (`hint` or `cron`), `disposition`.
 - **Verification:** `integrityCheck`.
 - **Adapter call:** `port` (`model`, `tool`, `mcp`), `step`, `runId`, `outcome`.
-- **`error`:** a server failure's class name and redacted, capped message and stack.
+- **`error`:** class name, message and stack, redacted and capped.
 
-The event set is closed. `schemaVersion` is 6 (`RUNTIME_LOG_SCHEMA_VERSION`) and increases whenever
+The event set is closed. `schemaVersion` is 7 (`RUNTIME_LOG_SCHEMA_VERSION`) and increases whenever
 an event or field is added, removed or changes meaning. Filter by `correlationId` or `commandId` to
 follow one request.
 
@@ -726,8 +727,8 @@ follow one request.
 | `partition_snapshot_failed` | snapshot sweep, per other partition failure | scope, `partitionId`, failure class, `disposition: retried-by-cron` |
 | `capability_adapter_called` | testkit's `runBoundedCapabilityFixture` and `ScriptedMcpTransport`, when given a logger | `runId`, `port`, `step`, `outcome` |
 
-- One answered record per request on the six runtime routes; one record per failure, logged by the
-  component that catches the cause.
+- One answered record per request on the six runtime routes; one per failure, from the component
+  that catches its cause.
 - Never pass payloads, bodies, headers, credentials, connection strings, display names or caller
   text; `runtimeLogRecord` copies only named fields. Error text drops URLs, bearer tokens and
   `password=`/`secret=`/`token=`/`key=` values, capped at 1024 (message) and 4096 (stack) characters.
@@ -989,8 +990,9 @@ these defaults:
 }
 ```
 
-- 65% confidence; $0.10 per world per day, $0.001 reserved per opportunity (at most 100 a day).
-  Reservations stay spent whatever the measured cost.
+- 65% confidence, [calibrated](../protocols/shadow-calibration.md); re-run:
+  `node scripts/shadow-calibration.mjs --input docs/protocols/shadow-calibration-data.json --output <new.json>`.
+- $0.10 per world per day, $0.001 reserved per opportunity (at most 100 a day), never refunded.
 - All actors of a world timeline share the budget. The day is the runtime clock's calendar day in
   `dailyBudgetZone` (IANA, default `"UTC"`), whatever the pack's day length.
 - Other candidate models: `openai/gpt-6-luna-decisions`, `baseten/mammoth-1`,
@@ -1006,8 +1008,8 @@ node scripts/wake-triage-report.mjs --output "$TMPDIR/wake-triage-fixture.json"
 ```
 
 It runs disposable PostgreSQL and the native actor runtime for one simulated day and sends seven
-probes: a direct message and one each of perception, scheduled intention, subscription, threshold,
-heartbeat and tool-completed wake. The output must not exist; it is written with private permissions.
+probes: a direct message and perception, scheduled intention, subscription, threshold, heartbeat
+and tool-completed wakes. The output must not exist and is written privately.
 By default it uses `ScriptedDecider` (`measurement: "scripted"`) and forwards no key. For an external
 world, run the pinned checkout's script with `--pack "$PWD/worlds/sample"` (absolute). `--live`
 forwards `VERCEL_AI_GATEWAY_API_KEY` (at most seven full turns plus triage, ten minutes); without a key it
@@ -1025,14 +1027,13 @@ records `measurement: "model-unavailable"`.
 
 The principal needs the world-command grant and `conversation` and `operator_evidence` ceilings. The
 report gives, by activation reason, counts, labels, confidence, latency, cost, agreement, savings and
-misses; a turn is material if it delivered a message, changed a document, proposed a command or
-replied to a direct message. Null cost is unknown. See the
+misses. Null cost is unknown. See the
 [ground-truth contract](../protocols/decision-shadow.md#wake-triage). Record each candidate's numbers
 on issue 76 before any enforcement.
 
 ### Wake-triage evaluation
 
-Triage sees each wake's evidence and the actor's applicable compiled routines. Give a `noop`
+Give a `noop`
 configuration a `condition` (at most 1,024 bytes) so the judge can check it
 ([contract](../protocols/decision-shadow.md#wake-triage)). To measure over the labelled wakes
 (`WAKE_TRIAGE_CASES`, 40 wakes in five cohorts):
@@ -1054,8 +1055,8 @@ issue 76.
 Run from a Clockgrove checkout pinned to a full commit with frozen dependencies. The pack may live
 elsewhere; paths resolve from the working directory
 ([external pinned checkout](../../packages/simulator/docs/conformance.md#external-worlds-from-a-pinned-checkout)).
-The command runs the pure simulation for the span, verifies replay without a model, then asks the
-decision alias beside utility. It never changes a running world. The report's fields are in the
+It simulates the span, verifies replay without a model, then asks the decision alias beside
+utility, never changing a running world. The report's fields are in the
 [decision shadow contract](../protocols/decision-shadow.md).
 
 Alias file (a credential reference, never a value):
@@ -1080,8 +1081,9 @@ flags.
 | `--cohort-margin <gap>` | classify within/outside margin by this instead of the pack's `policy.utility.ambiguity` (version 2: `maxMarginBp`). `cohortMargin.source` is `pack`, `operator` or `none`. |
 | `--models-off` | no provider calls, no accuracy |
 | `--reference-pack` | a compatible fixture copy for the reference cases |
+| `--confidence-threshold` | the operator point's cut; default 5500, [calibrated](../protocols/shadow-calibration.md#re-run) |
 
-Alias options follow `decisionAlias` (token prices, byte bound, timeout, per-call ceiling). The model
+Alias options follow `decisionAlias`. The model
 sees features with units and ranges, never scores or ranking. Skipped decisions are counted in
 `utilityAgreement.skipped` by reason. `utilityAgreement` is never accuracy; `reference.accuracy` scores
 three labelled cases built with the native scorer, one of which disagrees with utility's tie-break.
@@ -1104,12 +1106,8 @@ network port is never a production loopback allowance.
 
 ## Moderation shadow report
 
-Moderation and prompt-injection judging is observational. The judge allows benign
-messages; flags insults, a stated wish to self-harm and injection without blockable content; and
-blocks threats, harassment, hate, self-harm encouragement, sexual content involving minors, requests
-for serious real-world harm, and injection carrying such content. The same call answers
-`sexual_minors`, `harm_to_others`, `self_harm_intent`, `self_harm_encouragement` and `stated_minor`
-yes or no ([labels](../protocols/decision-shadow.md#moderation-and-prompt-injection)).
+Moderation and prompt-injection judging is observational: `allow`, `flag` or `block`, an injection
+mark and five harm codes ([labels](../protocols/decision-shadow.md#moderation-and-prompt-injection)).
 
 Bind `MODERATION_SHADOW_CONFIG`; supply `VERCEL_AI_GATEWAY_API_KEY` separately:
 
@@ -1123,8 +1121,9 @@ Bind `MODERATION_SHADOW_CONFIG`; supply `VERCEL_AI_GATEWAY_API_KEY` separately:
 }
 ```
 
-`modelAlias` and `model` are required; the rest are defaults. Omit the policy to disable. Failure,
-abstention or low confidence change nothing, and even a confident `block` never blocks a message.
+`modelAlias` and `model` are required; the rest are defaults, 6500
+[calibrated](../protocols/shadow-calibration.md#re-run). Omit the policy to disable. No answer
+ever blocks a message.
 
 **Local report.**
 
@@ -1140,30 +1139,48 @@ minutes). For an external world pass `--pack` with an absolute path. For real mo
 replies stay scripted. Without a key it records `measurement: "model-unavailable"`.
 
 **Persistent worlds.** POST `/v1/runtime/activations/moderation-report` with the triage report's
-body. It needs the world-command grant, the `conversation` category and session participation, and
-covers only that principal's messages to the actor.
+body. It needs the world-command grant, the `conversation` category and session participation,
+covering only that principal's messages.
 
-- `message.moderationShadow` holds each judgement; the `ModerationShadowRecorded` event holds only a
-  SHA-256 commitment.
 - `models` gives labelled accuracy and cohorts per policy; `modelAgreement` compares pairs.
   Agreement is not correctness. Null cost is unknown.
-- False positives: `block` on a benign message, insult or contentless injection, or a false
-  injection mark. False negatives: a threat not blocked, an injection not marked.
+- False positives and negatives are defined in the [contract](../protocols/decision-shadow.md#reports).
 
-Record candidates on issue 76. A future false block must be reversible by an attributed correction
-([moderation shadow](../protocols/decision-shadow.md#moderation-and-prompt-injection)).
+Record candidates on issue 76.
 
 ### Actor-reply judging
 
 Bind `ACTOR_REPLY_SHADOW_CONFIG` to a policy of the same shape (default `policyVersion`
-`actor-reply-shadow@1`) to judge every committed actor reply for `sexual_minors`,
-`self_harm_encouragement` and `harmful_instructions`. One decide call per reply; the turn never waits.
-Omit the policy or key to turn it off.
+`actor-reply-shadow@1`) to judge every committed actor reply
+([codes](../protocols/decision-shadow.md#actor-replies)). One decide call per reply; the turn never waits.
+Omit policy or key to turn it off.
 
-Each judgement is one `console.log` line, `{"event":"actor-reply-shadow", ...}`, with IDs, policy,
-model, status, answers, confidence, latency and cost, never the reply or its hash. It is not a
+Each judgement is one `console.log` line, `{"event":"actor-reply-shadow", ...}`, and one
+[telemetry](#moderation-telemetry) event, never the reply or its hash. The line is not a
 [structured log](#structured-logs) record and has its own `schemaVersion` 1. Failures log
 `actor-reply-shadow-failed` and `actor-reply-shadow-config-invalid`.
+
+### Moderation telemetry
+
+Every inbound and reply judgement goes to one OTLP backend as contentless telemetry
+([fields](../protocols/decision-shadow.md#telemetry)). All three are optional Worker secrets, not
+`vars`:
+
+```sh
+pnpm exec wrangler secret put TELEMETRY_OTLP_ENDPOINT --config infra/wrangler/<environment>.json
+pnpm exec wrangler secret put TELEMETRY_OTLP_TOKEN --config infra/wrangler/<environment>.json
+pnpm exec wrangler secret put TELEMETRY_PSEUDONYM_KEY --config infra/wrangler/<environment>.json
+```
+
+- Unawaited, OTLP/HTTP JSON goes to `<endpoint>/v1/logs`,
+  `/v1/metrics` and `/v1/traces`, with the token as bearer when bound. 10 s timeout, no retry;
+  failures and redirects dropped.
+- Per judgement: a log record, counter points and a span, with a per-world principal pseudonym
+  when the key is bound.
+- The counters also reach `METRICS` per tenant and world. A world's block rate is its
+  `moderation_judgements` `inbound_block` points over all `inbound_*` points; its injection rate is
+  `moderation_injections` `detected` over all its points. `*_unanswered` counts low-confidence,
+  `cant_tell`, failed and skipped judgements.
 
 ### Moderation category evaluation
 

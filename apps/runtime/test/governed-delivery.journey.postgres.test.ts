@@ -1,4 +1,4 @@
-import type { RuntimeAuthorizationContext } from "@clockgrove/application";
+import { decodeCanonicalNode, type RuntimeAuthorizationContext } from "@clockgrove/application";
 import {
   type DeliveryRequested,
   decodeBrowserScope,
@@ -25,8 +25,8 @@ it("reserves before governed delivery, preserves private provenance and isolates
       prepare: async (fixture) => {
         await truthOf(
           fixture,
-        )(`UPDATE clockgrove.world_memberships SET grants=grants || ARRAY['runtime:world-observe','runtime:world-author'],
-        privacy_ceiling='{"version":1,"allowedCategories":["public_scene","conversation","private_cognition"]}';`);
+        )(`UPDATE clockgrove.world_memberships SET grants=grants || ARRAY['runtime:world-observe','runtime:world-author','runtime:world-inspect'],
+        privacy_ceiling='{"version":1,"allowedCategories":["public_scene","conversation","private_cognition","operator_evidence"]}';`);
       },
     });
     return;
@@ -131,7 +131,24 @@ it("reserves before governed delivery, preserves private provenance and isolates
       sink: null,
     });
     consentVersion = (await configure(true)).version;
-    const live = request("live");
+    const cause = JSON.parse(
+      await owner.sql(
+        "SELECT json_build_object('commandId',command_id,'eventId',event_id)::text FROM clockgrove.events ORDER BY partition_sequence LIMIT 1",
+      ),
+    ) as { commandId: string; eventId: string };
+    const live = request("live", { reason: { kind: "subscription", id: cause.eventId } });
+    const inspection = async () => {
+      const response = await owner.request("/v1/runtime/causal-chain", {
+        schemaVersion: 1,
+        ...owner.scope,
+        commandId: cause.commandId,
+      });
+      expect(response.status).toBe(200);
+      return decodeCanonicalNode(response.body) as {
+        evidence: { deliveries: string };
+        deliveries: { request: { dedupeKey: string }; deduplication?: object }[];
+      };
+    };
     const sent = await send(live);
     expect(sent).toMatchObject({
       disposition: "recorded",
@@ -143,7 +160,43 @@ it("reserves before governed delivery, preserves private provenance and isolates
         request: { privacyClass: "conversation" },
       },
     });
+    expect((await inspection()).deliveries.find((d) => d.request.dedupeKey === "live")).toEqual(
+      sent.receipt,
+    );
     expect(await send(live)).toEqual({ disposition: "deduplicated", receipt: sent.receipt });
+    const inspected = await inspection();
+    expect(inspected.evidence.deliveries).toBe("operational");
+    expect(inspected.deliveries.find((d) => d.request.dedupeKey === "live")).toEqual({
+      ...sent.receipt,
+      deduplication: { disposition: "deduplicated", count: 1, lastEvaluatedAt: instant },
+    });
+    expect(
+      await owner.sql(
+        "SELECT retry_count||':'||reserved_units FROM clockgrove.deliveries WHERE dedupe_key='live'",
+      ),
+    ).toBe("1:1");
+    expect(
+      await owner.sql(
+        "SELECT count(*) FROM clockgrove.delivery_sink_receipts WHERE dedupe_key='live'",
+      ),
+    ).toBe("1");
+    await expect(
+      owner.withSqlClient((client) =>
+        withClientTransaction(client, { authorization }, () =>
+          client.query(
+            `UPDATE clockgrove.deliveries SET retry_count=retry_count+1,last_retry_at=now(),
+         status='rejected',receipt=jsonb_set(receipt,'{status}','"rejected"') WHERE dedupe_key='live'`,
+          ),
+        ),
+      ),
+    ).rejects.toMatchObject({ code: "P0001" });
+    expect(
+      JSON.parse(
+        await owner.sql(
+          "SELECT json_build_object('status',status,'receipt',receipt)::text FROM clockgrove.deliveries WHERE dedupe_key='live'",
+        ),
+      ),
+    ).toEqual({ status: "approved", receipt: sent.receipt });
     await expect(send({ ...live, reason: { kind: "goal", id: "changed" } })).rejects.toMatchObject({
       code: "delivery_key_reused",
     });
@@ -319,7 +372,7 @@ it("reserves before governed delivery, preserves private provenance and isolates
     );
     expect(await fakeInbox()).toEqual({ status: 403, body: { error: "authorization_refused" } });
     await owner.sql(
-      `UPDATE clockgrove.world_memberships SET privacy_ceiling='{"version":1,"allowedCategories":["public_scene","conversation","private_cognition"]}'`,
+      `UPDATE clockgrove.world_memberships SET privacy_ceiling='{"version":1,"allowedCategories":["public_scene","conversation","private_cognition","operator_evidence"]}'`,
     );
     expect(await owner.sql("SELECT reserved_units FROM clockgrove.delivery_consent")).toBe("8");
     expect(
@@ -338,7 +391,30 @@ it("reserves before governed delivery, preserves private provenance and isolates
       code: "delivery_target_invalid",
     });
     await owner.sql("UPDATE clockgrove.world_memberships SET revoked_at=NULL");
-    // Consent and its cumulative reservations outlive the original space's sessions.
+    // A session addresses an actor placed in its own space: the world moves the actor, closing its
+    // open located-in edge at the timeline's latest simulated event and opening one to `space`.
+    const moveActor = (space: string, edgeId: string) =>
+      owner.sql(`WITH s AS (SELECT tenant_id,world_id,timeline_id,actor_id
+          FROM clockgrove.conversation_sessions WHERE session_id='${session.sessionId}'),
+        e AS (SELECT ev.* FROM clockgrove.events ev JOIN s USING (tenant_id,world_id,timeline_id)
+          ORDER BY ev.simulation_time DESC, ev.journal_position DESC LIMIT 1),
+        node AS (INSERT INTO clockgrove.graph_nodes
+            (tenant_id,world_id,timeline_id,node_id,node_kind,first_event_id,access_class,principal_id)
+          SELECT s.tenant_id,s.world_id,s.timeline_id,'${space}','space',e.event_id,e.privacy_class,
+            'system:world:'||s.world_id FROM s,e ON CONFLICT DO NOTHING),
+        closed AS (UPDATE clockgrove.graph_edges g SET valid_to=e.simulation_time,
+            recorded_to=e.recorded_at,ended_by_event_id=e.event_id FROM s,e
+          WHERE (g.tenant_id,g.world_id,g.timeline_id,g.from_node,g.edge_type)
+            =(s.tenant_id,s.world_id,s.timeline_id,s.actor_id,'located-in') AND g.valid_to IS NULL
+          RETURNING g.edge_id)
+        INSERT INTO clockgrove.graph_edges (tenant_id,world_id,timeline_id,edge_id,edge_type,from_node,
+          to_node,source_event_id,valid_from,recorded_from,access_class,principal_id)
+        SELECT s.tenant_id,s.world_id,s.timeline_id,'${edgeId}','located-in',s.actor_id,'${space}',
+          e.event_id,e.simulation_time,e.recorded_at,e.privacy_class,'system:world:'||s.world_id
+          FROM s,e WHERE (SELECT count(*) FROM closed)=1`);
+    // Consent and its cumulative reservations outlive the original space's sessions, when the actor
+    // moves to a second space.
+    await moveActor("delivery-second-space", "delivery-second-move");
     await owner.sql(`BEGIN;
       INSERT INTO clockgrove.timeline_partitions
         (tenant_id,world_id,timeline_id,partition_id,space_id)
@@ -396,6 +472,7 @@ it("reserves before governed delivery, preserves private provenance and isolates
     );
     await expect(reconfigure(9)).rejects.toMatchObject({ code: "delivery_target_invalid" });
     expect(await visibleConsent()).toEqual([]);
+    await moveActor(owner.scope.spaceId, "delivery-return-move");
 
     const { branchTimelineId } = await forkAsFixtureMember(owner, "preview-inbox-fork", {
       modelCallLimit: 1,

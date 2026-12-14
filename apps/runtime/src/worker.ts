@@ -104,6 +104,7 @@ import {
   decodeSceneInterest,
   decodeSettingsRequest,
   decodeSettingsTargetRequest,
+  decodeStartAuthoringWorkflowRequest,
   decodeUsageAdmissionHookRequest,
   decodeUsageBudgetRequest,
   decodeUsageQueryRequest,
@@ -154,6 +155,7 @@ import {
   SCENE_TICKET_PREFIX,
   type SceneInterest,
   type SettingsTargetRequest,
+  type StartAuthoringWorkflowRequest,
   type UsageAdmissionHookRegistration,
   type UsageAdmissionHookRequest,
   type UsageBudgetList,
@@ -318,6 +320,10 @@ export interface RuntimeRequestAuthenticator {
 }
 
 export interface RuntimeOwnerBindings {
+  readonly startAuthoringWorkflow?: (
+    request: StartAuthoringWorkflowRequest,
+    context: TrustedContext,
+  ) => Promise<AuthoringWorkflowView>;
   readonly authoringWorkflow?: (
     request: AuthoringWorkflowRequest,
     context: TrustedContext,
@@ -888,6 +894,10 @@ export class RuntimeWorker {
     if (request.method === "POST" && url.pathname === "/v1/runtime/structural-relationships")
       return this.answer("scene_observation_answered", (note) =>
         this.observeScene(request, note, "relationships"),
+      );
+    if (request.method === "POST" && url.pathname === "/v1/runtime/authoring-workflow/start")
+      return this.answer("scene_observation_answered", (note) =>
+        this.startAuthoringWorkflow(request, note),
       );
     if (request.method === "POST" && url.pathname === "/v1/runtime/authoring-workflow")
       return this.answer("scene_observation_answered", (note) =>
@@ -1745,6 +1755,35 @@ export class RuntimeWorker {
         ),
       );
     return response;
+  }
+
+  private async startAuthoringWorkflow(request: Request, note: RequestNote): Promise<Response> {
+    try {
+      let body: unknown;
+      const identified = await this.authenticator.identifyWith(
+        request,
+        async () => (body = await request.json()),
+      );
+      const input = decodeStartAuthoringWorkflowRequest(body);
+      const common = { ...identified, commandId: input.applicationRunId };
+      const metadata = this.authenticator.metadata(common);
+      note.ids = {
+        tenantId: input.tenantId,
+        worldId: input.worldId,
+        timelineId: input.timelineId,
+        spaceId: input.spaceId,
+        ...metadata,
+      };
+      const context = await this.authenticator.authorize(common, metadata, "runtime:world-author");
+      note.authorization = "authorized";
+      const start = this.bindings.startAuthoringWorkflow;
+      if (!start) return refusal(note, "owner_unavailable", 503);
+      const view = await start(input, context);
+      note.outcome = "committed";
+      return jsonResponse(encodeAuthoringWorkflowView(view));
+    } catch (error) {
+      return this.observationRefusal(note, error);
+    }
   }
 
   private async authoringWorkflow(request: Request, note: RequestNote): Promise<Response> {

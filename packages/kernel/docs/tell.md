@@ -104,3 +104,25 @@ another candidate. The command's identity, version, expected revision, scope and
 unchanged. No new grant, persisted record, retry, schedule, provider call or random draw is added.
 Tell and Teach still produce attributed testimony through the ordinary cognition fold; selecting
 them never upgrades a statement to firsthand evidence.
+
+
+## Deadline promises
+
+`social.promise@1` accepts `{schemaVersion:1, recipientId, text, deadline}`. The deadline is a future
+signed-64-bit simulation millisecond bigint; text is trimmed, nonempty, NUL-free, well-formed Unicode
+of at most 512 characters. An active actor may promise another active actor.
+`social.promised` records the command ID as `promiseId`, both actors, text, creation time and deadline.
+Pending promises are optional canonical world state, isolated by timeline and covered by replay.
+
+`social.promise-keep@1` and `social.promise-break@1` accept `{schemaVersion:1, promiseId}`. Only the
+promisor may declare either outcome, before the deadline. These are attributed declarations, not
+proof that a physical task was performed. They emit `social.promise-kept` or `social.promise-broken`.
+An unresolved promise emits `social.promise-expired` exactly at its deadline during ordinary advance,
+including bounded catch-up and worlds without environment systems. Every outcome carries the original
+promise fact, is terminal, and removes its pending projection; the journal retains its evidence.
+
+Actor proposals use pack-declared world.command capability types. The proposal deadline is a canonical
+decimal string converted to bigint by the actor command builder. Raw runtime envelopes reserve these
+commands so callers cannot impersonate an actor. Runtime outcomes cite the creation journal event.
+The existing partition deadline projection includes pending promises, so durable due-work wakes at the
+deadline without requiring an actor decision or a new queue. Delivery policy is unchanged.

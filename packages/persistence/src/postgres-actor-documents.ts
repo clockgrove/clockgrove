@@ -105,6 +105,8 @@ const GUARD_CODES: Readonly<Record<string, DocumentRefusalCode>> = {
   CG022: "document_limit_reached",
   CG023: "write_class_refused",
   CG024: "version_conflict",
+  // Row-level security refused the row: the actor is outside the caller's spaces (issue 1236).
+  "42501": "document_not_found",
 };
 
 /**
@@ -622,7 +624,8 @@ export class PostgreSqlActorDocuments {
    * decisions. The included texts are read by `memoryKey`. Both reads run in a savepoint under the
    * runtime's statement bound (`WORLD_COMMAND_TIMEOUTS.statementTimeoutMs` on the injected clock),
    * each statement getting the time left. A read that fails, or is cancelled at the deadline
-   * (`57014`), answers `unavailable`, and the turn's own transaction goes on. Successful reads
+   * (`57014`), answers `unavailable`, as does a caller with no membership in force in the world
+   * (`memoryAccess`); the turn's own transaction goes on. Successful reads
    * retain the rebuildable cache in the caller's transaction; failures roll back the cache and
    * restore the caller's statement deadline.
    */
@@ -653,12 +656,9 @@ export class PostgreSqlActorDocuments {
     await this.client.query("SAVEPOINT actor_memory_retrieval");
     try {
       await bound();
-      const living = await this.client.query(
-        "SELECT clockgrove.runtime_actor_memory_reader(tenant_id,world_id,timeline_id,actor_id) AS living FROM clockgrove.conversation_sessions WHERE tenant_id=$1 AND session_id=$2",
-        [tenantId, sessionId],
-      );
-      if ((living.rows[0] as Row | undefined)?.living !== true)
-        return { candidates: [], texts: new Map() };
+      const access = await this.memoryAccess(tenantId, sessionId);
+      if (access === "unavailable") return access;
+      if (access !== "readable") return { candidates: [], texts: new Map() };
       let vectorUnavailable = false;
       let embedding: Awaited<ReturnType<QueryEmbedding>> | undefined;
       if (this.embedQuery !== undefined) {
@@ -763,6 +763,24 @@ export class PostgreSqlActorDocuments {
     }
   }
 
+  /**
+   * Whether the session's actor memories are `readable` to the caller, `absent` (a dead actor, or
+   * one outside the caller's spaces: reads as no matches and reveals nothing), or `unavailable`
+   * because the caller holds no membership in force in the world (issue 1294), from
+   * `clockgrove.actor_memory_access`. A session hidden from the caller reads as `absent`.
+   */
+  private async memoryAccess(
+    tenantId: string,
+    sessionId: string,
+  ): Promise<"readable" | "absent" | "unavailable"> {
+    const found = await this.client.query(
+      "SELECT clockgrove.actor_memory_access($1,$2) AS access",
+      [tenantId, sessionId],
+    );
+    const access = (found.rows[0] as Row | undefined)?.access;
+    return access === "readable" || access === "unavailable" ? access : "absent";
+  }
+
   /** Resumes a bounded snapshot, reauthorizing exact source versions instead of reranking. */
   async retrievePage(
     tenantId: string,
@@ -790,11 +808,9 @@ export class PostgreSqlActorDocuments {
     await this.client.query("SAVEPOINT retrieval_page");
     try {
       await bound();
-      const living = await this.client.query(
-        "SELECT clockgrove.runtime_actor_memory_reader(tenant_id,world_id,timeline_id,actor_id) AS living FROM clockgrove.conversation_sessions WHERE tenant_id=$1 AND session_id=$2",
-        [tenantId, sessionId],
-      );
-      if ((living.rows[0] as Row | undefined)?.living !== true)
+      const access = await this.memoryAccess(tenantId, sessionId);
+      if (access === "unavailable") return access;
+      if (access !== "readable")
         return { candidates: [], texts: new Map(), indexVersion: RETRIEVAL_INDEX_VERSION };
       const snapshot =
         page.cursor === undefined

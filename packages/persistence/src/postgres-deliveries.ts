@@ -288,6 +288,17 @@ export class PostgreSqlGovernedDelivery implements GovernedDeliveryPort {
     if (existing.rows[0]) {
       const row = existing.rows[0] as Row;
       if (!row.matches) throw new DeliveryRefusedError("delivery_key_reused");
+      // A retired branch or a stopped preview writes nothing, retry evidence included; its
+      // receipt stays readable.
+      if (
+        sink === "fake" ||
+        (sink === "preview" && (await admitPreviewActivity(this.client, t.scope)))
+      )
+        await this.client.query(
+          `UPDATE clockgrove.deliveries SET retry_count=LEAST(retry_count+1,9007199254740991),last_retry_at=$7
+           WHERE ${KEY} AND dedupe_key=$6`,
+          [...key(a, t), r.dedupeKey, this.instant().toISOString()],
+        );
       return { disposition: "deduplicated", receipt: row.receipt as DeliveryReceipt };
     }
     if (sink === "retired") throw new DeliveryRefusedError("delivery_target_invalid");
@@ -517,7 +528,11 @@ export class PostgreSqlGovernedDelivery implements GovernedDeliveryPort {
           channel: content.channel as DeliveryRequested["channelBinding"]["channel"],
           threadId: String(content.thread_id),
         },
-        reason: { kind: "event", id: activationId },
+        reason: (row.reason as { kind: string; promiseId?: string; eventId?: string }).promiseId
+          ? { kind: "promise", id: String((row.reason as { promiseId: string }).promiseId) }
+          : (row.reason as { kind: string }).kind === "subscription"
+            ? { kind: "subscription", id: String((row.reason as { eventId: string }).eventId) }
+            : { kind: "event", id: activationId },
         ...intent,
         contentArtifactId: String(content.content_artifact_id),
         privacyClass: "conversation",
@@ -561,8 +576,7 @@ export class PostgreSqlGovernedDelivery implements GovernedDeliveryPort {
         | undefined;
       if (
         candidate?.status === "delayed" &&
-        candidate.request.reason.kind === "event" &&
-        candidate.request.dedupeKey === `activation:${candidate.request.reason.id}`
+        candidate.request.dedupeKey.startsWith("activation:")
       ) {
         // Hold the same membership lock as the producer until dispatch commits.
         const authority = await this.client.query(

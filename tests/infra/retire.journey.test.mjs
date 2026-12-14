@@ -1,5 +1,5 @@
-// `pnpm infra:retire` against a fake Cloudflare, Neon, state bucket and GitHub, with fake `tofu` and
-// `wrangler` processes, retiring staging as a commit with the old `rw-` names deployed it.
+// `pnpm infra:retire` against a fake Cloudflare, Neon, state bucket and GitHub, with a fake `tofu`
+// process, retiring staging as a commit with the old `rw-` names deployed it.
 import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -140,6 +140,17 @@ function fakeWorld() {
       world.changes.push(route);
       return json({ success: true, result: null });
     }
+    if (method === "DELETE" && route.startsWith("workers/scripts/")) {
+      expect(url.searchParams.get("force")).toBe("true");
+      if (world.consumers.size)
+        return json(
+          { success: false, errors: [{ code: 10064, message: "consumer for a Queue" }] },
+          400,
+        );
+      world.scripts.delete(decodeURIComponent(route.replace("workers/scripts/", "")));
+      world.changes.push(route);
+      return json({ success: true, result: null });
+    }
     if (method === "DELETE") {
       const [, bucket, key] = objects ?? [];
       if (objects) world.buckets.get(bucket).delete(decodeURIComponent(key));
@@ -176,28 +187,15 @@ function fakeWorld() {
     expect(names).toHaveProperty([route]);
     return listed(names[route]);
   };
-  // `tofu` and `wrangler`: a destroy fails, as the providers do, on a bucket still holding objects
-  // or a queue the Worker still consumes.
-  world.run = async (executable, args, { cwd }) => {
+  // `tofu`: a destroy fails, as the providers do, on a bucket still holding objects or a queue the
+  // Worker still consumes.
+  world.run = async (_executable, args, { cwd }) => {
     const done = (stdout = "") => ({
       status: 0,
       signal: null,
       stdout,
       stderr: "",
     });
-    if (path.basename(executable) === "wrangler") {
-      if (world.consumers.size)
-        return {
-          ...done(),
-          status: 1,
-          stderr:
-            "✘ [ERROR] A request to the Cloudflare API failed.\n\n  Cannot delete this Worker as it is a consumer for a Queue. [code: 10064]\n",
-        };
-      const config = JSON.parse(await readFile(args[args.indexOf("--config") + 1], "utf8"));
-      world.scripts.delete(config.name);
-      world.changes.push(`wrangler delete ${config.name}`);
-      return done();
-    }
     const [command] = args;
     if (command === "plan") {
       const main = await readFile(path.join(cwd, "main.tf"), "utf8");
@@ -273,7 +271,7 @@ it("deletes in the runbook's order and leaves no old name", async () => {
   const lines = await retireWith(world, oldCommit, true);
   expect(world.changes).toEqual([
     "queues/q-rw-staging-world-reactions/consumers/c-1",
-    "wrangler delete rw-staging-runtime",
+    "workers/scripts/rw-staging-runtime",
     "workflows/rw-staging-ingestion-workflow",
     "workflows/rw-staging-agent-job-workflow",
     "empty rw-staging-artifacts/runs/1.json",
@@ -327,57 +325,20 @@ it("refuses a destroy plan of another deployment than the commit's", async () =>
   expect(world.tofu.size).toBe(8);
 });
 
-it("names Wrangler's error when the Worker delete fails, with secrets redacted", async () => {
+it("stops before any destroy when Cloudflare refuses the Worker delete, naming only the code", async () => {
   const world = fakeWorld();
-  const run = world.run;
-  world.run = async (executable, args, options) =>
-    path.basename(executable) === "wrangler"
-      ? {
-          status: 1,
-          signal: null,
-          stdout: "",
-          stderr: [
-            "✘ [ERROR] A request to the Cloudflare API (/accounts/0123456789abcdef0123456789abcdef/workers/scripts/rw-staging-runtime) failed.",
-            "",
-            "  This Worker is still bound by another resource. token=abc123 [code: 10064]",
-          ].join("\n"),
-        }
-      : run(executable, args, options);
+  const fetch = world.fetch;
+  world.fetch = async (input, init = {}) =>
+    (init.method ?? "GET") === "DELETE" && new URL(input).pathname.includes("/workers/scripts/")
+      ? new Response(
+          JSON.stringify({ success: false, errors: [{ code: 10000, message: "token=abc123" }] }),
+          { status: 403, headers: { "content-type": "application/json" } },
+        )
+      : fetch(input, init);
   const failure = retireWith(world, oldCommit, true);
   await expect(failure).rejects.toThrow(
-    /Wrangler delete rw-staging-runtime failed; .*still bound by another resource\. token=<redacted> \[code: 10064\]/u,
+    "Cloudflare DELETE workers/scripts/rw-staging-runtime refused (HTTP 403, codes 10000)",
   );
-  await expect(failure).rejects.not.toThrow(/0123456789abcdef0123456789abcdef|abc123/u);
-  expect(world.changes).not.toContain("tofu destroy");
-});
-
-it("names how Wrangler ended when it printed no [ERROR] line", async () => {
-  const world = fakeWorld();
-  const run = world.run;
-  world.run = async (executable, args, options) =>
-    path.basename(executable) === "wrangler"
-      ? {
-          status: 1,
-          signal: null,
-          stdout: "",
-          stderr: "Unknown argument: force secret=hunter2hunter2\n",
-        }
-      : run(executable, args, options);
-  await expect(retireWith(world, oldCommit, true)).rejects.toThrow(
-    "Wrangler delete rw-staging-runtime failed; exit 1, Unknown argument: force secret=<redacted>",
-  );
-  world.run = async (executable, args, options) =>
-    path.basename(executable) === "wrangler"
-      ? {
-          status: null,
-          signal: null,
-          error: Object.assign(new Error("spawn"), { code: "ENOENT" }),
-          stdout: "",
-          stderr: "",
-        }
-      : run(executable, args, options);
-  await expect(retireWith(world, oldCommit, true)).rejects.toThrow(
-    "Wrangler delete rw-staging-runtime failed; ENOENT, no output",
-  );
+  await expect(failure).rejects.not.toThrow(/abc123|0123456789abcdef/u);
   expect(world.changes).not.toContain("tofu destroy");
 });

@@ -450,6 +450,8 @@
             "required": [
               "runId",
               "evaluationId",
+              "evaluatorVersion",
+              "artifactHash",
               "step",
               "inputArtifactId",
               "inputManifest",
@@ -459,6 +461,13 @@
               "runId": {
                 "type": "string",
                 "minLength": 1
+              },
+              "evaluatorVersion": {
+                "const": 1
+              },
+              "artifactHash": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
               },
               "evaluationId": {
                 "type": "string",

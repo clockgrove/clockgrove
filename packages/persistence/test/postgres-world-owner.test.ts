@@ -36,7 +36,8 @@ describe("canonical tenant membership", () => {
       "BEGIN",
       "SELECT set_config('app.tenant_id', $1, true)",
       "SELECT set_config('app.principal_id', $1, true)",
-      "SELECT set_config('app.privacy_ceiling', $1, true)",
+      `SELECT set_config('app.privacy_ceiling', $1, true), set_config('app.world_step', '', true),
+            set_config('app.world_step_timeline', '', true)`,
       `SELECT principal_id FROM clockgrove.tenant_principals
           WHERE tenant_id = $1 AND principal_id = $2`,
       "COMMIT",

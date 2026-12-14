@@ -85,6 +85,7 @@ import worker, {
   cancelWorldProvisioning,
   composeArtifactStore,
   composeRuntime,
+  composeWorldOwnerReader,
   type DurableObjectNamespace,
   type MessageBatch,
   type RuntimeEnvironment,
@@ -1760,8 +1761,23 @@ export default {
             url.searchParams.get("stage"),
           ),
         );
-      if (pathname === "/scene/rule-passes")
-        return Response.json(await space.rulePassesTest(url.searchParams.get("redeliver")));
+      if (pathname === "/scene/rule-passes") {
+        const passes = await space.rulePassesTest(url.searchParams.get("redeliver"));
+        // A world that skips its rule pass never moves a rule cursor, so it has no durable
+        // coverage to report: every pass it owes (none) has settled.
+        if (env.NATIVE_SKIP_RULE_PASS) return Response.json(passes);
+        const head = await withHyperdrivePostgreSqlClient(
+          env.HYPERDRIVE?.connectionString ?? "",
+          (client) =>
+            composeWorldOwnerReader(env, client).clockOwner(scope, undefined, {
+              executionEnabled: true,
+            }),
+        );
+        return Response.json({
+          settled:
+            head !== undefined && !head.previewStopped && head.unsettledRuleHead === undefined,
+        });
+      }
       if (pathname === "/scene/perception-passes")
         return Response.json(
           await space.perceptionPassesTest(url.searchParams.has("consolidation")),
@@ -1819,9 +1835,14 @@ export default {
       });
     }
     if (pathname === "/snapshots/sweep") {
-      const { interval } = (await request.json()) as { readonly interval: string };
+      // Without an interval, the production cron's own sweep and interval.
+      const { interval } = (await request.json()) as { readonly interval?: string };
       const traced = { ...env, METRICS: recordedMetrics };
-      return Response.json(await sweepPartitionSnapshots(traced, BigInt(interval)));
+      return Response.json(
+        await (interval === undefined
+          ? sweepPartitionSnapshots(traced)
+          : sweepPartitionSnapshots(traced, BigInt(interval))),
+      );
     }
     if (pathname === "/snapshots/metrics") return Response.json(metricPoints.splice(0));
     if (pathname === "/artifacts") {

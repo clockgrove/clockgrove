@@ -110,6 +110,21 @@ export const RUNTIME_METRIC_LABELS = {
     "unjudged",
     "reply_replaced",
   ] as const satisfies readonly (CrisisReferralOutcome | "reply_replaced")[],
+  /**
+   * Moderation judgements (issue 270) by source and confident outcome, so a world's block rate is
+   * `inbound_block` over all `inbound_*`. Unanswered: low confidence, can't tell, failed or skipped.
+   */
+  moderation_judgements: [
+    "inbound_allow",
+    "inbound_flag",
+    "inbound_block",
+    "inbound_unanswered",
+    "reply_clean",
+    "reply_severe",
+    "reply_unanswered",
+  ],
+  /** Inbound judgements by injection answer: a world's injection rate is `detected` over all. */
+  moderation_injections: ["detected", "clear", "unanswered"],
 } as const;
 
 export type RuntimeMetricName = keyof typeof RUNTIME_METRIC_LABELS;

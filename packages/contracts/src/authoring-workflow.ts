@@ -246,6 +246,21 @@ export interface AuthoringWorkflowRequest extends BrowserScope {
   readonly version: 1;
   readonly applicationRunId: RunId;
 }
+/** A hand-authored changeset in the existing canonical-node encoding. */
+export interface StartAuthoringWorkflowRequest extends AuthoringWorkflowRequest {
+  readonly changeset: unknown;
+}
+export function decodeStartAuthoringWorkflowRequest(value: unknown): StartAuthoringWorkflowRequest {
+  const row = record(value, "startAuthoringWorkflowRequest");
+  exactKeys(
+    row,
+    ["version", "tenantId", "worldId", "timelineId", "spaceId", "applicationRunId", "changeset"],
+    [],
+    "startAuthoringWorkflowRequest",
+  );
+  const { changeset, ...request } = row;
+  return { ...decodeAuthoringWorkflowRequest(request), changeset };
+}
 export interface AuthoringWorkflowView extends BrowserScope {
   readonly version: 1;
   readonly snapshot: AuthoringWorkflowSnapshot;

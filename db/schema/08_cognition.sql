@@ -86,6 +86,9 @@ CREATE FUNCTION clockgrove.activation_perceptions(t text, w text, tl text, a tex
        WHERE p.tenant_id=t AND p.world_id=w AND p.timeline_id=tl AND p.actor_id=a
          AND p.principal_id = clockgrove.runtime_principal_id()
          AND clockgrove.runtime_activation_authorized(t, w, tl, p.space_id, p.principal_id))
+     -- The policy's owner still sees the actor, in its spaces or as its conversation participant
+     -- (issue 1236).
+     AND (clockgrove.runtime_actor_visible(t, w, tl, a) OR clockgrove.runtime_actor_participant(t, w, tl, a))
      AND c.tenant_id=t AND c.world_id=w AND c.timeline_id=tl AND c.actor_id=a
      AND c.actor_sequence > after AND c.event_type = 'PerceptionRecorded'
    ORDER BY c.actor_sequence LIMIT least(greatest(page, 0), 256)
@@ -150,6 +153,7 @@ CREATE FUNCTION clockgrove.actor_context_candidates(row_tenant_id text, row_sess
        AND NOT clockgrove.actor_is_dead(s.tenant_id,s.world_id,s.timeline_id,s.actor_id)
        AND clockgrove.has_runtime_context(row_tenant_id)
        AND clockgrove.runtime_conversation_participant(row_tenant_id,row_session_id)
+       AND clockgrove.runtime_space_caller(s.tenant_id,s.world_id,s.timeline_id,s.space_id)
   ), heads AS (
     SELECT document.*,pin.version
       FROM session s
@@ -313,6 +317,7 @@ CREATE FUNCTION clockgrove.actor_memory_scope(row_tenant_id text, row_session_id
          OR NOT clockgrove.actor_is_dead(session.tenant_id,session.world_id,session.timeline_id,session.actor_id))
        AND clockgrove.has_runtime_context(row_tenant_id)
        AND clockgrove.runtime_conversation_participant(row_tenant_id, row_session_id)
+       AND clockgrove.runtime_space_caller(session.tenant_id, session.world_id, session.timeline_id, session.space_id)
   ), ancestry (timeline_id, through_sequence) AS (
     SELECT turn.timeline_id, 9223372036854775807::bigint FROM turn
     UNION
@@ -882,7 +887,8 @@ CREATE FUNCTION clockgrove.runtime_actor_memory_reader(row_tenant_id text, row_w
         SELECT 1 FROM clockgrove.world_memberships m
         WHERE (m.tenant_id,m.world_id,m.timeline_id)=(row_tenant_id,row_world_id,row_timeline_id)
           AND m.principal_id=clockgrove.runtime_principal_id() AND clockgrove.membership_in_force(m)
-          AND 'runtime:world-inspect'=ANY(m.grants))))
+          AND 'runtime:world-inspect'=ANY(m.grants))
+        AND clockgrove.runtime_actor_visible(row_tenant_id,row_world_id,row_timeline_id,row_actor_id)))
     AND NOT clockgrove.actor_is_dead(row_tenant_id,row_world_id,row_timeline_id,row_actor_id)
   ELSE EXISTS (
     SELECT 1 FROM clockgrove.conversation_sessions s
@@ -913,6 +919,232 @@ CREATE FUNCTION clockgrove.runtime_world_cognition_reader(row_tenant_id text, ro
        WHERE membership.tenant_id = row_tenant_id AND membership.world_id = row_world_id
          AND membership.principal_id = clockgrove.runtime_principal_id()
          AND clockgrove.membership_in_force(membership)))
+$$;
+
+-- How a turn's memory retrieval answers for session `sid` (issue 1294): `readable` when the caller
+-- reads the session actor's memories; `unavailable` when it holds no membership in force in the
+-- session's world (nor is its system principal), so a lost membership never reads as "no matches";
+-- `absent` otherwise (a dead actor, or an actor outside the caller's spaces), which reveals nothing.
+-- It runs as the caller, so a session hidden from it returns no row, read as `absent`.
+CREATE FUNCTION clockgrove.actor_memory_access(t text, sid text) RETURNS text
+    LANGUAGE sql STABLE
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+  SELECT CASE
+    WHEN clockgrove.runtime_actor_memory_reader(s.tenant_id, s.world_id, s.timeline_id, s.actor_id) THEN 'readable'
+    WHEN clockgrove.runtime_world_cognition_reader(s.tenant_id, s.world_id) THEN 'absent'
+    ELSE 'unavailable' END
+  FROM clockgrove.conversation_sessions AS s WHERE s.tenant_id = t AND s.session_id = sid
+$$;
+
+-- Space confinement of private actor rows (issue 1236; docs/adr/2026-12-13-space-confinement-of-private-actor-data.md).
+-- The caller's private reach is computed once per statement as sets; policies test a row against
+-- them with an uncorrelated IN, never a per-row walk of the world graph.
+--
+-- The spaces the caller reaches on each timeline: a membership in force admitting private_cognition
+-- reaches its space on its timeline and on every timeline forked below it, unless the caller's
+-- membership of that space is revoked on a timeline nearer the fork (as `physical_branch_member`).
+CREATE FUNCTION clockgrove.runtime_private_spaces() RETURNS TABLE(world_id text, timeline_id text, space_id text)
+    LANGUAGE sql STABLE SECURITY DEFINER ROWS 64
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+  WITH RECURSIVE
+  granted AS (
+    SELECT m.world_id, m.timeline_id, m.space_id FROM clockgrove.world_memberships AS m
+     WHERE m.tenant_id = clockgrove.runtime_tenant_id() AND m.principal_id = clockgrove.runtime_principal_id()
+       AND clockgrove.membership_in_force(m)
+       AND jsonb_typeof(m.privacy_ceiling->'allowedCategories') = 'array'
+       AND m.privacy_ceiling->'allowedCategories' ? 'private_cognition'
+  ),
+  revoked AS (
+    SELECT local_member.world_id, local_member.timeline_id, local_member.space_id
+      FROM clockgrove.world_memberships AS local_member
+     WHERE local_member.tenant_id = clockgrove.runtime_tenant_id()
+       AND local_member.principal_id = clockgrove.runtime_principal_id() AND local_member.revoked_at IS NOT NULL
+  ),
+  reach(world_id, timeline_id, depth) AS (
+    SELECT DISTINCT granted.world_id, granted.timeline_id, 0 FROM granted
+     WHERE clockgrove.has_runtime_context(clockgrove.runtime_tenant_id())
+    UNION ALL
+    SELECT child.world_id, child.timeline_id, reach.depth + 1 FROM reach JOIN clockgrove.timelines AS child
+        ON (child.tenant_id, child.world_id, child.parent_timeline_id) = (clockgrove.runtime_tenant_id(), reach.world_id, reach.timeline_id)
+     WHERE reach.depth < 16
+  ),
+  lineage(world_id, timeline_id, ancestor_id, depth) AS (
+    SELECT DISTINCT reach.world_id, reach.timeline_id, reach.timeline_id, 0 FROM reach
+    UNION ALL
+    SELECT lineage.world_id, lineage.timeline_id, timeline.parent_timeline_id, lineage.depth + 1
+      FROM lineage JOIN clockgrove.timelines AS timeline
+        ON (timeline.tenant_id, timeline.world_id, timeline.timeline_id) = (clockgrove.runtime_tenant_id(), lineage.world_id, lineage.ancestor_id)
+     WHERE timeline.parent_timeline_id IS NOT NULL AND lineage.depth < 16
+  )
+  SELECT DISTINCT lineage.world_id, lineage.timeline_id, granted.space_id
+    FROM lineage JOIN granted ON (granted.world_id, granted.timeline_id) = (lineage.world_id, lineage.ancestor_id)
+   WHERE NOT EXISTS (
+     SELECT 1 FROM lineage AS nearer
+       JOIN revoked ON (revoked.world_id, revoked.timeline_id) = (nearer.world_id, nearer.ancestor_id)
+      WHERE (nearer.world_id, nearer.timeline_id) = (lineage.world_id, lineage.timeline_id)
+        AND nearer.depth < lineage.depth AND revoked.space_id = granted.space_id)
+$$;
+
+-- World-wide timelines: those on which the caller reaches every space registered on the timeline or
+-- any fork ancestor up to the root (a branch installs its partitions lazily, so its own rows are not
+-- every space),
+-- and the owner step's timeline and its ancestors (`asWorldOwner`: the kernel's input has no privacy
+-- class, so the step reads every actor whoever issued the command).
+CREATE FUNCTION clockgrove.runtime_private_timelines() RETURNS TABLE(world_id text, timeline_id text)
+    LANGUAGE sql STABLE SECURITY DEFINER ROWS 16
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+  WITH RECURSIVE
+  spaces AS (SELECT * FROM clockgrove.runtime_private_spaces()),
+  lineage(world_id, timeline_id, ancestor_id, depth) AS (
+    SELECT DISTINCT spaces.world_id, spaces.timeline_id, spaces.timeline_id, 0 FROM spaces
+    UNION ALL
+    SELECT lineage.world_id, lineage.timeline_id, timeline.parent_timeline_id, lineage.depth + 1
+      FROM lineage JOIN clockgrove.timelines AS timeline
+        ON (timeline.tenant_id, timeline.world_id, timeline.timeline_id) = (clockgrove.runtime_tenant_id(), lineage.world_id, lineage.ancestor_id)
+     WHERE timeline.parent_timeline_id IS NOT NULL AND lineage.depth < 16
+  ),
+  -- Only a walk that reaches the root timeline has seen every registered space; a deeper fork
+  -- chain is never world-wide.
+  rooted AS (
+    SELECT DISTINCT lineage.world_id, lineage.timeline_id FROM lineage JOIN clockgrove.timelines AS timeline
+        ON (timeline.tenant_id, timeline.world_id, timeline.timeline_id) = (clockgrove.runtime_tenant_id(), lineage.world_id, lineage.ancestor_id)
+     WHERE timeline.parent_timeline_id IS NULL
+  ),
+  registered AS (
+    SELECT DISTINCT lineage.world_id, lineage.timeline_id, part.space_id
+      FROM lineage JOIN clockgrove.timeline_partitions AS part
+        ON (part.tenant_id, part.world_id, part.timeline_id) = (clockgrove.runtime_tenant_id(), lineage.world_id, lineage.ancestor_id)
+     WHERE (lineage.world_id, lineage.timeline_id) IN (SELECT * FROM rooted)
+  ),
+  step(world_id, timeline_id, depth) AS (
+    SELECT nullif(current_setting('app.world_step', true), ''), nullif(current_setting('app.world_step_timeline', true), ''), 0
+     WHERE clockgrove.has_runtime_context(clockgrove.runtime_tenant_id())
+    UNION ALL
+    SELECT step.world_id, timeline.parent_timeline_id, step.depth + 1 FROM step JOIN clockgrove.timelines AS timeline
+        ON (timeline.tenant_id, timeline.world_id, timeline.timeline_id) = (clockgrove.runtime_tenant_id(), step.world_id, step.timeline_id)
+     WHERE timeline.parent_timeline_id IS NOT NULL AND step.depth < 16
+  )
+  SELECT registered.world_id, registered.timeline_id FROM registered
+    LEFT JOIN spaces USING (world_id, timeline_id, space_id)
+   GROUP BY registered.world_id, registered.timeline_id HAVING bool_and(spaces.space_id IS NOT NULL)
+  UNION
+  SELECT step.world_id, step.timeline_id FROM step WHERE step.world_id IS NOT NULL AND step.timeline_id IS NOT NULL
+$$;
+
+-- Whether the caller may act in space `s` of timeline `tl` (issue 1236): the world's system principal,
+-- a member in force of `s` (on a branch, its physical member), or a caller world-wide on the timeline;
+-- a NULL `s` admits only the first and last. Opening a session checks the actor's space, and every
+-- participant read the session's, so reach through a session ends with the caller's membership.
+CREATE FUNCTION clockgrove.runtime_space_caller(t text, w text, tl text, s text) RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+  SELECT coalesce(clockgrove.runtime_tenant_id() = t AND (
+    clockgrove.runtime_principal_id() = 'system:world:' || w
+    OR EXISTS (SELECT 1 FROM clockgrove.world_memberships AS m
+                WHERE (m.tenant_id, m.world_id, m.timeline_id, m.space_id, m.principal_id)
+                    = (t, w, tl, s, clockgrove.runtime_principal_id())
+                  AND clockgrove.membership_in_force(m))
+    OR clockgrove.physical_branch_member(t, w, tl, s, clockgrove.runtime_principal_id()) IS NOT NULL
+    OR (w, tl) IN (SELECT r.world_id, r.timeline_id FROM clockgrove.runtime_private_timelines() AS r)), false)
+$$;
+
+-- Where each node of a world stands as timeline `tl` sees it: its latest `located-in`, followed
+-- through the nodes that hold it to a space node. Each link is the timeline's own; else the nearest
+-- fork ancestor's as it stood at that fork's cut (the manifest's partition heads), so a parent's
+-- later moves never re-place a node on a branch.
+CREATE FUNCTION clockgrove.space_placements(t text, w text, tl text) RETURNS TABLE(actor_id text, space_id text)
+    LANGUAGE sql STABLE SECURITY DEFINER ROWS 256
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+  WITH RECURSIVE
+  lineage(ancestor_id, via, depth) AS (
+    SELECT tl, NULL::text, 0
+    UNION ALL
+    SELECT timeline.parent_timeline_id, lineage.ancestor_id, lineage.depth + 1
+      FROM lineage JOIN clockgrove.timelines AS timeline
+        ON (timeline.tenant_id, timeline.world_id, timeline.timeline_id) = (t, w, lineage.ancestor_id)
+     WHERE timeline.parent_timeline_id IS NOT NULL AND lineage.depth < 16
+  ),
+  cut AS (
+    SELECT lineage.depth, head->>'partitionId' AS partition_id, (head->>'headSequence')::bigint AS head_sequence
+      FROM lineage JOIN clockgrove.fork_manifests AS manifest
+        ON (manifest.tenant_id, manifest.world_id, manifest.branch_timeline_id, manifest.parent_timeline_id)
+         = (t, w, lineage.via, lineage.ancestor_id)
+      CROSS JOIN LATERAL jsonb_array_elements(manifest.manifest->'partitionHeads') AS head
+  ),
+  seen AS (
+    SELECT lineage.depth, edge.from_node, edge.to_node, edge.valid_from, edge.edge_id,
+           CASE WHEN lineage.depth = 0 THEN edge.valid_to IS NULL ELSE NOT EXISTS (
+             SELECT 1 FROM clockgrove.events AS ended JOIN cut ON cut.depth = lineage.depth
+              WHERE (ended.tenant_id, ended.event_id) = (t, edge.ended_by_event_id)
+                AND ended.partition_id = cut.partition_id AND ended.partition_sequence <= cut.head_sequence) END AS open
+      FROM lineage JOIN clockgrove.graph_edges AS edge
+        ON (edge.tenant_id, edge.world_id, edge.timeline_id, edge.edge_type) = (t, w, lineage.ancestor_id, 'located-in')
+     WHERE lineage.depth = 0 OR EXISTS (
+       SELECT 1 FROM clockgrove.events AS source JOIN cut ON cut.depth = lineage.depth
+        WHERE (source.tenant_id, source.event_id) = (t, edge.source_event_id)
+          AND source.partition_id = cut.partition_id AND source.partition_sequence <= cut.head_sequence)
+  ),
+  located AS (
+    SELECT DISTINCT ON (seen.from_node) seen.from_node, seen.to_node FROM seen
+     ORDER BY seen.from_node, seen.depth, seen.open DESC, seen.valid_from DESC, seen.edge_id DESC
+  ),
+  space AS (
+    SELECT DISTINCT node.node_id FROM lineage JOIN clockgrove.graph_nodes AS node
+        ON (node.tenant_id, node.world_id, node.timeline_id) = (t, w, lineage.ancestor_id)
+     WHERE node.node_kind = 'space'
+  ),
+  chain(origin, node_id, hops) AS (
+    SELECT located.from_node, located.to_node, 1 FROM located
+    UNION ALL
+    SELECT chain.origin, located.to_node, chain.hops + 1
+      FROM chain JOIN located ON located.from_node = chain.node_id
+     WHERE chain.hops < 16 AND chain.node_id NOT IN (SELECT space.node_id FROM space)
+  )
+  SELECT DISTINCT ON (chain.origin) chain.origin, chain.node_id FROM chain
+   WHERE chain.node_id IN (SELECT space.node_id FROM space)
+   ORDER BY chain.origin, chain.hops
+$$;
+
+-- Placed actors the caller reaches: each node a timeline places in a space the caller reaches there.
+CREATE FUNCTION clockgrove.runtime_private_actors() RETURNS TABLE(world_id text, timeline_id text, actor_id text)
+    LANGUAGE sql STABLE SECURITY DEFINER ROWS 256
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+  WITH spaces AS (SELECT * FROM clockgrove.runtime_private_spaces())
+  SELECT DISTINCT candidate.world_id, candidate.timeline_id, placement.actor_id
+    FROM (SELECT DISTINCT spaces.world_id, spaces.timeline_id FROM spaces) AS candidate
+   CROSS JOIN LATERAL clockgrove.space_placements(clockgrove.runtime_tenant_id(), candidate.world_id, candidate.timeline_id) AS placement
+   WHERE (candidate.world_id, candidate.timeline_id, placement.space_id) IN (SELECT * FROM spaces)
+$$;
+
+-- The partitions whose private rows the caller reads: those of a space it reaches, every partition of
+-- a world-wide timeline, and, for the world's system principal, every partition of its world.
+CREATE FUNCTION clockgrove.runtime_private_partitions() RETURNS TABLE(timeline_id text, partition_id text)
+    LANGUAGE sql STABLE SECURITY DEFINER ROWS 64
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+  SELECT part.timeline_id, part.partition_id FROM clockgrove.timeline_partitions AS part
+   WHERE part.tenant_id = clockgrove.runtime_tenant_id() AND clockgrove.has_runtime_context(part.tenant_id)
+     AND (clockgrove.runtime_principal_id() = 'system:world:' || part.world_id
+       OR (part.world_id, part.timeline_id, part.space_id) IN (SELECT * FROM clockgrove.runtime_private_spaces())
+       OR (part.world_id, part.timeline_id) IN (SELECT * FROM clockgrove.runtime_private_timelines()))
+$$;
+
+-- The same rule for one actor, for a single check outside a policy. The world's system principal
+-- sees every actor of the world.
+CREATE FUNCTION clockgrove.runtime_actor_visible(t text, w text, tl text, a text) RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+  SELECT clockgrove.has_runtime_context(t) AND (
+    clockgrove.runtime_principal_id() = 'system:world:' || w
+    OR (w, tl) IN (SELECT r.world_id, r.timeline_id FROM clockgrove.runtime_private_timelines() AS r)
+    OR (w, tl, a) IN (SELECT r.world_id, r.timeline_id, r.actor_id FROM clockgrove.runtime_private_actors() AS r))
 $$;
 
 CREATE TABLE clockgrove.actor_beliefs (
@@ -1442,7 +1674,7 @@ CREATE POLICY actor_belief_mover ON clockgrove.actor_beliefs FOR UPDATE USING ((
    FROM clockgrove.cognitive_events revision
   WHERE ((revision.tenant_id = actor_beliefs.tenant_id) AND (revision.event_id = actor_beliefs.revision_event_id) AND (revision.event_type = 'BeliefRevised'::text) AND (revision.schema_version = 2) AND (revision.world_id = actor_beliefs.world_id) AND (revision.timeline_id = actor_beliefs.timeline_id) AND (revision.actor_id = actor_beliefs.actor_id) AND ((revision.payload ->> 'beliefId'::text) = actor_beliefs.belief_id) AND (((revision.payload ->> 'revision'::text))::integer = actor_beliefs.revision) AND (revision.payload = actor_beliefs.payload) AND (((revision.payload ->> 'confidence'::text))::integer = actor_beliefs.confidence) AND ((revision.payload ->> 'status'::text) = actor_beliefs.status) AND (((revision.xmin)::text)::bigint = (((pg_current_xact_id())::text)::bigint % '4294967296'::bigint)))))));
 
-CREATE POLICY actor_belief_reader ON clockgrove.actor_beliefs FOR SELECT USING (clockgrove.runtime_can_access(tenant_id, privacy_class));
+CREATE POLICY actor_belief_reader ON clockgrove.actor_beliefs FOR SELECT USING ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND (clockgrove.runtime_principal_id() = ('system:world:'::text || world_id) OR ((world_id, timeline_id) IN (SELECT r.world_id, r.timeline_id FROM clockgrove.runtime_private_timelines() r)) OR ((world_id, timeline_id, actor_id) IN (SELECT r.world_id, r.timeline_id, r.actor_id FROM clockgrove.runtime_private_actors() r)))));
 
 CREATE POLICY actor_belief_writer ON clockgrove.actor_beliefs FOR INSERT WITH CHECK ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND (principal_id = clockgrove.runtime_principal_id()) AND (principal_id = ('system:world:'::text || world_id)) AND (EXISTS ( SELECT 1
    FROM clockgrove.cognitive_events revision
@@ -1454,7 +1686,7 @@ CREATE POLICY actor_relationship_mover ON clockgrove.actor_relationships FOR UPD
    FROM clockgrove.cognitive_events revision
   WHERE ((revision.tenant_id = actor_relationships.tenant_id) AND (revision.event_id = actor_relationships.revision_event_id) AND (revision.event_type = 'RelationshipRevised'::text) AND (revision.schema_version = 1) AND (revision.world_id = actor_relationships.world_id) AND (revision.timeline_id = actor_relationships.timeline_id) AND (revision.actor_id = actor_relationships.actor_id) AND ((revision.payload ->> 'relationshipId'::text) = actor_relationships.relationship_id) AND (((revision.payload ->> 'revision'::text))::integer = actor_relationships.revision) AND (revision.payload = actor_relationships.payload) AND (((revision.payload ->> 'magnitude'::text))::integer = actor_relationships.magnitude) AND ((revision.payload ->> 'type'::text) = actor_relationships.relationship_type) AND ((revision.payload ->> 'toActorId'::text) = actor_relationships.to_actor_id) AND (((revision.xmin)::text)::bigint = (((pg_current_xact_id())::text)::bigint % '4294967296'::bigint)))))));
 
-CREATE POLICY actor_relationship_reader ON clockgrove.actor_relationships FOR SELECT USING ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND clockgrove.runtime_world_cognition_reader(tenant_id, world_id)));
+CREATE POLICY actor_relationship_reader ON clockgrove.actor_relationships FOR SELECT USING ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND (clockgrove.runtime_principal_id() = ('system:world:'::text || world_id) OR ((world_id, timeline_id) IN (SELECT r.world_id, r.timeline_id FROM clockgrove.runtime_private_timelines() r)) OR ((world_id, timeline_id, actor_id) IN (SELECT r.world_id, r.timeline_id, r.actor_id FROM clockgrove.runtime_private_actors() r)))));
 
 CREATE POLICY actor_relationship_writer ON clockgrove.actor_relationships FOR INSERT WITH CHECK ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND (principal_id = clockgrove.runtime_principal_id()) AND (principal_id = ('system:world:'::text || world_id)) AND (EXISTS ( SELECT 1
    FROM clockgrove.cognitive_events revision
@@ -1476,7 +1708,7 @@ CREATE POLICY cognitive_event_perceiver ON clockgrove.cognitive_events FOR INSER
    FROM clockgrove.authority_decisions decision
   WHERE ((decision.tenant_id = cognitive_events.tenant_id) AND (decision.authority_decision_id = cognitive_events.authority_decision_id) AND (decision.command_id = cognitive_events.command_id) AND (decision.outcome = 'allow'::text) AND (decision.world_id = cognitive_events.world_id) AND (decision.timeline_id = cognitive_events.timeline_id))))));
 
-CREATE POLICY cognitive_event_reader ON clockgrove.cognitive_events FOR SELECT USING (clockgrove.runtime_can_access(tenant_id, privacy_class));
+CREATE POLICY cognitive_event_reader ON clockgrove.cognitive_events FOR SELECT USING ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND (clockgrove.runtime_principal_id() = ('system:world:'::text || world_id) OR ((world_id, timeline_id) IN (SELECT r.world_id, r.timeline_id FROM clockgrove.runtime_private_timelines() r)) OR ((world_id, timeline_id, actor_id) IN (SELECT r.world_id, r.timeline_id, r.actor_id FROM clockgrove.runtime_private_actors() r)))));
 
 CREATE POLICY cognitive_event_relationship_reader ON clockgrove.cognitive_events AS RESTRICTIVE FOR SELECT USING (((event_type <> 'RelationshipRevised'::text) OR clockgrove.runtime_world_cognition_reader(tenant_id, world_id)));
 
@@ -1484,7 +1716,7 @@ CREATE POLICY cognitive_event_relationship_reviser ON clockgrove.cognitive_event
    FROM clockgrove.authority_decisions decision
   WHERE ((decision.tenant_id = cognitive_events.tenant_id) AND (decision.authority_decision_id = cognitive_events.authority_decision_id) AND (decision.command_id = cognitive_events.command_id) AND (decision.outcome = 'allow'::text) AND (decision.world_id = cognitive_events.world_id) AND (decision.timeline_id = cognitive_events.timeline_id))))));
 
-CREATE POLICY cognitive_event_writer ON clockgrove.cognitive_events FOR INSERT WITH CHECK ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND (principal_id = clockgrove.runtime_principal_id()) AND (event_type <> ALL (ARRAY['BeliefRevised'::text, 'ConsolidationRecorded'::text, 'EpisodeAccessibilityChanged'::text, 'RelationshipRevised'::text, 'FieldGuideShared'::text, 'FieldGuideShareRevoked'::text])) AND (EXISTS ( SELECT 1
+CREATE POLICY cognitive_event_writer ON clockgrove.cognitive_events FOR INSERT WITH CHECK ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND (principal_id = clockgrove.runtime_principal_id()) AND (clockgrove.runtime_principal_id() = ('system:world:'::text || world_id) OR ((world_id, timeline_id) IN (SELECT r.world_id, r.timeline_id FROM clockgrove.runtime_private_timelines() r)) OR ((world_id, timeline_id, actor_id) IN (SELECT r.world_id, r.timeline_id, r.actor_id FROM clockgrove.runtime_private_actors() r))) AND (event_type <> ALL (ARRAY['BeliefRevised'::text, 'ConsolidationRecorded'::text, 'EpisodeAccessibilityChanged'::text, 'RelationshipRevised'::text, 'FieldGuideShared'::text, 'FieldGuideShareRevoked'::text])) AND (EXISTS ( SELECT 1
    FROM clockgrove.authority_decisions decision
   WHERE ((decision.tenant_id = cognitive_events.tenant_id) AND (decision.authority_decision_id = cognitive_events.authority_decision_id) AND (decision.command_id = cognitive_events.command_id) AND (decision.outcome = 'allow'::text) AND (decision.world_id = cognitive_events.world_id) AND (decision.timeline_id = cognitive_events.timeline_id) AND COALESCE((((decision.inputs -> 'privacyCeiling'::text) -> 'allowedCategories'::text) ? 'private_cognition'::text), false))))));
 
@@ -1492,7 +1724,7 @@ ALTER TABLE clockgrove.cognitive_events ENABLE ROW LEVEL SECURITY;
 
 ALTER TABLE clockgrove.cognitive_search ENABLE ROW LEVEL SECURITY;
 
-CREATE POLICY cognitive_search_reader ON clockgrove.cognitive_search FOR SELECT USING (source_kind <> 'source' AND (clockgrove.runtime_can_access(tenant_id, privacy_class) OR (clockgrove.has_runtime_context(tenant_id) AND clockgrove.runtime_actor_memory_reader(tenant_id, world_id, timeline_id, actor_id, actor_sequence))));
+CREATE POLICY cognitive_search_reader ON clockgrove.cognitive_search FOR SELECT USING (source_kind <> 'source' AND ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND (clockgrove.runtime_principal_id() = ('system:world:'::text || world_id) OR ((world_id, timeline_id) IN (SELECT r.world_id, r.timeline_id FROM clockgrove.runtime_private_timelines() r)) OR ((world_id, timeline_id, actor_id) IN (SELECT r.world_id, r.timeline_id, r.actor_id FROM clockgrove.runtime_private_actors() r)))) OR (clockgrove.has_runtime_context(tenant_id) AND clockgrove.runtime_actor_memory_reader(tenant_id, world_id, timeline_id, actor_id, actor_sequence))));
 
 CREATE POLICY cognitive_search_writer ON clockgrove.cognitive_search FOR INSERT WITH CHECK ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND (principal_id = clockgrove.runtime_principal_id()) AND (principal_id = ('system:world:'::text || world_id)) AND (EXISTS ( SELECT 1
    FROM clockgrove.cognitive_events event
@@ -1508,7 +1740,7 @@ ALTER TABLE clockgrove.consolidation_jobs ENABLE ROW LEVEL SECURITY;
 
 ALTER TABLE clockgrove.decision_cognition_reads ENABLE ROW LEVEL SECURITY;
 
-CREATE POLICY decision_cognition_reads_reader ON clockgrove.decision_cognition_reads FOR SELECT USING (clockgrove.runtime_can_access(tenant_id, privacy_class));
+CREATE POLICY decision_cognition_reads_reader ON clockgrove.decision_cognition_reads FOR SELECT USING ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND (timeline_id, partition_id) IN (SELECT r.timeline_id, r.partition_id FROM clockgrove.runtime_private_partitions() r)));
 
 CREATE POLICY decision_cognition_reads_writer ON clockgrove.decision_cognition_reads FOR INSERT WITH CHECK ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND (principal_id = clockgrove.runtime_principal_id()) AND (EXISTS ( SELECT 1
    FROM clockgrove.authority_decisions decision
@@ -1518,7 +1750,7 @@ ALTER TABLE clockgrove.moderation_shadow ENABLE ROW LEVEL SECURITY;
 
 ALTER TABLE clockgrove.partition_cognition ENABLE ROW LEVEL SECURITY;
 
-CREATE POLICY partition_cognition_reader ON clockgrove.partition_cognition FOR SELECT USING (clockgrove.runtime_can_access(tenant_id, privacy_class));
+CREATE POLICY partition_cognition_reader ON clockgrove.partition_cognition FOR SELECT USING ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND (timeline_id, partition_id) IN (SELECT r.timeline_id, r.partition_id FROM clockgrove.runtime_private_partitions() r)));
 
 CREATE POLICY partition_cognition_writer ON clockgrove.partition_cognition FOR INSERT WITH CHECK ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND (principal_id = clockgrove.runtime_principal_id()) AND (EXISTS ( SELECT 1
    FROM clockgrove.authority_decisions decision
@@ -1534,7 +1766,9 @@ ALTER TABLE clockgrove.perception_cursors ENABLE ROW LEVEL SECURITY;
 
 ALTER TABLE clockgrove.snapshot_cognition ENABLE ROW LEVEL SECURITY;
 
-CREATE POLICY snapshot_cognition_reader ON clockgrove.snapshot_cognition FOR SELECT USING (clockgrove.runtime_can_access(tenant_id, privacy_class));
+CREATE POLICY snapshot_cognition_reader ON clockgrove.snapshot_cognition FOR SELECT USING ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND (EXISTS ( SELECT 1
+   FROM clockgrove.snapshots snapshot
+  WHERE ((snapshot.tenant_id = snapshot_cognition.tenant_id) AND (snapshot.snapshot_id = snapshot_cognition.snapshot_id) AND ((snapshot.timeline_id, snapshot.partition_id) IN (SELECT r.timeline_id, r.partition_id FROM clockgrove.runtime_private_partitions() r)))))));
 
 CREATE POLICY snapshot_cognition_writer ON clockgrove.snapshot_cognition FOR INSERT WITH CHECK ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND (EXISTS ( SELECT 1
    FROM clockgrove.snapshots snapshot
@@ -1619,6 +1853,24 @@ GRANT ALL ON FUNCTION clockgrove.runtime_wake_triage_operator(t text, w text, tl
 
 REVOKE ALL ON FUNCTION clockgrove.runtime_world_cognition_reader(row_tenant_id text, row_world_id text) FROM PUBLIC;
 GRANT ALL ON FUNCTION clockgrove.runtime_world_cognition_reader(row_tenant_id text, row_world_id text) TO clockgrove_runtime;
+
+REVOKE ALL ON FUNCTION clockgrove.actor_memory_access(t text, sid text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.actor_memory_access(t text, sid text) TO clockgrove_runtime;
+
+REVOKE ALL ON FUNCTION clockgrove.runtime_private_timelines() FROM PUBLIC;
+REVOKE ALL ON FUNCTION clockgrove.runtime_space_caller(t text, w text, tl text, s text) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION clockgrove.runtime_private_actors() FROM PUBLIC;
+REVOKE ALL ON FUNCTION clockgrove.runtime_private_spaces() FROM PUBLIC;
+REVOKE ALL ON FUNCTION clockgrove.runtime_private_partitions() FROM PUBLIC;
+REVOKE ALL ON FUNCTION clockgrove.space_placements(t text, w text, tl text) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION clockgrove.runtime_actor_visible(t text, w text, tl text, a text) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.runtime_actor_visible(t text, w text, tl text, a text) TO clockgrove_runtime;
+GRANT ALL ON FUNCTION clockgrove.runtime_private_timelines() TO clockgrove_runtime;
+GRANT ALL ON FUNCTION clockgrove.runtime_private_actors() TO clockgrove_runtime;
+GRANT ALL ON FUNCTION clockgrove.runtime_private_spaces() TO clockgrove_runtime;
+GRANT ALL ON FUNCTION clockgrove.runtime_private_partitions() TO clockgrove_runtime;
 
 GRANT UPDATE(perception_cursor) ON TABLE clockgrove.actor_activation_policies TO clockgrove_runtime;
 
@@ -1816,7 +2068,7 @@ CREATE POLICY compiled_policy_artifact_writer ON clockgrove.compiled_policy_arti
     AND principal_id = clockgrove.runtime_principal_id() AND principal_id = 'system:world:' || world_id);
 CREATE POLICY actor_policy_binding_reader ON clockgrove.actor_policy_bindings FOR SELECT
   USING (clockgrove.runtime_can_access(tenant_id, privacy_class)
-    AND clockgrove.runtime_world_cognition_reader(tenant_id, world_id));
+    AND (clockgrove.runtime_principal_id() = ('system:world:'::text || world_id) OR ((world_id, timeline_id) IN (SELECT r.world_id, r.timeline_id FROM clockgrove.runtime_private_timelines() r)) OR ((world_id, timeline_id, actor_id) IN (SELECT r.world_id, r.timeline_id, r.actor_id FROM clockgrove.runtime_private_actors() r))));
 CREATE POLICY actor_policy_binding_writer ON clockgrove.actor_policy_bindings FOR INSERT
   WITH CHECK (clockgrove.runtime_can_access(tenant_id, privacy_class)
     AND principal_id = clockgrove.runtime_principal_id() AND principal_id = 'system:world:' || world_id);
@@ -1847,7 +2099,7 @@ ALTER TABLE clockgrove.actor_policy_retirements ENABLE ROW LEVEL SECURITY;
 ALTER TABLE clockgrove.actor_policy_retirements FORCE ROW LEVEL SECURITY;
 CREATE POLICY actor_policy_retirement_reader ON clockgrove.actor_policy_retirements FOR SELECT
   USING (clockgrove.runtime_can_access(tenant_id, privacy_class)
-    AND clockgrove.runtime_world_cognition_reader(tenant_id, world_id));
+    AND (clockgrove.runtime_principal_id() = ('system:world:'::text || world_id) OR ((world_id, timeline_id) IN (SELECT r.world_id, r.timeline_id FROM clockgrove.runtime_private_timelines() r)) OR ((world_id, timeline_id, actor_id) IN (SELECT r.world_id, r.timeline_id, r.actor_id FROM clockgrove.runtime_private_actors() r))));
 GRANT SELECT ON clockgrove.actor_policy_retirements TO clockgrove_runtime;
 
 CREATE FUNCTION clockgrove.policy_binding_simulation_time(t text, w text, tl text, s text, a text) RETURNS bigint
@@ -2124,6 +2376,7 @@ GRANT EXECUTE ON FUNCTION clockgrove.consolidation_source_available(text,text,te
 CREATE POLICY consolidation_job_reader ON clockgrove.consolidation_jobs FOR SELECT USING (
   clockgrove.runtime_can_access(tenant_id, privacy_class)
   AND clockgrove.runtime_world_cognition_reader(tenant_id,world_id)
+  AND (actor_id IS NULL OR (clockgrove.runtime_principal_id() = ('system:world:'::text || world_id) OR ((world_id, timeline_id) IN (SELECT r.world_id, r.timeline_id FROM clockgrove.runtime_private_timelines() r)) OR ((world_id, timeline_id, actor_id) IN (SELECT r.world_id, r.timeline_id, r.actor_id FROM clockgrove.runtime_private_actors() r))))
   AND (clockgrove.runtime_principal_id()='system:world:'||world_id
     OR (actor_id IS NOT NULL AND NOT EXISTS (
       SELECT 1 FROM jsonb_array_elements(manifest->'items') source
@@ -2318,7 +2571,7 @@ ALTER TABLE clockgrove.decision_utility_inputs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE clockgrove.decision_utility_inputs FORCE ROW LEVEL SECURITY;
 GRANT SELECT,INSERT ON clockgrove.decision_utility_inputs TO clockgrove_runtime;
 CREATE POLICY decision_utility_inputs_reader ON clockgrove.decision_utility_inputs FOR SELECT USING
- (clockgrove.runtime_can_access(tenant_id,'private_cognition'));
+ (clockgrove.runtime_can_access(tenant_id,'private_cognition') AND (timeline_id, partition_id) IN (SELECT r.timeline_id, r.partition_id FROM clockgrove.runtime_private_partitions() r));
 CREATE POLICY decision_utility_inputs_writer ON clockgrove.decision_utility_inputs FOR INSERT WITH CHECK
  (clockgrove.runtime_can_access(tenant_id,'private_cognition') AND principal_id=clockgrove.runtime_principal_id()
   AND EXISTS (SELECT 1 FROM clockgrove.authority_decisions a
