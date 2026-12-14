@@ -47,7 +47,24 @@ it("generates byte-identical fixture source and artifacts with exact ordered que
   expect(await readFile(secondArtifact)).toEqual(await readFile(firstArtifact));
   const manifest = JSON.parse(await readFile(join(first, "manifest.json"), "utf8"));
   expect(manifest.assets).toEqual([]);
-  expect(manifest.capabilities[0].commands).toEqual([]);
+  expect(manifest.capabilities).toEqual([
+    {
+      id: "brief.travel",
+      version: 1,
+      kind: "influence",
+      commands: [{ type: "movement.start", version: 1, actorField: "objectId" }],
+    },
+    {
+      id: "brief.confront",
+      version: 1,
+      kind: "influence",
+      commands: [
+        { type: "confrontation.start", version: 1 },
+        { type: "confrontation.act", version: 1 },
+      ],
+    },
+    { id: "brief.inspect", version: 1, kind: "interpreted-perspective", commands: [] },
+  ]);
   expect(manifest.expectedSeedProjectionHash).toMatch(/^[a-f0-9]{64}$/);
   const map = JSON.parse(await readFile(join(first, "map.json"), "utf8"));
   expect(map.format).toBe("clockgrove.brief-map/1");
@@ -224,6 +241,7 @@ it("builds a 3d scene with no landmarks or quest and separately scoped player ID
   source.player = { id: "../same" };
   source.actors = [{ id: "../same", personality: "Quiet" }];
   source.landmarks = [];
+  source.confrontations = [];
   source.path = {};
   source.quest = [];
   const brief = join(scratch.path, "scene.yaml");
@@ -266,6 +284,7 @@ it("preserves safe-integer landmark coordinates in executable packs without conv
     [-Number.MAX_SAFE_INTEGER, true],
   ] as const) {
     const source = parse(await readFile(join(REPO_ROOT, fixture), "utf8"));
+    source.confrontations = [];
     source.landmarks[0].at = [coordinate, 0];
     if (!visited) {
       source.path = {};

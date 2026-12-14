@@ -1,4 +1,5 @@
 import type { SceneProjection } from "@clockgrove/client";
+import type { ConfrontationDeclaration } from "@clockgrove/domain";
 
 export interface LayoutEntry {
   id: string;
@@ -25,6 +26,7 @@ export interface TargetPack {
   scenario: { steps: unknown[]; variants?: { name: string; steps: unknown[] }[] };
   layout: Layout;
   cues: CueTable;
+  confrontations?: readonly ConfrontationDeclaration[];
 }
 export interface Feedback {
   format: "world-feedback/1";

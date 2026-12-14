@@ -122,11 +122,21 @@ export async function briefPack(brief: NamedBrief) {
   });
   const encounters = brief.confrontations?.length ? brief.confrontations : undefined;
   const player = actor(PLAYER, "", origin);
-  if (encounters) player.capabilities.push({ id: "brief.confront", version: 1 });
+  if (encounters)
+    player.capabilities.push(
+      { id: "brief.confront", version: 1 },
+      { id: "brief.travel", version: 1 },
+    );
   await add("actors", PLAYER, player);
   for (const [index, entry] of brief.actors.entries())
     await add("actors", actorId(index), {
       ...actor(actorId(index), entry.personality, origin),
+      capabilities: [
+        { id: "brief.inspect", version: 1 },
+        ...(encounters?.some((encounter) => encounter.resident === entry.id)
+          ? [{ id: "brief.travel", version: 1 }]
+          : []),
+      ],
       overrides: [
         personality(entry.personality),
         component("clockgrove.conversation-mode", {
@@ -312,6 +322,12 @@ export async function briefPack(brief: NamedBrief) {
     capabilities: [
       ...(encounters
         ? [
+            {
+              id: "brief.travel",
+              version: 1,
+              kind: "influence",
+              commands: [{ type: "movement.start", version: 1, actorField: "objectId" }],
+            },
             {
               id: "brief.confront",
               version: 1,
