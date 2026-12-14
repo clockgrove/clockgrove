@@ -41,14 +41,14 @@ export class PostgreSqlRuleReplayReader implements PhysicalReplayReader {
           range.to === undefined ? null : String(range.to),
         ],
       );
-      const rows = result.rows as Array<{ head: string; position: unknown }>;
+      const rows = result.rows as Array<{ head: string; entry: unknown }>;
       const head = BigInt(rows[0]?.head ?? "0");
       const last = range.to === undefined || range.to > head ? head : range.to;
       let expected = from;
       const events: PhysicalReplayEvent[] = [];
       for (const row of rows) {
-        if (row.position === null) continue;
-        const p = row.position as {
+        if (row.entry === null) continue;
+        const p = row.entry as {
           partitionSequence: string;
           eventId: string;
           type: string;

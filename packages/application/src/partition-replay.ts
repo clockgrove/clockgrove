@@ -2,7 +2,12 @@ import { DomainValidationError, replayWorldEvents, type WorldState } from "@cloc
 
 import { decodeCanonicalNode } from "./canonical-node.js";
 import { WORLD_KERNEL_EVENT_TYPES } from "./event-registry.js";
-import type { PartitionScope, SequenceRange, StoredEvent } from "./journal-reader.js";
+import type {
+  JournalRangeReader,
+  PartitionScope,
+  SequenceRange,
+  StoredEvent,
+} from "./journal-reader.js";
 import { type RuntimeMetrics, recordMetric } from "./metrics.js";
 import { plainValue, worldStateHash, worldStateHashMatches } from "./partition-state.js";
 import type { RuntimeAuthorizationContext } from "./persistence.js";
@@ -27,7 +32,7 @@ export interface PhysicalReplayReader {
 
 /** Physical folds read verified events or position-only markers, never private content. */
 export interface PartitionReplayPorts {
-  readonly events: PhysicalReplayReader;
+  readonly events: JournalRangeReader;
   readonly birth: Pick<WorldProvisioningStore, "readBirth">;
   readonly decodeResource: DecodeResource;
   /**
@@ -36,6 +41,10 @@ export interface PartitionReplayPorts {
    */
   readonly metrics?: RuntimeMetrics;
 }
+
+export type PhysicalPartitionReplayPorts = Omit<PartitionReplayPorts, "events"> & {
+  readonly events: PhysicalReplayReader;
+};
 
 /** A verified state to replay from and the partition sequence it covers. */
 export interface ReplayStart {
@@ -77,7 +86,7 @@ export class ReplayIntegrityError extends Error {
 export async function replayBirth(
   authorization: RuntimeAuthorizationContext,
   scope: WorldPartitionScope,
-  ports: PartitionReplayPorts,
+  ports: PhysicalPartitionReplayPorts,
 ): Promise<ReplayStart> {
   const { birth, seedResources } = await ports.birth.readBirth({
     authorization,
@@ -105,7 +114,7 @@ export async function replayPartition(
   scope: WorldPartitionScope,
   start: ReplayStart,
   to: bigint,
-  ports: PartitionReplayPorts,
+  ports: PhysicalPartitionReplayPorts,
 ): Promise<PartitionReplayResult> {
   const partition = {
     tenantId: scope.tenantId,
@@ -185,7 +194,7 @@ export async function replayToSequence(
   scope: WorldPartitionScope,
   to: bigint,
   packContentHash: string,
-  ports: PartitionReplayPorts & PartitionSnapshotPorts,
+  ports: PhysicalPartitionReplayPorts & PartitionSnapshotPorts,
 ): Promise<PartitionReplayResult> {
   const latest = latestCompatible(
     await ports.snapshots.list(authorization, scope, to),
@@ -255,7 +264,7 @@ export async function verifyPartitionReplay(
   authorization: RuntimeAuthorizationContext,
   scope: WorldPartitionScope,
   mode: ReplayMode,
-  ports: PartitionReplayPorts & PartitionSnapshotPorts,
+  ports: PhysicalPartitionReplayPorts & PartitionSnapshotPorts,
   read?: CommittedPartitionState,
 ): Promise<PartitionReplayVerification> {
   const committed = read ?? (await ports.snapshots.readCommitted(authorization, scope));

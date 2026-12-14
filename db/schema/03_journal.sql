@@ -1741,7 +1741,7 @@ GRANT EXECUTE ON FUNCTION clockgrove.admit_preview_activity(text,text,text) TO c
 
 -- Rule replay crosses private positions, never private content (issue 965 owner decision).
 CREATE FUNCTION clockgrove.rule_replay_positions(t text, w text, tl text, p text, first_sequence bigint, last_sequence bigint)
-RETURNS TABLE(head text, position jsonb)
+RETURNS TABLE(head text, entry jsonb)
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
 BEGIN
   IF NOT clockgrove.has_runtime_context(t)

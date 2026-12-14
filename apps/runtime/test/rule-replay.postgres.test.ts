@@ -87,7 +87,7 @@ it.skipIf(parent)(
       };
       await owner.withSqlClient(async (client) => {
         const rows = await withClientTransaction(client, { authorization }, () =>
-          client.query("SELECT position FROM clockgrove.rule_replay_positions($1,$2,$3,$4,$5,$5)", [
+          client.query("SELECT entry FROM clockgrove.rule_replay_positions($1,$2,$3,$4,$5,$5)", [
             scope.tenantId,
             owner.scope.worldId,
             scope.timelineId,
@@ -97,7 +97,7 @@ it.skipIf(parent)(
         );
         expect(rows.rows).toEqual([
           {
-            position: {
+            entry: {
               partitionSequence: sequence,
               eventId: "private-marker",
               type: "RuntimeNoOpAccepted",

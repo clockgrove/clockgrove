@@ -2,8 +2,8 @@ import type { SpaceId, TimelineId } from "@clockgrove/contracts";
 import { physicalWorldState, type WorldState } from "@clockgrove/domain";
 
 import {
-  type PartitionReplayPorts,
   type PartitionReplayResult,
+  type PhysicalPartitionReplayPorts,
   type ReplayMode,
   type ReplayStart,
   replayBirth,
@@ -141,7 +141,7 @@ export function verifyForkManifest(
   return manifest;
 }
 
-export interface BranchReplayPorts extends PartitionReplayPorts, PartitionSnapshotPorts {
+export interface BranchReplayPorts extends PhysicalPartitionReplayPorts, PartitionSnapshotPorts {
   readonly snapshots: PartitionSnapshotStore & {
     listRecent(
       authorization: RuntimeAuthorizationContext,

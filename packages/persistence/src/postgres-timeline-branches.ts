@@ -1615,7 +1615,9 @@ export class PostgreSqlBranchTimelines {
     );
   }
 
-  private ports(authorization: RuntimeAuthorizationContext): BranchReplayPorts {
+  private ports(
+    authorization: RuntimeAuthorizationContext,
+  ): BranchReplayPorts & { readonly events: JournalRangeReader } {
     return {
       ...this.replayPorts,
       snapshots: new PostgreSqlSnapshotStore(this.client),
