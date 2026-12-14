@@ -86,7 +86,6 @@ it("installed tool argument arrays have exact harness grants and evidence reject
   }
 });
 
-
 it("long evidence paths keep socket temp paths short and host tools visible in Claude", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "cgq-"));
   const server = createServer();
