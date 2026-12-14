@@ -517,7 +517,11 @@ export class PostgreSqlGovernedDelivery implements GovernedDeliveryPort {
           channel: content.channel as DeliveryRequested["channelBinding"]["channel"],
           threadId: String(content.thread_id),
         },
-        reason: { kind: "event", id: activationId },
+        reason: (row.reason as { kind: string; promiseId?: string; eventId?: string }).promiseId
+          ? { kind: "promise", id: String((row.reason as { promiseId: string }).promiseId) }
+          : (row.reason as { kind: string }).kind === "subscription"
+            ? { kind: "subscription", id: String((row.reason as { eventId: string }).eventId) }
+            : { kind: "event", id: activationId },
         ...intent,
         contentArtifactId: String(content.content_artifact_id),
         privacyClass: "conversation",
@@ -561,8 +565,7 @@ export class PostgreSqlGovernedDelivery implements GovernedDeliveryPort {
         | undefined;
       if (
         candidate?.status === "delayed" &&
-        candidate.request.reason.kind === "event" &&
-        candidate.request.dedupeKey === `activation:${candidate.request.reason.id}`
+        candidate.request.dedupeKey.startsWith("activation:")
       ) {
         // Hold the same membership lock as the producer until dispatch commits.
         const authority = await this.client.query(

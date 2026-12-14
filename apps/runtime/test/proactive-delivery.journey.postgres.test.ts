@@ -1,12 +1,18 @@
+import { createHash } from "node:crypto";
+import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import {
   type ActivationAddress,
   CAPABILITY_REGISTRY,
   type ConversationParticipant,
+  decodeCanonicalNode,
 } from "@clockgrove/application";
 import {
   decodeBrowserScope,
   decodeConversationSession,
   decodeConversationTranscript,
+  decodeTalkReceipt,
 } from "@clockgrove/contracts";
 import { PostgreSqlGovernedDelivery } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
@@ -20,14 +26,38 @@ import {
 const FILE = "apps/runtime/test/proactive-delivery.journey.postgres.test.ts";
 it("delivers a canonical proactive reply once with snapshotted intent, consent and quiet-hour governance", async () => {
   if (!isNativeWorldOwnerChild()) {
-    await runNativeWorldOwnerProcess(FILE, "fixture/reference", {
-      prepare: async (fixture) => {
-        await truthOf(
-          fixture,
-        )(`UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-observe'),
-        privacy_ceiling='{"version":1,"allowedCategories":["public_scene","conversation"]}'`);
-      },
-    });
+    const root = await mkdtemp(path.join(tmpdir(), "promise-reminder-"));
+    const pack = path.join(root, "reference");
+    await cp(path.resolve("worlds/fixture/reference"), pack, { recursive: true });
+    const manifest = JSON.parse(await readFile(path.join(pack, "manifest.json"), "utf8"));
+    const policyPath = "policies/actor-commands.json";
+    const policyFile = path.join(pack, "resources", policyPath);
+    const policy = JSON.parse(await readFile(policyFile, "utf8"));
+    const commands = ["social.promise", "social.promise-keep"];
+    policy.commands.push(...commands);
+    const bytes = JSON.stringify(policy);
+    await writeFile(policyFile, bytes);
+    manifest.policies.find((p: { path: string }) => p.path === policyPath).sha256 = createHash(
+      "sha256",
+    )
+      .update(bytes)
+      .digest("hex");
+    manifest.capabilities
+      .find((c: { id: string }) => c.id === "fixture.speak")
+      .commands.push(...commands.map((type) => ({ type, version: 1 })));
+    await writeFile(path.join(pack, "manifest.json"), JSON.stringify(manifest));
+    try {
+      await runNativeWorldOwnerProcess(FILE, pack, {
+        prepare: async (fixture) => {
+          await truthOf(
+            fixture,
+          )(`UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-observe'),
+        privacy_ceiling='{"version":1,"allowedCategories":["public_scene","conversation","operator_evidence"]}'`);
+        },
+      });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
     return;
   }
   await withNativeWorldOwner(async (owner) => {
@@ -229,5 +259,184 @@ it("delivers a canonical proactive reply once with snapshotted intent, consent a
       ),
     ).rejects.toMatchObject({ code: "delivery_target_invalid" });
     expect(await owner.sql("SELECT count(*) FROM clockgrove.delivery_sink_receipts")).toBe("1");
+    await owner.sql(
+      "UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-command')",
+    );
+    const promise = decodeTalkReceipt(
+      await post("/v1/runtime/talk", {
+        ...owner.scope,
+        sessionId: session.sessionId,
+        messageId: "commitment",
+        text: 'fixture:use world.command {"type":"social.promise","recipientId":"fixture.companion","text":"Meet at the porch","deadline":"8641000000"}',
+      }),
+    ).command;
+    expect(promise).toMatchObject({ status: "committed" });
+    const promiseId = promise!.commandId!;
+    const reminder = (id: string, named = promiseId) =>
+      activationPost("configure", {
+        configuration: {
+          id,
+          sessionId: session.sessionId,
+          kind: "scheduled_intention",
+          nextWakeAt: Date.now() + 3600000,
+          intervalMs: null,
+          promiseId: named,
+          input: "Remember the pending promise",
+          priority: 1,
+          enabled: true,
+          compiledRoutine: "escalate",
+          delivery: { urgency: "normal", quietHoursBehavior: "delay" },
+        },
+        policy: { allowModel: true, modelBudget: 20 },
+      });
+    const remind = (id: string, root: string) =>
+      activationPost("wake", {
+        wake: {
+          configurationId: id,
+          causalRoot: root,
+          reason: { kind: "scheduled_intention", scheduleId: id },
+          evidence: "configured promise reminder",
+        },
+      });
+    const receipt = (id: string) =>
+      owner.sql(
+        `SELECT receipt::text FROM clockgrove.deliveries WHERE dedupe_key='activation:${id}'`,
+      );
+    await consent(false);
+    await reminder("note");
+    const rejected = await remind("note", "promise-off");
+    expect(JSON.parse(await receipt(String(rejected.activationId)))).toMatchObject({
+      status: "rejected",
+      reason: "consent_required",
+      request: { reason: { kind: "promise", id: promiseId } },
+    });
+    await consent(true, { startMinute: (minute + 1430) % 1440, endMinute: (minute + 10) % 1440 });
+    const quietPromise = await remind("note", "promise-quiet");
+    const delayed = JSON.parse(await receipt(String(quietPromise.activationId)));
+    expect(delayed).toMatchObject({
+      status: "delayed",
+      reason: "quiet_hours",
+      request: { reason: { kind: "promise", id: promiseId } },
+    });
+    const countBefore = await owner.sql("SELECT reserved_units FROM clockgrove.delivery_consent");
+    expect(
+      (
+        await owner.withSqlClient((c) =>
+          new PostgreSqlGovernedDelivery(c).requestActivation(
+            address,
+            String(quietPromise.activationId),
+          ),
+        )
+      )?.disposition,
+    ).toBe("deduplicated");
+    expect(await owner.sql("SELECT reserved_units FROM clockgrove.delivery_consent")).toBe(
+      countBefore,
+    );
+    await consent(true);
+    await agent({ op: "fault", phase: "hold:context_ready" });
+    const approving = remind("note", "promise-approved");
+    await expect
+      .poll(() =>
+        owner.sql(
+          "SELECT count(*) FROM clockgrove.conversation_turn_fibers WHERE phase='context_ready'",
+        ),
+      )
+      .toBe("1");
+    await reminder("note", "missing-promise");
+    await agent({ op: "fault", phase: null });
+    await agent({ op: "release" });
+    const approved = await approving;
+    expect(JSON.parse(await receipt(String(approved.activationId)))).toMatchObject({
+      status: "approved",
+      reason: "allowed",
+      sink: "fake",
+      request: { reason: { kind: "promise", id: promiseId } },
+    });
+    const causal = await post("/v1/runtime/causal-chain", { ...owner.scope, commandId: promiseId });
+    const inspected = decodeCanonicalNode(causal) as {
+      deliveries: {
+        status: string;
+        reason: string;
+        request: { reason: { kind: string; id: string } };
+      }[];
+    };
+    expect(
+      inspected.deliveries
+        .map((d) => [d.status, d.reason, d.request.reason.kind, d.request.reason.id])
+        .sort(),
+    ).toEqual(
+      [
+        ["approved", "allowed", "promise", promiseId],
+        ["delayed", "quiet_hours", "promise", promiseId],
+        ["rejected", "consent_required", "promise", promiseId],
+      ].sort(),
+    );
+    // The delay still needs the producer's authority, even though its reason is now promise.
+    await owner.sql(
+      "UPDATE clockgrove.world_memberships SET grants=array_remove(grants,'runtime:world-command')",
+    );
+    await expect(
+      owner.withSqlClient((c) =>
+        new PostgreSqlGovernedDelivery(c).resume(
+          participant,
+          { scope: address.scope, actorId, sessionId: String(quietPromise.sessionId) },
+          delayed.request.dedupeKey,
+        ),
+      ),
+    ).rejects.toMatchObject({ code: "delivery_target_invalid" });
+    await owner.sql(
+      "UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-command')",
+    );
+    expect(await remind("note", "promise-missing")).toMatchObject({
+      status: "noop",
+      outcome: "promise_not_pending",
+    });
+    await reminder("note");
+    await activationPost("configure", {
+      configuration: {
+        id: "alias",
+        sessionId: session.sessionId,
+        kind: "subscription",
+        nextWakeAt: null,
+        intervalMs: null,
+        eventType: "social.promised",
+        input: "A subscribed change",
+        priority: 1,
+        enabled: true,
+        compiledRoutine: "escalate",
+        delivery: { urgency: "normal", quietHoursBehavior: "delay" },
+      },
+      policy: { allowModel: true, modelBudget: 20 },
+    });
+    const subscribed = await activationPost("wake", {
+      wake: {
+        configurationId: "alias",
+        causalRoot: "subscribed-promise",
+        reason: { kind: "subscription", subscriptionId: "alias", eventId: `${promiseId}:event:0` },
+        evidence: "journal promise creation",
+      },
+    });
+    expect(JSON.parse(await receipt(String(subscribed.activationId)))).toMatchObject({
+      status: "approved",
+      request: { reason: { kind: "subscription", id: `${promiseId}:event:0` } },
+    });
+    const kept = decodeTalkReceipt(
+      await post("/v1/runtime/talk", {
+        ...owner.scope,
+        sessionId: session.sessionId,
+        messageId: "keep-commitment",
+        text: `fixture:use world.command ${JSON.stringify({ type: "social.promise-keep", promiseId })}`,
+      }),
+    ).command;
+    expect(kept).toMatchObject({ status: "committed" });
+    expect(await remind("note", "promise-stale")).toMatchObject({
+      status: "noop",
+      outcome: "promise_not_pending",
+    });
+    expect(
+      await owner.sql(
+        "SELECT count(*) FROM clockgrove.deliveries WHERE request->'reason'->>'kind'='promise'",
+      ),
+    ).toBe("3");
   });
 }, 240_000);

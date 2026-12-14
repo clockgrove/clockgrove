@@ -11,6 +11,8 @@ import type {
 import {
   CAPABILITY_REGISTRY,
   ConversationRefusedError,
+  decodeStoredPartitionDocument,
+  type EncodedPartitionState,
   encodeCanonicalNode,
   MAX_ACTOR_ACTIVATIONS,
   MAX_REVOKED_CAPABILITIES,
@@ -364,9 +366,39 @@ export class PostgreSqlActivations {
         `SELECT * FROM clockgrove.actor_activations WHERE ${KEY} AND status='pending' ORDER BY activation_id LIMIT 1`,
         values(a),
       );
+      let promisePending = true;
+      if (config.promiseId !== undefined) {
+        const projected = await this.client.query(
+          `SELECT revision,simulation_time,document_version,document,document_hash,state_hash
+           FROM clockgrove.partition_states WHERE tenant_id=$1 AND world_id=$2
+             AND timeline_id=$3 AND space_id=$4`,
+          [a.scope.tenantId, a.scope.worldId, a.scope.timelineId, a.scope.spaceId],
+        );
+        const stored = projected.rows[0] as Row | undefined;
+        if (!stored) promisePending = false;
+        else {
+          const { state: world } = decodeStoredPartitionDocument({
+            revision: BigInt(String(stored.revision)),
+            simulationTime: BigInt(String(stored.simulation_time)),
+            documentVersion: Number(stored.document_version),
+            document: stored.document as EncodedPartitionState["document"],
+            documentHash: String(stored.document_hash),
+            stateHash: String(stored.state_hash),
+          });
+          promisePending = (world.promises ?? []).some(
+            (p) =>
+              p.promiseId === config.promiseId &&
+              p.promisorId === a.actorId &&
+              world.simulationTime < p.deadline,
+          );
+        }
+      }
       let status: ActorActivation["status"] = "pending";
       let outcome = "admitted";
-      if (state === "deleted") {
+      if (!promisePending) {
+        status = "noop";
+        outcome = "promise_not_pending";
+      } else if (state === "deleted") {
         status = "noop";
         outcome = config.compiledRoutine === "noop" ? "compiled_noop" : "conversation_not_active";
       } else if (!config.enabled || (!row.allow_model && config.compiledRoutine !== "policy")) {
@@ -473,7 +505,11 @@ export class PostgreSqlActivations {
           id,
           a.participant.principalId,
           config.id,
-          JSON.stringify(wake.reason),
+          JSON.stringify(
+            wake.reason.kind === "scheduled_intention" && config.promiseId !== undefined
+              ? { ...wake.reason, promiseId: config.promiseId }
+              : wake.reason,
+          ),
           wake.evidence,
           sessionId,
           messageId,
@@ -907,6 +943,12 @@ function validateConfiguration(c: ActivationConfiguration): void {
     (c.nextWakeAt !== null && (!Number.isSafeInteger(c.nextWakeAt) || c.nextWakeAt < 0)) ||
     (c.intervalMs !== null && (!Number.isSafeInteger(c.intervalMs) || c.intervalMs < 60000)) ||
     (c.eventType !== undefined && (typeof c.eventType !== "string" || c.eventType.length > 256)) ||
+    (c.promiseId !== undefined &&
+      (c.kind !== "scheduled_intention" ||
+        c.delivery === undefined ||
+        typeof c.promiseId !== "string" ||
+        c.promiseId.length === 0 ||
+        new TextEncoder().encode(c.promiseId).length > 1024)) ||
     (c.need !== undefined &&
       (c.kind !== "threshold" || (c.need !== "hunger" && c.need !== "thirst"))) ||
     (c.condition !== undefined &&

@@ -29,6 +29,7 @@ import {
 import {
   type CommandId,
   ContractDecodeError,
+  type DeliveryReceipt,
   decodeBrowserScope,
   decodeCounterfactualWhy,
   decodeOpaqueId,
@@ -343,44 +344,70 @@ export class PostgreSqlCausalInspector {
     await this.authorize(input, context, INSPECT_GRANT, "operator_evidence");
     const authorization = worldAuthorization(context);
     return this.read<CausalEntryView>(input, authorization, async (reader, ports, options) => {
-      const cut = await this.branches?.readHistoryCut(reader, input.scope);
-      if (!cut || !this.branches) {
-        if ("scheduleId" in input) return inspectSchedule(reader, input, ports, options);
-        return "eventId" in input
-          ? inspectEvent(reader, input.eventId, ports, options)
-          : inspectCommand(reader, input.commandId, ports, options);
-      }
-      const loadLinked = async (id: CommandId) => {
-        try {
-          return await commandAtCut(
-            this.client,
-            reader,
-            ports,
-            input.scope,
-            { commandId: id },
-            cut,
-          );
-        } catch (error) {
-          if (error instanceof InspectedCommandNotFoundError) return undefined;
-          throw error;
+      const view = await (async () => {
+        const cut = await this.branches?.readHistoryCut(reader, input.scope);
+        if (!cut || !this.branches) {
+          if ("scheduleId" in input) return inspectSchedule(reader, input, ports, options);
+          return "eventId" in input
+            ? inspectEvent(reader, input.eventId, ports, options)
+            : inspectCommand(reader, input.commandId, ports, options);
         }
-      };
-      if ("scheduleId" in input) {
-        const schedule = await readBranchInspectionSchedule(
-          this.client,
-          this.branches,
-          reader,
-          input.scope,
-          input,
+        const loadLinked = async (id: CommandId) => {
+          try {
+            return await commandAtCut(
+              this.client,
+              reader,
+              ports,
+              input.scope,
+              { commandId: id },
+              cut,
+            );
+          } catch (error) {
+            if (error instanceof InspectedCommandNotFoundError) return undefined;
+            throw error;
+          }
+        };
+        if ("scheduleId" in input) {
+          const schedule = await readBranchInspectionSchedule(
+            this.client,
+            this.branches,
+            reader,
+            input.scope,
+            input,
+          );
+          if (!schedule) throw new InspectedScheduleNotFoundError(input.scheduleId);
+          return causalScheduleView(schedule, loadLinked);
+        }
+        const command = await commandAtCut(this.client, reader, ports, input.scope, input, cut);
+        if ("commandId" in input) return command;
+        const event = command.events.find((item) => item.eventId === input.eventId);
+        if (!event) throw new InspectedEventNotFoundError(input.eventId);
+        return causalEventView(event, command, loadLinked);
+      })();
+      if (!authorization.privacyCeiling.allowedCategories.includes("conversation")) return view;
+      const command = "receipt" in view ? view : view.entry === "event" ? view.command : undefined;
+      if (!command) return view;
+      const receipts = await withClientTransaction(this.client, { authorization }, async () => {
+        const rows = await this.client.query(
+          `SELECT receipt FROM clockgrove.deliveries
+         WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND space_id=$4
+           AND ((request->'reason'->>'kind'='promise' AND request->'reason'->>'id'=$5)
+             OR (request->'reason'->>'kind'='subscription' AND request->'reason'->>'id'=ANY($6::text[])))
+         ORDER BY dedupe_key LIMIT $7`,
+          [
+            authorization.tenantId,
+            input.scope.worldId,
+            input.scope.timelineId,
+            input.scope.spaceId,
+            command.receipt.commandId,
+            command.events.map((e) => e.eventId),
+            64, // Match the activation journal page bound (postgres-activations.ts).
+          ],
         );
-        if (!schedule) throw new InspectedScheduleNotFoundError(input.scheduleId);
-        return causalScheduleView(schedule, loadLinked);
-      }
-      const command = await commandAtCut(this.client, reader, ports, input.scope, input, cut);
-      if ("commandId" in input) return command;
-      const event = command.events.find((item) => item.eventId === input.eventId);
-      if (!event) throw new InspectedEventNotFoundError(input.eventId);
-      return causalEventView(event, command, loadLinked);
+        return rows.rows.map((row) => (row as { receipt: DeliveryReceipt }).receipt);
+      });
+      const enriched = { ...command, deliveries: receipts };
+      return "receipt" in view ? enriched : { ...view, command: enriched };
     });
   }
 

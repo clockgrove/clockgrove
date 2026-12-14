@@ -2,6 +2,7 @@ import type {
   AuthorityDecision,
   CommandId,
   CommandReceipt,
+  DeliveryReceipt,
   EventId,
   SpaceId,
   TimelineId,
@@ -53,6 +54,8 @@ export interface CausalCommandView {
   /** Rows the command scheduled or consumed; only under `public_scene`, the kernel state's class. */
   readonly schedules: readonly InspectedSchedule[];
   readonly dispatches: readonly InspectedDispatch[];
+  /** Recipient-visible operational policy decisions for contact caused by this command. */
+  readonly deliveries?: readonly DeliveryReceipt[];
   /** The state the command recorded at its last event; only under `public_scene`. */
   readonly projection?: ProjectionLink;
   readonly links: {
@@ -122,6 +125,7 @@ export const COMMAND_VIEW_EVIDENCE = Object.freeze({
   decisionTraces: "canonical",
   schedules: "canonical",
   dispatches: "operational",
+  deliveries: "operational",
   projection: "canonical",
   replay: "derived",
   links: "derived",

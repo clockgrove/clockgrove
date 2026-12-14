@@ -150,3 +150,22 @@ There is no CLI consent command.
 | `governed-delivery.journey.postgres.test.ts` | Delivery policy, budget, quiet hours, preview sink, replay. |
 | `proactive-delivery.journey.postgres.test.ts`, `delayed-delivery.journey.postgres.test.ts` | Proactive production and delayed recovery. |
 | `delivery-consent.journey.postgres.test.ts` | Authenticated consent. |
+
+
+## Promise reminders and contact causes
+
+An operator may configure a `scheduled_intention` with `promiseId`, a delivery intent and the
+existing `nextWakeAt`. That explicitly selected reminder time defines when the outstanding
+commitment needs attention; no automatic lead-time fraction is inferred. Admission checks the
+canonical promise is still pending, belongs to the addressed promisor, and precedes its simulation
+deadline. A missing, terminal or another actor's promise settles as `promise_not_pending` without
+a model turn or delivery. The promise ID is snapshotted in the admitted reason, so subsequent
+configuration edits cannot retarget an admitted reminder.
+
+Its `DeliveryRequested.reason` is `{kind:"promise",id:promiseId}`. Subscription contacts use
+`{kind:"subscription",id:eventId}`. Both retain the activation's dedupe key, reservation and
+all ordinary delivery checks, including current activation authority when delayed contact resumes.
+The operator causal inspector includes up to 64 matching delivery receipts (the existing activation
+journal page bound) as operational evidence on the creation command or subscribed event's command.
+These receipts expose the recorded cause and policy decision only to their recipient, through
+existing inspection authorization, conversation privacy and delivery row security.
