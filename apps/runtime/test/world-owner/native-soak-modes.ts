@@ -4,12 +4,17 @@ import {
   decodeCanonicalNode,
   encodeCanonicalNode,
   type RuntimeMetricPoint,
+  TRUSTED_ID_PREFIX,
 } from "@clockgrove/application";
 import {
   addResourceQuantityChanges,
   checkResourceQuantityConservation,
+  dispatchWorldDecision,
   emptyResourceQuantityChanges,
+  movementIdFor,
+  type ScheduledItem,
   sha256Hex,
+  type WorldScheduledPayload,
   type WorldSemanticEvent,
   worldResourceTotals,
 } from "@clockgrove/kernel";
@@ -124,7 +129,7 @@ export async function runNativeSoakModes(
     const changes = await nativeResourceChanges(owner, state, deadline);
     runs.push({
       name,
-      hash: await nativeSoakSemanticHash(state),
+      hash: await nativeSoakSemanticHash(state, await promotionScheduleIds(owner)),
       boundaries: ordered,
       state: encodeCanonicalNode(publicState(state)),
       invariant: encodeCanonicalNode(nativeReferenceInvariant(state, changes.totals)),
@@ -206,10 +211,91 @@ export async function settleNativeSoak(owner: NativeWorldOwner) {
   }
 }
 
-/** Command boundary plans differ in revision only, as in scenario.mjs and autonomous-parity.ts. */
-export async function nativeSoakSemanticHash(state: Parameters<typeof stateHash>[0]) {
+/**
+ * Command boundary plans differ in revision and in promotion-derived ids only. A promoted command's
+ * id hashes its rebased changeset, which carries the live head revision, so an entity a promotion
+ * creates gets a plan-dependent decision schedule id, and each movement its decisions start has a
+ * plan-dependent id. Those ids are replaced by the actor and decision time that started the
+ * movement; everything else, ordinary commands' movement ids included, is compared exactly.
+ */
+export async function nativeSoakSemanticHash(
+  state: Parameters<typeof stateHash>[0],
+  promotionSchedules: readonly string[],
+) {
+  return sha256Hex(canonicalBytes(withoutPromotionIds(state, promotionSchedules)));
+}
+
+/** The ids of the decision schedules promotion commands created, from their schedule rows. */
+export async function promotionScheduleIds(owner: NativeWorldOwner): Promise<string[]> {
+  const result = await owner.withSqlClient((client) =>
+    client.query(
+      `SELECT DISTINCT schedule_id FROM clockgrove.partition_schedules WHERE tenant_id=$1
+       AND timeline_id=$2 AND partition_id=$3 AND kind='world.decision'
+       AND starts_with(scheduled_by_command_id, $4) ORDER BY schedule_id`,
+      [
+        owner.scope.tenantId,
+        owner.scope.timelineId,
+        `${owner.world.birth.world.partitionId}:${owner.scope.spaceId}`,
+        `${TRUSTED_ID_PREFIX}promotion:`,
+      ],
+    ),
+  );
+  return (result.rows as { schedule_id: string }[]).map((row) => row.schedule_id);
+}
+
+/**
+ * The physical state without revision, each movement started by a decision of one of
+ * `promotionSchedules` renamed to the actor and the decision time that started it. A movement is
+ * traced exactly: its id is the one the kernel derives from that schedule's decision at its start.
+ */
+export function withoutPromotionIds(
+  state: Parameters<typeof stateHash>[0],
+  promotionSchedules: readonly string[],
+) {
   const { revision: _revision, ...physical } = publicState(state);
-  return sha256Hex(canonicalBytes(physical));
+  const renamed = new Map<string, string>();
+  for (const entity of physical.entities) {
+    const movement = entity.movement;
+    if (movement === undefined) continue;
+    const at = movement.segment.startTime;
+    for (const id of promotionSchedules) {
+      const item = {
+        id,
+        tenantId: state.tenantId,
+        worldId: state.worldId,
+        timelineId: state.timelineId,
+        ownerPartitionId: state.partitionId,
+        dueAt: at,
+        priority: 10,
+        tieBreakKey: entity.objectId,
+        kind: "world.decision",
+        payloadVersion: 1,
+        payload: { schemaVersion: 1, objectId: entity.objectId },
+        idempotencyKey: `${id}:${at}`,
+        catchUpClass: "exact",
+      } as unknown as ScheduledItem<WorldScheduledPayload>;
+      if (movementIdFor(dispatchWorldDecision(item).commandId) === movement.movementId)
+        renamed.set(movement.movementId, `promotion-decision:${entity.objectId}@${at}`);
+    }
+  }
+  const rename = (id: string) => renamed.get(id) ?? id;
+  return {
+    ...physical,
+    entities: physical.entities.map((entity) =>
+      entity.movement === undefined
+        ? entity
+        : {
+            ...entity,
+            movement: {
+              ...entity.movement,
+              movementId: rename(entity.movement.movementId),
+              ...(entity.movement.priorMovementId === undefined
+                ? {}
+                : { priorMovementId: rename(entity.movement.priorMovementId) }),
+            },
+          },
+    ),
+  };
 }
 
 /** Uses the same structural/resource equivalence for native mode and measured cuts. */

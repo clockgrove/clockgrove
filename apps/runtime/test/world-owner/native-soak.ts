@@ -34,6 +34,7 @@ import {
   nativeReferenceInvariant,
   nativeResourceChanges,
   nativeSoakSemanticHash,
+  promotionScheduleIds,
   runNativeSoakModes,
   settleNativeSoak,
 } from "./native-soak-modes.js";
@@ -362,7 +363,10 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
                 `${JSON.stringify({ report, routines, arrivals, restart, attempts: attempts.rows, equivalenceBasis: reference.basis, equivalenceInvariant: reference.invariant, equivalenceProvenance: reference.provenance, equivalenceDifferences: reference.differences, equivalence: reference.runs, controlledEquivalence: modes, continuousState: encodeCanonicalNode(publicState((await committed()).state)) }, null, 2)}\n`,
               );
               const finalHash = await cut();
-              const semanticHash = await nativeSoakSemanticHash((await committed()).state);
+              const semanticHash = await nativeSoakSemanticHash(
+                (await committed()).state,
+                await promotionScheduleIds(owner),
+              );
               assert.equal(reference.provenance.artifactHash, owner.world.artifact.contentHash);
               const measuredState = (await committed()).state;
               const measuredChanges = await nativeResourceChanges(owner, measuredState, deadline);
