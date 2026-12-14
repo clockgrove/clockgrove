@@ -38,8 +38,11 @@ function freezeDeclaration(value) {
 }
 
 /** Read the exact predeclared bytes: formatting changes also change the binding. */
-export async function readProductRubric(file = new URL("rubric.json", directory)) {
+export async function readProductRubric(file = new URL("rubric.json", directory), committedBytes) {
   const bytes = await readFile(file);
+  if (committedBytes !== undefined) {
+    assert(bytes.equals(committedBytes), "rubric differs from the candidate commit");
+  }
   const rubric = JSON.parse(bytes);
   assert.equal(rubric.formatVersion, 1, "invalid rubric version");
   assert.equal(rubric.items.length, 13, "rubric must cover all thirteen §16.2 items");

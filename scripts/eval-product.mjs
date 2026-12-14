@@ -11,7 +11,11 @@ const candidate = execFileSync("git", ["rev-parse", "HEAD"], {
   encoding: "utf8",
 }).trim();
 const output = path.join(root, ".qualification/product");
-const declaration = await readProductRubric();
+const committedRubric = execFileSync(
+  "git",
+  ["cat-file", "blob", `${candidate}:tests/evals/product/rubric.json`],
+  { cwd: root },
+);
 
 async function observe() {
   const scratch = await mkdtemp(path.join(tmpdir(), "clockgrove-product-"));
@@ -33,7 +37,17 @@ async function observe() {
 }
 
 assert.equal(process.argv.length, 2, "usage: pnpm eval:product");
-await recordProductReport(output, candidate, declaration, observe);
+await recordProductReport(
+  output,
+  candidate,
+  await readProductRubric(undefined, committedRubric),
+  observe,
+);
 // A second set of fresh worlds must reproduce the first report byte for byte.
-await recordProductReport(output, candidate, await readProductRubric(), observe);
+await recordProductReport(
+  output,
+  candidate,
+  await readProductRubric(undefined, committedRubric),
+  observe,
+);
 console.log(path.join(output, candidate, "report.json"));
