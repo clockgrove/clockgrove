@@ -18,7 +18,7 @@
 //   node scripts/ci/change-checks.mjs runtime-files <base> lists the runtime files a change selects
 //                                                          and the tier 1 and 2 files it edits
 import { spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { TEST_FILE, tierEntry, tierListDirectory } from "../test-tiers.mjs";
@@ -46,7 +46,12 @@ export function importClosure(directory, entries) {
   const pending = [...entries];
   while (pending.length) {
     const file = pending.pop();
-    if (seen.has(file) || !existsSync(path.join(directory, file))) continue;
+    // A URL may name a directory (a module's `new URL("../..", import.meta.url)` root): no import.
+    if (
+      seen.has(file) ||
+      !statSync(path.join(directory, file), { throwIfNoEntry: false })?.isFile()
+    )
+      continue;
     seen.add(file);
     for (const [, specifier, url] of readFileSync(path.join(directory, file), "utf8").matchAll(
       relativeImport,
