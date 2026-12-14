@@ -100,6 +100,7 @@ if (automatic) {
   const { config: development } = await readWorldEnvironment(
     await readWorld(fileURLToPath(new URL("../../worlds/fixture", import.meta.url))),
     "development",
+    { validate: false },
   );
   if (missingRoutingMetadata(development).length) {
     console.log("development is not configured; no deployment selected");

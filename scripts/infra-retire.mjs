@@ -1,5 +1,6 @@
 // `pnpm infra:retire <environment> <commit> --world <dir> [--delete]`: retires the deployment a
-// world's hosted environment got from <commit>, the runbook's "Moving a deployment to the Clockgrove names" steps 1 to 5
+// world's hosted environment got from <commit>, a commit of the world's repository (for a world
+// inside the Clockgrove checkout, such as worlds/fixture, a Clockgrove commit), the runbook's "Moving a deployment to the Clockgrove names" steps 1 to 5
 // (docs/runbooks/infrastructure.md). Runs in the environment's GitHub job (.github/workflows/retire.yml)
 // with CLOUDFLARE_API_TOKEN, NEON_API_KEY, the INFRA_STATE_* settings, GITHUB_TOKEN and
 // GITHUB_REPOSITORY. Without --delete it is a dry run: it lists everything it would delete and
@@ -27,22 +28,46 @@ import { assertRoutingMetadata } from "./ci/routing-metadata.mjs";
 import { describeLock, isBackupKey, readLock, stateKeys, stateStore } from "./ci/state-store.mjs";
 import { ownedSubprocess } from "./lib/subprocess.mjs";
 import { withProviderIpc } from "./provider-ipc.mjs";
-import { readWorld, readWorldEnvironment, worldEnvironments } from "./world/repository.mjs";
+import {
+  parseJsonFile,
+  readWorld,
+  readWorldEnvironment,
+  worldEnvironments,
+} from "./world/repository.mjs";
 
 const usage = "infra:retire <environment> <40-character commit> --world <dir> [--delete]";
 // Release runs in these states may still deploy (GitHub's run statuses that are not completed).
 const liveRunStatuses = ["queued", "waiting", "requested", "pending", "in_progress"];
 const requestTimeout = () => AbortSignal.timeout(30_000);
 
-// The commit's infra/ and the world's deploy/ in a new temporary directory, from the repository's
-// object store.
-function extractInfra(repository, commit, deploy, directory) {
-  const tar = execFileSync(
-    "git",
-    ["-C", repository, "archive", "--format=tar", commit, "infra", deploy],
-    { maxBuffer: 64 * 1024 * 1024 },
-  );
+// The paths at a commit of a repository, extracted into a new temporary directory from its object
+// store.
+function extract(repository, commit, paths, directory) {
+  const tar = execFileSync("git", ["-C", repository, "archive", "--format=tar", commit, ...paths], {
+    maxBuffer: 64 * 1024 * 1024,
+  });
   execFileSync("tar", ["-x", "-C", directory], { input: tar });
+}
+
+// The Clockgrove commit the world's commit pinned: its CLOCKGROVE_COMMIT then, or, for a world kept
+// in the Clockgrove checkout itself, the commit.
+function pinnedClockgrove(worldRepository, commit, prefix, inCheckout) {
+  let pin;
+  try {
+    pin = execFileSync(
+      "git",
+      ["-C", worldRepository, "show", `${commit}:${prefix}CLOCKGROVE_COMMIT`],
+      { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
+    ).replace(/\n$/u, "");
+  } catch {
+    assert(
+      inCheckout,
+      `commit ${commit} of the world's repository has no ${prefix}CLOCKGROVE_COMMIT`,
+    );
+    return commit;
+  }
+  assert(/^[0-9a-f]{40}$/u.test(pin), `commit ${commit} pins no 40-character Clockgrove commit`);
+  return pin;
 }
 
 // Every name the commit gave the environment: its manifest's resource names (but the metrics
@@ -222,7 +247,8 @@ async function step(run, label, executable, args, options) {
 
 // Retires what `commit` deployed to the world's `target`. Returns the report's lines; throws on a
 // refusal. `world` comes from readWorld; `request` (fetch), `run` (a subprocess) and `repository`
-// are replaced only by the test.
+// (the Clockgrove checkout) and `worldRepository` (the world's own repository) are replaced only by
+// the test.
 export async function retire(target, commit, options = {}) {
   const {
     world,
@@ -233,6 +259,8 @@ export async function retire(target, commit, options = {}) {
     repository = root,
     log = (line) => console.log(line),
   } = options;
+  const relative = world ? path.relative(root, world.directory) : "";
+  const inCheckout = !relative.startsWith("..") && !path.isAbsolute(relative);
   assert(world, usage);
   assert(
     (await worldEnvironments(world)).includes(target),
@@ -248,12 +276,27 @@ export async function retire(target, commit, options = {}) {
     encoding: "utf8",
   }).trim();
   const deploy = `${prefix}deploy`;
+  // The commit's deploy/ comes from the world's repository, and infra/ from the Clockgrove commit
+  // that commit pinned.
+  const worldRepository =
+    options.worldRepository ??
+    (inCheckout
+      ? repository
+      : execFileSync("git", ["-C", world.directory, "rev-parse", "--show-toplevel"], {
+          encoding: "utf8",
+        }).trim());
   const temporary = await mkdtemp(path.join(os.tmpdir(), `clockgrove-retire-${target}-`));
   try {
     try {
-      extractInfra(repository, commit, deploy, temporary);
+      extract(worldRepository, commit, [deploy], temporary);
     } catch {
-      assert.fail(`commit ${commit} or its infra/ and ${deploy}/ are not in this checkout`);
+      assert.fail(`commit ${commit} or its ${deploy}/ is not in the world's repository`);
+    }
+    const clockgrove = pinnedClockgrove(worldRepository, commit, prefix, inCheckout);
+    try {
+      extract(repository, clockgrove, ["infra"], temporary);
+    } catch {
+      assert.fail(`Clockgrove commit ${clockgrove} or its infra/ is not in this checkout`);
     }
     const infra = path.join(temporary, "infra");
     const read = async (file) => {
@@ -261,9 +304,12 @@ export async function retire(target, commit, options = {}) {
       return readFile(path.join(temporary, file), "utf8");
     };
     const oldConfig = await read(`${prefix}${files.config}`);
-    const old = JSON.parse(oldConfig);
+    const old = parseJsonFile(oldConfig, `${commit}:${prefix}${files.config}`);
     const wranglerFile = path.join(temporary, `${prefix}${files.wrangler}`);
-    const wrangler = JSON.parse(await read(`${prefix}${files.wrangler}`));
+    const wrangler = parseJsonFile(
+      await read(`${prefix}${files.wrangler}`),
+      `${commit}:${prefix}${files.wrangler}`,
+    );
     const mainTf = await read("infra/opentofu/main.tf");
     await mkdir(path.join(infra, "environments"), { recursive: true });
     await writeFile(path.join(infra, `environments/${target}.json`), oldConfig);

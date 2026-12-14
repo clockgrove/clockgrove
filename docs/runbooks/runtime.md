@@ -675,7 +675,7 @@ Server logs use `RuntimeLogger` (`packages/application/src/logging.ts`).
 `console.error`/`warn`/`log`. [Workers Logs](https://developers.cloudflare.com/workers/observability/logs/workers-logs/)
 indexes it; Logpush exports it in `workers_trace_events` `Logs`. Tests use `InMemoryRuntimeLogger`.
 `releaseRuntimeLogger` stamps `codeVersion` (currently `wave0`) and `environment` from
-`PROVIDER_ENVIRONMENT` (`local`, `ci`, `development`, `staging`, otherwise `unconfigured`).
+`PROVIDER_ENVIRONMENT` (`local`, `ci` or a world environment, else `unconfigured`).
 
 Records contain `{ schemaVersion, level, event, timestamp, codeVersion, environment }` and only these
 known fields:

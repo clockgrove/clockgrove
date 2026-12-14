@@ -4,10 +4,16 @@
 // applied. A pin to another Clockgrove commit is refused before any build.
 
 import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, expect, it } from "vitest";
+import {
+  checkSeedGenesis,
+  checkValidateAndBuild,
+} from "../../packages/simulator/test/conformance/checks.ts";
+import { loadPack } from "../../packages/simulator/test/conformance/pack-source.ts";
 import { root } from "../../scripts/ci/evidence.mjs";
 
 const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
@@ -87,13 +93,58 @@ const secrets = {
   ].map(([secret, consumer]) => ({ name: secret, consumer })),
 };
 
+// A world pack written by hand for this test, nothing from this checkout's worlds/: one clock
+// policy, one named random stream and no actors. The SDK validates and builds it, and its seed
+// projection is the recorded one (the first test).
+const clockPolicy =
+  '{"decisionIntervalMs":{"$bigint":"60000"},"epoch":{"$bigint":"0"},"simulationMillisecondsPerWallMillisecond":1,"type":"clockgrove.clock-policy","wallEpoch":"2026-06-01T00:00:00.000Z"}';
+const scratchManifest = {
+  schemaVersion: 2,
+  id: "scratch.harbour",
+  version: "0.4.0",
+  engineCompatibility: ">=1.0.0 <2.0.0",
+  dependencies: [],
+  components: [],
+  archetypes: [],
+  traits: [],
+  spaces: [],
+  actors: [],
+  rules: [],
+  capabilities: [],
+  policies: [
+    {
+      id: "harbour.clock",
+      path: "policies/clock.json",
+      sha256: createHash("sha256").update(clockPolicy).digest("hex"),
+      version: 1,
+    },
+  ],
+  cognitiveSeeds: [],
+  assets: [],
+  randomStreams: [
+    {
+      algorithm: "pure-rand@8.4.2/xoroshiro128plus",
+      algorithmVersion: 1,
+      draws: 0,
+      name: "tide",
+      seed: "harbour-tide",
+      state: [-1, 5, -6, 7],
+    },
+  ],
+  seedCommands: [],
+  migrations: [],
+  expectedSeedProjectionHash: "6e72d96a971ec05700c4f1d64d6c4dc06328d69cd0a983eb474288204be133d8",
+};
+
 async function scratchWorld(pin) {
   const dir = await mkdtemp(path.join(os.tmpdir(), "clockgrove-scratch-world-"));
   temporaries.push(dir);
   await mkdir(path.join(dir, "deploy/environments"), { recursive: true });
   await mkdir(path.join(dir, "deploy/wrangler"), { recursive: true });
   const write = (file, value) => writeFile(path.join(dir, file), `${JSON.stringify(value)}\n`);
-  await write("manifest.json", { id: "scratch.harbour", version: "0.4.0" });
+  await mkdir(path.join(dir, "resources/policies"), { recursive: true });
+  await writeFile(path.join(dir, "resources/policies/clock.json"), clockPolicy);
+  await write("manifest.json", scratchManifest);
   await writeFile(path.join(dir, "CLOCKGROVE_COMMIT"), `${pin}\n`);
   await write("deploy/environments/production.json", production);
   await write("deploy/environments/production.secrets.json", secrets);
@@ -116,6 +167,11 @@ function expectPlanned(result, expected) {
   expect(report.plan.resources).toBe(0);
   expect(report.plan.pending).toEqual([]);
 }
+
+it("starts from a scratch world pack the SDK validates, builds and seeds as recorded", async () => {
+  const pack = await loadPack(await scratchWorld(head));
+  await checkSeedGenesis(pack, await checkValidateAndBuild(pack));
+}, 120_000);
 
 it("plans a world repository outside the checkout through the deploy path", async () => {
   const result = worldDeploy("--world", await scratchWorld(head), "--environment", "production");

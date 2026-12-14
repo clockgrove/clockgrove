@@ -239,10 +239,10 @@ function fakeWorld() {
   return world;
 }
 
-const retireWith = (world, commit, remove) => {
+const retireWith = (world, commit, remove, deployed = fixtureWorld) => {
   const lines = [];
   const run = retire("staging", commit, {
-    world: fixtureWorld,
+    world: deployed,
     remove,
     env,
     request: world.fetch,
@@ -274,6 +274,57 @@ it("lists everything a dry run would delete and deletes nothing", async () => {
   expect(world.changes).toEqual([]);
   expect(world.lifted).toBe("clockgrove-staging-state");
   expect(world.tofu.size).toBe(8);
+});
+
+// A world repository outside the checkout: its commit holds the old deploy/ inputs and pins the
+// Clockgrove commit whose infra/ deployed them; its working tree holds today's inputs.
+it("retires an external world's commit from its own repository and its Clockgrove pin", async () => {
+  const external = await mkdtemp(path.join(os.tmpdir(), "clockgrove-retire-world-"));
+  try {
+    const git = (...args) =>
+      execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.org", ...args], {
+        cwd: external,
+        encoding: "utf8",
+      }).trim();
+    git("init", "-q");
+    for (const directory of ["deploy/environments", "deploy/wrangler"])
+      await mkdir(path.join(external, directory), { recursive: true });
+    const files = [
+      "deploy/environments/staging.json",
+      "deploy/environments/staging.secrets.json",
+      "deploy/wrangler/staging.json",
+    ];
+    const at = (file) => path.join(external, file);
+    // The old names as the test repository's old commit holds them; the secret declaration is today's.
+    for (const file of files)
+      await writeFile(
+        at(file),
+        file.endsWith(".secrets.json")
+          ? await readFile(path.join(root, "worlds/fixture", file))
+          : execFileSync("git", ["show", `${oldCommit}:worlds/fixture/${file}`], {
+              cwd: repository,
+            }),
+      );
+    await writeFile(at("CLOCKGROVE_COMMIT"), `${oldCommit}\n`);
+    git("add", ".");
+    git("commit", "-qm", "deployed");
+    const worldCommit = git("rev-parse", "HEAD");
+    for (const file of files)
+      await writeFile(at(file), await readFile(path.join(root, "worlds/fixture", file), "utf8"));
+    const world = fakeWorld();
+    const lines = await retireWith(world, worldCommit, false, {
+      directory: external,
+      id: "scratch.harbour",
+    });
+    expect(lines.at(-1)).toBe(
+      "dry run: nothing deleted; dispatch again with dry_run off to delete the above",
+    );
+    expect(lines).toContain("Worker: rw-staging-runtime");
+    expect(world.tofu.size).toBe(8);
+    expect(world.changes).toEqual([]);
+  } finally {
+    await rm(external, { recursive: true, force: true });
+  }
 });
 
 it("deletes in the runbook's order and leaves no old name", async () => {

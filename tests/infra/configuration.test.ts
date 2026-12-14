@@ -1,10 +1,15 @@
 import { spawnSync } from "node:child_process";
-import { chmod, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, cp, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { deploymentSurface, readJson, verifyWrangler } from "../../infra/check-configuration.mjs";
+import {
+  checkInfrastructure,
+  deploymentSurface,
+  readJson,
+  verifyWrangler,
+} from "../../infra/check-configuration.mjs";
 import { environmentSchema } from "../../infra/environment-schema.ts";
 import {
   applyStage,
@@ -48,6 +53,7 @@ import {
   roleCheckFailures,
 } from "../../scripts/database/deployment-roles.mjs";
 import { restore } from "../../scripts/infra-state.mjs";
+import { readWorld, readWorldEnvironment } from "../../scripts/world/repository.mjs";
 
 // infra:validate proves the committed manifests pass; these prove the validator still refuses drift.
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -72,6 +78,80 @@ describe("canonical environment CLI", () => {
     const result = plan("staging");
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("needs --world");
+  });
+});
+
+describe("world repository", () => {
+  const scratch: string[] = [];
+  afterAll(() => Promise.all(scratch.map((dir) => rm(dir, { recursive: true, force: true }))));
+  // A world outside the checkout holding the fixture world's staging inputs, pinned to HEAD.
+  async function externalWorld() {
+    const dir = await mkdtemp(path.join(tmpdir(), "clockgrove-world-"));
+    scratch.push(dir);
+    await cp(path.join(root, "worlds/fixture/deploy"), path.join(dir, "deploy"), {
+      recursive: true,
+      filter: (source) => !/development/u.test(path.basename(source)),
+    });
+    const wrangler = path.join(dir, "deploy/wrangler/staging.json");
+    const { main: _main, ...config } = JSON.parse(await readFile(wrangler, "utf8"));
+    await writeFile(wrangler, JSON.stringify(config));
+    await writeFile(
+      path.join(dir, "manifest.json"),
+      JSON.stringify({ id: "x.y", version: "1.0.0" }),
+    );
+    const head = spawnSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" });
+    await writeFile(path.join(dir, "CLOCKGROVE_COMMIT"), head.stdout);
+    return dir;
+  }
+
+  it("loads only Node built-ins where the release workflow selects and admits, with no install", async () => {
+    // Every module select-candidate.mjs loads statically, followed through relative imports.
+    const seen = new Set<string>();
+    const bare: string[] = [];
+    const visit = async (file: string) => {
+      if (seen.has(file)) return;
+      seen.add(file);
+      const source = await readFile(file, "utf8");
+      for (const [, specifier] of source.matchAll(
+        /^(?:import|export)\b[^;]*?\bfrom\s+"([^"]+)"/gmu,
+      ))
+        if (specifier.startsWith(".")) await visit(path.resolve(path.dirname(file), specifier));
+        else if (!specifier.startsWith("node:"))
+          bare.push(`${path.relative(root, file)}: ${specifier}`);
+    };
+    await visit(path.join(root, "scripts/ci/select-candidate.mjs"));
+    expect(seen).toContain(path.join(root, "scripts/world/repository.mjs"));
+    expect(bare).toEqual([]);
+  });
+
+  it("validates the selected world's inputs, not the fixture world's", async () => {
+    const dir = await externalWorld();
+    await expect(checkInfrastructure(root, dir)).resolves.toBeUndefined();
+    const file = path.join(dir, "deploy/environments/staging.json");
+    const config = JSON.parse(await readFile(file, "utf8"));
+    await writeFile(file, JSON.stringify({ ...config, unreviewed: true }));
+    await expect(checkInfrastructure(root, dir)).rejects.toThrow(/unreviewed/u);
+  }, 60_000);
+
+  it("names a malformed world file and where it stopped, never its contents", async () => {
+    const dir = await externalWorld();
+    // A secret-shaped value, assembled so the repository's secret scan never meets it in source.
+    const value = ["sk", "live", "pastedSecretValue123"].join("_");
+    await writeFile(path.join(dir, "deploy/environments/staging.json"), `{"key": ${value}}`);
+    const world = await readWorld(dir);
+    const failure = await readWorldEnvironment(world, "staging").catch((error: Error) => error);
+    expect(failure).toBeInstanceOf(Error);
+    expect((failure as Error).message).toMatch(
+      /^deploy\/environments\/staging\.json is not valid JSON; its contents are withheld$/u,
+    );
+    expect((failure as Error).message).not.toContain("pastedSecretValue");
+    // Where the parser names a place, the diagnostic keeps it.
+    await writeFile(path.join(dir, "manifest.json"), `{"id": "${value}" 1}`);
+    const manifest = await readWorld(dir).catch((error: Error) => error);
+    expect((manifest as Error).message).toMatch(
+      /manifest\.json is not valid JSON at position 38 \(line 1 column 39\); its contents are withheld$/u,
+    );
+    expect((manifest as Error).message).not.toContain("pastedSecretValue");
   });
 });
 
@@ -121,7 +201,8 @@ describe("infrastructure validator", () => {
       false,
       false,
     ]);
-    // Staging declares a test owner of a shared-key test issuer; the other environments need none.
+    // The fixture world's staging, Clockgrove's validation deployment, declares a test owner of a
+    // shared-key test issuer; another world's staging, like every other environment, needs none.
     for (const file of [
       "infra/environments/local.json",
       "infra/environments/ci.json",
@@ -133,11 +214,15 @@ describe("infrastructure validator", () => {
         true,
       ]);
     const staging = await readJson(root, hosted("staging"));
-    const { testOwner: _, ...withoutOwner } = staging.authentication;
+    const { testOwner, ...withoutOwner } = staging.authentication;
+    expect(
+      staging.authentication.trustedIssuers.some(
+        ({ kind, issuer }: { kind: string; issuer: string }) =>
+          kind === "shared-key" && issuer === testOwner?.issuer,
+      ),
+    ).toBe(true);
     for (const authentication of [{ ...withoutOwner, trustedIssuers: [] }, withoutOwner])
-      expect(() => environmentSchema.parse({ ...staging, authentication })).toThrow(
-        /staging declares a test owner of a shared-key test issuer/u,
-      );
+      expect(environmentSchema.safeParse({ ...staging, authentication }).success).toBe(true);
     const origins = (clientOrigins: unknown[]) =>
       environmentSchema.safeParse({
         ...base,

@@ -21,7 +21,16 @@ function run(command, args, options = {}) {
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(`${command} failed (${result.status})`);
 }
-await checkInfrastructure(root);
+// `pnpm infra:validate [--world <dir>]`: the world whose hosted environments are validated beside
+// Clockgrove's local and ci; by default the fixture world, Clockgrove's own.
+const args = process.argv.slice(2);
+const at = args.indexOf("--world");
+assert(
+  args.length === 0 || (at === 0 && args.length === 2),
+  "usage: pnpm infra:validate [--world <dir>]",
+);
+const worldDirectory = at === 0 ? path.resolve(args[1]) : path.join(root, "worlds/fixture");
+await checkInfrastructure(root, worldDirectory);
 run(path.join(root, "node_modules/.bin/tsc"), ["--project", "infra/tsconfig.json"]);
 run(path.join(root, "node_modules/.bin/vitest"), [
   "run",
@@ -30,8 +39,7 @@ run(path.join(root, "node_modules/.bin/vitest"), [
   "--project",
   "infra",
 ]);
-// The fixture world is the one world this checkout validates its hosted environments against.
-const world = await readWorld(path.join(root, "worlds/fixture"));
+const world = await readWorld(worldDirectory);
 const hosted = await Promise.all(
   (await worldEnvironments(world)).map((name) => readWorldEnvironment(world, name)),
 );

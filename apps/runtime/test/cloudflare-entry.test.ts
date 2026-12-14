@@ -202,6 +202,15 @@ it("accepts the test issuer's token in the staging Worker configuration the depl
 
   const staging = composedProvider(env);
   expect(staging).not.toBe(refusingAuthenticationProvider);
+  // A world names its own environments: its production composes as staging does; a malformed name
+  // leaves no identity links, so every token is refused.
+  expect(composedProvider({ ...env, PROVIDER_ENVIRONMENT: "production" })).not.toBe(
+    refusingAuthenticationProvider,
+  );
+  for (const name of ["Production", "", "production!"])
+    expect(composedProvider({ ...env, PROVIDER_ENVIRONMENT: name })).toBe(
+      refusingAuthenticationProvider,
+    );
   const verify = staging?.verifyToken?.bind(staging);
   if (verify === undefined) throw new Error("the composed provider verifies no token");
   const issuer = trustedIssuers.find((t: { issuer: string }) => t.issuer === testOwner.issuer);

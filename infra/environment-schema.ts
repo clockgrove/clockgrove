@@ -130,12 +130,9 @@ export const environmentSchema = z
   .superRefine((manifest, context) => {
     if (manifest.authentication.providerEnvironment !== manifest.environment)
       context.addIssue({ code: "custom", message: "authentication environment mismatch" });
+    // A test owner is optional for every world; the fixture world's staging, Clockgrove's validation
+    // deployment, declares one (tests/infra/configuration.test.ts).
     const testOwner = manifest.authentication.testOwner;
-    if (manifest.environment === "staging" && testOwner === undefined)
-      context.addIssue({
-        code: "custom",
-        message: "staging declares a test owner of a shared-key test issuer",
-      });
     if (
       testOwner !== undefined &&
       !manifest.authentication.trustedIssuers.some(

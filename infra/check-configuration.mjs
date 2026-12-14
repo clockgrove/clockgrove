@@ -172,7 +172,9 @@ export const requiredSecrets = Object.fromEntries([
   ["ARTIFACT_KEYRING", "runtime/artifact-encryption"],
 ]);
 
-export async function checkInfrastructure(root) {
+// Checks Clockgrove's no-account environments and every environment of one world (by default the
+// fixture world, Clockgrove's own).
+export async function checkInfrastructure(root, worldDirectory = path.join(root, "worlds/fixture")) {
   const surface = deploymentSurface(
     await readFile(path.join(root, "apps/runtime/src/cloudflare-entry.ts"), "utf8"),
   );
@@ -183,8 +185,8 @@ export async function checkInfrastructure(root) {
     "ARTIFACT_KEYRING",
   ]);
   const allQueues = [];
-  // Clockgrove's own no-account environments, then every environment of the fixture world.
-  const world = await readWorld(path.join(root, "worlds/fixture"));
+  // Clockgrove's own no-account environments, then every environment of the world.
+  const world = await readWorld(worldDirectory);
   const declared = [
     ...reservedEnvironments.map((environment) => ({
       environment,
@@ -205,7 +207,15 @@ export async function checkInfrastructure(root) {
         root,
         path.join(world.directory, `deploy/wrangler/${environment}.json`),
       ),
-      read: () => readWorldEnvironment(world, environment),
+      // A world outside the checkout cannot point at Clockgrove's entry; the deploy and
+      // infra:validate set `main` to it, so a file that names none is checked as if it did.
+      read: async () => {
+        const read = await readWorldEnvironment(world, environment);
+        if (read.wrangler.main !== undefined) return read;
+        const entry = path.join(root, "apps/runtime/src/cloudflare-entry.ts");
+        const directory = path.join(world.directory, "deploy/wrangler");
+        return { ...read, wrangler: { ...read.wrangler, main: path.relative(directory, entry) } };
+      },
     })),
   ];
   for (const { environment, configPath, read } of declared) {

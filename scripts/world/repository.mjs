@@ -1,8 +1,12 @@
 import { execFileSync } from "node:child_process";
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
-import { environmentSchema, secretSchema } from "../../infra/environment-schema.ts";
-import { root } from "../ci/evidence.mjs";
+import { fileURLToPath } from "node:url";
+
+// Node built-ins only at load: the release workflow's admission and selection steps import this
+// module on a fresh checkout with no dependencies installed. The Zod schema is loaded only to
+// validate an environment.
+const root = path.resolve(fileURLToPath(new URL("../..", import.meta.url)));
 
 // Clockgrove's no-account modes; their files stay in infra/environments/, never in a world.
 export const reservedEnvironments = ["local", "ci"];
@@ -14,9 +18,23 @@ const head = () =>
 
 const absent = (error) => error?.code === "ENOENT";
 
+// JSON.parse's own error quotes the input; a world file may hold a secret pasted by mistake, so the
+// diagnostic names only the file and the place it stopped.
+export function parseJsonFile(text, file) {
+  try {
+    return JSON.parse(text);
+  } catch (error) {
+    const where = /position \d+(?: \(line \d+ column \d+\))?/u.exec(error?.message ?? "")?.[0];
+    throw new Error(
+      `${file} is not valid JSON${where ? ` at ${where}` : ""}; its contents are withheld`,
+    );
+  }
+}
+
 export async function readWorld(directory) {
   const absolute = path.resolve(directory);
-  const manifest = JSON.parse(await readFile(path.join(absolute, "manifest.json"), "utf8"));
+  const manifestFile = path.join(absolute, "manifest.json");
+  const manifest = parseJsonFile(await readFile(manifestFile, "utf8"), manifestFile);
   if (typeof manifest.id !== "string" || typeof manifest.version !== "string")
     throw new Error(`${absolute}: manifest.json names no world id and version`);
   let pin;
@@ -47,7 +65,9 @@ export async function readWorld(directory) {
   };
 }
 
-export async function readWorldEnvironment(world, name) {
+// The world's environment, its configuration and secret declaration validated by the schema;
+// `validate: false` reads the files as they are, with no dependency loaded.
+export async function readWorldEnvironment(world, name, { validate = true } = {}) {
   if (reservedEnvironments.includes(name))
     throw new Error(`${world.id}: ${name} is Clockgrove's environment, not a world's`);
   if (typeof name !== "string" || !environmentName.test(name))
@@ -59,14 +79,19 @@ export async function readWorldEnvironment(world, name) {
   };
   const read = async (file) => {
     try {
-      return JSON.parse(await readFile(path.join(world.directory, file), "utf8"));
+      return parseJsonFile(await readFile(path.join(world.directory, file), "utf8"), file);
     } catch (error) {
       if (absent(error)) throw new Error(`${world.id}: no ${name} environment (${file})`);
       throw error;
     }
   };
-  const config = environmentSchema.parse(await read(files.config));
-  const secrets = secretSchema.parse(await read(files.secrets));
+  const schema = validate ? await import("../../infra/environment-schema.ts") : undefined;
+  const config = schema
+    ? schema.environmentSchema.parse(await read(files.config))
+    : await read(files.config);
+  const secrets = schema
+    ? schema.secretSchema.parse(await read(files.secrets))
+    : await read(files.secrets);
   const wrangler = await read(files.wrangler);
   if (config.environment !== name || secrets.environment !== name)
     throw new Error(
