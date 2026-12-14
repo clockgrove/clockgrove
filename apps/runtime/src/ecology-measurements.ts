@@ -1,11 +1,14 @@
 import {
   JOURNAL_EVENT_REGISTRY,
   JournalRangeReader,
+  JournalReadIntegrityError,
   type RuntimeAuthorizationContext,
+  replayPartition,
   replayToSequence,
+  type StoredEvent,
   type WorldPartitionScope,
 } from "@clockgrove/application";
-import { shelterMatches } from "@clockgrove/domain";
+import { shelterMatches, type WorldState } from "@clockgrove/domain";
 import {
   PostgreSqlArtifactStore,
   type PostgreSqlClient,
@@ -40,6 +43,26 @@ function safeCount(value: bigint): number {
   return number;
 }
 
+/**
+ * A partition cut a read verified: the replayed state at `throughSequence` and the event there. A
+ * later read that names it validates and replays only the events after it, chained to that event.
+ */
+export interface VerifiedEcologyCut {
+  readonly scope: WorldPartitionScope;
+  /** The reader's tenant, principal and privacy ceiling: another reader cannot reuse the cut. */
+  readonly reader: string;
+  readonly packHash: string;
+  readonly throughSequence: bigint;
+  /** The verified event at `throughSequence`; absent for the empty cut. */
+  readonly anchor?: { readonly eventId: string; readonly payloadHash: string };
+  readonly state: WorldState;
+}
+
+export interface EcologyCutRead {
+  readonly measurements: PhysicalEcologyMeasurements;
+  readonly cut: VerifiedEcologyCut;
+}
+
 /** Read a reproducible partition cut; later commits cannot change the sampled physical state. */
 export async function readEcologyMeasurements(
   client: PostgreSqlClient,
@@ -47,33 +70,99 @@ export async function readEcologyMeasurements(
   scope: WorldPartitionScope,
   window: EcologyMeasurementWindow,
 ): Promise<PhysicalEcologyMeasurements> {
+  return (await readEcologyCut(client, authorization, scope, window)).measurements;
+}
+
+function readerKey(authorization: RuntimeAuthorizationContext): string {
+  const ceiling = authorization.privacyCeiling;
+  return JSON.stringify([
+    authorization.tenantId,
+    authorization.principalId,
+    ceiling.version,
+    [...ceiling.allowedCategories].sort(),
+  ]);
+}
+
+/**
+ * `readEcologyMeasurements`, and the cut it verified. Without `after`, it validates every event of
+ * the cut (snapshots can cover events the caller cannot read) and replays from the latest compatible
+ * snapshot or the birth. With `after`, a cut an earlier read verified for the same scope, reader and
+ * pack, it reads from `after`'s event on: that event must still be the one verified, and every later
+ * event through the new cut is checked for scope, contiguity, payload hash and type as it replays
+ * from `after`'s state. Events before `after` are not read again; the journal's guard triggers
+ * refuse their update or deletion.
+ */
+export async function readEcologyCut(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: WorldPartitionScope,
+  window: EcologyMeasurementWindow,
+  after?: VerifiedEcologyCut,
+): Promise<EcologyCutRead> {
   if (window.throughSequence < 0n || window.fromSimulationTime < 0n)
     throw new RangeError("ecology window requires a nonnegative cut and start");
-  // Snapshots can cover events the caller cannot read; validate the entire cut separately.
-  if (window.throughSequence > 0n) {
-    const events = new JournalRangeReader(
-      new PostgreSqlJournalRangeSource(client, authorization),
-      JOURNAL_EVENT_REGISTRY,
-    );
-    await events.readPartition(scope, { from: 1n, to: window.throughSequence });
-  }
-  const replay = await replayToSequence(
-    authorization,
-    scope,
-    window.throughSequence,
-    window.packHash,
-    {
-      events: new JournalRangeReader(
-        new PostgreSqlJournalRangeSource(client, authorization),
-        JOURNAL_EVENT_REGISTRY,
-      ),
-      snapshots: new PostgreSqlSnapshotStore(client),
-      artifacts: new PostgreSqlArtifactStore(client),
-      birth: new PostgreSqlWorldProvisioningStore(client),
-      decodeResource,
-    },
+  const reader = readerKey(authorization);
+  const events = new JournalRangeReader(
+    new PostgreSqlJournalRangeSource(client, authorization),
+    JOURNAL_EVENT_REGISTRY,
   );
-  const state = replay.state;
+  const ports = {
+    events,
+    snapshots: new PostgreSqlSnapshotStore(client),
+    artifacts: new PostgreSqlArtifactStore(client),
+    birth: new PostgreSqlWorldProvisioningStore(client),
+    decodeResource,
+  };
+  let state: WorldState;
+  let anchor = after?.anchor;
+  if (after === undefined) {
+    // Snapshots can cover events the caller cannot read; validate the entire cut separately.
+    if (window.throughSequence > 0n)
+      anchor = anchorOf(
+        await events.readPartition(scope, { from: 1n, to: window.throughSequence }),
+      );
+    state = (
+      await replayToSequence(authorization, scope, window.throughSequence, window.packHash, ports)
+    ).state;
+  } else {
+    if (
+      after.reader !== reader ||
+      after.packHash !== window.packHash ||
+      after.scope.tenantId !== scope.tenantId ||
+      after.scope.worldId !== scope.worldId ||
+      after.scope.timelineId !== scope.timelineId ||
+      after.scope.partitionId !== scope.partitionId
+    )
+      throw new RangeError("ecology cut was verified for another scope, reader or pack");
+    if (window.throughSequence < after.throughSequence)
+      throw new RangeError("ecology window must not end before the verified cut");
+    if (after.anchor !== undefined) {
+      const [event] = await events.readPartition(scope, {
+        from: after.throughSequence,
+        to: after.throughSequence,
+      });
+      if (event?.eventId !== after.anchor.eventId || event.payloadHash !== after.anchor.payloadHash)
+        throw new JournalReadIntegrityError(
+          "malformed-event",
+          `sequence ${after.throughSequence} is not the event the cut verified`,
+        );
+    }
+    state = (
+      await replayPartition(
+        scope,
+        { state: after.state, coveredPartitionSequence: after.throughSequence },
+        window.throughSequence,
+        ports,
+      )
+    ).state;
+    if (window.throughSequence > after.throughSequence)
+      anchor = anchorOf(
+        await events.readPartition(scope, {
+          from: window.throughSequence,
+          to: window.throughSequence,
+        }),
+      );
+  }
   if (window.fromSimulationTime >= state.simulationTime)
     throw new RangeError("ecology window must end after its start");
   const dead = new Set(
@@ -120,7 +209,7 @@ export async function readEcologyMeasurements(
     const row = result.rows[0] as { events: string; bytes: string };
     return { events: safeCount(BigInt(row.events)), bytes: safeCount(BigInt(row.bytes)) };
   });
-  return Object.freeze({
+  const measurements = Object.freeze({
     population: actors.length,
     foodAvailability: safeCount(food),
     averageUnmetNeeds: needCount === 0n ? 0 : safeCount(unmet / needCount),
@@ -128,4 +217,20 @@ export async function readEcologyMeasurements(
     eventVolume: journal.events,
     storageGrowth: journal.bytes,
   });
+  const cut: VerifiedEcologyCut = Object.freeze({
+    scope,
+    reader,
+    packHash: window.packHash,
+    throughSequence: window.throughSequence,
+    ...(anchor === undefined ? {} : { anchor }),
+    state,
+  });
+  return Object.freeze({ measurements, cut });
+}
+
+function anchorOf(events: readonly StoredEvent[]): VerifiedEcologyCut["anchor"] {
+  const event = events.at(-1);
+  return event === undefined
+    ? undefined
+    : { eventId: event.eventId, payloadHash: event.payloadHash };
 }

@@ -1298,6 +1298,11 @@
     "seconds": 5,
     "claim": "World-wide summary interval waits for older transactions before advancing its checkpoint."
   },
+  "test/ecology-cut.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 10,
+    "claim": "An ecology read past a verified cut reads only the new events, matches a whole-cut read, and refuses a changed or missing event at the cut."
+  },
   "test/ecology-measurements.postgres.test.ts": {
     "tier": 0,
     "seconds": 10,
