@@ -84,6 +84,11 @@
     "seconds": 0,
     "claim": "Plans ${target} reproducibly with no pending change; a hosted test owner reaches the fixture world through the client SDK and is refused once its token expires"
   },
+  "cloud/world-deploy.journey.test.mjs": {
+    "tier": 0,
+    "seconds": 15,
+    "claim": "A world repository outside the checkout and worlds/fixture each plan through pnpm world:deploy --plan to their own served origin with nothing applied, and a world pinned to another Clockgrove commit is refused before any build"
+  },
   "infra/configuration.test.ts": {
     "tier": 1,
     "seconds": 12.5,

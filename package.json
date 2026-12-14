@@ -60,6 +60,7 @@
     "infra:plan": "node scripts/infra-plan.mjs",
     "infra:state": "node scripts/infra-state.mjs",
     "infra:retire": "node scripts/infra-retire.mjs",
+    "world:deploy": "node scripts/world-deploy.mjs",
     "test:cloud": "node scripts/test-cloud.mjs",
     "verify:supply-chain": "node scripts/supply-chain.mjs",
     "qualify:wave0": "node scripts/ci/qualify-wave0.mjs",
