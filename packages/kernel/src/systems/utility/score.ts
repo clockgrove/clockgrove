@@ -150,6 +150,7 @@ interface CognitionEntry {
   readonly kind: "belief" | "memory";
   readonly targetObjectId: ObjectId;
   readonly value: number;
+  readonly effectiveAt: SimTimeMs;
 }
 
 /**
@@ -788,6 +789,72 @@ export function scoreUtility(
           familySafety = true;
         }
       }
+    }
+  }
+  if (
+    selected?.action.kind === "stay" &&
+    comfort === "comfortable" &&
+    !familySafety &&
+    reflex.length === 0 &&
+    !(state.confrontations ?? []).some(
+      (progress) =>
+        (progress.phase === "tell" || progress.phase === "opening") &&
+        (progress.residentId === actor.objectId || progress.playerId === actor.objectId),
+    )
+  ) {
+    const destinations = (state.confrontationMemories ?? [])
+      .filter((memory) => memory.residentId === actor.objectId)
+      .flatMap((memory) => {
+        const declaration = policy.confrontations?.find((item) => item.id === memory.id);
+        const target = state.entities.find(
+          (entity) => entity.objectId === declaration?.outcomes[memory.outcome].residentTo,
+        );
+        if (
+          !target ||
+          !entityIsActive(target) ||
+          target.needs !== undefined ||
+          target.shelter !== undefined ||
+          !sameFrameAs(target, actor, position)
+        )
+          return [];
+        return cognition
+          .filter((item) => item.kind === "memory" && item.targetObjectId === target.objectId)
+          .map((evidence) => ({ target, evidence }));
+      })
+      .sort((a, b) =>
+        a.evidence.effectiveAt !== b.evidence.effectiveAt
+          ? a.evidence.effectiveAt > b.evidence.effectiveAt
+            ? -1
+            : 1
+          : a.evidence.ref < b.evidence.ref
+            ? -1
+            : a.evidence.ref > b.evidence.ref
+              ? 1
+              : 0,
+      );
+    const destination = destinations.find(
+      ({ target }) =>
+        sameCoordinates(position, target.pose.coordinates) || movementPlan(target) !== undefined,
+    );
+    if (destination) {
+      const { target, evidence } = destination;
+      const plan = sameCoordinates(position, target.pose.coordinates)
+        ? undefined
+        : movementPlan(target);
+      selected = Object.freeze({
+        action: Object.freeze({ kind: "investigate" as const, targetObjectId: target.objectId }),
+        features: Object.freeze({
+          ...base,
+          travelMs: plan ? movementCompletionTime(plan.segment) - time : 0n,
+          perceived: perceivedTarget(target) ? 10000n : 0n,
+          remembered: 10000n,
+          expectation: BigInt(evidence.value),
+        }),
+        score: 1n,
+      });
+      candidates.push(selected);
+      byTarget.set(`investigate:${target.objectId}`, target);
+      used.set(evidence.ref, "memory");
     }
   }
   if (selected === undefined) throw new RangeError("routine has no eligible invariant-safe action");

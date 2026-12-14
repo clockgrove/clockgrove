@@ -18,12 +18,16 @@ export async function launchBrowser(output) {
         .filter((entry) => new RegExp(`^${prefix}-\\d+$`, "u").test(entry))
         .sort((a, b) => Number(b.split("-").at(-1)) - Number(a.split("-").at(-1)))[0];
     const headless = newest("chromium_headless_shell");
-    const chrome = newest("chromium");
-    executablePath = headless
-      ? path.join(cache, headless, "chrome-headless-shell-linux64/chrome-headless-shell")
-      : (["/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser"].find(
-          existsSync,
-        ) ?? (chrome ? path.join(cache, chrome, "chrome-linux64/chrome") : undefined));
+    const full = newest("chromium");
+    executablePath = [
+      ...(headless
+        ? [path.join(cache, headless, "chrome-headless-shell-linux64/chrome-headless-shell")]
+        : []),
+      "/usr/bin/google-chrome",
+      "/usr/bin/chromium",
+      "/usr/bin/chromium-browser",
+      ...(full ? [path.join(cache, full, "chrome-linux64/chrome")] : []),
+    ].find(existsSync);
     if (!executablePath) throw new Error(`No installed Chromium under ${cache} or system paths`);
   }
   const browserConfig = path.join(output, "browser-config");

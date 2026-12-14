@@ -20,7 +20,8 @@ Paths locate the cause, for example `manifest.actors[0].archetype` or
 `declared hash differs from the supplied bytes: expected <sha256>, actual <sha256>`.
 
 `checkCapabilityCommand` refuses with `CAPABILITY_NOT_HELD` at `capability` and
-`CAPABILITY_COMMAND_UNDECLARED` at `type` ([collections](collections.md)).
+`CAPABILITY_COMMAND_UNDECLARED` at `type`, or `CAPABILITY_ACTOR_MISMATCH` at
+`payload.<actorField>` ([collections](collections.md)).
 
 ## Specific cases
 

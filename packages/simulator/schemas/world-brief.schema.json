@@ -259,7 +259,8 @@
         "properties": {
           "id": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "pattern": "\\S"
           },
           "kind": {
             "enum": ["duel", "standoff", "chase"]
@@ -284,7 +285,8 @@
           },
           "tell": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "pattern": "\\S"
           },
           "outcomes": {
             "type": "object",
@@ -408,7 +410,8 @@
         },
         "memory": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "pattern": "\\S"
         }
       },
       "required": ["playerTo", "residentTo", "memory"]
