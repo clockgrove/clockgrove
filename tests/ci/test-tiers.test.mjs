@@ -8,9 +8,13 @@ import path from "node:path";
 import { expect, it } from "vitest";
 import {
   allTierEntries,
+  OFF_RUNNER_TIMEOUT_FACTOR,
+  offRunnerTimeouts,
   root,
   tierBudgetProblems,
   tierListDirectories,
+  timeLimit,
+  timeLimitsFail,
 } from "../../scripts/test-tiers.mjs";
 import { initializeTimings } from "../../scripts/test-timings-artifact.mjs";
 
@@ -39,10 +43,36 @@ it("holds every listed file within its tier's per-file budget and each tier with
   ]);
 });
 
+it("keeps each timeout on a GitHub runner and multiplies it by one factor elsewhere", () => {
+  const config = {
+    testTimeout: 30_000,
+    hookTimeout: 60_000,
+    expect: { requireAssertions: true, poll: { interval: 50, timeout: 30_000 } },
+  };
+  const runner = { CI: "true", GITHUB_ACTIONS: "true" };
+  expect(OFF_RUNNER_TIMEOUT_FACTOR).toBe(4);
+  expect(timeLimitsFail(runner)).toBe(true);
+  expect(timeLimit(30_000, runner)).toBe(30_000);
+  expect(offRunnerTimeouts(config, runner)).toBeUndefined();
+  // `CI` alone is local validation, not a GitHub runner.
+  for (const environment of [{}, { CI: "true" }, { GITHUB_ACTIONS: "false" }]) {
+    expect(timeLimitsFail(environment)).toBe(false);
+    expect(timeLimit(30_000, environment)).toBe(120_000);
+    expect(offRunnerTimeouts(config, environment)).toEqual({
+      testTimeout: 120_000,
+      hookTimeout: 240_000,
+      expect: { requireAssertions: true, poll: { interval: 50, timeout: 120_000 } },
+    });
+  }
+  expect(offRunnerTimeouts({}, {})).toEqual({});
+});
+
 // The per-file budget at run time (scripts/test-file-limit.mjs): fixture files under their own tier
 // list run in a child Vitest with the limit module as setup file, each moving the clock the module
 // reads forward by its seconds. The fixtures sit under node_modules/.cache, inside the checkout so
 // the module reads their tier list, but named *.fixture.mjs so no check counts them as test files.
+// The first run is a GitHub runner's, where a file over its budget fails; the second is any other
+// machine's, where the same files pass with a report and only the unlisted file fails.
 it("enforces tier defaults and allowances and assembles independently captured Vitest seconds", async () => {
   const cache = path.join(root, "node_modules/.cache");
   mkdirSync(cache, { recursive: true });
@@ -71,8 +101,9 @@ it("enforces tier defaults and allowances and assembles independently captured V
       list[`${name}.fixture.mjs`] = { tier, seconds, claim: name, reason: "fixture" };
       await writeFile(
         path.join(directory, `${name}.fixture.mjs`),
-        `import { it } from "vitest";
-it("takes ${seconds} s by the limit's clock", () => {
+        `import { expect, it } from "vitest";
+it("takes ${seconds} s by the limit's clock", ({ task }) => {
+  expect(task.timeout).toBe(process.env.GITHUB_ACTIONS === "true" ? 30000 : 120000);
   const now = performance.now.bind(performance);
   performance.now = () => now() + ${seconds * 1000};
 });
@@ -92,17 +123,22 @@ export default class {
     );
     await writeFile(
       path.join(directory, "vitest.config.mjs"),
-      `import { testTimingPlugins } from ${JSON.stringify(path.join(root, "scripts/test-timings-config.mjs"))}; export default { plugins: testTimingPlugins(), test: { include: ["*.fixture.mjs"], environment: "node", setupFiles: [${JSON.stringify(path.join(scripts, "test-file-limit.mjs"))}] } };
+      `import { testTimingPlugins } from ${JSON.stringify(path.join(root, "scripts/test-timings-config.mjs"))}; export default { plugins: testTimingPlugins(), test: { include: ["*.fixture.mjs"], environment: "node", testTimeout: 30000, hookTimeout: 30000, expect: { poll: { timeout: 30000 } }, setupFiles: [${JSON.stringify(path.join(scripts, "test-file-limit.mjs"))}] } };
 `,
     );
-    const { CLOCKGROVE_TEST_TIER: _tier, ...environment } = process.env;
+    const { CLOCKGROVE_TEST_TIER: _tier, GITHUB_ACTIONS: _runner, ...environment } = process.env;
     const run = spawnSync(
       path.join(root, "node_modules/.bin/vitest"),
       ["run", "--maxWorkers=4", "--reporter=dot", "--reporter=./duration-reporter.mjs"],
       {
         cwd: directory,
         encoding: "utf8",
-        env: { ...environment, NO_COLOR: "1", CLOCKGROVE_TEST_TIMINGS_DIR: timings },
+        env: {
+          ...environment,
+          NO_COLOR: "1",
+          GITHUB_ACTIONS: "true",
+          CLOCKGROVE_TEST_TIMINGS_DIR: timings,
+        },
       },
     );
     const output = run.stdout + run.stderr;
@@ -159,6 +195,32 @@ export default class {
     expect(artifact.files.every(({ seconds }) => Number.isFinite(seconds) && seconds >= 0)).toBe(
       true,
     );
+    await writeFile(
+      path.join(directory, "unlisted.fixture.mjs"),
+      'import { it } from "vitest";\nit("has no tier", () => {});\n',
+    );
+    const { CLOCKGROVE_TEST_TIMINGS_DIR: _timings, ...elsewhere } = environment;
+    const reported = spawnSync(
+      path.join(root, "node_modules/.bin/vitest"),
+      ["run", "--maxWorkers=4", "--reporter=default"],
+      { cwd: directory, encoding: "utf8", env: { ...elsewhere, NO_COLOR: "1", CI: "true" } },
+    );
+    const printed = reported.stdout + reported.stderr;
+    for (const [name, seconds, budget] of [
+      ["tier0-31s", 31, "30 s per-file budget of tier 0"],
+      ["tier1-61s", 61, "60 s per-file budget of tier 1"],
+      ["allowed-66s", 66, "65 s per-file budget of tier 1"],
+    ])
+      expect(printed).toMatch(
+        new RegExp(
+          `${name}\\.fixture\\.mjs took ${seconds}\\.\\d s, over the ${budget}; reported, not failed: time limits fail on GitHub runners only \\(docs/runbooks/testing\\.md\\)`,
+          "u",
+        ),
+      );
+    expect(printed).not.toMatch(/(?:allowed-64s|tier1-31s)\.fixture\.mjs took/u);
+    expect(printed).toMatch(/unlisted\.fixture\.mjs has no tier/u);
+    expect(printed).toMatch(/Test Files\s+1 failed \| 5 passed \(6\)/u);
+    expect(reported.status, printed).toBe(1);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

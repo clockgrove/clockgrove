@@ -18,3 +18,6 @@ export function outsideTier(
   directories?: string[],
   options?: { argv?: string[]; environment?: NodeJS.ProcessEnv },
 ): string[];
+export const OFF_RUNNER_TIMEOUT_FACTOR: number;
+export function timeLimitsFail(environment?: NodeJS.ProcessEnv): boolean;
+export function timeLimit(milliseconds: number, environment?: NodeJS.ProcessEnv): number;
