@@ -4,11 +4,42 @@ import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
+// Keep publication identity bound to this world even when launched by another Git process.
+const localVariables = new Set([
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+  "GIT_CONFIG",
+  "GIT_CONFIG_PARAMETERS",
+  "GIT_CONFIG_COUNT",
+  "GIT_OBJECT_DIRECTORY",
+  "GIT_DIR",
+  "GIT_WORK_TREE",
+  "GIT_IMPLICIT_WORK_TREE",
+  "GIT_GRAFT_FILE",
+  "GIT_INDEX_FILE",
+  "GIT_NO_REPLACE_OBJECTS",
+  "GIT_REPLACE_REF_BASE",
+  "GIT_PREFIX",
+  "GIT_SHALLOW_FILE",
+  "GIT_COMMON_DIR",
+]);
+const gitEnvironment = Object.fromEntries(
+  Object.entries(process.env).filter(
+    ([key]) =>
+      !localVariables.has(key) &&
+      !/^GIT_CONFIG_(KEY|VALUE)_/u.test(key) &&
+      !/^GIT_TRACE/u.test(key) &&
+      key !== "GIT_CURL_VERBOSE",
+  ),
+);
+
 const root = await realpath(process.cwd());
 assert.equal(
   root,
   await realpath(
-    execFileSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim(),
+    execFileSync("git", ["rev-parse", "--show-toplevel"], {
+      encoding: "utf8",
+      env: gitEnvironment,
+    }).trim(),
   ),
   "Run from the world's Git root",
 );
@@ -32,6 +63,7 @@ const issue = (url) => {
 const publication = async () => {
   const metadata = execFileSync("git", ["rev-parse", "--absolute-git-dir"], {
     encoding: "utf8",
+    env: gitEnvironment,
   }).trim();
   const { destination } = JSON.parse(
     await readFile(path.join(metadata, "clockgrove-publish.json"), "utf8"),
@@ -43,6 +75,7 @@ const publication = async () => {
     ["rev-parse", "--verify", `refs/clockgrove-published/${destination.id}^{commit}`],
     {
       stdio: "pipe",
+      env: gitEnvironment,
     },
   );
   return destination.fullName.toLowerCase();
@@ -149,8 +182,13 @@ async function execute() {
       assert(["open", "closed"].includes(payload.state), "Invalid issue state");
       result = { notice: null };
       if (payload.state === "closed" && payload.state_reason === "completed" && !request.notified) {
+        const alreadyNotified = record.requests.some(
+          (item) =>
+            item.notified && item.upstream?.toLowerCase() === request.upstream.toLowerCase(),
+        );
         request.notified = true;
-        result.notice = { id: request.id, capability: request.capability, url: request.upstream };
+        if (!alreadyNotified)
+          result.notice = { id: request.id, capability: request.capability, url: request.upstream };
       }
       break;
     default:
