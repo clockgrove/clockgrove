@@ -171,13 +171,19 @@ it("accepts the test issuer's token in the staging Worker configuration the depl
     trustedIssuerKeys(trustedIssuers, keys),
     undefined,
   );
+  // workerd's deployed Hyperdrive connection string: the origin's role and database, a
+  // `<id>.hyperdrive.local` host and `?sslmode=disable`.
+  const hyperdrive = new URL(
+    `postgresql://${randomBytes(16).toString("hex")}.hyperdrive.local:5432`,
+  );
+  hyperdrive.username = database.roles.runtime;
+  hyperdrive.password = password();
+  hyperdrive.pathname = `/${database.database}`;
+  hyperdrive.searchParams.set("sslmode", "disable");
   const env = {
     ...workerVariables(config, wrangler.vars),
     ...secrets,
-    // workerd's deployed Hyperdrive connection-string form.
-    HYPERDRIVE: {
-      connectionString: `postgresql://${database.roles.runtime}:${password()}@${randomBytes(16).toString("hex")}.hyperdrive.local:5432/${database.database}?sslmode=disable`,
-    },
+    HYPERDRIVE: { connectionString: hyperdrive.toString() },
   };
 
   // What staging saw: without the issuer keys every token is `unknown-issuer`.
