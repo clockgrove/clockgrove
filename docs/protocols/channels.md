@@ -5,11 +5,9 @@ sessions. There is no external messaging provider.
 
 ## Implemented surface
 
-The developer CLI, `node scripts/runtime-chat.mjs`, calls the authenticated conversation routes and
-the public Say route ([CLI runbook](../runbooks/runtime.md#developer-conversation-cli),
-[conversations](conversations.md)). The server resolves the bearer to the principal and world
-persona, checks membership and grants, and routes Talk to the session's actor owner. A caller cannot
-assert a principal, pick another principal or create an actor.
+The [developer CLI](../runbooks/runtime.md#developer-conversation-cli) calls authenticated
+[conversation routes](conversations.md). The server resolves the bearer, checks membership and
+grants, and routes Talk to the session's owner. Callers cannot assert principals or create actors.
 
 `talk` (private session) and `say` (public speech) are explicit; neither falls back to the other.
 Each channel thread has its own session and transcript.
@@ -31,10 +29,10 @@ The server normalizes each accepted Talk or Say into `InboundEnvelope`
 | `replyMetadata` | Optional same-session message reference for Talk, else null. |
 | `authorityMode`, `idempotencyKey` | Member authority and the caller's message ID. |
 
-An invalid credential, or an external identity with no principal mapping, is refused before ingress.
+Invalid credentials and unmapped identities are refused before ingress.
 Optional `ingress.sourceIdentityAssertion` is
-`{kind: "authenticated_session", subject: "<external-identity-link-id>"}` and must match the
-verified bearer. Internal calls with no external identity use a `runtime_principal` source.
+`{kind: "authenticated_session", subject: "<external-identity-link-id>"}`, matching the bearer.
+Internal calls use `runtime_principal`.
 
 | Route | Channel fields |
 | --- | --- |
@@ -53,11 +51,9 @@ Pages contain up to 32 terminal receipts with conversation artifact references; 
 still-delayed requests are absent. Pass `nextAfter` as `after` for subsequent pages.
 Neither inbox sends deliveries, changes consent or calls providers.
 
-A thread binding covers tenant, world, timeline, principal, channel and thread. No other member or
-scope can reuse it, and it never moves a conversation or creates an actor. Talk stores the encrypted
-envelope beside the message artifact. Retries compare normalized metadata as well as text. The
-idempotency key is scoped to the session's thread; a changed message under it is refused
-`message_id_reused`.
+Bindings cover tenant, world, timeline, principal, channel and thread; other scopes cannot reuse
+them or move conversations. Talk stores encrypted envelopes beside message artifacts. Retries
+compare metadata and text; changed messages under a thread-scoped key refuse `message_id_reused`.
 
 Say never enters a private transcript, persists no message or turn, and sends no notification. Its
 audience is described in [Talk and Say](conversations.md#talk-and-say).
@@ -152,20 +148,12 @@ There is no CLI consent command.
 | `delivery-consent.journey.postgres.test.ts` | Authenticated consent. |
 
 
-## Promise reminders and contact causes
+## Promise reminders and causes
 
-An operator may configure a `scheduled_intention` with `promiseId`, a delivery intent and the
-existing `nextWakeAt`. That explicitly selected reminder time defines when the outstanding
-commitment needs attention; no automatic lead-time fraction is inferred. Admission checks the
-canonical promise is still pending, belongs to the addressed promisor, and precedes its simulation
-deadline. A missing, terminal or another actor's promise settles as `promise_not_pending` without
-a model turn or delivery. The promise ID is snapshotted in the admitted reason, so subsequent
-configuration edits cannot retarget an admitted reminder.
-
-Its `DeliveryRequested.reason` is `{kind:"promise",id:promiseId}`. Subscription contacts use
-`{kind:"subscription",id:eventId}`. Both retain the activation's dedupe key, reservation and
-all ordinary delivery checks, including current activation authority when delayed contact resumes.
-The operator causal inspector includes up to 64 matching delivery receipts (the existing activation
-journal page bound) as operational evidence on the creation command or subscribed event's command.
-These receipts expose the recorded cause and policy decision only to their recipient, through
-existing inspection authorization, conversation privacy and delivery row security.
+A scheduled intention may name an own `promiseId`; its configured `nextWakeAt` defines risk.
+Admission verifies the canonical commitment remains pending before its simulation deadline;
+otherwise it settles `promise_not_pending` without contact. Admitted identity is immutable.
+Requests use reason `promise` with that ID, or `subscription` with the triggering event ID.
+Activation dedupe, reservations and authorization still apply, including delayed resumption.
+The causal inspector returns at most 64 matching operational delivery receipts (the activation
+journal page bound), under existing inspection authorization, conversation privacy and recipient RLS.

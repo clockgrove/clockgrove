@@ -352,8 +352,13 @@ it("delivers a canonical proactive reply once with snapshotted intent, consent a
       sink: "fake",
       request: { reason: { kind: "promise", id: promiseId } },
     });
-    const causal = await post("/v1/runtime/causal-chain", { ...owner.scope, commandId: promiseId });
-    const inspected = decodeCanonicalNode(causal) as {
+    const causal = await owner.request("/v1/runtime/causal-chain", {
+      schemaVersion: 1,
+      ...owner.scope,
+      commandId: promiseId,
+    });
+    expect(causal.status).toBe(200);
+    const inspected = decodeCanonicalNode(causal.body) as {
       deliveries: {
         status: string;
         reason: string;
