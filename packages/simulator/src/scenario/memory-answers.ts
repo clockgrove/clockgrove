@@ -64,10 +64,25 @@ function asciiDigitAt(word: string, index: number): boolean {
   return code >= 48 && code <= 57;
 }
 
-function runtimeLexemes(text: string): string[] {
+/** Simple (one-to-one) lowercase mapping, as PostgreSQL's builtin C.UTF-8 provider lowercases. */
+function simpleLowercase(word: string): string {
+  // Per character, so no context rule (final sigma) applies; U+0130 is the one character whose
+  // full lowercase mapping is longer than its simple one.
+  return Array.from(word, (character) =>
+    character === "\u0130" ? "i" : character.toLowerCase(),
+  ).join("");
+}
+
+/**
+ * The lexemes `clockgrove.cognitive_search_vector` gives `text` in a database with the engine's
+ * locale, builtin C.UTF-8 (docs/runbooks/database.md#text-search-locale). Word characters are the
+ * Unicode Alphabetic characters and the ASCII digits; every other character, other digits and
+ * number forms such as `²` or `½` included, separates words.
+ */
+export function runtimeLexemes(text: string): string[] {
   const words: string[] = [];
   // Runtime SQL replaces punctuation before PostgreSQL recognizes scientific prefixes.
-  for (const token of text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []) {
+  for (const token of (text.match(/[\p{Alphabetic}0-9]+/gu) ?? []).map(simpleLowercase)) {
     let start = 0;
     while (start < token.length) {
       let end = start;
@@ -86,7 +101,7 @@ function runtimeLexemes(text: string): string[] {
     words
       .filter((word) => !englishStopWords.has(word))
       // PostgreSQL routes numword/number tokens through simple, not english_stem.
-      .map((word) => (/\p{N}/u.test(word) ? word : englishStemmer.stem(word)))
+      .map((word) => (/[0-9]/u.test(word) ? word : englishStemmer.stem(word)))
   );
 }
 

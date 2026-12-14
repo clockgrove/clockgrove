@@ -7,6 +7,7 @@ import { stripVTControlCharacters } from "node:util";
 import { afterAll, expect, it, vi } from "vitest";
 import {
   applyMigrations,
+  databaseCreateOptions,
   psql,
   psqlQuery,
   sharedServerVariable,
@@ -94,7 +95,7 @@ it.concurrent("prints only this failed borrower's server timeout and function co
         await psql(
           fixture.tools,
           fixture.environment,
-          'CREATE DATABASE "provisioning_1_fixture/reference-world" OWNER clockgrove_migrator',
+          `CREATE DATABASE "provisioning_1_fixture/reference-world" ${databaseCreateOptions}`,
         );
         await fail({
           ...fixture,

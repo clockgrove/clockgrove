@@ -6,11 +6,11 @@ PostgreSQL journal events are canonical; runtime actors, queues, caches, indexes
 
 The baseline in [`db/schema/`](../../db/schema) is split by area. Objects belong in their area's file; constraints, triggers and policies depending on later areas go there.
 
-Before 1.0, edit the owning baseline file; recreate deployed databases. No migrations, backfills, upcasters or compatibility tests. `pnpm db:migrate` refuses an existing `clockgrove` schema; `pnpm check` (`scripts/check-boundaries.mjs`) refuses files under `db/migrations/`.
+Before 1.0, edit the owning baseline file; recreate deployed databases. No migrations, backfills, upcasters or compatibility tests. `pnpm check` (`scripts/check-boundaries.mjs`) refuses files under `db/migrations/`.
 
 ## Local prerequisites and isolation
 
-Local and CI require PostgreSQL 18 (any minor) and pgvector 0.8.6+ in 0.8. Schema creation verifies available and installed pgvector versions before applying the baseline.
+Local and CI require PostgreSQL 18 (any minor) and pgvector 0.8.6+ in 0.8.
 
 The fixture finds `initdb`, `pg_ctl`, `postgres`, `psql`, `pg_config`, `pg_dump` and `pg_restore` on `PATH`, falling back to `pg_config --bindir` or PGDG's Debian/Ubuntu directory `/usr/lib/postgresql/18/bin`. Missing-tool errors name both locations. Every executable must report PostgreSQL 18.
 
@@ -20,7 +20,7 @@ The fixture finds `initdb`, `pg_ctl`, `postgres`, `psql`, `pg_config`, `pg_dump`
 - It builds [pgvector 0.8.7](https://github.com/pgvector/pgvector/releases/tag/v0.8.7) from commit `f37c13f68b57d2c3472b2214fbcff699d6d34876`. It verifies the archive's SHA-256 (`83d673c3b287cddbf3879f86215f043f2c2b56c69d37b2a77504910db1ed6e56`) and `vector.control` before `make`.
 - It records the commit, source digest and installed `vector.so` digest, so a later run verifies the build instead of rebuilding it.
 
-`pnpm run test:db` and `pnpm run db:verify` each create a uniquely named cluster below the OS temporary directory on a free port. On success or failure the helper stops its server and removes only its own cluster root. It never contacts a pre-existing database, drops an inherited `PGPASSWORD`, and uses no Docker or cloud database.
+`pnpm run test:db` and `pnpm run db:verify` each create a uniquely named cluster below the OS temporary directory on a free port, and on success or failure stop it and remove only its root. They never contact a pre-existing database, drop an inherited `PGPASSWORD`, and use no Docker or cloud database.
 
 ### One shared server per test run
 
@@ -74,6 +74,10 @@ In `loopback` mode each run draws a fresh 256-bit password. The admin password r
 Query-facing tables are declared in `packages/persistence/src/schema.ts`. The SQL baseline owns extensions, constraints, triggers, grants and RLS.
 
 On Neon only `clockgrove_migrator` is an API role; the deploy creates the restricted roles with [`deployment-grants.sql`](../../scripts/database/deployment-grants.sql) ([Database roles](infrastructure.md#database-roles)). `pnpm run test:db` runs that SQL in a Neon-shaped disposable cluster.
+
+### Text search locale
+
+Text search depends on the database's locale, so every engine-created or restored database gets production's: Neon's PostgreSQL 18 builtin `C.UTF-8` (`databaseCreateOptions`, `scripts/database/lib.mjs`). The in-page host splits alike; `applyMigrations` refuses another.
 
 ### Authentication and World participation
 
@@ -298,14 +302,7 @@ Every world has one `tenant_principals` row `system:world:<world_id>` with `syst
 
 `db/fixtures/current-schema.sql` is representative data for the current schema.
 
-From the repository root:
-
-```bash
-pnpm install --frozen-lockfile --ignore-scripts
-pnpm run test:db
-pnpm run test:replay
-pnpm run db:verify
-```
+From the repository root, after `pnpm install --frozen-lockfile --ignore-scripts`:
 
 | Command | Proves |
 | --- | --- |
