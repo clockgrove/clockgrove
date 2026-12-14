@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -16,9 +16,9 @@ it("scaffolds another free world when search is enabled only in the first world"
     GIT_CONFIG_GLOBAL: path.join(scratch, "gitconfig"),
     GIT_CONFIG_NOSYSTEM: "1",
   };
-  const run = (command: string, args: string[]) =>
+  const run = (command: string, args: string[], cwd = scratch) =>
     execFileSync(command, args, {
-      cwd: scratch,
+      cwd,
       env,
       encoding: "utf8",
       timeout: 30_000,
@@ -104,6 +104,51 @@ it("scaffolds another free world when search is enabled only in the first world"
     expect(preview.exitCode).toBe(0);
     expect(preview.fromLook).toContain("tokens.palette");
     expect(create("second")).toContain("World created and quest replay passed");
+    const second = path.join(scratch, "second");
+    const document = (args: string[]) => {
+      const result = spawnSync(assetgrove, [...args, "--json"], {
+        cwd: second,
+        env,
+        encoding: "utf8",
+        timeout: 30_000,
+      });
+      expect(result.error).toBeUndefined();
+      return JSON.parse(result.stdout);
+    };
+    // Invalid pack names are refused before registry access, after the real CLI context loads.
+    expect(document(["extensions", "add", "../outside"]).error.code).toBe("invalid_input");
+    const spec = path.join(second, "lantern.json");
+    await writeFile(
+      spec,
+      JSON.stringify({
+        kind: "still",
+        assetId: "lantern",
+        animationFamily: "idle",
+        subject: "garden lantern",
+      }),
+    );
+    const estimate = [
+      "estimate",
+      "plan",
+      "--args",
+      JSON.stringify({
+        spec,
+        bible: path.join(second, ".assetgrove/art-direction/BIBLE.md"),
+        profile: path.join(second, ".assetgrove/profile.json"),
+        out: path.join(second, "lantern-plan.json"),
+      }),
+    ];
+    expect(document(estimate).error.code).toBe("extension_unavailable");
+    // Restore only the real published package locally; no settings confirmation or model setup.
+    run(
+      "npm",
+      ["install", "--offline", "--ignore-scripts", "--no-audit", "--no-fund", "--save-dev", search],
+      second,
+    );
+    const forecast = document(estimate);
+    expect(forecast.exitCode).toBe(0);
+    expect(forecast.forecastUsd).toBeGreaterThan(0);
+    expect(forecast.nearMatches).toMatchObject({ searched: false, reason: "library-empty" });
     expect(await readFile(settings, "utf8")).toBe(before);
     expect(
       JSON.parse(await readFile(path.join(scratch, "second/.assetgrove/profile.json"), "utf8"))
