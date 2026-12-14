@@ -83,12 +83,26 @@ it.skipIf(!isNativeWorldOwnerChild())(
             ).toEqual(refused);
         }
       }
+      // Issue 1237: runtime-state needs the operator_evidence ceiling as well as the inspect grant.
+      const state = () =>
+        owner.request("/v1/runtime/runtime-state", { schemaVersion: 1, ...owner.scope });
+      const ceiling = (categories: readonly string[]) =>
+        owner.sql(
+          `UPDATE clockgrove.world_memberships SET privacy_ceiling='${JSON.stringify({ version: 1, allowedCategories: categories })}'`,
+        );
+      await owner.sql(
+        "UPDATE clockgrove.world_memberships SET grants=ARRAY['runtime:world-inspect']",
+      );
+      await ceiling(["public_scene", "private_cognition", "conversation"]);
+      expect(await state()).toEqual(refused);
+      await ceiling(["operator_evidence"]);
+      expect((await state()).status).toBe(200);
       expect(
         await owner.sql(
           "SELECT principal_id || '|' || subject || '|' || decision || '|' || reason_code FROM clockgrove.inspector_accesses WHERE decision='deny' ORDER BY access_id",
         ),
       ).toBe(
-        "principal-runtime|causal-chain|deny|runtime-grant-missing\nprincipal-runtime|runtime-state|deny|runtime-grant-missing\nprincipal-runtime|causal-chain|deny|runtime-grant-missing",
+        "principal-runtime|causal-chain|deny|runtime-grant-missing\nprincipal-runtime|runtime-state|deny|runtime-grant-missing\nprincipal-runtime|causal-chain|deny|runtime-grant-missing\nprincipal-runtime|runtime-state|deny|authority-mismatch",
       );
       expect(await owner.sql(canonical)).toBe(before);
     });

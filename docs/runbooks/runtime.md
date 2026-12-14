@@ -304,9 +304,9 @@ limit and audit (subject `world-graph`), under the caller's ceiling. Refusals: 4
 
 `POST /v1/runtime/runtime-state` takes `{ schemaVersion: 1, tenantId, worldId, timelineId, spaceId }`
 and returns what one scope's runtime is doing (`RuntimeStateView`, `apps/runtime/src/inspector.ts`).
-It reuses the causal inspector's grant (`runtime:world-inspect`), rate limit, codes (adding 429
-`inspection_rate_limited`) and audit row, with `subject = 'runtime-state'`. A scope with no partition
-answers 404 `space_not_found`.
+It reuses the causal inspector's grant (`runtime:world-inspect`), `operator_evidence` ceiling, rate
+limit, codes (adding 429 `inspection_rate_limited`) and audit row, with `subject = 'runtime-state'`.
+A scope with no partition answers 404 `space_not_found`.
 
 Every value carries an evidence class (`INSPECTOR_EVIDENCE_CLASSES`,
 `packages/contracts/src/browser-protocol.ts`). `canonical` values are one REPEATABLE READ;
@@ -1498,7 +1498,7 @@ server-to-client requests.
 | Tools | Need |
 | --- | --- |
 | `world_directory`, `world_status`, `entity_inspect`, `command_receipt`, `run_receipt`, `run_search`, `world_journal`, `event_why` | the existing read authorization of each API |
-| `runtime_state` | `runtime:world-inspect`, with the inspector's redaction and RLS |
+| `runtime_state` | `runtime:world-inspect` and `operator_evidence`, with the inspector's redaction and RLS |
 | `runtime_action` (`repair-publication`, `replay-message`) | `runtime:world-operate`, with the actions API's audit and limits |
 | `command_submit` | the canonical command envelope ([world commands](../protocols/runtime-world-commands.md)) and its grants |
 | `changeset_prepare`, `changeset_apply` | always refused `changesets_unavailable_until_wave_7` |

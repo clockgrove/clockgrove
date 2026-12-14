@@ -117,7 +117,27 @@ export class PostgreSqlActorDocuments {
   constructor(
     private readonly client: PostgreSqlClient,
     private readonly embedQuery?: QueryEmbedding,
+    /** The wall clock retrieval's statement deadline follows: the runtime's, or the platform's. */
+    private readonly now: () => number = () => Date.now(),
   ) {}
+
+  /**
+   * A bound on one read's statements, `WORLD_COMMAND_TIMEOUTS.statementTimeoutMs` after now on
+   * `now`: each call sets the time left as the statement deadline. Once `now` has passed the
+   * deadline it refuses the next statement as PostgreSQL's cancellation does (`57014`) instead of
+   * issuing it, so a test clock that passes the deadline times the read out without a real wait.
+   */
+  private statementBound(): () => Promise<void> {
+    const deadline = this.now() + WORLD_COMMAND_TIMEOUTS.statementTimeoutMs;
+    return async () => {
+      const left = Math.ceil(deadline - this.now());
+      if (left <= 0)
+        throw Object.assign(new Error("canceling statement due to statement timeout"), {
+          code: "57014",
+        });
+      await this.client.query("SELECT set_config('statement_timeout', $1, true)", [`${left}ms`]);
+    };
+  }
 
   /** An operator change set in its own transaction. */
   change(
@@ -600,11 +620,11 @@ export class PostgreSqlActorDocuments {
    * `RETRIEVAL_CANDIDATE_LIMIT`. For a pack that declares disclosure, the scoped indexed text is
    * used to mark policy exclusions and discarded. `admit` sees only the candidates and their
    * decisions. The included texts are read by `memoryKey`. Both reads run in a savepoint under the
-   * runtime's statement bound (`WORLD_COMMAND_TIMEOUTS.statementTimeoutMs`), each statement getting
-   * the time left. A read that fails, or is cancelled at the deadline (`57014`), answers
-   * `unavailable`, and the turn's own transaction goes on. Successful reads retain the rebuildable
-   * cache in the caller's transaction;
-   * failures roll back the cache and restore the caller's statement deadline.
+   * runtime's statement bound (`WORLD_COMMAND_TIMEOUTS.statementTimeoutMs` on the injected clock),
+   * each statement getting the time left. A read that fails, or is cancelled at the deadline
+   * (`57014`), answers `unavailable`, and the turn's own transaction goes on. Successful reads
+   * retain the rebuildable cache in the caller's transaction; failures roll back the cache and
+   * restore the caller's statement deadline.
    */
   async retrieve(
     tenantId: string,
@@ -627,11 +647,7 @@ export class PostgreSqlActorDocuments {
         disclosure?.retrievalScopes === undefined || disclosure.retrievalScopes.includes(scope),
     );
     if (scopes.length === 0) return { candidates: [], texts: new Map() };
-    const deadline = Date.now() + WORLD_COMMAND_TIMEOUTS.statementTimeoutMs;
-    const bound = () =>
-      this.client.query("SELECT set_config('statement_timeout', $1, true)", [
-        `${Math.max(1, deadline - Date.now())}ms`,
-      ]);
+    const bound = this.statementBound();
     const previousTimeout = await this.client.query("SHOW statement_timeout");
     let completed = false;
     await this.client.query("SAVEPOINT actor_memory_retrieval");
@@ -768,11 +784,7 @@ export class PostgreSqlActorDocuments {
         JSON.stringify([tenantId, sessionId, query, disclosure ?? null, page.limit]),
       ),
     );
-    const deadline = Date.now() + WORLD_COMMAND_TIMEOUTS.statementTimeoutMs;
-    const bound = () =>
-      this.client.query("SELECT set_config('statement_timeout', $1, true)", [
-        `${Math.max(1, deadline - Date.now())}ms`,
-      ]);
+    const bound = this.statementBound();
     const previousTimeout = await this.client.query("SHOW statement_timeout");
     let completed = false;
     await this.client.query("SAVEPOINT retrieval_page");
