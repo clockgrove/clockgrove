@@ -3,9 +3,22 @@
 // file allowances in scripts/test-file-limit.json (docs/runbooks/testing.md).
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { afterAll, aroundEach, beforeAll } from "vitest";
+import { afterAll, aroundEach, beforeAll, vi } from "vitest";
 import { withDatabaseTestContext } from "./database/test-context.mjs";
-import { fileBudgetSeconds, TIER_LIST, tierEntry } from "./test-tiers.mjs";
+import {
+  fileBudgetSeconds,
+  offRunnerTimeouts,
+  TIER_LIST,
+  tierEntry,
+  timeLimitsFail,
+} from "./test-tiers.mjs";
+
+// Off GitHub's runners a time limit reports and never fails (scripts/test-tiers.mjs). This file
+// runs before each test file registers its tests and hooks, which take their timeouts then, and
+// Vitest restores the config after the file. Vitest exports no reader for the worker's config;
+// tests/ci/test-tiers.test.mjs proves, in a child run, that the timeouts take effect.
+const timeouts = offRunnerTimeouts(globalThis.__vitest_worker__?.config ?? {});
+if (timeouts) vi.setConfig(timeouts);
 
 // Concurrent tests share Vitest's global current test; the hook's context belongs to this run.
 aroundEach((runTest, context) => withDatabaseTestContext(runTest, context));
@@ -36,8 +49,10 @@ afterAll(({}, suite) => {
     );
   if (LONG_RUN_FILE.test(file)) return;
   const budget = fileBudgetSeconds(file, entry?.tier, budgets);
-  if (seconds > budget)
-    throw new Error(
-      `${file} took ${seconds.toFixed(1)} s, over the ${budget} s per-file budget of ${entry ? `tier ${entry.tier}` : "a test file"} (docs/runbooks/testing.md)`,
-    );
+  if (seconds <= budget) return;
+  const over = `${file} took ${seconds.toFixed(1)} s, over the ${budget} s per-file budget of ${entry ? `tier ${entry.tier}` : "a test file"}`;
+  if (timeLimitsFail()) throw new Error(`${over} (docs/runbooks/testing.md)`);
+  console.warn(
+    `${over}; reported, not failed: time limits fail on GitHub runners only (docs/runbooks/testing.md)`,
+  );
 });

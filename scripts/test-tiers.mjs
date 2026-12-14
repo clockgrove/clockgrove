@@ -85,6 +85,41 @@ export function fileBudgetSeconds(file, tier, budgets) {
   return budgets.fileSeconds?.[file] ?? budgets.tierSeconds[tier] ?? budgets.limitSeconds;
 }
 
+/**
+ * Time limits fail a run on GitHub's runners only, where nothing else competes for the machine
+ * (owner decision, 2026-12-13). Elsewhere load sets the wall clock: the per-file budget reports
+ * and each Vitest timeout is multiplied by this one factor, which leaves a guard against hangs.
+ */
+export const OFF_RUNNER_TIMEOUT_FACTOR = 4;
+
+/** Whether a time limit fails the run. `CI` is no signal: local validation sets it too. */
+export function timeLimitsFail(environment = process.env) {
+  return environment.GITHUB_ACTIONS === "true";
+}
+
+/** A timeout in milliseconds: as written on a GitHub runner, times the factor elsewhere. */
+export function timeLimit(milliseconds, environment = process.env) {
+  return timeLimitsFail(environment) ? milliseconds : milliseconds * OFF_RUNNER_TIMEOUT_FACTOR;
+}
+
+/**
+ * The `vi.setConfig` options that replace the timeouts a Vitest config set (`testTimeout`,
+ * `hookTimeout`, `expect.poll.timeout`) off a GitHub runner; undefined on one, where they stand.
+ */
+export function offRunnerTimeouts(config, environment = process.env) {
+  if (timeLimitsFail(environment)) return undefined;
+  const options = {};
+  for (const name of ["testTimeout", "hookTimeout"])
+    if (typeof config[name] === "number") options[name] = timeLimit(config[name], environment);
+  const poll = config.expect?.poll;
+  if (typeof poll?.timeout === "number")
+    options.expect = {
+      ...config.expect,
+      poll: { ...poll, timeout: timeLimit(poll.timeout, environment) },
+    };
+  return options;
+}
+
 const LONG_RUN = /\.long-run\.test\.[cm]?[jt]s$/u;
 /**
  * One problem per file over its tier's per-file budget (long runs exempt as a class) and per tier
