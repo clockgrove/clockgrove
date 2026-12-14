@@ -9,6 +9,7 @@ import startSharedDatabaseServer from "../../packages/testkit/src/postgres.mjs";
 import {
   applyMigrations,
   assertSupportedPgvectorVersion,
+  databaseCreateOptions,
   databaseTransport,
   psql,
   psqlQuery,
@@ -176,9 +177,66 @@ export async function testSharedDatabaseServer() {
       );
     assertStrict.equal(builds, 1);
     await testSharedServerRecovery();
+    await testSessionReuse();
   } finally {
     await stop();
   }
+}
+
+/**
+ * The native bridge with `reuseSessions` (native-transport.mjs): a client that ends cleanly leaves
+ * its session, reset, to the next client with the same startup packet; one inside a transaction
+ * or another role's does not; none outlives the bridge. In loopback mode PostgreSQL itself
+ * listens and there is no bridge.
+ */
+async function testSessionReuse() {
+  if (databaseTransport() !== "socket") return;
+  await withDisposableDatabase(async ({ tools, environment, withLoopbackTransport }) => {
+    await withLoopbackTransport(
+      async (port) => {
+        const bridged = { ...environment, PGHOST: "127.0.0.1", PGPORT: String(port) };
+        const sql = async (text, as = bridged) => (await psqlQuery(tools, as, text)).trim();
+        const pid = "SELECT pg_backend_pid()";
+        const left = await sql(
+          `${pid}; SET statement_timeout = 1234; SELECT set_config('app.tenant_id', 'left', false);
+           CREATE TEMP TABLE left_behind (); PREPARE left_behind AS SELECT 1;
+           SELECT pg_advisory_lock(42); LISTEN left_behind`,
+        );
+        const [next, ...state] = (
+          await sql(
+            `SELECT pg_backend_pid() || '|' || current_setting('statement_timeout') || '|' ||
+               coalesce(current_setting('app.tenant_id', true), '') || '|' ||
+               (to_regclass('pg_temp.left_behind') IS NULL) || '|' ||
+               (SELECT count(*) FROM pg_prepared_statements) || '|' ||
+               (SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid()) || '|' ||
+               (SELECT count(*) FROM pg_listening_channels())`,
+          )
+        ).split("|");
+        assertStrict.equal(next, left.split("\n")[0], "a session its client ended was not reused");
+        assertStrict.deepEqual(
+          state,
+          ["0", "", "true", "0", "0", "0"],
+          "a reused session kept what its last client set",
+        );
+        const inTransaction = (await sql(`BEGIN; ${pid}`)).split("\n").at(-1);
+        assert((await sql(pid)) !== inTransaction, "a session left in a transaction was reused");
+        const reader = { ...bridged, PGUSER: "clockgrove_world_reader" };
+        assert((await sql(pid, reader)) !== (await sql(pid)), "another role's session was reused");
+      },
+      { reuseSessions: true },
+    );
+    assertStrict.equal(
+      (
+        await psqlQuery(
+          tools,
+          environment,
+          "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid()",
+        )
+      ).trim(),
+      "0",
+      "a reused session outlived the bridge",
+    );
+  });
 }
 
 /** Cleanup runs past a cancelled scope; a failed or abandoned template build is built again. */
@@ -214,7 +272,11 @@ async function testSharedServerRecovery() {
   let bystander;
   await withDisposableDatabase(async ({ database, environment }) => {
     bystander = `${database.replace(/_(\d+)$/u, "9$1")}_bystander`;
-    await psql(tools, { ...environment, PGDATABASE: "postgres" }, `CREATE DATABASE ${bystander}`);
+    await psql(
+      tools,
+      { ...environment, PGDATABASE: "postgres" },
+      `CREATE DATABASE ${bystander} ${databaseCreateOptions}`,
+    );
   });
   assertStrict.equal(await names(bystander), bystander);
   await withDisposableDatabase(async ({ environment }) => {
@@ -253,7 +315,11 @@ async function testSharedServerRecovery() {
     /abandon/u,
   );
   await withDisposableDatabase(async ({ environment }) => {
-    await psql(tools, { ...environment, PGDATABASE: "postgres" }, `CREATE DATABASE ${abandoned}`);
+    await psql(
+      tools,
+      { ...environment, PGDATABASE: "postgres" },
+      `CREATE DATABASE ${abandoned} ${databaseCreateOptions}`,
+    );
   });
   let rebuilt = 0;
   await withDisposableDatabase(() => {}, {

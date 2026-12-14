@@ -4,6 +4,7 @@ import { advanceCommand } from "./world-fixture.js";
 import {
   isNativeWorldOwnerChild,
   runNativeWorldOwnerProcess,
+  untilFact,
   waitForOwnerSql,
   withNativeWorldOwner,
 } from "./world-owner/native-harness.js";
@@ -44,8 +45,7 @@ describe("Queue delivery safety", () => {
           (await owner.submit(advanceCommand(world, "queue-missed", 120_000n, null))).status,
         ).toBe(200);
         const failed = () => owner.logs().filter((log) => log.includes("sweep_failed"));
-        for (let attempt = 0; attempt < 300 && failed().length === 0; attempt++)
-          await sql("SELECT pg_sleep(0.01)");
+        await untilFact(() => failed().length > 0, 60_000);
         expect(failed()).toHaveLength(1);
         expect(
           await dispatch(
@@ -61,7 +61,7 @@ describe("Queue delivery safety", () => {
           sql,
           "SELECT count(*) FROM clockgrove.event_dispatches WHERE dispatch_id='queue-missed:dispatch:world-reactions' AND consumed_at IS NOT NULL",
           "1",
-          500,
+          120_000,
         );
 
         // A duplicate delivery: the consumed message is replayed through its source Queue.

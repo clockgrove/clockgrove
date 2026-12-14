@@ -23,7 +23,7 @@ import {
 import { REPO_ROOT } from "../../../../packages/simulator/cli/repo.js";
 // biome-ignore format: @ts-expect-error covers only the next line.
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
-import { abandonSharedRuntime, bundleWorker, createWorldDatabase, removeWorldStorage, runtimeBundleVariable, withRuntimeWorld } from "../../../../packages/testkit/src/runtime.mjs";
+import { abandonSharedRuntime, bundleWorker, createWorldClock, createWorldDatabase, removeWorldStorage, runtimeBundleVariable, withRuntimeWorld } from "../../../../packages/testkit/src/runtime.mjs";
 // biome-ignore format: @ts-expect-error covers only the next line.
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import { applyMigrations, psql, withDisposableDatabase } from "../../../../scripts/database/lib.mjs";
@@ -150,6 +150,22 @@ const PRISTINE_BY_NAME: Readonly<Record<string, string>> = {
   "apps/runtime/test/durable-provisioning.postgres.test.ts":
     "its restore() recreates the database from `<database>_pristine` itself",
 };
+/**
+ * Test files whose runtime gets a new PostgreSQL session for every connection, with their reason.
+ * The bridge hands every other file's runtime a session another of its connections ended, reset
+ * with `DISCARD ALL`, as Hyperdrive pools them in production; idle ones then show in
+ * pg_stat_activity, and a login change reaches only new sessions.
+ */
+const FRESH_SESSIONS: Readonly<Record<string, string>> = {
+  "apps/runtime/test/world-owner.postgres.test.ts":
+    "it counts every clockgrove_runtime session in pg_stat_activity, idle ones included",
+  "apps/runtime/test/canonical-outage.postgres.test.ts":
+    "its outage refuses new runtime logins (CONNECTION LIMIT 0) and terminates the open sessions",
+  "apps/runtime/test/durable-catch-up.postgres.test.ts":
+    "its outage turns the clockgrove_runtime role's login off",
+  "apps/runtime/test/load-curves.long-run.test.ts":
+    "its curves measure the runtime with a session per connection up to the bridge's limit",
+};
 // One connection per request. workerd closes an idle keep-alive connection after 5 s; a request
 // that reuses it after the test's event loop was blocked longer (an in-process kernel step) races
 // that close and fails with "other side closed".
@@ -189,7 +205,7 @@ interface RuntimeWorld {
 interface BridgedFixture extends DatabaseFixture {
   withLoopbackTransport<T>(
     operation: (port: number) => Promise<T>,
-    bridgeConnections?: number,
+    options?: { readonly connections?: number | undefined; readonly reuseSessions?: boolean },
   ): Promise<T>;
 }
 interface NativeRuntime {
@@ -403,6 +419,7 @@ export async function runNativeWorldOwnerProcess(
           const { output, entry } = await bundle;
           // The child must not write the parent's Qualification evidence.
           const { CLOCKGROVE_WAVE2_EVIDENCE: _evidence, ...inherited } = process.env;
+          const bridge = { connections, reuseSessions: !Object.hasOwn(FRESH_SESSIONS, testFile) };
           await fixture.withLoopbackTransport(async (port) => {
             const native: NativeFixture = {
               tools: fixture.tools,
@@ -470,7 +487,7 @@ export async function runNativeWorldOwnerProcess(
             // output cap and full captured stderr for a failed native comparison.
             expect(result.error, result.stderr).toBeUndefined();
             expect(result.status, result.stderr).toBe(0);
-          }, connections);
+          }, bridge);
           expect(
             await truthOf(fixture)(
               "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND usename IN ('clockgrove_runtime','clockgrove_management_reader','clockgrove_world_reader')",
@@ -690,6 +707,24 @@ export async function runNativeWorldOwnerJourney(
   return withNativeWorldOwner(operation, options);
 }
 
+/** A world whose runtime never starts (`runtime: false`): every runtime call refuses. */
+function unstartedWorld(
+  storage: string,
+  applyClock: (offsetMs: number, shiftMs: number) => Promise<void>,
+): RuntimeWorld {
+  const refuse = async () => {
+    throw new Error("this journey runs with runtime: false; it has no runtime to start");
+  };
+  return {
+    storage,
+    clock: createWorldClock(applyClock),
+    runtime: () => undefined,
+    start: refuse,
+    stop: async () => undefined,
+    wipe: refuse,
+  };
+}
+
 /** Finite real-provider surface reused by owner safety and downstream scenario parity. */
 /** Run one side of a paired comparison in its own world and native runtime. */
 export async function withIndependentNativeWorld(
@@ -726,6 +761,11 @@ export async function withNativeWorldOwner(
     /** Route fixture turns through the real prepared gateway with the scripted breaker adapter. */
     scriptedBreaker = false,
     researchDeferred = false,
+    /**
+     * Journeys that send the runtime nothing (no request, command, socket or Queue message) run on
+     * the world's database and storage alone: no workerd is configured for them, or parked after.
+     */
+    runtime = true,
   } = {},
 ): Promise<void> {
   if (!modelRoutes && scriptedBreaker)
@@ -1045,30 +1085,30 @@ export async function withNativeWorldOwner(
     expect(response.status).toBe(200);
   };
   const storage = ownWorld?.storage ?? path.join(parent.owner, "storage");
-  await withRuntimeWorld(
-    { Miniflare, options, applyClock, ownRuntime, storage },
-    async (started: RuntimeWorld) => {
-      runtimeWorld = started;
-      let completed = false;
+  const operate = async (started: RuntimeWorld) => {
+    runtimeWorld = started;
+    let completed = false;
+    try {
+      await operation(owner(started));
+      completed = true;
+    } finally {
       try {
-        await operation(owner(started));
-        completed = true;
+        await recordWave7Evidence(
+          sql,
+          testFile,
+          running?.test.fullTestName ?? expect.getState().currentTestName ?? "unknown",
+          completed,
+          qualificationGenesis,
+        );
+        await recordWave5Observability(sql);
       } finally {
-        try {
-          await recordWave7Evidence(
-            sql,
-            testFile,
-            running?.test.fullTestName ?? expect.getState().currentTestName ?? "unknown",
-            completed,
-            qualificationGenesis,
-          );
-          await recordWave5Observability(sql);
-        } finally {
-          await started.stop();
-        }
+        await started.stop();
       }
-    },
-  );
+    }
+  };
+  if (runtime)
+    await withRuntimeWorld({ Miniflare, options, applyClock, ownRuntime, storage }, operate);
+  else await operate(unstartedWorld(storage, applyClock));
   function owner(started: RuntimeWorld): NativeWorldOwner {
     return {
       clock: started.clock,
@@ -1207,20 +1247,32 @@ export function canonicalResponse(body: unknown): CanonicalNode {
   return body;
 }
 
+/**
+ * Checks `fact` every `intervalMs` until it holds or `backstopMs` of real time has passed; the
+ * caller then asserts the fact. The wait ends on the fact. The backstop only stops a wait whose
+ * fact never comes, and it is at least the real time the wait had when it counted attempts at
+ * psql's speed on the CI runner (issue 1191). Faster checks no longer shorten a wait.
+ */
+export async function untilFact(
+  fact: () => boolean | Promise<boolean>,
+  backstopMs: number,
+  intervalMs = 10,
+): Promise<void> {
+  const deadline = performance.now() + backstopMs;
+  while (!(await fact()) && performance.now() < deadline) await delay(intervalMs);
+}
+
 export async function waitForOwnerSql(
   sql: NativeWorldOwner["sql"],
   query: string,
   expected: string,
-  attempts = 100,
+  backstopMs = 30_000,
 ): Promise<void> {
-  for (let attempt = 0; attempt < attempts; attempt++) {
-    if ((await sql(query)) === expected) return;
-    await delay(10);
-  }
+  await untilFact(async () => (await sql(query)) === expected, backstopMs);
   expect(await sql(query)).toBe(expected);
 }
 
-/** Observe real provider completion under the same finite polling budget as owner recovery tests. */
+/** Observe real provider completion; the backstop only stops a workflow that never gets there. */
 export async function waitForNativeWorkflow(
   owner: NativeWorldOwner,
   id: string,
@@ -1228,17 +1280,16 @@ export async function waitForNativeWorkflow(
   workflow?: "readiness" | "catch-up",
 ): Promise<Awaited<ReturnType<LifecycleWorkflowInstance["status"]>>> {
   let status: Awaited<ReturnType<LifecycleWorkflowInstance["status"]>> = { status: "running" };
-  for (let attempt = 0; attempt < 1000 && status.status !== expected; attempt++) {
+  await untilFact(async () => {
     const response = await owner.request("/provisioning/status", { id, workflow });
     if (response.status === 404) {
       expect(response.body).toEqual({ error: "instance.not_found" });
-      await delay(10);
-      continue;
+      return false;
     }
     expect(response.status).toBe(200);
     status = response.body as typeof status;
-    if (status.status !== expected) await delay(10);
-  }
+    return status.status === expected;
+  }, 180_000);
   expect(status.status).toBe(expected);
   return status;
 }

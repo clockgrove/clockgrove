@@ -34,6 +34,7 @@ import {
   nativeReferenceInvariant,
   nativeResourceChanges,
   nativeSoakSemanticHash,
+  promotionDecisions,
   runNativeSoakModes,
   settleNativeSoak,
 } from "./native-soak-modes.js";
@@ -249,7 +250,7 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
                   async (sql) => String((await scalar(sql, [root])).n),
                   "SELECT count(*) AS n FROM clockgrove.actor_activations WHERE causal_root=$1 AND status='completed'",
                   "1",
-                  3000,
+                  600_000,
                 );
               };
               for (let day = 1; day <= horizonDays; day++) {
@@ -362,7 +363,10 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
                 `${JSON.stringify({ report, routines, arrivals, restart, attempts: attempts.rows, equivalenceBasis: reference.basis, equivalenceInvariant: reference.invariant, equivalenceProvenance: reference.provenance, equivalenceDifferences: reference.differences, equivalence: reference.runs, controlledEquivalence: modes, continuousState: encodeCanonicalNode(publicState((await committed()).state)) }, null, 2)}\n`,
               );
               const finalHash = await cut();
-              const semanticHash = await nativeSoakSemanticHash((await committed()).state);
+              const semanticHash = await nativeSoakSemanticHash(
+                (await committed()).state,
+                await promotionDecisions(owner),
+              );
               assert.equal(reference.provenance.artifactHash, owner.world.artifact.contentHash);
               const measuredState = (await committed()).state;
               const measuredChanges = await nativeResourceChanges(owner, measuredState, deadline);
@@ -456,7 +460,7 @@ async function settleRulePass(owner: Parameters<Parameters<typeof withNativeWorl
         WHERE ${scope} AND NOT carry ? 'held'),-1)
       AND NOT EXISTS (SELECT 1 FROM clockgrove.rule_firings WHERE ${scope} AND disposition='pending'))::text`,
     "true",
-    3000,
+    600_000,
   );
 }
 

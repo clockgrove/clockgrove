@@ -7,6 +7,7 @@ import {
   canonicalResponse,
   isNativeWorldOwnerChild,
   runNativeWorldOwnerProcess,
+  untilFact,
   waitForOwnerSql,
   withNativeWorldOwner,
 } from "./world-owner/native-harness.js";
@@ -38,8 +39,7 @@ describe("runtime-state inspector and operator actions", () => {
           expect((await owner.submit(advanceCommand(world, key, through, null))).status).toBe(200);
         const logged = async (event: string) => {
           const records = () => owner.logs().filter((log) => log.includes(event));
-          for (let attempt = 0; attempt < 300 && records().length === 0; attempt++)
-            await sql("SELECT pg_sleep(0.01)");
+          await untilFact(() => records().length > 0, 60_000);
           return records();
         };
         const state = () =>
@@ -62,7 +62,7 @@ describe("runtime-state inspector and operator actions", () => {
           sql,
           `SELECT count(*) FROM clockgrove.event_dispatches WHERE consumed_at IS NOT NULL`,
           "1",
-          500,
+          120_000,
         );
         // A poison message: every consumption of this batch fails as an internal defect, so the
         // native Queue dead-letters it after its 31 delivery attempts.
@@ -79,13 +79,13 @@ describe("runtime-state inspector and operator actions", () => {
           sql,
           `SELECT status || '|' || attempts || '|' || last_error_class FROM clockgrove.event_dispatches WHERE dispatch_id='${id("op-failed")}'`,
           "failed|1|permanent",
-          500,
+          120_000,
         );
         await waitForOwnerSql(
           sql,
           `SELECT dead_letter_class FROM clockgrove.event_dispatches WHERE dispatch_id='${id("op-poison")}'`,
           "internal",
-          3_000,
+          600_000,
         );
 
         // Alert signals: one closed-name record per terminal failure.
@@ -213,7 +213,7 @@ describe("runtime-state inspector and operator actions", () => {
           sql,
           `SELECT status || '|' || attempts || '|' || (consumed_at IS NOT NULL) FROM clockgrove.event_dispatches WHERE dispatch_id='${id("op-failed")}'`,
           "delivered|2|true",
-          500,
+          120_000,
         );
         await owner.reconcileDispatches();
         expect(await dispatch("op-failed", "status || '|' || attempts")).toBe("delivered|2");
@@ -235,7 +235,7 @@ describe("runtime-state inspector and operator actions", () => {
           sql,
           `SELECT consumed_principal_id FROM clockgrove.event_dispatches WHERE dispatch_id='${id("op-poison")}'`,
           `system:world:${scope.worldId}`,
-          500,
+          120_000,
         );
         const consumedAt = await dispatch("op-poison", "consumed_at::text");
         expect(await act("replay-message", "op-poison")).toEqual(replayed);

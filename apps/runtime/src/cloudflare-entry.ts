@@ -633,6 +633,7 @@ export function composeConversations(
               ? undefined
               : (text, signal) => memoryEmbeddingRoute(modelBindings).embed({ text, signal }),
             pairedFixture?.providerBindingPresent,
+            now,
           ),
         );
       },

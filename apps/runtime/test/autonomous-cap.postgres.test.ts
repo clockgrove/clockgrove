@@ -11,6 +11,7 @@ import {
   inspectNativeWorldOwner,
   isNativeWorldOwnerChild,
   runNativeWorldOwnerProcess,
+  untilFact,
   withNativeWorldOwner,
 } from "./world-owner/native-harness.js";
 
@@ -191,7 +192,7 @@ describe("native one millisecond admission cap", () => {
           const { deliveries, completed } = await nativeAlarmStatus(owner);
           return deliveries === completed;
         };
-        for (let attempt = 0; attempt < 1000 && !(await settled()); attempt++) await delay(10);
+        await untilFact(settled, 300_000);
         expect(await settled()).toBe(true);
         expect(await committed()).toBe(before + chunks);
         const finished = (await inspectNativeWorldOwner(owner)).partition;

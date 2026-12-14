@@ -120,6 +120,11 @@
     "claim": "A committed alarm advances the world after Resume without a client credential or further requests",
     "reason": "Measured 9.7 s locally, over or within reach of tier 0's 15 s on CI's slower runners, so it runs after each merge to main."
   },
+  "test/branch-residents.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 9.14,
+    "claim": "Residents lists a branch reader's own archived sessions only under its branch conversation membership, withholding them from a physical-read-only reader and never showing a parent-timeline or another principal's session."
+  },
   "test/branch-conversations.journey.postgres.test.ts": {
     "tier": 2,
     "seconds": 24,

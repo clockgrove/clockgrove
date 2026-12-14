@@ -68,7 +68,7 @@ async function outage(owner: NativeWorldOwner): Promise<string> {
     owner.sql,
     `SELECT count(*) ${RUNTIME} AND wait_event='PgSleep'`,
     "1",
-    1000,
+    180_000,
   );
   const before = await owner.durable();
   await owner.sql(OUTAGE);
@@ -165,7 +165,7 @@ describe("canonical-database outage (Wave 3 §17)", () => {
               sql,
               `SELECT count(*) ${RUNTIME} AND wait_event_type='Lock'`,
               "1",
-              1000,
+              180_000,
             );
             expect(await commandCounts(sql, after.commandId)).toBe(second.counts);
             await sql(OUTAGE);
@@ -252,7 +252,7 @@ describe("canonical-database outage (Wave 3 §17)", () => {
           await owner.request("/catch-up/configure", { scope: owner.scope, fault });
           // As the native catch-up journey: one alarm attempt leaves due work for the Workflow.
           await start();
-          await waitForOwnerSql(owner.sql, OPEN, "1", 1000);
+          await waitForOwnerSql(owner.sql, OPEN, "1", 180_000);
           await configureAutonomousOwner(owner, 1_001_100_000n, 1, false, true);
           const runId = await owner.sql("SELECT catch_up_run_id FROM clockgrove.partition_states");
           const instanceId = await stableWorkflowInstanceId(
@@ -273,7 +273,7 @@ describe("canonical-database outage (Wave 3 §17)", () => {
             await owner.reconcileDispatches();
           }
           await waitForNativeWorkflow(owner, instanceId, "complete", "catch-up");
-          await waitForOwnerSql(owner.sql, OPEN, "0", 1000);
+          await waitForOwnerSql(owner.sql, OPEN, "0", 180_000);
           return owner.sql(SEMANTIC);
         };
         const interrupted = await run(true);

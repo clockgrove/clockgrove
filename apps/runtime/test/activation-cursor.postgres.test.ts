@@ -14,8 +14,12 @@ import {
   fixtureDraft,
   fixtureRequest,
 } from "../../../packages/application/test/journal-request-fixture.js";
-// @ts-expect-error -- repository-local JavaScript helper has no declaration file.
-import { applyMigrations, needsOwnDatabaseServer } from "../../../scripts/database/lib.mjs";
+import {
+  applyMigrations,
+  databaseCreateOptions,
+  needsOwnDatabaseServer,
+  // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
+} from "../../../scripts/database/lib.mjs";
 import { connect, holdCluster, truthOf } from "./world-fixture.js";
 
 needsOwnDatabaseServer("it creates and restores databases by name");
@@ -232,7 +236,7 @@ it("refuses a restore whose transaction IDs are ahead of the cluster, and a reba
     await truthOf(
       cluster.fixture,
       "postgres",
-    )(`CREATE DATABASE ${database} OWNER clockgrove_migrator TEMPLATE template0 ENCODING 'UTF8'`);
+    )(`CREATE DATABASE ${database} ${databaseCreateOptions}`);
     const psql = ["--no-psqlrc", "--set=ON_ERROR_STOP=1", "--output=/dev/null", "--file=-"];
     return tool(tools.psql, psql, database, text).stderr;
   };

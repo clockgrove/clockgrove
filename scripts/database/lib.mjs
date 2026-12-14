@@ -136,6 +136,17 @@ export const sharedServerVariable = "CLOCKGROVE_TEST_DATABASE_SERVER";
 export const unclaimedBaseline = "clockgrove baseline applied, not yet claimed";
 
 /**
+ * How every engine database is created (docs/runbooks/database.md#text-search-locale). Text search
+ * (`clockgrove.cognitive_search_vector`, `clockgrove.actor_memory_query`) classifies characters by
+ * the database's locale, so every database gets the one a hosted Neon PostgreSQL 18 database has:
+ * the builtin provider's C.UTF-8, with C.UTF-8 collate and ctype. `applyMigrations` refuses any other.
+ */
+export const databaseCreateOptions =
+  "OWNER clockgrove_migrator TEMPLATE template0 ENCODING 'UTF8' LOCALE_PROVIDER builtin LOCALE 'C.UTF-8'";
+/** `datlocprovider datcollate datctype datlocale` of a database made with `databaseCreateOptions`. */
+const databaseLocale = "b C.UTF-8 C.UTF-8 C.UTF-8";
+
+/**
  * How clients reach the disposable cluster. `socket`: a Linux abstract Unix socket with trust
  * authentication and no TCP listener. `loopback`: a `127.0.0.1` TCP listener with no Unix socket and
  * SCRAM authentication by a per-run password, for sandboxes that refuse every `AF_UNIX` socket.
@@ -334,14 +345,17 @@ export function databaseFixture({
     captureFailureLog: () => captureDatabaseFailureLog(logPath, dedicated ? undefined : database),
     transport: socketDirectory === undefined ? "loopback" : "socket",
     socketDirectory,
-    withLoopbackTransport: (callback, bridgeConnections) => {
+    // `options`: the bridge's `connections` (16 by default) and whether it `reuseSessions`
+    // (native-transport.mjs).
+    withLoopbackTransport: (callback, options) => {
       if (!active()) throw new Error("disposable fixture is no longer active");
-      // PostgreSQL already listens on loopback TCP itself; no bridge is needed.
+      // PostgreSQL already listens on loopback TCP itself; no bridge is needed, and every
+      // connection is a new session.
       if (socketDirectory === undefined) return callback(port);
       return withOwnedPostgresWireBridge(
         `\0${socketDirectory.slice(1)}/.s.PGSQL.${port}`,
         callback,
-        bridgeConnections,
+        options,
       );
     },
   };
@@ -376,11 +390,7 @@ async function bootstrapRolesAndDatabase(tools, environment, password) {
      GRANT clockgrove_migrator TO clockgrove_admin;
      ${passwords.join("\n")}`,
   );
-  await psql(
-    tools,
-    environment,
-    "CREATE DATABASE clockgrove OWNER clockgrove_migrator TEMPLATE template0 ENCODING 'UTF8';",
-  );
+  await psql(tools, environment, `CREATE DATABASE clockgrove ${databaseCreateOptions};`);
 }
 
 /**
@@ -410,18 +420,24 @@ export async function applyMigrations(tools, environment, _options = {}) {
   for (const name of files)
     hash.update(`${name}\0`).update(await readFile(path.join(schemaDirectory, name)));
   const stamp = `clockgrove baseline sha256:${hash.digest("hex")}`;
-  const [schema, unclaimed, same] = (
+  const [schema, unclaimed, same, locale] = (
     await psqlQuery(
       tools,
       environment,
       `SELECT to_regnamespace('clockgrove') IS NOT NULL,
               shobj_description(oid, 'pg_database') IS NOT DISTINCT FROM ${literal(unclaimedBaseline)},
-              obj_description(to_regnamespace('clockgrove'), 'pg_namespace') IS NOT DISTINCT FROM ${literal(stamp)}
+              obj_description(to_regnamespace('clockgrove'), 'pg_namespace') IS NOT DISTINCT FROM ${literal(stamp)},
+              format('%s %s %s %s', datlocprovider, datcollate, datctype, coalesce(datlocale, '-'))
          FROM pg_database WHERE datname = current_database()`,
     )
   )
     .trim()
     .split("|");
+  // A deploy shows only the first 200 characters of this line (`roleCheckFailures`).
+  if (locale !== databaseLocale)
+    throw new Error(
+      `database locale ${locale} is not ${databaseLocale}; recreate: CREATE DATABASE <name> ${databaseCreateOptions}`,
+    );
   if (schema === "t" && same === "t" && unclaimed !== "t") return;
   if (schema === "t" && unclaimed === "t") {
     await psql(

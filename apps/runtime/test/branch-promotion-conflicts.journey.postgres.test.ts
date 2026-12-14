@@ -218,5 +218,6 @@ it(
         ),
       ).toEqual(before);
     },
+    { runtime: false },
   ),
 );

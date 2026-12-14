@@ -104,7 +104,7 @@ Each manifest gives every exit item one disposition; validation recomputes each 
 
 | Workflow | When | What |
 | --- | --- | --- |
-| Quality (`.github/workflows/quality.yml`, required check `quality`) | PRs, main pushes; dispatch [cuts a candidate](release.md#release-candidates) | Shares `checks`, `tests`, `database` run `node scripts/ci/change-checks.mjs run <share> <base>`. A candidate adds `build` and records receipts (`node scripts/bootstrap.mjs <dir> --only <names>`) into an evidence manifest. `quality` passes when every share passed. |
+| Quality (`.github/workflows/quality.yml`, required check `quality`) | PRs, main pushes; dispatch [cuts a candidate](release.md#release-candidates) | Shares `checks`, `tests`, `runtime`, `database` run `node scripts/ci/change-checks.mjs run <share> <base>`. A candidate swaps `runtime` for `build`, recording receipts (`node scripts/bootstrap.mjs <dir> --only <names>`) into an evidence manifest. `quality` requires every share. |
 | Qualification (`.github/workflows/qualification.yml`) | Daily 03:17 UTC and dispatch; never required | Canonical commands, distributed long-run suites, `qualify:wave0`, Wave 1 long runs, Wave 3 load curves and advisory scan. Evidence retained 90 days. |
 | REUSE (`.github/workflows/reuse.yml`) | PRs, merge queue, main | `reuse lint`. |
 
@@ -253,7 +253,7 @@ A world debugger is a client's view. The engine serves its evidence to the owner
 
 | Evidence | Route |
 | --- | --- |
-| Runtime state | `runtime-state` inspection (`runtime:world-inspect`) |
+| Runtime state | `runtime-state` (`runtime:world-inspect`, `operator_evidence`) |
 | Journal | `/v1/runtime/journal` ([observation protocol](../protocols/living-yard-observation.md)) |
 | Recorded Why | `/v1/runtime/why` |
 | Runs | `/v1/runtime/runs/search`, `/v1/runtime/runs/inspect` |

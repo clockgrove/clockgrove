@@ -26,7 +26,7 @@ survives a request.
 | `world_journal` | Journal inspection; `runtime:world-inspect` and the `operator_evidence` ceiling, with audit and rate limits. |
 | `event_why` | Recorded Why for an event, command or schedule; public decision evidence only. |
 | `command_submit` | Typed [world commands](runtime-world-commands.md). Needs `runtime:world-command`, or the clock grant for clock controls. |
-| `runtime_state` | Runtime inspector under `runtime:world-inspect`, with privacy redaction and RLS. |
+| `runtime_state` | Runtime inspector under `runtime:world-inspect` and the `operator_evidence` ceiling, with privacy redaction and RLS. |
 | `runtime_action` | `repair-publication` and `replay-message`; needs scoped `runtime:world-operate`, with audit and operator limits. |
 | `changeset_prepare`, `changeset_apply` | Placeholders; always answer `changesets_unavailable_until_wave_7` without mutation. |
 

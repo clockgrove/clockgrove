@@ -1,11 +1,12 @@
 -- One membership in-force rule (issue 1209), as the superuser over seed.sql, on the paths a background
 -- worker reaches without the runtime's authorizer: activation, delivery and its consent policy, actor
--- mute and usage admission (through the hook registrar's membership). seed.sql's principal-later
--- is first committed a minute ago and admitted on every path, then committed an hour ahead and
--- admitted on none. The failure names every path that still admits it.
+-- mute, usage admission (through the hook registrar's membership), usage budgets and authoring.
+-- seed.sql's principal-later is first committed a minute ago and admitted on every path, then
+-- committed an hour ahead and admitted on none. The failure names every path that still admits it.
 BEGIN;
 UPDATE clockgrove.world_memberships SET roles = ARRAY['owner'],
-  grants = ARRAY['runtime:world-command', 'runtime:world-observe', 'runtime:world-inspect', 'runtime:actor-govern'],
+  grants = ARRAY['runtime:world-command', 'runtime:world-observe', 'runtime:world-inspect', 'runtime:actor-govern',
+    'runtime:world-operate', 'runtime:world-author'],
   privacy_ceiling = '{"version":1,"allowedCategories":["conversation","private_cognition","operator_evidence"]}',
   committed_at = statement_timestamp() - interval '1 minute'
  WHERE membership_id = 'world-membership-later';
@@ -58,8 +59,19 @@ BEGIN
   BEGIN
     PERFORM clockgrove.set_actor_mute('world-a', 'timeline-a', 'space-a', 'keeper', 'later-session', true);
     admitted := array_append(admitted, 'set_actor_mute');
-  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  EXCEPTION WHEN insufficient_privilege THEN
+    IF SQLERRM <> 'actor mute refused' THEN RAISE; END IF;
   END;
+  BEGIN
+    PERFORM clockgrove.set_usage_budget('tenant-a', 'world-a', 'timeline-a', 'space-a', 'world',
+      'model_call', 'calls', 'total', 1000000);
+    admitted := array_append(admitted, 'set_usage_budget');
+  EXCEPTION WHEN insufficient_privilege THEN
+    IF SQLERRM <> 'usage budget refused' THEN RAISE; END IF;
+  END;
+  IF clockgrove.authoring_author('tenant-a', 'world-a', 'timeline-a') THEN
+    admitted := array_append(admitted, 'authoring_author');
+  END IF;
   -- The turn is principal-later's either way; the hook's registrar membership decides admission.
   SELECT * INTO STRICT admission FROM clockgrove.admit_usage('tenant-a', 'later-session', 'later-message',
     'model_call', NULL, 'run_step');
@@ -74,7 +86,7 @@ END $$;
 DO $$
 DECLARE admitted text[] := pg_temp.later_admitted();
 BEGIN
-  IF cardinality(admitted) <> 5 THEN
+  IF cardinality(admitted) <> 7 THEN
     RAISE EXCEPTION 'a membership in force was refused; admitted only by: %', array_to_string(admitted, ', ');
   END IF;
 END $$;

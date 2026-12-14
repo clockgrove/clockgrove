@@ -7,7 +7,8 @@
 // docs-only change runs no runtime or database test (docs/runbooks/testing.md, "Test tiers").
 // With a known base, test-runtime runs only the tier 0 files Vitest's module graph relates to the
 // change (`--changed <base>`: the changed test files and those importing a changed file, issue
-// 1142); runtime.yml runs every tier 0 runtime file after each merge to main.
+// 1142), in its own runtime share beside the tests share (issue 1146); runtime.yml runs every tier
+// 0 runtime file after each merge to main.
 //
 //   node scripts/ci/change-checks.mjs scope <base>         prints the scope; writes infrastructure=
 //                                                          to GITHUB_OUTPUT when set
@@ -114,7 +115,8 @@ export function shareCommands(share, scope, suites = everySuite, base = undefine
           ]
         : []),
     ],
-    tests: [command("test"), ...(suites.runtime ? [runtimeCommand(base)] : [])],
+    tests: [command("test")],
+    runtime: suites.runtime ? [runtimeCommand(base)] : [],
     database: [
       ...(suites.database ? [command("test-db")] : []),
       ...(suites.replay ? [command("test-replay")] : []),
@@ -158,7 +160,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     console.log(
       `tier ${tier}; ${commands.map(([name]) => name).join(", ") || "nothing this change can affect"}`,
     );
-    if (changed && suites.runtime && share === "tests") {
+    if (changed && suites.runtime && share === "runtime") {
       const files = runtimeFiles(base);
       console.log(`test-runtime runs ${files.length} files related to the change against ${base}:`);
       for (const file of files) console.log(`  ${file}`);

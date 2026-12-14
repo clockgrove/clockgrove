@@ -15,6 +15,8 @@ import * as database from "../../../scripts/database/lib.mjs";
 import { FIXTURE_PACK, literal } from "../local/hosted-fixture.js";
 import { type LocalWorldReady, runLocalWorld } from "../local/world.js";
 
+database.needsOwnDatabaseServer("summary visibility depends on the cluster-wide snapshot xmin");
+
 it("reads every Wave 8 screen against dev:world through the public SDK decoders", async () => {
   let fixture: { tools: { psql: string }; environment: Record<string, string> } | undefined;
   const original = database.withDisposableDatabase;

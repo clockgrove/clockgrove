@@ -60,7 +60,6 @@ import {
 } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
 import {
   currentDatabaseTestContext,
-  psqlQuery,
   withDisposableDatabase,
   // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 } from "../../../scripts/database/lib.mjs";
@@ -72,6 +71,7 @@ import {
 } from "../local/showcase.js";
 import { HyperdrivePostgreSqlClient } from "../src/hyperdrive-postgres.js";
 import { seedProvisioningBirth as seedBirth } from "../src/workflows.js";
+import { adminSql } from "./admin-sql.js";
 import { nativeQualificationContext } from "./world-owner/native-qualification-context.js";
 
 // Shared by the PostgreSQL integration tests: databases held across a file's tests, connections, the
@@ -144,13 +144,12 @@ export async function withClient<T>(
   }
 }
 
-/** Admin SQL against `database`, trimmed. */
+/** Admin SQL against `database`, trimmed, as psql prints it: one in-process session per call. */
 export function truthOf(
   fixture: DatabaseFixture,
   database = fixture.environment.PGDATABASE!,
 ): (sql: string) => Promise<string> {
-  return async (sql) =>
-    (await psqlQuery(fixture.tools, { ...fixture.environment, PGDATABASE: database }, sql)).trim();
+  return (sql) => adminSql({ ...fixture.environment, PGDATABASE: database }, sql);
 }
 
 /** Fail admission receipt insertion in this disposable database, then remove the fault. */
@@ -370,7 +369,9 @@ export const soakArrivalNook = (day: number) => `soak.nook-${day}`;
  * refuses creation into an occupied one, while the reference world's shelters fill with its
  * household. A shelter without a cover radius holds only an actor standing on its exact point, and
  * a nook declares no rain protection, so no actor seeks it. Each sits off every path anchor, edge
- * and object of the neighbourhood, so it is still free when its resident arrives.
+ * and object of the neighbourhood, so it is still free when its resident arrives. Each is also
+ * within the behavior policy's 5000-unit perception range of a food source (the trash can at
+ * trash-front, the den stash), because an arrival that perceives nothing only ever stays and starves.
  */
 const soakArrivalNooks = SOAK_ARRIVAL_DAYS.map((day, index) => ({
   archetype: { id: "fixture.hollow-kind", version: 1 },
@@ -380,9 +381,9 @@ const soakArrivalNooks = SOAK_ARRIVAL_DAYS.map((day, index) => ({
   placement: {
     space: { id: "fixture.neighborhood", version: 1 },
     coordinates: [
-      [12000n, 15000n],
-      [16000n, 15000n],
-      [12000n, 18000n],
+      [18500n, 10500n],
+      [18500n, 5500n],
+      [11000n, 25000n],
     ][index],
   },
   traits: [],
@@ -391,7 +392,7 @@ const soakArrivalNooks = SOAK_ARRIVAL_DAYS.map((day, index) => ({
 const soakPack = {
   base: "fixture/reference",
   extraActors: soakArrivalNooks,
-  expectedSeedProjectionHash: "dfdbeb82af27d1be181751b9455d43412c7ad3e7291f37bd29263d787ab20c49",
+  expectedSeedProjectionHash: "8510f62f3ca05e82b243f378b2bc3cb2e9b3da9a4ab642dbed5dc4bc0bc25851",
   rewrites: {},
 } satisfies PackVariant;
 

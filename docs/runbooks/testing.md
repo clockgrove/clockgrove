@@ -31,13 +31,13 @@ Vitest timeouts require at least 30 s. Vitest's 5 s test and 1 s `expect.poll` d
 
 ## Test tiers
 
-Only tier 0 blocks a merge. Tier 0, on pull requests: checks, simulation, database and runtime contracts, 30 s per file (CI runners are up to 3× slower than a local machine). Tier 1, after merges to main: real-stack journeys, 60 s per file, 10 min total. Tier 2, nightly Qualification: long runs, load curves, advisories, 60 min total. Cut slow tests without splitting or sharding. Owner-approved allowances in `scripts/test-file-limit.json` retain tier totals.
+Only tier 0 blocks a merge. Tier 0, on pull requests: checks, simulation, database and runtime contracts, 30 s per file (CI runners are up to 3× slower than local machines). Tier 1, after merges to main: real-stack journeys, 60 s per file, 10 min total. Tier 2, nightly Qualification: long runs, load curves, advisories, 60 min total. Cut slow tests without splitting or sharding. Owner-approved allowances in `scripts/test-file-limit.json` retain tier totals.
 
 - Each package's `test-tiers.json` (root: `tests/test-tiers.json`) gives each file's tier (default 0), claim, seconds and, above tier 0, a reason. A file over 30 s needs a verdict by the five questions below.
 - Every config loads `scripts/test-file-limit.mjs`, which fails a file over its tier's budget (`scripts/test-file-limit.json`) or unlisted. Long runs are exempt. `pnpm test` runs one package per 4 CPUs.
 - `pnpm check` refuses an unlisted file or a missing claim or reason; `tests/ci/test-tiers.test.mjs` checks listed seconds against budgets.
 - `CLOCKGROVE_TEST_TIER` selects a tier; unset, or naming files, runs all. `scripts/ci/change-checks.mjs` runs tier 0; `scripts/ci/affected.mjs` gates uncached suites: workflow, skill and docs changes run none.
-- Pull requests run only `test:runtime` files Vitest relates to the change (`change-checks.mjs runtime-files <base>`); `runtime.yml` runs all after merges.
+- Quality's `runtime` share, beside `tests`, runs `test:runtime` files Vitest relates to the change (`change-checks.mjs runtime-files <base>`); `runtime.yml` runs all post-merge.
 - Red runs open P0 issues ([evidence](red-tier-evidence.md)).
 
 ### Timing artifacts
@@ -54,7 +54,7 @@ Output ranks per-file increases and lists changed toolchain versions. Partial ru
 
 ### Tier 1's time
 
-`scripts/ci/tier1-evidence.mjs` runs the package suites (about a minute) beside the runtime suite, which sets the step's length: 56 files, 410–520 s of test bodies (a database copy takes 0.2 s) on `availableParallelism() / 2` lanes, two on CI. Native files go first; each lane keeps its runtime across them. One native lane put the step at 412–612 s against its 600 s limit (issue 1191). A new tier 1 file adds its seconds over the lanes.
+`scripts/ci/tier1-evidence.mjs` runs the package tests, not their `check` (Quality's job), beside the runtime suite, which sets the step's length on `availableParallelism() / 2` lanes, two on CI. Native files go first, each lane keeping its runtime. Their time: CPU and real waits. Budget holds (issue 1191): the native bridge reuses runtime sessions (10 backend starts a file, not 1,150), admin SQL runs in-process, waits end on facts. A new tier 1 file adds its seconds across lanes.
 
 ## A slow test must earn its time
 
