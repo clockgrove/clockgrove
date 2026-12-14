@@ -2,7 +2,7 @@ import { DomainValidationError, replayWorldEvents, type WorldState } from "@cloc
 
 import { decodeCanonicalNode } from "./canonical-node.js";
 import { WORLD_KERNEL_EVENT_TYPES } from "./event-registry.js";
-import type { JournalRangeReader } from "./journal-reader.js";
+import type { PartitionScope, SequenceRange, StoredEvent } from "./journal-reader.js";
 import { type RuntimeMetrics, recordMetric } from "./metrics.js";
 import { plainValue, worldStateHash, worldStateHashMatches } from "./partition-state.js";
 import type { RuntimeAuthorizationContext } from "./persistence.js";
@@ -16,12 +16,18 @@ import type { WorldProvisioningStore } from "./world-provisioning-ports.js";
 const REPLAY_PAGE = 2_000n;
 const KERNEL_EVENT_TYPES: ReadonlySet<string> = new Set(WORLD_KERNEL_EVENT_TYPES);
 
-/**
- * What a replay reads. `events` reads under its own authorization, whose ceiling must cover every
- * class in the partition: a hidden row is a `sequence-gap`.
- */
+export type PhysicalReplayPosition = Pick<StoredEvent, "partitionSequence" | "eventId" | "type">;
+export type PhysicalReplayEvent = PhysicalReplayPosition &
+  Partial<Pick<StoredEvent, "commandId" | "payload" | "ruleFiringId">>;
+
+/** A physical replay may consume position-only markers for nonphysical journal entries. */
+export interface PhysicalReplayReader {
+  readPartition(scope: PartitionScope, range?: SequenceRange): Promise<PhysicalReplayEvent[]>;
+}
+
+/** Physical folds read verified events or position-only markers, never private content. */
 export interface PartitionReplayPorts {
-  readonly events: JournalRangeReader;
+  readonly events: PhysicalReplayReader;
   readonly birth: Pick<WorldProvisioningStore, "readBirth">;
   readonly decodeResource: DecodeResource;
   /**
@@ -114,7 +120,7 @@ export async function replayPartition(
     const last = covered + REPLAY_PAGE < to ? covered + REPLAY_PAGE : to;
     const page = await ports.events.readPartition(partition, { from: covered + 1n, to: last });
     const kernelEvents = page
-      .filter((event) => KERNEL_EVENT_TYPES.has(event.type))
+      .filter((event) => event.payload !== undefined && KERNEL_EVENT_TYPES.has(event.type))
       .map((event) =>
         plainValue(decodeCanonicalNode((event.payload as { kernelEvent: never }).kernelEvent)),
       );

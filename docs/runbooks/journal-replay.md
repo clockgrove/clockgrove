@@ -210,3 +210,16 @@ Journal parity (`apps/runtime/test/journal-parity.ts`) runs committed scenarios 
 - `pnpm run test:db` runs three scenarios plus the negative controls (a corrupted projection byte, a dropped schedule row, and the snapshot and bundle controls above).
 - `pnpm test:long-run` runs every scenario in `SCENARIOS` (`apps/runtime/test/journal-long-runs.ts`) and the `LONG_RUNS` (30-day and one-year runs).
 - `test:db` fails when a scenario under `worlds/<pack>/scenarios/` is neither in `SCENARIOS` nor in `SCENARIO_EXCLUSIONS`.
+
+### Physical rule replay
+
+The rule owner uses `clockgrove.rule_replay_positions`, a narrow database-enforced projection,
+under its existing `public_scene` ceiling. The reader requires the exact world's system principal
+and tenant, world, timeline and partition scope. Every position exposes its sequence, event ID
+and kind. Only public physical kernel kinds expose the payload and command metadata used by
+rule evaluation; other positions expose no payload, author or text. Contiguity includes those
+markers, so a private entry is harmless but a missing position still fails closed.
+
+This repairs a general engine defect: an ordinary private entry formerly made the rule owner's
+public-only journal range fail with `sequence-gap`, leaving the rules unsettled. The public
+showcase authoring journey reproduced `503 world_catching_up` on the untouched base.

@@ -204,3 +204,8 @@ The pass retains the read report's incomplete operational status. Missing model-
 activation measurements never become zero or authorize operational controls. Physical violations
 remain outside even with a disabled control; no command is submitted for that control. The original
 caller-supplied analysis API remains read-only and cannot authorize interventions.
+
+Rule evaluation reads physical replay through a database-enforced projection. Its world-system
+principal retains only `public_scene` journal access. Private and nonphysical entries contribute
+position, event ID and kind, without content; sequence gaps still refuse replay. See
+[physical rule replay](../runbooks/journal-replay.md#physical-rule-replay).
