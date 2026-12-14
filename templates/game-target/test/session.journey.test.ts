@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { expect, it } from "vitest";
+import { afterAll, expect, it } from "vitest";
 import { WebGraybox } from "../src/graybox.js";
 import { loadPack } from "../src/load.js";
 import { createSession, feedbackBytes, readFeedback, replayFeedback } from "../src/session.js";
@@ -14,7 +14,12 @@ const ARRIVAL_STEPS = [0, 2, 4, 7, 8, 10, 11, 13, 14];
 // Arrivals in a variant made of the quest's first two steps.
 const VARIANT_ARRIVALS = 1;
 
-async function loadCliFixture() {
+const fixturePacks = new Map<string | undefined, TargetPack>();
+afterAll(() => fixturePacks.clear());
+
+async function loadCliFixture(briefText?: string) {
+  const cached = fixturePacks.get(briefText);
+  if (cached) return structuredClone(cached);
   const root = path.resolve(import.meta.dirname, "../../..");
   const directory = await mkdtemp(path.join(process.env.TMPDIR ?? tmpdir(), "game-target-"));
   const pack = path.join(directory, "pack");
@@ -34,12 +39,14 @@ async function loadCliFixture() {
     }
   });
   try {
+    const briefFile = path.join(directory, "brief.yaml");
+    if (briefText !== undefined) await writeFile(briefFile, briefText);
     for (const args of [
       [
         "pack",
         "from-brief",
         "--brief",
-        path.join(root, "worlds/fixture/world-brief.yaml"),
+        briefText === undefined ? path.join(root, "worlds/fixture/world-brief.yaml") : briefFile,
         "--out",
         pack,
       ],
@@ -71,7 +78,9 @@ async function loadCliFixture() {
     });
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("Missing fixture server address");
-    return await loadPack(`http://127.0.0.1:${address.port}`);
+    const loaded = await loadPack(`http://127.0.0.1:${address.port}`);
+    fixturePacks.set(briefText, loaded);
+    return structuredClone(loaded);
   } finally {
     server.closeAllConnections();
     if (server.listening) await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -290,3 +299,394 @@ async function expectVariantsRun(pack: TargetPack) {
     }
   }
 }
+
+it("replays saved local confrontation input and refuses mismatched or malformed histories", async () => {
+  const pack = await loadCliFixture();
+  let value: string | null = null;
+  const storage = {
+    getItem: () => value,
+    setItem: (_key: string, next: string) => {
+      value = next;
+    },
+  };
+  const first = await createSession(pack, undefined, storage);
+  try {
+    await first.approach("beacon.challenge");
+    await first.confront("beacon.challenge");
+    await first.confront("beacon.challenge", "wait");
+    const restored = await createSession(pack, undefined, storage);
+    try {
+      expect(restored.current()).toEqual(first.current());
+      expect(restored.confrontations[0]?.phase).toBe("opening");
+      await restored.confront("beacon.challenge", "act");
+      const completed = await createSession(pack, undefined, storage);
+      try {
+        expect(completed.current()).toEqual(restored.current());
+        expect(completed.confrontations[0]?.phase).toBe("win");
+      } finally {
+        completed.close();
+      }
+    } finally {
+      restored.close();
+    }
+    value = JSON.stringify({ artifact: "wrong", commands: [] });
+    await expect(createSession(pack, undefined, storage)).rejects.toThrow("another artifact");
+    for (const malformed of ["broken", "null", "false", "0", '""', ""]) {
+      value = malformed;
+      await expect(createSession(pack, undefined, storage)).rejects.toThrow();
+    }
+  } finally {
+    first.close();
+  }
+});
+
+it("keeps failed outcome saves recoverable without publishing unsaved state", async () => {
+  const pack = await loadCliFixture();
+  let value: string | null = null;
+  let full = false;
+  const storage = {
+    getItem: () => value,
+    setItem: (_key: string, next: string) => {
+      if (full) throw new DOMException("Storage full", "QuotaExceededError");
+      value = next;
+    },
+  };
+  const rendered: unknown[] = [];
+  const target: GameTarget = {
+    loadPack: async () => {},
+    renderState: (scene) => void rendered.push(structuredClone(scene)),
+    applyCues: () => {},
+    captureFeedback: async () => {
+      throw new Error("No capture");
+    },
+  };
+  const session = await createSession(pack, target, storage);
+  try {
+    await session.approach("beacon.challenge");
+    await session.confront("beacon.challenge");
+    const before = structuredClone(session.current());
+    const history = value;
+    const commands = structuredClone(session.commands);
+    const frames = rendered.length;
+    full = true;
+    await expect(session.confront("beacon.challenge", "act")).rejects.toThrow("Storage full");
+    expect(session.confrontations[0]?.phase).toBe("tell");
+    expect(session.current()).toEqual(before);
+    expect(session.commands).toEqual(commands);
+    expect(rendered.slice(frames)).toEqual([]);
+    expect(value).toBe(history);
+    const reload = await createSession(pack, undefined, storage);
+    try {
+      expect(reload.current()).toEqual(before);
+      expect(reload.confrontations[0]?.phase).toBe("tell");
+    } finally {
+      reload.close();
+    }
+    full = false;
+    await session.confront("beacon.challenge", "act");
+    expect(session.confrontations[0]?.phase).toBe("lose");
+    const completed = await createSession(pack, undefined, storage);
+    try {
+      expect(completed.current()).toEqual(session.current());
+      expect(completed.confrontations[0]?.phase).toBe("lose");
+    } finally {
+      completed.close();
+    }
+  } finally {
+    session.close();
+  }
+});
+
+it("rejects stale writers before replacing a completed outcome", async () => {
+  const pack = await loadCliFixture();
+  let value: string | null = null;
+  const storage = {
+    getItem: () => value,
+    setItem: (_key: string, next: string) => {
+      value = next;
+    },
+  };
+  const session = await createSession(pack, undefined, storage);
+  const stale = await createSession(pack, undefined, storage);
+  try {
+    await session.approach("beacon.challenge");
+    await session.confront("beacon.challenge");
+    await session.confront("beacon.challenge", "act");
+    const outcome = value;
+    await expect(stale.move([1n, 0n])).rejects.toThrow("changed in another session");
+    expect(stale.commands).toEqual([]);
+    expect(stale.confrontations[0]?.phase).toBe("ready");
+    expect(value).toBe(outcome);
+    const completed = await createSession(pack, undefined, storage);
+    try {
+      expect(completed.current()).toEqual(session.current());
+      expect(completed.confrontations[0]?.phase).toBe("lose");
+    } finally {
+      completed.close();
+    }
+  } finally {
+    session.close();
+    stale.close();
+  }
+});
+
+it("runs an input sent while a move is in flight after that move instead of refusing it as busy", async () => {
+  const pack = await loadCliFixture();
+  const session = await createSession(pack);
+  try {
+    // Two inputs in one task: the second arrives while the first move is between its steps.
+    await Promise.all([session.move([310n, 100n]), session.move([320n, 100n])]);
+    expect(session.commands).toHaveLength(4);
+    expect(
+      session.current().entities.find((entry) => entry.objectId === "brief.player")!.pose
+        .coordinates,
+    ).toEqual(["320", "100"]);
+  } finally {
+    session.close();
+  }
+});
+
+it("keeps a finished session terminal across repeated inputs without changing persisted history", async () => {
+  const pack = await loadCliFixture();
+  let value: string | null = null;
+  const storage = {
+    getItem: () => value,
+    setItem: (_key: string, next: string) => {
+      value = next;
+    },
+  };
+  const session = await createSession(pack, undefined, storage);
+  try {
+    for (const step of pack.scenario.steps) await session.step(step);
+    await session.finish();
+    const before = structuredClone(session.current());
+    const commands = structuredClone(session.commands);
+    const saved = value;
+    for (const destination of [
+      [310n, 100n],
+      [320n, 100n],
+    ]) {
+      await expect(session.move(destination)).rejects.toThrow("world host is terminal");
+      expect(session.commands).toEqual(commands);
+      expect(session.current()).toEqual(before);
+      expect(value).toBe(saved);
+    }
+  } finally {
+    session.close();
+  }
+});
+
+it("keeps already-arrived participants still, serializes relative displacement, and protects an engaged resident", async () => {
+  const fixture = await readFile(
+    new URL("../../../worlds/fixture/world-brief.yaml", import.meta.url),
+    "utf8",
+  );
+  const second = fixture
+    .slice(fixture.indexOf("  - id: beacon.challenge"))
+    .replace("id: beacon.challenge", "id: beacon.second")
+    .replace("at: beacon.lamp", "at: beacon.cistern");
+  const pack = await loadCliFixture(fixture + second);
+  const session = await createSession(pack);
+  try {
+    await Promise.all([session.moveBy([10n, 0n]), session.moveBy([10n, 0n])]);
+    expect(session.commands).toHaveLength(4);
+    expect(
+      session.current().entities.find((entry) => entry.objectId === "brief.player")!.pose
+        .coordinates,
+    ).toEqual(["20", "0"]);
+    await session.move([300n, 100n]);
+    await session.approach("beacon.challenge");
+    expect(session.commands).toHaveLength(8);
+    await session.approach("beacon.challenge");
+    expect(session.commands).toHaveLength(8);
+    await session.confront("beacon.challenge");
+    await expect(session.approach("beacon.second")).rejects.toThrow("Resident is engaged");
+    await expect(session.confront("beacon.second")).rejects.toThrow("Resident is engaged");
+    expect(session.commands).toHaveLength(9);
+    await session.confront("beacon.challenge", "act");
+    await session.step({
+      kind: "command",
+      key: "displace-resident",
+      type: "movement.start",
+      version: 1,
+      via: { actor: "brief.actor-1", capability: "brief.travel@1" },
+      payload: {
+        objectId: "brief.actor-1",
+        destination: {
+          kind: "pose",
+          pose: { frameId: "brief.frame", frameVersion: 1, coordinates: [0n, 0n] },
+        },
+        unitsPerSecond: 1000n,
+      },
+    });
+    await session.step({ kind: "advance", key: "decide-return", mode: "fast-forward", to: 60000n });
+    await session.approach("beacon.challenge");
+    await session.approach("beacon.second");
+    await session.confront("beacon.second");
+    expect(session.confrontations.map((entry) => entry.phase)).toEqual(["lose", "tell"]);
+  } finally {
+    session.close();
+  }
+});
+
+it("starts a shared-resident encounter at the accepted travel bound after an earlier loss", async () => {
+  const fixture = JSON.parse(
+    execFileSync(
+      process.execPath,
+      [
+        path.resolve(import.meta.dirname, "../../../packages/simulator/cli/clockgrove.mjs"),
+        "brief",
+        "check",
+        "--brief",
+        path.resolve(import.meta.dirname, "../../../worlds/fixture/world-brief.yaml"),
+      ],
+      { encoding: "utf8", timeout: 30_000 },
+    ),
+  ).result.brief;
+  for (const landmark of fixture.landmarks) landmark.at = [0, 0];
+  fixture.landmarks.find((entry: { id: string }) => entry.id === "beacon.cistern").at = [60000, 0];
+  fixture.confrontations.push({
+    ...structuredClone(fixture.confrontations[0]),
+    id: "beacon.second",
+    at: "beacon.cistern",
+  });
+  const session = await createSession(await loadCliFixture(JSON.stringify(fixture)));
+  try {
+    await session.approach("beacon.challenge");
+    await session.confront("beacon.challenge");
+    await session.confront("beacon.challenge", "act");
+    await session.approach("beacon.second");
+    await session.confront("beacon.second");
+    expect(session.confrontations.map((entry) => entry.phase)).toEqual(["lose", "tell"]);
+    expect(
+      session
+        .current()
+        .entities.filter((entry) => ["brief.player", "brief.actor-1"].includes(entry.objectId))
+        .map((entry) => entry.pose.coordinates),
+    ).toEqual([
+      ["60000", "0"],
+      ["60000", "0"],
+    ]);
+  } finally {
+    session.close();
+  }
+});
+
+it("does not restart a resident walk completed by the approach decision advance", async () => {
+  const fixture = await readFile(
+    new URL("../../../worlds/fixture/world-brief.yaml", import.meta.url),
+    "utf8",
+  );
+  const second = fixture
+    .slice(fixture.indexOf("  - id: beacon.challenge"))
+    .replace("id: beacon.challenge", "id: beacon.second");
+  const arrivals: Cue[] = [];
+  const session = await createSession(await loadCliFixture(fixture + second), {
+    loadPack: async () => {},
+    renderState: () => {},
+    applyCues: (cues) => void arrivals.push(...cues),
+    captureFeedback: () => Promise.reject(new Error("No capture in this journey")),
+  });
+  try {
+    await session.approach("beacon.challenge");
+    await session.confront("beacon.challenge");
+    await session.confront("beacon.challenge", "act");
+    await session.move([300n, 100n]);
+    await session.step({
+      kind: "command",
+      key: "displace-resident",
+      type: "movement.start",
+      version: 1,
+      via: { actor: "brief.actor-1", capability: "brief.travel@1" },
+      payload: {
+        objectId: "brief.actor-1",
+        destination: {
+          kind: "pose",
+          pose: {
+            frameId: "brief.frame",
+            frameVersion: 1,
+            coordinates: [0n, 0n],
+          },
+        },
+        unitsPerSecond: 1000n,
+      },
+    });
+    await session.step({ kind: "advance", key: "decide-return", mode: "fast-forward", to: 60000n });
+    await session.step({
+      kind: "advance",
+      key: "nearly-returned",
+      mode: "fast-forward",
+      to: 60315n,
+    });
+    const before = session.commands.length;
+    await session.approach("beacon.second");
+    expect(session.commands.slice(before)).toEqual([
+      { kind: "advance", key: `approach-decide-${before}`, mode: "fast-forward", to: 60316n },
+    ]);
+    expect(
+      session.current().entities.find((entry) => entry.objectId === "brief.actor-1")!.pose
+        .coordinates,
+    ).toEqual(["300", "100"]);
+    await session.confront("beacon.second");
+    expect(session.confrontations.map((entry) => entry.phase)).toEqual(["lose", "tell"]);
+    expect(arrivals).toHaveLength(5);
+  } finally {
+    session.close();
+  }
+});
+
+it("refuses movement submitted while paused even when resumed in the same task", async () => {
+  const session = await createSession(await loadCliFixture());
+  try {
+    session.pause();
+    const movement = session.move([10n, 0n]);
+    session.resume();
+    await expect(movement).rejects.toThrow("paused");
+    expect(session.commands).toEqual([]);
+    expect(
+      session.current().entities.find((entry) => entry.objectId === "brief.player")!.pose
+        .coordinates,
+    ).toEqual(["0", "0"]);
+  } finally {
+    session.close();
+  }
+});
+
+it("keeps saved facing for interaction after a movement save fails", async () => {
+  const brief = (
+    await readFile(new URL("../../../worlds/fixture/world-brief.yaml", import.meta.url), "utf8")
+  )
+    .replace("camera: overhead", "camera: side-on")
+    .replaceAll(", 100]", ", 0]");
+  const pack = await loadCliFixture(brief);
+  let saved: string | null = null;
+  let full = false;
+  const faces: number[] = [];
+  const target: GameTarget = {
+    loadPack: async () => {},
+    renderState: () => {},
+    applyCues: () => {},
+    face: (value) => void faces.push(value),
+    captureFeedback: async () => {
+      throw new Error("No capture");
+    },
+  };
+  const session = await createSession(pack, target, {
+    getItem: () => saved,
+    setItem: (_key, value) => {
+      if (full) throw new Error("Storage full");
+      saved = value;
+    },
+  });
+  try {
+    await session.move([150n, 0n]);
+    full = true;
+    await expect(session.move([140n, 0n])).rejects.toThrow("Storage full");
+    full = false;
+    expect((await session.interact())?.id).toBe("brief.landmark-3");
+    expect(session.facing).toBe(1);
+    expect(faces).toEqual([1]);
+  } finally {
+    session.close();
+  }
+});

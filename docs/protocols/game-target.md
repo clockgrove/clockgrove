@@ -24,7 +24,7 @@ a position nest their markers, with the player innermost and on top, and stack t
 
 For `view.camera: side-on`, the map uses two axes with ground at `y = 0`. Horizontal
 positions remain world coordinates; the canvas draws the ground near its lower edge and anchors
-residents and props by their feet. Left/right input changes x and facing, while vertical input
+residents and props by their feet. Left/right input changes x and publishes facing after its movement start is saved; vertical input
 is ignored and off-ground destinations are refused. Walking is bounded by the authored horizontal
 extent. Enter or Space selects the nearest entity strictly ahead, resolving equal distances by
 entity id. Interpreted props are inspected through an `ask` host step; cognitive residents use
@@ -43,7 +43,9 @@ presentation without code. Graybox sound cues expose identifiers for future audi
 ## Feedback boundary
 
 Only test builds bind F to pause and a note dialog. There is no wall-clock simulation loop.
-Pausing rejects further steps/movement, including concurrent input during capture. Escape resumes
+Session inputs run one at a time in arrival order; relative arrow movement reads position when it
+runs. Paused inputs are refused at submission and execution;
+pause and feedback still refuse while busy. Escape resumes
 without writing. Submitting a nonempty note exports one SDK-resource-encoded JSON `world-feedback/1`
 file with pack id/version, player id, note, coordinate strings, tick string, nearest landmark/actor
 id and label, a base64 PNG screenshot, and ordered accepted host steps. Tick means host simulation
@@ -52,7 +54,7 @@ time. Nearest uses squared distance in all axes; ties sort by internal id.
 The local owner is the sole writer. The 4096-character note bound is chosen for short play-test
 notes; command history shares the host `SCENARIO_LIMITS.steps` bound of 256. Canvas dimensions bound
 the screenshot. Each capture emits one file. The harness owns retention and issue filing; the page
-has no GitHub client or credentials. No retries, queues or background writers are introduced.
+has no GitHub client or credentials. No retries or background writers are introduced.
 
 `replayFeedback` seeds the same pack, replays stored steps through the host, and rejects pack
 identity or final tick/position mismatches. Browser proof captures the actual download and verifies
@@ -74,3 +76,26 @@ shell, which runs inside the stage sandbox; per-PR CI can use the runner's `/usr
 No operator proof is needed (issue #1027, maintainer decision 2026-12-13 11:02Z).
 Browser/server resources close in `finally`. Browser operations and fixture/build
 subprocesses retain their 30-second deadlines. No remote service runs.
+
+## Local confrontations and reload
+
+Encounter panels read the validated world behavior policy. Meet resident moves the explicit player
+and resident to the authored landmark through their `brief.travel@1` native movement capability.
+Participants already there need no move; an existing walk finishes before the approach.
+Pending decisions drain before travel, preserving arrival for the next interaction; a repeated
+advance target moves one native millisecond to satisfy strictly increasing scenario advances.
+Brief checking bounds encounter travel to one decision interval. A resident engaged in one encounter
+refuses another until it ends.
+Interact reveals the tell. Wait once opens an opportunity; Act then wins. Acting early or waiting
+again loses. Native consequences place participants and record resident memory.
+
+The local owner writes one `clockgrove.local-session` browser storage record with the exact artifact
+hash and SDK-resource-encoded ordered host inputs, bounded by the existing 256-step scenario limit.
+Reload seeds that artifact and replays inputs before connecting the scene client. Invalid or
+mismatched history surfaces an error; Start a new world clears only the record this tab read. This is recoverable local
+simulation input, not hosted canonical history. Browser persistence requires secure-context Web Locks
+to serialize compare-and-replace across tabs. A stale writer must reload; a failed save restores the
+last saved host before reporting the error, so its action remains available to retry. Rendering and
+encounter phases publish only saved steps. No retry, timer or background job is added.
+The tier 0 real Chromium journey plays both outcomes at the non-origin fixture lamp and reloads
+both an opening and the final consequences.

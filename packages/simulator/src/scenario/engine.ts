@@ -585,7 +585,13 @@ export function createPlanExecution(
    * accepted command is attributed to the actor (`effectiveActorId`), initiated by the scenario; a
    * refused one never reaches the kernel and its refusal is the step's outcome.
    */
-  const through = (via: CapabilityVia, type: string, version: number, at: string): Through => {
+  const through = (
+    via: CapabilityVia,
+    type: string,
+    version: number,
+    payload: Rec,
+    at: string,
+  ): Through => {
     const requested = {
       actorId: via.actor,
       id: via.capability.id,
@@ -596,10 +602,14 @@ export function createPlanExecution(
       capability: via.capability,
       type,
       version,
+      payload,
     });
     if (!checked.ok) {
       const { code } = checked.error;
-      const path = checked.error.path === "type" ? `${at}.type` : `${at}.via.${checked.error.path}`;
+      const path =
+        checked.error.path === "type" || checked.error.path.startsWith("payload.")
+          ? `${at}.${checked.error.path}`
+          : `${at}.via.${checked.error.path}`;
       return {
         ok: false,
         record: { via: requested, capability: null },
@@ -1683,7 +1693,9 @@ export function createPlanExecution(
     };
     if (step.kind === "command") {
       const verdict =
-        step.via === undefined ? null : through(step.via, step.type, step.version, at);
+        step.via === undefined
+          ? null
+          : through(step.via, step.type, step.version, step.payload, at);
       const command = makeCommand(
         idFor(step.key),
         step.type,
