@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { expect, it } from "vitest";
+import { afterAll, expect, it } from "vitest";
 import { WebGraybox } from "../src/graybox.js";
 import { loadPack } from "../src/load.js";
 import { createSession, feedbackBytes, readFeedback, replayFeedback } from "../src/session.js";
@@ -14,7 +14,12 @@ const ARRIVAL_STEPS = [0, 2, 4, 7, 8, 10, 11, 13, 14];
 // Arrivals in a variant made of the quest's first two steps.
 const VARIANT_ARRIVALS = 1;
 
+const fixturePacks = new Map<string | undefined, TargetPack>();
+afterAll(() => fixturePacks.clear());
+
 async function loadCliFixture(briefText?: string) {
+  const cached = fixturePacks.get(briefText);
+  if (cached) return structuredClone(cached);
   const root = path.resolve(import.meta.dirname, "../../..");
   const directory = await mkdtemp(path.join(process.env.TMPDIR ?? tmpdir(), "game-target-"));
   const pack = path.join(directory, "pack");
@@ -73,7 +78,9 @@ async function loadCliFixture(briefText?: string) {
     });
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("Missing fixture server address");
-    return await loadPack(`http://127.0.0.1:${address.port}`);
+    const loaded = await loadPack(`http://127.0.0.1:${address.port}`);
+    fixturePacks.set(briefText, loaded);
+    return structuredClone(loaded);
   } finally {
     server.closeAllConnections();
     if (server.listening) await new Promise<void>((resolve) => server.close(() => resolve()));
