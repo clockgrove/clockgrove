@@ -4,8 +4,8 @@ import {
   copyFile,
   mkdir,
   mkdtemp,
-  readFile,
   readdir,
+  readFile,
   rm,
   writeFile,
 } from "node:fs/promises";
@@ -294,15 +294,16 @@ it("packed plugin installs each harness layout with real bundled tools and prese
       XDG_CONFIG_HOME: path.join(scratch, "fresh-config"),
       XDG_STATE_HOME: path.join(scratch, "fresh-state"),
     };
-    for (const variable of [
+    const freshVariables = new Set([
       "ASSETGROVE_CONFIG",
       "NODE_USE_ENV_PROXY",
       "HTTP_PROXY",
       "HTTPS_PROXY",
       "ALL_PROXY",
       "VERCEL_AI_GATEWAY_API_KEY",
-    ])
-      delete freshEnv[variable];
+    ]);
+    for (const variable of Object.keys(freshEnv))
+      if (freshVariables.has(variable.toUpperCase())) delete freshEnv[variable];
     const fresh = JSON.parse(
       execFileSync(process.execPath, [budget, ...estimate.slice(1)], {
         cwd: world,
