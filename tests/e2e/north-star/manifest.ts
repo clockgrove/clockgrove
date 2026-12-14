@@ -343,6 +343,8 @@ export async function traceLearning(owner: NativeWorldOwner, run: Run) {
     return {
       runId: r.runId,
       evaluationId: step.evaluationId,
+      evaluatorVersion: evaluation.evaluatorVersion,
+      artifactHash: evaluation.artifactHash,
       step: step.step,
       inputArtifactId: step.input?.artifactId,
       inputManifest: evaluation.inputManifest,
