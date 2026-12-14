@@ -149,6 +149,14 @@ verified journal replay. The caller supplies its existing scoped authorization a
 pack hash. It adds no writes or grants. The simulation window is exclusive of its
 start and inclusive of the replayed state time; it must have positive duration.
 Later journal entries and retries do not change a previously sampled cut.
+`readEcologyCut` also returns the cut it verified. A later read that passes that cut
+back, for the same scope, reader and pack, checks that the cut's last event is unchanged
+and then validates and replays only the events after it. When the window starts at or
+after every event through the cut, the event counts also read only the newer events, so
+a daily read costs that day's events rather than the whole history. Only a cut the
+reader returned is accepted. Events before the cut are not read again: the runtime role
+cannot update or delete journal rows, but a role that can (owner, migrator, admin) could
+change them unseen, and only a read without a cut would refuse that.
 
 Population counts living needs actors, excluding lifecycle deaths. Food availability
 sums food resource quantities, including closed-world stores. Average unmet needs

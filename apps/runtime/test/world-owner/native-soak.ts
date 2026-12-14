@@ -13,7 +13,7 @@ import { NATIVE_SOAK_MEASURES, startNativeSoak } from "../../../../packages/test
 // @ts-expect-error -- repository-local qualification helper has no declarations.
 import { validateSoakReport } from "../../../../packages/testkit/src/soak/report.mjs";
 import { applyBranchChangeset } from "../../src/branch-changesets.js";
-import { readEcologyMeasurements } from "../../src/ecology-measurements.js";
+import { readEcologyCut, type VerifiedEcologyCut } from "../../src/ecology-measurements.js";
 import { commitPhysicalPromotion, reviewPhysicalPromotion } from "../../src/transfer-promotion.js";
 import { configurePolicyWake, grantPolicyAccess } from "../policy-wake-fixture.js";
 import {
@@ -181,11 +181,13 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
                 partitionId: decodeOpaqueId(scope.partitionId, "PartitionId"),
                 spaceId: decodeOpaqueId(scope.spaceId, "SpaceId"),
               };
+              // Each day's read validates and replays only past the cut the previous day verified.
+              let verifiedCut: VerifiedEcologyCut | undefined;
               const collector = await startNativeSoak({
                 query,
                 readEcology: (window: { fromSimulationTime: bigint; throughSequence: bigint }) =>
-                  owner.withSqlClient((client) =>
-                    readEcologyMeasurements(
+                  owner.withSqlClient(async (client) => {
+                    const read = await readEcologyCut(
                       client,
                       {
                         tenantId: replayScope.tenantId,
@@ -194,8 +196,11 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
                       },
                       replayScope,
                       { ...window, packHash: owner.world.artifact.contentHash },
-                    ),
-                  ),
+                      verifiedCut,
+                    );
+                    verifiedCut = read.cut;
+                    return read.measurements;
+                  }),
                 scope,
                 seed: owner.world.artifact.contentHash,
                 route,
