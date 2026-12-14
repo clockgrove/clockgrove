@@ -175,6 +175,18 @@ it("long evidence paths keep socket temp paths short and host tools visible in C
     });
     const settings = JSON.parse(args[args.indexOf("--settings") + 1]!);
     expect(settings.sandbox.filesystem.allowRead.slice(0, expected.length)).toEqual(expected);
+    const wrapper = path.join(nodePrefix, "bin/node-wrapper");
+    await writeFile(wrapper, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    await rm(path.join(bin, "node"));
+    await symlink(wrapper, path.join(bin, "node"));
+    expect(qualificationToolDirectories(environment, workspace)).toEqual([
+      bin,
+      path.join(resolved, "git"),
+      path.join(resolved, "git-lfs"),
+      path.join(nodePrefix, "bin"),
+      path.join(npmRoot, "bin"),
+      npmRoot,
+    ]);
     const standaloneHome = path.join(root, "standalone-home");
     const standaloneBin = path.join(standaloneHome, "bin");
     await mkdir(standaloneBin, { recursive: true });
