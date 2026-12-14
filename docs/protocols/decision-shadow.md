@@ -277,12 +277,12 @@ Cases ask for human review, never gate, and are read only under `operator_eviden
 (`moderation_cases`). A new `picked` inbound judgement at or above `MODERATION_CASE_CONFIG`'s
 `confidenceBp` answering `sexual_minors`, `harm_to_others` or `self_harm_intent` opens
 `child_sexual_exploitation`, `real_world_threat` or `self_harm_intent`; `probingCount` such
-injections per principal and world within `probingWindowSeconds` open `injection_probing`. Nothing
+injections per principal and world in `probingWindowSeconds` open `injection_probing`. Nothing
 else does. One case per world, principal and kind stays open; unbound, none opens. The report's
 `caseCalibration` (two probes a day) clears the policy threshold and every labelled miss; it is null
 without a picked labelled judgement.
 
-A provider refusal of an actor turn or judgement opens `provider_block`, never routed around.
+A provider refusal of a turn or judgement opens `provider_block`, never routed around.
 Vendors see only an HMAC of tenant and principal under `RUNTIME_SIGNING_SECRET`.
 
 ### Reports
