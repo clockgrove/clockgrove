@@ -874,6 +874,7 @@ CREATE FUNCTION clockgrove.runtime_actor_participant(row_tenant_id text, row_wor
        AND session.timeline_id = row_timeline_id AND session.actor_id = row_actor_id
        AND session.state <> 'deleted'
        AND participant.principal_id = clockgrove.runtime_principal_id()
+       AND clockgrove.runtime_space_caller(session.tenant_id, session.world_id, session.timeline_id, session.space_id)
   )
 $$;
 

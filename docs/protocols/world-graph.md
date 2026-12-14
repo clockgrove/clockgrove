@@ -161,8 +161,8 @@ other tenants and worlds and under ceilings lacking an edge's class.
 scope IDs, `actorId` and optional `after` from `next` (64 edges per page). Public ties cite source
 events. Outgoing subjective ties cite current revisions. After decay, optional
 `observedDeathRevisionEventId` still cites the witness’s `cause: death` revision.
-Branches read only their pinned history and local revisions. Without `private_cognition`, only public ties appear and `subjective` is
-`withheld`. The inspector audits actor and disclosure. World MCP is separate.
+Branches read only their pinned history and local revisions. Without `private_cognition`, or for an actor outside the caller's spaces, only public ties
+appear and `subjective` is `withheld`. The inspector audits actor and disclosure. World MCP is separate.
 
 
 Proposals: attribution; decisions require `runtime:world-operate`.

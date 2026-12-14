@@ -1966,6 +1966,9 @@ describe("consolidation jobs over PostgreSQL", () => {
       expect(
         await database.truth("SELECT revision || '/' || status FROM clockgrove.actor_beliefs"),
       ).toBe("2/consolidated");
+      // A member of the world's one space admitting private cognition reads the keeper (issue 1236).
+      await database.truth(`INSERT INTO clockgrove.world_memberships (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
+        VALUES ('${TENANT}','${WORLD}','${TIMELINE}','space-j-a','principal-j-a','member-reader','persona-reader','{}','{}','{"version":1,"allowedCategories":["private_cognition"]}',now())`);
       const read = await journal.readActor(auth, scope, KEEPER, { limit: 10 });
       expect(read.find((event) => event.eventId === draft.eventId)?.payload).toEqual(payload);
       expect(read.find((event) => event.eventId === firstRevisionId)?.payload).toEqual(belief);

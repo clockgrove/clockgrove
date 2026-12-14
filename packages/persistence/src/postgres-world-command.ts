@@ -482,7 +482,8 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             policyProposalAuthorized = matching.rows.length === 1;
           }
         }
-        const append = await asWorldOwner(this.client, request.authorization, async () => {
+        const owner = request.command.target;
+        const append = await asWorldOwner(this.client, request.authorization, owner, async () => {
           const cognition = await readPartitionCognition(this.client, key, physicalBranch);
           const locked = decodeLockedPartitionState(
             opened.aggregate,
