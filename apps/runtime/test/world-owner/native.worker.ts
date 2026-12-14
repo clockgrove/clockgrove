@@ -85,6 +85,7 @@ import worker, {
   cancelWorldProvisioning,
   composeArtifactStore,
   composeRuntime,
+  composeWorldOwnerReader,
   type DurableObjectNamespace,
   type MessageBatch,
   type RuntimeEnvironment,
@@ -1760,8 +1761,19 @@ export default {
             url.searchParams.get("stage"),
           ),
         );
-      if (pathname === "/scene/rule-passes")
-        return Response.json(await space.rulePassesTest(url.searchParams.get("redeliver")));
+      if (pathname === "/scene/rule-passes") {
+        await space.rulePassesTest(url.searchParams.get("redeliver"));
+        const head = await withHyperdrivePostgreSqlClient(
+          env.HYPERDRIVE?.connectionString ?? "",
+          (client) =>
+            composeWorldOwnerReader(env, client).clockOwner(scope, undefined, {
+              executionEnabled: true,
+            }),
+        );
+        return Response.json({
+          settled: head !== undefined && head.unsettledRuleHead === undefined,
+        });
+      }
       if (pathname === "/scene/perception-passes")
         return Response.json(
           await space.perceptionPassesTest(url.searchParams.has("consolidation")),

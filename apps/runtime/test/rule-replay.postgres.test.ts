@@ -35,16 +35,22 @@ it.skipIf(parent)(
         ).toEqual({ settled: true });
       };
       await weather("before-private", 1000);
-      const sequence = await owner.sql(`
+      const sequences: string[] = [];
+      for (const [eventId, privacy] of [
+        ["private-marker", "conversation"],
+        ["cognition-marker", "private_cognition"],
+      ]) {
+        sequences.push(
+          await owner.sql(`
       WITH source AS (SELECT * FROM clockgrove.events WHERE command_id='before-private' ORDER BY partition_sequence DESC LIMIT 1),
       inserted AS (
         INSERT INTO clockgrove.events OVERRIDING SYSTEM VALUE
         SELECT (jsonb_populate_record(NULL::clockgrove.events, to_jsonb(source) || jsonb_build_object(
-          'event_id','private-marker','event_type','RuntimeNoOpAccepted',
+          'event_id','${eventId}','event_type','RuntimeNoOpAccepted',
           'partition_sequence',source.partition_sequence+1,'stream_sequence',source.stream_sequence+1,
           'journal_position',nextval('clockgrove.events_journal_position_seq'),
-          'privacy_class','conversation','principal_id','private-author',
-          'payload',jsonb_build_object('text','never-read-private'),
+          'privacy_class','${privacy}','principal_id','private-author',
+          'payload',jsonb_build_object('text','never-read-${privacy}'),
           'event_bytes','\\x7b7d'))).* FROM source RETURNING *
       ), partition_head AS (
         UPDATE clockgrove.timeline_partitions p SET head_sequence=i.partition_sequence FROM inserted i
@@ -52,7 +58,13 @@ it.skipIf(parent)(
       ), stream_head AS (
         UPDATE clockgrove.streams s SET current_sequence=i.stream_sequence FROM inserted i
         WHERE (s.tenant_id,s.timeline_id,s.stream_id)=(i.tenant_id,i.timeline_id,i.stream_id)
-      ) SELECT partition_sequence FROM inserted`);
+      ) SELECT partition_sequence FROM inserted`),
+        );
+      }
+      const sequence = sequences[0] as string;
+      expect(
+        (await owner.request(`/scene/rule-passes?${new URLSearchParams(owner.scope)}`, null)).body,
+      ).toEqual({ settled: false });
       await weather("after-private", 3000);
       expect(
         await owner.sql(
@@ -86,13 +98,18 @@ it.skipIf(parent)(
         partitionId: decodeOpaqueId(partitionId, "PartitionId"),
       };
       await owner.withSqlClient(async (client) => {
+        await client.query("SET ROLE clockgrove_runtime");
+        expect((await client.query("SELECT current_user")).rows).toEqual([
+          { current_user: "clockgrove_runtime" },
+        ]);
         const rows = await withClientTransaction(client, { authorization }, () =>
-          client.query("SELECT entry FROM clockgrove.rule_replay_positions($1,$2,$3,$4,$5,$5)", [
+          client.query("SELECT entry FROM clockgrove.rule_replay_positions($1,$2,$3,$4,$5,$6)", [
             scope.tenantId,
             owner.scope.worldId,
             scope.timelineId,
             scope.partitionId,
             sequence,
+            sequences[1],
           ]),
         );
         expect(rows.rows).toEqual([
@@ -100,6 +117,13 @@ it.skipIf(parent)(
             entry: {
               partitionSequence: sequence,
               eventId: "private-marker",
+              type: "RuntimeNoOpAccepted",
+            },
+          },
+          {
+            entry: {
+              partitionSequence: sequences[1],
+              eventId: "cognition-marker",
               type: "RuntimeNoOpAccepted",
             },
           },
@@ -150,6 +174,11 @@ it.skipIf(parent)(
             WHERE command_id='before-private' AND event_type='weather.changed'`);
         }
         await owner.sql("UPDATE clockgrove.timeline_partitions SET head_sequence=head_sequence+1");
+        await expect(reader.readPartition(scope)).rejects.toMatchObject({ reason: "sequence-gap" });
+        await owner.sql("UPDATE clockgrove.timeline_partitions SET head_sequence=head_sequence-1");
+        await owner.sql(
+          "SET session_replication_role=replica; DELETE FROM clockgrove.events WHERE event_id='private-marker'",
+        );
         await expect(reader.readPartition(scope)).rejects.toMatchObject({ reason: "sequence-gap" });
       });
     });
