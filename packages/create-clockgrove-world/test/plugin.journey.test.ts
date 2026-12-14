@@ -1,8 +1,10 @@
-import { execFileSync } from "node:child_process";
-import { copyFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { execFileSync, spawnSync } from "node:child_process";
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
+import { gitEnvironment } from "../src/git.mjs";
 
 it("packed plugin installs each harness layout with real bundled tools and preserves existing skills", async () => {
   const scratch = await mkdtemp(path.join(process.env.TMPDIR ?? tmpdir(), "world-plugin-"));
@@ -165,6 +167,101 @@ it("packed plugin installs each harness layout with real bundled tools and prese
       expect(() => bin("make-a-world-install", args)).toThrow();
       expect(await readFile(path.join(project, location, "SKILL.md"), "utf8")).toBe(original);
     }
+
+    const world = path.join(scratch, "search-world");
+    const settings = path.join(scratch, "config/settings.json");
+    await mkdir(world);
+    await mkdir(path.dirname(settings));
+    const env = {
+      ...gitEnvironment(),
+      ASSETGROVE_CONFIG: settings,
+      npm_config_offline: "true",
+      npm_config_cache: process.env.SCAFFOLD_TEST_NPM_CACHE!,
+    };
+    const config = {
+      format: "assetgrove-settings/2",
+      stateDir: path.join(scratch, "state"),
+      extensions: [] as string[],
+      providers: { gateway: { adapter: "vercel-ai-gateway" } },
+      // The real planner checks inherited proxy variables even without a provider call.
+      environment: { allow: ["NODE_USE_ENV_PROXY", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"] },
+    };
+    await writeFile(settings, JSON.stringify(config));
+    const inWorld = (command: string, args: string[]) =>
+      execFileSync(command, args, { cwd: world, env, encoding: "utf8", timeout: 30_000 });
+    inWorld("git", ["init", "--initial-branch=main"]);
+    const assetBin = path.join(scratch, "node_modules/.bin/assetgrove");
+    const initialized = JSON.parse(
+      inWorld(assetBin, [
+        "init",
+        "--directory",
+        world,
+        "--world=Fixture",
+        "--look",
+        path.resolve(import.meta.dirname, "../plugin/skills/make-a-world/references/look.json"),
+        "--harness",
+        "claude-code",
+        "--json",
+      ]),
+    );
+    expect(initialized.exitCode).toBe(0);
+    config.extensions.push("@clockgrove/assetgrove-search");
+    await writeFile(settings, JSON.stringify(config));
+    const before = await readFile(settings, "utf8");
+    const document = (args: string[]) => {
+      const result = spawnSync(assetBin, [...args, "--json"], {
+        cwd: world,
+        env,
+        encoding: "utf8",
+        timeout: 30_000,
+      });
+      expect(result.error).toBeUndefined();
+      return JSON.parse(result.stdout);
+    };
+    // Invalid pack names are refused before registry access, after the real CLI context loads.
+    expect(document(["extensions", "add", "../outside"]).error.code).toBe("invalid_input");
+    const spec = path.join(world, "lantern.json");
+    await writeFile(
+      spec,
+      JSON.stringify({
+        kind: "still",
+        assetId: "lantern",
+        animationFamily: "idle",
+        subject: "garden lantern",
+      }),
+    );
+    const estimate = [
+      "estimate",
+      "plan",
+      "--args",
+      JSON.stringify({
+        spec,
+        bible: path.join(world, ".assetgrove/art-direction/BIBLE.md"),
+        profile: path.join(world, ".assetgrove/profile.json"),
+        out: path.join(world, "lantern-plan.json"),
+      }),
+    ];
+    expect(document(estimate).error.code).toBe("extension_unavailable");
+    const search = path.dirname(
+      createRequire(import.meta.url).resolve("@clockgrove/assetgrove-search/package.json"),
+    );
+    // Restore the actual package locally without setup, settings changes or a model download.
+    inWorld("npm", [
+      "install",
+      "--offline",
+      "--ignore-scripts",
+      "--no-audit",
+      "--no-fund",
+      "--save-dev",
+      search,
+    ]);
+    const forecast = document(estimate);
+    expect(forecast.error).toBeUndefined();
+    expect(forecast.exitCode).toBe(0);
+    expect(forecast.forecastUsd).toBe(0.529392);
+    expect(forecast.spend.limits[0].spentUsd).toBe(0);
+    expect(forecast.nearMatches).toMatchObject({ searched: false, reason: "library-empty" });
+    expect(await readFile(settings, "utf8")).toBe(before);
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
