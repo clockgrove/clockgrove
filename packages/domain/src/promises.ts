@@ -18,7 +18,10 @@ export type PromiseEventData = {
     | "social.promise-expired"]: Readonly<{ type: T; payload: WorldPromise }>;
 }["social.promised" | "social.promise-kept" | "social.promise-broken" | "social.promise-expired"];
 
-export function validateWorldPromises(value: unknown): asserts value is readonly WorldPromise[] {
+export function validateWorldPromises(
+  value: unknown,
+  simulationTime?: SimTimeMs,
+): asserts value is readonly WorldPromise[] {
   const fail = (path: string): never => {
     throw new DomainValidationError(path, "invalid promise");
   };
@@ -38,7 +41,8 @@ export function validateWorldPromises(value: unknown): asserts value is readonly
         typeof text !== "string" ||
         !text.length ||
         text.trim() !== text ||
-        text.includes("\u0000")
+        text.includes("\u0000") ||
+        !text.isWellFormed()
       )
         fail(`${at}.${key}`);
     }
@@ -49,6 +53,11 @@ export function validateWorldPromises(value: unknown): asserts value is readonly
       typeof p.deadline !== "bigint" ||
       p.deadline <= p.createdAt ||
       p.deadline > (1n << 63n) - 1n
+    )
+      fail(`${at}.deadline`);
+    if (
+      simulationTime !== undefined &&
+      (p.createdAt > simulationTime || p.deadline < simulationTime)
     )
       fail(`${at}.deadline`);
     if (ids.has(p.promiseId as string)) fail(`${at}.promiseId`);

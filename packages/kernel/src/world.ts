@@ -4277,6 +4277,7 @@ function validatePromisePayload(type: string, payload: unknown): void {
       !value.length ||
       value.trim() !== value ||
       value.includes("\u0000") ||
+      !value.isWellFormed() ||
       (key === "text" && value.length > 512)
     )
       invalid(`payload.${key}`);

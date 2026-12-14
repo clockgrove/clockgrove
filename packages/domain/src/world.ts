@@ -628,7 +628,7 @@ export function validateWorldState(state: WorldState): void {
   }
   requireTime(state.simulationTime, "state.simulationTime");
   requireBasisPoints(state.weather.rainIntensity, "state.weather.rainIntensity");
-  if (Object.hasOwn(state, "promises")) validateWorldPromises(state.promises);
+  if (Object.hasOwn(state, "promises")) validateWorldPromises(state.promises, state.simulationTime);
   if (Object.hasOwn(state, "confrontations")) validateConfrontationState(state.confrontations);
   if (Object.hasOwn(state, "confrontationMemories"))
     validateConfrontationMemories(state.confrontationMemories);

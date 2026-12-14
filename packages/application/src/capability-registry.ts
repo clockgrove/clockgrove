@@ -423,7 +423,8 @@ export const INTERNAL_CAPABILITIES: readonly CapabilityDefinition[] = [
           !text.length ||
           text.length > 512 ||
           text.trim() !== text ||
-          text.includes("\u0000")
+          text.includes("\u0000") ||
+          !text.isWellFormed()
         )
           throw new CapabilityInputError("text refused");
         if (

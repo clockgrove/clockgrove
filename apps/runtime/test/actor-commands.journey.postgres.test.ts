@@ -231,6 +231,20 @@ it.skipIf(!isNativeWorldOwnerChild())(
           ).toBe("1");
         }
         if (choices) {
+          for (const text of ["hello\ud800", "hello\udc00"]) {
+            expect(
+              await propose(
+                guide,
+                `malformed-${text.charCodeAt(5)}`,
+                {
+                  recipientId: "fixture.companion",
+                  text,
+                  deadline: "8640001000",
+                },
+                "social.promise",
+              ),
+            ).toMatchObject({ status: "refused", code: "invalid_input", commandId: null });
+          }
           const promise = await propose(
             guide,
             "promise",

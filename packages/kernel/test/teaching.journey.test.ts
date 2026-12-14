@@ -6,6 +6,7 @@ import {
 } from "@clockgrove/contracts";
 import {
   createWorldState,
+  DomainValidationError,
   personalitySchema,
   replayWorldEvents,
   type WorldEvent,
@@ -1035,6 +1036,75 @@ describe("Teaching choice through the public simulation owner", () => {
 });
 
 describe("Deadline promises through ordinary world commands", () => {
+  it("admits pending promises only between creation and deadline, including equality", async () => {
+    const initial = (await fixture()).partition.state;
+    const pending = {
+      promiseId: "clock-boundary",
+      promisorId: speaker as ObjectId,
+      recipientId: learner as ObjectId,
+      text: "Meet at the porch",
+      createdAt: 1n as SimTimeMs,
+      deadline: 2n as SimTimeMs,
+    };
+    for (const simulationTime of [0n, 3n]) {
+      expect(() =>
+        createWorldState({
+          ...initial,
+          simulationTime: simulationTime as SimTimeMs,
+          promises: [pending],
+        }),
+      ).toThrowError(new DomainValidationError("state.promises[0].deadline", "invalid promise"));
+    }
+    for (const simulationTime of [1n, 2n]) {
+      expect(
+        createWorldState({
+          ...initial,
+          simulationTime: simulationTime as SimTimeMs,
+          promises: [pending],
+        }).promises,
+      ).toEqual([pending]);
+    }
+  });
+
+  it("refuses malformed Unicode promises before recording facts", async () => {
+    const base = await fixture();
+    const fields = {
+      schemaVersion: 1,
+      recipientId: learner,
+      deadline: (base.simulationTime + 1000n) as SimTimeMs,
+    };
+    for (const text of ["hello\ud800", "hello\udc00"]) {
+      expect(act(base, "social.promise", { ...fields, text }, "malformed")).toMatchObject({
+        ok: false,
+        error: { code: "invalid-input", path: "payload.text" },
+      });
+      expect(() =>
+        createWorldState({
+          ...base.partition.state,
+          promises: [
+            {
+              promiseId: "malformed",
+              promisorId: speaker as ObjectId,
+              recipientId: learner as ObjectId,
+              text,
+              createdAt: base.simulationTime,
+              deadline: fields.deadline,
+            },
+          ],
+        }),
+      ).toThrowError(new DomainValidationError("state.promises[0].text", "invalid promise"));
+    }
+    const valid = act(
+      base,
+      "social.promise",
+      { ...fields, text: "Meet at the porch 🌳" },
+      "unicode",
+    );
+    expect(valid.ok).toBe(true);
+    if (!valid.ok) throw new Error("valid Unicode promise refused");
+    expect(valid.result.state.promises?.[0]?.text).toBe("Meet at the porch 🌳");
+  });
+
   it("records attributed kept, broken and expired facts and replays bounded catch-up", async () => {
     const initial = await fixture();
     let base = initial;

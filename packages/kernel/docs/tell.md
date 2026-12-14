@@ -109,8 +109,8 @@ them never upgrades a statement to firsthand evidence.
 ## Deadline promises
 
 `social.promise@1` accepts `{schemaVersion:1, recipientId, text, deadline}`. The deadline is a future
-signed-64-bit simulation millisecond bigint; text is trimmed, nonempty, NUL-free and at most 512
-characters, like a social refusal reason. An active actor may promise another active actor.
+signed-64-bit simulation millisecond bigint; text is trimmed, nonempty, NUL-free, well-formed Unicode
+of at most 512 characters. An active actor may promise another active actor.
 `social.promised` records the command ID as `promiseId`, both actors, text, creation time and deadline.
 Pending promises are optional canonical world state, isolated by timeline and covered by replay.
 
