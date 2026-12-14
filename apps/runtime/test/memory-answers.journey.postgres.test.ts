@@ -13,8 +13,18 @@ import {
   type TalkReceipt,
 } from "@clockgrove/contracts";
 import { PostgreSqlActorDocuments, withClientTransaction } from "@clockgrove/persistence";
+import { runtimeLexemes } from "@clockgrove/simulator";
 import { expect, it } from "vitest";
-import { advanceCommand, fixtureConsolidation, truthOf, withClient } from "./world-fixture.js";
+// biome-ignore format: @ts-expect-error covers only the next line.
+// @ts-expect-error -- repository-local JavaScript helpers have no declaration file.
+import { applyMigrations, psql, psqlQuery, withDisposableDatabase } from "../../../scripts/database/lib.mjs";
+import {
+  advanceCommand,
+  type DatabaseFixture,
+  fixtureConsolidation,
+  truthOf,
+  withClient,
+} from "./world-fixture.js";
 import {
   isNativeWorldOwnerChild,
   type NativeWorldOwner,
@@ -34,6 +44,59 @@ const QUESTION = "Is the snack dish still full?";
 const BELIEF = "belief fixture.snack-dish relieves-hunger fixture.keeper (active, confidence 7500)";
 const EPISODE =
   "episode resource.consumed fixture.keeper fixture.snack-dish in fixture.neighborhood";
+
+// Text the in-page host and the database must split alike: ASCII stems, numbers and scientific
+// prefixes, and non-ASCII letters, digits, number forms and case mappings under builtin C.UTF-8.
+const TOKENIZER_CORPUS = [
+  QUESTION,
+  "The keepers were running between snack1 dishes and the 5e1s6e2 jars",
+  "xé007",
+  "²",
+  "½",
+  "ing٣s",
+  "Ⅻ café naïve über-snacks",
+  "\u212Aelvin İstanbul ﬁshing",
+  "ΟΔΟΣ cafe\u0301s STRASSE ẞ",
+];
+
+it.skipIf(isNativeWorldOwnerChild())(
+  "splits memory text like the builtin C.UTF-8 search expression and refuses any other database locale",
+  async () => {
+    await withDisposableDatabase(async ({ tools, environment }: DatabaseFixture) => {
+      await applyMigrations(tools, environment);
+      const corpus = `'${JSON.stringify(TOKENIZER_CORPUS).replaceAll("'", "''")}'::json`;
+      const database: Record<string, number>[] = JSON.parse(
+        await psqlQuery(
+          tools,
+          environment,
+          `SELECT json_agg((SELECT coalesce(json_object_agg(lexeme, array_length(positions, 1)), '{}')
+                              FROM unnest(clockgrove.cognitive_search_vector(t.text))) ORDER BY t.n)
+             FROM json_array_elements_text(${corpus}) WITH ORDINALITY AS t(text, n)`,
+        ),
+      );
+      const host = TOKENIZER_CORPUS.map((text) => {
+        const counts: Record<string, number> = {};
+        for (const word of runtimeLexemes(text)) counts[word] = (counts[word] ?? 0) + 1;
+        return counts;
+      });
+      const byText = (rows: Record<string, number>[]) =>
+        Object.fromEntries(TOKENIZER_CORPUS.map((text, index) => [text, rows[index]]));
+      expect(byText(host)).toEqual(byText(database));
+
+      // A database with any other locale splits words differently; the baseline is refused there.
+      const other = `${environment.PGDATABASE}_c`;
+      await psql(
+        tools,
+        { ...environment, PGDATABASE: "postgres" },
+        `CREATE DATABASE ${other} OWNER clockgrove_migrator TEMPLATE template0 ENCODING 'UTF8' LOCALE_PROVIDER libc LC_COLLATE 'C' LC_CTYPE 'C'`,
+      );
+      await expect(applyMigrations(tools, { ...environment, PGDATABASE: other })).rejects.toThrow(
+        "database locale c C C - is not b C.UTF-8 C.UTF-8 C.UTF-8; recreate: CREATE DATABASE",
+      );
+    });
+  },
+  30_000,
+);
 
 it.skipIf(isNativeWorldOwnerChild())(
   "owns PostgreSQL and workerd for a world with a disclosure policy",
