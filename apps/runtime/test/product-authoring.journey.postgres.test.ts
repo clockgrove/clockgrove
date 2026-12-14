@@ -136,8 +136,8 @@ it("authors an applied preview through the public SDK with scoped authority and 
         { version: 1, applicationRunId },
       );
       expect({ status: absent.status, body: absent.body }).toEqual({
-        status: 500,
-        body: { error: "inspection_failed" },
+        status: 403,
+        body: { error: "authorization_refused" },
       });
     }
     const [preview, overlappingRetry] = await Promise.all([
