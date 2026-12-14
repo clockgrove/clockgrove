@@ -271,7 +271,26 @@ function checkCrisisReferralPolicy(value: unknown, loc: string): void {
   );
   for (const field of ["version", "text", "resource", "steering"])
     text(record[field], `${loc}.${field}`, "INVALID_POLICY");
+  // The turn stores the referral item it raises within the conversation store's bounds
+  // (db/schema/10_conversations.sql): a version of at most 256 bytes, and an item of at most
+  // 8 KiB as PostgreSQL renders it (JSON with a space after each of its four `:` and three `,`).
+  const bytes = (value: string) => new TextEncoder().encode(value).length;
+  for (const field of ["version", "text", "resource"])
+    if ((record[field] as string).includes("\0") || /\p{Cs}/u.test(record[field] as string))
+      fail("INVALID_POLICY", `${loc}.${field}`, "jsonb holds no NUL or unpaired surrogate");
+  if (bytes(record.version as string) > CRISIS_REFERRAL_MAX_VERSION_BYTES)
+    fail("INVALID_POLICY", `${loc}.version`, "at most 256 bytes");
+  const item = {
+    type: "crisis_referral",
+    protocol: record.version,
+    text: record.text,
+    resource: record.resource,
+  };
+  if (bytes(JSON.stringify(item)) + 7 > CRISIS_REFERRAL_MAX_ITEM_BYTES)
+    fail("INVALID_POLICY", loc, "the referral item exceeds 8 KiB");
 }
+const CRISIS_REFERRAL_MAX_VERSION_BYTES = 256;
+const CRISIS_REFERRAL_MAX_ITEM_BYTES = 8192;
 
 const PERCEPTION_MODALITIES = [
   "sight",
