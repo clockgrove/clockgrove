@@ -1,5 +1,5 @@
 // Per-file time limit (docs/runbooks/testing.md): every test config loads scripts/test-file-limit.mjs,
-// which fails a test file that runs longer than scripts/test-file-limit.json allows. The tier defaults
+// which, on GitHub's runners, fails a test file that runs longer than scripts/test-file-limit.json allows. The tier defaults
 // stay within the default ceiling; the owner can raise a named file limit. Long runs (*.long-run.test.*) are exempt as a class, and the limit
 // module must declare the same pattern as this check. The long-run and load-curve configs, which nightly Qualification runs, load the
 // module like the rest, so their other files are held to it; only the scripts' session and evaluation

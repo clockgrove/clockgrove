@@ -259,6 +259,10 @@ function commandFieldHint(type: string): string {
     return '"guideId":<guide actor>,"invitationId":<witnessed guide command id>';
   if (type === "social.refuse")
     return '"guideId":<guide actor>,"invitationId":<witnessed guide command id>,"reason":<refusal reason>';
+  if (type === "social.promise")
+    return '"recipientId":<actor id>,"text":<commitment>,"deadline":<decimal simulation milliseconds>';
+  if (type === "social.promise-keep" || type === "social.promise-break")
+    return '"promiseId":<own pending promise id>';
   if (type === "social.wait") return "";
   if (type === "social.lead" || type === "social.invite")
     return '"recipientId":<actor id>,"destinationId":<destination object>';
@@ -695,11 +699,17 @@ export function actorWorldCommand(
     payload: {
       schemaVersion: 1,
       ...call.fields,
+      ...(call.type === "social.promise"
+        ? { deadline: BigInt(call.fields.deadline as string) }
+        : {}),
       ...(call.type === "social.tell" ||
       call.type === "social.teach" ||
       call.type === "social.lead" ||
       call.type === "social.invite" ||
       call.type === "social.follow" ||
+      call.type === "social.promise" ||
+      call.type === "social.promise-keep" ||
+      call.type === "social.promise-break" ||
       call.type === "social.wait" ||
       call.type === "social.refuse" ||
       call.type === "social.demonstrate"
