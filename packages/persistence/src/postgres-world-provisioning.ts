@@ -559,21 +559,25 @@ export class PostgreSqlWorldProvisioningStore implements WorldProvisioningStore 
       // The partition's private cognition becomes its own record, written as the world owner.
       const cognition = live.cognition;
       if (cognition !== undefined)
-        await asWorldOwner(this.client, authorization, current.worldId, () =>
-          insertPartitionCognition(
-            this.client,
-            {
-              tenantId,
-              timelineId: input.journal.command.target.timelineId,
-              partitionId: live.partition.partitionId,
-            },
-            {
-              principalId: authorization.principalId,
-              commandId: input.journal.command.commandId,
-              authorityDecisionId: input.journal.authorityDecision.authorityDecisionId,
-            },
-            cognition,
-          ),
+        await asWorldOwner(
+          this.client,
+          authorization,
+          { worldId: current.worldId, timelineId: input.journal.command.target.timelineId },
+          () =>
+            insertPartitionCognition(
+              this.client,
+              {
+                tenantId,
+                timelineId: input.journal.command.target.timelineId,
+                partitionId: live.partition.partitionId,
+              },
+              {
+                principalId: authorization.principalId,
+                commandId: input.journal.command.commandId,
+                authorityDecisionId: input.journal.authorityDecision.authorityDecisionId,
+              },
+              cognition,
+            ),
         );
       // The birth queue becomes the partition's pending schedule rows, scheduled by WorldReady.
       await insertInitialSchedules(

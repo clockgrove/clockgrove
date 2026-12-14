@@ -30,6 +30,10 @@ export const ALLOWED = new Map([
     "A refusal read: any revoked branch-local row withdraws the membership the branch inherits from the live timeline, whatever its commit time. The rule would hide exactly the rows that refuse.",
   ],
   [
+    "clockgrove.runtime_private_spaces:local_member",
+    "A refusal read, as in physical_branch_member: a revoked row on a timeline nearer the fork withdraws the private reach an ancestor's membership gives there. The rule would hide exactly the rows that refuse.",
+  ],
+  [
     "clockgrove.summary_observable_spaces",
     "Lists candidate spaces from the caller's membership rows. Every candidate is then admitted only by feed_cursor_owner and summary_event_observable, which apply the rule.",
   ],

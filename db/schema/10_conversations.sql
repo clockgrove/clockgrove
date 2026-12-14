@@ -47,19 +47,29 @@ REVOKE ALL ON FUNCTION clockgrove.runtime_personality_scene_authorized(text,text
 GRANT EXECUTE ON FUNCTION clockgrove.runtime_personality_scene_authorized(text,text,text,text) TO clockgrove_runtime;
 
 CREATE FUNCTION clockgrove.actor_muted(mute_tenant text, mute_world text, mute_timeline text, mute_actor text, mute_session text) RETURNS boolean
-    LANGUAGE sql STABLE SECURITY DEFINER
+    LANGUAGE plpgsql STABLE SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'clockgrove'
     AS $$
-  SELECT (clockgrove.runtime_tenant_id() IS NULL OR clockgrove.runtime_tenant_id() = mute_tenant)
-     AND EXISTS (
+BEGIN
+  IF clockgrove.runtime_tenant_id() IS NOT NULL AND clockgrove.runtime_tenant_id() <> mute_tenant THEN
+    RETURN false;
+  END IF;
+  -- Only a caller who may see the actor, in its space or as its conversation participant, learns
+  -- whether it is muted (issue 1236); a hidden actor refuses rather than reading as unmuted.
+  IF clockgrove.runtime_tenant_id() IS NOT NULL
+     AND NOT clockgrove.runtime_actor_visible(mute_tenant, mute_world, mute_timeline, mute_actor)
+     AND NOT clockgrove.runtime_actor_participant(mute_tenant, mute_world, mute_timeline, mute_actor) THEN
+    RAISE EXCEPTION 'actor mute refused' USING ERRCODE = '42501';
+  END IF;
+  RETURN EXISTS (
        SELECT 1 FROM clockgrove.actor_mutes m
         WHERE m.tenant_id = mute_tenant AND m.world_id = mute_world
           AND m.timeline_id = mute_timeline AND m.actor_id = mute_actor AND m.muted
           AND (m.session_id = '' OR m.session_id = mute_session
                OR m.session_id = (SELECT s.wake_of FROM clockgrove.conversation_sessions s
                                    WHERE s.tenant_id = mute_tenant
-                                     AND s.session_id = mute_session)))
-$$;
+                                     AND s.session_id = mute_session)));
+END $$;
 
 CREATE FUNCTION clockgrove.choose_offer(t text, w text, tl text, sess text, oid text) RETURNS TABLE(offer_id text, actor_id text, title text, body text, checkout_url text, chosen boolean, event_id text)
     LANGUAGE plpgsql SECURITY DEFINER
@@ -609,7 +619,8 @@ BEGIN
           AND m.privacy_ceiling -> 'allowedCategories' ? 'private_cognition') THEN
     RAISE EXCEPTION 'actor mute refused' USING ERRCODE = '42501';
   END IF;
-  IF NOT EXISTS (
+  -- An actor outside the caller's spaces reads as having no conversation (issue 1236).
+  IF NOT clockgrove.runtime_actor_visible(tenant, mute_world, mute_timeline, mute_actor) OR NOT EXISTS (
        SELECT 1 FROM clockgrove.conversation_sessions s
         WHERE s.tenant_id = tenant AND s.world_id = mute_world
           AND s.timeline_id = mute_timeline AND s.actor_id = mute_actor
@@ -638,7 +649,8 @@ BEGIN
           AND m.privacy_ceiling -> 'allowedCategories' ? 'private_cognition') THEN
     RAISE EXCEPTION 'actor mute refused' USING ERRCODE = '42501';
   END IF;
-  IF NOT EXISTS (
+  -- An actor outside the caller's spaces reads as having no conversation (issue 1236).
+  IF NOT clockgrove.runtime_actor_visible(tenant, mute_world, mute_timeline, mute_actor) OR NOT EXISTS (
        SELECT 1 FROM clockgrove.conversation_sessions s
         WHERE s.tenant_id = tenant AND s.world_id = mute_world
           AND s.timeline_id = mute_timeline AND s.actor_id = mute_actor
@@ -1326,11 +1338,11 @@ ALTER TABLE ONLY clockgrove.wake_triage
 ALTER TABLE ONLY clockgrove.world_offers
     ADD CONSTRAINT world_offers_tenant_id_world_id_timeline_id_fkey FOREIGN KEY (tenant_id, world_id, timeline_id) REFERENCES clockgrove.timelines(tenant_id, world_id, timeline_id);
 
-CREATE POLICY actor_mute_change_reader ON clockgrove.actor_mute_changes FOR SELECT USING (((clockgrove.runtime_can_access(tenant_id, 'private_cognition'::text) AND (clockgrove.runtime_principal_id() = ('system:world:'::text || world_id) OR clockgrove.runtime_world_step() = world_id OR ((world_id, timeline_id) IN (SELECT r.world_id, r.timeline_id FROM clockgrove.runtime_private_timelines() r)) OR ((world_id, timeline_id, actor_id) IN (SELECT r.world_id, r.timeline_id, r.actor_id FROM clockgrove.runtime_private_actors() r)))) OR clockgrove.runtime_can_access(tenant_id, 'operator_evidence'::text)));
+CREATE POLICY actor_mute_change_reader ON clockgrove.actor_mute_changes FOR SELECT USING (((clockgrove.runtime_can_access(tenant_id, 'private_cognition'::text) AND (clockgrove.runtime_principal_id() = ('system:world:'::text || world_id) OR ((world_id, timeline_id) IN (SELECT r.world_id, r.timeline_id FROM clockgrove.runtime_private_timelines() r)) OR ((world_id, timeline_id, actor_id) IN (SELECT r.world_id, r.timeline_id, r.actor_id FROM clockgrove.runtime_private_actors() r)))) OR clockgrove.runtime_can_access(tenant_id, 'operator_evidence'::text)));
 
 ALTER TABLE clockgrove.actor_mute_changes ENABLE ROW LEVEL SECURITY;
 
-CREATE POLICY actor_mute_reader ON clockgrove.actor_mutes FOR SELECT USING (((clockgrove.runtime_can_access(tenant_id, 'private_cognition'::text) AND (clockgrove.runtime_principal_id() = ('system:world:'::text || world_id) OR clockgrove.runtime_world_step() = world_id OR ((world_id, timeline_id) IN (SELECT r.world_id, r.timeline_id FROM clockgrove.runtime_private_timelines() r)) OR ((world_id, timeline_id, actor_id) IN (SELECT r.world_id, r.timeline_id, r.actor_id FROM clockgrove.runtime_private_actors() r)))) OR clockgrove.runtime_can_access(tenant_id, 'operator_evidence'::text)));
+CREATE POLICY actor_mute_reader ON clockgrove.actor_mutes FOR SELECT USING (((clockgrove.runtime_can_access(tenant_id, 'private_cognition'::text) AND (clockgrove.runtime_principal_id() = ('system:world:'::text || world_id) OR ((world_id, timeline_id) IN (SELECT r.world_id, r.timeline_id FROM clockgrove.runtime_private_timelines() r)) OR ((world_id, timeline_id, actor_id) IN (SELECT r.world_id, r.timeline_id, r.actor_id FROM clockgrove.runtime_private_actors() r)))) OR clockgrove.runtime_can_access(tenant_id, 'operator_evidence'::text)));
 
 ALTER TABLE clockgrove.actor_mutes ENABLE ROW LEVEL SECURITY;
 
@@ -1364,16 +1376,16 @@ ALTER TABLE clockgrove.delivery_consent ENABLE ROW LEVEL SECURITY;
 
 ALTER TABLE clockgrove.delivery_sink_receipts ENABLE ROW LEVEL SECURITY;
 
-CREATE POLICY document_reader ON clockgrove.actor_document_versions FOR SELECT USING (((clockgrove.runtime_can_access(tenant_id, privacy_class) AND (actor_id IS NULL OR (clockgrove.runtime_principal_id() = ('system:world:'::text || world_id) OR clockgrove.runtime_world_step() = world_id OR ((world_id, timeline_id) IN (SELECT r.world_id, r.timeline_id FROM clockgrove.runtime_private_timelines() r)) OR ((world_id, timeline_id, actor_id) IN (SELECT r.world_id, r.timeline_id, r.actor_id FROM clockgrove.runtime_private_actors() r))))) OR (NOT summary_withheld AND clockgrove.has_runtime_context(tenant_id) AND clockgrove.runtime_actor_participant(tenant_id, world_id, timeline_id, actor_id, document_id, version) AND ((session_id IS NULL) OR clockgrove.runtime_conversation_participant(tenant_id, session_id)))));
+CREATE POLICY document_reader ON clockgrove.actor_document_versions FOR SELECT USING (((clockgrove.runtime_can_access(tenant_id, privacy_class) AND (actor_id IS NULL OR (clockgrove.runtime_principal_id() = ('system:world:'::text || world_id) OR ((world_id, timeline_id) IN (SELECT r.world_id, r.timeline_id FROM clockgrove.runtime_private_timelines() r)) OR ((world_id, timeline_id, actor_id) IN (SELECT r.world_id, r.timeline_id, r.actor_id FROM clockgrove.runtime_private_actors() r))))) OR (NOT summary_withheld AND clockgrove.has_runtime_context(tenant_id) AND clockgrove.runtime_actor_participant(tenant_id, world_id, timeline_id, actor_id, document_id, version) AND ((session_id IS NULL) OR clockgrove.runtime_conversation_participant(tenant_id, session_id)))));
 
-CREATE POLICY document_reader ON clockgrove.actor_documents FOR SELECT USING (((clockgrove.runtime_can_access(tenant_id, privacy_class) AND (actor_id IS NULL OR (clockgrove.runtime_principal_id() = ('system:world:'::text || world_id) OR clockgrove.runtime_world_step() = world_id OR ((world_id, timeline_id) IN (SELECT r.world_id, r.timeline_id FROM clockgrove.runtime_private_timelines() r)) OR ((world_id, timeline_id, actor_id) IN (SELECT r.world_id, r.timeline_id, r.actor_id FROM clockgrove.runtime_private_actors() r))))) OR (clockgrove.has_runtime_context(tenant_id) AND clockgrove.runtime_actor_participant(tenant_id, world_id, timeline_id, actor_id, document_id, NULL) AND
+CREATE POLICY document_reader ON clockgrove.actor_documents FOR SELECT USING (((clockgrove.runtime_can_access(tenant_id, privacy_class) AND (actor_id IS NULL OR (clockgrove.runtime_principal_id() = ('system:world:'::text || world_id) OR ((world_id, timeline_id) IN (SELECT r.world_id, r.timeline_id FROM clockgrove.runtime_private_timelines() r)) OR ((world_id, timeline_id, actor_id) IN (SELECT r.world_id, r.timeline_id, r.actor_id FROM clockgrove.runtime_private_actors() r))))) OR (clockgrove.has_runtime_context(tenant_id) AND clockgrove.runtime_actor_participant(tenant_id, world_id, timeline_id, actor_id, document_id, NULL) AND
    (kind <> 'summary' OR EXISTS (SELECT 1 FROM clockgrove.actor_document_versions head
      WHERE head.tenant_id=actor_documents.tenant_id AND head.document_id=actor_documents.document_id
        AND head.version=actor_documents.current_version AND NOT head.summary_withheld)) AND ((session_id IS NULL) OR clockgrove.runtime_conversation_participant(tenant_id, session_id)))));
 
-CREATE POLICY document_writer ON clockgrove.actor_document_versions FOR INSERT WITH CHECK (((clockgrove.runtime_can_access(tenant_id, privacy_class) AND (actor_id IS NULL OR (clockgrove.runtime_principal_id() = ('system:world:'::text || world_id) OR clockgrove.runtime_world_step() = world_id OR ((world_id, timeline_id) IN (SELECT r.world_id, r.timeline_id FROM clockgrove.runtime_private_timelines() r)) OR ((world_id, timeline_id, actor_id) IN (SELECT r.world_id, r.timeline_id, r.actor_id FROM clockgrove.runtime_private_actors() r))))) OR (clockgrove.has_runtime_context(tenant_id) AND clockgrove.runtime_actor_participant(tenant_id, world_id, timeline_id, actor_id) AND ((session_id IS NULL) OR clockgrove.runtime_conversation_participant(tenant_id, session_id)))));
+CREATE POLICY document_writer ON clockgrove.actor_document_versions FOR INSERT WITH CHECK (((clockgrove.runtime_can_access(tenant_id, privacy_class) AND (actor_id IS NULL OR (clockgrove.runtime_principal_id() = ('system:world:'::text || world_id) OR ((world_id, timeline_id) IN (SELECT r.world_id, r.timeline_id FROM clockgrove.runtime_private_timelines() r)) OR ((world_id, timeline_id, actor_id) IN (SELECT r.world_id, r.timeline_id, r.actor_id FROM clockgrove.runtime_private_actors() r))))) OR (clockgrove.has_runtime_context(tenant_id) AND clockgrove.runtime_actor_participant(tenant_id, world_id, timeline_id, actor_id) AND ((session_id IS NULL) OR clockgrove.runtime_conversation_participant(tenant_id, session_id)))));
 
-CREATE POLICY document_writer ON clockgrove.actor_documents FOR INSERT WITH CHECK (((clockgrove.runtime_can_access(tenant_id, privacy_class) AND (actor_id IS NULL OR (clockgrove.runtime_principal_id() = ('system:world:'::text || world_id) OR clockgrove.runtime_world_step() = world_id OR ((world_id, timeline_id) IN (SELECT r.world_id, r.timeline_id FROM clockgrove.runtime_private_timelines() r)) OR ((world_id, timeline_id, actor_id) IN (SELECT r.world_id, r.timeline_id, r.actor_id FROM clockgrove.runtime_private_actors() r))))) OR (clockgrove.has_runtime_context(tenant_id) AND clockgrove.runtime_actor_participant(tenant_id, world_id, timeline_id, actor_id) AND ((session_id IS NULL) OR clockgrove.runtime_conversation_participant(tenant_id, session_id)) AND ((write_class = 'actor_writable'::text) OR (kind = 'skill'::text)))));
+CREATE POLICY document_writer ON clockgrove.actor_documents FOR INSERT WITH CHECK (((clockgrove.runtime_can_access(tenant_id, privacy_class) AND (actor_id IS NULL OR (clockgrove.runtime_principal_id() = ('system:world:'::text || world_id) OR ((world_id, timeline_id) IN (SELECT r.world_id, r.timeline_id FROM clockgrove.runtime_private_timelines() r)) OR ((world_id, timeline_id, actor_id) IN (SELECT r.world_id, r.timeline_id, r.actor_id FROM clockgrove.runtime_private_actors() r))))) OR (clockgrove.has_runtime_context(tenant_id) AND clockgrove.runtime_actor_participant(tenant_id, world_id, timeline_id, actor_id) AND ((session_id IS NULL) OR clockgrove.runtime_conversation_participant(tenant_id, session_id)) AND ((write_class = 'actor_writable'::text) OR (kind = 'skill'::text)))));
 
 CREATE POLICY moderation_shadow_participant ON clockgrove.moderation_shadow FOR SELECT USING ((clockgrove.runtime_can_access(tenant_id, 'conversation'::text) AND clockgrove.runtime_conversation_participant(tenant_id, session_id) AND (EXISTS ( SELECT 1
    FROM clockgrove.conversation_sessions s
