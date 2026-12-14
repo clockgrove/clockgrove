@@ -20,6 +20,13 @@ Before forecasting in a second world, the skill restores an already-enabled miss
 with `npm install --ignore-scripts --save-dev @clockgrove/assetgrove-search@<version>`, using
 the world's pinned Assetgrove version (0.3.10 for both packages in this release), and commits its
 dependency files. This changes no developer settings and runs no setup or model download.
+The skill's `scripts/budget-estimate.mjs` resolves settings through the installed Assetgrove
+CLI. If providers are absent, it copies the settings into a disposable external context with an
+estimate-only gateway route, preserving the real state directory, caps and enabled packs. It
+invokes only the real read-only `estimate`, never creates an executable plan or changes the
+original settings, and removes that context on success or failure. Configured providers remain
+authoritative. Thus fresh or search-only settings can forecast a world budget without a key;
+the combined settings confirmation remains later, and the approved forecast is recomputed there.
 Estimates keep strict pack loading. The packaged `extensions add` dispatch tolerates missing
 packs so the official installer remains reachable; its settings confirmation is unchanged.
 The combined search/caps/provider-limit confirmation and model setup remain after publication,

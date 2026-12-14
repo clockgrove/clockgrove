@@ -126,8 +126,15 @@ the current small improvement, then require a published repository before the fi
    This restores an existing setting, never changes settings, downloads a model, or spends.
    Do not run search setup or `extensions add` early: the combined settings confirmation stays
    at step 4. Estimates remain strict about any enabled pack that still cannot load.
-   Run each command's `--dry-run
-   --json` or `assetgrove estimate <command> --args <json> --json` without a key; sum those
+   Run `node <skill>/scripts/budget-estimate.mjs <command> --args <json>` from the world root
+   for each next step. It invokes the installed Assetgrove's real, keyless `estimate` path.
+   When no provider is configured yet, it uses a disposable estimate-only gateway route outside
+   every repository, preserving existing caps, state and enabled packs; it leaves developer
+   settings absent or byte-identical and deletes that context afterward. Existing providers stay
+   authoritative. This is a provisional price forecast, not provider setup or spend approval;
+   never execute a plan from this context. The actual provider/search settings confirmation
+   remains step 4, and step 6 recomputes the forecast with those confirmed settings.
+   Sum those
    `forecastUsd` values and round up to whole USD. Suggest that amount and explain the arithmetic
    in terms of their next steps, never a generic allowance. Set `.assetgrove/profile.json`'s
    `spend.projectLimitUsd` to that amount (or the existing lower amount), preserving other fields;

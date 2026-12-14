@@ -1,5 +1,14 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  access,
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -176,9 +185,11 @@ it("packed plugin installs each harness layout with real bundled tools and prese
     const env = {
       ...gitEnvironment(),
       ASSETGROVE_CONFIG: settings,
+      TMPDIR: path.join(scratch, "budget-temp"),
       npm_config_offline: "true",
       npm_config_cache: process.env.SCAFFOLD_TEST_NPM_CACHE!,
     };
+    await mkdir(env.TMPDIR);
     const config = {
       format: "assetgrove-settings/2",
       stateDir: path.join(scratch, "state"),
@@ -263,13 +274,72 @@ it("packed plugin installs each harness layout with real bundled tools and prese
         ),
       ).version,
     ).toBe(assetManifest.version);
-    const forecast = document(estimate);
+    const budget = path.join(
+      scratch,
+      "codex/.agents/skills/make-a-world/scripts/budget-estimate.mjs",
+    );
+    const forecast = JSON.parse(inWorld(process.execPath, [budget, ...estimate.slice(1)]));
     expect(forecast.error).toBeUndefined();
     expect(forecast.exitCode).toBe(0);
     expect(forecast.forecastUsd).toBe(0.529392);
     expect(forecast.spend.limits[0].spentUsd).toBe(0);
     expect(forecast.nearMatches).toMatchObject({ searched: false, reason: "library-empty" });
     expect(await readFile(settings, "utf8")).toBe(before);
+    await expect(access(path.join(config.stateDir, "spend.jsonl"))).rejects.toThrow();
+    expect(await readdir(env.TMPDIR)).toEqual([]);
+    await expect(access(path.join(world, "lantern-plan.json"))).rejects.toThrow();
+    const freshEnv: NodeJS.ProcessEnv = {
+      ...env,
+      XDG_CONFIG_HOME: path.join(scratch, "fresh-config"),
+      XDG_STATE_HOME: path.join(scratch, "fresh-state"),
+    };
+    for (const variable of [
+      "ASSETGROVE_CONFIG",
+      "NODE_USE_ENV_PROXY",
+      "HTTP_PROXY",
+      "HTTPS_PROXY",
+      "ALL_PROXY",
+      "VERCEL_AI_GATEWAY_API_KEY",
+    ])
+      delete freshEnv[variable];
+    const fresh = JSON.parse(
+      execFileSync(process.execPath, [budget, ...estimate.slice(1)], {
+        cwd: world,
+        env: freshEnv,
+        encoding: "utf8",
+        timeout: 30_000,
+      }),
+    );
+    expect(fresh.error).toBeUndefined();
+    expect(fresh.exitCode).toBe(0);
+    expect(fresh.forecastUsd).toBe(0.529392);
+    expect(fresh.spend.limits[0].spentUsd).toBe(0);
+    await expect(
+      access(path.join(freshEnv.XDG_STATE_HOME!, "assetgrove/spend.jsonl")),
+    ).rejects.toThrow();
+    expect(await readdir(env.TMPDIR)).toEqual([]);
+    await expect(
+      access(path.join(freshEnv.XDG_CONFIG_HOME!, "assetgrove/settings.json")),
+    ).rejects.toThrow();
+    await expect(access(path.join(world, "lantern-plan.json"))).rejects.toThrow();
+    const configured = JSON.stringify({
+      ...config,
+      providers: { gateway: { adapter: "vercel-ai-gateway" } },
+    });
+    await writeFile(settings, configured);
+    expect(JSON.parse(inWorld(process.execPath, [budget, ...estimate.slice(1)])).forecastUsd).toBe(
+      0.529392,
+    );
+    expect(await readFile(settings, "utf8")).toBe(configured);
+    const refused = spawnSync(process.execPath, [budget, "unknown", "--args", "{}"], {
+      cwd: world,
+      env: freshEnv,
+      encoding: "utf8",
+      timeout: 30_000,
+    });
+    expect(refused.status).toBe(2);
+    expect(JSON.parse(refused.stdout).error.code).toBe("invalid_input");
+    expect(await readdir(env.TMPDIR)).toEqual([]);
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
