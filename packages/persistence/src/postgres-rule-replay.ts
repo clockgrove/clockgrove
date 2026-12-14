@@ -10,7 +10,12 @@ import {
   type SequenceRange,
   WORLD_KERNEL_EVENT_TYPES,
 } from "@clockgrove/application";
-import { decodeEventBytes, decodeOpaqueId, resolveEventType } from "@clockgrove/contracts";
+import {
+  decodeEventBytes,
+  decodeOpaqueId,
+  decodeRuleFiringId,
+  resolveEventType,
+} from "@clockgrove/contracts";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
 
 const physicalTypes = new Set(WORLD_KERNEL_EVENT_TYPES);
@@ -118,7 +123,9 @@ export class PostgreSqlRuleReplayReader implements PhysicalReplayReader {
           ...position,
           commandId: decodeOpaqueId(p.physical.commandId, "CommandId"),
           payload: event.payload,
-          ...(event.ruleFiringId === undefined ? {} : { ruleFiringId: event.ruleFiringId }),
+          ...(event.ruleFiringId === undefined
+            ? {}
+            : { ruleFiringId: decodeRuleFiringId(event.ruleFiringId) }),
         });
       }
       if (expected <= last)
