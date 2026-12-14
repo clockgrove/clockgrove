@@ -725,6 +725,11 @@
     "seconds": 9.9,
     "claim": "A turn adopts a governed skill whose saved version compiles; each refusal is typed and writes nothing, and an operator archives the skill"
   },
+  "test/staging-issuer.test.ts": {
+    "tier": 0,
+    "seconds": 0.1,
+    "claim": "The staging Worker configuration the deploy builds accepts the test issuer's token and refuses it once expired"
+  },
   "test/observer-authority.postgres.test.ts": {
     "tier": 0,
     "seconds": 4.1,
