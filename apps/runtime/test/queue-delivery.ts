@@ -1,8 +1,14 @@
-// A duplicate Queue delivery, run against a hosted environment by the cloud suite and against a
-// local world by ./queue-delivery-safety.postgres.test.ts, through the runtime's HTTP surface alone:
-// the owner advances the world, waits until its world-reactions message is consumed, then replays
-// that message through its source Queue. The duplicate must change neither the journal head nor
-// the consumed message.
+// A missed and a duplicate Queue delivery, run against a hosted environment by the cloud suite and
+// against a local world by ./queue-delivery-safety.postgres.test.ts.
+//
+// The duplicate goes through the runtime's HTTP surface alone: the owner advances the world, waits
+// until its world-reactions message is consumed, then replays that message through its source
+// Queue. The duplicate must change neither the journal head nor the consumed message.
+//
+// The missed delivery also needs the canonical database, as its owner: a trigger refuses the
+// message's post-commit claim, so the Queue never receives it, until the fault is removed and the
+// scheduled reconciliation publishes it. Its effects are then counted there: one committed receipt
+// with its events, one world-reactions message, consumed once.
 import { decodeCanonicalNode, encodeCanonicalNode } from "@clockgrove/application";
 import type { CommandEnvelope } from "@clockgrove/contracts";
 import { expect } from "vitest";
@@ -27,19 +33,98 @@ export interface QueueDeliveryTarget {
   settle(): Promise<void>;
 }
 
+async function runtimeState(
+  target: Pick<QueueDeliveryTarget, "request" | "scope">,
+): Promise<RuntimeStateView> {
+  const response = await target.request("/v1/runtime/runtime-state", {
+    schemaVersion: 1,
+    ...target.scope,
+  });
+  expect(response.status).toBe(200);
+  if (!Array.isArray(response.body)) throw new Error("expected a canonical-node response");
+  return decodeCanonicalNode(response.body) as RuntimeStateView;
+}
+
+async function submitAdvance(
+  target: Pick<QueueDeliveryTarget, "request" | "scope" | "advance" | "commandId">,
+  simulationTime: bigint,
+): Promise<void> {
+  const submitted = await target.request("/v1/runtime/commands", {
+    schemaVersion: 1,
+    ...target.scope,
+    routingEpoch: "1",
+    authorityEpoch: "1",
+    command: encodeCanonicalNode(target.advance(target.commandId, simulationTime + 60_000n)),
+  });
+  expect(submitted.status).toBe(200);
+}
+
+async function until(fact: () => Promise<boolean>, deadlineMs: number, what: string) {
+  const deadline = Date.now() + deadlineMs;
+  while (!(await fact())) {
+    if (Date.now() > deadline) throw new Error(`${what} within ${deadlineMs} ms`);
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+  }
+}
+
+export interface MissedDeliveryTarget
+  extends Pick<QueueDeliveryTarget, "request" | "scope" | "advance" | "commandId" | "deadlineMs"> {
+  /** Runs SQL as the canonical database's owner; the first column of the last row, as text. */
+  sql(text: string): Promise<string>;
+  /** Called once the claim was refused, before the fault is removed. */
+  refused?(): Promise<void>;
+  /** Runs reconciliation once the fault is removed; a deployed runtime's cron needs nothing. */
+  reconcile?(): Promise<void>;
+}
+
+export async function missedQueueDelivery(target: MissedDeliveryTarget): Promise<void> {
+  const { sql, commandId } = target;
+  const messageId = `${commandId}:dispatch:world-reactions`;
+  if (!/^[a-z0-9-]+$/.test(commandId)) throw new Error("a missed delivery's command id is a slug");
+  const trigger = `queue_missed_${commandId.replaceAll("-", "_")}`;
+  const fault = `clockgrove.${trigger}`;
+  const dispatch = (expression: string) =>
+    sql(`SELECT ${expression} FROM clockgrove.event_dispatches WHERE dispatch_id='${messageId}'`);
+  // nextval survives the refused claim's rollback, so the sequence shows the refusal happened. The
+  // fault runs as its creator, whichever role makes the claim.
+  await sql(
+    `CREATE SEQUENCE ${fault}; CREATE FUNCTION ${fault}() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$ BEGIN IF NEW.dispatch_id='${messageId}' AND NEW.status='leased' THEN PERFORM nextval('${fault}'); RAISE EXCEPTION USING ERRCODE='40001'; END IF; RETURN NEW; END $$; CREATE TRIGGER ${trigger} BEFORE UPDATE ON clockgrove.event_dispatches FOR EACH ROW EXECUTE FUNCTION ${fault}()`,
+  );
+  try {
+    await submitAdvance(target, (await runtimeState(target)).clock.value.simulationTime);
+    await until(
+      async () => (await sql(`SELECT is_called::text FROM ${fault}`)) === "true",
+      target.deadlineMs,
+      `${messageId} was not claimed`,
+    );
+    expect(await dispatch("status || '|' || attempts || '|' || (consumed_at IS NULL)")).toBe(
+      "pending|0|true",
+    );
+    await target.refused?.();
+  } finally {
+    await sql(
+      `DROP TRIGGER IF EXISTS ${trigger} ON clockgrove.event_dispatches; DROP FUNCTION IF EXISTS ${fault}(); DROP SEQUENCE IF EXISTS ${fault}`,
+    );
+  }
+  await target.reconcile?.();
+  await until(
+    async () => (await dispatch("count(*) FILTER (WHERE consumed_at IS NOT NULL)")) === "1",
+    target.deadlineMs,
+    `${messageId} was not reconciled and consumed`,
+  );
+  expect(
+    await sql(
+      `SELECT concat_ws('|', r.status, (SELECT count(*) FROM clockgrove.events e WHERE e.command_id = r.command_id) = cardinality(r.canonical_event_ids) AND cardinality(r.canonical_event_ids) > 0, (SELECT count(*) FROM clockgrove.event_dispatches d WHERE d.dispatch_id = '${messageId}'), (SELECT count(*) FROM clockgrove.event_dispatches d WHERE d.dispatch_id = '${messageId}' AND d.consumed_at IS NOT NULL)) FROM clockgrove.command_receipts r WHERE r.command_id = '${commandId}'`,
+    ),
+  ).toBe("committed|t|1|1");
+}
+
 export async function duplicateQueueDelivery(
   target: QueueDeliveryTarget,
 ): Promise<{ messageId: string; journalHead: bigint }> {
-  const { scope } = target;
   const messageId = `${target.commandId}:dispatch:world-reactions`;
   const state = async () => {
-    const response = await target.request("/v1/runtime/runtime-state", {
-      schemaVersion: 1,
-      ...scope,
-    });
-    expect(response.status).toBe(200);
-    if (!Array.isArray(response.body)) throw new Error("expected a canonical-node response");
-    const view = decodeCanonicalNode(response.body) as RuntimeStateView;
+    const view = await runtimeState(target);
     const backlog = view.worldReactions.value;
     if (backlog.redacted || backlog.unconsumed === null)
       throw new Error("the world-reactions backlog is redacted from the owner");
@@ -51,18 +136,7 @@ export async function duplicateQueueDelivery(
   };
 
   const before = await state();
-  const command = target.advance(
-    target.commandId,
-    before.view.clock.value.simulationTime + 60_000n,
-  );
-  const submitted = await target.request("/v1/runtime/commands", {
-    schemaVersion: 1,
-    ...scope,
-    routingEpoch: "1",
-    authorityEpoch: "1",
-    command: encodeCanonicalNode(command),
-  });
-  expect(submitted.status).toBe(200);
+  await submitAdvance(target, before.view.clock.value.simulationTime);
 
   const deadline = Date.now() + target.deadlineMs;
   let committed = await state();
@@ -80,7 +154,7 @@ export async function duplicateQueueDelivery(
   expect(
     await target.request("/v1/runtime/actions", {
       schemaVersion: 1,
-      ...scope,
+      ...target.scope,
       action: "replay-message",
       messageId,
     }),
