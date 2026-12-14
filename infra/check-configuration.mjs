@@ -2,7 +2,13 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import ts from "typescript";
-import { environmentSchema, environments, secretSchema } from "./environment-schema.ts";
+import {
+  readWorld,
+  readWorldEnvironment,
+  reservedEnvironments,
+  worldEnvironments,
+} from "../scripts/world/repository.mjs";
+import { environmentSchema, secretSchema } from "./environment-schema.ts";
 
 export async function readJson(root, relative) {
   return JSON.parse(await readFile(path.join(root, relative), "utf8"));
@@ -177,23 +183,40 @@ export async function checkInfrastructure(root) {
     "ARTIFACT_KEYRING",
   ]);
   const allQueues = [];
-  for (const environment of environments) {
-    const manifest = environmentSchema.parse(
-      await readJson(root, `infra/environments/${environment}.json`),
-    );
+  // Clockgrove's own no-account environments, then every environment of the fixture world.
+  const world = await readWorld(path.join(root, "worlds/fixture"));
+  const declared = [
+    ...reservedEnvironments.map((environment) => ({
+      environment,
+      configPath: `infra/wrangler/${environment}.json`,
+      read: async () => ({
+        config: environmentSchema.parse(
+          await readJson(root, `infra/environments/${environment}.json`),
+        ),
+        secrets: secretSchema.parse(
+          await readJson(root, `infra/environments/${environment}.secrets.json`),
+        ),
+        wrangler: await readJson(root, `infra/wrangler/${environment}.json`),
+      }),
+    })),
+    ...(await worldEnvironments(world)).map((environment) => ({
+      environment,
+      configPath: path.relative(
+        root,
+        path.join(world.directory, `deploy/wrangler/${environment}.json`),
+      ),
+      read: () => readWorldEnvironment(world, environment),
+    })),
+  ];
+  for (const { environment, configPath, read } of declared) {
+    const { config: manifest, secrets: declaration, wrangler } = await read();
     assert.equal(manifest.environment, environment);
-    const declaration = secretSchema.parse(
-      await readJson(root, `infra/environments/${environment}.secrets.json`),
-    );
     assert.equal(declaration.environment, environment);
     assert.deepEqual(
       Object.fromEntries(declaration.secrets.map(({ name, consumer }) => [name, consumer])),
-      ["local", "ci"].includes(environment)
-        ? {}
-        : requiredSecrets,
+      reservedEnvironments.includes(environment) ? {} : requiredSecrets,
     );
-    const configPath = `infra/wrangler/${environment}.json`;
-    verifyWrangler(await readJson(root, configPath), manifest, surface, root, configPath);
+    verifyWrangler(wrangler, manifest, surface, root, configPath);
     allQueues.push(
       ...Object.values(manifest.resources.queues).flatMap(({ name, deadLetter }) => [
         name,

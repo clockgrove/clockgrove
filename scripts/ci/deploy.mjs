@@ -8,6 +8,7 @@ import { deploymentRolesInput, roleCheckFailures } from "../database/deployment-
 import { databaseIsolationQuery, runtimeRoleIsolationQuery } from "../database/isolation.mjs";
 import { ownedSubprocess } from "../lib/subprocess.mjs";
 import { withProviderIpc } from "../provider-ipc.mjs";
+import { readWorld, readWorldEnvironment } from "../world/repository.mjs";
 import {
   assertNoUnrecordedDuplicates,
   assertWorkersDevSubdomain,
@@ -544,7 +545,8 @@ export function failedDeploymentStatus(phases, started) {
 }
 async function runDeployment() {
   const target = required("DEPLOY_ENVIRONMENT");
-  assert(["development", "staging"].includes(target), "unknown deployment environment");
+  // The world repository whose environment this deploys (its directory).
+  const world = await readWorld(required("DEPLOY_WORLD"));
   const candidate = required("DEPLOY_CANDIDATE");
   assert.equal(
     execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim(),
@@ -621,17 +623,12 @@ async function runDeployment() {
   try {
     assert.equal(required("OWNER_SETUP_READY"), "true", "owner setup issue 1 remains pending");
     for (const name of consumedSecrets) required(name);
-    const declarations = JSON.parse(
-      await readFile(path.join(root, `infra/environments/${target}.secrets.json`), "utf8"),
-    );
+    const { config, secrets: declarations, wrangler } = await readWorldEnvironment(world, target);
     for (const name of consumedSecrets)
       assert(
         declarations.secrets.some((secret) => secret.name === name),
         `undeclared consumed secret ${name}`,
       );
-    const config = JSON.parse(
-      await readFile(path.join(root, `infra/environments/${target}.json`), "utf8"),
-    );
     assertRoutingMetadata(config, target);
     assert.equal(
       required("ACTIVATION_PREREQUISITES_READY"),
@@ -649,9 +646,6 @@ async function runDeployment() {
     const issuerKeys = trustedIssuerKeys(
       config.authentication.trustedIssuers,
       env.TRUSTED_ISSUER_KEYS,
-    );
-    const wrangler = JSON.parse(
-      await readFile(path.join(root, `infra/wrangler/${target}.json`), "utf8"),
     );
     if (workersDevSubdomainRequired(wrangler))
       await assertWorkersDevSubdomain(config, env.CLOUDFLARE_API_TOKEN);

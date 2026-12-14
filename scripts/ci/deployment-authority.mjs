@@ -55,6 +55,12 @@ export async function stateWorkspace(target, config, env) {
       ![".terraform", "node_modules"].includes(path.basename(source)) &&
       !/\.tfstate|\.tfplan/u.test(source),
   });
+  // A hosted environment's configuration comes from its world; OpenTofu reads it beside local and ci.
+  if (!["local", "ci"].includes(target))
+    await writeFile(
+      path.join(temporary, `infra/environments/${target}.json`),
+      JSON.stringify(config),
+    );
   const work = path.join(temporary, "infra/opentofu");
   await writeFile(path.join(work, "backend.tf.json"), JSON.stringify(backend));
   return { temporary, work };

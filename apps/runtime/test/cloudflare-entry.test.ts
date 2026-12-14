@@ -143,8 +143,8 @@ const json = async (relative: string) =>
   JSON.parse(await readFile(new URL(`../../../${relative}`, import.meta.url), "utf8"));
 
 it("accepts the test issuer's token in the staging Worker configuration the deploy builds", async () => {
-  const config = await json("infra/environments/staging.json");
-  const wrangler = await json("infra/wrangler/staging.json");
+  const config = await json("worlds/fixture/deploy/environments/staging.json");
+  const wrangler = await json("worlds/fixture/deploy/wrangler/staging.json");
   const { database } = config.resources;
   const { testOwner, trustedIssuers } = config.authentication;
   const password = () => randomBytes(16).toString("hex");

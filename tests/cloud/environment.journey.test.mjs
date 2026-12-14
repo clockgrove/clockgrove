@@ -1,4 +1,4 @@
-// The cloud suite, run by `pnpm test:cloud [environment]`. Every environment plans reproducibly
+// The cloud suite, run by `pnpm test:cloud [environment] [--world <dir>]`. Every environment plans reproducibly
 // with no pending change; `local` and `ci` own nothing. A hosted environment is also probed through
 // its deployed HTTPS origin. One with a test owner (`authentication.testOwner`) is reached through
 // the client SDK with a short-lived token of its test issuer, which `TRUSTED_ISSUER_KEYS` signs,
@@ -29,19 +29,25 @@ import {
   withEnvironmentPlans,
   zeroResource,
 } from "../../scripts/infra-plan.mjs";
+import { readWorld, readWorldEnvironment } from "../../scripts/world/repository.mjs";
 
 const { Client } = createRequire(path.join(root, "apps/runtime/package.json"))("pg");
 const target = process.env.CLOCKGROVE_CLOUD_ENVIRONMENT;
 if (!target) throw new Error("run the cloud suite with pnpm test:cloud [environment]");
-const config = JSON.parse(
-  await readFile(path.join(root, `infra/environments/${target}.json`), "utf8"),
-);
+// A hosted environment is a world's; `local` and `ci` are Clockgrove's own.
+const world = zeroResource(target)
+  ? undefined
+  : await readWorld(process.env.CLOCKGROVE_CLOUD_WORLD ?? "");
+const config = world
+  ? (await readWorldEnvironment(world, target)).config
+  : JSON.parse(await readFile(path.join(root, `infra/environments/${target}.json`), "utf8"));
 
 it(`plans ${target} reproducibly with no pending change`, async () => {
-  const [first, second] = await withEnvironmentPlans(target, async (plan) => [
-    await plan(),
-    await plan(),
-  ]);
+  const [first, second] = await withEnvironmentPlans(
+    target,
+    async (plan) => [await plan(), await plan()],
+    world,
+  );
   expect(second.changeDigest).toBe(first.changeDigest);
   expect(first.pending).toEqual([]);
   if (zeroResource(target)) expect(first.resources).toBe(0);
@@ -108,21 +114,25 @@ describe.runIf(!zeroResource(target))(`deployed ${target} runtime`, () => {
   // Runs `operation` with SQL as the environment's canonical database owner. Never prints the
   // connection or its parameters.
   const asDatabaseOwner = (operation) =>
-    withEnvironmentDatabase(target, async (connectionString) => {
-      const client = new Client({ connectionString });
-      client.on("error", () => {});
-      await client.connect();
-      try {
-        return await operation(async (text) => {
-          const results = await client.query(text);
-          const last = Array.isArray(results) ? results.at(-1) : results;
-          const row = last?.rows?.[0];
-          return row === undefined ? "" : String(Object.values(row)[0]);
-        });
-      } finally {
-        await client.end().catch(() => {});
-      }
-    });
+    withEnvironmentDatabase(
+      target,
+      async (connectionString) => {
+        const client = new Client({ connectionString });
+        client.on("error", () => {});
+        await client.connect();
+        try {
+          return await operation(async (text) => {
+            const results = await client.query(text);
+            const last = Array.isArray(results) ? results.at(-1) : results;
+            const row = last?.rows?.[0];
+            return row === undefined ? "" : String(Object.values(row)[0]);
+          });
+        } finally {
+          await client.end().catch(() => {});
+        }
+      },
+      world,
+    );
 
   it.runIf(testOwner !== undefined)(
     "a missed Queue delivery is reconciled by the cron and leaves each effect exactly once",

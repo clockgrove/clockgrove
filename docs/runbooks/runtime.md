@@ -11,9 +11,8 @@ The engine authenticates; it signs no one up or in. A game's own app signs playe
 with any provider and hands the client a short-lived token. The runtime checks the token, maps
 (issuer, subject) to its principal and applies its own authorization.
 
-**Configure issuers.** `TRUSTED_ISSUERS` is a JSON list of every issuer a world trusts. Hosted
-environments declare it as `authentication.trustedIssuers` in `infra/environments/<environment>.json`;
-deploy writes it to the Worker.
+**Configure issuers.** `TRUSTED_ISSUERS` is a JSON list of every issuer a world trusts. A world's
+environment declares it as `authentication.trustedIssuers`; deploy writes it to the Worker.
 
 ```json
 [
@@ -501,7 +500,7 @@ The tuples live only in `runtimeRouteName` (same file); `owners.ts`, `worker.ts`
 
 ## Scheduled snapshots and verification replay
 
-Every `infra/wrangler/*.json` declares two Cron Triggers (`runtimeBindingManifest.crons`,
+Every Wrangler file declares two Cron Triggers (`runtimeBindingManifest.crons`,
 `apps/runtime/src/cloudflare-entry.ts`; `pnpm check` refuses a mismatch):
 
 | Cron | Runs |
@@ -908,7 +907,7 @@ PostgreSQL too, authentication refuses 401 first (`hyperdrive.postgres.test.ts`)
 
 `ActorAgentDO` answers Talk through the `actor.pilot` alias when `ANTHROPIC_API_KEY` or
 `VERCEL_AI_GATEWAY_API_KEY` is bound, else the scripted fixture. Deploy step:
-`pnpm exec wrangler secret put VERCEL_AI_GATEWAY_API_KEY --config infra/wrangler/<environment>.json`.
+`pnpm exec wrangler secret put VERCEL_AI_GATEWAY_API_KEY --config <world>/deploy/wrangler/<environment>.json`.
 The model sees the actor's perceptions in the member's public scene
 ([context assembly](../protocols/context-assembly.md)) and answers `{reply, command}`.
 `proposal_validating` checks the command against member grants and the pack's

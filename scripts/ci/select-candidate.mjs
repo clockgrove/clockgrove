@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { appendFile, readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import { readWorld, readWorldEnvironment } from "../world/repository.mjs";
 import { assertCommitOnMain } from "./candidate-on-main.mjs";
 import { missingRoutingMetadata } from "./routing-metadata.mjs";
 
@@ -91,12 +93,13 @@ if (process.argv[2] === "--admit-environment") {
 }
 const event = JSON.parse(await readFile(environment.GITHUB_EVENT_PATH, "utf8"));
 const automatic = environment.GITHUB_EVENT_NAME === "workflow_run";
-// A cut release candidate deploys to development only once infra/environments/development.json carries
-// development's own routing metadata. Until then the run names no environment, so no development
-// deploy is queued.
+// A cut release candidate deploys to development only once the fixture world's development
+// environment carries its own routing metadata. Until then the run names no environment, so no
+// development deploy is queued.
 if (automatic) {
-  const development = JSON.parse(
-    await readFile(new URL("../../infra/environments/development.json", import.meta.url), "utf8"),
+  const { config: development } = await readWorldEnvironment(
+    await readWorld(fileURLToPath(new URL("../../worlds/fixture", import.meta.url))),
+    "development",
   );
   if (missingRoutingMetadata(development).length) {
     console.log("development is not configured; no deployment selected");

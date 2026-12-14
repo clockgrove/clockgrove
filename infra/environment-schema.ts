@@ -1,7 +1,6 @@
 import { z } from "zod";
 import { assertNoSecretValues } from "../scripts/check-secrets.mjs";
 
-export const environments = ["local", "ci", "development", "staging"] as const;
 // `local` and `ci` are Clockgrove's no-account modes; any other name belongs to a world repository.
 const environmentName = z.union([
   z.enum(["local", "ci"]),

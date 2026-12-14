@@ -4,10 +4,10 @@ Tool pins are in the [development reference](development.md#tools).
 
 ## Validation
 
-`pnpm run infra:validate` needs no credentials and creates nothing. It type-checks the Zod environment schema (`infra/environment-schema.ts`), runs the infrastructure tests, installs the pinned providers into a temporary directory, runs `tofu fmt -check` and `tofu validate` without a backend, and dry-runs all four Wrangler configurations.
+`pnpm run infra:validate` needs no credentials and creates nothing. It type-checks the Zod environment schema (`infra/environment-schema.ts`), runs the infrastructure tests, installs the pinned providers temporarily, runs `tofu fmt -check` and `tofu validate` without a backend, and dry-runs every Wrangler configuration, the fixture world's included.
 
 - Providers come from the mirror `scripts/ci/toolchain.sh opentofu-providers` fills, else from the OpenTofu registry. `tofu init -lockfile=readonly` refuses any hash not in `infra/opentofu/.terraform.lock.hcl`.
-- All four Wrangler configurations (`infra/wrangler/<environment>.json`) must enable `nodejs_compat`, which the `pg` driver needs.
+- Every Wrangler configuration must enable `nodejs_compat`, which the `pg` driver needs.
 - `pnpm check` checks every manifest and scans HEAD, the index and the working tree for secret-shaped values, with no exemptions.
 
 ## What owns what
@@ -33,9 +33,9 @@ The deploy adds the `HYPERDRIVE` binding at publication; the backups bucket stay
 
 Clockgrove has no production deployment. A world's production environment belongs to that world's own deployment.
 
-The unit of deployment is a world pack with a pinned Clockgrove, in the developer's own cloud accounts. The deploy tooling ([`release.yml`](../../.github/workflows/release.yml), [`deploy.mjs`](../../scripts/ci/deploy.mjs)) deploys only this repository's qualified main commits; deploying a developer's own pack is not built yet.
+A deployment is a world (a pack, a `CLOCKGROVE_COMMIT` pin and `deploy/` inputs) in its developer's accounts. `pnpm world:deploy --world <dir> --environment <name> --plan` checks the pin, builds, plans and reports where it would be served. Commands on a world's environment take `--world <dir>`; the fixture world's are in `worlds/fixture/deploy/`.
 
-Each `infra/environments/<environment>.json` holds resource names, domains, `cloudflareZonePlan`, `safeIds` (Cloudflare account and zone IDs), retention, budgets, compatibility date, model aliases and `authentication`. Unknown fields are refused. Zero IDs and `example.org` domains are placeholders, replaced before planning. A zone allows one entry-point ruleset per phase, so each hosted environment needs its own zone.
+Each environment manifest (`infra/environments/` or a world's `deploy/environments/`) holds resource names, domains, `cloudflareZonePlan`, `safeIds` (Cloudflare account and zone IDs), retention, budgets, compatibility date, model aliases and `authentication`. Unknown fields are refused. Zero IDs and `example.org` domains are placeholders, replaced before planning. A zone allows one entry-point ruleset per phase, so each hosted environment needs its own zone.
 
 `cloudflareZonePlan` (`free`, or `paid` for Pro and up) picks the rate-limit rule; Free allows only the Path field and 10-second periods ([Cloudflare rate limiting](https://developers.cloudflare.com/waf/rate-limiting-rules/#availability)):
 
@@ -48,7 +48,7 @@ Each `infra/environments/<environment>.json` holds resource names, domains, `clo
 
 ## Secrets
 
-`infra/environments/<environment>.secrets.json` declares names and consumers; `local` and `ci` declare none. Hosted environments declare these:
+The `<environment>.secrets.json` beside each manifest declares names and consumers; `local` and `ci` declare none. Hosted environments declare these:
 
 | Name | Consumer / source |
 | --- | --- |
@@ -72,25 +72,25 @@ Each `infra/environments/<environment>.json` holds resource names, domains, `clo
 `scripts/check-env-examples.mjs` generates [`.dev.vars.example`](../../.dev.vars.example) (the four Worker secret bindings) and [`.env.example`](../../.env.example) (operator and tooling names) from `requiredSecrets` in [`infra/check-configuration.mjs`](../../infra/check-configuration.mjs) and the first clause of each row above. `pnpm check` refuses drift; `--write` regenerates them.
 
 - Never write a value into the examples, `.env` or `infra/wrangler/.dev.vars`. Wrangler reads that file only for local `wrangler dev` and `wrangler types`.
-- A hosted Worker gets its secrets from the operator's secret manager, for example `wrangler secret put <NAME> --config infra/wrangler/<environment>.json`.
+- A hosted Worker gets its secrets from the operator's secret manager, for example `wrangler secret put <NAME> --config <world>/deploy/wrangler/<environment>.json`.
 - Never reuse hosted environment secrets elsewhere. Rotate through the owning consumer with a reviewed dual-key transition.
 - The optional environment secret `TRUSTED_ISSUER_KEYS` holds shared issuer keys ([runtime runbook](runtime.md#trusted-token-issuers)).
 
 ## Planning and cloud tests
 
-`pnpm infra:plan <environment>` makes a read-only plan and never applies. It prints only addresses, actions, the resource count and a change-set digest. It fails on a deletion or an undeclared resource.
+`pnpm infra:plan <environment> [--world <dir>]` makes a read-only plan and never applies. It prints only addresses, actions, the resource count and a change-set digest. It fails on a deletion or an undeclared resource.
 
 - `local` and `ci` plan offline without credentials and must be empty.
 - `development` and `staging` need `CLOUDFLARE_API_TOKEN`, `NEON_API_KEY`, routing metadata and the [state settings](#opentofu-state).
 
-`pnpm test:cloud [environment]` (default `staging`) plans twice, expecting the same digest and no change. A hosted environment's origin must answer over HTTPS and refuse an unauthenticated runtime request with 401. It also checks missed and duplicate deliveries.
+`pnpm test:cloud [environment] [--world <dir>]` (default `staging`) plans twice, expecting the same digest and no change. A hosted environment's origin must answer over HTTPS and refuse an unauthenticated runtime request with 401. It also checks missed and duplicate deliveries.
 
 ## Setting up a hosted environment
 
 Do these in order for a new `staging` or `development` environment. The first deploy fails by name on a skipped step.
 
 1. **GitHub billing.** Keep a valid payment method on the organization. A billing lock refuses every Actions job. Leave `QUALITY_RUNNER` at `ubuntu-26.04` unless you choose a paid runner.
-2. **Cloudflare account and zone.** Put the IDs in `safeIds`, the plan in `cloudflareZonePlan`, and the domains, in `infra/environments/<environment>.json`. Use a zone no other application uses.
+2. **Cloudflare account and zone.** Put the IDs in `safeIds`, the plan in `cloudflareZonePlan`, and the domains, in the world's `deploy/environments/<environment>.json`. Use a zone no other application uses.
 3. **Cloudflare Zero Trust.** Open Zero Trust in the dashboard once and choose a team name and plan (Free is enough).
 3a. **workers.dev subdomain.** Register the account's `*.workers.dev` subdomain once (`https://dash.cloudflare.com/<account ID>/workers/onboarding`). Wrangler in CI will not publish a Worker with Workflows without one.
 3b. **Runtime host.** Use a first-level name, such as `staging.example.org`. Free Universal SSL does not cover deeper names.
@@ -134,11 +134,11 @@ The deploy withholds output that may hold secrets. What it prints names the caus
 
 ### Moving a deployment to the Clockgrove names
 
-Resources are named `clockgrove-<environment>-<resource>`; before issue 709 they carried an inherited prefix. A rename cannot happen in place: the plan review refuses replacing queues, buckets, Hyperdrive and the Neon database, which carry `prevent_destroy`; a zone holds one ruleset per phase; a renamed Worker is a new Worker. So the move retires the old deployment and deploys fresh. Only `staging` is deployed, and it holds only sanitized data. The old names are in the last-deployed commit's `infra/environments/` and `infra/wrangler/`.
+Resources are named `clockgrove-<environment>-<resource>`. A rename cannot happen in place: the plan review refuses replacing queues, buckets, Hyperdrive and the Neon database, which carry `prevent_destroy`; a zone holds one ruleset per phase; a renamed Worker is a new Worker. So a rename retires the old deployment and deploys fresh; the old names are in the last-deployed commit's environment files.
 
-**What it loses:** Durable Objects and running Workflows; queued messages; R2 objects not copied out; the Neon database and its restore window; metrics history (the old dataset ages out); generated role passwords, Turnstile keys and the Access service token; Worker secrets set by hand; availability from step 3 to step 6. The state bucket, GitHub environment, secrets and variables are kept.
+**What it loses:** Durable Objects and Workflows; queued messages; uncopied R2 objects; the Neon database and its restore window; metrics history; generated passwords, Turnstile keys and the Access token; hand-set Worker secrets; availability from step 3 to step 6. The state bucket, GitHub environment, secrets and variables are kept.
 
-The hand-dispatched **Retire a deployment** workflow (`.github/workflows/retire.yml`) does steps 1 to 5. Give it `environment`, the last-deployed `commit` and `dry_run`; it waits for the environment's required reviewer and runs `pnpm infra:retire <environment> <commit> [--delete]`.
+The hand-dispatched **Retire a deployment** workflow (`.github/workflows/retire.yml`) does steps 1 to 5. Give it `environment`, the last-deployed `commit` and `dry_run`; it waits for the environment's required reviewer and runs `pnpm infra:retire <environment> <commit> --world worlds/fixture [--delete]`.
 
 1. **Hold deploys.** It refuses a live Guarded release run or held lock.
 2. **Back up.** It prints the newest state backup key.
@@ -149,12 +149,12 @@ The hand-dispatched **Retire a deployment** workflow (`.github/workflows/retire.
 A dry run only lists; review it, then dispatch without `dry_run`. Stopped midway, dispatch again. See [Held lock](#held-lock) and [Lost state](#lost-state).
 
 6. **Deploy** as in [Setting up a hosted environment](#setting-up-a-hosted-environment), step 8; set hand-set secrets again.
-7. **Verify.** `pnpm infra:plan staging` shows no change; `pnpm test:cloud staging` passes.
+7. **Verify.** `pnpm infra:plan staging --world worlds/fixture` shows no change; `pnpm test:cloud staging --world worlds/fixture` passes.
 
 ## Protected deployment and recovery
 
 - The release selector and the deploy's admission job both require the repository variable `REPOSITORY_DEPLOYMENT_ENABLED` to equal `true`. Neither job declares an environment, so an environment variable cannot supply it.
-- Both read the target with the [get-an-environment API](https://docs.github.com/en/rest/deployments/environments#get-an-environment); `staging` must have exactly one required-reviewers rule. A missing environment fails rather than being created unprotected.
+- Both read the target with the [get-an-environment API](https://docs.github.com/en/rest/deployments/environments#get-an-environment); `staging` must have exactly one required-reviewers rule; a missing environment fails.
 - The deploy requires `OWNER_SETUP_READY` and `ACTIVATION_PREREQUISITES_READY` to equal `true`.
 - `release.yml` calls `deploy.yml` with `secrets: inherit`; a called workflow otherwise gets none. Each step maps only the secrets it uses.
 - A cut candidate deploys to `development` only once `development.json` holds real routing metadata.
@@ -181,7 +181,7 @@ The deploy runs on a fresh GitHub-hosted `ubuntu-26.04` VM, with a 45-minute tim
 - Plans run in a temporary `infra/` copy, removed after.
 - After each successful apply the deploy writes `<environment>/backups/<UTC time>-<stage>-<commit>.tfstate` and keeps the newest 15.
 
-`pnpm infra:state <command> <environment>` (`development` or `staging`, state settings in the shell) never prints state:
+`pnpm infra:state <command> <environment> --world <dir>` (state settings in the shell) never prints state:
 
 | Command | Effect |
 | --- | --- |
@@ -206,7 +206,7 @@ DROP ROLE IF EXISTS clockgrove_auth_verifier;
 DROP ROLE IF EXISTS clockgrove_mcp_auth_writer;
 ```
 
-Then run `pnpm exec wrangler secret delete AUTH_DATABASE_URL --config infra/wrangler/<environment>.json`, and the same for `BETTER_AUTH_SECRET`.
+Then run `pnpm exec wrangler secret delete AUTH_DATABASE_URL --config <world>/deploy/wrangler/<environment>.json`, and the same for `BETTER_AUTH_SECRET`.
 
 #### Lost state
 
@@ -215,8 +215,8 @@ The Neon project, Turnstile widget and Access service token lack unique names. W
 Restore the newest backup:
 
 ```bash
-pnpm infra:state backups staging
-pnpm infra:state restore staging <key> --replace
+pnpm infra:state backups staging --world worlds/fixture
+pnpm infra:state restore staging <key> --replace --world worlds/fixture
 ```
 
 Resources a later failed apply created are not in the backup; `tofu import` each into the bucket's state before deploying. Never delete a resource to get past the refusal.
@@ -225,11 +225,11 @@ Resources a later failed apply created are not in the backup; `tofu import` each
 
 An interrupted run leaves `<environment>/terraform.tfstate.tflock`. The deploy and `infra:plan` refuse with its holder, age and ID. Nothing clears it automatically.
 
-Clear it only when nothing (deploy, `infra:plan`, `test:cloud`) runs against that environment: `pnpm infra:state unlock staging <lock ID>`. Handle resources an interrupted apply created as under [Lost state](#lost-state).
+Clear it only when nothing (deploy, `infra:plan`, `test:cloud`) runs against that environment: `pnpm infra:state unlock staging <lock ID> --world worlds/fixture`. Handle resources an interrupted apply created as under [Lost state](#lost-state).
 
 After `stopped: no result within <n> s` at an OpenTofu call:
 
-1. If OpenTofu was killed after the grace, the lock is held; clear it once 60 minutes old. Otherwise OpenTofu released it; confirm with `pnpm infra:state lock staging`.
+1. If OpenTofu was killed after the grace, the lock is held; clear it once 60 minutes old. Otherwise OpenTofu released it; confirm with `pnpm infra:state lock staging --world worlds/fixture`.
 2. For a provision call, check the Neon project's operations (console or `GET /projects/<id>/operations`). The provider waits forever on one that ended `failed`, `cancelled` or `skipped`; dispatch only once Neon resolved it.
 3. Dispatch again. A timed-out call is never retried within a deploy.
 
@@ -256,7 +256,7 @@ After provisioning, the deploy waits up to 180 seconds for Neon operations to fi
 3. sets each login role's password from `random_password.database["<key>"]`; `clockgrove_mcp_secrets` is NOLOGIN;
 4. refuses any role left elevated, then revokes `CREATE` on schema `public` and the database from `PUBLIC`.
 
-Passwords reach `psql` only on standard input ([`deployment-roles.mjs`](../../scripts/database/deployment-roles.mjs)), as bound parameters, so no statement text or log holds them; `pnpm run test:db` proves it. They still leak with `log_statement = all`, a low `log_min_duration_statement` or `pg_stat_statements.track = all`. None is Neon's default.
+Passwords reach `psql` only on standard input ([`deployment-roles.mjs`](../../scripts/database/deployment-roles.mjs)) as bound parameters, never in statement text or logs; `pnpm run test:db` proves it. They still leak with `log_statement = all`, a low `log_min_duration_statement` or `pg_stat_statements.track = all`. None is Neon's default.
 
 Before publishing, the deploy checks effective privileges through inherited memberships, forced RLS and migrator ownership; a failure blocks publication.
 

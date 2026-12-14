@@ -51,18 +51,27 @@ import { restore } from "../../scripts/infra-state.mjs";
 
 // infra:validate proves the committed manifests pass; these prove the validator still refuses drift.
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-const fixture = () => readJson(root, "infra/environments/development.json");
+// The fixture world's hosted environments live in the world, not in infra/.
+const hosted = (name: string) => `worlds/fixture/deploy/environments/${name}.json`;
+const fixture = () => readJson(root, hosted("development"));
 
 describe("canonical environment CLI", () => {
-  it("refuses production exactly like another unknown environment", () => {
+  const plan = (...args: string[]) =>
+    spawnSync(process.execPath, ["scripts/infra-plan.mjs", ...args], {
+      cwd: fileURLToPath(new URL("../../", import.meta.url)),
+      encoding: "utf8",
+    });
+  it("refuses production exactly like another environment the world does not declare", () => {
     for (const name of ["production", "unknown-environment"]) {
-      const result = spawnSync(process.execPath, ["scripts/infra-plan.mjs", name], {
-        cwd: fileURLToPath(new URL("../../", import.meta.url)),
-        encoding: "utf8",
-      });
+      const result = plan(name, "--world", "worlds/fixture");
       expect(result.status).toBe(1);
-      expect(result.stderr).toContain("unknown environment");
+      expect(result.stderr).toContain(`no ${name} environment`);
     }
+  });
+  it("refuses a hosted environment without its world", () => {
+    const result = plan("staging");
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("needs --world");
   });
 });
 
@@ -113,13 +122,17 @@ describe("infrastructure validator", () => {
       false,
     ]);
     // Staging declares a test owner of a shared-key test issuer; the other environments need none.
-    for (const name of ["local", "ci", "development", "staging"])
-      expect([
-        name,
-        environmentSchema.safeParse(await readJson(root, `infra/environments/${name}.json`))
-          .success,
-      ]).toEqual([name, true]);
-    const staging = await readJson(root, "infra/environments/staging.json");
+    for (const file of [
+      "infra/environments/local.json",
+      "infra/environments/ci.json",
+      hosted("development"),
+      hosted("staging"),
+    ])
+      expect([file, environmentSchema.safeParse(await readJson(root, file)).success]).toEqual([
+        file,
+        true,
+      ]);
+    const staging = await readJson(root, hosted("staging"));
     const { testOwner: _, ...withoutOwner } = staging.authentication;
     for (const authentication of [{ ...withoutOwner, trustedIssuers: [] }, withoutOwner])
       expect(() => environmentSchema.parse({ ...staging, authentication })).toThrow(
@@ -149,7 +162,7 @@ describe("infrastructure validator", () => {
       await readFile(path.join(root, "apps/runtime/src/cloudflare-entry.ts"), "utf8"),
     );
     const manifest = await fixture();
-    const file = "infra/wrangler/development.json";
+    const file = "worlds/fixture/deploy/wrangler/development.json";
     const original = await readJson(root, file);
     const localFile = "infra/wrangler/local.json";
     const local = await readJson(root, localFile);
@@ -195,7 +208,7 @@ describe("infrastructure validator", () => {
 
 describe("hosted deploy inputs", () => {
   it("keeps state in the account's R2 bucket with no credentials or encryption in the file", async () => {
-    const config = await readJson(root, "infra/environments/staging.json");
+    const config = await readJson(root, hosted("staging"));
     const backend = stateBackend("staging", config, "clockgrove-staging-state");
     expect(Object.keys(backend.terraform)).toEqual(["backend"]);
     const { s3 } = backend.terraform.backend;
@@ -212,7 +225,7 @@ describe("hosted deploy inputs", () => {
   });
 
   it("treats placeholder routing metadata as an unconfigured environment", async () => {
-    const config = await readJson(root, "infra/environments/staging.json");
+    const config = await readJson(root, hosted("staging"));
     expect(missingRoutingMetadata(config)).toEqual([]);
     const placeholder = structuredClone(config);
     placeholder.safeIds.cloudflareZoneId = "0".repeat(32);
@@ -221,7 +234,7 @@ describe("hosted deploy inputs", () => {
   });
 
   it("refuses a create when state lost a resource the provider would duplicate", async () => {
-    const config = await readJson(root, "infra/environments/staging.json");
+    const config = await readJson(root, hosted("staging"));
     const found = duplicableResources(config).map((resource) => ({
       ...resource,
       ids: ["existing"],
@@ -243,8 +256,8 @@ describe("hosted deploy inputs", () => {
     ).toEqual([]);
   });
   it("refuses, before provisioning, an account whose missing workers.dev subdomain would stop Worker publication", async () => {
-    const config = await readJson(root, "infra/environments/staging.json");
-    const wrangler = await readJson(root, "infra/wrangler/staging.json");
+    const config = await readJson(root, hosted("staging"));
+    const wrangler = await readJson(root, "worlds/fixture/deploy/wrangler/staging.json");
     // Every hosted Worker defines its Workflows with workers.dev off, so Wrangler needs the subdomain.
     expect(workersDevSubdomainRequired(wrangler)).toBe(true);
     expect(workersDevSubdomainRequired({ ...wrangler, workers_dev: true })).toBe(false);
@@ -301,7 +314,7 @@ describe("restricted database roles", () => {
   });
 
   it("owns only the migration role as a Neon API role, and plan review refuses deleting any role at every stage", async () => {
-    const config = await readJson(root, "infra/environments/staging.json");
+    const config = await readJson(root, hosted("staging"));
     const owned = resourceAddresses(config);
     expect([...owned].filter((address) => address.startsWith("neon_role."))).toEqual([
       'neon_role.database["migrations"]',
@@ -399,7 +412,7 @@ describe("restricted database roles", () => {
   });
 
   it("hands psql only letter-and-digit passwords, on standard input, and reports checks by name", async () => {
-    const config = await readJson(root, "infra/environments/staging.json");
+    const config = await readJson(root, hosted("staging"));
     const passwords = restrictedRolePasswords(credentials(config), config);
     expect(Object.keys(passwords)).toEqual(restrictedRoleKeys);
     const input = await deploymentRolesInput(passwords);
@@ -662,7 +675,7 @@ describe("trusted issuer keys", () => {
   });
 
   it("publishes the staging issuer keys with the Worker and removes the secret file on failure", async () => {
-    const staging = await readJson(root, "infra/environments/staging.json");
+    const staging = await readJson(root, hosted("staging"));
     const issuers = staging.authentication.trustedIssuers;
     const keys = JSON.stringify({ [staging.authentication.testOwner.issuer]: key });
     const url = (host: string) => `postgresql://${host}.example.test/world`;
@@ -823,7 +836,7 @@ describe("provision retry", () => {
     options: object = {},
     stuck?: { executable: string; options: object },
   ) {
-    const config = await readJson(root, "infra/environments/staging.json");
+    const config = await readJson(root, hosted("staging"));
     const result = { phases: [] as Phase[] };
     const calls: string[][] = [];
     const sleeps: number[] = [];

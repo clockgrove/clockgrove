@@ -7,9 +7,11 @@ import path from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { root } from "../../scripts/ci/evidence.mjs";
 import { retire } from "../../scripts/infra-retire.mjs";
+import { readWorld } from "../../scripts/world/repository.mjs";
 
+const fixtureWorld = await readWorld(path.join(root, "worlds/fixture"));
 const current = JSON.parse(
-  await readFile(path.join(root, "infra/environments/staging.json"), "utf8"),
+  await readFile(path.join(root, "worlds/fixture/deploy/environments/staging.json"), "utf8"),
 );
 const account = current.safeIds.cloudflareAccountId;
 const backup = "staging/backups/2026-11-11T08-00-00-000Z-routing-659aa0e00000.tfstate";
@@ -32,7 +34,8 @@ let repository;
 let oldCommit;
 let otherAccountCommit;
 
-// A repository whose commits hold today's staging infra/ under the old names, then another account.
+// A repository whose commits hold today's fixture-world staging environment and infra/ under the old
+// names, then another account.
 beforeAll(async () => {
   repository = await mkdtemp(path.join(os.tmpdir(), "clockgrove-retire-test-"));
   const git = (...args) =>
@@ -45,18 +48,22 @@ beforeAll(async () => {
     readFile(path.join(root, file), "utf8").then((text) =>
       text.replaceAll("clockgrove-staging-", "rw-staging-").replaceAll("clockgrove-${", "rw-${"),
     );
-  for (const directory of ["environments", "wrangler", "opentofu"])
-    await mkdir(path.join(repository, "infra", directory), { recursive: true });
+  for (const directory of [
+    "infra/opentofu",
+    "worlds/fixture/deploy/environments",
+    "worlds/fixture/deploy/wrangler",
+  ])
+    await mkdir(path.join(repository, directory), { recursive: true });
   for (const file of [
-    "infra/environments/staging.json",
-    "infra/wrangler/staging.json",
+    "worlds/fixture/deploy/environments/staging.json",
+    "worlds/fixture/deploy/wrangler/staging.json",
     "infra/opentofu/main.tf",
   ])
     await writeFile(path.join(repository, file), await old(file));
   git("add", ".");
   git("commit", "-qm", "old names");
   oldCommit = git("rev-parse", "HEAD");
-  const manifest = path.join(repository, "infra/environments/staging.json");
+  const manifest = path.join(repository, "worlds/fixture/deploy/environments/staging.json");
   await writeFile(manifest, (await readFile(manifest, "utf8")).replace(account, "1".repeat(32)));
   git("commit", "-qam", "another account");
   otherAccountCommit = git("rev-parse", "HEAD");
@@ -235,6 +242,7 @@ function fakeWorld() {
 const retireWith = (world, commit, remove) => {
   const lines = [];
   const run = retire("staging", commit, {
+    world: fixtureWorld,
     remove,
     env,
     request: world.fetch,
@@ -297,6 +305,7 @@ it("refuses another account, an unknown environment, a held lock and a running d
   expect(world.requests).toBe(0);
   await expect(
     retire("preview", oldCommit, {
+      world: fixtureWorld,
       env,
       request: world.fetch,
       run: world.run,

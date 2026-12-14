@@ -1,18 +1,19 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cp, mkdtemp, rm } from "node:fs/promises";
+import { cp, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import {
-  checkInfrastructure,
-  expectedRateLimitRule,
-  readJson,
-} from "../infra/check-configuration.mjs";
-import { environments } from "../infra/environment-schema.ts";
+import { checkInfrastructure, expectedRateLimitRule } from "../infra/check-configuration.mjs";
 import { restrictedRoleKeys } from "./database/deployment-roles.mjs";
 import { isolatedTofu, offline } from "./lib/opentofu.mjs";
 import { withProviderIpc } from "./provider-ipc.mjs";
+import {
+  readWorld,
+  readWorldEnvironment,
+  reservedEnvironments,
+  worldEnvironments,
+} from "./world/repository.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 function run(command, args, options = {}) {
@@ -29,6 +30,11 @@ run(path.join(root, "node_modules/.bin/vitest"), [
   "--project",
   "infra",
 ]);
+// The fixture world is the one world this checkout validates its hosted environments against.
+const world = await readWorld(path.join(root, "worlds/fixture"));
+const hosted = await Promise.all(
+  (await worldEnvironments(world)).map((name) => readWorldEnvironment(world, name)),
+);
 let mirror;
 const temporary = await mkdtemp(path.join(os.tmpdir(), "clockgrove-infra-"));
 try {
@@ -43,6 +49,12 @@ try {
       ![".terraform", "node_modules"].includes(path.basename(source)) &&
       !/\.tfstate|\.tfplan/u.test(source),
   });
+  // OpenTofu reads a world's environment beside local and ci, as the deploy and infra:plan give it.
+  for (const { name, config } of hosted)
+    await writeFile(
+      path.join(temporary, `infra/environments/${name}.json`),
+      JSON.stringify(config),
+    );
   const offlineEnv = { ...env, ...offline };
   const tofuDirectory = path.join(temporary, "infra/opentofu");
   await withProviderIpc(tofuDirectory, async (ipc) => {
@@ -71,7 +83,7 @@ try {
     });
     // Each hosted environment's rate-limiting rule and database roles, evaluated by OpenTofu from its
     // manifest with no state and HTTP refused. The rule must be the one its zone plan allows.
-    for (const environment of ["development", "staging"]) {
+    for (const { name: environment, config: manifest } of hosted) {
       const result = spawnSync(
         "tofu",
         [
@@ -89,7 +101,6 @@ try {
         },
       );
       if (result.status !== 0) throw new Error(`tofu console failed (${result.status})`);
-      const manifest = await readJson(root, `infra/environments/${environment}.json`);
       const [rule, apiRoles, restrictedRoles] = result.stdout
         .trim()
         .split("\n")
@@ -108,14 +119,32 @@ try {
       console.log(`${environment}: ${manifest.cloudflareZonePlan}-zone rate-limiting rule`);
     }
   });
-  for (const environment of environments) {
+  // A world's Wrangler file lives in the world, so its dry run builds Clockgrove's Worker entry.
+  const wranglerFiles = [
+    ...reservedEnvironments.map((name) => [name, path.join(root, `infra/wrangler/${name}.json`)]),
+    ...(await Promise.all(
+      hosted.map(async ({ name, wrangler }) => {
+        const { $schema: _schema, ...config } = wrangler;
+        const file = path.join(temporary, `wrangler-${name}.json`);
+        await writeFile(
+          file,
+          JSON.stringify({
+            ...config,
+            main: path.join(root, "apps/runtime/src/cloudflare-entry.ts"),
+          }),
+        );
+        return [name, file];
+      }),
+    )),
+  ];
+  for (const [environment, config] of wranglerFiles) {
     run(
       path.join(root, "node_modules/.bin/wrangler"),
       [
         "deploy",
         "--dry-run",
         "--config",
-        `infra/wrangler/${environment}.json`,
+        config,
         "--outdir",
         path.join(temporary, `worker-${environment}`),
       ],

@@ -1,7 +1,7 @@
 {
-  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "$schema": "../../../../node_modules/wrangler/config-schema.json",
   "name": "clockgrove-staging-runtime",
-  "main": "../../apps/runtime/src/cloudflare-entry.ts",
+  "main": "../../../../apps/runtime/src/cloudflare-entry.ts",
   "compatibility_date": "2026-10-01",
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": false,

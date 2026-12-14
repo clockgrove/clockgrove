@@ -1,5 +1,5 @@
-// `pnpm infra:state <command> <environment> [argument]`: the owner's tools for a hosted
-// environment's OpenTofu state in its R2 bucket. Needs INFRA_STATE_BUCKET, INFRA_STATE_ACCESS_KEY_ID
+// `pnpm infra:state <command> <environment> [argument] --world <dir>`: the owner's tools for a world's
+// hosted environment's OpenTofu state in its R2 bucket. Needs INFRA_STATE_BUCKET, INFRA_STATE_ACCESS_KEY_ID
 // and INFRA_STATE_SECRET_ACCESS_KEY in the shell. Prints keys, lock holders and ages, never state.
 //
 //   lock <environment>                       who holds the state lock, and for how long
@@ -9,12 +9,9 @@
 //                                            existing one unless --replace, which backs it up first
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
 import { userInfo } from "node:os";
-import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { restoresRetiredRoles, stateStoreFor } from "./ci/deployment-authority.mjs";
-import { root } from "./ci/evidence.mjs";
 import { assertRoutingMetadata } from "./ci/routing-metadata.mjs";
 import {
   describeLock,
@@ -24,9 +21,10 @@ import {
   saveBackup,
   stateKeys,
 } from "./ci/state-store.mjs";
+import { readWorld, readWorldEnvironment, reservedEnvironments } from "./world/repository.mjs";
 
 const usage =
-  "infra:state lock|unlock|backups|restore <development|staging> [lock ID|backup key [--replace]]";
+  "infra:state lock|unlock|backups|restore <environment> [lock ID|backup key [--replace]] --world <dir>";
 
 // An OpenTofu lock record held by this tool, so a deploy or plan started meanwhile refuses as it
 // would for any held lock. Names the local user only, never the host.
@@ -109,11 +107,12 @@ export async function restore(store, target, key, { replace = false } = {}, now 
   }
 }
 
-export async function main([command, target, argument, flag], env = process.env, now = new Date()) {
-  assert(["development", "staging"].includes(target), usage);
-  const config = JSON.parse(
-    await readFile(path.join(root, `infra/environments/${target}.json`), "utf8"),
-  );
+export async function main(args, env = process.env, now = new Date()) {
+  const at = args.indexOf("--world");
+  assert(at >= 0 && args[at + 1], usage);
+  const [command, target, argument, flag] = args.toSpliced(at, 2);
+  assert(typeof target === "string" && !reservedEnvironments.includes(target), usage);
+  const { config } = await readWorldEnvironment(await readWorld(args[at + 1]), target);
   assertRoutingMetadata(config, target);
   const store = stateStoreFor(target, config, env);
   switch (command) {

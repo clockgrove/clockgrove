@@ -1,5 +1,5 @@
-// `pnpm infra:retire <environment> <commit> [--delete]`: retires the deployment a hosted environment
-// got from <commit>, the runbook's "Moving a deployment to the Clockgrove names" steps 1 to 5
+// `pnpm infra:retire <environment> <commit> --world <dir> [--delete]`: retires the deployment a
+// world's hosted environment got from <commit>, the runbook's "Moving a deployment to the Clockgrove names" steps 1 to 5
 // (docs/runbooks/infrastructure.md). Runs in the environment's GitHub job (.github/workflows/retire.yml)
 // with CLOUDFLARE_API_TOKEN, NEON_API_KEY, the INFRA_STATE_* settings, GITHUB_TOKEN and
 // GITHUB_REPOSITORY. Without --delete it is a dry run: it lists everything it would delete and
@@ -10,12 +10,13 @@
 //   2. records the newest state backup key;
 //   3. deletes the commit's Worker (`wrangler delete`) and any of its Workflows left;
 //   4. empties the commit's three buckets and applies a reviewed `tofu plan -destroy` made in a copy
-//      of the commit's infra/ with the `prevent_destroy` lines removed;
+//      of the commit's infra/, given the world's environment at that commit, with the
+//      `prevent_destroy` lines removed;
 //   5. checks that no name from the commit but the metrics dataset remains in Cloudflare or Neon.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -26,19 +27,21 @@ import { assertRoutingMetadata } from "./ci/routing-metadata.mjs";
 import { describeLock, isBackupKey, readLock, stateKeys, stateStore } from "./ci/state-store.mjs";
 import { ownedSubprocess } from "./lib/subprocess.mjs";
 import { withProviderIpc } from "./provider-ipc.mjs";
+import { readWorld, readWorldEnvironment, worldEnvironments } from "./world/repository.mjs";
 
-const usage = "infra:retire <development|staging> <40-character commit> [--delete]";
-// The environments with OpenTofu state in R2, as for infra:state.
-const retirable = ["development", "staging"];
+const usage = "infra:retire <environment> <40-character commit> --world <dir> [--delete]";
 // Release runs in these states may still deploy (GitHub's run statuses that are not completed).
 const liveRunStatuses = ["queued", "waiting", "requested", "pending", "in_progress"];
 const requestTimeout = () => AbortSignal.timeout(30_000);
 
-// The commit's infra/ in a new temporary directory, from the repository's object store.
-function extractInfra(repository, commit, directory) {
-  const tar = execFileSync("git", ["-C", repository, "archive", "--format=tar", commit, "infra"], {
-    maxBuffer: 64 * 1024 * 1024,
-  });
+// The commit's infra/ and the world's deploy/ in a new temporary directory, from the repository's
+// object store.
+function extractInfra(repository, commit, deploy, directory) {
+  const tar = execFileSync(
+    "git",
+    ["-C", repository, "archive", "--format=tar", commit, "infra", deploy],
+    { maxBuffer: 64 * 1024 * 1024 },
+  );
   execFileSync("tar", ["-x", "-C", directory], { input: tar });
 }
 
@@ -217,10 +220,12 @@ async function step(run, label, executable, args, options) {
   return result.stdout;
 }
 
-// Retires what `commit` deployed to `target`. Returns the report's lines; throws on a refusal.
-// `request` (fetch), `run` (a subprocess) and `repository` are replaced only by the test.
+// Retires what `commit` deployed to the world's `target`. Returns the report's lines; throws on a
+// refusal. `world` comes from readWorld; `request` (fetch), `run` (a subprocess) and `repository`
+// are replaced only by the test.
 export async function retire(target, commit, options = {}) {
   const {
+    world,
     remove = false,
     env = process.env,
     request = fetch,
@@ -228,37 +233,45 @@ export async function retire(target, commit, options = {}) {
     repository = root,
     log = (line) => console.log(line),
   } = options;
-  const current = path.join(root, `infra/environments/${target}.json`);
+  assert(world, usage);
   assert(
-    retirable.includes(target) && existsSync(current),
-    `${usage}: ${target} is not a hosted environment with OpenTofu state in infra/environments/`,
+    (await worldEnvironments(world)).includes(target),
+    `${usage}: ${target} is not a hosted environment of ${world.id}`,
   );
   assert(/^[0-9a-f]{40}$/u.test(commit ?? ""), usage);
   for (const name of ["CLOUDFLARE_API_TOKEN", "NEON_API_KEY", ...stateSecrets])
     assert(env[name]?.trim(), `missing ${name}`);
-  const config = JSON.parse(await readFile(current, "utf8"));
+  const { config, files } = await readWorldEnvironment(world, target);
   assertRoutingMetadata(config, target);
+  // The world's place in its own repository, where the commit's files are read.
+  const prefix = execFileSync("git", ["-C", world.directory, "rev-parse", "--show-prefix"], {
+    encoding: "utf8",
+  }).trim();
+  const deploy = `${prefix}deploy`;
   const temporary = await mkdtemp(path.join(os.tmpdir(), `clockgrove-retire-${target}-`));
   try {
     try {
-      extractInfra(repository, commit, temporary);
+      extractInfra(repository, commit, deploy, temporary);
     } catch {
-      assert.fail(`commit ${commit} or its infra/ is not in this checkout`);
+      assert.fail(`commit ${commit} or its infra/ and ${deploy}/ are not in this checkout`);
     }
     const infra = path.join(temporary, "infra");
     const read = async (file) => {
-      assert(existsSync(path.join(infra, file)), `commit ${commit} has no infra/${file}`);
-      return readFile(path.join(infra, file), "utf8");
+      assert(existsSync(path.join(temporary, file)), `commit ${commit} has no ${file}`);
+      return readFile(path.join(temporary, file), "utf8");
     };
-    const old = JSON.parse(await read(`environments/${target}.json`));
-    const wranglerFile = path.join(infra, `wrangler/${target}.json`);
-    const wrangler = JSON.parse(await read(`wrangler/${target}.json`));
-    const mainTf = await read("opentofu/main.tf");
+    const oldConfig = await read(`${prefix}${files.config}`);
+    const old = JSON.parse(oldConfig);
+    const wranglerFile = path.join(temporary, `${prefix}${files.wrangler}`);
+    const wrangler = JSON.parse(await read(`${prefix}${files.wrangler}`));
+    const mainTf = await read("infra/opentofu/main.tf");
+    await mkdir(path.join(infra, "environments"), { recursive: true });
+    await writeFile(path.join(infra, `environments/${target}.json`), oldConfig);
     for (const id of ["cloudflareAccountId", "cloudflareZoneId"])
       assert.equal(
         old.safeIds?.[id],
         config.safeIds[id],
-        `commit ${commit} names a different Cloudflare ${id === "cloudflareAccountId" ? "account" : "zone"} for ${target} than infra/environments/${target}.json; refused`,
+        `commit ${commit} names a different Cloudflare ${id === "cloudflareAccountId" ? "account" : "zone"} for ${target} than ${files.config}; refused`,
       );
     const buckets = Object.values(old.resources.buckets);
     assert(
@@ -468,10 +481,14 @@ export async function retire(target, commit, options = {}) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const [target, commit, flag, ...rest] = process.argv.slice(2);
+  const args = process.argv.slice(2);
   try {
+    const at = args.indexOf("--world");
+    assert(at >= 0 && args[at + 1], usage);
+    const [target, commit, flag, ...rest] = args.toSpliced(at, 2);
     assert(rest.length === 0 && (flag === undefined || flag === "--delete"), usage);
-    await retire(target, commit, { remove: flag === "--delete" });
+    const world = await readWorld(args[at + 1]);
+    await retire(target, commit, { world, remove: flag === "--delete" });
   } catch (error) {
     console.error(
       `infra:retire: ${error instanceof assert.AssertionError ? error.message.split("\n")[0] : error.message}`,
