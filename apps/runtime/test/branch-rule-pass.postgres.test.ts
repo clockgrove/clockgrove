@@ -253,3 +253,66 @@ it.skipIf(parent)(
     );
   },
 );
+
+it.skipIf(parent)(
+  "reports a fork settled at its own head while its parent's rule pass is outstanding",
+  async () => {
+    await withNativeWorldOwner(
+      async (owner) => {
+        await owner.sql(`UPDATE clockgrove.world_memberships SET grants=grants || ARRAY['runtime:world-author','runtime:world-operate'],
+      privacy_ceiling=jsonb_set(privacy_ceiling,'{allowedCategories}',privacy_ceiling->'allowedCategories' || '["private_cognition"]'::jsonb)
+      WHERE principal_id='principal-runtime'`);
+        const live = decodeOpaqueId(owner.scope.timelineId, "TimelineId");
+        const cut = await forkFixtureWorld(owner, "settled-fork");
+        const fork = cut.branchTimelineId;
+        const partitionId = cut.manifest.partitionHeads[0]!.partitionId;
+        const rain = async (timelineId: typeof live, id: string) => {
+          const command = advanceCommand(owner.world, id, 0n, null);
+          const response = await owner.submit(
+            {
+              ...command,
+              type: "world.weather.set",
+              target: { ...command.target, timelineId },
+              payload: { schemaVersion: 2, rainIntensity: 4000 },
+            },
+            { timelineId },
+          );
+          expect(response.status, JSON.stringify(response.body)).toBe(200);
+        };
+        const ruleCall = (
+          timelineId: typeof live,
+          path: string,
+          fields: Record<string, string> = {},
+        ) =>
+          owner.request(
+            `/scene/${path}?${new URLSearchParams({ ...owner.scope, timelineId, ...fields })}`,
+            null,
+          );
+        // [head, cursor] of one timeline's partition; the cursor is null before its first pass.
+        const coverage = (timelineId: typeof live) =>
+          owner.sql(`SELECT jsonb_build_array(p.head_sequence, c.covered_sequence)
+          FROM clockgrove.timeline_partitions p
+          LEFT JOIN clockgrove.rule_pass_cursors c USING (tenant_id,timeline_id,partition_id)
+          WHERE p.timeline_id='${timelineId}' AND p.partition_id='${partitionId}'`);
+        // The parent continues past the cut, and its rule pass has not run when the fork settles.
+        await ruleCall(live, "rule-fault", { stage: "hold", on: "true" });
+        await rain(live, "parent-rain");
+        await rain(fork, "fork-rain");
+        expect((await ruleCall(fork, "rule-passes")).body).toEqual({ settled: true });
+        const [forkHead, forkCursor] = JSON.parse(await coverage(fork)) as [number, number | null];
+        expect(forkHead).toBeGreaterThan(Number(cut.manifest.partitionHeads[0]!.headSequence));
+        expect(forkCursor).toBe(forkHead);
+        const [parentHead, parentCursor] = JSON.parse(await coverage(live)) as [
+          number,
+          number | null,
+        ];
+        expect(parentHead).toBeGreaterThan(Number(cut.manifest.partitionHeads[0]!.headSequence));
+        expect(parentCursor).toBeNull();
+        await ruleCall(live, "rule-fault", { stage: "hold", on: "false" });
+        expect((await ruleCall(live, "rule-passes")).body).toEqual({ settled: true });
+        expect(JSON.parse(await coverage(fork))).toEqual([forkHead, forkCursor]);
+      },
+      { ruleExecution: "on" },
+    );
+  },
+);

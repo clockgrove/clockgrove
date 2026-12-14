@@ -1762,7 +1762,10 @@ export default {
           ),
         );
       if (pathname === "/scene/rule-passes") {
-        await space.rulePassesTest(url.searchParams.get("redeliver"));
+        const passes = await space.rulePassesTest(url.searchParams.get("redeliver"));
+        // A world that skips its rule pass never moves a rule cursor, so it has no durable
+        // coverage to report: every pass it owes (none) has settled.
+        if (env.NATIVE_SKIP_RULE_PASS) return Response.json(passes);
         const head = await withHyperdrivePostgreSqlClient(
           env.HYPERDRIVE?.connectionString ?? "",
           (client) =>
