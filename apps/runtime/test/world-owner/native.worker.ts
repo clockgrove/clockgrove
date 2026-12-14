@@ -1774,7 +1774,8 @@ export default {
             }),
         );
         return Response.json({
-          settled: head !== undefined && head.unsettledRuleHead === undefined,
+          settled:
+            head !== undefined && !head.previewStopped && head.unsettledRuleHead === undefined,
         });
       }
       if (pathname === "/scene/perception-passes")
