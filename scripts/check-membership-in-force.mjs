@@ -6,17 +6,17 @@
 // the range's alias, else the table name (a policy's own table, a bare FROM). Each read is filtered
 // (issue 1262): `clockgrove.membership_in_force(<alias>)` is a top-level AND conjunct of that read's
 // own WHERE, of a JOIN … ON that filters it, or of the policy's USING or WITH CHECK, and `<alias>` can
-// name nothing else in scope there: no other FROM item, output column or PL/pgSQL variable. No
-// column, view or function result may have the table's row type, so a table's columns never shadow
-// the alias. The rule itself is defined once with its one signature, and no other statement may
-// drop, move, rename or replace it. Each function and policy is defined once, so an entry exempts one
-// read. Any other call form can admit bans and is allowed only at a BANS site,
-// still schema-qualified. Allowlist and bans entries name a function by its signature. The check
-// fails closed (issue 1253's review): a file or body PostgreSQL cannot parse (bar the UNPARSED
-// entries), a body in another language, dynamic SQL from a non-constant string, a table dump
-// (`table_to_xml` and its kin), a string naming the table outside a regclass cast, ALTER POLICY, and
-// any statement that mentions the table but is neither a reader nor a definition that cannot expose
-// its rows, all fail. `pnpm check` runs this through
+// name nothing else in scope there: no other FROM item, output column or PL/pgSQL variable.
+//
+// The check accepts only the SQL the schema uses (PR 1269's review), so it fails closed by
+// construction: each node kind with its known fields and enum values (FORMS, PLPGSQL_FORMS), the
+// statements a file or a body may hold, the built-in functions, operators and types the schema
+// calls, the functions a FROM may call, and the settings it may set. Anything else fails with its
+// node path. Types resolve against db/schema's own tables, so the table's row type appears only in
+// the rule itself. The rule must parse to RULE_SQL exactly. A row trigger on the table must be a
+// ROW_TRIGGERS entry. Each function and policy is defined once, so an entry exempts one read. Any
+// other call form can admit bans and is allowed only at a BANS site, still schema-qualified.
+// Allowlist and bans entries name a function by its signature. `pnpm check` runs this through
 // scripts/check-boundaries.mjs.
 import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
@@ -26,36 +26,22 @@ import { loadModule, parsePlPgSQLSync, parseSync, scanSync } from "libpg-query";
 await loadModule();
 
 const RULE = "clockgrove.membership_in_force";
-// The rule's one signature: the row, and `with_bans` defaulting to false.
-const RULE_SIGNATURE = `${RULE}(clockgrove.world_memberships,bool)`;
-const RULE_NAME = /"membership_in_force"/u;
 const TABLE = "world_memberships";
 const MENTION = /world_memberships/iu;
+// The rule as reviewed. Its one CREATE in db/schema must parse to this tree, locations aside, so a
+// change to the rule is a change to this check.
+export const RULE_SQL =
+  "CREATE FUNCTION clockgrove.membership_in_force(m clockgrove.world_memberships, with_bans boolean DEFAULT false) RETURNS boolean LANGUAGE sql STABLE PARALLEL SAFE RETURN m.committed_at <= pg_catalog.statement_timestamp() AND ((m.revoked_at IS NULL AND m.banned_at IS NULL) OR (with_bans AND m.banned_at IS NOT NULL));";
 // ALTER TABLE subcommands that cannot expose the table's rows. Any other subcommand of a statement
-// that names the table fails: INHERIT, ATTACH PARTITION, DISABLE or NO FORCE ROW LEVEL SECURITY.
+// that names the table fails: DISABLE TRIGGER, or any the grammar below refuses outright.
 const TABLE_CHANGES = new Set([
   "AT_AddColumn",
-  "AT_ColumnDefault",
-  "AT_SetNotNull",
-  "AT_DropNotNull",
-  "AT_AlterColumnType",
-  "AT_SetStatistics",
   "AT_AddConstraint",
-  "AT_ValidateConstraint",
-  "AT_DropConstraint",
-  "AT_AddIndex",
-  "AT_AddIndexConstraint",
-  "AT_ReplicaIdentity",
-  "AT_ChangeOwner",
   "AT_EnableRowSecurity",
   "AT_ForceRowSecurity",
 ]);
 // Fields that hold a type name without its node wrapper: a type may name the table, and reads no rows.
-const TYPED = new Set(["typeName", "argType", "returnType", "ofType"]);
-// Functions that run a query given as text, like PL/pgSQL's EXECUTE, and functions that read whole
-// tables they are given by name, never as a range.
-const QUERY_TEXT = new Set(["query_to_xml", "query_to_xmlschema", "query_to_xml_and_xmlschema"]);
-const TABLE_DUMP = /^(?:table|schema|database)_to_xml/u;
+const TYPED = new Set(["typeName", "argType", "returnType"]);
 // PL/pgSQL expression parse modes (PostgreSQL's RawParseMode): a statement, an expression, or an
 // assignment `target := value`.
 const STATEMENT = 0;
@@ -90,13 +76,267 @@ export const BANS = new Map([
   ],
 ]);
 
-// PL/pgSQL bodies libpg_query cannot compile, by signature. Such a body must not name the table, use
-// a Unicode-escaped name or run a query string; an entry whose body parses is stale.
-export const UNPARSED = new Map([
+// The only row triggers on the table, as `<trigger> EXECUTE <function>`: a row trigger hands each
+// written row to its function, outside any read.
+export const ROW_TRIGGERS = new Map([
   [
-    "clockgrove.write_cognitive_embedding(jsonb)",
-    "libpg_query cannot resolve the field of a %ROWTYPE variable (`e.source_event_id`) without the catalog.",
+    "retrieval_membership_invalidation EXECUTE clockgrove.invalidate_retrieval_cache",
+    "Evicts the written row's world from the retrieval cache; it reads only tenant_id and world_id of OLD and NEW.",
   ],
+]);
+
+// The grammar: each node kind the schema uses, with its fields as libpg-query 18 (`@pgsql/types`
+// 18.0.0) names them, and `field{A|B}` for the enum values allowed. A kind, field or value outside it
+// fails, such as MERGE, ALTER FUNCTION, DROP, RENAME, OWNER TO, OUT parameters, INTERSECT or a FULL
+// JOIN, or a field a new parser version adds. Pseudo-kinds name the typed fields the parser emits
+// without a node wrapper (BARE).
+const FORMS = {
+  A_ArrayExpr: "elements list_start list_end location",
+  A_Const: "sval location boolval ival isnull fval",
+  A_Expr:
+    "kind{AEXPR_OP|AEXPR_OP_ANY|AEXPR_OP_ALL|AEXPR_NULLIF|AEXPR_IN|AEXPR_BETWEEN|AEXPR_NOT_BETWEEN|AEXPR_DISTINCT|AEXPR_NOT_DISTINCT|AEXPR_LIKE} name lexpr rexpr location rexpr_list_start rexpr_list_end",
+  A_Indices: "uidx",
+  A_Indirection: "arg indirection",
+  A_Star: "",
+  AccessPriv: "priv_name cols",
+  Alias: "aliasname colnames",
+  AlterTableCmd:
+    "subtype{AT_AddColumn|AT_AddConstraint|AT_AddIdentity|AT_EnableRowSecurity|AT_ForceRowSecurity|AT_DisableTrig|AT_EnableTrig|AT_SetCompression} behavior{DROP_RESTRICT} def name",
+  AlterTableStmt: "relation cmds objtype{OBJECT_TABLE}",
+  BoolExpr: "boolop{AND_EXPR|OR_EXPR|NOT_EXPR} args location",
+  Boolean: "boolval",
+  BooleanTest: "arg booltesttype{IS_TRUE|IS_NOT_TRUE} location",
+  CaseExpr: "arg args defresult location",
+  CaseWhen: "expr result location",
+  CoalesceExpr: "args location",
+  CollateClause: "arg collname location",
+  ColumnDef: "colname typeName is_local constraints location collClause",
+  ColumnRef: "fields location",
+  CommonTableExpr: "ctename aliascolnames ctematerialized ctequery location",
+  Constraint:
+    "contype{CONSTR_NOTNULL|CONSTR_DEFAULT|CONSTR_CHECK|CONSTR_PRIMARY|CONSTR_UNIQUE|CONSTR_FOREIGN|CONSTR_IDENTITY|CONSTR_GENERATED} is_enforced initially_valid location raw_expr conname keys pktable fk_attrs pk_attrs fk_matchtype fk_upd_action fk_del_action generated_when options generated_kind skip_validation deferrable initdeferred",
+  CreateFunctionStmt: "funcname parameters returnType options sql_body",
+  CreatePolicyStmt: "policy_name table cmd_name permissive roles qual with_check",
+  CreateSchemaStmt: "schemaname",
+  CreateStmt: "relation tableElts oncommit{ONCOMMIT_NOOP}",
+  CreateTrigStmt:
+    "trigname relation funcname row events timing transitionRels columns whenClause isconstraint deferrable initdeferred",
+  DefElem:
+    "defname{language|as|volatility|security|set|parallel|strict|security_invoker|sequence_name|start|increment|minvalue|maxvalue|cache} arg defaction{DEFELEM_UNSPEC} location arg_location",
+  DeleteStmt: "relation whereClause withClause",
+  DoStmt: "args",
+  Float: "fval",
+  FuncCall:
+    "funcname args funcformat{COERCE_EXPLICIT_CALL|COERCE_SQL_SYNTAX} location agg_star agg_distinct agg_order over agg_filter",
+  FunctionParameter: "name argType mode{FUNC_PARAM_DEFAULT|FUNC_PARAM_TABLE} location defexpr",
+  GrantStmt:
+    "is_grant targtype{ACL_TARGET_OBJECT} objtype{OBJECT_SCHEMA|OBJECT_FUNCTION|OBJECT_TABLE|OBJECT_SEQUENCE} objects privileges grantees behavior{DROP_RESTRICT}",
+  IndexElem:
+    "name ordering{SORTBY_DEFAULT|SORTBY_DESC} nulls_ordering{SORTBY_NULLS_DEFAULT|SORTBY_NULLS_FIRST} expr opclass",
+  IndexStmt: "idxname relation accessMethod indexParams whereClause unique indexIncludingParams",
+  InferClause: "indexElems location conname",
+  InsertStmt:
+    "relation cols selectStmt onConflictClause override{OVERRIDING_NOT_SET|OVERRIDING_SYSTEM_VALUE} returningClause",
+  Integer: "ival",
+  JoinExpr: "jointype{JOIN_INNER|JOIN_LEFT} larg rarg quals usingClause",
+  JsonFormat: "format_type{JS_FORMAT_DEFAULT} encoding{JS_ENC_DEFAULT} location",
+  JsonIsPredicate: "expr format item_type{JS_TYPE_OBJECT} location",
+  List: "items",
+  LockStmt: "relations mode",
+  LockingClause:
+    "strength{LCS_FORUPDATE|LCS_FORSHARE|LCS_FORNOKEYUPDATE|LCS_FORKEYSHARE} waitPolicy lockedRels",
+  MinMaxExpr: "op{IS_GREATEST|IS_LEAST} args location",
+  NamedArgExpr: "arg name argnumber location",
+  NullTest: "arg nulltesttype{IS_NULL|IS_NOT_NULL} location",
+  ObjectWithArgs: "objname objargs objfuncargs",
+  OnConflictClause:
+    "action{ONCONFLICT_NOTHING|ONCONFLICT_UPDATE} infer location targetList whereClause",
+  ParamRef: "number location",
+  RangeFunction: "functions alias ordinality lateral coldeflist",
+  RangeSubselect: "subquery alias lateral",
+  RangeVar: "schemaname relname inh relpersistence alias location",
+  ResTarget: "name val location",
+  ReturnStmt: "returnval",
+  ReturningClause: "exprs",
+  RoleSpec: "roletype{ROLESPEC_CSTRING|ROLESPEC_PUBLIC} rolename location",
+  RowExpr: "args row_format{COERCE_IMPLICIT_CAST|COERCE_EXPLICIT_CALL} location",
+  SQLValueFunction: "op{SVFOP_CURRENT_USER} typmod location",
+  SelectStmt:
+    "targetList limitOption{LIMIT_OPTION_DEFAULT|LIMIT_OPTION_COUNT} op{SETOP_NONE|SETOP_UNION} fromClause whereClause valuesLists limitCount sortClause distinctClause lockingClause groupClause havingClause withClause larg rarg all limitOffset",
+  SortBy:
+    "node sortby_dir{SORTBY_DEFAULT|SORTBY_DESC} sortby_nulls{SORTBY_NULLS_DEFAULT|SORTBY_NULLS_FIRST|SORTBY_NULLS_LAST} location",
+  String: "sval",
+  SubLink:
+    "subLinkType{EXISTS_SUBLINK|EXPR_SUBLINK|ANY_SUBLINK|ARRAY_SUBLINK} subselect testexpr location",
+  TriggerTransition: "name isNew isTable",
+  TypeCast: "arg typeName location",
+  TypeName: "names typemod location arrayBounds typmods setof",
+  UpdateStmt: "relation targetList whereClause fromClause returningClause withClause",
+  VariableSetStmt: "kind{VAR_SET_VALUE} name args location",
+  ViewStmt: "view query options withCheckOption{NO_CHECK_OPTION}",
+  WindowDef: "partitionClause orderClause frameOptions location",
+  WithClause: "ctes recursive location",
+};
+// PL/pgSQL: no EXECUTE, OPEN, ALIAS FOR or `#variable_conflict`, none of which the schema uses.
+const PLPGSQL_FORMS = {
+  PLpgSQL_condition: "condname",
+  PLpgSQL_diag_item: "kind target",
+  PLpgSQL_exception: "conditions action",
+  PLpgSQL_exception_block: "exc_list",
+  PLpgSQL_expr: "query parseMode",
+  PLpgSQL_function: "old_varno datums action out_param_varno",
+  PLpgSQL_if_elsif: "lineno cond stmts",
+  PLpgSQL_raise_option: "opt_type expr",
+  PLpgSQL_rec: "refname dno lineno datatype default_val",
+  PLpgSQL_recfield: "fieldname recparentno",
+  PLpgSQL_row: "refname lineno fields",
+  // A row's fields are bare objects.
+  "PLpgSQL_row.fields": "name varno",
+  PLpgSQL_stmt_assign: "lineno varno expr",
+  PLpgSQL_stmt_block: "lineno body exceptions",
+  PLpgSQL_stmt_execsql: "lineno sqlstmt into target strict",
+  PLpgSQL_stmt_exit: "lineno cond is_exit",
+  PLpgSQL_stmt_foreach_a: "lineno varno expr body",
+  PLpgSQL_stmt_fori: "lineno var lower upper body",
+  PLpgSQL_stmt_fors: "lineno var body query",
+  PLpgSQL_stmt_getdiag: "lineno diag_items is_stacked",
+  PLpgSQL_stmt_if: "lineno cond then_body elsif_list else_body",
+  PLpgSQL_stmt_perform: "lineno expr",
+  PLpgSQL_stmt_raise: "lineno elog_level message options params",
+  PLpgSQL_stmt_return: "lineno expr retvarno",
+  PLpgSQL_stmt_return_query: "lineno query",
+  PLpgSQL_stmt_while: "lineno cond body",
+  PLpgSQL_type: "typname",
+  PLpgSQL_var: "refname datatype promise lineno isconst default_val",
+};
+const grammar = (forms) =>
+  new Map(
+    Object.entries(forms).map(([kind, fields]) => [
+      kind,
+      new Map(
+        [...fields.matchAll(/(\w+)(?:\{([^}]*)\})?/gu)].map(([, field, values]) => [
+          field,
+          values ? new Set(values.split("|")) : undefined,
+        ]),
+      ),
+    ]),
+  );
+const SQL_GRAMMAR = grammar(FORMS);
+const PLPGSQL_GRAMMAR = grammar(PLPGSQL_FORMS);
+// Typed fields the parser emits without their node wrapper, by `Kind.field` or field.
+const BARE = {
+  "SelectStmt.larg": "SelectStmt",
+  "SelectStmt.rarg": "SelectStmt",
+  alias: "Alias",
+  argType: "TypeName",
+  returnType: "TypeName",
+  typeName: "TypeName",
+  boolval: "Boolean",
+  ival: "Integer",
+  sval: "String",
+  fval: "Float",
+  collClause: "CollateClause",
+  format: "JsonFormat",
+  infer: "InferClause",
+  onConflictClause: "OnConflictClause",
+  over: "WindowDef",
+  pktable: "RangeVar",
+  relation: "RangeVar",
+  table: "RangeVar",
+  view: "RangeVar",
+  returningClause: "ReturningClause",
+  withClause: "WithClause",
+};
+// The statements a file may hold, and those a function body or DO block may.
+const FILE_STATEMENTS = new Set([
+  "AlterTableStmt",
+  "CreateFunctionStmt",
+  "CreatePolicyStmt",
+  "CreateSchemaStmt",
+  "CreateStmt",
+  "CreateTrigStmt",
+  "DoStmt",
+  "GrantStmt",
+  "IndexStmt",
+  "SelectStmt",
+  "VariableSetStmt",
+  "ViewStmt",
+]);
+const BODY_STATEMENTS = new Set([
+  "SelectStmt",
+  "InsertStmt",
+  "UpdateStmt",
+  "DeleteStmt",
+  "LockStmt",
+  "AlterTableStmt",
+  "ReturnStmt",
+]);
+// Built-in functions the schema calls, unqualified or in pg_catalog. A schema function may not take
+// one of these names, so an unqualified call always reaches pg_catalog.
+const BUILTINS = new Set(
+  `array_agg array_append array_ndims array_position array_remove bool_and bool_or btrim cardinality
+  char_length clock_timestamp convert_from convert_to count current_setting date_trunc encode extract
+  floor format gen_random_uuid generate_series hashtext hashtextextended isfinite json_typeof jsonb_agg
+  jsonb_array_elements jsonb_array_elements_text jsonb_array_length jsonb_build_array
+  jsonb_build_object jsonb_each jsonb_object_agg jsonb_object_keys jsonb_path_exists
+  jsonb_populate_record jsonb_set jsonb_strip_nulls jsonb_to_recordset jsonb_typeof left length
+  make_interval max nextval now octet_length pg_advisory_xact_lock pg_advisory_xact_lock_shared
+  pg_current_xact_id pg_get_serial_sequence pg_get_userbyid pg_has_role pg_visible_in_snapshot
+  plainto_tsquery regexp_replace regexp_split_to_array repeat replace round row_number set_config
+  sha256 statement_timestamp string_agg substr sum timezone to_char to_jsonb to_tsvector
+  transaction_timestamp trunc ts_rank unnest`.split(/\s+/u),
+);
+// Functions that run a query given as text or read whole tables by name: never allowed.
+const NEVER = new Set(
+  `query_to_xml query_to_xmlschema query_to_xml_and_xmlschema table_to_xml table_to_xmlschema
+  table_to_xml_and_xmlschema schema_to_xml schema_to_xmlschema schema_to_xml_and_xmlschema
+  database_to_xml database_to_xmlschema database_to_xml_and_xmlschema cursor_to_xml
+  cursor_to_xmlschema ts_stat ts_rewrite`.split(/\s+/u),
+);
+assert.deepEqual(
+  [...BUILTINS].filter((name) => NEVER.has(name)),
+  [],
+);
+// pgvector's objects, which live in public.
+const EXTENSION = new Set(["public.vector_norm", "public.<=>", "public.vector"]);
+const OPERATORS = new Set(
+  "= <> < <= > >= + - * / % || -> ->> #> #>> ? ?& ?| @> <@ @@ && ~ !~ ~~ !~~ BETWEEN"
+    .split(" ")
+    .concat("NOT BETWEEN"),
+);
+// Built-in types; the pseudo-types only as a function's result.
+const TYPES = new Set(
+  "bool bytea date float8 int2 int4 int8 interval json jsonb name numeric pg_snapshot regclass regconfig text timestamptz tsquery tsvector uuid xid8".split(
+    " ",
+  ),
+);
+const RESULT_TYPES = new Set(["record", "trigger", "void"]);
+// Built-in functions a FROM may call, by their output columns: `scalar` names its one column after
+// the FROM item, `coldeflist` takes its column definition list. unnest's columns depend on its
+// argument's element type, so it is listed only where its columns cannot matter.
+const FROM_BUILTINS = {
+  generate_series: "scalar",
+  jsonb_array_elements: ["value"],
+  jsonb_array_elements_text: ["value"],
+  jsonb_each: ["key", "value"],
+  jsonb_object_keys: "scalar",
+  jsonb_to_recordset: "coldeflist",
+  unnest: undefined,
+};
+// Catalog relations a FROM may read; the check does not list their columns.
+const CATALOG_RELATIONS = new Set(
+  "pg_class pg_constraint pg_namespace pg_settings pg_timezone_names"
+    .split(" ")
+    .map((name) => `pg_catalog.${name}`),
+);
+// Settings a file, a function or set_config may set. search_path is '' in a file, and a function's
+// starts with pg_catalog and names only schemas db/schema creates.
+const SETTINGS = new Set([
+  "check_function_bodies",
+  "default_table_access_method",
+  "default_tablespace",
+  "search_path",
+  "app.journal_command",
 ]);
 
 const names = (list) => (list ?? []).map((item) => item.String?.sval);
@@ -110,48 +350,208 @@ const typeName = (type) => {
   return name.join(".") + "[]".repeat(type.arrayBounds?.length ?? 0);
 };
 const constant = (node) => node?.A_Const?.sval?.sval;
-const scope = () => ({ reads: [], calls: [], unread: [], variables: new Set() });
+const scope = () => ({ reads: [], calls: [], unread: [], forms: [], variables: new Set() });
 const ours = (range) =>
   range?.relname === TABLE && [undefined, "clockgrove"].includes(range.schemaname);
-// A type name that is the table's row type.
-const rowType = (type) => {
-  const parts = names(type?.names);
-  return (
-    parts.at(-1) === TABLE &&
-    (parts.length === 1 || (parts.length === 2 && parts[0] === "clockgrove"))
-  );
-};
+const qualified = (range) => `${range.schemaname}.${range.relname}`;
 // Statements that are query levels: each has its own FROM namespace and WHERE.
 const QUERIES = ["SelectStmt", "InsertStmt", "UpdateStmt", "DeleteStmt", "MergeStmt"];
-// The fields of each node the scope proof reads, as libpg-query 18 (`@pgsql/types` 18.0.0) names them.
-// A field outside these lists, such as one a new parser version adds or renames, fails closed.
-const FIELDS = {
-  SelectStmt:
-    "distinctClause intoClause targetList fromClause whereClause groupClause groupDistinct havingClause windowClause valuesLists sortClause limitOffset limitCount limitOption lockingClause withClause op all larg rarg",
-  InsertStmt: "relation cols selectStmt onConflictClause returningClause withClause override",
-  UpdateStmt: "relation targetList whereClause fromClause returningClause withClause",
-  DeleteStmt: "relation usingClause whereClause returningClause withClause",
-  MergeStmt: "relation sourceRelation joinCondition mergeWhenClauses returningClause withClause",
-  JoinExpr: "jointype isNatural larg rarg usingClause join_using_alias quals alias rtindex",
-  ResTarget: "name indirection val location",
-  RangeVar: "catalogname schemaname relname inh relpersistence alias location",
-  RangeSubselect: "lateral subquery alias",
-  RangeFunction: "lateral ordinality is_rowsfrom functions alias coldeflist",
-  RangeTableFunc: "lateral docexpr rowexpr namespaces columns alias location",
-  CommonTableExpr:
-    "ctename aliascolnames ctematerialized ctequery location cterecursive cterefcount ctecolnames ctecoltypes ctecoltypmods ctecolcollations",
-  WithClause: "ctes recursive location",
-  ReturningClause: "options exprs",
-  Alias: "aliasname colnames",
-};
-for (const [kind, fields] of Object.entries(FIELDS)) FIELDS[kind] = new Set(fields.split(" "));
+const LOCATIONS = new Set([
+  "location",
+  "stmt_location",
+  "stmt_len",
+  "list_start",
+  "list_end",
+  "rexpr_list_start",
+  "rexpr_list_end",
+  "arg_location",
+]);
+const normalized = (tree) =>
+  JSON.stringify(tree, (key, value) => (LOCATIONS.has(key) ? undefined : value));
+const RULE_TREE = normalized(parseSync(RULE_SQL).stmts[0].stmt);
 
-/** The fields of a `kind` node the check does not know, as `kind.field`; an alias's too. */
-function unknownFields(kind, node) {
-  const own = Object.keys(node ?? {})
-    .filter((key) => !FIELDS[kind].has(key))
-    .map((key) => `${kind}.${key}`);
-  return node?.alias ? [...own, ...unknownFields("Alias", node.alias)] : own;
+// The self-test's fail-closed proof alters each parse tree through this hook.
+let inject;
+const parse = (sql) => {
+  const tree = parseSync(sql);
+  inject?.(tree);
+  return tree;
+};
+const parsePlpgsql = (sql) => {
+  const tree = parsePlPgSQLSync(sql);
+  inject?.(tree);
+  return tree;
+};
+
+// What db/schema defines: relations with their columns, functions by name, schemas. Set per run.
+let catalog;
+function readCatalog(statements) {
+  const relations = new Map();
+  const functions = new Map();
+  const schemas = new Set();
+  const transitions = [];
+  for (const stmt of statements) {
+    const [kind] = Object.keys(stmt);
+    const node = stmt[kind];
+    if (kind === "CreateSchemaStmt") schemas.add(node.schemaname);
+    if (kind === "CreateStmt")
+      relations.set(qualified(node.relation), {
+        columns: new Set((node.tableElts ?? []).map((item) => item.ColumnDef?.colname)),
+      });
+    if (kind === "ViewStmt") relations.set(qualified(node.view), { query: node.query });
+    // A trigger's transition table is a relation its function reads by name, with its table's columns.
+    if (kind === "CreateTrigStmt")
+      for (const { TriggerTransition: transition } of node.transitionRels ?? [])
+        transitions.push([transition.name, qualified(node.relation)]);
+    if (kind === "AlterTableStmt")
+      for (const { AlterTableCmd: change } of node.cmds ?? [])
+        if (change.subtype === "AT_AddColumn")
+          relations.get(qualified(node.relation))?.columns?.add(change.def.ColumnDef.colname);
+    if (kind === "CreateFunctionStmt") {
+      const name = names(node.funcname).join(".");
+      functions.set(name, [...(functions.get(name) ?? []), node]);
+    }
+  }
+  for (const [name, table] of transitions)
+    relations.set(`transition.${name}`, {
+      columns: new Set([
+        ...(relations.get(`transition.${name}`)?.columns ?? []),
+        ...(relations.get(table)?.columns ?? []),
+      ]),
+    });
+  return { relations, functions, schemas };
+}
+
+/** The type a type name resolves to: `builtin`, `result`, `row` (the table's), `composite`, or undefined. */
+function resolveType(type) {
+  const parts = names(type.names);
+  const base = parts.length === 2 && parts[0] === "pg_catalog" ? parts[1] : parts.join(".");
+  if (TYPES.has(base) || EXTENSION.has(base)) return "builtin";
+  if (RESULT_TYPES.has(base)) return "result";
+  const matches = [...catalog.relations.keys()].filter((name) =>
+    parts.length === 1 ? name.endsWith(`.${parts[0]}`) : name === parts.join("."),
+  );
+  if (!matches.length) return undefined;
+  return matches.some((name) => name === `clockgrove.${TABLE}`) ? "row" : "composite";
+}
+
+/**
+ * Checks `node` against the grammar, pushing one entry per form the check does not accept, by node
+ * path. `rowType` allows the table's row type (the rule's GRANT and REVOKE).
+ */
+function accept(node, at, out, rowType = false) {
+  if (Array.isArray(node)) {
+    for (const item of node) accept(item, at, out, rowType);
+    return;
+  }
+  if (node === null || typeof node !== "object") return;
+  const keys = Object.keys(node);
+  if (!keys.length) return;
+  if (keys.length !== 1 || !/^[A-Z]/u.test(keys[0])) return out.push(`an unwrapped node at ${at}`);
+  form(keys[0], node[keys[0]], at ? `${at}.${keys[0]}` : keys[0], out, rowType);
+}
+
+function form(kind, node, at, out, rowType) {
+  const fields = SQL_GRAMMAR.get(kind);
+  if (!fields) return out.push(`the node ${at}`);
+  for (const [field, value] of Object.entries(node)) {
+    if (!fields.has(field)) {
+      out.push(`the field ${at}.${field}`);
+      continue;
+    }
+    if (fields.get(field) && !fields.get(field).has(value)) {
+      out.push(`${at}.${field} ${value}`);
+      continue;
+    }
+    const bare = BARE[`${kind}.${field}`] ?? BARE[field];
+    if (bare && value && typeof value === "object" && !Array.isArray(value))
+      form(bare, value, `${at}.${field}`, out, rowType);
+    else accept(value, `${at}.${field}`, out, rowType);
+  }
+  if (kind === "FuncCall") {
+    const parts = names(node.funcname);
+    const name = parts.join(".");
+    const known =
+      parts.length === 1
+        ? BUILTINS.has(name)
+        : parts[0] === "pg_catalog"
+          ? BUILTINS.has(parts[1])
+          : EXTENSION.has(name) || catalog.functions.has(name);
+    if (!known || NEVER.has(parts.at(-1))) out.push(`the function ${name} at ${at}`);
+    if (parts.at(-1) === "set_config") {
+      const [setting, value] = node.args ?? [];
+      if (
+        !SETTINGS.has(constant(setting)) ||
+        (constant(setting) === "search_path" && constant(value) !== "")
+      )
+        out.push(`set_config of ${constant(setting) ?? "a computed setting"} at ${at}`);
+    }
+  }
+  if (kind === "A_Expr") {
+    const parts = names(node.name);
+    const operator = parts.join(".");
+    const known =
+      parts.length === 1
+        ? OPERATORS.has(operator)
+        : parts[0] === "pg_catalog"
+          ? OPERATORS.has(parts[1])
+          : EXTENSION.has(operator);
+    if (!known) out.push(`the operator ${operator} at ${at}`);
+  }
+  if (kind === "TypeName") {
+    const resolved = resolveType(node);
+    const name = names(node.names).join(".");
+    if (!resolved || (resolved === "result" && !at.endsWith(".returnType")))
+      out.push(`the type ${name} at ${at}`);
+    if (resolved === "row" && !rowType) out.push(`the table's row type at ${at}`);
+  }
+  if (kind === "RangeFunction") {
+    const [call] = node.functions?.[0]?.List?.items ?? [];
+    const shape = fromFunction(call);
+    if (shape === null) out.push(`the FROM function ${names(call?.FuncCall?.funcname).join(".")}`);
+    if (node.coldeflist && shape !== "coldeflist") out.push(`a column definition list at ${at}`);
+  }
+  if (kind === "VariableSetStmt") {
+    const values = (node.args ?? []).map(constant);
+    const schemas = [...catalog.schemas];
+    if (!SETTINGS.has(node.name)) out.push(`the setting ${node.name} at ${at}`);
+    else if (
+      node.name === "search_path" &&
+      !(
+        values.join() === "" ||
+        (values[0] === "pg_catalog" && values.slice(1).every((schema) => schemas.includes(schema)))
+      )
+    )
+      out.push(`search_path ${values.join(", ")} at ${at}`);
+  }
+}
+
+/** The PL/pgSQL grammar: each PLpgSQL_ node's kind and fields. Its SQL texts are read as SQL. */
+function acceptPlpgsql(node, at, out) {
+  if (Array.isArray(node)) {
+    for (const item of node) acceptPlpgsql(item, at, out);
+    return;
+  }
+  if (node === null || typeof node !== "object") return;
+  for (const [kind, value] of Object.entries(node)) {
+    if (kind === "plpgsql_funcs") {
+      acceptPlpgsql(value, at, out);
+      continue;
+    }
+    const fields = PLPGSQL_GRAMMAR.get(kind);
+    if (!fields) {
+      out.push(`the node ${at}.${kind}`);
+      continue;
+    }
+    for (const [field, inner] of Object.entries(value ?? {})) {
+      const bare = PLPGSQL_GRAMMAR.get(`${kind}.${field}`);
+      if (!fields.has(field)) out.push(`the field ${at}.${kind}.${field}`);
+      else if (bare) {
+        for (const key of (inner ?? []).flatMap(Object.keys))
+          if (!bare.has(key)) out.push(`the field ${at}.${kind}.${field}.${key}`);
+      } else acceptPlpgsql(inner, `${at}.${kind}.${field}`, out);
+    }
+  }
 }
 
 /** The top-level AND conjuncts of an expression: reachable from its root through AND only. */
@@ -167,18 +567,8 @@ function ruleCall(node) {
   const call = node.FuncCall;
   const alias = single(call?.args?.[0]);
   if (names(call?.funcname).join(".") !== RULE || alias === undefined) return undefined;
-  const { agg_order, agg_filter, agg_within_group, agg_star, agg_distinct, func_variadic, over } =
-    call;
-  if (
-    agg_order ||
-    agg_filter ||
-    agg_within_group ||
-    agg_star ||
-    agg_distinct ||
-    func_variadic ||
-    over
-  )
-    return undefined;
+  const { agg_order, agg_filter, agg_star, agg_distinct, over } = call;
+  if (agg_order || agg_filter || agg_star || agg_distinct || over) return undefined;
   return { alias, plain: call.args.length === 1 };
 }
 
@@ -207,145 +597,232 @@ function refname(node) {
 }
 
 /**
- * The output column names of a query, as PostgreSQL names them (FigureColname), or undefined when the
- * check cannot list them.
+ * A FROM function's output: `{ scalar, columns }` (`scalar` names one more column after the FROM
+ * item), `coldeflist`, undefined when the check cannot name its columns, or null when a FROM may not
+ * call it. A schema function names its `RETURNS TABLE` columns, or one scalar column, or the columns
+ * of the table whose row type it returns; overloads count together.
+ */
+function fromFunction(call) {
+  const parts = names(call?.FuncCall?.funcname);
+  const name = parts.join(".");
+  if (parts.length === 1 || parts[0] === "pg_catalog") {
+    const builtin = parts.at(-1);
+    if (!Object.hasOwn(FROM_BUILTINS, builtin)) return null;
+    const shape = FROM_BUILTINS[builtin];
+    if (shape === "scalar") return { scalar: true, columns: [] };
+    return Array.isArray(shape) ? { scalar: false, columns: shape } : shape;
+  }
+  const overloads = catalog.functions.get(name);
+  if (!overloads) return null;
+  const output = { scalar: false, columns: [] };
+  for (const definition of overloads) {
+    const table = (definition.parameters ?? [])
+      .map((item) => item.FunctionParameter)
+      .filter((parameter) => parameter.mode === "FUNC_PARAM_TABLE");
+    if (table.length) output.columns.push(...table.map((parameter) => parameter.name));
+    else if (resolveType(definition.returnType) === "builtin") output.scalar = true;
+    else {
+      const relation = catalog.relations.get(names(definition.returnType.names).join("."));
+      if (!relation?.columns) return undefined;
+      output.columns.push(...relation.columns);
+    }
+  }
+  return output;
+}
+
+/** The columns of a relation a FROM names, a common table expression first, or undefined. */
+function relationColumns(range, levels) {
+  if (range.schemaname === undefined)
+    for (const [depth, level] of levels.entries()) {
+      const cte = level.ctes.find((entry) => entry.CommonTableExpr.ctename === range.relname);
+      if (cte) return cteColumns(cte.CommonTableExpr, levels.slice(depth));
+    }
+  const matches = [...catalog.relations.entries()].filter(([name]) =>
+    range.schemaname === undefined ? name.endsWith(`.${range.relname}`) : name === qualified(range),
+  );
+  if (!matches.length) return undefined;
+  const columns = new Set();
+  for (const [, relation] of matches) {
+    const listed = relation.columns ?? queryColumns(relation.query, []);
+    if (!listed) return undefined;
+    for (const column of listed) columns.add(column);
+  }
+  return [...columns];
+}
+
+/** True when a FROM range names a relation db/schema defines or a common table expression in scope. */
+function knownRelation(range, levels) {
+  if (CATALOG_RELATIONS.has(`${range.schemaname ?? "pg_catalog"}.${range.relname}`)) return true;
+  if (
+    range.schemaname === undefined &&
+    levels.some((level) => level.ctes.some((cte) => cte.CommonTableExpr.ctename === range.relname))
+  )
+    return true;
+  return [...catalog.relations.keys()].some((name) =>
+    range.schemaname === undefined ? name.endsWith(`.${range.relname}`) : name === qualified(range),
+  );
+}
+
+// Common table expressions whose columns are being listed: a reference back to one fails.
+const listing = new Set();
+function cteColumns(cte, levels) {
+  if (listing.has(cte)) return undefined;
+  listing.add(cte);
+  try {
+    const columns = queryColumns(cte.ctequery, levels);
+    return columns && [...columns, ...names(cte.aliascolnames)];
+  } finally {
+    listing.delete(cte);
+  }
+}
+
+/**
+ * The output column names of a query, in order, as PostgreSQL names them, or undefined when the check
+ * cannot list them. A set operation takes its leftmost branch's names; the query's own WITH is in
+ * scope of its targets.
  */
 function queryColumns(node, levels) {
   const [kind] = Object.keys(node);
-  // A set operation's branch is a SelectStmt without its node wrapper.
   const type = QUERIES.includes(kind) ? kind : "SelectStmt";
   const statement = QUERIES.includes(kind) ? node[kind] : node;
-  if (unknownFields(type, statement).length) return undefined;
-  if (statement.larg) return queryColumns(statement.larg, levels);
+  const inner = [{ items: [], joins: [], ctes: statement.withClause?.ctes ?? [] }, ...levels];
+  if (statement.larg) return queryColumns(statement.larg, inner);
   if (statement.valuesLists)
-    return new Set(statement.valuesLists[0].List.items.map((_, index) => `column${index + 1}`));
-  // A SELECT names its target list; INSERT, UPDATE, DELETE and MERGE name only their RETURNING list.
-  if (unknownFields("ReturningClause", statement.returningClause).length) return undefined;
+    return statement.valuesLists[0].List.items.map((_, index) => `column${index + 1}`);
+  // A SELECT names its target list; INSERT, UPDATE and DELETE name only their RETURNING list.
   const targets = type === "SelectStmt" ? statement.targetList : statement.returningClause?.exprs;
-  const columns = new Set();
+  const columns = [];
   for (const { ResTarget: target } of targets ?? []) {
-    if (unknownFields("ResTarget", target).length) return undefined;
-    const figured = target.name ? [target.name] : figure(target.val, statement, levels);
+    if (target.name) {
+      columns.push(target.name);
+      continue;
+    }
+    const star = starColumns(target.val, statement, inner);
+    if (star === undefined) return undefined;
+    if (star) {
+      columns.push(...star);
+      continue;
+    }
+    const figured = figure(target.val, inner);
     if (!figured) return undefined;
-    for (const name of figured) columns.add(name);
+    columns.push(figured.strength ? figured.name : "?column?");
   }
   return columns;
 }
 
-// A_Expr kinds PostgreSQL leaves unnamed (`?column?`); NULLIF is named `nullif`.
-const UNNAMED_EXPRESSIONS = new Set([
-  "AEXPR_OP",
-  "AEXPR_OP_ANY",
-  "AEXPR_OP_ALL",
-  "AEXPR_DISTINCT",
-  "AEXPR_NOT_DISTINCT",
-  "AEXPR_IN",
-  "AEXPR_LIKE",
-  "AEXPR_ILIKE",
-  "AEXPR_SIMILAR",
-  "AEXPR_BETWEEN",
-  "AEXPR_NOT_BETWEEN",
-  "AEXPR_BETWEEN_SYM",
-  "AEXPR_NOT_BETWEEN_SYM",
+/**
+ * The columns a `*` or `item.*` target expands to, null for any other target, undefined when the
+ * check cannot list them. An item's renamed columns count with its own, a superset.
+ */
+function starColumns(value, statement, levels) {
+  const fields = value.ColumnRef?.fields;
+  if (value.A_Indirection?.indirection?.some((item) => item.A_Star)) return undefined;
+  if (!fields?.at(-1)?.A_Star) return null;
+  const level = fromItems([...(statement.fromClause ?? []), ...(statement.usingClause ?? [])], [], {
+    items: [],
+    joins: [],
+  });
+  if (statement.relation) level.items.push({ node: { RangeVar: statement.relation }, joins: [] });
+  const owner = fields.length === 2 ? fields[0].String?.sval : undefined;
+  if (fields.length > 2 || (fields.length === 2 && owner === undefined)) return undefined;
+  const columns = new Set();
+  const items = owner
+    ? level.items.filter(
+        ({ node, joins }) =>
+          refname(node) === owner || joins.some(({ join }) => join.alias?.aliasname === owner),
+      )
+    : level.items;
+  if (owner && !items.length) return undefined;
+  for (const join of level.joins)
+    if (!owner || join.alias?.aliasname === owner)
+      for (const name of names(join.alias?.colnames)) columns.add(name);
+  for (const { node } of items) {
+    const listed = outputs(node, levels);
+    if (!listed) return undefined;
+    for (const name of listed) columns.add(name);
+  }
+  return [...columns];
+}
+
+// SQL value functions by the name PostgreSQL gives their column.
+const VALUE_FUNCTIONS = { SVFOP_CURRENT_USER: "current_user" };
+// Expressions PostgreSQL leaves unnamed (`?column?`).
+const UNNAMED = new Set([
+  "A_Const",
+  "A_Expr",
+  "BoolExpr",
+  "NullTest",
+  "BooleanTest",
+  "ParamRef",
+  "JsonIsPredicate",
 ]);
-// Expressions PostgreSQL leaves unnamed (FigureColnameInternal's default).
-const UNNAMED = new Set(["A_Const", "BoolExpr", "NullTest", "BooleanTest", "ParamRef"]);
-// Expressions PostgreSQL names by kind alone.
-const NAMED = {
-  GroupingFunc: "grouping",
-  MergeSupportFunc: "merge_action",
-  A_ArrayExpr: "array",
-  RowExpr: "row",
-  CoalesceExpr: "coalesce",
-};
 
 /**
- * Every column name PostgreSQL may give an unnamed output expression (parse_target.c,
- * FigureColnameInternal), or undefined when the check cannot tell. A superset is safe.
+ * The name PostgreSQL gives an unnamed output expression, with its strength (parse_target.c,
+ * FigureColnameInternal: 2 a name, 1 a type's or `case`, 0 `?column?`), or undefined when the check
+ * cannot tell.
  */
-function figure(value, statement, levels) {
+function figure(value, levels) {
+  if (!value) return { strength: 0 };
   const [kind] = Object.keys(value);
   const node = value[kind];
-  const unnamed = new Set(["?column?"]);
+  const named = (name) => ({ name, strength: 2 });
   if (kind === "ColumnRef") {
-    const last = node.fields.at(-1);
-    if (last.String) return new Set([last.String.sval]);
-    if (!last.A_Star) return undefined;
-    // A star expands to the columns of the statement's FROM items, an aliased join's renames included.
-    const level = fromItems(
-      [
-        ...(statement.fromClause ?? []),
-        ...(statement.usingClause ?? []),
-        ...(statement.sourceRelation ? [statement.sourceRelation] : []),
-      ],
-      [],
-      { items: [], joins: [] },
-    );
-    if (statement.relation) level.items.push({ node: { RangeVar: statement.relation } });
-    const columns = new Set(level.joins.flatMap((join) => names(join.alias?.colnames)));
-    for (const { node: item } of level.items) {
-      const listed = outputs(item, levels);
-      if (!listed) return undefined;
-      for (const name of listed) columns.add(name);
-    }
-    return columns;
+    const field = node.fields.filter((item) => item.String).at(-1);
+    return field ? named(field.String.sval) : { strength: 0 };
   }
   if (kind === "A_Indirection") {
-    if (node.indirection.some((item) => item.A_Star)) return undefined;
     const field = node.indirection.filter((item) => item.String).at(-1);
-    return field ? new Set([field.String.sval]) : figure(node.arg, statement, levels);
+    return field ? named(field.String.sval) : figure(node.arg, levels);
   }
-  if (kind === "FuncCall") return new Set([names(node.funcname).at(-1)]);
-  if (kind === "A_Expr") {
-    if (node.kind === "AEXPR_NULLIF") return new Set(["nullif"]);
-    return UNNAMED_EXPRESSIONS.has(node.kind) ? unnamed : undefined;
+  if (kind === "FuncCall") return named(names(node.funcname).at(-1));
+  if (kind === "A_Expr" && node.kind === "AEXPR_NULLIF") return named("nullif");
+  if (kind === "TypeCast") {
+    const inner = figure(node.arg, levels);
+    if (!inner || inner.strength > 1) return inner;
+    return { name: names(node.typeName.names).at(-1), strength: 1 };
   }
-  if (kind === "TypeCast" || kind === "CollateClause") {
-    const inner = figure(node.arg, statement, levels);
-    const type = kind === "TypeCast" ? [names(node.typeName.names).at(-1)] : [];
-    return inner && new Set([...inner, ...type]);
-  }
+  if (kind === "CollateClause") return figure(node.arg, levels);
   if (kind === "SubLink") {
-    if (node.subLinkType === "EXISTS_SUBLINK") return new Set(["exists"]);
-    if (node.subLinkType === "ARRAY_SUBLINK") return new Set(["array"]);
-    const first = node.subselect?.SelectStmt?.targetList?.[0]?.ResTarget?.name;
-    return new Set(first ? [first, ...unnamed] : unnamed);
+    if (node.subLinkType === "EXISTS_SUBLINK") return named("exists");
+    if (node.subLinkType === "ARRAY_SUBLINK") return named("array");
+    if (node.subLinkType !== "EXPR_SUBLINK") return { strength: 0 };
+    // A scalar subquery takes its first output column's name, `?column?` included.
+    const [first] = queryColumns(node.subselect, levels) ?? [];
+    return first === undefined ? undefined : named(first);
   }
   if (kind === "CaseExpr") {
-    const fallback = node.defresult ? figure(node.defresult, statement, levels) : unnamed;
-    return fallback && new Set([...fallback, "case"]);
+    const fallback = figure(node.defresult, levels);
+    if (!fallback || fallback.strength > 1) return fallback;
+    return { name: "case", strength: 1 };
   }
-  if (kind === "MinMaxExpr") return new Set(["greatest", "least"]);
-  if (NAMED[kind]) return new Set([NAMED[kind]]);
-  return UNNAMED.has(kind) ? unnamed : undefined;
+  if (kind === "MinMaxExpr") return named(node.op === "IS_GREATEST" ? "greatest" : "least");
+  if (kind === "A_ArrayExpr") return named("array");
+  if (kind === "RowExpr") return named("row");
+  if (kind === "CoalesceExpr") return named("coalesce");
+  if (kind === "SQLValueFunction")
+    return VALUE_FUNCTIONS[node.op] ? named(VALUE_FUNCTIONS[node.op]) : undefined;
+  return UNNAMED.has(kind) ? { strength: 0 } : undefined;
 }
 
 /**
- * The names under which a FROM item's columns could hold the table's row type, or undefined when the
- * check cannot list them. A table, view or function has no column of the row type (such definitions
- * are refused), so only a subquery's, a common table expression's or a table function's columns count.
+ * The names of a FROM item's output columns, or undefined when the check cannot list them: a
+ * relation's columns, a subquery's or common table expression's, or a FROM function's.
  */
 function outputs(node, levels) {
   const [kind] = Object.keys(node);
   const item = node[kind];
-  if (!FIELDS[kind] || unknownFields(kind, item).length) return undefined;
-  const renamed = names(item.alias?.colnames);
   let columns;
-  if (kind === "RangeVar") {
-    const cte =
-      item.schemaname === undefined &&
-      levels
-        .flatMap((level) => level.ctes)
-        .find((entry) => entry.CommonTableExpr.ctename === item.relname)?.CommonTableExpr;
-    // SEARCH and CYCLE add columns of their own; CTE fields the check does not know fail closed.
-    if (cte && unknownFields("CommonTableExpr", cte).length) return undefined;
-    columns = cte ? queryColumns(cte.ctequery, levels) : [];
-    if (cte && columns) columns = [...columns, ...names(cte.aliascolnames)];
-  } else if (kind === "RangeSubselect") columns = queryColumns(item.subquery, levels);
-  else if (kind === "RangeFunction") columns = [];
-  else if (kind === "RangeTableFunc")
-    columns = item.columns.map((column) => column.RangeTableFuncCol.colname);
-  return columns && new Set([...columns, ...renamed]);
+  if (kind === "RangeVar") columns = relationColumns(item, levels);
+  else if (kind === "RangeSubselect") columns = queryColumns(item.subquery, levels);
+  else if (kind === "RangeFunction") {
+    const shape = fromFunction(item.functions?.[0]?.List?.items?.[0]);
+    if (shape === "coldeflist")
+      columns = (item.coldeflist ?? []).map((column) => column.ColumnDef.colname);
+    else if (shape) columns = [...shape.columns, ...(shape.scalar ? [refname(node)] : [])];
+    if (columns && item.ordinality) columns = [...columns, "ordinality"];
+  }
+  return columns && new Set([...columns, ...names(item.alias?.colnames)]);
 }
 
 /** Why `alias` may not name the read `self` where its rule is applied, or undefined. */
@@ -382,12 +859,7 @@ function verdict(item, level, levels, found) {
   const clauses = [];
   let hidden = false;
   for (const { join, side } of item.joins) {
-    const type = join.jointype;
-    if (
-      type === "JOIN_INNER" ||
-      (type === "JOIN_LEFT" && side === "rarg") ||
-      (type === "JOIN_RIGHT" && side === "larg")
-    )
+    if (join.jointype === "JOIN_INNER" || (join.jointype === "JOIN_LEFT" && side === "rarg"))
       clauses.push(join.quals);
     if (join.alias) {
       hidden = true;
@@ -419,23 +891,18 @@ function query(kind, statement, found, levels) {
   });
   if (statement.relation)
     level.items.unshift({ node: { RangeVar: statement.relation }, joins: [], target: kind });
-  // A parse-tree field the check does not know may hold a read or a name in scope: fail closed.
-  const unknown = [
-    ...unknownFields(kind, statement),
-    ...unknownFields("WithClause", statement.withClause),
-    ...unknownFields("ReturningClause", statement.returningClause),
-    ...level.ctes.flatMap((cte) => unknownFields("CommonTableExpr", cte.CommonTableExpr)),
-    ...level.joins.flatMap((join) => unknownFields("JoinExpr", join)),
-    ...level.items.flatMap(({ node }) => {
-      const [type] = Object.keys(node);
-      return FIELDS[type] ? unknownFields(type, node[type]) : [];
-    }),
-  ];
-  for (const field of new Set(unknown)) found.unread.push(`the parse-tree field ${field}`);
   const inner = [level, ...levels];
   for (const item of level.items) {
-    if (ours(item.node.RangeVar)) found.reads.push(verdict(item, level, inner, found));
-    else walk(item.node, found, inner);
+    const range = item.node.RangeVar;
+    if (ours(range)) {
+      found.reads.push(verdict(item, level, inner, found));
+      continue;
+    }
+    if (range && !item.target && !knownRelation(range, inner))
+      found.unread.push(
+        `the relation ${range.schemaname ?? ""}.${range.relname}, which db/schema does not define`,
+      );
+    walk(item.node, found, inner);
   }
   for (const join of level.joins) walk({ ...join, larg: undefined, rarg: undefined }, found, inner);
   for (const [key, value] of Object.entries(statement)) {
@@ -449,15 +916,15 @@ function query(kind, statement, found, levels) {
 function signature(node) {
   const inputs = (node.parameters ?? [])
     .map((parameter) => parameter.FunctionParameter)
-    .filter(({ mode }) => !["FUNC_PARAM_OUT", "FUNC_PARAM_TABLE"].includes(mode));
+    .filter(({ mode }) => mode !== "FUNC_PARAM_TABLE");
   return `${names(node.funcname).join(".")}(${inputs.map(({ argType }) => typeName(argType)).join(",")})`;
 }
 
 /**
  * Walks a SQL parse tree into `reads` (a verdict per range over the table), `calls` (each call of the
- * rule) and `unread` (what the check cannot read: a string naming the table, dynamic SQL, a table
- * dump, a column of the table's row type). Column references, type names and regclass constants may
- * name the table: they read no rows. `levels` are the enclosing query levels, innermost first.
+ * rule) and `unread` (what the check cannot read: a string naming the table, a relation db/schema
+ * does not define). Column references, type names and regclass constants may name the table: they
+ * read no rows. `levels` are the enclosing query levels, innermost first.
  */
 function walk(node, found, levels = []) {
   if (Array.isArray(node)) {
@@ -471,15 +938,6 @@ function walk(node, found, levels = []) {
   if (node.ColumnRef || node.TypeName) return;
   const kind = QUERIES.find((key) => node[key]);
   if (kind) return query(kind, node[kind], found, levels);
-  // A statement inside a body may not drop, rename or replace the rule either.
-  const [statement] = Object.keys(node);
-  const swap =
-    Object.keys(node).length === 1 &&
-    statement.endsWith("Stmt") &&
-    ruleSwap(statement, node[statement]);
-  if (swap) found.unread.push(swap);
-  if (node.ColumnDef && rowType(node.ColumnDef.typeName))
-    found.unread.push("a column of the table's row type, which could stand in for a read's alias");
   // A field typed as a range (`relation`, a policy's `table`) holds it without its node wrapper.
   const range = node.RangeVar ?? (typeof node.relname === "string" ? node : undefined);
   if (range) {
@@ -521,29 +979,23 @@ function walk(node, found, levels = []) {
     walk(call.args, found, levels);
     return;
   }
-  if (TABLE_DUMP.test(callee.at(-1) ?? "")) {
-    found.unread.push(`${callee.at(-1)}(…), which reads tables by name`);
-    return;
-  }
-  if (QUERY_TEXT.has(callee.at(-1))) {
-    dynamic(call.args?.[0], found);
-    walk(call.args?.slice(1), found, levels);
-    return;
-  }
   for (const [key, value] of Object.entries(node)) if (!TYPED.has(key)) walk(value, found, levels);
 }
 
-/** Dynamic SQL: a single string constant is parsed and read; anything else cannot be read. */
-function dynamic(expression, found) {
-  const text = constant(expression);
-  if (text === undefined) found.unread.push("dynamic SQL from a non-constant query string");
-  else walk(parseSync(text).stmts, found);
+/** Reads body statements: each must be one a body may hold, in the grammar. */
+function readStatements(statements, found) {
+  for (const { stmt } of statements) {
+    const [kind] = Object.keys(stmt);
+    if (!BODY_STATEMENTS.has(kind)) found.forms.push(`a ${kind} in a body`);
+    accept(stmt, "body", found.forms);
+    walk(stmt, found);
+  }
 }
 
 /** The reads, calls and unread mentions of one PL/pgSQL SQL text, parsed as `mode`. */
 function walkSql(sql, found, mode = STATEMENT) {
-  if (mode === STATEMENT) return walk(parseSync(sql).stmts, found);
-  if (mode === EXPRESSION) return walk(parseSync(`SELECT ${sql}`).stmts, found);
+  if (mode === STATEMENT) return readStatements(parse(sql).stmts, found);
+  if (mode === EXPRESSION) return readStatements(parse(`SELECT ${sql}`).stmts, found);
   // An assignment: the target (with any subscripts) and the value are both read, as expressions.
   const bytes = Buffer.from(sql);
   let depth = 0;
@@ -553,8 +1005,8 @@ function walkSql(sql, found, mode = STATEMENT) {
     return depth === 0 && [":=", "="].includes(token.text);
   });
   if (!split) throw new Error(`unreadable assignment: ${sql}`);
-  walk(parseSync(`SELECT ${bytes.subarray(0, split.start).toString()}`).stmts, found);
-  walk(parseSync(`SELECT ${bytes.subarray(split.end).toString()}`).stmts, found);
+  readStatements(parse(`SELECT ${bytes.subarray(0, split.start).toString()}`).stmts, found);
+  readStatements(parse(`SELECT ${bytes.subarray(split.end).toString()}`).stmts, found);
 }
 
 /** Every SQL text inside a PL/pgSQL parse tree; any other string that names the table is unread. */
@@ -570,107 +1022,71 @@ function walkPlpgsql(node, found) {
   if (node.PLpgSQL_expr)
     return walkSql(node.PLpgSQL_expr.query, found, node.PLpgSQL_expr.parseMode);
   if (node.PLpgSQL_type) return;
-  // EXECUTE, FOR … IN EXECUTE, OPEN … FOR EXECUTE and RETURN QUERY EXECUTE run a query string.
-  const run =
-    node.PLpgSQL_stmt_dynexecute ??
-    node.PLpgSQL_stmt_dynfors ??
-    node.PLpgSQL_stmt_open ??
-    node.PLpgSQL_stmt_return_query;
-  const field = node.PLpgSQL_stmt_dynexecute || node.PLpgSQL_stmt_dynfors ? "query" : "dynquery";
-  if (run?.[field]) {
-    const select = parseSync(`SELECT ${run[field].PLpgSQL_expr.query}`).stmts[0].stmt.SelectStmt;
-    dynamic(select.targetList.length === 1 ? select.targetList[0].ResTarget.val : undefined, found);
-    for (const [key, value] of Object.entries(run)) if (key !== field) walkPlpgsql(value, found);
-    return;
-  }
   for (const value of Object.values(node)) walkPlpgsql(value, found);
 }
 
-/** True when `tree` holds `committed_at <= pg_catalog.statement_timestamp()`. */
-function requiresCommitted(tree) {
-  if (Array.isArray(tree)) return tree.some(requiresCommitted);
-  if (tree === null || typeof tree !== "object") return false;
-  const expression = tree.A_Expr;
-  if (
-    names(expression?.name).join() === "<=" &&
-    names(expression.lexpr?.ColumnRef?.fields).at(-1) === "committed_at" &&
-    names(expression.rexpr?.FuncCall?.funcname).join(".") === "pg_catalog.statement_timestamp"
-  )
-    return true;
-  return Object.values(tree).some(requiresCommitted);
-}
-
-/**
- * Why a statement other than the rule's one CREATE could change which function the rule's name
- * calls, if it could: it names `membership_in_force` (DROP, ALTER, RENAME, SET SCHEMA, a rename to
- * it), or it renames or drops the `clockgrove` schema. GRANT and REVOKE on the rule only change who
- * may call it.
- */
-function ruleSwap(kind, node) {
-  if (kind !== "GrantStmt" && kind !== "CallStmt" && RULE_NAME.test(JSON.stringify(node)))
-    return `${kind} names membership_in_force; the check trusts only the rule's one CREATE`;
-  const schema = (value) => value === "clockgrove";
-  if (
-    (kind === "RenameStmt" &&
-      node.renameType === "OBJECT_SCHEMA" &&
-      (schema(node.subname) || schema(node.newname))) ||
-    (kind === "DropStmt" &&
-      node.removeType === "OBJECT_SCHEMA" &&
-      node.objects.some((object) => schema(object.String?.sval)))
-  )
-    return `${kind} renames or drops the clockgrove schema the rule and table live in`;
-  return undefined;
-}
-
-/** True when `tree` defines a column of the table's row type. */
-function columnOfRowType(tree) {
-  if (Array.isArray(tree)) return tree.some(columnOfRowType);
-  if (tree === null || typeof tree !== "object") return false;
-  if (tree.ColumnDef && rowType(tree.ColumnDef.typeName)) return true;
-  return Object.values(tree).some(columnOfRowType);
+/** Reads a compiled PL/pgSQL body: its grammar, its variables and its SQL. */
+function readPlpgsql(tree, found) {
+  // libpg_query compiles only a body whose language it recognises, and returns none else.
+  if (tree.plpgsql_funcs?.length !== 1 || !tree.plpgsql_funcs[0].PLpgSQL_function.action)
+    throw new Error("PostgreSQL's PL/pgSQL parser returned no function body");
+  acceptPlpgsql(tree, "plpgsql", found.forms);
+  // A PL/pgSQL variable may win over a range of the same name (variable_conflict).
+  for (const datum of tree.plpgsql_funcs[0].PLpgSQL_function.datums ?? [])
+    for (const value of Object.values(datum))
+      if (typeof value.refname === "string") found.variables.add(value.refname);
+  walkPlpgsql(tree, found);
 }
 
 /** Why a statement that names the table but reads through no function or policy is refused, if it is. */
-function definitionProblem(kind, node) {
-  if (columnOfRowType(node))
-    return "a column of the table's row type could stand in for a read's alias";
+function definitionProblem(kind, node, used, rowTriggers) {
   if (kind === "AlterTableStmt") {
     const refused = node.cmds
       .map(({ AlterTableCmd: change }) => change.subtype)
       .filter((subtype) => !TABLE_CHANGES.has(subtype));
     return refused.length ? `ALTER TABLE ${refused.join(", ")} can expose its rows` : undefined;
   }
-  if (kind === "CreateStmt") {
-    if (node.inhRelations?.length || node.partbound || (ours(node.relation) && node.partspec))
-      return "an inherited, partitioned or partition table can expose its rows";
+  if (kind === "CreateStmt") return undefined;
+  if (kind === "CreateTrigStmt") {
+    if (node.transitionRels?.length) return "a transition table exposes its rows";
+    const key = `${node.trigname} EXECUTE ${names(node.funcname).join(".")}`;
+    if (!node.row) return undefined;
+    if (!rowTriggers.has(key))
+      return "a row trigger hands each written row to its function; list it in ROW_TRIGGERS after review";
+    used.add(key);
     return undefined;
   }
-  if (kind === "CreateTrigStmt")
-    return node.transitionRels?.length ? "a transition table exposes its rows" : undefined;
   if (kind === "GrantStmt")
     return node.is_grant &&
       node.objtype === "OBJECT_TABLE" &&
       node.grantees?.some(({ RoleSpec: role }) => role?.roletype === "ROLESPEC_PUBLIC")
       ? "a grant on a table to PUBLIC gives every role its rows the policies admit"
       : undefined;
-  if (kind === "IndexStmt" || kind === "CommentStmt") return undefined;
+  if (kind === "IndexStmt") return undefined;
   return `the check cannot read this ${kind}`;
 }
 
 /** One problem per membership read the check cannot prove applies the rule, or cannot read. */
-export function membershipProblems(files, allowed = ALLOWED, bans = BANS, unparsed = UNPARSED) {
+export function membershipProblems(
+  files,
+  allowed = ALLOWED,
+  bans = BANS,
+  rowTriggers = ROW_TRIGGERS,
+) {
   const problems = [];
   const used = new Set();
   let definitions = 0;
   const definedAt = new Map();
+  const parsed = [];
   for (const [file, sql] of files) {
-    let statements;
     try {
-      statements = parseSync(sql).stmts;
+      parsed.push([file, sql, parse(sql).stmts]);
     } catch (error) {
       problems.push(`${file}: PostgreSQL's parser refuses the file: ${error.message}`);
-      continue;
     }
+  }
+  catalog = readCatalog(parsed.flatMap(([, , statements]) => statements.map(({ stmt }) => stmt)));
+  for (const [file, sql, statements] of parsed) {
     const bytes = Buffer.from(sql);
     for (const { stmt, stmt_location: start = 0, stmt_len: length } of statements) {
       const text = bytes.subarray(start, length ? start + length : undefined).toString();
@@ -680,6 +1096,11 @@ export function membershipProblems(files, allowed = ALLOWED, bans = BANS, unpars
       const at = `${file}:${line}`;
       const kind = Object.keys(stmt)[0];
       const node = stmt[kind];
+      const snippet = `${text.slice(lead.length).replace(/\s+/gu, " ").slice(0, 60)}…`;
+      if (!FILE_STATEMENTS.has(kind)) {
+        problems.push(`${at}: the check does not accept a ${kind}: ${snippet}`);
+        continue;
+      }
       // Each function signature and each policy is defined once, so an entry exempts one read.
       const defined =
         kind === "CreateFunctionStmt"
@@ -691,28 +1112,17 @@ export function membershipProblems(files, allowed = ALLOWED, bans = BANS, unpars
           `${at}: ${defined} is defined again (first at ${definedAt.get(defined)}); define it once`,
         );
       else if (defined) definedAt.set(defined, at);
+      // An unqualified call reaches pg_catalog only while no schema function takes a built-in's name.
+      if (kind === "CreateFunctionStmt" && BUILTINS.has(names(node.funcname).at(-1)))
+        problems.push(
+          `${at}: ${defined} takes the name of a built-in function the schema calls unqualified`,
+        );
       if (kind === "CreateFunctionStmt" && names(node.funcname).join(".") === RULE) {
         definitions += 1;
-        const [row, withBans] = (node.parameters ?? []).map((item) => item.FunctionParameter);
-        const fixed =
-          signature(node) === RULE_SIGNATURE &&
-          !node.is_procedure &&
-          row.name === "m" &&
-          withBans.name === "with_bans" &&
-          withBans.defexpr?.A_Const?.boolval?.boolval === undefined &&
-          withBans.defexpr?.A_Const?.boolval !== undefined &&
-          !node.returnType.setof &&
-          typeName(node.returnType) === "bool";
-        if (!fixed)
+        if (normalized(stmt) !== RULE_TREE)
           problems.push(
-            `${at}: ${RULE} must be (m clockgrove.world_memberships, with_bans boolean DEFAULT false) RETURNS boolean`,
+            `${at}: ${RULE} differs from RULE_SQL in scripts/check-membership-in-force.mjs; change both, under review`,
           );
-        if (!node.sql_body)
-          problems.push(
-            `${at}: ${RULE} must have a SQL-standard body (RETURN …), parsed once where it is defined`,
-          );
-        else if (!requiresCommitted(node.sql_body))
-          problems.push(`${at}: ${RULE} no longer requires committed_at <= statement_timestamp()`);
         continue;
       }
       if (kind === "CreateFunctionStmt" && names(node.funcname).at(-1) === "membership_in_force") {
@@ -721,37 +1131,55 @@ export function membershipProblems(files, allowed = ALLOWED, bans = BANS, unpars
         );
         continue;
       }
-      if (kind !== "CreateFunctionStmt" && kind !== "CreatePolicyStmt") {
-        // A policy is read where it is created; ALTER POLICY could loosen it without naming the table.
-        const snippet = `${text.slice(lead.length).replace(/\s+/gu, " ").slice(0, 60)}…`;
-        const swap = ruleSwap(kind, node);
-        if (swap) {
-          problems.push(`${at}: ${swap}: ${snippet}`);
+      const label =
+        kind === "CreateFunctionStmt"
+          ? signature(node)
+          : kind === "CreatePolicyStmt"
+            ? `${node.policy_name} ON ${node.table.schemaname ? `${node.table.schemaname}.` : ""}${node.table.relname}`
+            : kind;
+      const forms = [];
+      accept(stmt, "", forms, kind === "GrantStmt");
+      for (const issue of new Set(forms))
+        problems.push(`${at}: ${label}: the check does not accept ${issue}`);
+      // Each scope is one function body, DO block or policy expression; the rule applies within it.
+      const scopes = [];
+      if (kind === "DoStmt") {
+        const found = scope();
+        const option = (key) => node.args?.find((item) => item.DefElem.defname === key);
+        const body = option("as")?.DefElem.arg.String.sval ?? "";
+        const language = option("language")?.DefElem.arg.String.sval ?? "plpgsql";
+        let tag = "$do$";
+        while (body.includes(tag)) tag = `$${tag.slice(1, -1)}x$`;
+        try {
+          if (language.toLowerCase() !== "plpgsql") found.unread.push(`a DO block in ${language}`);
+          else
+            readPlpgsql(
+              parsePlpgsql(
+                `CREATE FUNCTION pg_temp.do_block() RETURNS void LANGUAGE plpgsql AS ${tag}${body}${tag};`,
+              ),
+              found,
+            );
+        } catch (error) {
+          problems.push(`${at}: the check cannot parse a DO block: ${error.message}`);
           continue;
         }
-        const problem = MENTION.test(JSON.stringify(node)) && definitionProblem(kind, node);
-        if (kind === "AlterPolicyStmt")
-          problems.push(
-            `${at}: ALTER POLICY can loosen a policy the check has read; change the CREATE POLICY instead: ${snippet}`,
-          );
-        else if (problem)
+        scopes.push(["DO block", found]);
+      } else if (kind !== "CreateFunctionStmt" && kind !== "CreatePolicyStmt") {
+        const problem =
+          MENTION.test(JSON.stringify(node)) && definitionProblem(kind, node, used, rowTriggers);
+        if (problem)
           problems.push(
             `${at}: ${problem}; it mentions world_memberships, and reads belong in CREATE FUNCTION, CREATE PROCEDURE or CREATE POLICY: ${snippet}`,
           );
         continue;
-      }
-      // Each scope is one function body or one policy expression; the rule applies within it.
-      const scopes = [];
-      let name;
-      if (kind === "CreatePolicyStmt") {
+      } else if (kind === "CreatePolicyStmt") {
         const table = node.table;
-        name = `${node.policy_name} ON ${table.schemaname ? `${table.schemaname}.` : ""}${table.relname}`;
-        const own = table.relname === TABLE && [undefined, "clockgrove"].includes(table.schemaname);
+        const own = ours(table);
         if (own && !node.qual && node.cmd_name !== "insert")
           problems.push(
-            `${at}: ${name} admits reads of world_memberships without a USING expression`,
+            `${at}: ${label} admits reads of world_memberships without a USING expression`,
           );
-        for (const [label, expression] of [
+        for (const [clause, expression] of [
           ["USING", node.qual],
           ["WITH CHECK", node.with_check],
         ]) {
@@ -762,82 +1190,49 @@ export function membershipProblems(files, allowed = ALLOWED, bans = BANS, unpars
           level.where = expression;
           if (own) found.reads.push(verdict(level.items[0], level, [level], found));
           walk(expression, found, [level]);
-          scopes.push([`${name} (${label})`, found]);
+          scopes.push([`${label} (${clause})`, found]);
         }
       } else {
-        name = signature(node);
         const found = scope();
         const option = (key) => node.options?.find((item) => item.DefElem?.defname === key);
         const language = (option("language")?.DefElem.arg.String.sval ?? "sql").toLowerCase();
         const body = names(option("as")?.DefElem.arg.List.items).join("\n");
-        // A function result of the row type could stand in for a read's alias as a column.
-        const outputs = (node.parameters ?? []).filter(
-          ({ FunctionParameter: parameter }) =>
-            parameter.mode !== "FUNC_PARAM_IN" &&
-            parameter.mode !== "FUNC_PARAM_DEFAULT" &&
-            parameter.mode !== "FUNC_PARAM_VARIADIC" &&
-            rowType(parameter.argType),
-        );
-        if (rowType(node.returnType) || outputs.length)
-          found.unread.push(
-            "a result of the table's row type, which could stand in for a read's alias",
-          );
         walk([node.parameters ?? [], node.sql_body ?? []], found);
+        // A SQL-standard body holds only statements a body may hold.
+        const unwrap = (item) => (item.List ? item.List.items.flatMap(unwrap) : [item]);
+        for (const item of [node.sql_body ?? []].flat().flatMap(unwrap))
+          if (!BODY_STATEMENTS.has(Object.keys(item)[0]))
+            found.forms.push(`a ${Object.keys(item)[0]} in a body`);
         try {
-          if (option("as") && language === "sql") walk(parseSync(body).stmts, found);
-          else if (option("as") && language === "plpgsql") {
-            let tree;
-            try {
-              tree = parsePlPgSQLSync(`${text};`);
-              // libpg_query compiles only a body whose language it recognises, and returns none else.
-              if (
-                tree.plpgsql_funcs?.length !== 1 ||
-                !tree.plpgsql_funcs[0].PLpgSQL_function.action
-              )
-                throw new Error("PostgreSQL's PL/pgSQL parser returned no function body");
-            } catch (error) {
-              // An entry's body may not name the table, escape a name or run a query string.
-              const opaque = scanSync(body).tokens.some(({ text: token }) =>
-                /world_memberships|^U&|^execute$|^query_to_xml/iu.test(token),
-              );
-              if (!unparsed.has(name) || opaque || MENTION.test(body)) throw error;
-              used.add(name);
-            }
-            if (tree) {
-              // A PL/pgSQL variable may win over a range of the same name (variable_conflict).
-              const compiled = tree.plpgsql_funcs[0].PLpgSQL_function;
-              for (const datum of compiled.datums ?? [])
-                for (const value of Object.values(datum))
-                  if (typeof value.refname === "string") found.variables.add(value.refname);
-              // `ALIAS FOR` names a variable too.
-              for (const { PLpgSQL_alias: alias } of compiled.aliases ?? [])
-                found.variables.add(alias.name);
-              walkPlpgsql(tree, found);
-            }
-          } else if (option("as")) found.unread.push(`a body in ${language}`);
+          if (option("as") && language === "sql") readStatements(parse(body).stmts, found);
+          else if (option("as") && language === "plpgsql")
+            readPlpgsql(parsePlpgsql(`${text};`), found);
+          else if (option("as")) found.unread.push(`a body in ${language}`);
         } catch (error) {
-          problems.push(`${at}: ${name}: the check cannot parse its body: ${error.message}`);
+          problems.push(`${at}: ${label}: the check cannot parse its body: ${error.message}`);
           continue;
         }
-        scopes.push([name, found]);
+        scopes.push([label, found]);
       }
-      for (const [label, found] of scopes) {
+      for (const [scopeLabel, found] of scopes) {
+        for (const issue of new Set(found.forms))
+          problems.push(`${at}: ${scopeLabel}: the check does not accept ${issue}`);
         for (const mention of new Set(found.unread))
-          problems.push(`${at}: ${label}: the check cannot read ${mention.slice(0, 80)}`);
+          problems.push(`${at}: ${scopeLabel}: the check cannot read ${mention.slice(0, 80)}`);
         const references = new Map();
         for (const read of found.reads)
           references.set(read.alias, [...(references.get(read.alias) ?? []), read]);
         for (const call of found.calls) {
           if (call.plain) continue;
-          const key = `${name}:${call.alias}`;
+          const key = `${label}:${call.alias}`;
           if (call.qualified && bans.has(key)) used.add(key);
           else
             problems.push(
-              `${at}: ${label} calls ${call.qualified ? RULE : "an unqualified or other membership_in_force"}(${call.alias}, …), which can admit bans, outside the sites listed for it`,
+              `${at}: ${scopeLabel} calls ${call.qualified ? RULE : "an unqualified or other membership_in_force"}(${call.alias}, …), which can admit bans, outside the sites listed for it`,
             );
         }
         for (const [alias, reads] of references) {
-          const key = `${name}:${alias}`;
+          const key = `${label}:${alias}`;
           const count = reads.length;
           let exempt = 0;
           // Only a function's read may be allowed: a policy decides reads of the whole table.
@@ -846,7 +1241,7 @@ export function membershipProblems(files, allowed = ALLOWED, bans = BANS, unpars
             exempt = 1;
             if (count !== 1)
               problems.push(
-                `${at}: allowlist entry ${key} must match exactly one read; ${label} has ${count}`,
+                `${at}: allowlist entry ${key} must match exactly one read; ${scopeLabel} has ${count}`,
               );
           }
           // A call that can admit bans filters its read only at a listed site.
@@ -858,7 +1253,7 @@ export function membershipProblems(files, allowed = ALLOWED, bans = BANS, unpars
               (read) => read.why ?? "its call can admit bans outside the sites listed for it",
             );
             problems.push(
-              `${at}: ${label} reads world_memberships as ${alias} ${count - exempt} time(s), but ${RULE}(${alias}) filters ${count - unfiltered.length}: ${[...new Set(why)].join("; ")}`,
+              `${at}: ${scopeLabel} reads world_memberships as ${alias} ${count - exempt} time(s), but ${RULE}(${alias}) filters ${count - unfiltered.length}: ${[...new Set(why)].join("; ")}`,
             );
           }
         }
@@ -867,22 +1262,28 @@ export function membershipProblems(files, allowed = ALLOWED, bans = BANS, unpars
   }
   if (definitions !== 1)
     problems.push(`${RULE} is defined ${definitions} times in db/schema; expected once`);
-  for (const key of [...allowed.keys(), ...bans.keys(), ...unparsed.keys()])
+  for (const key of [...allowed.keys(), ...bans.keys(), ...rowTriggers.keys()])
     if (!used.has(key)) problems.push(`stale membership allowlist entry (matches no read): ${key}`);
   return problems;
 }
 export async function checkMembershipInForce(root) {
-  const rule = `CREATE FUNCTION ${RULE}(m clockgrove.world_memberships, with_bans boolean DEFAULT false) RETURNS boolean LANGUAGE sql RETURN m.committed_at <= pg_catalog.statement_timestamp();`;
   const reads = (name, body, language = "sql", argument = "") =>
     `CREATE FUNCTION clockgrove.${name}(${argument}) RETURNS boolean LANGUAGE ${language} AS $$ ${body} $$;`;
+  const WM = "clockgrove.world_memberships";
+  const R = RULE;
+  const beside = (from) =>
+    `SELECT EXISTS (SELECT FROM ${from}, LATERAL (SELECT FROM ${WM} m WHERE ${R}(m)) l)`;
   // Negative control, one statement a line: each shape below is refused, with its line; the applied
   // rule, a %ROWTYPE, comments, an allowed alias, bans at a listed site, a regclass constant and
-  // statements that only name the table pass; a whole-function allowlist entry is stale. From line
-  // 25 on are the shapes issue 1253's review found passing; from line 49, the shapes of issue 1262,
-  // where the rule does not filter its own read (line 49, the rule in JOIN … ON, passes); from line
-  // 64, those of issue 1269's review.
+  // statements that only name the table pass; a whole-function allowlist entry is stale. Lines 1–3
+  // are the rule and two tables. From line 27 on are the shapes issue 1253's review found passing;
+  // from line 51, the shapes of issue 1262, where the rule does not filter its own read (line 51, the
+  // rule in JOIN … ON, passes); from line 66, those of issue 1269's first review; from line 79, those
+  // of its second review and the grammar's own controls (line 79 passes).
   const fixture = [
-    rule,
+    RULE_SQL,
+    `CREATE TABLE ${WM} (tenant_id text, world_id text, principal_id text, committed_at timestamptz, revoked_at timestamptz, banned_at timestamptz);`,
+    "CREATE TABLE clockgrove.worlds (world_id text);",
     reads(
       "f",
       "SELECT EXISTS (SELECT FROM clockgrove.world_memberships m WHERE m.revoked_at IS NULL)",
@@ -1108,6 +1509,71 @@ export async function checkMembershipInForce(root) {
     "CREATE FUNCTION public.membership_in_force(m text) RETURNS boolean LANGUAGE sql RETURN true;",
     "ALTER SCHEMA clockgrove RENAME TO old;",
     reads("dr", "BEGIN DROP FUNCTION clockgrove.membership_in_force; RETURN true; END", "plpgsql"),
+    // Issue 1269's second review, and the grammar: names exactly as PostgreSQL gives them, FROM
+    // functions, the rule's own body, triggers, owners, renames, settings and unknown forms.
+    reads(
+      "ok",
+      beside(
+        "(SELECT (SELECT 1) AS z, (SELECT w.principal_id FROM clockgrove.world_memberships w WHERE clockgrove.membership_in_force(w))) s",
+      ),
+    ),
+    "CREATE FUNCTION clockgrove.poly(x anyelement) RETURNS TABLE (m anyelement, k int) LANGUAGE sql AS $$ SELECT x, 1 $$;",
+    reads(
+      "n1",
+      beside(
+        "clockgrove.poly((SELECT w FROM clockgrove.world_memberships w WHERE clockgrove.membership_in_force(w) LIMIT 1)) f",
+      ),
+    ),
+    reads("fb", beside("jsonb_populate_record(NULL::clockgrove.worlds, '{}') r")),
+    reads("u2", beside("unnest(ARRAY['a']) u")),
+    reads(
+      "n2",
+      beside(
+        "(SELECT (SELECT w AS m FROM clockgrove.world_memberships w WHERE clockgrove.membership_in_force(w) LIMIT 1)) s",
+      ),
+    ),
+    reads(
+      "n2u",
+      beside(
+        "(SELECT (SELECT w AS m FROM clockgrove.world_memberships w WHERE clockgrove.membership_in_force(w) UNION ALL SELECT NULL LIMIT 1)) s",
+      ),
+    ),
+    reads(
+      "n3",
+      beside(
+        "(WITH c AS (SELECT w AS m FROM clockgrove.world_memberships w WHERE clockgrove.membership_in_force(w) LIMIT 1) SELECT * FROM c) s",
+      ),
+    ),
+    reads(
+      "cy",
+      beside(
+        "(WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n FROM c) SEARCH DEPTH FIRST BY n SET m SELECT * FROM c) s",
+      ),
+    ),
+    reads("n4", "SELECT ts_stat('SELECT 1') IS NOT NULL"),
+    "CREATE FUNCTION clockgrove.count(x text) RETURNS bigint LANGUAGE sql AS $$ SELECT 1::bigint $$;",
+    reads("op", "SELECT 1 OPERATOR(public.=) 1"),
+    reads("ur", "SELECT EXISTS (SELECT FROM public.secrets s)"),
+    reads(
+      "pv2",
+      `DECLARE m clockgrove.worlds; BEGIN RETURN EXISTS (SELECT FROM ${WM} m WHERE ${R}(m)); END`,
+      "plpgsql",
+    ),
+    "DO $$ BEGIN PERFORM 1 FROM clockgrove.world_memberships; END $$;",
+    "CREATE TRIGGER retrieval_membership_invalidation AFTER INSERT ON clockgrove.world_memberships FOR EACH ROW EXECUTE FUNCTION clockgrove.invalidate_retrieval_cache();",
+    "CREATE TRIGGER cp AFTER INSERT ON clockgrove.world_memberships FOR EACH ROW EXECUTE FUNCTION clockgrove.cp();",
+    "ALTER TABLE clockgrove.world_memberships DISABLE TRIGGER retrieval_membership_invalidation;",
+    "ALTER TABLE clockgrove.world_memberships OWNER TO someone;",
+    "SET search_path = public, pg_catalog;",
+    "CREATE FUNCTION clockgrove.sp() RETURNS boolean LANGUAGE sql SET search_path TO public, pg_catalog AS $$ SELECT true $$;",
+    reads("sc2", "SELECT set_config('search_path', 'public', true) IS NOT NULL"),
+    "DROP FUNCTION clockgrove.helper(text);",
+    "CREATE AGGREGATE clockgrove.agg(text) (SFUNC = textcat, STYPE = text);",
+    reads("tc", beside("(SELECT x.m::text FROM (SELECT 1 AS m) x) s")),
+    reads("ce", beside("(SELECT CASE WHEN true THEN 1 ELSE x.m END FROM (SELECT 1 AS m) x) s")),
+    reads("cd", beside("generate_series(1, 2) AS g(n int)")),
+    "SET role = someone;",
+    "CREATE POLICY nu ON clockgrove.world_memberships FOR ALL WITH CHECK (clockgrove.membership_in_force(world_memberships));",
   ].join("\n");
   assert.deepEqual(
     membershipProblems(
@@ -1123,104 +1589,150 @@ export async function checkMembershipInForce(root) {
         ["r ON clockgrove.world_memberships:world_memberships", "fixture"],
         ["clockgrove.bs(text):m", "fixture"],
       ]),
-      new Map([["clockgrove.up()", "fixture"]]),
+      new Map([
+        [
+          "retrieval_membership_invalidation EXECUTE clockgrove.invalidate_retrieval_cache",
+          "fixture",
+        ],
+      ]),
     ),
     [
-      "a.sql:2: clockgrove.f() reads world_memberships as m 1 time(s), but clockgrove.membership_in_force(m) filters 0: no call is a top-level AND conjunct of the read's own WHERE, JOIN … ON or policy expression",
-      "a.sql:3: clockgrove.g() reads world_memberships as m 1 time(s), but clockgrove.membership_in_force(m) filters 0: no call is a top-level AND conjunct of the read's own WHERE, JOIN … ON or policy expression",
-      "a.sql:4: p ON clockgrove.world_memberships (USING) reads world_memberships as world_memberships 1 time(s), but clockgrove.membership_in_force(world_memberships) filters 0: no call is a top-level AND conjunct of the read's own WHERE, JOIN … ON or policy expression",
-      "a.sql:5: clockgrove.h() reads world_memberships as x 2 time(s), but clockgrove.membership_in_force(x) filters 1: no call is a top-level AND conjunct of the read's own WHERE, JOIN … ON or policy expression",
-      "a.sql:8: clockgrove.b() calls clockgrove.membership_in_force(b, …), which can admit bans, outside the sites listed for it",
-      "a.sql:8: clockgrove.b() reads world_memberships as b 1 time(s), but clockgrove.membership_in_force(b) filters 0: its call can admit bans outside the sites listed for it",
-      "a.sql:10: clockgrove.pr() reads world_memberships as world_memberships 1 time(s), but clockgrove.membership_in_force(world_memberships) filters 0: no call is a top-level AND conjunct of the read's own WHERE, JOIN … ON or policy expression",
-      "a.sql:11: clockgrove.q() reads world_memberships as world_memberships 1 time(s), but clockgrove.membership_in_force(world_memberships) filters 0: no call is a top-level AND conjunct of the read's own WHERE, JOIN … ON or policy expression",
-      "a.sql:12: u ON clockgrove.world_memberships (USING) reads world_memberships as world_memberships 1 time(s), but clockgrove.membership_in_force(world_memberships) filters 0: no call is a top-level AND conjunct of the read's own WHERE, JOIN … ON or policy expression",
-      "a.sql:13: ALTER POLICY can loosen a policy the check has read; change the CREATE POLICY instead: ALTER POLICY r ON clockgrove.world_memberships USING (true)…",
-      "a.sql:14: the check cannot read this ViewStmt; it mentions world_memberships, and reads belong in CREATE FUNCTION, CREATE PROCEDURE or CREATE POLICY: CREATE VIEW clockgrove.v AS SELECT * FROM clockgrove.world_m…",
-      "a.sql:15: clockgrove.a() reads world_memberships as z 1 time(s), but clockgrove.membership_in_force(z) filters 0: no call is a top-level AND conjunct of the read's own WHERE, JOIN … ON or policy expression",
-      "a.sql:17: clockgrove.s() reads world_memberships as s 1 time(s), but clockgrove.membership_in_force(s) filters 0: no call is a top-level AND conjunct of the read's own WHERE, JOIN … ON or policy expression",
-      "a.sql:18: clockgrove.t() reads world_memberships as t 1 time(s), but clockgrove.membership_in_force(t) filters 0: no call is a top-level AND conjunct of the read's own WHERE, JOIN … ON or policy expression",
-      "a.sql:19: clockgrove.n() reads world_memberships as n 1 time(s), but clockgrove.membership_in_force(n) filters 0: no call is a top-level AND conjunct of the read's own WHERE, JOIN … ON or policy expression",
-      "a.sql:20: clockgrove.c() calls clockgrove.membership_in_force(r, …), which can admit bans, outside the sites listed for it",
-      "a.sql:21: the check cannot read this CreateTableAsStmt; it mentions world_memberships, and reads belong in CREATE FUNCTION, CREATE PROCEDURE or CREATE POLICY: CREATE TABLE clockgrove.copy AS SELECT * FROM clockgrove.wor…",
-      "a.sql:22: clockgrove.d() reads world_memberships as world_memberships 1 time(s), but clockgrove.membership_in_force(world_memberships) filters 0: no call is a top-level AND conjunct of the read's own WHERE, JOIN … ON or policy expression",
-      'a.sql:23: clockgrove.e(): the check cannot parse its body: syntax error at or near ")"',
-      "a.sql:24: clockgrove.sx(): the check cannot read schema_to_xml(…), which reads tables by name",
-      "a.sql:25: clockgrove.bs(text) calls an unqualified or other membership_in_force(m, …), which can admit bans, outside the sites listed for it",
-      "a.sql:25: clockgrove.bs(text) reads world_memberships as m 1 time(s), but clockgrove.membership_in_force(m) filters 0: no call is a top-level AND conjunct of the read's own WHERE, JOIN … ON or policy expression",
-      "a.sql:26: clockgrove.bs(int4) calls clockgrove.membership_in_force(m, …), which can admit bans, outside the sites listed for it",
-      "a.sql:26: clockgrove.bs(int4) reads world_memberships as m 1 time(s), but clockgrove.membership_in_force(m) filters 0: its call can admit bans outside the sites listed for it",
-      "a.sql:27: pa ON clockgrove.world_memberships (USING) reads world_memberships as world_memberships 1 time(s), but clockgrove.membership_in_force(world_memberships) filters 0: no call is a top-level AND conjunct of the read's own WHERE, JOIN … ON or policy expression",
-      "a.sql:28: po ON clockgrove.worlds (USING) reads world_memberships as m 1 time(s), but clockgrove.membership_in_force(m) filters 0: no call is a top-level AND conjunct of the read's own WHERE, JOIN … ON or policy expression",
-      "a.sql:29: ALTER POLICY can loosen a policy the check has read; change the CREATE POLICY instead: ALTER POLICY q ON clockgrove.worlds USING (true)…",
-      "a.sql:30: pol ON clockgrove.world_memberships (USING) reads world_memberships as world_memberships 1 time(s), but clockgrove.membership_in_force(world_memberships) filters 0: no call is a top-level AND conjunct of the read's own WHERE, JOIN … ON or policy expression",
-      "a.sql:31: a grant on a table to PUBLIC gives every role its rows the policies admit; it mentions world_memberships, and reads belong in CREATE FUNCTION, CREATE PROCEDURE or CREATE POLICY: GRANT SELECT ON clockgrove.world_memberships TO PUBLIC…",
-      "a.sql:32: ALTER TABLE AT_AddInherit can expose its rows; it mentions world_memberships, and reads belong in CREATE FUNCTION, CREATE PROCEDURE or CREATE POLICY: ALTER TABLE clockgrove.world_memberships INHERIT clockgrove.…",
-      "a.sql:33: ALTER TABLE AT_AttachPartition can expose its rows; it mentions world_memberships, and reads belong in CREATE FUNCTION, CREATE PROCEDURE or CREATE POLICY: ALTER TABLE clockgrove.mp ATTACH PARTITION clockgrove.world_…",
-      "a.sql:34: ALTER TABLE AT_DisableRowSecurity can expose its rows; it mentions world_memberships, and reads belong in CREATE FUNCTION, CREATE PROCEDURE or CREATE POLICY: ALTER TABLE clockgrove.world_memberships DISABLE ROW LEVEL S…",
-      "a.sql:35: ALTER TABLE AT_NoForceRowSecurity can expose its rows; it mentions world_memberships, and reads belong in CREATE FUNCTION, CREATE PROCEDURE or CREATE POLICY: ALTER TABLE clockgrove.world_memberships NO FORCE ROW LEVEL …",
-      "a.sql:36: an inherited, partitioned or partition table can expose its rows; it mentions world_memberships, and reads belong in CREATE FUNCTION, CREATE PROCEDURE or CREATE POLICY: CREATE TABLE clockgrove.mchild () INHERITS (clockgrove.world…",
-      "a.sql:37: a transition table exposes its rows; it mentions world_memberships, and reads belong in CREATE FUNCTION, CREATE PROCEDURE or CREATE POLICY: CREATE TRIGGER tt AFTER UPDATE ON clockgrove.world_membershi…",
-      "a.sql:38: allowlist entry clockgrove.al(text):m must match exactly one read; clockgrove.al(text) has 2",
-      "a.sql:38: clockgrove.al(text) reads world_memberships as m 1 time(s), but clockgrove.membership_in_force(m) filters 0: no call is a top-level AND conjunct of the read's own WHERE, JOIN … ON or policy expression",
-      "a.sql:39: clockgrove.al(int4) reads world_memberships as m 1 time(s), but clockgrove.membership_in_force(m) filters 0: no call is a top-level AND conjunct of the read's own WHERE, JOIN … ON or policy expression",
-      "a.sql:40: clockgrove.uni() reads world_memberships as world_memberships 1 time(s), but clockgrove.membership_in_force(world_memberships) filters 0: no call is a top-level AND conjunct of the read's own WHERE, JOIN … ON or policy expression",
-      "a.sql:41: clockgrove.unp() reads world_memberships as world_memberships 1 time(s), but clockgrove.membership_in_force(world_memberships) filters 0: no call is a top-level AND conjunct of the read's own WHERE, JOIN … ON or policy expression",
-      "a.sql:42: clockgrove.lu(): the check cannot parse its body: PostgreSQL's PL/pgSQL parser returned no function body",
-      "a.sql:43: clockgrove.ex(): the check cannot read dynamic SQL from a non-constant query string",
-      "a.sql:44: clockgrove.ef(): the check cannot read dynamic SQL from a non-constant query string",
-      "a.sql:45: clockgrove.ee() reads world_memberships as world_memberships 1 time(s), but clockgrove.membership_in_force(world_memberships) filters 0: no call is a top-level AND conjunct of the read's own WHERE, JOIN … ON or policy expression",
-      "a.sql:46: clockgrove.qx(): the check cannot read dynamic SQL from a non-constant query string",
-      'a.sql:47: clockgrove.up(): the check cannot parse its body: "e.x" is not a known variable',
-      "a.sql:48: clockgrove.as() reads world_memberships as m 1 time(s), but clockgrove.membership_in_force(m) filters 0: no call is a top-level AND conjunct of the read's own WHERE, JOIN … ON or policy expression",
-      "a.sql:50: clockgrove.sel() reads world_memberships as m 1 time(s), but clockgrove.membership_in_force(m) filters 0: no call is a top-level AND conjunct of the read's own WHERE, JOIN … ON or policy expression",
-      "a.sql:51: clockgrove.orr() reads world_memberships as m 1 time(s), but clockgrove.membership_in_force(m) filters 0: no call is a top-level AND conjunct of the read's own WHERE, JOIN … ON or policy expression",
-      "a.sql:52: clockgrove.nt() reads world_memberships as m 1 time(s), but clockgrove.membership_in_force(m) filters 0: no call is a top-level AND conjunct of the read's own WHERE, JOIN … ON or policy expression",
-      "a.sql:53: clockgrove.cs() reads world_memberships as m 1 time(s), but clockgrove.membership_in_force(m) filters 0: no call is a top-level AND conjunct of the read's own WHERE, JOIN … ON or policy expression",
-      "a.sql:54: clockgrove.nn() reads world_memberships as m 1 time(s), but clockgrove.membership_in_force(m) filters 0: no call is a top-level AND conjunct of the read's own WHERE, JOIN … ON or policy expression",
-      "a.sql:55: clockgrove.co() reads world_memberships as m 1 time(s), but clockgrove.membership_in_force(m) filters 0: no call is a top-level AND conjunct of the read's own WHERE, JOIN … ON or policy expression",
-      "a.sql:56: clockgrove.tw() reads world_memberships as m 2 time(s), but clockgrove.membership_in_force(m) filters 1: no call is a top-level AND conjunct of the read's own WHERE, JOIN … ON or policy expression",
-      "a.sql:57: clockgrove.un() reads world_memberships as m 1 time(s), but clockgrove.membership_in_force(m) filters 0: no call is a top-level AND conjunct of the read's own WHERE, JOIN … ON or policy expression",
-      "a.sql:58: clockgrove.pm(clockgrove.world_memberships) reads world_memberships as m 1 time(s), but clockgrove.membership_in_force(m) filters 0: no call is a top-level AND conjunct of the read's own WHERE, JOIN … ON or policy expression",
-      "a.sql:59: clockgrove.lp() reads world_memberships as m 1 time(s), but clockgrove.membership_in_force(m) filters 0: no call is a top-level AND conjunct of the read's own WHERE, JOIN … ON or policy expression",
-      "a.sql:60: clockgrove.sc() reads world_memberships as m 1 time(s), but clockgrove.membership_in_force(m) filters 0: m also names a column of another FROM item in scope",
-      "a.sql:61: clockgrove.pv() reads world_memberships as m 1 time(s), but clockgrove.membership_in_force(m) filters 0: a PL/pgSQL variable is also named m",
-      "a.sql:62: a column of the table's row type could stand in for a read's alias; it mentions world_memberships, and reads belong in CREATE FUNCTION, CREATE PROCEDURE or CREATE POLICY: CREATE TABLE clockgrove.mrow (m clockgrove.world_memberships…",
-      "a.sql:63: clockgrove.rr(): the check cannot read a result of the table's row type, which could stand in for a read's alias",
-      "a.sql:64: clockgrove.dm() reads world_memberships as w 2 time(s), but clockgrove.membership_in_force(w) filters 1: w also names a column of another FROM item in scope",
-      "a.sql:65: clockgrove.du() reads world_memberships as m 1 time(s), but clockgrove.membership_in_force(m) filters 0: m also names a column of another FROM item in scope",
-      "a.sql:66: clockgrove.ni() reads world_memberships as nullif 1 time(s), but clockgrove.membership_in_force(nullif) filters 0: nullif also names a column of another FROM item in scope",
-      "a.sql:67: clockgrove.jr() reads world_memberships as m 1 time(s), but clockgrove.membership_in_force(m) filters 0: m also names a column of another FROM item in scope",
-      "a.sql:68: clockgrove.af(clockgrove.world_memberships) reads world_memberships as m 1 time(s), but clockgrove.membership_in_force(m) filters 0: a PL/pgSQL variable is also named m",
-      "a.sql:70: clockgrove.dup(text) is defined again (first at a.sql:69); define it once",
-      "a.sql:71: RenameStmt names membership_in_force; the check trusts only the rule's one CREATE: ALTER FUNCTION clockgrove.perm(text) RENAME TO membership_in…",
-      "a.sql:72: DropStmt names membership_in_force; the check trusts only the rule's one CREATE: DROP FUNCTION clockgrove.membership_in_force…",
-      "a.sql:73: AlterObjectSchemaStmt names membership_in_force; the check trusts only the rule's one CREATE: ALTER FUNCTION clockgrove.membership_in_force SET SCHEMA pub…",
-      "a.sql:74: only clockgrove.membership_in_force may be named membership_in_force; another could stand in for it through search_path",
-      "a.sql:75: RenameStmt renames or drops the clockgrove schema the rule and table live in: ALTER SCHEMA clockgrove RENAME TO old…",
-      "a.sql:76: clockgrove.dr(): the check cannot read DropStmt names membership_in_force; the check trusts only the rule's one CREATE",
+      "a.sql:4: clockgrove.f() reads world_memberships as m 1 time(s), but clockgrove.membership_in_force(m) filters 0: no call is a top-level AND conjunct of the read's own WHERE, JOIN … ON or policy expression",
+      "a.sql:5: clockgrove.g() reads world_memberships as m 1 time(s), but clockgrove.membership_in_force(m) filters 0: no call is a top-level AND conjunct of the read's own WHERE, JOIN … ON or policy expression",
+      "a.sql:6: p ON clockgrove.world_memberships (USING) reads world_memberships as world_memberships 1 time(s), but clockgrove.membership_in_force(world_memberships) filters 0: no call is a top-level AND conjunct of the read's own WHERE, JOIN … ON or policy expression",
+      "a.sql:7: clockgrove.h() reads world_memberships as x 2 time(s), but clockgrove.membership_in_force(x) filters 1: no call is a top-level AND conjunct of the read's own WHERE, JOIN … ON or policy expression",
+      "a.sql:10: clockgrove.b() calls clockgrove.membership_in_force(b, …), which can admit bans, outside the sites listed for it",
+      "a.sql:10: clockgrove.b() reads world_memberships as b 1 time(s), but clockgrove.membership_in_force(b) filters 0: its call can admit bans outside the sites listed for it",
+      "a.sql:12: clockgrove.pr(): the check does not accept the field CreateFunctionStmt.is_procedure",
+      "a.sql:12: clockgrove.pr() reads world_memberships as world_memberships 1 time(s), but clockgrove.membership_in_force(world_memberships) filters 0: no call is a top-level AND conjunct of the read's own WHERE, JOIN … ON or policy expression",
+      "a.sql:13: clockgrove.q() reads world_memberships as world_memberships 1 time(s), but clockgrove.membership_in_force(world_memberships) filters 0: no call is a top-level AND conjunct of the read's own WHERE, JOIN … ON or policy expression",
+      "a.sql:14: u ON clockgrove.world_memberships (USING) reads world_memberships as world_memberships 1 time(s), but clockgrove.membership_in_force(world_memberships) filters 0: no call is a top-level AND conjunct of the read's own WHERE, JOIN … ON or policy expression",
+      "a.sql:15: the check does not accept a AlterPolicyStmt: ALTER POLICY r ON clockgrove.world_memberships USING (true)…",
+      "a.sql:16: the check cannot read this ViewStmt; it mentions world_memberships, and reads belong in CREATE FUNCTION, CREATE PROCEDURE or CREATE POLICY: CREATE VIEW clockgrove.v AS SELECT * FROM clockgrove.world_m…",
+      "a.sql:17: clockgrove.a() reads world_memberships as z 1 time(s), but clockgrove.membership_in_force(z) filters 0: no call is a top-level AND conjunct of the read's own WHERE, JOIN … ON or policy expression",
+      "a.sql:19: clockgrove.s() reads world_memberships as s 1 time(s), but clockgrove.membership_in_force(s) filters 0: no call is a top-level AND conjunct of the read's own WHERE, JOIN … ON or policy expression",
+      "a.sql:20: clockgrove.t() reads world_memberships as t 1 time(s), but clockgrove.membership_in_force(t) filters 0: no call is a top-level AND conjunct of the read's own WHERE, JOIN … ON or policy expression",
+      "a.sql:21: clockgrove.n() reads world_memberships as n 1 time(s), but clockgrove.membership_in_force(n) filters 0: no call is a top-level AND conjunct of the read's own WHERE, JOIN … ON or policy expression",
+      "a.sql:22: clockgrove.c(): the check does not accept the table's row type at body.SelectStmt.fromClause.RangeFunction.functions.List.items.FuncCall.args.TypeCast.typeName",
+      "a.sql:22: clockgrove.c() calls clockgrove.membership_in_force(r, …), which can admit bans, outside the sites listed for it",
+      "a.sql:23: the check does not accept a CreateTableAsStmt: CREATE TABLE clockgrove.copy AS SELECT * FROM clockgrove.wor…",
+      "a.sql:24: clockgrove.d(): the check does not accept the node plpgsql.PLpgSQL_function.action.PLpgSQL_stmt_block.body.PLpgSQL_stmt_dynexecute",
+      "a.sql:24: clockgrove.d(): the check cannot read a string naming the table: DELETE FROM clockgrove.world_memberships",
+      'a.sql:25: clockgrove.e(): the check cannot parse its body: syntax error at or near ")"',
+      "a.sql:26: clockgrove.sx(): the check does not accept the function schema_to_xml at body.SelectStmt.targetList.ResTarget.val.BoolExpr.args.NullTest.arg.FuncCall",
+      "a.sql:27: clockgrove.bs(text) calls an unqualified or other membership_in_force(m, …), which can admit bans, outside the sites listed for it",
+      "a.sql:27: clockgrove.bs(text) reads world_memberships as m 1 time(s), but clockgrove.membership_in_force(m) filters 0: no call is a top-level AND conjunct of the read's own WHERE, JOIN … ON or policy expression",
+      "a.sql:28: clockgrove.bs(int4) calls clockgrove.membership_in_force(m, …), which can admit bans, outside the sites listed for it",
+      "a.sql:28: clockgrove.bs(int4) reads world_memberships as m 1 time(s), but clockgrove.membership_in_force(m) filters 0: its call can admit bans outside the sites listed for it",
+      "a.sql:29: pa ON clockgrove.world_memberships (USING) reads world_memberships as world_memberships 1 time(s), but clockgrove.membership_in_force(world_memberships) filters 0: no call is a top-level AND conjunct of the read's own WHERE, JOIN … ON or policy expression",
+      "a.sql:30: po ON clockgrove.worlds (USING) reads world_memberships as m 1 time(s), but clockgrove.membership_in_force(m) filters 0: no call is a top-level AND conjunct of the read's own WHERE, JOIN … ON or policy expression",
+      "a.sql:31: the check does not accept a AlterPolicyStmt: ALTER POLICY q ON clockgrove.worlds USING (true)…",
+      "a.sql:32: pol ON clockgrove.world_memberships (USING) reads world_memberships as world_memberships 1 time(s), but clockgrove.membership_in_force(world_memberships) filters 0: no call is a top-level AND conjunct of the read's own WHERE, JOIN … ON or policy expression",
+      "a.sql:33: a grant on a table to PUBLIC gives every role its rows the policies admit; it mentions world_memberships, and reads belong in CREATE FUNCTION, CREATE PROCEDURE or CREATE POLICY: GRANT SELECT ON clockgrove.world_memberships TO PUBLIC…",
+      "a.sql:34: AlterTableStmt: the check does not accept AlterTableStmt.cmds.AlterTableCmd.subtype AT_AddInherit",
+      "a.sql:34: ALTER TABLE AT_AddInherit can expose its rows; it mentions world_memberships, and reads belong in CREATE FUNCTION, CREATE PROCEDURE or CREATE POLICY: ALTER TABLE clockgrove.world_memberships INHERIT clockgrove.…",
+      "a.sql:35: AlterTableStmt: the check does not accept AlterTableStmt.cmds.AlterTableCmd.subtype AT_AttachPartition",
+      "a.sql:35: AlterTableStmt: the check does not accept the node AlterTableStmt.cmds.AlterTableCmd.def.PartitionCmd",
+      "a.sql:35: ALTER TABLE AT_AttachPartition can expose its rows; it mentions world_memberships, and reads belong in CREATE FUNCTION, CREATE PROCEDURE or CREATE POLICY: ALTER TABLE clockgrove.mp ATTACH PARTITION clockgrove.world_…",
+      "a.sql:36: AlterTableStmt: the check does not accept AlterTableStmt.cmds.AlterTableCmd.subtype AT_DisableRowSecurity",
+      "a.sql:36: ALTER TABLE AT_DisableRowSecurity can expose its rows; it mentions world_memberships, and reads belong in CREATE FUNCTION, CREATE PROCEDURE or CREATE POLICY: ALTER TABLE clockgrove.world_memberships DISABLE ROW LEVEL S…",
+      "a.sql:37: AlterTableStmt: the check does not accept AlterTableStmt.cmds.AlterTableCmd.subtype AT_NoForceRowSecurity",
+      "a.sql:37: ALTER TABLE AT_NoForceRowSecurity can expose its rows; it mentions world_memberships, and reads belong in CREATE FUNCTION, CREATE PROCEDURE or CREATE POLICY: ALTER TABLE clockgrove.world_memberships NO FORCE ROW LEVEL …",
+      "a.sql:38: CreateStmt: the check does not accept the field CreateStmt.inhRelations",
+      "a.sql:39: a transition table exposes its rows; it mentions world_memberships, and reads belong in CREATE FUNCTION, CREATE PROCEDURE or CREATE POLICY: CREATE TRIGGER tt AFTER UPDATE ON clockgrove.world_membershi…",
+      "a.sql:40: allowlist entry clockgrove.al(text):m must match exactly one read; clockgrove.al(text) has 2",
+      "a.sql:40: clockgrove.al(text) reads world_memberships as m 1 time(s), but clockgrove.membership_in_force(m) filters 0: no call is a top-level AND conjunct of the read's own WHERE, JOIN … ON or policy expression",
+      "a.sql:41: clockgrove.al(int4) reads world_memberships as m 1 time(s), but clockgrove.membership_in_force(m) filters 0: no call is a top-level AND conjunct of the read's own WHERE, JOIN … ON or policy expression",
+      "a.sql:42: clockgrove.uni() reads world_memberships as world_memberships 1 time(s), but clockgrove.membership_in_force(world_memberships) filters 0: no call is a top-level AND conjunct of the read's own WHERE, JOIN … ON or policy expression",
+      "a.sql:43: clockgrove.unp() reads world_memberships as world_memberships 1 time(s), but clockgrove.membership_in_force(world_memberships) filters 0: no call is a top-level AND conjunct of the read's own WHERE, JOIN … ON or policy expression",
+      "a.sql:44: clockgrove.lu(): the check cannot parse its body: PostgreSQL's PL/pgSQL parser returned no function body",
+      "a.sql:45: clockgrove.ex(): the check does not accept the node plpgsql.PLpgSQL_function.action.PLpgSQL_stmt_block.body.PLpgSQL_stmt_dynexecute",
+      "a.sql:46: clockgrove.ef(): the check does not accept the node plpgsql.PLpgSQL_function.action.PLpgSQL_stmt_block.body.PLpgSQL_stmt_dynexecute",
+      "a.sql:46: clockgrove.ef(): the check cannot read a string naming the table: world_memberships",
+      "a.sql:47: clockgrove.ee(): the check does not accept the node plpgsql.PLpgSQL_function.action.PLpgSQL_stmt_block.body.PLpgSQL_stmt_dynexecute",
+      "a.sql:47: clockgrove.ee(): the check cannot read a string naming the table: SELECT 1 FROM clockgrove.world_memberships",
+      "a.sql:48: clockgrove.qx(): the check does not accept the function query_to_xml at body.SelectStmt.targetList.ResTarget.val.NullTest.arg.FuncCall",
+      'a.sql:49: clockgrove.up(): the check cannot parse its body: "e.x" is not a known variable',
+      "a.sql:50: clockgrove.as() reads world_memberships as m 1 time(s), but clockgrove.membership_in_force(m) filters 0: no call is a top-level AND conjunct of the read's own WHERE, JOIN … ON or policy expression",
+      "a.sql:52: clockgrove.sel() reads world_memberships as m 1 time(s), but clockgrove.membership_in_force(m) filters 0: no call is a top-level AND conjunct of the read's own WHERE, JOIN … ON or policy expression",
+      "a.sql:53: clockgrove.orr() reads world_memberships as m 1 time(s), but clockgrove.membership_in_force(m) filters 0: no call is a top-level AND conjunct of the read's own WHERE, JOIN … ON or policy expression",
+      "a.sql:54: clockgrove.nt() reads world_memberships as m 1 time(s), but clockgrove.membership_in_force(m) filters 0: no call is a top-level AND conjunct of the read's own WHERE, JOIN … ON or policy expression",
+      "a.sql:55: clockgrove.cs() reads world_memberships as m 1 time(s), but clockgrove.membership_in_force(m) filters 0: no call is a top-level AND conjunct of the read's own WHERE, JOIN … ON or policy expression",
+      "a.sql:56: clockgrove.nn() reads world_memberships as m 1 time(s), but clockgrove.membership_in_force(m) filters 0: no call is a top-level AND conjunct of the read's own WHERE, JOIN … ON or policy expression",
+      "a.sql:57: clockgrove.co() reads world_memberships as m 1 time(s), but clockgrove.membership_in_force(m) filters 0: no call is a top-level AND conjunct of the read's own WHERE, JOIN … ON or policy expression",
+      "a.sql:58: clockgrove.tw() reads world_memberships as m 2 time(s), but clockgrove.membership_in_force(m) filters 1: no call is a top-level AND conjunct of the read's own WHERE, JOIN … ON or policy expression",
+      "a.sql:59: clockgrove.un(): the check does not accept the table's row type at body.SelectStmt.targetList.ResTarget.val.BoolExpr.args.SubLink.subselect.SelectStmt.fromClause.RangeFunction.functions.List.items.FuncCall.args.TypeCast.typeName",
+      "a.sql:59: clockgrove.un() reads world_memberships as m 1 time(s), but clockgrove.membership_in_force(m) filters 0: no call is a top-level AND conjunct of the read's own WHERE, JOIN … ON or policy expression",
+      "a.sql:60: clockgrove.pm(clockgrove.world_memberships): the check does not accept the table's row type at CreateFunctionStmt.parameters.FunctionParameter.argType",
+      "a.sql:60: clockgrove.pm(clockgrove.world_memberships) reads world_memberships as m 1 time(s), but clockgrove.membership_in_force(m) filters 0: no call is a top-level AND conjunct of the read's own WHERE, JOIN … ON or policy expression",
+      "a.sql:61: clockgrove.lp() reads world_memberships as m 1 time(s), but clockgrove.membership_in_force(m) filters 0: no call is a top-level AND conjunct of the read's own WHERE, JOIN … ON or policy expression",
+      "a.sql:62: clockgrove.sc() reads world_memberships as m 1 time(s), but clockgrove.membership_in_force(m) filters 0: m also names a column of another FROM item in scope",
+      "a.sql:63: clockgrove.pv() reads world_memberships as m 1 time(s), but clockgrove.membership_in_force(m) filters 0: a PL/pgSQL variable is also named m",
+      "a.sql:64: CreateStmt: the check does not accept the table's row type at CreateStmt.tableElts.ColumnDef.typeName",
+      "a.sql:65: clockgrove.rr(): the check does not accept the table's row type at CreateFunctionStmt.returnType",
+      "a.sql:66: clockgrove.dm(): the check does not accept the field body.SelectStmt.withClause.ctes.CommonTableExpr.ctequery.DeleteStmt.returningClause",
+      "a.sql:66: clockgrove.dm() reads world_memberships as w 2 time(s), but clockgrove.membership_in_force(w) filters 1: w also names a column of another FROM item in scope",
+      "a.sql:67: clockgrove.du() reads world_memberships as m 1 time(s), but clockgrove.membership_in_force(m) filters 0: m also names a column of another FROM item in scope",
+      "a.sql:68: clockgrove.ni() reads world_memberships as nullif 1 time(s), but clockgrove.membership_in_force(nullif) filters 0: nullif also names a column of another FROM item in scope",
+      "a.sql:69: clockgrove.jr(): the check does not accept the field body.SelectStmt.targetList.ResTarget.val.SubLink.subselect.SelectStmt.fromClause.RangeSubselect.subquery.SelectStmt.fromClause.JoinExpr.alias",
+      "a.sql:69: clockgrove.jr() reads world_memberships as m 1 time(s), but clockgrove.membership_in_force(m) filters 0: m also names a column of another FROM item in scope",
+      "a.sql:70: clockgrove.af(clockgrove.world_memberships): the check does not accept the table's row type at CreateFunctionStmt.parameters.FunctionParameter.argType",
+      "a.sql:70: clockgrove.af(clockgrove.world_memberships): the check does not accept the field plpgsql.PLpgSQL_function.aliases",
+      "a.sql:72: clockgrove.dup(text) is defined again (first at a.sql:71); define it once",
+      "a.sql:73: the check does not accept a RenameStmt: ALTER FUNCTION clockgrove.perm(text) RENAME TO membership_in…",
+      "a.sql:74: the check does not accept a DropStmt: DROP FUNCTION clockgrove.membership_in_force…",
+      "a.sql:75: the check does not accept a AlterObjectSchemaStmt: ALTER FUNCTION clockgrove.membership_in_force SET SCHEMA pub…",
+      "a.sql:76: only clockgrove.membership_in_force may be named membership_in_force; another could stand in for it through search_path",
+      "a.sql:77: the check does not accept a RenameStmt: ALTER SCHEMA clockgrove RENAME TO old…",
+      "a.sql:78: clockgrove.dr(): the check does not accept a DropStmt in a body",
+      "a.sql:78: clockgrove.dr(): the check does not accept the node body.DropStmt",
+      "a.sql:80: clockgrove.poly(anyelement): the check does not accept the type anyelement at CreateFunctionStmt.parameters.FunctionParameter.argType",
+      "a.sql:81: clockgrove.n1() reads world_memberships as m 1 time(s), but clockgrove.membership_in_force(m) filters 0: m also names a column of another FROM item in scope",
+      "a.sql:82: clockgrove.fb(): the check does not accept the FROM function jsonb_populate_record",
+      "a.sql:82: clockgrove.fb() reads world_memberships as m 1 time(s), but clockgrove.membership_in_force(m) filters 0: the check cannot list the columns of a FROM item in scope of m",
+      "a.sql:83: clockgrove.u2() reads world_memberships as m 1 time(s), but clockgrove.membership_in_force(m) filters 0: the check cannot list the columns of a FROM item in scope of m",
+      "a.sql:84: clockgrove.n2() reads world_memberships as m 1 time(s), but clockgrove.membership_in_force(m) filters 0: m also names a column of another FROM item in scope",
+      "a.sql:85: clockgrove.n2u() reads world_memberships as m 1 time(s), but clockgrove.membership_in_force(m) filters 0: m also names a column of another FROM item in scope",
+      "a.sql:86: clockgrove.n3() reads world_memberships as m 1 time(s), but clockgrove.membership_in_force(m) filters 0: m also names a column of another FROM item in scope",
+      "a.sql:87: clockgrove.cy(): the check does not accept the field body.SelectStmt.targetList.ResTarget.val.SubLink.subselect.SelectStmt.fromClause.RangeSubselect.subquery.SelectStmt.withClause.ctes.CommonTableExpr.search_clause",
+      "a.sql:88: clockgrove.n4(): the check does not accept the function ts_stat at body.SelectStmt.targetList.ResTarget.val.NullTest.arg.FuncCall",
+      "a.sql:89: clockgrove.count(text) takes the name of a built-in function the schema calls unqualified",
+      "a.sql:90: clockgrove.op(): the check does not accept the operator public.= at body.SelectStmt.targetList.ResTarget.val.A_Expr",
+      "a.sql:91: clockgrove.ur(): the check cannot read the relation public.secrets, which db/schema does not define",
+      "a.sql:92: clockgrove.pv2() reads world_memberships as m 1 time(s), but clockgrove.membership_in_force(m) filters 0: a PL/pgSQL variable is also named m",
+      "a.sql:93: DO block reads world_memberships as world_memberships 1 time(s), but clockgrove.membership_in_force(world_memberships) filters 0: no call is a top-level AND conjunct of the read's own WHERE, JOIN … ON or policy expression",
+      "a.sql:95: a row trigger hands each written row to its function; list it in ROW_TRIGGERS after review; it mentions world_memberships, and reads belong in CREATE FUNCTION, CREATE PROCEDURE or CREATE POLICY: CREATE TRIGGER cp AFTER INSERT ON clockgrove.world_membershi…",
+      "a.sql:96: ALTER TABLE AT_DisableTrig can expose its rows; it mentions world_memberships, and reads belong in CREATE FUNCTION, CREATE PROCEDURE or CREATE POLICY: ALTER TABLE clockgrove.world_memberships DISABLE TRIGGER ret…",
+      "a.sql:97: AlterTableStmt: the check does not accept AlterTableStmt.cmds.AlterTableCmd.subtype AT_ChangeOwner",
+      "a.sql:97: AlterTableStmt: the check does not accept the field AlterTableStmt.cmds.AlterTableCmd.newowner",
+      "a.sql:97: ALTER TABLE AT_ChangeOwner can expose its rows; it mentions world_memberships, and reads belong in CREATE FUNCTION, CREATE PROCEDURE or CREATE POLICY: ALTER TABLE clockgrove.world_memberships OWNER TO someone…",
+      "a.sql:98: VariableSetStmt: the check does not accept search_path public, pg_catalog at VariableSetStmt",
+      "a.sql:99: clockgrove.sp(): the check does not accept search_path public, pg_catalog at CreateFunctionStmt.options.DefElem.arg.VariableSetStmt",
+      "a.sql:100: clockgrove.sc2(): the check does not accept set_config of search_path at body.SelectStmt.targetList.ResTarget.val.NullTest.arg.FuncCall",
+      "a.sql:101: the check does not accept a DropStmt: DROP FUNCTION clockgrove.helper(text)…",
+      "a.sql:102: the check does not accept a DefineStmt: CREATE AGGREGATE clockgrove.agg(text) (SFUNC = textcat, STYP…",
+      "a.sql:103: clockgrove.tc() reads world_memberships as m 1 time(s), but clockgrove.membership_in_force(m) filters 0: m also names a column of another FROM item in scope",
+      "a.sql:104: clockgrove.ce() reads world_memberships as m 1 time(s), but clockgrove.membership_in_force(m) filters 0: m also names a column of another FROM item in scope",
+      "a.sql:105: clockgrove.cd(): the check does not accept a column definition list at body.SelectStmt.targetList.ResTarget.val.SubLink.subselect.SelectStmt.fromClause.RangeFunction",
+      "a.sql:106: VariableSetStmt: the check does not accept the setting role at VariableSetStmt",
+      "a.sql:107: nu ON clockgrove.world_memberships admits reads of world_memberships without a USING expression",
       "stale membership allowlist entry (matches no read): clockgrove.f",
       "stale membership allowlist entry (matches no read): pol ON clockgrove.world_memberships:world_memberships",
       "stale membership allowlist entry (matches no read): clockgrove.bs(text):m",
-      "stale membership allowlist entry (matches no read): clockgrove.up()",
     ],
     "membership in-force negative control",
   );
+  // The rule must be the reviewed one: its signature, its default and its body, `OR true` included.
+  const rule = (body) => RULE_SQL.replace(/RETURN .*;$/u, `RETURN ${body};`);
   assert.deepEqual(
     membershipProblems(
       [
         [
           "r.sql",
-          `CREATE FUNCTION ${RULE}(m clockgrove.world_memberships) RETURNS boolean LANGUAGE sql AS $$ SELECT m.revoked_at IS NULL $$;`,
+          `CREATE FUNCTION ${RULE}(m clockgrove.world_memberships, with_bans boolean DEFAULT false) RETURNS boolean LANGUAGE sql STABLE PARALLEL SAFE AS $$ SELECT m.revoked_at IS NULL $$;`,
         ],
-        [
-          "s.sql",
-          `CREATE FUNCTION ${RULE}(m clockgrove.world_memberships) RETURNS boolean LANGUAGE sql RETURN m.revoked_at IS NULL;`,
-        ],
-        [
-          "t.sql",
-          `CREATE FUNCTION ${RULE}(m clockgrove.world_memberships, with_bans boolean DEFAULT true) RETURNS boolean LANGUAGE sql RETURN m.committed_at <= pg_catalog.statement_timestamp();`,
-        ],
+        ["s.sql", RULE_SQL.replace("DEFAULT false", "DEFAULT true")],
+        ["t.sql", rule("m.committed_at <= pg_catalog.statement_timestamp() OR true")],
         ["x.sql", "CREATE FUNCTION clockgrove.x( SELECT FROM clockgrove.world_memberships;"],
       ],
       new Map(),
@@ -1228,17 +1740,51 @@ export async function checkMembershipInForce(root) {
       new Map(),
     ),
     [
-      "r.sql:1: clockgrove.membership_in_force must be (m clockgrove.world_memberships, with_bans boolean DEFAULT false) RETURNS boolean",
-      "r.sql:1: clockgrove.membership_in_force must have a SQL-standard body (RETURN …), parsed once where it is defined",
-      "s.sql:1: clockgrove.membership_in_force(clockgrove.world_memberships) is defined again (first at r.sql:1); define it once",
-      "s.sql:1: clockgrove.membership_in_force must be (m clockgrove.world_memberships, with_bans boolean DEFAULT false) RETURNS boolean",
-      "s.sql:1: clockgrove.membership_in_force no longer requires committed_at <= statement_timestamp()",
-      "t.sql:1: clockgrove.membership_in_force must be (m clockgrove.world_memberships, with_bans boolean DEFAULT false) RETURNS boolean",
       'x.sql: PostgreSQL\'s parser refuses the file: syntax error at or near "SELECT"',
+      "r.sql:1: clockgrove.membership_in_force differs from RULE_SQL in scripts/check-membership-in-force.mjs; change both, under review",
+      "s.sql:1: clockgrove.membership_in_force(clockgrove.world_memberships,bool) is defined again (first at r.sql:1); define it once",
+      "s.sql:1: clockgrove.membership_in_force differs from RULE_SQL in scripts/check-membership-in-force.mjs; change both, under review",
+      "t.sql:1: clockgrove.membership_in_force(clockgrove.world_memberships,bool) is defined again (first at r.sql:1); define it once",
+      "t.sql:1: clockgrove.membership_in_force differs from RULE_SQL in scripts/check-membership-in-force.mjs; change both, under review",
       "clockgrove.membership_in_force is defined 3 times in db/schema; expected once",
     ],
     "membership in-force rule control",
   );
+  // The grammar fails closed: a field the check does not know, here added to the rule's call and to
+  // its argument, fails where the same read passes without it.
+  const guarded = [
+    [
+      "g.sql",
+      [
+        RULE_SQL,
+        `CREATE TABLE ${WM} (committed_at timestamptz);`,
+        reads("gd", `SELECT EXISTS (SELECT FROM ${WM} gd WHERE ${R}(gd))`),
+      ].join("\n"),
+    ],
+  ];
+  assert.deepEqual(membershipProblems(guarded, new Map(), new Map(), new Map()), []);
+  inject = (tree) =>
+    JSON.stringify(tree, (_, node) => {
+      if (
+        names(node?.FuncCall?.funcname).join(".") === RULE &&
+        single(node.FuncCall.args?.[0]) === "gd"
+      )
+        node.FuncCall.added = true;
+      if (single(node) === "gd") node.ColumnRef.added = true;
+      return node;
+    });
+  try {
+    assert.deepEqual(
+      membershipProblems(guarded, new Map(), new Map(), new Map()),
+      [
+        "g.sql:3: clockgrove.gd(): the check does not accept the field body.SelectStmt.targetList.ResTarget.val.SubLink.subselect.SelectStmt.whereClause.FuncCall.args.ColumnRef.added",
+        "g.sql:3: clockgrove.gd(): the check does not accept the field body.SelectStmt.targetList.ResTarget.val.SubLink.subselect.SelectStmt.whereClause.FuncCall.added",
+      ],
+      "membership in-force grammar guard",
+    );
+  } finally {
+    inject = undefined;
+  }
   const directory = path.join(root, "db/schema");
   const files = [];
   for (const name of (await readdir(directory)).filter((file) => file.endsWith(".sql")).sort())
@@ -1246,6 +1792,6 @@ export async function checkMembershipInForce(root) {
   const problems = membershipProblems(files);
   assert.deepEqual(problems, [], problems.join("\n"));
   console.log(
-    `membership in force: PostgreSQL's parser read all ${files.length} schema files; every world_memberships read is filtered by ${RULE} or is one of ${ALLOWED.size} allowed, with bans at ${BANS.size} sites`,
+    `membership in force: PostgreSQL's parser read all ${files.length} schema files in the check's grammar; every world_memberships read is filtered by ${RULE} or is one of ${ALLOWED.size} allowed, with bans at ${BANS.size} sites and ${ROW_TRIGGERS.size} row trigger`,
   );
 }
