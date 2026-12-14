@@ -1,5 +1,15 @@
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  access,
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
@@ -180,5 +190,39 @@ it("keeps recorded evidence bound to hashed rubric bytes during observer mutatio
     });
   } finally {
     await rm(directory, { recursive: true, force: true });
+  }
+});
+
+it("refuses a dirty declaration before the CLI binds its first result", async () => {
+  const root = path.resolve(import.meta.dirname, "../..");
+  const cwd = await mkdtemp(path.join(tmpdir(), "product-candidate-"));
+  try {
+    const gitDir = execFileSync("git", ["rev-parse", "--absolute-git-dir"], {
+      cwd: root,
+      encoding: "utf8",
+    }).trim();
+    await symlink(path.join(root, "node_modules"), path.join(cwd, "node_modules"), "junction");
+    for (const file of [
+      "scripts/eval-product.mjs",
+      "scripts/product-eval/report.mjs",
+      "tests/evals/product/report.schema.json",
+    ]) {
+      await mkdir(path.dirname(path.join(cwd, file)), { recursive: true });
+      await copyFile(path.join(root, file), path.join(cwd, file));
+    }
+    const rubric = "tests/evals/product/rubric.json";
+    await writeFile(path.join(cwd, rubric), `${await readFile(path.join(root, rubric), "utf8")}\n`);
+    const result = spawnSync(process.execPath, ["scripts/eval-product.mjs"], {
+      cwd,
+      env: { ...process.env, GIT_DIR: gitDir, GIT_WORK_TREE: cwd },
+      encoding: "utf8",
+    });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("rubric differs from the candidate commit");
+    await expect(access(path.join(cwd, ".qualification/product"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
   }
 });

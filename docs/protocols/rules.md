@@ -214,3 +214,16 @@ The pass retains the read report's incomplete operational status. Missing model-
 activation measurements never become zero or authorize operational controls. Physical violations
 remain outside even with a disabled control; no command is submitted for that control. The original
 caller-supplied analysis API remains read-only and cannot authorize interventions.
+
+## Physical rule replay
+
+The rule owner uses `clockgrove.rule_replay_positions`, a database-enforced projection, under
+its unchanged `public_scene` ceiling. The reader requires the exact world's system principal
+and tenant, world, timeline and partition scope. Every position exposes its sequence, event ID
+and kind. Only public physical kernel kinds expose payload and command metadata used by rule
+evaluation; other positions expose no payload, author or text. Contiguity includes these
+markers; a missing position still fails closed.
+
+This repairs a general engine defect: private entries formerly broke the rule owner's range
+read with `sequence-gap`, leaving rules unsettled. The public showcase authoring journey
+reproduced `503 world_catching_up` on the untouched base.

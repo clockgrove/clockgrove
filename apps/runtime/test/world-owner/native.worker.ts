@@ -85,6 +85,7 @@ import worker, {
   cancelWorldProvisioning,
   composeArtifactStore,
   composeRuntime,
+  composeWorldOwnerReader,
   type DurableObjectNamespace,
   type MessageBatch,
   type RuntimeEnvironment,
@@ -1760,8 +1761,23 @@ export default {
             url.searchParams.get("stage"),
           ),
         );
-      if (pathname === "/scene/rule-passes")
-        return Response.json(await space.rulePassesTest(url.searchParams.get("redeliver")));
+      if (pathname === "/scene/rule-passes") {
+        const passes = await space.rulePassesTest(url.searchParams.get("redeliver"));
+        // A world that skips its rule pass never moves a rule cursor, so it has no durable
+        // coverage to report: every pass it owes (none) has settled.
+        if (env.NATIVE_SKIP_RULE_PASS) return Response.json(passes);
+        const head = await withHyperdrivePostgreSqlClient(
+          env.HYPERDRIVE?.connectionString ?? "",
+          (client) =>
+            composeWorldOwnerReader(env, client).clockOwner(scope, undefined, {
+              executionEnabled: true,
+            }),
+        );
+        return Response.json({
+          settled:
+            head !== undefined && !head.previewStopped && head.unsettledRuleHead === undefined,
+        });
+      }
       if (pathname === "/scene/perception-passes")
         return Response.json(
           await space.perceptionPassesTest(url.searchParams.has("consolidation")),

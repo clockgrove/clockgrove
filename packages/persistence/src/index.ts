@@ -59,6 +59,7 @@ export * from "./postgres-preview-runs.js";
 export { refusePreviewPromotionCredentials } from "./postgres-promotion-credentials.js";
 export * from "./postgres-rule-firings.js";
 export * from "./postgres-rule-inspector.js";
+export * from "./postgres-rule-replay.js";
 export * from "./postgres-runs.js";
 export * from "./postgres-runtime-operations.js";
 export * from "./postgres-schedules.js";

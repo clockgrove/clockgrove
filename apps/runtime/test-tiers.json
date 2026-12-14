@@ -1435,5 +1435,21 @@
     "tier": 0,
     "seconds": 11.18,
     "claim": "Local showcase author and guide receive separate scoped grants, refuse each other\u2019s operations and leave owner/player authority unchanged."
+  },
+  "test/product-eval.journey.postgres.test.ts": {
+    "tier": 2,
+    "seconds": 26.43,
+    "claim": "Measures the ten scripted product journeys across the SDK and plain text with isolated local roles.",
+    "reason": "Qualification exercises three independent full showcase launches with PostgreSQL and native owners."
+  },
+  "test/product-authoring.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 10,
+    "claim": "Public SDK authoring admits and applies a scoped preview through native PostgreSQL owners, preserves live state and exact retry identity, and refuses other roles and spaces."
+  },
+  "test/rule-replay.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 10,
+    "claim": "Rule replay crosses private journal positions without their content and refuses real gaps and foreign principals"
   }
 }

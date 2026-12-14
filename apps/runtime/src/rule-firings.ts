@@ -1,10 +1,9 @@
 import {
   decodeCanonicalNode,
   encodeCanonicalNode,
-  JOURNAL_EVENT_REGISTRY,
-  JournalRangeReader,
   JournalRouteNotFoundError,
   nextContinuationCommandId,
+  type PhysicalReplayEvent,
   plainValue,
   type RuleFiringCommand,
   replayToSequence,
@@ -36,8 +35,8 @@ import {
   type PostgreSqlArtifactStore,
   PostgreSqlBranchTimelines,
   type PostgreSqlClient,
-  PostgreSqlJournalRangeSource,
   PostgreSqlRuleFiringStore,
+  PostgreSqlRuleReplayReader,
   PostgreSqlSnapshotStore,
   PostgreSqlWorldOwnerReader,
   PostgreSqlWorldProvisioningStore,
@@ -237,24 +236,25 @@ export async function recordCommittedRuleFirings(
   if (covered >= to && emptyChunk === undefined) return { continue: false };
 
   // The next command's events: the run of events after the cursor that share its command ID.
-  const events = new JournalRangeReader(
-    new PostgreSqlJournalRangeSource(client, authorization),
-    JOURNAL_EVENT_REGISTRY,
-  );
+  const events = new PostgreSqlRuleReplayReader(client, authorization, scope.worldId);
   const partition = { tenantId, timelineId, partitionId };
-  const command: Awaited<ReturnType<JournalRangeReader["readPartition"]>> = [];
+  const command: PhysicalReplayEvent[] = [];
   for (let from = covered + 1n; emptyChunk === undefined && from <= to; from += RULE_PASS_PAGE) {
     const end = from + RULE_PASS_PAGE - 1n < to ? from + RULE_PASS_PAGE - 1n : to;
     const page = await events.readPartition(partition, { from, to: end });
-    const commandId = command[0]?.commandId ?? page[0]?.commandId;
-    const run = page.findIndex((event) => event.commandId !== commandId);
+    const first = command[0] ?? page[0];
+    const run = page.findIndex((event) => event.commandId !== first?.commandId);
     command.push(...(run === -1 ? page : page.slice(0, run)));
     if (run !== -1 || page.length === 0) break;
   }
   const head = command[0];
   const commandId = emptyChunk?.nextCommandId ?? head?.commandId;
-  if (commandId === undefined) return { continue: false };
   const through = command.at(-1)?.partitionSequence ?? covered;
+  if (commandId === undefined) {
+    if (through === covered) return { continue: false };
+    const moved = await store.record(authorization, scope, cursor, through, carry, []);
+    return { continue: moved === "recorded" && through < to };
+  }
   if (held !== undefined && commandId !== held.nextCommandId) {
     if (command.some((event) => KERNEL_EVENT_TYPES.has(event.type)))
       throw new Error("a held rule group must be resumed by its continuation");
@@ -302,7 +302,7 @@ export async function recordCommittedRuleFirings(
   ];
   const packHash = installed?.contentHash ?? branch?.packHash;
   const kernelEvents = command
-    .filter((event) => KERNEL_EVENT_TYPES.has(event.type))
+    .filter((event) => event.payload !== undefined && KERNEL_EVENT_TYPES.has(event.type))
     .map((source) => ({
       source,
       event: plainValue(
@@ -340,7 +340,7 @@ export async function recordCommittedRuleFirings(
   const ruleEvents: readonly SourcedRuleEvent[] = kernelEvents.map(({ source, event }) => ({
     ...event,
     payload: { ...event.payload },
-    triggerCommandId: source.commandId,
+    triggerCommandId: source.commandId!,
     journalEventId: source.eventId,
   }));
   // Scheduled work can inherit depth at the time a rule made it due. Later groups in the same

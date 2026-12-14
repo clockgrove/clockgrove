@@ -2,7 +2,11 @@ import type { BrowserScope } from "@clockgrove/contracts";
 import type { ConversationParticipant } from "./conversations.js";
 
 export type ActivationReason =
-  | { readonly kind: "scheduled_intention"; readonly scheduleId: string }
+  | {
+      readonly kind: "scheduled_intention";
+      readonly scheduleId: string;
+      readonly promiseId?: string;
+    }
   | { readonly kind: "subscription"; readonly subscriptionId: string; readonly eventId: string }
   | { readonly kind: "perception"; readonly perceptionId: string }
   | { readonly kind: "threshold"; readonly conditionId: string }
@@ -22,6 +26,8 @@ export interface ActivationConfiguration {
   readonly nextWakeAt: number | null;
   readonly intervalMs: number | null;
   readonly eventType?: string;
+  /** An own pending commitment checked when this scheduled reminder is admitted. */
+  readonly promiseId?: string;
   /**
    * A threshold's need (issue 354): it matches only a crossing whose `need` is this one, such as
    * `hunger` for the actor's own hunger going urgent. Only a threshold may name one.

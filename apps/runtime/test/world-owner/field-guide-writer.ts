@@ -1,5 +1,5 @@
 import { openConsolidation, runConsolidation } from "@clockgrove/application";
-import { decodeConversationSession } from "@clockgrove/contracts";
+import { decodeConversationSession, decodeTalkReceipt } from "@clockgrove/contracts";
 import {
   createModelGateway,
   InMemoryModelBudget,
@@ -83,6 +83,7 @@ export async function shareFoodGuide(owner: NativeWorldOwner, documentId: string
   const elder = "fixture.companion",
     kit = "fixture.keeper";
   let seq = 0;
+  const disclosures: { mode: string | null; label: string | null }[] = [];
   const post = (route: string, body: object, credential: string) =>
     owner.request(`/v1/runtime/${route}`, { version: 1, ...owner.scope, ...body }, credential);
   const session = async (actorId: string, credential: string) =>
@@ -95,6 +96,8 @@ export async function shareFoodGuide(owner: NativeWorldOwner, documentId: string
     const text = `fixture:use ${capability} ${JSON.stringify(input)}`;
     const response = await post("talk", { sessionId, messageId, text }, credential);
     expect(response.status).toBe(200);
+    const { reply, session: conversation } = decodeTalkReceipt(response.body);
+    disclosures.push({ mode: reply.voiceMode, label: conversation.disclosure ?? null });
     const result = JSON.parse(
       await owner.sql(
         `SELECT json_build_object('status',s.status,'result',s.capability_evidence->'result')::text FROM clockgrove.run_steps s JOIN clockgrove.agent_runs r USING(tenant_id,run_id) WHERE r.input_message_id='${messageId}' AND s.kind='world_command_proposal'`,
@@ -120,7 +123,7 @@ export async function shareFoodGuide(owner: NativeWorldOwner, documentId: string
   });
   const revoke = () =>
     use(elderSession, "local-reader-session", "guide.revoke", { shareId: shared.shareId });
-  return { ...shared, revoke };
+  return { ...shared, revoke, disclosures };
 }
 
 export function scriptedGuideSummary(

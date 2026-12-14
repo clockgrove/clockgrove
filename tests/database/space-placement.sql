@@ -369,6 +369,12 @@ SET LOCAL ROLE clockgrove_runtime;
 SELECT pg_temp.fail(t.finding) FROM (VALUES ('M1', 'principal-sa', 'sc-session-sa-own', false),
     ('M1-member', 'principal-a2', 'sc-session-a2', true)) AS t (finding, principal, sid, reach)
  WHERE pg_temp.reach(t.principal, t.sid) IS DISTINCT FROM array_fill(t.reach, ARRAY[5]);
+-- M1-unavailable (issue 1294): the turn's retrieval tells principal-sa, now without any membership,
+-- that it is unavailable rather than answering "no matches"; principal-a2 still reads.
+SELECT pg_temp.fail(t.finding) FROM (VALUES ('M1-unavailable', 'principal-sa', 'sc-session-sa-own', 'unavailable'),
+    ('M1-readable', 'principal-a2', 'sc-session-a2', 'readable')) AS t (finding, principal, sid, access)
+ WHERE (SELECT clockgrove.actor_memory_access('tenant-a', t.sid) FROM pg_temp.act(t.principal))
+   IS DISTINCT FROM t.access;
 
 DO $$ BEGIN
   IF coalesce(current_setting('space.failed', true), '') <> '' THEN
