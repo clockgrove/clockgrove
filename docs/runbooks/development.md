@@ -33,7 +33,7 @@ Repository facts for contributors.
 
 - Rebuild stale launchers after moving or removing a worktree with
   `pnpm -r install --frozen-lockfile --ignore-scripts --force && pnpm exec biome --version`.
-  After integrating scratch worktrees, the coordinator runs this in the final source checkout before validation. Generated launchers are installation state, not source changes.
+  Rebuild after integration.
 - If an install script not approved under `allowBuilds` runs, stop and report it to the maintainer ([Dependency install scripts](#dependency-install-scripts)).
 - Isolate installs: shared `node_modules`/`.bin` retain deleted scratch paths (`MODULE_NOT_FOUND`).
 
