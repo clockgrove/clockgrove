@@ -2,7 +2,7 @@
 
 ## Policy
 
-Optional `policy.utility` requires `wellbeing` ([domain contract](../../domain/docs/utility.md)).
+Optional `policy.utility` requires `wellbeing` ([contract](../../domain/docs/utility.md)).
 
 | Field | Value |
 | --- | --- |
@@ -29,12 +29,12 @@ settled before calling. Neither state nor hashed, its entries use scripted field
 `attributedTo`, sorted by unique `ref` (prefix `learned:`), at most
 64 per actor. [Belief update](beliefs.md) builds it.
 
-**Effective entries.** For each actor at `decisionTime`, keep the highest 64 effective
-(`effectiveAt <= decisionTime`) scripted/learned entries by `value`, then lower `ref`.
+**Effective entries.** For each `actorId`, keep the highest 64 scripted/learned entries with
+`effectiveAt <= decisionTime`, ordered by `value`, then lower `ref`.
 
-**Attribution.** Only scripted beliefs may name another needs actor as `attributedTo`;
-self-attribution/non-ids refuse. Evidence counts unless that actor died before `effectiveAt`
-(equality counts); without lifecycle nobody dies.
+**Attribution.** Scripted beliefs permit another needs actor as `attributedTo`; memories,
+self-attribution and non-ids refuse. Evidence counts unless attribution's actor died before
+`effectiveAt`; equality counts. Without lifecycle state nobody dies.
 
 ## Candidates, features and score
 
@@ -42,7 +42,7 @@ self-attribution/non-ids refuse. Evidence counts unless that actor died before `
 `seek-water@1`, `seek-shelter@1`; scorer `clockgrove.routine-utility@1`): `stay`, then active
 food, water and shelter targets in ObjectId order.
 With `repertoire`, comfortable actors draw weighted rest/groom/play/investigate/den trips;
-discomfort/reflexes take priority. Dispatch draws choice then timing, normalizing by +2147483648.
+discomfort/reflexes win. Dispatch draws choice then timing, normalizing by +2147483648.
 Choice modulo eligible weights wins at `bestSeek+1`; deadline is duration plus timing modulo
 `(timingJitterMs+1)` (needs: interval). Overflow: `precondition-failed` at `schedules[i].dueAt`.
 Rest/groom/play stop walks.
@@ -51,7 +51,7 @@ Destinations rank Personality favourites minus aversions, then capped belief con
 Return ties use ObjectId; investigate/leave draws. Sight or effective cognition is required;
 candidates record `perceived`, `remembered`, `expectation`, evidence refs.
 Scoring caches destination plans; trial/material calls remain independent.
-Routine arrivals never eat. Counterfactuals restore captured streams.
+Routine arrivals never eat; counterfactuals restore captured streams.
 
 `utility.familySafety` uses canonical lifecycle stages/parent links for living dependents and
 active living parents in the same space/frame. Positions at decision time trigger rendezvous
@@ -59,16 +59,17 @@ when a parent exceeds `maxParentDistance`, or rain reaches `rainIntensityAtLeast
 lacks effective intrinsic/occupied-shelter protection. Rain protection needs no living parent;
 occupancy follows needs integration.
 Safety overrides needs/reflexes/discretionary routines with `return-den` to the shared refuge,
-resting only at its exact anchor. Safety and discretionary returns complete only there while
+resting at its exact anchor. Safety and discretionary returns complete only there while
 suitable, even after separation clears; arrival occupies refuge. Other returns/`seek-shelter`
 complete under target cover. The refuge must be active, stationary, protective, reachable and in
 the same space/frame; otherwise retain the original selection.
-Overrides preserve choice/timing draws and recheck after normal interval plus jitter.
-No added state/schedules/actions.
+Overrides preserve choice/timing draws and recheck after normal interval plus timing jitter.
+No state, schedule kind or action vocabulary changes.
 
-Comfortable `stay` residents investigate confrontation-memory `residentTo` destinations
-(active/non-actor/shelterless/same-frame), returning when displaced; needs/reflexes/repertoire/family-safety
-win. Latest-effective-memory-time/ref ordering; memory-citing traces. Bounded cognition/movement; job/record-free.
+Comfortable residents otherwise choosing `stay` investigate remembered confrontation `residentTo`
+places (active non-actors without shelter, same frame), returning if displaced.
+Needs/reflexes/repertoire/family-safety retain priority. Rank destinations by latest effective memory
+time, then ref; traces cite it. Existing bounded cognition/movement apply; no new job/record.
 
 Features (bigints):
 
