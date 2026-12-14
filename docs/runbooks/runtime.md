@@ -205,16 +205,17 @@ its kind, enqueue order and time, deadline and start time, plus:
 
 Mailbox order is admission order only; PostgreSQL assigns canonical order at commit.
 
-- **Depth.** A client request that would exceed `maxDepth` (active included) is refused 503
-  `owner_mailbox_full`.
+- **Depth.** A client request beyond `maxDepth` client entries (active included) is refused 503
+  `owner_mailbox_full`, as `admission` shows; `depth` counts all.
 - **Deadline.** A client request still waiting after `requestDeadlineMs` is dropped with 503
   `owner_mailbox_expired` (no kernel call, no write). One already running answers 503
   `owner_mailbox_timeout` but runs on and may commit; its exact retry returns the stored receipt. If it
   then fails, the owner logs `world_owner_failed`.
 - **Cancellation.** Only the deadline drop cancels. A started entry runs to its journal outcome, and a
   disconnecting caller does not stop it. No settled entry strands its successors.
-- **Clock work** (alarm, reconciliation, catch-up) is admitted at any depth with no deadline. It
-  counts toward depth.
+- **Clock work** has no deadline and takes no client slot: a 503 from the engine's clock is
+  false back-pressure. A request joins a waiting entry of its kind and target: at most one alarm,
+  reconciliation per scope, and catch-up prepare and step per run wait.
 - **Retry hint.** Every mailbox answer carries `Retry-After` and `retryAfterSeconds`.
 - **State.** Depth, oldest age, active entry and admission state (`open` or `full`) live in memory
   (`mailboxState()`), never persisted; a replaced owner starts empty. Wait and service time are the
