@@ -52,9 +52,10 @@ export async function durableNorthStarFaults(
       "CREATE FUNCTION clockgrove.north_star_disconnect() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN PERFORM pg_terminate_backend(pg_backend_pid()); RETURN NEW; END $$; CREATE TRIGGER north_star_disconnect BEFORE UPDATE ON clockgrove.partition_states FOR EACH ROW EXECUTE FUNCTION clockgrove.north_star_disconnect()",
     );
     try {
+      // The writer's session ended (57P01): an outage, retried with the same bytes.
       expect(await owner.submit(interrupted)).toEqual({
-        status: 500,
-        body: { error: "world_command_failed" },
+        status: 503,
+        body: { error: "database_unavailable" },
       });
       expect(await durable()).toBe(before);
       expect(

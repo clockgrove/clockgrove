@@ -164,8 +164,9 @@ Local worlds and tests use the built-in test issuer ([development runbook](devel
 decimal-string routing and authority epochs, and `command: encodeCanonicalNode(CommandEnvelope)`.
 The canonical-node `WorldCommandResult` answers 200 committed, 409 kernel refusal, 403 authorization
 refusal, 401 authentication refusal. `durable_state_corrupt` means stored state failed verification;
-`world_command_failed` and `owner_unavailable` are server or configuration failures. The
-[world-commands protocol](../protocols/runtime-world-commands.md) has the full boundary.
+`world_command_failed` and `owner_unavailable` are server or configuration failures,
+`database_unavailable` a PostgreSQL outage. See the
+[world-commands protocol](../protocols/runtime-world-commands.md).
 
 | Action | Grant |
 | --- | --- |
@@ -899,8 +900,8 @@ PostgreSQL too, authentication refuses 401 first (`hyperdrive.postgres.test.ts`)
 
 | Case | During the outage | After |
 | --- | --- | --- |
-| Command before commit | 500 `world_command_failed`, nothing written; retries fail the same | the exact retry commits once |
-| Command after commit, before response | 500 `world_command_failed` | the exact retry returns the stored receipt |
+| Command before commit | 503 `database_unavailable`, also on retry; nothing written | the exact retry commits once |
+| Command after commit, before response | 503 `database_unavailable` | the exact retry returns the stored receipt |
 | Recovery alarm | fails | completes and reconciles |
 | Inspector request | 503 `inspector_unavailable`, no audit row | served and audited once |
 | Alarm and catch-up step | refused, no canonical change | the alarm resumes; the cron reconciler restarts the exhausted Workflow; state, events and dispatches match an uninterrupted run |

@@ -635,6 +635,7 @@ const CODE_OUTCOMES: Readonly<Record<RuntimeResponseCode, RuntimeLogOutcome>> = 
   purchase_not_granted: "refused",
   world_catching_up: "unavailable",
   owner_unavailable: "unavailable",
+  database_unavailable: "unavailable",
   owner_mailbox_full: "unavailable",
   owner_mailbox_expired: "unavailable",
   owner_mailbox_timeout: "unavailable",
@@ -1743,8 +1744,13 @@ export class RuntimeWorker {
     if (error instanceof WorldOwnerUnavailableError)
       return failure(note, error, "owner_unavailable", 503);
     // The cause stays in the server log; the response names only the stable code. A relayed
-    // owner failure was logged by the owner that caught it.
-    const response = failure(note, error, "world_command_failed", 500);
+    // owner failure was logged by the owner that caught it. PostgreSQL unreachable, here or in the
+    // owner (its class crosses the relay), is an outage, not a failure of the command: retry the
+    // same accepted bytes later, as for `owner_unavailable`.
+    const response =
+      runtimeFailureClass(error) === "database_unavailable"
+        ? failure(note, error, "database_unavailable", 503)
+        : failure(note, error, "world_command_failed", 500);
     if (!(error instanceof WorldOwnerFailedError))
       this.logger.log(
         runtimeLogRecord(

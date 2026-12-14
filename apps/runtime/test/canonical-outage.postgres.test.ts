@@ -55,7 +55,8 @@ const hold = (name: string, seconds: number) =>
  */
 const OUTAGE = `ALTER ROLE clockgrove_runtime CONNECTION LIMIT 0; SELECT count(pg_terminate_backend(pid)) ${RUNTIME}`;
 const RESTORE = "ALTER ROLE clockgrove_runtime CONNECTION LIMIT -1";
-const FAILED = { status: 500, body: { error: "world_command_failed" } };
+/** A command while PostgreSQL is away: retryable, whatever its commit outcome. */
+const UNAVAILABLE = { status: 503, body: { error: "database_unavailable" } };
 const OPEN = "SELECT count(*) FROM clockgrove.partition_states WHERE catch_up_run_id IS NOT NULL";
 /** What the world committed: its state hash, semantic events, trusted receipts and dispatch intents. */
 const SEMANTIC =
@@ -136,8 +137,8 @@ describe("canonical-database outage (Wave 3 §17)", () => {
         await sql(hold("outage_before", 8));
         const pending = owner.submit(before);
         const unchanged = await outage(owner);
-        expect(await pending).toEqual(FAILED);
-        expect(await owner.submit(before)).toEqual(FAILED);
+        expect(await pending).toEqual(UNAVAILABLE);
+        expect(await owner.submit(before)).toEqual(UNAVAILABLE);
         expect(await owner.durable()).toBe(unchanged);
         expect(await commandCounts(sql, before.commandId)).toBe("0|0|0");
         await recoverByAlarm();
@@ -172,9 +173,9 @@ describe("canonical-database outage (Wave 3 §17)", () => {
             await locked;
           }),
         );
-        expect(await response).toEqual(FAILED);
+        expect(await response).toEqual(UNAVAILABLE);
         const committed = await owner.durable();
-        expect(await owner.submit(after)).toEqual(FAILED);
+        expect(await owner.submit(after)).toEqual(UNAVAILABLE);
         // Inspection while PostgreSQL is away: no view, no audit row (runtime.md, causal-chain inspector).
         const chain = () =>
           owner.request("/v1/runtime/causal-chain", {
