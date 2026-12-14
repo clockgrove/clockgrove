@@ -1,8 +1,7 @@
-import type { RuntimeAuthorizationContext } from "@clockgrove/application";
+import { decodeCanonicalNode, type RuntimeAuthorizationContext } from "@clockgrove/application";
 import {
   type DeliveryRequested,
   decodeBrowserScope,
-  decodeCanonicalNode,
   decodeConversationSession,
   decodeOpaqueId,
   decodeTalkReceipt,
@@ -181,6 +180,16 @@ it("reserves before governed delivery, preserves private provenance and isolates
         "SELECT count(*) FROM clockgrove.delivery_sink_receipts WHERE dedupe_key='live'",
       ),
     ).toBe("1");
+    await expect(
+      owner.withSqlClient((client) =>
+        withClientTransaction(client, { authorization }, () =>
+          client.query(
+            `UPDATE clockgrove.deliveries SET retry_count=retry_count+1,last_retry_at=now(),
+         status='rejected',receipt=jsonb_set(receipt,'{status}','"rejected"') WHERE dedupe_key='live'`,
+          ),
+        ),
+      ),
+    ).rejects.toThrow("retry evidence cannot change delivery decision");
     await expect(send({ ...live, reason: { kind: "goal", id: "changed" } })).rejects.toMatchObject({
       code: "delivery_key_reused",
     });

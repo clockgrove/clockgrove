@@ -205,7 +205,8 @@ CREATE FUNCTION clockgrove.guard_delivery_record() RETURNS trigger
     LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'clockgrove'
     AS $$ DECLARE units bigint; BEGIN
-  IF TG_OP='UPDATE' AND (NEW.retry_count,NEW.last_retry_at) IS DISTINCT FROM (OLD.retry_count,OLD.last_retry_at) THEN
+  IF TG_OP='UPDATE' AND (NEW.retry_count,NEW.last_retry_at) IS DISTINCT FROM (OLD.retry_count,OLD.last_retry_at)
+    OR TG_OP='UPDATE' AND NEW.retry_count=9007199254740991 AND NEW IS NOT DISTINCT FROM OLD THEN
     IF (to_jsonb(NEW)-'retry_count'-'last_retry_at') IS DISTINCT FROM (to_jsonb(OLD)-'retry_count'-'last_retry_at')
       OR NEW.retry_count<>LEAST(OLD.retry_count+1,9007199254740991)
       OR NEW.last_retry_at IS NULL THEN

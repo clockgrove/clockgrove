@@ -156,4 +156,4 @@ otherwise it settles `promise_not_pending` without contact. Admitted identity is
 Requests use reason `promise` with that ID, or `subscription` with the triggering event ID.
 Activation dedupe, reservations and authorization still apply, including delayed resumption.
 The causal inspector returns at most 64 matching operational delivery receipts (the activation
-journal page bound), under existing inspection authorization, conversation privacy and recipient RLS.
+journal page bound), under inspection authorization, conversation privacy and recipient RLS.
