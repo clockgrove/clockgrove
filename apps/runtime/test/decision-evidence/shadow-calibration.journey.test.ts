@@ -1,9 +1,12 @@
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
+import { moderationShadowPolicy } from "../../src/moderation-shadow.js";
+import { wakeTriagePolicy } from "../../src/wake-triage.js";
 
 const root = fileURLToPath(new URL("../../../../", import.meta.url));
 const rec = (
@@ -105,6 +108,58 @@ it("calibrates confidence cuts from logged shadow records through the offline co
     // Three wrong answers between 6500 and 9000 meet the minimum evidence of three.
     expect(moderation.recommendation).toEqual({ cut: 9000, basis: "measured", flipped: 3 });
     expect(moderation.cuts.map((row: { agreement: number }) => row.agreement)).toEqual([0.5, 1]);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}, 120_000);
+
+it("sets the runtime cuts the committed fixture shadow data recommends", async () => {
+  const data = "docs/protocols/shadow-calibration-data.json";
+  // The owner's live run on the engine fixtures (issue 732), committed byte for byte.
+  expect(
+    createHash("sha256")
+      .update(await readFile(path.join(root, data)))
+      .digest("hex"),
+  ).toBe("dec8369f683f0e15f18743a313e6df3c8e63a6d9a613743f7cccee818eb26a70");
+  const directory = await mkdtemp(path.join(tmpdir(), "shadow-calibration-"));
+  try {
+    const output = path.join(directory, "calibration.json");
+    const result = spawnSync(
+      process.execPath,
+      ["scripts/shadow-calibration.mjs", "--input", data, "--output", output],
+      { cwd: root, encoding: "utf8", timeout: 60_000 },
+    );
+    expect(result.status, result.stderr).toBe(0);
+    const { calibration } = JSON.parse(await readFile(output, "utf8"));
+    const point = (name: string) =>
+      calibration.points.find((entry: { point: string }) => entry.point === name);
+    const wake = point("wake-triage");
+    const moderation = point("moderation-shadow");
+    const utility = point("utility");
+    expect([wake.records, moderation.records, utility.records]).toEqual([40, 253, 26]);
+    // 6000 agrees as well as 6500 but no answered record lies between them: 6500 stands.
+    expect(wake.recommendation).toEqual({
+      cut: 6500,
+      basis: "change-not-backed",
+      candidate: 6000,
+      flipped: 0,
+    });
+    expect(moderation.recommendation).toEqual({ cut: 6500, basis: "measured", flipped: 0 });
+    // scripts/decision-shadow-runner.mjs UTILITY_CONFIDENCE_THRESHOLD, raised from 0 on 12 records.
+    expect(utility.currentCut).toBe(5500);
+    expect(utility.recommendation).toEqual({ cut: 5500, basis: "measured", flipped: 0 });
+    // Recurring signatures stay listed at every cut, whatever their label.
+    expect(wake.signatures.recurring.map((entry: { count: number }) => entry.count)).toEqual([
+      15, 8, 8, 8,
+    ]);
+    expect(utility.signatures.recurring.map((entry: { count: number }) => entry.count)).toEqual([
+      4, 2, 2, 2, 2,
+    ]);
+    // The runtime defaults are the recommended cuts.
+    expect(wakeTriagePolicy("{}")?.confidenceThreshold).toBe(wake.recommendation.cut);
+    expect(
+      moderationShadowPolicy(JSON.stringify({ modelAlias: "a", model: "m" }))?.confidenceThreshold,
+    ).toBe(moderation.recommendation.cut);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

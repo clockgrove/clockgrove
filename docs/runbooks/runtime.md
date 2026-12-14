@@ -989,7 +989,9 @@ these defaults:
 }
 ```
 
-- 65% confidence; $0.10 per world per day, $0.001 reserved per opportunity (at most 100 a day).
+- 65% confidence, [calibrated](../protocols/shadow-calibration.md); re-run:
+  `node scripts/shadow-calibration.mjs --input docs/protocols/shadow-calibration-data.json --output <new.json>`.
+- $0.10 per world per day, $0.001 reserved per opportunity (at most 100 a day).
   Reservations stay spent whatever the measured cost.
 - All actors of a world timeline share the budget. The day is the runtime clock's calendar day in
   `dailyBudgetZone` (IANA, default `"UTC"`), whatever the pack's day length.
@@ -1006,8 +1008,8 @@ node scripts/wake-triage-report.mjs --output "$TMPDIR/wake-triage-fixture.json"
 ```
 
 It runs disposable PostgreSQL and the native actor runtime for one simulated day and sends seven
-probes: a direct message and one each of perception, scheduled intention, subscription, threshold,
-heartbeat and tool-completed wake. The output must not exist; it is written with private permissions.
+probes: a direct message and perception, scheduled intention, subscription, threshold, heartbeat
+and tool-completed wakes. The output must not exist and is written privately.
 By default it uses `ScriptedDecider` (`measurement: "scripted"`) and forwards no key. For an external
 world, run the pinned checkout's script with `--pack "$PWD/worlds/sample"` (absolute). `--live`
 forwards `VERCEL_AI_GATEWAY_API_KEY` (at most seven full turns plus triage, ten minutes); without a key it
@@ -1054,8 +1056,8 @@ issue 76.
 Run from a Clockgrove checkout pinned to a full commit with frozen dependencies. The pack may live
 elsewhere; paths resolve from the working directory
 ([external pinned checkout](../../packages/simulator/docs/conformance.md#external-worlds-from-a-pinned-checkout)).
-The command runs the pure simulation for the span, verifies replay without a model, then asks the
-decision alias beside utility. It never changes a running world. The report's fields are in the
+It simulates the span, verifies replay without a model, then asks the decision alias beside
+utility, never changing a running world. The report's fields are in the
 [decision shadow contract](../protocols/decision-shadow.md).
 
 Alias file (a credential reference, never a value):
@@ -1080,8 +1082,9 @@ flags.
 | `--cohort-margin <gap>` | classify within/outside margin by this instead of the pack's `policy.utility.ambiguity` (version 2: `maxMarginBp`). `cohortMargin.source` is `pack`, `operator` or `none`. |
 | `--models-off` | no provider calls, no accuracy |
 | `--reference-pack` | a compatible fixture copy for the reference cases |
+| `--confidence-threshold` | the operator point's cut; default 5500, [calibrated](../protocols/shadow-calibration.md#re-run) |
 
-Alias options follow `decisionAlias` (token prices, byte bound, timeout, per-call ceiling). The model
+Alias options follow `decisionAlias`. The model
 sees features with units and ranges, never scores or ranking. Skipped decisions are counted in
 `utilityAgreement.skipped` by reason. `utilityAgreement` is never accuracy; `reference.accuracy` scores
 three labelled cases built with the native scorer, one of which disagrees with utility's tie-break.
@@ -1123,7 +1126,8 @@ Bind `MODERATION_SHADOW_CONFIG`; supply `VERCEL_AI_GATEWAY_API_KEY` separately:
 }
 ```
 
-`modelAlias` and `model` are required; the rest are defaults. Omit the policy to disable. Failure,
+`modelAlias` and `model` are required; the rest are defaults, 6500
+[calibrated](../protocols/shadow-calibration.md#re-run). Omit the policy to disable. Failure,
 abstention or low confidence change nothing, and even a confident `block` never blocks a message.
 
 **Local report.**
@@ -1140,8 +1144,8 @@ minutes). For an external world pass `--pack` with an absolute path. For real mo
 replies stay scripted. Without a key it records `measurement: "model-unavailable"`.
 
 **Persistent worlds.** POST `/v1/runtime/activations/moderation-report` with the triage report's
-body. It needs the world-command grant, the `conversation` category and session participation, and
-covers only that principal's messages to the actor.
+body. It needs the world-command grant, the `conversation` category and session participation,
+covering only that principal's messages.
 
 - `message.moderationShadow` holds each judgement; the `ModerationShadowRecorded` event holds only a
   SHA-256 commitment.

@@ -302,7 +302,7 @@
   "test/decision-evidence/shadow-calibration.journey.test.ts": {
     "tier": 0,
     "seconds": 1.2,
-    "claim": "Reports per-cut agreement, statuses, latency and cost from logged shadow records, moving a cut only on enough evidence and listing recurring signatures"
+    "claim": "Reports per-cut agreement, statuses, latency and cost from logged shadow records, moving a cut only on enough evidence and listing recurring signatures; the committed fixture shadow data recommends the runtime's configured cuts"
   },
   "test/decision-evidence/shadow.postgres.test.ts": {
     "tier": 0,

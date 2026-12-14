@@ -161,7 +161,18 @@ function reportedMargin(margin) {
     : { margin: null, marginBp: margin.maxMarginBp };
 }
 
-export function declarations(simulation, alias, margins, maxCalls, spend) {
+// Calibrated utility decision-point cut (issue 732, docs/protocols/shadow-calibration.md). A pack's
+// own decision points keep their own.
+export const UTILITY_CONFIDENCE_THRESHOLD = 5500;
+
+export function declarations(
+  simulation,
+  alias,
+  margins,
+  maxCalls,
+  spend,
+  confidenceThreshold = UTILITY_CONFIDENCE_THRESHOLD,
+) {
   const utility = simulation.pack.behaviorPolicy?.utility;
   if (utility === undefined) throw new Error("World needs a utility policy");
   const raw = (value) => (typeof value === "bigint" ? value : null);
@@ -181,7 +192,7 @@ export function declarations(simulation, alias, margins, maxCalls, spend) {
         ),
       ),
     ].sort(),
-    confidenceThreshold: 0,
+    confidenceThreshold,
     fallback: "utility-top-pick",
   };
   return {
@@ -322,6 +333,9 @@ export async function runShadowDay(config, adapter) {
       throw new Error(`${name} must be a nonnegative integer`);
   if (!Number.isSafeInteger(config.spendMicrousd) || config.spendMicrousd < 0)
     throw new Error("spend-microusd must be a nonnegative safe integer");
+  const threshold = config.confidenceThreshold ?? UTILITY_CONFIDENCE_THRESHOLD;
+  if (!Number.isSafeInteger(threshold) || threshold < 0 || threshold > 10000)
+    throw new Error("confidence-threshold must be an integer from 0 to 10000");
   if (typeof config.alias?.alias !== "string" || typeof config.alias?.model !== "string")
     throw new Error("alias configuration needs alias and model");
   const alias = decisionAlias(config.alias);
@@ -394,7 +408,14 @@ export async function runShadowDay(config, adapter) {
     config.margin === undefined ? undefined : BigInt(config.margin),
     config.cohortMargin === undefined ? undefined : BigInt(config.cohortMargin),
   );
-  const declared = declarations(simulation, alias, margins, maxCalls, config.spendMicrousd);
+  const declared = declarations(
+    simulation,
+    alias,
+    margins,
+    maxCalls,
+    config.spendMicrousd,
+    threshold,
+  );
   // Judge reference cases first, so a day with many observations cannot starve calibration.
   const labelled = [];
   for (const entry of reference) {
@@ -411,7 +432,7 @@ export async function runShadowDay(config, adapter) {
               candidates: "kernel-valid",
               signatureScope: "actor",
               marginBuckets: { noneMax: 0n, smallMax: 2n },
-              confidenceThreshold: 0,
+              confidenceThreshold: threshold,
               budget: { maxCalls, maxMicrousd: config.spendMicrousd },
               fallback: "utility-top-pick",
               id: `reference.${entry.id}`,

@@ -11,9 +11,10 @@ import { parseArgs } from "node:util";
 // scripted by default or through Vercel AI Gateway with --live. A live output is a valid --input.
 const usage =
   "Usage: node scripts/shadow-calibration.mjs --output <new.json> [--input <data.json> | --live] [--max-usd 3] [--candidate-cuts 5000,5500,...] [--min-evidence 5] [--tolerance 0.02]";
-// Runtime defaults: apps/runtime/src/wake-triage.ts:57 and apps/runtime/src/moderation-shadow.ts:42;
-// the fixture's utility decision points use 0.
-const CURRENT_CUTS = { "wake-triage": 6500, "moderation-shadow": 6500, utility: 0 };
+// Calibrated cuts (docs/protocols/shadow-calibration.md): the runtime defaults in
+// apps/runtime/src/wake-triage.ts and apps/runtime/src/moderation-shadow.ts, and
+// UTILITY_CONFIDENCE_THRESHOLD in scripts/decision-shadow-runner.mjs.
+const CURRENT_CUTS = { "wake-triage": 6500, "moderation-shadow": 6500, utility: 5500 };
 // Decision: each model's utility run gets a fixed $0.25 of the cap (250 calls at the $0.001
 // per-call ceiling); wake triage and moderation share what remains.
 const UTILITY_SHARE_MICROUSD = 250_000;
@@ -277,6 +278,8 @@ async function collect(live, key) {
         // for a cut and recurring signatures, at most 26 calls with the three reference cases.
         spanMs: "604800000",
         spendMicrousd: UTILITY_SHARE_MICROUSD,
+        // Collected at threshold 0, as wake triage and moderation: every cut is re-derived later.
+        confidenceThreshold: 0,
       },
       // Scripted smoke path: an empty script fails every utility call, recorded as failed.
       live ? new AiSdkDecisionAdapter(() => key) : new ScriptedDecider({}),

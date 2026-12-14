@@ -50,9 +50,9 @@ decisions and returns `DecisionShadowRecord`s without writing the world.
    | `failed` | Gateway failure or unknown label |
    | `over-budget` (`shared-budget`) | Decider returned `budget_exceeded` before calling the provider, consuming no point budget |
 
-   Every outcome but `picked` falls back to the utility choice, already taken.
+   Every outcome but `picked` keeps the utility choice.
 
-With no decider (models off) it returns nothing.
+Without a decider (models off) it returns nothing.
 
 `decisionShadowSkips({subjects, declarations})` lists each decision steps 1 and 2 skipped, with
 reason `not-utility-tier`, `single-candidate`, `no-ambiguity-condition`, `out-of-point-scope` or
@@ -71,7 +71,7 @@ reason `not-utility-tier`, `single-candidate`, `no-ambiguity-condition`, `out-of
 | `utilityMargin` | Top-two gap, `maxMargin` (null without a bound), `withinDeclaredMargin` |
 | `shadow` | `status`, `choice`, `confidenceBp`, `detail` |
 | Model | Alias, threshold, `model`, `latencyMs`, `costMicrousd` (null when unknown) |
-| `llm` | `{status: "not-run"}`: the slot for an LLM planning request's choice |
+| `llm` | `{status: "not-run"}`, reserved for an LLM planning choice |
 
 The `signature` (tag `clockgrove-decision-signature-v3`) hashes:
 
@@ -82,8 +82,8 @@ The `signature` (tag `clockgrove-decision-signature-v3`) hashes:
   `marginBucket`;
 - the band of each actor-level feature: the quarter (`0` to `3`) of its range, or `yes`/`no`.
 
-Scores, features, label, confidence, latency and cost stay out of the hash. A repeat signature is a
-recurring kind of situation, not an exact match.
+Scores, features, label, confidence, latency and cost stay out of the hash: a repeat signature is a
+recurring situation, not an exact match.
 
 ## Journal
 
@@ -121,7 +121,12 @@ never reach the model.
   scripted decider, including a cohort margin between two real gaps.
 - `packages/simulator/test/decision-shadow.journey.test.ts`: the offline command on the fixture pack.
 
-A real-model run is a maintainer step.
+## Calibrated cuts
+
+From [logged fixture data](shadow-calibration.md) (issue 732): wake triage and moderation
+shadow 6500 bp, utility decision points 5500. Re-run:
+`node scripts/shadow-calibration.mjs --input docs/protocols/shadow-calibration-data.json --output <new.json>`;
+`--live` collects anew.
 
 ## Belief checks
 
