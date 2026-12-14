@@ -28,6 +28,7 @@ import type {
 import type {
   BreakerTransition,
   ModelAccountingSink,
+  ModelAttribution,
   ModelBudgetPort,
   ModelCallRecord,
   ModelFailureCode,
@@ -50,9 +51,20 @@ export interface ModelGatewayOptions {
   /** Decision aliases and the adapters that serve them; absent, `decide` refuses its alias. */
   readonly decisionAliases?: readonly DecisionAliasDefinition[];
   readonly decisionAdapters?: Readonly<Partial<Record<ProviderKind, DecisionAdapter>>>;
+  /**
+   * The pseudonymous identifier vendors receive for a principal's calls (issue 270): the
+   * composition root supplies a stable keyed HMAC of the principal, never the principal ID itself.
+   * Resolved once per call that names a principal; a throw is a composition fault and propagates.
+   */
+  readonly safetyIdentifier?: (
+    attribution: ModelAttribution,
+  ) => string | undefined | Promise<string | undefined>;
 }
 
-/** Route outcomes after which the next route of the alias is tried. */
+/**
+ * Route outcomes after which the next route of the alias is tried. A provider block (`refused`) is
+ * never routed around (issue 270).
+ */
 const FALLBACK_ON = new Set<RouteAttemptOutcome>([
   "skipped_breaker_open",
   "credential_missing",
@@ -106,10 +118,19 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
       throw new Error(`no decision adapter for model provider: ${alias.route.provider}`);
   }
 
+  async function safetyIdentifierOf(attribution: ModelAttribution): Promise<string | undefined> {
+    if (options.safetyIdentifier === undefined) return undefined;
+    if (typeof attribution.principalId !== "string" || attribution.principalId === "")
+      return undefined;
+    const identifier = await options.safetyIdentifier(attribution);
+    return identifier === "" ? undefined : identifier;
+  }
+
   async function decide(request: DecisionRequest, outer?: AbortSignal): Promise<DecisionOutcome> {
     const alias = decisionAliases.get(request.alias);
     if (alias === undefined) throw new Error(`unknown decision alias: ${request.alias}`);
     const { route } = alias;
+    const safetyIdentifier = await safetyIdentifierOf(request.attribution);
     const started = now();
     const requestSha256 = await sha256(
       JSON.stringify([
@@ -193,6 +214,7 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
           state: request.state,
           question: request.question,
           ...(request.questions === undefined ? {} : { questions: request.questions }),
+          ...(safetyIdentifier === undefined ? {} : { safetyIdentifier }),
           signal: controller.signal,
         }),
         alias.timeoutMs,
@@ -293,6 +315,7 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
   ): Promise<ModelOutcome<T>> {
     const alias = aliases.get(request.alias);
     if (alias === undefined) throw new Error(`unknown model alias: ${request.alias}`);
+    const safetyIdentifier = await safetyIdentifierOf(request.attribution);
     const jsonSchema =
       structured === undefined
         ? undefined
@@ -373,7 +396,15 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
           break;
         }
       }
-      const result = await attemptRoute(alias, route, request, signal, onText, jsonSchema);
+      const result = await attemptRoute(
+        alias,
+        route,
+        request,
+        signal,
+        onText,
+        jsonSchema,
+        safetyIdentifier,
+      );
       results.push(result);
       if (!fallsBack(result.attempt)) break;
     }
@@ -432,6 +463,7 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
     outer: AbortSignal | undefined,
     onText: ((delta: string) => void) | undefined,
     jsonSchema: Readonly<Record<string, unknown>> | undefined,
+    safetyIdentifier: string | undefined,
   ): Promise<RouteResult> {
     const started = now();
     const routeBreaker = breaker(route);
@@ -481,6 +513,7 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
       messages: request.messages,
       maxOutputTokens: alias.maxOutputTokens,
       ...(jsonSchema === undefined ? {} : { jsonSchema }),
+      ...(safetyIdentifier === undefined ? {} : { safetyIdentifier }),
       signal: controller.signal,
     };
     const iterator = adapter.stream(routeCall)[Symbol.asyncIterator]();

@@ -163,6 +163,22 @@ Vercel AI Gateway. It never enters a prompt, request body, outcome, record or er
 the SDK's error logger with a no-op, and a provider fault keeps only its class and HTTP status. A route
 with a missing credential records `credential_missing` and is skipped without a network call.
 
+## Safety identifier
+
+Vendors get only contentless pseudonymous metadata about who caused a call (issue 270). When
+`ModelGatewayOptions.safetyIdentifier` is set and a `stream`, `generateObject` or `decide` request's
+attribution names a `principalId`, the gateway resolves the identifier once per call and hands the same
+value to every route it tries, as `safetyIdentifier` on `RouteCall` and `DecisionCall`. Without a
+principal or without the option, nothing is sent. A resolver that throws is a composition fault and the
+call rejects. The composition root supplies a keyed HMAC that stays stable per principal; the principal
+ID itself never reaches a vendor, and the identifier enters no record.
+
+The AI SDK adapters send it as provider options. On Vercel AI Gateway routes (text and decisions):
+`gateway.user`, `openai.safetyIdentifier` and `anthropic.metadata.userId`, which the gateway passes to
+the provider it routes to. On direct Anthropic routes: `anthropic.metadata.userId`.
+
+A provider block (`refused`) is never routed around: it is not a fallback outcome and is not retryable.
+
 ## Decide
 
 `decide(request, signal?)` asks a bounded Choice, Score or Boolean question: the caller lists the options

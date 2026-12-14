@@ -103,6 +103,8 @@ export interface DecisionCall {
   readonly state: string;
   readonly question: DecisionQuestion;
   readonly questions?: Readonly<Record<string, DecisionQuestion>>;
+  /** The principal's pseudonymous safety identifier; absent when the call has no principal. */
+  readonly safetyIdentifier?: string;
   readonly signal: AbortSignal;
 }
 

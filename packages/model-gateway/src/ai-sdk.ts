@@ -34,7 +34,12 @@ import {
   type EmbeddingResult,
   normalizeEmbedding,
 } from "./embedding.js";
-import type { AudioTranscription, CredentialResolver, TranscriptionPort } from "./port.js";
+import type {
+  AudioTranscription,
+  CredentialResolver,
+  ProviderKind,
+  TranscriptionPort,
+} from "./port.js";
 
 /** Credential references resolve from the process environment only when a call is made. */
 export const environmentCredentials: CredentialResolver = (reference) => {
@@ -74,6 +79,7 @@ export class AiSdkRouteAdapter implements RouteAdapter {
       abortSignal: call.signal,
       // The SDK's default handler logs the error, which may hold provider response bodies.
       onError: () => undefined,
+      ...safetyProviderOptions(route.provider, call.safetyIdentifier),
       ...(call.jsonSchema === undefined
         ? {}
         : { output: Output.object({ schema: jsonSchema(call.jsonSchema) }) }),
@@ -158,6 +164,7 @@ export class AiSdkDecisionAdapter implements DecisionAdapter {
         questions,
         maxRetries: 0,
         abortSignal: call.signal,
+        ...safetyProviderOptions(route.provider, call.safetyIdentifier),
       });
     } catch (error) {
       if (call.signal.aborted) throw error;
@@ -195,6 +202,21 @@ export class AiSdkDecisionAdapter implements DecisionAdapter {
       responseModel: result.response.modelId ?? null,
     };
   }
+}
+
+/**
+ * The principal's safety identifier in each vendor's own field. Vercel AI Gateway passes the
+ * provider keys through to the provider it routes to.
+ */
+function safetyProviderOptions(provider: ProviderKind, id: string | undefined) {
+  if (id === undefined) return {};
+  const anthropic = { metadata: { userId: id } };
+  return {
+    providerOptions:
+      provider === "anthropic"
+        ? { anthropic }
+        : { gateway: { user: id }, openai: { safetyIdentifier: id }, anthropic },
+  };
 }
 
 /** One question in the SDK's shape: choices and score levels become its `criteria`. */
