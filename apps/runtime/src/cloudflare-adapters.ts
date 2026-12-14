@@ -222,7 +222,7 @@ import * as owners from "./owners.js";
 import { POLICY_SHADOW_MODEL, policyShadowDecider, shadowPolicyWake } from "./policy-shadow.js";
 import { evaluatePolicyWake } from "./policy-wakes.js";
 import { runtimeRouteName } from "./routing.js";
-import type { RulePassTarget } from "./rule-firings.js";
+import type { RulePassState, RulePassTarget } from "./rule-firings.js";
 import { type SceneAuthorityFacts, sceneAuthorityFacts } from "./scene-audience.js";
 import { SCENE_JOIN_HEADER, verifySceneJoin } from "./scene-connections.js";
 import { SCENE_SOCKET_BOUNDS, SceneDelivery, sceneReads } from "./scene-delivery.js";
@@ -1323,6 +1323,8 @@ export class SpaceDO extends OwnerAdapter {
         : { scope: last, partitionSequence: last.partitionSequence };
     if (target !== undefined) this.queueRulePass(target);
   }
+  /** The state this owner's last rule pass reached, so its next pass need not replay to it. */
+  readonly #ruleReached: { state?: RulePassState } = {};
   private queueRulePass(target: RulePassTarget, beforeRecoveryWork?: () => void): void {
     const owner = {
       submit: (scope: RuntimeScope, firing: RuleFiringCommand) =>
@@ -1331,6 +1333,7 @@ export class SpaceDO extends OwnerAdapter {
         await this.ruleSettle();
         beforeRecoveryWork?.();
       },
+      reached: this.#ruleReached,
     };
     const pass = async () => {
       try {

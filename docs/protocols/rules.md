@@ -19,8 +19,10 @@ A pass:
    terminal receipt is settled from it. Any other is submitted again, under the same request ID.
    A full page schedules another pass before the next transition is evaluated.
 2. Reads the partition's rule pass cursor and the next committed command after it, one command per
-   pass. The command's transition runs from the state replayed to the cursor to that state with the
-   command's kernel events applied.
+   pass. The command's transition runs from the state at the cursor to that state with the
+   command's kernel events applied. The owner keeps the state its last pass reached at the cursor it
+   recorded, so the next pass starts there. A pass without it, the first after a restart or after
+   another writer moved the cursor, replays to the cursor from the latest snapshot or the birth.
 3. Evaluates the installed pack's rules over the transition, with the cooldowns the previous pass
    carried and the transition's depth. A rule command runs at its firing's depth. Work an advance
    finds due at its starting time inherits that time's deepest committed firing. Later groups and
