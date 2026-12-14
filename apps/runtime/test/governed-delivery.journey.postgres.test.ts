@@ -1,4 +1,4 @@
-import type { RuntimeAuthorizationContext } from "@clockgrove/application";
+import { decodeCanonicalNode, type RuntimeAuthorizationContext } from "@clockgrove/application";
 import {
   type DeliveryRequested,
   decodeBrowserScope,
@@ -25,8 +25,8 @@ it("reserves before governed delivery, preserves private provenance and isolates
       prepare: async (fixture) => {
         await truthOf(
           fixture,
-        )(`UPDATE clockgrove.world_memberships SET grants=grants || ARRAY['runtime:world-observe','runtime:world-author'],
-        privacy_ceiling='{"version":1,"allowedCategories":["public_scene","conversation","private_cognition"]}';`);
+        )(`UPDATE clockgrove.world_memberships SET grants=grants || ARRAY['runtime:world-observe','runtime:world-author','runtime:world-inspect'],
+        privacy_ceiling='{"version":1,"allowedCategories":["public_scene","conversation","private_cognition","operator_evidence"]}';`);
       },
     });
     return;
@@ -131,7 +131,24 @@ it("reserves before governed delivery, preserves private provenance and isolates
       sink: null,
     });
     consentVersion = (await configure(true)).version;
-    const live = request("live");
+    const cause = JSON.parse(
+      await owner.sql(
+        "SELECT json_build_object('commandId',command_id,'eventId',event_id)::text FROM clockgrove.events ORDER BY partition_sequence LIMIT 1",
+      ),
+    ) as { commandId: string; eventId: string };
+    const live = request("live", { reason: { kind: "subscription", id: cause.eventId } });
+    const inspection = async () => {
+      const response = await owner.request("/v1/runtime/causal-chain", {
+        schemaVersion: 1,
+        ...owner.scope,
+        commandId: cause.commandId,
+      });
+      expect(response.status).toBe(200);
+      return decodeCanonicalNode(response.body) as {
+        evidence: { deliveries: string };
+        deliveries: { request: { dedupeKey: string }; deduplication?: object }[];
+      };
+    };
     const sent = await send(live);
     expect(sent).toMatchObject({
       disposition: "recorded",
@@ -143,7 +160,43 @@ it("reserves before governed delivery, preserves private provenance and isolates
         request: { privacyClass: "conversation" },
       },
     });
+    expect((await inspection()).deliveries.find((d) => d.request.dedupeKey === "live")).toEqual(
+      sent.receipt,
+    );
     expect(await send(live)).toEqual({ disposition: "deduplicated", receipt: sent.receipt });
+    const inspected = await inspection();
+    expect(inspected.evidence.deliveries).toBe("operational");
+    expect(inspected.deliveries.find((d) => d.request.dedupeKey === "live")).toEqual({
+      ...sent.receipt,
+      deduplication: { disposition: "deduplicated", count: 1, lastEvaluatedAt: instant },
+    });
+    expect(
+      await owner.sql(
+        "SELECT retry_count||':'||reserved_units FROM clockgrove.deliveries WHERE dedupe_key='live'",
+      ),
+    ).toBe("1:1");
+    expect(
+      await owner.sql(
+        "SELECT count(*) FROM clockgrove.delivery_sink_receipts WHERE dedupe_key='live'",
+      ),
+    ).toBe("1");
+    await expect(
+      owner.withSqlClient((client) =>
+        withClientTransaction(client, { authorization }, () =>
+          client.query(
+            `UPDATE clockgrove.deliveries SET retry_count=retry_count+1,last_retry_at=now(),
+         status='rejected',receipt=jsonb_set(receipt,'{status}','"rejected"') WHERE dedupe_key='live'`,
+          ),
+        ),
+      ),
+    ).rejects.toMatchObject({ code: "P0001" });
+    expect(
+      JSON.parse(
+        await owner.sql(
+          "SELECT json_build_object('status',status,'receipt',receipt)::text FROM clockgrove.deliveries WHERE dedupe_key='live'",
+        ),
+      ),
+    ).toEqual({ status: "approved", receipt: sent.receipt });
     await expect(send({ ...live, reason: { kind: "goal", id: "changed" } })).rejects.toMatchObject({
       code: "delivery_key_reused",
     });
@@ -319,7 +372,7 @@ it("reserves before governed delivery, preserves private provenance and isolates
     );
     expect(await fakeInbox()).toEqual({ status: 403, body: { error: "authorization_refused" } });
     await owner.sql(
-      `UPDATE clockgrove.world_memberships SET privacy_ceiling='{"version":1,"allowedCategories":["public_scene","conversation","private_cognition"]}'`,
+      `UPDATE clockgrove.world_memberships SET privacy_ceiling='{"version":1,"allowedCategories":["public_scene","conversation","private_cognition","operator_evidence"]}'`,
     );
     expect(await owner.sql("SELECT reserved_units FROM clockgrove.delivery_consent")).toBe("8");
     expect(

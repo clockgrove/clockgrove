@@ -5,36 +5,34 @@ sessions. There is no external messaging provider.
 
 ## Implemented surface
 
-The developer CLI, `node scripts/runtime-chat.mjs`, calls the authenticated conversation routes and
-the public Say route ([CLI runbook](../runbooks/runtime.md#developer-conversation-cli),
-[conversations](conversations.md)). The server resolves the bearer to the principal and world
-persona, checks membership and grants, and routes Talk to the session's actor owner. A caller cannot
-assert a principal, pick another principal or create an actor.
+The [CLI](../runbooks/runtime.md#developer-conversation-cli) calls authenticated
+[conversation routes](conversations.md). The server resolves bearers, checks membership and
+grants, and routes Talk to its session owner. Callers cannot assert principals or create actors.
 
 `talk` (private session) and `say` (public speech) are explicit; neither falls back to the other.
 Each channel thread has its own session and transcript.
 
 ## Inbound envelope
 
-The server normalizes each accepted Talk or Say into `InboundEnvelope`
+Accepted Talk and Say become `InboundEnvelope`
 (`packages/contracts/src/channels.ts`):
 
 | Field | Source and meaning |
 | --- | --- |
 | `sourceIdentityAssertion` | The verified bearer session's external identity link; never the token. |
-| `resolvedPrincipal` | The principal from the identity mapping. |
+| `resolvedPrincipal` | Mapped principal. |
 | `scope`, `actorId` | Authorized tenant/world/timeline/space and the addressed actor. Talk takes the actor from its session. |
-| `participants` | The session participant set for Talk; the authenticated principal and persona for Say. |
+| `participants` | Talk participants; authenticated principal and persona for Say. |
 | `channel`, `threadId` | `browser`, `cli` or `fake`, with a thread binding for private sessions. |
 | `action`, `privacyPolicy` | `talk`/`conversation` or `say`/`public_scene`; never inferred from text. |
 | `contentParts`, `mediaReferences` | Talk text references the encrypted input artifact; Say carries its ephemeral text. Media must be empty. |
 | `replyMetadata` | Optional same-session message reference for Talk, else null. |
-| `authorityMode`, `idempotencyKey` | Member authority and the caller's message ID. |
+| `authorityMode`, `idempotencyKey` | Member authority and caller message ID. |
 
-An invalid credential, or an external identity with no principal mapping, is refused before ingress.
+Invalid credentials and unmapped identities are refused before ingress.
 Optional `ingress.sourceIdentityAssertion` is
-`{kind: "authenticated_session", subject: "<external-identity-link-id>"}` and must match the
-verified bearer. Internal calls with no external identity use a `runtime_principal` source.
+`{kind: "authenticated_session", subject: "<external-identity-link-id>"}`, matching the bearer.
+Internal calls use `runtime_principal`.
 
 | Route | Channel fields |
 | --- | --- |
@@ -53,11 +51,9 @@ Pages contain up to 32 terminal receipts with conversation artifact references; 
 still-delayed requests are absent. Pass `nextAfter` as `after` for subsequent pages.
 Neither inbox sends deliveries, changes consent or calls providers.
 
-A thread binding covers tenant, world, timeline, principal, channel and thread. No other member or
-scope can reuse it, and it never moves a conversation or creates an actor. Talk stores the encrypted
-envelope beside the message artifact. Retries compare normalized metadata as well as text. The
-idempotency key is scoped to the session's thread; a changed message under it is refused
-`message_id_reused`.
+Bindings cover tenant, world, timeline, principal, channel and thread; other scopes cannot reuse
+them or move conversations. Talk stores encrypted envelopes beside message artifacts. Retries
+compare metadata and text; changed messages under a thread-scoped key refuse `message_id_reused`.
 
 Say never enters a private transcript, persists no message or turn, and sends no notification. Its
 audience is described in [Talk and Say](conversations.md#talk-and-say).
@@ -99,8 +95,8 @@ Checks on every request:
 | Proactive | Recipient consent per actor and world timeline, off by default, plus lifetime delivery units. |
 
 A request reserves delivery units before policy runs. Units bound this surface; they are not money.
-An exact retry reuses its reservation and outcome; a changed request under the same dedupe key is
-refused. Policy approves, delays for quiet hours, downgrades urgency or rejects (no consent, revoked
+Exact retries retain reservation and outcome; bounded counts and latest timestamps expose deduplication.
+Changed requests under the same dedupe key are refused. Policy approves, delays for quiet hours, downgrades urgency or rejects (no consent, revoked
 consent, exhausted budget).
 
 Quiet hours use the recipient's IANA timezone, including overnight ranges. Delay stores a pending
@@ -150,3 +146,14 @@ There is no CLI consent command.
 | `governed-delivery.journey.postgres.test.ts` | Delivery policy, budget, quiet hours, preview sink, replay. |
 | `proactive-delivery.journey.postgres.test.ts`, `delayed-delivery.journey.postgres.test.ts` | Proactive production and delayed recovery. |
 | `delivery-consent.journey.postgres.test.ts` | Authenticated consent. |
+
+
+## Promise reminders and causes
+
+A scheduled intention may name an own `promiseId`; its configured `nextWakeAt` defines risk.
+Admission verifies the canonical commitment remains pending before its simulation deadline;
+otherwise it settles `promise_not_pending` without contact. Admitted identity is immutable.
+Requests use reason `promise` with that ID, or `subscription` with the triggering event ID.
+Activation dedupe, reservations and authorization still apply, including delayed resumption.
+The causal inspector returns at most 64 matching operational delivery receipts (the activation
+journal page bound), under inspection authorization, conversation privacy and recipient RLS.

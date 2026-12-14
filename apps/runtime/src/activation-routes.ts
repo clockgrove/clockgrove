@@ -107,6 +107,11 @@ function reason(value: unknown): ActivationReason {
     ["kind", reasonKind],
     ...fields.map((field) => [field, text(record[field], field)]),
   ]);
+  if (
+    reasonKind === "subscription" &&
+    (result.eventId.trim() !== result.eventId || result.eventId.includes("\0"))
+  )
+    invalid("eventId");
   if (new TextEncoder().encode(JSON.stringify(result)).length > 4096) invalid("reason");
   return result as unknown as ActivationReason;
 }
@@ -224,6 +229,7 @@ function activationConfiguration(value: unknown): ActivationConfiguration {
     "nextWakeAt",
     "intervalMs",
     "eventType",
+    "promiseId",
     "need",
     "input",
     "priority",
@@ -268,6 +274,7 @@ function activationConfiguration(value: unknown): ActivationConfiguration {
     ...(config.eventType === undefined
       ? {}
       : { eventType: text(config.eventType, "eventType", 256) }),
+    ...(config.promiseId === undefined ? {} : { promiseId: text(config.promiseId, "promiseId") }),
     ...(config.need === undefined ? {} : { need: need(config.need) }),
     input: text(config.input, "input", 1024, true),
     priority: integer(config.priority, "priority", 100),
@@ -279,6 +286,11 @@ function activationConfiguration(value: unknown): ActivationConfiguration {
     ...(delivery === undefined ? {} : { delivery }),
   };
   if (compiledRoutine !== "noop" && configuration.input.trim().length === 0) invalid("input");
+  if (
+    configuration.promiseId !== undefined &&
+    (configuration.kind !== "scheduled_intention" || configuration.delivery === undefined)
+  )
+    invalid("promiseId");
   if (configuration.need !== undefined && configuration.kind !== "threshold") invalid("need");
   return configuration;
 }
