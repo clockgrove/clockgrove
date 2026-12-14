@@ -4,12 +4,17 @@ import {
   decodeCanonicalNode,
   encodeCanonicalNode,
   type RuntimeMetricPoint,
+  TRUSTED_ID_PREFIX,
 } from "@clockgrove/application";
 import {
   addResourceQuantityChanges,
   checkResourceQuantityConservation,
+  dispatchWorldDecision,
   emptyResourceQuantityChanges,
+  movementIdFor,
+  type ScheduledItem,
   sha256Hex,
+  type WorldScheduledPayload,
   type WorldSemanticEvent,
   worldResourceTotals,
 } from "@clockgrove/kernel";
@@ -124,7 +129,7 @@ export async function runNativeSoakModes(
     const changes = await nativeResourceChanges(owner, state, deadline);
     runs.push({
       name,
-      hash: await nativeSoakSemanticHash(state),
+      hash: await nativeSoakSemanticHash(state, await promotionDecisions(owner)),
       boundaries: ordered,
       state: encodeCanonicalNode(publicState(state)),
       invariant: encodeCanonicalNode(nativeReferenceInvariant(state, changes.totals)),
@@ -206,10 +211,116 @@ export async function settleNativeSoak(owner: NativeWorldOwner) {
   }
 }
 
-/** Command boundary plans differ in revision only, as in scenario.mjs and autonomous-parity.ts. */
-export async function nativeSoakSemanticHash(state: Parameters<typeof stateHash>[0]) {
+/**
+ * Command boundary plans differ in revision and in promotion-derived ids only. A promoted command's
+ * id hashes its rebased changeset, which carries the live head revision, so an entity a promotion
+ * creates gets a plan-dependent decision schedule id, and each movement its decisions start has a
+ * plan-dependent id. Those ids are replaced by the actor and decision time that started the
+ * movement; everything else, ordinary commands' movement ids included, is compared exactly.
+ */
+export async function nativeSoakSemanticHash(
+  state: Parameters<typeof stateHash>[0],
+  promotionDecisions: readonly PromotionDecision[],
+) {
+  return sha256Hex(canonicalBytes(withoutPromotionIds(state, promotionDecisions)));
+}
+
+/** One recorded occurrence of a decision schedule that a promotion command created. */
+export interface PromotionDecision {
+  readonly scheduleId: string;
+  readonly idempotencyKey: string;
+  readonly dueAt: bigint;
+  /** The row's tie-break key: a decision schedule's actor. */
+  readonly tieBreakKey: string;
+}
+
+/**
+ * Every recorded occurrence of each decision schedule a promotion command created. The creating row
+ * keeps the promotion's command id; each reschedule is a new row of the same schedule.
+ */
+export async function promotionDecisions(owner: NativeWorldOwner): Promise<PromotionDecision[]> {
+  const result = await owner.withSqlClient((client) =>
+    client.query(
+      `SELECT schedule_id, idempotency_key, due_at::text AS due_at, tie_break_key
+         FROM clockgrove.partition_schedules
+        WHERE tenant_id=$1 AND timeline_id=$2 AND partition_id=$3 AND kind='world.decision'
+          AND schedule_id IN (SELECT schedule_id FROM clockgrove.partition_schedules
+            WHERE tenant_id=$1 AND timeline_id=$2 AND partition_id=$3 AND kind='world.decision'
+              AND starts_with(scheduled_by_command_id, $4))
+        ORDER BY schedule_id, due_at`,
+      [
+        owner.scope.tenantId,
+        owner.scope.timelineId,
+        `${owner.world.birth.world.partitionId}:${owner.scope.spaceId}`,
+        `${TRUSTED_ID_PREFIX}promotion:`,
+      ],
+    ),
+  );
+  return (
+    result.rows as {
+      schedule_id: string;
+      idempotency_key: string;
+      due_at: string;
+      tie_break_key: string;
+    }[]
+  ).map((row) => ({
+    scheduleId: row.schedule_id,
+    idempotencyKey: row.idempotency_key,
+    dueAt: BigInt(row.due_at),
+    tieBreakKey: row.tie_break_key,
+  }));
+}
+
+/**
+ * The physical state without revision, each movement id (current or prior) that a decision in
+ * `promotionDecisions` started renamed to its actor and decision time. The trace is exact: the id is
+ * the one the kernel derives from that occurrence's dispatched decision command.
+ */
+export function withoutPromotionIds(
+  state: Parameters<typeof stateHash>[0],
+  promotionDecisions: readonly PromotionDecision[],
+) {
   const { revision: _revision, ...physical } = publicState(state);
-  return sha256Hex(canonicalBytes(physical));
+  const started = new Map<string, bigint>();
+  for (const decision of promotionDecisions) {
+    const item = {
+      id: decision.scheduleId,
+      tenantId: state.tenantId,
+      worldId: state.worldId,
+      timelineId: state.timelineId,
+      ownerPartitionId: state.partitionId,
+      dueAt: decision.dueAt,
+      priority: 10,
+      tieBreakKey: decision.tieBreakKey,
+      kind: "world.decision",
+      payloadVersion: 1,
+      payload: { schemaVersion: 1, objectId: decision.tieBreakKey },
+      idempotencyKey: decision.idempotencyKey,
+      catchUpClass: "exact",
+    } as unknown as ScheduledItem<WorldScheduledPayload>;
+    started.set(movementIdFor(dispatchWorldDecision(item).commandId), decision.dueAt);
+  }
+  return {
+    ...physical,
+    entities: physical.entities.map((entity) => {
+      const movement = entity.movement;
+      if (movement === undefined) return entity;
+      const rename = (id: string) => {
+        const at = started.get(id);
+        return at === undefined ? id : `promotion-decision:${entity.objectId}@${at}`;
+      };
+      return {
+        ...entity,
+        movement: {
+          ...movement,
+          movementId: rename(movement.movementId),
+          ...(movement.priorMovementId === undefined
+            ? {}
+            : { priorMovementId: rename(movement.priorMovementId) }),
+        },
+      };
+    }),
+  };
 }
 
 /** Uses the same structural/resource equivalence for native mode and measured cuts. */
