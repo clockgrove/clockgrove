@@ -44,7 +44,7 @@ const drawEncounters = () => {
       encounter.phase === "ready"
         ? ["Meet resident", "Interact"]
         : encounter.phase === "tell" || encounter.phase === "opening"
-          ? ["Wait", "Act"]
+          ? ["Meet resident", "Wait", "Act"]
           : [];
     for (const label of actions) {
       const button = document.createElement("button");
@@ -91,7 +91,10 @@ if (TEST_BUILD) {
   form.addEventListener("cancel", () => session.resume());
 }
 window.addEventListener("keydown", (event) => {
-  if (event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLButtonElement)
+  if (
+    event.target instanceof HTMLTextAreaElement ||
+    (event.target instanceof HTMLButtonElement && (event.key === "Enter" || event.key === " "))
+  )
     return;
   if (TEST_BUILD && event.key.toLowerCase() === "f" && !session.paused) {
     event.preventDefault();
