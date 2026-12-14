@@ -220,82 +220,82 @@ it("request CLI retains private notes, verified issue links and exactly one comp
   } finally {
     await rm(world, { recursive: true, force: true });
   }
-});
 
-it("request Git identity ignores foreign repository overrides without changing that repository", async () => {
-  const scratch = await mkdtemp(path.join(process.env.TMPDIR ?? tmpdir(), "requests-git-"));
-  const world = path.join(scratch, "world");
-  const foreign = path.join(scratch, "foreign");
-  const helper = path.resolve(
-    import.meta.dirname,
-    "../plugin/skills/make-a-world/scripts/requests.mjs",
-  );
-  const clean = gitEnvironment();
-  const git = (cwd: string, args: string[]) =>
-    execFileSync("git", args, { cwd, env: clean, encoding: "utf8" });
-  try {
-    await mkdir(world);
-    await mkdir(foreign);
-    for (const directory of [world, foreign]) {
-      git(directory, ["init", "--initial-branch=main"]);
-      git(directory, [
-        "-c",
-        "user.name=Fixture",
-        "-c",
-        "user.email=fixture@example.invalid",
-        "commit",
-        "--allow-empty",
-        "-m",
-        "Fixture",
-      ]);
-    }
-    git(foreign, ["update-ref", "refs/clockgrove-published/42", "HEAD"]);
-    await writeFile(
-      path.join(foreign, ".git/clockgrove-publish.json"),
-      JSON.stringify({ destination: { id: 42, fullName: "other/world" } }),
+  {
+    const scratch = await mkdtemp(path.join(process.env.TMPDIR ?? tmpdir(), "requests-git-"));
+    const world = path.join(scratch, "world");
+    const foreign = path.join(scratch, "foreign");
+    const helper = path.resolve(
+      import.meta.dirname,
+      "../plugin/skills/make-a-world/scripts/requests.mjs",
     );
-    const before = git(foreign, ["show-ref"]);
-    const config = await readFile(path.join(foreign, ".git/config"), "utf8");
-    const environment = {
-      ...clean,
-      GIT_DIR: path.join(foreign, ".git"),
-      GIT_WORK_TREE: world,
-      GIT_INDEX_FILE: path.join(foreign, "injected-index"),
-    };
-    const run = (command: string, payload: unknown) =>
-      execFileSync(process.execPath, [helper, command, "ask"], {
-        cwd: world,
-        env: environment,
-        encoding: "utf8",
-        input: JSON.stringify(payload),
-        stdio: "pipe",
+    const clean = gitEnvironment();
+    const git = (cwd: string, args: string[]) =>
+      execFileSync("git", args, { cwd, env: clean, encoding: "utf8" });
+    try {
+      await mkdir(world);
+      await mkdir(foreign);
+      for (const directory of [world, foreign]) {
+        git(directory, ["init", "--initial-branch=main"]);
+        git(directory, [
+          "-c",
+          "user.name=Fixture",
+          "-c",
+          "user.email=fixture@example.invalid",
+          "commit",
+          "--allow-empty",
+          "-m",
+          "Fixture",
+        ]);
+      }
+      git(foreign, ["update-ref", "refs/clockgrove-published/42", "HEAD"]);
+      await writeFile(
+        path.join(foreign, ".git/clockgrove-publish.json"),
+        JSON.stringify({ destination: { id: 42, fullName: "other/world" } }),
+      );
+      const before = git(foreign, ["show-ref"]);
+      const config = await readFile(path.join(foreign, ".git/config"), "utf8");
+      const environment = {
+        ...clean,
+        GIT_DIR: path.join(foreign, ".git"),
+        GIT_WORK_TREE: world,
+        GIT_INDEX_FILE: path.join(foreign, "injected-index"),
+      };
+      const run = (command: string, payload: unknown) =>
+        execFileSync(process.execPath, [helper, command, "ask"], {
+          cwd: world,
+          env: environment,
+          encoding: "utf8",
+          input: JSON.stringify(payload),
+          stdio: "pipe",
+        });
+      run("record", {
+        capability: "Stairs",
+        note: "Upstairs",
+        alternative: "Doorway",
+        source: "play",
       });
-    run("record", {
-      capability: "Stairs",
-      note: "Upstairs",
-      alternative: "Doorway",
-      source: "play",
-    });
-    const upstream = "https://github.com/clockgrove/clockgrove/issues/1027";
-    const worldIssue = "https://github.com/other/world/issues/1";
-    const notes = await readFile(path.join(world, "world-notes/requests.json"), "utf8");
-    expect(() =>
-      run("link", {
-        upstream,
-        worldIssue,
-        receipt: { html_url: worldIssue, body: `Capability request: ${upstream}` },
-      }),
-    ).toThrow();
-    expect(() =>
-      run("prepare-link", { upstream, issue: { html_url: worldIssue, body: "Note" } }),
-    ).toThrow();
-    expect(await readFile(path.join(world, "world-notes/requests.json"), "utf8")).toBe(notes);
-    expect(git(foreign, ["show-ref"])).toBe(before);
-    expect(await readFile(path.join(foreign, ".git/config"), "utf8")).toBe(config);
-    await expect(readFile(path.join(foreign, "injected-index"))).rejects.toMatchObject({
-      code: "ENOENT",
-    });
-  } finally {
-    await rm(scratch, { recursive: true, force: true });
+      const upstream = "https://github.com/clockgrove/clockgrove/issues/1027";
+      const worldIssue = "https://github.com/other/world/issues/1";
+      const notes = await readFile(path.join(world, "world-notes/requests.json"), "utf8");
+      expect(() =>
+        run("link", {
+          upstream,
+          worldIssue,
+          receipt: { html_url: worldIssue, body: `Capability request: ${upstream}` },
+        }),
+      ).toThrow();
+      expect(() =>
+        run("prepare-link", { upstream, issue: { html_url: worldIssue, body: "Note" } }),
+      ).toThrow();
+      expect(await readFile(path.join(world, "world-notes/requests.json"), "utf8")).toBe(notes);
+      expect(git(foreign, ["show-ref"])).toBe(before);
+      expect(await readFile(path.join(foreign, ".git/config"), "utf8")).toBe(config);
+      await expect(readFile(path.join(foreign, "injected-index"))).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+    } finally {
+      await rm(scratch, { recursive: true, force: true });
+    }
   }
 });
