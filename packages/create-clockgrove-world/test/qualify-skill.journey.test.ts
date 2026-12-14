@@ -1,6 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, it, onTestFinished } from "vitest";
@@ -88,22 +87,22 @@ it("installed tool argument arrays have exact harness grants and evidence reject
 
 it("long evidence paths keep socket temp paths short and host tools visible in Claude", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "cgq-"));
-  const server = createServer();
   try {
-    const workspace = path.join(root, "evidence-".repeat(15), "workspace");
+    const evidenceDirectory = path.join(root, "evidence-".repeat(15));
+    const workspace = path.join(evidenceDirectory, "workspace");
     const environment = await qualificationEnvironment(process.env, {
       workspace,
       tools: path.join(workspace, "tools"),
     });
-    expect(workspace.length).toBeGreaterThan(100);
+    expect(evidenceDirectory.length).toBeGreaterThan(100);
     onTestFinished(() => rm(environment.TMPDIR!, { recursive: true, force: true }));
     expect(environment.TMPDIR!.startsWith(path.join(tmpdir(), "cgq-"))).toBe(true);
-    expect(environment.TMPDIR).not.toContain(workspace);
+    expect(path.relative(evidenceDirectory, environment.TMPDIR!).split(path.sep)[0]).toBe("..");
     const socket = path.join(environment.TMPDIR!, "bridge.sock");
-    await new Promise<void>((resolve, reject) => {
-      server.once("error", reject);
-      server.listen(socket, resolve);
-    });
+    // sun_path payload limits from the owner’s 2026-12-14 qualification decision.
+    expect(Buffer.byteLength(socket, "utf8")).toBeLessThanOrEqual(
+      process.platform === "darwin" ? 103 : 107,
+    );
     const bin = path.join(root, "bin");
     const resolved = path.join(root, "resolved");
     await mkdir(bin);
@@ -132,7 +131,6 @@ it("long evidence paths keep socket temp paths short and host tools visible in C
       "git is required on the host PATH",
     );
   } finally {
-    if (server.listening) await new Promise<void>((resolve) => server.close(() => resolve()));
     await rm(root, { recursive: true, force: true });
   }
 });
