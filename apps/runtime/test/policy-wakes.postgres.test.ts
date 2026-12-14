@@ -15,6 +15,7 @@ import {
   grantPolicyAccess,
   MEMBER,
 } from "./policy-wake-fixture.js";
+import { budgetPeriodStartingAt } from "./world-fixture.js";
 import {
   isNativeWorldOwnerChild,
   runNativeWorldOwnerProcess,
@@ -24,17 +25,6 @@ import {
 import { physicalHead, recordPhysicalProgress } from "./world-owner/physical-progress.js";
 
 const FILE = "apps/runtime/test/policy-wakes.postgres.test.ts";
-
-/** The longest budget period `actor_activation_policies.budget_period_ms` allows: 30 days. */
-const LONGEST_BUDGET_PERIOD_MS = 2_592_000_000;
-/**
- * A budget period whose current window began under a second before `nowMs` and lasts about 30
- * days. Windows start at multiples of the period; with `windows = ceil(nowMs / longest)` (about
- * 700) and `period = floor(nowMs / windows)`, `nowMs` lies less than `windows` ms past window
- * `windows`'s start.
- */
-const periodStartingAt = (nowMs: number) =>
-  Math.floor(nowMs / Math.ceil(nowMs / LONGEST_BUDGET_PERIOD_MS));
 
 for (const modelRoutes of [true, false]) {
   const name = modelRoutes
@@ -76,15 +66,13 @@ for (const modelRoutes of [true, false]) {
             `fixture:use world.command ${JSON.stringify({ type: "social.tell", recipientId: "fixture.dependent", subjectId: "fixture.porch", relation: "shelters" })}`,
           );
           const { sessionId } = configuration;
-          // The model budget renews each wall-clock period (issue 358), hourly by default: a run
-          // that crossed an hour boundary read its reservations back as 0 (issue 1296). The test
-          // owns its window instead, so every count and budget refusal below shares one period.
+          // Every reservation count and budget refusal below shares one budget window.
           await post("configure", {
             configuration,
             policy: {
               allowModel: true,
               modelBudget: 20,
-              budgetPeriodMs: periodStartingAt(owner.clock.now()),
+              budgetPeriodMs: budgetPeriodStartingAt(owner.clock.now()),
             },
           });
           const countModelAttempts = () =>

@@ -104,6 +104,20 @@ export interface PackSource {
 
 const hashPorts = { sha256: sha256Hex };
 
+/** The longest activation budget period `actor_activation_policies.budget_period_ms` allows. */
+const LONGEST_BUDGET_PERIOD_MS = 2_592_000_000;
+
+/**
+ * An activation `budgetPeriodMs` whose current window began under a second before `nowMs` and
+ * lasts about 30 days. The model budget renews each wall-clock period (issue 358), hourly by
+ * default, so a test that counts reservations or expects `budget_exhausted` across several wakes
+ * configures this period first: no window ends mid-test (issue 1296). Windows start at multiples of
+ * the period; with `windows = ceil(nowMs / longest)` (about 700) and `period = floor(nowMs /
+ * windows)`, `nowMs` lies less than `windows` ms past window `windows`'s start.
+ */
+export const budgetPeriodStartingAt = (nowMs: number): number =>
+  Math.floor(nowMs / Math.ceil(nowMs / LONGEST_BUDGET_PERIOD_MS));
+
 export function connectionString(
   environment: Readonly<Record<string, string>>,
   database = environment.PGDATABASE!,
