@@ -285,15 +285,14 @@
   },
   "test/decision-evidence/moderation-cases.postgres.test.ts": {
     "tier": 1,
-    "seconds": 17,
+    "seconds": 9.5,
     "claim": "Opens one moderation case per kind only for confident calibrated judgements of the four case kinds, read by the operator per world",
     "reason": "A real-stack journey (native owner, PostgreSQL, scripted judges): runs after each merge to main."
   },
   "test/decision-evidence/moderation-vendor.postgres.test.ts": {
-    "tier": 1,
-    "seconds": 15,
-    "claim": "Vendors receive only a stable per-principal safety identifier; a provider block is never routed around and opens a provider_block case",
-    "reason": "A real-stack journey (native owner, PostgreSQL, real AI SDK adapters on an intercepted transport): runs after each merge to main."
+    "tier": 0,
+    "seconds": 5.5,
+    "claim": "Vendors receive only a stable per-principal safety identifier; a provider block is never routed around and opens a provider_block case"
   },
   "test/decision-evidence/moderation-eval.journey.test.ts": {
     "tier": 0,
