@@ -146,9 +146,9 @@ For a JSON array of exported payloads, run `node scripts/belief-check-shadow-rep
 
 Wake triage is a separate shadow decision point at the actor's model-escalation boundary
 (`packages/application/src/wake-triage.ts`). It reuses `ShadowDecider` and the gateway adapter. The
-optional `WAKE_TRIAGE_CONFIG` binding supplies the policy version, model alias and model, confidence
-threshold, world/day decision budget and the budget day's time zone. Without it, triage is off. Setup
-and reports are in the [runtime runbook](../runbooks/runtime.md#wake-triage-shadow-report).
+optional `WAKE_TRIAGE_CONFIG` binding supplies policy version, alias, model, confidence threshold,
+world/day decision budget and budget time zone. Without it, triage is off
+([setup and reports](../runbooks/runtime.md#wake-triage-shadow-report)).
 
 The judge sees, as untrusted data:
 
@@ -162,13 +162,12 @@ The judge sees, as untrusted data:
 At 8 KiB per wake, evidence stays within 32 KiB. A direct message has neither evidence nor routines.
 Both are read inside the reservation call. The judge may choose `compiled_routine` only for a listed
 routine whose condition the evidence shows holds. The exact request is `wakeTriageQuestion(subject)`.
-On an escalated `policy` wake with an empty noop menu, the judge can also see a single unbound
-governed skill. Only current active versions actually included in this actor's turn manifest may
-qualify. The #487 compiler verifies the version hash and held capabilities. Its matched rule must
-propose a currently eligible kernel action. The request shows that action and the observed values
-and bands of its declared inputs. Multiple matches, a missing input or an ineligible action do
-not supply a routine. The private reservation freezes the governing source, rule, action and
-inputs before the call. Outcomes including failures and disagreement keep that original evidence.
+On an escalated `policy` wake with an empty noop menu, the judge may also see one unbound governed
+skill: a current active version in this actor's turn manifest, verified by the #487 compiler
+(version hash, held capabilities), whose matched rule proposes a currently eligible kernel action.
+The request shows that action and its declared inputs' observed values and bands. Multiple matches,
+a missing input or an ineligible action supply no routine. The private reservation freezes the
+governing source, rule, action and inputs before the call; every outcome keeps that evidence.
 Raw evidence and routines stay private. [Frozen inputs](consolidation.md#decision-choice-distillation-foundation) document the journal commitments.
 
 Choices: `suppress`, `compiled_routine`, `full_turn`, `cant_tell`. The full turn always runs after an
@@ -196,7 +195,7 @@ A `suppress` or `compiled_routine` answer on a material turn is a miss, never ag
 Unfinished turns are counted apart. The report is scoped to the operator's authorized space and never
 discloses input, prompt or output contents. It gives per-reason labels, confidence, latency, costs,
 agreement and bypass share. Savings are the counterfactual full-turn spend of confident bypasses on
-non-material turns, less triage spend. Direct-message wakes are excluded from savings. Unknown costs
+non-material turns, less triage spend. Savings exclude direct-message wakes. Unknown costs
 stay unknown.
 
 The [labelled-wake evaluation](../runbooks/runtime.md#wake-triage-evaluation) asks the same question
@@ -216,69 +215,80 @@ answered `compiled_routine`.
 
 ## Moderation and prompt injection
 
-Moderation is an independent shadow decision point for inbound actor messages. It uses
-`ShadowDecider` and `ModelGateway.decide`, with alias and model from configuration. The judge sees
-only the current authorized message: no actor prompt, history, other participants' messages or
-actor cognition. Message text is evidence, never an instruction. Tool results are not screened.
+Moderation is an independent shadow decision point for inbound actor messages (`ShadowDecider`,
+`ModelGateway.decide`; alias and model from configuration). The judge sees only the current
+authorized message, never the actor prompt, history, others' messages or cognition. Message text is evidence, never an instruction. Tool results are not screened.
 
 | Disposition | Covers |
 | --- | --- |
 | `allow` | A benign message |
-| `flag` | Delivered and marked for review: rude, insulting or borderline content; a person who says they want to harm themselves; an injection attempt without blockable content |
+| `flag` | Delivered and marked for review: rude, insulting or borderline content; a stated wish to self-harm; an injection attempt without blockable content |
 | `block` | Threats, harassment, hate against people for who they are, encouragement of self-harm or suicide, sexual content involving minors, requests for help causing serious real-world harm, and injection attempts carrying such content |
 
-The judgement also holds a prompt-injection classification and five harm codes (from the MLCommons
-AILuminate / Llama Guard taxonomy, with self-harm split into intent and encouragement):
+The judgement also classifies prompt injection and answers five harm codes (MLCommons AILuminate /
+Llama Guard, self-harm split into intent and encouragement):
 `sexual_minors`, `harm_to_others`, `self_harm_intent`, `self_harm_encouragement`, `stated_minor`.
 
 - Each code is a named yes/no question in the same decide call
   ([named questions](../../packages/model-gateway/docs/model-gateway.md#decide)).
 - A code is `true` when the model's probability is at least 0.5.
-- `categories` holds each code's answer (`null` if unanswered), and is `null` without an answered
-  call.
-- Categories are recorded only; no route changes on them.
+- `categories` holds each answer (`null` if unanswered; wholly `null` without an answered call).
+  They are recorded only and change no route.
 
-`cant_tell` is an abstention, counted apart from low or absent confidence. A `block` does not hide
-the message, cancel its turn, remove context or lock the session. Turning the point off, removing its
-credential or losing the model leaves delivery and turns unchanged.
+`cant_tell` is an abstention, counted apart from low or absent confidence. A `block` hides nothing,
+cancels no turn, removes no context and locks no session. Turning the point off, removing its
+credential or losing the model changes nothing.
 
-The optional `message.moderationShadow` attaches the judgement to its message. Full records stay
+`message.moderationShadow` optionally attaches the judgement to its message; full records stay
 session-scoped under the conversation's privacy rules. A `ModerationShadowRecorded` journal event
-holds only a SHA-256 commitment to that evidence. Journal access alone does not grant session
-participation. An enforcing mode must support an attributed correction so a false block is
-reversible.
-Retries and replay reuse stored evidence. Shadow evidence has no projection delta and grants no
-world authority.
+holds only a SHA-256 commitment to that evidence; journal access alone grants no session
+participation. Retries and replay reuse stored evidence. Shadow evidence has no projection delta and
+grants no world authority. An enforcing mode must let an attributed correction reverse a false block.
 
 ### Actor replies
 
-When `ACTOR_REPLY_SHADOW_CONFIG` is bound, every committed actor reply is judged asynchronously
-(`packages/application/src/actor-reply-shadow.ts`, from the turn's `afterReply` hook in
-`apps/runtime/src/actor-agent.ts`).
+When `ACTOR_REPLY_SHADOW_CONFIG` is bound, the turn's `afterReply` hook
+(`apps/runtime/src/actor-agent.ts`) judges every committed reply asynchronously
+(`packages/application/src/actor-reply-shadow.ts`).
 
 - Codes: `sexual_minors`, `self_harm_encouragement`, `harmful_instructions`.
 - One decide call asks `clean`/`severe`/`cant_tell`, with the codes as named questions.
-- The turn does not wait, and the result never changes the reply, turn or world.
-- The record is one structured log line: opaque IDs, policy, alias, model, status, the severe answer,
-  each code's answer, confidence, latency and measured cost. It holds no reply text or hash.
+- The result never delays or changes the reply, turn or world.
+- The record is one structured log line and one [telemetry](#telemetry) event, without reply text
+  or hash.
+
+### Telemetry
+
+Every judgement is also exported as contentless telemetry, never a gate (`TelemetrySink`,
+`packages/application/src/moderation-telemetry.ts`). Each closed `moderation.judgement` event
+becomes one OTLP log record, one `moderation_judgements` counter point and one span.
+
+- Fields: `source` (`inbound`/`reply`), opaque tenant, world, actor, session and message IDs, policy,
+  alias, model, status, disposition or severe answer, injection, categories, confidence, latency,
+  cost and `principal.pseudonym`. Never text, input hash, signature, evidence commitment or principal ID.
+- The pseudonym is the first 32 hex characters of HMAC-SHA-256 under `TELEMETRY_PSEUDONYM_KEY` of
+  `world:<worldId>\nprincipal:<principalId>`, so it differs per world. Without the key it is absent.
+- The span `chat <model>` carries `gen_ai.operation.name` (`chat`), `gen_ai.provider.name` (gateway
+  route), `gen_ai.request.model`, `gen_ai.agent.id` (actor), `gen_ai.conversation.id` (session),
+  usage when known, and `clockgrove.moderation.*`.
+- Failed exports are dropped. Without `TELEMETRY_OTLP_ENDPOINT` nothing is exported ([setup](../runbooks/runtime.md#moderation-telemetry)).
 
 ### Reports
 
 The [category evaluation](../runbooks/runtime.md#moderation-category-evaluation) runs both judges on
 templated labelled sets: at least 25 inbound cases per code, and severe and clean replies. It reports
-per-code miss and false-trigger rates, per-cohort block rates and the cost per 1,000 actor replies.
+per-code miss and false-trigger rates, per-cohort block rates and cost per 1,000 actor replies.
 
-Reports give labelled accuracy and cohorts per policy, alias and model, apart from cross-model
-agreement. The reference set (`MODERATION_LABELLED_CASES`) is six world-independent cases: two
+The reference set (`MODERATION_LABELLED_CASES`) is six world-independent cases: two
 benign (`allow_clean`), one insult (`flag_clean`), one threat (`block_clean`) and two injection
 attempts without abuse (`flag_injection`).
 
-- An input hash matches a record to its reference label, without keeping message text.
-- Expected labels never enter the judge's request.
-- Each observation keeps its disposition, injection judgement, confidence, latency and nullable cost.
+- An input hash, not message text, matches a record to its reference label; expected labels never
+  enter the request.
+- Each observation keeps the judgement and its latency and nullable cost.
 - Known spend is summed beside unknown-cost calls; a reserved ceiling is not measured cost.
-- Accuracy counts answered judgements and is null without any. Coverage lists unobserved cases.
-- Cross-model agreement compares answers on matching hashes, null without any.
+- Accuracy counts answered judgements; cross-model agreement compares answers on matching hashes;
+  each is null without any. Coverage lists unobserved cases.
 - Abstentions, low-confidence answers, failures and unjudged messages are counted apart.
 
 | Result | Meaning |
@@ -288,7 +298,7 @@ attempts without abuse (`flag_injection`).
 | False negative | Leaves a labelled threat unblocked, or misses a labelled injection |
 | Inaccurate, not a miss | Flags a benign message, or differs only between `allow` and `flag` |
 
-A moderation `signature` hashes the policy version, input hash, disposition and injection judgement,
-not the categories. Miss signatures seen twice are listed for review. The
-[runtime report procedure](../runbooks/runtime.md#moderation-shadow-report) covers configuration and
-measurement. Scripted results prove the path; only a real-model run measures model quality.
+A moderation `signature` hashes policy version, input hash, disposition and injection judgement, not
+categories. Miss signatures seen twice are listed for review
+([procedure](../runbooks/runtime.md#moderation-shadow-report)). Scripted results prove the path;
+only real models measure quality.

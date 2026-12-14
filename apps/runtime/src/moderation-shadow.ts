@@ -6,6 +6,7 @@ import {
   judgeActorReply,
   judgeModeration,
   type ModerationShadowPolicy,
+  type ModerationShadowRecord,
   type ShadowDecider,
   type TurnFiber,
   type TurnInput,
@@ -113,6 +114,7 @@ export async function shadowActorMessage(
   input: TurnInput,
   policy: ModerationShadowPolicy,
   decider: ShadowDecider | undefined,
+  observe: (record: ModerationShadowRecord) => void = () => undefined,
 ): Promise<void> {
   const store = new PostgreSqlModerationShadow(client);
   const reservation = await store.reserve(participant, fiber);
@@ -150,4 +152,6 @@ export async function shadowActorMessage(
     record,
     raw,
   );
+  // A record reused from an earlier attempt was observed when it was first judged.
+  if (reservation.record === undefined || reservation.record === null) observe(record);
 }

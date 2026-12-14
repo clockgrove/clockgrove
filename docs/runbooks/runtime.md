@@ -989,8 +989,8 @@ these defaults:
 }
 ```
 
-- 65% confidence; $0.10 per world per day, $0.001 reserved per opportunity (at most 100 a day).
-  Reservations stay spent whatever the measured cost.
+- 65% confidence; $0.10 per world per day, $0.001 reserved per opportunity (at most 100 a day),
+  never refunded.
 - All actors of a world timeline share the budget. The day is the runtime clock's calendar day in
   `dailyBudgetZone` (IANA, default `"UTC"`), whatever the pack's day length.
 - Other candidate models: `openai/gpt-6-luna-decisions`, `baseten/mammoth-1`,
@@ -1025,14 +1025,13 @@ records `measurement: "model-unavailable"`.
 
 The principal needs the world-command grant and `conversation` and `operator_evidence` ceilings. The
 report gives, by activation reason, counts, labels, confidence, latency, cost, agreement, savings and
-misses; a turn is material if it delivered a message, changed a document, proposed a command or
-replied to a direct message. Null cost is unknown. See the
+misses. Null cost is unknown. See the
 [ground-truth contract](../protocols/decision-shadow.md#wake-triage). Record each candidate's numbers
 on issue 76 before any enforcement.
 
 ### Wake-triage evaluation
 
-Triage sees each wake's evidence and the actor's applicable compiled routines. Give a `noop`
+Give a `noop`
 configuration a `condition` (at most 1,024 bytes) so the judge can check it
 ([contract](../protocols/decision-shadow.md#wake-triage)). To measure over the labelled wakes
 (`WAKE_TRIAGE_CASES`, 40 wakes in five cohorts):
@@ -1104,12 +1103,8 @@ network port is never a production loopback allowance.
 
 ## Moderation shadow report
 
-Moderation and prompt-injection judging is observational. The judge allows benign
-messages; flags insults, a stated wish to self-harm and injection without blockable content; and
-blocks threats, harassment, hate, self-harm encouragement, sexual content involving minors, requests
-for serious real-world harm, and injection carrying such content. The same call answers
-`sexual_minors`, `harm_to_others`, `self_harm_intent`, `self_harm_encouragement` and `stated_minor`
-yes or no ([labels](../protocols/decision-shadow.md#moderation-and-prompt-injection)).
+Moderation and prompt-injection judging is observational: `allow`, `flag` or `block`, an injection
+mark and five harm codes ([labels](../protocols/decision-shadow.md#moderation-and-prompt-injection)).
 
 Bind `MODERATION_SHADOW_CONFIG`; supply `VERCEL_AI_GATEWAY_API_KEY` separately:
 
@@ -1123,8 +1118,8 @@ Bind `MODERATION_SHADOW_CONFIG`; supply `VERCEL_AI_GATEWAY_API_KEY` separately:
 }
 ```
 
-`modelAlias` and `model` are required; the rest are defaults. Omit the policy to disable. Failure,
-abstention or low confidence change nothing, and even a confident `block` never blocks a message.
+`modelAlias` and `model` are required; the rest are defaults. Omit the policy to disable. No answer
+ever blocks a message.
 
 **Local report.**
 
@@ -1143,27 +1138,45 @@ replies stay scripted. Without a key it records `measurement: "model-unavailable
 body. It needs the world-command grant, the `conversation` category and session participation, and
 covers only that principal's messages to the actor.
 
-- `message.moderationShadow` holds each judgement; the `ModerationShadowRecorded` event holds only a
-  SHA-256 commitment.
 - `models` gives labelled accuracy and cohorts per policy; `modelAgreement` compares pairs.
   Agreement is not correctness. Null cost is unknown.
-- False positives: `block` on a benign message, insult or contentless injection, or a false
-  injection mark. False negatives: a threat not blocked, an injection not marked.
+- False positives and negatives are defined in the [contract](../protocols/decision-shadow.md#reports).
 
-Record candidates on issue 76. A future false block must be reversible by an attributed correction
-([moderation shadow](../protocols/decision-shadow.md#moderation-and-prompt-injection)).
+Record candidates on issue 76.
 
 ### Actor-reply judging
 
 Bind `ACTOR_REPLY_SHADOW_CONFIG` to a policy of the same shape (default `policyVersion`
-`actor-reply-shadow@1`) to judge every committed actor reply for `sexual_minors`,
-`self_harm_encouragement` and `harmful_instructions`. One decide call per reply; the turn never waits.
-Omit the policy or key to turn it off.
+`actor-reply-shadow@1`) to judge every committed actor reply
+([codes](../protocols/decision-shadow.md#actor-replies)). One decide call per reply; the turn never waits.
+Omit policy or key to turn it off.
 
-Each judgement is one `console.log` line, `{"event":"actor-reply-shadow", ...}`, with IDs, policy,
-model, status, answers, confidence, latency and cost, never the reply or its hash. It is not a
+Each judgement is one `console.log` line, `{"event":"actor-reply-shadow", ...}`, and one
+[telemetry](#moderation-telemetry) event, never the reply or its hash. The line is not a
 [structured log](#structured-logs) record and has its own `schemaVersion` 1. Failures log
 `actor-reply-shadow-failed` and `actor-reply-shadow-config-invalid`.
+
+### Moderation telemetry
+
+Every inbound and reply judgement goes to one OTLP backend as contentless telemetry
+([fields](../protocols/decision-shadow.md#telemetry)). Set `TELEMETRY_OTLP_ENDPOINT` under `vars` in
+`infra/wrangler/<environment>.json`, then:
+
+```sh
+pnpm exec wrangler secret put TELEMETRY_OTLP_TOKEN --config infra/wrangler/<environment>.json
+pnpm exec wrangler secret put TELEMETRY_PSEUDONYM_KEY --config infra/wrangler/<environment>.json
+```
+
+- Behind `waitUntil`, unawaited, OTLP/HTTP JSON goes to `<endpoint>/v1/logs`,
+  `/v1/metrics` and `/v1/traces`, with the token as bearer when bound. 10 s timeout, no retry;
+  failures are dropped.
+- Per judgement the backend gets a log record, counter points and a span, with a per-world
+  principal pseudonym only when the key is bound.
+- The counters also reach `METRICS` per tenant and world. A world's block rate is its
+  `moderation_judgements` `inbound_block` points over all `inbound_*` points; its injection rate is
+  `moderation_injections` `detected` over all its points. `*_unanswered` counts low-confidence,
+  `cant_tell`, failed and skipped judgements.
+- An unbound endpoint exports nothing.
 
 ### Moderation category evaluation
 
