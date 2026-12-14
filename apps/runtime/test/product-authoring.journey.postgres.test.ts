@@ -82,7 +82,8 @@ it("authors an applied preview through the public SDK with scoped authority and 
     expect(settled.status, JSON.stringify(settledBody)).toBe(200);
     expect(settledBody).toMatchObject({
       simulationTime: currentTime,
-      commands: 0,
+      // The showcase has one scheduled command due at its current simulation time.
+      commands: 1,
       complete: true,
     });
     const before = await status();
