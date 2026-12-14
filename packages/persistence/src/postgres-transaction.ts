@@ -166,9 +166,12 @@ export async function installAuthorization(
   await client.query("SELECT set_config('app.principal_id', $1, true)", [
     authorization.principalId,
   ]);
-  await client.query("SELECT set_config('app.privacy_ceiling', $1, true)", [
-    JSON.stringify(authorization.privacyCeiling),
-  ]);
+  // A reinstalled authorization never carries an owner step (`asWorldOwner`, issue 1236) over.
+  await client.query(
+    `SELECT set_config('app.privacy_ceiling', $1, true), set_config('app.world_step', '', true),
+            set_config('app.world_step_timeline', '', true)`,
+    [JSON.stringify(authorization.privacyCeiling)],
+  );
 }
 
 export class PostgreSqlPersistenceTransactionPort implements PersistenceTransactionPort {

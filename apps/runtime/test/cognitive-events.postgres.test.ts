@@ -62,6 +62,11 @@ describe("PostgreSqlCognitiveJournal", () => {
       "private_cognition",
     ]) as unknown as RuntimeAuthorizationContext;
     try {
+      // The writer is a member of the world's one space, so it reads its actor's private rows (issue 1236).
+      await database.truth(`INSERT INTO clockgrove.world_memberships (tenant_id, world_id, timeline_id,
+        space_id, principal_id, membership_id, persona_id, roles, grants, privacy_ceiling, committed_at)
+        VALUES ('tenant-j-a', 'world-j-a', 'timeline-j-a', 'space-j-a', 'principal-j-a', 'member-j-a',
+        'persona-j-a', '{}', '{}', '{"version":1,"allowedCategories":["private_cognition"]}', now())`);
       // Each append cites a command and its allowing authority decision for this world. One decided
       // under a ceiling holding private_cognition may write cognition; one decided without may not.
       const shared = new PostgreSqlJournal(database.clients[0]!);
