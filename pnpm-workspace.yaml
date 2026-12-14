@@ -8,6 +8,10 @@ allowBuilds:
   workerd: true
   # The Agents SDK's closure brings core-js-pure, whose postinstall only prints a funding banner: declared, never run.
   core-js-pure: false
+  # Search uses the bundled ONNX CPU binaries; its postinstall downloads optional CUDA binaries.
+  onnxruntime-node: false
+  # Protobuf postinstall only checks dependent version declarations.
+  protobufjs: false
 
 overrides:
   "zod@<4.6.7": "4.6.7"
