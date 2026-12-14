@@ -1945,6 +1945,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
               fiber,
               "actor_reply_shadow",
               this.actorReplyDecider(judgingPolicy, fiber),
+              judgingPolicy.policyVersion,
             ),
             (record) => this.recordActorReply(participant, fiber, record),
           );
@@ -3445,20 +3446,25 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
               fiber,
               result,
               this.policyShadowModel(),
-              admittedShadowDecider(this.policyShadowDecider(fiber), async () => {
-                const reserved = await withActivations(this.environment, (store) =>
-                  store.reservePolicyShadowModel(
-                    {
-                      scope: fiber.scope as ActivationAddress["scope"],
-                      participant,
-                      actorId: fiber.actorId,
-                    },
-                    fiber,
-                  ),
-                );
-                if (!reserved) return { admitted: false, cause: "activation_policy_denied" };
-                return this.admit(participant, fiber, "model_call", this.policyShadowModel());
-              }),
+              this.refusalCases(
+                admittedShadowDecider(this.policyShadowDecider(fiber), async () => {
+                  const reserved = await withActivations(this.environment, (store) =>
+                    store.reservePolicyShadowModel(
+                      {
+                        scope: fiber.scope as ActivationAddress["scope"],
+                        participant,
+                        actorId: fiber.actorId,
+                      },
+                      fiber,
+                    ),
+                  );
+                  if (!reserved) return { admitted: false, cause: "activation_policy_denied" };
+                  return this.admit(participant, fiber, "model_call", this.policyShadowModel());
+                }),
+                participant,
+                fiber,
+                null,
+              ),
             ),
           );
         } catch {
@@ -3528,9 +3534,56 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     fiber: TurnFiber,
     source: Exclude<UsageAdmissionSource, "run_step">,
     decider: ShadowDecider | undefined,
+    policyVersion: string | null,
   ): ShadowDecider | undefined {
-    return admittedShadowDecider(decider, () =>
-      this.admit(participant, fiber, "model_call", undefined, source),
+    return this.refusalCases(
+      admittedShadowDecider(decider, () =>
+        this.admit(participant, fiber, "model_call", undefined, source),
+      ),
+      participant,
+      fiber,
+      policyVersion,
+    );
+  }
+
+  /**
+   * A principal-attributed shadow call the provider refused opens the turn's `provider_block` case
+   * (issue 270), whatever the shadow does with the outcome; the outcome itself is unchanged.
+   */
+  private refusalCases(
+    decider: ShadowDecider | undefined,
+    participant: ConversationParticipant,
+    fiber: TurnFiber,
+    policyVersion: string | null,
+  ): ShadowDecider | undefined {
+    if (decider === undefined) return undefined;
+    return {
+      pick: async (request) => {
+        const outcome = await decider.pick(request);
+        if (outcome.status === "failed" && outcome.code === "refused")
+          await this.openProviderBlock(participant, fiber, policyVersion);
+        return outcome;
+      },
+    };
+  }
+
+  /** Opens the turn's `provider_block` case; telemetry, never a gate: a failure is only logged. */
+  private async openProviderBlock(
+    participant: ConversationParticipant,
+    fiber: TurnFiber,
+    policyVersion: string | null,
+  ): Promise<void> {
+    await withWakeTriageClient(this.environment, (client) =>
+      openProviderBlockCase(client, participant, fiber, policyVersion),
+    ).catch(() =>
+      console.warn(
+        JSON.stringify({
+          event: "moderation-case-failed",
+          code: "provider-block-case-open-failed",
+          sessionId: fiber.sessionId,
+          messageId: fiber.messageId,
+        }),
+      ),
     );
   }
 
@@ -3585,18 +3638,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
       providerBlocked: async (participant, fiber) => {
         const { alias, aliases } = actorModelConfiguration(this.environment.WORLD_MODEL_CONFIG);
         const policyVersion = aliases.find((item) => item.alias === alias)?.policyVersion ?? null;
-        await withWakeTriageClient(this.environment, (client) =>
-          openProviderBlockCase(client, participant, fiber, policyVersion),
-        ).catch(() =>
-          console.warn(
-            JSON.stringify({
-              event: "moderation-case-failed",
-              code: "provider-block-case-open-failed",
-              sessionId: fiber.sessionId,
-              messageId: fiber.messageId,
-            }),
-          ),
-        );
+        await this.openProviderBlock(participant, fiber, policyVersion);
       },
       authoredResponse: async (_participant, _fiber, input) => {
         const text = this.scriptedAnswer(input.prompt);
@@ -3634,6 +3676,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
                     fiber,
                     "moderation_shadow",
                     this.moderationDecider(policy, fiber),
+                    policy.policyVersion,
                   ),
                   (record) =>
                     this.observeModeration(fiber.principalId, {
@@ -3671,6 +3714,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
                   fiber,
                   "wake_triage",
                   this.triageDecider(policy, fiber),
+                  policy.policyVersion,
                 ),
                 async () =>
                   (

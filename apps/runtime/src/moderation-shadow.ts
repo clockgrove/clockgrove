@@ -59,7 +59,8 @@ export function moderationCaseThresholds(
   return z
     .object({
       confidenceBp: z.number().int().min(0).max(10000),
-      probingCount: z.number().int().min(1).max(1000),
+      // Repeated probing: the turn's own judgement alone never opens a case.
+      probingCount: z.number().int().min(2).max(1000),
       probingWindowSeconds: z.number().int().min(1).max(31_536_000),
     })
     .strict()
@@ -163,8 +164,6 @@ export async function shadowActorMessage(
     // Observed once the new judgement is stored, before the journal append: a retry reuses the
     // stored record and is not observed again, so a failed append must not lose its telemetry.
     observe(record);
-    if (record.detail === "refused")
-      await openProviderBlockCase(client, participant, fiber, record.policyVersion);
     if (caseConfig !== undefined)
       await openModerationCases(client, participant, fiber, record, caseConfig);
   }

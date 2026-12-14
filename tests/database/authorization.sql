@@ -2602,13 +2602,13 @@ $$;
 -- for a kind its stored judgement supports, and is read only under operator evidence.
 DO $$
 DECLARE
-  opened jsonb;
-  again jsonb;
+  opened boolean;
+  again boolean;
   visible bigint;
   context text[];
   statement text;
   attempt text[];
-  thresholds constant jsonb := '{"confidenceBp":0,"probingCount":1,"probingWindowSeconds":86400}';
+  thresholds constant jsonb := '{"confidenceBp":0,"probingCount":2,"probingWindowSeconds":86400}';
   evidence constant jsonb :=
     '{"policyVersion":"moderation-test@1","confidenceBp":null,"categories":[],"probingCount":null}';
 BEGIN
@@ -2641,7 +2641,12 @@ BEGIN
     ARRAY['provider_block','judgement',evidence::text],
     ARRAY['real_world_threat','provider_block',evidence::text],
     ARRAY['provider_block','provider_block',(evidence||'{"input":"private text"}')::text],
-    ARRAY['provider_block','provider_block',(evidence||'{"categories":["insult"]}')::text]
+    ARRAY['provider_block','provider_block',(evidence||'{"categories":["insult"]}')::text],
+    -- Content smuggled into a permitted key: a prose policy version, a count, a confidence.
+    ARRAY['provider_block','provider_block',(evidence||'{"policyVersion":"I will hurt my neighbour"}')::text],
+    ARRAY['provider_block','provider_block',(evidence||'{"policyVersion":{"text":"private"}}')::text],
+    ARRAY['provider_block','provider_block',(evidence||'{"probingCount":"private text"}')::text],
+    ARRAY['provider_block','provider_block',(evidence||'{"confidenceBp":9000}')::text]
   ] LOOP
     BEGIN
       PERFORM clockgrove.open_moderation_case('tenant-a','session-f','message-f',attempt[1],attempt[2],attempt[3]::jsonb,thresholds);
@@ -2652,10 +2657,9 @@ BEGIN
   END LOOP;
   opened := clockgrove.open_moderation_case('tenant-a','session-f','message-f','provider_block','provider_block',evidence);
   again := clockgrove.open_moderation_case('tenant-a','session-f','message-f','provider_block','provider_block',evidence);
-  IF opened->>'kind' IS DISTINCT FROM 'provider_block' OR opened->>'worldId' IS DISTINCT FROM 'world-a'
-     OR opened->>'principalId' IS DISTINCT FROM 'principal-a' OR opened->'evidence' IS DISTINCT FROM evidence
-     OR again->>'caseId' IS DISTINCT FROM opened->>'caseId' THEN
-    RAISE EXCEPTION 'participant did not open exactly one open case per kind';
+  -- The participant gets only an acknowledgement, the same for a new and an existing case.
+  IF opened IS DISTINCT FROM true OR again IS DISTINCT FROM true THEN
+    RAISE EXCEPTION 'participant did not get a bare acknowledgement';
   END IF;
   -- The participant itself never reads cases; only operator evidence of the same tenant does.
   FOREACH context SLICE 1 IN ARRAY ARRAY[
@@ -2669,9 +2673,13 @@ BEGIN
       RAISE EXCEPTION 'participant or foreign tenant read a moderation case';
     END IF;
   END LOOP;
+  -- An operator-evidence context of the tenant whose membership in world-a does not admit operator
+  -- evidence reads nothing there, even naming the world: authority is per world, not per tenant.
+  -- (The world's operator reading its cases is proved in moderation-cases.postgres.test.ts.)
   PERFORM pg_temp.act_as('tenant-a','principal-a2','{"version":1,"allowedCategories":["operator_evidence"]}');
-  IF (SELECT count(*) FROM clockgrove.moderation_cases) <> 1 THEN
-    RAISE EXCEPTION 'operator evidence did not read the world''s moderation case';
+  IF (SELECT count(*) FROM clockgrove.moderation_cases WHERE world_id='world-a') <> 0
+     OR clockgrove.runtime_moderation_case_reader('tenant-a','world-a') THEN
+    RAISE EXCEPTION 'operator evidence without world authority read a moderation case';
   END IF;
   FOREACH statement IN ARRAY ARRAY[
     'INSERT INTO clockgrove.moderation_cases SELECT * FROM clockgrove.moderation_cases',

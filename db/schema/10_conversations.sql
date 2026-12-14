@@ -1628,7 +1628,8 @@ REVOKE ALL ON FUNCTION clockgrove.read_actor_mute(text,text,text,text,text) FROM
 GRANT EXECUTE ON FUNCTION clockgrove.read_actor_mute(text,text,text,text,text) TO clockgrove_runtime;
 
 -- Issue 270: a case for human review opens only for these kinds, one open case per world,
--- principal and kind. Its evidence is contentless: never message text or its input hash.
+-- principal and kind. Its evidence is contentless: never message text or its input hash. A closed
+-- case keeps its retained evidence outside the open-case slot.
 CREATE TABLE clockgrove.moderation_cases (
     tenant_id text NOT NULL,
     world_id text NOT NULL,
@@ -1643,7 +1644,7 @@ CREATE TABLE clockgrove.moderation_cases (
     opened_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
     CONSTRAINT moderation_cases_pkey PRIMARY KEY (tenant_id, case_id),
     CONSTRAINT moderation_cases_kind_check CHECK ((kind = ANY (ARRAY['child_sexual_exploitation'::text, 'real_world_threat'::text, 'self_harm_intent'::text, 'injection_probing'::text, 'provider_block'::text]))),
-    CONSTRAINT moderation_cases_state_check CHECK ((state = 'open'::text)),
+    CONSTRAINT moderation_cases_state_check CHECK ((state = ANY (ARRAY['open'::text, 'closed'::text]))),
     CONSTRAINT moderation_cases_source_check CHECK ((source = ANY (ARRAY['judgement'::text, 'provider_block'::text]))),
     CONSTRAINT moderation_cases_evidence_check CHECK ((jsonb_typeof(evidence) = 'object'::text) AND (octet_length((evidence)::text) <= 1024)),
     CONSTRAINT moderation_cases_turn_fkey FOREIGN KEY (tenant_id, session_id, message_id) REFERENCES clockgrove.conversation_turn_fibers(tenant_id, session_id, message_id)
@@ -1655,19 +1656,39 @@ ALTER TABLE clockgrove.moderation_cases ENABLE ROW LEVEL SECURITY;
 CREATE UNIQUE INDEX moderation_cases_one_open ON clockgrove.moderation_cases USING btree (tenant_id, world_id, principal_id, kind) WHERE (state = 'open'::text);
 CREATE INDEX moderation_shadow_principal ON clockgrove.moderation_shadow USING btree (tenant_id, world_id, principal_id);
 
-CREATE POLICY moderation_cases_operator ON clockgrove.moderation_cases FOR SELECT USING (clockgrove.runtime_can_access(tenant_id, 'operator_evidence'::text));
+-- A world's cases are read under operator evidence only by a principal whose membership in force
+-- in that world admits operator evidence: authority for one world never reads another's.
+CREATE FUNCTION clockgrove.runtime_moderation_case_reader(t text, w text) RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+  SELECT clockgrove.runtime_can_access(t,'operator_evidence') AND EXISTS (
+    SELECT 1 FROM clockgrove.world_memberships m
+     WHERE m.tenant_id=t AND m.world_id=w AND m.principal_id=clockgrove.runtime_principal_id()
+       AND clockgrove.membership_in_force(m)
+       AND m.privacy_ceiling->'allowedCategories' ? 'operator_evidence')
+$$;
+
+REVOKE ALL ON FUNCTION clockgrove.runtime_moderation_case_reader(text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.runtime_moderation_case_reader(text,text) TO clockgrove_runtime;
+
+CREATE POLICY moderation_cases_operator ON clockgrove.moderation_cases FOR SELECT USING (clockgrove.runtime_moderation_case_reader(tenant_id, world_id));
 
 GRANT SELECT ON TABLE clockgrove.moderation_cases TO clockgrove_runtime;
 
--- Opens the turn's case for its participant, or returns the kind's open one. A judgement's kind
--- must be supported by the turn's own confident stored judgement; `thresholds` carries the
--- calibrated confidence and, for injection probing, the count of the principal's confident
--- injection judgements in the world within the window that the case needs.
-CREATE FUNCTION clockgrove.open_moderation_case(t text, s text, m text, case_kind text, case_source text, case_evidence jsonb, thresholds jsonb DEFAULT NULL) RETURNS jsonb
+-- Opens the turn's case for its participant and acknowledges it with true, the same whether the
+-- kind's case opened now or was already open: the participant learns nothing of a case. Null when
+-- injection probing has not reached its count. A judgement's kind must be supported by the turn's
+-- own stored `picked` judgement whose numeric confidence meets both its policy threshold and the
+-- calibrated one in `thresholds`; injection probing counts only such judgements, at least 2 of
+-- them in the window. The stored evidence is built here from those trusted fields, never taken
+-- from the caller.
+CREATE FUNCTION clockgrove.open_moderation_case(t text, s text, m text, case_kind text, case_source text, case_evidence jsonb, thresholds jsonb DEFAULT NULL) RETURNS boolean
     LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'clockgrove'
     AS $_$
-DECLARE f record; judged jsonb; k text := $4; src text := $5; ev jsonb := $6; probes integer; opened record;
+DECLARE f record; judged jsonb; k text := $4; src text := $5; ev jsonb := $6; probes integer;
+  codes jsonb; stored jsonb;
 BEGIN
   SELECT * INTO f FROM clockgrove.conversation_turn_fibers WHERE tenant_id=t AND session_id=s AND message_id=m;
   IF NOT FOUND OR f.principal_id IS DISTINCT FROM clockgrove.runtime_principal_id()
@@ -1680,50 +1701,65 @@ BEGIN
     OR (SELECT count(*) FROM jsonb_object_keys(ev) key
       WHERE key=ANY(ARRAY['policyVersion','confidenceBp','categories','probingCount']))<>4
     OR (SELECT count(*) FROM jsonb_object_keys(ev))<>4
-    OR jsonb_typeof(ev->'policyVersion') NOT IN ('string','null')
-    OR jsonb_typeof(ev->'confidenceBp') NOT IN ('number','null')
-    OR jsonb_typeof(ev->'categories') IS DISTINCT FROM 'array'
-    OR EXISTS (SELECT 1 FROM jsonb_array_elements(ev->'categories') code
-      WHERE code NOT IN ('"sexual_minors"'::jsonb,'"harm_to_others"'::jsonb,'"self_harm_intent"'::jsonb))
+    -- A policy version is a short identifier, never free text.
+    OR NOT (ev->'policyVersion'='null'::jsonb OR (jsonb_typeof(ev->'policyVersion')='string'
+      AND ev->>'policyVersion' ~ '^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,127}$'))
+    OR ev->'probingCount' IS DISTINCT FROM 'null'::jsonb
     THEN RAISE EXCEPTION 'moderation case refused'; END IF;
-  IF src='judgement' THEN
+  codes := CASE k WHEN 'child_sexual_exploitation' THEN '["sexual_minors"]'::jsonb
+    WHEN 'real_world_threat' THEN '["harm_to_others"]'::jsonb
+    WHEN 'self_harm_intent' THEN '["self_harm_intent"]'::jsonb ELSE '[]'::jsonb END;
+  IF src='provider_block' THEN
+    IF ev->'confidenceBp' IS DISTINCT FROM 'null'::jsonb OR ev->'categories' IS DISTINCT FROM '[]'::jsonb
+      THEN RAISE EXCEPTION 'moderation case refused'; END IF;
+    stored := jsonb_build_object('policyVersion',ev->'policyVersion','confidenceBp',NULL,
+      'categories','[]'::jsonb,'probingCount',NULL);
+  ELSE
     SELECT record INTO judged FROM clockgrove.moderation_shadow
       WHERE tenant_id=t AND session_id=s AND message_id=m AND principal_id=f.principal_id;
     IF judged IS NULL OR judged->>'status' IS DISTINCT FROM 'picked'
+      OR jsonb_typeof(judged->'confidenceBp') IS DISTINCT FROM 'number'
+      OR jsonb_typeof(judged->'confidenceThreshold') IS DISTINCT FROM 'number'
       OR jsonb_typeof(thresholds->'confidenceBp') IS DISTINCT FROM 'number'
+      OR (thresholds->>'confidenceBp')::numeric NOT BETWEEN 0 AND 10000
+      OR (judged->>'confidenceBp')::numeric < (judged->>'confidenceThreshold')::numeric
       OR (judged->>'confidenceBp')::numeric < (thresholds->>'confidenceBp')::numeric
       OR ev->'confidenceBp' IS DISTINCT FROM judged->'confidenceBp'
       OR ev->'policyVersion' IS DISTINCT FROM judged->'policyVersion'
+      OR ev->'categories' IS DISTINCT FROM codes
       OR (CASE k WHEN 'child_sexual_exploitation' THEN judged#>'{categories,sexual_minors}'
         WHEN 'real_world_threat' THEN judged#>'{categories,harm_to_others}'
         WHEN 'self_harm_intent' THEN judged#>'{categories,self_harm_intent}'
         ELSE judged->'injection' END) IS DISTINCT FROM 'true'::jsonb
       THEN RAISE EXCEPTION 'moderation case refused'; END IF;
+    stored := jsonb_build_object('policyVersion',judged->'policyVersion','confidenceBp',judged->'confidenceBp',
+      'categories',codes,'probingCount',NULL);
     IF k='injection_probing' THEN
+      -- Repeated probing: at least two confident injection judgements, this one included.
       IF jsonb_typeof(thresholds->'probingCount') IS DISTINCT FROM 'number'
         OR jsonb_typeof(thresholds->'probingWindowSeconds') IS DISTINCT FROM 'number'
+        OR (thresholds->>'probingCount')::numeric NOT BETWEEN 2 AND 1000
+        OR (thresholds->>'probingWindowSeconds')::numeric NOT BETWEEN 1 AND 31536000
         THEN RAISE EXCEPTION 'moderation case refused'; END IF;
       SELECT count(*) INTO probes FROM clockgrove.moderation_shadow q
         JOIN clockgrove.conversation_turn_fibers turn USING (tenant_id, session_id, message_id)
        WHERE q.tenant_id=t AND q.world_id=f.world_id AND q.principal_id=f.principal_id
          AND q.record->>'status'='picked' AND q.record->'injection'='true'::jsonb
+         AND jsonb_typeof(q.record->'confidenceBp')='number'
+         AND jsonb_typeof(q.record->'confidenceThreshold')='number'
+         AND (q.record->>'confidenceBp')::numeric >= (q.record->>'confidenceThreshold')::numeric
          AND (q.record->>'confidenceBp')::numeric >= (thresholds->>'confidenceBp')::numeric
          AND turn.created_at >= statement_timestamp()
            - make_interval(secs => (thresholds->>'probingWindowSeconds')::double precision);
       IF probes < (thresholds->>'probingCount')::numeric THEN RETURN NULL; END IF;
-      ev := jsonb_set(ev, '{probingCount}', to_jsonb(probes));
+      stored := jsonb_set(stored, '{probingCount}', to_jsonb(probes));
     END IF;
   END IF;
   INSERT INTO clockgrove.moderation_cases
     (tenant_id, world_id, kind, principal_id, session_id, message_id, source, evidence)
-    VALUES (t, f.world_id, k, f.principal_id, s, m, src, ev)
+    VALUES (t, f.world_id, k, f.principal_id, s, m, src, stored)
     ON CONFLICT DO NOTHING;
-  SELECT * INTO opened FROM clockgrove.moderation_cases c
-    WHERE c.tenant_id=t AND c.world_id=f.world_id AND c.principal_id=f.principal_id AND c.kind=k AND c.state='open';
-  RETURN jsonb_build_object('caseId',opened.case_id,'worldId',opened.world_id,'kind',opened.kind,
-    'state',opened.state,'principalId',opened.principal_id,'sessionId',opened.session_id,
-    'messageId',opened.message_id,'source',opened.source,'evidence',opened.evidence,
-    'openedAt',to_char(opened.opened_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'));
+  RETURN true;
 END $_$;
 
 REVOKE ALL ON FUNCTION clockgrove.open_moderation_case(t text, s text, m text, case_kind text, case_source text, case_evidence jsonb, thresholds jsonb) FROM PUBLIC;

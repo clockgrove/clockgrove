@@ -17,9 +17,10 @@ import { type PostgreSqlClient, withClientTransaction } from "./postgres-transac
 export class PostgreSqlModerationCases {
   constructor(private readonly client: PostgreSqlClient) {}
   /**
-   * Opens the turn's case, or returns the kind's open one. A judgement's case needs the calibrated
-   * `thresholds`; injection probing returns null until the principal's probes reach the count. A
-   * provider block passes `kind` and `source` `provider_block` and no thresholds.
+   * Opens the turn's case, or leaves the kind's open one, and answers only `true`: the participant
+   * never reads a case. A judgement's case needs the calibrated `thresholds`; injection probing
+   * answers null until the principal's probes reach the count. The stored evidence is rebuilt from
+   * the stored judgement. A provider block passes `kind` and `source` `provider_block`.
    */
   open(
     participant: ConversationParticipant,
@@ -28,7 +29,7 @@ export class PostgreSqlModerationCases {
     source: ModerationCaseSource,
     evidence: ModerationCaseEvidence,
     thresholds?: ModerationCaseThresholds,
-  ): Promise<ModerationCase | null> {
+  ): Promise<true | null> {
     return withClientTransaction(this.client, { authorization: participant }, async () => {
       const result = await this.client.query(
         "SELECT clockgrove.open_moderation_case($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb) AS opened",
@@ -42,9 +43,10 @@ export class PostgreSqlModerationCases {
           thresholds === undefined ? null : JSON.stringify(thresholds),
         ],
       );
-      return (result.rows[0] as { opened: ModerationCase | null }).opened;
+      return (result.rows[0] as { opened: true | null }).opened;
     });
   }
+  /** The world's cases, for a principal whose membership in that world admits operator evidence. */
   list(
     authorization: RuntimeAuthorizationContext,
     tenantId: string,

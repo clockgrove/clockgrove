@@ -33,7 +33,8 @@ export interface ModerationCase {
   readonly caseId: string;
   readonly worldId: string;
   readonly kind: ModerationCaseKind;
-  readonly state: "open";
+  /** A closed case keeps its retained evidence outside the open-case slot. */
+  readonly state: "open" | "closed";
   readonly principalId: string;
   readonly sessionId: string;
   readonly messageId: string;

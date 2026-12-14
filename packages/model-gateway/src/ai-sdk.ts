@@ -219,6 +219,11 @@ function safetyProviderOptions(provider: ProviderKind, id: string | undefined) {
   };
 }
 
+/** The safety identifier as Vercel AI Gateway's own end-user field, for its embedding and audio routes. */
+function gatewayUser(id: string | undefined) {
+  return id === undefined ? {} : { gateway: { user: id } };
+}
+
 /** One question in the SDK's shape: choices and score levels become its `criteria`. */
 function sdkQuestion(question: DecisionQuestion) {
   const instructions =
@@ -289,6 +294,7 @@ export class AiSdkTranscriptionAdapter implements TranscriptionPort {
       // Gateway 4.0.160 does not forward the shared timestampGranularities option.
       providerOptions: {
         elevenlabs: { timestampsGranularity: "word", diarize: false, tagAudioEvents: false },
+        ...gatewayUser(request.safetyIdentifier),
       },
       maxRetries: 0,
       // Bound provider waits independently of the Workflow's existing retries.
@@ -331,6 +337,9 @@ export class AiSdkEmbeddingAdapter implements EmbeddingPort {
         model: provider.embeddingModel(EMBEDDING_ROUTE.model),
         value: request.text,
         dimensions: EMBEDDING_ROUTE.dimension,
+        ...(request.safetyIdentifier === undefined
+          ? {}
+          : { providerOptions: gatewayUser(request.safetyIdentifier) }),
         maxRetries: 0,
         abortSignal: request.signal,
       });

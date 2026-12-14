@@ -9,6 +9,7 @@ import {
 import { decodeConversationSession, decodeOpaqueId } from "@clockgrove/contracts";
 import { PostgreSqlModerationCases } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
+import { moderationCaseThresholds } from "../../src/moderation-shadow.js";
 import { truthOf, withClient } from "../world-fixture.js";
 import {
   isNativeWorldOwnerChild,
@@ -185,6 +186,10 @@ it.skipIf(!isNativeWorldOwnerChild())(
         ).body as ReturnType<typeof moderationShadowReport>;
         expect(report.caseCalibration).toEqual(CONFIG);
         expect(calibrateModerationCaseThresholds(report)).toEqual(CONFIG);
+        // Probing is repeated: a count of one, the turn's own judgement alone, is refused.
+        expect(() =>
+          moderationCaseThresholds(JSON.stringify({ ...CONFIG, probingCount: 1 })),
+        ).toThrow();
         // Never from a lone low-confidence record, nor past a labelled miss at full confidence.
         const row = (index: number) =>
           report.rows.find((item) => item.messageId === `case-${index}`)!;

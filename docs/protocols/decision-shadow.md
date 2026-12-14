@@ -277,17 +277,15 @@ becomes one OTLP log record, `moderation_judgements` counter point and span.
 
 ### Cases
 
-Cases ask for human review, never gate, and are read only under `operator_evidence`
-(`moderation_cases`). A new `picked` inbound judgement at or above `MODERATION_CASE_CONFIG`'s
-`confidenceBp` answering `sexual_minors`, `harm_to_others` or `self_harm_intent` opens
-`child_sexual_exploitation`, `real_world_threat` or `self_harm_intent`; `probingCount` such
-injections per principal and world in `probingWindowSeconds` open `injection_probing`. Nothing
-else does. One case per world, principal and kind stays open; unbound, none opens. The report's
-`caseCalibration` (two probes a day) clears the policy threshold and every labelled miss; it is null
-without a picked labelled judgement.
+Cases ask for review; only a world member admitting `operator_evidence` reads them. A `picked` inbound judgement whose numeric confidence meets its policy and
+`MODERATION_CASE_CONFIG` thresholds, answering
+`sexual_minors`, `harm_to_others` or `self_harm_intent`, opens `child_sexual_exploitation`,
+`real_world_threat` or `self_harm_intent`; `probingCount` (at least 2) such injections per principal
+and world in `probingWindowSeconds` open `injection_probing`. One case per world, principal and kind
+stays open; `closed` frees the slot. Evidence comes from the stored judgement. `caseCalibration` clears every labelled miss; null without a picked labelled judgement.
 
-A provider refusal of a turn or judgement opens `provider_block`, never routed around.
-Vendors see only an HMAC of tenant and principal under `RUNTIME_SIGNING_SECRET`.
+A provider refusal of a turn or a principal's shadow call opens `provider_block`, bound or not.
+Vendor calls carry only an HMAC of tenant and principal.
 
 ### Reports
 

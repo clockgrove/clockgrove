@@ -165,6 +165,7 @@ import {
 import { journalReplayPorts, PostgreSqlJournalInspector } from "./journal-inspector.js";
 import { handleLocalClockAdvance, LOCAL_CLOCK_ADVANCE_ROUTE } from "./local-clock.js";
 import { composeMcpOperator } from "./mcp-composition.js";
+import { principalSafetyIdentifier, principalTranscription } from "./model-safety-identifier.js";
 import {
   PostgreSqlAwaySummaryReader,
   PostgreSqlEntitySelectionReader,
@@ -607,11 +608,15 @@ export function composeConversations(
     | "HYPERDRIVE"
     | "CONVERSATION_MESSAGE_LIMIT"
     | "VERCEL_AI_GATEWAY_API_KEY"
+    | "RUNTIME_SIGNING_SECRET"
   >,
   model?: string,
   contextTokenBudget?: number,
   historyWindow?: number,
-  modelBindings: Pick<RuntimeEnvironment, "VERCEL_AI_GATEWAY_API_KEY"> = env,
+  modelBindings: Pick<
+    RuntimeEnvironment,
+    "VERCEL_AI_GATEWAY_API_KEY" | "RUNTIME_SIGNING_SECRET"
+  > = env,
   pairedFixture?: { readonly providerBindingPresent: boolean },
 ): ConversationStores | undefined {
   const secret = env.ARTIFACT_KEYRING;
@@ -632,7 +637,22 @@ export function composeConversations(
             conversationMessageLimit(env.CONVERSATION_MESSAGE_LIMIT),
             pairedFixture
               ? undefined
-              : (text, signal) => memoryEmbeddingRoute(modelBindings).embed({ text, signal }),
+              : async (text, signal, principal) => {
+                  // The turn's principal is the cause: the vendor sees its safety identifier.
+                  const safetyIdentifier =
+                    principal === undefined
+                      ? undefined
+                      : await principalSafetyIdentifier(
+                          modelBindings.RUNTIME_SIGNING_SECRET,
+                          principal.tenantId,
+                          principal.principalId,
+                        );
+                  return memoryEmbeddingRoute(modelBindings).embed({
+                    text,
+                    signal,
+                    ...(safetyIdentifier === undefined ? {} : { safetyIdentifier }),
+                  });
+                },
             pairedFixture?.providerBindingPresent,
             now,
           ),
@@ -1013,8 +1033,11 @@ export function withIngestionPorts<T>(
         ),
       audioDuration: validateIngestionAudio,
       transcription: env.VERCEL_AI_GATEWAY_API_KEY
-        ? new AiSdkTranscriptionAdapter((reference) =>
-            reference === "VERCEL_AI_GATEWAY_API_KEY" ? env.VERCEL_AI_GATEWAY_API_KEY : undefined,
+        ? principalTranscription(
+            new AiSdkTranscriptionAdapter((reference) =>
+              reference === "VERCEL_AI_GATEWAY_API_KEY" ? env.VERCEL_AI_GATEWAY_API_KEY : undefined,
+            ),
+            env.RUNTIME_SIGNING_SECRET,
           )
         : scriptedVoiceMemo,
       externalObservations: capturedObservationPorts(client, {
@@ -3468,9 +3491,10 @@ function memoryEmbeddingRoute(
     : offlineEmbeddings;
   return {
     ...adapter.route,
-    embed: ({ text, signal }) =>
+    embed: ({ text, signal, safetyIdentifier }) =>
       adapter.embed({
         text,
+        ...(safetyIdentifier === undefined ? {} : { safetyIdentifier }),
         signal: AbortSignal.any([
           signal,
           AbortSignal.timeout(WORLD_COMMAND_TIMEOUTS.statementTimeoutMs),

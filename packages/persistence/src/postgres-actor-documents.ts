@@ -52,6 +52,8 @@ type RankedMemoryCandidate = MemoryCandidate & { readonly semantic?: string };
 export type QueryEmbedding = (
   text: string,
   signal: AbortSignal,
+  /** The principal whose turn asks (issue 270): its vendor safety identifier is derived from it. */
+  principal?: { readonly tenantId: string; readonly principalId: string },
 ) => Promise<{
   readonly alias: string;
   readonly version: string;
@@ -635,6 +637,7 @@ export class PostgreSqlActorDocuments {
     admit: (candidates: readonly MemoryCandidate[]) => readonly MemoryCandidate[],
     disclosure?: ActorDisclosure,
     signal: AbortSignal = new AbortController().signal,
+    principalId?: string,
   ): Promise<
     | {
         readonly candidates: readonly RankedMemoryCandidate[];
@@ -665,7 +668,11 @@ export class PostgreSqlActorDocuments {
       let embedding: Awaited<ReturnType<QueryEmbedding>> | undefined;
       if (this.embedQuery !== undefined) {
         try {
-          embedding = await this.embedQuery(query, signal);
+          embedding = await this.embedQuery(
+            query,
+            signal,
+            principalId === undefined ? undefined : { tenantId, principalId },
+          );
           signal.throwIfAborted();
         } catch (error) {
           signal.throwIfAborted();

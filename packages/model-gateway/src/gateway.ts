@@ -451,7 +451,10 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
     return {
       status: "failed",
       code: failureCode(outcome),
-      retryable: outcome === "invalid_output" || results.some((result) => result.retryable),
+      // A provider block is terminal whatever an earlier route's attempt was: never retried.
+      retryable:
+        outcome !== "refused" &&
+        (outcome === "invalid_output" || results.some((result) => result.retryable)),
       record,
     };
   }

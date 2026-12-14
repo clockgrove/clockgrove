@@ -648,6 +648,7 @@ async function stepFrom(
         ports.pdf,
         ports.transcription,
         durationMs,
+        { tenantId: record.tenantId, principalId: record.principalId },
       );
       await ports.store.transition(authorization, envelope, {
         from: "artifact_stored",

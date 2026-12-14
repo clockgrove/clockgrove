@@ -71,7 +71,6 @@ it.skipIf(!isNativeWorldOwnerChild())(
     const modelTransport = async (request: Request) => {
       const url = new URL(request.url);
       const text = await request.text();
-      if (url.pathname.endsWith("/embedding-model")) return new Response(null, { status: 503 });
       const body = JSON.parse(text);
       captured.push({
         turn,
@@ -79,6 +78,8 @@ it.skipIf(!isNativeWorldOwnerChild())(
         bytes: `${request.url}${JSON.stringify([...request.headers])}${text}`,
         user: body.providerOptions?.gateway?.user,
       });
+      // The turn's retrieval embeds the player's text; unavailable, it falls back to lexical.
+      if (url.pathname.endsWith("/embedding-model")) return new Response(null, { status: 503 });
       if (url.pathname.endsWith("/language-model"))
         return sse(refuse === "stream" ? "content-filter" : "stop");
       if (refuse !== "decide") return new Response(null, { status: 503 });
@@ -128,14 +129,18 @@ it.skipIf(!isNativeWorldOwnerChild())(
         const turns = ["principal-runtime:vendor-1", "principal-runtime:vendor-2"];
         turns.push("principal-outsider:vendor-1", "principal-runtime:vendor-3");
         turns.push("principal-outsider:vendor-2");
-        // Each turn: one moderation decide, then one actor stream, even when the stream is refused.
-        expect(captured.map(({ turn, path, user }) => [turn, path, user])).toEqual(
-          turns.flatMap((name) =>
-            ["decision-model", "language-model"].map((model) => [
-              name,
-              `ai-gateway.vercel.sh/v4/ai/${model}`,
-              id(name.split(":")[0]!),
-            ]),
+        // Each turn: one moderation decide, one retrieval embedding and one actor stream, even
+        // when the stream is refused, each carrying the turn's principal's identifier.
+        const calls = (each: readonly (readonly [string, string, unknown])[]) =>
+          each.map((call) => JSON.stringify(call)).sort();
+        expect(calls(captured.map(({ turn, path, user }) => [turn, path, user]))).toEqual(
+          calls(
+            turns.flatMap((name) =>
+              ["decision-model", "embedding-model", "language-model"].map(
+                (model) =>
+                  [name, `ai-gateway.vercel.sh/v4/ai/${model}`, id(name.split(":")[0]!)] as const,
+              ),
+            ),
           ),
         );
         for (const { bytes } of captured)

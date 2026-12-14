@@ -167,8 +167,8 @@ with a missing credential records `credential_missing`, skipped without a networ
 whose attribution names a `principalId`, a pseudonymous per-principal identifier (issue 270). Every
 route tried gets it; nothing is sent without one; it enters no record. Vercel AI Gateway routes
 send `gateway.user`, `openai.safetyIdentifier` and `anthropic.metadata.userId`; direct Anthropic
-routes only the last. A throwing resolver rejects the call. A provider block (`refused`) is
-never a fallback and never retried.
+routes only the last; embedding and transcription requests send it as `gateway.user`. A throwing
+resolver rejects the call. A provider block (`refused`) is never retried.
 
 ## Decide
 
