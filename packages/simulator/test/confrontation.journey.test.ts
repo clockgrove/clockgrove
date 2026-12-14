@@ -185,18 +185,6 @@ it("records both encounter outcomes in resident memory, replays placement, and c
     expect((await host.snapshot()).state).toEqual(after.state);
     await host.step({ kind: "restart", key: "restart" });
     expect((await host.snapshot()).state).toEqual(after.state);
-    if (active) {
-      await travel("brief.player", [300n, 100n]);
-      await travel("brief.actor-1", [300n, 100n]);
-      await host.step({ kind: "advance", key: "rematch-meet", to: 3000n, mode: "fast-forward" });
-      await host.step({ ...command("rematch"), payload: { id: "beacon.rematch" } });
-      if (phase === "opening")
-        await host.step({
-          ...command("rematch-wait", "wait"),
-          payload: { id: "beacon.rematch", action: "wait" },
-        });
-      expect((await host.snapshot()).state.confrontations?.[1]?.phase).toBe(phase);
-    }
     await host.step({ kind: "advance", key: "later", to: 60000n, mode: "fast-forward" });
     expect(
       (await host.snapshot()).state.entities.filter((e) => e.needs).map((e) => e.needs!.wetness),
@@ -335,7 +323,7 @@ it("uses each fixture brief outcome as the resident's next destination with the 
       )!;
       await host.step({
         kind: "command",
-        key: `travel-${actor}-${coordinates[0]}`,
+        key: `travel-${actor}-${coordinates[0]}-${(await host.snapshot()).state.simulationTime}`,
         type: "movement.start",
         version: 1,
         via: { actor, capability: "brief.travel@1" },
@@ -360,13 +348,31 @@ it("uses each fixture brief outcome as the resident's next destination with the 
       await travel("brief.actor-1", [100n, 100n]);
       await host.step({ kind: "advance", key: "displaced", to: 2000n, mode: "fast-forward" });
     }
+    if (active) {
+      await travel("brief.player", [300n, 100n]);
+      await travel("brief.actor-1", [300n, 100n]);
+      await host.step({ kind: "advance", key: "rematch-meet", to: 3000n, mode: "fast-forward" });
+      await host.step({ ...command("rematch"), payload: { id: "beacon.rematch" } });
+      if (phase === "opening")
+        await host.step({
+          ...command("rematch-wait", "wait"),
+          payload: { id: "beacon.rematch", action: "wait" },
+        });
+      expect((await host.snapshot()).state.confrontations?.[1]?.phase).toBe(phase);
+    }
     await host.step({ kind: "advance", key: "later", to: 60000n, mode: "fast-forward" });
     await host.step({ kind: "advance", key: "return", to: 61000n, mode: "fast-forward" });
     expect(
       (await host.snapshot()).state.entities.find((entry) => entry.objectId === "brief.actor-1")!
         .pose.coordinates,
     ).toEqual(
-      active ? [300n, 100n] : outcome === "win" ? [200n, 100n] : outcome === "lose" ? [300n, 100n] : [0n, 0n],
+      active
+        ? [300n, 100n]
+        : outcome === "win"
+          ? [200n, 100n]
+          : outcome === "lose"
+            ? [300n, 100n]
+            : [0n, 0n],
     );
     const run = await host.finish();
     const later = (run.decisions as readonly { decision: DecisionTrace }[]).find(
