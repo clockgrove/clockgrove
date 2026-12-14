@@ -1,7 +1,7 @@
 {
   "test/session.journey.test.ts": {
     "tier": 0,
-    "seconds": 7,
+    "seconds": 3,
     "claim": "Exact CLI-built fixture artifact loads over HTTP and runs through the real local host and loopback; rejected commands preserve state and successful command history replays deterministically; the overhead graybox fits out-of-view and safe-integer-limit landmarks on the canvas"
   },
   "test/side-on.journey.test.ts": {
