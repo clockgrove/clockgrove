@@ -971,6 +971,9 @@ export async function withNativeWorldOwner(
           [
             "ACTOR_REPLY_SHADOW_CONFIG",
             "NATIVE_ACTOR_REPLY_SHADOW_SCRIPT",
+            "TELEMETRY_OTLP_ENDPOINT",
+            "TELEMETRY_OTLP_TOKEN",
+            "TELEMETRY_PSEUDONYM_KEY",
             "BELIEF_CHECK_SHADOW_CONFIG",
             "NATIVE_BELIEF_CHECK_SHADOW_SCRIPT",
             "CONVERSATION_MESSAGE_LIMIT",
