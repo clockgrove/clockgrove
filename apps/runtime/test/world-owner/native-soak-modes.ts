@@ -129,7 +129,7 @@ export async function runNativeSoakModes(
     const changes = await nativeResourceChanges(owner, state, deadline);
     runs.push({
       name,
-      hash: await nativeSoakSemanticHash(state, await promotionScheduleIds(owner)),
+      hash: await nativeSoakSemanticHash(state, await promotionDecisions(owner)),
       boundaries: ordered,
       state: encodeCanonicalNode(publicState(state)),
       invariant: encodeCanonicalNode(nativeReferenceInvariant(state, changes.totals)),
@@ -220,18 +220,34 @@ export async function settleNativeSoak(owner: NativeWorldOwner) {
  */
 export async function nativeSoakSemanticHash(
   state: Parameters<typeof stateHash>[0],
-  promotionSchedules: readonly string[],
+  promotionDecisions: readonly PromotionDecision[],
 ) {
-  return sha256Hex(canonicalBytes(withoutPromotionIds(state, promotionSchedules)));
+  return sha256Hex(canonicalBytes(withoutPromotionIds(state, promotionDecisions)));
 }
 
-/** The ids of the decision schedules promotion commands created, from their schedule rows. */
-export async function promotionScheduleIds(owner: NativeWorldOwner): Promise<string[]> {
+/** One recorded occurrence of a decision schedule that a promotion command created. */
+export interface PromotionDecision {
+  readonly scheduleId: string;
+  readonly idempotencyKey: string;
+  readonly dueAt: bigint;
+  /** The row's tie-break key: a decision schedule's actor. */
+  readonly tieBreakKey: string;
+}
+
+/**
+ * Every recorded occurrence of each decision schedule a promotion command created. The creating row
+ * keeps the promotion's command id; each reschedule is a new row of the same schedule.
+ */
+export async function promotionDecisions(owner: NativeWorldOwner): Promise<PromotionDecision[]> {
   const result = await owner.withSqlClient((client) =>
     client.query(
-      `SELECT DISTINCT schedule_id FROM clockgrove.partition_schedules WHERE tenant_id=$1
-       AND timeline_id=$2 AND partition_id=$3 AND kind='world.decision'
-       AND starts_with(scheduled_by_command_id, $4) ORDER BY schedule_id`,
+      `SELECT schedule_id, idempotency_key, due_at::text AS due_at, tie_break_key
+         FROM clockgrove.partition_schedules
+        WHERE tenant_id=$1 AND timeline_id=$2 AND partition_id=$3 AND kind='world.decision'
+          AND schedule_id IN (SELECT schedule_id FROM clockgrove.partition_schedules
+            WHERE tenant_id=$1 AND timeline_id=$2 AND partition_id=$3 AND kind='world.decision'
+              AND starts_with(scheduled_by_command_id, $4))
+        ORDER BY schedule_id, due_at`,
       [
         owner.scope.tenantId,
         owner.scope.timelineId,
@@ -240,61 +256,70 @@ export async function promotionScheduleIds(owner: NativeWorldOwner): Promise<str
       ],
     ),
   );
-  return (result.rows as { schedule_id: string }[]).map((row) => row.schedule_id);
+  return (
+    result.rows as {
+      schedule_id: string;
+      idempotency_key: string;
+      due_at: string;
+      tie_break_key: string;
+    }[]
+  ).map((row) => ({
+    scheduleId: row.schedule_id,
+    idempotencyKey: row.idempotency_key,
+    dueAt: BigInt(row.due_at),
+    tieBreakKey: row.tie_break_key,
+  }));
 }
 
 /**
- * The physical state without revision, each movement started by a decision of one of
- * `promotionSchedules` renamed to the actor and the decision time that started it. A movement is
- * traced exactly: its id is the one the kernel derives from that schedule's decision at its start.
+ * The physical state without revision, each movement id (current or prior) that a decision in
+ * `promotionDecisions` started renamed to its actor and decision time. The trace is exact: the id is
+ * the one the kernel derives from that occurrence's dispatched decision command.
  */
 export function withoutPromotionIds(
   state: Parameters<typeof stateHash>[0],
-  promotionSchedules: readonly string[],
+  promotionDecisions: readonly PromotionDecision[],
 ) {
   const { revision: _revision, ...physical } = publicState(state);
-  const renamed = new Map<string, string>();
-  for (const entity of physical.entities) {
-    const movement = entity.movement;
-    if (movement === undefined) continue;
-    const at = movement.segment.startTime;
-    for (const id of promotionSchedules) {
-      const item = {
-        id,
-        tenantId: state.tenantId,
-        worldId: state.worldId,
-        timelineId: state.timelineId,
-        ownerPartitionId: state.partitionId,
-        dueAt: at,
-        priority: 10,
-        tieBreakKey: entity.objectId,
-        kind: "world.decision",
-        payloadVersion: 1,
-        payload: { schemaVersion: 1, objectId: entity.objectId },
-        idempotencyKey: `${id}:${at}`,
-        catchUpClass: "exact",
-      } as unknown as ScheduledItem<WorldScheduledPayload>;
-      if (movementIdFor(dispatchWorldDecision(item).commandId) === movement.movementId)
-        renamed.set(movement.movementId, `promotion-decision:${entity.objectId}@${at}`);
-    }
+  const started = new Map<string, bigint>();
+  for (const decision of promotionDecisions) {
+    const item = {
+      id: decision.scheduleId,
+      tenantId: state.tenantId,
+      worldId: state.worldId,
+      timelineId: state.timelineId,
+      ownerPartitionId: state.partitionId,
+      dueAt: decision.dueAt,
+      priority: 10,
+      tieBreakKey: decision.tieBreakKey,
+      kind: "world.decision",
+      payloadVersion: 1,
+      payload: { schemaVersion: 1, objectId: decision.tieBreakKey },
+      idempotencyKey: decision.idempotencyKey,
+      catchUpClass: "exact",
+    } as unknown as ScheduledItem<WorldScheduledPayload>;
+    started.set(movementIdFor(dispatchWorldDecision(item).commandId), decision.dueAt);
   }
-  const rename = (id: string) => renamed.get(id) ?? id;
   return {
     ...physical,
-    entities: physical.entities.map((entity) =>
-      entity.movement === undefined
-        ? entity
-        : {
-            ...entity,
-            movement: {
-              ...entity.movement,
-              movementId: rename(entity.movement.movementId),
-              ...(entity.movement.priorMovementId === undefined
-                ? {}
-                : { priorMovementId: rename(entity.movement.priorMovementId) }),
-            },
-          },
-    ),
+    entities: physical.entities.map((entity) => {
+      const movement = entity.movement;
+      if (movement === undefined) return entity;
+      const rename = (id: string) => {
+        const at = started.get(id);
+        return at === undefined ? id : `promotion-decision:${entity.objectId}@${at}`;
+      };
+      return {
+        ...entity,
+        movement: {
+          ...movement,
+          movementId: rename(movement.movementId),
+          ...(movement.priorMovementId === undefined
+            ? {}
+            : { priorMovementId: rename(movement.priorMovementId) }),
+        },
+      };
+    }),
   };
 }
 
