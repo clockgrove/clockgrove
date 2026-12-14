@@ -120,6 +120,7 @@ import {
   rankedEntities,
 } from "./actor-model.js";
 import { readAuthoringWorkflow } from "./authoring-observation.js";
+import { startAuthoringWorkflow } from "./authoring-workflow-admission.js";
 import { type BeliefCheckRoute, recordBeliefChecks } from "./belief-check-shadow.js";
 import {
   type CanonicalRuntimeStateSource,
@@ -2363,6 +2364,18 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           new PostgreSqlViewedSpaceReader(client, composeWorldOwnerReader(env, client)).change(
             request,
             authorize,
+          ),
+        ),
+      startAuthoringWorkflow: (input, context) =>
+        withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (storeClient) =>
+          withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (effectsClient) =>
+            startAuthoringWorkflow(
+              storeClient,
+              effectsClient,
+              composeRuntime(env).authentication.world,
+              input,
+              context,
+            ),
           ),
         ),
       authoringWorkflow: (input, context) =>

@@ -130,3 +130,32 @@ proposal, rather than calling the model again.
 `POST /v1/runtime/authoring-workflow` accepts `{ version: 1, tenantId, worldId, timelineId, spaceId, applicationRunId }` and requires the existing `runtime:world-author` grant in that scope. The response carries version and the same scope plus `snapshot`: applicationRunId, state, revision, enteredAt, optional waitExpiresAt and all retained evidence. Integers are decimal strings on the wire. The client SDK exports the request, view and snapshot decoders.
 
 This read does not resume or mutate workflows. It uses the caller's PostgreSQL authorization context and refuses a run belonging to another tenant, world or timeline, including when the author holds access to both scopes. Missing or inaccessible runs answer the same authorization refusal. Compiler requests and pending human-event payloads are not returned. The plain-text `tasks <applicationRunId>` command prints the complete decoded view; JSON-string arguments retain opaque run IDs losslessly.
+
+
+## Public hand-authored preview
+
+`POST /v1/runtime/authoring-workflow/start` accepts the workflow read envelope plus
+`changeset`, encoded with the existing canonical-node format. The SDK exposes
+`WorldClient.startAuthoringWorkflow`. The authenticated caller needs scoped
+`runtime:world-author`; the changeset must name that principal as its hand author.
+The server supplies time and storage authority, validates against current installed
+resources and heads, then runs the existing native owner to `preview_ready` after
+committed branch application. The live timeline is unchanged. The response is the
+existing workflow view, including committed preview receipt IDs. Before registration,
+the run ID must yield a valid fork identity with room for a PostgreSQL bigint revision;
+invalid identities are refused. Opaque workflow read IDs remain unrestricted.
+
+This operation stops before comparison, which retains its separate inspection
+requirements. It accepts no authority decision, human event, compiler input or
+caller-selected stop state. Retry with the same scope, author, run ID and changeset
+bytes returns the retained preview. Reusing a run with another author, scope or
+changeset is refused. The existing workflow read remains read-only; native review
+and promotion behavior is unchanged.
+
+As with existing branch authoring, the cut needs a resumable physical snapshot.
+A newly seeded scripted showcase records its physical head on the first normal
+physical command. The product journey influences live weather through the public
+command path, then calls the ready line’s local clock advance with `throughMs`
+set to the current simulation time. That existing operation waits for the rule
+pass before returning. The journey takes its authoring cut afterward; it does
+not bypass snapshot, rule baseline or journal integrity checks.

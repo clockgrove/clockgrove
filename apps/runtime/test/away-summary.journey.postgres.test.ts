@@ -113,6 +113,14 @@ it("returns an authorized deterministic interval, traverses its exact citations 
                 ),
               ),
             ),
+            ...(type.startsWith("social.")
+              ? {
+                  attribution: {
+                    effectiveActorId: "fixture.dependent",
+                    causalRootActionId: decodeOpaqueId(key, "ActionId"),
+                  },
+                }
+              : {}),
             type,
             payload,
           }),
@@ -336,6 +344,46 @@ it("returns an authorized deterministic interval, traverses its exact citations 
         UPDATE clockgrove.world_memberships SET revoked_at=statement_timestamp() WHERE membership_id='summary-switched-member'`);
       const restored = decodeWorldAwaySummary(await (await post("away-summary")).json());
       await sdk.markSummaryRead(credential, auth.scope, restored.readThroughEventId!, signal);
+
+      const due = world.birth.state.simulationTime + 1n;
+      for (const key of ["pending", "broken", "kept", "expired"]) {
+        await run(key, "social.promise", {
+          schemaVersion: 1,
+          recipientId: "fixture.companion",
+          text: "Bring water",
+          deadline: key === "expired" ? due : due + 1n,
+        });
+      }
+      await run("break", "social.promise-break", { schemaVersion: 1, promiseId: "broken" });
+      await run("keep", "social.promise-keep", { schemaVersion: 1, promiseId: "kept" });
+      await run("expire", "world.advance", {
+        schemaVersion: 1,
+        targetTime: due,
+        maxInputs: 64,
+        maxEvents: 256,
+      });
+      const promises = await sdk.readAwaySummary(credential, auth.scope, signal);
+      const expiryId = await sql(
+        "SELECT event_id FROM clockgrove.events WHERE event_type='social.promise-expired'",
+      );
+      const expected = [
+        ["pending", due + 1n, ["pending:event:0"]],
+        ["broken", due + 1n, ["break:event:0", "broken:event:0"]],
+        ["expired", due, [expiryId, "expired:event:0"]],
+        ["kept", due + 1n, ["keep:event:0", "kept:event:0"]],
+      ] as const;
+      expect(
+        promises.items.filter((item) => item.text.startsWith("Needs attention.")),
+      ).toHaveLength(3);
+      for (const [status, deadline, ids] of expected) {
+        const item = promises.items.find((entry) => entry.id === ids[0])!;
+        expect(item.text).toBe(
+          `${status === "kept" ? "" : "Needs attention. "}Promise ${status} from fixture.dependent to fixture.companion (due ${deadline} ms): Bring water`,
+        );
+        expect(item.sourceEventIds).toEqual(ids);
+        expect(item.sources).toEqual(ids.map((eventId) => ({ ...auth.scope, eventId })));
+      }
+      await sdk.markSummaryRead(credential, auth.scope, promises.readThroughEventId!, signal);
 
       // The checkpoint clock can lead another space's later-committed simulation events.
       const pageScope = {
