@@ -3,7 +3,11 @@ import type { QueueEnvelope } from "@clockgrove/contracts";
 import { PostgreSqlDispatchStore, PostgreSqlJournal } from "@clockgrove/persistence";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-import { type RuntimeEnvironment, sweepWorldReactions } from "../src/cloudflare-entry.js";
+import {
+  type RuntimeEnvironment,
+  sweepDueWorldReactions,
+  sweepWorldReactions,
+} from "../src/cloudflare-entry.js";
 
 import {
   authorization,
@@ -140,6 +144,36 @@ describe("committed events dispatch exactly once", () => {
     expect(delays).toEqual([1_000, 2_000, 86_400_000]);
     expect(await statuses("bounded-backoff", "last_error_class")).toBe("failed:19:retryable");
   });
+
+  it("an operator's reconcile sweeps what the cron would for its world alone", async () => {
+    await run(journal(), command("reconcile-a"));
+    await run(journal(), journalRequest("b", "reconcile-b", "public_scene", ["public_scene"]));
+    const due = (world?: { tenantId: string; worldId: string }) =>
+      sweepDueWorldReactions(
+        queueEnvironment(),
+        db.clients[0]!,
+        (error) => {
+          throw error;
+        },
+        world,
+      );
+    // The operator's world only: tenant B's due row is the cron's.
+    expect(await due({ tenantId: "tenant-j-a", worldId: "world-j-a" })).toEqual({
+      delivered: 1,
+      retried: 0,
+      failed: 0,
+      stale: 0,
+      principalFailures: 0,
+    });
+    expect(sent()).toEqual(["dispatch-reconcile-a-j-a@1"]);
+    expect(await due()).toMatchObject({ delivered: 1, principalFailures: 0 });
+    expect(sent()).toEqual(["dispatch-reconcile-a-j-a@1", "dispatch-reconcile-b-j-b@1"]);
+    // Nothing is due any more, for the operator or the cron.
+    expect(await due({ tenantId: "tenant-j-a", worldId: "world-j-a" })).toMatchObject({
+      delivered: 0,
+    });
+    expect(await due()).toMatchObject({ delivered: 0 });
+  });
 });
 
 function sweepRequest(leaseMs = 3_600_000) {
@@ -153,12 +187,15 @@ function sweepRequest(leaseMs = 3_600_000) {
   return { ...request, leaseMs, authorization: authorization("a", ["public_scene"]) as never };
 }
 
-function worldReactionSweep() {
+function queueEnvironment() {
   const queue = {
     send: (message: unknown) => publisher.publish(message as QueueEnvelope<unknown>),
   };
-  const env = { WORLD_REACTIONS_QUEUE: queue } as unknown as RuntimeEnvironment;
-  return sweepWorldReactions(env, stores[0]!, sweepRequest().authorization, 2);
+  return { WORLD_REACTIONS_QUEUE: queue } as unknown as RuntimeEnvironment;
+}
+
+function worldReactionSweep() {
+  return sweepWorldReactions(queueEnvironment(), stores[0]!, sweepRequest().authorization, 2);
 }
 
 function sweep(store = stores[0]!, leaseMs?: number) {

@@ -122,9 +122,15 @@ it("attributes command, inspector and operator transactions to only their reques
       expect(retry.stored?.outcome).toBe("committed");
       expect(retry.input?.command.context.correlationId).toBe("correlation-command");
       expect(statements).toBeGreaterThan(0);
-      const operator = new PostgreSqlRuntimeOperator(observed, async () => {
-        throw new Error("missing message cannot publish");
-      });
+      const operator = new PostgreSqlRuntimeOperator(
+        observed,
+        async () => {
+          throw new Error("missing message cannot publish");
+        },
+        async () => {
+          throw new Error("missing message cannot reconcile");
+        },
+      );
       const worker = new RuntimeWorker(auth.authenticator, {
         getSpace: () => {
           throw new Error("inspection cannot route a command");

@@ -2245,11 +2245,15 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
   const operator = <T>(operation: (operator: PostgreSqlRuntimeOperator) => Promise<T>) =>
     withHyperdrivePostgreSqlClient(connection, (client) =>
       operation(
-        new PostgreSqlRuntimeOperator(client, async (message) => {
-          if (env.WORLD_REACTIONS_QUEUE === undefined)
-            throw new Error("world reactions Queue required");
-          await env.WORLD_REACTIONS_QUEUE.send(message);
-        }),
+        new PostgreSqlRuntimeOperator(
+          client,
+          async (message) => {
+            if (env.WORLD_REACTIONS_QUEUE === undefined)
+              throw new Error("world reactions Queue required");
+            await env.WORLD_REACTIONS_QUEUE.send(message);
+          },
+          (world) => reconcileWorldReactions(env, world),
+        ),
       ),
     );
   const worker = new RuntimeWorker(
@@ -2938,31 +2942,75 @@ class MessageTooLargeError extends Error {}
  */
 export async function processWorldReactionDispatches(env: RuntimeEnvironment) {
   if (env.WORLD_REACTIONS_QUEUE === undefined) throw new Error("world reactions Queue required");
-  return withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", async (client) => {
-    const store = new PostgreSqlDispatchStore(client, analyticsEngineMetrics(env.METRICS));
-    const authorizations = await store.listDueWorldReactionAuthorizations();
-    const counts = { delivered: 0, retried: 0, failed: 0, stale: 0, principalFailures: 0 };
-    const logger = runtimeLogger(env);
-    for (const authorization of authorizations) {
-      try {
-        // Existing store maximum; scopes and claims each have this finite bound.
-        const result = await sweepWorldReactions(env, store, authorization, 1_000);
-        counts.delivered += result.delivered;
-        counts.retried += result.retried;
-        counts.failed += result.failed;
-        counts.stale += result.stale;
-      } catch (error) {
-        counts.principalFailures += 1;
-        logWorldReactionSweepFailure(logger, "cron", queueFailureClass(error));
-        // Every principal shares this client: once its session is gone the rest would each fail
-        // and log in turn. One probe after a failure stops the run at the first broken session.
-        await client.query("SELECT 1").catch(() => {
-          throw error;
-        });
-      }
+  return withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
+    sweepDueWorldReactions(env, client, async (error) => {
+      logWorldReactionSweepFailure(runtimeLogger(env), "cron", queueFailureClass(error));
+      // Every principal shares this client: once its session is gone the rest would each fail
+      // and log in turn. One probe after a failure stops the run at the first broken session.
+      await client.query("SELECT 1").catch(() => {
+        throw error;
+      });
+    }),
+  );
+}
+
+/**
+ * The operator's `reconcile-publication`: the cron's world-reactions recovery above, now, for one
+ * world only. It sweeps that world's system principal exactly when the cron would (the same due
+ * list, the same claim size and lease), and no other world or channel. Its sweep's failure is thrown,
+ * so the action answers it.
+ */
+export async function reconcileWorldReactions(
+  env: RuntimeEnvironment,
+  world: { readonly tenantId: string; readonly worldId: string },
+): Promise<void> {
+  if (env.WORLD_REACTIONS_QUEUE === undefined) throw new Error("world reactions Queue required");
+  await withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
+    sweepDueWorldReactions(
+      env,
+      client,
+      (error) => {
+        throw error;
+      },
+      world,
+    ),
+  );
+}
+
+/**
+ * Sweeps each principal with due world-reactions rows, or with `world` only that world's system
+ * principal (`system:world:<worldId>`, the tenant_principals CHECK) when it has any. `failed` hears
+ * each principal's failure; when it throws, the run stops there.
+ */
+export async function sweepDueWorldReactions(
+  env: RuntimeEnvironment,
+  client: PostgreSqlClient,
+  failed: (error: unknown) => Promise<void> | void,
+  world?: { readonly tenantId: string; readonly worldId: string },
+) {
+  const store = new PostgreSqlDispatchStore(client, analyticsEngineMetrics(env.METRICS));
+  const due = await store.listDueWorldReactionAuthorizations(
+    world === undefined ? undefined : decodeOpaqueId(world.tenantId, "TenantId"),
+  );
+  const authorizations =
+    world === undefined
+      ? due
+      : due.filter(({ principalId }) => principalId === `system:world:${world.worldId}`);
+  const counts = { delivered: 0, retried: 0, failed: 0, stale: 0, principalFailures: 0 };
+  for (const authorization of authorizations) {
+    try {
+      // Existing store maximum; scopes and claims each have this finite bound.
+      const result = await sweepWorldReactions(env, store, authorization, 1_000);
+      counts.delivered += result.delivered;
+      counts.retried += result.retried;
+      counts.failed += result.failed;
+      counts.stale += result.stale;
+    } catch (error) {
+      counts.principalFailures += 1;
+      await failed(error);
     }
-    return counts;
-  });
+  }
+  return counts;
 }
 
 /**

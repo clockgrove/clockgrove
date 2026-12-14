@@ -3,13 +3,16 @@
 //
 // The duplicate is delivered through the runtime's HTTP surface: the owner advances the world, waits
 // until its world-reactions message is consumed, then replays that message through its source
-// Queue. The duplicate must change neither the journal head nor the consumed message, and in the
-// canonical database, as its owner, neither the message's consumption nor the command's events:
-// its effects are counted there.
+// Queue. The wait for the duplicate ends on facts: the owner holds the message's dispatch row locked
+// until the consumer is seen waiting for it, then waits for the consumer's transaction to end. The
+// duplicate must change neither the journal head nor the consumed message, and in the canonical
+// database, as its owner, neither the message's consumption nor the command's events: its effects
+// are counted there.
 //
 // For the missed delivery, a trigger refuses the message's post-commit claim, so the Queue never
 // receives it, until the fault is removed (or lapses) and the scheduled reconciliation publishes
-// it. Each command's effects are counted the same way: one committed receipt with its events, one
+// it: locally the cron itself, in the cloud suite the operator's `reconcile-publication`, which runs
+// the cron's sweep for the world at once. Each command's effects are counted the same way: one committed receipt with its events, one
 // world-reactions message, consumed once.
 import { decodeCanonicalNode, encodeCanonicalNode } from "@clockgrove/application";
 import type { CommandEnvelope } from "@clockgrove/contracts";
@@ -31,8 +34,11 @@ export interface QueueDeliveryTarget {
   readonly deadlineMs: number;
   /** Called once the message is consumed, before the duplicate. */
   consumed?(): Promise<void>;
-  /** Waits long enough for the duplicate to have been delivered. */
-  settle(): Promise<void>;
+  /**
+   * Runs `operation` on one database session as the canonical database's owner (its `sql` is
+   * `sql` below, bound to that one connection), so a transaction spans its calls.
+   */
+  session<T>(operation: (sql: (text: string) => Promise<string>) => Promise<T>): Promise<T>;
   /** Runs SQL as the canonical database's owner; the first column of the last row, as text. */
   sql(text: string): Promise<string>;
 }
@@ -44,7 +50,8 @@ async function runtimeState(
     schemaVersion: 1,
     ...target.scope,
   });
-  expect(response.status).toBe(200);
+  // A refusal or failure names its code in the body; the assertion shows it.
+  expect(response.status, JSON.stringify(response.body)).toBe(200);
   if (!Array.isArray(response.body)) throw new Error("expected a canonical-node response");
   return decodeCanonicalNode(response.body) as RuntimeStateView;
 }
@@ -60,14 +67,19 @@ async function submitAdvance(
     authorityEpoch: "1",
     command: encodeCanonicalNode(target.advance(target.commandId, simulationTime + 60_000n)),
   });
-  expect(submitted.status).toBe(200);
+  expect(submitted.status, JSON.stringify(submitted.body)).toBe(200);
 }
 
-async function until(fact: () => Promise<boolean>, deadlineMs: number, what: string) {
+async function until(
+  fact: () => Promise<boolean>,
+  deadlineMs: number,
+  what: string,
+  pollMs = 1_000,
+) {
   const deadline = Date.now() + deadlineMs;
   while (!(await fact())) {
     if (Date.now() > deadline) throw new Error(`${what} within ${deadlineMs} ms`);
-    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    await new Promise((resolve) => setTimeout(resolve, pollMs));
   }
 }
 
@@ -78,8 +90,8 @@ export interface MissedDeliveryTarget
   > {
   /** Called once the claim was refused, before the fault is removed. */
   refused?(): Promise<void>;
-  /** Runs reconciliation once the fault is removed; a deployed runtime's cron needs nothing. */
-  reconcile?(): Promise<void>;
+  /** Runs the scheduled reconciliation once the fault is removed. */
+  reconcile(messageId: string): Promise<void>;
 }
 
 export async function missedQueueDelivery(target: MissedDeliveryTarget): Promise<void> {
@@ -114,7 +126,7 @@ export async function missedQueueDelivery(target: MissedDeliveryTarget): Promise
       `DROP TRIGGER IF EXISTS ${trigger} ON clockgrove.event_dispatches; DROP FUNCTION IF EXISTS ${fault}(); DROP SEQUENCE IF EXISTS ${fault}`,
     );
   }
-  await target.reconcile?.();
+  await target.reconcile(messageId);
   await until(
     async () => (await dispatch("count(*) FILTER (WHERE consumed_at IS NOT NULL)")) === "1",
     target.deadlineMs,
@@ -132,6 +144,25 @@ export function commandEffects(sql: (text: string) => Promise<string>, commandId
   return sql(
     `SELECT concat_ws('|', r.status, (SELECT count(*) FROM clockgrove.events e WHERE e.command_id = r.command_id) = cardinality(r.canonical_event_ids) AND cardinality(r.canonical_event_ids) > 0, (SELECT count(*) FROM clockgrove.event_dispatches d WHERE d.dispatch_id = r.command_id || ':dispatch:world-reactions'), (SELECT count(*) FROM clockgrove.event_dispatches d WHERE d.dispatch_id = r.command_id || ':dispatch:world-reactions' AND d.consumed_at IS NOT NULL)) FROM clockgrove.command_receipts r WHERE r.command_id = '${commandId}'`,
   );
+}
+
+/**
+ * The operator's `reconcile-publication` of a world-reactions message: the runtime runs the cron's
+ * world-reactions sweep for the message's world now. It needs `runtime:world-operate`.
+ */
+export async function reconcilePublication(
+  target: Pick<QueueDeliveryTarget, "request" | "scope">,
+  messageId: string,
+): Promise<void> {
+  const action = "reconcile-publication";
+  expect(
+    await target.request("/v1/runtime/actions", {
+      schemaVersion: 1,
+      ...target.scope,
+      action,
+      messageId,
+    }),
+  ).toEqual({ status: 200, body: { action, messageId, outcome: "reconciled" } });
 }
 
 export async function duplicateQueueDelivery(
@@ -174,15 +205,40 @@ export async function duplicateQueueDelivery(
   const original = await records();
   await target.consumed?.();
 
-  expect(
-    await target.request("/v1/runtime/actions", {
-      schemaVersion: 1,
-      ...target.scope,
-      action: "replay-message",
-      messageId,
-    }),
-  ).toEqual({ status: 200, body: { action: "replay-message", messageId, outcome: "replayed" } });
-  await target.settle();
+  const row = `SELECT 1 FROM clockgrove.event_dispatches WHERE dispatch_id='${messageId}' FOR UPDATE`;
+  await target.session(async (sql) => {
+    // The consumer reads the dispatch row FOR UPDATE, so while this transaction holds it the
+    // duplicate's consumption waits on this transaction's ID, where pg_locks shows it.
+    await sql("BEGIN");
+    try {
+      await sql(row);
+      expect(
+        await target.request("/v1/runtime/actions", {
+          schemaVersion: 1,
+          ...target.scope,
+          action: "replay-message",
+          messageId,
+        }),
+      ).toEqual({
+        status: 200,
+        body: { action: "replay-message", messageId, outcome: "replayed" },
+      });
+      await until(
+        async () =>
+          (await sql(
+            `SELECT count(*) FROM pg_locks AS waiter JOIN pg_locks AS holder ON holder.pid = pg_backend_pid() AND holder.locktype = 'transactionid' AND holder.granted WHERE waiter.locktype = 'transactionid' AND NOT waiter.granted AND waiter.transactionid = holder.transactionid`,
+          )) !== "0",
+        target.deadlineMs,
+        `${messageId}'s duplicate was not delivered`,
+        100,
+      );
+    } finally {
+      await sql("COMMIT");
+    }
+    // The waiting consumer holds the row's tuple lock, so this lock is granted only once the
+    // duplicate's transaction has ended.
+    await sql(row);
+  });
   const after = await state();
   expect(after.view.placement.value.journalHead).toBe(journalHead);
   expect(after.consumed).toBe(true);

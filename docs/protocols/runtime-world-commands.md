@@ -164,7 +164,7 @@ Results are `encodeCanonicalNode(WorldCommandResult)` with `commandId`, `outcome
 | 400 | `invalid_world_command` | The envelope or command does not decode |
 | 401 | `authentication_refused` | No valid session |
 | 403 | `authorization_refused` | Outside the tenant, or owner scope refused |
-| 404 | `space_not_found` | An authorized caller named a space that is not the world's partition |
+| 404 | `space_not_found` | An authorized caller named a space outside the world's partitions |
 | 409 | `world_not_ready` | Tenant member, world not ready |
 | 409 | `world_command_conflict` (+ `kind`) | Stale epoch or revision; nothing written |
 | 409 | `command_id_reused` | Same command ID with different accepted bytes |
@@ -173,7 +173,7 @@ Results are `encodeCanonicalNode(WorldCommandResult)` with `commandId`, `outcome
 | 503 | `world_catching_up` | More than 8 catch-up steps; retry after `Retry-After` |
 | 500 | `durable_state_corrupt` | Stored state failed decoding or verification |
 | 500 | `world_command_failed` | Server failure; the commit outcome may be unknown |
-| 503 | `owner_unavailable` | Owner unreachable; the commit outcome may be unknown |
+| 503 | `owner_unavailable`, `database_unavailable` | Owner or PostgreSQL unreachable; the commit outcome may be unknown |
 | 503 | `owner_mailbox_full` (+ `retryAfterSeconds`) | The owner's mailbox is full; nothing ran |
 | 503 | `owner_mailbox_expired` (+ `retryAfterSeconds`) | The deadline passed while waiting; nothing ran |
 | 503 | `owner_mailbox_timeout` (+ `retryAfterSeconds`) | The deadline passed after the command started; it may still commit |
