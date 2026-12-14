@@ -4,6 +4,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
+import { WebGraybox } from "../src/graybox.js";
 import { loadPack } from "../src/load.js";
 import { createSession, feedbackBytes, readFeedback, replayFeedback } from "../src/session.js";
 import type { Cue, GameTarget, TargetPack } from "../src/target.js";
@@ -13,7 +14,7 @@ const ARRIVAL_STEPS = [0, 2, 4, 7, 8, 10, 11, 13, 14];
 // Arrivals in a variant made of the quest's first two steps.
 const VARIANT_ARRIVALS = 1;
 
-async function loadCliFixture() {
+async function loadCliFixture(briefText?: string) {
   const root = path.resolve(import.meta.dirname, "../../..");
   const directory = await mkdtemp(path.join(process.env.TMPDIR ?? tmpdir(), "game-target-"));
   const pack = path.join(directory, "pack");
@@ -33,12 +34,14 @@ async function loadCliFixture() {
     }
   });
   try {
+    const briefFile = path.join(directory, "brief.yaml");
+    if (briefText !== undefined) await writeFile(briefFile, briefText);
     for (const args of [
       [
         "pack",
         "from-brief",
         "--brief",
-        path.join(root, "worlds/fixture/world-brief.yaml"),
+        briefText === undefined ? path.join(root, "worlds/fixture/world-brief.yaml") : briefFile,
         "--out",
         pack,
       ],
@@ -185,6 +188,62 @@ it("loads the CLI artifact file through host/client loopback, validates movement
     replay.close();
   }
   await expectVariantsRun(pack);
+});
+
+// Landmark coordinates are any safe integers, in or out of the declared view (world-brief.md).
+it.each([
+  ["far outside the view", [-100_000, 2_500], [300, 100]],
+  ["at the safe-integer limits", [-(2 ** 53 - 1), -(2 ** 53 - 1)], [2 ** 53 - 1, 2 ** 53 - 1]],
+])("fits the overhead graybox to landmarks %s", async (_, larder, lamp) => {
+  const fixture = await readFile(
+    path.resolve(import.meta.dirname, "../../../worlds/fixture/world-brief.yaml"),
+    "utf8",
+  );
+  const pack = await loadCliFixture(
+    fixture.replace("at: [100, 100]", `at: [${larder}]`).replace("at: [300, 100]", `at: [${lamp}]`),
+  );
+  const places = [...pack.layout.places, ...pack.layout.objects];
+  expect(places.map((entry) => entry.at)).toEqual(expect.arrayContaining([larder, lamp]));
+  // A recording 2D context: the real graybox draws the session's scene into it.
+  const [width, height] = [960, 640];
+  let labels = new Map<string, number[]>();
+  const rects: { name: string | symbol; args: number[] }[] = [];
+  const context = new Proxy(
+    {},
+    {
+      get:
+        (_target, name) =>
+        (first: unknown, ...rest: number[]) => {
+          // Each frame starts by filling the whole background; keep only the latest frame.
+          if (name === "fillRect" && rest[1] === width) [rects.length, labels] = [0, new Map()];
+          if (name === "fillText") labels.set(String(first), rest);
+          if (name === "fillRect" || name === "strokeRect")
+            rects.push({ name, args: [Number(first), ...rest] });
+        },
+      set: () => true,
+    },
+  );
+  const canvas = { width, height, getContext: () => context } as unknown as HTMLCanvasElement;
+  const session = await createSession(pack, new WebGraybox(canvas, { dataset: {} } as HTMLElement));
+  try {
+    const markers = [...labels].filter(([label]) => !label.startsWith("tick "));
+    expect(markers).toHaveLength(places.length + pack.layout.actors.length);
+    for (const [label, [x, y]] of markers) {
+      // Each label starts 12 px right of its marker's centre, which stays inside the 40 px margin.
+      expect(x! - 12, label).toBeGreaterThanOrEqual(40);
+      expect(x! - 12, label).toBeLessThanOrEqual(width - 40);
+      expect(y, label).toBeGreaterThanOrEqual(0);
+      expect(y, label).toBeLessThanOrEqual(height);
+    }
+    for (const { args } of rects) expect(args.every(Number.isFinite), String(args)).toBe(true);
+    // Every one-unit landmark collider keeps #1186's 16 px minimum outline.
+    const outlines = rects.filter(
+      ({ name, args: [, , w, h] }) => name === "strokeRect" && w === 16 && h === 16,
+    );
+    expect(outlines).toHaveLength(places.filter((entry) => entry.collider).length);
+  } finally {
+    session.close();
+  }
 });
 
 /** finish() runs declared variants, so assertions naming them pass or fail on their own runs. */
