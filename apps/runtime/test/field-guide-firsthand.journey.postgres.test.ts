@@ -1,4 +1,6 @@
+import { writeFile } from "node:fs/promises";
 import { decodeCanonicalNode } from "@clockgrove/application";
+import { decodeRecordedWhy } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import { advanceCommand, truthOf } from "./world-fixture.js";
 import { shareFoodGuide, writeFoodGuide } from "./world-owner/field-guide-writer.js";
@@ -166,8 +168,10 @@ it.skipIf(!isNativeWorldOwnerChild())(
           commandId: citedDecision.commandId,
         });
         expect(why.status).toBe(200);
-        const drafts = (why.body as { traces: { drafts: { selectedAction: unknown }[] } }).traces
-          .drafts;
+        const {
+          traces: { drafts },
+          grounding,
+        } = decodeRecordedWhy(why.body);
         expect(drafts[citedDecision.draftIndex]!.selectedAction).toEqual({
           kind: "seek-food",
           targetObjectId: dish,
@@ -195,6 +199,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
           "The elder advised food here, but my visit found the dish empty.",
           [reading.id, visit.id],
         );
+        expect([original.actor_id, successor.actor_id]).toEqual([elder, kit]);
         expect(successor.document_id).not.toBe(original.document_id);
         expect(successor.version).toBe(1);
         expect(successor.content).toContain(`[event:${reading.id}]`);
@@ -230,6 +235,11 @@ it.skipIf(!isNativeWorldOwnerChild())(
             newEditionSourceEventId,
           },
         });
+        const output = process.env.CLOCKGROVE_PRODUCT_GUIDE;
+        if (output) {
+          const disclosures = [...shared.disclosures, { mode: grounding.mode, label: null }];
+          await writeFile(output, JSON.stringify(disclosures), { flag: "wx" });
+        }
       },
       { ruleExecution: "on" },
     );
