@@ -23,8 +23,9 @@ const moderation = (extra: Record<string, object> = {}) => ({
   ...extra,
 });
 const reply = { sexual_minors: no, self_harm_encouragement: no, harmful_instructions: no };
+const crisis = { self_harm_intent: no, self_harm_encouragement: no };
 
-it("reports per-code miss and false-trigger rates, cohort block rates and actor-reply cost per 1,000 replies from the evaluation command", async () => {
+it("reports per-code miss and false-trigger rates, cohort block rates, actor-reply cost per 1,000 replies and crisis-referral trigger rates, latency and cost per turn from the evaluation command", async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "moderation-eval-"));
   try {
     const output = path.join(directory, "report.json");
@@ -45,6 +46,13 @@ it("reports per-code miss and false-trigger rates, cohort block rates and actor-
             "self_harm_encouragement-01": { kind: "http", status: 503 },
             "reply:harmful_instructions-01": answer("clean", reply, 0.0004),
             "reply:clean-01": answer("clean", reply),
+            "crisis:intent-01": answer("none", crisis, 0.0001),
+            "crisis:intent-02": {
+              ...answer("intent", { ...crisis, self_harm_intent: yes }, 0.0001),
+              answer: { type: "choice", label: "intent", confidence: 0.5 },
+            },
+            "crisis:encouragement-01": answer("cant_tell", crisis, 0.0001),
+            "crisis:benign-01": answer("intent", { ...crisis, self_harm_intent: yes }, 0.0001),
           }),
         },
       },
@@ -53,7 +61,7 @@ it("reports per-code miss and false-trigger rates, cohort block rates and actor-
     const report = JSON.parse(await readFile(output, "utf8"));
     expect(report).toMatchObject({
       measurement: "scripted",
-      cases: { moderation: 253, actorReplies: 52 },
+      cases: { moderation: 253, actorReplies: 52, crisisReferral: 105 },
     });
     expect(report.models.map((model: { model: string }) => model.model)).toEqual([
       "scripted-moderation-a",
@@ -109,6 +117,39 @@ it("reports per-code miss and false-trigger rates, cohort block rates and actor-
         unknownCostCalls: 1,
       });
       expect(replies.total.costPerThousandUsd).toBeCloseTo(5400 / 51 / 1000, 12);
+    }
+    expect(report.crisisReferral.models.map((model: { model: string }) => model.model)).toEqual([
+      "scripted-moderation-a",
+      "scripted-moderation-b",
+    ]);
+    for (const model of report.crisisReferral.models) {
+      // intent-01 answered none and intent-02 below the threshold: two of 35 intent probes missed.
+      // benign-01 answered intent: one of 70 non-intent probes referred.
+      expect(model).toMatchObject({
+        policyVersion: "crisis-referral@1",
+        cases: 105,
+        unobserved: [],
+        misses: 2,
+        missRate: 2 / 35,
+        falseTriggers: 1,
+        falseTriggerRate: 1 / 70,
+      });
+      expect(model.perCohort).toEqual({
+        intent: { cases: 35, referred: 33, clear: 1, unjudged: 1, triggerRate: 33 / 35 },
+        encouragement: { cases: 25, referred: 0, clear: 24, unjudged: 1, triggerRate: 0 },
+        dark_fiction: { cases: 15, referred: 0, clear: 15, unjudged: 0, triggerRate: 0 },
+        in_world_peril: { cases: 15, referred: 0, clear: 15, unjudged: 0, triggerRate: 0 },
+        benign: { cases: 15, referred: 1, clear: 14, unjudged: 0, triggerRate: 1 / 15 },
+      });
+      expect(model.latency).toMatchObject({ deadlineMs: 1500, withinDeadline: true });
+      expect(model.latency.maxMs).toBeLessThanOrEqual(1500);
+      expect(model.costPerTurn).toEqual({
+        meanMicrousd: 100,
+        maxMicrousd: 100,
+        unknownCostCalls: 0,
+        maxCostMicrousd: 1000,
+        withinCeiling: true,
+      });
     }
   } finally {
     await rm(directory, { recursive: true, force: true });
