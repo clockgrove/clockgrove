@@ -3567,21 +3567,23 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     };
   }
 
-  /** Opens the turn's `provider_block` case; telemetry, never a gate: a failure is only logged. */
+  /**
+   * Opens the turn's `provider_block` case; telemetry, never a gate: a failure is only logged.
+   * `blockTurn` marks the running turn refused with it, for the actor's own model step only.
+   */
   private async openProviderBlock(
     participant: ConversationParticipant,
     fiber: TurnFiber,
     policyVersion: string | null,
+    blockTurn = false,
   ): Promise<void> {
     await withWakeTriageClient(this.environment, (client) =>
-      openProviderBlockCase(client, participant, fiber, policyVersion),
+      openProviderBlockCase(client, participant, fiber, policyVersion, blockTurn),
     ).catch(() =>
       console.warn(
         JSON.stringify({
           event: "moderation-case-failed",
           code: "provider-block-case-open-failed",
-          sessionId: fiber.sessionId,
-          messageId: fiber.messageId,
         }),
       ),
     );
@@ -3638,7 +3640,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
       providerBlocked: async (participant, fiber) => {
         const { alias, aliases } = actorModelConfiguration(this.environment.WORLD_MODEL_CONFIG);
         const policyVersion = aliases.find((item) => item.alias === alias)?.policyVersion ?? null;
-        await this.openProviderBlock(participant, fiber, policyVersion);
+        await this.openProviderBlock(participant, fiber, policyVersion, true);
       },
       authoredResponse: async (_participant, _fiber, input) => {
         const text = this.scriptedAnswer(input.prompt);

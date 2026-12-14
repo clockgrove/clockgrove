@@ -1106,3 +1106,31 @@ CREATE TRIGGER retrieval_belief_invalidation AFTER INSERT OR UPDATE OR DELETE ON
  FOR EACH ROW EXECUTE FUNCTION clockgrove.invalidate_retrieval_cache();
 CREATE TRIGGER retrieval_event_invalidation AFTER INSERT OR UPDATE OR DELETE ON clockgrove.cognitive_events
  FOR EACH ROW EXECUTE FUNCTION clockgrove.invalidate_retrieval_cache();
+
+-- Issue 270: a provider that refuses a source's graph extraction opens a `provider_block` case
+-- against the request's submitting principal and the request itself. Only the world's ingestion
+-- system authority opens it; the evidence is built here, a bounded policy version and nothing else.
+ALTER TABLE ONLY clockgrove.moderation_cases
+    ADD CONSTRAINT moderation_cases_request_fkey FOREIGN KEY (tenant_id, request_id) REFERENCES clockgrove.ingestion_requests(tenant_id, request_id);
+
+CREATE FUNCTION clockgrove.open_ingestion_provider_block_case(t text, r text, policy_version text) RETURNS boolean
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+DECLARE q record;
+BEGIN
+  SELECT * INTO q FROM clockgrove.ingestion_requests WHERE tenant_id=t AND request_id=r;
+  IF NOT FOUND OR clockgrove.runtime_principal_id() IS DISTINCT FROM 'system:world:'||q.world_id
+    OR NOT clockgrove.runtime_can_access(t,q.privacy_class)
+    OR NOT (policy_version IS NULL OR policy_version ~ '^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,127}$')
+    THEN RAISE EXCEPTION 'moderation case refused'; END IF;
+  INSERT INTO clockgrove.moderation_cases
+    (tenant_id, world_id, kind, principal_id, request_id, source, evidence)
+    VALUES (t, q.world_id, 'provider_block', q.principal_id, r, 'provider_block',
+      jsonb_build_object('policyVersion',policy_version,'confidenceBp',NULL,'categories','[]'::jsonb,'probingCount',NULL))
+    ON CONFLICT DO NOTHING;
+  RETURN true;
+END $$;
+
+REVOKE ALL ON FUNCTION clockgrove.open_ingestion_provider_block_case(text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.open_ingestion_provider_block_case(text,text,text) TO clockgrove_runtime;

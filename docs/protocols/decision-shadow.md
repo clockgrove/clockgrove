@@ -277,15 +277,16 @@ becomes one OTLP log record, `moderation_judgements` counter point and span.
 
 ### Cases
 
-Cases ask for review; only a world member admitting `operator_evidence` reads them. A `picked` inbound judgement whose numeric confidence meets its policy and
+Only a world member admitting `operator_evidence` reads cases. A `picked` inbound judgement whose numeric confidence meets its policy and
 `MODERATION_CASE_CONFIG` thresholds, answering
 `sexual_minors`, `harm_to_others` or `self_harm_intent`, opens `child_sexual_exploitation`,
 `real_world_threat` or `self_harm_intent`; `probingCount` (at least 2) such injections per principal
 and world in `probingWindowSeconds` open `injection_probing`. One case per world, principal and kind
 stays open; `closed` frees the slot. Evidence comes from the stored judgement. `caseCalibration` clears every labelled miss; null without a picked labelled judgement.
 
-A provider refusal of a turn or a principal's shadow call opens `provider_block`, bound or not.
-Vendor calls carry only an HMAC of tenant and principal.
+Provider refusals of turns, shadow calls and source extraction open `provider_block`, bound or not;
+a refused turn never asks again.
+Vendors get only an HMAC of tenant and principal.
 
 ### Reports
 

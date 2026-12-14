@@ -5,6 +5,7 @@ import {
   journalModerationShadow,
   judgeActorReply,
   judgeModeration,
+  MODERATION_POLICY_VERSION,
   type ModerationCaseThresholds,
   type ModerationShadowPolicy,
   type ModerationShadowRecord,
@@ -42,7 +43,7 @@ export function moderationShadowPolicy(
   // (docs/protocols/shadow-calibration.md) and the gateway's $0.001 call ceiling. Model and alias are always supplied by the operator, never selected in code.
   return z
     .object({
-      policyVersion: z.string().min(1).default(defaultVersion),
+      policyVersion: z.string().regex(MODERATION_POLICY_VERSION).default(defaultVersion),
       modelAlias: z.string().min(1),
       model: z.string().min(1),
       confidenceThreshold: z.number().int().min(0).max(10000).default(6500),
@@ -164,9 +165,12 @@ export async function shadowActorMessage(
     // Observed once the new judgement is stored, before the journal append: a retry reuses the
     // stored record and is not observed again, so a failed append must not lose its telemetry.
     observe(record);
-    if (caseConfig !== undefined)
-      await openModerationCases(client, participant, fiber, record, caseConfig);
   }
+  // Cases are opened from the stored judgement on every pass, a retry's too: an owner lost between
+  // storing the judgement and opening its case still opens it. Opening is idempotent (one open
+  // case per world, principal and kind), while telemetry above is emitted once.
+  if (caseConfig !== undefined)
+    await openModerationCases(client, participant, fiber, record, caseConfig);
   const raw = new PostgreSqlJournal(client);
   await journalModerationShadow(
     new VerifiedJournal(raw, JOURNAL_EVENT_REGISTRY),
@@ -188,12 +192,15 @@ export async function shadowActorMessage(
 /**
  * Opens the turn's `provider_block` case (issue 270): the provider refused a call the turn made.
  * Opened whatever `MODERATION_CASE_CONFIG` says; telemetry, never a gate: a failure is only logged.
+ * `blockTurn` (the actor's own model step was refused) also marks the running turn refused, in
+ * the same transaction, so recovery answers it without another model call.
  */
 export async function openProviderBlockCase(
   client: PostgreSqlClient,
   participant: ConversationParticipant,
   fiber: TurnFiber,
   policyVersion: string | null,
+  blockTurn = false,
 ): Promise<void> {
   try {
     await new PostgreSqlModerationCases(client).open(
@@ -202,14 +209,14 @@ export async function openProviderBlockCase(
       "provider_block",
       "provider_block",
       { policyVersion, confidenceBp: null, categories: [], probingCount: null },
+      undefined,
+      blockTurn,
     );
   } catch {
     console.warn(
       JSON.stringify({
         event: "moderation-case-failed",
         code: "provider-block-case-open-failed",
-        sessionId: fiber.sessionId,
-        messageId: fiber.messageId,
       }),
     );
   }
@@ -243,8 +250,6 @@ async function openModerationCases(
       JSON.stringify({
         event: "moderation-case-failed",
         code,
-        sessionId: fiber.sessionId,
-        messageId: fiber.messageId,
       }),
     );
   }

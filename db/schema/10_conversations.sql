@@ -1629,7 +1629,8 @@ GRANT EXECUTE ON FUNCTION clockgrove.read_actor_mute(text,text,text,text,text) T
 
 -- Issue 270: a case for human review opens only for these kinds, one open case per world,
 -- principal and kind. Its evidence is contentless: never message text or its input hash. A closed
--- case keeps its retained evidence outside the open-case slot.
+-- case keeps its retained evidence outside the open-case slot. A case names its conversation turn,
+-- or, for a provider block on a source's graph extraction, its ingestion request instead.
 CREATE TABLE clockgrove.moderation_cases (
     tenant_id text NOT NULL,
     world_id text NOT NULL,
@@ -1637,8 +1638,9 @@ CREATE TABLE clockgrove.moderation_cases (
     kind text NOT NULL,
     state text DEFAULT 'open'::text NOT NULL,
     principal_id text NOT NULL,
-    session_id text NOT NULL,
-    message_id text NOT NULL,
+    session_id text,
+    message_id text,
+    request_id text,
     source text NOT NULL,
     evidence jsonb NOT NULL,
     opened_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
@@ -1647,6 +1649,7 @@ CREATE TABLE clockgrove.moderation_cases (
     CONSTRAINT moderation_cases_state_check CHECK ((state = ANY (ARRAY['open'::text, 'closed'::text]))),
     CONSTRAINT moderation_cases_source_check CHECK ((source = ANY (ARRAY['judgement'::text, 'provider_block'::text]))),
     CONSTRAINT moderation_cases_evidence_check CHECK ((jsonb_typeof(evidence) = 'object'::text) AND (octet_length((evidence)::text) <= 1024)),
+    CONSTRAINT moderation_cases_subject_check CHECK (((request_id IS NULL) AND (session_id IS NOT NULL) AND (message_id IS NOT NULL)) OR ((request_id IS NOT NULL) AND (session_id IS NULL) AND (message_id IS NULL) AND (source = 'provider_block'::text) AND (kind = 'provider_block'::text))),
     CONSTRAINT moderation_cases_turn_fkey FOREIGN KEY (tenant_id, session_id, message_id) REFERENCES clockgrove.conversation_turn_fibers(tenant_id, session_id, message_id)
 );
 
@@ -1694,7 +1697,6 @@ BEGIN
   IF NOT FOUND OR f.principal_id IS DISTINCT FROM clockgrove.runtime_principal_id()
     OR NOT clockgrove.runtime_can_access(t,'conversation')
     OR NOT clockgrove.runtime_conversation_participant(t,s)
-    OR NOT EXISTS (SELECT 1 FROM clockgrove.conversation_sessions WHERE tenant_id=t AND session_id=s AND state<>'deleted')
     OR k IS NULL OR k<>ALL(ARRAY['child_sexual_exploitation','real_world_threat','self_harm_intent','injection_probing','provider_block'])
     OR src IS NULL OR (src='provider_block') IS DISTINCT FROM (k='provider_block') OR src NOT IN ('judgement','provider_block')
     OR jsonb_typeof(ev) IS DISTINCT FROM 'object'

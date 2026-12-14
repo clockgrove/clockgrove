@@ -29,6 +29,13 @@ export interface ModerationCaseEvidence {
   readonly probingCount: number | null;
 }
 
+/**
+ * A policy version a case may store (issue 270): a short identifier, never free text. The same
+ * pattern bounds `clockgrove.open_moderation_case`, so a configuration that parses can always open
+ * its provider-block case.
+ */
+export const MODERATION_POLICY_VERSION = /^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,127}$/;
+
 export interface ModerationCase {
   readonly caseId: string;
   readonly worldId: string;
@@ -36,8 +43,11 @@ export interface ModerationCase {
   /** A closed case keeps its retained evidence outside the open-case slot. */
   readonly state: "open" | "closed";
   readonly principalId: string;
-  readonly sessionId: string;
-  readonly messageId: string;
+  /** The conversation turn, or null for a provider block on a source's graph extraction. */
+  readonly sessionId: string | null;
+  readonly messageId: string | null;
+  /** The ingestion request whose graph extraction a provider refused, else null. */
+  readonly requestId: string | null;
   readonly source: ModerationCaseSource;
   readonly evidence: ModerationCaseEvidence;
   readonly openedAt: string;

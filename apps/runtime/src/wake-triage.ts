@@ -3,6 +3,7 @@ import {
   JOURNAL_EVENT_REGISTRY,
   journalWakeTriage,
   judgeWake,
+  MODERATION_POLICY_VERSION,
   SHADOW_USAGE_UNKNOWN,
   type ShadowDecider,
   type TurnFiber,
@@ -53,7 +54,7 @@ export function wakeTriagePolicy(source: string | undefined): WakeTriagePolicy |
   // (docs/protocols/shadow-calibration.md); $0.10 reserved per world/day and $0.001 per call. Model and ceiling follow issue 111 and the existing decision alias defaults.
   return z
     .object({
-      policyVersion: z.string().min(1).default("wake-triage@1"),
+      policyVersion: z.string().regex(MODERATION_POLICY_VERSION).default("wake-triage@1"),
       modelAlias: z.string().min(1).default("wake.triage"),
       model: z.string().min(1).default("perplexity/pplx-decider-v1.2"),
       confidenceThreshold: z.number().int().min(0).max(10000).default(6500),

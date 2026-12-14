@@ -8,6 +8,7 @@ import {
   type ConversationResponder,
   type ConversationResponse,
   contextTokenBudget,
+  MODERATION_POLICY_VERSION,
   minimumInputLimitTokens,
   PREVIEW_INSPECT_INPUT_SCHEMA,
   promptDisclosure,
@@ -836,7 +837,7 @@ export function actorModelConfiguration(source: string | undefined): ActorModelC
         .array(
           z.object({
             alias: z.string().min(1).refine(fitsRouteName),
-            policyVersion: z.string().min(1),
+            policyVersion: z.string().regex(MODERATION_POLICY_VERSION),
             maxInputTokens: z.number().int().positive(),
             maxOutputTokens: z.number().int().positive(),
             timeouts: z.object({

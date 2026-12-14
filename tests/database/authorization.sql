@@ -2708,6 +2708,13 @@ BEGIN
   EXCEPTION WHEN raise_exception THEN
     IF SQLERRM <> 'moderation shadow refused' THEN RAISE; END IF;
   END;
+  -- A refusal of a call the turn made before its session was deleted still opens its case.
+  PERFORM pg_temp.act_as('tenant-a','principal-a','{"version":1,"allowedCategories":["conversation"]}');
+  IF clockgrove.open_moderation_case('tenant-a','session-f','message-f','provider_block','provider_block',
+      '{"policyVersion":"moderation-test@1","confidenceBp":null,"categories":[],"probingCount":null}')
+      IS DISTINCT FROM true THEN
+    RAISE EXCEPTION 'a deleted session lost the case of its turn''s refused call';
+  END IF;
 END;
 $$;
 ROLLBACK TO SAVEPOINT moderation_deleted_session;
@@ -6499,6 +6506,30 @@ BEGIN
   GET DIAGNOSTICS affected = ROW_COUNT;
   IF affected <> 1 THEN
     RAISE EXCEPTION 'the freed place was not taken';
+  END IF;
+  -- Issue 270: a provider refusing a source's graph extraction opens a `provider_block` case
+  -- against the request's submitter; only the world's ingestion system authority opens it, and
+  -- its policy version is a bounded identifier.
+  BEGIN
+    PERFORM clockgrove.open_ingestion_provider_block_case('tenant-a', last, 'graph@1');
+    RAISE EXCEPTION 'the submitter opened its own source case' USING ERRCODE='XX999';
+  EXCEPTION WHEN raise_exception THEN
+    IF SQLERRM <> 'moderation case refused' THEN RAISE; END IF;
+  END;
+  PERFORM pg_temp.act_as('tenant-a', system_a, ceiling);
+  BEGIN
+    PERFORM clockgrove.open_ingestion_provider_block_case('tenant-a', last, 'I will hurt them');
+    RAISE EXCEPTION 'a prose policy version opened a source case' USING ERRCODE='XX999';
+  EXCEPTION WHEN raise_exception THEN
+    IF SQLERRM <> 'moderation case refused' THEN RAISE; END IF;
+  END;
+  IF clockgrove.open_ingestion_provider_block_case('tenant-a', last, 'graph@1') IS DISTINCT FROM true
+     OR clockgrove.open_ingestion_provider_block_case('tenant-a', last, NULL) IS DISTINCT FROM true THEN
+    RAISE EXCEPTION 'the ingestion system authority opened no source case';
+  END IF;
+  -- The opener reads no case: the world's operator does (moderation_cases_operator).
+  IF (SELECT count(*) FROM clockgrove.moderation_cases) <> 0 THEN
+    RAISE EXCEPTION 'the ingestion system authority read a moderation case';
   END IF;
 END;
 $$;

@@ -165,6 +165,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
           principalId,
           sessionId: sessions[principalId],
           messageId,
+          requestId: null,
           source: "provider_block",
           evidence: { policyVersion, confidenceBp: null, categories: [], probingCount: null },
           openedAt: expect.stringMatching(/Z$/u),
@@ -173,6 +174,15 @@ it.skipIf(!isNativeWorldOwnerChild())(
           block("principal-runtime", "vendor-3", "keeper.pilot@1"),
           block("principal-outsider", "vendor-2", "moderation-shadow@3"),
         ]);
+        // The refused actor step marked its turn with the case, so a recovery answers it without
+        // asking a model again; a refused shadow judge never marks the turn it only watches.
+        expect(
+          await owner.sql(
+            "SELECT string_agg(principal_id||':'||message_id||'='||coalesce(outcome_code,'-'),',' ORDER BY principal_id,message_id) FROM clockgrove.conversation_turn_fibers WHERE message_id IN ('vendor-2','vendor-3')",
+          ),
+        ).toBe(
+          "principal-outsider:vendor-2=-,principal-runtime:vendor-2=-,principal-runtime:vendor-3=provider_blocked",
+        );
       },
       { modelTransport },
     );

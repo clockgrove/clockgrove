@@ -12,6 +12,8 @@ export function graphExtractionRoute(options: {
   readonly alias: string;
   readonly attribution: ModelAttribution;
   readonly callId: string;
+  /** The provider refused the call (issue 270): it opens a case and is never routed around. */
+  readonly refused?: () => Promise<void>;
 }): (input: GraphExtractionInput) => Promise<unknown | undefined> {
   return async (input) => {
     if (options.gateway.inspect(options.alias).routes.length === 0) return undefined;
@@ -49,6 +51,7 @@ export function graphExtractionRoute(options: {
         )
         .max(GRAPH_MAX_SOURCE_PROPOSALS),
     });
+    if (result.status === "failed" && result.code === "refused") await options.refused?.();
     return result.status === "completed" ? result.value : undefined;
   };
 }
@@ -60,6 +63,7 @@ import {
   type GraphExtractionScope,
   type IngestionRequestRecord,
   ingestionSystemAuthorization,
+  MODERATION_POLICY_VERSION,
 } from "@clockgrove/application";
 import { decodeOpaqueId, GRAPH_MAX_SOURCE_PROPOSALS } from "@clockgrove/contracts";
 import {
@@ -71,6 +75,7 @@ import {
 import {
   commitGraphExtraction,
   type PostgreSqlClient,
+  PostgreSqlModerationCases,
   PostgreSqlWorldOwnerReader,
   withClientTransaction,
 } from "@clockgrove/persistence";
@@ -159,6 +164,17 @@ export async function runSourceGraphExtraction(
       safetyIdentifier: modelSafetyIdentifier(signingSecret),
       now,
     });
+  // A provider refusal opens the source's `provider_block` case against its submitting principal
+  // (issue 270). A pack's policy version that is not a bounded identifier is stored as null.
+  const refused = () =>
+    openIngestionProviderBlock(
+      client,
+      authorization,
+      record,
+      MODERATION_POLICY_VERSION.test(policy.alias.policyVersion)
+        ? policy.alias.policyVersion
+        : null,
+    );
   await extractGraphProposals(
     { sourceHash: record.sourceSha256, pages: typeof pages === "function" ? await pages() : pages },
     policy,
@@ -168,14 +184,18 @@ export async function runSourceGraphExtraction(
         gateway,
         alias: policy.alias.alias,
         callId: `graph-extraction:${record.requestId}`,
+        // The submitting principal caused the call: its safety identifier goes to the vendor,
+        // while database work keeps the world's system authority.
         attribution: {
           tenantId: record.tenantId,
           worldId: record.worldId,
           actorId: authorization.principalId,
-          principalId: authorization.principalId,
+          principalId: record.principalId,
         },
+        refused,
       }),
-      contradictions: (proposals) => graphContradictions(client, scope, gateway, policy, proposals),
+      contradictions: (proposals) =>
+        graphContradictions(client, scope, gateway, policy, proposals, record.principalId, refused),
       commit: (output) => commitGraphExtraction(client, scope, output),
     },
   );
@@ -227,6 +247,8 @@ async function graphContradictions(
   gateway: ModelGateway,
   policy: InstalledGraphExtractionPolicy,
   proposals: readonly import("@clockgrove/contracts").GraphExtractionProposal[],
+  submitter: string,
+  refused: () => Promise<void>,
 ): Promise<NonNullable<GraphExtractionRecord["contradictions"]>> {
   if (proposals.every((p) => p.content.kind !== "claim")) return [];
   const contradictions: NonNullable<GraphExtractionRecord["contradictions"]>[number][] = [];
@@ -296,12 +318,13 @@ async function graphContradictions(
           tenantId: scope.tenantId,
           worldId: scope.worldId,
           actorId: scope.authorization.principalId,
-          principalId: scope.authorization.principalId,
+          principalId: submitter,
         },
         system,
         messages,
         schema,
       });
+      if (outcome.status === "failed" && outcome.code === "refused") await refused();
       if (outcome.status !== "completed")
         throw new Error("graph contradiction assessment unavailable");
       contradictions.push(
@@ -325,4 +348,23 @@ async function graphContradictions(
     if (facts.length < 512) return contradictions;
     cursor = facts[facts.length - 1]!.id;
   }
+}
+
+/** Opens a refused source's case; telemetry, never a gate: a failure is only logged, without ids. */
+async function openIngestionProviderBlock(
+  client: PostgreSqlClient,
+  authorization: Parameters<PostgreSqlModerationCases["openIngestionProviderBlock"]>[0],
+  record: IngestionRequestRecord,
+  policyVersion: string | null,
+): Promise<void> {
+  await new PostgreSqlModerationCases(client)
+    .openIngestionProviderBlock(authorization, record.tenantId, record.requestId, policyVersion)
+    .catch(() =>
+      console.warn(
+        JSON.stringify({
+          event: "moderation-case-failed",
+          code: "provider-block-case-open-failed",
+        }),
+      ),
+    );
 }

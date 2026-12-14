@@ -145,6 +145,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
           principalId: PRINCIPAL,
           sessionId,
           messageId: `case-${index}`,
+          requestId: null,
           source: "judgement",
           evidence: {
             policyVersion: "moderation-shadow@3",
