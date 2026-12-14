@@ -170,8 +170,10 @@ Claude runs with explicit fail-closed Bash sandboxing, workspace-scoped file rea
 allowlist containing the installed tools' exact absolute argument prefixes, no unsandboxed fallback
 and no inherited hooks or MCP configuration. Codex uses its
 workspace-write sandbox; Copilot explicitly requires its OS sandbox and disables GitHub MCP.
-The host PATH locations and resolved target directories of git, git-lfs and node are added to
-Claude's sandbox read list before launch; credential deny rules and command grants remain unchanged.
+The driver resolves git, git-lfs, node, npm and npx from the harness environment's PATH before
+launch. Claude's sandbox read list includes their PATH locations and resolved target directories,
+Node's real installation prefix, and npm/npx's real package root so their modules remain readable
+through symlinked launchers. Credential deny rules and command grants remain unchanged.
 Each run creates a short temporary directory under the host's temporary root, independent of
 `--out`, for Unix sandbox sockets, and removes it on success or failure. Its path is recorded as
 `temporaryDirectory` in `qualification.json`. npm caches and Assetgrove settings/state remain

@@ -55,7 +55,7 @@ export function qualificationCandidate(source, expected) {
 
 export function qualificationToolDirectories(inherited = process.env) {
   const directories = new Set();
-  for (const name of ["git", "git-lfs", "node"]) {
+  for (const name of ["git", "git-lfs", "node", "npm", "npx"]) {
     let executable;
     for (const directory of (inherited.PATH ?? "").split(path.delimiter)) {
       const candidate = path.resolve(directory, name);
@@ -65,6 +65,8 @@ export function qualificationToolDirectories(inherited = process.env) {
         executable = realpathSync(candidate);
         directories.add(path.dirname(candidate));
         directories.add(path.dirname(executable));
+        if (["node", "npm", "npx"].includes(name))
+          directories.add(path.dirname(path.dirname(executable)));
         break;
       } catch (error) {
         if (!["ENOENT", "ENOTDIR", "EACCES"].includes(error.code)) throw error;
@@ -389,7 +391,7 @@ export async function qualify({ harness, output }) {
     operatorReviewRequired: true,
   };
   try {
-    const toolDirectories = qualificationToolDirectories();
+    const toolDirectories = qualificationToolDirectories(environment);
     await mkdir(path.dirname(environment.ASSETGROVE_CONFIG), { recursive: true });
     await writeFile(
       environment.ASSETGROVE_CONFIG,
