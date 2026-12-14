@@ -29,8 +29,8 @@ const refusal = (code: string, path: string, message: string): CapabilityCommand
 
 /**
  * Pure: accepts a command submitted through a capability binding only when the pack's actor holds that
- * binding, the capability declares the command type/version, and its optional actorField matches. Refusal paths name the
- * request field: `capability` (`CAPABILITY_NOT_HELD`) or `type` (`CAPABILITY_COMMAND_UNDECLARED`).
+ * binding, the capability declares the command type/version, and its optional actorField matches.
+ * Refusals name `capability`, `type`, or the bound payload field.
  */
 export function checkCapabilityCommand(
   pack: ValidatedWorldPack,

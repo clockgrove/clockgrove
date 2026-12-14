@@ -423,6 +423,8 @@ it("refuses generated travel that moves a resident other than the capability hol
     calls: 0,
     events: 0,
   });
-  expect(run.commands.find((entry) => entry.step === "self")!.outcome.status).toBe("accepted");
+  expect(run.commands.find((entry) => entry.step === "self")!.outcome).toMatchObject({
+    status: "accepted",
+  });
   expect(run.replay.matches).toBe(true);
 });

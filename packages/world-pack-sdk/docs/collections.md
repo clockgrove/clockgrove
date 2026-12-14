@@ -91,18 +91,17 @@ hash document.
 
 ## Commands through a capability binding
 
-`checkCapabilityCommand(validated, { actorId, capability: { id, version }, type, version, payload? })` is pure.
+`checkCapabilityCommand(validated,{actorId,capability:{id,version},type,version,payload?})` is pure.
 It decides whether a command submitted through an actor's binding is accepted:
 
 - the actor in `definitions.actors` must hold the binding, else `CAPABILITY_NOT_HELD` at
   `capability` (also for an undeclared actor);
 - the bound capability must declare the command's type and version, else
   `CAPABILITY_COMMAND_UNDECLARED` at `type`;
-- an optional command `actorField` names a top-level payload field that must equal `actorId`;
-  missing or different values refuse `CAPABILITY_ACTOR_MISMATCH` at `payload.<actorField>`.
-  Generated `brief.travel` binds `objectId`, so its holder can move only itself.
+- optional `actorField` requires `payload[actorField] === actorId`, else
+  `CAPABILITY_ACTOR_MISMATCH` at `payload.<actorField>`. `brief.travel` binds `objectId`: self-movement only.
 
-It returns `{ ok: true, value: { actorId, id, version, kind } }` or `{ ok: false, error }`. It does
+It returns `{ok:true,value:{actorId,id,version,kind}}` or `{ok:false,error}`. It does
 not authorize the submitter. The scenario runner uses it for `via` steps.
 
 ## Actor command policy
