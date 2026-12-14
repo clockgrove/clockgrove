@@ -127,6 +127,19 @@ $$;
 CREATE FUNCTION pg_temp.fail(finding text) RETURNS void LANGUAGE sql AS $$
   SELECT set_config('space.failed', coalesce(nullif(current_setting('space.failed', true), ''), '') || ' ' || finding, true);
 $$;
+-- Whether `principal` may open a session (N3, N3b); a refusal is P0002 and rolls back its rows.
+CREATE FUNCTION pg_temp.opens(principal text, sid text, part text, space text, actor text) RETURNS boolean
+  LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM pg_temp.act(principal);
+  INSERT INTO clockgrove.conversation_participants (tenant_id, session_id, principal_id, persona_id)
+    VALUES ('tenant-a', sid, principal, 'persona-' || principal);
+  INSERT INTO clockgrove.conversation_sessions
+      (tenant_id, session_id, world_id, timeline_id, partition_id, space_id, actor_id, voice_mode)
+    VALUES ('tenant-a', sid, 'world-a', 'timeline-a', part, space, actor, 'cognitive');
+  RETURN true;
+EXCEPTION WHEN sqlstate 'P0002' THEN RETURN false;
+END $$;
 CREATE FUNCTION pg_temp.events(timeline text, actor text) RETURNS bigint LANGUAGE sql AS $$
   SELECT count(*) FROM clockgrove.cognitive_events WHERE tenant_id = 'tenant-a' AND timeline_id = timeline AND actor_id = actor;
 $$;
@@ -299,88 +312,20 @@ DO $$ BEGIN
   END IF;
 END $$;
 
--- N3: a space-a member cannot open a session in space-a addressing actor-b2 from space-a2.
-SELECT pg_temp.act('principal-sa');
-DO $$ BEGIN
-  BEGIN
-    INSERT INTO clockgrove.conversation_participants (tenant_id, session_id, principal_id, persona_id)
-      VALUES ('tenant-a', 'sc-session-sa-b2', 'principal-sa', 'persona-principal-sa');
-    INSERT INTO clockgrove.conversation_sessions
-        (tenant_id, session_id, world_id, timeline_id, partition_id, space_id, actor_id, voice_mode)
-      VALUES ('tenant-a', 'sc-session-sa-b2', 'world-a', 'timeline-a', 'partition-a', 'space-a', 'actor-b2', 'cognitive');
-    PERFORM pg_temp.fail('N3');
-  EXCEPTION WHEN sqlstate 'P0002' THEN NULL; END;
-  -- actor-un is placed nowhere: only a world-wide caller addresses it.
-  BEGIN
-    INSERT INTO clockgrove.conversation_participants (tenant_id, session_id, principal_id, persona_id)
-      VALUES ('tenant-a', 'sc-session-sa-un', 'principal-sa', 'persona-principal-sa');
-    INSERT INTO clockgrove.conversation_sessions
-        (tenant_id, session_id, world_id, timeline_id, partition_id, space_id, actor_id, voice_mode)
-      VALUES ('tenant-a', 'sc-session-sa-un', 'world-a', 'timeline-a', 'partition-a', 'space-a', 'actor-un', 'cognitive');
-    PERFORM pg_temp.fail('N3-unplaced');
-  EXCEPTION WHEN sqlstate 'P0002' THEN NULL; END;
-END $$;
-SELECT pg_temp.act('principal-wide');
-DO $$ BEGIN
-  INSERT INTO clockgrove.conversation_participants (tenant_id, session_id, principal_id, persona_id)
-    VALUES ('tenant-a', 'sc-session-wide-un', 'principal-wide', 'persona-principal-wide');
-  INSERT INTO clockgrove.conversation_sessions
-      (tenant_id, session_id, world_id, timeline_id, partition_id, space_id, actor_id, voice_mode)
-    VALUES ('tenant-a', 'sc-session-wide-un', 'world-a', 'timeline-a', 'partition-a', 'space-a', 'actor-un', 'cognitive');
-EXCEPTION WHEN sqlstate 'P0002' THEN PERFORM pg_temp.fail('N3-wide');
-END $$;
--- N3-system: another world's system principal cannot address world-a's unplaced actor; world-a's own
--- system principal can.
-SELECT pg_temp.act('system:world:world-sc-other');
-DO $$ BEGIN
-  INSERT INTO clockgrove.conversation_participants (tenant_id, session_id, principal_id, persona_id)
-    VALUES ('tenant-a', 'sc-session-other-system-un', 'system:world:world-sc-other', 'persona-other-system');
-  INSERT INTO clockgrove.conversation_sessions
-      (tenant_id, session_id, world_id, timeline_id, partition_id, space_id, actor_id, voice_mode)
-    VALUES ('tenant-a', 'sc-session-other-system-un', 'world-a', 'timeline-a', 'partition-a', 'space-a', 'actor-un', 'cognitive');
-  PERFORM pg_temp.fail('N3-other-system');
-EXCEPTION WHEN sqlstate 'P0002' THEN NULL;
-END $$;
-SELECT pg_temp.act('system:world:world-a');
-DO $$ BEGIN
-  INSERT INTO clockgrove.conversation_participants (tenant_id, session_id, principal_id, persona_id)
-    VALUES ('tenant-a', 'sc-session-system-un', 'system:world:world-a', 'persona-system');
-  INSERT INTO clockgrove.conversation_sessions
-      (tenant_id, session_id, world_id, timeline_id, partition_id, space_id, actor_id, voice_mode)
-    VALUES ('tenant-a', 'sc-session-system-un', 'world-a', 'timeline-a', 'partition-a', 'space-a', 'actor-un', 'cognitive');
-EXCEPTION WHEN sqlstate 'P0002' THEN PERFORM pg_temp.fail('N3-system');
-END $$;
--- N3b: a caller opens a session only in a space it belongs to. principal-sa (space-a only) cannot name
--- space-a2 to reach actor-b2, which stands there; principal-nm, a tenant principal with no membership,
--- cannot open one at all; principal-sa still opens one in its own space (control).
-SELECT pg_temp.act('principal-sa');
-DO $$ BEGIN
-  BEGIN
-    INSERT INTO clockgrove.conversation_participants (tenant_id, session_id, principal_id, persona_id)
-      VALUES ('tenant-a', 'sc-session-sa-a2', 'principal-sa', 'persona-principal-sa');
-    INSERT INTO clockgrove.conversation_sessions
-        (tenant_id, session_id, world_id, timeline_id, partition_id, space_id, actor_id, voice_mode)
-      VALUES ('tenant-a', 'sc-session-sa-a2', 'world-a', 'timeline-a', 'partition-a2', 'space-a2', 'actor-b2', 'cognitive');
-    PERFORM pg_temp.fail('N3b-space');
-  EXCEPTION WHEN sqlstate 'P0002' THEN NULL; END;
-  BEGIN
-    INSERT INTO clockgrove.conversation_participants (tenant_id, session_id, principal_id, persona_id)
-      VALUES ('tenant-a', 'sc-session-sa-own', 'principal-sa', 'persona-principal-sa');
-    INSERT INTO clockgrove.conversation_sessions
-        (tenant_id, session_id, world_id, timeline_id, partition_id, space_id, actor_id, voice_mode)
-      VALUES ('tenant-a', 'sc-session-sa-own', 'world-a', 'timeline-a', 'partition-a', 'space-a', 'actor-a', 'cognitive');
-  EXCEPTION WHEN sqlstate 'P0002' THEN PERFORM pg_temp.fail('N3b-own'); END;
-END $$;
-SELECT pg_temp.act('principal-nm');
-DO $$ BEGIN
-  INSERT INTO clockgrove.conversation_participants (tenant_id, session_id, principal_id, persona_id)
-    VALUES ('tenant-a', 'sc-session-nm', 'principal-nm', 'persona-principal-nm');
-  INSERT INTO clockgrove.conversation_sessions
-      (tenant_id, session_id, world_id, timeline_id, partition_id, space_id, actor_id, voice_mode)
-    VALUES ('tenant-a', 'sc-session-nm', 'world-a', 'timeline-a', 'partition-a', 'space-a', 'actor-a', 'cognitive');
-  PERFORM pg_temp.fail('N3b-none');
-EXCEPTION WHEN sqlstate 'P0002' THEN NULL;
-END $$;
+-- N3, N3b: a session addresses an actor the timeline places in its own space, opened by a caller who
+-- may act there. actor-b2 stands in space-a2 and actor-un nowhere; principal-sa belongs to space-a
+-- only, principal-wide to both spaces, principal-nm to none; world-sc-other is another world.
+SELECT pg_temp.fail(t.finding) FROM (VALUES
+    ('N3', 'principal-sa', 'sc-session-sa-b2', 'partition-a', 'space-a', 'actor-b2', false),
+    ('N3-unplaced', 'principal-sa', 'sc-session-sa-un', 'partition-a', 'space-a', 'actor-un', false),
+    ('N3-wide', 'principal-wide', 'sc-session-wide-un', 'partition-a', 'space-a', 'actor-un', true),
+    ('N3-other-system', 'system:world:world-sc-other', 'sc-session-other-system-un', 'partition-a', 'space-a', 'actor-un', false),
+    ('N3-system', 'system:world:world-a', 'sc-session-system-un', 'partition-a', 'space-a', 'actor-un', true),
+    ('N3b-space', 'principal-sa', 'sc-session-sa-a2', 'partition-a2', 'space-a2', 'actor-b2', false),
+    ('N3b-own', 'principal-sa', 'sc-session-sa-own', 'partition-a', 'space-a', 'actor-a', true),
+    ('N3b-none', 'principal-nm', 'sc-session-nm', 'partition-a', 'space-a', 'actor-a', false))
+  AS t (finding, principal, sid, part, space, actor, admitted)
+ WHERE pg_temp.opens(t.principal, t.sid, t.part, t.space, t.actor) IS DISTINCT FROM t.admitted;
 
 DO $$ BEGIN
   IF coalesce(current_setting('space.failed', true), '') <> '' THEN
