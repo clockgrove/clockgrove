@@ -3,9 +3,20 @@ name: Model live check
 # Manual real-provider check (decision 2026-11-07 on #19): proves the production model route answers
 # with the real Anthropic and AI Gateway keys. Dispatch only; never a pull-request or scheduled check,
 # so CI never spends on a provider by default. The keys are organisation secrets selected for this
-# repository and reach only the one test step.
+# repository and reach only the one step of each job that calls a provider. The shadow-calibration
+# task runs one named commit of this repository; only people who can write here can dispatch it.
 on:
   workflow_dispatch:
+    inputs:
+      task:
+        description: live-check proves the model route; shadow-calibration collects live shadow records (#732)
+        type: choice
+        options: [live-check, shadow-calibration]
+        default: live-check
+      commit:
+        description: For shadow-calibration, the 40-character commit of this repository to run
+        type: string
+        default: ""
 
 concurrency:
   group: model-live
@@ -16,6 +27,7 @@ permissions:
 
 jobs:
   live:
+    if: ${{ inputs.task != 'shadow-calibration' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
@@ -40,3 +52,48 @@ jobs:
           # The organization secret keeps its name; the code reads VERCEL_AI_GATEWAY_API_KEY (#1046).
           VERCEL_AI_GATEWAY_API_KEY: ${{ secrets.AI_GATEWAY_API_KEY }}
         run: pnpm --filter @clockgrove/model-gateway test:live
+
+  # Collects the logged shadow data the decision-model confidence cuts are set from (#732): the
+  # script caps its own spend (--max-usd, 3 by default) and writes one JSON file, kept as an artifact.
+  shadow-calibration:
+    if: ${{ inputs.task == 'shadow-calibration' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - name: Refuse anything but a full commit id
+        env:
+          COMMIT: ${{ inputs.commit }}
+        run: '[[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]]'
+
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.commit }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Refuse a commit no branch of this repository holds
+        env:
+          COMMIT: ${{ inputs.commit }}
+        run: '[[ -n "$(git branch -r --contains "$COMMIT")" ]]'
+
+      - name: Set up repository Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.21.0
+          package-manager-cache: false
+
+      - name: Install the locked dependencies
+        run: corepack enable && pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Collect live shadow records
+        env:
+          VERCEL_AI_GATEWAY_API_KEY: ${{ secrets.AI_GATEWAY_API_KEY }}
+        run: node scripts/shadow-calibration.mjs --live --output "$RUNNER_TEMP/shadow-calibration-live.json"
+
+      - name: Keep the records
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: shadow-calibration-live
+          path: ${{ runner.temp }}/shadow-calibration-live.json
+          if-no-files-found: error
