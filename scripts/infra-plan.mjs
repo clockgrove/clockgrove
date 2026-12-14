@@ -15,6 +15,7 @@ import {
   assertNoUnrecordedDuplicates,
   hostedTofuEnv,
   ownedInventory,
+  roleConnections,
   stateStoreFor,
   stateWorkspace,
   verifyPlan,
@@ -162,6 +163,41 @@ async function hostedPlans(target, config, operation) {
         verifyPlan(proposed, config, "routing", true);
         return summarizePlan(target, proposed);
       });
+    });
+  } finally {
+    await rm(temporary, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Hands `operation` the hosted environment's canonical database owner connection
+ * (`MIGRATION_DATABASE_URL`), built from its OpenTofu outputs as the deploy builds it. It reads
+ * state and never applies; the cloud suite's missed-delivery check is its one caller.
+ * @template T
+ * @param {string} target
+ * @param {(connectionString: string) => Promise<T>} operation
+ * @returns {Promise<T>}
+ */
+export async function withEnvironmentDatabase(target, operation) {
+  assert(
+    planned.includes(target) && !zeroResource(target),
+    `no owned database in environment ${target}`,
+  );
+  const config = JSON.parse(
+    await readFile(path.join(root, `infra/environments/${target}.json`), "utf8"),
+  );
+  const env = process.env;
+  for (const name of ["CLOUDFLARE_API_TOKEN", "NEON_API_KEY"])
+    assert(env[name]?.trim(), `missing ${name}`);
+  const { temporary, work } = await stateWorkspace(target, config, env);
+  try {
+    return await withProviderIpc(work, async (ipc) => {
+      const options = { cwd: work, env: hostedTofuEnv(env, ipc, work) };
+      tofu(["init", "-input=false", "-lockfile=readonly", "-no-color"], options, true);
+      const credentials = JSON.parse(
+        tofu(["output", "-json", "database_credentials"], options, true),
+      );
+      return operation(roleConnections(credentials, config).MIGRATION_DATABASE_URL);
     });
   } finally {
     await rm(temporary, { recursive: true, force: true });
