@@ -38,7 +38,7 @@ ALTER TABLE clockgrove.cognitive_embeddings ENABLE ROW LEVEL SECURITY;
 ALTER TABLE clockgrove.cognitive_embeddings FORCE ROW LEVEL SECURITY;
 CREATE FUNCTION clockgrove.write_cognitive_embedding(item jsonb) RETURNS boolean
  LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove' AS $$
-DECLARE e clockgrove.cognitive_embeddings%ROWTYPE; inserted integer;
+DECLARE e clockgrove.cognitive_embeddings; inserted integer;
 BEGIN
  e := jsonb_populate_record(NULL::clockgrove.cognitive_embeddings,item);
  SELECT i.event_id INTO e.source_event_id FROM clockgrove.cognitive_search i

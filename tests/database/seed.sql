@@ -2,7 +2,7 @@ INSERT INTO clockgrove.tenants (tenant_id, display_name)
 VALUES ('tenant-a', 'Tenant A'), ('tenant-b', 'Tenant B');
 
 INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id)
-VALUES ('tenant-a', 'principal-a'), ('tenant-b', 'principal-b');
+VALUES ('tenant-a', 'principal-a'), ('tenant-b', 'principal-b'), ('tenant-a', 'principal-a2');
 
 INSERT INTO clockgrove.worlds (tenant_id, world_id, lifecycle_status)
 VALUES ('tenant-a', 'world-a', 'ready'), ('tenant-b', 'world-b', 'ready');
@@ -262,14 +262,27 @@ BEGIN
       ('tenant-a', 'world-a', 'timeline-a', 'object-a', 'object', 'event-a-public', 'public_scene',
        'system:world:world-a'),
       ('tenant-a', 'world-a', 'timeline-a', 'space-a', 'space', 'event-a-public', 'public_scene',
+       'system:world:world-a'),
+      -- The actors the conversation fixtures address stand in space-a: a session reaches only an
+      -- actor placed in its own space (issue 1236).
+      ('tenant-a', 'world-a', 'timeline-a', 'keeper', 'actor', 'event-a-public', 'public_scene',
+       'system:world:world-a'),
+      ('tenant-a', 'world-a', 'timeline-a', 'actor-x', 'actor', 'event-a-public', 'public_scene',
+       'system:world:world-a'),
+      ('tenant-a', 'world-a', 'timeline-a', 'actor', 'actor', 'event-a-public', 'public_scene',
+       'system:world:world-a'),
+      ('tenant-a', 'world-a', 'timeline-a', 'other-actor', 'actor', 'event-a-public', 'public_scene',
        'system:world:world-a');
     INSERT INTO clockgrove.graph_edges (
       tenant_id, world_id, timeline_id, edge_id, edge_type, from_node, to_node, source_event_id,
       valid_from, recorded_from, access_class, principal_id
     )
-    SELECT tenant_id, world_id, timeline_id, 'edge-a', 'located-in', 'object-a', 'space-a', event_id,
+    SELECT tenant_id, world_id, timeline_id, edge.edge_id, 'located-in', edge.from_node, 'space-a', event_id,
            simulation_time, recorded_at, privacy_class, 'system:world:world-a'
-      FROM clockgrove.events
+      FROM clockgrove.events,
+           (VALUES ('edge-a', 'object-a'), ('edge-keeper', 'keeper'), ('edge-actor-x', 'actor-x'),
+                   ('edge-actor', 'actor'), ('edge-other-actor', 'other-actor'))
+             AS edge (edge_id, from_node)
      WHERE tenant_id = 'tenant-a' AND event_id = 'event-a-public';
     INSERT INTO clockgrove.graph_evidence (
       tenant_id, world_id, timeline_id, edge_id, event_id, role, access_class, principal_id
@@ -297,7 +310,7 @@ $$;
 -- Authority storage the runtime role has no privilege on. The attack suite proves it can neither
 -- read nor write these rows.
 INSERT INTO clockgrove_management.principals (principal_id)
-VALUES ('principal-a'), ('principal-b');
+VALUES ('principal-a'), ('principal-b'), ('principal-a2');
 
 INSERT INTO clockgrove_management.identity_links (
   issuer, subject, external_identity_id, principal_id
@@ -320,7 +333,12 @@ INSERT INTO clockgrove.world_memberships (
    '{"version":1,"allowedCategories":["public_scene"]}', statement_timestamp()),
   ('tenant-b', 'world-b', 'timeline-b', 'space-b', 'principal-b', 'world-membership-b',
    'persona-b', ARRAY['member'], ARRAY['read'],
-   '{"version":1,"allowedCategories":["public_scene"]}', statement_timestamp());
+   '{"version":1,"allowedCategories":["public_scene"]}', statement_timestamp()),
+  -- principal-a2, the second conversation participant in space-a: a session is opened only by a
+  -- member of its space (issue 1236).
+  ('tenant-a', 'world-a', 'timeline-a', 'space-a', 'principal-a2', 'world-membership-a2',
+   'persona-a', ARRAY['member'], ARRAY['read'],
+   '{"version":1,"allowedCategories":["public_scene","conversation"]}', statement_timestamp());
 
 -- World birth state for the seeded tenants: one installed pack, one provisioning case and one row
 -- in every birth table. hostile-fixture.sql copies the tenant-a rows for each hostile tenant.
@@ -870,3 +888,11 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION clockgrove_test.settings_authority(text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove_test.settings_authority(text) TO clockgrove_runtime;
+
+-- Private rows follow the actor's space (issue 1236): the seeded members' memberships admit the
+-- private ceiling the attack suite reads under.
+UPDATE clockgrove.world_memberships
+   SET privacy_ceiling = jsonb_set(privacy_ceiling, '{allowedCategories}',
+     (privacy_ceiling->'allowedCategories') || '["private_cognition"]')
+ WHERE principal_id IN ('principal-a', 'principal-b')
+   AND NOT privacy_ceiling->'allowedCategories' ? 'private_cognition';

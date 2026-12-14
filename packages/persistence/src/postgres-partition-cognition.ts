@@ -176,23 +176,41 @@ export async function insertSnapshotCognition(
 
 /**
  * Runs `operation` in the caller's open transaction with `private_cognition` added to the installed
- * ceiling, then reinstalls the caller's own. Only the world owner's own state load and birth handoff
- * use it: the kernel's input has no privacy class, while every other reader keeps its own ceiling.
+ * ceiling and the owner step marked on `step`'s timeline (`app.world_step`, so space confinement
+ * reads every actor of that timeline and its fork ancestors, issue 1236), then reinstalls the
+ * caller's own, even when `operation` throws. Only the world owner's own state load and birth handoff
+ * use it: the kernel's input has no privacy class, while every other reader keeps its own ceiling and
+ * spaces.
  */
 export async function asWorldOwner<T>(
   client: PostgreSqlClient,
   authorization: RuntimeAuthorizationContext,
+  step: { readonly worldId: string; readonly timelineId: string },
   operation: () => Promise<T>,
 ): Promise<T> {
   const own = authorization.privacyCeiling;
   const categories = own.allowedCategories.includes("private_cognition")
     ? own.allowedCategories
     : [...own.allowedCategories, "private_cognition"];
-  await client.query("SELECT set_config('app.privacy_ceiling', $1, true)", [
-    JSON.stringify({ version: own.version, allowedCategories: categories }),
-  ]);
-  // A failing operation aborts the transaction, which also discards this transaction-local setting.
-  const result = await operation();
-  await client.query("SELECT set_config('app.privacy_ceiling', $1, true)", [JSON.stringify(own)]);
-  return result;
+  await client.query(
+    `SELECT set_config('app.privacy_ceiling', $1, true), set_config('app.world_step', $2, true),
+            set_config('app.world_step_timeline', $3, true)`,
+    [
+      JSON.stringify({ version: own.version, allowedCategories: categories }),
+      step.worldId,
+      step.timelineId,
+    ],
+  );
+  try {
+    return await operation();
+  } finally {
+    // An aborted transaction refuses the reset; PostgreSQL discards these settings with it.
+    await client
+      .query(
+        `SELECT set_config('app.privacy_ceiling', $1, true), set_config('app.world_step', '', true),
+                set_config('app.world_step_timeline', '', true)`,
+        [JSON.stringify(own)],
+      )
+      .catch(() => undefined);
+  }
 }

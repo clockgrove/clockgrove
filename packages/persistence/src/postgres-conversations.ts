@@ -381,6 +381,9 @@ export class PostgreSqlConversationStore implements ConversationStore {
           throw new ConversationRefusedError("conversation_not_active");
         if ((error as { code?: unknown }).code === "CG021")
           throw new ConversationRefusedError("conversation_limit_reached");
+        // The actor stands in another space, or in none the caller reaches (issue 1236).
+        if ((error as { code?: unknown }).code === "P0002")
+          throw new ConversationRefusedError("conversation_not_found");
         throw error;
       }
     });

@@ -42,6 +42,14 @@ it("authorizes only the recorded actor policy proposal and journals its private 
     await applyMigrations(fixture.tools, fixture.environment);
     const world = await testWorld("fixture/reference");
     const provisioned = await provisionTestWorld(fixture, world, "principal-policy");
+    // A partition's private rows are read by members of its space (issue 1236).
+    await truthOf(
+      fixture,
+    )(`INSERT INTO clockgrove.world_memberships (tenant_id, world_id, timeline_id,
+        space_id, principal_id, membership_id, persona_id, roles, grants, privacy_ceiling, committed_at)
+      SELECT tenant_id, world_id, timeline_id, space_id, 'principal-policy', 'member-' || space_id,
+        'persona-policy', '{}', '{}', '{"version":1,"allowedCategories":["private_cognition"]}',
+        now() - interval '1 minute' FROM clockgrove.timeline_partitions`);
     const authorization = {
       ...provisioned.authorization,
       privacyCeiling: decodePrivacyCeiling({
