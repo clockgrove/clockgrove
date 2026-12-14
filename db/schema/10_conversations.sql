@@ -314,7 +314,7 @@ BEGIN
        OR NEW.research_model_steps<>0 OR NEW.research_model_answers<>0
        OR NEW.research_reserved_microusd<>0 OR NEW.research_known_cost_microusd<>0
        OR NEW.research_unknown_cost_count<>0 OR NEW.research_max_model_steps IS NOT NULL
-       OR NEW.research_max_cost_microusd IS NOT NULL THEN
+       OR NEW.research_max_cost_microusd IS NOT NULL OR NEW.referral_checked OR NEW.referral IS NOT NULL THEN
       RAISE EXCEPTION 'a turn starts accepted' USING ERRCODE = 'CG020';
     END IF;
     PERFORM pg_advisory_xact_lock(hashtext('turn-fibers:' || NEW.tenant_id || ':' || NEW.session_id));
@@ -327,6 +327,9 @@ BEGIN
   IF NEW.preview_fixture_run_key IS DISTINCT FROM OLD.preview_fixture_run_key
      OR (OLD.preview_fixture_admission IS NOT NULL AND NEW.preview_fixture_admission IS DISTINCT FROM OLD.preview_fixture_admission) THEN
     RAISE EXCEPTION 'paired turn origin and decision are immutable' USING ERRCODE='CG020';
+  END IF;
+  IF OLD.referral_checked AND (NOT NEW.referral_checked OR NEW.referral IS DISTINCT FROM OLD.referral) THEN
+    RAISE EXCEPTION 'a turn records its referral decision once' USING ERRCODE='CG020';
   END IF;
   IF OLD.phase IN ('completed', 'rejected', 'cancelled', 'failed', 'abandoned') THEN
     RAISE EXCEPTION 'a finished turn never changes' USING ERRCODE = 'CG020';
@@ -918,6 +921,17 @@ CREATE TABLE clockgrove.conversation_turn_fibers (
     research_unknown_cost_count integer DEFAULT 0 NOT NULL,
     research_released_microusd bigint DEFAULT 0 NOT NULL,
     research_step_reserved_microusd bigint DEFAULT 0 CONSTRAINT conversation_turn_fibers_research_step_reserved_microu_not_null NOT NULL,
+    referral_checked boolean DEFAULT false NOT NULL,
+    referral jsonb,
+    CONSTRAINT conversation_turn_fibers_referral_check CHECK ((referral IS NULL OR (referral_checked
+      AND jsonb_typeof(referral) = 'object'::text
+      AND (referral - ARRAY['type'::text, 'protocol'::text, 'text'::text, 'resource'::text]) = '{}'::jsonb
+      AND (referral ->> 'type') = 'crisis_referral'::text
+      AND jsonb_typeof(referral -> 'protocol') = 'string'::text
+      AND octet_length(referral ->> 'protocol') BETWEEN 1 AND 256
+      AND jsonb_typeof(referral -> 'text') = 'string'::text
+      AND jsonb_typeof(referral -> 'resource') = 'string'::text
+      AND octet_length(referral::text) <= 8192))),
     CONSTRAINT conversation_turn_fibers_attempt_check CHECK (((attempt >= 0) AND (attempt <= 2000))),
     CONSTRAINT conversation_turn_fibers_capability_revision_check CHECK ((capability_revision >= 0)),
     CONSTRAINT conversation_turn_fibers_check CHECK (((research_model_answers >= 0) AND (research_model_answers <= research_model_steps))),
@@ -1527,6 +1541,10 @@ GRANT UPDATE(research_reserved_microusd) ON TABLE clockgrove.conversation_turn_f
 GRANT UPDATE(research_known_cost_microusd) ON TABLE clockgrove.conversation_turn_fibers TO clockgrove_runtime;
 
 GRANT UPDATE(research_unknown_cost_count) ON TABLE clockgrove.conversation_turn_fibers TO clockgrove_runtime;
+
+GRANT UPDATE(referral_checked) ON TABLE clockgrove.conversation_turn_fibers TO clockgrove_runtime;
+
+GRANT UPDATE(referral) ON TABLE clockgrove.conversation_turn_fibers TO clockgrove_runtime;
 
 GRANT SELECT,INSERT ON TABLE clockgrove.conversation_turns TO clockgrove_runtime;
 

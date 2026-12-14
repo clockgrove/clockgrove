@@ -114,6 +114,15 @@ it("recovers a durable approval wait without cognition or dispatch and refuses t
       expect((await store.turnStatus(participant, request)).phase).toBe("approval_waiting");
       expect((await store.turnStatus(participant, request)).toolCallId).toBe("approved:call");
       const staleWaiting = waiting;
+      const referral = {
+        type: "crisis_referral",
+        protocol: "fixture-referral-v1",
+        text: "Please reach out now.",
+        resource: "988",
+      } as const;
+      expect(await store.readTurnReferral(participant, waiting)).toBeUndefined();
+      expect(await store.recordTurnReferral(participant, waiting, referral)).toEqual(referral);
+      expect(await store.recordTurnReferral(participant, original, null)).toEqual(referral);
       const proposal = waiting.proposalArtifactId;
       for (const change of [
         "phase='model_running'",
@@ -170,6 +179,15 @@ it("recovers a durable approval wait without cognition or dispatch and refuses t
       ]);
       expect([modelCalls, dispatches]).toEqual([1, 1]);
       expect((await store.turnStatus(participant, request)).phase).toBe("completed");
+      expect([results[0]?.receipt?.message.referral, results[0]?.receipt?.reply.referral]).toEqual([
+        referral,
+        undefined,
+      ]);
+      expect(
+        (await store.read(participant, scope, "approval-session", 0, 10)).messages.map(
+          (message) => message.referral,
+        ),
+      ).toEqual([referral, undefined]);
       await new TurnFibers(host("owner-d")).activate(participant, original);
       expect([modelCalls, dispatches]).toEqual([1, 1]);
       for (const decision of ["denied", "expired", "revoked"] as const) {
