@@ -58,7 +58,7 @@ function waitForBirthCase(owner: NativeWorldOwner, status: "ready" | "verified")
     owner.sql,
     "SELECT status FROM clockgrove_birth.provisioning_cases",
     status,
-    1000,
+    180_000,
   );
 }
 

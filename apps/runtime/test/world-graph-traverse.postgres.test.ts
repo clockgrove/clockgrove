@@ -4,6 +4,7 @@ import { needsOwnDatabaseServer } from "../../../scripts/database/lib.mjs";
 import {
   isNativeWorldOwnerChild,
   runNativeWorldOwnerProcess,
+  untilFact,
   withNativeWorldOwner,
 } from "./world-owner/native-harness.js";
 
@@ -133,13 +134,13 @@ describe("world graph traversal", () => {
           await client.query("SELECT pg_sleep(4)");
           await client.query("COMMIT");
         });
-        for (let attempt = 0; attempt < 100; attempt++)
-          if (
+        await untilFact(
+          async () =>
             (await sql(
               "SELECT count(*) FROM pg_locks WHERE relation = 'clockgrove.graph_edges'::regclass AND mode = 'AccessExclusiveLock' AND granted",
-            )) === "1"
-          )
-            break;
+            )) === "1",
+          30_000,
+        );
         expect(await traverse()).toEqual(refused(503, "graph_deadline_exceeded"));
         await held;
 

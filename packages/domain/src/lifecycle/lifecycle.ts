@@ -95,7 +95,10 @@ export interface LifecycleDeath {
 export interface LifecycleEntry {
   readonly objectId: ObjectId;
   readonly householdId: string;
-  /** 0..2 sorted unique parent object ids; each keeps its entry, or a lineage entry, after death. */
+  /**
+   * 0..2 sorted unique parent object ids. A dead parent keeps a lineage entry until a full lineage
+   * drops it (`moveDeadToLineage`); the id stays recorded here.
+   */
   readonly parentIds: readonly ObjectId[];
   readonly generation: number;
   /** Signed birth time; founders may be born before time zero. */
@@ -637,12 +640,18 @@ export function lifecycleDisagreement(
 /** One life in the lifecycle record: a counted entry or a lineage entry. */
 export type LifecycleLife = LifecycleEntry | LifecycleLineageEntry;
 
+/** A recorded parent whose lineage entry a full lineage dropped (`moveDeadToLineage`). */
+export interface EvictedLifecycleParent {
+  readonly objectId: ObjectId;
+  readonly status: "evicted";
+}
+
 export interface LifecycleLinks {
   /** The object's entity; `undefined` once it has moved to the lineage. */
   readonly entity: WorldEntity | undefined;
   readonly entry: LifecycleLife;
-  /** Parent lives in parent id order, living or dead. */
-  readonly parents: readonly LifecycleLife[];
+  /** Parent lives in parent id order, living or dead; `evicted` once the lineage dropped one. */
+  readonly parents: readonly (LifecycleLife | EvictedLifecycleParent)[];
   readonly householdId: string;
   /** Every object id with the same household, in object id order, living or dead. */
   readonly householdMembers: readonly ObjectId[];
@@ -661,8 +670,8 @@ export function findLifecycleLife(
 
 /**
  * Resolves an object's lifecycle entry, parents and household from `entries` and the lineage, so
- * links resolve after a parent has died and left the counted state. Returns `undefined` for an
- * unknown object or when any link fails to resolve (a parent evicted from a full lineage).
+ * links resolve after a parent has died and left the counted state. A parent a full lineage
+ * dropped resolves as `evicted`. Returns `undefined` for an unknown object or an unknown household.
  */
 export function resolveLifecycleLinks(
   state: Readonly<{ entities: readonly WorldEntity[]; lifecycle?: LifecycleState }>,
@@ -674,12 +683,11 @@ export function resolveLifecycleLinks(
   if (entry === undefined) return undefined;
   const entity = state.entities.find((candidate) => candidate.objectId === objectId);
   if (entity === undefined && !("archetypeId" in entry)) return undefined;
-  const parents: LifecycleLife[] = [];
-  for (const parentId of entry.parentIds) {
-    const parent = findLifecycleLife(lifecycle, parentId);
-    if (parent === undefined) return undefined;
-    parents.push(parent);
-  }
+  const parents = entry.parentIds.map(
+    (parentId): LifecycleLife | EvictedLifecycleParent =>
+      findLifecycleLife(lifecycle, parentId) ??
+      Object.freeze({ objectId: parentId, status: "evicted" }),
+  );
   if (!lifecycle.households.includes(entry.householdId)) return undefined;
   const householdMembers = [...lifecycle.entries, ...(lifecycle.lineage ?? [])]
     .filter((candidate) => candidate.householdId === entry.householdId)

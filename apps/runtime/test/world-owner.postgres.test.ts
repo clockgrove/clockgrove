@@ -25,6 +25,7 @@ import {
   inspectNativeWorldOwner,
   isNativeWorldOwnerChild,
   runNativeWorldOwnerProcess,
+  untilFact,
   waitForOwnerSql,
   withNativeWorldOwner,
 } from "./world-owner/native-harness.js";
@@ -528,11 +529,32 @@ describe("authenticated native physical owner", () => {
           (await owner.request("/mailbox", { scope, bounds })).body as {
             depth: number;
             oldestEntryAgeMs: number;
+            admission: "open" | "full";
           };
         await mailbox({ maxDepth: 2, requestDeadlineMs: 2_000, retryAfterSeconds: 1 });
+        // A command at a held simulation time waits in its trigger until the test releases an
+        // advisory lock, so the hold ends on a fact. It polls (no lock wait, so no lock_timeout);
+        // the runtime's 10 s statement_timeout is the only clock, and every release comes sooner.
         await sql(
-          "CREATE FUNCTION clockgrove.native_hold() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.simulation_time=600000 THEN PERFORM pg_sleep(5); END IF; RETURN NEW; END $$; CREATE TRIGGER native_hold BEFORE UPDATE ON clockgrove.partition_states FOR EACH ROW EXECUTE FUNCTION clockgrove.native_hold()",
+          "CREATE FUNCTION clockgrove.native_hold() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.simulation_time IN (600000, 780000) THEN WHILE NOT pg_try_advisory_xact_lock_shared(1247) LOOP PERFORM pg_sleep(0.01); END LOOP; END IF; RETURN NEW; END $$; CREATE TRIGGER native_hold BEFORE UPDATE ON clockgrove.partition_states FOR EACH ROW EXECUTE FUNCTION clockgrove.native_hold()",
         );
+        const hold = async () => {
+          const taken = Promise.withResolvers<void>();
+          const released = Promise.withResolvers<void>();
+          const session = owner.withSqlClient(async (client) => {
+            await client.query("SELECT pg_advisory_lock(1247)");
+            taken.resolve();
+            await released.promise;
+            await client.query("SELECT pg_advisory_unlock(1247)");
+          });
+          session.catch(taken.reject);
+          await taken.promise;
+          return async () => {
+            released.resolve();
+            await session;
+          };
+        };
+        let release = await hold();
         const held = advance("native-held", 600_000n);
         const heldPending = owner.submit(held);
         await waitForOwnerSql(
@@ -542,10 +564,11 @@ describe("authenticated native physical owner", () => {
         );
         const expired = advance("native-expired", 660_000n);
         const expiredPending = owner.submit(expired);
+        // Admission counts client entries only; depth also counts the held command's recovery alarm.
         let full = await mailbox();
-        for (let attempt = 0; full.depth < 2 && attempt < 100; attempt++) full = await mailbox();
+        await untilFact(async () => (full = await mailbox()).admission === "full", 30_000);
+        expect(full.depth).toBeGreaterThanOrEqual(2);
         expect(full).toMatchObject({
-          depth: 2,
           admission: "full",
           active: {
             kind: "command",
@@ -571,12 +594,13 @@ describe("authenticated native physical owner", () => {
           status: 503,
           body: { error: "owner_mailbox_expired", ...retryLater },
         });
+        await release();
         // The timed-out command commits after its answer; its exact retry returns the stored receipt.
         await waitForOwnerSql(
           sql,
           "SELECT count(*) FROM clockgrove.command_receipts WHERE command_id='native-held' AND status='committed'",
           "1",
-          1_000,
+          180_000,
         );
         // Once the lane drains, the dropped and refused commands still never ran.
         let drained = await mailbox();
@@ -604,6 +628,72 @@ describe("authenticated native physical owner", () => {
           expect((await owner.submit(next)).status).toBe(200);
           pureStep(world, model, next);
         }
+        // Clock work never takes a client slot (issue 1247): behind a held command and a waiting
+        // alarm, a client command is admitted and expires. Clock work joins its waiting duplicate.
+        release = await hold();
+        const clockHeld = advance("native-clock-held", 780_000n);
+        const clockHeldPending = owner.submit(clockHeld);
+        await waitForOwnerSql(
+          sql,
+          "SELECT count(*) FROM pg_stat_activity WHERE usename='clockgrove_runtime' AND wait_event='PgSleep'",
+          "1",
+        );
+        // The held command's recovery alarm and this one share one waiting entry, whichever is first.
+        const alarm = owner.request("/advance-clock", scope);
+        await untilFact(async () => (await mailbox()).depth === 2, 30_000);
+        expect(await mailbox()).toMatchObject({
+          depth: 2,
+          admission: "open",
+          active: { commandId: "native-clock-held" },
+        });
+        const clockWork = owner.request("/mailbox/clock-work", {
+          scope,
+          runId: "native-clock-run",
+        });
+        await untilFact(async () => (await mailbox()).depth > 2, 30_000);
+        const clockClient = advance("native-clock-client", 840_000n);
+        expect(await owner.submit(clockClient)).toEqual({
+          status: 503,
+          body: { error: "owner_mailbox_expired", ...retryLater },
+        });
+        await release();
+        const superseded = { disposition: "superseded" };
+        expect((await clockWork).body).toEqual({
+          added: 3,
+          answers: [
+            null,
+            null,
+            null,
+            null,
+            { ...superseded, replacement: false },
+            { ...superseded, replacement: false },
+            superseded,
+            superseded,
+          ],
+        });
+        expect(await clockHeldPending).toEqual({
+          status: 503,
+          body: { error: "owner_mailbox_timeout", ...retryLater },
+        });
+        expect((await alarm).status).toBe(200);
+        expect(await commandCounts(sql, clockClient.commandId)).toBe("0|0|0");
+        for (const next of [clockHeld, clockClient]) {
+          expect((await owner.submit(next)).status).toBe(200);
+          pureStep(world, model, next);
+        }
+        // With clock work active, maxDepth client entries are admitted and the next is refused.
+        await mailbox({ maxDepth: 2, requestDeadlineMs: 30_000, retryAfterSeconds: 1 });
+        expect((await owner.request("/mailbox/clock-hold", { scope })).body).toMatchObject({
+          active: { kind: "reconcile-alarm" },
+        });
+        const behindClock = [0, 1].map(() => inspect());
+        await untilFact(async () => (await mailbox()).admission === "full", 30_000);
+        expect(await owner.submit(advance("native-behind-clock", 900_000n))).toEqual({
+          status: 503,
+          body: { error: "owner_mailbox_full", ...retryLater },
+        });
+        await owner.request("/mailbox/clock-release", { scope });
+        await Promise.all(behindClock);
         expect(await mailbox(null)).toEqual({
           depth: 0,
           oldestEntryAgeMs: 0,

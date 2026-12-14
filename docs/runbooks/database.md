@@ -321,7 +321,7 @@ The disposable cluster runs one custom-format `pg_dump`/`pg_restore` roundtrip i
 
 Only the active fixture from `withDisposableDatabase` exposes `withLoopbackTransport`.
 
-- **`socket` mode:** a bridge (`scripts/database/native-transport.mjs`) on `127.0.0.1` pipes wire bytes unchanged to the fixture's own abstract socket. It allows 16 connections, each idle at most 35 s (above the 30 s kernel bound), and closes before the server stops.
+- **`socket` mode:** a bridge (`scripts/database/native-transport.mjs`) on `127.0.0.1` pipes bytes to the fixture's abstract socket; `reuseSessions` reuses reset sessions ([ADR](../adr/clockgrove-adr-test-session-reuse.md)). It allows 16 connections, each idle at most 35 s (above the 30 s kernel bound), closing before the server stops.
 - **`loopback` mode:** no bridge. The callback gets PostgreSQL's own port, and the harness puts the run's password in its URLs; `max_connections` bounds connections.
 
 Database subprocesses share the process-group runner in `scripts/lib/subprocess.mjs`:

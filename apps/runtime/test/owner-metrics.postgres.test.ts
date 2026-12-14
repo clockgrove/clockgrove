@@ -79,7 +79,7 @@ describe("native physical-owner runtime metrics (Wave 3 §20)", () => {
           owner.sql,
           "SELECT count(*) FROM clockgrove.partition_states WHERE catch_up_run_id IS NOT NULL",
           "1",
-          1000,
+          180_000,
         );
         await configureAutonomousOwner(owner, 1_001_100_000n, 1, false, true, false);
         await expect

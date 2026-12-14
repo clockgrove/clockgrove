@@ -1340,6 +1340,45 @@ export class SpaceDO extends ProductionSpaceDO {
     if (bounds !== undefined) this.mailboxTestBounds = bounds;
     return this.mailboxState();
   }
+  /**
+   * Admits every kind of clock work twice at once and counts the entries added before any starts;
+   * then the answer each caller got (issue 1247).
+   */
+  async duplicateClockWorkTest(scope: RuntimeScope, applicationRunId: string) {
+    const envelope = { version: 1, ...scope, applicationRunId } as CatchUpWorkflowEnvelope;
+    const before = this.mailboxState().depth;
+    const work: Promise<unknown>[] = [super.alarm(), super.alarm()];
+    for (let copy = 0; copy < 2; copy++) work.push(this.reconcileAlarm(scope));
+    for (let copy = 0; copy < 2; copy++) work.push(this.prepareCatchUp(envelope));
+    for (let copy = 0; copy < 2; copy++) work.push(this.catchUp(envelope));
+    const added = this.mailboxState().depth - before;
+    const answers = await Promise.allSettled(work);
+    return {
+      added,
+      answers: answers.map((answer) =>
+        answer.status === "fulfilled" ? (answer.value ?? null) : String(answer.reason),
+      ),
+    };
+  }
+  private clockGate:
+    | { entered: PromiseWithResolvers<void>; release: PromiseWithResolvers<void> }
+    | undefined;
+  private clockHold: Promise<void> | undefined;
+  /** Starts an alarm reconciliation and holds it active, inside its entry, until released. */
+  async holdClockWorkTest(scope: RuntimeScope) {
+    const gate = { entered: Promise.withResolvers<void>(), release: Promise.withResolvers<void>() };
+    this.clockGate = gate;
+    this.clockHold = this.reconcileAlarm(scope);
+    this.clockHold.catch(gate.entered.reject);
+    await gate.entered.promise;
+    return this.mailboxState();
+  }
+  async releaseClockWorkTest() {
+    this.clockGate?.release.resolve();
+    this.clockGate = undefined;
+    await this.clockHold;
+    return this.mailboxState();
+  }
   async configureAlarmTest(control: AlarmTestControl, scope: RuntimeScope, schedule: boolean) {
     this.control = { ...control, enabled: schedule };
     await this.state.storage.put("native-alarm-control", this.control);
@@ -1363,6 +1402,11 @@ export class SpaceDO extends ProductionSpaceDO {
   protected override async reconcile(
     ...reconciled: Parameters<ProductionSpaceDO["reconcile"]>
   ): Promise<void> {
+    const gate = this.clockGate;
+    if (gate !== undefined && this.mailboxState().active?.kind === "reconcile-alarm") {
+      gate.entered.resolve();
+      await gate.release.promise;
+    }
     // Only a delivery that committed work takes the interruption: one that spent its start budget
     // before its first attempt reconciles normally, and the next delivery does the work.
     if (this.failReconciliation && this.advanced) {
@@ -1951,10 +1995,11 @@ export default {
               : await space.catchUpTestStatus(),
       );
     }
-    if (pathname === "/mailbox" || pathname === "/owner-metrics") {
+    if (pathname.startsWith("/mailbox") || pathname === "/owner-metrics") {
       const body = (await request.json()) as {
         readonly scope: unknown;
         readonly bounds?: OwnerMailboxBounds | null;
+        readonly runId?: string;
       };
       const name = await stableRuntimeRouteName(
         "space",
@@ -1962,7 +2007,14 @@ export default {
       );
       const space = env.SPACE_DO.get(env.SPACE_DO.idFromName(name));
       if (pathname === "/owner-metrics") return Response.json(await space.metricsTest());
-      const state = await space.mailboxTest(body.bounds);
+      const state =
+        pathname === "/mailbox/clock-work"
+          ? await space.duplicateClockWorkTest(decodeBrowserScope(body.scope), String(body.runId))
+          : pathname === "/mailbox/clock-hold"
+            ? await space.holdClockWorkTest(decodeBrowserScope(body.scope))
+            : pathname === "/mailbox/clock-release"
+              ? await space.releaseClockWorkTest()
+              : await space.mailboxTest(body.bounds);
       return Response.json(
         JSON.parse(
           JSON.stringify(state, (_key, value) =>

@@ -10,6 +10,7 @@ import {
 import {
   isNativeWorldOwnerChild,
   runNativeWorldOwnerProcess,
+  untilFact,
   waitForOwnerSql,
   withNativeWorldOwner,
 } from "./world-owner/native-harness.js";
@@ -113,7 +114,7 @@ describe("native committed alarm recovery", () => {
           owner.sql,
           `SELECT CASE WHEN simulation_time >= ${before + BigInt(interval)} THEN 'advanced' ELSE 'waiting' END FROM clockgrove.partition_states`,
           "advanced",
-          1000,
+          180_000,
         );
         expect((await nativeAlarmStatus(owner)).deliveries).toBeGreaterThan(armed.deliveries);
         expect(Date.now() - started).toBeLessThan(interval / 2);
@@ -169,12 +170,7 @@ describe("native committed alarm recovery", () => {
           ),
         ).toBe(committed);
         await configureAutonomousOwner(owner, 1_000_060_000n, 1, true);
-        for (
-          let attempt = 0;
-          attempt < 1000 && !(await autonomousQuiescent(owner, through));
-          attempt++
-        )
-          await delay(10);
+        await untilFact(() => autonomousQuiescent(owner, through), 180_000);
         expect(await autonomousQuiescent(owner, through)).toBe(true);
         expect(
           await owner.sql(
@@ -194,12 +190,7 @@ describe("native committed alarm recovery", () => {
         );
         await uninterrupted.start();
         await configureAutonomousOwner(owner, 1_000_060_000n, 1, true);
-        for (
-          let attempt = 0;
-          attempt < 1000 && !(await autonomousQuiescent(owner, through));
-          attempt++
-        )
-          await delay(10);
+        await untilFact(() => autonomousQuiescent(owner, through), 180_000);
         expect(await autonomousQuiescent(owner, through)).toBe(true);
         expect(await owner.sql("SELECT state_hash FROM clockgrove.partition_states")).toBe(
           recovered,

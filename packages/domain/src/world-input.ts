@@ -100,6 +100,7 @@ export function decodeWorldScenario(input: unknown, contentHash: string): WorldS
       "processes",
       "boundaryExchanges",
       "confrontations",
+      "resourceAccess",
       "previewSeedStock",
       "surfaces",
     ],
@@ -109,6 +110,16 @@ export function decodeWorldScenario(input: unknown, contentHash: string): WorldS
     validateBoundaryExchanges(rawPolicy.boundaryExchanges);
   if (rawPolicy.confrontations !== undefined) validateConfrontations(rawPolicy.confrontations);
   const policy: WorldBehaviorPolicy = {
+    ...(rawPolicy.resourceAccess === undefined
+      ? {}
+      : {
+          resourceAccess: list(rawPolicy.resourceAccess, "policy.resourceAccess", (value, at) => {
+            const raw = object(value, ["objectId", "mode"], at);
+            if (raw.mode !== "share" && raw.mode !== "compete")
+              throw new ContractDecodeError(`${at}.mode`, "expected share or compete");
+            return { objectId: text(raw.objectId, `${at}.objectId`), mode: raw.mode };
+          }),
+        }),
     ...(rawPolicy.confrontations === undefined ? {} : { confrontations: rawPolicy.confrontations }),
     ...(rawPolicy.previewSeedStock === undefined
       ? {}

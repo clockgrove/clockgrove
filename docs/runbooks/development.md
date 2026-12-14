@@ -253,7 +253,7 @@ A world debugger is a client's view. The engine serves its evidence to the owner
 
 | Evidence | Route |
 | --- | --- |
-| Runtime state | `runtime-state` inspection (`runtime:world-inspect`) |
+| Runtime state | `runtime-state` (`runtime:world-inspect`, `operator_evidence`) |
 | Journal | `/v1/runtime/journal` ([observation protocol](../protocols/living-yard-observation.md)) |
 | Recorded Why | `/v1/runtime/why` |
 | Runs | `/v1/runtime/runs/search`, `/v1/runtime/runs/inspect` |

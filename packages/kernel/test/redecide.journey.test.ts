@@ -1,18 +1,34 @@
 import {
+  decodeWorldScenario,
   type LearnedCognition,
   type LearnedEntry,
+  replayWorldEvents,
   validateUtilityPolicy,
+  validateWorldBehaviorPack,
 } from "@clockgrove/domain";
 import { expect, it } from "vitest";
 import type { PlanningRequest } from "../src/systems/utility/ambiguity.js";
-import { DEFAULT_UTILITY, food, SNACK_SPEC, utilityWorld, WITH } from "./decisions.scenario.js";
+import { executeWorldKernel } from "../src/world.js";
 import {
+  DEFAULT_UTILITY,
+  decisionsMaterial,
+  food,
+  SNACK_SPEC,
+  utilitySample,
+  utilityWorld,
+  WITH,
+} from "./decisions.scenario.js";
+import { baseSpec, ecologySample } from "./ecology.scenario.js";
+import {
+  advanceInput,
   applyCommand,
   commandInput,
   environmentWorld,
   GOLDEN_SPEC,
   runChain,
+  runLive,
 } from "./environment.scenario.js";
+import { scenarioInput } from "./weather-needs.scenario.js";
 
 it("re-decides at the instant the food its actor walks toward is eaten, not a decision interval later", async () => {
   const world = await utilityWorld(
@@ -225,4 +241,115 @@ it("refuses routine array accessors without invoking them and requires enumerabl
   }
   expect(reads).toBe(0);
   expect(() => validateUtilityPolicy({ ...utility, repertoire }, wellbeing)).not.toThrow();
+});
+
+it("shares or competes for finite holders by pack policy with retry, catch-up and journal parity", async () => {
+  for (const [mode, stock, expected, ecology] of [
+    ["share", 3, { "a-weather": 2, "b-weather": 1 }, null],
+    ["compete", 3, { "a-weather": 3 }, null],
+    ["share", 1, { "a-weather": 1 }, null],
+    ["share", 8, { "a-weather": 3, "b-weather": 3 }, null],
+    ["share", 1, { "a-weather": 2, "b-weather": 2 }, "yield"],
+    ["share", 3, {}, "spoil"],
+    ["compete", 1, { "a-weather": 3, "b-weather": 1 }, "yield"],
+    ["compete", 3, {}, "spoil"],
+    [null, 1, { "a-weather": 3, "b-weather": 1 }, "yield"],
+    [null, 3, {}, "spoil"],
+  ] as const) {
+    const spec = WITH({
+      intervalMs: 10000,
+      actors: [
+        ["a-weather", null],
+        ["b-weather", null],
+      ],
+      items: [food("bin", [2000, 0], stock)],
+      utility: { ...DEFAULT_UTILITY, biteQuantity: 3 },
+      ...(ecology === "spoil" ? { perishables: [["bin", 1000, 0]] as const } : {}),
+    });
+    const base = await utilityWorld(spec);
+    const sample = utilitySample(spec);
+    if (mode !== null) sample.pack.policy.resourceAccess = [{ objectId: "bin", mode }];
+    if (ecology === "yield") {
+      const plant = ecologySample(
+        baseSpec({
+          plants: [
+            {
+              objectId: "bin",
+              bands: ["all"],
+              stages: [
+                ["young", 0],
+                ["mature", 1000],
+              ],
+              protection: null,
+              yieldQuantity: 3,
+              initialWetness: 10000,
+            },
+          ],
+        }),
+      );
+      sample.pack.policy.ecology = plant.pack.policy.ecology;
+      sample.initialState.ecology = plant.initialState.ecology;
+    }
+    const decoded = decodeWorldScenario(sample, base.template.pack.pack.contentHash);
+    const pack = decoded.pack;
+    const state = {
+      ...base.state,
+      ...(ecology === "yield" ? { ecology: decoded.initialState.ecology } : {}),
+    };
+    const template = await scenarioInput(undefined, 0, 32, {}, 32, { pack, initialState: state });
+    const world = { ...base, state, template };
+    const input = advanceInput(world, "allocation", 1000n);
+    expect(executeWorldKernel(input, { mode: "test" })).toEqual(
+      executeWorldKernel(input, { mode: "test" }),
+    );
+    const aggregate = runChain(world, "allocation", 1000n);
+    const consumption = Object.fromEntries(
+      aggregate.events
+        .filter((event) => event.type === "resource.consumed")
+        .map((event) => [event.payload.consumerId, event.payload.quantity]),
+    );
+    expect(consumption).toEqual(expected);
+    expect(
+      aggregate.world.state.entities.find(({ objectId }) => objectId === "bin")!.resource!.quantity,
+    ).toBe(
+      (ecology === "yield" ? stock + 3 : ecology === "spoil" ? 0 : stock) -
+        Object.values(expected).reduce((total, quantity) => total + quantity, 0),
+    );
+    const bounded = runChain(world, "bounded-allocation", 1000n, 1, 64);
+    const live = runLive(world, "live-allocation", 1000n, 250n);
+    expect(bounded.incomplete).toBeGreaterThan(0);
+    const tight = [12, 14, 15].map((maxEvents) =>
+      runChain(world, `tight-allocation-${maxEvents}`, 1000n, 1024, maxEvents),
+    );
+    for (const run of [aggregate, bounded, live, ...tight]) {
+      expect(decisionsMaterial(run.events)).toEqual(decisionsMaterial(aggregate.events));
+      expect(replayWorldEvents(world.state, run.events)).toEqual(run.world.state);
+    }
+    expect(
+      executeWorldKernel(
+        {
+          ...input,
+          partition: {
+            ...input.partition,
+            revision: aggregate.world.state.revision,
+            state: aggregate.world.state,
+          },
+          simulationTime: aggregate.world.state.simulationTime,
+          schedules: aggregate.world.schedules,
+        },
+        { mode: "test" },
+      ),
+    ).toMatchObject({ ok: false, error: { code: "revision-conflict" } });
+    for (const resourceAccess of [
+      [{ objectId: "bin", mode: "unknown" }],
+      [
+        { objectId: "bin", mode },
+        { objectId: "bin", mode },
+      ],
+      [{ objectId: "bin", mode, typo: true }],
+    ])
+      expect(() =>
+        validateWorldBehaviorPack({ ...pack, policy: { ...pack.policy, resourceAccess } } as never),
+      ).toThrow();
+  }
 });

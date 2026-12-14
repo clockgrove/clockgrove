@@ -290,9 +290,11 @@ export class PostgreSqlConversationStore implements ConversationStore {
     private readonly messageLimit: number = CONVERSATION_MESSAGE_LIMIT,
     embedQuery?: import("./postgres-actor-documents.js").QueryEmbedding,
     private readonly auditPairedProvider = false,
+    /** The wall clock a turn's retrieval deadline follows: the runtime's, or the platform's. */
+    now: () => number = () => Date.now(),
   ) {
     this.runs = new PostgreSqlRunRecorder(client);
-    this.documents = new PostgreSqlActorDocuments(client, embedQuery);
+    this.documents = new PostgreSqlActorDocuments(client, embedQuery, now);
     this.manifests = new PostgreSqlContextManifests(client);
   }
 

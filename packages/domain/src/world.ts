@@ -163,6 +163,10 @@ export interface WorldBehaviorPack {
 
 /** Need/exposure values and policy weights use integer basis points (0..10,000). */
 export interface WorldBehaviorPolicy {
+  readonly resourceAccess?: readonly Readonly<{
+    objectId: string;
+    mode: "share" | "compete";
+  }>[];
   readonly confrontations?: readonly ConfrontationDeclaration[];
   readonly processes?: readonly WorldProcess[];
   /** Optional graded surface memory (scratches, worn paths); absent keeps the canonical encoding. */
@@ -439,6 +443,7 @@ const POLICY_SECTIONS: readonly string[] = [
   "boundaryExchanges",
   "previewSeedStock",
   "confrontations",
+  "resourceAccess",
 ] satisfies readonly (keyof WorldBehaviorPolicy)[];
 
 export function validateWorldBehaviorPack(pack: WorldBehaviorPack): void {
@@ -475,6 +480,32 @@ export function validateWorldBehaviorPack(pack: WorldBehaviorPack): void {
     "shelterWeight",
   ] as const) {
     requireBasisPoints(policy[key], `policy.${key}`);
+  }
+  if (Object.hasOwn(policy, "resourceAccess")) {
+    const entries = policy.resourceAccess;
+    if (!Array.isArray(entries) || entries.length > 64)
+      throw new DomainValidationError("policy.resourceAccess", "expected at most 64 holders");
+    const seen = new Set<string>();
+    entries.forEach((entry, index) => {
+      const path = `policy.resourceAccess[${index}]`;
+      if (
+        entry === null ||
+        typeof entry !== "object" ||
+        Object.keys(entry).length !== 2 ||
+        !Object.hasOwn(entry, "objectId") ||
+        !Object.hasOwn(entry, "mode")
+      )
+        throw new DomainValidationError(path, "expected objectId and mode");
+      requireName(entry.objectId, `${path}.objectId`);
+      if (entry.objectId.length > 512 || seen.has(entry.objectId))
+        throw new DomainValidationError(
+          `${path}.objectId`,
+          "holder must be unique and at most 512 characters",
+        );
+      if (entry.mode !== "share" && entry.mode !== "compete")
+        throw new DomainValidationError(`${path}.mode`, "expected share or compete");
+      seen.add(entry.objectId);
+    });
   }
   if (Object.hasOwn(policy, "confrontations")) validateConfrontations(policy.confrontations);
   if (Object.hasOwn(policy, "previewSeedStock")) decodePreviewSeedStock(policy.previewSeedStock);
