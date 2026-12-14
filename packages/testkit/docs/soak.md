@@ -25,10 +25,14 @@ so needs, chosen routines/movement, accounted food/water quantities, ecology int
 wellbeing and surface wear can differ across grouping plans. Evidence lists every physical difference
 and retains the full states; it does not claim their complete hashes match. The measured daily
 reference run must satisfy the same exact invariant as the independent continuous reference mode.
-Separate qualification-only `fixture/reference+soak-learning-off` runs (the same overlay) additionally require complete
-physical hash equality (excluding command revision/private cognition), recording their own artifact
-and explicit supported belief/relationship policy opt-outs. Those control durations do not populate
-the reference report. The reference world's own files do not change.
+Separate qualification-only `fixture/reference+soak-learning-off` runs (the same overlay)
+additionally require complete physical hash equality (excluding command revision, private cognition
+and promotion-derived ids), recording their own artifact and explicit supported belief/relationship
+policy opt-outs. A promoted command's id hashes its rebased changeset, which carries the live head
+revision, so each movement an arrival's decisions start has a plan-dependent id. The comparison
+traces each such movement to the decision schedule a promotion command created and names it by actor
+and start time instead; ordinary commands' ids still compare. Those control durations do not
+populate the reference report. The reference world's own files do not change.
 
 Production scheduler perception recording runs after the native fixture's fault-injection hook
 for all harness consumers; no fixture option enables it. Native consolidation calls count committed
