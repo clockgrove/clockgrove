@@ -4,25 +4,14 @@ import { expect } from "vitest";
 import type { WorldAccess, WorldClient } from "../../../packages/client/src/index.js";
 import type { RuntimeStateView } from "../src/inspector.js";
 
-export async function authorPreview(
+export function showcaseOwner(
   client: WorldClient,
   owner: WorldAccess,
   ready: Record<string, unknown>,
 ) {
-  const author = ready.author as { principalId: string; credential: string };
-  const credential = async () => author.credential;
   const scope = decodeBrowserScope(owner.scope);
-  const signal = new AbortController().signal;
+  const signal: globalThis.AbortSignal = new AbortController().signal;
   const status = () => client.readWorldStatus(owner.credential, scope, signal);
-  const scene = async (timelineId = scope.timelineId) => {
-    const answer = await client.interact(
-      { ...owner, scope: { ...scope, timelineId } },
-      "/v1/runtime/scene",
-      {},
-    );
-    expect(answer.status, JSON.stringify(answer.body)).toBe(200);
-    return decodeLivingScene(answer.body);
-  };
   const publicRequest = async (endpoint: string, body: object) => {
     const response = await fetch(`${client.origin}/v1/runtime/${endpoint}`, {
       method: "POST",
@@ -39,7 +28,15 @@ export async function authorPreview(
   const placement = async () =>
     ((await publicRequest("runtime-state", {})) as RuntimeStateView).placement.value;
   const ownerPrincipal = (ready.owner as { principalId: string }).principalId;
-  const command = async (key: string, type: string, payload: object) => {
+  const command = async (
+    key: string,
+    ...[type, payload]:
+      | ["world.weather.set", { schemaVersion: 2; rainIntensity: number }]
+      | [
+          "world.advance",
+          { schemaVersion: 1; targetTime: bigint; maxInputs: number; maxEvents: number },
+        ]
+  ) => {
     const current = await placement();
     return publicRequest("commands", {
       routingEpoch: String(current.routingEpoch),
@@ -64,29 +61,52 @@ export async function authorPreview(
       }),
     });
   };
+  const settle = async () => {
+    const currentTime = (await status()).clock.simulationTime;
+    const settled = await fetch((ready.clock as { advance: string }).advance, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${await owner.credential()}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ ...scope, throughMs: Number(currentTime) }),
+    });
+    const settledBody = await settled.json();
+    expect(settled.status, JSON.stringify(settledBody)).toBe(200);
+    expect(settledBody).toMatchObject({
+      simulationTime: currentTime,
+      complete: true,
+    });
+    return settledBody;
+  };
+  return { scope, signal, status, placement, command, settle };
+}
+
+export async function authorPreview(
+  client: WorldClient,
+  owner: WorldAccess,
+  ready: Record<string, unknown>,
+) {
+  const author = ready.author as { principalId: string; credential: string };
+  const credential = async () => author.credential;
+  const { scope, signal, status, placement, command, settle } = showcaseOwner(client, owner, ready);
+  const scene = async (timelineId = scope.timelineId) => {
+    const answer = await client.interact(
+      { ...owner, scope: { ...scope, timelineId } },
+      "/v1/runtime/scene",
+      {},
+    );
+    expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+    return decodeLivingScene(answer.body);
+  };
   expect(
     await command("product-influence-rain", "world.weather.set", {
       schemaVersion: 2,
       rainIntensity: 9000,
     }),
   ).toMatchObject({ outcome: "committed" });
-  const currentTime = (await status()).clock.simulationTime;
-  const settled = await fetch((ready.clock as { advance: string }).advance, {
-    method: "POST",
-    headers: {
-      authorization: `Bearer ${await owner.credential()}`,
-      "content-type": "application/json",
-    },
-    body: JSON.stringify({ ...scope, throughMs: Number(currentTime) }),
-  });
-  const settledBody = await settled.json();
-  expect(settled.status, JSON.stringify(settledBody)).toBe(200);
-  expect(settledBody).toMatchObject({
-    simulationTime: currentTime,
-    // The showcase has one scheduled command due at its current simulation time.
-    commands: 1,
-    complete: true,
-  });
+  // The showcase has one scheduled command due at its current simulation time.
+  expect(await settle()).toMatchObject({ commands: 1 });
   const before = await status();
   const liveBefore = await scene();
   expect(liveBefore.weather).toEqual({ rainIntensity: 9000 });
