@@ -803,8 +803,20 @@ export class PostgreSqlActorDocuments {
         "SELECT clockgrove.runtime_actor_memory_reader(tenant_id,world_id,timeline_id,actor_id) AS living FROM clockgrove.conversation_sessions WHERE tenant_id=$1 AND session_id=$2",
         [tenantId, sessionId],
       );
-      if ((living.rows[0] as Row | undefined)?.living !== true)
+      if ((living.rows[0] as Row | undefined)?.living !== true) {
+        // A resumed snapshot ranked by private relationships cannot be reauthorized once the
+        // caller lost the actor: unavailable, as below. A fresh page of a hidden actor is empty.
+        // An undecodable cursor proves nothing was ranked privately: the page stays empty.
+        const resumed =
+          page.cursor === undefined
+            ? undefined
+            : await decodeRetrievalCursor(page.cursor, page.signingKey, binding).catch(
+                () => undefined,
+              );
+        const lost = resumed?.candidates.some((candidate) => candidate.relationship > 0) === true;
+        if (lost) return "unavailable";
         return { candidates: [], texts: new Map(), indexVersion: RETRIEVAL_INDEX_VERSION };
+      }
       const snapshot =
         page.cursor === undefined
           ? undefined
