@@ -69,7 +69,13 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.commit }}
+          fetch-depth: 0
           persist-credentials: false
+
+      - name: Refuse a commit no branch of this repository holds
+        env:
+          COMMIT: ${{ inputs.commit }}
+        run: '[[ -n "$(git branch -r --contains "$COMMIT")" ]]'
 
       - name: Set up repository Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -86,7 +92,6 @@ jobs:
         run: node scripts/shadow-calibration.mjs --live --output "$RUNNER_TEMP/shadow-calibration-live.json"
 
       - name: Keep the records
-        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: shadow-calibration-live
