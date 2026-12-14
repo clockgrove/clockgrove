@@ -302,6 +302,20 @@ it.skipIf(parent)(
         const [forkHead, forkCursor] = JSON.parse(await coverage(fork)) as [number, number | null];
         expect(forkHead).toBeGreaterThan(Number(cut.manifest.partitionHeads[0]!.headSequence));
         expect(forkCursor).toBe(forkHead);
+        for (const stopped of [true, false]) {
+          const commandId = stopped ? "stop-settled-fork" : "resume-settled-fork";
+          const activity = await owner.request("/v1/runtime/previews/activity", {
+            version: 1,
+            ...owner.scope,
+            commandId,
+            branchTimelineId: fork,
+            stopped,
+          });
+          expect(activity.status, JSON.stringify(activity.body)).toBe(200);
+          expect(activity.body).toEqual({ commandId, branchTimelineId: fork, stopped });
+          expect((await ruleCall(fork, "rule-passes")).body).toEqual({ settled: !stopped });
+          expect(JSON.parse(await coverage(fork))).toEqual([forkHead, forkCursor]);
+        }
         const [parentHead, parentCursor] = JSON.parse(await coverage(live)) as [
           number,
           number | null,
