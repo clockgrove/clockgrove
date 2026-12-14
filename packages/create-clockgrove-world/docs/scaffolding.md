@@ -172,8 +172,11 @@ and no inherited hooks or MCP configuration. Codex uses its
 workspace-write sandbox; Copilot explicitly requires its OS sandbox and disables GitHub MCP.
 The driver resolves git, git-lfs, node and npm from the harness environment's PATH before
 launch. Claude's sandbox read list includes their PATH locations and resolved target directories,
-Node's real installation prefix, and npm's real package root so their modules remain readable
-through symlinked launchers. Credential deny rules and command grants remain unchanged.
+Node's `lib/node_modules` directory for a real `bin/node` installation, and the nearest real npm
+package root whose `package.json` identifies npm. Standalone binaries retain only their directories;
+no grant may expose the home directory, filesystem root or a workspace ancestor, including through
+symlink aliases. Unused npx is neither required nor granted. Modules remain readable through
+symlinked launchers. Credential deny rules and command grants remain unchanged.
 Each run creates a short temporary directory under the host's temporary root, independent of
 `--out`, for Unix sandbox sockets, and removes it on success or failure. Its path is recorded as
 `temporaryDirectory` in `qualification.json`. npm caches and Assetgrove settings/state remain

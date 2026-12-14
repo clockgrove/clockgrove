@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { accessSync, constants, realpathSync, statSync } from "node:fs";
+import { accessSync, constants, readFileSync, realpathSync, statSync } from "node:fs";
 import {
   copyFile,
   lstat,
@@ -53,8 +53,36 @@ export function qualificationCandidate(source, expected) {
   return candidate;
 }
 
-export function qualificationToolDirectories(inherited = process.env) {
+function resolvedDirectory(directory) {
+  let ancestor = path.resolve(directory);
+  const tail = [];
+  for (;;) {
+    try {
+      return path.join(realpathSync(ancestor), ...tail);
+    } catch (error) {
+      if (!["ENOENT", "ENOTDIR"].includes(error.code)) throw error;
+      tail.unshift(path.basename(ancestor));
+      ancestor = path.dirname(ancestor);
+    }
+  }
+}
+
+export function qualificationToolDirectories(inherited = process.env, workspace = process.cwd()) {
   const directories = new Set();
+  const canonicalWorkspace = resolvedDirectory(workspace);
+  const home = inherited.HOME && resolvedDirectory(inherited.HOME);
+  const grant = (directory) => {
+    const resolved = resolvedDirectory(directory);
+    const relative = path.relative(resolved, canonicalWorkspace);
+    if (
+      resolved === path.parse(resolved).root ||
+      resolved === home ||
+      relative === "" ||
+      (!relative.startsWith(`..${path.sep}`) && relative !== ".." && !path.isAbsolute(relative))
+    )
+      return;
+    directories.add(directory);
+  };
   for (const name of ["git", "git-lfs", "node", "npm"]) {
     let executable;
     for (const directory of (inherited.PATH ?? "").split(path.delimiter)) {
@@ -63,9 +91,36 @@ export function qualificationToolDirectories(inherited = process.env) {
         if (!statSync(candidate).isFile()) continue;
         accessSync(candidate, constants.X_OK);
         executable = realpathSync(candidate);
-        directories.add(path.dirname(candidate));
-        directories.add(path.dirname(executable));
-        if (["node", "npm"].includes(name)) directories.add(path.dirname(path.dirname(executable)));
+        grant(path.dirname(candidate));
+        grant(path.dirname(executable));
+        if (name === "node" && path.basename(path.dirname(executable)) === "bin") {
+          const modules = path.join(path.dirname(path.dirname(executable)), "lib/node_modules");
+          try {
+            if (statSync(modules).isDirectory()) grant(modules);
+          } catch (error) {
+            if (!["ENOENT", "ENOTDIR"].includes(error.code)) throw error;
+          }
+        }
+        if (name === "npm" && path.basename(executable) === "npm-cli.js") {
+          let ancestor = path.dirname(executable);
+          for (;;) {
+            try {
+              if (
+                JSON.parse(readFileSync(path.join(ancestor, "package.json"), "utf8"))?.name ===
+                "npm"
+              ) {
+                grant(ancestor);
+                break;
+              }
+            } catch (error) {
+              if (!(error instanceof SyntaxError) && !["ENOENT", "ENOTDIR"].includes(error.code))
+                throw error;
+            }
+            const parent = path.dirname(ancestor);
+            if (parent === ancestor) break;
+            ancestor = parent;
+          }
+        }
         break;
       } catch (error) {
         if (!["ENOENT", "ENOTDIR", "EACCES"].includes(error.code)) throw error;
@@ -143,7 +198,7 @@ export function harnessCommand(
           excludedCommands: [],
           filesystem: {
             allowRead: [
-              ...(toolDirectories ?? qualificationToolDirectories()),
+              ...(toolDirectories ?? qualificationToolDirectories(process.env, workspace)),
               process.env.PLAYWRIGHT_BROWSERS_PATH ??
                 path.join(process.env.HOME ?? "", ".cache/ms-playwright"),
               ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
@@ -390,7 +445,7 @@ export async function qualify({ harness, output }) {
     operatorReviewRequired: true,
   };
   try {
-    const toolDirectories = qualificationToolDirectories(environment);
+    const toolDirectories = qualificationToolDirectories(environment, workspace);
     await mkdir(path.dirname(environment.ASSETGROVE_CONFIG), { recursive: true });
     await writeFile(
       environment.ASSETGROVE_CONFIG,
