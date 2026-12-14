@@ -284,8 +284,8 @@ Only a world member admitting `operator_evidence` reads cases. A `picked` inboun
 and world in `probingWindowSeconds` open `injection_probing`. One case per world, principal and kind
 stays open; `closed` frees the slot. Evidence comes from the stored judgement. `caseCalibration` clears every labelled miss; null without a picked labelled judgement.
 
-Provider refusals of turns, shadow calls and source extraction open `provider_block`, bound or not;
-a refused turn never asks again.
+Provider refusals of turns, shadow calls and source extraction open `provider_block`, bound or not,
+and are terminal: no retry asks the provider again.
 Vendors get only an HMAC of tenant and principal.
 
 ### Reports

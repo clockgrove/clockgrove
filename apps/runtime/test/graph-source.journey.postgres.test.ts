@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import {
   extractGraphProposals,
+  INGESTION_STEP_RETRIES,
   type IngestionPorts,
   type IngestionWorkflowEnvelope,
   ingestionRequestId,
@@ -291,6 +292,41 @@ it("ingests text, gates attributed claims, journals contradictions and replays w
       accounting: { record: () => undefined },
       safetyIdentifier,
     });
+    // Extraction answers, then the provider refuses the contradiction assessment (issue 270).
+    const contradictionCalls: unknown[] = [];
+    const extractionCalls: unknown[] = [];
+    const refusingContradictions = createModelGateway({
+      aliases: [policy.alias],
+      adapters: {
+        "vercel-ai-gateway": {
+          stream(call: import("@clockgrove/model-gateway").RouteCall) {
+            const extraction = call.system.startsWith("Extract attributed");
+            (extraction ? extractionCalls : contradictionCalls).push(call);
+            return new ScriptedModelProvider({
+              "fixture-graph": [
+                extraction
+                  ? {
+                      kind: "reply",
+                      chunks: [JSON.stringify(outputs)],
+                      inputTokens: 10,
+                      outputTokens: 10,
+                    }
+                  : {
+                      kind: "reply",
+                      chunks: [],
+                      inputTokens: 1,
+                      outputTokens: 0,
+                      finishReason: "content-filter",
+                    },
+              ],
+            }).stream(call);
+          },
+        },
+      },
+      budget: new InMemoryModelBudget(() => 100000),
+      accounting: { record: () => undefined },
+      safetyIdentifier,
+    });
     let enabled = false;
     const disabled = createModelGateway({
       aliases: [{ ...policy.alias, routes: [] }],
@@ -356,6 +392,31 @@ it("ingests text, gates attributed claims, journals contradictions and replays w
       ).toBe(
         `provider_block ${auth.principalId} ${requestId} true {"categories": [], "confidenceBp": null, "probingCount": null, "policyVersion": "${policy.alias.policyVersion}"}`,
       );
+      // A refused contradiction assessment is terminal: the extraction step ends without error, so
+      // the Workflow step's retries never ask the provider again, and the source keeps one case.
+      await sql("DELETE FROM clockgrove.moderation_cases");
+      for (let attempt = 0; attempt <= INGESTION_STEP_RETRIES; attempt += 1) {
+        try {
+          await runSourceGraphExtraction(
+            client,
+            (await store.read(auth, envelope))!,
+            [{ text }],
+            undefined,
+            refusingContradictions,
+          );
+          break;
+        } catch {
+          // A thrown step is retried by Workflows, up to the ingestion step's retry limit.
+        }
+      }
+      expect(extractionCalls).toHaveLength(1);
+      expect(contradictionCalls).toHaveLength(1);
+      expect(await sql("SELECT count(*) FROM clockgrove.graph_proposals")).toBe("0");
+      expect(
+        await sql(
+          "SELECT string_agg(kind||' '||principal_id||' '||request_id,',') FROM clockgrove.moderation_cases",
+        ),
+      ).toBe(`provider_block ${auth.principalId} ${requestId}`);
       expect(
         await sql(
           `SELECT content FROM clockgrove.ingestion_chunks WHERE request_id='${requestId}'`,

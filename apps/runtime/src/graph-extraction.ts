@@ -175,30 +175,48 @@ export async function runSourceGraphExtraction(
         ? policy.alias.policyVersion
         : null,
     );
-  await extractGraphProposals(
-    { sourceHash: record.sourceSha256, pages: typeof pages === "function" ? await pages() : pages },
-    policy,
-    {
-      recorded: async () => undefined,
-      propose: graphExtractionRoute({
-        gateway,
-        alias: policy.alias.alias,
-        callId: `graph-extraction:${record.requestId}`,
-        // The submitting principal caused the call: its safety identifier goes to the vendor,
-        // while database work keeps the world's system authority.
-        attribution: {
-          tenantId: record.tenantId,
-          worldId: record.worldId,
-          actorId: authorization.principalId,
-          principalId: record.principalId,
-        },
-        refused,
-      }),
-      contradictions: (proposals) =>
-        graphContradictions(client, scope, gateway, policy, proposals, record.principalId, refused),
-      commit: (output) => commitGraphExtraction(client, scope, output),
-    },
-  );
+  try {
+    await extractGraphProposals(
+      {
+        sourceHash: record.sourceSha256,
+        pages: typeof pages === "function" ? await pages() : pages,
+      },
+      policy,
+      {
+        recorded: async () => undefined,
+        propose: graphExtractionRoute({
+          gateway,
+          alias: policy.alias.alias,
+          callId: `graph-extraction:${record.requestId}`,
+          // The submitting principal caused the call: its safety identifier goes to the vendor,
+          // while database work keeps the world's system authority.
+          attribution: {
+            tenantId: record.tenantId,
+            worldId: record.worldId,
+            actorId: authorization.principalId,
+            principalId: record.principalId,
+          },
+          refused,
+        }),
+        contradictions: (proposals) =>
+          graphContradictions(
+            client,
+            scope,
+            gateway,
+            policy,
+            proposals,
+            record.principalId,
+            refused,
+          ),
+        commit: (output) => commitGraphExtraction(client, scope, output),
+      },
+    );
+  } catch (error) {
+    // A provider refusal is terminal (issue 270): once its case is opened the step ends without
+    // error, so the Workflow step's retries never ask the provider again for this content.
+    if (error instanceof GraphProviderRefusal) return;
+    throw error;
+  }
 }
 
 export function graphExtractionPolicy(value: unknown): InstalledGraphExtractionPolicy {
@@ -324,7 +342,10 @@ async function graphContradictions(
         messages,
         schema,
       });
-      if (outcome.status === "failed" && outcome.code === "refused") await refused();
+      if (outcome.status === "failed" && outcome.code === "refused") {
+        await refused();
+        throw new GraphProviderRefusal();
+      }
       if (outcome.status !== "completed")
         throw new Error("graph contradiction assessment unavailable");
       contradictions.push(
@@ -347,6 +368,13 @@ async function graphContradictions(
     );
     if (facts.length < 512) return contradictions;
     cursor = facts[facts.length - 1]!.id;
+  }
+}
+
+/** A provider refused a graph call: the source's extraction ends here, never retried or rerouted. */
+class GraphProviderRefusal extends Error {
+  constructor() {
+    super("graph extraction refused by the provider");
   }
 }
 
