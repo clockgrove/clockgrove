@@ -231,6 +231,7 @@ export async function createSession(
   const exclusive =
     <A extends unknown[], R>(operation: (...args: A) => Promise<R>) =>
     (...args: A): Promise<R> => {
+      if (paused) return Promise.reject(new Error("Session paused or busy"));
       const run = queue.then(() => operation(...args));
       queue = run.catch(() => undefined);
       return run;
@@ -243,11 +244,6 @@ export async function createSession(
       throw new Error("Side-on movement stays within the authored horizontal extent");
     const before = current();
     const entity = before.entities.find((value) => value.objectId === player.objectId)!;
-    if (sideOn) {
-      const delta = coordinates[0]! - BigInt(entity.pose.coordinates[0]!);
-      if (delta !== 0n) facing = delta < 0n ? -1 : 1;
-      target?.face?.(facing);
-    }
     // Arrival can surface in either step; both steps' cues are applied together at the end.
     const started = await runStep({
       kind: "command",
@@ -267,6 +263,11 @@ export async function createSession(
         unitsPerSecond: 1000n,
       },
     });
+    if (sideOn) {
+      const delta = coordinates[0]! - BigInt(entity.pose.coordinates[0]!);
+      if (delta !== 0n) facing = delta < 0n ? -1 : 1;
+      target?.face?.(facing);
+    }
     let arrived: Cue[] = [];
     try {
       const snapshot = await host.snapshot();

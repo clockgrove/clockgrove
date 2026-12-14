@@ -24,7 +24,7 @@ a position nest their markers, with the player innermost and on top, and stack t
 
 For `view.camera: side-on`, the map uses two axes with ground at `y = 0`. Horizontal
 positions remain world coordinates; the canvas draws the ground near its lower edge and anchors
-residents and props by their feet. Left/right input changes x and facing, while vertical input
+residents and props by their feet. Left/right input changes x and publishes facing after its movement start is saved; vertical input
 is ignored and off-ground destinations are refused. Walking is bounded by the authored horizontal
 extent. Enter or Space selects the nearest entity strictly ahead, resolving equal distances by
 entity id. Interpreted props are inspected through an `ask` host step; cognitive residents use
@@ -44,7 +44,7 @@ presentation without code. Graybox sound cues expose identifiers for future audi
 
 Only test builds bind F to pause and a note dialog. There is no wall-clock simulation loop.
 Session inputs run one at a time in arrival order; relative arrow movement reads position when it
-runs. Pausing rejects queued inputs when they run;
+runs. Paused inputs are refused at submission and execution;
 pause and feedback still refuse while busy. Escape resumes
 without writing. Submitting a nonempty note exports one SDK-resource-encoded JSON `world-feedback/1`
 file with pack id/version, player id, note, coordinate strings, tick string, nearest landmark/actor
