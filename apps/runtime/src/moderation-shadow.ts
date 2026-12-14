@@ -33,8 +33,8 @@ export function moderationShadowPolicy(
   defaultVersion = "moderation-shadow@3",
 ): ModerationShadowPolicy | undefined {
   if (source === undefined) return undefined;
-  // Opt-in calibration defaults match wake triage's 65% threshold and the gateway's $0.001
-  // call ceiling. Model and alias are always supplied by the operator, never selected in code.
+  // Opt-in defaults: the 65% threshold calibrated on logged fixture shadow data
+  // (docs/protocols/shadow-calibration.md) and the gateway's $0.001 call ceiling. Model and alias are always supplied by the operator, never selected in code.
   return z
     .object({
       policyVersion: z.string().min(1).default(defaultVersion),

@@ -67,6 +67,22 @@ describe.runIf(!zeroResource(target))(`deployed ${target} runtime`, () => {
     expect(await response.json()).toEqual({ error: "authentication_refused" });
   });
 
+  // Before any token: a credential that is no token. A runtime with identity configuration reads it
+  // and refuses it as `malformed-token`. One without trusts no issuer and answers `unknown-issuer`
+  // to everything; its `identity_configuration_unavailable` record in Workers Logs names the cause.
+  it("has identity configuration: a credential that is no token is refused as malformed", async () => {
+    const response = await fetch(new URL("/v1/runtime/world-directory", origin), {
+      method: "POST",
+      headers: { authorization: "Bearer not-a-token", "content-type": "application/json" },
+      body: "{}",
+      signal: AbortSignal.timeout(30_000),
+    });
+    expect(
+      [response.status, await response.json()],
+      "the deployed runtime has no identity configuration (see identity_configuration_unavailable in Workers Logs)",
+    ).toEqual([401, { error: "authentication_refused", reason: "malformed-token" }]);
+  });
+
   const testOwner = config.authentication.testOwner;
   const ownerIssuer = () => {
     const keys = process.env.TRUSTED_ISSUER_KEYS;

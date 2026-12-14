@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { execFileSync } from "node:child_process";
 import {
+  access,
   chmod,
   copyFile,
   cp,
@@ -11,17 +12,19 @@ import {
   rm,
   writeFile,
 } from "node:fs/promises";
-import { createRequire } from "node:module";
+import { createRequire, isBuiltin } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "esbuild";
+import ts from "typescript";
 
 const directory = path.resolve(import.meta.dirname, "..");
 const root = path.resolve(directory, "../..");
 const output = path.resolve(
   process.argv.slice(2).find((arg) => arg !== "--") ?? path.join(directory, ".release"),
 );
+const importResolutions = new Map();
 const scratch = await mkdtemp(path.join(process.env.TMPDIR ?? tmpdir(), "create-world-pack-"));
 try {
   const npmCache = path.join(scratch, "npm-cache");
@@ -102,12 +105,23 @@ try {
   const assetgrove = path.dirname(resolver.resolve("@clockgrove/assetgrove/package.json"));
   const assetTarget = path.join(stage, "node_modules/@clockgrove/assetgrove");
   await mkdir(path.join(assetTarget, "dist/cli"), { recursive: true });
+  const runtimeImports = new Set();
+  const runtimeFiles = new Set();
   const moduleUrls = {
     name: "assetgrove-module-urls",
     setup(builder) {
       builder.onLoad({ filter: /\.js$/ }, async ({ path: file }) => {
         if (!file.startsWith(`${assetgrove}${path.sep}`)) return undefined;
-        const source = await readFile(file, "utf8");
+        let source = await readFile(file, "utf8");
+        if (file === path.join(assetgrove, "dist/cli/main.js")) {
+          const strict = "spec.reportsPacks && { tolerantPacks: true }";
+          if (!source.includes(strict)) throw new Error("Assetgrove pack-loading dispatch changed");
+          source = source.replace(
+            strict,
+            '(spec.reportsPacks || spec.name === "extensions add" || spec.name === "look sample" || (spec.name === "bible" && args.action === "preview")) && { tolerantPacks: true }',
+          );
+        }
+        auditRuntimeImports(source, file, runtimeImports, runtimeFiles);
         const original = path
           .relative(path.join(assetgrove, "dist/cli"), file)
           .split(path.sep)
@@ -163,7 +177,7 @@ try {
     format: "esm",
     target: "node24",
     banner: {
-      js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);',
+      js: 'import { isBuiltin, createRequire } from "node:module"; const require = createRequire(import.meta.url);',
     },
   });
   const priceInputs = Object.values(prices.metafile.outputs).flatMap((output) =>
@@ -236,6 +250,31 @@ try {
       ];
     }),
   );
+  for (const recipe of Object.values(portableRecipes)) {
+    for (const step of recipe.steps) {
+      if (!step.id.endsWith(".user-scope")) continue;
+      step.detail = step.detail
+        .replace(
+          "node <game>/node_modules/@clockgrove/assetgrove/dist/cli.js mcp",
+          "node <game>/.clockgrove/key-recipe.mjs --mcp",
+        )
+        .replace(
+          '["<game>/node_modules/@clockgrove/assetgrove/dist/cli.js", "mcp"]',
+          '["<game>/.clockgrove/key-recipe.mjs", "--mcp"]',
+        );
+    }
+    // Assetgrove 0.3.10 protects only configDir in Copilot; protect its separate ledger too.
+    const copilot = recipe.steps.find((step) => step.id === "copilot-cli.deny-read");
+    if (copilot) {
+      copilot.detail +=
+        " Also add <stateDir> to sandbox.userPolicy.filesystem.deniedPaths to protect the spend ledger.";
+      copilot.rules.sandboxDenyRead.push("<stateDir>");
+    }
+  }
+  await writeFile(
+    path.join(assetTarget, "dist/cli/portable-key-recipes.json"),
+    `${JSON.stringify(portableRecipes)}\n`,
+  );
   const recipeTemplates = {
     name: "assetgrove-portable-key-recipes",
     setup(builder) {
@@ -253,7 +292,7 @@ try {
     entryPoints: [path.join(directory, "src/key-recipe.mjs")],
     outfile: path.join(assetTarget, "dist/cli/key-recipe.js"),
     banner: {
-      js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);',
+      js: 'import { isBuiltin, createRequire } from "node:module"; const require = createRequire(import.meta.url);',
     },
     alias: {
       "@clockgrove/assetgrove/dist/settings.js": path.join(assetgrove, "dist/settings.js"),
@@ -273,7 +312,12 @@ try {
     minifyWhitespace: true,
     minifySyntax: true,
     minifyIdentifiers: true,
-    entryPoints: [path.join(assetgrove, "dist/cli/main.js")],
+    stdin: {
+      contents:
+        'export * from "./main.js"; export { createRunContext } from "../commands/context.js"; export { initCommand } from "../commands/init.js"; export { parseCommandLine, runCommand } from "../commands/runner.js"; export { resultDocument } from "../commands/result.js";',
+      resolveDir: path.join(assetgrove, "dist/cli"),
+      sourcefile: "assetgrove-entry.js",
+    },
     outfile: path.join(assetTarget, "dist/cli/main.js"),
     absWorkingDir: root,
     metafile: true,
@@ -283,7 +327,7 @@ try {
     format: "esm",
     target: "node24",
     banner: {
-      js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);',
+      js: 'import { isBuiltin, createRequire } from "node:module"; const require = createRequire(import.meta.url);',
     },
     plugins: [moduleUrls],
   });
@@ -294,37 +338,56 @@ try {
   for (const name of ["skills", "policy"])
     await cp(path.join(assetgrove, name), path.join(assetTarget, name), { recursive: true });
   const assetManifest = JSON.parse(await readFile(path.join(assetgrove, "package.json"), "utf8"));
-  const assetResolver = createRequire(path.join(assetgrove, "package.json"));
-  assetManifest.dependencies = {};
-  for (const [name, manifestPath] of [
-    ["jsonc-parser", assetResolver.resolve("jsonc-parser/package.json")],
-    ["colorjs.io", path.resolve(assetResolver.resolve("colorjs.io"), "../../package.json")],
-  ]) {
-    const dependency = path.dirname(manifestPath);
-    const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
-    await cp(dependency, path.join(assetTarget, "node_modules", name), {
-      recursive: true,
-      // Runtime imports and declarations remain; source maps duplicate the shipped source.
-      filter: (file) => !file.endsWith(".map"),
-    });
-    assetManifest.dependencies[name] = manifest.version;
-  }
-  assetManifest.bundledDependencies = Object.keys(assetManifest.dependencies);
-  // Assetgrove's computed Color.js imports are not included in esbuild's static import graph.
-  const externalImports = [
-    "colorjs.io/fn",
-    "colorjs.io/src/CATs.js",
-    ...Object.values(bundled.metafile.outputs).flatMap((output) =>
+  const assetResolver = path.join(assetgrove, "package.json");
+  const externalImports = new Set(
+    Object.values(bundled.metafile.outputs).flatMap((output) =>
       output.imports
         .filter(
-          (entry) => entry.external && ["import-statement", "dynamic-import"].includes(entry.kind),
+          (entry) =>
+            entry.external &&
+            ["import-statement", "dynamic-import"].includes(entry.kind) &&
+            !isBuiltin(entry.path),
         )
         .map((entry) => entry.path),
     ),
+  );
+  const dependencyInputs = [];
+  assetManifest.dependencies = {};
+  for (const specifier of new Set([...externalImports, ...runtimeImports])) {
+    if (isBuiltin(specifier)) continue;
+    const name = packageName(specifier);
+    const manifest = await shipDependency(
+      name,
+      assetResolver,
+      path.join(assetTarget, "node_modules"),
+      dependencyInputs,
+    );
+    assetManifest.dependencies[name] = manifest.version;
+  }
+  assetManifest.bundledDependencies = Object.keys(assetManifest.dependencies);
+  assetManifest.files = [
+    ...new Set([...assetManifest.files, "LICENSE", "THIRD_PARTY_NOTICES.txt"]),
   ];
+  await copyFile(path.join(assetgrove, "LICENSE"), path.join(assetTarget, "LICENSE"));
+  const stagedResolver = path.join(assetTarget, "package.json");
+  for (const specifier of new Set([...externalImports, ...runtimeImports])) {
+    if (!isBuiltin(specifier))
+      await access(fileURLToPath(importResolve(stagedResolver, specifier)));
+  }
+  for (const file of runtimeFiles) {
+    const sourceRoot = await packageRoot(file);
+    const manifest = JSON.parse(await readFile(path.join(sourceRoot, "package.json"), "utf8"));
+    await access(
+      path.join(assetTarget, "node_modules", manifest.name, path.relative(sourceRoot, file)),
+    );
+  }
   await writeFile(
     path.join(assetTarget, "dist/cli/external-imports.json"),
-    `${JSON.stringify([...new Set(externalImports)].sort(), null, 2)}\n`,
+    `${JSON.stringify([...externalImports].sort(), null, 2)}\n`,
+  );
+  await writeFile(
+    path.join(assetTarget, "dist/cli/runtime-imports.json"),
+    `${JSON.stringify([...runtimeImports].sort(), null, 2)}\n`,
   );
   await writeFile(
     path.join(assetTarget, "package.json"),
@@ -339,27 +402,9 @@ try {
     path.join(assetTarget, "THIRD_PARTY_NOTICES.txt"),
     await notices([
       ...inputs,
+      ...dependencyInputs,
       ...Object.values(keyRecipe.metafile.outputs).flatMap((output) => Object.keys(output.inputs)),
     ]),
-  );
-  const priceBundle = path.join(assetTarget, "dist/cli/prices.js");
-  const priceBytes = await readFile(priceBundle);
-  let assetPack;
-  // Only the scaffolder's assetgrove-prices bin uses this adapter; the world's CLI includes its own prices.
-  await rm(priceBundle);
-  try {
-    assetPack = execFileSync(
-      "npm",
-      ["pack", assetTarget, "--silent", "--ignore-scripts", "--pack-destination", scratch],
-      { encoding: "utf8", env: packEnvironment },
-    ).trim();
-  } finally {
-    await writeFile(priceBundle, priceBytes);
-    await chmod(priceBundle, 0o755);
-  }
-  await copyFile(
-    path.join(scratch, assetPack),
-    path.join(stage, `assetgrove-${assetManifest.version}.tgz`),
   );
   const playwright = path.dirname(resolver.resolve("playwright-core/package.json"));
   const playwrightPack = execFileSync(
@@ -389,7 +434,6 @@ try {
     "templates",
     "toolchain.tgz",
     "playwright-core.tgz",
-    `assetgrove-${assetManifest.version}.tgz`,
     "THIRD_PARTY_NOTICES.txt",
   ];
   await writeFile(path.join(stage, "package.json"), `${JSON.stringify(source, null, 2)}\n`);
@@ -464,4 +508,160 @@ async function notices(inputs) {
     );
   }
   return `${sections.join("\n\n")}\n`;
+}
+
+function packageName(specifier) {
+  return specifier.startsWith("@")
+    ? specifier.split("/").slice(0, 2).join("/")
+    : specifier.split("/")[0];
+}
+
+async function packageRoot(file) {
+  let current = path.dirname(file);
+  while (current !== path.dirname(current)) {
+    try {
+      await access(path.join(current, "package.json"));
+      return current;
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+    current = path.dirname(current);
+  }
+  throw new Error(`No package manifest for runtime target ${file}`);
+}
+
+async function shipDependency(name, resolver, destination, inputs, ancestors = new Map()) {
+  const source = await packageRoot(fileURLToPath(importResolve(resolver, name)));
+  const manifest = JSON.parse(await readFile(path.join(source, "package.json"), "utf8"));
+  if (ancestors.get(name) === source) return manifest;
+  const chain = new Map(ancestors).set(name, source);
+  const target = path.join(destination, name);
+  await cp(source, target, {
+    recursive: true,
+    filter: (file) => {
+      const relative = path.relative(source, file).split(path.sep);
+      if (file.endsWith(".map") || relative.includes("node_modules")) return false;
+      if (name === "colorjs.io" && relative[0] === "src" && file.endsWith(".js")) return false;
+      return (
+        name !== "colorjs.io" ||
+        relative[0] !== "dist" ||
+        relative.length === 1 ||
+        ["color.cjs", "color-fn.cjs"].includes(relative[1])
+      );
+    },
+  });
+  if (name === "colorjs.io") {
+    // One split graph keeps the class and mutable registries shared by every ESM entry.
+    await build({
+      entryPoints: ["index", "index-fn", "CATs"].map((entry) =>
+        path.join(source, "src", `${entry}.js`),
+      ),
+      outdir: path.join(target, "src"),
+      chunkNames: "chunks/[name]-[hash]",
+      bundle: true,
+      splitting: true,
+      platform: "node",
+      format: "esm",
+      target: "node24",
+      minify: true,
+    });
+    for (const entry of ["color", "color-fn"])
+      await copyFile(
+        path.join(source, "dist", `${entry}.min.cjs`),
+        path.join(target, "dist", `${entry}.cjs`),
+      );
+  }
+  inputs.push(path.join(source, "package.json"));
+  const nestedResolver = path.join(source, "package.json");
+  for (const dependency of Object.keys(manifest.dependencies ?? {}))
+    await shipDependency(
+      dependency,
+      nestedResolver,
+      path.join(target, "node_modules"),
+      inputs,
+      chain,
+    );
+  return manifest;
+}
+
+function auditRuntimeImports(source, file, imports, files) {
+  const ast = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  const constants = new Map();
+  const resolver = file;
+  const evaluate = (node) => {
+    if (ts.isStringLiteralLike(node)) return node.text;
+    if (ts.isIdentifier(node) && constants.has(node.text))
+      return evaluate(constants.get(node.text));
+    if (ts.isTemplateExpression(node)) {
+      let value = node.head.text;
+      for (const span of node.templateSpans) value += evaluate(span.expression) + span.literal.text;
+      return value;
+    }
+    if (
+      ts.isCallExpression(node) &&
+      node.expression.getText(ast) === "__rewriteRelativeImportExtension"
+    )
+      return evaluate(node.arguments[0]);
+    if (ts.isCallExpression(node) && node.expression.getText(ast) === "import.meta.resolve") {
+      const specifier = evaluate(node.arguments[0]);
+      imports.add(specifier);
+      return importResolve(resolver, specifier);
+    }
+    if (
+      ts.isPropertyAccessExpression(node) &&
+      node.name.text === "href" &&
+      ts.isNewExpression(node.expression) &&
+      node.expression.expression.getText(ast) === "URL"
+    ) {
+      const [relative, base] = node.expression.arguments;
+      return new URL(evaluate(relative), evaluate(base)).href;
+    }
+    throw new Error(`Unresolved runtime import in ${file}: ${node.getText(ast)}`);
+  };
+  const collect = (node) => {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer)
+      constants.set(node.name.text, node.initializer);
+    ts.forEachChild(node, collect);
+  };
+  collect(ast);
+  const visit = (node) => {
+    if (ts.isCallExpression(node) && node.expression.getText(ast) === "import.meta.resolve")
+      evaluate(node);
+    if (
+      ts.isCallExpression(node) &&
+      node.expression.kind === ts.SyntaxKind.ImportKeyword &&
+      !ts.isStringLiteralLike(node.arguments[0])
+    ) {
+      // These upstream entry points import user-selected modules, not package dependencies.
+      if (
+        !["extensions/registry.js", "providers/script.js"].some((suffix) => file.endsWith(suffix))
+      ) {
+        const specifier = evaluate(node.arguments[0]);
+        if (specifier.startsWith("file:")) files.add(fileURLToPath(specifier));
+        else imports.add(specifier);
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(ast);
+}
+
+function importResolve(parent, specifier) {
+  const key = `${parent}\0${specifier}`;
+  if (!importResolutions.has(key)) {
+    const resolved = execFileSync(
+      process.execPath,
+      [
+        "--experimental-import-meta-resolve",
+        "--input-type=module",
+        "-e",
+        "console.log(import.meta.resolve(process.argv[1], process.argv[2]))",
+        specifier,
+        pathToFileURL(parent).href,
+      ],
+      { encoding: "utf8" },
+    ).trim();
+    importResolutions.set(key, resolved);
+  }
+  return importResolutions.get(key);
 }

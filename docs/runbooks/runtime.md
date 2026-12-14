@@ -27,7 +27,8 @@ environment declares it as `authentication.trustedIssuers`; deploy writes it to 
 | `shared-key` | A game backend minting HS256 tokens. The key is in the secret `TRUSTED_ISSUER_KEYS`, a JSON object from issuer to a base64url key of at least 32 bytes. Deploy stops when a `shared-key` issuer has no key. |
 | `test` | The built-in test issuer, keys inline. Honored only when `PROVIDER_ENVIRONMENT` is `local` or `ci`. |
 
-With no issuer configured, or any entry invalid, the world refuses every request.
+With no issuer configured, any entry invalid, or invalid identity configuration (logged as
+`identity_configuration_unavailable`), the world refuses every request.
 
 **What a token must carry.** `iss` naming a configured issuer, `aud` equal to its `audience`, `sub`,
 and `exp` in the future (no clock tolerance). It must be signed (`alg: none` is refused) and at most
@@ -678,7 +679,7 @@ indexes it; Logpush exports it in `workers_trace_events` `Logs`. Tests use `InMe
 `PROVIDER_ENVIRONMENT` (`local`, `ci` or a world environment, else `unconfigured`).
 
 Records contain `{ schemaVersion, level, event, timestamp, codeVersion, environment }` and only these
-known fields:
+fields:
 
 - **IDs:** `tenantId`, `worldId`, `timelineId`, `spaceId`, `partitionId`, `correlationId`,
   `requestId`, `commandId`, `runId`, `transportMessageId` (the Queue's), `messageId` (a dispatch ID).
@@ -695,9 +696,9 @@ known fields:
 - **Envelope:** `channel`, `attempt`, `trigger` (`hint` or `cron`), `disposition`.
 - **Verification:** `integrityCheck`.
 - **Adapter call:** `port` (`model`, `tool`, `mcp`), `step`, `runId`, `outcome`.
-- **`error`:** a server failure's class name and redacted, capped message and stack.
+- **`error`:** class name, message and stack, redacted and capped.
 
-The event set is closed. `schemaVersion` is 6 (`RUNTIME_LOG_SCHEMA_VERSION`) and increases whenever
+The event set is closed. `schemaVersion` is 7 (`RUNTIME_LOG_SCHEMA_VERSION`) and increases whenever
 an event or field is added, removed or changes meaning. Filter by `correlationId` or `commandId` to
 follow one request.
 
@@ -725,8 +726,8 @@ follow one request.
 | `partition_snapshot_failed` | snapshot sweep, per other partition failure | scope, `partitionId`, failure class, `disposition: retried-by-cron` |
 | `capability_adapter_called` | testkit's `runBoundedCapabilityFixture` and `ScriptedMcpTransport`, when given a logger | `runId`, `port`, `step`, `outcome` |
 
-- One answered record per request on the six runtime routes; one record per failure, logged by the
-  component that catches the cause.
+- One answered record per request on the six runtime routes; one per failure, from the component
+  that catches its cause.
 - Never pass payloads, bodies, headers, credentials, connection strings, display names or caller
   text; `runtimeLogRecord` copies only named fields. Error text drops URLs, bearer tokens and
   `password=`/`secret=`/`token=`/`key=` values, capped at 1024 (message) and 4096 (stack) characters.
@@ -988,8 +989,9 @@ these defaults:
 }
 ```
 
-- 65% confidence; $0.10 per world per day, $0.001 reserved per opportunity (at most 100 a day),
-  never refunded.
+- 65% confidence, [calibrated](../protocols/shadow-calibration.md); re-run:
+  `node scripts/shadow-calibration.mjs --input docs/protocols/shadow-calibration-data.json --output <new.json>`.
+- $0.10 per world per day, $0.001 reserved per opportunity (at most 100 a day), never refunded.
 - All actors of a world timeline share the budget. The day is the runtime clock's calendar day in
   `dailyBudgetZone` (IANA, default `"UTC"`), whatever the pack's day length.
 - Other candidate models: `openai/gpt-6-luna-decisions`, `baseten/mammoth-1`,
@@ -1005,8 +1007,8 @@ node scripts/wake-triage-report.mjs --output "$TMPDIR/wake-triage-fixture.json"
 ```
 
 It runs disposable PostgreSQL and the native actor runtime for one simulated day and sends seven
-probes: a direct message and one each of perception, scheduled intention, subscription, threshold,
-heartbeat and tool-completed wake. The output must not exist; it is written with private permissions.
+probes: a direct message and perception, scheduled intention, subscription, threshold, heartbeat
+and tool-completed wakes. The output must not exist and is written privately.
 By default it uses `ScriptedDecider` (`measurement: "scripted"`) and forwards no key. For an external
 world, run the pinned checkout's script with `--pack "$PWD/worlds/sample"` (absolute). `--live`
 forwards `VERCEL_AI_GATEWAY_API_KEY` (at most seven full turns plus triage, ten minutes); without a key it
@@ -1052,8 +1054,8 @@ issue 76.
 Run from a Clockgrove checkout pinned to a full commit with frozen dependencies. The pack may live
 elsewhere; paths resolve from the working directory
 ([external pinned checkout](../../packages/simulator/docs/conformance.md#external-worlds-from-a-pinned-checkout)).
-The command runs the pure simulation for the span, verifies replay without a model, then asks the
-decision alias beside utility. It never changes a running world. The report's fields are in the
+It simulates the span, verifies replay without a model, then asks the decision alias beside
+utility, never changing a running world. The report's fields are in the
 [decision shadow contract](../protocols/decision-shadow.md).
 
 Alias file (a credential reference, never a value):
@@ -1078,8 +1080,9 @@ flags.
 | `--cohort-margin <gap>` | classify within/outside margin by this instead of the pack's `policy.utility.ambiguity` (version 2: `maxMarginBp`). `cohortMargin.source` is `pack`, `operator` or `none`. |
 | `--models-off` | no provider calls, no accuracy |
 | `--reference-pack` | a compatible fixture copy for the reference cases |
+| `--confidence-threshold` | the operator point's cut; default 5500, [calibrated](../protocols/shadow-calibration.md#re-run) |
 
-Alias options follow `decisionAlias` (token prices, byte bound, timeout, per-call ceiling). The model
+Alias options follow `decisionAlias`. The model
 sees features with units and ranges, never scores or ranking. Skipped decisions are counted in
 `utilityAgreement.skipped` by reason. `utilityAgreement` is never accuracy; `reference.accuracy` scores
 three labelled cases built with the native scorer, one of which disagrees with utility's tie-break.
@@ -1117,7 +1120,8 @@ Bind `MODERATION_SHADOW_CONFIG`; supply `VERCEL_AI_GATEWAY_API_KEY` separately:
 }
 ```
 
-`modelAlias` and `model` are required; the rest are defaults. Omit the policy to disable. No answer
+`modelAlias` and `model` are required; the rest are defaults, 6500
+[calibrated](../protocols/shadow-calibration.md#re-run). Omit the policy to disable. No answer
 ever blocks a message.
 
 **Local report.**
@@ -1134,8 +1138,8 @@ minutes). For an external world pass `--pack` with an absolute path. For real mo
 replies stay scripted. Without a key it records `measurement: "model-unavailable"`.
 
 **Persistent worlds.** POST `/v1/runtime/activations/moderation-report` with the triage report's
-body. It needs the world-command grant, the `conversation` category and session participation, and
-covers only that principal's messages to the actor.
+body. It needs the world-command grant, the `conversation` category and session participation,
+covering only that principal's messages.
 
 - `models` gives labelled accuracy and cohorts per policy; `modelAgreement` compares pairs.
   Agreement is not correctness. Null cost is unknown.

@@ -87,7 +87,7 @@ mode. It is optional and requires `ambiguity`; without it no shadow tier runs. I
 | `marginBuckets` | `{noneMax, smallMax}` bigints, `noneMax < smallMax`: bucket the top-two gap as `none`, `small` or `large` |
 | `features` | feature names shown to the model; sorted, unique, at most 16 |
 | `modelAlias` | a configured model alias; the model is configuration, never pack or code |
-| `confidenceThreshold` | integer basis points, 0 to 10000; a less confident answer abstains |
+| `confidenceThreshold` | integer basis points, 0 to 10000; a less confident answer abstains. Recommended: 5500, [calibrated](../../../docs/protocols/shadow-calibration.md) on fixture data |
 | `budget` | `{maxCalls, maxMicrousd}` per run |
 | `fallback` | always `"utility-top-pick"`: the choice utility already took |
 

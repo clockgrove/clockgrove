@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { InMemoryRuntimeLogger, TokenRefusedError } from "@clockgrove/application";
 import { SignJWT } from "jose";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 // biome-ignore format: @ts-expect-error covers only the next line.
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import { trustedIssuerKeys, workerSecrets, workerVariables } from "../../../scripts/ci/deploy.mjs";
@@ -104,7 +104,7 @@ it("logs a failed Queue delivery once through the composed logger, by transport 
     expect(retries).toEqual([{ delaySeconds: 2 }]);
     expect(sink.records.map(({ timestamp, ...record }) => record)).toEqual([
       {
-        schemaVersion: 6,
+        schemaVersion: 7,
         level: "warn",
         event: "world_reactions_delivery_failed",
         channel: "world-reactions",
@@ -171,30 +171,11 @@ it("accepts the test issuer's token in the staging Worker configuration the depl
     trustedIssuerKeys(trustedIssuers, keys),
     undefined,
   );
-  // workerd's deployed Hyperdrive binding (cloudflare-internal:hyperdrive): independent random
-  // placeholders for role, password and database behind a `<id>.hyperdrive.local` host.
-  const hex = () => randomBytes(16).toString("hex");
-  const hyperdrive = new URL(`postgresql://${hex()}.hyperdrive.local:5432`);
-  hyperdrive.username = hex();
-  hyperdrive.password = hex();
-  hyperdrive.pathname = `/${hex()}`;
-  hyperdrive.searchParams.set("sslmode", "disable");
   const env = {
     ...workerVariables(config, wrangler.vars),
     ...secrets,
-    HYPERDRIVE: { connectionString: hyperdrive.toString() },
+    HYPERDRIVE: { connectionString: placeholderBinding() },
   };
-
-  // A direct canonical connection is still held to the runtime role on the authority's database.
-  const direct = new URL(secrets.MANAGEMENT_DATABASE_URL);
-  direct.username = "clockgrove_runtime";
-  expect(composedProvider({ ...env, HYPERDRIVE: { connectionString: `${direct}` } })).not.toBe(
-    refusingAuthenticationProvider,
-  );
-  direct.pathname = "/another_database";
-  expect(composedProvider({ ...env, HYPERDRIVE: { connectionString: `${direct}` } })).toBe(
-    refusingAuthenticationProvider,
-  );
 
   // What staging saw: without the issuer keys every token is `unknown-issuer`.
   const { TRUSTED_ISSUER_KEYS: _, ...withoutKeys } = env;
@@ -232,4 +213,143 @@ it("accepts the test issuer's token in the staging Worker configuration the depl
   const refusal = await verify(expired).catch((error: unknown) => error);
   expect(refusal).toBeInstanceOf(TokenRefusedError);
   expect((refusal as TokenRefusedError).reason).toBe("token-expired");
+});
+
+const hex = () => randomBytes(16).toString("hex");
+/** A PostgreSQL URL, built in parts: the source holds no URL with a credential in it. */
+const postgresUrl = (authority: string, role: string, password = hex()) => {
+  const url = new URL(`postgresql://${authority}`);
+  url.username = role;
+  url.password = password;
+  return url.toString();
+};
+/**
+ * What the pinned workerd's `cloudflare-internal:hyperdrive` module gives a Worker: independent
+ * random placeholders for role, password, host label and database, as a probe of it printed them.
+ */
+const placeholderBinding = () =>
+  postgresUrl(`${hex()}.workers.alt:5432/${hex()}?sslmode=disable`, hex());
+/** What Miniflare's Hyperdrive binding gives a local Worker: the origin's own role and database. */
+const localBinding = (role: string, database: string) =>
+  postgresUrl(`${hex()}.hyperdrive.local:5432/${database}?sslmode=disable`, role);
+const direct = (role: string, database = "world", password?: string) =>
+  postgresUrl(`authority.example.test/${database}?sslmode=verify-full`, role, password);
+/** A Worker environment whose identity configuration is valid, but for its canonical connection. */
+const identityEnvironment = (environment: string) => {
+  const issuer = "https://game.example.test";
+  return {
+    MANAGEMENT_DATABASE_URL: direct("clockgrove_management_reader"),
+    WORLD_AUTHORIZATION_DATABASE_URL: direct("clockgrove_world_reader"),
+    TRUSTED_ISSUERS: JSON.stringify([{ kind: "shared-key", issuer, audience: "world" }]),
+    TRUSTED_ISSUER_KEYS: JSON.stringify({ [issuer]: randomBytes(32).toString("base64url") }),
+    PROVIDER_ENVIRONMENT: environment,
+  };
+};
+const refusalReason = (provider: ReturnType<typeof composedProvider>, credential: string) =>
+  provider.authenticate(credential).then(
+    () => "accepted",
+    (error: unknown) => (error as TokenRefusedError).reason,
+  );
+
+it("takes a deployed Hyperdrive binding's connection string as opaque", () => {
+  for (const environment of ["staging", "development"]) {
+    const env = identityEnvironment(environment);
+    for (const connectionString of [
+      placeholderBinding(),
+      localBinding("clockgrove_runtime", "world"),
+      // Nothing but the scheme is read: any role, host, port, database, parameters or fragment.
+      postgresUrl("[2001:db8::1]:6543/c%2Fd?options=e&application_name=f#g", "a", "b"),
+      "postgres://binding",
+    ])
+      expect(composedProvider({ ...env, HYPERDRIVE: { connectionString } })).not.toBe(
+        refusingAuthenticationProvider,
+      );
+    for (const connectionString of [undefined, "", "not a URL", "mysql://c.workers.alt/d"])
+      expect(composedProvider({ ...env, HYPERDRIVE: { connectionString } })).toBe(
+        refusingAuthenticationProvider,
+      );
+    expect(composedProvider(env)).toBe(refusingAuthenticationProvider);
+    // The direct authority connections are still checked in full.
+    expect(
+      composedProvider({
+        ...env,
+        HYPERDRIVE: { connectionString: placeholderBinding() },
+        MANAGEMENT_DATABASE_URL: direct("clockgrove_runtime"),
+      }),
+    ).toBe(refusingAuthenticationProvider);
+  }
+});
+
+it("holds a local or ci canonical connection to the runtime role on the authority's database", () => {
+  for (const environment of ["local", "ci"]) {
+    const env = identityEnvironment(environment);
+    const provider = (connectionString: string) =>
+      composedProvider({ ...env, HYPERDRIVE: { connectionString } });
+    for (const accepted of [
+      direct("clockgrove_runtime"),
+      localBinding("clockgrove_runtime", "world"),
+    ])
+      expect(provider(accepted)).not.toBe(refusingAuthenticationProvider);
+    for (const refused of [
+      direct("clockgrove_management_reader"),
+      direct("clockgrove_runtime", "another_database"),
+      // Its host earns a connection nothing: the role and the database are read from it too.
+      localBinding("clockgrove_management_reader", "world"),
+      localBinding("clockgrove_runtime", "another_database"),
+      // A deployed binding's placeholders name no role: only a deployed environment takes them.
+      placeholderBinding(),
+    ])
+      expect(provider(refused)).toBe(refusingAuthenticationProvider);
+  }
+});
+
+// The cloud suite's first request with a credential relies on this difference.
+it("answers a credential that is no token by whether it has identity configuration", async () => {
+  const env = identityEnvironment("staging");
+  const configured = composedProvider({
+    ...env,
+    HYPERDRIVE: { connectionString: placeholderBinding() },
+  });
+  expect(await refusalReason(configured, "not-a-token")).toBe("malformed-token");
+  const unconfigured = composedProvider({ ...env, HYPERDRIVE: { connectionString: "mysql://a" } });
+  expect(await refusalReason(unconfigured, "not-a-token")).toBe("unknown-issuer");
+});
+
+it("logs why identity configuration is unavailable, once for each cause and with no connection", async () => {
+  const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    // A fresh isolate: the causes it has logged are its own.
+    vi.resetModules();
+    const isolate: typeof native = await import("../src/cloudflare-entry.js");
+    const env = identityEnvironment("staging");
+    const secret = hex();
+    const compose = (overrides: object) =>
+      isolate.composeRuntime({ ...env, ...overrides } as unknown as native.RuntimeEnvironment);
+    const binding = {
+      HYPERDRIVE: { connectionString: direct("role", secret, secret).replace(/^[a-z]+/u, "mysql") },
+    };
+    const reader = {
+      HYPERDRIVE: { connectionString: placeholderBinding() },
+      WORLD_AUTHORIZATION_DATABASE_URL: direct("clockgrove_runtime", "world", secret),
+    };
+    for (const overrides of [binding, binding, reader, reader, binding]) compose(overrides);
+    const records = logged.mock.calls.map(([record]) => record);
+    expect(
+      records.map(({ timestamp, error: { stack, ...error }, ...record }) => ({ ...record, error })),
+    ).toEqual(
+      ["invalid Hyperdrive binding", "invalid reader connection"].map((message) => ({
+        schemaVersion: 7,
+        level: "error",
+        event: "identity_configuration_unavailable",
+        codeVersion: "wave0",
+        environment: "staging",
+        error: { name: "IdentityConfigurationError", message },
+      })),
+    );
+    const text = JSON.stringify(records);
+    for (const value of [secret, "authority.example.test", "mysql:", "postgresql:"])
+      expect(text).not.toContain(value);
+  } finally {
+    logged.mockRestore();
+  }
 });
