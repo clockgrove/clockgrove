@@ -13,6 +13,7 @@ import {
   type WorldEvent,
 } from "@clockgrove/domain";
 import { describe, expect, it, vi } from "vitest";
+import * as promiseValidation from "../../domain/src/promises.js";
 import {
   createWorldSchedules,
   DEFAULT_BELIEF_POLICY,
@@ -1218,23 +1219,29 @@ describe("Deadline promises through ordinary world commands", () => {
       }
       throw new Error("promise continuation did not finish");
     };
-    const originalKeys = Object.keys;
+    const originalValidate: typeof promiseValidation.validateWorldPromises =
+      promiseValidation.validateWorldPromises;
     let promiseValidations = 0;
-    const keys = vi.spyOn(Object, "keys").mockImplementation((value) => {
-      if (
-        value !== null &&
-        typeof value === "object" &&
-        "promiseId" in value &&
-        "deadline" in value
-      )
+    const validator = vi
+      .spyOn(promiseValidation, "validateWorldPromises")
+      .mockImplementation((value, time) => {
+        if (Array.isArray(value)) promiseValidations += value.length;
+        return originalValidate(value, time);
+      });
+    const originalRecord: typeof promiseValidation.validateWorldPromise =
+      promiseValidation.validateWorldPromise;
+    const recordValidator = vi
+      .spyOn(promiseValidation, "validateWorldPromise")
+      .mockImplementation((value, index, time) => {
         promiseValidations++;
-      return originalKeys(value);
-    });
+        return originalRecord(value, index, time);
+      });
     let full: ReturnType<typeof run>;
     try {
       full = run(4096);
     } finally {
-      keys.mockRestore();
+      validator.mockRestore();
+      recordValidator.mockRestore();
     }
     expect(promiseValidations).toBeLessThanOrEqual(expiredIds.length);
     const bounded = run(12);
