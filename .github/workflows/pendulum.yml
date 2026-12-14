@@ -33,7 +33,6 @@ on:
 #   PENDULUM_AUTO_ACCOUNT: "1"  a stage with no account label starts on one no usage limit holds
 env:
   PENDULUM_HARNESS: claude # claude | codex | copilot
-  PENDULUM_HARNESS_VERSION: codex=0.177.3 # GPT-6.3 Astra needs Codex 0.177.1+; Claude stays latest (owner, 2026-12-11)
   PENDULUM_MODEL: claude-opus-5-5
   PENDULUM_SUBAGENT_MODEL: claude-opus-5-5
   PENDULUM_REVIEWER_MODEL: claude-fable-5-2
