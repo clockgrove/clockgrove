@@ -21,6 +21,7 @@ import {
   saveBackup,
   scopeKeys,
   scopeName,
+  shownKey,
 } from "./ci/state-store.mjs";
 import { readWorld, readWorldEnvironment, reservedEnvironments } from "./world/repository.mjs";
 
@@ -71,7 +72,7 @@ export async function restore(store, scope, key, { replace = false } = {}, now =
   const keys = scopeKeys(scope);
   assert(isBackupKey(scope, key), `restore takes a backup key ${keys.backups}<name>.tfstate`);
   const backup = await store.get(key);
-  assert(backup, `no backup ${key}`);
+  assert(backup, `no backup ${shownKey(scope, key)}`);
   const record = lockRecord(store, scope, "restore", now);
   try {
     await store.create(keys.lock, JSON.stringify(record));
@@ -90,11 +91,11 @@ export async function restore(store, scope, key, { replace = false } = {}, now =
     );
     assert(
       !restoresRetiredRoles([current?.body, ...others].filter(Boolean), backup),
-      `${key} predates the SQL-created database roles and holds Neon API roles of those names; plan review would refuse a deploy from it (see docs/runbooks/infrastructure.md, Database roles)`,
+      `${shownKey(scope, key)} predates the SQL-created database roles and holds Neon API roles of those names; plan review would refuse a deploy from it (see docs/runbooks/infrastructure.md, Database roles)`,
     );
     if (!current) {
       await store.create(keys.state, backup);
-      return `restored ${store.bucket}/${keys.state} from ${key}`;
+      return `restored ${store.bucket}/${keys.state} from ${shownKey(scope, key)}`;
     }
     assert(
       replace,
@@ -102,7 +103,7 @@ export async function restore(store, scope, key, { replace = false } = {}, now =
     );
     const saved = await saveBackup(store, scope, "replaced", current.body, now, [key]);
     await store.replace(keys.state, backup, current.etag);
-    return `replaced ${store.bucket}/${keys.state} with ${key}; the replaced object is ${saved}`;
+    return `replaced ${store.bucket}/${keys.state} with ${shownKey(scope, key)}; the replaced object is ${shownKey(scope, saved)}`;
   } finally {
     await release(store, scope, record);
   }
@@ -130,7 +131,9 @@ export async function main(args, env = process.env, now = new Date()) {
       return unlock(store, scope, argument, now);
     case "backups": {
       const keys = await store.list(scopeKeys(scope).backups);
-      return keys.length ? keys.join("\n") : `${scopeName(scope)} has no state backups`;
+      return keys.length
+        ? keys.map((key) => shownKey(scope, key)).join("\n")
+        : `${scopeName(scope)} has no state backups`;
     }
     case "restore":
       assert(flag === undefined || flag === "--replace", usage);

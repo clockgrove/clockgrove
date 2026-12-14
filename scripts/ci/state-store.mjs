@@ -4,6 +4,7 @@
 // memory and no response body is ever printed.
 import assert from "node:assert/strict";
 import { createHash, createHmac } from "node:crypto";
+import { hasSecretShape } from "../check-secrets.mjs";
 import { environmentName, slugShape } from "../world/repository.mjs";
 
 const sha256 = (value) => createHash("sha256").update(value).digest("hex");
@@ -180,6 +181,16 @@ export const isBackupKey = (scope, key) =>
   key.startsWith(scopeKeys(scope).backups) &&
   /^[A-Za-z0-9][A-Za-z0-9._-]*\.tfstate$/u.test(key.slice(scopeKeys(scope).backups.length));
 
+// A state key a message may print: a backup key of this pair's own, free of every secret shape the
+// repository's secret check detects (scripts/check-secrets.mjs). Anything else is withheld.
+export const shownKey = (scope, key) =>
+  isBackupKey(scope, key) && !hasSecretShape(key)
+    ? key
+    : "a value that is not a backup key of this pair (withheld)";
+
+// A lock record's field, withheld when it holds a secret shape.
+const shownField = (value) => (hasSecretShape(value) ? "(withheld)" : value);
+
 // OpenTofu's lock record (ID, Operation, Who, Version, Created) and the lock object's ETag, or null
 // when no lock is held.
 export async function readLock(store, scope) {
@@ -207,8 +218,8 @@ export function describeLock(scope, store, lock, now = new Date()) {
   const created = Date.parse(lock.created);
   const age = Number.isNaN(created)
     ? "of unknown age"
-    : `for ${Math.max(0, Math.round((now - created) / 60_000))} min (since ${lock.created})`;
-  return `state lock ${store.bucket}/${scopeKeys(scope).lock} held by ${lock.who.split("@")[0] || "unknown"} (${lock.operation}) ${age}, lock ID ${lock.id || "unknown"}`;
+    : `for ${Math.max(0, Math.round((now - created) / 60_000))} min (since ${shownField(lock.created)})`;
+  return `state lock ${store.bucket}/${scopeKeys(scope).lock} held by ${shownField(lock.who.split("@")[0]) || "unknown"} (${shownField(lock.operation)}) ${age}, lock ID ${shownField(lock.id) || "unknown"}`;
 }
 
 // The deploy job's 45-minute timeout plus 15 minutes for clock skew between the holder and the owner

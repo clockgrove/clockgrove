@@ -200,6 +200,14 @@ function syntaxObservation(source, location, match, rule) {
   return false;
 }
 
+/**
+ * Whether `text` holds a span of the high-signal secret patterns, the matcher `maskSecretValues`
+ * masks and `assertNoSecretValues` refuses. Callers that may print a value use it to withhold it.
+ */
+export function hasSecretShape(text) {
+  return typeof text === "string" && patterns.slice(0, 7).some((pattern) => pattern.test(text));
+}
+
 /** Secret-holding environment variable names; their values are the job's own secrets. */
 const secretNames = /TOKEN|SECRET|PASSWORD|PASSWD|API_KEY|PRIVATE_KEY|CREDENTIAL|DATABASE_URL/iu;
 
@@ -228,7 +236,7 @@ export function assertNoSecretValues(source, location = "configuration") {
     throw new Error(`${location}: secret-shaped value detected`);
   };
   // High-signal material is checked in every original byte, including source maps.
-  if (patterns.slice(0, 7).some((pattern) => pattern.test(source))) fail();
+  if (hasSecretShape(source)) fail();
   if (/\.map(?:\s|$)/u.test(location)) {
     let map;
     try {

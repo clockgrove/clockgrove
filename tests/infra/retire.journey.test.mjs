@@ -38,6 +38,8 @@ let otherWorldCommit;
 let foreignWorkflowCommit;
 let foreignWorkerCommit;
 let secretWorkflowCommit;
+let pastedWorkflowCommit;
+const pastedName = ["sk", "proj", "abcdefghijklmnopqrstuvwx"].join("-");
 // The world identity a commit's manifest holds; retire reads only its id.
 const manifestOf = (id) => JSON.stringify({ id, version: "1.0.0" });
 
@@ -105,6 +107,17 @@ beforeAll(async () => {
   );
   git("commit", "-qam", "a credential as a Workflow name");
   secretWorkflowCommit = git("rev-parse", "HEAD");
+  // A credential shaped as a resource name, built at run time, where a Workflow's name belongs.
+  git("reset", "-q", "--hard", oldCommit);
+  await writeFile(
+    wrangler,
+    (await readFile(wrangler, "utf8")).replace(
+      '"clockgrove-clockgrove-test-world--staging--agent-job"',
+      JSON.stringify(pastedName),
+    ),
+  );
+  git("commit", "-qam", "a resource-shaped credential as a Workflow name");
+  pastedWorkflowCommit = git("rev-parse", "HEAD");
   // Only the Wrangler Worker names another world's staging.
   git("reset", "-q", "--hard", oldCommit);
   await writeFile(
@@ -514,6 +527,17 @@ it("withholds a refused name that is not shaped as a resource name", async () =>
   );
   await expect(failure).rejects.not.toThrow(/Sk_Live|abcdefGHIJ/u);
   expect(world.requests).toBe(0);
+});
+
+it("withholds a refused name shaped as a resource name that holds a secret shape", async () => {
+  const world = fakeWorld();
+  const failure = retireWith(world, pastedWorkflowCommit, true);
+  await expect(failure).rejects.toThrow(
+    `commit ${pastedWorkflowCommit} names a value that is not a resource name (withheld) outside this world's staging prefix`,
+  );
+  await expect(failure).rejects.not.toThrow(pastedName);
+  expect(world.requests).toBe(0);
+  expect(world.changes).toEqual([]);
 });
 
 it("does not take a lifecycle or queue of a bucket's name as the bucket in state", async () => {

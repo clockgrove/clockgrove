@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { nameLimit, worldEnvironmentSchema } from "../../infra/environment-schema.ts";
+import { hasSecretShape } from "../../scripts/check-secrets.mjs";
 import {
   deployScope,
   scopeVars,
@@ -15,7 +16,7 @@ import {
 } from "../../scripts/ci/deployment-authority.mjs";
 import { root } from "../../scripts/ci/evidence.mjs";
 import { stateKeys } from "../../scripts/ci/state-store.mjs";
-import { commitNames } from "../../scripts/infra-retire.mjs";
+import { commitNames, shownName } from "../../scripts/infra-retire.mjs";
 import { main as infraState } from "../../scripts/infra-state.mjs";
 import {
   readWorld,
@@ -126,10 +127,22 @@ describe("world slug", () => {
   });
 });
 
+// A credential-shaped value the pack SDK's id shape and the resource-name shape both admit, built at
+// run time.
+const pasted = ["sk", "proj", "abcdefghijklmnopqrstuvwx"].join("-");
+
+describe("a name a message may print", () => {
+  it("withholds a secret-shaped value shaped as a resource name, and shows an ordinary name", () => {
+    expect(hasSecretShape(pasted)).toBe(true);
+    expect(shownName(pasted)).toBe("a value that is not a resource name (withheld)");
+    const runtime = "clockgrove-clockgrove-test-world--staging--runtime";
+    expect(hasSecretShape(runtime)).toBe(false);
+    expect(shownName(runtime)).toBe(runtime);
+  });
+});
+
 describe("a world's manifest metadata", () => {
   it("is screened before any message or report names it, and never quoted", async () => {
-    // A credential-shaped value the pack SDK's id shape admits, built at run time.
-    const pasted = ["sk", "proj", "abcdefghijklmnopqrstuvwx"].join("-");
     const dir = await mkdtemp(path.join(os.tmpdir(), "clockgrove-scope-"));
     temporaries.push(dir);
     await writeFile(path.join(dir, "CLOCKGROVE_COMMIT"), `${"0".repeat(40)}\n`);
@@ -393,5 +406,34 @@ describe("infra:state for one world", () => {
     // The other world's objects are as they were.
     for (const [key, body] of Object.entries(objects))
       if (key.startsWith("harbour-world/")) expect(bucket.held.get(key)?.body).toBe(body);
+  });
+
+  it("withholds a secret-shaped backup key and lock field from what it prints", async () => {
+    const keys = stateKeys(a.slug, "staging");
+    const ordinary = `${keys.backups}2026-12-01T00-00-00-000Z-routing-0123456789ab.tfstate`;
+    const bucket = fakeBucket({
+      [keys.state]: "{}",
+      [keys.lock]: JSON.stringify({
+        ID: pasted,
+        Who: "runner@host",
+        Created: "2026-12-01T00:00:00Z",
+      }),
+      [ordinary]: "{}",
+      [`${keys.backups}${pasted}.tfstate`]: "{}",
+    });
+    vi.stubGlobal("fetch", bucket.fetcher);
+    const run = (...args) =>
+      infraState([...args, "--world", a.directory], env, new Date("2026-12-02T00:00:00Z"));
+    const listed = await run("backups", "staging");
+    expect(listed.split("\n")).toEqual([
+      ordinary,
+      "a value that is not a backup key of this pair (withheld)",
+    ]);
+    const lock = await run("lock", "staging");
+    expect(lock).toMatch(/held by runner .*lock ID \(withheld\)$/u);
+    for (const printed of [listed, lock]) expect(printed).not.toContain(pasted);
+    await expect(run("restore", "staging", `${keys.backups}${pasted}x.tfstate`)).rejects.toThrow(
+      /^no backup a value that is not a backup key of this pair \(withheld\)$/u,
+    );
   });
 });

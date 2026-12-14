@@ -21,6 +21,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { hasSecretShape, maskSecretValues } from "./check-secrets.mjs";
 import { tofuDiagnostics, tofuLimits } from "./ci/deploy.mjs";
 import {
   deployScope,
@@ -105,10 +106,13 @@ export function commitNames(config, wrangler, mainTf, scope) {
   ].sort();
 }
 
-// A name a refusal may print: shaped as a resource name (lowercase words joined by hyphens, at most
-// 63 characters). Anything else, a credential pasted into a name field say, is withheld.
+// A name a message may print: shaped as a resource name (lowercase words joined by hyphens, at most
+// 63 characters) and free of every secret shape the repository's secret check detects
+// (scripts/check-secrets.mjs). Anything else, a credential pasted into a name field say, is withheld.
 export function shownName(name) {
-  return typeof name === "string" && /^(?=.{1,63}$)[a-z0-9]+(?:--?[a-z0-9]+)+$/u.test(name)
+  return typeof name === "string" &&
+    /^(?=.{1,63}$)[a-z0-9]+(?:--?[a-z0-9]+)+$/u.test(name) &&
+    !hasSecretShape(name)
     ? name
     : "a value that is not a resource name (withheld)";
 }
@@ -213,7 +217,7 @@ async function remainingNames(names, project, config, env, cloudflare, request) 
     ["Worker route to", `${zone}/workers/routes`, "script"],
   ])
     for (const item of await cloudflare.list(suffix, options))
-      if (wanted.has(item[field])) found.push(`${kind} ${item[field]}`);
+      if (wanted.has(item[field])) found.push(`${kind} ${shownName(item[field])}`);
   const response = await request(
     `https://console.neon.tech/api/v2/projects?search=${encodeURIComponent(project)}&limit=400`,
     {
@@ -228,7 +232,8 @@ async function remainingNames(names, project, config, env, cloudflare, request) 
   const { projects } = await response.json();
   assert(Array.isArray(projects) && projects.length < 400, "Neon project listing incomplete");
   for (const { name, id } of projects)
-    if (name === project) found.push(`Neon project ${name} (${id})`);
+    if (name === project)
+      found.push(`Neon project ${shownName(name)} (${maskSecretValues(String(id))})`);
   return [...new Set(found)].sort();
 }
 
@@ -455,9 +460,11 @@ export async function retire(target, commit, options = {}) {
         const foreign = named.filter((name) => !ownNames.has(name));
         assert(
           foreign.length === 0,
-          `the destroy plan would delete ${change.address} named ${foreign.join(", ")}, which commit ${commit} did not deploy; the state holds another deployment; refused`,
+          `the destroy plan would delete ${change.address} named ${foreign.map(shownName).join(", ")}, which commit ${commit} did not deploy; the state holds another deployment; refused`,
         );
-        destroyed.push(`${change.address}${named.length ? ` (${named.join(", ")})` : ""}`);
+        destroyed.push(
+          `${change.address}${named.length ? ` (${named.map(shownName).join(", ")})` : ""}`,
+        );
       }
       // This pair's state holds the commit's deployment: the plan deletes each of its buckets. An
       // empty or other state proves nothing of the Worker, Workflows and buckets deleted outside
@@ -474,7 +481,7 @@ export async function retire(target, commit, options = {}) {
       const unowned = buckets.filter((bucket) => !planned.has(bucket));
       assert(
         unowned.length === 0,
-        `the state of ${scope.world}/${target} holds no bucket ${unowned.join(", ")} of commit ${commit}; it did not deploy this world's ${target}; refused`,
+        `the state of ${scope.world}/${target} holds no bucket ${unowned.map(shownName).join(", ")} of commit ${commit}; it did not deploy this world's ${target}; refused`,
       );
       // Only now, with the state shown to hold the commit's deployment, are its resources read.
       // What steps 3 and 4 delete.
@@ -512,12 +519,14 @@ export async function retire(target, commit, options = {}) {
             cursor: true,
           })
         ).map(({ key }) => key);
-      log(`Worker: ${workerExists ? wrangler.name : `${wrangler.name} (already gone)`}`);
-      for (const { queue } of consumers) log(`Queue consumer: ${queue} -> ${wrangler.name}`);
-      for (const name of workflows) log(`Workflow: ${name}`);
+      const worker = shownName(wrangler.name);
+      log(`Worker: ${workerExists ? worker : `${worker} (already gone)`}`);
+      for (const { queue } of consumers) log(`Queue consumer: ${shownName(queue)} -> ${worker}`);
+      for (const name of workflows) log(`Workflow: ${shownName(name)}`);
       for (const [bucket, keys] of Object.entries(objects)) {
-        log(`bucket ${bucket}: ${keys.length} objects`);
-        for (const key of keys) log(`  object ${bucket}/${key}`);
+        log(`bucket ${shownName(bucket)}: ${keys.length} objects`);
+        // An object key is no resource name; only its secret-shaped spans are masked.
+        for (const key of keys) log(`  object ${shownName(bucket)}/${maskSecretValues(key)}`);
       }
       for (const address of destroyed) log(`OpenTofu destroys: ${address}`);
       if (!remove) {
@@ -528,7 +537,7 @@ export async function retire(target, commit, options = {}) {
       // Step 3: the Worker's Queue consumers, the Worker, then any of its Workflows Wrangler leaves.
       for (const { queue, queueId, consumerId } of consumers) {
         await cloudflare.delete(`${account}/queues/${queueId}/consumers/${consumerId}`);
-        log(`removed ${wrangler.name} from the consumers of Queue ${queue}`);
+        log(`removed ${worker} from the consumers of Queue ${shownName(queue)}`);
       }
       // Cloudflare's own delete, with the token the other steps use: `wrangler delete` asks
       // for more than the environment's token grants (code 10000) before it deletes anything.
@@ -536,12 +545,12 @@ export async function retire(target, commit, options = {}) {
         await cloudflare.delete(
           `${account}/workers/scripts/${encodeURIComponent(wrangler.name)}?force=true`,
         );
-        log(`deleted Worker ${wrangler.name}`);
+        log(`deleted Worker ${worker}`);
       }
       for (const { name } of await cloudflare.list(`${account}/workflows`))
         if (workflowNames.has(name)) {
           await cloudflare.delete(`${account}/workflows/${encodeURIComponent(name)}`);
-          log(`deleted Workflow ${name}`);
+          log(`deleted Workflow ${shownName(name)}`);
         }
 
       // Step 4: empty the buckets, then destroy exactly the reviewed plan.
@@ -558,7 +567,7 @@ export async function retire(target, commit, options = {}) {
           for (const key of keys) {
             assert(
               !deleted.has(key),
-              `R2 object ${bucket}/${key} is still listed after its delete`,
+              `R2 object ${shownName(bucket)}/${maskSecretValues(key)} is still listed after its delete`,
             );
             await cloudflare.delete(
               `${account}/r2/buckets/${bucket}/objects/${key.split("/").map(encodeURIComponent).join("/")}`,
@@ -566,7 +575,7 @@ export async function retire(target, commit, options = {}) {
             deleted.add(key);
           }
         }
-        log(`emptied bucket ${bucket} (${deleted.size} objects)`);
+        log(`emptied bucket ${shownName(bucket)} (${deleted.size} objects)`);
       }
       await tofu("OpenTofu destroy apply", ["apply", "-input=false", "-json", plan]);
     });
@@ -583,7 +592,7 @@ export async function retire(target, commit, options = {}) {
     );
     assert(left.length === 0, `still present after the retire: ${left.join(", ")}`);
     log(
-      `retired ${target} from ${commit}: no name from it remains but the metrics dataset ${old.resources.analytics}`,
+      `retired ${target} from ${commit}: no name from it remains but the metrics dataset ${shownName(old.resources.analytics)}`,
     );
   } finally {
     // Saved plans hold sensitive values.
