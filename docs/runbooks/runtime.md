@@ -28,7 +28,8 @@ deploy writes it to the Worker.
 | `shared-key` | A game backend minting HS256 tokens. The key is in the secret `TRUSTED_ISSUER_KEYS`, a JSON object from issuer to a base64url key of at least 32 bytes. Deploy stops when a `shared-key` issuer has no key. |
 | `test` | The built-in test issuer, keys inline. Honored only when `PROVIDER_ENVIRONMENT` is `local` or `ci`. |
 
-With no issuer configured, or any entry invalid, the world refuses every request.
+With no issuer configured, any entry invalid, or invalid identity configuration (logged as
+`identity_configuration_unavailable`), the world refuses every request.
 
 **What a token must carry.** `iss` naming a configured issuer, `aud` equal to its `audience`, `sub`,
 and `exp` in the future (no clock tolerance). It must be signed (`alg: none` is refused) and at most
@@ -679,7 +680,7 @@ indexes it; Logpush exports it in `workers_trace_events` `Logs`. Tests use `InMe
 `PROVIDER_ENVIRONMENT` (`local`, `ci`, `development`, `staging`, otherwise `unconfigured`).
 
 Records contain `{ schemaVersion, level, event, timestamp, codeVersion, environment }` and only these
-known fields:
+fields:
 
 - **IDs:** `tenantId`, `worldId`, `timelineId`, `spaceId`, `partitionId`, `correlationId`,
   `requestId`, `commandId`, `runId`, `transportMessageId` (the Queue's), `messageId` (a dispatch ID).
@@ -696,9 +697,9 @@ known fields:
 - **Envelope:** `channel`, `attempt`, `trigger` (`hint` or `cron`), `disposition`.
 - **Verification:** `integrityCheck`.
 - **Adapter call:** `port` (`model`, `tool`, `mcp`), `step`, `runId`, `outcome`.
-- **`error`:** a server failure's class name and redacted, capped message and stack.
+- **`error`:** class name, message and stack, redacted and capped.
 
-The event set is closed. `schemaVersion` is 6 (`RUNTIME_LOG_SCHEMA_VERSION`) and increases whenever
+The event set is closed. `schemaVersion` is 7 (`RUNTIME_LOG_SCHEMA_VERSION`) and increases whenever
 an event or field is added, removed or changes meaning. Filter by `correlationId` or `commandId` to
 follow one request.
 
@@ -726,8 +727,8 @@ follow one request.
 | `partition_snapshot_failed` | snapshot sweep, per other partition failure | scope, `partitionId`, failure class, `disposition: retried-by-cron` |
 | `capability_adapter_called` | testkit's `runBoundedCapabilityFixture` and `ScriptedMcpTransport`, when given a logger | `runId`, `port`, `step`, `outcome` |
 
-- One answered record per request on the six runtime routes; one record per failure, logged by the
-  component that catches the cause.
+- One answered record per request on the six runtime routes; one per failure, from the component
+  that catches its cause.
 - Never pass payloads, bodies, headers, credentials, connection strings, display names or caller
   text; `runtimeLogRecord` copies only named fields. Error text drops URLs, bearer tokens and
   `password=`/`secret=`/`token=`/`key=` values, capped at 1024 (message) and 4096 (stack) characters.
