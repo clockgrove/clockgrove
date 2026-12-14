@@ -117,9 +117,29 @@ it("authors an applied preview through the public SDK with scoped authority and 
     const request = {
       version: 1 as const,
       ...scope,
-      applicationRunId: decodeOpaqueId("product-authoring", "RunId"),
+      applicationRunId: decodeOpaqueId("p".repeat(163), "RunId"),
       changeset: encodeCanonicalNode(changeset),
     };
+    for (const applicationRunId of ["product/run", "p".repeat(164)]) {
+      const invalid = await client.interact(
+        { credential, scope },
+        "/v1/runtime/authoring-workflow/start",
+        { ...request, applicationRunId },
+      );
+      expect({ status: invalid.status, body: invalid.body }).toEqual({
+        status: 400,
+        body: { error: "invalid_inspection_request" },
+      });
+      const absent = await client.interact(
+        { credential, scope },
+        "/v1/runtime/authoring-workflow",
+        { version: 1, applicationRunId },
+      );
+      expect({ status: absent.status, body: absent.body }).toEqual({
+        status: 500,
+        body: { error: "inspection_failed" },
+      });
+    }
     const [preview, overlappingRetry] = await Promise.all([
       client.startAuthoringWorkflow(credential, request, signal),
       client.startAuthoringWorkflow(credential, request, signal),

@@ -2,6 +2,7 @@ import {
   AuthorizationRefusedError,
   canonicalBytes,
   decodeCanonicalNode,
+  decodeForkRequest,
   type WorldAuthorizationPort,
 } from "@clockgrove/application";
 import {
@@ -28,6 +29,14 @@ export async function startAuthoringWorkflow(
   author: TrustedExecutionContext,
 ): Promise<AuthoringWorkflowView> {
   assertWorldCommandContext(author, input, "runtime:world-author");
+  // Workflow revisions persist as PostgreSQL bigint; reserve its full positive range.
+  decodeForkRequest({
+    version: 1,
+    tenantId: input.tenantId,
+    worldId: input.worldId,
+    parentTimelineId: input.timelineId,
+    forkRequestId: `${input.applicationRunId}:9223372036854775807:preview_creating`,
+  });
   let changeset: unknown;
   try {
     changeset = decodeCanonicalNode(input.changeset as never);

@@ -141,7 +141,9 @@ This read does not resume or mutate workflows. It uses the caller's PostgreSQL a
 The server supplies time and storage authority, validates against current installed
 resources and heads, then runs the existing native owner to `preview_ready` after
 committed branch application. The live timeline is unchanged. The response is the
-existing workflow view, including committed preview receipt IDs.
+existing workflow view, including committed preview receipt IDs. Before registration,
+the run ID must yield a valid fork identity with room for a PostgreSQL bigint revision;
+invalid identities are refused. Opaque workflow read IDs remain unrestricted.
 
 This operation stops before comparison, which retains its separate inspection
 requirements. It accepts no authority decision, human event, compiler input or
