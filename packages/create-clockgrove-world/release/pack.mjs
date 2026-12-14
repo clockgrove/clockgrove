@@ -118,7 +118,7 @@ try {
           if (!source.includes(strict)) throw new Error("Assetgrove pack-loading dispatch changed");
           source = source.replace(
             strict,
-            '(spec.reportsPacks || spec.name === "look sample" || (spec.name === "bible" && args.action === "preview")) && { tolerantPacks: true }',
+            '(spec.reportsPacks || spec.name === "extensions add" || spec.name === "look sample" || (spec.name === "bible" && args.action === "preview")) && { tolerantPacks: true }',
           );
         }
         auditRuntimeImports(source, file, runtimeImports, runtimeFiles);

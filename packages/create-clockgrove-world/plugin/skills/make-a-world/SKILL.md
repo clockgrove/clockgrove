@@ -118,7 +118,15 @@ the current small improvement, then require a published repository before the fi
    listing date. Say what a key buys (the requested artwork or sound), what stays free (playing,
    notes, local look measurements and the graybox), and that no spending happens without a
    forecast the person approves, which becomes that step's limit. Do not ask for the key yet.
-2. **World budget.** Write the world's actual next asset specs. Run each command's `--dry-run
+2. **World budget.** Write the world's actual next asset specs. If `doctor` reports search
+   already enabled in developer settings but unavailable in this world, restore only its local
+   dependency first: read the pinned version from `node_modules/@clockgrove/assetgrove/package.json`
+   and run `npm install --ignore-scripts --save-dev @clockgrove/assetgrove-search@<version>`
+   from the world root (both packages are 0.3.10 in this release). Commit the manifest and lockfile.
+   This restores an existing setting, never changes settings, downloads a model, or spends.
+   Do not run search setup or `extensions add` early: the combined settings confirmation stays
+   at step 4. Estimates remain strict about any enabled pack that still cannot load.
+   Run each command's `--dry-run
    --json` or `assetgrove estimate <command> --args <json> --json` without a key; sum those
    `forecastUsd` values and round up to whole USD. Suggest that amount and explain the arithmetic
    in terms of their next steps, never a generic allowance. Set `.assetgrove/profile.json`'s

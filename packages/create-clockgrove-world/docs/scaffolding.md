@@ -15,7 +15,15 @@ source revision and tarball SHA-256. Scripts resolve the pinned dependency local
 using Clockgrove from PATH. Assetgrove initialization is invoked from the scaffolder's own exact dependency.
 Its official CLI runner executes offline doctor, checks readiness, then runs init in one isolated
 subprocess, loading the command graph once while retaining the sanitized Git environment. A failed
-doctor stops before init. Initialization uses the official tolerant pack context only after this gate, so developer settings naming an optional pack installed in another world cannot block a new free world. Missing optional packs stay visible in doctor output; settings are never rewritten. The ordinary Assetgrove CLI retains every command and exit code. The world also
+doctor stops before init. Initialization uses the official tolerant pack context only after this gate, so developer settings naming an optional pack installed in another world cannot block a new free world. Missing optional packs stay visible in doctor output; settings are never rewritten.
+Before forecasting in a second world, the skill restores an already-enabled missing search pack
+with `npm install --ignore-scripts --save-dev @clockgrove/assetgrove-search@<version>`, using
+the world's pinned Assetgrove version (0.3.10 for both packages in this release), and commits its
+dependency files. This changes no developer settings and runs no setup or model download.
+Estimates keep strict pack loading. The packaged `extensions add` dispatch tolerates missing
+packs so the official installer remains reachable; its settings confirmation is unchanged.
+The combined search/caps/provider-limit confirmation and model setup remain after publication,
+before the key and the first paid forecast. The ordinary Assetgrove CLI retains every command and exit code. The world also
 installs that exact version from its vendored `assetgrove-<version>.tgz`, including bundled runtime
 dependencies, so the key recipe's local server binary exists without a registry lookup.
 The scaffold creates that archive from its already installed exact Assetgrove runtime with
