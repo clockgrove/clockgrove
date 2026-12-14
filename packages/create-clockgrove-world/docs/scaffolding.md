@@ -46,7 +46,9 @@ checks the generated repository independently, and commits a PNG to assert actua
 The release bundles the official pinned Assetgrove CLI with esbuild and retains its skills, policy
 files and emitted dependency licence notices. Module-relative asset URLs keep their original
 package locations after bundling. This avoids distributing thousands of unused SDK source files;
-initialization still executes Assetgrove's own CLI. Playwright remains its original distribution.
+initialization still executes Assetgrove's own CLI. Its command graph stays gzip-compressed in the
+package and loads through a temporary hook scoped to that module URL, retaining all original exports.
+Playwright remains its original distribution.
 
 ## Private publishing
 

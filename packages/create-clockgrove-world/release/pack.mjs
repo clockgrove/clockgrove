@@ -15,6 +15,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { gzipSync } from "node:zlib";
 import { build } from "esbuild";
 
 const directory = path.resolve(import.meta.dirname, "..");
@@ -287,6 +288,30 @@ try {
     },
     plugins: [moduleUrls],
   });
+  const mainBundle = path.join(assetTarget, "dist/cli/main.js");
+  await writeFile(`${mainBundle}.gz`, gzipSync(await readFile(mainBundle)));
+  const mainExports = Object.values(bundled.metafile.outputs).flatMap((output) => output.exports);
+  await writeFile(
+    mainBundle,
+    `import { readFileSync } from "node:fs";
+import { registerHooks } from "node:module";
+import { gunzipSync } from "node:zlib";
+const source = new URL("./main.js.gz", import.meta.url);
+const hook = registerHooks({
+  load(url, context, nextLoad) {
+    if (url !== source.href) return nextLoad(url, context);
+    return { format: "module", source: gunzipSync(readFileSync(source)).toString("utf8"), shortCircuit: true };
+  },
+});
+let loaded;
+try {
+  loaded = await import(source.href);
+} finally {
+  hook.deregister();
+}
+${mainExports.map((name, index) => `const exported${index} = loaded[${JSON.stringify(name)}]; export { exported${index} as ${JSON.stringify(name)} };`).join("\n")}
+`,
+  );
   await writeFile(
     path.join(assetTarget, "dist/cli.js"),
     'import { main } from "./cli/main.js"; process.exitCode = await main(process.argv.slice(2));\n',
