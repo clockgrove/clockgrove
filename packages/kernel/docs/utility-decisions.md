@@ -2,7 +2,7 @@
 
 ## Policy
 
-Optional `policy.utility` requires `wellbeing` ([contract](../../domain/docs/utility.md)).
+Optional `policy.utility` requires `wellbeing` ([domain contract](../../domain/docs/utility.md)).
 
 | Field | Value |
 | --- | --- |
@@ -29,11 +29,11 @@ settled before calling. Neither state nor hashed, its entries use scripted field
 `attributedTo`, sorted by unique `ref` (prefix `learned:`), at most
 64 per actor. [Belief update](beliefs.md) builds it.
 
-**Effective entries.** Per `actorId`, retain 64 highest-`value` scripted/learned entries with
-`effectiveAt <= decisionTime`; ties: lower `ref`.
+**Effective entries.** For each actor at `decisionTime`, keep the highest 64 effective
+(`effectiveAt <= decisionTime`) scripted/learned entries by `value`, then lower `ref`.
 
-**Attribution.** Only scripted beliefs permit another needs-actor `attributedTo`;
-memories/self-attribution/non-ids refuse. Evidence excludes actors dying before `effectiveAt`
+**Attribution.** Only scripted beliefs may name another needs actor as `attributedTo`;
+self-attribution/non-ids refuse. Evidence counts unless that actor died before `effectiveAt`
 (equality counts); without lifecycle nobody dies.
 
 ## Candidates, features and score
@@ -42,7 +42,7 @@ memories/self-attribution/non-ids refuse. Evidence excludes actors dying before 
 `seek-water@1`, `seek-shelter@1`; scorer `clockgrove.routine-utility@1`): `stay`, then active
 food, water and shelter targets in ObjectId order.
 With `repertoire`, comfortable actors draw weighted rest/groom/play/investigate/den trips;
-discomfort/reflexes win. Dispatch draws choice then timing, normalizing by +2147483648.
+discomfort/reflexes take priority. Dispatch draws choice then timing, normalizing by +2147483648.
 Choice modulo eligible weights wins at `bestSeek+1`; deadline is duration plus timing modulo
 `(timingJitterMs+1)` (needs: interval). Overflow: `precondition-failed` at `schedules[i].dueAt`.
 Rest/groom/play stop walks.
@@ -51,7 +51,7 @@ Destinations rank Personality favourites minus aversions, then capped belief con
 Return ties use ObjectId; investigate/leave draws. Sight or effective cognition is required;
 candidates record `perceived`, `remembered`, `expectation`, evidence refs.
 Scoring caches destination plans; trial/material calls remain independent.
-Routine arrivals never eat; counterfactuals restore captured streams.
+Routine arrivals never eat. Counterfactuals restore captured streams.
 
 `utility.familySafety` uses canonical lifecycle stages/parent links for living dependents and
 active living parents in the same space/frame. Positions at decision time trigger rendezvous
@@ -59,17 +59,14 @@ when a parent exceeds `maxParentDistance`, or rain reaches `rainIntensityAtLeast
 lacks effective intrinsic/occupied-shelter protection. Rain protection needs no living parent;
 occupancy follows needs integration.
 Safety overrides needs/reflexes/discretionary routines with `return-den` to the shared refuge,
-resting at its exact anchor. Safety and discretionary returns complete only there while
+resting only at its exact anchor. Safety and discretionary returns complete only there while
 suitable, even after separation clears; arrival occupies refuge. Other returns/`seek-shelter`
 complete under target cover. The refuge must be active, stationary, protective, reachable and in
 the same space/frame; otherwise retain the original selection.
-Overrides preserve choice/timing draws; recheck after normal interval plus timing jitter.
-No state/schedule-kind/action-vocabulary changes.
+Overrides preserve choice/timing draws and recheck after normal interval plus jitter.
+No added state/schedules/actions.
 
-Comfortable residents otherwise choosing `stay` investigate remembered confrontation `residentTo`
-places (active, non-actor, shelterless, same frame), returning if displaced.
-Needs/reflexes/repertoire/family-safety win. Rank by latest effective memory time, then ref;
-traces cite memory. Existing bounded cognition/movement; no new job/record.
+[Confrontation returns](../../simulator/docs/in-page-host.md#confrontation-returns).
 
 Features (bigints):
 
@@ -88,7 +85,7 @@ Features (bigints):
 `utilityFeatureBand(name, value)` returns basis-point quarters (0–3) or `yes`/`no` flags;
 milliseconds stay unbanded.
 
-Floor-divided scores: `stay`=0; seeks:
+Score (floor division): `stay` is 0. A seek scores
 `need*U/10000 + expectation*expectationWeight + personalityPreference - personalityAversion - travelMs*travelWeight*10000/decisionIntervalMs`,
 where `need` is:
 
@@ -96,9 +93,9 @@ where `need` is:
 - water: `thirst*thirstWeight`;
 - shelter: `(wetness+rain)*protection*shelterWeight/10000`.
 
-Base policy supplies `hungerWeight`/`shelterWeight`.
+Base policy supplies `hungerWeight` and `shelterWeight`.
 Personality traces `preferences`/`aversions`: matching target IDs contribute 10000, otherwise 0.
-Without Personality, omit both inputs (0).
+Without Personality, omit both inputs; they contribute 0.
 
 First applicable exclusion: `outside-current-space-or-frame`,
 `not-perceived` (out of range and no effective entry), `believed-unavailable` (unseen food whose
@@ -110,7 +107,8 @@ rule-based chooser uses the same threshold. Ties use `actionKey`. `seek-water` r
 
 ### Unseen food
 
-Judgement requires `learnedCognition.assumedFreshness` and `contradicted` (learning belief policy). `unseenFoodJudgement` admits only unperceived `seek-food` targets sharing actor space/frame.
+Judgement requires `learnedCognition.assumedFreshness` and `contradicted` (the world's belief policy
+learns). `unseenFoodJudgement` admits only unperceived `seek-food` targets sharing actor space/frame.
 
 - **Believed**: an effective entry of kind `belief` (scripted or learned) names the target.
   `freshness` and `need` use `assumedFreshness`. Omit `unavailable`: quantity is unknown.
@@ -132,19 +130,19 @@ Judgement requires `learnedCognition.assumedFreshness` and `contradicted` (learn
 
 ## Planning requests
 
-Choice order: reflex, utility, then planning requests for declared ambiguity/novelty.
-With `policy.utility.ambiguity` ([contract](../../domain/docs/utility.md#ambiguity-declaration)),
+Choice order: reflex, utility scoring, then planning requests for declared ambiguity/novelty.
+With `policy.utility.ambiguity` ([domain contract](../../domain/docs/utility.md#ambiguity-declaration)),
 check every dispatched `utility`-tier decision after finalizing its trace; never check `reflex`.
 Record the first matching condition in kind order.
 
-Only declaration version 2 is admitted:
+Declaration version 2, the only one admitted:
 
 - `score-margin`: requires at least two eligible candidates; selection-ordered top-two gap
   `<= best * maxMarginBp / 10000` (bigint division). `maxMarginBp: 0` requires ties.
 - `unperceived-target`: selected seek target has `perceived`, `remembered`, `expectation` all 0.
   Remembered/believed targets outside view are not novel.
 
-Emit `planning-request` immediately after `routine`:
+Emit a `planning-request` draft immediately after the `routine` draft:
 
 `{schemaVersion: 1, requestId, status: "recorded", objectId, simulationTime, commandId,
 policyVersion, ambiguityVersion, condition, candidates, fallbackAction}`
@@ -157,7 +155,7 @@ policyVersion, ambiguityVersion, condition, candidates, fallbackAction}`
 - `candidates` are the trace's eligible candidates in order, with features and scores;
   `fallbackAction` is the trace's `selectedAction`.
 
-Requests change no event/schedule/state: fallback is selected, journaled and planned.
+Requests change no event/schedule/state: fallback is already selected, journaled and planned.
 Live steps/fast-forward record identical requests; undeclared ambiguity produces none.
 `WorldKernelResult.decisionDrafts` retains `DecisionDraft<DecisionTrace>`; readers select by `kind`.
 
@@ -186,8 +184,8 @@ Arrival effects, in order:
    holder, kind, quantity, consumerId: actor}`, then `needs.relieved` with `value = max(0, current -
    q*reliefPerUnit)`. Neither when `q` is 0.
 
-Arrival events name the decision plan (`plan:<objectId>@<time>`), or movement id for
-`world.advance` non-decision completions. Decision movement IDs use `movementIdFor` of the
+Arrival events name the decision plan (`plan:<objectId>@<time>`), or the movement id when
+`world.advance` completes non-decision movement. Decision movement IDs use `movementIdFor` of the
 actor's decision dispatched at movement start. Integrate actors before location changes;
 relieved needs re-arm threshold crossings.
 
@@ -203,7 +201,7 @@ both events above.
 
 ## Material decisions
 
-Score, trace and reschedule every decision; material decisions change actions or emit plan events.
+Score, trace and reschedule every decision. Material decisions change actions or emit plan events.
 Repeated plans emit no selection events; lifecycle checkpoints may integrate water.
 
 - Integration is split-independent, so material events and final state do not change; only

@@ -220,3 +220,11 @@ private cognition and is omitted from physical hashes and public scene projectio
 cites the resolved event, which records that same text and outcome. Event replay and re-execution
 of accepted inputs reproduce placement and memory. These commands are local simulator capabilities;
 they grant no hosted runtime permission.
+
+### Confrontation returns
+
+Comfortable residents otherwise choosing `stay` investigate remembered confrontation `residentTo`
+places (active, non-actor, shelterless, same frame), returning if displaced.
+Needs, reflexes, repertoire and family safety take priority; active confrontations suppress these
+remembered returns. Destinations rank by latest effective memory time, then ref; traces cite
+memory. This uses existing bounded cognition and movement, with no new job or record.
