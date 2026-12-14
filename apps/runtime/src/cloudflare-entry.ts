@@ -1989,7 +1989,6 @@ function defaultRuntimeComposition(
   let identityLinks: IdentityLinkResolver | undefined;
   let identityLinking: IdentityLinkPort | undefined;
   try {
-    assertReaderConnection(env.HYPERDRIVE?.connectionString, "clockgrove_runtime");
     for (const [connection, role] of [
       [env.MANAGEMENT_DATABASE_URL, "clockgrove_management_reader"],
       [env.WORLD_AUTHORIZATION_DATABASE_URL, "clockgrove_world_reader"],
@@ -2006,8 +2005,7 @@ function defaultRuntimeComposition(
       worldStorage.searchParams.get("host") !== managementStorage.searchParams.get("host")
     )
       throw new Error("mismatched authority storage");
-    if (new URL(env.HYPERDRIVE!.connectionString).pathname !== managementStorage.pathname)
-      throw new Error("mismatched canonical database");
+    assertCanonicalConnection(env.HYPERDRIVE?.connectionString, managementStorage);
     if (!["local", "ci"].includes(env.PROVIDER_ENVIRONMENT!)) {
       for (const connection of [managementStorage, worldStorage])
         if (
@@ -2030,6 +2028,32 @@ function defaultRuntimeComposition(
     consumers: worldReactionConsumers(env),
     ...(identityLinks === undefined ? {} : { identityLinks, identityLinking }),
   };
+}
+
+/**
+ * The canonical connection: a direct PostgreSQL URL as `clockgrove_runtime` on the authority's
+ * database, or a deployed Hyperdrive binding. workerd's Hyperdrive binding never shows the origin's
+ * credentials: its role, password and database are independent random placeholders behind a
+ * `<id>.hyperdrive.local` host, so only its shape is checked; its origin is the deploy's Hyperdrive
+ * configuration, and the direct authority connections are still checked in full.
+ */
+function assertCanonicalConnection(connection: string | undefined, authority: URL): void {
+  const url = new URL(connection ?? "");
+  if (url.hostname.endsWith(".hyperdrive.local")) {
+    if (
+      !["postgres:", "postgresql:"].includes(url.protocol) ||
+      !/^[a-z0-9-]+\.hyperdrive\.local$/.test(url.hostname) ||
+      url.username === "" ||
+      url.pathname.length < 2 ||
+      url.hash !== "" ||
+      [...url.searchParams].length !== 1 ||
+      url.searchParams.get("sslmode") !== "disable"
+    )
+      throw new Error("invalid Hyperdrive binding");
+    return;
+  }
+  assertReaderConnection(connection, "clockgrove_runtime");
+  if (url.pathname !== authority.pathname) throw new Error("mismatched canonical database");
 }
 
 function assertReaderConnection(

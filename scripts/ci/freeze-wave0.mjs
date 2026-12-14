@@ -150,26 +150,32 @@ async function freeze([qualificationFile, deploymentFile, stagingRun, acceptance
     "expected a passing main Qualification job for this candidate",
   );
   const stagingUrl = wave0StagingUrl(staged, stagedJobs, stagedArtifacts, candidate);
-  const bytes = `${JSON.stringify(
-    {
-      wave: 0,
-      candidate,
-      qualification: { run: qualified.html_url, attempt: execution.runAttempt },
-      staging: { run: stagingUrl, deployments: deployment.deployments },
-      exitChecklist: wave0Dispositions(qualification, stagingUrl, acceptance),
-    },
-    null,
-    2,
-  )}\n`;
+  const { file, checksum } = await writeWave0Manifest(output, {
+    wave: 0,
+    candidate,
+    qualification: { run: qualified.html_url, attempt: execution.runAttempt },
+    staging: { run: stagingUrl, deployments: deployment.deployments },
+    exitChecklist: wave0Dispositions(qualification, stagingUrl, acceptance),
+  });
+  console.log(`Wave 0 manifest: ${file} (${checksum})`);
+}
+
+/**
+ * Writes `wave0-manifest.json` and its `sha256sum --check` sidecar into `output`, refusing to
+ * overwrite either. Returns the manifest path and its `sha256:` digest.
+ */
+export async function writeWave0Manifest(output, manifest) {
+  const bytes = `${JSON.stringify(manifest, null, 2)}\n`;
   assertNoSecretValues(bytes, "frozen Wave 0 manifest");
   const name = "wave0-manifest.json";
   const checksum = digest(bytes);
+  const file = path.join(output, name);
   await mkdir(output, { recursive: true });
-  await writeFile(path.join(output, name), bytes, { flag: "wx" });
+  await writeFile(file, bytes, { flag: "wx" });
   await writeFile(path.join(output, `${name}.sha256`), `${checksum.slice(7)}  ${name}\n`, {
     flag: "wx",
   });
-  console.log(`Wave 0 manifest: ${path.join(output, name)} (${checksum})`);
+  return { file, checksum };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url))

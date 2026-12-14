@@ -2,8 +2,12 @@
 // with no pending change; `local` and `ci` own nothing. A hosted environment is also probed through
 // its deployed HTTPS origin. One with a test owner (`authentication.testOwner`) is reached through
 // the client SDK with a short-lived token of its test issuer, which `TRUSTED_ISSUER_KEYS` signs,
-// and as that owner replays a consumed Queue message to show a duplicate delivery adds no effect.
+// and as that owner replays a consumed Queue message to show a duplicate delivery adds no effect,
+// counted in the environment's canonical database. A missed delivery is made in the environment's canonical database, as its owner: the message's
+// post-commit claim is refused until the deployed cron reconciles it, and its effects are counted.
+
 import { readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
@@ -14,11 +18,19 @@ import {
   mintTestOwnerToken,
 } from "../../apps/runtime/local/hosted-fixture.ts";
 import { ownerJourney } from "../../apps/runtime/test/owner-journey.ts";
-import { duplicateQueueDelivery } from "../../apps/runtime/test/queue-delivery.ts";
+import {
+  duplicateQueueDelivery,
+  missedQueueDelivery,
+} from "../../apps/runtime/test/queue-delivery.ts";
 import { advanceCommand } from "../../apps/runtime/test/world-fixture.ts";
 import { root } from "../../scripts/ci/evidence.mjs";
-import { withEnvironmentPlans, zeroResource } from "../../scripts/infra-plan.mjs";
+import {
+  withEnvironmentDatabase,
+  withEnvironmentPlans,
+  zeroResource,
+} from "../../scripts/infra-plan.mjs";
 
+const { Client } = createRequire(path.join(root, "apps/runtime/package.json"))("pg");
 const target = process.env.CLOCKGROVE_CLOUD_ENVIRONMENT;
 if (!target) throw new Error("run the cloud suite with pnpm test:cloud [environment]");
 const config = JSON.parse(
@@ -74,28 +86,74 @@ describe.runIf(!zeroResource(target))(`deployed ${target} runtime`, () => {
     120_000,
   );
 
+  const asOwner = async (lifetimeSeconds) => {
+    const { issuer, keys } = ownerIssuer();
+    const { token } = await mintTestOwnerToken(issuer, testOwner.subject, keys, lifetimeSeconds);
+    const { birth } = await localWorldBirth(await localWorldSource(FIXTURE_PACK));
+    return {
+      request: async (pathname, body) => {
+        const response = await fetch(new URL(pathname, origin), {
+          method: "POST",
+          headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+          body: JSON.stringify(body),
+          signal: AbortSignal.timeout(30_000),
+        });
+        return { status: response.status, body: await response.json() };
+      },
+      scope: await fixtureWorldScope(),
+      advance: (id, through) => advanceCommand({ birth }, id, through, null),
+    };
+  };
+
+  // Runs `operation` with SQL as the environment's canonical database owner. Never prints the
+  // connection or its parameters.
+  const asDatabaseOwner = (operation) =>
+    withEnvironmentDatabase(target, async (connectionString) => {
+      const client = new Client({ connectionString });
+      client.on("error", () => {});
+      await client.connect();
+      try {
+        return await operation(async (text) => {
+          const results = await client.query(text);
+          const last = Array.isArray(results) ? results.at(-1) : results;
+          const row = last?.rows?.[0];
+          return row === undefined ? "" : String(Object.values(row)[0]);
+        });
+      } finally {
+        await client.end().catch(() => {});
+      }
+    });
+
+  it.runIf(testOwner !== undefined)(
+    "a missed Queue delivery is reconciled by the cron and leaves each effect exactly once",
+    async () => {
+      const owner = await asOwner(900);
+      await asDatabaseOwner((sql) =>
+        missedQueueDelivery({
+          ...owner,
+          commandId: `queue-missed-${Date.now()}`,
+          // The world-reactions cron runs every five minutes.
+          deadlineMs: 420_000,
+          sql,
+        }),
+      );
+    },
+    900_000,
+  );
+
   it.runIf(testOwner !== undefined)(
     "a duplicate Queue delivery adds no effect, and the committed message is consumed",
     async () => {
-      const { issuer, keys } = ownerIssuer();
-      const { token } = await mintTestOwnerToken(issuer, testOwner.subject, keys, 300);
-      const { birth } = await localWorldBirth(await localWorldSource(FIXTURE_PACK));
-      await duplicateQueueDelivery({
-        request: async (pathname, body) => {
-          const response = await fetch(new URL(pathname, origin), {
-            method: "POST",
-            headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-            body: JSON.stringify(body),
-            signal: AbortSignal.timeout(30_000),
-          });
-          return { status: response.status, body: await response.json() };
-        },
-        scope: await fixtureWorldScope(),
-        advance: (id, through) => advanceCommand({ birth }, id, through, null),
-        commandId: `queue-duplicate-${Date.now()}`,
-        deadlineMs: 120_000,
-        settle: () => new Promise((resolve) => setTimeout(resolve, 15_000)),
-      });
+      const owner = await asOwner(300);
+      await asDatabaseOwner((sql) =>
+        duplicateQueueDelivery({
+          ...owner,
+          commandId: `queue-duplicate-${Date.now()}`,
+          deadlineMs: 120_000,
+          settle: () => new Promise((resolve) => setTimeout(resolve, 15_000)),
+          sql,
+        }),
+      );
     },
     240_000,
   );

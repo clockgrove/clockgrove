@@ -3,6 +3,7 @@
 // merges into, and deadlines settle termination-resistant descendants; the license check reads SPDX
 // expressions, npm's legacy licenses array and exact-version verified records.
 import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import os from "node:os";
@@ -23,7 +24,11 @@ import {
   runArguments,
   validateEvidence,
 } from "../../scripts/ci/evidence.mjs";
-import { wave0Dispositions, wave0StagingUrl } from "../../scripts/ci/freeze-wave0.mjs";
+import {
+  wave0Dispositions,
+  wave0StagingUrl,
+  writeWave0Manifest,
+} from "../../scripts/ci/freeze-wave0.mjs";
 import {
   installedNativeTools,
   validateNativeRecoveryProof,
@@ -948,6 +953,24 @@ it("freezes all 17 Wave 0 dispositions only with passing staging and candidate e
     "Missing passing evidence for check",
   );
 });
+
+it("writes the Wave 0 manifest once with a sha256sum-readable digest", () =>
+  inTemporary("wave0-manifest-", async (directory) => {
+    const manifest = { wave: 0, candidate: { commit: "c".repeat(40) }, exitChecklist: [] };
+    const { file, checksum } = await writeWave0Manifest(directory, manifest);
+    expect(file).toBe(path.join(directory, "wave0-manifest.json"));
+    const bytes = await readFile(file);
+    expect(JSON.parse(bytes.toString("utf8"))).toEqual(manifest);
+    const hex = createHash("sha256").update(bytes).digest("hex");
+    expect(checksum).toBe(`sha256:${hex}`);
+    expect(await readFile(path.join(directory, "wave0-manifest.json.sha256"), "utf8")).toBe(
+      `${hex}  wave0-manifest.json\n`,
+    );
+    await expect(writeWave0Manifest(directory, { ...manifest, wave: 1 })).rejects.toMatchObject({
+      code: "EEXIST",
+    });
+    expect((await readFile(file)).equals(bytes)).toBe(true);
+  }));
 
 // Word budgets (scripts/doc-word-budgets.json): each listed doc stays within its `wc -w` count.
 // `pnpm check` runs the same check first (scripts/check-doc-budgets.mjs).

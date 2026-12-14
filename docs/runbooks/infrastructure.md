@@ -83,7 +83,7 @@ Each `infra/environments/<environment>.json` holds resource names, domains, `clo
 - `local` and `ci` plan offline without credentials and must be empty.
 - `development` and `staging` need `CLOUDFLARE_API_TOKEN`, `NEON_API_KEY`, routing metadata and the [state settings](#opentofu-state).
 
-`pnpm test:cloud [environment]` (default `staging`) plans twice and expects the same digest and no change. A hosted environment's origin must also answer over HTTPS and refuse an unauthenticated runtime request with 401.
+`pnpm test:cloud [environment]` (default `staging`) plans twice, expecting the same digest and no change. A hosted environment's origin must answer over HTTPS and refuse an unauthenticated runtime request with 401. It also checks missed and duplicate deliveries.
 
 ## Setting up a hosted environment
 

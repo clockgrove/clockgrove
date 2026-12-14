@@ -1,11 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { duplicateQueueDelivery } from "./queue-delivery.js";
+import { duplicateQueueDelivery, missedQueueDelivery } from "./queue-delivery.js";
 import { advanceCommand } from "./world-fixture.js";
 import {
   isNativeWorldOwnerChild,
   runNativeWorldOwnerProcess,
   untilFact,
-  waitForOwnerSql,
   withNativeWorldOwner,
 } from "./world-owner/native-harness.js";
 
@@ -37,32 +36,23 @@ describe("Queue delivery safety", () => {
           );
 
         // A missed delivery: the post-commit claim fails, so the Queue never receives the message
-        // until scheduled reconciliation publishes it.
-        await sql(
-          "CREATE FUNCTION clockgrove.queue_missed() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.dispatch_id='queue-missed:dispatch:world-reactions' AND NEW.status='leased' THEN RAISE EXCEPTION USING ERRCODE='40001'; END IF; RETURN NEW; END $$; CREATE TRIGGER queue_missed BEFORE UPDATE ON clockgrove.event_dispatches FOR EACH ROW EXECUTE FUNCTION clockgrove.queue_missed()",
-        );
-        expect(
-          (await owner.submit(advanceCommand(world, "queue-missed", 120_000n, null))).status,
-        ).toBe(200);
+        // until scheduled reconciliation publishes it. The cloud suite runs the same scenario.
         const failed = () => owner.logs().filter((log) => log.includes("sweep_failed"));
-        await untilFact(() => failed().length > 0, 60_000);
-        expect(failed()).toHaveLength(1);
-        expect(
-          await dispatch(
-            "queue-missed",
-            "status || '|' || attempts || '|' || (consumed_at IS NULL)",
-          ),
-        ).toBe("pending|0|true");
-        await sql(
-          "DROP TRIGGER queue_missed ON clockgrove.event_dispatches; DROP FUNCTION clockgrove.queue_missed()",
-        );
-        await owner.reconcileDispatches();
-        await waitForOwnerSql(
+        await missedQueueDelivery({
+          request: (path, body) => owner.request(path, body),
+          scope: owner.scope,
+          advance: (id, through) => advanceCommand(world, id, through, null),
+          commandId: "queue-missed",
+          deadlineMs: 120_000,
           sql,
-          "SELECT count(*) FROM clockgrove.event_dispatches WHERE dispatch_id='queue-missed:dispatch:world-reactions' AND consumed_at IS NOT NULL",
-          "1",
-          120_000,
-        );
+          refused: async () => {
+            await untilFact(() => failed().length > 0, 60_000);
+            expect(failed()).toHaveLength(1);
+          },
+          reconcile: async () => {
+            await owner.reconcileDispatches();
+          },
+        });
 
         // A duplicate delivery: the consumed message is replayed through its source Queue.
         const events = () =>
@@ -85,6 +75,7 @@ describe("Queue delivery safety", () => {
           settle: async () => {
             await sql("SELECT pg_sleep(2)");
           },
+          sql,
         });
         expect(await dispatch("queue-duplicate", "consumed_at::text")).toBe(consumed.at);
         expect(await events()).toBe(consumed.events);

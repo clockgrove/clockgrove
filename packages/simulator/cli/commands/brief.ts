@@ -1,7 +1,9 @@
+import { distanceFloor } from "@clockgrove/domain";
 import { Ajv, type ErrorObject } from "ajv";
 import { parseDocument, visit } from "yaml";
 import schema from "../../schemas/world-brief.schema.json" with { type: "json" };
 import { type CommandSpec, optionValue } from "../args.js";
+import { BRIEF_DECISION_INTERVAL_MS } from "../brief-pack.js";
 import { failed, type Refusal, succeed, unreadable } from "../envelope.js";
 import { readBytes } from "../input.js";
 import { readingOption } from "../reading.js";
@@ -231,6 +233,41 @@ export const checkBrief: CommandSpec = {
       const dimensions = brief.view.dimension === "2d" ? 2 : 3;
       named.view.size ??= Array<number>(dimensions).fill(100);
       for (const landmark of named.landmarks) landmark.at ??= Array<number>(dimensions).fill(0);
+      const places = [{ id: "origin", at: Array<bigint>(dimensions).fill(0n) }];
+      const destinations = new Set<string>();
+      for (const [index, encounter] of (named.confrontations ?? []).entries()) {
+        const references: readonly (readonly [string, string])[] = [
+          [encounter.at, `confrontations[${index}].at`],
+          ...(["win", "lose"] as const).flatMap((outcome) =>
+            (["playerTo", "residentTo"] as const).map(
+              (field) =>
+                [
+                  encounter.outcomes[outcome][field],
+                  `confrontations[${index}].outcomes.${outcome}.${field}`,
+                ] as const,
+            ),
+          ),
+        ];
+        for (const [id, path] of references) {
+          if (destinations.has(id)) continue;
+          destinations.add(id);
+          const landmark = named.landmarks.find((place) => place.id === id)!;
+          const at = landmark.at!.map(BigInt);
+          // At the generated travel speed (1000 units/s), units equal elapsed milliseconds.
+          const unreachable = places.find(
+            (place) => distanceFloor(place.at, at) > BRIEF_DECISION_INTERVAL_MS,
+          );
+          if (unreachable) {
+            const refusal = {
+              code: "BRIEF_CONFRONTATION_DISTANCE",
+              path,
+              message: `confrontation travel from ${unreachable.id} to ${id} exceeds ${BRIEF_DECISION_INTERVAL_MS} units (one decision interval at 1000 units/second)`,
+            };
+            return failed(refusal, { errors: [refusal] });
+          }
+          places.push({ id, at });
+        }
+      }
       if (named.view.camera === "side-on") {
         const errors: Refusal[] = [];
         if (named.view.dimension !== "2d")
