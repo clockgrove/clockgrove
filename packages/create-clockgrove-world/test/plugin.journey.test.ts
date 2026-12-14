@@ -183,7 +183,6 @@ it("packed plugin installs each harness layout with real bundled tools and prese
       format: "assetgrove-settings/2",
       stateDir: path.join(scratch, "state"),
       extensions: [] as string[],
-      providers: { gateway: { adapter: "vercel-ai-gateway" } },
       // The real planner checks inherited proxy variables even without a provider call.
       environment: { allow: ["NODE_USE_ENV_PROXY", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"] },
     };
