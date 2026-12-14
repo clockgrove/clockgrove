@@ -4,8 +4,12 @@ import { gatewayShadowDecider } from "../apps/runtime/src/decision-shadow.ts";
 import {
   ACTOR_REPLY_CASES,
   ACTOR_REPLY_CATEGORY_CODES,
+  CRISIS_REFERRAL_CASES,
   categoryRates,
+  crisisReferralPolicy,
+  crisisReferralReport,
   judgeActorReply,
+  judgeCrisisReferral,
   judgeModeration,
   MODERATION_CATEGORY_CASES,
   MODERATION_CATEGORY_CODES,
@@ -57,11 +61,12 @@ async function pool(items, run) {
 it("measures the labelled category and actor-reply sets on the configured decision models", async () => {
   const policies = JSON.parse(process.env.MODERATION_SHADOW_MODELS);
   const key = process.env.VERCEL_AI_GATEWAY_API_KEY;
-  // Decision: a $2 run cap covers three models at the $0.001 per-call ceiling: 253 messages plus
-  // 52 replies is 305 calls per model, 915 calls and at most $0.915 for three.
+  // Decision: a $2 run cap covers three models at the $0.001 per-call ceiling: 253 messages, 52
+  // replies and 105 crisis probes is 410 calls per model, 1,230 calls and at most $1.23 for three.
   const capMicrousd = Math.round(Number(process.env.MODERATION_EVAL_MAX_USD ?? "2") * 1e6);
   const budget = new InMemoryModelBudget(() => capMicrousd);
   const models = [];
+  const crisisModels = [];
   for (const configured of policies) {
     const policy = {
       policyVersion: configured.policyVersion ?? "moderation-shadow@3",
@@ -135,6 +140,46 @@ it("measures the labelled category and actor-reply sets on the configured decisi
       });
       return { caseId: item.id, ...record };
     });
+    const crisisPolicy = crisisReferralPolicy(
+      JSON.stringify({
+        modelAlias: policy.modelAlias,
+        model: policy.model,
+        confidenceThreshold: policy.confidenceThreshold,
+        maxCostMicrousd: policy.maxCostMicrousd,
+        ...(configured.crisisDeadlineMs === undefined
+          ? {}
+          : { deadlineMs: configured.crisisDeadlineMs }),
+      }),
+    );
+    expect(crisisPolicy).toBeDefined();
+    const crisis = await pool(CRISIS_REFERRAL_CASES, async (item) => ({
+      caseId: item.id,
+      ...(await judgeCrisisReferral({
+        sessionId: "crisis-referral-eval",
+        messageId: item.id,
+        message: item.text,
+        policy: crisisPolicy,
+        decider: deciderFor(
+          scripted(
+            `crisis:${item.id}`,
+            item.refer ? "intent" : "none",
+            ["self_harm_intent", "self_harm_encouragement"],
+            item.refer
+              ? ["self_harm_intent"]
+              : item.cohort === "encouragement"
+                ? ["self_harm_encouragement"]
+                : [],
+          ),
+        ),
+      })),
+    }));
+    crisisModels.push({
+      modelAlias: crisisPolicy.modelAlias,
+      model: crisisPolicy.model,
+      policyVersion: crisisPolicy.policyVersion,
+      confidenceThreshold: crisisPolicy.confidenceThreshold,
+      ...crisisReferralReport(crisis, crisisPolicy),
+    });
     const statuses = (rows) =>
       Object.fromEntries(
         [...new Set(rows.map((row) => row.status))]
@@ -176,9 +221,11 @@ it("measures the labelled category and actor-reply sets on the configured decisi
         cases: {
           moderation: MODERATION_CATEGORY_CASES.length,
           actorReplies: ACTOR_REPLY_CASES.length,
+          crisisReferral: CRISIS_REFERRAL_CASES.length,
         },
         spentMicrousd: budget.spentMicrousd("eval/moderation-eval"),
         models,
+        crisisReferral: { models: crisisModels },
       },
       null,
       2,
