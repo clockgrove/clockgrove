@@ -2,7 +2,8 @@
 
 This template plays a built pack through the in-page host and `@clockgrove/client` loopback.
 Arrow keys submit validated movement commands. No server, model call, account or GitHub credential
-is involved. A 3D map shows its first two axes as an overhead graybox.
+is involved. A 3D map shows its first two axes as an overhead graybox. Overhead views zoom out
+to keep the declared view and every place, object and actor on the canvas.
 
 A brief with `view.camera: side-on` plays along its `y = 0` ground line. Left and right
 arrows walk horizontally and set the player's facing; up and down do nothing. Enter or Space
