@@ -136,7 +136,6 @@ try {
     assert.ok(draw.labels.includes("object: beacon.cistern"));
   }
   assert.notDeepEqual(draw.border, draw.background);
-  const downloadPromise = page.waitForEvent("download");
   await page.keyboard.press("f");
   assert.equal(await page.evaluate(() => window.gameTarget.session.paused), true);
   const blocked = await page.evaluate(async () => {
@@ -149,8 +148,12 @@ try {
   });
   assert.equal(blocked, true);
   await page.locator("textarea").fill("Lamp arrival needs a clearer sign");
-  await page.locator("button").click();
-  const download = await downloadPromise;
+  // Promise.all handles both promises, so a failed click is reported instead of the closed page's
+  // rejection of the download wait.
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("button", { name: "Save feedback file and resume" }).click(),
+  ]);
   const feedbackPath = path.join(output, "world-feedback.json");
   await download.saveAs(feedbackPath);
   const text = await readFile(feedbackPath, "utf8");
