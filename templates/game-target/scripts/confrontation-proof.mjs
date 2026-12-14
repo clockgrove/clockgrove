@@ -121,6 +121,10 @@ try {
         await stale.getByRole("button", { name: "Wait", exact: true }).click();
         await stale.locator("#status").filter({ hasText: "changed in another session" }).waitFor();
         const saved = await page.evaluate(() => localStorage.getItem("clockgrove.local-session"));
+        // Require a fresh refusal from the awaited reset, not the preceding Wait action.
+        await stale.locator("#status").evaluate((status) => {
+          status.textContent = "";
+        });
         await stale.getByRole("button", { name: "Start a new world", exact: true }).click();
         await stale.locator("#status").filter({ hasText: "changed in another session" }).waitFor();
         assert.equal(
