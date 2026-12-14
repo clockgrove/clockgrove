@@ -150,6 +150,7 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'authoring_workflow_events', 'journal_append'),
   ('clockgrove', 'changeset_applications', 'none'),
   ('clockgrove', 'promotions', 'none'),
+  ('clockgrove', 'graph_provider_refusals', 'none'),
   ('clockgrove', 'fork_manifests', 'journal_append'),
   ('clockgrove', 'event_dispatches', 'journal_append'),
   ('clockgrove', 'artifact_references', 'journal_append'),
@@ -6507,6 +6508,19 @@ BEGIN
   IF affected <> 1 THEN
     RAISE EXCEPTION 'the freed place was not taken';
   END IF;
+  -- Issue 270: only the world's ingestion system authority records or reads a source's
+  -- terminal provider refusal; its submitter can do neither, nor read the table.
+  BEGIN
+    PERFORM clockgrove.graph_provider_refusal('tenant-a', last, true);
+    RAISE EXCEPTION 'the submitter recorded a provider refusal' USING ERRCODE='XX999';
+  EXCEPTION WHEN raise_exception THEN
+    IF SQLERRM <> 'graph provider refusal refused' THEN RAISE; END IF;
+  END;
+  BEGIN
+    PERFORM 1 FROM clockgrove.graph_provider_refusals;
+    RAISE EXCEPTION 'the submitter read provider refusals' USING ERRCODE='XX999';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
   -- Issue 270: a provider refusing a source's graph extraction opens a `provider_block` case
   -- against the request's submitter; only the world's ingestion system authority opens it, and
   -- its policy version is a bounded identifier.
@@ -6526,6 +6540,12 @@ BEGIN
   IF clockgrove.open_ingestion_provider_block_case('tenant-a', last, 'graph@1') IS DISTINCT FROM true
      OR clockgrove.open_ingestion_provider_block_case('tenant-a', last, NULL) IS DISTINCT FROM true THEN
     RAISE EXCEPTION 'the ingestion system authority opened no source case';
+  END IF;
+  IF clockgrove.graph_provider_refusal('tenant-a', last, false)
+     OR NOT clockgrove.graph_provider_refusal('tenant-a', last, true)
+     OR NOT clockgrove.graph_provider_refusal('tenant-a', last, true)
+     OR NOT clockgrove.graph_provider_refusal('tenant-a', last, false) THEN
+    RAISE EXCEPTION 'the ingestion system authority did not record one provider refusal';
   END IF;
   -- The opener reads no case: the world's operator does (moderation_cases_operator).
   IF (SELECT count(*) FROM clockgrove.moderation_cases) <> 0 THEN
