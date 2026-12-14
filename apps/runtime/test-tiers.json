@@ -238,7 +238,7 @@
   "test/cloudflare-entry.test.ts": {
     "tier": 0,
     "seconds": 0,
-    "claim": "Trusts no issuer unless every trusted issuer setting is valid"
+    "claim": "Trusts no issuer unless every trusted issuer setting is valid, and the staging Worker configuration the deploy builds accepts the test issuer's token and refuses it once expired"
   },
   "test/cognitive-events.postgres.test.ts": {
     "tier": 0,
