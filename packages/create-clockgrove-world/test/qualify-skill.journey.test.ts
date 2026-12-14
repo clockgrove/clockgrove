@@ -138,7 +138,7 @@ it("long evidence paths keep socket temp paths short and host tools visible in C
       path.join(npmRoot, "bin"),
       npmRoot,
     ];
-    for (const name of ["git", "git-lfs", "node", "npm", "npx"]) {
+    for (const name of ["git", "git-lfs", "node", "npm"]) {
       const searchableDirectory = path.join(searchable, name);
       await mkdir(searchableDirectory, { mode: 0o755 });
       await symlink(searchableDirectory, path.join(linkedDirectories, name));
@@ -148,18 +148,19 @@ it("long evidence paths keep socket temp paths short and host tools visible in C
       const directory =
         name === "node"
           ? path.join(nodePrefix, "bin")
-          : name === "npm" || name === "npx"
+          : name === "npm"
             ? path.join(npmRoot, "bin")
             : path.join(resolved, name);
       await mkdir(directory, { recursive: true });
-      const executable = path.join(
-        directory,
-        name === "npm" || name === "npx" ? `${name}-cli.js` : name,
-      );
+      const executable = path.join(directory, name === "npm" ? `${name}-cli.js` : name);
       await writeFile(executable, "#!/bin/sh\nexit 0\n");
       await chmod(executable, 0o755);
       await symlink(executable, path.join(bin, name));
     }
+    expect(qualificationToolDirectories(environment)).toEqual(expected);
+    const unrelatedNpx = path.join(bin, "npx");
+    await writeFile(unrelatedNpx, "#!/bin/sh\nexit 0\n");
+    await chmod(unrelatedNpx, 0o755);
     const toolDirectories = qualificationToolDirectories(environment);
     expect(toolDirectories).toEqual(expected);
     const args = harnessCommand("claude", {
