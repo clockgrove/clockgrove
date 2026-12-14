@@ -55,6 +55,15 @@ export interface WorldPackPorts {
 
 export const BEHAVIOR_POLICY_TYPE = "clockgrove.world-behavior-policy";
 export const ACTOR_COMMAND_POLICY_TYPE = "clockgrove.actor-command-policy";
+export const CRISIS_REFERRAL_POLICY_TYPE = "clockgrove.crisis-referral-policy";
+/** The world operator's crisis referral wording; the engine carries none of its own. */
+export interface CrisisReferralPolicy {
+  readonly type: typeof CRISIS_REFERRAL_POLICY_TYPE;
+  readonly version: string;
+  readonly text: string;
+  readonly resource: string;
+  readonly steering: string;
+}
 export const PERCEPTION_POLICY_TYPE = "clockgrove.perception-policy";
 export const BELIEF_POLICY_TYPE = "clockgrove.belief-policy";
 export const RELATIONSHIP_POLICY_TYPE = "clockgrove.relationship-policy";

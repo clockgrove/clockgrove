@@ -20,7 +20,9 @@ names, places or actors fails here. Its theme is a lighthouse hall; every identi
   weather command intent;
 - rules `beacon.rain-rise` and `beacon.rain-fall`, which answer a `weather.changed` at rain 3000
   with 4000 and at 4000 with 3000, so each triggers the other; `maxDepth` 4, no cooldown;
-- clock and behaviour policies, and a `weather` random stream.
+- clock and behaviour policies, and a `weather` random stream;
+- `beacon.crisis-referral`, a crisis referral policy whose wording is a neutral placeholder, never
+  real clinical text.
 
 ## Scenarios
 

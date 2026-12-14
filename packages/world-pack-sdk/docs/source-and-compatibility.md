@@ -62,11 +62,18 @@ At most one of each. A second is `DUPLICATE_POLICY` (clock policy aside); an unk
 | clock policy | exactly one: `MISSING_CLOCK_POLICY`, `DUPLICATE_CLOCK_POLICY`, `INVALID_CLOCK_POLICY` |
 | `clockgrove.world-behavior-policy` | [collections](collections.md) |
 | `clockgrove.actor-command-policy` | [collections](collections.md) |
+| `clockgrove.crisis-referral-policy` | optional, exact `{ type, version, text, resource, steering }`; see below |
 | `clockgrove.perception-policy` | see below |
 | `clockgrove.ecology-envelope-policy` | [Ecology envelopes](ecology-envelopes.md) |
 | `clockgrove.belief-policy` | see below; absent means the engine default, learning on ([kernel beliefs](../../kernel/docs/beliefs.md)) |
 | `clockgrove.structural-relationships` | Optional v1 catalog. `kinds` declares names. Initial `relationships` have unique IDs, a declared kind and two placed actor IDs (`fromId`, `toId`). |
 | `clockgrove.relationship-policy` | see below; absent means the engine default, relationships on ([kernel relationships](../../kernel/docs/relationships.md)) |
+
+**Crisis referral policy** carries the world operator's referral wording, so none lives in code.
+Every field other than `type` is a nonempty string without outer whitespace: `version`, `text`
+(the referral wording), `resource` (the crisis resource) and `steering` (the instruction that steers
+an actor's reply toward care). A missing, extra or malformed field is `INVALID_POLICY` at
+`manifest.policies[i].<field>`. It is checked only and is not part of the validated pack.
 
 **Perception policy** (schema version 1) declares which actors have cognition and how they perceive:
 
