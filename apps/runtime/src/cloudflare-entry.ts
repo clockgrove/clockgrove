@@ -1368,6 +1368,12 @@ export interface RuntimeEnvironment {
   readonly MODERATION_SHADOW_CONFIG?: string;
   /** Optional actor-reply shadow judging (issue 271); absent, replies are not judged. */
   readonly ACTOR_REPLY_SHADOW_CONFIG?: string;
+  /** OTLP/HTTP base URL for contentless moderation telemetry (issue 270); absent, nothing is exported. */
+  readonly TELEMETRY_OTLP_ENDPOINT?: string;
+  /** Bearer token sent to the OTLP endpoint, when it needs one. */
+  readonly TELEMETRY_OTLP_TOKEN?: string;
+  /** Keys principals' per-world telemetry pseudonyms; absent, telemetry carries no principal. */
+  readonly TELEMETRY_PSEUDONYM_KEY?: string;
   /** Signs scene join assertions and connection tickets; at least 32 characters. */
   readonly RUNTIME_SIGNING_SECRET?: string;
   /** Keys each usage webhook's signing secret (0083); absent, webhooks cannot be registered or delivered. */

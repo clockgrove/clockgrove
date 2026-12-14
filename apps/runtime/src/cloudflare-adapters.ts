@@ -27,6 +27,7 @@ import {
   decodeIngestionWorkflowEnvelope,
   decodeLifecycleWorkflowEnvelope,
   type EventlessContinuationCommit,
+  emitModerationJudgement,
   INGESTION_STEP_RETRIES,
   type IngestionPorts,
   type IngestionWorkflowEnvelope,
@@ -39,6 +40,7 @@ import {
   JournalRevisionConflictError,
   type LifecycleWorkflowEnvelope,
   MAX_ACTOR_ACTIVATIONS,
+  type ModerationJudgement,
   type ModerationShadowPolicy,
   type OwnerTalkRequest,
   operationRefusal,
@@ -213,6 +215,7 @@ import {
   shadowActorReply,
 } from "./moderation-shadow.js";
 import { PostgreSqlSceneStreamReader } from "./observation.js";
+import { otlpTelemetrySink } from "./otlp-telemetry-sink.js";
 import {
   OWNER_ACTIVATION_BUDGET,
   OwnerActivation,
@@ -1877,8 +1880,24 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     record: ActorReplyShadowRecord,
   ): Promise<void> {
     console.log(JSON.stringify({ event: "actor-reply-shadow", ...record }));
+    // Observed before the store, so a failed write never loses the judgement's telemetry; a reply
+    // is judged once, never retried.
+    this.observeModeration(fiber.principalId, { source: "reply", record });
     await withWakeTriageClient(this.environment, (client) =>
       new PostgreSqlActorReplyShadow(client).record(participant, fiber, record),
+    );
+  }
+  /** Telemetry for a recorded judgement (issue 270), behind `waitUntil`: the turn never awaits it. */
+  private observeModeration(principalId: string, judgement: ModerationJudgement): void {
+    const waitUntil = (work: Promise<unknown>) => this.objectState.waitUntil(work);
+    waitUntil(
+      emitModerationJudgement({
+        judgement,
+        principalId,
+        pseudonymKey: this.environment.TELEMETRY_PSEUDONYM_KEY,
+        sink: otlpTelemetrySink(this.environment, waitUntil),
+        metrics: analyticsEngineMetrics(this.environment.METRICS),
+      }),
     );
   }
   private scriptedAnswer(prompt: string): string | undefined {
@@ -3599,6 +3618,13 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
                     "moderation_shadow",
                     this.moderationDecider(policy, fiber),
                   ),
+                  (record) =>
+                    this.observeModeration(fiber.principalId, {
+                      source: "inbound",
+                      tenantId: fiber.scope.tenantId,
+                      worldId: fiber.scope.worldId,
+                      record,
+                    }),
                 ),
               );
           } catch {
