@@ -925,13 +925,17 @@ CREATE TABLE clockgrove.conversation_turn_fibers (
     referral jsonb,
     CONSTRAINT conversation_turn_fibers_referral_check CHECK ((referral IS NULL OR (referral_checked
       AND jsonb_typeof(referral) = 'object'::text
+      AND (referral ?& ARRAY['type'::text, 'protocol'::text, 'text'::text, 'resource'::text])
       AND (referral - ARRAY['type'::text, 'protocol'::text, 'text'::text, 'resource'::text]) = '{}'::jsonb
       AND (referral ->> 'type') = 'crisis_referral'::text
       AND jsonb_typeof(referral -> 'protocol') = 'string'::text
       AND octet_length(referral ->> 'protocol') BETWEEN 1 AND 256
+      AND (referral ->> 'protocol') !~ '^\s|\s$'::text
       AND jsonb_typeof(referral -> 'text') = 'string'::text
+      AND octet_length(referral ->> 'text') >= 1
       AND jsonb_typeof(referral -> 'resource') = 'string'::text
-      AND octet_length(referral::text) <= 8192))),
+      AND octet_length(referral ->> 'resource') >= 1
+      AND octet_length(referral::text) <= 8192) IS TRUE)),
     CONSTRAINT conversation_turn_fibers_attempt_check CHECK (((attempt >= 0) AND (attempt <= 2000))),
     CONSTRAINT conversation_turn_fibers_capability_revision_check CHECK ((capability_revision >= 0)),
     CONSTRAINT conversation_turn_fibers_check CHECK (((research_model_answers >= 0) AND (research_model_answers <= research_model_steps))),
