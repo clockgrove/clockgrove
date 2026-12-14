@@ -33,9 +33,9 @@ Membership in a space whose ceiling lacks `private_cognition` adds no reach, eve
 membership supplies the session ceiling. The existing participant paths are unchanged: a
 conversation participant still reads the addressed actor's session documents and memories.
 
-**Where an actor is placed.** Its latest `located-in` edge in the world graph on the row's
-timeline, followed through the locations that hold it to a space node; else the same on the
-nearest fork ancestor that places it.
+**Where an actor is placed.** Its latest `located-in` edge in the world graph, followed through
+the locations that hold it to a space node. Each link is the row timeline's own, else its nearest
+fork ancestor's, since a fork inherits the graph it does not rewrite.
 
 **When an actor moves.** Visibility follows the actor's current placement, not the space where a
 row was recorded. After a move from A to B, B's members see the actor's whole private history,

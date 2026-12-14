@@ -950,8 +950,8 @@ CREATE FUNCTION clockgrove.runtime_private_timelines() RETURNS TABLE(world_id te
 $$;
 
 -- Placed actors: each node a member timeline, or a fork below it, places in the membership's space.
--- A node's place on a timeline is its latest `located-in` there, followed through the nodes that
--- hold it to a space node; the nearest timeline of its fork lineage that places it decides.
+-- A node's place on a timeline is its latest `located-in`, followed through the nodes that hold it
+-- to a space node; each link is the timeline's own, else its nearest fork ancestor's.
 CREATE FUNCTION clockgrove.runtime_private_actors() RETURNS TABLE(world_id text, timeline_id text, actor_id text)
     LANGUAGE sql STABLE SECURITY DEFINER ROWS 256
     SET search_path TO 'pg_catalog', 'clockgrove'
@@ -986,31 +986,34 @@ CREATE FUNCTION clockgrove.runtime_private_actors() RETURNS TABLE(world_id text,
        AND (edge.world_id, edge.timeline_id) IN (SELECT lineage.world_id, lineage.ancestor_id FROM lineage)
      ORDER BY edge.world_id, edge.timeline_id, edge.from_node, edge.valid_to IS NULL DESC, edge.valid_from DESC, edge.edge_id DESC
   ),
-  space AS (
-    SELECT node.world_id, node.timeline_id, node.node_id FROM clockgrove.graph_nodes AS node
-     WHERE node.tenant_id = clockgrove.runtime_tenant_id() AND node.node_kind = 'space'
-       AND (node.world_id, node.timeline_id) IN (SELECT lineage.world_id, lineage.ancestor_id FROM lineage)
+  -- Each node's link as a timeline sees it: its own, else the nearest ancestor's (a fork inherits
+  -- the graph it does not rewrite).
+  located_on AS (
+    SELECT DISTINCT ON (lineage.world_id, lineage.timeline_id, located.from_node)
+           lineage.world_id, lineage.timeline_id, located.from_node, located.to_node
+      FROM lineage JOIN located ON (located.world_id, located.timeline_id) = (lineage.world_id, lineage.ancestor_id)
+     ORDER BY lineage.world_id, lineage.timeline_id, located.from_node, lineage.depth
+  ),
+  space_on AS (
+    SELECT DISTINCT lineage.world_id, lineage.timeline_id, node.node_id FROM lineage JOIN clockgrove.graph_nodes AS node
+        ON (node.tenant_id, node.world_id, node.timeline_id) = (clockgrove.runtime_tenant_id(), lineage.world_id, lineage.ancestor_id)
+     WHERE node.node_kind = 'space'
   ),
   chain(world_id, timeline_id, origin, node_id, hops) AS (
-    SELECT located.world_id, located.timeline_id, located.from_node, located.to_node, 1 FROM located
+    SELECT located_on.world_id, located_on.timeline_id, located_on.from_node, located_on.to_node, 1 FROM located_on
     UNION ALL
-    SELECT chain.world_id, chain.timeline_id, chain.origin, located.to_node, chain.hops + 1
-      FROM chain JOIN located ON (located.world_id, located.timeline_id, located.from_node) = (chain.world_id, chain.timeline_id, chain.node_id)
-     WHERE chain.hops < 16 AND (chain.world_id, chain.timeline_id, chain.node_id) NOT IN (SELECT * FROM space)
+    SELECT chain.world_id, chain.timeline_id, chain.origin, located_on.to_node, chain.hops + 1
+      FROM chain JOIN located_on ON (located_on.world_id, located_on.timeline_id, located_on.from_node) = (chain.world_id, chain.timeline_id, chain.node_id)
+     WHERE chain.hops < 16 AND (chain.world_id, chain.timeline_id, chain.node_id) NOT IN (SELECT * FROM space_on)
   ),
   placed AS (
     SELECT DISTINCT ON (chain.world_id, chain.timeline_id, chain.origin) chain.world_id, chain.timeline_id, chain.origin, chain.node_id AS space_id
-      FROM chain WHERE (chain.world_id, chain.timeline_id, chain.node_id) IN (SELECT * FROM space)
+      FROM chain WHERE (chain.world_id, chain.timeline_id, chain.node_id) IN (SELECT * FROM space_on)
      ORDER BY chain.world_id, chain.timeline_id, chain.origin, chain.hops
-  ),
-  resolved AS (
-    SELECT DISTINCT ON (lineage.world_id, lineage.timeline_id, placed.origin) lineage.world_id, lineage.timeline_id, placed.origin, placed.space_id
-      FROM lineage JOIN placed ON (placed.world_id, placed.timeline_id) = (lineage.world_id, lineage.ancestor_id)
-     ORDER BY lineage.world_id, lineage.timeline_id, placed.origin, lineage.depth
   )
-  SELECT DISTINCT resolved.world_id, resolved.timeline_id, resolved.origin FROM resolved
-    JOIN lineage AS up ON (up.world_id, up.timeline_id) = (resolved.world_id, resolved.timeline_id)
-    JOIN member ON (member.world_id, member.timeline_id, member.space_id) = (up.world_id, up.ancestor_id, resolved.space_id)
+  SELECT DISTINCT placed.world_id, placed.timeline_id, placed.origin FROM placed
+    JOIN lineage AS up ON (up.world_id, up.timeline_id) = (placed.world_id, placed.timeline_id)
+    JOIN member ON (member.world_id, member.timeline_id, member.space_id) = (up.world_id, up.ancestor_id, placed.space_id)
 $$;
 
 -- The world whose owner step the transaction is running (`asWorldOwner`): the kernel's input has no
