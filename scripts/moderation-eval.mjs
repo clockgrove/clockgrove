@@ -7,7 +7,8 @@ import { parseArgs } from "node:util";
 
 // Issue 271: runs the labelled category set and the labelled actor-reply set through the
 // moderation and actor-reply judges, and (issue 268) the labelled crisis-referral set through the
-// live crisis-referral judge, on one to three decision models; a policy may set crisisDeadlineMs.
+// live crisis-referral judge, on one to three decision models; a policy may set crisisDeadlineMs,
+// and a live run states each model's crisisPriceUsdPerMTok and crisisMaxOutputTokens.
 // Scripted by default; --live
 // asks the configured models through Vercel AI Gateway with VERCEL_AI_GATEWAY_API_KEY.
 const usage = "Usage: node scripts/moderation-eval.mjs --output <new-report.json> [--live]";

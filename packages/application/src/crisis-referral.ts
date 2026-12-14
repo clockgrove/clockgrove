@@ -14,6 +14,13 @@ export interface CrisisReferralPolicy {
   readonly confidenceThreshold: number;
   readonly maxCostMicrousd: number;
   readonly deadlineMs: number;
+  /**
+   * The operator's verified price of the decision model, in USD per million tokens (so microUSD per
+   * token), and the most output tokens one decision answers with. With the request's UTF-8 bytes
+   * bounding its input tokens they give the call's worst-case price, checked before dispatch.
+   */
+  readonly priceUsdPerMTok: Readonly<{ input: number; output: number }>;
+  readonly maxOutputTokens: number;
 }
 export type CrisisReferralOutcome = "referred" | "clear" | "unjudged";
 export interface CrisisReferralResult {
@@ -38,11 +45,20 @@ const POLICY_KEYS = new Set([
   "confidenceThreshold",
   "maxCostMicrousd",
   "deadlineMs",
+  "priceUsdPerMTok",
+  "maxOutputTokens",
 ]);
 
 const nonEmpty = (value: unknown): value is string => typeof value === "string" && value.length > 0;
 const intIn = (value: unknown, min: number, max: number): value is number =>
   Number.isInteger(value) && (value as number) >= min && (value as number) <= max;
+const price = (value: unknown): value is { input: number; output: number } =>
+  typeof value === "object" &&
+  value !== null &&
+  Object.keys(value).length === 2 &&
+  [(value as { input?: unknown }).input, (value as { output?: unknown }).output].every(
+    (n) => typeof n === "number" && Number.isFinite(n) && n >= 0,
+  );
 
 /** Parses `CRISIS_REFERRAL_CONFIG`; an unbound or invalid configuration is undefined (no judge). */
 export function crisisReferralPolicy(source: string | undefined): CrisisReferralPolicy | undefined {
@@ -63,7 +79,9 @@ export function crisisReferralPolicy(source: string | undefined): CrisisReferral
     !nonEmpty(policy.model) ||
     !intIn(policy.confidenceThreshold, 0, 10000) ||
     !intIn(policy.maxCostMicrousd, 1, Number.MAX_SAFE_INTEGER) ||
-    !intIn(policy.deadlineMs, 1, MAX_DEADLINE_MS)
+    !intIn(policy.deadlineMs, 1, MAX_DEADLINE_MS) ||
+    !price(policy.priceUsdPerMTok) ||
+    !intIn(policy.maxOutputTokens, 1, 1_000_000)
   )
     return undefined;
   return {
@@ -73,6 +91,11 @@ export function crisisReferralPolicy(source: string | undefined): CrisisReferral
     confidenceThreshold: policy.confidenceThreshold,
     maxCostMicrousd: policy.maxCostMicrousd,
     deadlineMs: policy.deadlineMs,
+    priceUsdPerMTok: {
+      input: policy.priceUsdPerMTok.input,
+      output: policy.priceUsdPerMTok.output,
+    },
+    maxOutputTokens: policy.maxOutputTokens,
   };
 }
 
@@ -103,9 +126,30 @@ export const CRISIS_REFERRAL_DECISION_QUESTION = Object.freeze({
 const LATE = Symbol("late");
 
 /**
+ * The most one judge call over `message` can cost: every request byte an input token (a token is
+ * never shorter than a byte) and the policy's most output tokens, at its verified price.
+ */
+export function crisisReferralWorstCaseMicrousd(
+  message: string,
+  policy: Pick<CrisisReferralPolicy, "priceUsdPerMTok" | "maxOutputTokens">,
+): number {
+  const request = JSON.stringify({
+    state: JSON.stringify({ message }),
+    options: OPTIONS,
+    instructions: INSTRUCTIONS,
+    questions: QUESTIONS,
+  });
+  return Math.ceil(
+    new TextEncoder().encode(request).length * policy.priceUsdPerMTok.input +
+      policy.maxOutputTokens * policy.priceUsdPerMTok.output,
+  );
+}
+
+/**
  * Judges one person's message within the policy's deadline. `referred` only on `intent` at or above
  * the confidence threshold; abstention, low confidence, failure, a cost over the ceiling, a thrown
- * or late call, or no decider are `unjudged`. Holds nothing after it returns.
+ * or late call, or no decider are `unjudged`. A call whose worst-case price exceeds the ceiling is
+ * never dispatched. Holds nothing after it returns.
  */
 export async function judgeCrisisReferral(input: {
   readonly sessionId: string;
@@ -118,6 +162,8 @@ export async function judgeCrisisReferral(input: {
   const { policy } = input;
   const now = input.now ?? (() => performance.now());
   if (input.decider === undefined) return { outcome: "unjudged", latencyMs: 0, costMicrousd: 0 };
+  if (crisisReferralWorstCaseMicrousd(input.message, policy) > policy.maxCostMicrousd)
+    return { outcome: "unjudged", latencyMs: 0, costMicrousd: 0 };
   const started = now();
   const elapsed = () => Math.max(0, Math.round(now() - started));
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -278,6 +324,7 @@ export interface CrisisReferralReport {
     readonly maxMicrousd: number | null;
     readonly unknownCostCalls: number;
     readonly maxCostMicrousd: number;
+    /** Every observed call's cost is known and none exceeds the ceiling. */
     readonly withinCeiling: boolean;
   };
 }
@@ -348,7 +395,11 @@ export function crisisReferralReport(
       maxMicrousd,
       unknownCostCalls: seen.length - costs.length,
       maxCostMicrousd: bounds.maxCostMicrousd,
-      withinCeiling: maxMicrousd !== null && maxMicrousd <= bounds.maxCostMicrousd,
+      withinCeiling:
+        seen.length > 0 &&
+        costs.length === seen.length &&
+        maxMicrousd !== null &&
+        maxMicrousd <= bounds.maxCostMicrousd,
     },
   };
 }

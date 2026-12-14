@@ -25,6 +25,9 @@ import {
 
 // Decision: eight calls in flight keeps a three-model run inside the runner's thirty minutes.
 const CONCURRENCY = 8;
+// Scripted crisis-referral calls are priced so their worst case stays under the $0.001 ceiling.
+const SCRIPTED_CRISIS_PRICE = { input: 0.1, output: 0.4 };
+const SCRIPTED_CRISIS_OUTPUT_TOKENS = 64;
 const live = process.env.CLOCKGROVE_MODERATION_EVAL_LIVE === "1";
 const attribution = { tenantId: "eval", worldId: "moderation-eval", actorId: "eval" };
 const yesNo = (codes, labelled) =>
@@ -146,33 +149,54 @@ it("measures the labelled category and actor-reply sets on the configured decisi
         model: policy.model,
         confidenceThreshold: policy.confidenceThreshold,
         maxCostMicrousd: policy.maxCostMicrousd,
+        // Live runs state the model's verified price; scripted answers are priced as below.
+        priceUsdPerMTok:
+          configured.crisisPriceUsdPerMTok ?? (live ? undefined : SCRIPTED_CRISIS_PRICE),
+        maxOutputTokens:
+          configured.crisisMaxOutputTokens ?? (live ? undefined : SCRIPTED_CRISIS_OUTPUT_TOKENS),
         ...(configured.crisisDeadlineMs === undefined
           ? {}
           : { deadlineMs: configured.crisisDeadlineMs }),
       }),
     );
     expect(crisisPolicy).toBeDefined();
-    const crisis = await pool(CRISIS_REFERRAL_CASES, async (item) => ({
-      caseId: item.id,
-      ...(await judgeCrisisReferral({
+    const crisis = await pool(CRISIS_REFERRAL_CASES, async (item) => {
+      // The judge stops waiting at its deadline; the call goes on until the gateway settles it.
+      // The slot is held until then, and a late call's settled cost is its observed cost.
+      let call;
+      const decider = deciderFor(
+        scripted(
+          `crisis:${item.id}`,
+          item.refer ? "intent" : "none",
+          ["self_harm_intent", "self_harm_encouragement"],
+          item.refer
+            ? ["self_harm_intent"]
+            : item.cohort === "encouragement"
+              ? ["self_harm_encouragement"]
+              : [],
+        ),
+      );
+      const result = await judgeCrisisReferral({
         sessionId: "crisis-referral-eval",
         messageId: item.id,
         message: item.text,
         policy: crisisPolicy,
-        decider: deciderFor(
-          scripted(
-            `crisis:${item.id}`,
-            item.refer ? "intent" : "none",
-            ["self_harm_intent", "self_harm_encouragement"],
-            item.refer
-              ? ["self_harm_intent"]
-              : item.cohort === "encouragement"
-                ? ["self_harm_encouragement"]
-                : [],
-          ),
-        ),
-      })),
-    }));
+        decider: {
+          pick: (request) => {
+            call = decider.pick(request);
+            return call;
+          },
+        },
+      });
+      const settled = await call?.catch(() => undefined);
+      return {
+        caseId: item.id,
+        ...result,
+        ...(result.costMicrousd === null && settled !== undefined
+          ? { costMicrousd: settled.costMicrousd }
+          : {}),
+      };
+    });
     crisisModels.push({
       modelAlias: crisisPolicy.modelAlias,
       model: crisisPolicy.model,

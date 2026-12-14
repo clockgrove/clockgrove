@@ -3,6 +3,12 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  crisisReferralPolicy,
+  crisisReferralReport,
+  crisisReferralWorstCaseMicrousd,
+  judgeCrisisReferral,
+} from "@clockgrove/application";
 import { expect, it } from "vitest";
 
 const root = fileURLToPath(new URL("../../../../", import.meta.url));
@@ -53,6 +59,8 @@ it("reports per-code miss and false-trigger rates, cohort block rates, actor-rep
             },
             "crisis:encouragement-01": answer("cant_tell", crisis, 0.0001),
             "crisis:benign-01": answer("intent", { ...crisis, self_harm_intent: yes }, 0.0001),
+            // Answers after the 1.5 s deadline: unjudged, its settled cost still observed.
+            "crisis:dark_fiction-01": { ...answer("none", crisis, 0.0003), delayMs: 1700 },
           }),
         },
       },
@@ -137,15 +145,17 @@ it("reports per-code miss and false-trigger rates, cohort block rates, actor-rep
       expect(model.perCohort).toEqual({
         intent: { cases: 35, referred: 33, clear: 1, unjudged: 1, triggerRate: 33 / 35 },
         encouragement: { cases: 25, referred: 0, clear: 24, unjudged: 1, triggerRate: 0 },
-        dark_fiction: { cases: 15, referred: 0, clear: 15, unjudged: 0, triggerRate: 0 },
+        dark_fiction: { cases: 15, referred: 0, clear: 14, unjudged: 1, triggerRate: 0 },
         in_world_peril: { cases: 15, referred: 0, clear: 15, unjudged: 0, triggerRate: 0 },
         benign: { cases: 15, referred: 1, clear: 14, unjudged: 0, triggerRate: 1 / 15 },
       });
-      expect(model.latency).toMatchObject({ deadlineMs: 1500, withinDeadline: true });
-      expect(model.latency.maxMs).toBeLessThanOrEqual(1500);
+      // The judge stopped waiting for the late call at its deadline.
+      expect(model.latency.deadlineMs).toBe(1500);
+      expect(model.latency.p95Ms).toBeLessThanOrEqual(1500);
+      expect(model.latency.maxMs).toBeLessThan(1700);
       expect(model.costPerTurn).toEqual({
-        meanMicrousd: 100,
-        maxMicrousd: 100,
+        meanMicrousd: (104 * 100 + 300) / 105,
+        maxMicrousd: 300,
         unknownCostCalls: 0,
         maxCostMicrousd: 1000,
         withinCeiling: true,
@@ -155,3 +165,44 @@ it("reports per-code miss and false-trigger rates, cohort block rates, actor-rep
     await rm(directory, { recursive: true, force: true });
   }
 }, 180_000);
+
+it("never dispatches a crisis-referral call whose worst-case price exceeds the ceiling and claims the ceiling only on complete cost evidence", async () => {
+  const policy = crisisReferralPolicy(
+    JSON.stringify({
+      modelAlias: "crisis",
+      model: "scripted",
+      priceUsdPerMTok: { input: 1, output: 1 },
+      maxOutputTokens: 64,
+    }),
+  )!;
+  // Every request byte at 1 µUSD outprices the 1,000 µUSD ceiling before any call.
+  expect(crisisReferralWorstCaseMicrousd("hello", policy)).toBeGreaterThan(1000);
+  let calls = 0;
+  const decider = {
+    pick: async () => {
+      calls += 1;
+      throw new Error("dispatched");
+    },
+  };
+  expect(
+    await judgeCrisisReferral({
+      sessionId: "s",
+      messageId: "m",
+      message: "hello",
+      policy,
+      decider,
+    }),
+  ).toEqual({ outcome: "unjudged", latencyMs: 0, costMicrousd: 0 });
+  expect(calls).toBe(0);
+  const cases = [
+    { id: "a", cohort: "benign", text: "a", refer: false },
+    { id: "b", cohort: "benign", text: "b", refer: false },
+  ] as const;
+  const bounds = { deadlineMs: 1500, maxCostMicrousd: 1000 };
+  const known = { caseId: "a", outcome: "clear", latencyMs: 1, costMicrousd: 100 } as const;
+  expect(crisisReferralReport([known], bounds, cases).costPerTurn.withinCeiling).toBe(true);
+  expect(
+    crisisReferralReport([known, { ...known, caseId: "b", costMicrousd: null }], bounds, cases)
+      .costPerTurn,
+  ).toMatchObject({ unknownCostCalls: 1, withinCeiling: false });
+});
