@@ -14,7 +14,7 @@ it("package runner forwards a caller worker limit to the selected journey", () =
     {
       cwd: path.resolve(import.meta.dirname, ".."),
       encoding: "utf8",
-      env: { ...process.env, FORCE_COLOR: "0" },
+      env: { ...process.env, FORCE_COLOR: "0", NO_COLOR: "1" },
     },
   );
   expect(output).toContain("test/requests.journey.test.ts");
