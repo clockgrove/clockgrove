@@ -339,12 +339,12 @@ it("reserves before governed delivery, preserves private provenance and isolates
     });
     await owner.sql("UPDATE clockgrove.world_memberships SET revoked_at=NULL");
     // A session addresses an actor placed in its own space: the world moves the actor, closing its
-    // open located-in edge at the timeline's latest event and opening one to `space`.
+    // open located-in edge at the timeline's latest simulated event and opening one to `space`.
     const moveActor = (space: string, edgeId: string) =>
       owner.sql(`WITH s AS (SELECT tenant_id,world_id,timeline_id,actor_id
           FROM clockgrove.conversation_sessions WHERE session_id='${session.sessionId}'),
         e AS (SELECT ev.* FROM clockgrove.events ev JOIN s USING (tenant_id,world_id,timeline_id)
-          ORDER BY ev.journal_position DESC LIMIT 1),
+          ORDER BY ev.simulation_time DESC, ev.journal_position DESC LIMIT 1),
         node AS (INSERT INTO clockgrove.graph_nodes
             (tenant_id,world_id,timeline_id,node_id,node_kind,first_event_id,access_class,principal_id)
           SELECT s.tenant_id,s.world_id,s.timeline_id,'${space}','space',e.event_id,e.privacy_class,
