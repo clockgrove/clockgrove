@@ -56,7 +56,8 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
   };
   try {
     for (const route of ["off", "scripted"] as const) {
-      const deadline = performance.now() + ROUTE_TIMEOUT_MS;
+      const routeStarted = performance.now();
+      const deadline = routeStarted + ROUTE_TIMEOUT_MS;
       let controls: Awaited<ReturnType<typeof runNativeSoakModes>> | undefined;
       await runNativeWorldOwnerProcess(FILE, "fixture/reference+soak-learning-off", {
         timeoutMs: ROUTE_TIMEOUT_MS,
@@ -75,6 +76,7 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
           ),
       });
       assert.ok(controls);
+      const controlsEnded = performance.now();
       const modes = controls;
       await writeFile(
         join(directory, `${route}-equivalence.json`),
@@ -104,6 +106,7 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
           ),
       });
       assert.ok(referenceModes);
+      const referenceEnded = performance.now();
       const reference = referenceModes;
       await writeFile(
         join(directory, `${route}-reference-equivalence.json`),
@@ -412,8 +415,19 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
                 reference.runs[0]!.invariant,
                 "Measured reference world differs from continuous reference invariants",
               );
+              // Wall time against the route's deadline: the two mode runs, then the measured year.
+              const now = performance.now();
+              const timing = {
+                budgetMs: ROUTE_TIMEOUT_MS,
+                controlModesMs: Math.round(controlsEnded - routeStarted),
+                referenceModesMs: Math.round(referenceEnded - controlsEnded),
+                measuredMs: Math.round(now - referenceEnded),
+                routeMs: Math.round(now - routeStarted),
+              };
+              process.stdout.write(`${route} timing ${JSON.stringify(timing)}\n`);
               manifest.routes.push({
                 route,
+                timing,
                 report: `${route}.json`,
                 finalHash,
                 semanticHash,
