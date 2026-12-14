@@ -96,7 +96,9 @@ describe.runIf(!zeroResource(target))(`deployed ${target} runtime`, () => {
         subject: testOwner.subject,
         keys,
         scope: await fixtureWorldScope(),
-        lifetimeSeconds: 30,
+        // The journey waits out the token, so its lifetime is the test's length: long enough for
+        // the first read to reach a cold database, and no longer.
+        lifetimeSeconds: 10,
       });
     },
     120_000,

@@ -44,7 +44,8 @@ async function runtimeState(
     schemaVersion: 1,
     ...target.scope,
   });
-  expect(response.status).toBe(200);
+  // A refusal or failure names its code in the body; the assertion shows it.
+  expect(response.status, JSON.stringify(response.body)).toBe(200);
   if (!Array.isArray(response.body)) throw new Error("expected a canonical-node response");
   return decodeCanonicalNode(response.body) as RuntimeStateView;
 }
@@ -60,7 +61,7 @@ async function submitAdvance(
     authorityEpoch: "1",
     command: encodeCanonicalNode(target.advance(target.commandId, simulationTime + 60_000n)),
   });
-  expect(submitted.status).toBe(200);
+  expect(submitted.status, JSON.stringify(submitted.body)).toBe(200);
 }
 
 async function until(fact: () => Promise<boolean>, deadlineMs: number, what: string) {
