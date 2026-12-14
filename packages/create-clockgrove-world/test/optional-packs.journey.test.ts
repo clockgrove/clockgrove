@@ -30,6 +30,9 @@ it("scaffolds another free world when search is enabled only in the first world"
       format: "assetgrove-settings/2",
       stateDir: path.join(scratch, "state"),
       extensions: [] as string[],
+      providers: { gateway: { adapter: "vercel-ai-gateway" } },
+      // The real planner checks inherited proxy variables even without a provider call.
+      environment: { allow: ["NODE_USE_ENV_PROXY", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"] },
     };
     await writeFile(settings, JSON.stringify(config));
     run("npm", [
@@ -146,8 +149,10 @@ it("scaffolds another free world when search is enabled only in the first world"
       second,
     );
     const forecast = document(estimate);
+    expect(forecast.error).toBeUndefined();
     expect(forecast.exitCode).toBe(0);
-    expect(forecast.forecastUsd).toBeGreaterThan(0);
+    expect(forecast.forecastUsd).toBe(0.529392);
+    expect(forecast.spend.limits[0].spentUsd).toBe(0);
     expect(forecast.nearMatches).toMatchObject({ searched: false, reason: "library-empty" });
     expect(await readFile(settings, "utf8")).toBe(before);
     expect(
