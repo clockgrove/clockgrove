@@ -207,17 +207,24 @@ it("accepts the test issuer's token in the staging Worker configuration the depl
 });
 
 const hex = () => randomBytes(16).toString("hex");
+/** A PostgreSQL URL, built in parts: the source holds no URL with a credential in it. */
+const postgresUrl = (authority: string, role: string, password = hex()) => {
+  const url = new URL(`postgresql://${authority}`);
+  url.username = role;
+  url.password = password;
+  return url.toString();
+};
 /**
  * What the pinned workerd's `cloudflare-internal:hyperdrive` module gives a Worker: independent
  * random placeholders for role, password, host label and database, as a probe of it printed them.
  */
 const placeholderBinding = () =>
-  `postgresql://${hex()}:${hex()}@${hex()}.workers.alt:5432/${hex()}?sslmode=disable`;
+  postgresUrl(`${hex()}.workers.alt:5432/${hex()}?sslmode=disable`, hex());
 /** What Miniflare's Hyperdrive binding gives a local Worker: the origin's own role and database. */
 const localBinding = (role: string, database: string) =>
-  `postgresql://${role}:${hex()}@${hex()}.hyperdrive.local:5432/${database}?sslmode=disable`;
-const direct = (role: string, database = "world") =>
-  `postgresql://${role}:${hex()}@authority.example.test/${database}?sslmode=verify-full`;
+  postgresUrl(`${hex()}.hyperdrive.local:5432/${database}?sslmode=disable`, role);
+const direct = (role: string, database = "world", password?: string) =>
+  postgresUrl(`authority.example.test/${database}?sslmode=verify-full`, role, password);
 /** A Worker environment whose identity configuration is valid, but for its canonical connection. */
 const identityEnvironment = (environment: string) => {
   const issuer = "https://game.example.test";
@@ -242,13 +249,13 @@ it("takes a deployed Hyperdrive binding's connection string as opaque", () => {
       placeholderBinding(),
       localBinding("clockgrove_runtime", "world"),
       // Nothing but the scheme is read: any role, host, port, database, parameters or fragment.
-      "postgres://a:b@[2001:db8::1]:6543/c%2Fd?options=e&application_name=f#g",
-      "postgresql://binding",
+      postgresUrl("[2001:db8::1]:6543/c%2Fd?options=e&application_name=f#g", "a", "b"),
+      "postgres://binding",
     ])
       expect(composedProvider({ ...env, HYPERDRIVE: { connectionString } })).not.toBe(
         refusingAuthenticationProvider,
       );
-    for (const connectionString of [undefined, "", "not a URL", "mysql://a:b@c.workers.alt/d"])
+    for (const connectionString of [undefined, "", "not a URL", "mysql://c.workers.alt/d"])
       expect(composedProvider({ ...env, HYPERDRIVE: { connectionString } })).toBe(
         refusingAuthenticationProvider,
       );
@@ -309,10 +316,12 @@ it("logs why identity configuration is unavailable, once for each cause and with
     const secret = hex();
     const compose = (overrides: object) =>
       isolate.composeRuntime({ ...env, ...overrides } as unknown as native.RuntimeEnvironment);
-    const binding = { HYPERDRIVE: { connectionString: `mysql://role:${secret}@host/database` } };
+    const binding = {
+      HYPERDRIVE: { connectionString: direct("role", secret, secret).replace(/^[a-z]+/u, "mysql") },
+    };
     const reader = {
       HYPERDRIVE: { connectionString: placeholderBinding() },
-      WORLD_AUTHORIZATION_DATABASE_URL: `postgresql://clockgrove_runtime:${secret}@authority.example.test/world`,
+      WORLD_AUTHORIZATION_DATABASE_URL: direct("clockgrove_runtime", "world", secret),
     };
     for (const overrides of [binding, binding, reader, reader, binding]) compose(overrides);
     const records = logged.mock.calls.map(([record]) => record);
