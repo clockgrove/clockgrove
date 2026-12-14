@@ -153,6 +153,7 @@ CREATE FUNCTION clockgrove.actor_context_candidates(row_tenant_id text, row_sess
        AND NOT clockgrove.actor_is_dead(s.tenant_id,s.world_id,s.timeline_id,s.actor_id)
        AND clockgrove.has_runtime_context(row_tenant_id)
        AND clockgrove.runtime_conversation_participant(row_tenant_id,row_session_id)
+       AND clockgrove.runtime_space_caller(s.tenant_id,s.world_id,s.timeline_id,s.space_id)
   ), heads AS (
     SELECT document.*,pin.version
       FROM session s

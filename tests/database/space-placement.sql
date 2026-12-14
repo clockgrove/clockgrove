@@ -150,9 +150,9 @@ BEGIN
   RETURN true;
 EXCEPTION WHEN sqlstate 'P0002' THEN RETURN false;
 END $$;
--- What `principal` reaches of actor-a through a session (M1): the memory reader, a document, a search
--- row, and the mute bit without a refusal.
-CREATE FUNCTION pg_temp.reach(principal text) RETURNS boolean[] LANGUAGE plpgsql AS $$
+-- What `principal` reaches of actor-a through its session `sid` (M1): the memory reader, a document, a
+-- search row, the mute bit without a refusal, and the session's context candidates.
+CREATE FUNCTION pg_temp.reach(principal text, sid text) RETURNS boolean[] LANGUAGE plpgsql AS $$
 DECLARE mute boolean := true;
 BEGIN
   PERFORM pg_temp.act(principal);
@@ -163,7 +163,7 @@ BEGIN
   RETURN ARRAY[clockgrove.runtime_actor_memory_reader('tenant-a', 'world-a', 'timeline-a', 'actor-a'),
     EXISTS (SELECT 1 FROM clockgrove.actor_documents WHERE (world_id, timeline_id, actor_id) = ('world-a', 'timeline-a', 'actor-a')),
     EXISTS (SELECT 1 FROM clockgrove.cognitive_search WHERE (world_id, timeline_id, actor_id) = ('world-a', 'timeline-a', 'actor-a')),
-    mute];
+    mute, EXISTS (SELECT 1 FROM clockgrove.actor_context_candidates('tenant-a', sid))];
 END $$;
 CREATE FUNCTION pg_temp.events(timeline text, actor text) RETURNS bigint LANGUAGE sql AS $$
   SELECT count(*) FROM clockgrove.cognitive_events WHERE tenant_id = 'tenant-a' AND timeline_id = timeline AND actor_id = actor;
@@ -366,9 +366,9 @@ SET LOCAL session_replication_role = replica;
 UPDATE clockgrove.world_memberships SET revoked_at = statement_timestamp() WHERE principal_id = 'principal-sa';
 SET LOCAL session_replication_role = origin;
 SET LOCAL ROLE clockgrove_runtime;
-SELECT pg_temp.fail(t.finding) FROM (VALUES ('M1', 'principal-sa', false), ('M1-member', 'principal-a2', true))
-  AS t (finding, principal, reach)
- WHERE pg_temp.reach(t.principal) IS DISTINCT FROM array_fill(t.reach, ARRAY[4]);
+SELECT pg_temp.fail(t.finding) FROM (VALUES ('M1', 'principal-sa', 'sc-session-sa-own', false),
+    ('M1-member', 'principal-a2', 'sc-session-a2', true)) AS t (finding, principal, sid, reach)
+ WHERE pg_temp.reach(t.principal, t.sid) IS DISTINCT FROM array_fill(t.reach, ARRAY[5]);
 
 DO $$ BEGIN
   IF coalesce(current_setting('space.failed', true), '') <> '' THEN
