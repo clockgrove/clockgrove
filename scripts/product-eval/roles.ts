@@ -7,7 +7,7 @@ export async function roleJourneys() {
     const workflow = await authorPreview(client, owner, ready);
     const { liveWeather } = await workflow.apply();
 
-    // Private field-guide drafts are system-only. The local guide governs the keeper's goals.
+    // This checks the local guide grant only. The native elder and kit exercise guide.share and guide.read.
     const guide = ready.guide as { principalId: string; credential: string };
     expect(guide.principalId).toBe("principal-product-guide");
     const access = { ...owner, credential: async () => guide.credential };

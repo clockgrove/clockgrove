@@ -21,16 +21,29 @@ async function observe() {
   const scratch = await mkdtemp(path.join(tmpdir(), "clockgrove-product-"));
   try {
     const observations = path.join(scratch, "observations.json");
+    const guide = path.join(scratch, "guide.json");
     execFileSync(
       "pnpm",
-      ["run", "test:runtime", "apps/runtime/test/product-eval.journey.postgres.test.ts"],
+      [
+        "run",
+        "test:runtime",
+        "apps/runtime/test/product-eval.journey.postgres.test.ts",
+        "apps/runtime/test/field-guide-firsthand.journey.postgres.test.ts",
+      ],
       {
         cwd: root,
         stdio: "inherit",
-        env: { ...process.env, CLOCKGROVE_PRODUCT_OBSERVATIONS: observations },
+        env: {
+          ...process.env,
+          CLOCKGROVE_PRODUCT_OBSERVATIONS: observations,
+          CLOCKGROVE_PRODUCT_GUIDE: guide,
+        },
       },
     );
-    return JSON.parse(await readFile(observations, "utf8"));
+    const result = JSON.parse(await readFile(observations, "utf8"));
+    // Only the completed native guide journey writes this receipt.
+    result.disclosures.push(...JSON.parse(await readFile(guide, "utf8")));
+    return result;
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
