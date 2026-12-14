@@ -244,6 +244,18 @@ it.skipIf(!isNativeWorldOwnerChild())(
                 "social.promise",
               ),
             ).toMatchObject({ status: "refused", code: "invalid_input", commandId: null });
+            expect(
+              JSON.parse(
+                await owner.sql(
+                  `SELECT s.capability_evidence->'arguments'->>'json' FROM clockgrove.run_steps s JOIN clockgrove.agent_runs r USING(tenant_id,run_id) WHERE r.input_message_id='malformed-${text.charCodeAt(5)}' AND s.kind='world_command_proposal'`,
+                ),
+              ),
+            ).toEqual({
+              type: "social.promise",
+              recipientId: "fixture.companion",
+              text,
+              deadline: "8640001000",
+            });
           }
           const promise = await propose(
             guide,

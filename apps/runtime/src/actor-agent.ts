@@ -246,14 +246,18 @@ async function recordedArguments(capability: string, input: unknown): Promise<un
       };
     }
   }
-  let hasNul = false;
+  let requiresJsonEnvelope = false;
   const text = JSON.stringify(input ?? null, (key, value) => {
-    if (key.includes("\u0000") || (typeof value === "string" && value.includes("\u0000")))
-      hasNul = true;
+    if (
+      key.includes("\u0000") ||
+      !key.isWellFormed() ||
+      (typeof value === "string" && (value.includes("\u0000") || !value.isWellFormed()))
+    )
+      requiresJsonEnvelope = true;
     return value;
   });
-  // PostgreSQL JSONB cannot hold NUL, even in evidence for a refused proposal.
-  const recorded = hasNul ? JSON.stringify({ json: text }) : text;
+  // PostgreSQL JSONB cannot hold NUL or lone surrogates, even for a refused proposal.
+  const recorded = requiresJsonEnvelope ? JSON.stringify({ json: text }) : text;
   return new TextEncoder().encode(recorded).length <= 4096
     ? JSON.parse(recorded)
     : { truncated: true };
