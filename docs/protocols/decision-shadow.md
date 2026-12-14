@@ -105,13 +105,13 @@ receipt. Partition replay ignores the event type and never calls a model.
 - `review`: signatures seen at least twice where the tier disagreed, abstained or fell below the
   threshold.
 
-Agreement compares with the deterministic policy; it is not accuracy. Each summary counts answers,
-low-confidence ones included, with abstentions and failures apart. An uncalled over-budget record is
-not an unknown-cost call.
+Agreement is with the deterministic policy, not accuracy. Summaries count answers,
+low-confidence included, abstentions and failures apart. An uncalled over-budget record has
+no unknown cost.
 
 The [offline shadow command](../runbooks/runtime.md#offline-decision-shadow-day)
 (`pnpm shadow:decision`) runs a pack and a labelled native-scored reference set under one spend
-cap. It samples broadly, classifies by the pack's declared margin, and reports world and reference
+cap. It samples broadly, classifies by the pack's declared margin, and reports each set's
 latency apart. The reference report adds expected picks, reasons, coverage and accuracy; labels
 never reach the model.
 
@@ -123,10 +123,9 @@ never reach the model.
 
 ## Calibrated cuts
 
-From [logged fixture data](shadow-calibration.md) (issue 732): wake triage and moderation
-shadow 6500 bp, utility decision points 5500. Re-run:
-`node scripts/shadow-calibration.mjs --input docs/protocols/shadow-calibration-data.json --output <new.json>`;
-`--live` collects anew.
+From [fixture data](shadow-calibration.md): wake triage, moderation shadow 6500 bp; utility
+points 5500. Re-run:
+`node scripts/shadow-calibration.mjs --input docs/protocols/shadow-calibration-data.json --output <new.json>`.
 
 ## Belief checks
 
