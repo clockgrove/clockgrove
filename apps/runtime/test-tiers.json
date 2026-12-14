@@ -1436,6 +1436,12 @@
     "seconds": 11.18,
     "claim": "Local showcase author and guide receive separate scoped grants, refuse each other\u2019s operations and leave owner/player authority unchanged."
   },
+  "test/product-eval.journey.postgres.test.ts": {
+    "tier": 2,
+    "seconds": 26.43,
+    "claim": "Measures the ten scripted product journeys across the SDK and plain text with isolated local roles.",
+    "reason": "Qualification exercises three independent full showcase launches with PostgreSQL and native owners."
+  },
   "test/product-authoring.journey.postgres.test.ts": {
     "tier": 0,
     "seconds": 10,

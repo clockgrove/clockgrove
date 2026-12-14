@@ -1,0 +1,39 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { readProductRubric, recordProductReport } from "./product-eval/report.mjs";
+
+const root = path.resolve(import.meta.dirname, "..");
+const candidate = execFileSync("git", ["rev-parse", "HEAD"], {
+  cwd: root,
+  encoding: "utf8",
+}).trim();
+const output = path.join(root, ".qualification/product");
+const declaration = await readProductRubric();
+
+async function observe() {
+  const scratch = await mkdtemp(path.join(tmpdir(), "clockgrove-product-"));
+  try {
+    const observations = path.join(scratch, "observations.json");
+    execFileSync(
+      "pnpm",
+      ["run", "test:runtime", "apps/runtime/test/product-eval.journey.postgres.test.ts"],
+      {
+        cwd: root,
+        stdio: "inherit",
+        env: { ...process.env, CLOCKGROVE_PRODUCT_OBSERVATIONS: observations },
+      },
+    );
+    return JSON.parse(await readFile(observations, "utf8"));
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+}
+
+assert.equal(process.argv.length, 2, "usage: pnpm eval:product");
+await recordProductReport(output, candidate, declaration, observe);
+// A second set of fresh worlds must reproduce the first report byte for byte.
+await recordProductReport(output, candidate, await readProductRubric(), observe);
+console.log(path.join(output, candidate, "report.json"));
