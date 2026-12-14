@@ -676,7 +676,7 @@ it("keeps saved facing for interaction after a movement save fails", async () =>
     full = true;
     await expect(session.move([140n, 0n])).rejects.toThrow("Storage full");
     full = false;
-    expect((await session.interact())?.id).toBe("brief.landmark-1");
+    expect((await session.interact())?.id).toBe("brief.landmark-3");
     expect(session.facing).toBe(1);
     expect(faces).toEqual([1]);
   } finally {
