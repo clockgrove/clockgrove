@@ -129,12 +129,15 @@ it("long evidence paths keep socket temp paths short and host tools visible in C
       await mkdir(directory);
     const nodePrefix = path.join(resolved, "node-prefix");
     const npmRoot = path.join(resolved, "another-prefix/lib/node_modules/npm");
+    await mkdir(path.join(nodePrefix, "lib/node_modules"), { recursive: true });
+    await mkdir(npmRoot, { recursive: true });
+    await writeFile(path.join(npmRoot, "package.json"), JSON.stringify({ name: "npm" }));
     const expected = [
       bin,
       path.join(resolved, "git"),
       path.join(resolved, "git-lfs"),
       path.join(nodePrefix, "bin"),
-      nodePrefix,
+      path.join(nodePrefix, "lib/node_modules"),
       path.join(npmRoot, "bin"),
       npmRoot,
     ];
@@ -157,11 +160,11 @@ it("long evidence paths keep socket temp paths short and host tools visible in C
       await chmod(executable, 0o755);
       await symlink(executable, path.join(bin, name));
     }
-    expect(qualificationToolDirectories(environment)).toEqual(expected);
+    expect(qualificationToolDirectories(environment, workspace)).toEqual(expected);
     const unrelatedNpx = path.join(bin, "npx");
     await writeFile(unrelatedNpx, "#!/bin/sh\nexit 0\n");
     await chmod(unrelatedNpx, 0o755);
-    const toolDirectories = qualificationToolDirectories(environment);
+    const toolDirectories = qualificationToolDirectories(environment, workspace);
     expect(toolDirectories).toEqual(expected);
     const args = harnessCommand("claude", {
       prompt: "Fixture",
@@ -172,6 +175,23 @@ it("long evidence paths keep socket temp paths short and host tools visible in C
     });
     const settings = JSON.parse(args[args.indexOf("--settings") + 1]!);
     expect(settings.sandbox.filesystem.allowRead.slice(0, expected.length)).toEqual(expected);
+    const standaloneHome = path.join(root, "standalone-home");
+    const standaloneBin = path.join(standaloneHome, "bin");
+    await mkdir(standaloneBin, { recursive: true });
+    for (const name of ["git", "git-lfs", "node", "npm"]) {
+      await writeFile(path.join(standaloneBin, name), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    }
+    expect(
+      qualificationToolDirectories({ HOME: standaloneHome, PATH: standaloneBin }, workspace),
+    ).toEqual([standaloneBin]);
+    // A PATH entry itself may be a forbidden workspace ancestor or home alias.
+    await symlink(standaloneBin, path.join(root, "bin-alias"));
+    expect(
+      qualificationToolDirectories(
+        { HOME: standaloneBin, PATH: path.join(root, "bin-alias") },
+        path.join(standaloneBin, "world"),
+      ),
+    ).toEqual([]);
     expect(() => qualificationToolDirectories({ PATH: path.join(root, "missing") })).toThrow(
       "git is required on the host PATH",
     );
