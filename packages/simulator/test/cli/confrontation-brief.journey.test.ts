@@ -96,6 +96,20 @@ it("refuses invalid confrontation references and malformed declarations with exa
     [[{ ...encounter(), id: "" }], "confrontations[0].id"],
     [[{ ...encounter(), kind: "fight" }], "confrontations[0].kind"],
     [[{ ...encounter(), tell: "" }], "confrontations[0].tell"],
+    [[{ ...encounter(), id: " \t " }], "confrontations[0].id"],
+    [[{ ...encounter(), tell: " \n " }], "confrontations[0].tell"],
+    [
+      [
+        {
+          ...encounter(),
+          outcomes: {
+            ...encounter().outcomes,
+            win: { ...encounter().outcomes.win, memory: " \t " },
+          },
+        },
+      ],
+      "confrontations[0].outcomes.win.memory",
+    ],
     [[{ ...encounter(), trigger: { kind: "enter" } }], "confrontations[0].trigger.kind"],
     [[{ ...encounter(), trigger: {} }], "confrontations[0].trigger.kind"],
     [[{ ...encounter(), outcomes: null }], "confrontations[0].outcomes"],
