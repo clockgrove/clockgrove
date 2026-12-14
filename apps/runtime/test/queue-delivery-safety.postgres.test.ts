@@ -49,6 +49,8 @@ describe("Queue delivery safety", () => {
             await untilFact(() => failed().length > 0, 60_000);
             expect(failed()).toHaveLength(1);
           },
+          // The cron itself: the cloud suite runs its sweep through the operator's
+          // reconcile-publication instead.
           reconcile: async () => {
             await owner.reconcileDispatches();
           },

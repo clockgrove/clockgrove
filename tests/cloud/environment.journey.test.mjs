@@ -3,8 +3,10 @@
 // its deployed HTTPS origin. One with a test owner (`authentication.testOwner`) is reached through
 // the client SDK with a short-lived token of its test issuer, which `TRUSTED_ISSUER_KEYS` signs,
 // and as that owner replays a consumed Queue message to show a duplicate delivery adds no effect,
-// counted in the environment's canonical database. A missed delivery is made in the environment's canonical database, as its owner: the message's
-// post-commit claim is refused until the deployed cron reconciles it, and its effects are counted.
+// counted in the environment's canonical database. A missed delivery is made in the environment's
+// canonical database, as its owner: the message's post-commit claim is refused until the test
+// owner, an operator of the fixture world, runs the cron's reconciliation through
+// `reconcile-publication`, and its effects are counted. The cron itself is covered locally.
 
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -21,6 +23,7 @@ import { ownerJourney } from "../../apps/runtime/test/owner-journey.ts";
 import {
   duplicateQueueDelivery,
   missedQueueDelivery,
+  reconcilePublication,
 } from "../../apps/runtime/test/queue-delivery.ts";
 import { advanceCommand } from "../../apps/runtime/test/world-fixture.ts";
 import { root } from "../../scripts/ci/evidence.mjs";
@@ -143,20 +146,20 @@ describe.runIf(!zeroResource(target))(`deployed ${target} runtime`, () => {
     });
 
   it.runIf(testOwner !== undefined)(
-    "a missed Queue delivery is reconciled by the cron and leaves each effect exactly once",
+    "a missed Queue delivery is reconciled by the operator's reconcile and leaves each effect exactly once",
     async () => {
-      const owner = await asOwner(900);
+      const owner = await asOwner(300);
       await asDatabaseOwner((sql) =>
         missedQueueDelivery({
           ...owner,
           commandId: `queue-missed-${Date.now()}`,
-          // The world-reactions cron runs every five minutes.
-          deadlineMs: 420_000,
+          deadlineMs: 120_000,
           sql,
+          reconcile: (messageId) => reconcilePublication(owner, messageId),
         }),
       );
     },
-    900_000,
+    300_000,
   );
 
   it.runIf(testOwner !== undefined)(
