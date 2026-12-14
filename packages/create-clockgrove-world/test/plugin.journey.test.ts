@@ -171,6 +171,7 @@ it("packed plugin installs each harness layout with real bundled tools and prese
     const world = path.join(scratch, "search-world");
     const settings = path.join(scratch, "config/settings.json");
     await mkdir(world);
+    await writeFile(path.join(world, "package.json"), JSON.stringify({ private: true }));
     await mkdir(path.dirname(settings));
     const env = {
       ...gitEnvironment(),
@@ -255,6 +256,14 @@ it("packed plugin installs each harness layout with real bundled tools and prese
       "--save-dev",
       search,
     ]);
+    expect(
+      JSON.parse(
+        await readFile(
+          path.join(world, "node_modules/@clockgrove/assetgrove-search/package.json"),
+          "utf8",
+        ),
+      ).version,
+    ).toBe(assetManifest.version);
     const forecast = document(estimate);
     expect(forecast.error).toBeUndefined();
     expect(forecast.exitCode).toBe(0);
