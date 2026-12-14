@@ -52,12 +52,9 @@ export function validateWorldPromises(
       p.createdAt < 0n ||
       typeof p.deadline !== "bigint" ||
       p.deadline <= p.createdAt ||
-      p.deadline > (1n << 63n) - 1n
-    )
-      fail(`${at}.deadline`);
-    if (
-      simulationTime !== undefined &&
-      (p.createdAt > simulationTime || p.deadline < simulationTime)
+      p.deadline > (1n << 63n) - 1n ||
+      (simulationTime !== undefined &&
+        (p.createdAt > simulationTime || p.deadline < simulationTime))
     )
       fail(`${at}.deadline`);
     if (ids.has(p.promiseId as string)) fail(`${at}.promiseId`);
