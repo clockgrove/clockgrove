@@ -80,7 +80,8 @@ subprocesses retain their 30-second deadlines. No remote service runs.
 Encounter panels read the validated world behavior policy. Meet resident moves the explicit player
 and resident to the authored landmark through their `brief.travel@1` native movement capability.
 Participants already there need no move; an existing walk finishes before the approach.
-Pending decisions drain before travel, preserving arrival for the next interaction.
+Pending decisions drain before travel, preserving arrival for the next interaction; a repeated
+advance target moves one native millisecond to satisfy strictly increasing scenario advances.
 Brief checking bounds encounter travel to one decision interval. A resident engaged in one encounter
 refuses another until it ends.
 Interact reveals the tell. Wait once opens an opportunity; Act then wins. Acting early or waiting

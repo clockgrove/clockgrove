@@ -341,12 +341,20 @@ export async function createSession(
         const required = participant.movement?.status === "active" ? 3 : 2;
         if (commands.length > SCENARIO_LIMITS.steps - required)
           throw new Error("Session step limit reached");
+        // Advances must increase; one millisecond is the native clock's smallest tick.
+        const lastAdvance = commands.findLast(
+          (input) => (input as { kind?: string }).kind === "advance",
+        ) as { to: bigint } | undefined;
+        const drainAt =
+          lastAdvance && lastAdvance.to >= snapshot.state.simulationTime
+            ? lastAdvance.to + 1n
+            : snapshot.state.simulationTime;
         // Drain pending decisions before travel, so a same-time decision cannot undo arrival.
         await step({
           kind: "advance",
           key: `approach-decide-${commands.length}`,
           mode: "fast-forward",
-          to: snapshot.state.simulationTime,
+          to: drainAt,
         });
         participant = (await host.snapshot()).state.entities.find(
           (entry) => entry.objectId === actor,
