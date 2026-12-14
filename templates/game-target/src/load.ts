@@ -1,3 +1,4 @@
+import type { ConfrontationDeclaration } from "@clockgrove/domain";
 import { decodeCanonicalBytes } from "@clockgrove/simulator";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import type { CueTable, Layout, TargetPack } from "./target.js";
@@ -43,5 +44,17 @@ export async function loadPack(base: string): Promise<TargetPack> {
     scenario: decodeResource(bytes(quest.bytes), "quest") as TargetPack["scenario"],
     layout: decodeResource(await get("map.json"), "map") as Layout,
     cues: presentation.cues ?? {},
+    confrontations: (source.manifest as { policies: { path: string }[] }).policies.flatMap(
+      ({ path }) => {
+        const resource = source.resources[path]!;
+        const document = decodeResource(resource, "policy") as {
+          type?: string;
+          policy?: { confrontations?: ConfrontationDeclaration[] };
+        };
+        return document.type === "clockgrove.world-behavior-policy"
+          ? (document.policy?.confrontations ?? [])
+          : [];
+      },
+    ),
   };
 }

@@ -47,8 +47,8 @@ in a temporary directory printed on success. It exits nonzero on any assertion, 
 error. Pass `--out <directory>` for a harness-selected artifact location, or
 `--pack <directory> --artifact <built-file>` for another pack. It never downloads a browser: it uses
 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`, then the newest installed Chromium headless shell under
-`PLAYWRIGHT_BROWSERS_PATH` (default `~/.cache/ms-playwright`), then system Chrome/Chromium or full
-Chromium from that cache. Quest, side-on and scaffolded-world replays share this launcher and keep
+`PLAYWRIGHT_BROWSERS_PATH` (default `~/.cache/ms-playwright`), then system Chrome/Chromium, then
+full Chromium from that cache. Quest, side-on and scaffolded-world replays share this launcher and keep
 browser configuration in their evidence directory. CI provisions Chromium separately.
 
 See the [engine-neutral target contract](../../docs/protocols/game-target.md).
@@ -63,8 +63,15 @@ The script generates a side-on variant of the committed fixture brief and plays 
 Chromium through the real browser host. It checks the session's literal positions, exact ground,
 prop and moved-player pixels, vertical refusal and facing interaction, and saves evidence in the supplied directory. It uses
 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`, then an installed Playwright Chromium headless shell,
-then system Chrome/Chromium or full Chromium from the Playwright cache;
+then system Chrome/Chromium, then full Chromium from the same cache;
 it never downloads or skips the browser proof. The headless shell runs inside the stage sandbox;
 per-PR CI can fall back to the runner's `/usr/bin/google-chrome`. The journey stays under the
 30-second tier 0 file cap and needs no operator proof (issue #1027, maintainer decision
 2026-12-13 11:02Z).
+
+The fixture has a standoff at the lamp. Use **Meet resident**, then **Interact** to read the
+keeper's tell. **Wait** for an opening, then **Act** to win; acting early or waiting twice loses.
+The player and keeper move to the authored outcome places. Reload restores the confrontation and
+its consequences from bounded local inputs against the exact built artifact. **Start a new world**
+clears local progress. Invalid or mismatched saved inputs display an error. A tier 0 real Chromium
+journey proves both outcomes and reload.

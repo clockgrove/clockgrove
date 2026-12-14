@@ -1,3 +1,4 @@
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { ConversationParticipant } from "@clockgrove/application";
 import {
@@ -12,6 +13,7 @@ import {
   WebCryptoKeyring,
 } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
+import { parse } from "yaml";
 import {
   REPO_ROOT,
   readEnvelope,
@@ -31,11 +33,18 @@ it("answers generated brief scripts without attempting the configured model rout
     const scratch = await temporaryDirectory();
     try {
       const pack = join(scratch.path, "pack");
+      const brief = parse(
+        await readFile(join(REPO_ROOT, "worlds/fixture/world-brief.yaml"), "utf8"),
+      );
+      // Hosted birth refuses local-only confrontation state; this fixture proves scripted talk.
+      brief.confrontations = [];
+      const input = join(scratch.path, "hosted-talk.json");
+      await writeFile(input, JSON.stringify(brief));
       const generated = await runExecutable([
         "pack",
         "from-brief",
         "--brief",
-        join(REPO_ROOT, "worlds/fixture/world-brief.yaml"),
+        input,
         "--out",
         pack,
       ]);

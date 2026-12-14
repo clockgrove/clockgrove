@@ -66,6 +66,7 @@ it("activates every quest chapter independently of empty or occupied cues", asyn
 
 it("groups eight actors at fifteen cues into a bounded executable quest", async () => {
   const brief = parse(await readFile(join(REPO_ROOT, "worlds/fixture/world-brief.yaml"), "utf8"));
+  brief.confrontations = [];
   brief.actors = Array.from({ length: 8 }, (_, index) => ({
     ...brief.actors[0],
     id: `beacon.master-${index + 1}`,
@@ -158,6 +159,7 @@ it("normalizes YAML block quest lines after truncation with an executable fallba
 
 it("completes eight chapters waking eight actors through three ordered cues within scenario bounds", async () => {
   const brief = parse(await readFile(join(REPO_ROOT, "worlds/fixture/world-brief.yaml"), "utf8"));
+  brief.confrontations = [];
   brief.actors = Array.from({ length: 8 }, (_, index) => ({
     ...brief.actors[0],
     id: `actor-${index}`,
@@ -345,6 +347,7 @@ it("decodes 64 waking actors and 170 extreme 3D cues within bounded groups", asy
   const brief = parse(await readFile(join(REPO_ROOT, "worlds/fixture/world-brief.yaml"), "utf8"));
   brief.view = { dimension: "3d" };
   brief.path.reaches = [];
+  brief.confrontations = [];
   brief.actors = Array.from({ length: 64 }, (_, index) => ({
     ...brief.actors[0],
     id: `actor-${index}`,

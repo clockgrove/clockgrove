@@ -96,6 +96,20 @@ it("refuses invalid confrontation references and malformed declarations with exa
     [[{ ...encounter(), id: "" }], "confrontations[0].id"],
     [[{ ...encounter(), kind: "fight" }], "confrontations[0].kind"],
     [[{ ...encounter(), tell: "" }], "confrontations[0].tell"],
+    [[{ ...encounter(), id: " \t " }], "confrontations[0].id"],
+    [[{ ...encounter(), tell: " \n " }], "confrontations[0].tell"],
+    [
+      [
+        {
+          ...encounter(),
+          outcomes: {
+            ...encounter().outcomes,
+            win: { ...encounter().outcomes.win, memory: " \t " },
+          },
+        },
+      ],
+      "confrontations[0].outcomes.win.memory",
+    ],
     [[{ ...encounter(), trigger: { kind: "enter" } }], "confrontations[0].trigger.kind"],
     [[{ ...encounter(), trigger: {} }], "confrontations[0].trigger.kind"],
     [[{ ...encounter(), outcomes: null }], "confrontations[0].outcomes"],
@@ -109,5 +123,24 @@ it("refuses invalid confrontation references and malformed declarations with exa
     const { run, envelope } = await check(entries);
     expect(run.exitCode).toBe(1);
     expect(envelope.refusal).toMatchObject({ code: "BRIEF_SCHEMA", path });
+  }
+});
+
+it("refuses confrontation travel beyond one native decision interval from origin or another outcome", async () => {
+  const file = join(scratch.path, "distance.yaml");
+  for (const [landmarks, refused] of [
+    [[{ at: [0, 0] }, { at: [60000, 0] }], false],
+    [[{ at: [0, 0] }, { at: [60001, 0] }], true],
+    [[{ at: [-40000, 0] }, { at: [40000, 0] }], true],
+  ] as const) {
+    await writeFile(file, JSON.stringify({ ...brief([encounter()]), landmarks }));
+    const run = await runExecutable(["brief", "check", "--brief", file]);
+    expect(run.exitCode).toBe(refused ? 1 : 0);
+    if (refused)
+      expect(readEnvelope(run.stdout).refusal).toEqual({
+        code: "BRIEF_CONFRONTATION_DISTANCE",
+        path: "confrontations[0].outcomes.win.residentTo",
+        message: `confrontation travel from ${landmarks[0].at[0] === 0 ? "origin" : "landmark-1"} to landmark-2 exceeds 60000 units (one decision interval at 1000 units/second)`,
+      });
   }
 });
