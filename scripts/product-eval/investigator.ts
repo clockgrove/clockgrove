@@ -55,7 +55,10 @@ export async function investigatorJourney() {
         },
       },
     });
-    // The text client has no counterfactual command.
-    return { journey: "counterfactual-why", completed: false };
+    return {
+      disclosure: { mode: why.grounding.mode, label: null },
+      // The text client has no counterfactual command.
+      textJourney: { journey: "counterfactual-why", completed: false },
+    };
   });
 }

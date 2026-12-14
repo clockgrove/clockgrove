@@ -8,7 +8,11 @@ it("observes the scripted showcase through the SDK and text client under separat
   const player = await playerJourneys();
   const roles = await roleJourneys();
   const comparison = await investigatorJourney();
-  const observations = { ...player, textJourneys: [...player.textJourneys, ...roles, comparison] };
+  const observations = {
+    ...player,
+    disclosures: [...player.disclosures, comparison.disclosure],
+    textJourneys: [...player.textJourneys, ...roles, comparison.textJourney],
+  };
   const output = process.env.CLOCKGROVE_PRODUCT_OBSERVATIONS;
   if (output) {
     await writeFile(output, JSON.stringify(observations), { flag: "wx" });
@@ -16,7 +20,9 @@ it("observes the scripted showcase through the SDK and text client under separat
   }
   // Pin the seeded fixture only in the standalone regression test. Evaluation retains negative evidence.
   expect(observations.disclosures).toEqual([
+    ...Array(8).fill({ mode: "canonical", label: null }),
     { mode: "cognitive", label: "Actor's subjective communication" },
+    { mode: "canonical", label: null },
   ]);
   expect(observations.whyAvailability.map(({ available }) => available)).toEqual([
     true,

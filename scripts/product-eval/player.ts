@@ -10,15 +10,31 @@ export function playerJourneys() {
     const signal = new AbortController().signal;
     const play = async (...commands: string[]) => {
       const lines: string[] = [];
+      const rendered = Promise.withResolvers<void>();
       const client = await runTextClient({
         origin: world.origin,
         scope,
         credential,
         input: (async function* () {
+          // Each play can use at most half the 60-second product journey deadline for its snapshot.
+          const timer = setTimeout(
+            () => rendered.reject(new Error("Missing initial scene")),
+            30_000,
+          );
+          try {
+            await rendered.promise;
+          } finally {
+            clearTimeout(timer);
+          }
           yield* commands;
           yield "quit";
         })(),
-        output: { write: (line) => lines.push(line) },
+        output: {
+          write(line) {
+            lines.push(line);
+            if (line.startsWith(`Scene ${scope.spaceId}, revision `)) rendered.resolve();
+          },
+        },
       });
       try {
         await client.done;
@@ -56,11 +72,14 @@ export function playerJourneys() {
     expect(usage.next).toBeNull();
     const modelCalls = usage.events.filter((event) => event.category === "model_call").length;
     const whyAvailability: { actionId: string; available: boolean }[] = [];
+    const disclosures: { mode: string; label: string | null }[] = [];
     for (const action of feed) {
       let available = false;
       for (const eventId of action.sourceEventIds) {
         try {
-          await world.readWhy(credential, { ...scope, version: 1, eventId }, signal);
+          const why = await world.readWhy(credential, { ...scope, version: 1, eventId }, signal);
+          // Recorded Why supplies a grounding mode but no disclosure label.
+          disclosures.push({ mode: why.grounding.mode, label: null });
           available = true;
         } catch (error) {
           if (!(error instanceof ApiRefusal) || ![403, 404].includes(error.status)) throw error;
@@ -86,7 +105,7 @@ export function playerJourneys() {
     expect(reply.authorId).toBe(KEEPER);
     return {
       whyAvailability,
-      disclosures: [{ mode: reply.voiceMode, label: session.disclosure ?? null }],
+      disclosures: [...disclosures, { mode: reply.voiceMode, label: session.disclosure ?? null }],
       summaryCitations: {
         items: items.length,
         citedItems: items.filter((item) => item.sourceEventIds.length > 0).length,
