@@ -176,7 +176,13 @@ it.skipIf(parent)(
           error: "branch_stopped",
         });
         await ruleCall(b, "rule-fault", { stage: "hold", on: "false" });
-        expect((await ruleCall(b, "rule-passes")).body).toEqual({ settled: true });
+        expect((await ruleCall(b, "rule-passes")).body).toEqual({ settled: false });
+        expect(
+          await owner.sql(`SELECT bool_and(p.head_sequence > coalesce(c.covered_sequence,s.fork_head_sequence,0))
+          FROM clockgrove.timeline_partitions p JOIN clockgrove.partition_states s USING(tenant_id,timeline_id,partition_id)
+          LEFT JOIN clockgrove.rule_pass_cursors c USING(tenant_id,timeline_id,partition_id)
+          WHERE p.timeline_id='${b}'`),
+        ).toBe("t");
         expect(await count("rule_pass_cursors", b)).toBe("0");
         expect((await advance(b, "b-first", 10n)).body).toEqual(prior.body);
         expect((await control("resume-a", a, false)).status).toBe(200);
