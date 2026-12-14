@@ -91,7 +91,8 @@ if (TEST_BUILD) {
   form.addEventListener("cancel", () => session.resume());
 }
 window.addEventListener("keydown", (event) => {
-  if (event.target instanceof HTMLTextAreaElement) return;
+  if (event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLButtonElement)
+    return;
   if (TEST_BUILD && event.key.toLowerCase() === "f" && !session.paused) {
     event.preventDefault();
     try {
