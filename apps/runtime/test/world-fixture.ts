@@ -75,7 +75,7 @@ import { adminSql } from "./admin-sql.js";
 import { nativeQualificationContext } from "./world-owner/native-qualification-context.js";
 
 // Shared by the PostgreSQL integration tests: databases held across a file's tests, connections, the
-// shipped and lamp packs as provisionable worlds, and the pure kernel model a Journal run must match (issue 1146 CI timing probe, reverted).
+// shipped and lamp packs as provisionable worlds, and the pure kernel model a Journal run must match.
 
 export function fixtureConsolidation(client: PostgreSqlClient) {
   return {
