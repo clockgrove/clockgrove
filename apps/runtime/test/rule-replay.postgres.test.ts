@@ -38,11 +38,11 @@ it.skipIf(parent)(
       const sequence = await owner.sql(`
       WITH source AS (SELECT * FROM clockgrove.events WHERE command_id='before-private' ORDER BY partition_sequence DESC LIMIT 1),
       inserted AS (
-        INSERT INTO clockgrove.events
+        INSERT INTO clockgrove.events OVERRIDING SYSTEM VALUE
         SELECT (jsonb_populate_record(NULL::clockgrove.events, to_jsonb(source) || jsonb_build_object(
           'event_id','private-marker','event_type','RuntimeNoOpAccepted',
           'partition_sequence',source.partition_sequence+1,'stream_sequence',source.stream_sequence+1,
-          'journal_position',(SELECT max(journal_position)+1 FROM clockgrove.events),
+          'journal_position',nextval('clockgrove.events_journal_position_seq'),
           'privacy_class','conversation','principal_id','private-author',
           'payload',jsonb_build_object('text','never-read-private'),
           'event_bytes','\\x7b7d'))).* FROM source RETURNING *
