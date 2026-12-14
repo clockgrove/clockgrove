@@ -29,12 +29,12 @@ settled before calling. Neither state nor hashed, its entries use scripted field
 `attributedTo`, sorted by unique `ref` (prefix `learned:`), at most
 64 per actor. [Belief update](beliefs.md) builds it.
 
-**Effective entries.** For each `actorId`, keep the highest 64 scripted/learned entries with
-`effectiveAt <= decisionTime`, ordered by `value`, then lower `ref`.
+**Effective entries.** Per `actorId`, retain 64 highest-`value` scripted/learned entries with
+`effectiveAt <= decisionTime`; ties: lower `ref`.
 
-**Attribution.** Scripted beliefs permit another needs actor as `attributedTo`; memories,
-self-attribution and non-ids refuse. Evidence counts unless attribution's actor died before
-`effectiveAt`; equality counts. Without lifecycle state nobody dies.
+**Attribution.** Only scripted beliefs permit another needs-actor `attributedTo`;
+memories/self-attribution/non-ids refuse. Evidence excludes actors dying before `effectiveAt`
+(equality counts); without lifecycle nobody dies.
 
 ## Candidates, features and score
 
@@ -63,13 +63,13 @@ resting at its exact anchor. Safety and discretionary returns complete only ther
 suitable, even after separation clears; arrival occupies refuge. Other returns/`seek-shelter`
 complete under target cover. The refuge must be active, stationary, protective, reachable and in
 the same space/frame; otherwise retain the original selection.
-Overrides preserve choice/timing draws and recheck after normal interval plus timing jitter.
-No state, schedule kind or action vocabulary changes.
+Overrides preserve choice/timing draws; recheck after normal interval plus timing jitter.
+No state/schedule-kind/action-vocabulary changes.
 
 Comfortable residents otherwise choosing `stay` investigate remembered confrontation `residentTo`
-places (active non-actors without shelter, same frame), returning if displaced.
-Needs/reflexes/repertoire/family-safety retain priority. Rank destinations by latest effective memory
-time, then ref; traces cite it. Existing bounded cognition/movement apply; no new job/record.
+places (active, non-actor, shelterless, same frame), returning if displaced.
+Needs/reflexes/repertoire/family-safety win. Rank by latest effective memory time, then ref;
+traces cite memory. Existing bounded cognition/movement; no new job/record.
 
 Features (bigints):
 
@@ -88,7 +88,7 @@ Features (bigints):
 `utilityFeatureBand(name, value)` returns basis-point quarters (0–3) or `yes`/`no` flags;
 milliseconds stay unbanded.
 
-Floor-divided score: `stay` is 0; seeks score
+Floor-divided scores: `stay`=0; seeks:
 `need*U/10000 + expectation*expectationWeight + personalityPreference - personalityAversion - travelMs*travelWeight*10000/decisionIntervalMs`,
 where `need` is:
 
