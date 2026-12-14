@@ -143,6 +143,7 @@ export async function runNativeAuthoringWorkflow(
       ports.now(),
       ports.membership,
       ports.compiler,
+      ports.stopAtPreviewReady,
     );
     if (next.revision === snapshot.revision) return next;
     snapshot = next;
@@ -284,6 +285,7 @@ export async function resumeNativeAuthoringWorkflow(
   now: bigint,
   membership: WorldAuthorizationPort,
   compiler?: AuthoringCompilerPorts,
+  stopAtPreviewReady = false,
 ) {
   const record = await store.read(authorization, key);
   if (isAuthoringWorkflowTerminal(record.snapshot.state)) return record.snapshot;
@@ -329,34 +331,41 @@ export async function resumeNativeAuthoringWorkflow(
     codeVersion: "authoring-workflow",
     protocolVersion: 1,
   });
-  return resumeAuthoringWorkflow(store, authorization, key, now, async (record, scoped) => {
-    let changeset: unknown;
-    if (request.source === "compiler") {
-      const receipt = await scoped.compilationReceipt(authorization, key);
-      if (receipt) {
-        const retained = JSON.parse(receipt) as { changeset?: unknown };
-        if (retained.changeset !== undefined) changeset = decodeCanonicalNode(retained.changeset);
+  return resumeAuthoringWorkflow(
+    store,
+    authorization,
+    key,
+    now,
+    async (record, scoped) => {
+      let changeset: unknown;
+      if (request.source === "compiler") {
+        const receipt = await scoped.compilationReceipt(authorization, key);
+        if (receipt) {
+          const retained = JSON.parse(receipt) as { changeset?: unknown };
+          if (retained.changeset !== undefined) changeset = decodeCanonicalNode(retained.changeset);
+        }
+        if (record.snapshot.evidence.answersDecisionId) {
+          const payload = await scoped.eventPayload(
+            authorization,
+            key,
+            record.snapshot.evidence.answersDecisionId,
+          );
+          changeset =
+            payload?.changeset === undefined ? undefined : decodeCanonicalNode(payload.changeset);
+        }
       }
-      if (record.snapshot.evidence.answersDecisionId) {
-        const payload = await scoped.eventPayload(
-          authorization,
-          key,
-          record.snapshot.evidence.answersDecisionId,
-        );
-        changeset =
-          payload?.changeset === undefined ? undefined : decodeCanonicalNode(payload.changeset);
-      }
-    }
-    const effects = new PostgreSqlAuthoringWorkflowEffects(
-      client,
-      authorization,
-      record,
-      author,
-      compiler,
-      changeset,
-    );
-    return effects;
-  });
+      const effects = new PostgreSqlAuthoringWorkflowEffects(
+        client,
+        authorization,
+        record,
+        author,
+        compiler,
+        changeset,
+      );
+      return effects;
+    },
+    stopAtPreviewReady,
+  );
 }
 
 /** Native services retain their own receipts on a separate connection from the workflow lock. */

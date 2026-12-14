@@ -120,7 +120,11 @@ it("authors an applied preview through the public SDK with scoped authority and 
       applicationRunId: decodeOpaqueId("product-authoring", "RunId"),
       changeset: encodeCanonicalNode(changeset),
     };
-    const preview = await client.startAuthoringWorkflow(credential, request, signal);
+    const [preview, overlappingRetry] = await Promise.all([
+      client.startAuthoringWorkflow(credential, request, signal),
+      client.startAuthoringWorkflow(credential, request, signal),
+    ]);
+    expect(overlappingRetry).toEqual(preview);
     expect(preview.snapshot.state).toBe("preview_ready");
     expect(preview.snapshot.evidence.previewReceipts).toHaveLength(1);
     expect(preview.snapshot.evidence.branchTimelineId).toMatch(/^branch:/u);
