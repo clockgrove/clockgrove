@@ -15,6 +15,7 @@ import {
   grantPolicyAccess,
   MEMBER,
 } from "./policy-wake-fixture.js";
+import { budgetPeriodStartingAt } from "./world-fixture.js";
 import {
   isNativeWorldOwnerChild,
   runNativeWorldOwnerProcess,
@@ -65,6 +66,15 @@ for (const modelRoutes of [true, false]) {
             `fixture:use world.command ${JSON.stringify({ type: "social.tell", recipientId: "fixture.dependent", subjectId: "fixture.porch", relation: "shelters" })}`,
           );
           const { sessionId } = configuration;
+          // Every reservation count and budget refusal below shares one budget window.
+          await post("configure", {
+            configuration,
+            policy: {
+              allowModel: true,
+              modelBudget: 20,
+              budgetPeriodMs: budgetPeriodStartingAt(owner.clock.now()),
+            },
+          });
           const countModelAttempts = () =>
             readScalar("SELECT count(*) FROM clockgrove.run_steps WHERE kind='model_attempt'");
           const wake = async (root: string) => {
