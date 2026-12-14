@@ -11,7 +11,11 @@ it("package runner forwards a caller worker limit to the selected journey", () =
       "--reporter=verbose",
       "test/requests.journey.test.ts",
     ],
-    { cwd: path.resolve(import.meta.dirname, ".."), encoding: "utf8" },
+    {
+      cwd: path.resolve(import.meta.dirname, ".."),
+      encoding: "utf8",
+      env: { ...process.env, FORCE_COLOR: "0" },
+    },
   );
   expect(output).toContain("test/requests.journey.test.ts");
   expect(output).toContain(
