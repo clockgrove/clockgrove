@@ -496,3 +496,60 @@ it("starts a shared-resident encounter at the accepted travel bound after an ear
     session.close();
   }
 });
+
+it("does not restart a resident walk completed by the approach decision advance", async () => {
+  const fixture = await readFile(
+    new URL("../../../worlds/fixture/world-brief.yaml", import.meta.url),
+    "utf8",
+  );
+  const second = fixture
+    .slice(fixture.indexOf("  - id: beacon.challenge"))
+    .replace("id: beacon.challenge", "id: beacon.second");
+  const session = await createSession(await loadCliFixture(fixture + second));
+  try {
+    await session.approach("beacon.challenge");
+    await session.confront("beacon.challenge");
+    await session.confront("beacon.challenge", "act");
+    await session.move([300n, 100n]);
+    await session.step({
+      kind: "command",
+      key: "displace-resident",
+      type: "movement.start",
+      version: 1,
+      via: { actor: "brief.actor-1", capability: "brief.travel@1" },
+      payload: {
+        objectId: "brief.actor-1",
+        destination: {
+          kind: "pose",
+          pose: {
+            frameId: "brief.frame",
+            frameVersion: 1,
+            coordinates: [0n, 0n],
+          },
+        },
+        unitsPerSecond: 1000n,
+      },
+    });
+    await session.step({ kind: "advance", key: "decide-return", mode: "fast-forward", to: 60000n });
+    await session.step({
+      kind: "advance",
+      key: "nearly-returned",
+      mode: "fast-forward",
+      to: 60315n,
+    });
+    const before = session.commands.length;
+    await session.approach("beacon.second");
+    expect(session.commands.slice(before)).toEqual([
+      { kind: "advance", key: `approach-decide-${before}`, mode: "fast-forward", to: 60316n },
+    ]);
+    expect(
+      session.current().entities.find((entry) => entry.objectId === "brief.actor-1")!.pose
+        .coordinates,
+    ).toEqual(["300", "100"]);
+    await session.confront("beacon.second");
+    expect(session.confrontations.map((entry) => entry.phase)).toEqual(["lose", "tell"]);
+    expect((await session.finish()).eventCounts["movement.completed"]).toBe(5);
+  } finally {
+    session.close();
+  }
+});
