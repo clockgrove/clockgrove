@@ -106,6 +106,7 @@ it("request CLI retains private notes, verified issue links and exactly one comp
       body: `${"界".repeat(50_000)}\n\nCapability request: ${upstream}\n${marker}`,
     });
     for (const wrongLink of [
+      "Capability request: https://github.com/clockgrove/clockgrove/issues/1027",
       "https://github.com/clockgrove/clockgrove/issues/1028",
       "https://example.invalid/https://github.com/clockgrove/clockgrove/issues/102",
       "<https://example.invalid/redirect(https://github.com/clockgrove/clockgrove/issues/102)>",
