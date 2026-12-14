@@ -1,4 +1,4 @@
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -78,6 +78,7 @@ it("packed create bin scaffolds a real checked world and stores committed art in
       import.meta.dirname,
       "../plugin/skills/make-a-world/references/look.json",
     );
+
     const foreign = path.join(scratch, "foreign");
     run("git", ["init", "--initial-branch=main", foreign]);
     await writeFile(path.join(foreign, "staged.txt"), "caller staged content\n");
@@ -133,6 +134,7 @@ it("packed create bin scaffolds a real checked world and stores committed art in
       installed,
       "node_modules/create-clockgrove-world/bin/cli.mjs",
     );
+    // The packed npm entrypoint was exercised above; reuse that same installation for refusals.
     const cli = (args: string[], extraEnv = {}) =>
       run(process.execPath, [bin, ...args], scratch, extraEnv);
     expect(created.stdout).toContain("World created and quest replay passed");
@@ -257,6 +259,22 @@ it("packed create bin scaffolds a real checked world and stores committed art in
     );
     expect(() => cli(["--brief", invalid, "--dir", path.join(scratch, "invalid-world")])).toThrow(
       '"path":"view.dimension"',
+    );
+    await writeFile(path.join(scratch, "artifact.json"), "unrelated parent artifact\n");
+    expect(run(process.execPath, [path.join(world, ".clockgrove/check.mjs")])).toContain(
+      "Quest replay passed: 17 steps",
+    );
+    await writeFile(path.join(world, "world-brief.yaml"), await readFile(invalid));
+    const checked = spawnSync(process.execPath, [path.join(world, ".clockgrove/check.mjs")], {
+      cwd: scratch,
+      env,
+      encoding: "utf8",
+      timeout: 30_000,
+    });
+    expect(checked.status).toBe(1);
+    expect(checked.stdout).toContain('"path":"view.dimension"');
+    expect(await readFile(path.join(scratch, "artifact.json"), "utf8")).toBe(
+      "unrelated parent artifact\n",
     );
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));

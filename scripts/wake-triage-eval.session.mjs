@@ -55,6 +55,7 @@ it("measures the labelled wakes on the configured decision models", async () => 
       policyVersion: configured.policyVersion ?? "wake-triage@1",
       modelAlias: configured.modelAlias,
       model: configured.model,
+      // The runtime's calibrated default (docs/protocols/shadow-calibration.md).
       confidenceThreshold: configured.confidenceThreshold ?? 6500,
       dailyBudgetMicrousd: 0,
       maxCostMicrousd: configured.maxCostMicrousd ?? 1000,

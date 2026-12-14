@@ -18,7 +18,7 @@ const gitRoot = await realpath(
 );
 assert.equal(root, gitRoot, "Run from the world's Git root");
 const file = path.join(root, ".clockgrove/make-a-world.json");
-const [command, id, trigger] = process.argv.slice(2);
+let [command, id, trigger] = process.argv.slice(2);
 let state;
 try {
   state = JSON.parse(await readFile(file, "utf8"));
@@ -54,6 +54,12 @@ for (const offer of Object.values(state.offers)) {
         offer.lastSession <= state.session),
   );
 }
+if (command === "offer-trigger") {
+  trigger = id;
+  id = Object.keys(triggers).find((key) => triggers[key] === trigger);
+  assert(id, "Unknown offer trigger");
+  command = "offer";
+}
 let result;
 switch (command) {
   case "read":
@@ -87,7 +93,9 @@ switch (command) {
     state.offers[id].used = true;
     break;
   default:
-    throw new Error("Use start, read, begin-reply, offer <id> <trigger>, or use <id>");
+    throw new Error(
+      "Use start, read, begin-reply, offer <id> <trigger>, offer-trigger <trigger>, or use <id>",
+    );
 }
 assert(
   Number.isSafeInteger(state.session) && Number.isSafeInteger(state.reply),

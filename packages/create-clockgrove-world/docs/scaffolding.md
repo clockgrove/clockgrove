@@ -15,9 +15,30 @@ source revision and tarball SHA-256. Scripts resolve the pinned dependency local
 using Clockgrove from PATH. Assetgrove initialization is invoked from the scaffolder's own exact dependency.
 Its official CLI runner executes offline doctor, checks readiness, then runs init in one isolated
 subprocess, loading the command graph once while retaining the sanitized Git environment. A failed
-doctor stops before init. The ordinary Assetgrove CLI retains every command and exit code. The world also
+doctor stops before init. Initialization uses the official tolerant pack context only after this gate, so developer settings naming an optional pack installed in another world cannot block a new free world. Missing optional packs stay visible in doctor output; settings are never rewritten.
+Before forecasting in a second world, the skill restores an already-enabled missing search pack
+with `npm install --ignore-scripts --save-dev @clockgrove/assetgrove-search@<version>`, using
+the world's pinned Assetgrove version (0.3.10 for both packages in this release), and commits its
+dependency files. This changes no developer settings and runs no setup or model download.
+The skill's `scripts/budget-estimate.mjs` resolves settings through the installed Assetgrove
+CLI. If providers are absent, it copies the settings into a disposable external context with an
+estimate-only gateway route, preserving the real state directory, caps and enabled packs. It
+invokes only the real read-only `estimate`, never creates an executable plan or changes the
+original settings, and removes that context on success or failure. Configured providers remain
+authoritative. Thus fresh or search-only settings can forecast a world budget without a key;
+the combined settings confirmation remains later, and the approved forecast is recomputed there.
+Estimates keep strict pack loading. The packaged `extensions add` dispatch tolerates missing
+packs so the official installer remains reachable; its settings confirmation is unchanged.
+The combined search/caps/provider-limit confirmation and model setup remain after publication,
+before the key and the first paid forecast. The ordinary Assetgrove CLI retains every command and exit code. The world also
 installs that exact version from its vendored `assetgrove-<version>.tgz`, including bundled runtime
 dependencies, so the key recipe's local server binary exists without a registry lookup.
+The scaffold creates that archive from its already installed exact Assetgrove runtime with
+`npm pack --offline --ignore-scripts`, including its bundled dependencies, LICENSE and notices,
+then installs the resulting local archive. The outer distribution ships the runtime once instead
+of carrying a duplicate archive. One foreground archive operation per world runs alongside the
+disjoint doctor/init branch; installation waits for its terminal result. No registry, lifecycle
+script, shared-runtime mutation or retry is involved.
 The optional `--harness` selects Assetgrove's key recipe (default `claude-code`); the scaffold saves
 only its harness key steps in `.clockgrove/assetgrove-key-recipe.json`, before any budget edit.
 At key setup, run `node .clockgrove/key-recipe.mjs` from the world root. The committed recipe
@@ -25,6 +46,12 @@ contains portable `<configDir>`, `<stateDir>` and `<game>` placeholders, never m
 The reader uses the pinned Assetgrove settings resolver to expand the current developer’s paths,
 including overrides, without rerunning init or changing the edited profile. Never commit the
 resolved output; run the reader again after cloning or changing settings.
+The registration steps launch `node <world>/.clockgrove/key-recipe.mjs --mcp`. This wrapper
+changes to the world root before starting the pinned server, so optional packs resolve from
+that world even when the harness starts in its parent workspace. The agent obtains running
+spend totals through the server's `spend` tool (`action: status`, absolute profile path), whose
+server-side access remains available while the prescribed sandbox denies direct shell reads
+of the developer settings and ledger.
 Reference images, environment files and replay screenshots are ignored.
 
 After npm installs dependencies without lifecycle scripts, the generated check validates the brief,
@@ -118,8 +145,10 @@ into a selected workspace (`--directory`, default current directory). Claude Cod
 plugin directory loaded with `claude --plugin-dir`; Codex receives `.agents/skills/make-a-world`;
 Copilot receives `.github/skills/make-a-world`. Existing destinations are refused. Installation
 copies the skill without granting tools or executing harness hooks. The installed reference
-`references/installed-tools.json` maps tool names to absolute Node executable/CLI argument arrays;
-the agent reads it before invoking the packaged tools. The global npm bins expose the same CLI
+`references/installed-tools.json` maps tool names to single-executable absolute argument arrays;
+the executable package wrappers invoke Node through their installed shebangs. This lets harness
+permissions name each exact tool rather than granting an absolute Node interpreter every script.
+The agent reads it before invoking the packaged tools. The global npm bins expose the same CLI
 entry points, including the release's exact Assetgrove dependency and Clockgrove toolchain.
 
 Discovery layouts follow the official [Claude plugin reference](https://code.claude.com/docs/en/plugins/overview),
@@ -142,20 +171,40 @@ pnpm --filter create-clockgrove-world qualify:skill --harness claude --out /abso
 ```
 
 Select `codex` or `copilot` to qualify those harnesses separately. `--out` is required and must name
-a new private directory outside the checkout. One foreground run has a twenty-minute deadline,
+a new private directory outside every Git work tree (including unrelated repositories).
+The driver rejects Git ancestors before packing or setup and always packs the recorded head;
+there is no option to substitute a prebuilt tarball. Tracked and untracked source inputs must be
+committed and clean before setup. The driver verifies the same clean revision again after packing
+and after capturing fixtures, before starting any harness. Ignored additions in the recursively
+copied plugin and world-template source trees are refused as uncommitted inputs. Ignored
+dependency/cache files outside those trees are excluded.
+One foreground run has a twenty-minute deadline,
 with no automatic retry. The operator must sign in through each harness's own stored authentication;
 provider and publishing tokens, shell startup overrides and unrelated environment variables are not inherited.
 Claude runs with explicit fail-closed Bash sandboxing, workspace-scoped file reads, a command-prefix
-allowlist, no unsandboxed fallback and no inherited hooks or MCP configuration. Codex uses its
+allowlist containing the installed tools' exact absolute argument prefixes, no unsandboxed fallback
+and no inherited hooks or MCP configuration. Codex uses its
 workspace-write sandbox; Copilot explicitly requires its OS sandbox and disables GitHub MCP.
-Temporary files, npm caches and Assetgrove settings/state belong to the private workspace.
+The driver resolves git, git-lfs, node and npm from the harness environment's PATH before
+launch. Claude's sandbox read list includes their PATH locations and resolved target directories,
+Node's `lib/node_modules` directory for a real `bin/node` installation, and the nearest real npm
+package root whose `package.json` identifies npm. Standalone binaries retain only their directories;
+no grant may expose the home directory, filesystem root or a workspace ancestor, including through
+symlink aliases. Unused npx is neither required nor granted. Modules remain readable through
+symlinked launchers. Credential deny rules and command grants remain unchanged.
+Each run creates a short temporary directory under the host's temporary root, independent of
+`--out`, for Unix sandbox sockets, and removes it on success or failure. Its path is recorded as
+`temporaryDirectory` in `qualification.json`. npm caches and Assetgrove settings/state remain
+inside the private workspace.
 Sandbox prerequisites must be installed by the operator; the driver never retries without isolation.
 Its `qualification.json` records the candidate revision, terminal status,
 generated-world check and image support; adjacent command results, transcripts and session snapshots
 let the operator inspect the first two due offers: notes at first play, then painted art at the
 placeholder-art trigger. The fixture picture is recorded as used at creation, so pictures are not
 offered again. Each reply lists its offers in a machine-readable manifest and labelled offer lines;
-the driver compares these with the session-record transitions and rejects unrecorded prose offers. Recorded-output tests prove only
+the driver compares their IDs with the session-record transitions and rejects declared offers absent
+from the record. It does not infer offers or their value from prose vocabulary; the operator
+reviews the replies for value-first wording and any unlabelled offers. Recorded-output tests prove only
 the driver's selection and assertions. They do not replace the three authenticated sessions or
 claim that a harness saw a picture. The operator reviews native image evidence and both replies
 before recording acceptance, as required by decision `comment:7674771553`.

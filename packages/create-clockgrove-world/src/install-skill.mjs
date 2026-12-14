@@ -41,7 +41,6 @@ try {
       ["create-clockgrove-world", "assetgrove", "assetgrove-prices", "clockgrove"].map((name) => [
         name,
         [
-          process.execPath,
           path.join(
             packageRoot,
             "bin",

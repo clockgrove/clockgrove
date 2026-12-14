@@ -313,7 +313,7 @@ it("logs a failed world command once, at the owner, with its IDs and a redacted 
   };
   const failure = { failureClass: "internal", retryable: false };
   expect(record).toEqual({
-    schemaVersion: 6,
+    schemaVersion: 7,
     level: "error",
     event: "world_owner_failed",
     ...ids,
@@ -326,7 +326,7 @@ it("logs a failed world command once, at the owner, with its IDs and a redacted 
   ]);
   expect(error.stack).not.toContain(secret);
   expect({ ...answered, timestamp: undefined }).toEqual({
-    schemaVersion: 6,
+    schemaVersion: 7,
     level: "warn",
     event: "world_command_answered",
     ...ids,
@@ -427,7 +427,7 @@ it("answers each world command with one record: committed, replayed, refused, co
     statuses.push((await send(commandId)).status);
   expect(statuses).toEqual([200, 200, 403, 409, 409]);
   const record = (commandId: string, fields: Record<string, unknown>) => ({
-    schemaVersion: 6,
+    schemaVersion: 7,
     level: "info",
     event: "world_command_answered",
     ...scope,
