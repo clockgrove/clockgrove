@@ -2,7 +2,7 @@ INSERT INTO clockgrove.tenants (tenant_id, display_name)
 VALUES ('tenant-a', 'Tenant A'), ('tenant-b', 'Tenant B');
 
 INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id)
-VALUES ('tenant-a', 'principal-a'), ('tenant-b', 'principal-b');
+VALUES ('tenant-a', 'principal-a'), ('tenant-b', 'principal-b'), ('tenant-a', 'principal-a2');
 
 INSERT INTO clockgrove.worlds (tenant_id, world_id, lifecycle_status)
 VALUES ('tenant-a', 'world-a', 'ready'), ('tenant-b', 'world-b', 'ready');
@@ -310,7 +310,7 @@ $$;
 -- Authority storage the runtime role has no privilege on. The attack suite proves it can neither
 -- read nor write these rows.
 INSERT INTO clockgrove_management.principals (principal_id)
-VALUES ('principal-a'), ('principal-b');
+VALUES ('principal-a'), ('principal-b'), ('principal-a2');
 
 INSERT INTO clockgrove_management.identity_links (
   issuer, subject, external_identity_id, principal_id
@@ -333,7 +333,12 @@ INSERT INTO clockgrove.world_memberships (
    '{"version":1,"allowedCategories":["public_scene"]}', statement_timestamp()),
   ('tenant-b', 'world-b', 'timeline-b', 'space-b', 'principal-b', 'world-membership-b',
    'persona-b', ARRAY['member'], ARRAY['read'],
-   '{"version":1,"allowedCategories":["public_scene"]}', statement_timestamp());
+   '{"version":1,"allowedCategories":["public_scene"]}', statement_timestamp()),
+  -- principal-a2, the second conversation participant in space-a: a session is opened only by a
+  -- member of its space (issue 1236).
+  ('tenant-a', 'world-a', 'timeline-a', 'space-a', 'principal-a2', 'world-membership-a2',
+   'persona-a', ARRAY['member'], ARRAY['read'],
+   '{"version":1,"allowedCategories":["public_scene","conversation"]}', statement_timestamp());
 
 -- World birth state for the seeded tenants: one installed pack, one provisioning case and one row
 -- in every birth table. hostile-fixture.sql copies the tenant-a rows for each hostile tenant.

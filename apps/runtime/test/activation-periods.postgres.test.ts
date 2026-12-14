@@ -66,11 +66,29 @@ beforeAll(async () => {
         membership_id, persona_id, roles, grants, privacy_ceiling, committed_at)
         VALUES ('tenant-p', 'world-p', 'timeline-p', 'space-a', 'principal-p', 'membership-p', 'persona-p',
         ARRAY['member'], ARRAY['runtime:world-command'],
-        '{"version":1,"allowedCategories":["public_scene","conversation","private_cognition"]}', statement_timestamp());
+        '{"version":1,"allowedCategories":["public_scene","conversation"]}', statement_timestamp());
+      -- The actors stand in space-a: a session addresses an actor placed in its own space.
+      INSERT INTO clockgrove.events (event_id, tenant_id, world_id, timeline_id, partition_id, space_id,
+        stream_id, stream_sequence, partition_sequence, event_type, schema_version, simulation_time,
+        command_id, correlation_id, principal_id, privacy_class, payload_hash, attribution,
+        policy_versions, payload, event_bytes)
+        VALUES ('event-placed', 'tenant-p', 'world-p', 'timeline-p', 'partition-a', 'space-a', 'stream-a',
+          1, 1, 'PublicFixture', 2, 0, 'command-placed', 'correlation-placed', 'principal-p', 'public_scene',
+          'hash-event-placed', '{}', '{}', '{}', convert_to('{"schemaVersion":2}', 'UTF8'));
+      INSERT INTO clockgrove.graph_nodes (tenant_id, world_id, timeline_id, node_id, node_kind,
+          first_event_id, access_class, principal_id)
+        SELECT 'tenant-p', 'world-p', 'timeline-p', n, CASE WHEN n = 'space-a' THEN 'space' ELSE 'actor' END,
+          'event-placed', 'public_scene', 'system:world:world-p'
+        FROM unnest(ARRAY['space-a', '${ACTORS.join("','")}']) n;
+      INSERT INTO clockgrove.graph_edges (tenant_id, world_id, timeline_id, edge_id, edge_type, from_node,
+          to_node, source_event_id, valid_from, recorded_from, access_class, principal_id)
+        SELECT 'tenant-p', 'world-p', 'timeline-p', 'placed-' || a, 'located-in', a, 'space-a', 'event-placed',
+          0, statement_timestamp(), 'public_scene', 'system:world:world-p'
+        FROM unnest(ARRAY['${ACTORS.join("','")}']) a;
+      -- principal-p, a member of space-a only, opens the sessions.
+      SELECT set_config('app.tenant_id', 'tenant-p', false), set_config('app.principal_id', 'principal-p', false);
       INSERT INTO clockgrove.conversation_participants (tenant_id, session_id, principal_id, persona_id)
         SELECT 'tenant-p', 'session-' || a, 'principal-p', 'persona-p' FROM unnest(ARRAY['${ACTORS.join("','")}']) a;
-      -- The actors stand in no space: only a member world-wide on the timeline addresses them.
-      SELECT set_config('app.tenant_id', 'tenant-p', false), set_config('app.principal_id', 'principal-p', false);
       INSERT INTO clockgrove.conversation_sessions (tenant_id, session_id, world_id, timeline_id,
         partition_id, space_id, actor_id, voice_mode)
         SELECT 'tenant-p', 'session-' || a, 'world-p', 'timeline-p', 'partition-a', 'space-a', a, 'cognitive'

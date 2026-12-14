@@ -137,17 +137,31 @@ BEGIN
     IF NEW.state <> 'active' OR NEW.message_count <> 0 OR NEW.title_artifact_id IS NOT NULL THEN
       RAISE EXCEPTION 'a session starts active, empty and untitled' USING ERRCODE = 'CG020';
     END IF;
-    -- A session addresses an actor the timeline places in its own space (issue 1236): the
-    -- participant paths trust it. An actor placed nowhere is addressed only by the world's system
-    -- principal or a caller world-wide on the timeline, as its private rows are.
+    -- A session addresses an actor the timeline places in its own space, and is opened by a caller
+    -- who may act there (issue 1236): the participant paths trust both. The world's system principal
+    -- and a caller world-wide on the timeline open any session; a member in force of the session's
+    -- space (on a branch, its physical member) opens one to an actor placed there. An actor placed
+    -- nowhere is addressed only world-wide, as its private rows are. A role that bypasses row
+    -- security, with no tenant context, is outside the caller check.
     SELECT placed.space_id INTO placed_space
       FROM clockgrove.space_placements(NEW.tenant_id, NEW.world_id, NEW.timeline_id) AS placed
      WHERE placed.actor_id = NEW.actor_id;
-    IF placed_space IS DISTINCT FROM NEW.space_id AND (placed_space IS NOT NULL OR NOT (
+    IF placed_space IS DISTINCT FROM NEW.space_id AND placed_space IS NOT NULL THEN
+      RAISE EXCEPTION 'conversation not found: a session addresses an actor in its own space'
+        USING ERRCODE = 'P0002';
+    END IF;
+    IF clockgrove.runtime_tenant_id() IS NOT NULL AND NOT (
          clockgrove.runtime_tenant_id() = NEW.tenant_id AND (
            clockgrove.runtime_principal_id() = 'system:world:' || NEW.world_id
-           OR (NEW.world_id, NEW.timeline_id) IN (SELECT r.world_id, r.timeline_id FROM clockgrove.runtime_private_timelines() AS r)))) THEN
-      RAISE EXCEPTION 'conversation not found: a session addresses an actor in its own space'
+           OR (NEW.world_id, NEW.timeline_id) IN (SELECT r.world_id, r.timeline_id FROM clockgrove.runtime_private_timelines() AS r)
+           OR (placed_space IS NOT NULL AND (
+             EXISTS (SELECT 1 FROM clockgrove.world_memberships AS m
+                      WHERE (m.tenant_id, m.world_id, m.timeline_id, m.space_id, m.principal_id)
+                          = (NEW.tenant_id, NEW.world_id, NEW.timeline_id, NEW.space_id, clockgrove.runtime_principal_id())
+                        AND clockgrove.membership_in_force(m))
+             OR clockgrove.physical_branch_member(NEW.tenant_id, NEW.world_id, NEW.timeline_id, NEW.space_id,
+                  clockgrove.runtime_principal_id()) IS NOT NULL)))) THEN
+      RAISE EXCEPTION 'conversation not found: the caller is no member of the session''s space'
         USING ERRCODE = 'P0002';
     END IF;
     IF NEW.wake_of IS NOT NULL AND NOT EXISTS (

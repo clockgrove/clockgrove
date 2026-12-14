@@ -56,7 +56,9 @@ give B's members a partial mind and leave A's members reading an actor no longer
 policy-binding read already resolves an actor by its current `located-in`. Crossing spaces is not
 supported yet ([spatial movement](../../packages/kernel/docs/spatial-movement.md)), so this fixes
 the rule before it is reachable. Because the earlier history moves with the actor, cross-space
-moves need a fresh security review before they ship.
+moves need a fresh security review before they ship. That review also covers open sessions: a
+session keeps its participants' reach to its actor after the actor moves, though new and wake
+sessions in the old space refuse.
 
 **The world's owner step.** A command's kernel step, forks and the birth handoff load every
 actor's cognition whoever issued the command: the kernel's input has no privacy class, and its
@@ -78,9 +80,11 @@ it. `runtime_actor_visible` checks one actor: for the inspector branch of
 `runtime_actor_memory_reader` and the household read; `activation_perceptions` and `actor_muted`
 also admit the actor's conversation participants. `read_actor_mute` and `set_actor_mute` act only
 on an actor placed in the governed space they name. A new conversation session addresses an actor
-placed in the session's own space, or, when the actor is placed nowhere, is opened by the system
-principal or a world-wide caller; otherwise it refuses as `conversation_not_found`, because the
-participant paths trust the session's actor. A
+placed in the session's own space, and its caller is the world's system principal, a world-wide
+caller, or a member in force of that space (on a branch, its physical member); an actor placed
+nowhere is addressed only by the first two. Otherwise it refuses as `conversation_not_found`,
+because the participant paths trust the session's actor. A role that bypasses row security, with no
+tenant context, is outside this caller check. A
 hidden actor reads as absent: a document read answers 404 `document_not_found`, a household read
 answers `subjective: "withheld"`, and a change set naming it refuses with `document_not_found`.
 None reveals that private rows exist.

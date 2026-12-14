@@ -88,7 +88,8 @@ BEGIN
   END LOOP;
 END $$;
 INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id)
-  VALUES ('tenant-a', 'principal-deep'), ('tenant-a', 'principal-gov'), ('tenant-a', 'principal-wide');
+  VALUES ('tenant-a', 'principal-deep'), ('tenant-a', 'principal-gov'), ('tenant-a', 'principal-wide'),
+         ('tenant-a', 'principal-nm');
 -- N3-system: another world of the same tenant, whose system principal is no principal of world-a.
 INSERT INTO clockgrove.worlds (tenant_id, world_id, lifecycle_status) VALUES ('tenant-a', 'world-sc-other', 'ready');
 INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id, system_world_id)
@@ -348,6 +349,37 @@ DO $$ BEGIN
       (tenant_id, session_id, world_id, timeline_id, partition_id, space_id, actor_id, voice_mode)
     VALUES ('tenant-a', 'sc-session-system-un', 'world-a', 'timeline-a', 'partition-a', 'space-a', 'actor-un', 'cognitive');
 EXCEPTION WHEN sqlstate 'P0002' THEN PERFORM pg_temp.fail('N3-system');
+END $$;
+-- N3b: a caller opens a session only in a space it belongs to. principal-sa (space-a only) cannot name
+-- space-a2 to reach actor-b2, which stands there; principal-nm, a tenant principal with no membership,
+-- cannot open one at all; principal-sa still opens one in its own space (control).
+SELECT pg_temp.act('principal-sa');
+DO $$ BEGIN
+  BEGIN
+    INSERT INTO clockgrove.conversation_participants (tenant_id, session_id, principal_id, persona_id)
+      VALUES ('tenant-a', 'sc-session-sa-a2', 'principal-sa', 'persona-principal-sa');
+    INSERT INTO clockgrove.conversation_sessions
+        (tenant_id, session_id, world_id, timeline_id, partition_id, space_id, actor_id, voice_mode)
+      VALUES ('tenant-a', 'sc-session-sa-a2', 'world-a', 'timeline-a', 'partition-a2', 'space-a2', 'actor-b2', 'cognitive');
+    PERFORM pg_temp.fail('N3b-space');
+  EXCEPTION WHEN sqlstate 'P0002' THEN NULL; END;
+  BEGIN
+    INSERT INTO clockgrove.conversation_participants (tenant_id, session_id, principal_id, persona_id)
+      VALUES ('tenant-a', 'sc-session-sa-own', 'principal-sa', 'persona-principal-sa');
+    INSERT INTO clockgrove.conversation_sessions
+        (tenant_id, session_id, world_id, timeline_id, partition_id, space_id, actor_id, voice_mode)
+      VALUES ('tenant-a', 'sc-session-sa-own', 'world-a', 'timeline-a', 'partition-a', 'space-a', 'actor-a', 'cognitive');
+  EXCEPTION WHEN sqlstate 'P0002' THEN PERFORM pg_temp.fail('N3b-own'); END;
+END $$;
+SELECT pg_temp.act('principal-nm');
+DO $$ BEGIN
+  INSERT INTO clockgrove.conversation_participants (tenant_id, session_id, principal_id, persona_id)
+    VALUES ('tenant-a', 'sc-session-nm', 'principal-nm', 'persona-principal-nm');
+  INSERT INTO clockgrove.conversation_sessions
+      (tenant_id, session_id, world_id, timeline_id, partition_id, space_id, actor_id, voice_mode)
+    VALUES ('tenant-a', 'sc-session-nm', 'world-a', 'timeline-a', 'partition-a', 'space-a', 'actor-a', 'cognitive');
+  PERFORM pg_temp.fail('N3b-none');
+EXCEPTION WHEN sqlstate 'P0002' THEN NULL;
 END $$;
 
 DO $$ BEGIN

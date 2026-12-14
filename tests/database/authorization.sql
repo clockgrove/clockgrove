@@ -1904,7 +1904,6 @@ ROLLBACK;
 -- nothing. The guards admit one terminal disposition, in order, and refuse deletion.
 BEGIN;
 SELECT pg_temp.act_as('tenant-a', 'principal-a2');
-INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id) VALUES ('tenant-a', 'principal-a2');
 SELECT pg_temp.act_as('tenant-a', 'principal-a');
 INSERT INTO clockgrove.conversation_participants (tenant_id, session_id, principal_id, persona_id)
   VALUES ('tenant-a', 'session-r', 'principal-a', 'persona-a');
@@ -2031,7 +2030,6 @@ ROLLBACK;
 -- session and world, at most 512 a run (32 steps x 16 transitions a call); no one writes another session's rows or changes one.
 BEGIN;
 SELECT pg_temp.act_as('tenant-a', 'principal-a2');
-INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id) VALUES ('tenant-a', 'principal-a2');
 INSERT INTO clockgrove.conversation_participants (tenant_id, session_id, principal_id, persona_id)
   VALUES ('tenant-a', 'session-q', 'principal-a2', 'persona-a');
 INSERT INTO clockgrove.conversation_sessions (
@@ -2132,7 +2130,6 @@ BEGIN;
 SELECT pg_temp.act_as('tenant-a', 'principal-a3');
 INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id) VALUES ('tenant-a', 'principal-a3');
 SELECT pg_temp.act_as('tenant-a', 'principal-a2');
-INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id) VALUES ('tenant-a', 'principal-a2');
 INSERT INTO clockgrove.conversation_participants (tenant_id, session_id, principal_id, persona_id)
   VALUES ('tenant-a', 'session-d2', 'principal-a2', 'persona-a'),
          ('tenant-a', 'session-d3', 'principal-a2', 'persona-a');
@@ -2362,7 +2359,6 @@ ROLLBACK;
 -- segment only under the process's current lease epoch.
 BEGIN;
 SELECT pg_temp.act_as('tenant-a', 'principal-a2');
-INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id) VALUES ('tenant-a', 'principal-a2');
 SELECT pg_temp.act_as('tenant-a', 'principal-a');
 INSERT INTO clockgrove.conversation_participants (tenant_id, session_id, principal_id, persona_id)
   VALUES ('tenant-a', 'session-f', 'principal-a', 'persona-a');
@@ -5064,7 +5060,6 @@ SELECT pg_temp.memory_event('tenant-a', 'world-a', timeline, 'actor-x', seq, eve
     AS t (timeline, seq, event, indexed);
 -- principal-a talks to actor-x on branch-1; principal-a2 on timeline-a, whose summary mentions food.
 SELECT pg_temp.act_as('tenant-a', 'principal-a2');
-INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id) VALUES ('tenant-a', 'principal-a2');
 INSERT INTO clockgrove.conversation_participants (tenant_id, session_id, principal_id, persona_id)
   VALUES ('tenant-a', 'session-m2', 'principal-a2', 'persona-a');
 INSERT INTO clockgrove.conversation_sessions (tenant_id, session_id, world_id, timeline_id, partition_id,
