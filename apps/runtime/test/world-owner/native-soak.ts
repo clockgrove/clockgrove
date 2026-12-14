@@ -148,15 +148,22 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
               await owner.request("/owner-metrics", { scope: owner.scope });
               await owner.stop();
               // Physical relation sizes require quiescent writers and heap/TOAST maintenance.
-              const tables =
-                await query(`SELECT format('ALTER TABLE %I.%I SET (autovacuum_enabled=false%s)', n.nspname,c.relname,
+              const tables = await query(`SELECT format('%I.%I', n.nspname,c.relname) AS name,
+            format('ALTER TABLE %I.%I SET (autovacuum_enabled=false%s)', n.nspname,c.relname,
             CASE WHEN c.reltoastrelid=0 THEN '' ELSE ', toast.autovacuum_enabled=false' END) AS configure,
             format('VACUUM %I.%I', n.nspname,c.relname) AS vacuum FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
             WHERE n.nspname='clockgrove' AND c.relkind='r' ORDER BY c.oid`);
-              for (const row of tables.rows as { configure: string; vacuum: string }[]) {
+              const rows = tables.rows as { name: string; configure: string; vacuum: string }[];
+              for (const row of rows) {
                 await query(row.configure);
                 await query(row.vacuum);
               }
+              // Disabling autovacuum also disables autoanalyze. Without it the planner keeps the
+              // first day's statistics while the tables grow, and plans consolidation reads as if
+              // they were empty: their cost then grows with history. A deployment analyzes as its
+              // tables grow, so the soak does too, at each quiescent day boundary, after the day's
+              // sizes are measured. ANALYZE writes statistics to the catalog, not to these tables.
+              const analyze = `ANALYZE ${rows.map((row) => row.name).join(", ")}`;
               const envelopes = Object.fromEntries(
                 NATIVE_SOAK_MEASURES.map((name: string) => [
                   name,
@@ -347,6 +354,7 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
                 priorConsolidations = totalConsolidations;
                 metrics = [];
                 if (day < horizonDays) {
+                  await query(analyze);
                   await owner.start();
                   if (ARRIVALS.includes(day)) {
                     await arrive(owner, day, metrics);
