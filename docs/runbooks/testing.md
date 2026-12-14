@@ -31,20 +31,20 @@ Vitest timeouts are at least 30 s: its 5 s test and 1 s `expect.poll` defaults t
 
 ## Test tiers
 
-Only tier 0 blocks a merge. Tier 0, on pull requests: checks, simulation, database and runtime contracts, 30 s per file (CI runs up to 3× slower). Tier 1, after merges to main: real-stack journeys, 60 s per file, 10 min total. Tier 2, nightly Qualification: long runs, load curves, advisories, 60 min total. Cut slow tests without splitting or sharding. Owner-approved allowances in `scripts/test-file-limit.json` retain tier totals.
+Tier 0 and tier 1 files a PR edits block its merge. Tier 0, on pull requests: checks, simulation, database and runtime contracts, 30 s per file (CI runs up to 3× slower). Tier 1, after merges to main: real-stack journeys, 60 s per file, 10 min total. Tier 2, nightly Qualification: long runs, load curves, advisories, 60 min total. Cut slow tests without splitting or sharding. Owner-approved allowances in `scripts/test-file-limit.json` retain tier totals.
 
 - Each package's `test-tiers.json` (root: `tests/test-tiers.json`) gives each file's tier (default 0), claim, seconds and, above tier 0, a reason.
 - Every config loads `scripts/test-file-limit.mjs`, which fails an unlisted file and, on GitHub's runners (`GITHUB_ACTIONS=true`), one over its tier's budget (`scripts/test-file-limit.json`). Off them no time limit fails a run (owner decision, 2026-12-13): an overrun warns and config timeouts run 4×, a hang guard. Long runs are exempt. `pnpm test` runs one package per 4 CPUs.
 - `pnpm check` refuses an unlisted file or a missing claim or reason; `tests/ci/test-tiers.test.mjs` checks listed seconds against budgets.
 - `CLOCKGROVE_TEST_TIER` selects a tier; unset, or naming files, runs all. `scripts/ci/change-checks.mjs` runs tier 0; `scripts/ci/affected.mjs` gates uncached suites: workflow, skill and docs changes run none.
-- Quality's `runtime` share, beside `tests`, runs `test:runtime` files Vitest relates to the change (`change-checks.mjs runtime-files <base>`); `runtime.yml` runs all post-merge.
+- Quality's `runtime` share, beside `tests`, runs `test:runtime` files Vitest relates to the change (`change-checks.mjs runtime-files <base>`) plus edited tier 1 files; `runtime.yml` runs all post-merge.
 - Red runs open P0 issues ([evidence](red-tier-evidence.md)).
 
 ### Timing artifacts
 
 Main's Tier 1 and Qualification runs upload `timings.json`, including failures, under **Artifacts**: `test-timings-tier1-<run_id>-<run_attempt>` or `test-timings-tier2-<run_id>-<run_attempt>-<job>[-<lane>]`.
 
-Extract a red run's artifact into `after/` and the last green run's matching one into `before/`, then compare:
+Extract a red run's artifact into `after/`, the last green run's match into `before/`, then compare:
 
 ```bash
 pnpm test:timings before/timings.json after/timings.json
@@ -72,7 +72,7 @@ Moving a slow test nightly does not answer these questions.
 
 Name the package and package-relative path: `pnpm --filter @clockgrove/runtime test test/material-scene.journey.contract.test.ts`. Root `pnpm test <file>` fails with "Could not find task": Turborepo interprets paths as task names.
 
-Run a runtime Postgres file through the root runtime config: `pnpm run test:runtime apps/runtime/test/<name>.postgres.test.ts`. That config starts one PostgreSQL server per run and gives each test a fresh copy of the baseline. Files run on half the machine's CPUs; its `alone` project runs files near 60 s one at a time, last. A file that stops the server or asserts on server-wide state calls `needsOwnDatabaseServer("<why>")` ([database runbook](database.md#one-shared-server-per-test-run)).
+Run a runtime Postgres file through the root runtime config: `pnpm run test:runtime apps/runtime/test/<name>.postgres.test.ts`. That config starts one PostgreSQL server per run and gives each test a fresh copy of the baseline. Files run on half the CPUs; its `alone` project runs files near 60 s one at a time, last. A file that stops the server or asserts on server-wide state calls `needsOwnDatabaseServer("<why>")` ([database runbook](database.md#one-shared-server-per-test-run)).
 
 ## The native runtime
 
@@ -100,9 +100,9 @@ The harness drives Miniflare from Node, not Cloudflare's Vitest integration (`@c
 
 ## Budget, checked by `pnpm check`
 
-`scripts/check-test-budget.mjs` compares the change with its base. The base is `CONTRACT_BASE_COMMIT` in CI (a pull request's merge-commit first parent, a push's previous `main`), else `PENDULUM_BASE_SHA`, else the merge base with `origin/main`. It counts code lines in `.ts`, `.tsx`, `.mjs`, `.js` and `.sql` files, uncommitted and untracked ones included.
+`scripts/check-test-budget.mjs` compares the change with its base. The base is `CONTRACT_BASE_COMMIT` in CI (a pull request's merge-commit first parent, a push's previous `main`), else `PENDULUM_BASE_SHA`, else the merge base with `origin/main`. It counts code lines in `.ts`, `.tsx`, `.mjs`, `.js` and `.sql` files, uncommitted and untracked included.
 
-- Net test lines (added minus deleted) must not exceed added production lines, beyond `testLineAllowance` for test-only fixes. Aim for about half. A change that shrinks the tests always passes.
+- Net test lines (added minus deleted) must not exceed added production lines, beyond `testLineAllowance` for test-only fixes. Aim for about half. A change shrinking the tests always passes.
 - A new unit-test file outside `unitTestAreas` is refused.
 
 Exceeding the budget requires a recorded exception, never increased `testLineAllowance`. Each `scripts/test-budget.json` `testLineExceptions` entry names:
@@ -122,7 +122,7 @@ A wave's qualification command runs its suites once on a frozen candidate and wr
 
 [Wave 6 qualification](wave6-qualification.md) collects the local evidence manifest.
 
-Run `pnpm eval:memory --suite learning [--out file]` for the paired Wave 6 decisions, testimony, and later observations. The default report is `.qualification/memory-learning.json`.
+Run `pnpm eval:memory --suite learning [--out file]` for the paired Wave 6 decisions, testimony, and later observations. Default report: `.qualification/memory-learning.json`.
 
 For Wave 5:
 
@@ -132,12 +132,12 @@ For Wave 5:
 
 A second run needs a new, empty directory. Hosted, real-provider and human-owned items stay `pending` with their owner; never edit a manifest to change them.
 
-A manifest proves a claim only from evidence that ran on its candidate:
+A manifest proves a claim only from evidence run on its candidate:
 
 - A cited test is named by file and full name and counts only with status `passed` in its suite's Vitest JSON report. A skipped, renamed or deleted test fails its row, naming the row and the test.
 - A long-run invariant is decided from the property itself, never from a list of event types. "No conjured resources" uses the kernel's `resource.quantity-conservation@1` verdict and the per-kind conservation equation. "No dead actor acts" uses every event the dead actor performed after its journaled death.
 
-See [development.md](development.md) for each command.
+Commands: [development.md](development.md).
 
 ## Pruning
 
