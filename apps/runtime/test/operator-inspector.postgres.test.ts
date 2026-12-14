@@ -181,7 +181,7 @@ describe("runtime-state inspector and operator actions", () => {
           ].join(","),
         );
 
-        // Recovery: both actions need runtime:world-operate; runtime:world-inspect is read-only.
+        // Recovery: every action needs runtime:world-operate; runtime:world-inspect is read-only.
         const canonical = () =>
           sql(
             "SELECT md5(jsonb_build_object('events',(SELECT jsonb_agg(to_jsonb(e) ORDER BY event_id) FROM clockgrove.events e),'receipts',(SELECT jsonb_agg(to_jsonb(r) ORDER BY command_id) FROM clockgrove.command_receipts r),'decisions',(SELECT jsonb_agg(to_jsonb(d) ORDER BY authority_decision_id) FROM clockgrove.authority_decisions d),'states',(SELECT jsonb_agg(to_jsonb(s) ORDER BY partition_id) FROM clockgrove.partition_states s))::text)",
@@ -189,6 +189,7 @@ describe("runtime-state inspector and operator actions", () => {
         const before = await canonical();
         expect(await act("repair-publication", "op-failed")).toEqual(refused);
         expect(await act("replay-message", "op-poison")).toEqual(refused);
+        expect(await act("reconcile-publication", "op-failed")).toEqual(refused);
         await grant("runtime:world-operate");
         expect(await act("repair-publication", "op-consumed")).toEqual({
           status: 409,
@@ -198,8 +199,13 @@ describe("runtime-state inspector and operator actions", () => {
           status: 404,
           body: { error: "message_not_found" },
         });
-        // Correct the cause, then repair: the row returns to pending under its message ID, and the
-        // next sweep publishes it once (one more attempt) and the consumer verifies it.
+        expect(await act("reconcile-publication", "op-unknown")).toEqual({
+          status: 404,
+          body: { error: "message_not_found" },
+        });
+        // Correct the cause, then repair: the row returns to pending under its message ID. The
+        // operator's reconcile runs the cron's sweep for this world now: it publishes the row once
+        // (one more attempt) and the consumer verifies it; the cron after it finds nothing left.
         await sql(
           `DROP TRIGGER op_oversize ON clockgrove.event_dispatches; DROP FUNCTION clockgrove.op_oversize(); UPDATE clockgrove.event_dispatches SET payload = payload - 'pad' WHERE dispatch_id='${id("op-failed")}'`,
         );
@@ -208,7 +214,14 @@ describe("runtime-state inspector and operator actions", () => {
           body: { action: "repair-publication", messageId: id("op-failed"), outcome: "repaired" },
         });
         expect(await dispatch("op-failed", "status || '|' || attempts")).toBe("pending|1");
-        await owner.reconcileDispatches();
+        expect(await act("reconcile-publication", "op-failed")).toEqual({
+          status: 200,
+          body: {
+            action: "reconcile-publication",
+            messageId: id("op-failed"),
+            outcome: "reconciled",
+          },
+        });
         await waitForOwnerSql(
           sql,
           `SELECT status || '|' || attempts || '|' || (consumed_at IS NOT NULL) FROM clockgrove.event_dispatches WHERE dispatch_id='${id("op-failed")}'`,
@@ -257,9 +270,12 @@ describe("runtime-state inspector and operator actions", () => {
           [
             ["repair-publication", "op-failed", "deny|runtime-grant-missing"],
             ["replay-message", "op-poison", "deny|runtime-grant-missing"],
+            ["reconcile-publication", "op-failed", "deny|runtime-grant-missing"],
             ["repair-publication", "op-consumed", "allow|not-failed"],
             ["repair-publication", "op-unknown", "allow|not-found"],
+            ["reconcile-publication", "op-unknown", "allow|not-found"],
             ["repair-publication", "op-failed", "allow|repaired"],
+            ["reconcile-publication", "op-failed", "allow|reconciled"],
             ["replay-message", "op-poison", "allow|replayed"],
             ["replay-message", "op-poison", "allow|replayed"],
           ]

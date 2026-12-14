@@ -18,7 +18,7 @@ import {
   perceptionPolicyOf,
 } from "@clockgrove/kernel";
 import { expect, it, vi } from "vitest";
-import { RuntimeWorker } from "../src/worker.js";
+import { type RuntimeOwnerBindings, RuntimeWorker } from "../src/worker.js";
 import {
   decodeWorldCommandInput,
   ownerLogIds,
@@ -338,6 +338,125 @@ it("logs a failed world command once, at the owner, with its IDs and a redacted 
     ...failure,
   });
   expect(logger.records.length).toBe(2);
+});
+
+it("answers 503 database_unavailable when PostgreSQL is unreachable, in the owner or in the Worker", async () => {
+  const authority = authenticationFixture();
+  authority.setWorldGrants([decodeOpaqueId("runtime:world-command", "GrantRef")]);
+  const context = trustedTestContext();
+  const scope = {
+    tenantId: context.tenantId,
+    worldId: context.worldId,
+    timelineId: context.timelineId,
+    spaceId: context.spaceId,
+  };
+  // What the Hyperdrive client throws once its connection is gone: SQLSTATE class 08 or 57.
+  const lost = (code: string) => Object.assign(new Error("PostgreSQL connection failed"), { code });
+  const world = await testWorld();
+  const send = async (
+    commandId: string,
+    worldCommands: Pick<NonNullable<RuntimeOwnerBindings["worldCommands"]>, "prepare" | "submit">,
+  ) => {
+    const logger = new InMemoryRuntimeLogger();
+    const response = await new RuntimeWorker(
+      authority.authenticator,
+      {
+        getSpace: () => {
+          throw new Error("world commands do not use the no-op owner");
+        },
+        worldCommands: {
+          ...worldCommands,
+          deny: async () => {
+            throw new Error("an authorized command is not denied");
+          },
+        },
+      },
+      logger,
+    ).fetch(
+      new Request("http://runtime.test/v1/runtime/commands", {
+        method: "POST",
+        headers: { authorization: "Bearer valid", "content-type": "application/json" },
+        body: JSON.stringify({
+          schemaVersion: 1,
+          ...scope,
+          routingEpoch: "1",
+          authorityEpoch: "1",
+          command: encodeCanonicalNode({
+            ...advanceCommand(world, commandId, 1n, null),
+            target: {
+              version: 1,
+              tenantId: scope.tenantId,
+              worldId: scope.worldId,
+              timelineId: scope.timelineId,
+              kind: "world",
+              id: scope.worldId,
+            },
+          }),
+        }),
+      }),
+    );
+    const records = JSON.parse(JSON.stringify(logger.records)) as Record<string, unknown>[];
+    return {
+      status: response.status,
+      body: await response.json(),
+      records: records.map(({ event, level, code, status, outcome, failureClass, retryable }) => ({
+        event,
+        level,
+        code,
+        status,
+        outcome,
+        failureClass,
+        retryable,
+      })),
+    };
+  };
+  const unavailable = { status: 503, body: { error: "database_unavailable" } };
+  const answered = {
+    event: "world_command_answered",
+    level: "warn",
+    code: "database_unavailable",
+    status: 503,
+    outcome: "unavailable",
+    failureClass: "database_unavailable",
+    retryable: true,
+  };
+  const failed = (event: string) => ({
+    event,
+    level: "error",
+    code: undefined,
+    status: undefined,
+    outcome: undefined,
+    failureClass: "database_unavailable",
+    retryable: true,
+  });
+
+  // In the owner, through the production relay: the owner logs the cause once.
+  expect(
+    await send("owner-connection-lost", {
+      prepare: async () => ({ tenantMember: true, ready: true }),
+      submit: async (input, trusted) =>
+        unwrapWorldCommandRpc(
+          await worldCommandRpc(
+            new InMemoryRuntimeLogger(),
+            ownerLogIds(input.scope, trusted, input.command.commandId),
+            () => Promise.reject(lost("57P01")),
+          ),
+        ),
+    }),
+  ).toEqual({ ...unavailable, records: [answered] });
+
+  // In the Worker, before the owner: the Worker caught the cause, so it logs it.
+  expect(
+    await send("worker-connection-lost", {
+      prepare: () => Promise.reject(lost("08006")),
+      submit: async () => {
+        throw new Error("a command whose preparation failed is not submitted");
+      },
+    }),
+  ).toEqual({
+    ...unavailable,
+    records: [failed("world_command_failed"), answered],
+  });
 });
 
 it("answers each world command with one record: committed, replayed, refused, conflicting", async () => {
