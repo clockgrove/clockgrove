@@ -479,3 +479,80 @@ it("retains the durable revision when the native effect owner is unavailable", a
     ),
   ).toBe("2");
 }, 30_000);
+
+it("samples a runtime step clock after the workflow lock while refusing stale explicit times", async () => {
+  const { resumeAuthoringWorkflow } = await import("../src/authoring-workflow.js");
+  const auth = {
+    ...authorization("a", ["public_scene"]),
+    principalId: "system:world:world-j-a",
+  } as never;
+  const key = {
+    tenantId: decodeOpaqueId("tenant-j-a", "TenantId"),
+    applicationRunId: decodeOpaqueId("serialized-clock", "RunId"),
+  };
+  const store = new PostgreSqlAuthoringWorkflowStore(db.clients[0]!);
+  const other = new PostgreSqlAuthoringWorkflowStore(db.clients[1]!);
+  await store.register(
+    auth,
+    {
+      ...key,
+      worldId: decodeOpaqueId("world-j-a", "WorldId"),
+      timelineId: decodeOpaqueId("timeline-j-a", "TimelineId"),
+      request: { source: "hand-authored", changesetHash: "pond", needsAnswers: false },
+    },
+    1n,
+  );
+  let entered!: () => void;
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const executing = store.withWorkflowLock(auth, key, async (scoped) => {
+    await scoped.transition(
+      auth,
+      key,
+      "clock-start",
+      0n,
+      { type: "start", source: "hand-authored" },
+      100n,
+    );
+    entered();
+    await released;
+  });
+  await Promise.race([held, executing]);
+  const pid = (await db.clients[1]!.query("SELECT pg_backend_pid() AS pid")).rows[0] as {
+    pid: number;
+  };
+  let wall = 50n;
+  let samples = 0;
+  const pending = resumeAuthoringWorkflow(other, auth, key, (() => {
+    samples++;
+    return wall;
+  }) as never);
+  try {
+    await expect
+      .poll(() =>
+        db.truth(
+          "SELECT count(*) FROM pg_stat_activity WHERE pid=" +
+            pid.pid +
+            " AND wait_event_type='Lock'",
+        ),
+      )
+      .toBe("1");
+    expect(samples).toBe(0);
+    wall = 101n;
+  } finally {
+    release();
+    await executing;
+  }
+  expect(await pending).toMatchObject({ state: "validating", revision: 2n, enteredAt: 101n });
+  expect(samples).toBe(1);
+  await expect(
+    resumeAuthoringWorkflow(other, auth, key, 50n, {
+      validate: async () => ({ type: "validated" }),
+    } as never),
+  ).rejects.toThrow("clock_regressed");
+});
