@@ -171,20 +171,30 @@ it("accepts the test issuer's token in the staging Worker configuration the depl
     trustedIssuerKeys(trustedIssuers, keys),
     undefined,
   );
-  // workerd's deployed Hyperdrive connection string: the origin's role and database, a
-  // `<id>.hyperdrive.local` host and `?sslmode=disable`.
-  const hyperdrive = new URL(
-    `postgresql://${randomBytes(16).toString("hex")}.hyperdrive.local:5432`,
-  );
-  hyperdrive.username = database.roles.runtime;
-  hyperdrive.password = password();
-  hyperdrive.pathname = `/${database.database}`;
+  // workerd's deployed Hyperdrive binding (cloudflare-internal:hyperdrive): independent random
+  // placeholders for role, password and database behind a `<id>.hyperdrive.local` host.
+  const hex = () => randomBytes(16).toString("hex");
+  const hyperdrive = new URL(`postgresql://${hex()}.hyperdrive.local:5432`);
+  hyperdrive.username = hex();
+  hyperdrive.password = hex();
+  hyperdrive.pathname = `/${hex()}`;
   hyperdrive.searchParams.set("sslmode", "disable");
   const env = {
     ...workerVariables(config, wrangler.vars),
     ...secrets,
     HYPERDRIVE: { connectionString: hyperdrive.toString() },
   };
+
+  // A direct canonical connection is still held to the runtime role on the authority's database.
+  const direct = new URL(secrets.MANAGEMENT_DATABASE_URL);
+  direct.username = "clockgrove_runtime";
+  expect(composedProvider({ ...env, HYPERDRIVE: { connectionString: `${direct}` } })).not.toBe(
+    refusingAuthenticationProvider,
+  );
+  direct.pathname = "/another_database";
+  expect(composedProvider({ ...env, HYPERDRIVE: { connectionString: `${direct}` } })).toBe(
+    refusingAuthenticationProvider,
+  );
 
   // What staging saw: without the issuer keys every token is `unknown-issuer`.
   const { TRUSTED_ISSUER_KEYS: _, ...withoutKeys } = env;
