@@ -54,7 +54,7 @@ Output ranks per-file increases and lists changed toolchain versions. Partial ru
 
 ### Tier 1's time
 
-`scripts/ci/tier1-evidence.mjs` runs the package suites (about a minute) beside the runtime suite, which sets the step's length on `availableParallelism() / 2` lanes, two on CI. Native files go first, each lane keeping its runtime. Their time is CPU and real waits. Budget holds (issue 1191): the native bridge reuses runtime sessions (10 backend starts a file, not 1,150), admin SQL runs in-process, waits end on facts. A new tier 1 file adds its seconds over the lanes.
+`scripts/ci/tier1-evidence.mjs` runs the package tests, not their `check` (Quality's job), beside the runtime suite, which sets the step's length on `availableParallelism() / 2` lanes, two on CI. Native files go first, each lane keeping its runtime. Their time: CPU and real waits. Budget holds (issue 1191): the native bridge reuses runtime sessions (10 backend starts a file, not 1,150), admin SQL runs in-process, waits end on facts. A new tier 1 file adds its seconds across lanes.
 
 ## A slow test must earn its time
 
