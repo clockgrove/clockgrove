@@ -131,6 +131,7 @@ import {
   type WorldEntity,
   type WorldEvent,
   type WorldNeeds,
+  type WorldPromise,
   type WorldState,
   wellbeingDisagreement,
   worldEventVersion,
@@ -351,6 +352,7 @@ const WETNESS_SCALE = 100_000_000n;
  * `world.advance` emits for its time, other than `time.advanced`.
  */
 const WORLD_TIME_TYPES: readonly string[] = Object.freeze([
+  "social.promise-expired",
   "environment.phase-changed",
   "weather.transitioned",
   "exposure.threshold-crossed",
@@ -389,6 +391,7 @@ const WORLD_TIME_TYPES: readonly string[] = Object.freeze([
 ]);
 // Enforced by the resource event-authority invariant. Weather has no process-event exception.
 const WORLD_COMMAND_AUTHORITY_EVENTS: readonly string[] = Object.freeze([
+  "social.promise-expired",
   "weather.changed",
   "needs.changed",
   "routine.selected",
@@ -1511,6 +1514,14 @@ function runWorld(
           current().processes?.find((entry) => entry.processId === process.id)?.nextAt === at,
       )
       .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  function firePromises(at: SimTimeMs): boolean {
+    for (const promise of current().promises ?? []) {
+      if (promise.deadline > at) continue;
+      if (context.eventCount() >= payload.maxEvents) return false;
+      emit(event("social.promise-expired", promise.deadline, promise));
+    }
+    return true;
+  }
   function fireProcesses(at: SimTimeMs): boolean {
     const due = processesAt(at);
     if (due.length === 0) return true;
@@ -3049,6 +3060,13 @@ function runWorld(
             : earliest,
         undefined,
       );
+      const promiseTime = current().promises?.reduce<SimTimeMs | undefined>(
+        (earliest, promise) =>
+          promise.deadline <= target && (earliest === undefined || promise.deadline < earliest)
+            ? promise.deadline
+            : earliest,
+        undefined,
+      );
       const surfaceDue =
         policy.surfaces === undefined || current().surfaces === undefined
           ? null
@@ -3056,10 +3074,15 @@ function runWorld(
       const surfaceTime =
         surfaceDue !== null && surfaceDue.time <= target ? surfaceDue.time : undefined;
       // Surface crossings run after the instant's physical causes and before its processes.
-      const heldTime =
+      const physicalHeldTime =
         surfaceTime !== undefined && (processTime === undefined || surfaceTime <= processTime)
           ? surfaceTime
           : processTime;
+      const heldTime =
+        promiseTime !== undefined &&
+        (physicalHeldTime === undefined || promiseTime < physicalHeldTime)
+          ? promiseTime
+          : physicalHeldTime;
       const nextBarrier =
         heldTime !== undefined && (lifeTime === undefined || heldTime < lifeTime)
           ? heldTime
@@ -3185,6 +3208,13 @@ function runWorld(
           ? undefined
           : schedules.find((candidate) => candidate.id === drain.dispatched?.scheduleId);
       if (item === undefined) {
+        if (promiseTime !== undefined && drain.time === promiseTime) {
+          if (!firePromises(promiseTime)) {
+            complete = false;
+            break;
+          }
+          continue;
+        }
         if (surfaceTime !== undefined && drain.time === surfaceTime) {
           if (!fireSurface(surfaceTime)) {
             complete = false;
@@ -4174,6 +4204,91 @@ function socialChoiceEvent(context: WorldContext) {
   };
 }
 
+function runPromise(context: WorldContext): HandlerOutput<WorldState, WorldHandlerExtra> {
+  const { state, command, input } = context;
+  const actor = state.entities.find(
+    (entity) => entity.objectId === input.attribution.effectiveActorId,
+  );
+  if (actor?.needs === undefined || !entityIsActive(actor))
+    throw new RefusalSignal(refusal("precondition-failed", "input.attribution"));
+  const fields = context.payload as {
+    recipientId?: string;
+    text?: string;
+    deadline?: SimTimeMs;
+    promiseId?: string;
+  };
+  let promise: WorldPromise;
+  if (command.type === "social.promise") {
+    const recipient = state.entities.find((entity) => entity.objectId === fields.recipientId);
+    if (recipient?.needs === undefined || !entityIsActive(recipient) || recipient === actor)
+      throw new RefusalSignal(refusal("precondition-failed", "payload.recipientId"));
+    if (fields.deadline! <= state.simulationTime)
+      throw new RefusalSignal(refusal("precondition-failed", "payload.deadline"));
+    if (state.promises?.some((p) => p.promiseId === command.commandId))
+      throw new RefusalSignal(refusal("precondition-failed", "command.commandId"));
+    promise = {
+      promiseId: command.commandId,
+      promisorId: actor.objectId,
+      recipientId: recipient.objectId,
+      text: fields.text!,
+      createdAt: state.simulationTime,
+      deadline: fields.deadline!,
+    };
+  } else {
+    const pending = state.promises?.find((p) => p.promiseId === fields.promiseId);
+    if (
+      pending === undefined ||
+      pending.promisorId !== actor.objectId ||
+      pending.deadline <= state.simulationTime
+    )
+      throw new RefusalSignal(refusal("precondition-failed", "payload.promiseId"));
+    promise = pending;
+  }
+  context.emit({
+    ...socialChoiceEvent(context),
+    type:
+      command.type === "social.promise"
+        ? "social.promised"
+        : command.type === "social.promise-keep"
+          ? "social.promise-kept"
+          : "social.promise-broken",
+    payload: promise,
+  });
+  return immediateCommandResult(context);
+}
+
+function validatePromisePayload(type: string, payload: unknown): void {
+  if (typeof payload !== "object" || payload === null || Array.isArray(payload)) invalid("payload");
+  const fields = payload as Record<string, unknown>;
+  const keys =
+    type === "social.promise"
+      ? ["schemaVersion", "recipientId", "text", "deadline"]
+      : ["schemaVersion", "promiseId"];
+  if (
+    fields.schemaVersion !== 1 ||
+    Object.keys(fields).length !== keys.length ||
+    keys.some((key) => !Object.hasOwn(fields, key))
+  )
+    invalid("payload");
+  for (const key of keys.filter((key) => key !== "schemaVersion" && key !== "deadline")) {
+    const value = fields[key];
+    if (
+      typeof value !== "string" ||
+      !value.length ||
+      value.trim() !== value ||
+      value.includes("\u0000") ||
+      !value.isWellFormed() ||
+      (key === "text" && value.length > 512)
+    )
+      invalid(`payload.${key}`);
+  }
+  if (
+    type === "social.promise" &&
+    (typeof fields.deadline !== "bigint" || fields.deadline < 0n || fields.deadline > MAX_TIME)
+  )
+    invalid("payload.deadline");
+}
+
 function runWait(context: WorldContext): HandlerOutput<WorldState, WorldHandlerExtra> {
   const actor = context.state.entities.find(
     (entity) => entity.objectId === context.input.attribution.effectiveActorId,
@@ -5011,6 +5126,17 @@ function buildWorldKernel(): WorldKernelCreation {
       expectedRevision: "required",
       validatePayload: (payload) => socialChoicePayload(payload, keys),
       handler,
+    });
+    if (!registered.ok) return Object.freeze({ ok: false, error: registered.error });
+  }
+  for (const type of ["social.promise", "social.promise-keep", "social.promise-break"]) {
+    const registered = commands.register({
+      type,
+      version: 1,
+      owner: WORLD_OWNER,
+      expectedRevision: "required",
+      validatePayload: (payload) => validatePromisePayload(type, payload),
+      handler: runPromise,
     });
     if (!registered.ok) return Object.freeze({ ok: false, error: registered.error });
   }

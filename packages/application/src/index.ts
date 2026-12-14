@@ -51,6 +51,7 @@ export * from "./mcp-oauth-http.js";
 export * from "./metrics.js";
 export * from "./moderation-categories.js";
 export * from "./moderation-shadow.js";
+export * from "./moderation-telemetry.js";
 export * from "./partition-replay.js";
 export * from "./partition-state.js";
 export * from "./persistence.js";

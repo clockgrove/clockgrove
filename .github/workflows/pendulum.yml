@@ -63,9 +63,10 @@ env:
   PENDULUM_NODE_VERSION: 24.21.0 # the Node.js your CI uses
   PENDULUM_TIME_ZONE: "" # the IANA zone visible times are written in (America/Los_Angeles); empty: the machine's own in local mode, UTC on Actions and in the cloud sandbox
   PENDULUM_REVIEW_POLICY: safety-only # one review round; only security, data-safety and state-safety findings hold a merge, the rest go to a follow-up issue (owner, 2026-12-01)
-  # Local mode (factory serve): the database and runtime suites start Postgres on a unix socket, which no
-  # local sandbox may create, so locally Pendulum runs these; the required quality check runs the full set.
-  PENDULUM_LOCAL_VALIDATION: 'serial: pnpm check, pnpm test, pnpm run verify:docs'
+  # Local mode (pendulum serve): the static checks only. A commit is tested once, by the required quality check
+  # on GitHub's runners (owner, 2026-12-13): on the shared machine `pnpm test` took most of a 25-32 minute round
+  # in every stage, and its wall-clock file limits failed under load (11 of 11 local test reds that day).
+  PENDULUM_LOCAL_VALIDATION: 'serial: pnpm check, pnpm run verify:docs'
 permissions: # the job token reads code and Actions; every write goes through the App's token
   contents: read
   actions: read # the dispatcher sums today's usage artifacts; doctor lists the CI workflow's triggers

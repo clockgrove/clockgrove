@@ -197,6 +197,9 @@ export function decodeWorldCommandInput(value: unknown): WorldCommandInput {
     command.type === "social.lead" ||
     command.type === "social.invite" ||
     command.type === "social.follow" ||
+    command.type === "social.promise" ||
+    command.type === "social.promise-keep" ||
+    command.type === "social.promise-break" ||
     command.type === "social.wait" ||
     command.type === "social.refuse" ||
     command.type === "social.demonstrate" ||

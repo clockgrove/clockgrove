@@ -411,6 +411,31 @@ export const INTERNAL_CAPABILITIES: readonly CapabilityDefinition[] = [
       if (typeof input !== "object" || input === null || Array.isArray(input))
         throw new CapabilityInputError("input shape refused");
       const { type, ...fields } = input as Record<string, unknown>;
+      if (type === "social.promise-keep" || type === "social.promise-break") {
+        record(input, ["type", "promiseId"]);
+        return { type, promiseId: identifier(fields.promiseId) };
+      }
+      if (type === "social.promise") {
+        record(input, ["type", "recipientId", "text", "deadline"]);
+        const { text, deadline } = fields;
+        if (
+          typeof text !== "string" ||
+          !text.length ||
+          text.length > 512 ||
+          text.trim() !== text ||
+          text.includes("\u0000") ||
+          !text.isWellFormed()
+        )
+          throw new CapabilityInputError("text refused");
+        if (
+          typeof deadline !== "string" ||
+          !/^(0|[1-9][0-9]*)$/u.test(deadline) ||
+          deadline.length > 19 ||
+          BigInt(deadline) > (1n << 63n) - 1n
+        )
+          throw new CapabilityInputError("deadline refused");
+        return { type, recipientId: identifier(fields.recipientId), text, deadline };
+      }
       if (type === "social.wait") {
         record(input, ["type"]);
         return { type };
