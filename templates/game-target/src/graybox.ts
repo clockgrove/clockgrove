@@ -46,15 +46,42 @@ export class WebGraybox implements GameTarget {
     context.fillRect(0, 0, width, height);
     const sideOn = pack.layout.view.camera === "side-on";
     const ground = height - 80;
+    const [viewWidth, viewHeight] = [pack.layout.view.size[0] || 1, pack.layout.view.size[1] || 1];
+    // The player is drawn last so it stays on top of anything sharing its position.
+    const [player, ...others] = pack.layout.actors;
+    const entries = [
+      ...pack.layout.places.map((entry) => ({ entry, kind: "place" })),
+      ...pack.layout.objects.map((entry) => ({ entry, kind: "object" })),
+      ...others.map((entry) => ({ entry, kind: "actor" })),
+      ...(player ? [{ entry: player, kind: "player" }] : []),
+    ].map(({ entry, kind }) => ({
+      entry,
+      kind,
+      at: (state.entities.find((entity) => entity.objectId === entry.id)?.pose.coordinates ??
+        entry.at) as readonly (number | string)[],
+    }));
+    // Overhead views fit the declared view, every marker and every collider (#1153), so any
+    // safe-integer coordinate stays on the canvas. The view keeps the bounds at least one unit
+    // wide, and safe integers keep spans and the scale finite.
+    let [left, top, right, bottom] = [0, 0, viewWidth, viewHeight];
+    if (!sideOn)
+      for (const { entry, at } of entries) {
+        const box = entry.collider;
+        for (const [x, y] of [
+          [Number(at[0]), Number(at[1] ?? 0)],
+          ...(box ? [box.at, box.at.map((value, axis) => value + (box.size[axis] ?? 1))] : []),
+        ] as number[][]) {
+          if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+          [left, right] = [Math.min(left, x!), Math.max(right, x!)];
+          [top, bottom] = [Math.min(top, y!), Math.max(bottom, y!)];
+        }
+      }
     const scale = sideOn
-      ? (width - 80) / (pack.layout.view.size[0] || 1)
-      : Math.min(
-          (width - 80) / (pack.layout.view.size[0] || 1),
-          (height - 80) / (pack.layout.view.size[1] || 1),
-        );
+      ? (width - 80) / viewWidth
+      : Math.min((width - 80) / (right - left), (height - 80) / (bottom - top));
     const point = (at: readonly (number | string)[]) => [
-      40 + Number(at[0]) * scale,
-      sideOn ? ground - Number(at[1] ?? 0) * scale : 40 + Number(at[1] ?? 0) * scale,
+      40 + (Number(at[0]) - left) * scale,
+      sideOn ? ground - Number(at[1] ?? 0) * scale : 40 + (Number(at[1] ?? 0) - top) * scale,
     ];
     context.strokeStyle = "#69746d";
     if (sideOn) {
@@ -63,24 +90,13 @@ export class WebGraybox implements GameTarget {
       context.moveTo(40, ground + 0.5);
       context.lineTo(width - 40, ground + 0.5);
       context.stroke();
-    } else
-      context.strokeRect(
-        40,
-        40,
-        pack.layout.view.size[0]! * scale,
-        pack.layout.view.size[1]! * scale,
-      );
+    } else {
+      const [x, y] = point([0, 0]);
+      context.strokeRect(x!, y!, viewWidth * scale, viewHeight * scale);
+    }
     context.font = "12px sans-serif";
-    // The player is drawn last so it stays on top of anything sharing its position.
-    const [player, ...others] = pack.layout.actors;
-    const markers = [
-      ...pack.layout.places.map((entry) => ({ entry, kind: "place" })),
-      ...pack.layout.objects.map((entry) => ({ entry, kind: "object" })),
-      ...others.map((entry) => ({ entry, kind: "actor" })),
-      ...(player ? [{ entry: player, kind: "player" }] : []),
-    ].map(({ entry, kind }) => {
-      const entity = state.entities.find((entity) => entity.objectId === entry.id);
-      const [x, y] = point(entity?.pose.coordinates ?? entry.at);
+    const markers = entries.map(({ entry, kind, at }) => {
+      const [x, y] = point(at);
       return { entry, kind, x: x!, y: y!, spot: `${Math.round(x!)},${Math.round(y!)}` };
     });
     for (const marker of markers) {

@@ -4,9 +4,10 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
+import { WebGraybox } from "../src/graybox.js";
 import { loadPack } from "../src/load.js";
 import { createSession, feedbackBytes, readFeedback, replayFeedback } from "../src/session.js";
-import type { Cue, GameTarget, TargetPack } from "../src/target.js";
+import type { Cue, GameTarget, LayoutEntry, TargetPack } from "../src/target.js";
 
 // Steps of the fixture quest whose events include movement.completed: 9 arrivals in 17 steps.
 const ARRIVAL_STEPS = [0, 2, 4, 7, 8, 10, 11, 13, 14];
@@ -185,6 +186,73 @@ it("loads the CLI artifact file through host/client loopback, validates movement
     replay.close();
   }
   await expectVariantsRun(pack);
+});
+
+// Landmark coordinates are any safe integers, in or out of the declared view (world-brief.md).
+it.each([
+  ["far outside the view", [-100_000, 2_500], [300, 100]],
+  ["at the safe-integer limits", [-(2 ** 53 - 1), -(2 ** 53 - 1)], [2 ** 53 - 1, 2 ** 53 - 1]],
+])("fits the overhead graybox to landmarks %s", async (_, larder, lamp) => {
+  const landmark = (id: string, at: number[]): LayoutEntry => ({
+    id,
+    sourceId: id,
+    at,
+    collider: { kind: "box", size: [1, 1], at },
+  });
+  const objects = [landmark("larder", larder), landmark("lamp", lamp)];
+  const player = { id: "player", sourceId: "player", at: [0, 0] };
+  const pack = {
+    layout: {
+      view: { size: [1000, 1000], dimension: "2d", camera: "overhead" },
+      places: [],
+      objects,
+      actors: [player],
+    },
+  } as unknown as TargetPack;
+  // A recording 2D context: the graybox draws one frame into it.
+  const [width, height] = [960, 640];
+  const labels = new Map<string, number[]>();
+  const rects: { name: string | symbol; args: number[] }[] = [];
+  const context = new Proxy(
+    {},
+    {
+      get:
+        (_target, name) =>
+        (first: unknown, ...rest: number[]) => {
+          if (name === "fillText") labels.set(String(first), rest);
+          if (name === "fillRect" || name === "strokeRect")
+            rects.push({ name, args: [Number(first), ...rest] });
+        },
+      set: () => true,
+    },
+  );
+  const canvas = { width, height, getContext: () => context } as unknown as HTMLCanvasElement;
+  const graybox = new WebGraybox(canvas, { dataset: {} } as HTMLElement);
+  await graybox.loadPack(pack);
+  // The player stands at the scene's far corner, as coordinate strings, not at its layout origin.
+  graybox.renderState({
+    simulationTime: 0n,
+    entities: [{ objectId: "player", pose: { coordinates: lamp.map((value) => String(-value)) } }],
+  } as unknown as Parameters<WebGraybox["renderState"]>[0]);
+  const markers = [...labels].filter(([label]) => !label.startsWith("tick "));
+  expect(markers.map(([label]) => label)).toEqual([
+    "object: larder",
+    "object: lamp",
+    "player: player",
+  ]);
+  for (const [label, [x, y]] of markers) {
+    // Each label starts 12 px right of its marker's centre, which stays inside the 40 px margin.
+    expect(x! - 12, label).toBeGreaterThanOrEqual(40);
+    expect(x! - 12, label).toBeLessThanOrEqual(width - 40);
+    expect(y, label).toBeGreaterThanOrEqual(0);
+    expect(y, label).toBeLessThanOrEqual(height);
+  }
+  for (const { args } of rects) expect(args.every(Number.isFinite), String(args)).toBe(true);
+  // Both one-unit colliders keep #1186's 16 px minimum outline.
+  const outlines = rects.filter(
+    ({ name, args: [, , w, h] }) => name === "strokeRect" && w === 16 && h === 16,
+  );
+  expect(outlines).toHaveLength(2);
 });
 
 /** finish() runs declared variants, so assertions naming them pass or fail on their own runs. */

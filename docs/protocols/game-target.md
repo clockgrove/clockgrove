@@ -17,6 +17,8 @@ outside this local target.
 The map names the player as its first actor. Places, objects, collider extents and labels come
 from that map. A 3D map projects its first two axes. The canvas is 960 by 640 pixels, a template
 viewport decision, with scaled drawing coordinates and unchanged simulation coordinates.
+Overhead views fit one aspect-preserving scale and offset to the declared view, every marker and
+every collider, so any safe-integer position, inside the view or not, stays on the canvas.
 Collider outlines are drawn over entity markers and are at least 16 pixels on screen. Entities sharing
 a position nest their markers, with the player innermost and on top, and stack their labels.
 
