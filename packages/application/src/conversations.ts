@@ -251,13 +251,15 @@ export interface ConversationStore {
   turnInput(participant: ConversationParticipant, fiber: TurnFiber): Promise<TurnInput>;
   /**
    * Records the turn's crisis-referral decision once: the referral it raises, or null for none.
-   * Returns the stored decision, so a retry or recovery reuses the first one recorded.
+   * Returns the stored decision, so a retry or recovery reuses the first one recorded. The first
+   * record is fenced by the fiber's lease epoch and phase: a holder a newer claim or a cancel has
+   * overtaken records nothing and gets undefined while no decision is recorded.
    */
   recordTurnReferral(
     participant: ConversationParticipant,
     fiber: TurnFiber,
     referral: ConversationReferral | null,
-  ): Promise<ConversationReferral | null>;
+  ): Promise<ConversationReferral | null | undefined>;
   /** The turn's recorded referral decision; undefined while it has not been decided. */
   readTurnReferral(
     participant: ConversationParticipant,

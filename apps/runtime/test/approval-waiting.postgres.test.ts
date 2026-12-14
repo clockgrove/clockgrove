@@ -121,6 +121,27 @@ it("recovers a durable approval wait without cognition or dispatch and refuses t
         resource: "988",
       } as const;
       expect(await store.readTurnReferral(participant, waiting)).toBeUndefined();
+      // A holder the newer claim overtook records nothing: its late decision is fenced out.
+      expect(original.leaseEpoch).toBeLessThan(waiting.leaseEpoch);
+      expect(await store.recordTurnReferral(participant, original, null)).toBeUndefined();
+      expect(await store.readTurnReferral(participant, waiting)).toBeUndefined();
+      // A decision the message decoder would refuse is never frozen.
+      for (const stored of [
+        {},
+        { type: "crisis_referral", protocol: "fixture-referral-v1", text: "Reach out." },
+        { ...referral, text: "" },
+        { ...referral, resource: "" },
+        { ...referral, protocol: " fixture-referral-v1" },
+      ]) {
+        await expect(
+          withClientTransaction(client, { authorization: participant }, () =>
+            client.query(
+              `UPDATE clockgrove.conversation_turn_fibers SET referral_checked=true, referral=$1::jsonb WHERE tenant_id='tenant-a' AND session_id='approval-session' AND message_id='approved'`,
+              [JSON.stringify(stored)],
+            ),
+          ),
+        ).rejects.toThrow();
+      }
       expect(await store.recordTurnReferral(participant, waiting, referral)).toEqual(referral);
       expect(await store.recordTurnReferral(participant, original, null)).toEqual(referral);
       const proposal = waiting.proposalArtifactId;

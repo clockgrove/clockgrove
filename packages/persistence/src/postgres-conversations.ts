@@ -1291,18 +1291,23 @@ export class PostgreSqlConversationStore implements ConversationStore {
     participant: ConversationParticipant,
     fiber: TurnFiber,
     referral: ConversationReferral | null,
-  ): Promise<ConversationReferral | null> {
+  ): Promise<ConversationReferral | null | undefined> {
     await this.stored(participant, fiber.scope, fiber.sessionId);
-    const decision = await this.transaction(participant, async () => {
+    return this.transaction(participant, async () => {
+      // The first decision is a checkpoint, fenced by the holder's epoch and phase; a decision
+      // already recorded is read back for any holder, so a retry reuses it.
       await this.client.query(
-        `UPDATE clockgrove.conversation_turn_fibers SET referral_checked=true, referral=$4::jsonb
-          WHERE ${FIBER_KEY} AND NOT referral_checked`,
-        [...fiberKey(fiber), referral === null ? null : JSON.stringify(referral)],
+        `UPDATE clockgrove.conversation_turn_fibers SET referral_checked=true, referral=$6::jsonb
+          WHERE ${FIBER_KEY} AND lease_epoch=$4 AND phase=$5 AND NOT referral_checked`,
+        [
+          ...fiberKey(fiber),
+          fiber.leaseEpoch,
+          fiber.phase,
+          referral === null ? null : JSON.stringify(referral),
+        ],
       );
       return this.turnReferral(fiber);
     });
-    if (decision === undefined) throw new ConversationRefusedError("turn_not_found");
-    return decision;
   }
 
   async readTurnReferral(
