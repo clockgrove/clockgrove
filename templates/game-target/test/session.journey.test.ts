@@ -505,7 +505,13 @@ it("does not restart a resident walk completed by the approach decision advance"
   const second = fixture
     .slice(fixture.indexOf("  - id: beacon.challenge"))
     .replace("id: beacon.challenge", "id: beacon.second");
-  const session = await createSession(await loadCliFixture(fixture + second));
+  const arrivals: Cue[] = [];
+  const session = await createSession(await loadCliFixture(fixture + second), {
+    loadPack: async () => {},
+    renderState: () => {},
+    applyCues: (cues) => void arrivals.push(...cues),
+    captureFeedback: () => Promise.reject(new Error("No capture in this journey")),
+  });
   try {
     await session.approach("beacon.challenge");
     await session.confront("beacon.challenge");
@@ -548,7 +554,7 @@ it("does not restart a resident walk completed by the approach decision advance"
     ).toEqual(["300", "100"]);
     await session.confront("beacon.second");
     expect(session.confrontations.map((entry) => entry.phase)).toEqual(["lose", "tell"]);
-    expect((await session.finish()).eventCounts["movement.completed"]).toBe(5);
+    expect(arrivals).toHaveLength(5);
   } finally {
     session.close();
   }
