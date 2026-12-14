@@ -838,6 +838,11 @@
     "claim": "A keeper turn about food retrieves its belief and episode, scoped, budgeted and reproducibly",
     "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
   },
+  "test/rule-pass-state.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 10,
+    "claim": "Each post-commit rule pass starts from the state the owner's last pass reached, so a day's passes read that day's events, not the history, and replays when another writer moved the cursor past that state."
+  },
   "test/rule-controls.postgres.test.ts": {
     "tier": 0,
     "seconds": 22,
@@ -1297,6 +1302,11 @@
     "tier": 0,
     "seconds": 5,
     "claim": "World-wide summary interval waits for older transactions before advancing its checkpoint."
+  },
+  "test/ecology-cut.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 10,
+    "claim": "An ecology read past a verified cut reads and counts only the new events, matches a whole-cut read also after a snapshot, refuses a cut it did not return or that belongs to another scope, reader, pack or later window, and refuses a changed or missing event at the cut."
   },
   "test/ecology-measurements.postgres.test.ts": {
     "tier": 0,
