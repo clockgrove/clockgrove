@@ -7,6 +7,7 @@ export interface CapabilityCommandRequest {
   readonly capability: DefinitionRef;
   readonly type: string;
   readonly version: number;
+  readonly payload?: Readonly<Record<string, unknown>>;
 }
 
 /** The binding an accepted command went through. */
@@ -28,8 +29,8 @@ const refusal = (code: string, path: string, message: string): CapabilityCommand
 
 /**
  * Pure: accepts a command submitted through a capability binding only when the pack's actor holds that
- * binding and the bound capability declares the command type and version. Refusal paths name the
- * request field: `capability` (`CAPABILITY_NOT_HELD`) or `type` (`CAPABILITY_COMMAND_UNDECLARED`).
+ * binding, the capability declares the command type/version, and its optional actorField matches.
+ * Refusals name `capability`, `type`, or the bound payload field.
  */
 export function checkCapabilityCommand(
   pack: ValidatedWorldPack,
@@ -49,11 +50,25 @@ export function checkCapabilityCommand(
       "capability",
       `actor ${actorId} holds no capability binding ${binding}`,
     );
-  if (!declared.commands.some((command) => command.type === type && command.version === version))
+  const command = declared.commands.find(
+    (entry) => entry.type === type && entry.version === version,
+  );
+  if (!command)
     return refusal(
       "CAPABILITY_COMMAND_UNDECLARED",
       "type",
       `capability ${binding} does not declare ${type} version ${version}`,
+    );
+  if (
+    command.actorField !== undefined &&
+    (!request.payload ||
+      !Object.hasOwn(request.payload, command.actorField) ||
+      request.payload[command.actorField] !== actorId)
+  )
+    return refusal(
+      "CAPABILITY_ACTOR_MISMATCH",
+      `payload.${command.actorField}`,
+      `capability ${binding} requires ${command.actorField} to equal actor ${actorId}`,
     );
   return {
     ok: true,

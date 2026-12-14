@@ -8,5 +8,10 @@
     "tier": 0,
     "seconds": 5,
     "claim": "Real Chromium loads a side-on fixture generated from its brief, renders ground-aligned actors and props, walks left/right and interacts in the facing direction"
+  },
+  "test/confrontation.journey.test.ts": {
+    "tier": 0,
+    "seconds": 6,
+    "claim": "Real Chromium plays both fixture confrontation outcomes at a non-origin landmark and restores opening and outcome placements across reload"
   }
 }
