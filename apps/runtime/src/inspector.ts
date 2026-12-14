@@ -404,7 +404,13 @@ export class PostgreSqlCausalInspector {
             64, // Match the activation journal page bound (postgres-activations.ts).
           ],
         );
-        return rows.rows.map((row) => ({
+        return (
+          rows.rows as readonly {
+            receipt: DeliveryReceipt;
+            retry_count: number | string;
+            last_retry_at: Date | string | null;
+          }[]
+        ).map((row) => ({
           ...(row.receipt as DeliveryReceipt),
           ...(Number(row.retry_count) === 0
             ? {}
