@@ -475,6 +475,17 @@ it("delivers a canonical proactive reply once with snapshotted intent, consent a
       status: "approved",
       request: { reason: { kind: "subscription", id: `${promiseId}:event:0` } },
     });
+    expect(subscribed).toMatchObject({ status: "completed", outcome: "completed" });
+    await owner.withSqlClient(async (client) => {
+      const store = new PostgreSqlActivations(client);
+      const configuration = (await store.configurations(address)).find((c) => c.id === "alias");
+      expect(configuration).toBeDefined();
+      await store.configure(
+        address,
+        { ...configuration!, enabled: false },
+        { allowModel: true, modelBudget: 20 },
+      );
+    });
     const otherPromise = decodeTalkReceipt(
       await post("/v1/runtime/talk", {
         ...owner.scope,
