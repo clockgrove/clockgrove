@@ -6,6 +6,7 @@ import {
   judgeActorReply,
   judgeModeration,
   type ModerationShadowPolicy,
+  type ModerationShadowRecord,
   type ShadowDecider,
   type TurnFiber,
   type TurnInput,
@@ -113,12 +114,13 @@ export async function shadowActorMessage(
   input: TurnInput,
   policy: ModerationShadowPolicy,
   decider: ShadowDecider | undefined,
+  observe: (record: ModerationShadowRecord) => void = () => undefined,
 ): Promise<void> {
   const store = new PostgreSqlModerationShadow(client);
   const reservation = await store.reserve(participant, fiber);
-  const record =
-    reservation.record ??
-    (await store.finish(
+  let record = reservation.record;
+  if (record === null) {
+    record = await store.finish(
       participant,
       fiber,
       await judgeModeration({
@@ -133,7 +135,11 @@ export async function shadowActorMessage(
         decider: reservation.existing ? undefined : decider,
         interrupted: reservation.existing,
       }),
-    ));
+    );
+    // Observed once the new judgement is stored, before the journal append: a retry reuses the
+    // stored record and is not observed again, so a failed append must not lose its telemetry.
+    observe(record);
+  }
   const raw = new PostgreSqlJournal(client);
   await journalModerationShadow(
     new VerifiedJournal(raw, JOURNAL_EVENT_REGISTRY),
