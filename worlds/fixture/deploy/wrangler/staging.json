@@ -1,6 +1,6 @@
 {
   "$schema": "../../../../node_modules/wrangler/config-schema.json",
-  "name": "clockgrove-staging-runtime",
+  "name": "clockgrove-clockgrove-test-world-staging-runtime",
   "main": "../../../../apps/runtime/src/cloudflare-entry.ts",
   "compatibility_date": "2026-10-01",
   "compatibility_flags": ["nodejs_compat"],
@@ -31,47 +31,47 @@
   "workflows": [
     {
       "binding": "WORLD_PROVISIONING_WORKFLOW",
-      "name": "clockgrove-staging-world-provisioning-workflow",
+      "name": "clockgrove-clockgrove-test-world-staging-provisioning",
       "class_name": "WorldProvisioningWorkflow"
     },
     {
       "binding": "WORLD_READINESS_WORKFLOW",
-      "name": "clockgrove-staging-world-readiness-workflow",
+      "name": "clockgrove-clockgrove-test-world-staging-readiness",
       "class_name": "WorldReadinessWorkflow"
     },
     {
       "binding": "WORLD_CATCH_UP_WORKFLOW",
-      "name": "clockgrove-staging-world-catch-up-workflow",
+      "name": "clockgrove-clockgrove-test-world-staging-catch-up",
       "class_name": "WorldCatchUpWorkflow"
     },
     {
       "binding": "WORLD_PACK_UPGRADE_WORKFLOW",
-      "name": "clockgrove-staging-world-pack-upgrade-workflow",
+      "name": "clockgrove-clockgrove-test-world-staging-pack-upgrade",
       "class_name": "WorldPackUpgradeWorkflow"
     },
     {
       "binding": "INGESTION_WORKFLOW",
-      "name": "clockgrove-staging-ingestion-workflow",
+      "name": "clockgrove-clockgrove-test-world-staging-ingestion",
       "class_name": "IngestionWorkflow"
     },
     {
       "binding": "CONSOLIDATION_WORKFLOW",
-      "name": "clockgrove-staging-consolidation-workflow",
+      "name": "clockgrove-clockgrove-test-world-staging-consolidation",
       "class_name": "ConsolidationWorkflow"
     },
     {
       "binding": "AUTHORING_WORKFLOW",
-      "name": "clockgrove-staging-authoring-workflow",
+      "name": "clockgrove-clockgrove-test-world-staging-authoring",
       "class_name": "AuthoringWorkflow"
     },
     {
       "binding": "AGENT_JOB_WORKFLOW",
-      "name": "clockgrove-staging-agent-job-workflow",
+      "name": "clockgrove-clockgrove-test-world-staging-agent-job",
       "class_name": "AgentJobWorkflow"
     },
     {
       "binding": "TRANSFER_RECOVERY_WORKFLOW",
-      "name": "clockgrove-staging-transfer-recovery-workflow",
+      "name": "clockgrove-clockgrove-test-world-staging-transfer-recovery",
       "class_name": "TransferRecoveryWorkflow"
     }
   ],
@@ -79,51 +79,51 @@
     "producers": [
       {
         "binding": "WORLD_REACTIONS_QUEUE",
-        "queue": "clockgrove-staging-world-reactions"
+        "queue": "clockgrove-clockgrove-test-world-staging-reactions"
       },
       {
         "binding": "COGNITIVE_INDEXING_QUEUE",
-        "queue": "clockgrove-staging-cognitive-indexing"
+        "queue": "clockgrove-clockgrove-test-world-staging-indexing"
       },
       {
         "binding": "EXTERNAL_EFFECTS_QUEUE",
-        "queue": "clockgrove-staging-external-effects"
+        "queue": "clockgrove-clockgrove-test-world-staging-effects"
       },
       {
         "binding": "WORLD_REACTIONS_DLQ",
-        "queue": "clockgrove-staging-world-reactions-dlq"
+        "queue": "clockgrove-clockgrove-test-world-staging-reactions-dlq"
       },
       {
         "binding": "COGNITIVE_INDEXING_DLQ",
-        "queue": "clockgrove-staging-cognitive-indexing-dlq"
+        "queue": "clockgrove-clockgrove-test-world-staging-indexing-dlq"
       },
       {
         "binding": "EXTERNAL_EFFECTS_DLQ",
-        "queue": "clockgrove-staging-external-effects-dlq"
+        "queue": "clockgrove-clockgrove-test-world-staging-effects-dlq"
       }
     ],
     "consumers": [
       {
-        "queue": "clockgrove-staging-world-reactions",
-        "dead_letter_queue": "clockgrove-staging-world-reactions-dlq",
+        "queue": "clockgrove-clockgrove-test-world-staging-reactions",
+        "dead_letter_queue": "clockgrove-clockgrove-test-world-staging-reactions-dlq",
         "max_retries": 30
       },
       {
-        "queue": "clockgrove-staging-cognitive-indexing",
-        "dead_letter_queue": "clockgrove-staging-cognitive-indexing-dlq",
+        "queue": "clockgrove-clockgrove-test-world-staging-indexing",
+        "dead_letter_queue": "clockgrove-clockgrove-test-world-staging-indexing-dlq",
         "max_retries": 30
       },
       {
-        "queue": "clockgrove-staging-external-effects",
-        "dead_letter_queue": "clockgrove-staging-external-effects-dlq",
+        "queue": "clockgrove-clockgrove-test-world-staging-effects",
+        "dead_letter_queue": "clockgrove-clockgrove-test-world-staging-effects-dlq",
         "max_retries": 30
       }
     ]
   },
   "vars": {
-    "WORLD_REACTIONS_QUEUE_NAME": "clockgrove-staging-world-reactions",
-    "COGNITIVE_INDEXING_QUEUE_NAME": "clockgrove-staging-cognitive-indexing",
-    "EXTERNAL_EFFECTS_QUEUE_NAME": "clockgrove-staging-external-effects",
+    "WORLD_REACTIONS_QUEUE_NAME": "clockgrove-clockgrove-test-world-staging-reactions",
+    "COGNITIVE_INDEXING_QUEUE_NAME": "clockgrove-clockgrove-test-world-staging-indexing",
+    "EXTERNAL_EFFECTS_QUEUE_NAME": "clockgrove-clockgrove-test-world-staging-effects",
     "RUNTIME_ORIGIN": "https://staging.clockgrove.dev",
     "PROVIDER_ENVIRONMENT": "staging",
     "TRUSTED_ISSUERS": "[{\"kind\":\"shared-key\",\"issuer\":\"https://staging.clockgrove.dev/fixture-test-issuer\",\"audience\":\"clockgrove-staging-fixture\"}]",
@@ -133,17 +133,17 @@
   "analytics_engine_datasets": [
     {
       "binding": "METRICS",
-      "dataset": "clockgrove-staging-metrics"
+      "dataset": "clockgrove-clockgrove-test-world-staging-metrics"
     }
   ],
   "r2_buckets": [
     {
       "binding": "ARTIFACTS_BUCKET",
-      "bucket_name": "clockgrove-staging-artifacts"
+      "bucket_name": "clockgrove-clockgrove-test-world-staging-artifacts"
     },
     {
       "binding": "ASSETS_BUCKET",
-      "bucket_name": "clockgrove-staging-assets"
+      "bucket_name": "clockgrove-clockgrove-test-world-staging-assets"
     }
   ],
   "observability": {

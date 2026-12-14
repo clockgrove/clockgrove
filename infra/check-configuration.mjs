@@ -8,7 +8,7 @@ import {
   reservedEnvironments,
   worldEnvironments,
 } from "../scripts/world/repository.mjs";
-import { environmentSchema, secretSchema } from "./environment-schema.ts";
+import { environmentSchema, nameLimit, resourcePrefix, secretSchema } from "./environment-schema.ts";
 
 export async function readJson(root, relative) {
   return JSON.parse(await readFile(path.join(root, relative), "utf8"));
@@ -227,6 +227,19 @@ export async function checkInfrastructure(root, worldDirectory = path.join(root,
       reservedEnvironments.includes(environment) ? {} : requiredSecrets,
     );
     verifyWrangler(wrangler, manifest, surface, root, configPath);
+    // Workflows are named per account like the declared resources, so they carry the same
+    // (world, environment) prefix and limit.
+    const prefix = resourcePrefix(
+      reservedEnvironments.includes(environment) ? undefined : world.slug,
+      environment,
+    );
+    for (const { name } of wrangler.workflows ?? []) {
+      assert(name.startsWith(prefix), `${configPath}: workflow ${name} must start with ${prefix}`);
+      assert(
+        name.length <= nameLimit,
+        `${configPath}: workflow ${name} is longer than ${nameLimit} characters, Cloudflare's name limit`,
+      );
+    }
     allQueues.push(
       ...Object.values(manifest.resources.queues).flatMap(({ name, deadLetter }) => [
         name,

@@ -17,11 +17,27 @@ const safe = z
       context.addIssue({ code: "custom", message: "secret-shaped value" });
     }
   });
-const name = safe.pipe(z.string().regex(/^[a-z][a-z0-9-]{1,62}$/));
+// Cloudflare's name limit for Workers and R2 buckets, held for every resource name. A name over it
+// is refused, never truncated.
+export const nameLimit = 63;
+const name = safe.pipe(
+  z
+    .string()
+    .regex(/^[a-z][a-z0-9-]+$/)
+    .refine((value) => value.length <= nameLimit, {
+      message: `longer than ${nameLimit} characters, Cloudflare's limit for Worker and R2 bucket names`,
+    }),
+);
+const reserved = ["local", "ci"];
+// Every name a deploy owns starts with this prefix, unique to the (world, environment) pair so two
+// worlds in one account never share a resource. Clockgrove's no-account `local` and `ci` have no world.
+export const resourcePrefix = (world: string | undefined, environment: string): string =>
+  world === undefined ? `clockgrove-${environment}-` : `clockgrove-${world}-${environment}-`;
+// The longest name OpenTofu derives from the prefix itself (infra/opentofu/main.tf).
+const derivedSuffixes = ["rate-limit", "waf"];
 const domain = safe.pipe(z.string().regex(/^(?:[a-z0-9-]+\.)+[a-z]{2,}$/));
 const queue = z.strictObject({ name, deadLetter: name });
-export const environmentSchema = z
-  .strictObject({
+const manifestShape = z.strictObject({
     environment: environmentName,
     resources: z.strictObject({
       worker: name,
@@ -126,8 +142,24 @@ export const environmentSchema = z
       default: z.enum(["fixture", "interactive-standard"]),
       background: z.enum(["fixture", "background-standard"]),
     }),
-  })
-  .superRefine((manifest, context) => {
+  });
+const schemaFor = (world: string | undefined) =>
+  manifestShape.superRefine((manifest, context) => {
+    if (reserved.includes(manifest.environment) !== (world === undefined))
+      context.addIssue({
+        code: "custom",
+        message:
+          world === undefined
+            ? `${manifest.environment} is a world's environment; validate it with its world`
+            : `${manifest.environment} is Clockgrove's environment, not a world's`,
+      });
+    const prefix = resourcePrefix(world, manifest.environment);
+    for (const suffix of derivedSuffixes)
+      if (prefix.length + suffix.length > nameLimit)
+        context.addIssue({
+          code: "custom",
+          message: `${prefix}${suffix} is longer than ${nameLimit} characters, Cloudflare's limit for Worker and R2 bucket names; choose a shorter environment name`,
+        });
     if (manifest.authentication.providerEnvironment !== manifest.environment)
       context.addIssue({ code: "custom", message: "authentication environment mismatch" });
     // A test owner is optional for every world; the fixture world's staging, Clockgrove's validation
@@ -151,20 +183,24 @@ export const environmentSchema = z
     const checkNames = (value: unknown): void => {
       if (
         typeof value === "string" &&
-        !value.startsWith(`clockgrove-${manifest.environment}-`) &&
+        !value.startsWith(prefix) &&
         value !== "aws-us-west-2" &&
         !value.startsWith("clockgrove_")
       )
         context.addIssue({
           code: "custom",
-          message: "resource must use canonical environment prefix",
+          message: `resource must use canonical environment prefix ${prefix}`,
         });
       else if (typeof value === "object" && value !== null)
         Object.values(value).forEach(checkNames);
     };
     checkNames(manifest.resources);
   });
-export type EnvironmentManifest = z.infer<typeof environmentSchema>;
+// Clockgrove's own no-account environments, `local` and `ci`.
+export const environmentSchema = schemaFor(undefined);
+// A world's environment; `world` is the world's slug (scripts/world/repository.mjs, worldSlug).
+export const worldEnvironmentSchema = (world: string) => schemaFor(world);
+export type EnvironmentManifest = z.infer<typeof manifestShape>;
 
 export const secretSchema = z.strictObject({
   environment: environmentName,

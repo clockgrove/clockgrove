@@ -22,10 +22,15 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { tofuDiagnostics, tofuLimits, wranglerDiagnostics } from "./ci/deploy.mjs";
-import { hostedTofuEnv, stateBackend, stateSecrets } from "./ci/deployment-authority.mjs";
+import {
+  deployScope,
+  hostedTofuEnv,
+  stateBackend,
+  stateSecrets,
+} from "./ci/deployment-authority.mjs";
 import { root } from "./ci/evidence.mjs";
 import { assertRoutingMetadata } from "./ci/routing-metadata.mjs";
-import { describeLock, isBackupKey, readLock, stateKeys, stateStore } from "./ci/state-store.mjs";
+import { describeLock, isBackupKey, readLock, scopeKeys, stateStore } from "./ci/state-store.mjs";
 import { ownedSubprocess } from "./lib/subprocess.mjs";
 import { withProviderIpc } from "./provider-ipc.mjs";
 import {
@@ -73,12 +78,17 @@ function pinnedClockgrove(worldRepository, commit, prefix, inCheckout) {
 // Every name the commit gave the environment: its manifest's resource names (but the metrics
 // dataset, which only ages out), its Worker and Workflow names, and the names main.tf builds from
 // the environment (the zone rulesets).
-export function commitNames(config, wrangler, mainTf, target) {
+// `scope` is the (world, environment) pair; the commit's main.tf names resources from its prefix.
+export function commitNames(config, wrangler, mainTf, scope) {
   const { analytics: _metrics, database, queues, buckets, ...single } = config.resources;
   const templated = [...mainTf.matchAll(/\bname\s*=\s*"([^"]*)"/gu)]
     .map(([, name]) => name)
-    .filter((name) => /\$\{var\.environment\}/u.test(name))
-    .map((name) => name.replaceAll(/\$\{var\.environment\}/gu, target))
+    .filter((name) => /\$\{(?:var\.environment|local\.prefix)\}/u.test(name))
+    .map((name) =>
+      name
+        .replaceAll("${local.prefix}", `clockgrove-${scope.world}-${scope.environment}`)
+        .replaceAll("${var.environment}", scope.environment),
+    )
     .filter((name) => !name.includes("${"));
   return [
     ...new Set([
@@ -324,7 +334,8 @@ export async function retire(target, commit, options = {}) {
       !buckets.includes(env.INFRA_STATE_BUCKET),
       "the OpenTofu state bucket is one of the environment's buckets; refused",
     );
-    const names = commitNames(old, wrangler, mainTf, target);
+    const scope = deployScope(world, target);
+    const names = commitNames(old, wrangler, mainTf, scope);
     // The names a destroy plan may delete: the commit's own names and those of the resources inside
     // its Neon project and zone (branch, database, roles, the runtime DNS record).
     const { database } = old.resources;
@@ -335,7 +346,7 @@ export async function retire(target, commit, options = {}) {
       ...Object.values(database.roles ?? {}),
       old.domains?.runtime,
     ]);
-    const backend = stateBackend(target, config, env.INFRA_STATE_BUCKET);
+    const backend = stateBackend(scope, config, env.INFRA_STATE_BUCKET);
     const store = stateStore(
       backend.terraform.backend.s3,
       {
@@ -353,12 +364,12 @@ export async function retire(target, commit, options = {}) {
       runs.length === 0,
       `a Guarded release run may deploy (${runs.join(", ")}); retire once it has finished`,
     );
-    const lock = await readLock(store, target);
-    assert(!lock, lock && `${describeLock(target, store, lock)}; nothing retired`);
+    const lock = await readLock(store, scope);
+    assert(!lock, lock && `${describeLock(scope, store, lock)}; nothing retired`);
 
     // Step 2: the newest state backup.
-    const backups = (await store.list(stateKeys(target).backups)).filter((key) =>
-      isBackupKey(target, key),
+    const backups = (await store.list(scopeKeys(scope).backups)).filter((key) =>
+      isBackupKey(scope, key),
     );
     const backup = backups.at(-1);
     log(`newest state backup: ${backup ? `${store.bucket}/${backup}` : "none"}`);
@@ -425,6 +436,8 @@ export async function retire(target, commit, options = {}) {
         "-destroy",
         "-input=false",
         `-var=environment=${target}`,
+        // A commit's main.tf from before the (world, environment) prefix declares no world.
+        ...(/^variable "world"/mu.test(mainTf) ? [`-var=world=${scope.world}`] : []),
         "-var=activation_stage=routing",
         "-var=preserve_bindings=true",
         "-var=preserve_public_activation=true",

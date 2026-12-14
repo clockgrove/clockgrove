@@ -14,7 +14,8 @@ const current = JSON.parse(
   await readFile(path.join(root, "worlds/fixture/deploy/environments/staging.json"), "utf8"),
 );
 const account = current.safeIds.cloudflareAccountId;
-const backup = "staging/backups/2026-11-11T08-00-00-000Z-routing-659aa0e00000.tfstate";
+const backup =
+  "clockgrove-test-world/staging/backups/2026-11-11T08-00-00-000Z-routing-659aa0e00000.tfstate";
 // Credentials are placeholders the fakes accept; only the state bucket's name is read back.
 const env = {
   PATH: process.env.PATH,
@@ -46,7 +47,9 @@ beforeAll(async () => {
   git("init", "-q");
   const old = (file) =>
     readFile(path.join(root, file), "utf8").then((text) =>
-      text.replaceAll("clockgrove-staging-", "rw-staging-").replaceAll("clockgrove-${", "rw-${"),
+      text
+        .replaceAll("clockgrove-clockgrove-test-world-staging-", "rw-staging-")
+        .replaceAll('"${local.prefix}-', '"rw-${var.environment}-'),
     );
   for (const directory of [
     "infra/opentofu",
@@ -77,7 +80,7 @@ const nameField = { queue: "queue_name", route: "script" };
 function fakeWorld() {
   const world = {
     scripts: new Set(["rw-staging-runtime", "another-worker"]),
-    workflows: new Set(["rw-staging-ingestion-workflow", "rw-staging-agent-job-workflow"]),
+    workflows: new Set(["rw-staging-ingestion", "rw-staging-agent-job"]),
     buckets: new Map([
       ["rw-staging-artifacts", new Set(["runs/1.json", "runs/2.json"])],
       ["rw-staging-assets", new Set(["pack/map.png"])],
@@ -86,7 +89,7 @@ function fakeWorld() {
     ]),
     // What OpenTofu owns, by address and name.
     tofu: new Map([
-      ['cloudflare_queue.runtime["worldReactions"]', ["queue", "rw-staging-world-reactions"]],
+      ['cloudflare_queue.runtime["worldReactions"]', ["queue", "rw-staging-reactions"]],
       ['cloudflare_r2_bucket.artifacts["artifacts"]', ["bucket", "rw-staging-artifacts"]],
       ['cloudflare_r2_bucket.artifacts["assets"]', ["bucket", "rw-staging-assets"]],
       ['cloudflare_r2_bucket.artifacts["backups"]', ["bucket", "rw-staging-backups"]],
@@ -96,12 +99,15 @@ function fakeWorld() {
       ["neon_project.world[0]", ["neon", "rw-staging-postgres"]],
     ]),
     state: new Map([
-      ["staging/terraform.tfstate", "{}"],
-      ["staging/backups/2026-11-10T08-00-00-000Z-routing-0aa0e0000000.tfstate", "{}"],
+      ["clockgrove-test-world/staging/terraform.tfstate", "{}"],
+      [
+        "clockgrove-test-world/staging/backups/2026-11-10T08-00-00-000Z-routing-0aa0e0000000.tfstate",
+        "{}",
+      ],
       [backup, "{}"],
     ]),
     // Queues the Worker consumes: Cloudflare refuses to delete it until none is left.
-    consumers: new Set(["rw-staging-world-reactions"]),
+    consumers: new Set(["rw-staging-reactions"]),
     runs: [],
     requests: 0,
     changes: [],
@@ -259,9 +265,9 @@ it("lists everything a dry run would delete and deletes nothing", async () => {
   expect(lines).toEqual([
     `newest state backup: clockgrove-staging-state/${backup}`,
     "Worker: rw-staging-runtime",
-    "Queue consumer: rw-staging-world-reactions -> rw-staging-runtime",
-    "Workflow: rw-staging-ingestion-workflow",
-    "Workflow: rw-staging-agent-job-workflow",
+    "Queue consumer: rw-staging-reactions -> rw-staging-runtime",
+    "Workflow: rw-staging-ingestion",
+    "Workflow: rw-staging-agent-job",
     "bucket rw-staging-artifacts: 2 objects",
     "  object rw-staging-artifacts/runs/1.json",
     "  object rw-staging-artifacts/runs/2.json",
@@ -314,7 +320,9 @@ it("retires an external world's commit from its own repository and its Clockgrov
     const world = fakeWorld();
     const lines = await retireWith(world, worldCommit, false, {
       directory: external,
-      id: "scratch.harbour",
+      // Its inputs are the fixture world's, whose names carry the fixture world's slug.
+      id: "clockgrove.test-world",
+      slug: "clockgrove-test-world",
     });
     expect(lines.at(-1)).toBe(
       "dry run: nothing deleted; dispatch again with dry_run off to delete the above",
@@ -331,10 +339,10 @@ it("deletes in the runbook's order and leaves no old name", async () => {
   const world = fakeWorld();
   const lines = await retireWith(world, oldCommit, true);
   expect(world.changes).toEqual([
-    "queues/q-rw-staging-world-reactions/consumers/c-1",
+    "queues/q-rw-staging-reactions/consumers/c-1",
     "wrangler delete rw-staging-runtime",
-    "workflows/rw-staging-ingestion-workflow",
-    "workflows/rw-staging-agent-job-workflow",
+    "workflows/rw-staging-ingestion",
+    "workflows/rw-staging-agent-job",
     "empty rw-staging-artifacts/runs/1.json",
     "empty rw-staging-artifacts/runs/2.json",
     "empty rw-staging-assets/pack/map.png",
@@ -368,7 +376,10 @@ it("refuses another account, an unknown environment, a held lock and a running d
     "a Guarded release run may deploy (7 (waiting))",
   );
   world.runs.length = 0;
-  world.state.set("staging/terraform.tfstate.tflock", JSON.stringify({ ID: "lock-1", Who: "ci" }));
+  world.state.set(
+    "clockgrove-test-world/staging/terraform.tfstate.tflock",
+    JSON.stringify({ ID: "lock-1", Who: "ci" }),
+  );
   await expect(retireWith(world, oldCommit, true)).rejects.toThrow(/held by ci .*nothing retired/u);
   expect(world.changes).toEqual([]);
 });
@@ -378,10 +389,13 @@ it("refuses a destroy plan of another deployment than the commit's", async () =>
   // The state now holds the deployment under the clockgrove- names, made after the old one retired.
   world.scripts.delete("rw-staging-runtime");
   for (const [address, [kind, name]] of world.tofu)
-    world.tofu.set(address, [kind, name.replace("rw-staging-", "clockgrove-staging-")]);
+    world.tofu.set(address, [
+      kind,
+      name.replace("rw-staging-", "clockgrove-clockgrove-test-world-staging-"),
+    ]);
   for (const remove of [false, true])
     await expect(retireWith(world, oldCommit, remove)).rejects.toThrow(
-      `the destroy plan would delete cloudflare_queue.runtime["worldReactions"] named clockgrove-staging-world-reactions, which commit ${oldCommit} did not deploy`,
+      `the destroy plan would delete cloudflare_queue.runtime["worldReactions"] named clockgrove-clockgrove-test-world-staging-reactions, which commit ${oldCommit} did not deploy`,
     );
   expect(world.changes).toEqual([]);
   expect(world.tofu.size).toBe(8);

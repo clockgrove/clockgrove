@@ -13,6 +13,19 @@ export const reservedEnvironments = ["local", "ci"];
 const environmentName = /^[a-z][a-z0-9-]{0,30}$/;
 const commit = /^[0-9a-f]{40}$/;
 
+// A world's slug names its state namespace and prefixes its resources: the manifest id with each `.`
+// or `_` as `-`, so `clockgrove.test-world` becomes `clockgrove-test-world`. An id the slug would not
+// identify up to that one mapping (upper case, another character, an empty or leading-digit segment)
+// is refused rather than rewritten.
+const worldId = /^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$/u;
+export function worldSlug(id) {
+  if (typeof id !== "string" || !worldId.test(id))
+    throw new Error(
+      `${JSON.stringify(id)} is no world id a deploy can name: lower-case letters and digits, single . _ or - between them, starting with a letter`,
+    );
+  return id.replaceAll(/[._]/gu, "-");
+}
+
 const head = () =>
   execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
 
@@ -60,6 +73,7 @@ export async function readWorld(directory) {
   return {
     directory: absolute,
     id: manifest.id,
+    slug: worldSlug(manifest.id),
     packVersion: manifest.version,
     clockgroveCommit: pin,
   };
@@ -87,7 +101,7 @@ export async function readWorldEnvironment(world, name, { validate = true } = {}
   };
   const schema = validate ? await import("../../infra/environment-schema.ts") : undefined;
   const config = schema
-    ? schema.environmentSchema.parse(await read(files.config))
+    ? schema.worldEnvironmentSchema(world.slug).parse(await read(files.config))
     : await read(files.config);
   const secrets = schema
     ? schema.secretSchema.parse(await read(files.secrets))

@@ -95,6 +95,11 @@
     "claim": "The infrastructure validator rejects unreviewed fields, secret-shaped values and Wrangler drift from the manifest",
     "reason": "Measured 12.5 s locally, within reach of tier 0's per-file budget on CI's slower runners, so it runs after each merge to main."
   },
+  "infra/world-scope.journey.test.mjs": {
+    "tier": 0,
+    "seconds": 0.5,
+    "claim": "Two worlds sharing one account, state bucket and environment name own disjoint state keys and resource names"
+  },
   "infra/retire.journey.test.mjs": {
     "tier": 0,
     "seconds": 0.2,

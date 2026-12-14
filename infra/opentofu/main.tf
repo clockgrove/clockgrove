@@ -23,7 +23,18 @@ variable "environment" {
     error_message = "Use local, ci or a world environment name."
   }
 }
+variable "world" {
+  type    = string
+  default = ""
+  validation {
+    # The world's slug (scripts/world/repository.mjs); empty for Clockgrove's local and ci.
+    condition     = var.world == "" || can(regex("^[a-z][a-z0-9]*(-[a-z0-9]+)*$", var.world))
+    error_message = "Use the world's slug."
+  }
+}
 locals {
+  # Unique to the (world, environment) pair, as infra/environment-schema.ts checks every declared name.
+  prefix = var.world == "" ? "clockgrove-${var.environment}" : "clockgrove-${var.world}-${var.environment}"
   config = jsondecode(file("${path.module}/../environments/${var.environment}.json"))
   cloud  = !contains(["local", "ci"], var.environment)
   count  = local.cloud ? 1 : 0
@@ -192,7 +203,7 @@ resource "cloudflare_workers_route" "runtime" {
 resource "cloudflare_ruleset" "rate_limit" {
   count   = local.count
   zone_id = local.config.safeIds.cloudflareZoneId
-  name    = "clockgrove-${var.environment}-rate-limit"
+  name    = "${local.prefix}-rate-limit"
   kind    = "zone"
   phase   = "http_ratelimit"
   rules = [{
@@ -210,7 +221,7 @@ resource "cloudflare_ruleset" "rate_limit" {
 resource "cloudflare_ruleset" "waf" {
   count   = local.count
   zone_id = local.config.safeIds.cloudflareZoneId
-  name    = "clockgrove-${var.environment}-waf"
+  name    = "${local.prefix}-waf"
   kind    = "zone"
   phase   = "http_request_firewall_custom"
   rules = [{

@@ -20,7 +20,8 @@ const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "
 const temporaries = [];
 afterAll(() => Promise.all(temporaries.map((dir) => rm(dir, { recursive: true, force: true }))));
 
-const name = (suffix) => `clockgrove-production-${suffix}`;
+// The (world, environment) pair prefixes every name: world `scratch.harbour`, environment `production`.
+const name = (suffix) => `clockgrove-scratch-harbour-production-${suffix}`;
 const queue = (base) => ({ name: name(base), deadLetter: name(`${base}-dlq`) });
 const production = {
   environment: "production",

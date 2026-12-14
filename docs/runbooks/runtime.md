@@ -614,7 +614,7 @@ shipping is out of scope.
 
 `RuntimeMetrics` (`packages/application/src/metrics.ts`) uses `analyticsEngineMetrics`
 (`cloudflare-metrics.ts`) for the Workers Analytics Engine `METRICS` binding
-(`clockgrove-<environment>-metrics`). Local runs/tests use `NO_METRICS` or `InMemoryRuntimeMetrics`.
+(`clockgrove-<world>-<environment>-metrics`). Local runs/tests use `NO_METRICS` or `InMemoryRuntimeMetrics`.
 Points contain blobs `[name, tenantId, worldId, label]`, doubles `[value, count]`, index `tenantId`.
 `RUNTIME_METRIC_LABELS` declares names and closed label sets; count 0 means none.
 
@@ -801,7 +801,7 @@ commands or external effects.
   `infra/check-configuration.mjs`) allows about 25 minutes for database failover.
 - Immediately forward malformed or inconsistent envelopes to the channel DLQ
   (`*_DLQ` producer), then acknowledge. Missing bindings and failed sends retry normally.
-- After exhaustion, Cloudflare routes the message to `clockgrove-<environment>-world-reactions-dlq`. The
+- After exhaustion, Cloudflare routes the message to `deadLetter`. The
   31st failed attempt, or a refused message's first, writes `world_reactions_dead_lettered`.
 - Where the body names a dispatch, the consumer records `dead_letter_class` and `dead_lettered_at`
   on it (best effort) for the [runtime-state inspector](#runtime-state-inspector).

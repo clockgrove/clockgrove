@@ -14,9 +14,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   assertNoUnrecordedDuplicates,
+  deployScope,
   hostedTofuEnv,
   ownedInventory,
   roleConnections,
+  scopeVars,
   stateStoreFor,
   stateWorkspace,
   verifyPlan,
@@ -76,7 +78,8 @@ export function summarizePlan(target, proposed) {
 export async function withEnvironmentPlans(target, operation, world) {
   assert(typeof target === "string", usage);
   if (zeroResource(target)) return zeroResourcePlans(target, operation);
-  return hostedPlans(target, await hostedConfig(target, world), operation);
+  const config = await hostedConfig(target, world);
+  return hostedPlans(deployScope(world, target), config, operation);
 }
 
 async function zeroResourcePlans(target, operation) {
@@ -130,13 +133,14 @@ async function zeroResourcePlans(target, operation) {
   }
 }
 
-async function hostedPlans(target, config, operation) {
+async function hostedPlans(scope, config, operation) {
+  const target = scope.environment;
   const env = process.env;
   for (const name of ["CLOUDFLARE_API_TOKEN", "NEON_API_KEY"])
     assert(env[name]?.trim(), `missing ${name}`);
   assertRoutingMetadata(config, target);
-  await assertUnlocked(stateStoreFor(target, config, env), target);
-  const { temporary, work } = await stateWorkspace(target, config, env);
+  await assertUnlocked(stateStoreFor(scope, config, env), scope);
+  const { temporary, work } = await stateWorkspace(scope, config, env);
   try {
     return await withProviderIpc(work, async (ipc) => {
       const options = { cwd: work, env: hostedTofuEnv(env, ipc, work) };
@@ -153,7 +157,7 @@ async function hostedPlans(target, config, operation) {
             "plan",
             "-input=false",
             "-no-color",
-            `-var=environment=${target}`,
+            ...scopeVars(scope),
             "-var=activation_stage=routing",
             "-var=preserve_bindings=true",
             "-var=preserve_public_activation=true",
@@ -188,7 +192,7 @@ export async function withEnvironmentDatabase(target, operation, world) {
   const env = process.env;
   for (const name of ["CLOUDFLARE_API_TOKEN", "NEON_API_KEY"])
     assert(env[name]?.trim(), `missing ${name}`);
-  const { temporary, work } = await stateWorkspace(target, config, env);
+  const { temporary, work } = await stateWorkspace(deployScope(world, target), config, env);
   try {
     return await withProviderIpc(work, async (ipc) => {
       const options = { cwd: work, env: hostedTofuEnv(env, ipc, work) };

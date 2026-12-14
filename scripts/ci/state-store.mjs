@@ -151,25 +151,41 @@ const unescapeXml = (value) =>
     (_, name) => ({ lt: "<", gt: ">", quot: '"', apos: "'", amp: "&" })[name],
   );
 
-// The bucket keys of one environment: its state object, OpenTofu's lock object beside it and the
-// prefix of its dated backups.
-export const stateKeys = (target) => ({
-  state: `${target}/terraform.tfstate`,
-  lock: `${target}/terraform.tfstate.tflock`,
-  backups: `${target}/backups/`,
-});
+// The bucket keys a deploy owns for one (world, environment) pair, all under `<world>/<environment>/`:
+// its state object, OpenTofu's lock object beside it and the prefix of its dated backups. `world` is
+// the world's slug (scripts/world/repository.mjs, worldSlug). Neither part may hold a `/`, so two
+// pairs never share a key or a prefix.
+export const stateKeys = (world, environment) => {
+  assert(
+    typeof world === "string" && /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/u.test(world),
+    `no world slug: ${world}`,
+  );
+  assert(
+    typeof environment === "string" && /^[a-z][a-z0-9-]{0,30}$/u.test(environment),
+    `no environment name: ${environment}`,
+  );
+  const base = `${world}/${environment}/`;
+  return {
+    state: `${base}terraform.tfstate`,
+    lock: `${base}terraform.tfstate.tflock`,
+    backups: `${base}backups/`,
+  };
+};
+// A deploy's scope, `{ world, environment }`: the world's slug and the environment's name.
+export const scopeKeys = (scope) => stateKeys(scope?.world, scope?.environment);
+export const scopeName = (scope) => `${scope.world}/${scope.environment}`;
 
 // A backup key: one plain file name directly under the environment's backups prefix, so no `..`,
 // `%2e`, `/` or `\` can lead outside it.
-export const isBackupKey = (target, key) =>
+export const isBackupKey = (scope, key) =>
   typeof key === "string" &&
-  key.startsWith(stateKeys(target).backups) &&
-  /^[A-Za-z0-9][A-Za-z0-9._-]*\.tfstate$/u.test(key.slice(stateKeys(target).backups.length));
+  key.startsWith(scopeKeys(scope).backups) &&
+  /^[A-Za-z0-9][A-Za-z0-9._-]*\.tfstate$/u.test(key.slice(scopeKeys(scope).backups.length));
 
 // OpenTofu's lock record (ID, Operation, Who, Version, Created) and the lock object's ETag, or null
 // when no lock is held.
-export async function readLock(store, target) {
-  const object = await store.read(stateKeys(target).lock);
+export async function readLock(store, scope) {
+  const object = await store.read(scopeKeys(scope).lock);
   if (object === null) return null;
   const { body, etag } = object;
   let info;
@@ -189,12 +205,12 @@ export async function readLock(store, target) {
 
 // One line naming the lock object, its holder and its age. Holds no state or plan content. OpenTofu
 // records the holder as user@hostname; only the user is named, since deploy logs are public.
-export function describeLock(target, store, lock, now = new Date()) {
+export function describeLock(scope, store, lock, now = new Date()) {
   const created = Date.parse(lock.created);
   const age = Number.isNaN(created)
     ? "of unknown age"
     : `for ${Math.max(0, Math.round((now - created) / 60_000))} min (since ${lock.created})`;
-  return `state lock ${store.bucket}/${stateKeys(target).lock} held by ${lock.who.split("@")[0] || "unknown"} (${lock.operation}) ${age}, lock ID ${lock.id || "unknown"}`;
+  return `state lock ${store.bucket}/${scopeKeys(scope).lock} held by ${lock.who.split("@")[0] || "unknown"} (${lock.operation}) ${age}, lock ID ${lock.id || "unknown"}`;
 }
 
 // The deploy job's 45-minute timeout plus 15 minutes for clock skew between the holder and the owner
@@ -206,30 +222,30 @@ export const liveLockMinutes = 60;
 export const keptBackups = 15;
 
 // Refuses with the holder's name and age when the environment's state is locked.
-export async function assertUnlocked(store, target) {
-  const lock = await readLock(store, target);
+export async function assertUnlocked(store, scope) {
+  const lock = await readLock(store, scope);
   assert(
     !lock,
     lock &&
-      `${describeLock(target, store, lock)}; if no deploy, plan or cloud test is running, the owner clears it with \`pnpm infra:state unlock ${target} <lock ID>\``,
+      `${describeLock(scope, store, lock)}; if no deploy, plan or cloud test is running, the owner clears it with \`pnpm infra:state unlock ${scope.environment} <lock ID> --world <dir>\` for world ${scope.world}`,
   );
 }
 
 // A dated copy of the current state object, written beside it and never overwritten.
-export async function backupState(store, target, label, now = new Date()) {
-  const keys = stateKeys(target);
+export async function backupState(store, scope, label, now = new Date()) {
+  const keys = scopeKeys(scope);
   const state = await store.get(keys.state);
   assert(state, `state object ${keys.state} missing after apply`);
-  return saveBackup(store, target, label, state, now);
+  return saveBackup(store, scope, label, state, now);
 }
 
 // Writes one dated backup, then deletes all but the newest `keptBackups`, never the one just written
 // or one in `keep`. Backup names start with their UTC time, so name order is age order.
-export async function saveBackup(store, target, label, state, now = new Date(), keep = []) {
-  const keys = stateKeys(target);
+export async function saveBackup(store, scope, label, state, now = new Date(), keep = []) {
+  const keys = scopeKeys(scope);
   const key = `${keys.backups}${now.toISOString().replace(/[:.]/gu, "-")}-${label}.tfstate`;
   await store.create(key, state);
-  const backups = (await store.list(keys.backups)).filter((name) => isBackupKey(target, name));
+  const backups = (await store.list(keys.backups)).filter((name) => isBackupKey(scope, name));
   for (const old of backups.slice(0, -keptBackups))
     if (old !== key && !keep.includes(old)) await store.delete(old);
   return key;
