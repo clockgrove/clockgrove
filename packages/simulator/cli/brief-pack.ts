@@ -326,7 +326,7 @@ export async function briefPack(brief: NamedBrief) {
               id: "brief.travel",
               version: 1,
               kind: "influence",
-              commands: [{ type: "movement.start", version: 1 }],
+              commands: [{ type: "movement.start", version: 1, actorField: "objectId" }],
             },
             {
               id: "brief.confront",

@@ -374,3 +374,55 @@ it("uses each fixture brief outcome as the resident's next destination with the 
     expect(run.replay.matches).toBe(true);
   }
 });
+
+it("refuses generated travel that moves a resident other than the capability holder", async () => {
+  const source = await briefPack({
+    ...brief,
+    actors: [...brief.actors, { id: "spectator", sentence: "A spectator", personality: "quiet" }],
+  });
+  const preview = await previewSeedProjection(source, ports);
+  if (!preview.ok) throw new Error(JSON.stringify(preview.error));
+  source.manifest.expectedSeedProjectionHash = preview.value.actual;
+  const built = await buildWorldPack(source, createSimulatorPackPorts(ports));
+  if (!built.ok) throw new Error(JSON.stringify(built.error));
+  const artifact = built.value.artifact;
+  const seeded = await seedGenesis({ artifact, source }, ports);
+  if (!seeded.ok) throw new Error(JSON.stringify(seeded.error));
+  const host = await createInMemoryWorldHost(
+    { artifact, source, genesis: seeded.value.bundle },
+    ports,
+  );
+  const move = (key: string, objectId: string) => ({
+    kind: "command",
+    key,
+    type: "movement.start",
+    version: 1,
+    via: { actor: "brief.actor-1", capability: "brief.travel@1" },
+    payload: {
+      objectId,
+      destination: {
+        kind: "pose",
+        pose: { frameId: "brief.frame", frameVersion: 1, coordinates: [25n, 0n] },
+      },
+      unitsPerSecond: 1000n,
+    },
+  });
+  const before = (await host.snapshot()).state;
+  await host.step(move("other", "brief.actor-2"));
+  expect((await host.snapshot()).state).toEqual(before);
+  await host.step(move("self", "brief.actor-1"));
+  expect(
+    (await host.snapshot()).state.entities.find((entry) => entry.objectId === "brief.actor-1")!.pose
+      .coordinates,
+  ).toEqual([25n, 0n]);
+  const run = await host.finish();
+  expect(run.commands.find((entry) => entry.step === "other")!.outcome).toEqual({
+    status: "refused",
+    code: "CAPABILITY_ACTOR_MISMATCH",
+    path: "scenario.steps[0].payload.objectId",
+    calls: 0,
+    events: 0,
+  });
+  expect(run.commands.find((entry) => entry.step === "self")!.outcome.status).toBe("accepted");
+  expect(run.replay.matches).toBe(true);
+});

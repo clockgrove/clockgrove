@@ -44,7 +44,7 @@ rule never fires.
 
 ## Capabilities
 
-Inline in `manifest.capabilities`: `{ id, version, kind, commands: [{ type, version }] }`.
+Inline in `manifest.capabilities`: `{ id, version, kind, commands: [{ type, version, actorField? }] }`.
 
 - `kind` is `inspect`, `embodied-dialogue`, `interpreted-perspective`, `influence` or
   `operator-authoring`, else `INVALID_CAPABILITY`.
@@ -91,13 +91,16 @@ hash document.
 
 ## Commands through a capability binding
 
-`checkCapabilityCommand(validated, { actorId, capability: { id, version }, type, version })` is pure.
+`checkCapabilityCommand(validated, { actorId, capability: { id, version }, type, version, payload? })` is pure.
 It decides whether a command submitted through an actor's binding is accepted:
 
 - the actor in `definitions.actors` must hold the binding, else `CAPABILITY_NOT_HELD` at
   `capability` (also for an undeclared actor);
 - the bound capability must declare the command's type and version, else
-  `CAPABILITY_COMMAND_UNDECLARED` at `type`.
+  `CAPABILITY_COMMAND_UNDECLARED` at `type`;
+- an optional command `actorField` names a top-level payload field that must equal `actorId`;
+  missing or different values refuse `CAPABILITY_ACTOR_MISMATCH` at `payload.<actorField>`.
+  Generated `brief.travel` binds `objectId`, so its holder can move only itself.
 
 It returns `{ ok: true, value: { actorId, id, version, kind } }` or `{ ok: false, error }`. It does
 not authorize the submitter. The scenario runner uses it for `via` steps.

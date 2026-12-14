@@ -254,14 +254,20 @@ export function parseCapabilities(
     const commandKeys = new Set<string>();
     const commands = commandList.map((item, position) => {
       const at = `${loc}.commands[${position}]`;
-      const command = exact(item, ["type", "version"], [], at);
+      const command = exact(item, ["type", "version"], ["actorField"], at);
       const type = text(command.type, `${at}.type`);
       const commandVersion = positiveVersion(command.version, `${at}.version`);
       const key = commandKey(type, commandVersion);
       if (!catalog.has(key)) fail("UNKNOWN_COMMAND", at, "command is not in the command catalog");
       if (commandKeys.has(key)) fail("DUPLICATE_IDENTITY", at, "duplicate capability command");
       commandKeys.add(key);
-      return { type, version: commandVersion };
+      return {
+        type,
+        version: commandVersion,
+        ...(command.actorField === undefined
+          ? {}
+          : { actorField: text(command.actorField, `${at}.actorField`) }),
+      };
     });
     const identityKey = commandKey(id, version);
     if (seen.has(identityKey)) fail("DUPLICATE_IDENTITY", loc, "duplicate identity and version");
