@@ -105,6 +105,8 @@ const GUARD_CODES: Readonly<Record<string, DocumentRefusalCode>> = {
   CG022: "document_limit_reached",
   CG023: "write_class_refused",
   CG024: "version_conflict",
+  // Row-level security refused the row: the actor is outside the caller's spaces (issue 1236).
+  "42501": "document_not_found",
 };
 
 /**

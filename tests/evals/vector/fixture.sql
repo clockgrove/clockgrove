@@ -126,7 +126,6 @@ SELECT pg_temp.memory_event('tenant-a', 'world-a', branch, 'actor-x', seq, event
     AS sibling(branch, seq, event);
 -- principal-a talks to actor-x on branch-1; principal-a2 on timeline-a, whose summary mentions food.
 SELECT pg_temp.act_as('tenant-a', 'principal-a2');
-INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id) VALUES ('tenant-a', 'principal-a2');
 INSERT INTO clockgrove.conversation_participants (tenant_id, session_id, principal_id, persona_id)
   VALUES ('tenant-a', 'session-m2', 'principal-a2', 'persona-a');
 INSERT INTO clockgrove.conversation_sessions (tenant_id, session_id, world_id, timeline_id, partition_id,

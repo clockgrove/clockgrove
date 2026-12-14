@@ -281,6 +281,26 @@ it("governs encrypted queued research against malicious HTTP fixtures and reconc
           SELECT tenant_id,world_id,timeline_id,'space-other',principal_id,'membership-other',persona_id,roles,grants,privacy_ceiling,committed_at
           FROM clockgrove.world_memberships WHERE tenant_id='tenant-a' AND space_id='space-a';
       `);
+      // A session addresses an actor placed in its own space: the world moves the actor, closing its
+      // open located-in edge at timeline-a's latest simulated event and opening one to `space`.
+      const moveActor = (space: string, edgeId: string) =>
+        sql(`WITH e AS (SELECT * FROM clockgrove.events
+            WHERE (tenant_id,world_id,timeline_id)=('tenant-a','world-a','timeline-a')
+            ORDER BY simulation_time DESC, journal_position DESC LIMIT 1),
+          node AS (INSERT INTO clockgrove.graph_nodes
+              (tenant_id,world_id,timeline_id,node_id,node_kind,first_event_id,access_class,principal_id)
+            SELECT 'tenant-a','world-a','timeline-a','${space}','space',e.event_id,e.privacy_class,
+              'system:world:world-a' FROM e ON CONFLICT DO NOTHING),
+          closed AS (UPDATE clockgrove.graph_edges g SET valid_to=e.simulation_time,
+              recorded_to=e.recorded_at,ended_by_event_id=e.event_id FROM e
+            WHERE (g.tenant_id,g.world_id,g.timeline_id,g.from_node,g.edge_type)
+              =('tenant-a','world-a','timeline-a','actor','located-in') AND g.valid_to IS NULL
+            RETURNING g.edge_id)
+          INSERT INTO clockgrove.graph_edges (tenant_id,world_id,timeline_id,edge_id,edge_type,from_node,
+            to_node,source_event_id,valid_from,recorded_from,access_class,principal_id)
+          SELECT 'tenant-a','world-a','timeline-a','${edgeId}','located-in','actor','${space}',
+            e.event_id,e.simulation_time,e.recorded_at,e.privacy_class,'system:world:world-a'
+            FROM e WHERE (SELECT count(*) FROM closed)=1`);
       const queued: QueueEnvelope<unknown>[] = [];
       let wakes = 0;
       const execute = (request: AdmittedMcpExecution, intent: EffectIntentMetadata) =>
@@ -424,6 +444,8 @@ it("governs encrypted queued research against malicious HTTP fixtures and reconc
       await research.consumer.consume(queue, (v) => v);
       expect(calls).toEqual(["injection"]);
       expect(wakes).toBe(2);
+      // The actor's bindings follow it to another space.
+      await moveActor("space-other", "edge-actor-other-space");
       for (const installationId of ["fixture", "anonymous"]) {
         const q = `${installationId}-other-space`;
         const item = await prepare(
@@ -444,6 +466,7 @@ it("governs encrypted queued research against malicious HTTP fixtures and reconc
         });
         expect(calls.filter((call) => call === q)).toEqual([q]);
       }
+      await moveActor("space-a", "edge-actor-back");
       expect(
         await research.executeTool(
           participant,

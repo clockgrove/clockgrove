@@ -353,7 +353,7 @@ export class PostgreSqlBranchTimelines {
     )
       throw new AuthorizationRefusedError("cognition replay requires the world's system principal");
     const inherited = await withClientTransaction(this.client, { authorization }, async () =>
-      asWorldOwner(this.client, authorization, async () => {
+      asWorldOwner(this.client, authorization, scope, async () => {
         const branch = await this.client.query(
           `SELECT 1 FROM clockgrove.fork_manifests
             WHERE tenant_id=$1 AND world_id=$2 AND branch_timeline_id=$3`,
@@ -501,7 +501,7 @@ export class PostgreSqlBranchTimelines {
         }
         if (candidates.size > 0) {
           const owners = await withClientTransaction(this.client, { authorization }, () =>
-            asWorldOwner(this.client, authorization, () =>
+            asWorldOwner(this.client, authorization, scope, () =>
               this.client.query(
                 `WITH ${COGNITIVE_OVERLAY_CTE}
                  SELECT DISTINCT actor_id FROM cognitive_overlay

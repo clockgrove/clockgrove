@@ -69,6 +69,10 @@ export const ALLOWED = new Map([
     "A refusal read: any revoked branch-local row withdraws the membership the branch inherits from the live timeline, whatever its commit time. The rule would hide exactly the rows that refuse.",
   ],
   [
+    "clockgrove.runtime_private_spaces():local_member",
+    "A refusal read, as in physical_branch_member: a revoked row on a timeline nearer the fork withdraws the private reach an ancestor's membership gives there. The rule would hide exactly the rows that refuse.",
+  ],
+  [
     "clockgrove.summary_observable_spaces(text,text,text):m",
     "Lists candidate spaces from the caller's membership rows. Every candidate is then admitted only by feed_cursor_owner and summary_event_observable, which apply the rule.",
   ],
@@ -168,7 +172,7 @@ const FORMS = {
   CreateTrigStmt:
     "trigname relation funcname row events timing transitionRels columns whenClause isconstraint deferrable initdeferred",
   DefElem:
-    "defname{language|as|volatility|security|set|parallel|strict|security_invoker|sequence_name|start|increment|minvalue|maxvalue|cache} arg defaction{DEFELEM_UNSPEC} location arg_location",
+    "defname{language|as|volatility|security|set|parallel|strict|security_invoker|rows|sequence_name|start|increment|minvalue|maxvalue|cache} arg defaction{DEFELEM_UNSPEC} location arg_location",
   DeleteStmt: "relation whereClause withClause",
   DoStmt: "args",
   Float: "fval",

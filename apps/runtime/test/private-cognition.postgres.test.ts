@@ -87,6 +87,12 @@ beforeAll(async () => {
   );
   truth = truthOf(cluster.fixture);
   provisioned = await provisionTestWorld(cluster.fixture, await testWorld(), "principal-cognition");
+  // Private partition rows are confined to members of the partition's space (issue 1236).
+  await truth(`INSERT INTO clockgrove.world_memberships (tenant_id, world_id, timeline_id, space_id,
+      principal_id, membership_id, persona_id, roles, grants, privacy_ceiling, committed_at)
+    SELECT tenant_id, world_id, timeline_id, space_id, 'principal-cognition', 'member-' || space_id,
+      'persona-cognition', '{}', '{}', '{"version":1,"allowedCategories":["private_cognition"]}',
+      now() - interval '1 minute' FROM clockgrove.timeline_partitions`);
   client = connect(cluster.fixture.environment);
   scope = { ...provisioned.partition.target, partitionId: provisioned.partition.route.partitionId };
   await execute("command-1", 60_000n);

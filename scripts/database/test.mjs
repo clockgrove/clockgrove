@@ -302,6 +302,16 @@ await withDisposableDatabase(async ({ tools, environment }) => {
     inForceResult.includes("membership_in_force_ok"),
     "membership in-force checks failed",
   );
+  const placement = await readFile(
+    new URL("../../tests/database/space-placement.sql", import.meta.url),
+    "utf8",
+  );
+  assertStrict.ok(
+    (await psqlQuery(tools, environment, placement, { viaStdin: true })).includes(
+      "space_placement_ok",
+    ),
+    "space confinement attacks failed",
+  );
   await testJournal(tools, environment);
   await testAttributedJournal(tools, environment);
   await testJournalImmutability(tools, environment);
