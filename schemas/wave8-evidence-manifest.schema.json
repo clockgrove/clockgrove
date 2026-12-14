@@ -1,0 +1,410 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "manifestVersion",
+    "candidate",
+    "versions",
+    "scenarios",
+    "commands",
+    "northStar",
+    "soak",
+    "textParity",
+    "productEvaluation",
+    "checklist",
+    "limitations",
+    "deviations",
+    "exitDecision"
+  ],
+  "definitions": {
+    "hash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "revision": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "messages": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "status": {
+      "enum": [
+        "passed",
+        "failed"
+      ]
+    }
+  },
+  "properties": {
+    "manifestVersion": {
+      "const": 1
+    },
+    "candidate": {
+      "type": "object",
+      "required": [
+        "commit"
+      ],
+      "properties": {
+        "commit": {
+          "$ref": "#/definitions/revision"
+        }
+      }
+    },
+    "versions": {
+      "type": "object",
+      "required": [
+        "packs",
+        "schema",
+        "models",
+        "entry",
+        "matrix",
+        "evaluation"
+      ],
+      "properties": {
+        "packs": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "version",
+              "schemaVersion",
+              "policies",
+              "sha256"
+            ]
+          }
+        },
+        "schema": {
+          "$ref": "#/definitions/revision"
+        },
+        "models": {
+          "type": "array",
+          "minItems": 3,
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "model"
+            ]
+          }
+        },
+        "entry": {
+          "$ref": "#/definitions/hash"
+        },
+        "matrix": {
+          "$ref": "#/definitions/hash"
+        },
+        "evaluation": {
+          "$ref": "#/definitions/hash"
+        }
+      }
+    },
+    "scenarios": {
+      "type": "array",
+      "minItems": 10,
+      "maxItems": 10,
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "seeds",
+          "scenario",
+          "golden",
+          "scenarioHash",
+          "goldenHash"
+        ],
+        "properties": {
+          "scenarioHash": {
+            "$ref": "#/definitions/hash"
+          },
+          "goldenHash": {
+            "$ref": "#/definitions/hash"
+          },
+          "seeds": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "name",
+                "seed"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "commands": {
+      "type": "object",
+      "required": [
+        "test:scenarios",
+        "test:lifecycle",
+        "test:social",
+        "test:ecology",
+        "test:summaries",
+        "test:conversations",
+        "test:e2e:north-star",
+        "test:soak",
+        "test:a11y",
+        "eval:product",
+        "conformance"
+      ],
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "command",
+          "status"
+        ],
+        "properties": {
+          "command": {
+            "$ref": "#/definitions/messages"
+          },
+          "status": {
+            "$ref": "#/definitions/status"
+          }
+        }
+      }
+    },
+    "northStar": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "traces",
+        "faults"
+      ],
+      "properties": {
+        "traces": {
+          "type": "object",
+          "required": [
+            "scripted",
+            "model-off"
+          ],
+          "properties": {
+            "scripted": {
+              "type": "object",
+              "required": [
+                "rain",
+                "research",
+                "skill",
+                "policy",
+                "control"
+              ]
+            },
+            "model-off": {
+              "type": "object",
+              "required": [
+                "provenance",
+                "observationId"
+              ]
+            }
+          }
+        },
+        "faults": {
+          "type": "object",
+          "required": [
+            "scripted",
+            "model-off"
+          ],
+          "additionalProperties": {
+            "type": "object",
+            "required": [
+              "scope",
+              "failurePoints",
+              "clientScope"
+            ],
+            "properties": {
+              "failurePoints": {
+                "type": "array",
+                "minItems": 2
+              }
+            }
+          }
+        }
+      }
+    },
+    "soak": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "horizonDays",
+        "cells",
+        "status"
+      ],
+      "properties": {
+        "status": {
+          "const": "passed"
+        },
+        "horizonDays": {
+          "const": 365
+        },
+        "cells": {
+          "type": "array",
+          "minItems": 4,
+          "items": {
+            "type": "object",
+            "required": [
+              "engine",
+              "route",
+              "seed",
+              "report",
+              "sha256",
+              "year"
+            ],
+            "properties": {
+              "year": {
+                "type": "array",
+                "minItems": 1
+              },
+              "sha256": {
+                "$ref": "#/definitions/hash"
+              }
+            }
+          }
+        }
+      }
+    },
+    "textParity": {
+      "type": "object",
+      "required": [
+        "status",
+        "suite"
+      ],
+      "properties": {
+        "status": {
+          "$ref": "#/definitions/status"
+        },
+        "suite": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "productEvaluation": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "candidate",
+        "rubricHash",
+        "items"
+      ]
+    },
+    "checklist": {
+      "type": "array",
+      "minItems": 18,
+      "items": {
+        "type": "object",
+        "required": [
+          "line",
+          "status"
+        ],
+        "if": {
+          "properties": {
+            "status": {
+              "const": "incomplete"
+            }
+          }
+        },
+        "then": {
+          "required": ["incompleteJourneys"]
+        },
+        "properties": {
+          "incompleteJourneys": {
+            "$ref": "#/definitions/messages"
+          },
+          "line": {
+            "type": "string",
+            "minLength": 1
+          },
+          "status": {
+            "enum": [
+              "passed",
+              "failed",
+              "incomplete",
+              "pending",
+              "downstream"
+            ]
+          }
+        }
+      }
+    },
+    "limitations": {
+      "$ref": "#/definitions/messages"
+    },
+    "deviations": {
+      "$ref": "#/definitions/messages"
+    },
+    "exitDecision": {
+      "enum": [
+        "qualified-locally",
+        "not-qualified"
+      ]
+    }
+  },
+  "if": {
+    "properties": {
+      "exitDecision": {
+        "const": "qualified-locally"
+      }
+    }
+  },
+  "then": {
+    "properties": {
+      "commands": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "object",
+          "properties": {
+            "status": {
+              "const": "passed"
+            }
+          }
+        }
+      },
+      "northStar": {
+        "type": "object"
+      },
+      "soak": {
+        "type": "object"
+      },
+      "productEvaluation": {
+        "type": "object"
+      },
+      "textParity": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "const": "passed"
+          }
+        }
+      },
+      "checklist": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "status": {
+              "enum": [
+                "passed",
+                "incomplete",
+                "pending",
+                "downstream"
+              ]
+            }
+          }
+        }
+      }
+    }
+  }
+}

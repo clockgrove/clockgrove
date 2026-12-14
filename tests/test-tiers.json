@@ -49,6 +49,16 @@
     "seconds": 0.1,
     "claim": "Requires an exact passing Vitest assertion and rejects missing or conflicting evidence"
   },
+  "ci/qualify-wave8.test.mjs": {
+    "tier": 0,
+    "seconds": 0.2,
+    "claim": "Wave 8 requires each local suite to pass by process status"
+  },
+  "ci/wave8-manifest.test.mjs": {
+    "tier": 0,
+    "seconds": 0.2,
+    "claim": "Wave 8 validates candidate evidence and records hosted lines as pending"
+  },
   "ci/red-tier-report.test.mjs": {
     "tier": 0,
     "seconds": 3,
