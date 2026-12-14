@@ -1,16 +1,26 @@
 # ADR: PostgreSQL's parser reads the schema for the membership check
 
 **Status:** Accepted  
-**Version:** 1.0  
+**Version:** 1.1  
 **Date:** December 13, 2026  
 **Accepted baseline:** implementation Waves 0–9 (`scripts/check-membership-in-force.mjs`)  
-**Scope:** Repository checks that read `db/schema/*.sql` (issue 1213)
+**Scope:** Repository checks that read `db/schema/*.sql` (issues 1213, 1262)
 
 ---
 
 ## Decision
 
 `scripts/check-membership-in-force.mjs` reads `db/schema` through `libpg-query` 18.3.0 (root dev dependency): PostgreSQL 18's own parser (libpg_query) compiled to WebAssembly. It uses `parseSync` for each file, every SQL function's body and each SQL text inside a PL/pgSQL body, `parsePlPgSQLSync` for every PL/pgSQL body, and `scanSync` to split a PL/pgSQL assignment. The check walks the parse trees rather than the text, so comments and string contents never count as code, and an escaped name counts as the name. Anything the parser refuses fails the check: a file, or any function body.
+
+## What the check proves of each read
+
+A read is a range over `clockgrove.world_memberships` in a query's FROM, JOIN, UPDATE or DELETE, or a policy's own table (issue 1262). It passes only when `clockgrove.membership_in_force(<alias>)` filters that read:
+
+- The call is a top-level conjunct of the read's own WHERE, of a JOIN … ON that cannot null-extend the read, or of the policy's USING or WITH CHECK, each clause on its own. A top-level conjunct is reachable from the clause's root through AND only, so a call under OR, NOT, CASE, IS [NOT] NULL, COALESCE, a comparison, HAVING or the select list does not count.
+- `<alias>` names that read where the call stands. PostgreSQL resolves a bare name as a column of any query level first, then as a range, innermost level first. So no other FROM item of that query has the name, and no subquery, common table expression or table function in scope has an output column of that name. In PL/pgSQL, no variable or parameter has it either, since `variable_conflict` can make a variable win.
+- No table, view, function result, column definition list or `RETURNS TABLE` has the table's row type. Such a column could stand in for the read's name, so the check refuses each one. A table's own columns therefore never shadow the name.
+
+A read the check cannot prove, such as one under a FROM item whose output columns it cannot list, fails. An INSERT or MERGE target has no WHERE and always fails. An allowlist entry still exempts exactly one read of one signature. A call that can admit bans filters its read only at a listed BANS site.
 
 ## What we looked at
 
