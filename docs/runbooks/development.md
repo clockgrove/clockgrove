@@ -34,7 +34,7 @@ Repository facts for contributors.
 - Rebuild stale launchers after moving or removing a worktree with
   `pnpm -r install --frozen-lockfile --ignore-scripts --force && pnpm exec biome --version`.
 - If an install script not approved under `allowBuilds` runs, stop and report it to the maintainer ([Dependency install scripts](#dependency-install-scripts)).
-- Install separately per worktree. Never share `node_modules` or `.bin`.
+- Isolate installs: shared `node_modules`/`.bin` retain deleted scratch paths (`MODULE_NOT_FOUND`).
 
 ## Acceptance commands
 
