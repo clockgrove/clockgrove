@@ -18,13 +18,14 @@ variable "environment" {
   type    = string
   default = "local"
   validation {
-    condition     = contains(["local", "ci", "development", "staging"], var.environment)
-    error_message = "Use a canonical environment."
+    # `local` and `ci` are Clockgrove's; any other name is a world repository's environment.
+    condition     = contains(["local", "ci"], var.environment) || can(regex("^[a-z][a-z0-9-]{0,30}$", var.environment))
+    error_message = "Use local, ci or a world environment name."
   }
 }
 locals {
   config = jsondecode(file("${path.module}/../environments/${var.environment}.json"))
-  cloud  = contains(["development", "staging"], var.environment)
+  cloud  = !contains(["local", "ci"], var.environment)
   count  = local.cloud ? 1 : 0
   queues = local.cloud ? merge(
     { for key, queue in local.config.resources.queues : key => queue.name },
@@ -57,7 +58,7 @@ locals {
     }
   }[local.config.cloudflareZonePlan]
 }
-# Local and CI deliberately create no cloud resources.
+# Local and CI deliberately create no cloud resources; every world environment does.
 resource "cloudflare_queue" "runtime" {
   for_each   = local.queues
   account_id = local.config.safeIds.cloudflareAccountId

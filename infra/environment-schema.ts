@@ -2,6 +2,11 @@ import { z } from "zod";
 import { assertNoSecretValues } from "../scripts/check-secrets.mjs";
 
 export const environments = ["local", "ci", "development", "staging"] as const;
+// `local` and `ci` are Clockgrove's no-account modes; any other name belongs to a world repository.
+const environmentName = z.union([
+  z.enum(["local", "ci"]),
+  z.string().regex(/^[a-z][a-z0-9-]{0,30}$/),
+]);
 const safe = z
   .string()
   .min(1)
@@ -18,7 +23,7 @@ const domain = safe.pipe(z.string().regex(/^(?:[a-z0-9-]+\.)+[a-z]{2,}$/));
 const queue = z.strictObject({ name, deadLetter: name });
 export const environmentSchema = z
   .strictObject({
-    environment: z.enum(environments),
+    environment: environmentName,
     resources: z.strictObject({
       worker: name,
       queues: z.strictObject({
@@ -49,7 +54,7 @@ export const environmentSchema = z
       }),
     }),
     authentication: z.strictObject({
-      providerEnvironment: z.enum(environments),
+      providerEnvironment: environmentName,
       /** The token issuers the world trusts (issue 669); a shared key's value is a secret. */
       trustedIssuers: z.array(
         z.strictObject({
@@ -166,7 +171,7 @@ export const environmentSchema = z
 export type EnvironmentManifest = z.infer<typeof environmentSchema>;
 
 export const secretSchema = z.strictObject({
-  environment: z.enum(environments),
+  environment: environmentName,
   secrets: z
     .array(
       z.strictObject({
