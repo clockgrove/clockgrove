@@ -3625,6 +3625,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
                       worldId: fiber.scope.worldId,
                       record,
                     }),
+                  this.environment.MODERATION_CASE_CONFIG,
                 ),
               );
           } catch {

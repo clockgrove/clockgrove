@@ -1144,6 +1144,18 @@ covers only that principal's messages to the actor.
 
 Record candidates on issue 76.
 
+### Moderation cases
+
+The report command prints `caseCalibration` ([rules](../protocols/decision-shadow.md#cases)). Bind
+it as an optional Worker secret, never `vars`; unbound, no case opens:
+
+```sh
+pnpm exec wrangler secret put MODERATION_CASE_CONFIG --config infra/wrangler/<environment>.json
+```
+
+Read cases with `PostgreSqlModerationCases.list` under an `operator_evidence` ceiling. Failures log
+`moderation-case-failed` with a code; the turn continues.
+
 ### Actor-reply judging
 
 Bind `ACTOR_REPLY_SHADOW_CONFIG` to a policy of the same shape (default `policyVersion`

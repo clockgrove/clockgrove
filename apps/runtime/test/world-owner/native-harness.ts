@@ -970,6 +970,7 @@ export async function withNativeWorldOwner(
         ...Object.fromEntries(
           [
             "ACTOR_REPLY_SHADOW_CONFIG",
+            "MODERATION_CASE_CONFIG",
             "NATIVE_ACTOR_REPLY_SHADOW_SCRIPT",
             "TELEMETRY_OTLP_ENDPOINT",
             "TELEMETRY_OTLP_TOKEN",

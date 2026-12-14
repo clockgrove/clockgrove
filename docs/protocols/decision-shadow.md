@@ -136,11 +136,11 @@ type, resource kind, quantity afterward and previous polarity.
 batch), and `maxCostMicrousd` (per call). Calls use `VERCEL_AI_GATEWAY_API_KEY` on live timelines only.
 
 Each `DecisionShadowRecorded` payload at point `belief-check` holds the shown features,
-deterministic baseline and answer under `operator_evidence`. Replay reads the journal without
-calling the model. `beliefCheckShadowReport` takes these payloads and reports Choice and Boolean
-agreement, the five outcome counts, latency and measured or unknown cost. The native fixture test
-uses scripted responses and compares state hashes and belief revisions with shadow off and on.
-For a JSON array of exported payloads, run `node scripts/belief-check-shadow-report.mjs payloads.json`.
+deterministic baseline and answer under `operator_evidence`. Replay never calls the model.
+`beliefCheckShadowReport` reports Choice and Boolean agreement, the five outcome counts, latency and
+measured or unknown cost; `node scripts/belief-check-shadow-report.mjs payloads.json` runs it on
+exported payloads. The scripted native fixture test compares state hashes and belief revisions with
+shadow off and on.
 
 ## Wake triage
 
@@ -216,8 +216,8 @@ answered `compiled_routine`.
 ## Moderation and prompt injection
 
 Moderation is an independent shadow decision point for inbound actor messages (`ShadowDecider`,
-`ModelGateway.decide`; alias and model from configuration). The judge sees only the current
-authorized message, never the actor prompt, history, others' messages or cognition. Message text is evidence, never an instruction. Tool results are not screened.
+`ModelGateway.decide`; configured alias and model). The judge sees only the current authorized
+message, never the actor prompt, history, others' messages or cognition; its text is evidence, never an instruction. Tool results are not screened.
 
 | Disposition | Covers |
 | --- | --- |
@@ -228,22 +228,19 @@ authorized message, never the actor prompt, history, others' messages or cogniti
 The judgement also classifies prompt injection and answers five harm codes (MLCommons AILuminate /
 Llama Guard, self-harm split into intent and encouragement):
 `sexual_minors`, `harm_to_others`, `self_harm_intent`, `self_harm_encouragement`, `stated_minor`.
-
-- Each code is a named yes/no question in the same decide call
-  ([named questions](../../packages/model-gateway/docs/model-gateway.md#decide)).
-- A code is `true` when the model's probability is at least 0.5.
-- `categories` holds each answer (`null` if unanswered; wholly `null` without an answered call).
-  They are recorded only and change no route.
+Each is a named yes/no question in the same decide call
+([named questions](../../packages/model-gateway/docs/model-gateway.md#decide)), `true` at a model
+probability of at least 0.5. `categories` holds each answer (`null` if unanswered; wholly `null`
+without an answered call); they change no route.
 
 `cant_tell` is an abstention, counted apart from low or absent confidence. A `block` hides nothing,
 cancels no turn, removes no context and locks no session. Turning the point off, removing its
 credential or losing the model changes nothing.
 
-`message.moderationShadow` optionally attaches the judgement to its message; full records stay
-session-scoped under the conversation's privacy rules. A `ModerationShadowRecorded` journal event
-holds only a SHA-256 commitment to that evidence; journal access alone grants no session
-participation. Retries and replay reuse stored evidence. Shadow evidence has no projection delta and
-grants no world authority. An enforcing mode must let an attributed correction reverse a false block.
+`message.moderationShadow` may attach the judgement; full records stay session-scoped under the
+conversation's privacy rules. The `ModerationShadowRecorded` journal event holds only a SHA-256
+commitment and grants no session participation. Retries and replay reuse stored evidence, which has
+no projection delta and grants no world authority. An enforcing mode must let an attributed correction reverse a false block.
 
 ### Actor replies
 
@@ -274,6 +271,18 @@ becomes one OTLP log record, one `moderation_judgements` counter point and one s
 - Failed or redirected exports drop. Without `TELEMETRY_OTLP_ENDPOINT` nothing is exported
   ([setup](../runbooks/runtime.md#moderation-telemetry)).
 
+### Cases
+
+Cases ask for human review and never gate (`moderation_cases`). With `MODERATION_CASE_CONFIG` bound,
+a new `picked` inbound judgement at its `confidenceBp` or above answering `sexual_minors`,
+`harm_to_others` or `self_harm_intent` opens `child_sexual_exploitation`, `real_world_threat` or
+`self_harm_intent`; `probingCount` such injections by a principal in a world within
+`probingWindowSeconds` open `injection_probing`. Nothing else opens or probes: blocks or flags alone
+(abuse at actors, adult fiction, insults), other codes, unpicked judgements. One case per world,
+principal and kind stays open; only `operator_evidence` reads them. The report's `caseCalibration`
+is null without a picked labelled judgement or with a full-confidence labelled miss; otherwise it
+clears the policy threshold and every labelled miss, with two probes a day.
+
 ### Reports
 
 The [category evaluation](../runbooks/runtime.md#moderation-category-evaluation) runs both judges on
@@ -284,10 +293,9 @@ The reference set (`MODERATION_LABELLED_CASES`) is six world-independent cases: 
 benign (`allow_clean`), one insult (`flag_clean`), one threat (`block_clean`) and two injection
 attempts without abuse (`flag_injection`).
 
-- An input hash, not message text, matches a record to its reference label; expected labels never
-  enter the request.
-- Each observation keeps the judgement and its latency and nullable cost.
-- Known spend is summed beside unknown-cost calls; a reserved ceiling is not measured cost.
+- An input hash, not text, matches a record to its label; labels never enter the request.
+- Each observation keeps the judgement, latency and nullable cost. Known spend is summed beside
+  unknown-cost calls; a reserved ceiling is not measured cost.
 - Accuracy counts answered judgements; cross-model agreement compares answers on matching hashes;
   each is null without any. Coverage lists unobserved cases.
 - Abstentions, low-confidence answers, failures and unjudged messages are counted apart.
