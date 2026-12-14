@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { deploymentRolesInput, roleCheckFailures } from "../database/deployment-roles.mjs";
 import { databaseIsolationQuery, runtimeRoleIsolationQuery } from "../database/isolation.mjs";
+import { stagingRecreatedNotice } from "../database/migrate.mjs";
 import { ownedSubprocess } from "../lib/subprocess.mjs";
 import { withProviderIpc } from "../provider-ipc.mjs";
 import {
@@ -506,6 +507,12 @@ export async function applyStage(stage, context) {
 // project's latest operation before each create, so serial creates each start after the previous
 // one finished, where parallel ones all start at once and all but one get 423 Locked. Retries cover
 // what is left; each first refuses a held lock and re-reads state for a lost duplicable resource.
+// The database step's command. Only staging, whose data is test data, recreates a database that
+// holds another clockgrove schema; every other environment refuses it (scripts/database/migrate.mjs).
+export function migrationArguments(target) {
+  return [path.join(root, "scripts/database/migrate.mjs"), `--environment=${target}`];
+}
+
 export function provisionOptions(store, target, readInventory) {
   return {
     applyArgs: ["-parallelism=1"],
@@ -750,16 +757,14 @@ async function runDeployment() {
           explain: (_stdout, stderr) => roleCheckFailures(stderr),
         },
       );
-      await phase(
-        "database migrations",
-        "node",
-        [path.join(root, "scripts/database/migrate.mjs")],
-        {
-          env: migrationEnv,
-          // Migration SQL carries no secrets; the first error line names why it stopped.
-          explain: (_stdout, stderr) => roleCheckFailures(stderr),
-        },
-      );
+      const migrated = await phase("database migrations", "node", migrationArguments(target), {
+        env: migrationEnv,
+        // Migration SQL carries no secrets; the first error line names why it stopped.
+        explain: (_stdout, stderr) => roleCheckFailures(stderr),
+      });
+      // The one migration line shown: a fixed text, never output the script did not write.
+      if (migrated.split("\n").includes(stagingRecreatedNotice))
+        console.log(stagingRecreatedNotice);
       await verifyDatabaseIsolation(connections.MIGRATION_DATABASE_URL);
       const runtime = new Client({ connectionString: connections.DATABASE_URL });
       runtime.on("error", () => {});
