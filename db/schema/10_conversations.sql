@@ -1670,7 +1670,7 @@ BEGIN
   INSERT INTO clockgrove.moderation_cases
     (tenant_id, world_id, kind, principal_id, session_id, message_id, source, evidence)
     VALUES (t, f.world_id, k, f.principal_id, s, m, src, ev)
-    ON CONFLICT (tenant_id, world_id, principal_id, kind) WHERE state='open' DO NOTHING;
+    ON CONFLICT DO NOTHING;
   SELECT * INTO opened FROM clockgrove.moderation_cases c
     WHERE c.tenant_id=t AND c.world_id=f.world_id AND c.principal_id=f.principal_id AND c.kind=k AND c.state='open';
   RETURN jsonb_build_object('caseId',opened.case_id,'worldId',opened.world_id,'kind',opened.kind,
