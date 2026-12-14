@@ -31,7 +31,7 @@ The deploy adds the `HYPERDRIVE` binding at publication; the backups bucket stay
 | `development` | Dedicated `clockgrove-development-*` resources; deploys qualified main commits. |
 | `staging` | Dedicated `clockgrove-staging-*` resources; the validation deployment of release candidates. |
 
-Clockgrove has no production deployment. A world's production environment belongs to that world's own deployment.
+Clockgrove has no production deployment; a world's belongs to its own deployment.
 
 The unit of deployment is a world pack with a pinned Clockgrove, in the developer's own cloud accounts. The deploy tooling ([`release.yml`](../../.github/workflows/release.yml), [`deploy.mjs`](../../scripts/ci/deploy.mjs)) deploys only this repository's qualified main commits; deploying a developer's own pack is not built yet.
 
@@ -127,7 +127,7 @@ The deploy withholds output that may hold secrets. What it prints names the caus
 | `… at neon_project.world[0] …: … not permitted on this account` | A setting the Neon plan refuses | Step 6 |
 | `Cloudflare account workers.dev subdomain unavailable …` | No workers.dev subdomain | Step 3a |
 | `database migrations` fails with `available pgvector extension must be exactly one of …; found <version>` | Neon ships an unaccepted pgvector version | Add it to `supportedPgvectorVersions` in `scripts/database/lib.mjs` |
-| `database migrations` fails with `the database already holds another clockgrove schema; …` | Another baseline: a database is recreated, never changed ([database runbook](database.md)) | Delete the Neon database (its data is lost), run `tofu state rm 'neon_database.world[0]'` as [below](#a-removed-database-role), dispatch again |
+| `database migrations` fails with `the database already holds another clockgrove schema; …` | Another baseline; `staging` recreates it, logging `staging database recreated: …` ([database runbook](database.md)) | Delete the Neon database (its data is lost), run `tofu state rm 'neon_database.world[0]'` as [below](#a-removed-database-role), dispatch again |
 | `database migrations` refuses the `database locale` | Another locale | Recreate it as [printed](database.md#text-search-locale) |
 | `fixture world provisioning failed; <reason>` | What `<reason>` names | Fix it; dispatch again |
 | No successful dispatched Quality run | No candidate cut or finished | [Cut one](release.md#release-candidates) |
@@ -240,10 +240,10 @@ After `stopped: no result within <n> s` at an OpenTofu call:
 A timeout here leaves the deployment `unknown`; the remote operation may have completed. Before dispatching again:
 
 - **`reviewed database-role grants`:** confirm the session ended (`pg_stat_activity`, `pg_locks`) and check roles against `deployment-grants.sql`.
-- **`database migrations`:** check for a surviving session and whether the `clockgrove` schema exists; if so, recreate the database as above.
+- **`database migrations`:** check for a surviving session. Outside `staging`, if the `clockgrove` schema exists, recreate the database as above.
 - **`Wrangler Worker publication`:** check whether the version with the release's secret bindings was uploaded or activated. Routing has not run.
 
-A non-zero exit of a migration, apply or publication is also `unknown`. A failed migration leaves no schema; read the first error line.
+A non-zero exit of a migration, apply or publication is also `unknown`. A failed migration leaves the schema it found; read the first error line.
 
 ### Database roles
 
