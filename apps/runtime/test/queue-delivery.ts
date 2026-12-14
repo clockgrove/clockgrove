@@ -1,14 +1,16 @@
 // A missed and a duplicate Queue delivery, run against a hosted environment by the cloud suite and
 // against a local world by ./queue-delivery-safety.postgres.test.ts.
 //
-// The duplicate goes through the runtime's HTTP surface alone: the owner advances the world, waits
+// The duplicate is delivered through the runtime's HTTP surface: the owner advances the world, waits
 // until its world-reactions message is consumed, then replays that message through its source
-// Queue. The duplicate must change neither the journal head nor the consumed message.
+// Queue. The duplicate must change neither the journal head nor the consumed message, and in the
+// canonical database, as its owner, neither the message's consumption nor the command's events:
+// its effects are counted there.
 //
-// The missed delivery also needs the canonical database, as its owner: a trigger refuses the
-// message's post-commit claim, so the Queue never receives it, until the fault is removed and the
-// scheduled reconciliation publishes it. Its effects are then counted there: one committed receipt
-// with its events, one world-reactions message, consumed once.
+// For the missed delivery, a trigger refuses the message's post-commit claim, so the Queue never
+// receives it, until the fault is removed (or lapses) and the scheduled reconciliation publishes
+// it. Each command's effects are counted the same way: one committed receipt with its events, one
+// world-reactions message, consumed once.
 import { decodeCanonicalNode, encodeCanonicalNode } from "@clockgrove/application";
 import type { CommandEnvelope } from "@clockgrove/contracts";
 import { expect } from "vitest";
@@ -31,6 +33,8 @@ export interface QueueDeliveryTarget {
   consumed?(): Promise<void>;
   /** Waits long enough for the duplicate to have been delivered. */
   settle(): Promise<void>;
+  /** Runs SQL as the canonical database's owner; the first column of the last row, as text. */
+  sql(text: string): Promise<string>;
 }
 
 async function runtimeState(
@@ -68,9 +72,10 @@ async function until(fact: () => Promise<boolean>, deadlineMs: number, what: str
 }
 
 export interface MissedDeliveryTarget
-  extends Pick<QueueDeliveryTarget, "request" | "scope" | "advance" | "commandId" | "deadlineMs"> {
-  /** Runs SQL as the canonical database's owner; the first column of the last row, as text. */
-  sql(text: string): Promise<string>;
+  extends Pick<
+    QueueDeliveryTarget,
+    "request" | "scope" | "advance" | "commandId" | "deadlineMs" | "sql"
+  > {
   /** Called once the claim was refused, before the fault is removed. */
   refused?(): Promise<void>;
   /** Runs reconciliation once the fault is removed; a deployed runtime's cron needs nothing. */
@@ -86,9 +91,12 @@ export async function missedQueueDelivery(target: MissedDeliveryTarget): Promise
   const dispatch = (expression: string) =>
     sql(`SELECT ${expression} FROM clockgrove.event_dispatches WHERE dispatch_id='${messageId}'`);
   // nextval survives the refused claim's rollback, so the sequence shows the refusal happened. The
-  // fault runs as its creator, whichever role makes the claim.
+  // fault runs as its creator, whichever role makes the claim. It is bounded on the database's own
+  // clock: should this runner die before its cleanup, the fault lapses by itself and the next
+  // reconciliation recovers the message, whatever became of the finally block below.
+  const faultMs = 2 * target.deadlineMs;
   await sql(
-    `CREATE SEQUENCE ${fault}; CREATE FUNCTION ${fault}() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$ BEGIN IF NEW.dispatch_id='${messageId}' AND NEW.status='leased' THEN PERFORM nextval('${fault}'); RAISE EXCEPTION USING ERRCODE='40001'; END IF; RETURN NEW; END $$; CREATE TRIGGER ${trigger} BEFORE UPDATE ON clockgrove.event_dispatches FOR EACH ROW EXECUTE FUNCTION ${fault}()`,
+    `CREATE SEQUENCE ${fault}; DO $do$ BEGIN EXECUTE format($f$CREATE FUNCTION ${fault}() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$ BEGIN IF NEW.dispatch_id='${messageId}' AND NEW.status='leased' AND clock_timestamp() < %L::timestamptz THEN PERFORM nextval('${fault}'); RAISE EXCEPTION USING ERRCODE='40001'; END IF; RETURN NEW; END $$$f$, clock_timestamp() + ${faultMs} * interval '1 millisecond'); END $do$; CREATE TRIGGER ${trigger} BEFORE UPDATE ON clockgrove.event_dispatches FOR EACH ROW EXECUTE FUNCTION ${fault}()`,
   );
   try {
     await submitAdvance(target, (await runtimeState(target)).clock.value.simulationTime);
@@ -112,11 +120,18 @@ export async function missedQueueDelivery(target: MissedDeliveryTarget): Promise
     target.deadlineMs,
     `${messageId} was not reconciled and consumed`,
   );
-  expect(
-    await sql(
-      `SELECT concat_ws('|', r.status, (SELECT count(*) FROM clockgrove.events e WHERE e.command_id = r.command_id) = cardinality(r.canonical_event_ids) AND cardinality(r.canonical_event_ids) > 0, (SELECT count(*) FROM clockgrove.event_dispatches d WHERE d.dispatch_id = '${messageId}'), (SELECT count(*) FROM clockgrove.event_dispatches d WHERE d.dispatch_id = '${messageId}' AND d.consumed_at IS NOT NULL)) FROM clockgrove.command_receipts r WHERE r.command_id = '${commandId}'`,
-    ),
-  ).toBe("committed|t|1|1");
+  expect(await commandEffects(sql, commandId)).toBe("committed|t|1|1");
+}
+
+/**
+ * One command's effects, counted in the canonical database: its receipt's status, whether its
+ * events are all there and there are some, how many world-reactions messages it has and how many
+ * of them are consumed.
+ */
+export function commandEffects(sql: (text: string) => Promise<string>, commandId: string) {
+  return sql(
+    `SELECT concat_ws('|', r.status, (SELECT count(*) FROM clockgrove.events e WHERE e.command_id = r.command_id) = cardinality(r.canonical_event_ids) AND cardinality(r.canonical_event_ids) > 0, (SELECT count(*) FROM clockgrove.event_dispatches d WHERE d.dispatch_id = r.command_id || ':dispatch:world-reactions'), (SELECT count(*) FROM clockgrove.event_dispatches d WHERE d.dispatch_id = r.command_id || ':dispatch:world-reactions' AND d.consumed_at IS NOT NULL)) FROM clockgrove.command_receipts r WHERE r.command_id = '${commandId}'`,
+  );
 }
 
 export async function duplicateQueueDelivery(
@@ -149,6 +164,14 @@ export async function duplicateQueueDelivery(
     committed = await state();
   }
   const { journalHead } = committed.view.placement.value;
+  if (!/^[a-z0-9-]+$/.test(target.commandId))
+    throw new Error("a duplicate delivery's command id is a slug");
+  // The consumed message and the command's events, as the canonical database holds them.
+  const records = async () =>
+    target.sql(
+      `SELECT concat_ws('|', (SELECT consumed_at::text FROM clockgrove.event_dispatches WHERE dispatch_id='${messageId}'), (SELECT md5(coalesce(jsonb_agg(to_jsonb(e) ORDER BY event_id)::text, '')) FROM clockgrove.events e WHERE e.command_id='${target.commandId}'))`,
+    );
+  const original = await records();
   await target.consumed?.();
 
   expect(
@@ -163,5 +186,7 @@ export async function duplicateQueueDelivery(
   const after = await state();
   expect(after.view.placement.value.journalHead).toBe(journalHead);
   expect(after.consumed).toBe(true);
+  expect(await records()).toBe(original);
+  expect(await commandEffects(target.sql, target.commandId)).toBe("committed|t|1|1");
   return { messageId, journalHead };
 }

@@ -75,6 +75,7 @@ describe("Queue delivery safety", () => {
           settle: async () => {
             await sql("SELECT pg_sleep(2)");
           },
+          sql,
         });
         expect(await dispatch("queue-duplicate", "consumed_at::text")).toBe(consumed.at);
         expect(await events()).toBe(consumed.events);

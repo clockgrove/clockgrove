@@ -2,8 +2,8 @@
 // with no pending change; `local` and `ci` own nothing. A hosted environment is also probed through
 // its deployed HTTPS origin. One with a test owner (`authentication.testOwner`) is reached through
 // the client SDK with a short-lived token of its test issuer, which `TRUSTED_ISSUER_KEYS` signs,
-// and as that owner replays a consumed Queue message to show a duplicate delivery adds no effect.
-// A missed delivery is made in the environment's canonical database, as its owner: the message's
+// and as that owner replays a consumed Queue message to show a duplicate delivery adds no effect,
+// counted in the environment's canonical database. A missed delivery is made in the environment's canonical database, as its owner: the message's
 // post-commit claim is refused until the deployed cron reconciles it, and its effects are counted.
 
 import { readFile } from "node:fs/promises";
@@ -105,32 +105,38 @@ describe.runIf(!zeroResource(target))(`deployed ${target} runtime`, () => {
     };
   };
 
+  // Runs `operation` with SQL as the environment's canonical database owner. Never prints the
+  // connection or its parameters.
+  const asDatabaseOwner = (operation) =>
+    withEnvironmentDatabase(target, async (connectionString) => {
+      const client = new Client({ connectionString });
+      client.on("error", () => {});
+      await client.connect();
+      try {
+        return await operation(async (text) => {
+          const results = await client.query(text);
+          const last = Array.isArray(results) ? results.at(-1) : results;
+          const row = last?.rows?.[0];
+          return row === undefined ? "" : String(Object.values(row)[0]);
+        });
+      } finally {
+        await client.end().catch(() => {});
+      }
+    });
+
   it.runIf(testOwner !== undefined)(
     "a missed Queue delivery is reconciled by the cron and leaves each effect exactly once",
     async () => {
       const owner = await asOwner(900);
-      await withEnvironmentDatabase(target, async (connectionString) => {
-        const client = new Client({ connectionString });
-        // Never print the connection or its parameters.
-        client.on("error", () => {});
-        await client.connect();
-        try {
-          await missedQueueDelivery({
-            ...owner,
-            commandId: `queue-missed-${Date.now()}`,
-            // The world-reactions cron runs every five minutes.
-            deadlineMs: 420_000,
-            sql: async (text) => {
-              const results = await client.query(text);
-              const last = Array.isArray(results) ? results.at(-1) : results;
-              const row = last?.rows?.[0];
-              return row === undefined ? "" : String(Object.values(row)[0]);
-            },
-          });
-        } finally {
-          await client.end().catch(() => {});
-        }
-      });
+      await asDatabaseOwner((sql) =>
+        missedQueueDelivery({
+          ...owner,
+          commandId: `queue-missed-${Date.now()}`,
+          // The world-reactions cron runs every five minutes.
+          deadlineMs: 420_000,
+          sql,
+        }),
+      );
     },
     900_000,
   );
@@ -138,12 +144,16 @@ describe.runIf(!zeroResource(target))(`deployed ${target} runtime`, () => {
   it.runIf(testOwner !== undefined)(
     "a duplicate Queue delivery adds no effect, and the committed message is consumed",
     async () => {
-      await duplicateQueueDelivery({
-        ...(await asOwner(300)),
-        commandId: `queue-duplicate-${Date.now()}`,
-        deadlineMs: 120_000,
-        settle: () => new Promise((resolve) => setTimeout(resolve, 15_000)),
-      });
+      const owner = await asOwner(300);
+      await asDatabaseOwner((sql) =>
+        duplicateQueueDelivery({
+          ...owner,
+          commandId: `queue-duplicate-${Date.now()}`,
+          deadlineMs: 120_000,
+          settle: () => new Promise((resolve) => setTimeout(resolve, 15_000)),
+          sql,
+        }),
+      );
     },
     240_000,
   );
