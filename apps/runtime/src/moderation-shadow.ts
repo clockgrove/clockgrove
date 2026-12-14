@@ -31,6 +31,7 @@ import {
 } from "@clockgrove/persistence";
 import { now } from "./clock.js";
 import { gatewayShadowDecider } from "./decision-shadow.js";
+import { modelSafetyIdentifier } from "./model-safety-identifier.js";
 
 export function moderationShadowPolicy(
   source: string | undefined,
@@ -95,7 +96,10 @@ export async function shadowActorReply(
   );
 }
 export function moderationShadowDecider(
-  environment: { readonly VERCEL_AI_GATEWAY_API_KEY?: string },
+  environment: {
+    readonly VERCEL_AI_GATEWAY_API_KEY?: string;
+    readonly RUNTIME_SIGNING_SECRET?: string;
+  },
   policy: ModerationShadowPolicy,
   fiber: TurnFiber,
 ): ShadowDecider | undefined {
@@ -115,6 +119,7 @@ export function moderationShadowDecider(
     },
     budget: new InMemoryModelBudget(() => policy.maxCostMicrousd),
     accounting: { record: () => undefined },
+    safetyIdentifier: modelSafetyIdentifier(environment.RUNTIME_SIGNING_SECRET),
     now,
   });
   return gatewayShadowDecider(gateway, {
@@ -158,6 +163,8 @@ export async function shadowActorMessage(
     // Observed once the new judgement is stored, before the journal append: a retry reuses the
     // stored record and is not observed again, so a failed append must not lose its telemetry.
     observe(record);
+    if (record.detail === "refused")
+      await openProviderBlockCase(client, participant, fiber, record.policyVersion);
     if (caseConfig !== undefined)
       await openModerationCases(client, participant, fiber, record, caseConfig);
   }
@@ -177,6 +184,36 @@ export async function shadowActorMessage(
     record,
     raw,
   );
+}
+
+/**
+ * Opens the turn's `provider_block` case (issue 270): the provider refused a call the turn made.
+ * Opened whatever `MODERATION_CASE_CONFIG` says; telemetry, never a gate: a failure is only logged.
+ */
+export async function openProviderBlockCase(
+  client: PostgreSqlClient,
+  participant: ConversationParticipant,
+  fiber: TurnFiber,
+  policyVersion: string | null,
+): Promise<void> {
+  try {
+    await new PostgreSqlModerationCases(client).open(
+      participant,
+      fiber,
+      "provider_block",
+      "provider_block",
+      { policyVersion, confidenceBp: null, categories: [], probingCount: null },
+    );
+  } catch {
+    console.warn(
+      JSON.stringify({
+        event: "moderation-case-failed",
+        code: "provider-block-case-open-failed",
+        sessionId: fiber.sessionId,
+        messageId: fiber.messageId,
+      }),
+    );
+  }
 }
 
 /** Opens the cases a new judgement supports. Telemetry, never a gate: a failure is only logged. */

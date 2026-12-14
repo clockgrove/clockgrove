@@ -47,6 +47,7 @@ import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { now } from "./clock.js";
 import { gatewayShadowDecider } from "./decision-shadow.js";
 import { currentWakeCapabilities } from "./mcp-actor-capabilities.js";
+import { modelSafetyIdentifier } from "./model-safety-identifier.js";
 import { consolidationWorkflowInstanceId } from "./routing.js";
 
 export type ConsolidationWorkflowEnvelope = ConsolidationJobScope & {
@@ -69,6 +70,7 @@ interface ConsolidationEnvironment {
   readonly CONSOLIDATION_WORKFLOW?: ConsolidationWorkflowBinding;
   readonly CONSOLIDATION_MODEL?: string;
   readonly VERCEL_AI_GATEWAY_API_KEY?: string;
+  readonly RUNTIME_SIGNING_SECRET?: string;
 }
 
 export type ConsolidationConnection = <T>(
@@ -185,6 +187,7 @@ function deciderFor(
     },
     budget: new InMemoryModelBudget(() => policy.jobCeilingMicrousd),
     accounting: { record: () => undefined },
+    safetyIdentifier: modelSafetyIdentifier(env.RUNTIME_SIGNING_SECRET),
     now,
   });
   return {
@@ -224,6 +227,7 @@ export function withConsolidationPorts<T>(
         Math.floor((installed.policy.jobCeilingMicrousd * 3) / 4),
       ),
       accounting: { record: () => undefined },
+      safetyIdentifier: modelSafetyIdentifier(env.RUNTIME_SIGNING_SECRET),
       now,
     });
     return operation({

@@ -22,12 +22,14 @@ import {
 } from "@clockgrove/persistence";
 import { now } from "./clock.js";
 import { gatewayShadowDecider } from "./decision-shadow.js";
+import { modelSafetyIdentifier } from "./model-safety-identifier.js";
 
 export type BeliefCheckRoute = Omit<DecisionShadowScope, "authorization" | "spaceId">;
 
 interface BeliefCheckEnvironment {
   readonly BELIEF_CHECK_SHADOW_CONFIG?: string;
   readonly VERCEL_AI_GATEWAY_API_KEY?: string;
+  readonly RUNTIME_SIGNING_SECRET?: string;
 }
 
 const micros = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
@@ -88,6 +90,7 @@ export async function recordBeliefChecks(
     },
     budget: new InMemoryModelBudget(() => policy.maxBatchMicrousd),
     accounting: { record: () => undefined },
+    safetyIdentifier: modelSafetyIdentifier(env.RUNTIME_SIGNING_SECRET),
     now,
   });
   // Hold no PostgreSQL transaction or connection while awaiting a model response.

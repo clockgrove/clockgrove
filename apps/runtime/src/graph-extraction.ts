@@ -76,6 +76,7 @@ import {
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { now } from "./clock.js";
+import { modelSafetyIdentifier } from "./model-safety-identifier.js";
 
 export interface InstalledGraphExtractionPolicy extends GraphExtractionPolicy {
   readonly type: "clockgrove.graph-extraction-policy";
@@ -90,6 +91,7 @@ export async function runSourceGraphExtraction(
   pages: GraphExtractionInput["pages"] | (() => Promise<GraphExtractionInput["pages"]>),
   credential?: string,
   gatewayOverride?: ModelGateway,
+  signingSecret?: string,
 ): Promise<void> {
   const system = ingestionSystemAuthorization({ ...record, version: 1 });
   const authorization = {
@@ -154,6 +156,7 @@ export async function runSourceGraphExtraction(
       },
       budget: new InMemoryModelBudget(() => policy.budgetMicrousd),
       accounting: { record: () => undefined },
+      safetyIdentifier: modelSafetyIdentifier(signingSecret),
       now,
     });
   await extractGraphProposals(

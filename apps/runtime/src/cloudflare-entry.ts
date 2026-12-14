@@ -988,6 +988,7 @@ export function withIngestionPorts<T>(
     | "HYPERDRIVE"
     | "COGNITIVE_INDEXING_QUEUE"
     | "VERCEL_AI_GATEWAY_API_KEY"
+    | "RUNTIME_SIGNING_SECRET"
     | "WORLD_AUTHORIZATION_DATABASE_URL"
     | "WORLD_DO"
   >,
@@ -1001,7 +1002,14 @@ export function withIngestionPorts<T>(
       artifacts,
       pdf: unpdfExtractor,
       graphExtraction: (record, pages) =>
-        runSourceGraphExtraction(client, record, pages, env.VERCEL_AI_GATEWAY_API_KEY),
+        runSourceGraphExtraction(
+          client,
+          record,
+          pages,
+          env.VERCEL_AI_GATEWAY_API_KEY,
+          undefined,
+          env.RUNTIME_SIGNING_SECRET,
+        ),
       audioDuration: validateIngestionAudio,
       transcription: env.VERCEL_AI_GATEWAY_API_KEY
         ? new AiSdkTranscriptionAdapter((reference) =>

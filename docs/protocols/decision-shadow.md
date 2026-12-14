@@ -283,6 +283,10 @@ principal and kind stays open; only `operator_evidence` reads them. The report's
 is null without a picked labelled judgement or with a full-confidence labelled miss; otherwise it
 clears the policy threshold and every labelled miss, with two probes a day.
 
+A provider refusal of a turn's actor call or inbound judgement opens `provider_block` without any
+config and is never routed around. Vendors see only a per-principal safety identifier: an HMAC of
+tenant and principal under `RUNTIME_SIGNING_SECRET`.
+
 ### Reports
 
 The [category evaluation](../runbooks/runtime.md#moderation-category-evaluation) runs both judges on

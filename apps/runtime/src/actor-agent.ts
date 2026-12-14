@@ -210,6 +210,8 @@ export interface TurnFiberHost {
     reply: string,
     prompt?: string,
   ): void;
+  /** The provider refused the turn's model call (issue 270); never fails the turn. */
+  providerBlocked?(participant: ConversationParticipant, fiber: TurnFiber): Promise<void>;
   /**
    * Called after every durable checkpoint, and inside `model_running` after the first streamed
    * delta, with the phase just reached. The owner records it for recovery; a local fault binding
@@ -737,6 +739,11 @@ export class TurnFibers {
                   outcomeCode: "model_unavailable",
                 };
               }
+            }
+            if (response.providerBlocked) {
+              const { providerBlocked: _, ...rest } = response;
+              response = rest;
+              await this.host.providerBlocked?.(participant, current);
             }
             if (this.host.research !== undefined) {
               if (
