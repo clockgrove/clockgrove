@@ -363,15 +363,8 @@ export class PostgreSqlActivations {
           throw new Error("activation reason mismatch");
         const event = await this.client.query(
           `SELECT 1 FROM clockgrove.events WHERE tenant_id=$1 AND world_id=$2
-             AND timeline_id=$3 AND space_id=$4 AND event_id=$5 AND event_type=$6`,
-          [
-            a.scope.tenantId,
-            a.scope.worldId,
-            a.scope.timelineId,
-            a.scope.spaceId,
-            eventId,
-            config.eventType,
-          ],
+             AND timeline_id=$3 AND event_id=$4 AND event_type=$5`,
+          [a.scope.tenantId, a.scope.worldId, a.scope.timelineId, eventId, config.eventType],
         );
         if (event.rows.length !== 1) throw new Error("activation reason mismatch");
       }
