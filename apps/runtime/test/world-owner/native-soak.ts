@@ -248,17 +248,27 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
               // snapshots a partition every 2,000 events, so replay after a restart starts near the
               // head. Every snapshot it writes is verified by exact replay first.
               const snapshots = { written: 0 };
-              const sweepSnapshots = async () => {
+              const sweepSnapshots = async (day: number) => {
+                const started = performance.now();
                 const swept = await owner.request("/snapshots/sweep", {});
                 assert.equal(swept.status, 200, "Snapshot sweep failed");
                 const counts = swept.body as {
                   readonly written: number;
+                  readonly notQuiescent: number;
+                  readonly legacyHeads: number;
                   readonly verificationFailures: number;
                   readonly partitionFailures: number;
                 };
+                // Deferral depends on load; anything else that skips a due partition is a failure.
+                assert.equal(counts.notQuiescent, 0, "Snapshot sweep found a partition mid-command");
+                assert.equal(counts.legacyHeads, 0, "Snapshot sweep found a legacy head");
                 assert.equal(counts.verificationFailures, 0, "Snapshot sweep verification failed");
                 assert.equal(counts.partitionFailures, 0, "Snapshot sweep partition failed");
                 snapshots.written += counts.written;
+                if (counts.written > 0)
+                  process.stdout.write(
+                    `${route} day${day} snapshot sweep wrote ${counts.written} in ${Math.round(performance.now() - started)} ms\n`,
+                  );
               };
               const probe = async (input: string, root: string) => {
                 const { state } = await committed();
@@ -350,7 +360,7 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
                   }
                 }
                 await settleNativeSoak(owner);
-                await sweepSnapshots();
+                await sweepSnapshots(day);
                 const totalConsolidations = await number(
                   "SELECT count(*) AS n FROM clockgrove.consolidation_jobs WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND space_id=$4 AND state='committed'",
                   [
@@ -440,6 +450,7 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
                 controlledEquivalence: modes.runs,
               });
               assert.ok(priorConsolidations > 0, "Native consolidation never executed");
+              assert.ok(snapshots.written > 0, "Native snapshot sweep never wrote a snapshot");
               // The outer finally retains this reference even when a verdict assertion throws.
               assert.equal(report.status, "passed", JSON.stringify(report.breaches));
               assert.deepEqual(
