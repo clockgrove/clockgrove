@@ -1,10 +1,10 @@
 # ADR: PostgreSQL's parser reads the schema for the membership check
 
 **Status:** Accepted  
-**Version:** 1.1  
+**Version:** 1.2  
 **Date:** December 13, 2026  
 **Accepted baseline:** implementation Waves 0–9 (`scripts/check-membership-in-force.mjs`)  
-**Scope:** Repository checks that read `db/schema/*.sql` (issues 1213, 1262)
+**Scope:** Repository checks that read `db/schema/*.sql` (issues 1213, 1262; PR 1269 review)
 
 ---
 
@@ -19,6 +19,10 @@ A read is a range over `clockgrove.world_memberships` in a query's FROM, JOIN, U
 - The call is a top-level conjunct of the read's own WHERE, of a JOIN … ON that cannot null-extend the read, or of the policy's USING or WITH CHECK, each clause on its own. A top-level conjunct is reachable from the clause's root through AND only, so a call under OR, NOT, CASE, IS [NOT] NULL, COALESCE, a comparison, HAVING or the select list does not count.
 - `<alias>` names that read where the call stands. PostgreSQL resolves a bare name as a column of any query level first, then as a range, innermost level first. So no other FROM item of that query has the name, and no subquery, common table expression or table function in scope has an output column of that name. In PL/pgSQL, no variable or parameter has it either, since `variable_conflict` can make a variable win.
 - No table, view, function result, column definition list or `RETURNS TABLE` has the table's row type. Such a column could stand in for the read's name, so the check refuses each one. A table's own columns therefore never shadow the name.
+- Output columns are named as PostgreSQL's FigureColname names them: a target's alias, a column's or function's name, `nullif`, `case`, `coalesce` and the like. A DML statement's columns are its RETURNING list, and `*` includes an aliased join's renamed columns. An expression the check cannot name fails.
+- The rule is the real one. `clockgrove.membership_in_force(m clockgrove.world_memberships, with_bans boolean DEFAULT false) RETURNS boolean` is defined exactly once, and only that function bears the name. Calls must be schema-qualified. No other statement, in a file or in a body, may name it: no DROP, ALTER, RENAME, SET SCHEMA or rename to it. Nothing may rename or drop the `clockgrove` schema. GRANT and REVOKE are allowed.
+- Every function signature and policy is defined once, so an allowlist or BANS entry exempts one read however often its function is redefined.
+- The check knows the fields of each parse-tree node it relies on, as `@pgsql/types` 18.0.0 lists them. A field it does not know, such as one a new parser version adds or renames, fails closed.
 
 A read the check cannot prove, such as one under a FROM item whose output columns it cannot list, fails. An INSERT or MERGE target has no WHERE and always fails. An allowlist entry still exempts exactly one read of one signature. A call that can admit bans filters its read only at a listed BANS site.
 
