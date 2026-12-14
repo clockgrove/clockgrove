@@ -11,7 +11,8 @@ name: Quality
 # per-PR job runs 10 minutes or more. Test tiers (docs/runbooks/testing.md, "Test tiers", issue
 # 726): the change checks run tier 0 only, and the runtime, database and replay suites only when
 # scripts/ci/affected.mjs says the change can affect them; test-runtime then runs only the tier 0
-# files Vitest's module graph relates to the change (issue 1142). runtime.yml runs every tier 0
+# files Vitest's module graph relates to the change (issue 1142), in its own runtime share beside
+# the tests share (issue 1146). runtime.yml runs every tier 0
 # runtime file after each push to main, and tier1.yml runs tier 1; a red run of either opens a P0
 # issue there. Tier 2 is qualification.yml.
 on:
@@ -44,7 +45,9 @@ jobs:
       fail-fast: false
       matrix:
         # The immutable candidate build runs once, in its own share, and only for a cut candidate.
-        share: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["checks","tests","database","build"]' || '["checks","tests","database"]') }}
+        # test:runtime runs in its own share beside `tests`, not after it (issue 1146); a cut
+        # candidate leaves it to Qualification, so it has no runtime share.
+        share: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["checks","tests","database","build"]' || '["checks","tests","runtime","database"]') }}
     steps:
       - name: Record runner facts
         env:
