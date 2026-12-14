@@ -141,7 +141,6 @@ function exitLines(commands) {
   const downstream = (line) => ({
     line,
     status: "downstream",
-    repository: "clockgrove/raccoon-world",
   });
   const chain = "test:e2e:north-star";
   return [
@@ -216,7 +215,7 @@ export async function writeWave8Manifest({ commit, out, declaration, commands })
     checklist,
     limitations: [
       "Local captured observations and research only. Human assessment remains pending.",
-      "Client assets and visual evidence belong to clockgrove/raccoon-world.",
+      "Client assets and visual evidence belong to the downstream demo repository.",
     ],
     deviations: ["Local qualification substitutes for staging until #951."],
     exitDecision: checklist.some((row) => row.status === "failed")
