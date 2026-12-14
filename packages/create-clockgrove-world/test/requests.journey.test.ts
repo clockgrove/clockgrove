@@ -114,7 +114,7 @@ it("request CLI retains private notes, verified issue links and exactly one comp
       await unchangedFailure("link", "r1", {
         upstream: "https://github.com/clockgrove/clockgrove/issues/102",
         worldIssue,
-        receipt: { html_url: worldIssue, body: wrongLink },
+        receipt: { html_url: worldIssue, body: `Private note\r\n${wrongLink}\r\n` },
       });
     const fullBody = "n".repeat(65_536 - marker.length) + marker;
     const before = await readFile(file, "utf8");
@@ -138,7 +138,7 @@ it("request CLI retains private notes, verified issue links and exactly one comp
       run("link", "r1", {
         upstream,
         worldIssue,
-        receipt: { html_url: `${worldIssue}#issuecomment-8`, body: comment.body },
+        receipt: { html_url: `${worldIssue}#issuecomment-8`, body: `${comment.body}\r\n` },
       }),
     ).toMatchObject({
       upstream,
@@ -146,6 +146,11 @@ it("request CLI retains private notes, verified issue links and exactly one comp
       notified: false,
     });
     run("link", "r1", { upstream, worldIssue, receipt: { ...receipt, body: prepared.body } });
+    run("link", "r1", {
+      upstream,
+      worldIssue,
+      receipt: { ...receipt, body: prepared.body.replaceAll("\n", "\r\n") },
+    });
     await unchangedFailure("link", "r1", {
       upstream: "https://github.com/clockgrove/clockgrove/issues/1028",
       worldIssue,
