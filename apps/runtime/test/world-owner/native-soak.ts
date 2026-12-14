@@ -13,6 +13,7 @@ import { NATIVE_SOAK_MEASURES, startNativeSoak } from "../../../../packages/test
 // @ts-expect-error -- repository-local qualification helper has no declarations.
 import { validateSoakReport } from "../../../../packages/testkit/src/soak/report.mjs";
 import { applyBranchChangeset } from "../../src/branch-changesets.js";
+import { runtimeBindingManifest } from "../../src/cloudflare-entry.js";
 import { readEcologyCut, type VerifiedEcologyCut } from "../../src/ecology-measurements.js";
 import { commitPhysicalPromotion, reviewPhysicalPromotion } from "../../src/transfer-promotion.js";
 import { configurePolicyWake, grantPolicyAccess } from "../policy-wake-fixture.js";
@@ -241,6 +242,30 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
                   ...((await owner.request("/owner-metrics", { scope: owner.scope }))
                     .body as RuntimeMetricPoint[]),
                 );
+              // The production snapshot cron, with its own interval and limits: a deployment snapshots
+              // a partition every 2,000 events, so replay after a restart starts near the head.
+              const snapshots = { written: 0 };
+              const sweepSnapshots = async () => {
+                assert.deepEqual(
+                  await owner.reconcileDispatches(runtimeBindingManifest.crons.snapshots),
+                  { outcome: "ok", noRetry: false },
+                );
+                const status = await owner.request("/catch-up/reconciliation-status", {});
+                const counts = (
+                  status.body as {
+                    readonly result: {
+                      readonly snapshots: {
+                        readonly written: number;
+                        readonly verificationFailures: number;
+                        readonly partitionFailures: number;
+                      };
+                    };
+                  }
+                ).result.snapshots;
+                assert.equal(counts.verificationFailures, 0, "Snapshot sweep verification failed");
+                assert.equal(counts.partitionFailures, 0, "Snapshot sweep partition failed");
+                snapshots.written += counts.written;
+              };
               const probe = async (input: string, root: string) => {
                 const { state } = await committed();
                 const alive = (id: string) =>
@@ -331,6 +356,7 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
                   }
                 }
                 await settleNativeSoak(owner);
+                await sweepSnapshots();
                 const totalConsolidations = await number(
                   "SELECT count(*) AS n FROM clockgrove.consolidation_jobs WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND space_id=$4 AND state='committed'",
                   [
@@ -373,7 +399,7 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
               );
               await writeFile(
                 join(directory, `${route}.json`),
-                `${JSON.stringify({ report, routines, arrivals, restart, attempts: attempts.rows, equivalenceBasis: reference.basis, equivalenceInvariant: reference.invariant, equivalenceProvenance: reference.provenance, equivalenceDifferences: reference.differences, equivalence: reference.runs, controlledEquivalence: modes, continuousState: encodeCanonicalNode(publicState((await committed()).state)) }, null, 2)}\n`,
+                `${JSON.stringify({ report, routines, arrivals, restart, snapshotsWritten: snapshots.written, attempts: attempts.rows, equivalenceBasis: reference.basis, equivalenceInvariant: reference.invariant, equivalenceProvenance: reference.provenance, equivalenceDifferences: reference.differences, equivalence: reference.runs, controlledEquivalence: modes, continuousState: encodeCanonicalNode(publicState((await committed()).state)) }, null, 2)}\n`,
               );
               const finalHash = await cut();
               const semanticHash = await nativeSoakSemanticHash(
