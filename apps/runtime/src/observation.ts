@@ -45,6 +45,7 @@ import {
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import {
   isWorldDecisionEvent,
+  validateWorldPromise,
   visibleStructuralRelationships,
   WORLD_FEED_EVENT_TYPES,
   type WorldBehaviorPolicy,
@@ -516,10 +517,6 @@ export class PostgreSqlWorldStatusReader {
 
 const SOCIAL_SUMMARY_SENTENCES: Readonly<Record<string, string>> = {
   "relationship.authored": "A relationship was authored.",
-  "social.promised": "An actor made a promise.",
-  "social.promise-kept": "An actor kept a promise.",
-  "social.promise-broken": "An actor broke a promise.",
-  "social.promise-expired": "A promise expired.",
   "social.waited": "An actor chose to wait.",
   "social.refused": "A social invitation was refused.",
   "social.lead-offered": "A social lead was offered.",
@@ -527,6 +524,13 @@ const SOCIAL_SUMMARY_SENTENCES: Readonly<Record<string, string>> = {
   "social.demonstrated": "A demonstration was made.",
   "social.taught": "Teaching occurred.",
   "social.told": "An actor shared testimony.",
+};
+
+const PROMISE_STATUS: Readonly<Record<string, string>> = {
+  "social.promised": "pending",
+  "social.promise-kept": "kept",
+  "social.promise-broken": "broken",
+  "social.promise-expired": "expired",
 };
 
 /** World-wide settled interval; all prose is derived from the cited public source payloads. */
@@ -608,13 +612,35 @@ export class PostgreSqlAwaySummaryReader {
         },
       ]),
     );
+    // A creation and its outcome may straddle a cursor. Never cite outside this page.
+    const creations = new Map<string, EventId>();
+    const settled = new Set<EventId>();
+    const citations = new Map<EventId, EventId[]>();
+    for (const { event } of rows) {
+      if (event.type === "social.promised") creations.set(event.eventId, event.eventId);
+      else if (PROMISE_STATUS[event.type] && event.causationId !== undefined) {
+        const creation = creations.get(event.causationId);
+        if (creation !== undefined) {
+          settled.add(creation);
+          citations.set(event.eventId, [event.eventId, creation]);
+        }
+      }
+    }
     const ranked = rankMaterialFeed(
       rows.flatMap(({ event, checkpoint }) => {
-        const social = SOCIAL_SUMMARY_SENTENCES[event.type];
+        if (settled.has(event.eventId)) return [];
+        const status = PROMISE_STATUS[event.type];
+        const needsAttention = status !== undefined && status !== "kept";
+        let social = SOCIAL_SUMMARY_SENTENCES[event.type];
         const category =
-          worldEventFeedCategory(event.type) ?? (social === undefined ? undefined : "routine");
+          worldEventFeedCategory(event.type) ??
+          (social === undefined && status === undefined ? undefined : "routine");
         if (category === undefined) return [];
         const payload = kernelPayloadOf(event);
+        if (status !== undefined) {
+          validateWorldPromise(payload, 0);
+          social = `${needsAttention ? "Needs attention. " : ""}Promise ${status} from ${payload.promisorId} to ${payload.recipientId} (due ${payload.deadline} ms): ${payload.text}`;
+        }
         if (
           event.type === "resource.weather-integrated" &&
           payload &&
@@ -635,6 +661,7 @@ export class PostgreSqlAwaySummaryReader {
             text: social ?? feedSentence(event.type, payload, FEED_FALLBACKS[category], (id) => id),
             signals: {
               semanticImportance: 1,
+              unresolvedPromises: needsAttention ? 1 : 0,
               lifecycle: category === "lifecycle" ? 1 : 0,
               safety: category === "wellbeing" ? 1 : 0,
               consequence:
@@ -678,16 +705,19 @@ export class PostgreSqlAwaySummaryReader {
       toSimulationTime: toTime.toString(),
       readThroughEventId: rows.at(-1)?.event.eventId ?? null,
       ...(rows.length === 100 ? { nextAfterEventId: rows.at(-1)!.event.eventId } : {}),
-      items: ranked.map((item) => ({
-        id: item.id,
-        simTimeMs: item.simTimeMs as WorldStatus["feed"][number]["simTimeMs"],
-        kind: "material",
-        text: [...new Set(item.texts)].join(" "),
-        category: item.category,
-        objectId: item.objectId,
-        sourceEventIds: item.sourceEventIds,
-        sources: item.sourceEventIds.map((id) => sources.get(id)!),
-      })),
+      items: ranked.map((item) => {
+        const sourceEventIds = citations.get(item.id) ?? item.sourceEventIds;
+        return {
+          id: item.id,
+          simTimeMs: item.simTimeMs as WorldStatus["feed"][number]["simTimeMs"],
+          kind: "material",
+          text: [...new Set(item.texts)].join(" "),
+          category: item.category,
+          objectId: item.objectId,
+          sourceEventIds,
+          sources: sourceEventIds.map((id) => sources.get(id)!),
+        };
+      }),
     };
   }
 }
