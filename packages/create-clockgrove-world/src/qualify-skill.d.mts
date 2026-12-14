@@ -54,3 +54,5 @@ export function qualificationCandidate(source: string, expected?: string): strin
 export function qualificationToolDirectories(
   inherited?: Record<string, string | undefined>,
 ): string[];
+
+export function qualificationDestination(output: string): Promise<string>;

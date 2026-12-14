@@ -8,6 +8,7 @@ import {
   assertSession,
   harnessCommand,
   qualificationCandidate,
+  qualificationDestination,
   qualificationEnvironment,
   qualificationToolDirectories,
   qualify,
@@ -17,6 +18,12 @@ it("installed tool argument arrays have exact harness grants and evidence reject
   const root = await mkdtemp(path.join(process.env.TMPDIR ?? tmpdir(), "qualifier-contract-"));
   const qualifier = path.resolve(import.meta.dirname, "../src/qualify-skill.mjs");
   try {
+    const alias = path.join(root, "evidence-alias");
+    await symlink(path.parse(root).root, alias);
+    const leaf = path.basename(root);
+    expect(await qualificationDestination(path.join(alias, leaf))).toBe(
+      path.join(path.parse(root).root, leaf),
+    );
     for (const harness of ["claude", "codex", "copilot"]) {
       const workspace = path.join(root, harness);
       const installation = JSON.parse(
@@ -66,11 +73,16 @@ it("installed tool argument arrays have exact harness grants and evidence reject
     }
     const foreign = path.join(root, "unrelated");
     await mkdir(foreign);
+    const foreignAlias = path.join(root, "foreign-alias");
+    await symlink(foreign, foreignAlias);
     for (const marker of ["directory", "file"]) {
       if (marker === "directory") await mkdir(path.join(foreign, ".git"));
       else await writeFile(path.join(foreign, ".git"), "gitdir: elsewhere\n");
       await expect(
         qualify({ harness: "claude", output: path.join(foreign, "not-created") }),
+      ).rejects.toThrow("outside every Git work tree");
+      await expect(
+        qualificationDestination(path.join(foreignAlias, "not-created")),
       ).rejects.toThrow("outside every Git work tree");
       expect(await readdir(foreign)).toEqual([".git"]);
       await rm(path.join(foreign, ".git"), { recursive: true });

@@ -332,11 +332,10 @@ async function run(command, cwd, environment, evidence, name, deadline) {
   return stdout;
 }
 
-export async function qualify({ harness, output }) {
-  assert(harnesses.includes(harness), "choose --harness claude|codex|copilot");
-  assert(output, "--out <new private directory outside the checkout> is required");
-  const destination = path.resolve(output);
+export async function qualificationDestination(output) {
+  let destination = path.resolve(output);
   let ancestor = destination;
+  const suffix = [];
   while (true) {
     try {
       ancestor = await realpath(ancestor);
@@ -345,9 +344,11 @@ export async function qualify({ harness, output }) {
       if (error.code !== "ENOENT") throw error;
       const parent = path.dirname(ancestor);
       assert.notEqual(parent, ancestor, "cannot resolve evidence destination");
+      suffix.unshift(path.basename(ancestor));
       ancestor = parent;
     }
   }
+  destination = path.join(ancestor, ...suffix);
   while (true) {
     try {
       await lstat(path.join(ancestor, ".git"));
@@ -359,11 +360,17 @@ export async function qualify({ harness, output }) {
     if (parent === ancestor) break;
     ancestor = parent;
   }
+  const source = await realpath(repository);
+  assert(!destination.startsWith(`${source}${path.sep}`), "evidence must stay outside source");
+  return destination;
+}
+
+export async function qualify({ harness, output }) {
+  assert(harnesses.includes(harness), "choose --harness claude|codex|copilot");
+  assert(output, "--out <new private directory outside the checkout> is required");
+  const destination = await qualificationDestination(output);
   const candidate = qualificationCandidate(repository);
   await mkdir(destination, { recursive: false, mode: 0o700 });
-  const canonical = await realpath(destination);
-  const source = await realpath(repository);
-  assert(!canonical.startsWith(`${source}${path.sep}`), "evidence must stay outside source");
   const deadline = Date.now() + deadlineMs;
   const workspace = path.join(destination, "workspace");
   const tools = path.join(workspace, ".qualification-tools");
