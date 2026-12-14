@@ -67,9 +67,8 @@ Overrides preserve choice/timing draws and recheck after normal interval plus ji
 No added state/schedules/actions.
 
 Comfortable `stay` residents investigate remembered confrontation `residentTo` destinations
-(active/non-actor/shelterless/same-frame), returning when displaced. Needs/reflexes/repertoire/family-safety
-precede this. Rank: latest effective memory time, then ref; traces cite memory.
-Existing bounded cognition/movement; no new job/record.
+(active/non-actor/shelterless/same-frame), returning when displaced; needs/reflexes/repertoire/family-safety
+win. Latest-effective-memory-time/ref ordering; memory-citing traces. Bounded cognition/movement; job/record-free.
 
 Features (bigints):
 
