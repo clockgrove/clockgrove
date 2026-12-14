@@ -189,7 +189,14 @@ it("reserves before governed delivery, preserves private provenance and isolates
           ),
         ),
       ),
-    ).rejects.toThrow("retry evidence cannot change delivery decision");
+    ).rejects.toMatchObject({ code: "P0001" });
+    expect(
+      JSON.parse(
+        await owner.sql(
+          "SELECT json_build_object('status',status,'receipt',receipt)::text FROM clockgrove.deliveries WHERE dedupe_key='live'",
+        ),
+      ),
+    ).toEqual({ status: "approved", receipt: sent.receipt });
     await expect(send({ ...live, reason: { kind: "goal", id: "changed" } })).rejects.toMatchObject({
       code: "delivery_key_reused",
     });
