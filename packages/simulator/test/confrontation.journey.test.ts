@@ -185,6 +185,18 @@ it("records both encounter outcomes in resident memory, replays placement, and c
     expect((await host.snapshot()).state).toEqual(after.state);
     await host.step({ kind: "restart", key: "restart" });
     expect((await host.snapshot()).state).toEqual(after.state);
+    if (active) {
+      await travel("brief.player", [300n, 100n]);
+      await travel("brief.actor-1", [300n, 100n]);
+      await host.step({ kind: "advance", key: "rematch-meet", to: 3000n, mode: "fast-forward" });
+      await host.step({ ...command("rematch"), payload: { id: "beacon.rematch" } });
+      if (phase === "opening")
+        await host.step({
+          ...command("rematch-wait", "wait"),
+          payload: { id: "beacon.rematch", action: "wait" },
+        });
+      expect((await host.snapshot()).state.confrontations?.[1]?.phase).toBe(phase);
+    }
     await host.step({ kind: "advance", key: "later", to: 60000n, mode: "fast-forward" });
     expect(
       (await host.snapshot()).state.entities.filter((e) => e.needs).map((e) => e.needs!.wetness),
@@ -295,7 +307,13 @@ it("uses each fixture brief outcome as the resident's next destination with the 
   const fixture = parse(
     await readFile(join(REPO_ROOT, "worlds/fixture/world-brief.yaml"), "utf8"),
   ) as NamedBrief;
-  const source = await briefPack(fixture);
+  const source = await briefPack({
+    ...fixture,
+    confrontations: [
+      ...fixture.confrontations!,
+      { ...fixture.confrontations![0]!, id: "beacon.rematch" },
+    ],
+  });
   const preview = await previewSeedProjection(source, ports);
   if (!preview.ok) throw new Error(JSON.stringify(preview.error));
   source.manifest.expectedSeedProjectionHash = preview.value.actual;
@@ -304,7 +322,9 @@ it("uses each fixture brief outcome as the resident's next destination with the 
   const artifact = built.value.artifact;
   const genesis = await seedGenesis({ artifact, source }, ports);
   if (!genesis.ok) throw new Error(JSON.stringify(genesis.error));
-  for (const outcome of [undefined, "win", "lose"] as const) {
+  for (const phase of [undefined, "win", "lose", "tell", "opening"] as const) {
+    const active = phase === "tell" || phase === "opening";
+    const outcome = active ? "win" : phase;
     const host = await createInMemoryWorldHost(
       { artifact, source, genesis: genesis.value.bundle },
       ports,
@@ -345,14 +365,16 @@ it("uses each fixture brief outcome as the resident's next destination with the 
     expect(
       (await host.snapshot()).state.entities.find((entry) => entry.objectId === "brief.actor-1")!
         .pose.coordinates,
-    ).toEqual(outcome === "win" ? [200n, 100n] : outcome === "lose" ? [300n, 100n] : [0n, 0n]);
+    ).toEqual(
+      active ? [300n, 100n] : outcome === "win" ? [200n, 100n] : outcome === "lose" ? [300n, 100n] : [0n, 0n],
+    );
     const run = await host.finish();
     const later = (run.decisions as readonly { decision: DecisionTrace }[]).find(
       (entry) =>
         entry.decision.objectId === "brief.actor-1" && entry.decision.simulationTime === 60000n,
     )!.decision;
     expect(later.selectedAction).toEqual(
-      outcome
+      outcome && !active
         ? {
             kind: "investigate",
             targetObjectId: outcome === "win" ? "brief.landmark-3" : "brief.landmark-1",
@@ -364,7 +386,7 @@ it("uses each fixture brief outcome as the resident's next destination with the 
         run.cognition!.episodes as unknown as readonly EpisodeRecordedPayload[]
       ).filter((entry) => entry.sourceEventType === "confrontation.resolved");
       expect(episodes).toHaveLength(1);
-      expect(later.memoryRefs).toEqual([`learned:${episodes[0]!.episodeId}`]);
+      expect(later.memoryRefs).toEqual(active ? [] : [`learned:${episodes[0]!.episodeId}`]);
       expect(
         (run.events as unknown as readonly WorldEvent[]).find(
           (entry) => entry.type === "confrontation.resolved",
