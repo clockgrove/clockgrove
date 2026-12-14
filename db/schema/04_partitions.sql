@@ -196,6 +196,8 @@ CREATE FUNCTION clockgrove.world_process_deadline(p_document jsonb) RETURNS bigi
 DECLARE
   v_state jsonb;
   v_processes jsonb;
+  v_section text;
+  v_field text;
   v_cursor jsonb;
   v_next jsonb;
   v_due bigint;
@@ -203,27 +205,30 @@ DECLARE
 BEGIN
   SELECT entry->1 INTO v_state
     FROM jsonb_array_elements(p_document->1) AS entry WHERE entry->>0 = 'state';
-  SELECT entry->1 INTO v_processes
-    FROM jsonb_array_elements(v_state->1) AS entry WHERE entry->>0 = 'processes';
-  IF v_processes IS NULL THEN RETURN NULL; END IF;
-  IF v_processes->>0 IS DISTINCT FROM 'array'
-     OR jsonb_typeof(v_processes->1) IS DISTINCT FROM 'array' THEN
-    RAISE EXCEPTION 'malformed process cursor list' USING ERRCODE = '22023';
-  END IF;
-  FOR v_cursor IN SELECT value FROM jsonb_array_elements(v_processes->1) LOOP
-    IF v_cursor->>0 IS DISTINCT FROM 'record'
-       OR jsonb_typeof(v_cursor->1) IS DISTINCT FROM 'array' THEN
-      RAISE EXCEPTION 'malformed process cursor' USING ERRCODE = '22023';
+  FOREACH v_section IN ARRAY ARRAY['processes', 'promises'] LOOP
+    v_field := CASE WHEN v_section = 'processes' THEN 'nextAt' ELSE 'deadline' END;
+    SELECT entry->1 INTO v_processes
+      FROM jsonb_array_elements(v_state->1) AS entry WHERE entry->>0 = v_section;
+    IF v_processes IS NULL THEN CONTINUE; END IF;
+    IF v_processes->>0 IS DISTINCT FROM 'array'
+       OR jsonb_typeof(v_processes->1) IS DISTINCT FROM 'array' THEN
+      RAISE EXCEPTION 'malformed process cursor list' USING ERRCODE = '22023';
     END IF;
-    SELECT entry->1 INTO v_next
-      FROM jsonb_array_elements(v_cursor->1) AS entry WHERE entry->>0 = 'nextAt';
-    IF v_next = '["null"]'::jsonb THEN CONTINUE; END IF;
-    IF v_next IS NULL OR v_next->>0 IS DISTINCT FROM 'bigint'
-       OR jsonb_array_length(v_next) <> 2 OR v_next->>1 !~ '^(0|[1-9][0-9]*)$' THEN
-      RAISE EXCEPTION 'malformed process deadline' USING ERRCODE = '22023';
-    END IF;
-    v_due := (v_next->>1)::bigint;
-    v_min := least(v_min, v_due);
+    FOR v_cursor IN SELECT value FROM jsonb_array_elements(v_processes->1) LOOP
+      IF v_cursor->>0 IS DISTINCT FROM 'record'
+         OR jsonb_typeof(v_cursor->1) IS DISTINCT FROM 'array' THEN
+        RAISE EXCEPTION 'malformed process cursor' USING ERRCODE = '22023';
+      END IF;
+      SELECT entry->1 INTO v_next
+        FROM jsonb_array_elements(v_cursor->1) AS entry WHERE entry->>0 = v_field;
+      IF v_section = 'processes' AND v_next = '["null"]'::jsonb THEN CONTINUE; END IF;
+      IF v_next IS NULL OR v_next->>0 IS DISTINCT FROM 'bigint'
+         OR jsonb_array_length(v_next) <> 2 OR v_next->>1 !~ '^(0|[1-9][0-9]*)$' THEN
+        RAISE EXCEPTION 'malformed process deadline' USING ERRCODE = '22023';
+      END IF;
+      v_due := (v_next->>1)::bigint;
+      v_min := least(v_min, v_due);
+    END LOOP;
   END LOOP;
   RETURN v_min;
 END;
