@@ -1,4 +1,5 @@
 import {
+  actorDecodeOptions,
   computePayloadHash,
   JOURNAL_EVENT_REGISTRY,
   JournalReadIntegrityError,
@@ -9,7 +10,7 @@ import {
   type SequenceRange,
   WORLD_KERNEL_EVENT_TYPES,
 } from "@clockgrove/application";
-import { decodeOpaqueId, decodeRuleFiringId, resolveEventType } from "@clockgrove/contracts";
+import { decodeEventBytes, decodeOpaqueId, resolveEventType } from "@clockgrove/contracts";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
 
 const physicalTypes = new Set(WORLD_KERNEL_EVENT_TYPES);
@@ -57,7 +58,7 @@ export class PostgreSqlRuleReplayReader implements PhysicalReplayReader {
             commandId: string;
             payload: unknown;
             payloadHash: string;
-            ruleFiringId?: string;
+            eventBytes: string;
           };
         };
         if (BigInt(p.partitionSequence) !== expected)
@@ -68,6 +69,11 @@ export class PostgreSqlRuleReplayReader implements PhysicalReplayReader {
           type: p.type,
         };
         if (p.physical === undefined) {
+          if (physicalTypes.has(p.type))
+            throw new JournalReadIntegrityError(
+              "malformed-event",
+              "physical event without payload",
+            );
           events.push(position);
           continue;
         }
@@ -76,16 +82,43 @@ export class PostgreSqlRuleReplayReader implements PhysicalReplayReader {
             "malformed-event",
             "nonphysical payload in rule replay",
           );
-        resolveEventType(JOURNAL_EVENT_REGISTRY, p.type, p.physical.schemaVersion);
+        let event: ReturnType<typeof decodeEventBytes>;
+        try {
+          if (typeof p.physical.eventBytes !== "string")
+            throw new TypeError("public physical envelope required");
+          event = decodeEventBytes(
+            p.physical.eventBytes,
+            actorDecodeOptions(new TextEncoder().encode(p.physical.eventBytes)),
+          );
+        } catch (cause) {
+          throw new JournalReadIntegrityError("malformed-event", p.eventId, { cause });
+        }
+        if (
+          event.eventId !== p.eventId ||
+          event.type !== p.type ||
+          event.tenantId !== scope.tenantId ||
+          event.worldId !== this.worldId ||
+          event.timelineId !== scope.timelineId ||
+          event.partitionId !== scope.partitionId ||
+          event.partitionSequence !== position.partitionSequence ||
+          event.privacyClass !== "public_scene" ||
+          event.commandId !== p.physical.commandId ||
+          event.schemaVersion !== p.physical.schemaVersion ||
+          event.payloadHash !== p.physical.payloadHash ||
+          computePayloadHash(event.payload) !== computePayloadHash(p.physical.payload)
+        )
+          throw new JournalReadIntegrityError(
+            "malformed-event",
+            "physical envelope disagrees with projection",
+          );
+        resolveEventType(JOURNAL_EVENT_REGISTRY, event.type, event.schemaVersion);
         if (computePayloadHash(p.physical.payload) !== p.physical.payloadHash)
           throw new JournalReadIntegrityError("payload-hash-mismatch", p.eventId);
         events.push({
           ...position,
           commandId: decodeOpaqueId(p.physical.commandId, "CommandId"),
-          payload: p.physical.payload,
-          ...(p.physical.ruleFiringId === undefined
-            ? {}
-            : { ruleFiringId: decodeRuleFiringId(p.physical.ruleFiringId) }),
+          payload: event.payload,
+          ...(event.ruleFiringId === undefined ? {} : { ruleFiringId: event.ruleFiringId }),
         });
       }
       if (expected <= last)

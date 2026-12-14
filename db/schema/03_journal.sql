@@ -1834,10 +1834,9 @@ BEGIN
         'weather.transitioned',
         'wellbeing.integrated'
       ]) THEN jsonb_build_object('physical',jsonb_build_object(
-        'commandId',e.command_id,'payload',e.payload,'payloadHash',e.payload_hash,'schemaVersion',e.schema_version)
-        || CASE WHEN convert_from(e.event_bytes,'UTF8')::jsonb ? 'ruleFiringId'
-          THEN jsonb_build_object('ruleFiringId',convert_from(e.event_bytes,'UTF8')::jsonb->'ruleFiringId')
-          ELSE '{}'::jsonb END) ELSE '{}'::jsonb END END
+        'commandId',e.command_id,'payload',e.payload,'payloadHash',e.payload_hash,'schemaVersion',e.schema_version,
+        'eventBytes',CASE WHEN convert_from(e.event_bytes,'UTF8')::jsonb->>'privacyClass' = 'public_scene'
+          THEN convert_from(e.event_bytes,'UTF8') ELSE NULL END)) ELSE '{}'::jsonb END END
   FROM clockgrove.timeline_partitions x
   LEFT JOIN clockgrove.events e ON (e.tenant_id,e.world_id,e.timeline_id,e.partition_id)=(t,w,tl,p)
     AND e.partition_sequence >= first_sequence

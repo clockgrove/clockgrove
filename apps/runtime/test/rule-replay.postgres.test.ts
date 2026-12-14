@@ -127,6 +127,28 @@ it.skipIf(parent)(
         await expect(
           new PostgreSqlRuleReplayReader(client, authorization, "world-other").readPartition(scope),
         ).rejects.toMatchObject({ code: "42501" });
+        const physicalSequence = await owner.sql(
+          "SELECT partition_sequence FROM clockgrove.events WHERE command_id='before-private' AND event_type='weather.changed'",
+        );
+        const original = await owner.sql(
+          "SELECT encode(event_bytes,'hex') FROM clockgrove.events WHERE command_id='before-private' AND event_type='weather.changed'",
+        );
+        for (const mutation of [
+          "event_bytes=convert_to(jsonb_set(convert_from(event_bytes,'UTF8')::jsonb,'{payload}', '\"corrupt-only-bytes\"'::jsonb)::text,'UTF8')",
+          "privacy_class='conversation'",
+        ]) {
+          await owner.sql(`SET session_replication_role=replica; UPDATE clockgrove.events SET ${mutation}
+            WHERE command_id='before-private' AND event_type='weather.changed'`);
+          await expect(
+            reader.readPartition(scope, {
+              from: BigInt(physicalSequence),
+              to: BigInt(physicalSequence),
+            }),
+          ).rejects.toMatchObject({ reason: "malformed-event" });
+          await owner.sql(`SET session_replication_role=replica; UPDATE clockgrove.events
+            SET event_bytes=decode('${original}','hex'),privacy_class='public_scene'
+            WHERE command_id='before-private' AND event_type='weather.changed'`);
+        }
         await owner.sql("UPDATE clockgrove.timeline_partitions SET head_sequence=head_sequence+1");
         await expect(reader.readPartition(scope)).rejects.toMatchObject({ reason: "sequence-gap" });
       });
