@@ -37,7 +37,7 @@ Only tier 0 blocks a merge. Tier 0, on pull requests: checks, simulation, databa
 - Every config loads `scripts/test-file-limit.mjs`, which fails a file over its tier's budget (`scripts/test-file-limit.json`) or unlisted. Long runs are exempt. `pnpm test` runs one package per 4 CPUs.
 - `pnpm check` refuses an unlisted file or a missing claim or reason; `tests/ci/test-tiers.test.mjs` checks listed seconds against budgets.
 - `CLOCKGROVE_TEST_TIER` selects a tier; unset, or naming files, runs all. `scripts/ci/change-checks.mjs` runs tier 0; `scripts/ci/affected.mjs` gates uncached suites: workflow, skill and docs changes run none.
-- Quality's `runtime` share, beside `tests`, runs `test:runtime` files Vitest relates to the change (`change-checks.mjs runtime-files <base>`); `runtime.yml` runs all after merges.
+- Quality's `runtime` share, beside `tests`, runs `test:runtime` files Vitest relates to the change (`change-checks.mjs runtime-files <base>`); `runtime.yml` runs all post-merge.
 - Red runs open P0 issues ([evidence](red-tier-evidence.md)).
 
 ### Timing artifacts
@@ -54,7 +54,7 @@ Output ranks per-file increases and lists changed toolchain versions. Partial ru
 
 ### Tier 1's time
 
-`scripts/ci/tier1-evidence.mjs` runs the package suites (about a minute) beside the runtime suite, which sets the step's length: 56 files, 410–520 s of test bodies (a database copy takes 0.2 s) on `availableParallelism() / 2` lanes, two on CI. Native files go first; each lane keeps its runtime across them. One native lane put the step at 412–612 s against its 600 s limit (issue 1191). A new tier 1 file adds its seconds over the lanes.
+`scripts/ci/tier1-evidence.mjs` runs the package suites (about a minute) beside the runtime suite, which sets the step's length on `availableParallelism() / 2` lanes, two on CI. Native files go first, each lane keeping its runtime. Their time is CPU and real waits. Budget holds (issue 1191): the native bridge reuses runtime sessions (10 backend starts a file, not 1,150), admin SQL runs in-process, waits end on facts. A new tier 1 file adds its seconds over the lanes.
 
 ## A slow test must earn its time
 
