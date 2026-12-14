@@ -1,6 +1,6 @@
 # Journal append and replay
 
-The application package owns the `Journal` and `JournalEventReader` ports; `PostgreSqlJournal` (persistence) is their adapter. SQL and provider client types stay in the persistence package.
+Application owns `Journal` and `JournalEventReader`; persistence owns `PostgreSqlJournal`, SQL and provider client types.
 
 ## Canonical transaction
 
@@ -210,3 +210,5 @@ Journal parity (`apps/runtime/test/journal-parity.ts`) runs committed scenarios 
 - `pnpm run test:db` runs three scenarios plus the negative controls (a corrupted projection byte, a dropped schedule row, and the snapshot and bundle controls above).
 - `pnpm test:long-run` runs every scenario in `SCENARIOS` (`apps/runtime/test/journal-long-runs.ts`) and the `LONG_RUNS` (30-day and one-year runs).
 - `test:db` fails when a scenario under `worlds/<pack>/scenarios/` is neither in `SCENARIOS` nor in `SCENARIO_EXCLUSIONS`.
+
+The [rule projection](../protocols/rules.md#physical-rule-replay) reads private positions without content.

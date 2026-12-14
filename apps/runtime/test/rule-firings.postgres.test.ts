@@ -215,7 +215,14 @@ it.skipIf(parent)(
         await owner.request("/mailbox", { scope: owner.scope, bounds: null });
         expect(released.body).toMatchObject({ held: true });
       }
-      await settle(owner);
+      expect((await owner.request(`/scene/rule-passes?${query(owner)}`, null)).body).toEqual({
+        settled: false,
+      });
+      expect(
+        await owner.sql(`SELECT bool_and(p.head_sequence > coalesce(c.covered_sequence,s.fork_head_sequence,0))
+        FROM clockgrove.timeline_partitions p JOIN clockgrove.partition_states s USING(tenant_id,timeline_id,partition_id)
+        LEFT JOIN clockgrove.rule_pass_cursors c USING(tenant_id,timeline_id,partition_id)`),
+      ).toBe("t");
       expect(await chain(owner)).toBe("");
       await fault("settle", true);
       expect(await advance()).toEqual(catchingUp);

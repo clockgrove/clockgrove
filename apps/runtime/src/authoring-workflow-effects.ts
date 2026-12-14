@@ -80,6 +80,8 @@ export interface NativeAuthoringWorkflowPorts {
   readonly membership: WorldAuthorizationPort;
   readonly now: () => bigint;
   readonly compiler?: AuthoringCompilerPorts;
+  /** Public authoring stops after applied preview; comparison has separate inspection authority. */
+  readonly stopAtPreviewReady?: boolean;
 }
 
 export interface NativeAuthoringDecision {
@@ -132,14 +134,16 @@ export async function runNativeAuthoringWorkflow(
     throw new AuthorizationRefusedError("workflow world mismatch");
   let snapshot = record.snapshot;
   while (!isAuthoringWorkflowTerminal(snapshot.state)) {
+    if (ports.stopAtPreviewReady && snapshot.state === "preview_ready") return snapshot;
     const next = await resumeNativeAuthoringWorkflow(
       ports.store,
       ports.client,
       authorization,
       key,
-      ports.now(),
+      ports.now,
       ports.membership,
       ports.compiler,
+      ports.stopAtPreviewReady,
     );
     if (next.revision === snapshot.revision) return next;
     snapshot = next;
@@ -278,9 +282,10 @@ export async function resumeNativeAuthoringWorkflow(
   client: PostgreSqlClient,
   authorization: RuntimeAuthorizationContext,
   key: AuthoringWorkflowKey,
-  now: bigint,
+  now: bigint | (() => bigint),
   membership: WorldAuthorizationPort,
   compiler?: AuthoringCompilerPorts,
+  stopAtPreviewReady = false,
 ) {
   const record = await store.read(authorization, key);
   if (isAuthoringWorkflowTerminal(record.snapshot.state)) return record.snapshot;
@@ -306,7 +311,8 @@ export async function resumeNativeAuthoringWorkflow(
       (event) => (event as { type?: string }).type === "cancel",
     );
     const expires =
-      record.snapshot.waitExpiresAt !== undefined && now >= record.snapshot.waitExpiresAt;
+      record.snapshot.waitExpiresAt !== undefined &&
+      (typeof now === "function" ? now() : now) >= record.snapshot.waitExpiresAt;
     if (!cancellation && !expires && record.snapshot.state !== "promoting")
       throw new AuthorizationRefusedError("current authoring membership required");
   }
@@ -326,34 +332,41 @@ export async function resumeNativeAuthoringWorkflow(
     codeVersion: "authoring-workflow",
     protocolVersion: 1,
   });
-  return resumeAuthoringWorkflow(store, authorization, key, now, async (record, scoped) => {
-    let changeset: unknown;
-    if (request.source === "compiler") {
-      const receipt = await scoped.compilationReceipt(authorization, key);
-      if (receipt) {
-        const retained = JSON.parse(receipt) as { changeset?: unknown };
-        if (retained.changeset !== undefined) changeset = decodeCanonicalNode(retained.changeset);
+  return resumeAuthoringWorkflow(
+    store,
+    authorization,
+    key,
+    now,
+    async (record, scoped) => {
+      let changeset: unknown;
+      if (request.source === "compiler") {
+        const receipt = await scoped.compilationReceipt(authorization, key);
+        if (receipt) {
+          const retained = JSON.parse(receipt) as { changeset?: unknown };
+          if (retained.changeset !== undefined) changeset = decodeCanonicalNode(retained.changeset);
+        }
+        if (record.snapshot.evidence.answersDecisionId) {
+          const payload = await scoped.eventPayload(
+            authorization,
+            key,
+            record.snapshot.evidence.answersDecisionId,
+          );
+          changeset =
+            payload?.changeset === undefined ? undefined : decodeCanonicalNode(payload.changeset);
+        }
       }
-      if (record.snapshot.evidence.answersDecisionId) {
-        const payload = await scoped.eventPayload(
-          authorization,
-          key,
-          record.snapshot.evidence.answersDecisionId,
-        );
-        changeset =
-          payload?.changeset === undefined ? undefined : decodeCanonicalNode(payload.changeset);
-      }
-    }
-    const effects = new PostgreSqlAuthoringWorkflowEffects(
-      client,
-      authorization,
-      record,
-      author,
-      compiler,
-      changeset,
-    );
-    return effects;
-  });
+      const effects = new PostgreSqlAuthoringWorkflowEffects(
+        client,
+        authorization,
+        record,
+        author,
+        compiler,
+        changeset,
+      );
+      return effects;
+    },
+    stopAtPreviewReady,
+  );
 }
 
 /** Native services retain their own receipts on a separate connection from the workflow lock. */
