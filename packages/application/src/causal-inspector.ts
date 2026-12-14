@@ -2,6 +2,7 @@ import type {
   AuthorityDecision,
   CommandId,
   CommandReceipt,
+  DeliveryReceipt,
   EventId,
   SpaceId,
   TimelineId,
@@ -38,7 +39,7 @@ export type CommandReceiptView = Omit<CommandReceipt, "committedEventIds">;
 /** One command on its causal chain. Walk it by inspecting `links.parents` and `links.children`. */
 export interface CausalCommandView {
   /** The evidence class of each part; `COMMAND_VIEW_EVIDENCE`. */
-  readonly evidence: typeof COMMAND_VIEW_EVIDENCE;
+  readonly evidence: typeof COMMAND_VIEW_EVIDENCE & { readonly deliveries?: "operational" };
   readonly receipt: CommandReceiptView;
   readonly decision?: AuthorityDecision;
   /** Verified by the Journal range reader; only the events the principal may read. */
@@ -53,6 +54,14 @@ export interface CausalCommandView {
   /** Rows the command scheduled or consumed; only under `public_scene`, the kernel state's class. */
   readonly schedules: readonly InspectedSchedule[];
   readonly dispatches: readonly InspectedDispatch[];
+  /** Recipient-visible operational policy decisions for contact caused by this command. */
+  readonly deliveries?: readonly (DeliveryReceipt & {
+    readonly deduplication?: {
+      readonly disposition: "deduplicated";
+      readonly count: number;
+      readonly lastEvaluatedAt: string;
+    };
+  })[];
   /** The state the command recorded at its last event; only under `public_scene`. */
   readonly projection?: ProjectionLink;
   readonly links: {
