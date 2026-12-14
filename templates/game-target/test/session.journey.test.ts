@@ -627,3 +627,59 @@ it("does not restart a resident walk completed by the approach decision advance"
     session.close();
   }
 });
+
+it("refuses movement submitted while paused even when resumed in the same task", async () => {
+  const session = await createSession(await loadCliFixture());
+  try {
+    session.pause();
+    const movement = session.move([10n, 0n]);
+    session.resume();
+    await expect(movement).rejects.toThrow("paused");
+    expect(session.commands).toEqual([]);
+    expect(
+      session.current().entities.find((entry) => entry.objectId === "brief.player")!.pose
+        .coordinates,
+    ).toEqual(["0", "0"]);
+  } finally {
+    session.close();
+  }
+});
+
+it("keeps saved facing for interaction after a movement save fails", async () => {
+  const brief = (
+    await readFile(new URL("../../../worlds/fixture/world-brief.yaml", import.meta.url), "utf8")
+  )
+    .replace("camera: overhead", "camera: side-on")
+    .replaceAll(", 100]", ", 0]");
+  const pack = await loadCliFixture(brief);
+  let saved: string | null = null;
+  let full = false;
+  const faces: number[] = [];
+  const target: GameTarget = {
+    loadPack: async () => {},
+    renderState: () => {},
+    applyCues: () => {},
+    face: (value) => void faces.push(value),
+    captureFeedback: async () => {
+      throw new Error("No capture");
+    },
+  };
+  const session = await createSession(pack, target, {
+    getItem: () => saved,
+    setItem: (_key, value) => {
+      if (full) throw new Error("Storage full");
+      saved = value;
+    },
+  });
+  try {
+    await session.move([150n, 0n]);
+    full = true;
+    await expect(session.move([140n, 0n])).rejects.toThrow("Storage full");
+    full = false;
+    expect((await session.interact())?.id).toBe("brief.landmark-1");
+    expect(session.facing).toBe(1);
+    expect(faces).toEqual([1]);
+  } finally {
+    session.close();
+  }
+});
