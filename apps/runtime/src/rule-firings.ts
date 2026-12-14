@@ -68,12 +68,26 @@ export interface RulePassTarget {
   readonly partitionSequence: bigint;
 }
 
+/** The replayed state at a partition's rule cursor, as a pass that moved the cursor left it. */
+export interface RulePassState {
+  readonly scope: WorldPartitionScope;
+  readonly packHash: string;
+  readonly coveredSequence: bigint;
+  readonly state: WorldState;
+}
+
 /** What the post-commit pass needs of its owner: submitting a rule command, and test seams. */
 export interface RulePassOwner {
   /** Submits a firing's command through the ordinary command path; a retry finds its receipt. */
   submit(scope: RuntimeScope, firing: RuleFiringCommand): Promise<WorldCommandResult>;
   /** Runs after a firing's command is decided and before the firing is settled. */
   beforeSettle?(): Promise<void>;
+  /**
+   * Kept by the owner between its passes: the state the last pass reached at the cursor it recorded.
+   * A pass whose cursor is that sequence starts from it; any other pass replays from the latest
+   * snapshot or the birth, and a pass that moved the cursor replaces it.
+   */
+  readonly reached?: { state?: RulePassState };
 }
 
 interface DeclaredRule {
@@ -134,6 +148,22 @@ export async function recordCommittedRuleFirings(
     privacyCeiling: { version: 1, allowedCategories: ["public_scene"] },
   } as const;
   const store = new PostgreSqlRuleFiringStore(client);
+  const reached = (sequence: bigint, packHash: string | undefined) => {
+    const kept = owner.reached?.state;
+    return kept !== undefined &&
+      kept.coveredSequence === sequence &&
+      kept.packHash === packHash &&
+      kept.scope.tenantId === tenantId &&
+      kept.scope.worldId === worldId &&
+      kept.scope.timelineId === timelineId &&
+      kept.scope.partitionId === partitionId
+      ? kept
+      : undefined;
+  };
+  const reach = (coveredSequence: bigint, packHash: string, state: WorldState) => {
+    if (owner.reached !== undefined)
+      owner.reached.state = { scope, packHash, coveredSequence, state };
+  };
 
   let space: RuntimeScope | undefined;
   const run = async (firing: RuleFiringCommand) => {
@@ -229,6 +259,9 @@ export async function recordCommittedRuleFirings(
     if (command.some((event) => KERNEL_EVENT_TYPES.has(event.type)))
       throw new Error("a held rule group must be resumed by its continuation");
     const moved = await store.record(authorization, scope, cursor, through, carry, []);
+    const kept = owner.reached?.state;
+    if (moved === "recorded" && kept !== undefined && reached(covered, kept.packHash))
+      reach(through, kept.packHash, kept.state);
     return { continue: moved === "recorded" && through < to };
   }
 
@@ -282,18 +315,24 @@ export async function recordCommittedRuleFirings(
     (kernelEvents.length === 0 && held === undefined)
   ) {
     const moved = await store.record(authorization, scope, cursor, through, carry, []);
+    const kept = reached(covered, packHash);
+    if (moved === "recorded" && kept !== undefined && kernelEvents.length === 0)
+      reach(through, kept.packHash, kept.state);
     return { continue: moved === "recorded" && through < to };
   }
 
-  const before = branch
-    ? await branch.replay(covered, packHash)
-    : await replayToSequence(authorization, scope, covered, packHash, {
-        events,
-        snapshots: new PostgreSqlSnapshotStore(client),
-        artifacts,
-        birth: new PostgreSqlWorldProvisioningStore(client),
-        decodeResource,
-      });
+  // The state at the cursor: where the owner's last pass left it, or else replayed.
+  const before =
+    reached(covered, packHash) ??
+    (branch
+      ? await branch.replay(covered, packHash)
+      : await replayToSequence(authorization, scope, covered, packHash, {
+          events,
+          snapshots: new PostgreSqlSnapshotStore(client),
+          artifacts,
+          birth: new PostgreSqlWorldProvisioningStore(client),
+          decodeResource,
+        }));
   const after: WorldState = replayWorldEvents(
     before.state,
     kernelEvents.map(({ event }) => event) as never,
@@ -490,6 +529,7 @@ export async function recordCommittedRuleFirings(
     firings,
   );
   if (recorded === "moved") return { continue: false };
+  reach(through, packHash, after);
   for (const firing of emitting) await run(firing);
   return { continue: through < to || heldGroup !== undefined };
 }

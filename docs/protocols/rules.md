@@ -19,8 +19,10 @@ A pass:
    terminal receipt is settled from it. Any other is submitted again, under the same request ID.
    A full page schedules another pass before the next transition is evaluated.
 2. Reads the partition's rule pass cursor and the next committed command after it, one command per
-   pass. The command's transition runs from the state replayed to the cursor to that state with the
-   command's kernel events applied.
+   pass. The command's transition runs from the state at the cursor to that state with the
+   command's kernel events applied. The owner keeps the state its last pass reached at the cursor it
+   recorded, so the next pass starts there. A pass without it, the first after a restart or after
+   another writer moved the cursor, replays to the cursor from the latest snapshot or the birth.
 3. Evaluates the installed pack's rules over the transition, with the cooldowns the previous pass
    carried and the transition's depth. A rule command runs at its firing's depth. Work an advance
    finds due at its starting time inherits that time's deepest committed firing. Later groups and
@@ -149,6 +151,14 @@ verified journal replay. The caller supplies its existing scoped authorization a
 pack hash. It adds no writes or grants. The simulation window is exclusive of its
 start and inclusive of the replayed state time; it must have positive duration.
 Later journal entries and retries do not change a previously sampled cut.
+`readEcologyCut` also returns the cut it verified. A later read that passes that cut
+back, for the same scope, reader and pack, checks that the cut's last event is unchanged
+and then validates and replays only the events after it. When the window starts at or
+after every event through the cut, the event counts also read only the newer events, so
+a daily read costs that day's events rather than the whole history. Only a cut the
+reader returned is accepted. Events before the cut are not read again: the runtime role
+cannot update or delete journal rows, but a role that can (owner, migrator, admin) could
+change them unseen, and only a read without a cut would refuse that.
 
 Population counts living needs actors, excluding lifecycle deaths. Food availability
 sums food resource quantities, including closed-world stores. Average unmet needs
