@@ -3,9 +3,11 @@
 //
 // The duplicate is delivered through the runtime's HTTP surface: the owner advances the world, waits
 // until its world-reactions message is consumed, then replays that message through its source
-// Queue. The duplicate must change neither the journal head nor the consumed message, and in the
-// canonical database, as its owner, neither the message's consumption nor the command's events:
-// its effects are counted there.
+// Queue. The wait for the duplicate ends on facts: the owner holds the message's dispatch row locked
+// until the consumer is seen waiting for it, then waits for the consumer's transaction to end. The
+// duplicate must change neither the journal head nor the consumed message, and in the canonical
+// database, as its owner, neither the message's consumption nor the command's events: its effects
+// are counted there.
 //
 // For the missed delivery, a trigger refuses the message's post-commit claim, so the Queue never
 // receives it, until the fault is removed (or lapses) and the scheduled reconciliation publishes
@@ -32,8 +34,11 @@ export interface QueueDeliveryTarget {
   readonly deadlineMs: number;
   /** Called once the message is consumed, before the duplicate. */
   consumed?(): Promise<void>;
-  /** Waits long enough for the duplicate to have been delivered. */
-  settle(): Promise<void>;
+  /**
+   * Runs `operation` on one database session as the canonical database's owner (its `sql` is
+   * `sql` below, bound to that one connection), so a transaction spans its calls.
+   */
+  session<T>(operation: (sql: (text: string) => Promise<string>) => Promise<T>): Promise<T>;
   /** Runs SQL as the canonical database's owner; the first column of the last row, as text. */
   sql(text: string): Promise<string>;
 }
@@ -65,11 +70,16 @@ async function submitAdvance(
   expect(submitted.status, JSON.stringify(submitted.body)).toBe(200);
 }
 
-async function until(fact: () => Promise<boolean>, deadlineMs: number, what: string) {
+async function until(
+  fact: () => Promise<boolean>,
+  deadlineMs: number,
+  what: string,
+  pollMs = 1_000,
+) {
   const deadline = Date.now() + deadlineMs;
   while (!(await fact())) {
     if (Date.now() > deadline) throw new Error(`${what} within ${deadlineMs} ms`);
-    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    await new Promise((resolve) => setTimeout(resolve, pollMs));
   }
 }
 
@@ -195,15 +205,40 @@ export async function duplicateQueueDelivery(
   const original = await records();
   await target.consumed?.();
 
-  expect(
-    await target.request("/v1/runtime/actions", {
-      schemaVersion: 1,
-      ...target.scope,
-      action: "replay-message",
-      messageId,
-    }),
-  ).toEqual({ status: 200, body: { action: "replay-message", messageId, outcome: "replayed" } });
-  await target.settle();
+  const row = `SELECT 1 FROM clockgrove.event_dispatches WHERE dispatch_id='${messageId}' FOR UPDATE`;
+  await target.session(async (sql) => {
+    // The consumer reads the dispatch row FOR UPDATE, so while this transaction holds it the
+    // duplicate's consumption waits on this transaction's ID, where pg_locks shows it.
+    await sql("BEGIN");
+    try {
+      await sql(row);
+      expect(
+        await target.request("/v1/runtime/actions", {
+          schemaVersion: 1,
+          ...target.scope,
+          action: "replay-message",
+          messageId,
+        }),
+      ).toEqual({
+        status: 200,
+        body: { action: "replay-message", messageId, outcome: "replayed" },
+      });
+      await until(
+        async () =>
+          (await sql(
+            `SELECT count(*) FROM pg_locks AS waiter JOIN pg_locks AS holder ON holder.pid = pg_backend_pid() AND holder.locktype = 'transactionid' AND holder.granted WHERE waiter.locktype = 'transactionid' AND NOT waiter.granted AND waiter.transactionid = holder.transactionid`,
+          )) !== "0",
+        target.deadlineMs,
+        `${messageId}'s duplicate was not delivered`,
+        100,
+      );
+    } finally {
+      await sql("COMMIT");
+    }
+    // The waiting consumer holds the row's tuple lock, so this lock is granted only once the
+    // duplicate's transaction has ended.
+    await sql(row);
+  });
   const after = await state();
   expect(after.view.placement.value.journalHead).toBe(journalHead);
   expect(after.consumed).toBe(true);
