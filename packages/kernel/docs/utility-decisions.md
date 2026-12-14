@@ -66,7 +66,7 @@ the same space/frame; otherwise retain the original selection.
 Overrides preserve choice/timing draws and recheck after normal interval plus jitter.
 No added state/schedules/actions.
 
-Comfortable `stay` residents investigate remembered confrontation `residentTo` destinations
+Comfortable `stay` residents investigate confrontation-memory `residentTo` destinations
 (active/non-actor/shelterless/same-frame), returning when displaced; needs/reflexes/repertoire/family-safety
 win. Latest-effective-memory-time/ref ordering; memory-citing traces. Bounded cognition/movement; job/record-free.
 
