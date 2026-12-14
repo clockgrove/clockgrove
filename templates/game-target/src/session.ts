@@ -359,6 +359,7 @@ export async function createSession(
         participant = (await host.snapshot()).state.entities.find(
           (entry) => entry.objectId === actor,
         )!;
+        if (arrived() && participant.movement?.status !== "active") continue;
         if (participant.movement?.status === "active") {
           await step({
             kind: "advance",
