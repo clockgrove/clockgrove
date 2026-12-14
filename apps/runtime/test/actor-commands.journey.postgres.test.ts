@@ -230,6 +230,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
             ),
           ).toBe("1");
         }
+        const promiseCauses: Record<string, string> = {};
         if (choices) {
           for (const text of ["hello\ud800", "hello\udc00"]) {
             expect(
@@ -294,6 +295,11 @@ it.skipIf(!isNativeWorldOwnerChild())(
             "social.promise",
           );
           expect(expiring).toMatchObject({ status: "committed" });
+          Object.assign(promiseCauses, {
+            "social.promise-kept": `${promise!.commandId}:event:0`,
+            "social.promise-broken": `${broken!.commandId}:event:0`,
+            "social.promise-expired": `${expiring!.commandId}:event:0`,
+          });
           expect(
             await propose(
               guide,
@@ -334,10 +340,16 @@ it.skipIf(!isNativeWorldOwnerChild())(
             ),
           ).toBe("8640001000");
           expect(
-            await owner.sql(
-              "SELECT count(*) FROM clockgrove.events e JOIN clockgrove.events source ON source.event_id=e.causation_id WHERE e.event_type IN ('social.promise-kept','social.promise-broken','social.promise-expired') AND source.event_type='social.promised'",
+            JSON.parse(
+              await owner.sql(
+                "SELECT json_agg(json_build_object('type', event_type, 'causationId', causation_id) ORDER BY partition_sequence)::text FROM clockgrove.events WHERE event_type IN ('social.promise-kept','social.promise-broken','social.promise-expired')",
+              ),
             ),
-          ).toBe("3");
+          ).toEqual(
+            ["social.promise-kept", "social.promise-broken", "social.promise-expired"].map(
+              (type) => ({ type, causationId: promiseCauses[type] }),
+            ),
+          );
           const document = decodeCanonicalNode(
             JSON.parse(await owner.sql("SELECT document::text FROM clockgrove.partition_states")),
           ) as { state: { promises?: unknown[]; processes?: { nextAt: bigint | null }[] } };
