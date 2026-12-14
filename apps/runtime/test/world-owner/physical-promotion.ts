@@ -24,11 +24,15 @@ async function promotionFixture(owner: NativeWorldOwner, db: PostgreSqlClient, f
   };
 }
 
-/** A real fork and a separate runtime application connection under the named installed pack. */
+/**
+ * A real fork and a separate runtime application connection under the named installed pack.
+ * `runtime: false` is for journeys that send the native runtime nothing.
+ */
 export function promotionJourney(
   pack: string,
   forkName: string,
   exercise: (fixture: Awaited<ReturnType<typeof promotionFixture>>) => Promise<void>,
+  { runtime = true } = {},
 ) {
   return () =>
     runNativeWorldOwnerJourney(
@@ -37,7 +41,7 @@ export function promotionJourney(
         withClient(owner.fixture.environment, async (db) =>
           exercise(await promotionFixture(owner, db, forkName)),
         ),
-      { modelRoutes: false },
+      { modelRoutes: false, runtime },
     );
 }
 

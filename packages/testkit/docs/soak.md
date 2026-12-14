@@ -10,6 +10,7 @@ learning-enabled reference artifact as the measured daily run, including residen
 Both run the `fixture/reference+soak` overlay: the reference world plus one empty arrival nook per
 scheduled arrival (days 100, 200 and 300, `world-fixture.ts`), because an actor's location must be
 an unoccupied shelter. A nook gives no rain protection, so no resident seeks it before its arrival.
+Each nook is within perception range of food, so its resident eats and keeps choosing routines.
 Each arrival first waits for the host's post-commit rule pass to cover the partition head, since a
 branch forked from a trailing rule baseline is refused.
 Each mode retains its full physical state, actual pack/policy provenance and differing physical paths.

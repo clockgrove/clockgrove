@@ -254,6 +254,7 @@ for (const entry of cases)
           }
         }
       },
+      { runtime: false },
     ),
     60_000,
   );
@@ -369,6 +370,7 @@ it(
       });
       expect(await state(live)).toEqual(before);
     },
+    { runtime: false },
   ),
   60_000,
 );
@@ -448,5 +450,6 @@ it(
         ],
       });
     },
+    { runtime: false },
   ),
 );

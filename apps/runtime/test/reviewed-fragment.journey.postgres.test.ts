@@ -137,5 +137,6 @@ it(
         contentHash: published.artifact.contentHash,
       });
     },
+    { runtime: false },
   ),
 );
