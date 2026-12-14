@@ -103,8 +103,7 @@ caller. It is never stored in a session.
 
 The receipt's optional `audience` holds the kernel resolver's version and the observers who hear it
 (`observerId`, `reason`, `detailLevel`). The runtime calls `resolveAudience` at the read revision
-for a synthetic, unrecorded `sound` event of the speaker in its space and place. No `sound` range
-applies, so the space is the range.
+for a synthetic, unrecorded `sound` event of the speaker, ranging over its space.
 
 | `reason` | Observer |
 | --- | --- |
@@ -113,10 +112,9 @@ applies, so the space is the range.
 | `nearby-peer` | Observers in the speaker's place |
 | `ancestor-space` | Observers in an ancestor place |
 
-Range checks hold only within one frame, so an entity in another frame does not hear. The receipt
-names only entities of the caller's authorized space; a speaker outside it names none. No occlusion
-or access rule applies. A refused resolution names no observer. The speech does not enter observers'
-perception or memory.
+An entity in another frame does not hear. The receipt names only entities of the caller's
+authorized space, none for a speaker outside it or a refused resolution. No occlusion or access rule
+applies. The speech does not enter observers' perception or memory.
 
 ## Storage, limits and retention
 
@@ -158,8 +156,15 @@ A world may enable safety rules (`SAFETY_RULES`,
 | `403 { "error": "safety_claim_missing", "rule": <rule>, "claim": <engine fact> }` (`SafetyRefusal`) | The token lacks a claim the rule needs. `@clockgrove/client` returns `{ refused: "safety_claim_missing", safety: { rule, claim } }`. |
 | `503 safety_rules_invalid` | The world cannot apply its `SAFETY_RULES`. |
 
-Other routes send no free text and are not gated: a player can still read, archive and delete their
-sessions and cancel their turns.
+Other routes send no free text and are not gated.
+
+## Crisis referral
+
+A person's Talk message the engine judges as self-harm intent carries `referral`
+(`ConversationReferral`: `type` `crisis_referral`, `protocol`, `text`, `resource`) in its turn's
+receipt, stream receipt line and transcript. The message is still delivered. `protocol` is the
+world's referral policy version; `text` and `resource` are its configured data, which clients
+render. Actor messages never carry one.
 
 ## Governed outbound boundary
 
@@ -169,12 +174,11 @@ with the turn; exact retries reuse the stored request and receipt.
 
 ## Research service dispositions
 
-An actor reply carries `toolCallsRecorded: true` exactly when its turn recorded a tool call; the
-field is absent otherwise. It is read from the turn record, not the reply text.
+An actor reply carries `toolCallsRecorded: true` only when its turn record holds a tool call.
 
 Optional `serviceOutcome` comes from the turn fiber: `model_unavailable`, `model_steps_exhausted`,
-`cost_budget_exhausted` or `tool_calls_exhausted`. The receipt and reloaded transcript carry the same
-value. Such a reply is a runtime status, not actor speech: clients show it without the actor's
-portrait or voice. The failed run keeps the reason; the turn completes so the next message proceeds.
+`cost_budget_exhausted` or `tool_calls_exhausted`, the same in receipt and transcript. Such a reply
+is a runtime status: clients show it without the actor's portrait or voice. The failed run keeps
+the reason; the turn still completes.
 
 See the [shared grounding contract](answer-grounding.md).
