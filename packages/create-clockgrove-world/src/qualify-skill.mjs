@@ -93,7 +93,11 @@ export function qualificationToolDirectories(inherited = process.env, workspace 
         executable = realpathSync(candidate);
         grant(path.dirname(candidate));
         grant(path.dirname(executable));
-        if (name === "node" && path.basename(path.dirname(executable)) === "bin") {
+        if (
+          name === "node" &&
+          path.basename(executable) === "node" &&
+          path.basename(path.dirname(executable)) === "bin"
+        ) {
           const modules = path.join(path.dirname(path.dirname(executable)), "lib/node_modules");
           try {
             if (statSync(modules).isDirectory()) grant(modules);
