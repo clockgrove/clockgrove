@@ -10,7 +10,7 @@
 
 ## Decision
 
-`scripts/check-membership-in-force.mjs` reads `db/schema` through `libpg-query` 18.3.0 (root dev dependency): PostgreSQL 18's own parser (libpg_query) compiled to WebAssembly. It uses `parseSync` for each file, an SQL function's body and each SQL text inside a PL/pgSQL body, and `parsePlPgSQLSync` for PL/pgSQL bodies. The check walks the parse trees rather than the text, so comments and string contents never count as code. Anything the parser refuses fails the check: a file, or a body that mentions `world_memberships`.
+`scripts/check-membership-in-force.mjs` reads `db/schema` through `libpg-query` 18.3.0 (root dev dependency): PostgreSQL 18's own parser (libpg_query) compiled to WebAssembly. It uses `parseSync` for each file, every SQL function's body and each SQL text inside a PL/pgSQL body, `parsePlPgSQLSync` for every PL/pgSQL body, and `scanSync` to split a PL/pgSQL assignment. The check walks the parse trees rather than the text, so comments and string contents never count as code, and an escaped name counts as the name. Anything the parser refuses fails the check: a file, or any function body.
 
 ## What we looked at
 
@@ -26,4 +26,4 @@
 
 ## Consequences
 
-The check depends on the parser's PostgreSQL major version matching the database's (18). Moving PostgreSQL to a new major version moves `libpg-query` to the same major in the same change. `parsePlPgSQLSync` resolves variable names as PostgreSQL's compiler does, so a body it cannot compile is refused only when it mentions `world_memberships`. One such body exists today (`write_cognitive_embedding`), and it does not mention the table.
+The check depends on the parser's PostgreSQL major version matching the database's (18). Moving PostgreSQL to a new major version moves `libpg-query` to the same major in the same change. `parsePlPgSQLSync` resolves variable names as PostgreSQL's compiler does, without the catalog, so it cannot compile a body that assigns to a field of a `%ROWTYPE` variable. The check lists such bodies by signature (`UNPARSED`); a listed body still fails if it names the table, escapes a name or runs a query string, and an entry whose body compiles is stale. One such body exists today (`write_cognitive_embedding(jsonb)`).
