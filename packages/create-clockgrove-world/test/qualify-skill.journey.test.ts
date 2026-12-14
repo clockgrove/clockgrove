@@ -1,7 +1,18 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { expect, it, onTestFinished } from "vitest";
 import { gitEnvironment } from "../src/git.mjs";
 import {
@@ -97,8 +108,42 @@ it("installed tool argument arrays have exact harness grants and evidence reject
   }
 });
 
+it("qualification fixture accepts TMPDIR beneath a symlinked parent", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "cgqt-"));
+  try {
+    const temporary = path.join(root, "temporary");
+    const alias = path.join(root, "alias");
+    await mkdir(temporary);
+    await symlink(temporary, alias);
+    const result = spawnSync(
+      process.execPath,
+      [
+        path.join(
+          path.dirname(fileURLToPath(import.meta.resolve("vitest/package.json"))),
+          "vitest.mjs",
+        ),
+        "run",
+        "--config",
+        "vitest.config.ts",
+        path.relative(path.resolve(import.meta.dirname, ".."), import.meta.filename),
+        "--testNamePattern",
+        "^long evidence paths keep socket temp paths short and host tools visible in Claude$",
+      ],
+      {
+        cwd: path.resolve(import.meta.dirname, ".."),
+        env: { ...process.env, TMPDIR: alias },
+        encoding: "utf8",
+      },
+    );
+    expect(result.error).toBeUndefined();
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 it("long evidence paths keep socket temp paths short and host tools visible in Claude", async () => {
-  const root = await mkdtemp(path.join(tmpdir(), "cgq-"));
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), "cgq-")));
   try {
     const evidenceDirectory = path.join(root, "evidence-".repeat(15));
     const workspace = path.join(evidenceDirectory, "workspace");
@@ -113,8 +158,9 @@ it("long evidence paths keep socket temp paths short and host tools visible in C
     );
     expect(evidenceDirectory.length).toBeGreaterThan(100);
     onTestFinished(() => rm(environment.TMPDIR!, { recursive: true, force: true }));
-    expect(environment.TMPDIR!.startsWith(path.join(tmpdir(), "cgq-"))).toBe(true);
-    expect(path.relative(evidenceDirectory, environment.TMPDIR!).split(path.sep)[0]).toBe("..");
+    const canonicalTemp = await realpath(environment.TMPDIR!);
+    expect(canonicalTemp.startsWith(path.join(await realpath(tmpdir()), "cgq-"))).toBe(true);
+    expect(path.relative(evidenceDirectory, canonicalTemp).split(path.sep)[0]).toBe("..");
     const socket = path.join(environment.TMPDIR!, "bridge.sock");
     // sun_path payload limits from the owner’s 2026-12-14 qualification decision.
     expect(Buffer.byteLength(socket, "utf8")).toBeLessThanOrEqual(

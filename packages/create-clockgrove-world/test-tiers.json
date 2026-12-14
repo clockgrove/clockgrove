@@ -43,5 +43,10 @@
     "tier": 0,
     "claim": "Second free scaffold tolerates a developer-enabled optional search pack installed only in a previous world",
     "seconds": 20
+  },
+  "test/runner.journey.test.ts": {
+    "tier": 0,
+    "claim": "Real package runner accepts caller worker limits and executes only the selected journey",
+    "seconds": 20
   }
 }
