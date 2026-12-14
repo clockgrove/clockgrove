@@ -121,7 +121,7 @@ export async function resumeAuthoringWorkflow(
   store: PostgreSqlAuthoringWorkflowStore,
   authorization: RuntimeAuthorizationContext,
   key: AuthoringWorkflowKey,
-  now: bigint,
+  clock: bigint | (() => bigint),
   effects?:
     | AuthoringWorkflowEffects
     | ((
@@ -136,6 +136,8 @@ export async function resumeAuthoringWorkflow(
     return resolvedEffects ?? (effects as AuthoringWorkflowEffects);
   };
   return store.withWorkflowLock(authorization, key, async (scoped, record) => {
+    // A queued invocation must sample time after earlier steps have committed.
+    const now = typeof clock === "function" ? clock() : clock;
     let current = record.snapshot;
     if (
       isAuthoringWorkflowTerminal(current.state) ||

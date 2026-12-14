@@ -140,7 +140,7 @@ export async function runNativeAuthoringWorkflow(
       ports.client,
       authorization,
       key,
-      ports.now(),
+      ports.now,
       ports.membership,
       ports.compiler,
       ports.stopAtPreviewReady,
@@ -282,7 +282,7 @@ export async function resumeNativeAuthoringWorkflow(
   client: PostgreSqlClient,
   authorization: RuntimeAuthorizationContext,
   key: AuthoringWorkflowKey,
-  now: bigint,
+  now: bigint | (() => bigint),
   membership: WorldAuthorizationPort,
   compiler?: AuthoringCompilerPorts,
   stopAtPreviewReady = false,
@@ -311,7 +311,8 @@ export async function resumeNativeAuthoringWorkflow(
       (event) => (event as { type?: string }).type === "cancel",
     );
     const expires =
-      record.snapshot.waitExpiresAt !== undefined && now >= record.snapshot.waitExpiresAt;
+      record.snapshot.waitExpiresAt !== undefined &&
+      (typeof now === "function" ? now() : now) >= record.snapshot.waitExpiresAt;
     if (!cancellation && !expires && record.snapshot.state !== "promoting")
       throw new AuthorizationRefusedError("current authoring membership required");
   }

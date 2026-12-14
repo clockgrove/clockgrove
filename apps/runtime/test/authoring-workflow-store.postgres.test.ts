@@ -528,10 +528,10 @@ it("samples a runtime step clock after the workflow lock while refusing stale ex
   };
   let wall = 50n;
   let samples = 0;
-  const pending = resumeAuthoringWorkflow(other, auth, key, (() => {
+  const pending = resumeAuthoringWorkflow(other, auth, key, () => {
     samples++;
     return wall;
-  }) as never);
+  });
   try {
     await expect
       .poll(() =>
