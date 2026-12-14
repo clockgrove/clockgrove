@@ -361,7 +361,7 @@ export async function publishWorld({ directory, github, token }, services = {}) 
       const save = async () => {
         await writeFile(
           `${receipt}.tmp`,
-          `${JSON.stringify({ repositories: ledgers }, null, 2)}\n`,
+          `${JSON.stringify({ destination: { id: repository.id, fullName: repository.fullName }, repositories: ledgers }, null, 2)}\n`,
         );
         await rename(`${receipt}.tmp`, receipt);
       };
