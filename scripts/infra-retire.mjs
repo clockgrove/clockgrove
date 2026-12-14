@@ -9,7 +9,7 @@
 //
 //   1. refuses while a Guarded release run is queued, waiting or running, or the state is locked;
 //   2. records the newest state backup key;
-//   3. deletes the commit's Worker (`wrangler delete`) and any of its Workflows left;
+//   3. deletes the commit's Worker (Cloudflare's API) and any of its Workflows left;
 //   4. empties the commit's three buckets and applies a reviewed `tofu plan -destroy` made in a copy
 //      of the commit's infra/, given the world's environment at that commit, with the
 //      `prevent_destroy` lines removed;
@@ -21,7 +21,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { tofuDiagnostics, tofuLimits, wranglerDiagnostics } from "./ci/deploy.mjs";
+import { tofuDiagnostics, tofuLimits } from "./ci/deploy.mjs";
 import {
   deployScope,
   hostedTofuEnv,
@@ -235,18 +235,7 @@ async function step(run, label, executable, args, options) {
     ...options,
   });
   if (result.status !== 0 || result.timedOut) {
-    const why =
-      executable === "tofu"
-        ? tofuDiagnostics(result.stdout)
-        : path.basename(executable) === "wrangler"
-          ? [
-              result.error?.code ?? (result.signal ? `signal ${result.signal}` : ""),
-              result.status != null ? `exit ${result.status}` : "",
-              wranglerDiagnostics(`${result.stdout ?? ""}\n${result.stderr ?? ""}`) || "no output",
-            ]
-              .filter(Boolean)
-              .join(", ")
-          : "";
+    const why = executable === "tofu" ? tofuDiagnostics(result.stdout) : "";
     assert.fail(
       `${label} ${result.timedOut ? "stopped at its time limit" : "failed"}${why ? `; ${why}` : ""}; other output withheld${executable === "tofu" ? "; the state lock may be held (pnpm infra:state lock)" : ""}`,
     );
@@ -315,7 +304,6 @@ export async function retire(target, commit, options = {}) {
     };
     const oldConfig = await read(`${prefix}${files.config}`);
     const old = parseJsonFile(oldConfig, `${commit}:${prefix}${files.config}`);
-    const wranglerFile = path.join(temporary, `${prefix}${files.wrangler}`);
     const wrangler = parseJsonFile(
       await read(`${prefix}${files.wrangler}`),
       `${commit}:${prefix}${files.wrangler}`,
@@ -472,20 +460,14 @@ export async function retire(target, commit, options = {}) {
         await cloudflare.delete(`${account}/queues/${queueId}/consumers/${consumerId}`);
         log(`removed ${wrangler.name} from the consumers of Queue ${queue}`);
       }
-      if (workerExists)
-        await step(
-          run,
-          `Wrangler delete ${wrangler.name}`,
-          path.join(root, "node_modules/.bin/wrangler"),
-          ["delete", "--config", wranglerFile, "--force"],
-          {
-            cwd: temporary,
-            env: {
-              ...env,
-              CLOUDFLARE_ACCOUNT_ID: config.safeIds.cloudflareAccountId,
-            },
-          },
+      // Cloudflare's own delete, with the token the other steps use: `wrangler delete` asks
+      // for more than the environment's token grants (code 10000) before it deletes anything.
+      if (workerExists) {
+        await cloudflare.delete(
+          `${account}/workers/scripts/${encodeURIComponent(wrangler.name)}?force=true`,
         );
+        log(`deleted Worker ${wrangler.name}`);
+      }
       for (const { name } of await cloudflare.list(`${account}/workflows`))
         if (workflowNames.has(name)) {
           await cloudflare.delete(`${account}/workflows/${encodeURIComponent(name)}`);

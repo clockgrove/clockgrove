@@ -107,6 +107,12 @@ it("death retains private provenance while policy controls historical participan
         ...provisioned.authorization,
         privacyCeiling: decodePrivacyCeiling({ version: 1, allowedCategories: ["conversation"] }),
       };
+      // The participant reads the actor only while it is a member of the session's space (issue 1236).
+      await sql(`INSERT INTO clockgrove.world_memberships
+        (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
+        VALUES ('${tenantId}','${worldId}','${timelineId}','${spaceId}','${participant.principalId}',
+        'memory-member','memory-persona','{}',ARRAY['runtime:world-author','runtime:world-inspect','runtime:world-command'],
+        '${JSON.stringify(system.privacyCeiling)}',statement_timestamp())`);
       await sql(`INSERT INTO clockgrove.conversation_participants (tenant_id,session_id,principal_id,persona_id)
         VALUES ('${tenantId}','memory-session','principal-death-memory','memory-persona');
         INSERT INTO clockgrove.conversation_sessions (tenant_id,session_id,world_id,timeline_id,partition_id,space_id,actor_id,voice_mode)
@@ -141,11 +147,6 @@ it("death retains private provenance while policy controls historical participan
         correlationId: "memory-fork",
         requestId: "memory-fork",
       });
-      await sql(`INSERT INTO clockgrove.world_memberships
-        (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
-        VALUES ('${tenantId}','${worldId}','${timelineId}','${spaceId}','${participant.principalId}',
-        'memory-member','memory-persona','{}',ARRAY['runtime:world-author','runtime:world-inspect','runtime:world-command'],
-        '${JSON.stringify(system.privacyCeiling)}',statement_timestamp())`);
       const fork = await withClient(fixture.environment, (client) =>
         new PostgreSqlTimelineForks(client, {
           artifacts: new PostgreSqlArtifactStore(client),
