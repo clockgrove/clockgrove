@@ -799,11 +799,7 @@ export function scoreUtility(
     !(state.confrontations ?? []).some(
       (progress) =>
         (progress.phase === "tell" || progress.phase === "opening") &&
-        policy.confrontations?.some(
-          (declaration) =>
-            declaration.id === progress.id &&
-            (declaration.residentId === actor.objectId || declaration.playerId === actor.objectId),
-        ),
+        (progress.residentId === actor.objectId || progress.playerId === actor.objectId),
     )
   ) {
     const destinations = (state.confrontationMemories ?? [])

@@ -9,6 +9,7 @@ import {
   type WorldBehaviorPolicy,
   type WorldEvent,
 } from "@clockgrove/domain";
+import { scoreUtility } from "@clockgrove/kernel";
 import { buildWorldPack, decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 import { parse } from "yaml";
@@ -455,4 +456,56 @@ it("refuses generated travel that moves a resident other than the capability hol
     status: "accepted",
   });
   expect(run.replay.matches).toBe(true);
+});
+
+it("does not look up encounter declarations when scoring an unrelated actor", async () => {
+  const lookups = [];
+  for (const count of [1, 8]) {
+    const source = await briefPack({
+      ...brief,
+      actors: Array.from({ length: count + 1 }, (_, i) => ({
+        ...brief.actors[0]!,
+        id: `resident-${i}`,
+      })),
+      confrontations: Array.from({ length: count }, (_, i) => ({
+        ...brief.confrontations![0]!,
+        id: `challenge-${i}`,
+        resident: `resident-${i}`,
+      })),
+    });
+    const preview = await previewSeedProjection(source, ports);
+    if (!preview.ok) throw new Error(JSON.stringify(preview.error));
+    source.manifest.expectedSeedProjectionHash = preview.value.actual;
+    const built = await buildWorldPack(source, createSimulatorPackPorts(ports));
+    if (!built.ok) throw new Error(JSON.stringify(built.error));
+    const seeded = await seedGenesis({ artifact: built.value.artifact, source }, ports);
+    if (!seeded.ok) throw new Error(JSON.stringify(seeded.error));
+    const state = seeded.value.bundle.state;
+    const behavior = source.manifest.policies.find((entry) => entry.id === "brief.behavior")!;
+    const { policy } = decodeResource(source.resources[behavior.path]!, behavior.path) as {
+      policy: WorldBehaviorPolicy;
+    };
+    let reads = 0;
+    const declarations = policy.confrontations!.map((declaration) => ({
+      ...declaration,
+      get id() {
+        reads++;
+        return declaration.id;
+      },
+    }));
+    const actor = state.entities.find((entry) => entry.objectId === `brief.actor-${count + 1}`)!;
+    const result = scoreUtility(
+      {
+        ...state,
+        confrontations: state.confrontations!.map((entry) => ({ ...entry, phase: "tell" })),
+      },
+      actor,
+      state.simulationTime,
+      { ...policy, confrontations: declarations },
+      "unrelated-decision",
+    );
+    expect(result.trace.selectedAction).toEqual({ kind: "stay" });
+    lookups.push(reads);
+  }
+  expect(lookups).toEqual([0, 0]);
 });
