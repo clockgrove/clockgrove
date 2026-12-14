@@ -97,6 +97,9 @@ Focused suites rerun files the canonical commands already run:
 | `pnpm run qualify:wave3:load-curves [<dir>]` | `wave3-load-curves.json`: the §19 load fixture alone, with a 10-minute wall-time bound ([runtime.md](runtime.md#runtime-budgets-and-load-curves)). |
 | `pnpm run qualify:wave3 [--qualification <dir>] [--load-curves <dir>] [--out <dir>]` | `wave3-evidence-manifest.json`; exit items: `scripts/ci/wave3-exit-checklist.json`. |
 | `pnpm run qualify:wave5 [--out <dir>]` | `wave5-manifest.json`, default `.qualification/wave5-<ms>/`. Runs the suites in `scripts/ci/qualify-wave5-scenarios.json` and `test:db` on the fixture world with every live model switch and provider key cleared. |
+| `pnpm qualify:wave8:local [--out <dir>]` | Local equivalent of `pnpm qualify:wave8:staging`. Run on a clean candidate with a fresh output directory. Nightly Qualification archives `wave8-manifest.json` in `wave8-local-evidence`. Hosted checks remain pending on #951. |
+
+The downstream demo repository, `clockgrove/raccoon-world`, owns `test:visual`, `test:e2e:demo` and `test:world-pack:green-lake`. Pin the Clockgrove commit recorded in the archived platform manifest when qualifying the demo.
 
 Each manifest gives every exit item one disposition; validation recomputes each and refuses any claiming more than its evidence.
 
@@ -105,7 +108,7 @@ Each manifest gives every exit item one disposition; validation recomputes each 
 | Workflow | When | What |
 | --- | --- | --- |
 | Quality (`.github/workflows/quality.yml`, required check `quality`) | PRs, main pushes; dispatch [cuts a candidate](release.md#release-candidates) | Shares `checks`, `tests`, `runtime`, `database` run `node scripts/ci/change-checks.mjs run <share> <base>`. A candidate swaps `runtime` for `build`, recording receipts (`node scripts/bootstrap.mjs <dir> --only <names>`) into an evidence manifest. `quality` requires every share. |
-| Qualification (`.github/workflows/qualification.yml`) | Daily 03:17 UTC and dispatch (`only`: one job, partial); never required | Canonical commands, distributed long-run suites, `qualify:wave0`, Wave 1 long runs, Wave 3 load curves and advisory scan. Evidence retained 90 days. |
+| Qualification (`.github/workflows/qualification.yml`) | Daily 03:17 UTC and dispatch (`only`: one job, partial); never required | Canonical commands, distributed long-run suites, `qualify:wave0`, Wave 1 long runs, Wave 3 load curves, Wave 8 local qualification and advisory scan. Evidence retained 90 days. |
 | REUSE (`.github/workflows/reuse.yml`) | PRs, merge queue, main | `reuse lint`. |
 
 - Quality runs only a change's related `test:runtime` files; `runtime.yml` runs all post-merge. Main's push skips `runtime` and `database` for a queue-passed commit and base.
