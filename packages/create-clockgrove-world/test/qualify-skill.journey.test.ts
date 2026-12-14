@@ -1,14 +1,16 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, onTestFinished } from "vitest";
 import { gitEnvironment } from "../src/git.mjs";
 import {
   assertSession,
   harnessCommand,
   qualificationCandidate,
   qualificationEnvironment,
+  qualificationToolDirectories,
   qualify,
 } from "../src/qualify-skill.mjs";
 
@@ -80,6 +82,58 @@ it("installed tool argument arrays have exact harness grants and evidence reject
     expect(rejected.status).toBe(1);
     expect(rejected.stderr).toContain("Unknown option '--tarball'");
   } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+
+it("long evidence paths keep socket temp paths short and host tools visible in Claude", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "cgq-"));
+  const server = createServer();
+  try {
+    const workspace = path.join(root, "evidence-".repeat(15), "workspace");
+    const environment = await qualificationEnvironment(process.env, {
+      workspace,
+      tools: path.join(workspace, "tools"),
+    });
+    expect(workspace.length).toBeGreaterThan(100);
+    onTestFinished(() => rm(environment.TMPDIR!, { recursive: true, force: true }));
+    expect(environment.TMPDIR!.startsWith(path.join(tmpdir(), "cgq-"))).toBe(true);
+    expect(environment.TMPDIR).not.toContain(workspace);
+    const socket = path.join(environment.TMPDIR!, "bridge.sock");
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(socket, resolve);
+    });
+    const bin = path.join(root, "bin");
+    const resolved = path.join(root, "resolved");
+    await mkdir(bin);
+    const expected = [bin];
+    for (const name of ["git", "git-lfs", "node"]) {
+      const directory = path.join(resolved, name);
+      await mkdir(directory, { recursive: true });
+      const executable = path.join(directory, name);
+      await writeFile(executable, "#!/bin/sh\nexit 0\n");
+      await chmod(executable, 0o755);
+      await symlink(executable, path.join(bin, name));
+      expected.push(directory);
+    }
+    const toolDirectories = qualificationToolDirectories({ PATH: bin });
+    expect(toolDirectories).toEqual(expected);
+    const args = harnessCommand("claude", {
+      prompt: "Fixture",
+      workspace,
+      plugin: path.join(workspace, "plugin"),
+      response: path.join(workspace, "response"),
+      toolDirectories,
+    });
+    const settings = JSON.parse(args[args.indexOf("--settings") + 1]!);
+    expect(settings.sandbox.filesystem.allowRead.slice(0, expected.length)).toEqual(expected);
+    expect(() => qualificationToolDirectories({ PATH: path.join(root, "missing") })).toThrow(
+      "git is required on the host PATH",
+    );
+  } finally {
+    if (server.listening) await new Promise<void>((resolve) => server.close(() => resolve()));
     await rm(root, { recursive: true, force: true });
   }
 });
@@ -177,7 +231,7 @@ it("qualification binds packed inputs and fixtures to one clean committed candid
 });
 
 // Synthetic recorded-output stand-ins prove the driver's assertions, never live model behavior.
-it("qualification driver rejects early offers and validates separate recorded trigger replies", () => {
+it("qualification driver rejects early offers and validates separate recorded trigger replies", async () => {
   const record = (notes: number, art: number) => ({
     format: "make-a-world/1",
     session: 1,
@@ -301,7 +355,7 @@ it("qualification driver rejects early offers and validates separate recorded tr
   expect(claude).toContain("--plugin-dir");
   expect(harnessCommand("copilot", options)).toContain("--sandbox");
   const credential = ["synthetic", "credential"].join("-");
-  const environment = qualificationEnvironment(
+  const environment = await qualificationEnvironment(
     {
       HOME: "/home/operator",
       PATH: "/bin",
@@ -315,12 +369,13 @@ it("qualification driver rejects early offers and validates separate recorded tr
     },
     { workspace: "/world", tools: "/tools" },
   );
+  onTestFinished(() => rm(environment.TMPDIR!, { recursive: true, force: true }));
   expect(environment).toEqual({
     HOME: "/home/operator",
     PATH: "/tools/node_modules/.bin:/bin",
     CODEX_HOME: "/home/operator/.codex",
     PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH: "/usr/bin/chromium",
-    TMPDIR: "/world/.qualification-temp",
+    TMPDIR: environment.TMPDIR,
     npm_config_cache: "/world/.qualification-npm",
     ASSETGROVE_CONFIG: "/world/.qualification-assetgrove/settings.json",
   });

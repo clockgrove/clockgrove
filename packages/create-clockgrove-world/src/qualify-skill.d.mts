@@ -35,6 +35,7 @@ export function harnessCommand(
     picture?: string;
     response: string;
     commands?: Record<string, string[]>;
+    toolDirectories?: string[];
   },
 ): string[];
 
@@ -46,6 +47,10 @@ export function qualify(options: {
 export function qualificationEnvironment(
   inherited: Record<string, string | undefined>,
   options: { workspace: string; tools: string },
-): Record<string, string>;
+): Promise<Record<string, string>>;
 
 export function qualificationCandidate(source: string, expected?: string): string;
+
+export function qualificationToolDirectories(
+  inherited?: Record<string, string | undefined>,
+): string[];

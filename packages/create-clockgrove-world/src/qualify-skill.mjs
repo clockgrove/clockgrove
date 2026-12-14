@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { copyFile, lstat, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { accessSync, constants, realpathSync } from "node:fs";
+import { copyFile, lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -42,7 +44,28 @@ export function qualificationCandidate(source, expected) {
   return candidate;
 }
 
-export function qualificationEnvironment(inherited, { workspace, tools }) {
+export function qualificationToolDirectories(inherited = process.env) {
+  const directories = new Set();
+  for (const name of ["git", "git-lfs", "node"]) {
+    let executable;
+    for (const directory of (inherited.PATH ?? "").split(path.delimiter)) {
+      const candidate = path.resolve(directory, name);
+      try {
+        accessSync(candidate, constants.X_OK);
+        executable = realpathSync(candidate);
+        directories.add(path.dirname(candidate));
+        directories.add(path.dirname(executable));
+        break;
+      } catch (error) {
+        if (!["ENOENT", "ENOTDIR", "EACCES"].includes(error.code)) throw error;
+      }
+    }
+    assert(executable, `${name} is required on the host PATH for qualification`);
+  }
+  return [...directories];
+}
+
+export async function qualificationEnvironment(inherited, { workspace, tools }) {
   const retained = [
     "HOME",
     "PATH",
@@ -62,7 +85,7 @@ export function qualificationEnvironment(inherited, { workspace, tools }) {
   return {
     ...environment,
     PATH: `${path.join(tools, "node_modules/.bin")}${path.delimiter}${inherited.PATH ?? ""}`,
-    TMPDIR: path.join(workspace, ".qualification-temp"),
+    TMPDIR: await mkdtemp(path.join(tmpdir(), "cgq-")),
     npm_config_cache: path.join(workspace, ".qualification-npm"),
     ASSETGROVE_CONFIG: path.join(workspace, ".qualification-assetgrove/settings.json"),
   };
@@ -70,7 +93,7 @@ export function qualificationEnvironment(inherited, { workspace, tools }) {
 
 export function harnessCommand(
   harness,
-  { prompt, workspace, plugin, picture, response, commands = {} },
+  { prompt, workspace, plugin, picture, response, commands = {}, toolDirectories },
 ) {
   const installed = Object.values(commands).map((argv) => {
     assert.equal(argv.length, 1, "installed tools must name one executable command");
@@ -109,6 +132,7 @@ export function harnessCommand(
           excludedCommands: [],
           filesystem: {
             allowRead: [
+              ...(toolDirectories ?? qualificationToolDirectories()),
               process.env.PLAYWRIGHT_BROWSERS_PATH ??
                 path.join(process.env.HOME ?? "", ".cache/ms-playwright"),
               ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
@@ -335,25 +359,12 @@ export async function qualify({ harness, output }) {
   const tools = path.join(workspace, ".qualification-tools");
   await mkdir(workspace);
   await mkdir(path.join(workspace, "input"));
-  await mkdir(path.join(workspace, ".qualification-temp"));
-  const environment = qualificationEnvironment(process.env, { workspace, tools });
-  await mkdir(path.dirname(environment.ASSETGROVE_CONFIG), { recursive: true });
-  await writeFile(
-    environment.ASSETGROVE_CONFIG,
-    `${JSON.stringify({
-      format: "assetgrove-settings/2",
-      stateDir: path.join(workspace, ".qualification-assetgrove-state"),
-    })}\n`,
-  );
+  const environment = await qualificationEnvironment(process.env, { workspace, tools });
   const command = (args, cwd, name) => run(args, cwd, environment, destination, name, deadline);
-  assert.equal(
-    (await command(["git", "rev-parse", "HEAD"], repository, "candidate")).trim(),
-    candidate,
-    "qualification candidate revision changed",
-  );
   const manifest = {
     harness,
     candidate,
+    temporaryDirectory: environment.TMPDIR,
     status: "running",
     imageSupported: null,
     imageEvidence:
@@ -361,6 +372,20 @@ export async function qualify({ harness, output }) {
     operatorReviewRequired: true,
   };
   try {
+    const toolDirectories = qualificationToolDirectories();
+    await mkdir(path.dirname(environment.ASSETGROVE_CONFIG), { recursive: true });
+    await writeFile(
+      environment.ASSETGROVE_CONFIG,
+      `${JSON.stringify({
+        format: "assetgrove-settings/2",
+        stateDir: path.join(workspace, ".qualification-assetgrove-state"),
+      })}\n`,
+    );
+    assert.equal(
+      (await command(["git", "rev-parse", "HEAD"], repository, "candidate")).trim(),
+      candidate,
+      "qualification candidate revision changed",
+    );
     const tarball = (
       await command(
         [
@@ -430,6 +455,7 @@ export async function qualify({ harness, output }) {
         picture: turn === "create" ? path.join(workspace, "input/skill-picture.png") : undefined,
         response,
         commands: installation.commands,
+        toolDirectories,
       });
       const stdout = await command(args, workspace, turn);
       responses[turn] = harness === "codex" ? await readFile(response, "utf8") : stdout;
@@ -460,10 +486,14 @@ export async function qualify({ harness, output }) {
     Object.assign(manifest, { status: "failed", error: error.message });
     throw error;
   } finally {
-    await writeFile(
-      path.join(destination, "qualification.json"),
-      `${JSON.stringify(manifest, null, 2)}\n`,
-    );
+    try {
+      await writeFile(
+        path.join(destination, "qualification.json"),
+        `${JSON.stringify(manifest, null, 2)}\n`,
+      );
+    } finally {
+      await rm(environment.TMPDIR, { recursive: true, force: true });
+    }
   }
   console.log(JSON.stringify(manifest));
 }
