@@ -172,7 +172,7 @@ const FORMS = {
   CreateTrigStmt:
     "trigname relation funcname row events timing transitionRels columns whenClause isconstraint deferrable initdeferred",
   DefElem:
-    "defname{language|as|volatility|security|set|parallel|strict|security_invoker|sequence_name|start|increment|minvalue|maxvalue|cache} arg defaction{DEFELEM_UNSPEC} location arg_location",
+    "defname{language|as|volatility|security|set|parallel|strict|security_invoker|rows|sequence_name|start|increment|minvalue|maxvalue|cache} arg defaction{DEFELEM_UNSPEC} location arg_location",
   DeleteStmt: "relation whereClause withClause",
   DoStmt: "args",
   Float: "fval",
