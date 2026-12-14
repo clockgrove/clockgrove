@@ -5,29 +5,29 @@ sessions. There is no external messaging provider.
 
 ## Implemented surface
 
-The [developer CLI](../runbooks/runtime.md#developer-conversation-cli) calls authenticated
-[conversation routes](conversations.md). The server resolves the bearer, checks membership and
-grants, and routes Talk to the session's owner. Callers cannot assert principals or create actors.
+The [CLI](../runbooks/runtime.md#developer-conversation-cli) calls authenticated
+[conversation routes](conversations.md). The server resolves bearers, checks membership and
+grants, and routes Talk to its session owner. Callers cannot assert principals or create actors.
 
 `talk` (private session) and `say` (public speech) are explicit; neither falls back to the other.
 Each channel thread has its own session and transcript.
 
 ## Inbound envelope
 
-The server normalizes each accepted Talk or Say into `InboundEnvelope`
+Accepted Talk and Say become `InboundEnvelope`
 (`packages/contracts/src/channels.ts`):
 
 | Field | Source and meaning |
 | --- | --- |
 | `sourceIdentityAssertion` | The verified bearer session's external identity link; never the token. |
-| `resolvedPrincipal` | The principal from the identity mapping. |
+| `resolvedPrincipal` | Mapped principal. |
 | `scope`, `actorId` | Authorized tenant/world/timeline/space and the addressed actor. Talk takes the actor from its session. |
-| `participants` | The session participant set for Talk; the authenticated principal and persona for Say. |
+| `participants` | Talk participants; authenticated principal and persona for Say. |
 | `channel`, `threadId` | `browser`, `cli` or `fake`, with a thread binding for private sessions. |
 | `action`, `privacyPolicy` | `talk`/`conversation` or `say`/`public_scene`; never inferred from text. |
 | `contentParts`, `mediaReferences` | Talk text references the encrypted input artifact; Say carries its ephemeral text. Media must be empty. |
 | `replyMetadata` | Optional same-session message reference for Talk, else null. |
-| `authorityMode`, `idempotencyKey` | Member authority and the caller's message ID. |
+| `authorityMode`, `idempotencyKey` | Member authority and caller message ID. |
 
 Invalid credentials and unmapped identities are refused before ingress.
 Optional `ingress.sourceIdentityAssertion` is

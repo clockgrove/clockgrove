@@ -51,7 +51,7 @@ it("delivers a canonical proactive reply once with snapshotted intent, consent a
         prepare: async (fixture) => {
           await truthOf(
             fixture,
-          )(`UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-observe'),
+          )(`UPDATE clockgrove.world_memberships SET grants=grants || ARRAY['runtime:world-observe','runtime:world-inspect'],
         privacy_ceiling='{"version":1,"allowedCategories":["public_scene","conversation","operator_evidence"]}'`);
         },
       });
