@@ -25,11 +25,13 @@ export interface KeyEncryptionKeys {
   unwrap(kekId: string, wrapped: Uint8Array, aad: Uint8Array): Promise<WebCryptoKey>;
   /**
    * Re-wraps a stored data key from one KEK to another without exposing it to the caller, for KEK
-   * rotation. The keyring builds both AADs from `binding`, so the key cannot be re-bound to another
-   * scope or version. Throws as `unwrap` does; the result is a fresh 61-byte stored form.
+   * rotation. Both AADs come from `binding` with only the KEK differing: an artifact data key's
+   * are built by the keyring, so it cannot be re-bound to another scope or version; another key's
+   * (a moderation case key) by its `aad`. Throws as `unwrap` does; the result is a fresh 61-byte
+   * stored form.
    */
   rewrap(
-    binding: DataKeyBinding,
+    binding: DataKeyBinding | BoundDataKey,
     fromKekId: string,
     wrapped: Uint8Array,
     toKekId: string,
@@ -42,6 +44,11 @@ export interface DataKeyBinding {
   readonly worldId: WorldId;
   readonly privacyClass: EncryptedPrivacyClass;
   readonly keyVersion: number;
+}
+
+/** A data key that is not an artifact data key, bound to the AAD its owner builds for each KEK. */
+export interface BoundDataKey {
+  readonly aad: (kekId: string) => Uint8Array;
 }
 
 /** The named KEK is not in the keyring. Callers fail closed: nothing is read or written. */

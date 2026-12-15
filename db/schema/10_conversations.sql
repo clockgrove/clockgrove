@@ -1675,7 +1675,13 @@ CREATE TABLE clockgrove.moderation_cases (
     opened_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
     -- Set when a child sexual exploitation suspension marks the case for the operator's legal report.
     legal_report_at timestamp with time zone,
+    -- Issue 270 Part 5: a case closes when the operator dismisses it or the retention sweep expires
+    -- it; its evidence is shredded then (or once a legal hold ends), and the contentless row stays.
+    closed_at timestamp with time zone,
+    closed_reason text,
+    evidence_shredded_at timestamp with time zone,
     CONSTRAINT moderation_cases_pkey PRIMARY KEY (tenant_id, case_id),
+    CONSTRAINT moderation_cases_closed_reason_check CHECK (((closed_reason IS NULL) OR ((state = 'closed'::text) AND (closed_reason = ANY (ARRAY['dismissed'::text, 'expired'::text]))))),
     CONSTRAINT moderation_cases_kind_check CHECK ((kind = ANY (ARRAY['child_sexual_exploitation'::text, 'real_world_threat'::text, 'self_harm_intent'::text, 'injection_probing'::text, 'provider_block'::text]))),
     CONSTRAINT moderation_cases_state_check CHECK ((state = ANY (ARRAY['open'::text, 'closed'::text]))),
     CONSTRAINT moderation_cases_source_check CHECK ((source = ANY (ARRAY['judgement'::text, 'provider_block'::text]))),
@@ -1689,6 +1695,10 @@ ALTER TABLE clockgrove.moderation_cases ENABLE ROW LEVEL SECURITY;
 
 CREATE UNIQUE INDEX moderation_cases_one_open ON clockgrove.moderation_cases USING btree (tenant_id, world_id, principal_id, kind) WHERE (state = 'open'::text);
 CREATE INDEX moderation_shadow_principal ON clockgrove.moderation_shadow USING btree (tenant_id, world_id, principal_id);
+-- Serve the retention sweep: cases still holding evidence by age, and a principal's cases.
+CREATE INDEX moderation_cases_unshredded ON clockgrove.moderation_cases USING btree (opened_at) WHERE (evidence_shredded_at IS NULL);
+CREATE INDEX moderation_cases_principal ON clockgrove.moderation_cases USING btree (tenant_id, world_id, principal_id);
+CREATE INDEX moderation_cases_turn ON clockgrove.moderation_cases USING btree (tenant_id, session_id, message_id);
 
 -- A world's cases are read under operator evidence only by a principal whose membership in force
 -- in that world admits operator evidence: authority for one world never reads another's.
@@ -1892,7 +1902,7 @@ CREATE TABLE clockgrove.moderation_case_audit (
     message_count integer,
     recorded_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
     CONSTRAINT moderation_case_audit_pkey PRIMARY KEY (tenant_id, audit_id),
-    CONSTRAINT moderation_case_audit_action_check CHECK ((action = ANY (ARRAY['grant'::text, 'read'::text, 'reviewed'::text, 'widen_request'::text, 'widen_approve'::text, 'label'::text]))),
+    CONSTRAINT moderation_case_audit_action_check CHECK ((action = ANY (ARRAY['grant'::text, 'read'::text, 'reviewed'::text, 'widen_request'::text, 'widen_approve'::text, 'label'::text, 'dismiss'::text, 'hold'::text, 'release'::text]))),
     CONSTRAINT moderation_case_audit_count_check CHECK (((action = 'read'::text) = (message_count IS NOT NULL)) AND ((message_count >= 0) AND (message_count <= 22)))
 );
 
@@ -1905,6 +1915,9 @@ CREATE FUNCTION clockgrove.moderation_case_audit_append_only() RETURNS trigger
     SET search_path TO 'pg_catalog', 'clockgrove'
     AS $$
 BEGIN
+  -- Only the retention sweep's retirement of a principal's record deletes, under its own
+  -- transaction-local setting; the runtime role holds no DELETE privilege to use it.
+  IF TG_OP='DELETE' AND current_setting('clockgrove.moderation_retention', true)='retire' THEN RETURN OLD; END IF;
   RAISE EXCEPTION 'moderation case audit is append-only';
 END $$;
 
@@ -1918,6 +1931,82 @@ CREATE POLICY moderation_case_audit_reviewer ON clockgrove.moderation_case_audit
 GRANT SELECT ON TABLE clockgrove.moderation_case_grants TO clockgrove_runtime;
 GRANT SELECT ON TABLE clockgrove.moderation_case_widenings TO clockgrove_runtime;
 GRANT SELECT ON TABLE clockgrove.moderation_case_audit TO clockgrove_runtime;
+
+-- Issue 270 Part 5: case evidence under its own key. One AES-256-GCM data key per case, wrapped by
+-- the artifact keyring's KEK as artifact_data_keys are, written once by the first break-glass read
+-- that shows the case's content. Shredding deletes it. No runtime privilege: only the read path's
+-- definer functions read or write it.
+CREATE TABLE clockgrove.moderation_case_keys (
+    tenant_id text NOT NULL,
+    world_id text NOT NULL,
+    case_id text NOT NULL,
+    kek_id text NOT NULL,
+    wrapped_key bytea NOT NULL,
+    created_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
+    CONSTRAINT moderation_case_keys_pkey PRIMARY KEY (tenant_id, case_id),
+    CONSTRAINT moderation_case_keys_kek_id CHECK ((kek_id ~ '^[a-z0-9-]{1,64}$'::text)),
+    CONSTRAINT moderation_case_keys_wrapped_key CHECK ((octet_length(wrapped_key) = 61)),
+    CONSTRAINT moderation_case_keys_case_fkey FOREIGN KEY (tenant_id, case_id) REFERENCES clockgrove.moderation_cases(tenant_id, case_id)
+);
+
+ALTER TABLE ONLY clockgrove.moderation_case_keys FORCE ROW LEVEL SECURITY;
+ALTER TABLE clockgrove.moderation_case_keys ENABLE ROW LEVEL SECURITY;
+
+-- Each message a break-glass read showed, sealed under the case's key at its first read, once per
+-- case and position; later reads are served from here, so the case's evidence outlives the
+-- conversation's own artifact until it is shredded. No runtime privilege.
+CREATE TABLE clockgrove.moderation_case_evidence (
+    tenant_id text NOT NULL,
+    world_id text NOT NULL,
+    case_id text NOT NULL,
+    sequence integer NOT NULL,
+    role text NOT NULL,
+    message_id text NOT NULL,
+    flagged boolean NOT NULL,
+    envelope bytea NOT NULL,
+    sealed_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
+    CONSTRAINT moderation_case_evidence_pkey PRIMARY KEY (tenant_id, case_id, sequence),
+    CONSTRAINT moderation_case_evidence_role_check CHECK ((role = ANY (ARRAY['caretaker'::text, 'actor'::text]))),
+    CONSTRAINT moderation_case_evidence_envelope_check CHECK (((octet_length(envelope) >= 29) AND (octet_length(envelope) <= 1048605))),
+    CONSTRAINT moderation_case_evidence_key_fkey FOREIGN KEY (tenant_id, case_id) REFERENCES clockgrove.moderation_case_keys(tenant_id, case_id)
+);
+
+ALTER TABLE ONLY clockgrove.moderation_case_evidence FORCE ROW LEVEL SECURITY;
+ALTER TABLE clockgrove.moderation_case_evidence ENABLE ROW LEVEL SECURITY;
+
+-- A legal hold the world's operator places on a case (a CyberTipline report's preservation or a
+-- legal request) until a date: while in force, nothing of the case is shredded or retired.
+CREATE TABLE clockgrove.moderation_legal_holds (
+    tenant_id text NOT NULL,
+    world_id text NOT NULL,
+    case_id text NOT NULL,
+    hold_id text DEFAULT ('hold_'||replace(gen_random_uuid()::text,'-','')) NOT NULL,
+    reason text NOT NULL,
+    held_until timestamp with time zone NOT NULL,
+    placed_by text NOT NULL,
+    placed_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
+    released_by text,
+    released_at timestamp with time zone,
+    CONSTRAINT moderation_legal_holds_pkey PRIMARY KEY (tenant_id, hold_id),
+    CONSTRAINT moderation_legal_holds_reason_check CHECK ((reason = ANY (ARRAY['cybertipline_report'::text, 'legal_request'::text]))),
+    CONSTRAINT moderation_legal_holds_release_check CHECK (((released_by IS NULL) = (released_at IS NULL))),
+    CONSTRAINT moderation_legal_holds_case_fkey FOREIGN KEY (tenant_id, case_id) REFERENCES clockgrove.moderation_cases(tenant_id, case_id)
+);
+
+ALTER TABLE ONLY clockgrove.moderation_legal_holds FORCE ROW LEVEL SECURITY;
+ALTER TABLE clockgrove.moderation_legal_holds ENABLE ROW LEVEL SECURITY;
+CREATE INDEX moderation_legal_holds_case ON clockgrove.moderation_legal_holds USING btree (tenant_id, case_id);
+
+-- Whether a legal hold on the case is in force. Called only inside the definer functions.
+CREATE FUNCTION clockgrove.moderation_case_held(t text, c text) RETURNS boolean
+    LANGUAGE sql STABLE
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+  SELECT EXISTS (SELECT 1 FROM clockgrove.moderation_legal_holds h
+    WHERE h.tenant_id=t AND h.case_id=c AND h.released_at IS NULL AND h.held_until > statement_timestamp())
+$$;
+
+REVOKE ALL ON FUNCTION clockgrove.moderation_case_held(text,text) FROM PUBLIC;
 
 -- Opens the caller's grant on an open case of a world they review, and audits it.
 CREATE FUNCTION clockgrove.open_moderation_case_grant(t text, c text) RETURNS text
@@ -1960,27 +2049,22 @@ END $$;
 
 REVOKE ALL ON FUNCTION clockgrove.moderation_case_grant_held(text,text) FROM PUBLIC;
 
--- The flagged participant message, the first actor reply after it and the grant's earlier
--- messages (widened only by an approved widening), each audited as one read. Only a reviewer whose
--- own membership admits `conversation` reads; the caller decrypts each artifact under that
--- ceiling. A flagged input whose turn never committed its message (cancelled after judgement) is
--- read from its turn's input artifact, at the sequence it would have taken, after only the messages
--- that preceded it. A case without a session message (an ingestion request's provider block)
--- reads nothing, and that read is audited too.
-CREATE FUNCTION clockgrove.read_moderation_case_exchange(t text, c text)
+-- The case's window under grant g: the flagged participant message, the first actor reply after
+-- it and the grant's earlier messages (widened only by an approved widening), each with its sealed
+-- copy once one exists. A flagged input whose turn never committed its message (cancelled after
+-- judgement) is read from its turn's input artifact, at the sequence it would have taken, after
+-- only the messages that preceded it. A case without a session message (an ingestion request's
+-- provider block) has none. Called only by the review definer functions.
+CREATE FUNCTION clockgrove.moderation_case_window(t text, c text, g clockgrove.moderation_case_grants)
     RETURNS TABLE(sequence integer, role text, message_id text, content_artifact_id text, flagged boolean,
-      world_id text, timeline_id text, partition_id text, space_id text)
-    LANGUAGE plpgsql SECURITY DEFINER
+      envelope bytea)
+    LANGUAGE plpgsql STABLE
     SET search_path TO 'pg_catalog', 'clockgrove'
     AS $$
 #variable_conflict use_column
-DECLARE g clockgrove.moderation_case_grants; k record; earlier integer; flagged_at integer; n integer;
-  pending text;
+DECLARE k record; earlier integer; flagged_at integer; pending text;
 BEGIN
-  g := clockgrove.moderation_case_grant_held(t,c);
   SELECT * INTO k FROM clockgrove.moderation_cases mc WHERE mc.tenant_id=t AND mc.case_id=c;
-  IF clockgrove.runtime_moderation_content_reviewer(t,k.world_id) IS NOT TRUE
-    THEN RAISE EXCEPTION 'moderation review refused' USING ERRCODE = 'CG062'; END IF;
   SELECT greatest(g.earlier_messages, coalesce(max(w.earlier_messages),0)) INTO earlier
     FROM clockgrove.moderation_case_widenings w
    WHERE w.tenant_id=t AND w.grant_id=g.grant_id AND w.approved_at IS NOT NULL;
@@ -1997,26 +2081,69 @@ BEGIN
        AND f.world_id=k.world_id AND f.principal_id=k.principal_id;
     IF pending IS NULL THEN flagged_at := NULL; END IF;
   END IF;
+  IF flagged_at IS NULL THEN
+    SELECT e.sequence INTO flagged_at FROM clockgrove.moderation_case_evidence e
+     WHERE e.tenant_id=t AND e.case_id=c AND e.flagged;
+  END IF;
   RETURN QUERY
-    SELECT cm.sequence, cm.role, cm.message_id, cm.content_artifact_id, cm.sequence=flagged_at,
-           s.world_id, s.timeline_id, s.partition_id, s.space_id
-      FROM clockgrove.conversation_messages cm
-      JOIN clockgrove.conversation_sessions s ON s.tenant_id=cm.tenant_id AND s.session_id=cm.session_id
-     WHERE cm.tenant_id=t AND cm.session_id=k.session_id AND flagged_at IS NOT NULL
-       AND (pending IS NULL OR cm.sequence<flagged_at)
-       AND (cm.sequence=flagged_at
-         OR cm.sequence IN (SELECT e.sequence FROM clockgrove.conversation_messages e
-              WHERE e.tenant_id=t AND e.session_id=k.session_id AND e.sequence<flagged_at
-              ORDER BY e.sequence DESC LIMIT earlier)
-         OR cm.sequence=(SELECT r.sequence FROM clockgrove.conversation_messages r
-              WHERE r.tenant_id=t AND r.session_id=k.session_id AND r.sequence>flagged_at AND r.role='actor'
-              ORDER BY r.sequence LIMIT 1))
-    UNION ALL
-    SELECT flagged_at, 'caretaker', k.message_id, pending, true,
-           s.world_id, s.timeline_id, s.partition_id, s.space_id
-      FROM clockgrove.conversation_sessions s
-     WHERE pending IS NOT NULL AND s.tenant_id=t AND s.session_id=k.session_id
+    WITH live AS (
+      SELECT cm.sequence AS at, cm.role AS who, cm.message_id AS id, cm.content_artifact_id AS artifact
+        FROM clockgrove.conversation_messages cm
+       WHERE cm.tenant_id=t AND cm.session_id=k.session_id AND flagged_at IS NOT NULL
+         AND (pending IS NULL OR cm.sequence<flagged_at)
+      UNION ALL
+      SELECT flagged_at, 'caretaker'::text, k.message_id, pending WHERE pending IS NOT NULL
+    ), sealed AS (
+      SELECT e.sequence AS at, e.role AS who, e.message_id AS id, e.envelope AS bytes
+        FROM clockgrove.moderation_case_evidence e WHERE e.tenant_id=t AND e.case_id=c
+    ), pos AS (
+      -- A sealed position is served from its sealed copy, any other from the conversation.
+      SELECT s.at, s.who, s.id, NULL::text AS artifact, s.bytes FROM sealed s
+      UNION ALL
+      SELECT l.at, l.who, l.id, l.artifact, NULL::bytea FROM live l
+       WHERE NOT EXISTS (SELECT 1 FROM sealed o WHERE o.at=l.at)
+    )
+    SELECT p.at, p.who, p.id, p.artifact, p.at=flagged_at, p.bytes
+      FROM pos p
+     WHERE flagged_at IS NOT NULL
+       AND (p.at=flagged_at
+         OR p.at IN (SELECT q.at FROM pos q WHERE q.at<flagged_at ORDER BY q.at DESC LIMIT earlier)
+         OR p.at=(SELECT r.at FROM pos r WHERE r.at>flagged_at AND r.who='actor' ORDER BY r.at LIMIT 1))
      ORDER BY 1;
+END $$;
+
+REVOKE ALL ON FUNCTION clockgrove.moderation_case_window(text,text,clockgrove.moderation_case_grants) FROM PUBLIC;
+
+-- The case's window under the caller's unexpired grant, audited as one read. Only a reviewer whose
+-- own membership admits `conversation` reads. A position sealed by an earlier read is answered as
+-- its envelope with the case's wrapped key, which the caller unwraps with the keyring; any other
+-- as its conversation artifact, which the caller decrypts under its ceiling and then seals
+-- (moderation_case_key, seal_moderation_case_evidence) before showing it.
+CREATE FUNCTION clockgrove.read_moderation_case_exchange(t text, c text)
+    RETURNS TABLE(sequence integer, role text, message_id text, content_artifact_id text, flagged boolean,
+      world_id text, timeline_id text, partition_id text, space_id text, sealed bytea, kek_id text,
+      wrapped_key bytea)
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+#variable_conflict use_column
+DECLARE g clockgrove.moderation_case_grants; k record; tl text; pt text; sp text; kek text; wrapped bytea;
+  n integer;
+BEGIN
+  g := clockgrove.moderation_case_grant_held(t,c);
+  SELECT * INTO k FROM clockgrove.moderation_cases mc WHERE mc.tenant_id=t AND mc.case_id=c;
+  IF clockgrove.runtime_moderation_content_reviewer(t,k.world_id) IS NOT TRUE
+    THEN RAISE EXCEPTION 'moderation review refused' USING ERRCODE = 'CG062'; END IF;
+  SELECT cs.timeline_id, cs.partition_id, cs.space_id INTO tl, pt, sp
+    FROM clockgrove.conversation_sessions cs WHERE cs.tenant_id=t AND cs.session_id=k.session_id;
+  SELECT ck.kek_id, ck.wrapped_key INTO kek, wrapped
+    FROM clockgrove.moderation_case_keys ck WHERE ck.tenant_id=t AND ck.case_id=c;
+  RETURN QUERY
+    SELECT w.sequence, w.role, w.message_id,
+           CASE WHEN w.envelope IS NULL THEN w.content_artifact_id END, w.flagged,
+           k.world_id, tl, pt, sp, w.envelope,
+           CASE WHEN w.envelope IS NOT NULL THEN kek END, CASE WHEN w.envelope IS NOT NULL THEN wrapped END
+      FROM clockgrove.moderation_case_window(t,c,g) w;
   GET DIAGNOSTICS n = ROW_COUNT;
   INSERT INTO clockgrove.moderation_case_audit (tenant_id, world_id, case_id, principal_id, action, grant_id, message_count)
     VALUES (t, k.world_id, c, g.principal_id, 'read', g.grant_id, n);
@@ -2024,6 +2151,72 @@ END $$;
 
 REVOKE ALL ON FUNCTION clockgrove.read_moderation_case_exchange(text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.read_moderation_case_exchange(text,text) TO clockgrove_runtime;
+
+-- The case's data key for a content reviewer holding the case's unexpired grant who read it:
+-- stores the caller's newly wrapped key unless the case has one (written once), and answers the
+-- stored one, which seals every position of the case.
+CREATE FUNCTION clockgrove.moderation_case_key(t text, c text, kek text, wrapped bytea)
+    RETURNS TABLE(kek_id text, wrapped_key bytea)
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+#variable_conflict use_column
+DECLARE g clockgrove.moderation_case_grants; k record;
+BEGIN
+  -- Locked against dismissal and the sweep, which lock it to close and shred it.
+  PERFORM 1 FROM clockgrove.moderation_cases mc WHERE mc.tenant_id=t AND mc.case_id=c FOR SHARE;
+  g := clockgrove.moderation_case_grant_held(t,c);
+  SELECT * INTO k FROM clockgrove.moderation_cases mc WHERE mc.tenant_id=t AND mc.case_id=c;
+  IF clockgrove.runtime_moderation_content_reviewer(t,k.world_id) IS NOT TRUE
+    OR k.evidence_shredded_at IS NOT NULL
+    OR kek IS NULL OR kek !~ '^[a-z0-9-]{1,64}$' OR octet_length(wrapped) IS DISTINCT FROM 61
+    OR NOT EXISTS (SELECT 1 FROM clockgrove.moderation_case_audit a
+      WHERE a.tenant_id=t AND a.case_id=c AND a.grant_id=g.grant_id AND a.action='read')
+    THEN RAISE EXCEPTION 'moderation review refused' USING ERRCODE = 'CG062'; END IF;
+  INSERT INTO clockgrove.moderation_case_keys (tenant_id, world_id, case_id, kek_id, wrapped_key)
+    VALUES (t, k.world_id, c, kek, wrapped) ON CONFLICT DO NOTHING;
+  RETURN QUERY SELECT ck.kek_id, ck.wrapped_key FROM clockgrove.moderation_case_keys ck
+    WHERE ck.tenant_id=t AND ck.case_id=c;
+END $$;
+
+REVOKE ALL ON FUNCTION clockgrove.moderation_case_key(text,text,text,bytea) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.moderation_case_key(text,text,text,bytea) TO clockgrove_runtime;
+
+-- Seals the positions a content reviewer's read showed, each once: only positions of the case's
+-- window under the caller's unexpired grant after a read under it, with role, message and flag
+-- taken from that window, never from the caller. Answers how many were newly sealed.
+CREATE FUNCTION clockgrove.seal_moderation_case_evidence(t text, c text, positions integer[], envelopes bytea[]) RETURNS integer
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+DECLARE g clockgrove.moderation_case_grants; k record; n integer;
+BEGIN
+  -- Locked against dismissal and the sweep, which lock it to close and shred it.
+  PERFORM 1 FROM clockgrove.moderation_cases mc WHERE mc.tenant_id=t AND mc.case_id=c FOR SHARE;
+  g := clockgrove.moderation_case_grant_held(t,c);
+  SELECT * INTO k FROM clockgrove.moderation_cases mc WHERE mc.tenant_id=t AND mc.case_id=c;
+  IF clockgrove.runtime_moderation_content_reviewer(t,k.world_id) IS NOT TRUE
+    OR k.evidence_shredded_at IS NOT NULL
+    OR NOT EXISTS (SELECT 1 FROM clockgrove.moderation_case_keys ck WHERE ck.tenant_id=t AND ck.case_id=c)
+    OR NOT EXISTS (SELECT 1 FROM clockgrove.moderation_case_audit a
+      WHERE a.tenant_id=t AND a.case_id=c AND a.grant_id=g.grant_id AND a.action='read')
+    OR positions IS NULL OR envelopes IS NULL OR cardinality(positions) IS DISTINCT FROM cardinality(envelopes)
+    OR cardinality(positions) NOT BETWEEN 1 AND 22
+    OR EXISTS (SELECT 1 FROM unnest(positions, envelopes) x(at, bytes)
+      WHERE x.bytes IS NULL OR x.at IS NULL
+        OR x.at NOT IN (SELECT w.sequence FROM clockgrove.moderation_case_window(t,c,g) w))
+    THEN RAISE EXCEPTION 'moderation review refused' USING ERRCODE = 'CG062'; END IF;
+  INSERT INTO clockgrove.moderation_case_evidence (tenant_id, world_id, case_id, sequence, role, message_id, flagged, envelope)
+    SELECT t, k.world_id, c, w.sequence, w.role, w.message_id, w.flagged, x.bytes
+      FROM unnest(positions, envelopes) x(at, bytes)
+      JOIN clockgrove.moderation_case_window(t,c,g) w ON w.sequence=x.at
+    ON CONFLICT DO NOTHING;
+  GET DIAGNOSTICS n = ROW_COUNT;
+  RETURN n;
+END $$;
+
+REVOKE ALL ON FUNCTION clockgrove.seal_moderation_case_evidence(text,text,integer[],bytea[]) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.seal_moderation_case_evidence(text,text,integer[],bytea[]) TO clockgrove_runtime;
 
 -- The caller confirms that it decrypted every message of its last read under its grant, the flagged
 -- one included, audited as `reviewed`: the human review a review-gated sanction rests on (issue
@@ -2034,6 +2227,8 @@ CREATE FUNCTION clockgrove.confirm_moderation_case_review(t text, c text) RETURN
     AS $$
 DECLARE g clockgrove.moderation_case_grants; k record;
 BEGIN
+  -- Locked against dismissal and the sweep, which lock it to close and shred it.
+  PERFORM 1 FROM clockgrove.moderation_cases mc WHERE mc.tenant_id=t AND mc.case_id=c FOR SHARE;
   g := clockgrove.moderation_case_grant_held(t,c);
   SELECT * INTO k FROM clockgrove.moderation_cases mc WHERE mc.tenant_id=t AND mc.case_id=c;
   IF clockgrove.runtime_moderation_content_reviewer(t,k.world_id) IS NOT TRUE
@@ -2169,13 +2364,15 @@ CREATE FUNCTION clockgrove.label_moderation_case(t text, c text, disposition tex
     AS $_$
 DECLARE g clockgrove.moderation_case_grants; k record; judged jsonb; l text;
 BEGIN
+  -- Locked against dismissal and the sweep, which lock it to close and shred it.
+  PERFORM 1 FROM clockgrove.moderation_cases mc WHERE mc.tenant_id=t AND mc.case_id=c FOR SHARE;
   g := clockgrove.moderation_case_grant_held(t,c);
   SELECT * INTO k FROM clockgrove.moderation_cases mc WHERE mc.tenant_id=t AND mc.case_id=c;
   SELECT q.record INTO judged FROM clockgrove.moderation_shadow q
    WHERE q.tenant_id=t AND q.session_id=k.session_id AND q.message_id=k.message_id
      AND q.principal_id=k.principal_id;
   IF $3 IS NULL OR $3<>ALL(ARRAY['allow','flag','block']) OR $4 IS NULL
-    OR k.source<>'judgement' OR k.session_id IS NULL
+    OR k.source<>'judgement' OR k.session_id IS NULL OR k.evidence_shredded_at IS NOT NULL
     OR jsonb_typeof(judged->'inputSha256') IS DISTINCT FROM 'string'
     OR judged->>'inputSha256' !~ '^[0-9a-f]{64}$'
     OR NOT EXISTS (SELECT 1 FROM clockgrove.moderation_eval_label_settings s
@@ -2239,12 +2436,15 @@ CREATE TABLE clockgrove.principal_sanction_journal (
 ALTER TABLE ONLY clockgrove.principal_sanction_journal FORCE ROW LEVEL SECURITY;
 ALTER TABLE clockgrove.principal_sanction_journal ENABLE ROW LEVEL SECURITY;
 CREATE INDEX principal_sanction_journal_principal ON clockgrove.principal_sanction_journal USING btree (tenant_id, world_id, principal_id, decided_at);
+CREATE INDEX principal_sanction_journal_case ON clockgrove.principal_sanction_journal USING btree (tenant_id, case_id);
 
 CREATE FUNCTION clockgrove.principal_sanction_journal_append_only() RETURNS trigger
     LANGUAGE plpgsql
     SET search_path TO 'pg_catalog', 'clockgrove'
     AS $$
 BEGIN
+  -- As the case audit: only the retirement of a principal's record deletes, never TRUNCATE.
+  IF TG_OP='DELETE' AND current_setting('clockgrove.moderation_retention', true)='retire' THEN RETURN OLD; END IF;
   RAISE EXCEPTION 'principal sanction journal is append-only';
 END $$;
 
@@ -2253,12 +2453,15 @@ CREATE TRIGGER principal_sanction_journal_append_only BEFORE UPDATE OR DELETE ON
 CREATE TRIGGER principal_sanction_journal_no_truncate BEFORE TRUNCATE ON clockgrove.principal_sanction_journal FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.principal_sanction_journal_append_only();
 
 -- The statement of reasons of each journal entry, the only free-form text a sanction keeps. It is
--- mutable storage: shredding the principal deletes it, while the journal row and its digest stay.
+-- mutable storage: shredding deletes it, while the journal row and its digest stay. `case_id` is
+-- the case whose evidence lifetime it follows: the sanctioned case, or for a reversal the case of
+-- the sanction it lifted, so a reversal's statement is shredded with that case's evidence too.
 CREATE TABLE clockgrove.principal_sanction_statements (
     tenant_id text NOT NULL,
     entry_id text NOT NULL,
     world_id text NOT NULL,
     principal_id text NOT NULL,
+    case_id text NOT NULL,
     statement text NOT NULL,
     CONSTRAINT principal_sanction_statements_pkey PRIMARY KEY (tenant_id, entry_id),
     CONSTRAINT principal_sanction_statements_statement_check CHECK (((char_length(statement) >= 1) AND (char_length(statement) <= 2000))),
@@ -2268,6 +2471,7 @@ CREATE TABLE clockgrove.principal_sanction_statements (
 ALTER TABLE ONLY clockgrove.principal_sanction_statements FORCE ROW LEVEL SECURITY;
 ALTER TABLE clockgrove.principal_sanction_statements ENABLE ROW LEVEL SECURITY;
 CREATE INDEX principal_sanction_statements_principal ON clockgrove.principal_sanction_statements USING btree (tenant_id, world_id, principal_id);
+CREATE INDEX principal_sanction_statements_case ON clockgrove.principal_sanction_statements USING btree (tenant_id, case_id);
 
 -- A principal's sanction in force in one world, set by its journal entry. No row is no sanction.
 CREATE TABLE clockgrove.principal_sanctions (
@@ -2341,8 +2545,8 @@ BEGIN
       (tenant_id, world_id, principal_id, status, previous_status, reason_code, case_id, statement_sha256, decided_by)
     VALUES (t, k.world_id, k.principal_id, $3, was, $4, c, encode(sha256(convert_to($5,'UTF8')),'hex'), caller)
     RETURNING entry_id INTO e;
-  INSERT INTO clockgrove.principal_sanction_statements (tenant_id, entry_id, world_id, principal_id, statement)
-    VALUES (t, e, k.world_id, k.principal_id, $5);
+  INSERT INTO clockgrove.principal_sanction_statements (tenant_id, entry_id, world_id, principal_id, case_id, statement)
+    VALUES (t, e, k.world_id, k.principal_id, c, $5);
   INSERT INTO clockgrove.principal_sanctions AS ps (tenant_id, world_id, principal_id, status, entry_id, changed_at)
     VALUES (t, k.world_id, k.principal_id, $3, e, statement_timestamp())
     ON CONFLICT (tenant_id, world_id, principal_id) DO UPDATE
@@ -2358,26 +2562,33 @@ END $_$;
 REVOKE ALL ON FUNCTION clockgrove.apply_principal_sanction(text,text,text,text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.apply_principal_sanction(text,text,text,text,text) TO clockgrove_runtime;
 
--- The world's operator lifts a principal's sanction there, journaled as a reversal.
+-- The world's operator lifts a principal's sanction there, journaled as a reversal. Its statement
+-- follows the evidence of the lifted sanction's case; once that evidence is shredded only the
+-- journal's digest is kept.
 CREATE FUNCTION clockgrove.lift_principal_sanction(t text, w text, p text, statement text) RETURNS text
     LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'clockgrove'
     AS $_$
-DECLARE caller text := clockgrove.runtime_principal_id(); was text; e text;
+DECLARE caller text := clockgrove.runtime_principal_id(); was text; e text; lifted text; lc record;
 BEGIN
   IF caller IS NULL OR clockgrove.runtime_moderation_operator(t,w) IS NOT TRUE
     OR $4 IS NULL OR char_length($4) NOT BETWEEN 1 AND 2000
     THEN RAISE EXCEPTION 'moderation sanction refused' USING ERRCODE = 'CG063'; END IF;
   PERFORM pg_advisory_xact_lock(hashtext('principal-sanction:'||t||':'||w||':'||p));
-  SELECT ps.status INTO was FROM clockgrove.principal_sanctions ps
+  SELECT ps.status, ps.entry_id INTO was, lifted FROM clockgrove.principal_sanctions ps
    WHERE ps.tenant_id=t AND ps.world_id=w AND ps.principal_id=p;
   IF was IS NULL THEN RAISE EXCEPTION 'moderation sanction refused' USING ERRCODE = 'CG063'; END IF;
+  SELECT mc.case_id, mc.evidence_shredded_at INTO lc FROM clockgrove.principal_sanction_journal j
+    JOIN clockgrove.moderation_cases mc ON mc.tenant_id=j.tenant_id AND mc.case_id=j.case_id
+   WHERE j.tenant_id=t AND j.entry_id=lifted FOR SHARE OF mc;
   INSERT INTO clockgrove.principal_sanction_journal
       (tenant_id, world_id, principal_id, status, previous_status, reason_code, case_id, statement_sha256, decided_by)
     VALUES (t, w, p, 'none', was, 'reversed', NULL, encode(sha256(convert_to($4,'UTF8')),'hex'), caller)
     RETURNING entry_id INTO e;
-  INSERT INTO clockgrove.principal_sanction_statements (tenant_id, entry_id, world_id, principal_id, statement)
-    VALUES (t, e, w, p, $4);
+  IF lc.case_id IS NOT NULL AND lc.evidence_shredded_at IS NULL THEN
+    INSERT INTO clockgrove.principal_sanction_statements (tenant_id, entry_id, world_id, principal_id, case_id, statement)
+      VALUES (t, e, w, p, lc.case_id, $4);
+  END IF;
   DELETE FROM clockgrove.principal_sanctions ps WHERE ps.tenant_id=t AND ps.world_id=w AND ps.principal_id=p;
   RETURN e;
 END $_$;
@@ -2446,3 +2657,313 @@ END $$;
 
 REVOKE ALL ON FUNCTION clockgrove.principal_turn_sanction(text,text,text,text,boolean) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.principal_turn_sanction(text,text,text,text,boolean) TO clockgrove_runtime;
+
+-- Issue 270 Part 5: retention tiers. Tier 1: a session's deletion (its terminal tombstone, the
+-- conversation's end) deletes its inbound and actor-reply judgements in the same transaction,
+-- except a judgement a case is anchored on while that case keeps its evidence. The shadows'
+-- no-delete triggers admit it only under this function's transaction-local setting. It holds the
+-- session's judgement lock, which judgement writes take shared before they check the session is
+-- not deleted and case shredding takes before it checks it is, so neither a judgement written
+-- after the purge nor one a concurrently shredded case anchored outlives the conversation.
+CREATE FUNCTION clockgrove.purge_deleted_session_judgements() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+BEGIN
+  PERFORM pg_advisory_xact_lock(hashtextextended('moderation-session:'||NEW.tenant_id||':'||NEW.session_id,0));
+  PERFORM set_config('clockgrove.moderation_retention', 'purge', true);
+  DELETE FROM clockgrove.moderation_shadow q
+   WHERE q.tenant_id=NEW.tenant_id AND q.session_id=NEW.session_id
+     AND NOT EXISTS (SELECT 1 FROM clockgrove.moderation_cases mc
+       WHERE mc.tenant_id=q.tenant_id AND mc.session_id=q.session_id AND mc.message_id=q.message_id
+         AND mc.evidence_shredded_at IS NULL);
+  DELETE FROM clockgrove.actor_reply_shadow r WHERE r.tenant_id=NEW.tenant_id AND r.session_id=NEW.session_id;
+  PERFORM set_config('clockgrove.moderation_retention', '', true);
+  RETURN NULL;
+END $$;
+
+REVOKE ALL ON FUNCTION clockgrove.purge_deleted_session_judgements() FROM PUBLIC;
+CREATE TRIGGER conversation_sessions_purge_judgements AFTER UPDATE OF state ON clockgrove.conversation_sessions FOR EACH ROW WHEN (((new.state = 'deleted'::text) AND (old.state <> 'deleted'::text))) EXECUTE FUNCTION clockgrove.purge_deleted_session_judgements();
+
+-- Tier 2: shreds a case's evidence: its data key and sealed messages, its eval label, the
+-- statements of reasons of the sanctions resting on it and, once no case keeps evidence on it and
+-- its session is deleted, the judgement it is anchored on. The contentless case row stays, marked.
+-- Called only by dismissal and the sweep, which lock the case and check legal holds first. The
+-- session's judgement lock serializes it with the session's purge.
+CREATE FUNCTION clockgrove.shred_moderation_case(t text, c text) RETURNS void
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+DECLARE k record;
+BEGIN
+  SELECT * INTO k FROM clockgrove.moderation_cases mc WHERE mc.tenant_id=t AND mc.case_id=c;
+  IF k.session_id IS NOT NULL THEN
+    PERFORM pg_advisory_xact_lock(hashtextextended('moderation-session:'||t||':'||k.session_id,0));
+  END IF;
+  DELETE FROM clockgrove.moderation_case_evidence e WHERE e.tenant_id=t AND e.case_id=c;
+  DELETE FROM clockgrove.moderation_case_keys ck WHERE ck.tenant_id=t AND ck.case_id=c;
+  DELETE FROM clockgrove.moderation_eval_labels l WHERE l.tenant_id=t AND l.case_id=c;
+  DELETE FROM clockgrove.principal_sanction_statements s WHERE s.tenant_id=t AND s.case_id=c;
+  UPDATE clockgrove.moderation_cases SET evidence_shredded_at=statement_timestamp()
+   WHERE tenant_id=t AND case_id=c;
+  IF k.session_id IS NOT NULL
+    AND EXISTS (SELECT 1 FROM clockgrove.conversation_sessions cs
+      WHERE cs.tenant_id=t AND cs.session_id=k.session_id AND cs.state='deleted')
+    AND NOT EXISTS (SELECT 1 FROM clockgrove.moderation_cases mc
+      WHERE mc.tenant_id=t AND mc.session_id=k.session_id AND mc.message_id=k.message_id
+        AND mc.evidence_shredded_at IS NULL) THEN
+    PERFORM set_config('clockgrove.moderation_retention', 'purge', true);
+    DELETE FROM clockgrove.moderation_shadow q
+     WHERE q.tenant_id=t AND q.session_id=k.session_id AND q.message_id=k.message_id;
+    PERFORM set_config('clockgrove.moderation_retention', '', true);
+  END IF;
+END $$;
+
+REVOKE ALL ON FUNCTION clockgrove.shred_moderation_case(text,text) FROM PUBLIC;
+
+-- The world's operator dismisses an open case: it closes as `dismissed`, audited, and its evidence
+-- is shredded at once unless a legal hold is in force (then by the sweep once the hold ends).
+-- Refused while any sanction journal entry rests on the case: its evidence follows the sanction.
+CREATE FUNCTION clockgrove.dismiss_moderation_case(t text, c text) RETURNS boolean
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+DECLARE k record; caller text := clockgrove.runtime_principal_id();
+BEGIN
+  -- The same row lock apply_principal_sanction takes, so no sanction lands on a dismissed case.
+  SELECT * INTO k FROM clockgrove.moderation_cases mc WHERE mc.tenant_id=t AND mc.case_id=c FOR UPDATE;
+  IF NOT FOUND OR k.state<>'open' OR caller IS NULL
+    OR clockgrove.runtime_moderation_operator(t,k.world_id) IS NOT TRUE
+    OR EXISTS (SELECT 1 FROM clockgrove.principal_sanction_journal j WHERE j.tenant_id=t AND j.case_id=c)
+    THEN RAISE EXCEPTION 'moderation retention refused' USING ERRCODE = 'CG064'; END IF;
+  UPDATE clockgrove.moderation_cases
+     SET state='closed', closed_at=statement_timestamp(), closed_reason='dismissed'
+   WHERE tenant_id=t AND case_id=c;
+  INSERT INTO clockgrove.moderation_case_audit (tenant_id, world_id, case_id, principal_id, action)
+    VALUES (t, k.world_id, c, caller, 'dismiss');
+  IF clockgrove.moderation_case_held(t,c) IS NOT TRUE THEN PERFORM clockgrove.shred_moderation_case(t,c); END IF;
+  RETURN true;
+END $$;
+
+REVOKE ALL ON FUNCTION clockgrove.dismiss_moderation_case(text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.dismiss_moderation_case(text,text) TO clockgrove_runtime;
+
+-- Tier 4: the world's operator places a legal hold on a case until a date 1 day to 3 years ahead,
+-- audited as `hold`, and answers its ID. A case whose conversation evidence is neither sealed under
+-- its own key (its flagged message, by a break-glass read) nor shredded is refused: a hold keeps
+-- sealed evidence, never a copy that lives only in the conversation.
+CREATE FUNCTION clockgrove.place_moderation_legal_hold(t text, c text, hold_reason text, until timestamp with time zone) RETURNS text
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $_$
+DECLARE k record; caller text := clockgrove.runtime_principal_id(); h text;
+BEGIN
+  SELECT * INTO k FROM clockgrove.moderation_cases mc WHERE mc.tenant_id=t AND mc.case_id=c FOR UPDATE;
+  IF NOT FOUND OR caller IS NULL OR clockgrove.runtime_moderation_operator(t,k.world_id) IS NOT TRUE
+    OR $3 IS NULL OR $3<>ALL(ARRAY['cybertipline_report','legal_request'])
+    OR $4 IS NULL OR $4 < statement_timestamp() + interval '1 day'
+    OR $4 > statement_timestamp() + interval '3 years'
+    OR (k.session_id IS NOT NULL AND k.evidence_shredded_at IS NULL
+      AND NOT EXISTS (SELECT 1 FROM clockgrove.moderation_case_evidence e
+        WHERE e.tenant_id=t AND e.case_id=c AND e.flagged))
+    THEN RAISE EXCEPTION 'moderation retention refused' USING ERRCODE = 'CG064'; END IF;
+  INSERT INTO clockgrove.moderation_legal_holds (tenant_id, world_id, case_id, reason, held_until, placed_by)
+    VALUES (t, k.world_id, c, $3, $4, caller) RETURNING hold_id INTO h;
+  INSERT INTO clockgrove.moderation_case_audit (tenant_id, world_id, case_id, principal_id, action)
+    VALUES (t, k.world_id, c, caller, 'hold');
+  RETURN h;
+END $_$;
+
+REVOKE ALL ON FUNCTION clockgrove.place_moderation_legal_hold(text,text,text,timestamp with time zone) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.place_moderation_legal_hold(text,text,text,timestamp with time zone) TO clockgrove_runtime;
+
+-- The world's operator releases a hold not yet released, audited as `release`.
+CREATE FUNCTION clockgrove.release_moderation_legal_hold(t text, h text) RETURNS boolean
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+DECLARE x record; caller text := clockgrove.runtime_principal_id();
+BEGIN
+  SELECT * INTO x FROM clockgrove.moderation_legal_holds lh WHERE lh.tenant_id=t AND lh.hold_id=h FOR UPDATE;
+  IF NOT FOUND OR x.released_at IS NOT NULL OR caller IS NULL
+    OR clockgrove.runtime_moderation_operator(t,x.world_id) IS NOT TRUE
+    THEN RAISE EXCEPTION 'moderation retention refused' USING ERRCODE = 'CG064'; END IF;
+  UPDATE clockgrove.moderation_legal_holds SET released_by=caller, released_at=statement_timestamp()
+   WHERE tenant_id=t AND hold_id=h;
+  INSERT INTO clockgrove.moderation_case_audit (tenant_id, world_id, case_id, principal_id, action)
+    VALUES (t, x.world_id, x.case_id, caller, 'release');
+  RETURN true;
+END $$;
+
+REVOKE ALL ON FUNCTION clockgrove.release_moderation_legal_hold(text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.release_moderation_legal_hold(text,text) TO clockgrove_runtime;
+
+-- The end of a principal's life in a world: when every membership there was revoked or banned,
+-- the latest end; null while any is neither, or with none. Called only by the retention functions.
+CREATE FUNCTION clockgrove.moderation_principal_life_ended_at(t text, w text, p text) RETURNS timestamp with time zone
+    LANGUAGE sql STABLE
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+  SELECT CASE WHEN bool_or(ended.revoked_at IS NULL AND ended.banned_at IS NULL) THEN NULL
+              ELSE max(greatest(ended.revoked_at, ended.banned_at)) END
+    FROM clockgrove.world_memberships ended
+   WHERE ended.tenant_id=t AND ended.world_id=w AND ended.principal_id=p
+$$;
+
+REVOKE ALL ON FUNCTION clockgrove.moderation_principal_life_ended_at(text,text,text) FROM PUBLIC;
+
+-- Tier 3: retires a principal's content-free record in a world (cases, grants, widenings, audit,
+-- holds, sanction journal, statements and status), shredding any evidence left first, and answers
+-- how many cases it shredded. It locks the principal's cases first (as hold placement, dismissal
+-- and sanctions lock theirs), then the principal's sanction lock, and only then rechecks that the
+-- principal's life there ended 2 years ago, that no case is held and that the evidence left fits
+-- `budget` cases; otherwise it changes nothing and answers null. The audit's and journal's
+-- append-only triggers admit these deletes only under this transaction-local setting. Called only
+-- by the sweep.
+CREATE FUNCTION clockgrove.retire_moderation_principal(t text, w text, p text, budget integer) RETURNS integer
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+DECLARE c text; n integer := 0;
+BEGIN
+  PERFORM 1 FROM clockgrove.moderation_cases mc
+    WHERE mc.tenant_id=t AND mc.world_id=w AND mc.principal_id=p ORDER BY mc.case_id FOR UPDATE;
+  PERFORM pg_advisory_xact_lock(hashtext('principal-sanction:'||t||':'||w||':'||p));
+  IF coalesce(clockgrove.moderation_principal_life_ended_at(t,w,p), 'infinity'::timestamptz)
+       > statement_timestamp() - interval '2 years'
+    OR EXISTS (SELECT 1 FROM clockgrove.moderation_cases mc
+      WHERE mc.tenant_id=t AND mc.world_id=w AND mc.principal_id=p
+        AND clockgrove.moderation_case_held(mc.tenant_id, mc.case_id))
+    OR (SELECT count(*) FROM clockgrove.moderation_cases mc
+      WHERE mc.tenant_id=t AND mc.world_id=w AND mc.principal_id=p AND mc.evidence_shredded_at IS NULL)
+       > budget
+    THEN RETURN NULL; END IF;
+  FOR c IN SELECT mc.case_id FROM clockgrove.moderation_cases mc
+    WHERE mc.tenant_id=t AND mc.world_id=w AND mc.principal_id=p AND mc.evidence_shredded_at IS NULL LOOP
+    PERFORM clockgrove.shred_moderation_case(t,c);
+    n := n + 1;
+  END LOOP;
+  PERFORM set_config('clockgrove.moderation_retention', 'retire', true);
+  DELETE FROM clockgrove.principal_sanctions ps WHERE ps.tenant_id=t AND ps.world_id=w AND ps.principal_id=p;
+  DELETE FROM clockgrove.principal_sanction_statements s WHERE s.tenant_id=t AND s.world_id=w AND s.principal_id=p;
+  DELETE FROM clockgrove.principal_sanction_journal j WHERE j.tenant_id=t AND j.world_id=w AND j.principal_id=p;
+  DELETE FROM clockgrove.moderation_legal_holds x
+   WHERE x.tenant_id=t AND x.case_id IN (SELECT mc.case_id FROM clockgrove.moderation_cases mc
+     WHERE mc.tenant_id=t AND mc.world_id=w AND mc.principal_id=p);
+  DELETE FROM clockgrove.moderation_case_audit a
+   WHERE a.tenant_id=t AND a.case_id IN (SELECT mc.case_id FROM clockgrove.moderation_cases mc
+     WHERE mc.tenant_id=t AND mc.world_id=w AND mc.principal_id=p);
+  DELETE FROM clockgrove.moderation_case_widenings v
+   WHERE v.tenant_id=t AND v.case_id IN (SELECT mc.case_id FROM clockgrove.moderation_cases mc
+     WHERE mc.tenant_id=t AND mc.world_id=w AND mc.principal_id=p);
+  DELETE FROM clockgrove.moderation_case_grants g
+   WHERE g.tenant_id=t AND g.case_id IN (SELECT mc.case_id FROM clockgrove.moderation_cases mc
+     WHERE mc.tenant_id=t AND mc.world_id=w AND mc.principal_id=p);
+  DELETE FROM clockgrove.moderation_cases mc WHERE mc.tenant_id=t AND mc.world_id=w AND mc.principal_id=p;
+  PERFORM set_config('clockgrove.moderation_retention', '', true);
+  RETURN n;
+END $$;
+
+REVOKE ALL ON FUNCTION clockgrove.retire_moderation_principal(text,text,text,integer) FROM PUBLIC;
+
+-- The scheduled sweep, on the database clock, at most 100 cases shredded and 100 principals a run;
+-- the next run takes the rest. Shreds (closing an open case as `expired`) each case without a hold
+-- in force, rechecked under the case's lock, that was dismissed while held, whose principal's
+-- sanction was lifted at least a year after the case's last sanction entry, or that opened 2 years
+-- ago; then retires the record of each principal whose life in the world ended 2 years ago and
+-- none of whose cases is held, while the cases its retirement shreds fit the 100 (a principal whose
+-- evidence does not waits for a later run). Answers how many cases and principals it handled.
+CREATE FUNCTION clockgrove.retire_moderation_records() RETURNS jsonb
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+DECLARE k record; p record; shredded integer := 0; retired integer := 0; n integer;
+BEGIN
+  FOR k IN
+    SELECT mc.tenant_id, mc.case_id, mc.state FROM clockgrove.moderation_cases mc
+     WHERE mc.evidence_shredded_at IS NULL
+       AND clockgrove.moderation_case_held(mc.tenant_id, mc.case_id) IS NOT TRUE
+       AND (mc.opened_at <= statement_timestamp() - interval '2 years'
+         OR mc.closed_reason='dismissed'
+         OR (SELECT r.decided_at FROM clockgrove.principal_sanction_journal r
+              WHERE r.tenant_id=mc.tenant_id AND r.world_id=mc.world_id AND r.principal_id=mc.principal_id
+                AND r.reason_code='reversed'
+                AND r.decided_at > (SELECT max(j.decided_at) FROM clockgrove.principal_sanction_journal j
+                  WHERE j.tenant_id=mc.tenant_id AND j.case_id=mc.case_id)
+              ORDER BY r.decided_at LIMIT 1)
+            <= statement_timestamp() - interval '1 year')
+     ORDER BY mc.opened_at, mc.case_id LIMIT 100
+     FOR UPDATE OF mc SKIP LOCKED
+  LOOP
+    -- A hold committed after the query read the holds and before it locked the case keeps it.
+    CONTINUE WHEN clockgrove.moderation_case_held(k.tenant_id, k.case_id);
+    IF k.state='open' THEN
+      UPDATE clockgrove.moderation_cases SET state='closed', closed_at=statement_timestamp(), closed_reason='expired'
+       WHERE tenant_id=k.tenant_id AND case_id=k.case_id;
+    END IF;
+    PERFORM clockgrove.shred_moderation_case(k.tenant_id, k.case_id);
+    shredded := shredded + 1;
+  END LOOP;
+  FOR p IN
+    SELECT DISTINCT mc.tenant_id, mc.world_id, mc.principal_id FROM clockgrove.moderation_cases mc
+     WHERE clockgrove.moderation_principal_life_ended_at(mc.tenant_id, mc.world_id, mc.principal_id)
+           <= statement_timestamp() - interval '2 years'
+       AND NOT EXISTS (SELECT 1 FROM clockgrove.moderation_cases held
+         WHERE held.tenant_id=mc.tenant_id AND held.world_id=mc.world_id AND held.principal_id=mc.principal_id
+           AND clockgrove.moderation_case_held(held.tenant_id, held.case_id))
+     ORDER BY 1, 2, 3 LIMIT 100
+  LOOP
+    n := clockgrove.retire_moderation_principal(p.tenant_id, p.world_id, p.principal_id, 100 - shredded);
+    IF n IS NOT NULL THEN
+      shredded := shredded + n;
+      retired := retired + 1;
+    END IF;
+  END LOOP;
+  RETURN jsonb_build_object('shredded', shredded, 'retired', retired);
+END $$;
+
+REVOKE ALL ON FUNCTION clockgrove.retire_moderation_records() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.retire_moderation_records() TO clockgrove_runtime;
+
+CREATE POLICY moderation_legal_holds_operator ON clockgrove.moderation_legal_holds FOR SELECT USING (clockgrove.runtime_moderation_operator(tenant_id, world_id));
+
+GRANT SELECT ON TABLE clockgrove.moderation_legal_holds TO clockgrove_runtime;
+
+-- KEK rotation of case keys (docs/runbooks/database.md): the world's operator lists the case keys
+-- of the world still wrapped under from_kek, locked until the rewrap commits.
+CREATE FUNCTION clockgrove.moderation_case_keys_under(t text, w text, from_kek text)
+    RETURNS TABLE(case_id text, wrapped_key bytea)
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+#variable_conflict use_column
+BEGIN
+  IF clockgrove.runtime_moderation_operator(t,w) IS NOT TRUE
+    THEN RAISE EXCEPTION 'moderation review refused' USING ERRCODE = 'CG062'; END IF;
+  RETURN QUERY SELECT ck.case_id, ck.wrapped_key FROM clockgrove.moderation_case_keys ck
+    WHERE ck.tenant_id=t AND ck.world_id=w AND ck.kek_id=from_kek ORDER BY ck.case_id FOR UPDATE;
+END $$;
+
+REVOKE ALL ON FUNCTION clockgrove.moderation_case_keys_under(text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.moderation_case_keys_under(text,text,text) TO clockgrove_runtime;
+
+-- The world's operator replaces a case key wrapped under from_kek with the same key wrapped under
+-- to_kek (the keyring rewraps it); answers whether one was replaced.
+CREATE FUNCTION clockgrove.rewrap_moderation_case_key(t text, c text, from_kek text, to_kek text, wrapped bytea) RETURNS boolean
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+DECLARE w text;
+BEGIN
+  SELECT mc.world_id INTO w FROM clockgrove.moderation_cases mc WHERE mc.tenant_id=t AND mc.case_id=c;
+  IF w IS NULL OR clockgrove.runtime_moderation_operator(t,w) IS NOT TRUE
+    OR to_kek IS NULL OR to_kek !~ '^[a-z0-9-]{1,64}$' OR to_kek = from_kek
+    OR octet_length(wrapped) IS DISTINCT FROM 61
+    THEN RAISE EXCEPTION 'moderation review refused' USING ERRCODE = 'CG062'; END IF;
+  UPDATE clockgrove.moderation_case_keys SET kek_id=to_kek, wrapped_key=wrapped
+   WHERE tenant_id=t AND case_id=c AND kek_id=from_kek;
+  RETURN FOUND;
+END $$;
+
+REVOKE ALL ON FUNCTION clockgrove.rewrap_moderation_case_key(text,text,text,text,bytea) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.rewrap_moderation_case_key(text,text,text,text,bytea) TO clockgrove_runtime;

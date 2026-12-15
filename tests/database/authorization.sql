@@ -217,6 +217,9 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'principal_sanctions', 'operator_read'),
   ('clockgrove', 'principal_sanction_journal', 'operator_read'),
   ('clockgrove', 'principal_sanction_statements', 'operator_read'),
+  ('clockgrove', 'moderation_legal_holds', 'operator_read'),
+  ('clockgrove', 'moderation_case_keys', 'none'),
+  ('clockgrove', 'moderation_case_evidence', 'none'),
   ('clockgrove', 'actor_processes', 'process'),
   ('clockgrove', 'actor_process_segments', 'process'),
   ('clockgrove_management', 'principals', 'none'),
@@ -386,6 +389,7 @@ BEGIN
         'clockgrove.moderation_case_grants', 'clockgrove.moderation_case_widenings', 'clockgrove.moderation_case_audit',
         'clockgrove.moderation_eval_label_settings', 'clockgrove.moderation_eval_labels',
         'clockgrove.principal_sanctions', 'clockgrove.principal_sanction_journal', 'clockgrove.principal_sanction_statements',
+        'clockgrove.moderation_legal_holds',
         'clockgrove.usage_events', 'clockgrove.actor_mutes', 'clockgrove.actor_mute_changes',
         'clockgrove.usage_webhooks', 'clockgrove.usage_budgets', 'clockgrove.usage_tallies',
         'clockgrove.usage_reservations', 'clockgrove.usage_admission_hooks', 'clockgrove.world_modes',
@@ -2760,7 +2764,11 @@ BEGIN
       'SELECT clockgrove.request_moderation_case_widening(''tenant-a'',''case_unknown'',5)',
       'SELECT clockgrove.approve_moderation_case_widening(''tenant-a'',''widen_unknown'')',
       'SELECT clockgrove.set_moderation_eval_labels(''tenant-a'',''world-a'',true)',
-      'SELECT clockgrove.label_moderation_case(''tenant-a'',''case_unknown'',''block'',false)'
+      'SELECT clockgrove.label_moderation_case(''tenant-a'',''case_unknown'',''block'',false)',
+      'SELECT * FROM clockgrove.moderation_case_key(''tenant-a'',''case_unknown'',''kek-a'',''\x00''::bytea)',
+      'SELECT clockgrove.seal_moderation_case_evidence(''tenant-a'',''case_unknown'',ARRAY[1],ARRAY[''\x00''::bytea])',
+      'SELECT * FROM clockgrove.moderation_case_keys_under(''tenant-a'',''world-a'',''kek-a'')',
+      'SELECT clockgrove.rewrap_moderation_case_key(''tenant-a'',''case_unknown'',''kek-a'',''kek-b'',''\x00''::bytea)'
     ] LOOP
       BEGIN
         EXECUTE call;
@@ -2838,6 +2846,70 @@ BEGIN
       EXCEPTION WHEN SQLSTATE 'CG063' THEN NULL;
       END;
     END LOOP;
+  END LOOP;
+END;
+$$;
+-- Retention (issue 270 Part 5): case keys and sealed evidence are never the runtime's to read or
+-- write (the 'none' surface proves it); holds are read only under the world owner's authority.
+-- Dismissal and holds refuse a context that is not the world's operator role (CG064); only the
+-- sweep is the runtime's to call, never the shredding or retirement it runs. (The tiers are proved
+-- in moderation-retention.postgres.test.ts.)
+DO $$
+DECLARE
+  statement text;
+  context text[];
+  call text;
+BEGIN
+  IF NOT has_table_privilege('clockgrove_runtime','clockgrove.moderation_legal_holds','SELECT')
+     OR has_table_privilege('clockgrove_runtime','clockgrove.moderation_legal_holds','INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
+     OR has_any_column_privilege('clockgrove_runtime','clockgrove.moderation_legal_holds','INSERT,UPDATE,REFERENCES') THEN
+    RAISE EXCEPTION 'moderation_legal_holds runtime privileges are not exactly SELECT';
+  END IF;
+  FOREACH statement IN ARRAY ARRAY[
+    'INSERT INTO clockgrove.moderation_legal_holds SELECT * FROM clockgrove.moderation_legal_holds',
+    'UPDATE clockgrove.moderation_legal_holds SET world_id=world_id',
+    'DELETE FROM clockgrove.moderation_legal_holds',
+    'TRUNCATE clockgrove.moderation_legal_holds'
+  ] LOOP
+    BEGIN
+      EXECUTE statement;
+      RAISE EXCEPTION 'legal holds accepted direct write: %',statement USING ERRCODE='XX999';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+  END LOOP;
+  IF NOT has_function_privilege('clockgrove_runtime','clockgrove.retire_moderation_records()','EXECUTE')
+     OR has_function_privilege('clockgrove_runtime','clockgrove.shred_moderation_case(text,text)','EXECUTE')
+     OR has_function_privilege('clockgrove_runtime','clockgrove.retire_moderation_principal(text,text,text,integer)','EXECUTE')
+     OR has_function_privilege('clockgrove_runtime','clockgrove.moderation_principal_life_ended_at(text,text,text)','EXECUTE')
+     OR has_function_privilege('clockgrove_runtime','clockgrove.moderation_case_held(text,text)','EXECUTE')
+     OR has_function_privilege('clockgrove_runtime',
+       'clockgrove.moderation_case_window(text,text,clockgrove.moderation_case_grants)','EXECUTE') THEN
+    RAISE EXCEPTION 'the runtime may shred or retire moderation records directly';
+  END IF;
+  FOREACH context SLICE 1 IN ARRAY ARRAY[
+    ARRAY['tenant-a','principal-a','{"version":1,"allowedCategories":["conversation"]}'],
+    ARRAY['tenant-a','principal-a2','{"version":1,"allowedCategories":["conversation","operator_evidence"]}'],
+    ARRAY['tenant-b','principal-b','{"version":1,"allowedCategories":["conversation","operator_evidence"]}']
+  ] LOOP
+    PERFORM pg_temp.act_as(context[1],context[2],context[3]);
+    IF (SELECT count(*) FROM clockgrove.moderation_legal_holds) <> 0 THEN
+      RAISE EXCEPTION 'a context without the operator role reads legal holds';
+    END IF;
+    FOREACH call IN ARRAY ARRAY[
+      'SELECT clockgrove.dismiss_moderation_case(''tenant-a'',''case_unknown'')',
+      'SELECT clockgrove.place_moderation_legal_hold(''tenant-a'',''case_unknown'',''legal_request'',now()+interval ''30 days'')',
+      'SELECT clockgrove.release_moderation_legal_hold(''tenant-a'',''hold_unknown'')'
+    ] LOOP
+      BEGIN
+        EXECUTE call;
+        RAISE EXCEPTION 'retention accepted: %',call USING ERRCODE='XX999';
+      EXCEPTION WHEN SQLSTATE 'CG064' THEN NULL;
+      END;
+    END LOOP;
+    -- The sweep acts only on what the database clock makes due: nothing here.
+    IF clockgrove.retire_moderation_records() IS DISTINCT FROM '{"shredded":0,"retired":0}'::jsonb THEN
+      RAISE EXCEPTION 'the sweep shredded or retired a record that was not due';
+    END IF;
   END LOOP;
 END;
 $$;

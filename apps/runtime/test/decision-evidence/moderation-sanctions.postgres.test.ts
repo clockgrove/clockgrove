@@ -161,6 +161,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         const review = new PostgreSqlModerationReview(
           client,
           new PostgreSqlArtifactStore(client, { keyring }),
+          keyring,
         );
         const as = (
           principal: string,
@@ -378,9 +379,11 @@ it.skipIf(!isNativeWorldOwnerChild())(
         );
         // A read whose texts were never decrypted is no review, though its read is audited.
         await review.openGrant(reviewer, tenantId, threat);
-        const unreadable = new PostgreSqlModerationReview(client, {
-          get: () => Promise.reject(new Error("artifact unavailable")),
-        } as never);
+        const unreadable = new PostgreSqlModerationReview(
+          client,
+          { get: () => Promise.reject(new Error("artifact unavailable")) } as never,
+          keyring,
+        );
         await expect(unreadable.readExchange(reviewer, tenantId, threat)).rejects.toThrow(
           /artifact unavailable/u,
         );

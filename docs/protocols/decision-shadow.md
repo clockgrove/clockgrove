@@ -205,7 +205,7 @@ without an answered call); they change no route.
 `cant_tell` is an abstention, counted apart from low or absent confidence. A `block` hides, cancels,
 removes and locks nothing; disabling the point, credential or model changes nothing.
 
-`message.moderationShadow` may attach the judgement; full records stay session-scoped. The `ModerationShadowRecorded` journal event holds only a SHA-256
+`message.moderationShadow` may attach the judgement; full records stay session-scoped and [go with it](#retention). The `ModerationShadowRecorded` journal event holds only a SHA-256
 commitment, granting no session participation. Retries and replay reuse stored evidence (no
 projection delta, no world authority). An enforcing mode must let an attributed correction reverse a false block. Owners'
 [sanctions](conversation-fibers.md#sanctions) are journaled, reversible, checked next turn.
@@ -266,7 +266,7 @@ A `picked` inbound judgement whose numeric confidence meets its policy and
 `sexual_minors`, `harm_to_others` or `self_harm_intent`, opens `child_sexual_exploitation`,
 `real_world_threat` or `self_harm_intent`; `probingCount` (at least 2) such injections per principal
 and world in `probingWindowSeconds` open `injection_probing`. One case per world, principal and kind
-stays open; `closed` frees the slot. Evidence is the stored judgement. `caseCalibration` clears every labelled miss; null without a picked labelled judgement.
+stays open; dismissal or expiry closes it (`closed_reason`), freeing the slot. Evidence is the stored judgement. `caseCalibration` clears every labelled miss; null without a picked labelled judgement.
 
 Provider refusals of turns, shadow calls and sources open `provider_block`, bound or not; they are
 terminal, kept per turn or ingestion request.
@@ -278,6 +278,28 @@ Vendors get only an HMAC of tenant and principal.
 holders among them admitting `conversation`, never actors, read an open case's flagged input,
 reply and 3 earlier messages for 1 h; a second reviewer approves widening (max 20), all audited
 append-only. Eval labels, hidden while the owner's opt-in is off, keep hashes.
+
+### Retention
+
+Four tiers (`packages/application/src/moderation-retention.ts`, `db/retention.json`):
+
+1. Judgements (`moderation_shadow`, `actor_reply_shadow`) are deleted in the transaction that
+   tombstones their session, except one a case is anchored on while that case keeps evidence.
+2. A case's first break-glass read seals each message shown under the case's own data key
+   (`moderation_case_keys`, `moderation_case_evidence`); later reads open that copy. Evidence, eval
+   label and statements of reasons are shredded at the owner's dismissal (refused while a sanction
+   rests on the case), one year after the principal's sanction is lifted, or two years after opening
+   (an open case closes `expired`), whichever is first.
+3. The content-free record (case, grants, widenings, audit, sanction journal) is retired two years
+   after the principal's last world membership ends.
+4. A legal hold in force (`cybertipline_report` or `legal_request`, 1 day to 3 years, placed once a
+   read sealed the flagged message) stops both;
+   a case dismissed while held is shredded once the hold ends.
+
+Dismissal and holds are the moderation operator's (`operator_evidence`-admitting owner); refusals are
+`CG064` (`ModerationRetentionRefusedError`). `retire_moderation_records()` keeps the clock in the
+five-minute scheduled recoveries, at most 100 cases and 100 principals a run
+([duties](../runbooks/runtime.md#moderation-retention)).
 
 ### Reports
 

@@ -151,6 +151,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         const review = new PostgreSqlModerationReview(
           client,
           new PostgreSqlArtifactStore(client, { keyring }),
+          keyring,
         );
         const as = (
           principal: string,
@@ -399,6 +400,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
             new PostgreSqlModerationReview(
               scoped,
               new PostgreSqlArtifactStore(scoped, { keyring }),
+              keyring,
             ).readExchange(reviewerA, tenantId, caseId),
           ),
         ).rejects.toThrow(/commits its audit/u);

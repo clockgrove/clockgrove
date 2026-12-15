@@ -698,6 +698,8 @@ BEGIN
      OR NOT clockgrove.runtime_conversation_participant(t, s) THEN
     RAISE EXCEPTION 'actor reply shadow refused' USING ERRCODE = '42501';
   END IF;
+  -- The session's judgement lock, shared: a purge of the deleted session waits for this write.
+  PERFORM pg_advisory_xact_lock_shared(hashtextextended('moderation-session:'||t||':'||s,0));
   SELECT * INTO sess FROM clockgrove.conversation_sessions x
    WHERE x.tenant_id = t AND x.session_id = s AND x.state <> 'deleted';
   IF NOT FOUND
@@ -747,6 +749,8 @@ BEGIN
         AND a.actor_id=f.actor_id AND a.session_id=s AND a.message_id=m
         AND a.principal_id=f.principal_id)
     THEN RAISE EXCEPTION 'moderation shadow refused'; END IF;
+  -- The session's judgement lock, shared: a purge of the deleted session waits for this write.
+  PERFORM pg_advisory_xact_lock_shared(hashtextextended('moderation-session:'||t||':'||s,0));
   SELECT * INTO sess FROM clockgrove.conversation_sessions WHERE tenant_id=t AND session_id=s AND state<>'deleted';
   IF NOT FOUND THEN RAISE EXCEPTION 'moderation shadow refused'; END IF;
   SELECT simulation_time INTO sim FROM clockgrove.partition_states
@@ -1578,7 +1582,10 @@ CREATE TRIGGER actor_relationships_no_delete BEFORE DELETE ON clockgrove.actor_r
 
 CREATE TRIGGER actor_relationships_no_truncate BEFORE TRUNCATE ON clockgrove.actor_relationships FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
-CREATE TRIGGER actor_reply_shadow_no_delete BEFORE DELETE ON clockgrove.actor_reply_shadow FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+-- A judgement is deleted only by its session's deletion (issue 270, retention tier 1), under the
+-- transaction-local setting of clockgrove.purge_deleted_session_judgements; the runtime role holds
+-- no DELETE privilege to use it.
+CREATE TRIGGER actor_reply_shadow_no_delete BEFORE DELETE ON clockgrove.actor_reply_shadow FOR EACH ROW WHEN ((current_setting('clockgrove.moderation_retention'::text, true) IS DISTINCT FROM 'purge'::text)) EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
 CREATE TRIGGER actor_reply_shadow_no_truncate BEFORE TRUNCATE ON clockgrove.actor_reply_shadow FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
@@ -1602,7 +1609,10 @@ CREATE TRIGGER decision_cognition_reads_immutable_rows BEFORE DELETE OR UPDATE O
 
 CREATE TRIGGER decision_cognition_reads_no_truncate BEFORE TRUNCATE ON clockgrove.decision_cognition_reads FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
-CREATE TRIGGER moderation_shadow_no_delete BEFORE DELETE OR TRUNCATE ON clockgrove.moderation_shadow FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+-- As actor_reply_shadow: deleted only with its session or its case's shredded evidence.
+CREATE TRIGGER moderation_shadow_no_delete BEFORE DELETE ON clockgrove.moderation_shadow FOR EACH STATEMENT WHEN ((current_setting('clockgrove.moderation_retention'::text, true) IS DISTINCT FROM 'purge'::text)) EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER moderation_shadow_no_truncate BEFORE TRUNCATE ON clockgrove.moderation_shadow FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
 CREATE TRIGGER partition_cognition_immutable_rows BEFORE DELETE OR UPDATE ON clockgrove.partition_cognition FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 

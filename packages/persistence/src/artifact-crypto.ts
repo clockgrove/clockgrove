@@ -1,5 +1,6 @@
 import {
   ArtifactDecryptionError,
+  type BoundDataKey,
   type DataKeyBinding,
   type EncryptedPrivacyClass,
   type KeyEncryptionKeys,
@@ -187,19 +188,16 @@ export class WebCryptoKeyring implements KeyEncryptionKeys {
 
   /** The data key is extractable only inside this call, to be wrapped again under `toKekId`. */
   async rewrap(
-    binding: DataKeyBinding,
+    binding: DataKeyBinding | BoundDataKey,
     fromKekId: string,
     wrapped: Uint8Array,
     toKekId: string,
   ): Promise<Uint8Array> {
     this.#kek(toKekId);
-    const dataKey = await this.#unwrap(
-      fromKekId,
-      wrapped,
-      dataKeyAad({ ...binding, kekId: fromKekId }),
-      true,
-    );
-    return this.wrap(toKekId, dataKey, dataKeyAad({ ...binding, kekId: toKekId }));
+    const aad = (kekId: string) =>
+      "aad" in binding ? binding.aad(kekId) : dataKeyAad({ ...binding, kekId });
+    const dataKey = await this.#unwrap(fromKekId, wrapped, aad(fromKekId), true);
+    return this.wrap(toKekId, dataKey, aad(toKekId));
   }
 
   async #unwrap(

@@ -505,7 +505,7 @@ Every Wrangler file declares two Cron Triggers (`runtimeBindingManifest.crons`,
 
 | Cron | Runs |
 | --- | --- |
-| `*/5 * * * *` | the world-reactions sweep, the provisioning, catch-up and ingestion reconcilers, the research sweep and usage-webhook delivery, each settling independently |
+| `*/5 * * * *` | the world-reactions sweep, the provisioning, catch-up and ingestion reconcilers, the research sweep, usage-webhook delivery and the moderation retention sweep, each settling independently |
 | `2,7,12,17,22,27,32,37,42,47,52,57 * * * *` | `sweepPartitionSnapshots` only, so a replay cut off at the CPU limit takes no recovery with it |
 
 - **What is due.** `clockgrove.snapshot_due_partitions` lists partitions of ready worlds with no open
@@ -1159,8 +1159,8 @@ pnpm exec wrangler secret put MODERATION_CASE_CONFIG --config infra/wrangler/<en
 ```
 
 Members admitting `operator_evidence` read cases with `PostgreSqlModerationCases.list`;
-[reviewers](../protocols/decision-shadow.md#review) use `PostgreSqlModerationReview`, adding
-`conversation`.
+[reviewers](../protocols/decision-shadow.md#review) use `PostgreSqlModerationReview(client,
+artifacts, keyring)`, adding `conversation`; the keyring wraps each case's evidence key.
 Failures log `moderation-case-failed` with a code; the turn continues.
 
 The owner applies and lifts [sanctions](../protocols/conversation-fibers.md#sanctions) with
@@ -1168,6 +1168,29 @@ The owner applies and lifts [sanctions](../protocols/conversation-fibers.md#sanc
 `warned`, `suspended`; reviewed threats, illegal content and child sexual exploitation only suspend,
 the last setting `legal_report_at` for the operator's legal report. Turns answer
 `principal_suspended`, `principal_rate_limited` or `principal_warned`.
+
+### Moderation retention
+
+The owner, admitting `operator_evidence`, keeps the [tiers](../protocols/decision-shadow.md#retention)
+with `PostgreSqlModerationRetention`; refusals throw `ModerationRetentionRefusedError` (`CG064`):
+
+- `dismiss(authorization, tenantId, caseId)` closes an open case no sanction rests on and shreds its
+  evidence (a sanctioned case's goes a year after the lift; a held one's when the hold ends).
+- `placeHold(authorization, tenantId, caseId, reason, heldUntil)` holds a case 1 day to 3 years,
+  once a review read has sealed its flagged message (refused before).
+  After a CyberTipline report, place `cybertipline_report` for at least one year: preservation is
+  the operator's act, never automatic. `legal_request` covers other legal demands; `releaseHold`
+  ends either early.
+- `sweep` runs every five minutes from the scheduled handler, answering `{ shredded, retired }`
+  (at most 100 each); a failure fails that invocation. Check it as the migrator:
+
+```sql
+SELECT count(*) FROM clockgrove.moderation_cases mc
+ WHERE evidence_shredded_at IS NULL AND opened_at <= now() - interval '2 years'
+   AND clockgrove.moderation_case_held(mc.tenant_id, mc.case_id) IS NOT TRUE;
+```
+
+A count above 0 that persists across runs means the sweep is failing.
 
 ### Actor-reply judging
 
