@@ -29,10 +29,49 @@ The deploy adds the `HYPERDRIVE` binding at publication; the backups bucket stay
 | Environment | Operation |
 | --- | --- |
 | `local`, `ci` | Local Wrangler, isolated PostgreSQL and fixture models; no cloud resources or secrets. |
-| `development` | `clockgrove-clockgrove-test-world--development--*` resources; deploys qualified main commits. |
+| `development` | `clockgrove-clockgrove-test-world--development--*` resources; the fixture world's development deployment. |
 | `staging` | `clockgrove-clockgrove-test-world--staging--*` resources; the validation deployment of release candidates. |
 
 Clockgrove has no deployment of its own. A world (a pack, a `CLOCKGROVE_COMMIT` pin and `deploy/` inputs) deploys into its developer's accounts: `pnpm world:deploy --world <dir> --environment <name>` deploys the pin's qualified candidate, provisions the world's pack and reports where it is served; `--plan` needs no account. Commands on a world's environment take `--world <dir>`; the fixture world's are in `worlds/fixture/deploy/`.
+
+## Deploying a world
+
+A world repository deploys its world (its pack and its pinned Clockgrove commit) into its own Cloudflare and Neon accounts with Clockgrove's tooling. Clockgrove holds none of its credentials. `scripts/world/repository.mjs` reads this layout:
+
+| Path | Holds |
+| --- | --- |
+| `manifest.json` | The world's `id` and pack version. |
+| `CLOCKGROVE_COMMIT` | The Clockgrove commit the world is pinned to: a qualified `main` commit. |
+| `deploy/environments/<name>.json` | One declared environment ([manifest fields](#environments)). |
+| `deploy/environments/<name>.secrets.json` | Its secret names and consumers ([Secrets](#secrets)). |
+| `deploy/wrangler/<name>.json` | Its Wrangler configuration. |
+
+Each world owns its environments, `production` included. Declaring an environment enables it. A hosted deploy also needs a GitHub environment of the same name in the world repository with exactly one required-reviewers rule; that reviewer approves each deploy.
+
+- `pnpm world:deploy --world <dir> --environment <name> --plan` checks the world and prints the plan without an account.
+- `pnpm world:deploy --world <dir> --environment <name>` deploys with the caller's credentials. A direct run by a credential holder is the intended path.
+- The hosted path is the reusable workflow `.github/workflows/deploy.yml`. A world repository calls it from its own workflow:
+
+  ```yaml
+  jobs:
+    deploy:
+      uses: clockgrove/clockgrove/.github/workflows/deploy.yml@<CLOCKGROVE_COMMIT>
+      with:
+        world: .
+        environment: ${{ inputs.environment }}
+        candidate: <CLOCKGROVE_COMMIT>
+        quality_run_id: ${{ inputs.quality_run_id }}
+        artifact_id: ${{ inputs.artifact_id }}
+      secrets: inherit
+  ```
+
+  `candidate` is the world's pin, `quality_run_id` its successful dispatched Quality run on Clockgrove and `artifact_id` that run's `quality-evidence` artifact. The secrets are the world repository's GitHub environment secrets.
+
+Admission (`scripts/ci/select-candidate.mjs --admit-environment`) refuses an undeclared environment and one without its single required reviewer. The release guard (`scripts/ci/world-release.mjs`) then deploys only a qualified candidate after approval, and writes an evidence record naming the world `id`, its pack version and the Clockgrove commit. The run uploads it as `deployment-<environment>-<candidate>`.
+
+To require approval on an environment (`production` above all), keep its cloud and state credentials only as secrets of its approval-guarded GitHub environment. Then only the approved hosted run can reach them.
+
+Clockgrove's fixture world deploys through the same path. **Guarded release** (`.github/workflows/release.yml`) is dispatched by hand with `environment`, `candidate` (the commit `worlds/fixture` is pinned to), `quality_run_id` and `artifact_id`; its one job calls `deploy.yml` with `world: worlds/fixture` and `secrets: inherit`. Nothing deploys automatically when a candidate is cut. Clockgrove has no `production` deployment of its own.
 
 Each environment manifest (`infra/environments/` or a world's `deploy/environments/`) holds resource names, domains, `cloudflareZonePlan`, `safeIds` (Cloudflare account and zone IDs), retention, budgets, compatibility date, model aliases and `authentication`. Unknown fields are refused. Zero IDs and `example.org` domains are placeholders. A zone allows one entry-point ruleset per phase, so each hosted environment needs its own zone.
 
@@ -111,8 +150,8 @@ Do these in order for a new hosted environment; the first deploy fails by name o
 
 5. **OpenTofu state bucket.** Create an R2 bucket in the same account and an R2 API token with Object Read & Write on that bucket only. Its key ID and secret become `INFRA_STATE_ACCESS_KEY_ID` and `INFRA_STATE_SECRET_ACCESS_KEY`.
 6. **Neon.** Create an organization API key (`NEON_API_KEY`). On Neon Free, keep retention at the Free maximum and compute within 2 CU. The config sets no suspend timeout; Free refuses one.
-7. **GitHub environment.** Create the environment with a required reviewer ([Staging sign-off](#staging-sign-off)). Add the secrets `CLOUDFLARE_API_TOKEN`, `NEON_API_KEY`, `RUNTIME_SIGNING_SECRET` (at least 32 characters, no surrounding white space), `INFRA_STATE_ACCESS_KEY_ID`, `INFRA_STATE_SECRET_ACCESS_KEY`, `ARTIFACT_KEYRING` and, for staging, `TRUSTED_ISSUER_KEYS`. Add the variables `INFRA_STATE_BUCKET`, `OWNER_SETUP_READY=true` and `ACTIVATION_PREREQUISITES_READY=true`. Set the repository variable `REPOSITORY_DEPLOYMENT_ENABLED=true` last.
-8. **First deploy.** [Cut a release candidate](release.md#release-candidates), then run **Guarded release** with `candidate` and `quality_run_id`. Approve the waiting `staging` job. The deploy ends with `pnpm infra:plan` and `pnpm test:cloud` against what it published.
+7. **GitHub environment.** Create the environment with a required reviewer ([Staging sign-off](#staging-sign-off)). Add the secrets `CLOUDFLARE_API_TOKEN`, `NEON_API_KEY`, `RUNTIME_SIGNING_SECRET` (at least 32 characters, no surrounding white space), `INFRA_STATE_ACCESS_KEY_ID`, `INFRA_STATE_SECRET_ACCESS_KEY`, `ARTIFACT_KEYRING` and, for staging, `TRUSTED_ISSUER_KEYS`. Add the variable `INFRA_STATE_BUCKET`. The variables `REPOSITORY_DEPLOYMENT_ENABLED`, `OWNER_SETUP_READY` and `ACTIVATION_PREREQUISITES_READY` are no longer read; delete them if set.
+8. **First deploy.** [Cut a release candidate](release.md#release-candidates), then run **Guarded release** (or the world repository's caller) with `environment`, `candidate`, `quality_run_id` and `artifact_id`. Approve the waiting job. The deploy ends with `pnpm infra:plan` and `pnpm test:cloud` against what it published.
 
 ### When a deploy fails
 
@@ -121,7 +160,7 @@ The deploy prints the cause, never secrets:
 | The log says | Cause | Fix |
 | --- | --- | --- |
 | Job never started; "account is locked due to a billing issue" | GitHub billing | Step 1 |
-| `missing CLOUDFLARE_API_TOKEN` (or another secret) although the environment has it | The caller passed no secrets | `release.yml` must call `deploy.yml` with `secrets: inherit` |
+| `missing CLOUDFLARE_API_TOKEN` (or another secret) although the environment has it | The caller passed no secrets | The calling workflow (`release.yml` for the fixture world) must call `deploy.yml` with `secrets: inherit` |
 | `authenticated Cloudflare … unavailable (<endpoint>, HTTP <status>: <code> …)` | A missing token permission, or no Zero Trust (`access/service_tokens`) | Step 4 or 3 |
 | `OpenTofu <stage> apply failed; <summary> at <resource> (codes …): <provider message>` | The provider refused that resource | A 403 or Cloudflare code 10000 is a token permission (step 4) |
 | `… at neon_project.world[0] …: … not permitted on this account` | A setting the Neon plan refuses | Step 6 |
@@ -153,16 +192,14 @@ Review a dry run's list, then dispatch without `dry_run`. Stopped midway, dispat
 
 ## Protected deployment and recovery
 
-- The release selector and the deploy's admission job both require the repository variable `REPOSITORY_DEPLOYMENT_ENABLED` to be `true`. Neither declares an environment, so no environment variable can supply it.
-- Both read the target with the [get-an-environment API](https://docs.github.com/en/rest/deployments/environments#get-an-environment); `staging` needs exactly one required-reviewers rule; a missing environment fails.
-- The deploy requires `OWNER_SETUP_READY` and `ACTIVATION_PREREQUISITES_READY` to equal `true`.
-- `release.yml` calls `deploy.yml` with `secrets: inherit`; a called workflow otherwise gets none. Each step maps only the secrets it uses.
-- A cut candidate deploys to `development` only once `development.json` holds real routing metadata.
+- The deploy's admission job reads the target with the [get-an-environment API](https://docs.github.com/en/rest/deployments/environments#get-an-environment); every environment needs exactly one required-reviewers rule; a missing or undeclared environment fails. That reviewer is the gate; no repository variable enables deploys.
+- The caller calls `deploy.yml` with `secrets: inherit`; a called workflow otherwise gets none. Each step maps only the secrets it uses.
+- A deploy starts only when dispatched; a cut candidate deploys nothing by itself.
 - Deploys serialize per environment and are never cancelled.
 
 ### Staging sign-off
 
-The environment's required reviewer approves the waiting job; the deploy first verifies the candidate's Quality evidence. It binds only the hosted run: a credential holder deploys with `pnpm world:deploy`, OpenTofu or Wrangler regardless. To require approval (`production` above all), keep them only in the approval-guarded GitHub environment.
+The environment's required reviewer approves the waiting job; the deploy first verifies the candidate's Quality evidence. It binds only the hosted run: a credential holder deploys with `pnpm world:deploy`, OpenTofu or Wrangler regardless ([Deploying a world](#deploying-a-world)).
 
 ### Runner
 
