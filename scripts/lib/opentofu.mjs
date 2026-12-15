@@ -48,8 +48,12 @@ export const offline = {
   NO_PROXY: "localhost,127.0.0.1,[::1]",
 };
 
-// No user CLI config, provider caches, credentials, backend or TF_VARs. The only source is the
-// lock-file-verified mirror or the public registry, never both: a mirror miss cannot fall back.
+// No user CLI config, credentials, backend or TF_VARs. The only source is the lock-file-verified
+// mirror or the public registry, never both: a mirror miss cannot fall back. The one user setting
+// kept is a provider plugin cache the caller names (TF_PLUGIN_CACHE_DIR, an existing directory),
+// which is no source: OpenTofu links a provider from it only when the package matches the lock
+// file's hashes, refuses a cached package that does not, and fills it from the source above. It
+// spares each init unpacking every provider (hundreds of megabytes) into its new data directory.
 // `temporary` is a new private directory. Returns the environment and the mirror used.
 export async function isolatedTofu(root, temporary) {
   await mkdir(path.join(temporary, "home"));
@@ -59,6 +63,10 @@ export async function isolatedTofu(root, temporary) {
   const installation = mirror
     ? `filesystem_mirror {\n    path = ${JSON.stringify(mirror)}\n    include = ${sources}\n  }`
     : `direct {\n    include = ${sources}\n  }`;
+  // biome-ignore lint/suspicious/noUndeclaredEnvVars: where providers install from, not what any task outputs
+  const named = process.env.TF_PLUGIN_CACHE_DIR?.trim();
+  // Resolved here: OpenTofu runs in the copied configuration's directory.
+  const cache = named && path.resolve(named);
   const cliConfig = path.join(temporary, "tofurc");
   await writeFile(cliConfig, `provider_installation {\n  ${installation}\n}\n`);
   const env = {
@@ -67,6 +75,7 @@ export async function isolatedTofu(root, temporary) {
     TMPDIR: temporary,
     TF_CLI_CONFIG_FILE: cliConfig,
     TF_DATA_DIR: path.join(temporary, "providers"),
+    ...(cache ? { TF_PLUGIN_CACHE_DIR: cache } : {}),
     TF_IN_AUTOMATION: "1",
     CHECKPOINT_DISABLE: "1",
     CLOUDFLARE_SEND_METRICS: "false",

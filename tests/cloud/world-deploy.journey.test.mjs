@@ -245,10 +245,16 @@ async function scratchWorld(pin, manifest = scratchManifest) {
   return dir;
 }
 
+// One OpenTofu plugin cache for this file's plans: the first plan installs the lock-file-pinned
+// providers into it, the second links them, lock-hash checked, instead of unpacking them again.
+const pluginCache = await mkdtemp(path.join(os.tmpdir(), "clockgrove-world-deploy-providers-"));
+temporaries.push(pluginCache);
+
 const worldDeploy = (...args) =>
   spawnSync(process.execPath, ["scripts/world-deploy.mjs", ...args, "--plan"], {
     cwd: root,
     encoding: "utf8",
+    env: { ...process.env, TF_PLUGIN_CACHE_DIR: pluginCache },
     maxBuffer: 64 * 1024 * 1024,
   });
 
