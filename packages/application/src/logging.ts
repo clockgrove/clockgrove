@@ -13,9 +13,9 @@
  * (answered scene observations and their server failures; the runtime-state inspection and operator
  * action routes' events, the two world-reactions alert events, and `messageId`). 5: the union of
  * both, so a version-5 record's shape is unambiguous. 6: `activation_hint_failed` and its
- * `recovered-by-poll` disposition. 7: `identity_configuration_unavailable`.
+ * `recovered-by-poll` disposition. 7: `identity_configuration_unavailable`. 8: `error.sqlState`.
  */
-export const RUNTIME_LOG_SCHEMA_VERSION = 7;
+export const RUNTIME_LOG_SCHEMA_VERSION = 8;
 
 export type RuntimeLogEvent =
   // A server failure, written once by the component that caught its cause.
@@ -279,8 +279,16 @@ export interface RuntimeLogRecord extends RuntimeLogFields {
   /** The release the runtime is composed with, stamped by `releaseRuntimeLogger`. */
   readonly codeVersion?: string;
   readonly environment?: RuntimeLogEnvironment;
-  /** A server failure's class name and redacted, capped message and stack. */
-  readonly error?: { readonly name: string; readonly message: string; readonly stack?: string };
+  /**
+   * A server failure's class name, redacted and capped message and stack, and a PostgreSQL
+   * failure's SQLSTATE, which tells failures of the same class (`internal`) apart.
+   */
+  readonly error?: {
+    readonly name: string;
+    readonly message: string;
+    readonly stack?: string;
+    readonly sqlState?: string;
+  };
 }
 
 /** Provider-neutral logging port. `log` is synchronous and must never throw into its caller. */
@@ -379,10 +387,13 @@ export function runtimeLogRecord(
 
 function logError(error: unknown): RuntimeLogRecord["error"] {
   if (!(error instanceof Error)) return { name: "NonError", message: "" };
+  // A SQLSTATE is five digits or upper-case letters (the journal's own are `CG…`); no other code.
+  const code = (error as { code?: unknown }).code;
   return {
     name: error.name,
     message: redact(error.message, MESSAGE_CHARACTERS),
     ...(error.stack === undefined ? {} : { stack: redact(error.stack, STACK_CHARACTERS) }),
+    ...(typeof code === "string" && /^[0-9A-Z]{5}$/u.test(code) ? { sqlState: code } : {}),
   };
 }
 

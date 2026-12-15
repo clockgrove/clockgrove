@@ -59,6 +59,11 @@
     "seconds": 0.2,
     "claim": "Wave 8 validates candidate evidence and records hosted lines as pending"
   },
+  "ci/workers-logs.test.mjs": {
+    "tier": 0,
+    "seconds": 0.1,
+    "claim": "A failed cloud-suite request's Workers Logs records print only fixed-vocabulary fields, and the lookup ends on the failure record's arrival"
+  },
   "ci/red-tier-report.test.mjs": {
     "tier": 0,
     "seconds": 3,
