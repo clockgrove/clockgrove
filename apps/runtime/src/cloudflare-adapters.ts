@@ -545,21 +545,25 @@ export class SpaceDO extends OwnerAdapter {
                 policyVersion: before.policy.version,
                 ownerGeneration,
               };
+              let commands = 0;
               const stopped = await this.activateClock(
                 clock,
                 scope,
                 activation,
                 wallTime,
                 performance.now(),
+                (results) => {
+                  if (results.some((result) => result.outcome !== "committed"))
+                    throw new Error("Storm command refused");
+                  commands += results.length;
+                },
               );
-              const after = await clock.reader.clockOwner(scope, ownerGeneration);
               if (
-                !after ||
                 stopped === "refused" ||
                 (await clock.catchUpPending(scope, wallTime, ownerGeneration))
               )
                 throw new Error("Incomplete catch-up");
-              return Number(after.revision - before.revision);
+              return commands;
             }),
         ),
     );
@@ -1062,6 +1066,7 @@ export class SpaceDO extends OwnerAdapter {
     activation: AlarmActivation,
     wallTime: bigint,
     started: number,
+    onStep?: (results: readonly WorldCommandResult[]) => void,
   ): Promise<"drained" | "refused" | "continued"> {
     const { maxCommands, startWithinMs } = this.activationBudget();
     for (let attempt = 0; attempt < maxCommands; attempt += 1) {
@@ -1072,7 +1077,8 @@ export class SpaceDO extends OwnerAdapter {
         admit: attempt === 0,
         ownerGeneration: activation.ownerGeneration,
       });
-      this.hydrated(result.commands);
+      if (onStep) onStep(result.commands);
+      else this.hydrated(result.commands);
       if (result.status === "idle") return "drained";
       if (result.status === "refused") return "refused";
     }
