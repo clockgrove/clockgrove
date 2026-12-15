@@ -148,7 +148,7 @@ import { handleEffectEndpoint, isEffectRoute } from "./effect-endpoint.js";
 import { capturedObservationPorts } from "./external-observations.js";
 import { PostgreSqlFlashbackReader } from "./flashback.js";
 import { PostgreSqlFlashbackMarksReader } from "./flashback-marks.js";
-import { runSourceGraphExtraction } from "./graph-extraction.js";
+import { recordSourceGraphRefusal, runSourceGraphExtraction } from "./graph-extraction.js";
 import { PostgreSqlGraphInspector } from "./graph-inspector.js";
 import {
   HyperdrivePostgreSqlClient,
@@ -166,6 +166,7 @@ import {
 import { journalReplayPorts, PostgreSqlJournalInspector } from "./journal-inspector.js";
 import { handleLocalClockAdvance, LOCAL_CLOCK_ADVANCE_ROUTE } from "./local-clock.js";
 import { composeMcpOperator } from "./mcp-composition.js";
+import { principalSafetyIdentifier, principalTranscription } from "./model-safety-identifier.js";
 import {
   PostgreSqlAwaySummaryReader,
   PostgreSqlEntitySelectionReader,
@@ -608,11 +609,15 @@ export function composeConversations(
     | "HYPERDRIVE"
     | "CONVERSATION_MESSAGE_LIMIT"
     | "VERCEL_AI_GATEWAY_API_KEY"
+    | "RUNTIME_SIGNING_SECRET"
   >,
   model?: string,
   contextTokenBudget?: number,
   historyWindow?: number,
-  modelBindings: Pick<RuntimeEnvironment, "VERCEL_AI_GATEWAY_API_KEY"> = env,
+  modelBindings: Pick<
+    RuntimeEnvironment,
+    "VERCEL_AI_GATEWAY_API_KEY" | "RUNTIME_SIGNING_SECRET"
+  > = env,
   pairedFixture?: { readonly providerBindingPresent: boolean },
 ): ConversationStores | undefined {
   const secret = env.ARTIFACT_KEYRING;
@@ -633,7 +638,22 @@ export function composeConversations(
             conversationMessageLimit(env.CONVERSATION_MESSAGE_LIMIT),
             pairedFixture
               ? undefined
-              : (text, signal) => memoryEmbeddingRoute(modelBindings).embed({ text, signal }),
+              : async (text, signal, principal) => {
+                  // The turn's principal is the cause: the vendor sees its safety identifier.
+                  const safetyIdentifier =
+                    principal === undefined
+                      ? undefined
+                      : await principalSafetyIdentifier(
+                          modelBindings.RUNTIME_SIGNING_SECRET,
+                          principal.tenantId,
+                          principal.principalId,
+                        );
+                  return memoryEmbeddingRoute(modelBindings).embed({
+                    text,
+                    signal,
+                    ...(safetyIdentifier === undefined ? {} : { safetyIdentifier }),
+                  });
+                },
             pairedFixture?.providerBindingPresent,
             now,
           ),
@@ -990,6 +1010,7 @@ export function withIngestionPorts<T>(
     | "HYPERDRIVE"
     | "COGNITIVE_INDEXING_QUEUE"
     | "VERCEL_AI_GATEWAY_API_KEY"
+    | "RUNTIME_SIGNING_SECRET"
     | "WORLD_AUTHORIZATION_DATABASE_URL"
     | "WORLD_DO"
   >,
@@ -1003,11 +1024,23 @@ export function withIngestionPorts<T>(
       artifacts,
       pdf: unpdfExtractor,
       graphExtraction: (record, pages) =>
-        runSourceGraphExtraction(client, record, pages, env.VERCEL_AI_GATEWAY_API_KEY),
+        runSourceGraphExtraction(
+          client,
+          record,
+          pages,
+          env.VERCEL_AI_GATEWAY_API_KEY,
+          undefined,
+          env.RUNTIME_SIGNING_SECRET,
+        ),
+      graphRefusal: (record, policyVersion) =>
+        recordSourceGraphRefusal(client, record, policyVersion),
       audioDuration: validateIngestionAudio,
       transcription: env.VERCEL_AI_GATEWAY_API_KEY
-        ? new AiSdkTranscriptionAdapter((reference) =>
-            reference === "VERCEL_AI_GATEWAY_API_KEY" ? env.VERCEL_AI_GATEWAY_API_KEY : undefined,
+        ? principalTranscription(
+            new AiSdkTranscriptionAdapter((reference) =>
+              reference === "VERCEL_AI_GATEWAY_API_KEY" ? env.VERCEL_AI_GATEWAY_API_KEY : undefined,
+            ),
+            env.RUNTIME_SIGNING_SECRET,
           )
         : scriptedVoiceMemo,
       externalObservations: capturedObservationPorts(client, {
@@ -1367,6 +1400,8 @@ export interface RuntimeEnvironment {
   /** The world owner's pack size raises, JSON such as `{"resources":2048}`; absent, the defaults. */
   readonly WORLD_PACK_LIMITS?: string;
   readonly MODERATION_SHADOW_CONFIG?: string;
+  /** Calibrated moderation case thresholds (issue 270), a Worker secret; absent, no case opens. */
+  readonly MODERATION_CASE_CONFIG?: string;
   /** Optional actor-reply shadow judging (issue 271); absent, replies are not judged. */
   readonly ACTOR_REPLY_SHADOW_CONFIG?: string;
   /** OTLP/HTTP base URL for contentless moderation telemetry (issue 270); absent, nothing is exported. */
@@ -3519,9 +3554,10 @@ function memoryEmbeddingRoute(
     : offlineEmbeddings;
   return {
     ...adapter.route,
-    embed: ({ text, signal }) =>
+    embed: ({ text, signal, safetyIdentifier }) =>
       adapter.embed({
         text,
+        ...(safetyIdentifier === undefined ? {} : { safetyIdentifier }),
         signal: AbortSignal.any([
           signal,
           AbortSignal.timeout(WORLD_COMMAND_TIMEOUTS.statementTimeoutMs),

@@ -3,6 +3,7 @@ import {
   JOURNAL_EVENT_REGISTRY,
   journalWakeTriage,
   judgeWake,
+  MODERATION_POLICY_VERSION,
   SHADOW_USAGE_UNKNOWN,
   type ShadowDecider,
   type TurnFiber,
@@ -28,10 +29,12 @@ import {
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { now } from "./clock.js";
 import { gatewayShadowDecider } from "./decision-shadow.js";
+import { modelSafetyIdentifier } from "./model-safety-identifier.js";
 import { policyWakeInputSets } from "./policy-wakes.js";
 
 interface WakeTriageEnvironment {
   readonly VERCEL_AI_GATEWAY_API_KEY?: string;
+  readonly RUNTIME_SIGNING_SECRET?: string;
 }
 
 /** The calendar day (YYYY-MM-DD) of an instant in an IANA time zone. */
@@ -51,7 +54,7 @@ export function wakeTriagePolicy(source: string | undefined): WakeTriagePolicy |
   // (docs/protocols/shadow-calibration.md); $0.10 reserved per world/day and $0.001 per call. Model and ceiling follow issue 111 and the existing decision alias defaults.
   return z
     .object({
-      policyVersion: z.string().min(1).default("wake-triage@1"),
+      policyVersion: z.string().regex(MODERATION_POLICY_VERSION).default("wake-triage@1"),
       modelAlias: z.string().min(1).default("wake.triage"),
       model: z.string().min(1).default("perplexity/pplx-decider-v1.2"),
       confidenceThreshold: z.number().int().min(0).max(10000).default(6500),
@@ -73,7 +76,7 @@ export function wakeTriagePolicy(source: string | undefined): WakeTriagePolicy |
     .parse(JSON.parse(source));
 }
 export function wakeTriageDecider(
-  environment: Pick<WakeTriageEnvironment, "VERCEL_AI_GATEWAY_API_KEY">,
+  environment: Pick<WakeTriageEnvironment, "VERCEL_AI_GATEWAY_API_KEY" | "RUNTIME_SIGNING_SECRET">,
   policy: WakeTriagePolicy,
   fiber: TurnFiber,
 ): ShadowDecider | undefined {
@@ -92,6 +95,7 @@ export function wakeTriageDecider(
     },
     budget: new InMemoryModelBudget(() => policy.maxCostMicrousd),
     accounting: { record: () => undefined },
+    safetyIdentifier: modelSafetyIdentifier(environment.RUNTIME_SIGNING_SECRET),
     now,
   });
   return gatewayShadowDecider(gateway, {

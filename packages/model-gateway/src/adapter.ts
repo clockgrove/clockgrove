@@ -9,6 +9,8 @@ export interface RouteCall {
   readonly maxOutputTokens: number;
   /** JSON Schema of a structured answer; absent for free text. */
   readonly jsonSchema?: Readonly<Record<string, unknown>>;
+  /** The principal's pseudonymous safety identifier; absent when the call has no principal. */
+  readonly safetyIdentifier?: string;
   readonly signal: AbortSignal;
 }
 

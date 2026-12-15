@@ -20,6 +20,7 @@ export interface CognitiveEmbeddingRoute {
   embed(request: {
     text: string;
     signal: AbortSignal;
+    safetyIdentifier?: string;
   }): Promise<
     Pick<CognitiveEmbeddingWrite, "alias" | "version" | "model" | "dimension" | "vector">
   >;

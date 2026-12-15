@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { lstat, stat } from "node:fs/promises";
+import { lstat, readFile, stat } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -93,4 +93,9 @@ const result = spawnSync(
 );
 if (result.error)
   process.stderr.write("Moderation shadow report did not finish within its execution bound.\n");
+if (result.status === 0) {
+  const { report } = JSON.parse(await readFile(path.resolve(values.output), "utf8"));
+  // Bind this as the MODERATION_CASE_CONFIG Worker secret; null means the report cannot calibrate.
+  process.stdout.write(`caseCalibration ${JSON.stringify(report.caseCalibration ?? null)}\n`);
+}
 process.exit(result.status ?? 1);

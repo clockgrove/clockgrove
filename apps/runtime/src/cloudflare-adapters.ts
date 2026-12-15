@@ -189,6 +189,7 @@ import {
   scriptedConversationReply,
   type TurnOwnerAnswer,
 } from "./conversations.js";
+import { UnrecordedGraphProviderRefusal } from "./graph-extraction.js";
 import {
   INSPECT_GRANT,
   OBSERVE_GRANT,
@@ -211,6 +212,7 @@ import {
   actorReplyShadowPolicy,
   moderationShadowDecider,
   moderationShadowPolicy,
+  openProviderBlockCase,
   shadowActorMessage,
   shadowActorReply,
 } from "./moderation-shadow.js";
@@ -1944,6 +1946,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
               fiber,
               "actor_reply_shadow",
               this.actorReplyDecider(judgingPolicy, fiber),
+              judgingPolicy.policyVersion,
             ),
             (record) => this.recordActorReply(participant, fiber, record),
           );
@@ -3444,20 +3447,25 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
               fiber,
               result,
               this.policyShadowModel(),
-              admittedShadowDecider(this.policyShadowDecider(fiber), async () => {
-                const reserved = await withActivations(this.environment, (store) =>
-                  store.reservePolicyShadowModel(
-                    {
-                      scope: fiber.scope as ActivationAddress["scope"],
-                      participant,
-                      actorId: fiber.actorId,
-                    },
-                    fiber,
-                  ),
-                );
-                if (!reserved) return { admitted: false, cause: "activation_policy_denied" };
-                return this.admit(participant, fiber, "model_call", this.policyShadowModel());
-              }),
+              this.refusalCases(
+                admittedShadowDecider(this.policyShadowDecider(fiber), async () => {
+                  const reserved = await withActivations(this.environment, (store) =>
+                    store.reservePolicyShadowModel(
+                      {
+                        scope: fiber.scope as ActivationAddress["scope"],
+                        participant,
+                        actorId: fiber.actorId,
+                      },
+                      fiber,
+                    ),
+                  );
+                  if (!reserved) return { admitted: false, cause: "activation_policy_denied" };
+                  return this.admit(participant, fiber, "model_call", this.policyShadowModel());
+                }),
+                participant,
+                fiber,
+                null,
+              ),
             ),
           );
         } catch {
@@ -3527,9 +3535,58 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     fiber: TurnFiber,
     source: Exclude<UsageAdmissionSource, "run_step">,
     decider: ShadowDecider | undefined,
+    policyVersion: string | null,
   ): ShadowDecider | undefined {
-    return admittedShadowDecider(decider, () =>
-      this.admit(participant, fiber, "model_call", undefined, source),
+    return this.refusalCases(
+      admittedShadowDecider(decider, () =>
+        this.admit(participant, fiber, "model_call", undefined, source),
+      ),
+      participant,
+      fiber,
+      policyVersion,
+    );
+  }
+
+  /**
+   * A principal-attributed shadow call the provider refused opens the turn's `provider_block` case
+   * (issue 270), whatever the shadow does with the outcome; the outcome itself is unchanged.
+   */
+  private refusalCases(
+    decider: ShadowDecider | undefined,
+    participant: ConversationParticipant,
+    fiber: TurnFiber,
+    policyVersion: string | null,
+  ): ShadowDecider | undefined {
+    if (decider === undefined) return undefined;
+    return {
+      pick: async (request) => {
+        const outcome = await decider.pick(request);
+        if (outcome.status === "failed" && outcome.code === "refused")
+          await this.openProviderBlock(participant, fiber, policyVersion);
+        return outcome;
+      },
+    };
+  }
+
+  /**
+   * Opens the turn's `provider_block` case; telemetry, never a gate: a failure is only logged.
+   * `blockTurn` marks the running turn refused with it, for the actor's own model step only.
+   */
+  private async openProviderBlock(
+    participant: ConversationParticipant,
+    fiber: TurnFiber,
+    policyVersion: string | null,
+    blockTurn = false,
+  ): Promise<void> {
+    await withWakeTriageClient(this.environment, (client) =>
+      openProviderBlockCase(client, participant, fiber, policyVersion, blockTurn),
+    ).catch(() =>
+      console.warn(
+        JSON.stringify({
+          event: "moderation-case-failed",
+          code: "provider-block-case-open-failed",
+        }),
+      ),
     );
   }
 
@@ -3581,6 +3638,11 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
       checkpointed: (fiber, phase) => this.turnCheckpointed(fiber, phase),
       afterReply: (participant, fiber, reply, prompt) =>
         this.judgeActorReply(participant, fiber, reply, prompt),
+      providerBlocked: async (participant, fiber) => {
+        const { alias, aliases } = actorModelConfiguration(this.environment.WORLD_MODEL_CONFIG);
+        const policyVersion = aliases.find((item) => item.alias === alias)?.policyVersion ?? null;
+        await this.openProviderBlock(participant, fiber, policyVersion, true);
+      },
       authoredResponse: async (_participant, _fiber, input) => {
         const text = this.scriptedAnswer(input.prompt);
         return text === undefined
@@ -3617,6 +3679,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
                     fiber,
                     "moderation_shadow",
                     this.moderationDecider(policy, fiber),
+                    policy.policyVersion,
                   ),
                   (record) =>
                     this.observeModeration(fiber.principalId, {
@@ -3625,6 +3688,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
                       worldId: fiber.scope.worldId,
                       record,
                     }),
+                  this.environment.MODERATION_CASE_CONFIG,
                 ),
               );
           } catch {
@@ -3653,6 +3717,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
                   fiber,
                   "wake_triage",
                   this.triageDecider(policy, fiber),
+                  policy.policyVersion,
                 ),
                 async () =>
                   (
@@ -3924,9 +3989,35 @@ export class IngestionWorkflow extends WorkflowEntrypoint<
         );
         if (settled === "available") {
           try {
-            await step.do(`ingestion-graph-extract-v1-${index}`, this.stepConfig(), () =>
-              this.withPorts((ports) => workflow.step(envelope, ports)),
+            // A provider refusal ends the model step; when its recording failed there, the step
+            // returns the refusal and only the recording is retried, in a step of its own, so the
+            // refused content is never sent to a provider again (issue 270).
+            const refusal = await step.do(
+              `ingestion-graph-extract-v1-${index}`,
+              this.stepConfig(),
+              () =>
+                this.withPorts(async (ports) => {
+                  try {
+                    await workflow.step(envelope, ports);
+                    return null;
+                  } catch (error) {
+                    if (error instanceof UnrecordedGraphProviderRefusal)
+                      return { policyVersion: error.policyVersion };
+                    throw error;
+                  }
+                }),
             );
+            if (refusal !== null)
+              await step.do(`ingestion-graph-refusal-v1-${index}`, this.stepConfig(), () =>
+                this.withPorts(async (ports) => {
+                  const record = await ports.store.read(authorization, envelope);
+                  if (record === undefined || ports.graphRefusal === undefined)
+                    throw new NonRetryableError(
+                      `ingestion request ${envelope.requestId} cannot record its graph refusal`,
+                    );
+                  await ports.graphRefusal(record, refusal.policyVersion);
+                }),
+              );
           } finally {
             // An end may have become due while the model was running.
             settled = await step.do(
