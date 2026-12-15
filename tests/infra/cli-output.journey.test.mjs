@@ -47,19 +47,22 @@ async function world(name, change) {
   return dir;
 }
 
-// Runs one CLI in its own process. `fetch` (source of a function body, given `url`) stands in for
-// the network, so a provider's failure or response carries the planted value.
+// Runs one CLI in its own process. `fetch` (a CLI_FETCH_STUB value: `{refuse}` or `{json}`) stands in
+// for the network through tests/infra/fixtures/fetch-stub.mjs, so a provider's failure or response
+// carries the planted value.
 function cli(script, args, { env = {}, fetch } = {}) {
-  const stub = fetch
-    ? [
-        "--import",
-        `data:text/javascript,${encodeURIComponent(`globalThis.fetch = async (url) => { ${fetch} };`)}`,
-      ]
-    : [];
+  const stub = fetch ? ["--import", path.join(root, "tests/infra/fixtures/fetch-stub.mjs")] : [];
+  const stubEnv = fetch ? { CLI_FETCH_STUB: JSON.stringify(fetch) } : {};
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [...stub, path.join(root, script), ...args], {
       cwd: root,
-      env: { PATH: process.env.PATH, HOME: process.env.HOME, GITHUB_STEP_SUMMARY: summary, ...env },
+      env: {
+        PATH: process.env.PATH,
+        HOME: process.env.HOME,
+        GITHUB_STEP_SUMMARY: summary,
+        ...stubEnv,
+        ...env,
+      },
     });
     let output = "";
     child.stdout.on("data", (chunk) => (output += chunk));
@@ -94,8 +97,7 @@ const hosted = {
   GITHUB_REPOSITORY: "owner/clockgrove",
 };
 // The request's URL and the provider's reason, as a proxy or client library reports a failure.
-const refused = (reason) =>
-  `throw new TypeError("request to " + decodeURIComponent(String(url)) + " failed, reason: " + ${JSON.stringify(reason)});`;
+const refused = (reason) => ({ refuse: reason });
 
 it("world:deploy: a secret-shaped key pasted into a world file is masked in the schema refusal", async () => {
   const dir = await world("pasted-key", (config) => {
@@ -132,7 +134,7 @@ it("infra:retire: a release run id from GitHub's response is masked in the refus
   await expectWithheld(
     cli("scripts/infra-retire.mjs", ["staging", head, "--world", fixture], {
       env: hosted,
-      fetch: `return Response.json({ workflow_runs: [{ id: ${JSON.stringify(pasted)}, status: "queued" }] });`,
+      fetch: { json: { workflow_runs: [{ id: pasted, status: "queued" }] } },
     }),
     "infra:retire: a Guarded release run may deploy",
   );
