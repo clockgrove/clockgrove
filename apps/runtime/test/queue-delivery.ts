@@ -219,8 +219,10 @@ async function duplicateQueueDelivery(
     return { view, consumed, total };
   };
 
-  // The clock is read while the fault is removed: the command advances it 60 s past this read.
-  const [before] = await Promise.all([state(), faultRemoved]);
+  // The clock is read once the missed delivery's command is answered and its fault removed, so this
+  // command advances the world past that one's.
+  await faultRemoved;
+  const before = await state();
   await submitAdvance(target, before.view.clock.value.simulationTime);
   if (!/^[a-z0-9-]+$/.test(target.commandId))
     throw new Error("a duplicate delivery's command id is a slug");
