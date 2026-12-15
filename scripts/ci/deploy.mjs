@@ -193,7 +193,7 @@ export async function mcpFixtureWorker(directory, target, evidenceDirectory, acc
  * The secret bindings published with the Worker. The deploy passes only the input file's path to
  * Wrangler.
  * @param {string} signingSecret
- * @param {{ MANAGEMENT_DATABASE_URL: string, WORLD_AUTHORIZATION_DATABASE_URL: string, MCP_SECRETS_DATABASE_URL?: string }} connections
+ * @param {{ MANAGEMENT_DATABASE_URL: string, WORLD_AUTHORIZATION_DATABASE_URL: string, MCP_SECRETS_DATABASE_URL?: string, RESEARCH_EXECUTOR_DATABASE_URL?: string }} connections
  * @param {string | undefined} issuerKeys from `trustedIssuerKeys`
  * @param {string | undefined} keyring from `artifactKeyring`
  * @param {boolean} [fixtureStaging] whether this deploy publishes the separate MCP fixture
@@ -205,8 +205,10 @@ export function workerSecrets(
   keyring,
   fixtureStaging = false,
 ) {
-  if (fixtureStaging)
+  if (fixtureStaging) {
     assert(connections.MCP_SECRETS_DATABASE_URL, "missing MCP provider connection");
+    assert(connections.RESEARCH_EXECUTOR_DATABASE_URL, "missing research executor connection");
+  }
   // Match the local provider's 256-bit AES-GCM key (apps/runtime/local/world.ts).
   const mcpKey = fixtureStaging
     ? hkdfSync("sha256", signingSecret, "", "clockgrove/fixture/staging/mcp-credential/v1", 32)
@@ -218,6 +220,7 @@ export function workerSecrets(
       : {
           MCP_CREDENTIAL_KEY: Buffer.from(mcpKey).toString("base64url"),
           MCP_SECRETS_DATABASE_URL: connections.MCP_SECRETS_DATABASE_URL,
+          RESEARCH_EXECUTOR_DATABASE_URL: connections.RESEARCH_EXECUTOR_DATABASE_URL,
         }),
     MANAGEMENT_DATABASE_URL: connections.MANAGEMENT_DATABASE_URL,
     WORLD_AUTHORIZATION_DATABASE_URL: connections.WORLD_AUTHORIZATION_DATABASE_URL,
@@ -815,6 +818,19 @@ export async function runDeployment() {
       });
       // The one migration line shown: a fixed text, never output the script did not write.
       if (migrated.split("\n").includes(stagingRecreatedNotice)) output.log(stagingRecreatedNotice);
+      if (fixture)
+        await phase(
+          "research executor grants",
+          "psql",
+          [
+            "--no-psqlrc",
+            "--set=ON_ERROR_STOP=1",
+            "--single-transaction",
+            "--file",
+            path.join(root, "scripts/database/research-grants.sql"),
+          ],
+          { env: migrationEnv, explain: (_stdout, stderr) => roleCheckFailures(stderr) },
+        );
       await verifyDatabaseIsolation(connections.MIGRATION_DATABASE_URL, Boolean(fixture));
       const runtime = new Client({ connectionString: connections.DATABASE_URL });
       runtime.on("error", () => {});
@@ -835,7 +851,12 @@ export async function runDeployment() {
       for (const [name, role] of [
         ["MANAGEMENT_DATABASE_URL", "clockgrove_management_reader"],
         ["WORLD_AUTHORIZATION_DATABASE_URL", "clockgrove_world_reader"],
-        ...(fixture ? [["MCP_SECRETS_DATABASE_URL", "clockgrove_mcp_secrets"]] : []),
+        ...(fixture
+          ? [
+              ["MCP_SECRETS_DATABASE_URL", "clockgrove_mcp_secrets"],
+              ["RESEARCH_EXECUTOR_DATABASE_URL", "clockgrove_research_executor"],
+            ]
+          : []),
       ]) {
         const reader = new Client({ connectionString: connections[name] });
         let failed = false;

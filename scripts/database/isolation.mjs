@@ -67,4 +67,14 @@ const isolationQuery = (providerLogin) => `
           AS secret_provider_no_canonical_access`;
 
 export const databaseIsolationQuery = isolationQuery(false);
-export const fixtureDatabaseIsolationQuery = isolationQuery(true);
+export const fixtureDatabaseIsolationQuery = `${isolationQuery(true)},
+  (SELECT rolcanlogin AND NOT (rolsuper OR rolbypassrls OR rolcreatedb OR rolcreaterole OR rolinherit OR rolreplication)
+      AND NOT EXISTS (SELECT FROM pg_auth_members WHERE member = r.oid)
+      AND NOT has_schema_privilege(r.oid,'clockgrove','CREATE')
+      AND NOT has_schema_privilege(r.oid,'clockgrove_mcp','USAGE')
+      AND NOT has_table_privilege(r.oid,'clockgrove_mcp.credentials','SELECT,INSERT,UPDATE,DELETE')
+      AND NOT has_function_privilege(r.oid,'clockgrove.execute_journal(bytea,jsonb,text)','EXECUTE')
+      AND NOT has_any_column_privilege(r.oid,'clockgrove.events','INSERT,UPDATE')
+      AND has_table_privilege(r.oid,'clockgrove.effect_intents','INSERT')
+      AND has_table_privilege(r.oid,'clockgrove.research_partition_clock','SELECT')
+    FROM pg_roles r WHERE rolname = 'clockgrove_research_executor') AS research_executor_isolated`;

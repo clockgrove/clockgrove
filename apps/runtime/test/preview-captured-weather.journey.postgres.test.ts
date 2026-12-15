@@ -5,9 +5,11 @@ import {
   WebCryptoKeyring,
 } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
+// @ts-expect-error -- repository-local JavaScript helper has no declaration file.
+import { applySqlFile, needsOwnDatabaseServer } from "../../../scripts/database/lib.mjs";
 import { HyperdrivePostgreSqlClient } from "../src/hyperdrive-postgres.js";
 import { composeResearch, researchArtifactStore } from "../src/research.js";
-import { connect, connectionString } from "./world-fixture.js";
+import { connectionString, withClient } from "./world-fixture.js";
 import { forkAsFixtureMember } from "./world-owner/fork.js";
 import {
   isNativeWorldOwnerChild,
@@ -16,6 +18,8 @@ import {
   withNativeWorldOwner,
 } from "./world-owner/native-harness.js";
 import { grantFixtureConversation } from "./world-owner/preview-conversation.js";
+
+needsOwnDatabaseServer("creates the deployment research executor role");
 
 const FILE = "apps/runtime/test/preview-captured-weather.journey.postgres.test.ts";
 it.skipIf(isNativeWorldOwnerChild())(
@@ -187,20 +191,23 @@ it.skipIf(!isNativeWorldOwnerChild())(
           capability: "inspect",
         }))!;
         const call = (await store.researchState(participant, fiber)).calls.at(-1)!;
+        const { tools, environment, database } = owner.fixture;
+        await owner.sql("CREATE ROLE clockgrove_research_executor NOLOGIN NOINHERIT");
+        await applySqlFile(tools, environment, "scripts/database/research-grants.sql");
         const research = composeResearch({
           environment: "local",
-          withClient: async (operation) => {
-            const db = connect(
-              owner.fixture.environment,
-              owner.fixture.database,
+          withClient: (operation) =>
+            withClient(
+              environment,
+              async (db) => {
+                await db.query("SET ROLE clockgrove_research_executor");
+                return operation(pooled(db));
+              },
+              database,
               "clockgrove_admin",
-            );
-            try {
-              return await operation(pooled(db));
-            } finally {
-              await db.close();
-            }
-          },
+            ),
+          withRuntimeClient: (operation) =>
+            withClient(environment, (db) => operation(pooled(db)), database),
           artifacts,
           network: {
             resolve: async () => {

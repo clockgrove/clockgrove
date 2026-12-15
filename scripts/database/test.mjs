@@ -175,12 +175,105 @@ await withDisposableDatabase(
         `hosted-shape ${role} identity`,
       );
     passwords.mcpSecrets = generated();
+    passwords.researchExecutor = generated();
     assertStrict.equal(await provision(), "passed");
+    await applySqlFile(tools, migrator, "scripts/database/research-grants.sql");
+    await psql(
+      tools,
+      migrator,
+      `GRANT SELECT ON clockgrove.tenants TO clockgrove_research_executor;
+      GRANT SELECT(summary) ON clockgrove.agent_runs TO clockgrove_research_executor;
+      GRANT EXECUTE ON FUNCTION clockgrove.execute_journal(bytea,jsonb,text) TO clockgrove_research_executor;`,
+    );
+    passwords.researchExecutor = generated();
+    assertStrict.equal(await provision(), "passed");
+    await applySqlFile(tools, migrator, "scripts/database/research-grants.sql");
     assertStrict.match(
       (await psqlQuery(tools, migrator, fixtureDatabaseIsolationQuery)).trim(),
       /^t(?:\|t)+$/u,
       "fixture staging isolation",
     );
+    const executor = as("clockgrove_research_executor", "researchExecutor");
+    assertStrict.equal(
+      (
+        await psqlQuery(
+          tools,
+          executor,
+          `SELECT current_user, count(*) FROM clockgrove.effect_intents;
+        SELECT privilege_type, string_agg(table_name, ',' ORDER BY table_name)
+        FROM information_schema.table_privileges
+        WHERE table_schema LIKE 'clockgrove%' AND grantee=current_user GROUP BY 1 ORDER BY 1;
+        SELECT table_name,string_agg(column_name, ',' ORDER BY column_name)
+        FROM information_schema.column_privileges
+        WHERE table_schema LIKE 'clockgrove%' AND grantee=current_user AND privilege_type='UPDATE'
+        GROUP BY 1 ORDER BY 1;`,
+        )
+      ).trim(),
+      [
+        "clockgrove_research_executor|0",
+        "INSERT|artifact_data_keys,artifact_references,effect_approvals,effect_attempts,effect_intents,event_dispatches,mcp_read_admissions,mcp_read_retry_refusals,mcp_read_turn_budgets",
+        "SELECT|artifact_data_keys,artifact_references,artifact_tombstones,effect_approvals,effect_attempts,effect_intents,event_dispatches,mcp_read_admissions,mcp_read_turn_budgets,research_partition_clock",
+        "conversation_turn_fibers|research_reserved_microusd",
+        "effect_approvals|consumed_by,state",
+        "effect_attempts|cost_microusd,disposition,ended_at,heartbeat_at,outcome_code,result_artifact_id",
+        "effect_intents|disposition,ended_at,outcome_code",
+        "event_dispatches|dead_letter_class,dead_lettered_at",
+        "mcp_read_turn_budgets|calls,reserved_microusd,reserved_output_bytes,reserved_time_ms",
+      ].join("\n"),
+    );
+    for (const sql of [
+      "SELECT * FROM clockgrove_mcp.credentials",
+      "SELECT * FROM clockgrove.tenants",
+      "SELECT summary FROM clockgrove.agent_runs",
+      "SELECT prompt_artifact_id FROM clockgrove.agent_runs",
+      "SELECT answer_grounding FROM clockgrove.conversation_turn_fibers",
+      "DELETE FROM clockgrove.effect_intents",
+      "UPDATE clockgrove.effect_approvals SET decided_by = NULL",
+      "INSERT INTO clockgrove.events DEFAULT VALUES",
+      "SET ROLE clockgrove_runtime",
+    ])
+      await assertStrict.rejects(psqlQuery(tools, executor, sql), /permission denied/u);
+    const operatorContext = `SET app.tenant_id='t'; SET app.principal_id='p';
+      SET app.privacy_ceiling='{"version":1,"allowedCategories":["operator_evidence"]}';`;
+    const key = (version) => `INSERT INTO clockgrove.artifact_data_keys
+      (tenant_id,world_id,privacy_class,key_version,kek_id,wrapped_key)
+      VALUES ('t','w','operator_evidence',${version},'key',decode(repeat('01',61),'hex'));`;
+    const reference = (id) => `INSERT INTO clockgrove.artifact_references
+      (tenant_id,world_id,timeline_id,partition_id,space_id,artifact_id,content_hash,media_type,
+       byte_length,privacy_class,inline_content,retention_class,encryption,data_key_version)
+      SELECT 't','w','l','part','space','${id}','sha256:'||encode(sha256(bytes),'hex'),
+        'text/plain',29,'operator_evidence',bytes,'durable','aes-256-gcm-v1',1
+      FROM (SELECT decode(repeat('01',29),'hex') AS bytes) payload;`;
+    await psql(
+      tools,
+      environment,
+      `INSERT INTO clockgrove.tenants (tenant_id,display_name) VALUES ('t','T');
+      INSERT INTO clockgrove.tenant_principals (tenant_id,principal_id) VALUES ('t','p');
+      INSERT INTO clockgrove.worlds (tenant_id,world_id,lifecycle_status) VALUES ('t','w','ready');
+      INSERT INTO clockgrove.timelines (tenant_id,world_id,timeline_id) VALUES ('t','w','l');
+      INSERT INTO clockgrove.timeline_partitions (tenant_id,world_id,timeline_id,partition_id,space_id)
+        VALUES ('t','w','l','part','space');
+      ${key(1)} ${reference("existing")}`,
+    );
+    assertStrict.equal(
+      (
+        await psqlQuery(
+          tools,
+          executor,
+          `${operatorContext}
+        SELECT clockgrove.runtime_can_access('t','operator_evidence'),
+          (SELECT count(*) FROM clockgrove.artifact_data_keys),
+          (SELECT count(*) FROM clockgrove.artifact_references)`,
+          { viaStdin: true },
+        )
+      ).trim(),
+      "SET\nSET\nSET\nt|0|0",
+    );
+    for (const insert of [key(2), reference("new")])
+      await assertStrict.rejects(
+        psqlQuery(tools, executor, operatorContext + insert),
+        /row-level security policy/u,
+      );
     const provider = as("clockgrove_mcp_secrets", "mcpSecrets");
     assertStrict.equal(
       (
@@ -204,6 +297,7 @@ await withDisposableDatabase(
       /permission denied for (schema clockgrove|table tenants)/u,
     );
     delete passwords.mcpSecrets;
+    delete passwords.researchExecutor;
     assertStrict.equal(await provision(), "passed");
     assertStrict.equal(
       (

@@ -59,15 +59,16 @@ In `loopback` mode each run draws a fresh 256-bit password. The admin password r
 | `clockgrove_migrator` | Owns the schema and applies the baseline; has RLS bypass, never granted to runtime |
 | `clockgrove_runtime` | Application traffic; not a superuser, no RLS bypass, cannot inherit the migrator |
 | `clockgrove_support`, `clockgrove_backup` | Read-only deployment duties |
-| `clockgrove_management_reader` | Reads scoped Management identity, principal and workspace facts. Its one write is `clockgrove_management.link_identity`, a `SECURITY DEFINER` function that inserts a new identity link to a live principal with who linked it and when |
+| `clockgrove_management_reader` | Reads scoped Management identities, principals and workspaces. Only `clockgrove_management.link_identity` (`SECURITY DEFINER`) writes, linking identities to live principals with attribution and timestamp |
 | `clockgrove_world_reader` | Reads committed World participation through forced RLS: live memberships, and revoked ones only when banned |
 | `clockgrove_mcp_secrets` | See [MCP secret provider prerequisite](#mcp-secret-provider-prerequisite) |
+| `clockgrove_research_executor` | Fixture staging [grants](../../scripts/database/research-grants.sql) cover turn/policy lookup, encrypted conversation artifacts, admissions, effect attempts and external-effect dispatches. The partition clock view excludes event payloads. Runtime retains journal commands, dispatch leases and retry conversations. No self-approval, provider credentials or role inheritance. |
 
 `applyMigrations(tools, environment)` in `scripts/database/lib.mjs` creates the schema:
 
-1. checks the available pgvector version and refuses a database that already holds `clockgrove`;
+1. checks pgvector’s version and rejects existing `clockgrove` schemas;
 2. creates the `vector` extension as the admin and verifies its installed version;
-3. applies every `db/schema/*.sql` file in name order in one `psql` transaction as `clockgrove_migrator`. A failure rolls the whole baseline back.
+3. applies every `db/schema/*.sql` file in name order in one `psql` transaction as `clockgrove_migrator`. Failures roll back everything.
 
 `pnpm db:migrate` (`scripts/database/migrate.mjs`, also used by `scripts/ci/deploy.mjs`), `pnpm db:verify` and `pnpm test:db` all go through it. Operators give `pnpm run db:migrate` an administrative connection through `PGHOST`, `PGPORT`, `PGDATABASE` and `PGUSER`; the command holds no credentials.
 
@@ -348,6 +349,6 @@ CREATE ROLE clockgrove_mcp_secrets
   NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
 ```
 
-Only fixture staging enables LOGIN with a dedicated generated password. Other deployments enforce NOLOGIN and clear this role’s password. The provider has only SELECT/INSERT/UPDATE on sealed `clockgrove_mcp.credentials` envelopes, with forced installation/owner RLS, no plaintext, keyring or canonical access. Never grant membership to runtime, support, backup, readers or actors.
+Fixture staging alone enables LOGIN with a dedicated generated password. Elsewhere enforce NOLOGIN and clear passwords. Only SELECT/INSERT/UPDATE on sealed `clockgrove_mcp.credentials` envelopes under forced installation/owner RLS. No plaintext, keyring, canonical access or membership for runtime, support, backup, readers or actors.
 
-Hold an exclusive session lock. Reconnect after loss or restart. Successors fence earlier references, including pending OAuth connections. Do not use transaction pooling, transparent reconnects and per-request adapters. Keep revocation tombstones throughout installation lifetime.
+Hold an exclusive session lock. Reconnect after loss/restart. Successors fence prior references, including pending OAuth connections. Prohibit transaction pooling, transparent reconnects and per-request adapters. Retain revocation tombstones for the installation’s lifetime.

@@ -37,7 +37,8 @@
         "backup": "clockgrove_backup",
         "management": "clockgrove_management_reader",
         "worldAuthorization": "clockgrove_world_reader",
-        "mcpSecrets": "clockgrove_mcp_secrets"
+        "mcpSecrets": "clockgrove_mcp_secrets",
+        "researchExecutor": "clockgrove_research_executor"
       },
       "region": "aws-us-west-2"
     }

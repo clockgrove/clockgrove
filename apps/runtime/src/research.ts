@@ -93,6 +93,8 @@ export interface ResearchConfiguration {
   readonly attemptHeartbeatMs?: number;
   /** Isolated privileged internal connection; never the ordinary runtime pool. */
   readonly withClient: <T>(operation: (client: PostgreSqlClient) => Promise<T>) => Promise<T>;
+  /** Present for the restricted executor profile. Journal, dispatch and retry writes use runtime. */
+  readonly withRuntimeClient?: ResearchConfiguration["withClient"];
   readonly artifacts: (client: PostgreSqlClient) => ArtifactStore;
   readonly network: McpNetworkPort;
   readonly adapter: {
@@ -209,7 +211,7 @@ export function composeResearch(configuration: ResearchConfiguration) {
   ): Promise<Context | null> {
     const result = await client.query(
       `SELECT t.kind AS "timelineKind",s.partition_id AS "partitionId",st.stream_id AS "streamId",m.membership_id AS "membershipId",
-        m.grants,m.roles,m.privacy_ceiling AS "privacyCeiling",(SELECT coalesce(max(e.simulation_time),0)::text FROM clockgrove.events e WHERE e.tenant_id=s.tenant_id AND e.world_id=s.world_id AND e.timeline_id=s.timeline_id AND e.partition_id=s.partition_id) AS "simulationTime"
+        m.grants,m.roles,m.privacy_ceiling AS "privacyCeiling",(SELECT coalesce(max(e.simulation_time),0)::text FROM clockgrove.${configuration.withRuntimeClient ? "research_partition_clock" : "events"} e WHERE e.tenant_id=s.tenant_id AND e.world_id=s.world_id AND e.timeline_id=s.timeline_id AND e.partition_id=s.partition_id) AS "simulationTime"
         FROM clockgrove.conversation_turn_fibers f
         JOIN clockgrove.conversation_sessions s USING(tenant_id,session_id)
         JOIN clockgrove.conversation_participants cp ON cp.tenant_id=f.tenant_id AND cp.session_id=f.session_id
@@ -498,35 +500,38 @@ export function composeResearch(configuration: ResearchConfiguration) {
       spaceId: c.scope.spaceId,
       streamId: decodeOpaqueId(c.streamId, "StreamId"),
     };
-    await new PostgreSqlJournal(client).execute({
-      authorization: authorization(c),
-      command,
-      commandBytes: new TextEncoder().encode(JSON.stringify(raw)),
-      route,
-      authorityDecision,
-      events: [
-        {
-          schemaVersion: 2,
-          eventId: decodeOpaqueId(`${commandId}:event`, "EventId"),
-          type: "McpReadRequested",
-          ...route,
-          simulationTime: simulationTimeMs(BigInt(c.simulationTime)),
-          correlationId: decodeOpaqueId(commandId, "CorrelationId"),
-          attribution: decodeAttributionEnvelope({
-            ...attribution,
-            authorityDecisionId: authorityDecision.authorityDecisionId,
-          }),
-          principalId: attribution.principalId,
-          policyVersions: { research: "research-v1" },
-          privacyClass: "conversation",
-          payloadHash: computePayloadHash(payload),
-          payload,
-        },
-      ],
-      dispatches: [],
-      stableResult: { effectId: intent.effectId },
-      projectionDelta: null,
-    });
+    const append = (runtime: PostgreSqlClient) =>
+      new PostgreSqlJournal(runtime).execute({
+        authorization: authorization(c),
+        command,
+        commandBytes: new TextEncoder().encode(JSON.stringify(raw)),
+        route,
+        authorityDecision,
+        events: [
+          {
+            schemaVersion: 2,
+            eventId: decodeOpaqueId(`${commandId}:event`, "EventId"),
+            type: "McpReadRequested",
+            ...route,
+            simulationTime: simulationTimeMs(BigInt(c.simulationTime)),
+            correlationId: decodeOpaqueId(commandId, "CorrelationId"),
+            attribution: decodeAttributionEnvelope({
+              ...attribution,
+              authorityDecisionId: authorityDecision.authorityDecisionId,
+            }),
+            principalId: attribution.principalId,
+            policyVersions: { research: "research-v1" },
+            privacyClass: "conversation",
+            payloadHash: computePayloadHash(payload),
+            payload,
+          },
+        ],
+        dispatches: [],
+        stableResult: { effectId: intent.effectId },
+        projectionDelta: null,
+      });
+    if (configuration.withRuntimeClient) await configuration.withRuntimeClient(append);
+    else await append(client);
     return `${commandId}:event`;
   }
   async function reserveInternal(
@@ -662,18 +667,24 @@ export function composeResearch(configuration: ResearchConfiguration) {
     });
   }
   async function publish(client: PostgreSqlClient, c: Context) {
-    await sweepDispatches(
-      {
-        authorization: authorization(c),
-        channel: "external-effects",
-        limit: 16,
-        leaseOwner: `research:${crypto.randomUUID()}`,
-        leaseMs: 300_000,
-        maxAttempts: 4,
-        retryAfterMs: 1_000,
-      },
-      { store: new PostgreSqlDispatchStore(client), publisher: { publish: configuration.publish } },
-    );
+    const sweep = (runtime: PostgreSqlClient) =>
+      sweepDispatches(
+        {
+          authorization: authorization(c),
+          channel: "external-effects",
+          limit: 16,
+          leaseOwner: `research:${crypto.randomUUID()}`,
+          leaseMs: 300_000,
+          maxAttempts: 4,
+          retryAfterMs: 1_000,
+        },
+        {
+          store: new PostgreSqlDispatchStore(runtime),
+          publisher: { publish: configuration.publish },
+        },
+      );
+    if (configuration.withRuntimeClient) await configuration.withRuntimeClient(sweep);
+    else await sweep(client);
   }
   async function recorded(
     client: PostgreSqlClient,
@@ -1066,67 +1077,72 @@ export function composeResearch(configuration: ResearchConfiguration) {
           ).rows[0] as { voice_mode: VoiceMode } | undefined
         )?.voice_mode ?? "cognitive";
       const context = configuration.context?.();
-      const store = new PostgreSqlConversationStore(
-        client,
-        configuration.artifacts(client),
-        () => sessionId,
-        undefined,
-        context?.tokenBudget,
-        context?.historyWindow,
-        undefined,
-        undefined,
-        undefined,
-        now,
-        // Its refusal reaches the operator as `effect_control_refused`: it never delivers a
-        // principal's warning (issue 270).
-        false,
-      );
-      const session = await store.open(participant, {
-        scope,
-        actorId: decodeOpaqueId(original.actorId, "ObjectId"),
-        voiceMode,
-      });
-      const accepted = await store.acceptTurn(participant, {
-        scope,
-        sessionId: session.sessionId,
-        messageId,
-        text: `Operator retry of uncertain effect ${effectId}`,
-      });
-      let fiber = (await store.claimTurn(participant, accepted.fiber!, "effect-retry", 0))!;
-      fiber = (await store.assembleTurn(participant, fiber))!;
-      fiber = (await store.advanceTurn(participant, fiber, "model_running"))!;
-      fiber = (await store.answerTurn(participant, fiber, {
-        text: "Operator requested a fresh approval for the exact uncertain write.",
-        command: { capability: original.capabilityId, input },
-      }))!;
-      const rootKey =
-        /^retry:([a-f0-9]{64}):/.exec(effectId)?.[1] ??
-        mcpReadArgumentsHash({
-          tenantId: scope.tenantId,
-          worldId: scope.worldId,
-          timelineId: scope.timelineId,
-          effectId,
+      const retryTurn = async (runtime: PostgreSqlClient) => {
+        const store = new PostgreSqlConversationStore(
+          runtime,
+          configuration.artifacts(runtime),
+          () => sessionId,
+          undefined,
+          context?.tokenBudget,
+          context?.historyWindow,
+          undefined,
+          undefined,
+          undefined,
+          now,
+          // Its refusal reaches the operator as `effect_control_refused`: it never delivers a
+          // principal's warning (issue 270).
+          false,
+        );
+        const session = await store.open(participant, {
+          scope,
+          actorId: decodeOpaqueId(original.actorId, "ObjectId"),
+          voiceMode,
         });
-      const id = `retry:${rootKey}:${crypto.randomUUID()}`;
-      fiber = (await store.waitForTool(participant, fiber, {
-        callId: id,
-        effectId: id,
-        capability: original.capabilityId,
-      }))!;
-      const call = (await store.researchState(participant, fiber)).calls.at(-1)!;
-      // This call creates only the approval. Dispatch remains behind the ordinary durable wait.
-      await approvalState(
-        participant,
-        fiber,
-        (await store.commandProposal(participant, fiber))!,
-        call,
-      );
-      await store.waitForApproval(participant, fiber);
-      return {
-        approvalId: approvalAddress(scope, id).approvalId,
-        sessionId: session.sessionId,
-        messageId,
+        const accepted = await store.acceptTurn(participant, {
+          scope,
+          sessionId: session.sessionId,
+          messageId,
+          text: `Operator retry of uncertain effect ${effectId}`,
+        });
+        let fiber = (await store.claimTurn(participant, accepted.fiber!, "effect-retry", 0))!;
+        fiber = (await store.assembleTurn(participant, fiber))!;
+        fiber = (await store.advanceTurn(participant, fiber, "model_running"))!;
+        fiber = (await store.answerTurn(participant, fiber, {
+          text: "Operator requested a fresh approval for the exact uncertain write.",
+          command: { capability: original.capabilityId, input },
+        }))!;
+        const rootKey =
+          /^retry:([a-f0-9]{64}):/.exec(effectId)?.[1] ??
+          mcpReadArgumentsHash({
+            tenantId: scope.tenantId,
+            worldId: scope.worldId,
+            timelineId: scope.timelineId,
+            effectId,
+          });
+        const id = `retry:${rootKey}:${crypto.randomUUID()}`;
+        fiber = (await store.waitForTool(participant, fiber, {
+          callId: id,
+          effectId: id,
+          capability: original.capabilityId,
+        }))!;
+        const call = (await store.researchState(participant, fiber)).calls.at(-1)!;
+        // This call creates only the approval. Dispatch remains behind the ordinary durable wait.
+        await approvalState(
+          participant,
+          fiber,
+          (await store.commandProposal(participant, fiber))!,
+          call,
+        );
+        await store.waitForApproval(participant, fiber);
+        return {
+          approvalId: approvalAddress(scope, id).approvalId,
+          sessionId: session.sessionId,
+          messageId,
+        };
       };
+      return configuration.withRuntimeClient
+        ? configuration.withRuntimeClient(retryTurn)
+        : retryTurn(client);
     });
   }
   async function executeTool(
@@ -1174,19 +1190,23 @@ export function composeResearch(configuration: ResearchConfiguration) {
                 return true;
               });
             }
+            const readCapture = (runtime: PostgreSqlClient) =>
+              readPreviewWeather(
+                runtime,
+                configuration.artifacts(runtime),
+                fiber,
+                call,
+                authorization(c),
+                c.grants,
+                proposal,
+              );
             const frozen =
               c.timelineKind === "branch" &&
               call.capability === proposal.capability &&
               !(await killed(client, c))
-                ? await readPreviewWeather(
-                    client,
-                    configuration.artifacts(client),
-                    fiber,
-                    call,
-                    authorization(c),
-                    c.grants,
-                    proposal,
-                  )
+                ? configuration.withRuntimeClient
+                  ? await configuration.withRuntimeClient(readCapture)
+                  : await readCapture(client)
                 : undefined;
             if (!frozen)
               return {

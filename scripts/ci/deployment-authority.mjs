@@ -113,7 +113,7 @@ export function ownedInventory(state) {
 
 export function deploymentRoleKeys(config) {
   return config.resources.database.roles.mcpSecrets
-    ? [...restrictedRoleKeys, "mcpSecrets"]
+    ? [...restrictedRoleKeys, "mcpSecrets", "researchExecutor"]
     : restrictedRoleKeys;
 }
 
@@ -469,7 +469,10 @@ export function roleConnections(credentials, config) {
     ["management", "MANAGEMENT_DATABASE_URL"],
     ["worldAuthorization", "WORLD_AUTHORIZATION_DATABASE_URL"],
     ...(config.resources.database.roles.mcpSecrets
-      ? [["mcpSecrets", "MCP_SECRETS_DATABASE_URL"]]
+      ? [
+          ["mcpSecrets", "MCP_SECRETS_DATABASE_URL"],
+          ["researchExecutor", "RESEARCH_EXECUTOR_DATABASE_URL"],
+        ]
       : []),
   ]) {
     const role = credentials.roles?.[key];
