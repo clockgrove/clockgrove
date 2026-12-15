@@ -87,6 +87,7 @@ it("restricts fixture probes, refuses a corrupted R2 spill before rollback, fenc
     const state = () =>
       owner.sql("SELECT revision::text || '|' || state_hash FROM clockgrove.partition_states");
     const original = await state();
+    let loadObject: string | undefined;
     // The seeded fixture needs two steps to drain due work through the two-minute target.
     for (const [load, commands, clients] of [
       ["hotSpace", 1, 4],
@@ -96,11 +97,25 @@ it("restricts fixture probes, refuses a corrupted R2 spill before rollback, fenc
       const results = await Promise.all(
         Array.from({ length: clients }, () => wave3(`load/${load}`)),
       );
-      for (const result of results)
+      let maxDepth = 0;
+      for (const result of results) {
+        const { objectId, depth } = result.body as { objectId: string; depth: number };
+        loadObject ??= objectId;
+        expect(loadObject).toMatch(/^[a-f0-9]{64}$/u);
+        if (load === "hotSpace") maxDepth = Math.max(maxDepth, depth);
         expect(result).toEqual({
           status: 200,
-          body: { candidate, version: "hosted only", load, commands },
+          body: {
+            candidate,
+            version: "hosted only",
+            load,
+            commands,
+            objectId: loadObject,
+            ...(load === "hotSpace" ? { depth } : {}),
+          },
         });
+      }
+      if (load === "hotSpace") expect(maxDepth).toBeGreaterThan(1);
       expect(await state()).toBe(original);
     }
     await owner.sql(
@@ -192,6 +207,7 @@ it("restricts fixture probes, refuses a corrupted R2 spill before rollback, fenc
         current: {
           guard: "current",
           version: "hosted only",
+          colo: "hosted only",
           instance: expect.any(String),
           checkpoint: saved.current.checkpoint,
         },
