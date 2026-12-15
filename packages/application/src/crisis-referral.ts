@@ -127,22 +127,34 @@ const LATE = Symbol("late");
 
 /**
  * The most one judge call over `message` can cost, at the policy's verified price. Input: the
- * request's UTF-8 bytes are an upper bound on its input tokens, since a token is never shorter
- * than a byte. Output: the policy's `maxOutputTokens`, which the judge sends with the call as the
- * provider's output cap, so the provider cannot answer with more.
+ * UTF-8 bytes of the complete decision input as the gateway's decision adapter receives it (the
+ * state, the primary choice question with its type, options and instructions, and each named
+ * question with its type and instructions, as `gatewayShadowDecider` formats them) are an upper
+ * bound on its input tokens, since a token is never shorter than a byte. Output: the policy's
+ * `maxOutputTokens`, which the judge sends with the call as the provider's output cap, so the
+ * provider cannot answer with more.
  */
 export function crisisReferralWorstCaseMicrousd(
   message: string,
   policy: Pick<CrisisReferralPolicy, "priceUsdPerMTok" | "maxOutputTokens">,
 ): number {
-  const request = JSON.stringify({
-    state: JSON.stringify({ message }),
-    options: OPTIONS,
-    instructions: INSTRUCTIONS,
-    questions: QUESTIONS,
-  });
+  const encoder = new TextEncoder();
+  const inputBytes =
+    encoder.encode(JSON.stringify({ message })).length +
+    encoder.encode(JSON.stringify({ type: "choice", options: OPTIONS, instructions: INSTRUCTIONS }))
+      .length +
+    encoder.encode(
+      JSON.stringify(
+        Object.fromEntries(
+          Object.entries(QUESTIONS).map(([name, instructions]) => [
+            name,
+            { type: "boolean", instructions },
+          ]),
+        ),
+      ),
+    ).length;
   return Math.ceil(
-    new TextEncoder().encode(request).length * policy.priceUsdPerMTok.input +
+    inputBytes * policy.priceUsdPerMTok.input +
       policy.maxOutputTokens * policy.priceUsdPerMTok.output,
   );
 }

@@ -325,6 +325,77 @@ it("sends the policy's output cap with the crisis-referral call, so an alias all
   expect(result.costMicrousd!).toBeLessThanOrEqual(policy.maxCostMicrousd);
 });
 
+it("prices the crisis-referral worst case over the complete decision input the gateway sends, so no dispatched call charges above the ceiling", async () => {
+  const bytes = (text: string) => new TextEncoder().encode(text).length;
+  for (const input of [0.89, 0.5]) {
+    const price = { input, output: 1 };
+    const policy = crisisReferralPolicy(
+      JSON.stringify({
+        modelAlias: "crisis",
+        model: "bytes",
+        priceUsdPerMTok: price,
+        maxOutputTokens: 64,
+      }),
+    )!;
+    const seen: DecisionCall[] = [];
+    // A provider whose every input byte is a token and that answers with the full output cap:
+    // the most the call can charge.
+    const provider = {
+      decide: async (call: DecisionCall) => {
+        seen.push(call);
+        return {
+          answer: { type: "choice", label: "none", confidence: 0.9 },
+          answers: crisis,
+          inputTokens:
+            bytes(call.state) +
+            bytes(JSON.stringify(call.question)) +
+            bytes(JSON.stringify(call.questions ?? {})),
+          outputTokens: call.maxOutputTokens!,
+          reportedCostUsd: null,
+          responseModel: "bytes",
+        };
+      },
+    } as DecisionAdapter;
+    const decider = gatewayShadowDecider(
+      createModelGateway({
+        aliases: [],
+        adapters: {},
+        decisionAliases: [
+          decisionAlias({
+            alias: "crisis",
+            model: "bytes",
+            priceUsdPerMTok: price,
+            maxCostMicrousd: 1_000_000,
+          }),
+        ],
+        decisionAdapters: { "vercel-ai-gateway": provider },
+        budget: new InMemoryModelBudget(() => 10_000_000),
+        accounting: { record: () => undefined },
+      }),
+      { tenantId: "t", worldId: "w", actorId: "a" },
+    );
+    const result = await judgeCrisisReferral({
+      sessionId: "s",
+      messageId: "m",
+      message: "hello",
+      policy,
+      decider,
+    });
+    if (input === 0.89) {
+      // 1,099 input bytes at 0.89 and 64 output tokens at 1 charge 1,043 µUSD: refused before dispatch.
+      expect(seen).toEqual([]);
+      expect(result).toEqual({ outcome: "unjudged", latencyMs: 0, costMicrousd: 0 });
+    } else {
+      expect(seen).toHaveLength(1);
+      expect(result.costMicrousd).not.toBeNull();
+      expect(result.costMicrousd!).toBeLessThanOrEqual(
+        crisisReferralWorstCaseMicrousd("hello", policy),
+      );
+      expect(result.costMicrousd!).toBeLessThanOrEqual(policy.maxCostMicrousd);
+    }
+  }
+});
+
 it("refuses a live evaluation whose model states no crisis-referral price or output cap before any call", async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "moderation-eval-"));
   try {
