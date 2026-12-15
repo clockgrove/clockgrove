@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // Builds and validates the Wave 2 evidence manifest (plan §19).
-// Usage: pnpm run qualify:wave2 [--qualification <dir>] [--wave2 <dir>] [--out <dir>]
+// Usage: pnpm run qualify:wave2 [--qualification <dir>] [--wave2 <dir>] [--hosted <dir>] [--out <dir>]
 // --qualification is the Qualification job's evidence directory (the canonical, test:long-run and
 // qualify:wave0 receipts); --wave2 is its CLOCKGROVE_WAVE2_EVIDENCE directory (test:db's per-case
-// report and the journal long-run results). Missing evidence stays missing or pending. Exit 0 when the manifest validates, whatever the exit decision.
+// report and the journal long-run results). --hosted takes the downloaded hosted-evidence artifact.
+// Missing evidence stays missing or pending. Exit 0 when the manifest validates, whatever the exit decision.
 import assert from "node:assert/strict";
 import { access, mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -17,7 +18,7 @@ import {
   validateWave2Manifest,
 } from "./qualify-wave2-manifest.mjs";
 
-const options = { qualification: null, wave2: null, out: null };
+const options = { qualification: null, wave2: null, hosted: null, out: null };
 // pnpm 12 forwards a literal `--` separator to the script.
 const argv = process.argv.slice(2).filter((argument) => argument !== "--");
 for (let index = 0; index < argv.length; index += 2) {
@@ -59,6 +60,7 @@ const manifest = await buildWave2Manifest({
   root,
   qualificationDirectory: options.qualification,
   wave2Directory: options.wave2,
+  hostedDirectory: options.hosted,
   execution: {
     provider: process.env.GITHUB_ACTIONS ? "github-actions" : "local",
     runId: process.env.GITHUB_RUN_ID ?? null,
@@ -66,7 +68,7 @@ const manifest = await buildWave2Manifest({
   },
   schema,
 });
-await validateWave2Manifest(manifest, root, options.qualification);
+await validateWave2Manifest(manifest, root, options.qualification, options.hosted);
 const out = options.out ?? (await mkdtemp(path.join(os.tmpdir(), "clockgrove-wave2-manifest-")));
 await mkdir(out, { recursive: true });
 await access(path.join(out, MANIFEST_FILE)).then(
@@ -80,6 +82,7 @@ await access(path.join(out, MANIFEST_FILE)).then(
 await writeFile(path.join(out, MANIFEST_FILE), `${JSON.stringify(manifest, null, 2)}\n`);
 for (const entry of manifest.exitChecklist)
   process.stdout.write(`${entry.disposition.padEnd(8)} ${entry.item}\n`);
+process.stdout.write(`${manifest.r2Staging.disposition.padEnd(8)} R2 staging round-trip\n`);
 for (const entry of manifest.journal.performance)
   process.stdout.write(
     `${entry.pack}/${entry.scenario}:${entry.run}: replay ${entry.replay.eventsPerSecond} events/s, journal p50 ${entry.journalLatencyMs.p50} ms p95 ${entry.journalLatencyMs.p95} ms per call\n`,

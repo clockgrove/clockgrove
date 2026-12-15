@@ -11,12 +11,14 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { digest } from "../../scripts/ci/evidence.mjs";
 import foodPublic from "../../scripts/ci/food-public-command-reference.json" with { type: "json" };
+import { hostedRecord, writeHostedEvidence } from "../../scripts/ci/hosted-qualification.mjs";
 import {
   buildWave3Manifest,
   LOAD_CURVES,
   RECEIPTS,
   validateWave3Manifest,
 } from "../../scripts/ci/qualify-wave3-manifest.mjs";
+import checklist from "../../scripts/ci/wave3-exit-checklist.json" with { type: "json" };
 import { worldPackDirectories } from "../../scripts/ci/world-packs.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -72,10 +74,11 @@ afterAll(async () => {
   if (directory) await rm(directory, { recursive: true, force: true });
 });
 
-const build = () =>
+const build = (hostedDirectory) =>
   buildWave3Manifest({
     root,
     qualificationDirectory: directory,
+    hostedDirectory,
     loadCurveDirectory: directory,
     execution: { provider: "local", runId: null, runAttempt: null },
     schema: { hash: digest("schema"), method: "test", postgres: "18.6" },
@@ -124,6 +127,85 @@ it("passes local items from receipts, defers and reviews by the plan, and keeps 
     [(m) => (m.faults.digest = digest("forged")), "fault matrix"],
   ];
   for (const [change, message] of forgeries) await refuses(manifest, change, message);
+});
+
+function stagingFixture() {
+  const command = "qualify:wave3:staging";
+  const candidate = git("rev-parse", "HEAD");
+  const deploy = { runId: "7", commit: candidate };
+  const measurements = {
+    hotSpace: { cpuMs: 1, memoryBytes: 2, subrequests: 3, wallMs: 4, bundleBytes: 5 },
+    catchUpStorm: { cpuMs: 6, memoryBytes: 7, subrequests: 8, wallMs: 9, bundleBytes: 5 },
+  };
+  const artifact = async (result, override = {}) => {
+    const dir = await mkdtemp(path.join(directory, "hosted-"));
+    await mkdir(path.join(dir, "out"));
+    await writeFile(path.join(dir, "out/wave3.json"), JSON.stringify(result));
+    const record = hostedRecord({
+      command,
+      candidate,
+      deploy,
+      qualification: { runId: "8" },
+      ...override,
+    });
+    return { dir, digest: await writeHostedEvidence(dir, record) };
+  };
+  const result = { items: checklist.hosted, measurements };
+  return { artifact, result, measurements, command, deploy };
+}
+
+it("cites the final staging run for all eight items and both loads without replacing local evidence", async () => {
+  const { artifact, result, measurements, command, deploy } = stagingFixture();
+  const { dir, digest } = await artifact(result);
+  const citation = { command, run: "8", digest };
+  const manifest = await validateWave3Manifest(await build(dir), root, directory, dir);
+  expect(manifest.cloudQualification).toEqual(
+    checklist.hosted.map((item) => ({ item, disposition: "passed", citation, deploy })),
+  );
+  expect(manifest.loadCurves.hosted).toEqual({ measurements, citation, deploy });
+  expect(manifest.loadCurves.status).toBe("missing");
+  expect(manifest.exitChecklist[3].disposition).toBe("passed");
+  expect(manifest.exitChecklist[17].pending).toEqual({
+    missing:
+      "a passing native scenario parity at the candidate; a passing load curves at the candidate",
+    issues: [],
+  });
+  expect(manifest.exitChecklist[18].pending.issues).toEqual([2]);
+  await expect(validate(manifest)).rejects.toThrow("hosted load measurements");
+  manifest.loadCurves.hosted.measurements.hotSpace.cpuMs++;
+  await expect(validateWave3Manifest(manifest, root, directory, dir)).rejects.toThrow(
+    "hosted load measurements",
+  );
+  for (const [payload, override, reason] of [
+    [result, { command: "qualify:wave3:start:staging" }, "another command"],
+    [result, { failure: "failed" }, "did not pass"],
+    [{ ...result, items: checklist.hosted.slice(1) }, {}, "every §18.2 item"],
+    [{ ...result, measurements: { hotSpace: measurements.hotSpace } }, {}, "catchUpStorm cpuMs"],
+  ]) {
+    await expect(build((await artifact(payload, override)).dir)).rejects.toThrow(reason);
+  }
+});
+
+it("keeps deployment parity pending even with passing local scenarios and all hosted items", async () => {
+  const { artifact, result } = stagingFixture();
+  const { dir } = await artifact(result);
+  const command = RECEIPTS.find(([name]) => name === "test-long-run")[1];
+  try {
+    await writeReceipt("test-long-run", command, await nativeLog());
+    const manifest = await validateWave3Manifest(await build(dir), root, directory, dir);
+    const parity = manifest.exitChecklist[15];
+    expect(parity.hosted.local).toBe("passed");
+    expect(parity.disposition).toBe("pending");
+    expect(parity.pending.missing).toBe(
+      "hosted deployment semantic hashes matching headless execution",
+    );
+    parity.disposition = "passed";
+    await expect(validateWave3Manifest(manifest, root, directory, dir)).rejects.toThrow(
+      "without hosted evidence",
+    );
+  } finally {
+    await writeReceipt("test-long-run", command);
+  }
 });
 
 it("compares every native-owner run with its golden and records the load curves' unobserved budget as pending", async () => {
