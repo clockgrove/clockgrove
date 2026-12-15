@@ -227,7 +227,6 @@ import {
 import {
   composeTrustedIssuers,
   type IdentityLinkResolver,
-  linkedPrincipal,
   oidcIssuers,
   refusingAuthenticationProvider,
 } from "./trusted-issuers.js";
@@ -2000,15 +1999,7 @@ function defaultRuntimeComposition(
   const authentication: RuntimeAuthenticationDependencies = {
     provider: refusingAuthenticationProvider,
     mapping: {
-      // A token's link read also read its principal under the same revocation checks; only the
-      // identity object that verification returned carries it. Any other identity (a connection
-      // ticket's) is mapped from Management afresh.
-      resolvePrincipal: (identity) => {
-        const linked = linkedPrincipal(identity);
-        return linked !== undefined
-          ? Promise.resolve(linked)
-          : management((reader) => reader.resolvePrincipal(identity));
-      },
+      resolvePrincipal: (identity) => management((reader) => reader.resolvePrincipal(identity)),
     },
     workspace: {
       resolveWorkspace: (principal, tenant, metadata) =>
@@ -2083,7 +2074,7 @@ function defaultRuntimeComposition(
           throw new IdentityConfigurationError("invalid direct PostgreSQL transport");
     }
     identityLinks = (issuer, subject) =>
-      management((reader) => reader.resolveLink(issuer, subject));
+      management((reader) => reader.resolveIdentity(issuer, subject));
     identityLinking = {
       linkIdentity: (issuer, subject, principalId, linkedBy) =>
         management((reader) => reader.linkIdentity(issuer, subject, principalId, linkedBy)),
