@@ -1,17 +1,17 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { mkdir, readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import path from "node:path";
+import { promisify } from "node:util";
 import { launchBrowser } from "./browser.mjs";
 import { fixture } from "./fixture.mjs";
 
 const output = process.argv[2];
-let dist;
-const buildFixture = (directory, sideOn = false) => {
-  const files = fixture(directory, sideOn);
-  dist = path.join(directory, "web");
-  execFileSync(
+const buildFixture = async (directory, sideOn = false) => {
+  const files = await fixture(directory, sideOn);
+  const web = path.join(directory, "web");
+  await promisify(execFile)(
     process.execPath,
     [
       path.join(import.meta.dirname, "build.mjs"),
@@ -21,12 +21,25 @@ const buildFixture = (directory, sideOn = false) => {
       "--artifact",
       files.artifact,
       "--out",
-      dist,
+      web,
     ],
-    { timeout: 30_000, stdio: "pipe" },
+    { timeout: 30_000 },
   );
+  return web;
 };
-buildFixture(output);
+const sideOn = path.join(output, "side-on");
+await mkdir(sideOn);
+// A runner's first Chromium start reads the browser from a cold disk for seconds; both fixture builds
+// overlap it instead of running before and after it.
+const browserStart = launchBrowser(output);
+const builds = Promise.all([buildFixture(output), buildFixture(sideOn, true)]);
+const [[overheadWeb, sideOnWeb]] = await Promise.all([builds, browserStart]).catch(
+  async (error) => {
+    await browserStart.then((started) => started.close()).catch(() => {});
+    throw error;
+  },
+);
+let dist = overheadWeb;
 const server = createServer(async (request, response) => {
   try {
     const name = new URL(request.url, "http://localhost").pathname;
@@ -46,9 +59,8 @@ const server = createServer(async (request, response) => {
   }
 });
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-let browser;
+const browser = await browserStart;
 try {
-  browser = await launchBrowser(output);
   for (const outcome of ["win", "lose"]) {
     const context = await browser.newContext();
     try {
@@ -158,9 +170,7 @@ try {
       await context.close();
     }
   }
-  const sideOn = path.join(output, "side-on");
-  await mkdir(sideOn);
-  buildFixture(sideOn, true);
+  dist = sideOnWeb;
   const context = await browser.newContext();
   try {
     const page = await context.newPage();
@@ -227,7 +237,7 @@ try {
     await context.close();
   }
 } finally {
-  await browser?.close();
+  await browser.close();
   server.closeAllConnections();
   await new Promise((resolve) => server.close(resolve));
 }

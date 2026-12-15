@@ -4,6 +4,7 @@ import { readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { maskedOutput } from "../check-secrets.mjs";
 import { deploymentRolesInput, roleCheckFailures } from "../database/deployment-roles.mjs";
 import { databaseIsolationQuery, runtimeRoleIsolationQuery } from "../database/isolation.mjs";
 import { stagingRecreatedNotice } from "../database/migrate.mjs";
@@ -42,6 +43,8 @@ import { assertRoutingMetadata } from "./routing-metadata.mjs";
 import { assertUnlocked, backupState, describeLock, readLock } from "./state-store.mjs";
 
 const env = process.env;
+// Every line the deploy prints goes through the one masked exit point (scripts/check-secrets.mjs).
+const output = maskedOutput(env);
 const require = createRequire(path.join(root, "apps/runtime/package.json"));
 const { Client } = require("pg");
 const consumedSecrets = [
@@ -451,7 +454,7 @@ export async function recordDeploymentPhase(
     error.retryable = !timedOut && retryable?.(phase, command.stdout) === true;
     throw error;
   }
-  console.log(`${label}: passed`);
+  output.log(`${label}: passed`);
   return command.stdout;
 }
 // Plans one stage, reviews the saved plan and applies exactly that plan. A failed apply that
@@ -496,7 +499,7 @@ export async function applyStage(stage, context) {
     } catch (error) {
       if (!error.retryable || attempt >= retry.attempts) throw error;
       const wait = retry.backoffSeconds[attempt - 1] ?? retry.backoffSeconds.at(-1) ?? 0;
-      console.error(
+      output.error(
         `${error.message}; retrying in ${wait} s (${attempt} of ${retry.attempts} tries used)`,
       );
       // Saved plans hold generated credentials; the failed one is never applied again.
@@ -715,7 +718,7 @@ async function runDeployment() {
         });
         // Only a passed apply is backed up.
         const backup = await backupState(store, scope, `${stage}-${candidate.slice(0, 12)}`);
-        console.log(`state backup: ${store.bucket}/${backup}`);
+        output.log(`state backup: ${store.bucket}/${backup}`);
       };
       await apply("provision", provisionOptions(store, scope, readInventory));
       const credentials = JSON.parse(
@@ -761,8 +764,7 @@ async function runDeployment() {
         explain: (_stdout, stderr) => roleCheckFailures(stderr),
       });
       // The one migration line shown: a fixed text, never output the script did not write.
-      if (migrated.split("\n").includes(stagingRecreatedNotice))
-        console.log(stagingRecreatedNotice);
+      if (migrated.split("\n").includes(stagingRecreatedNotice)) output.log(stagingRecreatedNotice);
       await verifyDatabaseIsolation(connections.MIGRATION_DATABASE_URL);
       const runtime = new Client({ connectionString: connections.DATABASE_URL });
       runtime.on("error", () => {});
@@ -823,7 +825,7 @@ async function runDeployment() {
             message: `fixture world provisioning failed; ${fixtureFailureReason(error)}; other sensitive details withheld`,
           });
         }
-        console.log(`fixture world: ${outcome}`);
+        output.log(`fixture world: ${outcome}`);
       }
       await apply("bindings");
       const hyperdrive = JSON.parse(
@@ -861,7 +863,7 @@ async function runDeployment() {
       (last.command[0].startsWith("OpenTofu") || last.reason === "timeout")
     )
       await readLock(store, scope)
-        .then((lock) => lock && console.error(describeLock(scope, store, lock)))
+        .then((lock) => lock && output.error(describeLock(scope, store, lock)))
         .catch(() => {});
     result.status = failedDeploymentStatus(result.phases, Boolean(work));
     throw error;
@@ -877,9 +879,10 @@ async function runDeployment() {
   }
 }
 if (process.argv[1] === fileURLToPath(import.meta.url))
-  await runDeployment().catch((error) => {
-    console.error(
-      `deployment held or failed: ${error instanceof assert.AssertionError ? error.message.split("\n")[0] : "operation failed; sensitive details withheld"}`,
-    );
-    process.exitCode = 1;
-  });
+  await runDeployment().catch((error) =>
+    output.fail(
+      "deployment held or failed",
+      error,
+      () => "operation failed; sensitive details withheld",
+    ),
+  );

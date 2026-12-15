@@ -19,7 +19,7 @@ const output = path.resolve(
 await mkdir(output, { recursive: true });
 const files = option("--pack")
   ? { pack: option("--pack"), artifact: option("--artifact") }
-  : fixture(output);
+  : await fixture(output);
 if (!files.artifact) throw new Error("--pack requires --artifact");
 if (!option("--pack")) await fixtureCues(files.pack);
 const dist = path.join(output, "web");

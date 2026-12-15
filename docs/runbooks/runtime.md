@@ -695,9 +695,9 @@ fields:
 - **Envelope:** `channel`, `attempt`, `trigger` (`hint` or `cron`), `disposition`.
 - **Verification:** `integrityCheck`.
 - **Adapter call:** `port` (`model`, `tool`, `mcp`), `step`, `runId`, `outcome`.
-- **`error`:** class name, message and stack, redacted and capped.
+- **`error`:** class name, message, stack (redacted, capped), PostgreSQL `sqlState`.
 
-The event set is closed. `schemaVersion` is 7 (`RUNTIME_LOG_SCHEMA_VERSION`) and increases whenever
+The event set is closed. `schemaVersion` is 8 (`RUNTIME_LOG_SCHEMA_VERSION`) and increases whenever
 an event or field is added, removed or changes meaning. Filter by `correlationId` or `commandId` to
 follow one request.
 

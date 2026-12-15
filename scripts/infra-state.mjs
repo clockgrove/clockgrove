@@ -11,6 +11,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { userInfo } from "node:os";
 import { fileURLToPath } from "node:url";
+import { maskedOutput } from "./check-secrets.mjs";
 import { deployScope, restoresRetiredRoles, stateStoreFor } from "./ci/deployment-authority.mjs";
 import { assertRoutingMetadata } from "./ci/routing-metadata.mjs";
 import {
@@ -144,12 +145,10 @@ export async function main(args, env = process.env, now = new Date()) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const output = maskedOutput();
   try {
-    console.log(await main(process.argv.slice(2)));
+    output.log(await main(process.argv.slice(2)));
   } catch (error) {
-    console.error(
-      `infra:state: ${error instanceof assert.AssertionError ? error.message.split("\n")[0] : error.message}`,
-    );
-    process.exitCode = 1;
+    output.fail("infra:state", error);
   }
 }

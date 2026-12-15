@@ -12,6 +12,7 @@ import { cp, mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { maskedOutput } from "./check-secrets.mjs";
 import {
   assertNoUnrecordedDuplicates,
   deployScope,
@@ -64,7 +65,7 @@ async function tofu(args, options, withhold) {
     );
   });
   if (result.status !== 0) {
-    if (!withhold) process.stderr.write(result.stderr);
+    if (!withhold && result.stderr) maskedOutput().error(result.stderr.trimEnd());
     throw new Error(
       `tofu ${args[0]} failed (${result.status})${withhold ? ` in ${options.cwd}; sensitive output withheld` : ""}`,
     );
@@ -224,6 +225,7 @@ export async function withEnvironmentDatabase(target, operation, world) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const [target, ...rest] = process.argv.slice(2);
+  const output = maskedOutput();
   try {
     let world;
     if (rest.length > 0) {
@@ -231,14 +233,11 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       world = await readWorld(rest[1]);
     }
     const summary = await withEnvironmentPlans(target, (plan) => plan(), world);
-    console.log(JSON.stringify(summary, null, 2));
-    console.log(
+    output.log(JSON.stringify(summary, null, 2));
+    output.log(
       `${target}: ${summary.resources} planned resources, ${summary.pending.length} pending changes; nothing applied`,
     );
   } catch (error) {
-    console.error(
-      `infra:plan ${target ?? "<environment>"}: ${error instanceof assert.AssertionError ? error.message.split("\n")[0] : error.message}`,
-    );
-    process.exitCode = 1;
+    output.fail(`infra:plan ${target ?? "<environment>"}`, error);
   }
 }

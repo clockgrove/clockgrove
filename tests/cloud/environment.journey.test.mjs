@@ -7,6 +7,9 @@
 // canonical database, as its owner: the message's post-commit claim is refused until the test
 // owner, an operator of the fixture world, runs the cron's reconciliation through
 // `reconcile-publication`, and its effects are counted. The cron itself is covered locally.
+// When the runtime answers a Queue check's request with a server failure, the check's error also
+// carries that command's Workers Logs records, fixed-vocabulary fields only
+// (scripts/ci/workers-logs.mjs; the token needs Workers Observability Read).
 //
 // Waits end on facts. Work that only waits on something else (the two OpenTofu plans, the owner's
 // token running out, the database's OpenTofu outputs) starts when the file starts and runs beside
@@ -31,6 +34,7 @@ import {
 } from "../../apps/runtime/test/queue-delivery.ts";
 import { advanceCommand } from "../../apps/runtime/test/world-fixture.ts";
 import { root } from "../../scripts/ci/evidence.mjs";
+import { explainRuntimeFailure } from "../../scripts/ci/workers-logs.mjs";
 import {
   withEnvironmentDatabase,
   withEnvironmentPlans,
@@ -151,7 +155,8 @@ describe.runIf(!zeroResource(target))(`deployed ${target} runtime`, () => {
     const { issuer, keys } = ownerIssuer();
     const { token } = await mintTestOwnerToken(issuer, testOwner.subject, keys, lifetimeSeconds);
     const world = { birth: await birth };
-    return {
+    const owner = {
+      serverFailed: false,
       request: async (pathname, body) => {
         const response = await fetch(new URL(pathname, origin), {
           method: "POST",
@@ -159,11 +164,36 @@ describe.runIf(!zeroResource(target))(`deployed ${target} runtime`, () => {
           body: JSON.stringify(body),
           signal: AbortSignal.timeout(30_000),
         });
+        if (response.status >= 500) owner.serverFailed = true;
         return { status: response.status, body: await response.json() };
       },
       scope: await fixtureWorldScope(),
       advance: (id, through) => advanceCommand(world, id, through, null),
     };
+    return owner;
+  };
+
+  // When the runtime answered a request of `operation` with a server failure, the failure's own
+  // record from Workers Logs (fixed-vocabulary fields only) is added to the test's error. The
+  // lookup runs only then, and ends on the record's arrival or 5 s before the test's own limit.
+  const explained = async (owner, commandId, timeoutMs, operation) => {
+    const since = Date.now();
+    try {
+      return await operation();
+    } catch (error) {
+      if (owner.serverFailed) {
+        const lines = await explainRuntimeFailure({
+          accountId: config.safeIds.cloudflareAccountId,
+          scriptName: config.resources.worker,
+          token: process.env.CLOUDFLARE_API_TOKEN,
+          id: commandId,
+          since,
+          deadline: Math.min(Date.now() + 60_000, since + timeoutMs - 5_000),
+        });
+        if (error instanceof Error) error.message = [error.message, ...lines].join("\n");
+      }
+      throw error;
+    }
   };
 
   it.runIf(testOwner !== undefined)(
@@ -171,13 +201,16 @@ describe.runIf(!zeroResource(target))(`deployed ${target} runtime`, () => {
     async () => {
       const owner = await asOwner(300);
       const { sql } = await database;
-      await missedQueueDelivery({
-        ...owner,
-        commandId: `queue-missed-${Date.now()}`,
-        deadlineMs: 120_000,
-        sql,
-        reconcile: (messageId) => reconcilePublication(owner, messageId),
-      });
+      const commandId = `queue-missed-${Date.now()}`;
+      await explained(owner, commandId, 300_000, () =>
+        missedQueueDelivery({
+          ...owner,
+          commandId,
+          deadlineMs: 120_000,
+          sql,
+          reconcile: (messageId) => reconcilePublication(owner, messageId),
+        }),
+      );
     },
     300_000,
   );
@@ -187,14 +220,17 @@ describe.runIf(!zeroResource(target))(`deployed ${target} runtime`, () => {
     async () => {
       const owner = await asOwner(300);
       const { sql } = await database;
-      await duplicateQueueDelivery({
-        ...owner,
-        commandId: `queue-duplicate-${Date.now()}`,
-        deadlineMs: 120_000,
-        sql,
-        // One connection already: a transaction spans its calls.
-        session: (operation) => operation(sql),
-      });
+      const commandId = `queue-duplicate-${Date.now()}`;
+      await explained(owner, commandId, 240_000, () =>
+        duplicateQueueDelivery({
+          ...owner,
+          commandId,
+          deadlineMs: 120_000,
+          sql,
+          // One connection already: a transaction spans its calls.
+          session: (operation) => operation(sql),
+        }),
+      );
     },
     240_000,
   );
