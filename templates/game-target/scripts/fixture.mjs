@@ -1,34 +1,37 @@
-import { execFileSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { execFile } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { promisify } from "node:util";
 
+const run = promisify(execFile);
 export const root = path.resolve(import.meta.dirname, "../../..");
-export function fixture(directory, sideOn = false) {
+/** Builds the fixture pack without blocking the event loop, so a caller can overlap it with other work. */
+export async function fixture(directory, sideOn = false) {
   const cli = path.join(root, "packages/simulator/cli/clockgrove.mjs");
   const pack = path.join(directory, "pack");
   const artifact = path.join(directory, "artifact.json");
   let briefFile = path.join(root, "worlds/fixture/world-brief.yaml");
   if (sideOn) {
     const checked = JSON.parse(
-      execFileSync(process.execPath, [cli, "brief", "check", "--brief", briefFile], {
-        cwd: root,
-        timeout: 30_000,
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "pipe"],
-      }),
+      (
+        await run(process.execPath, [cli, "brief", "check", "--brief", briefFile], {
+          cwd: root,
+          timeout: 30_000,
+          encoding: "utf8",
+        })
+      ).stdout,
     );
     const brief = checked.result.brief;
     brief.view.camera = "side-on";
     for (const landmark of brief.landmarks) landmark.at[1] = 0;
     briefFile = path.join(directory, "side-on-brief.json");
-    writeFileSync(briefFile, JSON.stringify(brief));
+    await writeFile(briefFile, JSON.stringify(brief));
   }
   for (const args of [
     ["pack", "from-brief", "--brief", briefFile, "--out", pack],
     ["pack", "build", "--pack", pack, "--out", artifact],
   ])
-    execFileSync(process.execPath, [cli, ...args], { cwd: root, timeout: 30_000, stdio: "pipe" });
+    await run(process.execPath, [cli, ...args], { cwd: root, timeout: 30_000 });
   return { pack, artifact };
 }
 
