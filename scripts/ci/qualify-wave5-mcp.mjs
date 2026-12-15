@@ -13,12 +13,12 @@ const actorId = "beacon.master";
 const configurationId = "wave5-mcp";
 let stage = "setup";
 
-async function research(post, scope, capability) {
+async function research(post, cleanup, scope, capability) {
   const action = (route, fields) => post(route, { version: 1, ...scope, ...fields });
   const activation = (route, fields) =>
     post(`activations/${route}`, { version: 1, scope, actorId, ...fields });
-  const { sessionId } = await action("conversations/create", { actorId });
   const { policy } = await activation("inspect");
+  const { sessionId } = await action("conversations/create", { actorId });
   // As in reference/local-scenarios/research.json, member Talk lacks the tool grant.
   // One explicit wake carries the installing owner's authority. No recurring alarm.
   const configuration = {
@@ -33,6 +33,7 @@ async function research(post, scope, capability) {
     compiledRoutine: "escalate",
   };
   try {
+    // Keep the heartbeat budget of worlds/fixture/reference/local-scenarios/research.json.
     await activation("configure", { configuration, policy: { allowModel: true, modelBudget: 10 } });
     const causalRoot = crypto.randomUUID();
     const wake = await activation("wake", {
@@ -75,18 +76,27 @@ async function research(post, scope, capability) {
     assert.equal(call.toolEvidence.status, "succeeded");
     assert(call.toolEvidence.resultArtifactId);
   } finally {
-    await activation("configure", {
-      configuration: { ...configuration, enabled: false },
-      policy: { allowModel: policy.allowModel, modelBudget: policy.modelBudget },
-    });
-    await action("conversations/delete", { sessionId });
+    try {
+      await cleanup("activations/configure", {
+        version: 1,
+        scope,
+        actorId,
+        configuration: { ...configuration, enabled: false },
+        policy: { allowModel: policy.allowModel, modelBudget: policy.modelBudget },
+      });
+    } finally {
+      const result = await cleanup("conversations/delete", { version: 1, ...scope, sessionId });
+      assert.equal(result.deleted, true);
+    }
   }
 }
 
 async function probe({ origin, scope, token, url, hosted }) {
   // Reserve the final minute of the Wave 5 owner session for cleanup.
-  const signal = AbortSignal.timeout(sessionMs - 60_000);
-  async function post(route, body) {
+  const deadline = AbortSignal.timeout(sessionMs - 60_000);
+  // Three sequential cleanup requests get one MCP_HTTP_LIMITS request window each.
+  const cleanup = (route, body) => post(route, body, AbortSignal.timeout(15_000));
+  async function post(route, body, signal = deadline) {
     const response = await fetch(new URL(`/v1/runtime/${route}`, origin), {
       method: "POST",
       redirect: "error",
@@ -111,8 +121,8 @@ async function probe({ origin, scope, token, url, hosted }) {
   await mcp("list");
   // The same-zone fixture has its own Worker. Only a public fetch can reach its
   // anonymous route through the guarded staging adapter, with no origin override.
-  await mcp("connect", { url });
   try {
+    await mcp("connect", { url });
     stage = "discovery";
     const { installations } = await mcp("list");
     const installed = installations.find((row) => row.installation_id === installationId);
@@ -143,11 +153,12 @@ async function probe({ origin, scope, token, url, hosted }) {
     stage = "activation";
     await research(
       post,
+      cleanup,
       scope,
       `mcp:${installationId}:lookup:${protocolVersion}:${tool.schemaHash}`,
     );
   } finally {
-    await mcp("revoke");
+    await cleanup("mcp/revoke", { ...scope, commandId: crypto.randomUUID(), installationId });
   }
 }
 
