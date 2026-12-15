@@ -55,6 +55,8 @@ it("restricts fixture probes, refuses a corrupted R2 spill before rollback, fenc
     };
     const routes = (phase: "start" | "finish", sha = candidate, probe = "routes") =>
       wave3(`${probe}/${phase}`, sha);
+    expect((await wave3("load/hotSpace")).status).toBe(403);
+    expect((await wave3("load/catchUpStorm")).status).toBe(403);
     expect(await wave3("services")).toEqual({
       status: 403,
       body: { error: "qualification_refused" },
@@ -81,6 +83,17 @@ it("restricts fixture probes, refuses a corrupted R2 spill before rollback, fenc
     ).toBe("0");
     const failed = { status: 500, body: { error: "qualification_failed" } };
     expect(await wave3("services", "invalid")).toEqual(failed);
+    const state = () =>
+      owner.sql("SELECT revision::text || '|' || state_hash FROM clockgrove.partition_states");
+    const original = await state();
+    for (const load of ["hotSpace", "catchUpStorm"]) {
+      expect(await wave3(`load/${load}`, "invalid")).toEqual(failed);
+      expect(await wave3(`load/${load}`)).toEqual({
+        status: 200,
+        body: { candidate, version: "hosted only", load, commands: 1 },
+      });
+      expect(await state()).toBe(original);
+    }
     const services = await wave3("services");
     expect(services).toEqual({
       status: 200,

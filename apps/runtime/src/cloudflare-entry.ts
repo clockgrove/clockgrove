@@ -198,6 +198,7 @@ import {
   qualifyRoutes,
 } from "./qualification.js";
 import { qualifyHyperdrive } from "./qualification-hyperdrive.js";
+import { qualifyLoad } from "./qualification-load.js";
 import {
   deliverServiceProbe,
   isServiceMessage,
@@ -2428,6 +2429,12 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
   }
   const dependencies = composeRuntime(env);
   const pathname = new URL(request.url).pathname;
+  const load =
+    pathname === "/v1/runtime/qualification/wave3/load/hotSpace"
+      ? "hotSpace"
+      : pathname === "/v1/runtime/qualification/wave3/load/catchUpStorm"
+        ? "catchUpStorm"
+        : undefined;
   const services = pathname === "/v1/runtime/qualification/wave3/services";
   const startDeployment = pathname === "/v1/runtime/qualification/wave3/deployment/start";
   const deployment =
@@ -2435,6 +2442,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
   const startRoutes =
     startDeployment || pathname === "/v1/runtime/qualification/wave3/routes/start";
   if (
+    load ||
     services ||
     pathname === "/v1/runtime/qualification/wave2" ||
     deployment ||
@@ -2454,11 +2462,18 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
     ).catch(() => undefined);
     if (!owner) return Response.json({ error: "qualification_refused" }, { status: 403 });
     try {
-      if (services) {
+      if (load || services) {
         const candidate = request.headers.get("x-qualification-candidate");
         const version = serviceVersion(env);
         if (!candidate || !/^[a-f0-9]{40}$/u.test(candidate) || !version)
           throw new Error("Missing qualification identity");
+        if (load) {
+          const commands = await withHyperdrivePostgreSqlClient(
+            env.HYPERDRIVE?.connectionString ?? "",
+            (client) => qualifyLoad(client, owner, load),
+          );
+          return Response.json({ candidate, version, load, commands });
+        }
         const hyperdrive = await qualifyHyperdrive(
           (operation) =>
             withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", operation),
