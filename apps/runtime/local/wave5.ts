@@ -22,10 +22,12 @@ interface Probe {
 async function recover(probe: Probe, signal: AbortSignal) {
   const scope = decodeBrowserScope(probe.scope);
   const socket = await sceneSocket(scope, async () => probe.token, probe.origin, { signal });
+  const monitor = new AbortController();
   let idle: ReturnType<typeof setTimeout> | undefined;
   try {
     return await new Promise<{ revision: string; attachmentId: string }>((resolve, reject) => {
-      let state: "initial" | "idle" | "wave5:open" | "wave5:save" | "wave5:verify" = "initial";
+      let state: "initial" | "idle" | "redeploy" | "wave5:open" | "wave5:save" | "wave5:verify" =
+        "initial";
       let revision: bigint | null = null;
       let projected = false;
       let attachmentId: string | undefined;
@@ -52,7 +54,7 @@ async function recover(probe: Probe, signal: AbortSignal) {
             if (control.type === "recovery" && control.reason === "snapshot_required") return;
             throw new Error("unexpected scene recovery");
           }
-          if (state !== "initial" && value.type === state) {
+          if (state !== "initial" && state !== "redeploy" && value.type === state) {
             const version =
               probe.hosted || state === "wave5:open" ? 1 : state === "wave5:save" ? 2 : 3;
             if (
@@ -99,10 +101,11 @@ async function recover(probe: Probe, signal: AbortSignal) {
               throw new Error("expected the original socket on a restarted owner");
             if (state === "wave5:save") {
               instance = value.instance;
-              state = "idle";
+              state = "redeploy";
               if (probe.hosted) {
                 if (!probe.waitForRedeploy) throw new Error("missing redeploy monitor");
-                await probe.waitForRedeploy(signal);
+                await probe.waitForRedeploy(AbortSignal.any([signal, monitor.signal]));
+                monitor.signal.throwIfAborted();
               }
               state = "wave5:verify";
               socket.send(state);
@@ -121,10 +124,14 @@ async function recover(probe: Probe, signal: AbortSignal) {
             frame.projectionRevision === undefined ||
             frame.projectionRevision !==
               (frame.type === "snapshot" ? frame.payload.revision : frame.payload.toRevision) ||
-            (revision !== null && frame.projectionRevision < revision) ||
-            (frame.type === "patch" && frame.payload.fromRevision !== revision)
+            (state !== "redeploy" && revision !== null && frame.projectionRevision < revision) ||
+            (state !== "redeploy" &&
+              frame.type === "patch" &&
+              frame.payload.fromRevision !== revision)
           )
             throw new Error("scene did not resume in scope from the acknowledged revision");
+          // Deploy checks may fan out scoped frames. They never prove the requested resume.
+          if (state === "redeploy") return;
           if (state === "initial") {
             revision = frame.projectionRevision;
             socket.send(
@@ -145,6 +152,7 @@ async function recover(probe: Probe, signal: AbortSignal) {
       };
     });
   } finally {
+    monitor.abort();
     clearTimeout(idle);
     socket.close();
   }
