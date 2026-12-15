@@ -28,7 +28,7 @@
 
     "consolidation.ts": "740f8dbc4f4e1638fce0cf040f057a8b2c7bfc8f51cd019428b3394d1370481d",
 
-    "conversations.ts": "a48b2d7cd4dced28dea7b8b2385800d4dfe3ffae3eed12dd87d0a21893754291",
+    "conversations.ts": "5d196be6763566355680608294b661942c2b95bed040c33b2e05a6af43beaa88",
 
     "deliveries.ts": "75e73324884087b4c2e767788c7391d1323679637b82ad4841cdb471c3c644fa",
 
@@ -118,7 +118,7 @@
   },
 
   "sceneSpecification": {
-    "document": "027c4fb2b536e85611f826b41cb1251c3578d37fcffaf6dd2b4c95fbf6636ab7",
+    "document": "ff7c27052c69cfa4ad8f417e03f55948db144b77d68dfbead710e539b863646c",
 
     "sources": {
       "packages/contracts/schema/scene-connection.mjs": "54c8b8e39e30b2103a79b2bc797251474b38d16d7db58aced453bf1cba7e4d2f",

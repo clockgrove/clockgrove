@@ -164,6 +164,18 @@ export function decodeModerationShadowJudgement(
   });
 }
 
+/**
+ * A crisis referral on the Caretaker's message whose turn the engine judged as self-harm intent.
+ * The message is still delivered; `text` and `resource` are the world's configured referral data.
+ */
+export interface ConversationReferral {
+  readonly type: "crisis_referral";
+  /** The world's referral policy version. */
+  readonly protocol: string;
+  readonly text: string;
+  readonly resource: string;
+}
+
 /** An immutable transcript entry; `sequence` orders a session's messages from 1. */
 export interface ConversationMessage {
   readonly sessionId: string;
@@ -190,6 +202,8 @@ export interface ConversationMessage {
     | "cost_budget_exhausted"
     | "tool_calls_exhausted"
     | "usage_refused";
+  /** On a Caretaker message only: the crisis referral raised in that turn. */
+  readonly referral?: ConversationReferral;
 }
 
 /** One input message and its answer. The scripted fixture completes a turn in its request. */
@@ -491,7 +505,7 @@ export function decodeConversationMessage(
   exactKeys(
     v,
     ["sessionId", "sequence", "messageId", "role", "authorId", "voiceMode", "text", "createdAt"],
-    ["command", "moderationShadow", "serviceOutcome", "toolCallsRecorded", "grounding"],
+    ["command", "moderationShadow", "serviceOutcome", "toolCallsRecorded", "grounding", "referral"],
     path,
   );
   const role = literal(v.role, ["caretaker", "actor"], `${path}.role`);
@@ -501,6 +515,11 @@ export function decodeConversationMessage(
     role === "caretaker"
       ? null
       : literal(v.voiceMode, ["cognitive", "interpreted"], `${path}.voiceMode`);
+  if (role === "actor" && v.referral !== undefined)
+    throw new ContractDecodeError(
+      `${path}.referral`,
+      "only a Caretaker message carries a referral",
+    );
   if (role === "actor" && v.grounding === undefined)
     throw new ContractDecodeError(`${path}.grounding`, "answer grounding is required");
   const grounding =
@@ -558,6 +577,9 @@ export function decodeConversationMessage(
             `${path}.moderationShadow`,
           ),
         }),
+    ...(v.referral === undefined
+      ? {}
+      : { referral: decodeConversationReferral(v.referral, `${path}.referral`) }),
   });
 }
 
@@ -657,6 +679,17 @@ function modelName(value: unknown, path: string): string {
   if (!/^[a-z0-9][a-z0-9._-]{0,127}$/u.test(text))
     throw new ContractDecodeError(path, "expected a model name");
   return text;
+}
+
+function decodeConversationReferral(value: unknown, path: string): ConversationReferral {
+  const v = record(value, path);
+  exactKeys(v, ["type", "protocol", "text", "resource"], [], path);
+  return Object.freeze({
+    type: literal(v.type, ["crisis_referral"], `${path}.type`),
+    protocol: boundedId(v.protocol, `${path}.protocol`),
+    text: string(v.text, `${path}.text`),
+    resource: string(v.resource, `${path}.resource`),
+  });
 }
 
 function decodeTalkCommandOutcome(value: unknown, path: string): TalkCommandOutcome {

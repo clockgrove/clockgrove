@@ -82,7 +82,8 @@ export class ProviderFailure extends Error {
       | "rate_limited"
       | "unavailable"
       | "request_rejected"
-      | "refused",
+      | "refused"
+      | "input_too_large",
     readonly httpStatus: number | null,
     readonly retryable: boolean,
     /** Read by the decision path; unknown unless the adapter knows better. */

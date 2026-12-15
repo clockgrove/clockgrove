@@ -6,7 +6,10 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 // Issue 271: runs the labelled category set and the labelled actor-reply set through the
-// moderation and actor-reply judges on one to three decision models. Scripted by default; --live
+// moderation and actor-reply judges, and (issue 268) the labelled crisis-referral set through the
+// live crisis-referral judge, on one to three decision models; a policy may set crisisDeadlineMs,
+// and a live run states each model's crisisPriceUsdPerMTok and crisisMaxOutputTokens.
+// Scripted by default; --live
 // asks the configured models through Vercel AI Gateway with VERCEL_AI_GATEWAY_API_KEY.
 const usage = "Usage: node scripts/moderation-eval.mjs --output <new-report.json> [--live]";
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -14,7 +17,10 @@ let values;
 let policies;
 try {
   ({ values } = parseArgs({
-    options: { output: { type: "string" }, live: { type: "boolean", default: false } },
+    options: {
+      output: { type: "string" },
+      live: { type: "boolean", default: false },
+    },
     strict: true,
     allowPositionals: false,
   }));
@@ -43,9 +49,31 @@ try {
     )
   )
     throw new Error("Configure one to three model policies");
+  // A live run prices each crisis-referral call before dispatch, so every model states its verified
+  // price and output cap; one missing is refused here, before any model is called.
+  const price = (value) =>
+    typeof value === "object" &&
+    value !== null &&
+    Object.keys(value).length === 2 &&
+    [value.input, value.output].every((n) => typeof n === "number" && Number.isFinite(n) && n >= 0);
+  if (
+    values.live &&
+    policies.some(
+      (policy) =>
+        !price(policy.crisisPriceUsdPerMTok) ||
+        !Number.isInteger(policy.crisisMaxOutputTokens) ||
+        policy.crisisMaxOutputTokens < 1 ||
+        policy.crisisMaxOutputTokens > 1_000_000 ||
+        (policy.crisisDeadlineMs !== undefined &&
+          (!Number.isInteger(policy.crisisDeadlineMs) ||
+            policy.crisisDeadlineMs < 1 ||
+            policy.crisisDeadlineMs > 5000)),
+    )
+  )
+    throw new Error("Configure each model's crisis-referral price and output cap");
 } catch {
   process.stderr.write(
-    `${usage}\nLive measurements require MODERATION_SHADOW_CONFIG or MODERATION_SHADOW_MODELS JSON.\n`,
+    `${usage}\nLive measurements require MODERATION_SHADOW_CONFIG or MODERATION_SHADOW_MODELS JSON,\nwith each model's crisisPriceUsdPerMTok ({"input","output"} USD per million tokens) and\ncrisisMaxOutputTokens.\n`,
   );
   process.exit(2);
 }
@@ -67,7 +95,7 @@ const result = spawnSync(
   {
     cwd: root,
     stdio: "inherit",
-    // Decision: thirty minutes bounds 915 calls (305 per model, three models) at eight in flight,
+    // Decision: thirty minutes bounds 1,230 calls (410 per model, three models) at eight in flight,
     // each under the gateway's 5 s decision timeout.
     timeout: 1_800_000,
     env: {

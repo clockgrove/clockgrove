@@ -1,4 +1,4 @@
-# Test-world fixture pack (`clockgrove.test-world@1.3.0`)
+# Test-world fixture pack (`clockgrove.test-world@1.4.0`)
 
 ## Purpose
 
@@ -20,7 +20,8 @@ names, places or actors fails here. Its theme is a lighthouse hall; every identi
   weather command intent;
 - rules `beacon.rain-rise` and `beacon.rain-fall`, which answer a `weather.changed` at rain 3000
   with 4000 and at 4000 with 3000, so each triggers the other; `maxDepth` 4, no cooldown;
-- clock and behaviour policies, and a `weather` random stream.
+- clock and behaviour policies, and a `weather` random stream;
+- `beacon.crisis-referral`, placeholder crisis referral wording.
 
 ## Scenarios
 
@@ -45,9 +46,9 @@ answer each other at depths 1 to 4, each firing a committed weather command whos
 `suppressed: depth` and the chain stops. A `restart` follows; the `uninterrupted` variant without it
 records the same firings.
 
-`long-runs/` holds the 30-day and one-year qualification scenarios: summarised recording, no
-goldens, not in the pack artifact. Only the qualification workflow runs them, through
-`pnpm run qualify:wave1:long-runs`.
+`long-runs/` holds the 30-day and one-year qualification scenarios: summarised, no goldens, not
+packed. Only the qualification workflow runs them
+(`pnpm run qualify:wave1:long-runs`).
 
 ## Deploy inputs
 

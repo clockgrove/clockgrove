@@ -1743,6 +1743,10 @@
           },
           "moderationShadow": {
             "type": "object"
+          },
+          "referral": {
+            "$ref": "#/components/schemas/ConversationReferral",
+            "description": "On a Caretaker message only: the crisis referral raised in the turn the engine judged as self-harm intent."
           }
         },
         "oneOf": [
@@ -1774,7 +1778,8 @@
                     "const": "cognitive"
                   }
                 }
-              }
+              },
+              "referral": false
             }
           },
           {
@@ -1805,10 +1810,41 @@
                     }
                   }
                 }
-              }
+              },
+              "referral": false
             }
           }
         ]
+      },
+      "ConversationReferral": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "type",
+          "protocol",
+          "text",
+          "resource"
+        ],
+        "description": "A crisis referral. The message is still delivered; text and resource are the world's configured referral data, rendered by the client.",
+        "properties": {
+          "type": {
+            "const": "crisis_referral"
+          },
+          "protocol": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024,
+            "description": "The world's referral policy version."
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1
+          },
+          "resource": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
       },
       "ConversationTurn": {
         "type": "object",

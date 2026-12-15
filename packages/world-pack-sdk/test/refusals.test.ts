@@ -256,6 +256,22 @@ function addActorCommandPolicy(
   });
 }
 
+function addCrisisReferralPolicy({ docs, manifest }: Context, fields: Json) {
+  docs["policies/crisis-referral.json"] = {
+    type: "clockgrove.crisis-referral-policy",
+    version: "unit-1",
+    text: "Placeholder referral text.",
+    resource: "Placeholder resource",
+    steering: "Placeholder steering.",
+    ...fields,
+  };
+  manifest.policies.push({
+    id: `unit.crisis-referral${manifest.policies.length}`,
+    version: 1,
+    path: "policies/crisis-referral.json",
+  });
+}
+
 function addDisclosurePolicy(
   { docs, manifest }: Context,
   actors: Json[],
@@ -559,6 +575,17 @@ const cases: Case[] = [
       addActorCommandPolicy(c, {}, "policies/actor-commands2.json");
     },
   ],
+  // The stored referral item's bounds (db/schema/10_conversations.sql) hold at admission.
+  [
+    "INVALID_POLICY",
+    "manifest.policies[2].version",
+    (c) => addCrisisReferralPolicy(c, { version: "v".repeat(257) }),
+  ],
+  [
+    "INVALID_POLICY",
+    "manifest.policies[2]",
+    (c) => addCrisisReferralPolicy(c, { text: "t".repeat(8100) }),
+  ],
   [
     "INVALID_POLICY",
     "manifest.policies[2].actors[0].withhold[0]",
@@ -713,6 +740,11 @@ describe("world pack refusals", () => {
     expect(await buildWorldPack(await build(), bare)).toEqual(
       refusal("UNKNOWN_COMMAND", "manifest.capabilities[0].commands[0]"),
     );
+  });
+
+  it("accepts a crisis referral policy whose item fills the stored 8 KiB", async () => {
+    // 8,192 bytes as PostgreSQL renders it: the other fields and separators take 97.
+    await built((c) => addCrisisReferralPolicy(c, { text: "t".repeat(8192 - 97) }));
   });
 
   it("accepts an actor command policy in a valid pack", async () => {

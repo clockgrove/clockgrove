@@ -285,15 +285,15 @@ it("uses durable schedule boundaries independently of caps, admission grouping a
   expect(outcomes.slice(1)).toEqual([outcomes[0], outcomes[0], outcomes[0]]);
   expect(outcomes[0]).toEqual({
     // The physical state's hash (issue 483; formerly 40e0969c…, of the state with its scripted
-    // cognition). Revision, time, targets and commands are unchanged.
-    hash: "11ae703e81887cee9e409dfe2cc4fd39ec339b6164f1d23087c243b581bd38e0",
+    // cognition; ids and hash re-pinned for fixture 1.4.0, issue 268). Revision, time and targets are unchanged.
+    hash: "9856e73f9e8d9fdb612d8802a16c6b7498a47e209114c2ba129fc45bff5f0500",
     revision: 25n,
     simulationTime: 220000n,
     targets: [100000n, 160000n, 220000n],
     commands: [
-      "trusted:advance:timelineid_b3e4f61dd6901b89:partitionid_3f77d0948c9e53e6:beacon.hall:0:100000",
-      "trusted:advance:timelineid_b3e4f61dd6901b89:partitionid_3f77d0948c9e53e6:beacon.hall:4:160000",
-      "trusted:advance:timelineid_b3e4f61dd6901b89:partitionid_3f77d0948c9e53e6:beacon.hall:14:220000",
+      "trusted:advance:timelineid_99a7f65d264f0f5a:partitionid_1fc28505a026470f:beacon.hall:0:100000",
+      "trusted:advance:timelineid_99a7f65d264f0f5a:partitionid_1fc28505a026470f:beacon.hall:4:160000",
+      "trusted:advance:timelineid_99a7f65d264f0f5a:partitionid_1fc28505a026470f:beacon.hall:14:220000",
     ],
   });
 }, 120_000);

@@ -81,6 +81,12 @@ export async function withAtomicWorldCommands<T>(
   return result;
 }
 
+/** Whether the client is a scoped client of `withAtomicWorldCommands`, whose statements commit
+ * only with the whole group. */
+export function joinsWorldCommandGroup(client: PostgreSqlClient): boolean {
+  return commandGroups.has(client);
+}
+
 /** Journal hints and simulated reply loss must observe a committed database state. */
 export async function afterWorldCommandCommit(
   client: PostgreSqlClient,

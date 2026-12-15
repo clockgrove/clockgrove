@@ -8,7 +8,7 @@
 - `resources` maps normalized relative paths (no `..`, no leading `/`, at most 256 characters) to
   `Uint8Array` bytes, within the [size limits](#size-limits). Exactly one manifest entry must
   reference each resource, and the bytes must match its `sha256`.
-- `dependencyArtifacts` are the only dependency candidates. Nothing is looked up implicitly.
+- `dependencyArtifacts` are the only dependency candidates; nothing is looked up.
 
 Food and water come only from declared causes; the ecology `sources` field is refused
 ([closed-world authoring](collections.md#closed-world-authoring)).
@@ -17,8 +17,8 @@ Food and water come only from declared causes; the ecology `sources` field is re
 
 Definition, policy and cognitive-seed resources are compact UTF-8 JSON with keys in UTF-16 order.
 Integers are safe JSON numbers; a `bigint` is `{"$bigint":"123"}`. Invalid UTF-8 or JSON,
-non-integer numbers and malformed `$bigint` text are `MALFORMED_RESOURCE`. Use `encodeResource` and
-`decodeResource`.
+non-integer numbers and malformed `$bigint` text are `MALFORMED_RESOURCE` (`encodeResource`,
+`decodeResource`).
 
 ## Compatibility rules
 
@@ -26,8 +26,8 @@ non-integer numbers and malformed `$bigint` text are `MALFORMED_RESOURCE`. Use `
   (`WORLD_PACK_ENGINE_VERSION`) is `1.0.0`.
 - `engineCompatibility` and dependency `versionRange` take only `>=A.B.C <D.E.F`. An engine outside
   the range is `ENGINE_INCOMPATIBLE`.
-- Pack versions are explicit `A.B.C`. Plans and docs name a pack by id and major version
-  (`fixture-hall@1`, `test-world@1`).
+- Pack versions are explicit `A.B.C`. Docs name a pack by id and major version
+  (`fixture-hall@1`).
 - Any content change to a committed pack raises its minor version (`1.0.0` to `1.1.0`); the major
   version and its `@1` pin stay. The version feeds the seed projection and every derived identity.
   So the same change re-records `expectedSeedProjectionHash`, updates `pack.version` in the pack's
@@ -53,7 +53,7 @@ non-integer numbers and malformed `$bigint` text are `MALFORMED_RESOURCE`. Use `
 
 ### Policy resources
 
-At most one of each. A second is `DUPLICATE_POLICY` (clock policy aside); an unknown type is
+At most one of each: a second is `DUPLICATE_POLICY` (clock aside); an unknown type
 `UNSUPPORTED_POLICY`.
 
 | Type | Contract |
@@ -62,10 +62,11 @@ At most one of each. A second is `DUPLICATE_POLICY` (clock policy aside); an unk
 | clock policy | exactly one: `MISSING_CLOCK_POLICY`, `DUPLICATE_CLOCK_POLICY`, `INVALID_CLOCK_POLICY` |
 | `clockgrove.world-behavior-policy` | [collections](collections.md) |
 | `clockgrove.actor-command-policy` | [collections](collections.md) |
+| `clockgrove.crisis-referral-policy` | `version`, `text`, `resource`, `steering`: the operator's wording |
 | `clockgrove.perception-policy` | see below |
 | `clockgrove.ecology-envelope-policy` | [Ecology envelopes](ecology-envelopes.md) |
 | `clockgrove.belief-policy` | see below; absent means the engine default, learning on ([kernel beliefs](../../kernel/docs/beliefs.md)) |
-| `clockgrove.structural-relationships` | Optional v1 catalog. `kinds` declares names. Initial `relationships` have unique IDs, a declared kind and two placed actor IDs (`fromId`, `toId`). |
+| `clockgrove.structural-relationships` | Optional v1 catalog of `kinds`; initial `relationships` have unique IDs, a declared kind and placed actors `fromId`, `toId`. |
 | `clockgrove.relationship-policy` | see below; absent means the engine default, relationships on ([kernel relationships](../../kernel/docs/relationships.md)) |
 
 **Perception policy** (schema version 1) declares which actors have cognition and how they perceive:

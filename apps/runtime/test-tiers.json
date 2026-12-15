@@ -289,6 +289,11 @@
     "claim": "Opens one moderation case per kind only for confident calibrated judgements of the four case kinds, read by the operator per world",
     "reason": "A real-stack journey (native owner, PostgreSQL, scripted judges): runs after each merge to main."
   },
+  "test/decision-evidence/moderation-review.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 9,
+    "claim": "Shows a moderation case's bounded exchange only under a reviewer's grant in the case's world, audits every read append-only, widens only with a second reviewer and stores eval labels only under the owner's opt-in"
+  },
   "test/decision-evidence/moderation-vendor.postgres.test.ts": {
     "tier": 0,
     "seconds": 5.5,
@@ -296,8 +301,8 @@
   },
   "test/decision-evidence/moderation-eval.journey.test.ts": {
     "tier": 0,
-    "seconds": 1.3,
-    "claim": "Reports per-code miss and false-trigger rates, cohort block rates and actor-reply cost per 1,000 replies from the evaluation command"
+    "seconds": 4.2,
+    "claim": "Reports per-code miss and false-trigger rates, cohort block rates, actor-reply cost per 1,000 replies and crisis-referral false-trigger, miss and per-cohort trigger rates with latency and cost per turn within bounds from the evaluation command"
   },
   "test/decision-evidence/moderation-shadow.postgres.test.ts": {
     "tier": 2,

@@ -396,7 +396,7 @@ Reconnect after a socket close or error, before or after opening; a socket not o
 On a compatibility code:
 
 - **Older server:** `unsupported_protocol_version` or `unsupported_projection_version` naming a
-  version below the client's one version, as in a deployment swap. Discard the projection and reconnect
+  version below the client's one version. Discard the projection and reconnect
   without an attempt limit, delays capped at `SCENE_OLDER_SERVER_MAX_DELAY_MS` (16000), until a
   compatible snapshot arrives.
 - **Newer server or another code:** discard and stop; offer a refresh.
@@ -509,7 +509,8 @@ Specified in [private conversations](conversations.md). Bodies are
 anything else is an error code. Routes under `/v1/runtime/`:
 
 - `talk` (`sessionId`, `messageId`, `text`): a talk receipt, or with
-  `accept: application/x-ndjson` a stream of `delta`, `tool`, `receipt` and `refused` lines.
+  `accept: application/x-ndjson` a stream of `delta`, `tool`, `receipt` and `refused` lines. A
+  self-harm message carries a [crisis referral](conversations.md#crisis-referral).
 - `turns/status`, `turns/cancel` (`sessionId`, `messageId`): the turn's durable status.
 - `conversations/list` (`actorId`): the caller's sessions with the actor.
 - `conversations/create` (`actorId`, `title?`): a new session.
@@ -600,8 +601,8 @@ Socket refusals are the [server controls](#server-controls) and
 
 ## Arrival milestones
 
-A client reports arrival as a typed boot state `{requestId, progress, state, ...}`: client state, shared
-so every client reports the same steps. `progress` is `{completed, total, resumeToken}`, `total` 6,
+A client reports arrival as a typed boot state `{requestId, progress, state, ...}`, the same
+steps for every client. `progress` is `{completed, total, resumeToken}`, `total` 6,
 `completed` as listed:
 
 - 0 `route_resolving` (`route`); 1 `identity_resolved`, 2 `membership_authorized`,

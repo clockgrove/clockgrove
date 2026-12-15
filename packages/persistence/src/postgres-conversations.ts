@@ -47,6 +47,7 @@ import {
   type ContextManifest,
   type ContextManifestEntry,
   type ConversationMessage,
+  type ConversationReferral,
   type ConversationSession,
   type ConversationTranscript,
   type ConversationTurn,
@@ -162,7 +163,10 @@ const MESSAGE_COLUMNS = `session_id, sequence, message_id, role, author_id, voic
     WHERE f.tenant_id=conversation_messages.tenant_id AND f.session_id=conversation_messages.session_id
       AND f.message_id=left(conversation_messages.message_id,-6) AND conversation_messages.role='actor'
       AND right(conversation_messages.message_id,6)=':reply'
-      AND f.research_artifact_id IS NOT NULL) AS tool_calls_recorded`;
+      AND f.research_artifact_id IS NOT NULL) AS tool_calls_recorded,
+  (SELECT f.referral FROM clockgrove.conversation_turn_fibers f
+    WHERE f.tenant_id=conversation_messages.tenant_id AND f.session_id=conversation_messages.session_id
+      AND f.message_id=conversation_messages.message_id AND conversation_messages.role='caretaker') AS referral`;
 const TURN_COLUMNS = `session_id, turn, input_sequence, output_sequence, model, state,
   ${timestamp("created_at")}`;
 /** Same scope filter for every session read; RLS admits only sessions the caller participates in. */
@@ -1284,6 +1288,50 @@ export class PostgreSqlConversationStore implements ConversationStore {
         Number(row.research_model_answers),
       calls,
     };
+  }
+
+  async recordTurnReferral(
+    participant: ConversationParticipant,
+    fiber: TurnFiber,
+    referral: ConversationReferral | null,
+  ): Promise<ConversationReferral | null | undefined> {
+    await this.stored(participant, fiber.scope, fiber.sessionId);
+    return this.transaction(participant, async () => {
+      // The first decision is a checkpoint, fenced by the holder's epoch and phase; a decision
+      // already recorded is read back for any holder, so a retry reuses it.
+      await this.client.query(
+        `UPDATE clockgrove.conversation_turn_fibers SET referral_checked=true, referral=$6::jsonb
+          WHERE ${FIBER_KEY} AND lease_epoch=$4 AND phase=$5 AND NOT referral_checked`,
+        [
+          ...fiberKey(fiber),
+          fiber.leaseEpoch,
+          fiber.phase,
+          referral === null ? null : JSON.stringify(referral),
+        ],
+      );
+      return this.turnReferral(fiber);
+    });
+  }
+
+  async readTurnReferral(
+    participant: ConversationParticipant,
+    fiber: TurnFiber,
+  ): Promise<ConversationReferral | null | undefined> {
+    await this.stored(participant, fiber.scope, fiber.sessionId);
+    return this.transaction(participant, () => this.turnReferral(fiber));
+  }
+
+  private async turnReferral(fiber: TurnFiber): Promise<ConversationReferral | null | undefined> {
+    const { rows } = await this.client.query(
+      `SELECT referral_checked, referral FROM clockgrove.conversation_turn_fibers WHERE ${FIBER_KEY}`,
+      fiberKey(fiber),
+    );
+    const row = rows[0] as Row | undefined;
+    if (row === undefined) throw new ConversationRefusedError("turn_not_found");
+    if (row.referral_checked !== true) return undefined;
+    if (row.referral == null) return null;
+    const { type, protocol, text, resource } = row.referral as ConversationReferral;
+    return Object.freeze({ type, protocol, text, resource });
   }
 
   async fixtureAdmission(
@@ -2708,6 +2756,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
       createdAt: row.created_at,
       ...(row.tool_calls_recorded === true ? { toolCallsRecorded: true } : {}),
       ...(row.service_outcome == null ? {} : { serviceOutcome: row.service_outcome }),
+      ...(row.referral == null ? {} : { referral: row.referral }),
       ...(row.moderation_shadow == null
         ? {}
         : {

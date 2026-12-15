@@ -26,6 +26,18 @@ export interface DecisionRequest {
    * the outcome's `answers` under its name.
    */
   readonly questions?: Readonly<Record<string, DecisionQuestion>>;
+  /**
+   * The most output tokens the provider may answer with, a positive integer. The adapter sends it
+   * with the call, so the provider enforces it; a caller pricing a call's worst case passes it.
+   */
+  readonly maxOutputTokens?: number;
+  /**
+   * The most UTF-8 bytes the provider-facing request may hold, a positive integer: the exact body
+   * the adapter would send, with every key, type and option in the provider's own shape. A larger
+   * request is refused `input_too_large` before any provider call. Each input token is at least
+   * one byte of that body, so a caller pricing a call's worst case bounds its input with it.
+   */
+  readonly maxInputBytes?: number;
 }
 
 /** `confidence` is the model's probability for its answer, or null when it reported none. */
@@ -105,6 +117,13 @@ export interface DecisionCall {
   readonly questions?: Readonly<Record<string, DecisionQuestion>>;
   /** The principal's pseudonymous safety identifier; absent when the call has no principal. */
   readonly safetyIdentifier?: string;
+  /** The request's output cap, sent to the provider; absent, the provider's own default. */
+  readonly maxOutputTokens?: number;
+  /**
+   * The most bytes the request body the adapter sends may hold. The adapter measures the body it
+   * would send and refuses a larger one with `input_too_large`, billing nothing, before any call.
+   */
+  readonly maxInputBytes?: number;
   readonly signal: AbortSignal;
 }
 

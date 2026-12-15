@@ -209,6 +209,11 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'actor_reply_shadow', 'none'),
   ('clockgrove', 'moderation_shadow', 'participant_read'),
   ('clockgrove', 'moderation_cases', 'operator_read'),
+  ('clockgrove', 'moderation_case_grants', 'operator_read'),
+  ('clockgrove', 'moderation_case_widenings', 'operator_read'),
+  ('clockgrove', 'moderation_case_audit', 'operator_read'),
+  ('clockgrove', 'moderation_eval_label_settings', 'operator_read'),
+  ('clockgrove', 'moderation_eval_labels', 'operator_read'),
   ('clockgrove', 'actor_processes', 'process'),
   ('clockgrove', 'actor_process_segments', 'process'),
   ('clockgrove_management', 'principals', 'none'),
@@ -375,6 +380,8 @@ BEGIN
         'clockgrove.actor_activation_policies', 'clockgrove.actor_activations',
         'clockgrove.effect_intents', 'clockgrove.effect_attempts', 'clockgrove.effect_approvals', 'clockgrove.effect_resolutions',
         'clockgrove.wake_triage', 'clockgrove.mcp_installations', 'clockgrove.mcp_bindings', 'clockgrove.moderation_shadow', 'clockgrove.moderation_cases',
+        'clockgrove.moderation_case_grants', 'clockgrove.moderation_case_widenings', 'clockgrove.moderation_case_audit',
+        'clockgrove.moderation_eval_label_settings', 'clockgrove.moderation_eval_labels',
         'clockgrove.usage_events', 'clockgrove.actor_mutes', 'clockgrove.actor_mute_changes',
         'clockgrove.usage_webhooks', 'clockgrove.usage_budgets', 'clockgrove.usage_tallies',
         'clockgrove.usage_reservations', 'clockgrove.usage_admission_hooks', 'clockgrove.world_modes',
@@ -2696,6 +2703,69 @@ BEGIN
   END LOOP;
 END;
 $$;
+-- Break-glass review (issue 270): the runtime only reads grants, widenings and audit under a
+-- reviewer's world authority; every write goes through the review functions, which refuse a
+-- context without that authority, as the eval-label opt-in refuses a non-owner. (A reviewer's
+-- grant, read, widening and label are proved in moderation-review.postgres.test.ts.)
+DO $$
+DECLARE
+  relation text;
+  statement text;
+  context text[];
+  call text;
+BEGIN
+  FOREACH relation IN ARRAY ARRAY['clockgrove.moderation_case_grants','clockgrove.moderation_case_widenings',
+      'clockgrove.moderation_case_audit','clockgrove.moderation_eval_label_settings',
+      'clockgrove.moderation_eval_labels'] LOOP
+    IF NOT has_table_privilege('clockgrove_runtime',relation,'SELECT')
+       OR has_table_privilege('clockgrove_runtime',relation,'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
+       OR has_any_column_privilege('clockgrove_runtime',relation,'INSERT,UPDATE,REFERENCES') THEN
+      RAISE EXCEPTION '% runtime privileges are not exactly SELECT',relation;
+    END IF;
+    FOREACH statement IN ARRAY ARRAY[
+      format('INSERT INTO %s SELECT * FROM %s',relation,relation),
+      format('UPDATE %s SET world_id=world_id',relation),
+      format('DELETE FROM %s',relation),
+      format('TRUNCATE %s',relation)
+    ] LOOP
+      BEGIN
+        EXECUTE statement;
+        RAISE EXCEPTION 'moderation review accepted direct write: %',statement USING ERRCODE='XX999';
+      EXCEPTION WHEN insufficient_privilege THEN NULL;
+      END;
+    END LOOP;
+  END LOOP;
+  FOREACH context SLICE 1 IN ARRAY ARRAY[
+    ARRAY['tenant-a','principal-a','{"version":1,"allowedCategories":["conversation"]}'],
+    ARRAY['tenant-a','principal-a2','{"version":1,"allowedCategories":["conversation","operator_evidence"]}'],
+    ARRAY['tenant-b','principal-b','{"version":1,"allowedCategories":["conversation","operator_evidence"]}']
+  ] LOOP
+    PERFORM pg_temp.act_as(context[1],context[2],context[3]);
+    IF clockgrove.runtime_moderation_reviewer('tenant-a','world-a')
+       OR (SELECT count(*) FROM clockgrove.moderation_case_grants) <> 0
+       OR (SELECT count(*) FROM clockgrove.moderation_case_widenings) <> 0
+       OR (SELECT count(*) FROM clockgrove.moderation_case_audit) <> 0
+       OR (SELECT count(*) FROM clockgrove.moderation_eval_label_settings) <> 0
+       OR (SELECT count(*) FROM clockgrove.moderation_eval_labels) <> 0 THEN
+      RAISE EXCEPTION 'a context without review authority reviews world-a';
+    END IF;
+    FOREACH call IN ARRAY ARRAY[
+      'SELECT clockgrove.open_moderation_case_grant(''tenant-a'',''case_unknown'')',
+      'SELECT * FROM clockgrove.read_moderation_case_exchange(''tenant-a'',''case_unknown'')',
+      'SELECT clockgrove.request_moderation_case_widening(''tenant-a'',''case_unknown'',5)',
+      'SELECT clockgrove.approve_moderation_case_widening(''tenant-a'',''widen_unknown'')',
+      'SELECT clockgrove.set_moderation_eval_labels(''tenant-a'',''world-a'',true)',
+      'SELECT clockgrove.label_moderation_case(''tenant-a'',''case_unknown'',''block'',false)'
+    ] LOOP
+      BEGIN
+        EXECUTE call;
+        RAISE EXCEPTION 'moderation review accepted: %',call USING ERRCODE='XX999';
+      EXCEPTION WHEN SQLSTATE 'CG062' THEN NULL;
+      END;
+    END LOOP;
+  END LOOP;
+END;
+$$;
 SAVEPOINT moderation_deleted_session;
 UPDATE clockgrove.conversation_sessions SET state='deleted' WHERE session_id='session-f';
 DO $$
@@ -2726,6 +2796,8 @@ INSERT INTO clockgrove.actor_processes (
   tenant_id, process_id, world_id, timeline_id, actor_id, objective, target
 ) VALUES ('tenant-a', 'process-a', 'world-a', 'timeline-a', 'keeper', 'fixture-tally', 4);
 DO $$
+DECLARE
+  stored jsonb;
 BEGIN
   PERFORM pg_temp.act_as('tenant-a', 'principal-a2',
     '{"version":1,"allowedCategories":["public_scene","conversation","operator_evidence"]}');
@@ -2738,6 +2810,23 @@ BEGIN
   END IF;
   PERFORM pg_temp.act_as('tenant-a', 'principal-a');
   UPDATE clockgrove.conversation_turn_fibers SET phase = 'context_pending', attempt = 1, lease_epoch = 1;
+  -- A referral the message decoder would refuse never freezes: every key, nonempty strings, and
+  -- no protocol edge JavaScript's trim() removes (U+FEFF, U+3000, U+00A0 among them).
+  FOR stored IN SELECT value FROM jsonb_array_elements(
+    '[{},
+      {"type":"crisis_referral","protocol":"fixture-referral-v1","text":"Reach out."},
+      {"type":"crisis_referral","protocol":"fixture-referral-v1","text":"","resource":"988"},
+      {"type":"crisis_referral","protocol":"fixture-referral-v1","text":"Reach out.","resource":""},
+      {"type":"crisis_referral","protocol":"\ufefffixture-referral-v1","text":"Reach out.","resource":"988"},
+      {"type":"crisis_referral","protocol":"fixture-referral-v1\u3000","text":"Reach out.","resource":"988"},
+      {"type":"crisis_referral","protocol":"fixture-referral-v1\u00a0","text":"Reach out.","resource":"988"}]'::jsonb)
+  LOOP
+    BEGIN
+      UPDATE clockgrove.conversation_turn_fibers SET referral_checked = true, referral = stored;
+      RAISE EXCEPTION 'turn froze an undecodable referral %', stored USING ERRCODE = 'XX999';
+    EXCEPTION WHEN check_violation THEN NULL;
+    END;
+  END LOOP;
   BEGIN
     UPDATE clockgrove.conversation_turn_fibers SET phase = 'accepted';
     RAISE EXCEPTION 'turn phase moved back' USING ERRCODE = 'XX999';

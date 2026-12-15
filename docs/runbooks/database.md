@@ -12,7 +12,7 @@ Before 1.0, edit the owning baseline file; recreate deployed databases. A `stagi
 
 Local and CI require PostgreSQL 18 (any minor) and pgvector 0.8.6+ in 0.8.
 
-The fixture finds `initdb`, `pg_ctl`, `postgres`, `psql`, `pg_config`, `pg_dump` and `pg_restore` on `PATH`, falling back to `pg_config --bindir` or PGDG's Debian/Ubuntu directory `/usr/lib/postgresql/18/bin`. Missing-tool errors name both locations. Every executable must report PostgreSQL 18.
+The fixture finds `initdb`, `pg_ctl`, `postgres`, `psql`, `pg_config`, `pg_dump` and `pg_restore` on `PATH`, falling back to `pg_config --bindir` or PGDG's Debian/Ubuntu directory `/usr/lib/postgresql/18/bin`. Every executable must report PostgreSQL 18.
 
 `scripts/ci/toolchain.sh` sets up the toolchain:
 
@@ -128,7 +128,7 @@ The suite's `attack_surface` list must cover every RLS table in `clockgrove`, `c
 
 ### One transaction per client
 
-A `PostgreSqlClient` is one connection and runs one transaction at a time. Two concurrent calls on one client would mix their authorization settings.
+A `PostgreSqlClient` is one connection running one transaction at a time; concurrent calls on it would mix authorization settings.
 
 - Give each request its own client, as `withHyperdrivePostgreSqlClient` does.
 - Every adapter opens its transaction through `withClientTransaction` (`packages/persistence/src/postgres-transaction.ts`). It refuses a second in-flight transaction, including a nested one, with `ConcurrentClientTransactionError` before sending any statement.
@@ -242,7 +242,7 @@ Each table below has forced RLS and states its bound in `db/retention.json`. The
 | `actor_documents`, `actor_document_versions`, `document_change_sets`, `context_manifests` | Guards `guard_actor_document_version` (`CG023`, `CG024`) and `guard_actor_document` (`CG022`). `actor_context_candidates` returns metadata only. | [context assembly](../protocols/context-assembly.md) |
 | `conversation_turns.model` | `conversation_turns_model_check` admits `^[a-z0-9][a-z0-9._-]{0,127}$`. | [capabilities](../protocols/capabilities.md) |
 | `conversation_turn_fibers` (`10_conversations.sql`), `actor_processes`, `actor_process_segments` (`07_actors.sql`) | `guard_turn_fiber` moves phases forward only; one open turn per session. `append_actor_process_segment` admits a segment only under the current lease (`CG022`) and budget (`CG025`). | [turn fibers](../protocols/conversation-fibers.md) |
-| `moderation_cases` (`10_conversations.sql`) | `runtime_moderation_case_reader`: membership in the row's world admitting `operator_evidence`. Only `open_moderation_case` writes; one open per world, principal and kind. | [cases](../protocols/decision-shadow.md#cases) |
+| `moderation_cases`, `moderation_case_grants`, `moderation_case_widenings`, `moderation_case_audit`, `moderation_eval_label_settings`, `moderation_eval_labels` (`10_conversations.sql`) | Readers: `runtime_moderation_case_reader`, `runtime_moderation_reviewer`; only `open_moderation_case` and review functions (`CG062`) write. One open case per world, principal, kind; the audit refuses UPDATE, DELETE. | [cases](../protocols/decision-shadow.md#cases), [review](../protocols/decision-shadow.md#review) |
 | `fork_manifests` (`03_journal.sql`), branch rows in `timelines` | A branch needs a parent, a `runtime:world-author` decision and a manifest in the same transaction. A ninth non-archived branch is refused (`CG026`). | [timelines](../protocols/timelines.md) |
 | `graph_nodes`, `graph_edges`, `graph_evidence` (`09_graph.sql`) | Written only by the world's system principal. `traverse_world_graph` is `SECURITY INVOKER` and refuses over its node cap (`CG028`) or bounds (`CG029`). | [world graph](../protocols/world-graph.md) |
 | `effect_intents`, `effect_attempts` (`11_effects.sql`); `mcp_read_turn_budgets`, `mcp_read_admissions`, `mcp_read_switches`, `mcp_read_retry_refusals` (`12_mcp.sql`) | No ordinary runtime access. Kept for the world's lifetime. Arguments and results are encrypted artifact references; never store credentials or remote error bodies. Unknown cost is NULL. | [MCP effect ledger](../protocols/mcp.md#effect-ledger) |
