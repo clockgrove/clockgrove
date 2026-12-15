@@ -337,6 +337,18 @@ it("governs encrypted queued research against malicious HTTP fixtures and reconc
             wake: async () => {},
           }),
         ).toThrow("Research attempt heartbeat unavailable");
+      expect(() =>
+        composeResearch({
+          environment: "staging",
+          withClient: withAdmin,
+          withRuntimeClient: withAdmin,
+          network,
+          artifacts: (client) => new PostgreSqlArtifactStore(client, { keyring }),
+          adapter: { execute, executeWrite: execute },
+          publish: async () => {},
+          wake: async () => {},
+        }),
+      ).toThrow("Research hosted configuration required");
       const research = composeResearch({
         environment: "local",
         attemptHeartbeatMs: 200,

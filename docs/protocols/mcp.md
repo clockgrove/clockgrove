@@ -106,27 +106,26 @@ native client that sends no `Origin` is admitted on its token.
 
 ## Remote MCP installation
 
-An operator installs a remote MCP server, reviews its tools and binds them to actors. The local
-path is in [local runtime composition](#local-runtime-composition) and the
-[operator procedure](../runbooks/runtime.md#local-operator-lifecycle). Hosted composition is
-off until issue 3's hosted egress check passes: `apps/runtime/src/mcp-composition.ts` throws outside
-`local`.
-
-To enable it, turn on the Workers
+Operators install servers, review tools and bind them to actors. See [local composition](#local-runtime-composition)
+and the [operator procedure](../runbooks/runtime.md#local-operator-lifecycle). Hosted MCP and research
+require fixture staging bindings and the Workers
 [`global_fetch_strictly_public`](https://developers.cloudflare.com/workers/configuration/compatibility-flags/#global-fetch-strictly-public)
-flag. The hosted check covers private and metadata destinations, redirects and DNS rebinding. If a
-rebinding hole remains, use an egress adapter that pins addresses.
+flag.
 
 ## Transport and untrusted discovery
 
-`SafeMcpHttpClient` (`packages/application/src/mcp-network.ts`) connects through a trusted
-`McpNetworkPort`. The port resolves addresses and connects only to admitted ones, verifying the
-original HTTPS hostname. There is no global-fetch adapter and no production loopback setting.
+`SafeMcpHttpClient` (`packages/application/src/mcp-network.ts`) requires `McpNetworkPort` adapters
+to verify the original HTTPS hostname and pin connections to admitted addresses.
+
+Only fixture staging's deployment-owned `apps/runtime/src/hosted-mcp.ts` may omit pinning for
+`https://mcp-staging.clockgrove.dev`. Workers cannot pin fetch or open TCP sockets to Cloudflare
+fixture addresses. Strict public fetch blocks private, loopback and link-local connections without
+own-zone overrides or custom Host headers. DNS checks cannot identify the connected IP.
 
 - Only HTTPS URLs without user info, fragment or query are accepted.
 - Private, loopback, link-local, metadata and special-purpose addresses are refused, literal or
   resolved, with fixed codes.
-- DNS is checked before and after each hop; the connection is pinned to the admitted addresses.
+- DNS is checked before and after each hop on every adapter. A changed address set is refused.
 - Redirects must keep origin and method (307/308). Credentials never cross origins.
 - A URL that contains the bearer, raw or decoded, is refused before any request
   (`credential_url_refused`).
@@ -311,9 +310,9 @@ notification.
 ## Effect ledger
 
 `effect_intents` and `effect_attempts` (`db/schema/11_effects.sql`) record every remote call. The
-runtime role may read ledger metadata only with scoped MCP installation authority and the
-`operator_evidence` ceiling; it cannot write. Installation and binding authority alone never
-authorizes a call.
+base runtime role has read-only ledger access with scoped MCP installation authority and the
+`operator_evidence` ceiling. Fixture staging adds scoped operator recovery grants. Installation
+and binding authority alone never authorize a call.
 
 - Intent identity and its idempotency key last for the world's lifetime.
 - Each intent allows one attempt. An interrupted call is never resent under that identity.
@@ -455,7 +454,7 @@ keeps its expiry; a changed binding conflicts. Expiry uses the database clock af
   and records an installation credential audit and preview denial receipt, without consuming the
   approval or invoking the provider. Ordinary preview writes remain blocked.
 - Denied, expired, revoked and consumed rows never become approved.
-- RLS is operator-only; the runtime role is read-only.
+- The base runtime role has read-only access under operator RLS.
 
 A stored approval is not a grant; the trusted caller must authenticate the person. Proofs: `apps/runtime/test/effect-approvals.postgres.test.ts`
 and `tests/database/effect-approvals.sql`.
@@ -495,15 +494,13 @@ read adapter cannot execute a write admission. Proof:
 
 ## Uncertainty resolution
 
-`PostgreSqlEffectResolutions` records an operator's finding, `done` or `failed`, after they check the
-provider. The caller must authenticate the operator and check scoped authority. A resolution binds
-the full effect address, space, the uncertain attempt and the resolver. Only a settled uncertain
-intent with its terminal uncertain attempt qualifies. The database sets the timestamp. Metadata
-holds no response, arguments, free text or credentials.
+`PostgreSqlEffectResolutions` stores one immutable operator finding (`done` or `failed`) per settled
+uncertain intent for the world's lifetime. Authenticate and authorize the operator after provider
+verification. Bind the full address, space, terminal uncertain attempt and resolver. PostgreSQL timestamps
+it. Exclude responses, arguments, free text and credentials.
 
-There is at most one immutable resolution per effect, kept for the world's lifetime. Identical
-requests return it; a changed finding, resolver or attempt conflicts. The intent and attempt stay
-uncertain, unknown cost is kept, and nothing is retried or enqueued. Proofs:
+Identical submissions return the record. Changes conflict. Intent and attempt remain uncertain with
+unknown cost. Nothing is enqueued or retried. Proofs:
 `apps/runtime/test/effect-resolutions.postgres.test.ts` and `tests/database/effect-resolutions.sql`.
 
 ## Governed writes and human controls
@@ -523,14 +520,14 @@ encrypted proposal and call/effect identity. Recovery reads approval state; no m
 call. Denied, expired and revoked approvals become recorded tool refusals. A missing approval
 dependency fails closed.
 
-`apps/runtime/src/effect-controls.ts` is the human control layer over both ledgers. Trusted
-composition supplies authentication, and every operation reloads scoped authority. Argument previews
-come from encrypted artifacts and must match the argument hash.
+`apps/runtime/src/effect-controls.ts` rechecks scoped authority. Encrypted argument previews must match
+the argument hash. POST full scope and command identity to `/v1/runtime/effects/` with a verified
+human bearer. No cross-origin browser or model access. See `@clockgrove/client` decoders in
+`packages/contracts/src/owner-controls.ts`.
 
-`/v1/runtime/effects/` takes authenticated POSTs. Each carries the full scope and a command identity;
-the human comes only from the verified bearer. Cross-origin browser calls are refused. None is a
-model tool. Shapes and decoders, with those of `/v1/runtime/mcp/`, are in
-`packages/contracts/src/owner-controls.ts`, published by `@clockgrove/client`.
+Fixture staging exposes only `uncertain` without `sessionId`, `resolve` and `retry` through `clockgrove_runtime`, all
+requiring `runtime:world-operate`. Only scoped operator controls can append resolutions. The executor
+cannot access resolutions or update `decided_by`. Local controls follow this table.
 
 | Action | Who |
 | --- | --- |

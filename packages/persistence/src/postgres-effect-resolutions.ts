@@ -27,8 +27,8 @@ function addressValues(address: EffectAddress): string[] {
   return values;
 }
 
-/** Privileged internal storage. Trusted composition authenticates the operator and current grants;
- * neither models nor runtime SQL receive mutation authority. A resolution never retries a call. */
+/** Trusted composition verifies operator authority. Fixture staging permits scoped runtime inserts.
+ * The research executor has no resolution access. Recording a finding never retries a call. */
 export class PostgreSqlEffectResolutions {
   constructor(private readonly client: PostgreSqlClient) {}
   private async transaction<T>(operation: () => Promise<T>): Promise<T> {

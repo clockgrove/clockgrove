@@ -1107,10 +1107,9 @@ three labelled cases built with the native scorer, one of which disagrees with u
 
 ## Remote MCP installation readiness
 
-The [MCP installation protocol](../protocols/mcp.md) separates local acceptance from hosted
-activation. Hosted private-egress verification is pending on issue 3. Until then,
-`composeMcpOperator` and the deployed Worker refuse any environment but `local`. A local fixture
-network port is never a production loopback allowance.
+[Hosted MCP and research](../protocols/mcp.md#remote-mcp-installation) require fixture staging,
+strict public fetch and validated deployment bindings. Only `https://mcp-staging.clockgrove.dev`
+is eligible. Local fixtures grant no production loopback access.
 
 - Local composition keeps one installation owner across requests and OAuth callbacks, with a
   dedicated secret-provider connection and a separate versioned credential keyring. Never build the
@@ -1545,8 +1544,8 @@ above 0, at most 15 s); the 60 s window is fixed. A sealed result is reused; an 
 
 ### Recording an uncertain-write finding
 
-The [resolution ledger](../protocols/mcp.md#uncertainty-resolution) is
-reached through `/v1/runtime/effects/resolve`. Runtime SQL cannot write it.
+On fixture staging, `clockgrove_runtime` appends scoped [resolutions](../protocols/mcp.md#uncertainty-resolution)
+through `/v1/runtime/effects/resolve`. The executor has no ledger access.
 
 1. Confirm the attempt is terminal `uncertain`. If its intent is unsettled, call
    `PostgreSqlEffects.reconcile(address)` first; it never invokes transport.
@@ -1636,11 +1635,10 @@ current grants, attribution, Why and revocation.
 
 ### Human effect controls
 
-`/v1/runtime/effects/<action>` (`effect-endpoint.ts`) takes POST actions `approvals`, `approval`,
-`decide`, `revoke`, `uncertain`, `resolve` and `retry`. Identity comes only from the verified token.
-Each action rebuilds scope from canonical records and checks current grants. `resolve`, `retry` and
-`uncertain` without a `sessionId` need `runtime:world-operate`; the rest need `runtime:world-observe`
-or `runtime:world-operate`.
+POST `/v1/runtime/effects/<action>` with a verified token. Each action rechecks scoped grants.
+Fixture staging permits only `uncertain` (inspect without `sessionId`), `resolve` and `retry` via `clockgrove_runtime`
+with `runtime:world-operate`. Locally, `approvals`, `approval`, `decide`, `revoke` and session-scoped
+`uncertain` also accept `runtime:world-observe`.
 
 - Inspect the exact arguments before `decide` (`approved` or `denied`) or `revoke`. Missing artifacts
   or mismatched hashes refuse approval; denial and revocation still work.

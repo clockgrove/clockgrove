@@ -137,3 +137,45 @@ CREATE POLICY research_events ON clockgrove.events FOR SELECT TO clockgrove_rese
 DROP POLICY IF EXISTS research_events_only ON clockgrove.events;
 CREATE POLICY research_events_only ON clockgrove.events AS RESTRICTIVE FOR SELECT TO clockgrove_research_executor
   USING (event_type='McpReadRequested' AND privacy_class='conversation' AND event_id LIKE 'trusted:research:%');
+
+-- Human recovery uses the runtime connection. FOR SHARE on membership and FOR UPDATE
+-- on uncertainty each require one UPDATE column. Neither lock may change its row.
+GRANT SELECT(tenant_id,world_id,timeline_id,space_id,membership_id,principal_id,persona_id,roles,
+             grants,privacy_ceiling,committed_at,revoked_at), UPDATE(membership_id)
+  ON clockgrove.world_memberships TO clockgrove_runtime;
+DROP POLICY IF EXISTS recovery_operator ON clockgrove.world_memberships;
+CREATE POLICY recovery_operator ON clockgrove.world_memberships TO clockgrove_runtime
+  USING (clockgrove.runtime_can_access(tenant_id,'conversation')
+    AND principal_id=clockgrove.runtime_principal_id()
+    AND world_id=current_setting('app.world_id',true)
+    AND timeline_id=current_setting('app.timeline_id',true)
+    AND space_id=current_setting('app.space_id',true)
+    AND committed_at<=statement_timestamp() AND revoked_at IS NULL AND banned_at IS NULL
+    AND principal_id NOT LIKE 'system:%' AND NOT ('actor'=ANY(roles))
+    AND 'runtime:world-operate'=ANY(grants)
+    AND privacy_ceiling->'allowedCategories' ? 'conversation')
+  WITH CHECK (false);
+
+-- The existing attempt policy follows visible intents. The resolution trigger locks
+-- the uncertain intent and verifies that the supplied attempt is also uncertain.
+GRANT UPDATE(effect_id) ON clockgrove.effect_intents TO clockgrove_runtime;
+DROP POLICY IF EXISTS recovery_operator ON clockgrove.effect_intents;
+CREATE POLICY recovery_operator ON clockgrove.effect_intents TO clockgrove_runtime
+  USING (disposition='uncertain' AND EXISTS (
+    SELECT 1 FROM clockgrove.world_memberships m
+    WHERE m.tenant_id=effect_intents.tenant_id AND m.world_id=effect_intents.world_id
+      AND m.timeline_id=effect_intents.timeline_id AND m.space_id=effect_intents.space_id))
+  WITH CHECK (false);
+
+GRANT INSERT(tenant_id,world_id,timeline_id,effect_id,space_id,attempt_id,resolved_by,disposition)
+  ON clockgrove.effect_resolutions TO clockgrove_runtime;
+DROP POLICY IF EXISTS recovery_operator ON clockgrove.effect_resolutions;
+CREATE POLICY recovery_operator ON clockgrove.effect_resolutions TO clockgrove_runtime
+  USING (EXISTS (
+    SELECT 1 FROM clockgrove.world_memberships m
+    WHERE m.tenant_id=effect_resolutions.tenant_id AND m.world_id=effect_resolutions.world_id
+      AND m.timeline_id=effect_resolutions.timeline_id AND m.space_id=effect_resolutions.space_id))
+  WITH CHECK (resolved_by=clockgrove.runtime_principal_id() AND EXISTS (
+    SELECT 1 FROM clockgrove.world_memberships m
+    WHERE m.tenant_id=effect_resolutions.tenant_id AND m.world_id=effect_resolutions.world_id
+      AND m.timeline_id=effect_resolutions.timeline_id AND m.space_id=effect_resolutions.space_id));

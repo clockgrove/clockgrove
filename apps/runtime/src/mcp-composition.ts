@@ -1,12 +1,13 @@
 import type { McpNetworkPort, McpOAuthClient } from "@clockgrove/application";
 import type { McpSecretPostgreSqlClient } from "@clockgrove/persistence";
+import { isHostedMcpNetwork } from "./hosted-mcp.js";
 import {
   type McpRuntimeConfiguration,
   McpRuntimeOperator,
   openPostgreSqlMcpProvider,
 } from "./mcp.js";
 
-/** Local composition inputs are trusted operator configuration, never request fields. */
+/** Composition inputs are trusted operator configuration, never request fields. */
 export interface McpCompositionConfiguration {
   readonly environment: string;
   readonly runtimeDatabaseUrl: string;
@@ -24,10 +25,12 @@ export interface McpCompositionConfiguration {
   readonly changed: McpRuntimeConfiguration["changed"];
 }
 
-/** Hosted activation awaits issue 3's egress receipt; the local network has no production switch. */
 export function composeMcpOperator(configuration: McpCompositionConfiguration): McpRuntimeOperator {
-  if (configuration.environment !== "local")
-    throw new Error("MCP hosted activation pending issue 3");
+  if (
+    configuration.environment !== "local" &&
+    !isHostedMcpNetwork(configuration.environment, configuration.network)
+  )
+    throw new Error("MCP hosted configuration required");
   if (
     !configuration.runtimeDatabaseUrl ||
     !configuration.secretDatabaseUrl ||

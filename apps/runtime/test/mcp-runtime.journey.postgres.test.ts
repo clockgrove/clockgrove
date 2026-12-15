@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
@@ -10,17 +11,22 @@ import {
   decodeMcpInstallationsAnswer,
   decodeMcpOAuthBeginAnswer,
 } from "@clockgrove/contracts";
+import { PostgreSqlEffects } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
 import {
   applyMigrations,
   applySqlFile,
+  needsOwnDatabaseServer,
   psqlQuery,
   withDisposableDatabase,
   // @ts-expect-error -- repository-local helper.
 } from "../../../scripts/database/lib.mjs";
+import { mintTestOwnerToken } from "../local/hosted-fixture.js";
 import { createTestIssuer } from "../local/test-issuer.js";
 import { composeMcpOperator } from "../src/mcp-composition.js";
-import type { DatabaseFixture } from "./world-fixture.js";
+import { type DatabaseFixture, withClient } from "./world-fixture.js";
+
+needsOwnDatabaseServer("creates the deployment research executor role");
 
 it("authenticates HTTP MCP install, OAuth callback, review, bind, refresh and revoke through PostgreSQL without exposing credentials", async () => {
   const require = createRequire(import.meta.url);
@@ -65,7 +71,7 @@ it("authenticates HTTP MCP install, OAuth callback, review, bind, refresh and re
         const sql = async (q: string) =>
           (await psqlQuery(fixture.tools, fixture.environment, q)).trim();
         await sql(`INSERT INTO clockgrove.world_memberships(tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
-      VALUES('tenant-j-a','world-j-a','timeline-j-a','space-j-a','principal-j-a','member-a','persona-a',ARRAY['owner'],'{}','{"version":1,"allowedCategories":["operator_evidence"]}',statement_timestamp());`);
+      VALUES('tenant-j-a','world-j-a','timeline-j-a','space-j-a','principal-j-a','member-a','persona-a',ARRAY['owner'],ARRAY['runtime:world-operate'],'{"version":1,"allowedCategories":["operator_evidence","conversation"]}',statement_timestamp());`);
         const canary = "runtime-secret-canary";
         let changedSchema = false;
         let releaseDiscovery: (() => void) | undefined;
@@ -160,7 +166,7 @@ it("authenticates HTTP MCP install, OAuth callback, review, bind, refresh and re
             maxInstallations: 1,
             changed: async () => undefined,
           }),
-        ).toThrow("MCP hosted activation pending issue 3");
+        ).toThrow("MCP hosted configuration required");
         const issuer = await createTestIssuer();
         const ownerToken = await issuer.mint("owner", { expiresIn: 3600 });
         await sql(`INSERT INTO clockgrove_management.principals VALUES ('principal-j-a',NULL);
@@ -181,7 +187,26 @@ it("authenticates HTTP MCP install, OAuth callback, review, bind, refresh and re
               logs.push(message);
             }
           }
-          const options = (compatibilityFlags: string[]) =>
+          const keys = JSON.stringify({ [issuer.issuer]: randomBytes(32).toString("base64url") });
+          const stagingToken = (await mintTestOwnerToken(issuer, "owner", keys, 3600)).token;
+          const staging = {
+            PROVIDER_ENVIRONMENT: "staging",
+            RUNTIME_ORIGIN: "https://staging.clockgrove.dev",
+            TRUSTED_ISSUERS: JSON.stringify([
+              { kind: "shared-key", issuer: issuer.issuer, audience: issuer.audience },
+            ]),
+            TRUSTED_ISSUER_KEYS: keys,
+            MCP_CREDENTIAL_KEY: randomBytes(32).toString("base64url"),
+            ARTIFACT_KEYRING: JSON.stringify({
+              version: 1,
+              current: "test",
+              keys: { test: randomBytes(32).toString("base64url") },
+            }),
+            MCP_SECRETS_DATABASE_URL: connection("clockgrove_mcp_secrets") + "?sslmode=verify-full",
+            RESEARCH_EXECUTOR_DATABASE_URL:
+              connection("clockgrove_research_executor") + "?sslmode=verify-full",
+          };
+          const options = (compatibilityFlags: string[], bindings: Record<string, string> = {}) =>
             convertV4MiniflareOptions({
               name: "mcp-native",
               modules: true,
@@ -200,6 +225,7 @@ it("authenticates HTTP MCP install, OAuth callback, review, bind, refresh and re
                 TRUSTED_ISSUERS: JSON.stringify([issuer.setting]),
                 SECRET_DATABASE_URL: secret.toString(),
                 FIXTURE_ORIGIN: origin,
+                ...bindings,
               },
             });
           const worker = new Miniflare(options(["nodejs_compat", "global_fetch_strictly_public"]));
@@ -207,14 +233,20 @@ it("authenticates HTTP MCP install, OAuth callback, review, bind, refresh and re
             Number(await sql("SELECT sum(revision) FROM clockgrove.mcp_installations"));
           let command = 0;
           const outputs: unknown[] = [];
-          const post = async (action: string, fields: object = {}, authenticated = true) => {
+          const post = async (
+            action: string,
+            fields: object = {},
+            authenticated = true,
+            token = ownerToken,
+            route = "mcp",
+          ) => {
             const response = await worker.dispatchFetch(
-              `https://operator.example/v1/runtime/mcp/${action}`,
+              `https://operator.example/v1/runtime/${route}/${action}`,
               {
                 method: "POST",
                 headers: {
                   "content-type": "application/json",
-                  ...(authenticated ? { authorization: `Bearer ${ownerToken}` } : {}),
+                  ...(authenticated ? { authorization: `Bearer ${token}` } : {}),
                 },
                 body: JSON.stringify({
                   tenantId: "tenant-j-a",
@@ -235,6 +267,85 @@ it("authenticates HTTP MCP install, OAuth callback, review, bind, refresh and re
           try {
             expect((await post("list", {}, false)).status).toBe(401);
             expect(await post("list")).toMatchObject({ status: 200, strict: "true" });
+            const research = async () =>
+              (await worker.dispatchFetch("https://operator.example/research")).json();
+            const hostedList = () => post("list", {}, true, stagingToken);
+            const effect = (action: string, fields = {}) =>
+              post(action, fields, true, stagingToken, "effects");
+            const strictFlags = ["nodejs_compat", "global_fetch_strictly_public"];
+            await worker.setOptions(options(["nodejs_compat"], staging));
+            expect(await hostedList()).toEqual({
+              status: 503,
+              body: { error: "mcp_unavailable" },
+              strict: null,
+            });
+            expect(await research()).toEqual({ active: false });
+            expect((await effect("uncertain")).status).toBe(503);
+            await worker.setOptions(
+              options(strictFlags, {
+                ...staging,
+                RESEARCH_EXECUTOR_DATABASE_URL: staging.MCP_SECRETS_DATABASE_URL,
+              }),
+            );
+            expect((await hostedList()).status).toBe(503);
+            expect(await research()).toEqual({ active: false });
+            await worker.setOptions(options(strictFlags, staging));
+            expect(await hostedList()).toEqual({
+              status: 200,
+              body: { installations: [] },
+              strict: "true",
+            });
+            expect(await research()).toEqual({ active: true });
+            await sql("CREATE ROLE clockgrove_research_executor NOLOGIN NOINHERIT");
+            await applySqlFile(
+              fixture.tools,
+              fixture.environment,
+              "scripts/database/research-grants.sql",
+            );
+            const effectId = "lost-research";
+            const attemptId = "lost-attempt";
+            await withClient(
+              fixture.environment,
+              async (client) => {
+                await client.query("SET ROLE clockgrove_research_executor");
+                await client.query(
+                  `INSERT INTO clockgrove.effect_intents
+                (tenant_id,world_id,timeline_id,space_id,effect_id,idempotency_key,actor_id,principal_id,call_id,capability_id,grant_id,policy_version,arguments_hash,reserved_microusd)
+                VALUES ('tenant-j-a','world-j-a','timeline-j-a','space-j-a',$1,$1,'actor','principal-j-a','call','fixture-write','grant','policy',repeat('a',64),0)`,
+                  [effectId],
+                );
+                const effects = new PostgreSqlEffects(client);
+                const target = {
+                  tenantId: "tenant-j-a",
+                  worldId: "world-j-a",
+                  timelineId: "timeline-j-a",
+                  effectId,
+                };
+                await effects.claim(target, attemptId);
+                await effects.complete(target, attemptId, {
+                  disposition: "uncertain",
+                  outcomeCode: "tool_uncertain",
+                  resultArtifactId: null,
+                  costMicrousd: null,
+                });
+                await expect(
+                  client.query("SELECT * FROM clockgrove.effect_resolutions"),
+                ).rejects.toMatchObject({ code: "42501" });
+              },
+              fixture.database,
+              "clockgrove_admin",
+            );
+            expect(await effect("uncertain")).toMatchObject({
+              status: 200,
+              body: { uncertain: [{ effectId, attemptId, outcomeCode: "tool_uncertain" }] },
+            });
+            expect(
+              await effect("resolve", { effectId, attemptId, disposition: "done" }),
+            ).toMatchObject({
+              status: 200,
+              body: { effectId, attemptId, disposition: "done", resolvedBy: "principal-j-a" },
+            });
+            expect(await effect("uncertain")).toEqual({ status: 200, body: { uncertain: [] } });
             await worker.setOptions(options(["nodejs_compat"]));
             expect(
               (
