@@ -973,7 +973,7 @@ CREATE TABLE clockgrove.conversation_turn_fibers (
       AND (referral ->> 'type') = 'crisis_referral'::text
       AND jsonb_typeof(referral -> 'protocol') = 'string'::text
       AND octet_length(referral ->> 'protocol') BETWEEN 1 AND 256
-      AND (referral ->> 'protocol') !~ '^\s|\s$'::text
+      AND (referral ->> 'protocol') !~ '^[\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]|[\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]$'::text
       AND jsonb_typeof(referral -> 'text') = 'string'::text
       AND octet_length(referral ->> 'text') >= 1
       AND jsonb_typeof(referral -> 'resource') = 'string'::text

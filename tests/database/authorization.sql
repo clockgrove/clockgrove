@@ -2740,12 +2740,16 @@ BEGIN
   END IF;
   PERFORM pg_temp.act_as('tenant-a', 'principal-a');
   UPDATE clockgrove.conversation_turn_fibers SET phase = 'context_pending', attempt = 1, lease_epoch = 1;
-  -- A referral the message decoder would refuse never freezes: every key, nonempty strings.
+  -- A referral the message decoder would refuse never freezes: every key, nonempty strings, and
+  -- no protocol edge JavaScript's trim() removes (U+FEFF, U+3000, U+00A0 among them).
   FOR stored IN SELECT value FROM jsonb_array_elements(
     '[{},
       {"type":"crisis_referral","protocol":"fixture-referral-v1","text":"Reach out."},
       {"type":"crisis_referral","protocol":"fixture-referral-v1","text":"","resource":"988"},
-      {"type":"crisis_referral","protocol":"fixture-referral-v1","text":"Reach out.","resource":""}]'::jsonb)
+      {"type":"crisis_referral","protocol":"fixture-referral-v1","text":"Reach out.","resource":""},
+      {"type":"crisis_referral","protocol":"\ufefffixture-referral-v1","text":"Reach out.","resource":"988"},
+      {"type":"crisis_referral","protocol":"fixture-referral-v1\u3000","text":"Reach out.","resource":"988"},
+      {"type":"crisis_referral","protocol":"fixture-referral-v1\u00a0","text":"Reach out.","resource":"988"}]'::jsonb)
   LOOP
     BEGIN
       UPDATE clockgrove.conversation_turn_fibers SET referral_checked = true, referral = stored;
