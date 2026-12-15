@@ -33,10 +33,10 @@ async function preview(
   const scope = decodeBrowserScope(target.scope);
   // Match the deployed cloud journey deadline. Poll once a second to limit owner traffic.
   const signal = AbortSignal.timeout(120_000);
-  const post = async (route: string, body: object, delivery?: Mode) => {
+  const post = async (route: string, body: object, delivery?: Mode | "archive") => {
     const response = await fetch(`${origin}/v1/runtime/${route}`, {
       method: "POST",
-      signal,
+      signal: delivery === "archive" ? AbortSignal.timeout(30_000) : signal,
       redirect: "error",
       headers: {
         authorization: `Bearer ${(delivery ? author : owner).credential}`,
@@ -164,9 +164,18 @@ async function preview(
   if (mode === "start") return observe("start");
   const before = hosted ? undefined : await observe("start");
   const result = await observe("resume");
-  if (before) assert.equal(result.branchTimelineId, before.branchTimelineId);
-  const scene = await post("scene", { version: 1, ...scope, timelineId: result.branchTimelineId });
-  assert.deepEqual(decodeLivingScene(await scene.json()).weather, { rainIntensity: 2500 });
+  try {
+    if (before) assert.equal(result.branchTimelineId, before.branchTimelineId);
+    const scene = await post("scene", {
+      version: 1,
+      ...scope,
+      timelineId: result.branchTimelineId,
+    });
+    assert.deepEqual(decodeLivingScene(await scene.json()).weather, { rainIntensity: 2500 });
+  } finally {
+    const archived = await post("authoring-workflow/start", request, "archive");
+    assert.equal(archived.headers.get("x-clockgrove-authoring-status"), "archived");
+  }
   return result;
 }
 

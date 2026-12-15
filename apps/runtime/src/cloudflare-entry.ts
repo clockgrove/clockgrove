@@ -355,7 +355,7 @@ export interface AuthoringWorkflowBinding {
 async function dispatchAuthoringWorkflow(
   binding: AuthoringWorkflowBinding | WorkflowBinding,
   request: AuthoringWorkflowRequest,
-  mode: "start" | "resume",
+  mode: "start" | "resume" | "archive",
   release: boolean,
 ) {
   if (!("get" in binding)) throw new Error("authoring delivery unavailable");

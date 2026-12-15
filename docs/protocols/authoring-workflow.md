@@ -160,7 +160,12 @@ mode is part of the stored request, so a synchronous retry cannot bypass the wai
 Both calls return the current snapshot and `x-clockgrove-authoring-status` from
 the provider. Retry start until the branch exists and the provider reports
 `waiting` or `running`. Retry resume until `complete` and `preview_ready`
-(revision 5). A timeout leaves the fork unapplied and grants no promotion authority.
+(revision 5). After verifying the preview scene, qualification sends the identical
+request as the same author with `x-clockgrove-authoring: archive`. This archives
+only the admitted durable run’s ready branch, returns status `archived` and
+preserves the revision and receipts. If the wait
+times out or receives a mismatched run, the provider archives the unapplied fork
+and records `failed` under the workflow lock. Neither path grants promotion authority.
 
 As with existing branch authoring, the cut needs a resumable physical snapshot.
 A newly seeded scripted showcase records its physical head on the first normal

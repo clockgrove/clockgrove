@@ -4272,7 +4272,7 @@ export class AuthoringWorkflow extends WorkflowEntrypoint<
     },
   ) {
     const input = decodeAuthoringWorkflowRequest(event.payload);
-    const drive = (phase: "fork" | "apply") =>
+    const drive = (phase: "fork" | "apply" | "abandon") =>
       step.do(`authoring-${phase}-v1`, birthWorkflowStepConfig, async () => {
         const snapshot = await withLifecycleWorkflowClient(this.env, (storeClient) =>
           withLifecycleWorkflowClient(this.env, (client) =>
@@ -4290,12 +4290,17 @@ export class AuthoringWorkflow extends WorkflowEntrypoint<
       });
     const state = await drive("fork");
     if (state !== "preview_applying") return { version: 1, state };
-    const resume = await step.waitForEvent("authoring-resume-v1", {
-      type: "resume",
-      timeout: "7 days",
-    });
-    if (resume.payload !== input.applicationRunId)
-      throw new NonRetryableError("authoring run mismatch");
+    try {
+      const resume = await step.waitForEvent("authoring-resume-v1", {
+        type: "resume",
+        timeout: "7 days",
+      });
+      if (resume.payload !== input.applicationRunId)
+        throw new NonRetryableError("authoring run mismatch");
+    } catch (error) {
+      await drive("abandon");
+      throw error;
+    }
     return { version: 1, state: await drive("apply") };
   }
 }

@@ -83,7 +83,7 @@ export interface NativeAuthoringWorkflowPorts {
   readonly compiler?: AuthoringCompilerPorts;
   /** Public authoring stops after applied preview; comparison has separate inspection authority. */
   readonly stopAtPreviewReady?: boolean;
-  readonly durablePhase?: "fork" | "apply";
+  readonly durablePhase?: "fork" | "apply" | "abandon";
 }
 
 export interface NativeAuthoringDecision {
@@ -126,11 +126,7 @@ export async function runNativeAuthoringWorkflow(
   ports: NativeAuthoringWorkflowPorts,
 ) {
   const key = { tenantId: input.tenantId, applicationRunId: input.applicationRunId };
-  const authorization = {
-    tenantId: input.tenantId,
-    principalId: decodeOpaqueId(`system:world:${input.worldId}`, "PrincipalId"),
-    privacyCeiling: { version: 1 as const, allowedCategories: ["public_scene" as const] },
-  };
+  const authorization = authoringSystem(input);
   const record = await ports.store.read(authorization, key);
   if (record.worldId !== input.worldId)
     throw new AuthorizationRefusedError("workflow world mismatch");
@@ -140,6 +136,9 @@ export async function runNativeAuthoringWorkflow(
     (ports.durablePhase !== undefined)
   )
     throw new AuthorizationRefusedError("workflow delivery mismatch");
+  if (ports.durablePhase === "abandon") {
+    return abandonDurablePreview(input, ports.store, ports.now);
+  }
   let snapshot = record.snapshot;
   while (!isAuthoringWorkflowTerminal(snapshot.state)) {
     if (ports.durablePhase === "fork" && snapshot.state === "preview_applying") return snapshot;
@@ -159,6 +158,44 @@ export async function runNativeAuthoringWorkflow(
     if (snapshot.state.endsWith("_wait")) return snapshot;
   }
   return snapshot;
+}
+
+function authoringSystem(input: NativeAuthoringWorkflowEnvelope) {
+  return {
+    tenantId: input.tenantId,
+    principalId: decodeOpaqueId(`system:world:${input.worldId}`, "PrincipalId"),
+    privacyCeiling: { version: 1 as const, allowedCategories: ["public_scene" as const] },
+  };
+}
+
+export async function abandonDurablePreview(
+  input: NativeAuthoringWorkflowEnvelope,
+  store: PostgreSqlAuthoringWorkflowStore,
+  now: () => bigint,
+) {
+  const authorization = authoringSystem(input);
+  return store.withWorkflowLock(authorization, input, async (scoped, record) => {
+    const { snapshot } = record;
+    const request = requestOf(record.request);
+    if (
+      record.worldId !== input.worldId ||
+      request.source !== "hand-authored" ||
+      request.delivery !== "durable"
+    )
+      throw new AuthorizationRefusedError("durable preview required");
+    if (snapshot.state !== "preview_applying") return snapshot;
+    const branch = snapshot.evidence.branchTimelineId;
+    if (!branch) throw new Error("missing durable fork");
+    await scoped.archiveBranch(authorization, input, branch);
+    return scoped.transition(
+      authorization,
+      input,
+      `${input.applicationRunId}:${snapshot.revision}:abandon`,
+      snapshot.revision,
+      { type: "fail", reasonCode: "preview-resume-unavailable" },
+      now(),
+    );
+  });
 }
 
 function requestOf(value: unknown): NativeAuthoringRequest {

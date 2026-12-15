@@ -1,6 +1,8 @@
 import { decodeCanonicalNode, encodeCanonicalNode } from "@clockgrove/application";
-import { decodeAuthoringWorkflowView } from "@clockgrove/contracts";
+import { decodeAuthoringWorkflowView, decodeOpaqueId } from "@clockgrove/contracts";
+import { PostgreSqlAuthoringWorkflowStore } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
+import { abandonDurablePreview } from "../src/authoring-workflow-effects.js";
 import {
   nativeAuthoringFixture,
   nonterminalAuthoringStates,
@@ -32,13 +34,13 @@ it("restarts at every nonterminal authoring state and recovers committed native 
         ),
       ) as { changeset: object };
       const applicationRunId = "deferred-preview";
-      const body = {
+      const body = (applicationRunId: string) => ({
         ...f.scope,
         version: 1,
         applicationRunId,
         changeset: encodeCanonicalNode({ ...admitted.changeset, changesetId: applicationRunId }),
-      };
-      const start = async (mode?: string) =>
+      });
+      const start = async (mode?: string, run = applicationRunId) =>
         owner.fetch(
           new Request(new URL("/v1/runtime/authoring-workflow/start", await owner.origin()), {
             method: "POST",
@@ -47,11 +49,11 @@ it("restarts at every nonterminal authoring state and recovers committed native 
               "content-type": "application/json",
               ...(mode ? { "x-clockgrove-authoring": mode } : {}),
             },
-            body: JSON.stringify(body),
+            body: JSON.stringify(body(run)),
           }),
         );
-      const progress = async (mode: string) => {
-        const response = await start(mode);
+      const progress = async (mode: string, run = applicationRunId) => {
+        const response = await start(mode, run);
         const view = decodeAuthoringWorkflowView(await response.json());
         expect(response.status).toBe(200);
         return { status: response.headers.get("x-clockgrove-authoring-status"), ...view.snapshot };
@@ -65,6 +67,7 @@ it("restarts at every nonterminal authoring state and recovers committed native 
           revision: 4n,
         });
       expect((await start()).status).toBe(403);
+      expect((await start("archive")).status).toBe(403);
       const count = (query: string) => owner.sql(query.replaceAll("$RUN", applicationRunId));
       expect(await count(forks)).toBe("1");
       expect(await count(applies)).toBe("0");
@@ -74,6 +77,37 @@ it("restarts at every nonterminal authoring state and recovers committed native 
       expect(await count(forks)).toBe("1");
       expect(await count(applies)).toBe("1");
       expect(await count(promotions)).toBe("0");
+      const branchState = `SELECT t.state FROM clockgrove.timelines t JOIN clockgrove.authoring_workflows w
+        ON (t.tenant_id,t.world_id,t.timeline_id)=(w.tenant_id,w.world_id,w.branch_timeline_id)
+        WHERE w.run_id='$RUN'`;
+      expect(await count(branchState)).toBe("active");
+      expect(await progress("archive")).toMatchObject({
+        status: "archived",
+        state: "preview_ready",
+        revision: 5n,
+      });
+      expect(await count(branchState)).toBe("archived");
+      const abandoned = decodeOpaqueId("abandoned-preview", "RunId");
+      await expect
+        .poll(() => progress("start", abandoned), { timeout: 30_000 })
+        .toMatchObject({ state: "preview_applying" });
+      await owner.withSqlClient(async (client) => {
+        await client.query("SET ROLE clockgrove_runtime");
+        const store = new PostgreSqlAuthoringWorkflowStore(client);
+        const expire = () =>
+          abandonDurablePreview({ ...f.scope, applicationRunId: abandoned }, store, () =>
+            BigInt(Date.now()),
+          );
+        const failed = await expire();
+        expect(failed).toMatchObject({
+          state: "failed",
+          revision: 5n,
+          evidence: { reasonCode: "preview-resume-unavailable" },
+        });
+        expect(await expire()).toEqual(failed);
+      });
+      expect(await owner.sql(branchState.replaceAll("$RUN", abandoned))).toBe("archived");
+      expect(await owner.sql(applies.replaceAll("$RUN", abandoned))).toBe("0");
       const effects: Record<string, string> = {
         validating: "validate",
         preview_creating: "fork",

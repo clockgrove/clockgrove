@@ -324,7 +324,7 @@ export interface RuntimeOwnerBindings {
   readonly startAuthoringWorkflow?: (
     request: StartAuthoringWorkflowRequest,
     context: TrustedContext,
-    mode: "start" | "resume" | null,
+    mode: "start" | "resume" | "archive" | null,
   ) => Promise<AuthoringWorkflowView & { providerStatus?: string }>;
   readonly authoringWorkflow?: (
     request: AuthoringWorkflowRequest,
@@ -1806,7 +1806,7 @@ export class RuntimeWorker {
       const start = this.bindings.startAuthoringWorkflow;
       if (!start) return refusal(note, "owner_unavailable", 503);
       const mode = request.headers.get("x-clockgrove-authoring");
-      if (mode !== null && mode !== "start" && mode !== "resume")
+      if (mode !== null && mode !== "start" && mode !== "resume" && mode !== "archive")
         throw new ContractDecodeError("x-clockgrove-authoring", "invalid delivery mode");
       const { providerStatus, ...view } = await start(input, context, mode);
       note.outcome = "committed";

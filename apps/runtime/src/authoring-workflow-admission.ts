@@ -29,7 +29,7 @@ export async function startAuthoringWorkflow(
   input: StartAuthoringWorkflowRequest,
   author: TrustedExecutionContext,
   delivery?: {
-    mode: "start" | "resume";
+    mode: "start" | "resume" | "archive";
     dispatch: (request: AuthoringWorkflowRequest, release: boolean) => Promise<string>;
   },
 ): Promise<AuthoringWorkflowView & { providerStatus?: string }> {
@@ -80,7 +80,8 @@ export async function startAuthoringWorkflow(
     )
       throw new AuthorizationRefusedError("workflow request identity conflict");
   } else {
-    if (delivery?.mode === "resume") throw new AuthorizationRefusedError("workflow not admitted");
+    if (delivery && delivery.mode !== "start")
+      throw new AuthorizationRefusedError("workflow not admitted");
     try {
       await admitNativeAuthoringWorkflow(
         store,
@@ -109,12 +110,20 @@ export async function startAuthoringWorkflow(
   }
   if (delivery) {
     const { changeset: _, ...envelope } = input;
+    const { applicationRunId: _run, ...scope } = envelope;
+    if (delivery.mode === "archive") {
+      const snapshot = existing?.snapshot;
+      const branch = snapshot?.evidence.branchTimelineId;
+      if (snapshot?.state !== "preview_ready" || !branch)
+        throw new AuthorizationRefusedError("completed preview required");
+      await store.archiveBranch(authorization, key, branch);
+      return { ...scope, snapshot, providerStatus: "archived" };
+    }
     const providerStatus = await delivery.dispatch(
       envelope,
       existing?.snapshot.state === "preview_applying",
     );
     const { snapshot } = await store.read(authorization, key);
-    const { applicationRunId: _run, ...scope } = envelope;
     return { ...scope, snapshot, providerStatus };
   }
   const snapshot = await runNativeAuthoringWorkflow(
