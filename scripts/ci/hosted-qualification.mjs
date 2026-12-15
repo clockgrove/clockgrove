@@ -1,6 +1,6 @@
 // Runs one hosted qualification command against the live staging deploy of worlds/fixture: the
 // Qualification workflow's dispatch-only `hosted` job (owner decision 2026-12-15; issues 730, 737,
-// 951, 731 and 3).
+// 951, 731 and 1344).
 //
 //   node scripts/ci/hosted-qualification.mjs check <command>
 //   node scripts/ci/hosted-qualification.mjs run <command> <new directory>
