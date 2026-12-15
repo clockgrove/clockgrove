@@ -94,11 +94,11 @@ async function main() {
       `${label} required approval protection missing or ambiguous`,
     );
   };
-  // `api(repository)(suffix)` reads `repos/<repository>/<suffix>` with the workflow's token.
-  const api = (repository) => async (suffix) => {
+  // `api(repository, token)(suffix)` reads `repos/<repository>/<suffix>` with that token.
+  const api = (repository, token) => async (suffix) => {
     const response = await fetch(`${environment.GITHUB_API_URL}/repos/${repository}/${suffix}`, {
       headers: {
-        authorization: `Bearer ${environment.GITHUB_TOKEN}`,
+        authorization: `Bearer ${token}`,
         accept: "application/vnd.github+json",
       },
     });
@@ -108,9 +108,9 @@ async function main() {
   // A qualified candidate, read from Clockgrove's repository through the API: a successful dispatched
   // Quality run on main (a cut release candidate) whose commit is on main, its quality job passed, and
   // its one unexpired quality-evidence artifact. Returns the run and that artifact.
-  const qualifiedRun = async (repository, runId) => {
+  const qualifiedRun = async (repository, token, runId) => {
     assert(/^\d+$/u.test(runId ?? ""), "missing qualified Quality run ID");
-    const read = api(repository);
+    const read = api(repository, token);
     const run = await read(`actions/runs/${runId}`);
     assert.equal(run.path, ".github/workflows/quality.yml", "candidate must come from Quality");
     // A release candidate is cut by dispatching Quality on main; only that run builds the receipts,
@@ -186,7 +186,19 @@ async function main() {
       );
       process.exit(2);
     }
-    const { run, artifact } = await qualifiedRun(CLOCKGROVE_REPOSITORY, values["quality-run"]);
+    // A calling repository's own workflow token reaches only that repository, so Clockgrove's
+    // Quality run and its evidence are read with the caller's CLOCKGROVE_EVIDENCE_TOKEN, a token
+    // that can read Clockgrove's Actions runs and artifacts (Clockgrove passes its own token).
+    const evidenceToken = environment.CLOCKGROVE_EVIDENCE_TOKEN?.trim();
+    assert(
+      evidenceToken,
+      "deployment admission: missing CLOCKGROVE_EVIDENCE_TOKEN, a token that reads clockgrove/clockgrove's Actions runs and artifacts",
+    );
+    const { run, artifact } = await qualifiedRun(
+      CLOCKGROVE_REPOSITORY,
+      evidenceToken,
+      values["quality-run"],
+    );
     assert.equal(
       values.candidate,
       run.head_sha,
