@@ -82,13 +82,21 @@ it("finds the live staging deploy and refuses an unknown staging state", async (
   await expect(liveStagingDeploy(github([development]))).rejects.toThrow(/no staging deploy/u);
 });
 
-it("refuses unless staging runs main's head and the candidate is that head", () => {
-  const deploy = { url: "https://run/2", commit: main };
-  expect(() => checkDeployed(deploy, main, main)).not.toThrow();
-  expect(() => checkDeployed({ ...deploy, commit: older }, main, main)).toThrow(
-    `staging runs ${older} (https://run/2), not main's head ${main}; deploy main's head`,
+it("qualifies the deployed commit when main contains it, switching the checkout to it", () => {
+  const deploy = { url: "https://run/2", commit: older };
+  // Staging runs main's head, the checked-out commit.
+  expect(checkDeployed({ ...deploy, commit: main }, { status: "identical" }, main)).toBe("run");
+  // Main moved on since the deploy: the checkout moves to the deployed commit, whose runner runs.
+  expect(checkDeployed(deploy, { status: "ahead" }, main)).toBe("switch");
+  expect(checkDeployed(deploy, { status: "ahead" }, older, older)).toBe("run");
+  for (const status of ["diverged", "behind"])
+    expect(() => checkDeployed(deploy, { status }, main), status).toThrow(
+      `staging runs ${older} (https://run/2), which main does not contain (compare status ${status})`,
+    );
+  // A re-executed runner never switches again: staging changed after it was started.
+  expect(() => checkDeployed(deploy, { status: "ahead" }, main, main)).toThrow(
+    `the runner was started for ${main} but staging now runs ${older}`,
   );
-  expect(() => checkDeployed(deploy, older, main)).toThrow(/is not main's head/u);
 });
 
 it("records the run, binds every evidence file and refuses a changed one", async () => {

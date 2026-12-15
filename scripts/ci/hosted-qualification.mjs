@@ -6,9 +6,13 @@
 //   node scripts/ci/hosted-qualification.mjs run <command> <new directory>
 //
 // `check` accepts only a `qualify:<name>:staging` script of the root package.json. It needs no
-// installed dependency, so the job runs it before anything else. `run` checks the command again,
-// then refuses unless the last successful staging deploy (a release.yml run's `staging / deploy`
-// job) deployed main's head and that head is the checked-out candidate. It runs
+// installed dependency, so the job runs it before anything else. `run` checks the command again and
+// qualifies the commit staging runs: the last successful staging deploy (a release.yml run's
+// `staging / deploy` job). It refuses unless main contains that commit. The job checks out main's
+// head at dispatch, which is usually newer than the deploy, so when HEAD differs `run` fetches the
+// deployed commit from the public repository without credentials, checks it out in place with its
+// Git LFS objects, installs its locked dependencies and re-executes that commit's own runner, which
+// checks the command against that commit's package.json. The candidate runner runs
 // `pnpm run <command> --out <directory>/out` through recordCommand, with the job's environment and
 // CLOCKGROVE_CLOUD_ENVIRONMENT and CLOCKGROVE_CLOUD_WORLD set as `pnpm test:cloud` sets them, and
 // without GITHUB_TOKEN. Then it writes <directory>/hosted-evidence.json (hostedRecord) and exits
@@ -19,8 +23,9 @@
 // (`qualify:waveN`) takes the run's downloaded hosted-evidence artifact, reads it with
 // readHostedEvidence and cites it as { command, run: qualification.runId, digest }.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -32,6 +37,9 @@ const WORLD = "worlds/fixture";
 // Below the job's 120 minutes, so the record is still written and uploaded after a timeout.
 const COMMAND_MINUTES = 110;
 const STAGING_DEPLOY_JOB = "staging / deploy";
+// Set on the runner re-executed from the deployed commit, to the commit it was started for.
+const SWITCHED = "CLOCKGROVE_HOSTED_SWITCHED";
+const SCRIPT = "scripts/ci/hosted-qualification.mjs";
 const digest = (bytes) => `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
 
 /** `command` when it is a `qualify:<name>:staging` script of `scripts`; throws otherwise. */
@@ -93,16 +101,47 @@ export async function liveStagingDeploy(get) {
   );
 }
 
-/** Refuses unless the candidate is main's head and staging runs it. */
-export function checkDeployed(deploy, candidate, mainHead) {
-  if (candidate !== mainHead)
+/**
+ * Refuses unless main contains the commit staging runs, given `comparison`, the GitHub compare of
+ * that commit with main. Returns "run" when `head` is that commit, the candidate, and "switch" when
+ * the checkout must move to it first; `switched` is the commit a re-executed runner was started for.
+ */
+export function checkDeployed(deploy, comparison, head, switched) {
+  if (comparison.status !== "identical" && comparison.status !== "ahead")
     throw new Error(
-      `the candidate ${candidate} is not main's head ${mainHead}; dispatch again on main`,
+      `staging runs ${deploy.commit} (${deploy.url}), which main does not contain (compare status ${comparison.status}); deploy main's head to staging with release.yml, then dispatch again`,
     );
-  if (deploy.commit !== mainHead)
+  if (head === deploy.commit) return "run";
+  if (switched)
     throw new Error(
-      `staging runs ${deploy.commit} (${deploy.url}), not main's head ${mainHead}; deploy main's head to staging with release.yml, then dispatch again`,
+      `the runner was started for ${switched} but staging now runs ${deploy.commit} (${deploy.url}); dispatch again`,
     );
+  return "switch";
+}
+
+/**
+ * Moves the checkout in place to `commit`, fetched from `url` without credentials, with its Git LFS
+ * objects and locked dependencies, then runs that commit's own runner with `args` and returns its
+ * exit code. The runner keeps GITHUB_TOKEN for its API reads; the git and pnpm commands get none.
+ */
+function switchTo(commit, url, args) {
+  const { GITHUB_TOKEN: _token, ...env } = process.env;
+  const quiet = { ...env, GIT_TERMINAL_PROMPT: "0" };
+  const run = (command, list, extra = {}) =>
+    execFileSync(command, list, { cwd: root, stdio: "inherit", env: { ...quiet, ...extra } });
+  run("git", ["-c", "credential.helper=", "fetch", "--no-tags", "--depth=1", url, commit]);
+  run("git", ["-c", "advice.detachedHead=false", "checkout", "--detach", commit], {
+    GIT_LFS_SKIP_SMUDGE: "1",
+  });
+  run("git", ["-c", "credential.helper=", "lfs", "pull"]);
+  run("pnpm", ["install", "--frozen-lockfile", "--ignore-scripts"]);
+  assert(existsSync(path.join(root, SCRIPT)), `${commit} has no ${SCRIPT}; deploy a newer commit`);
+  const child = spawnSync(process.execPath, [path.join(root, SCRIPT), ...args], {
+    cwd: root,
+    stdio: "inherit",
+    env: { ...process.env, [SWITCHED]: commit },
+  });
+  return child.status ?? 1;
 }
 
 /** The hosted-evidence record: what ran, on which candidate, against which deploy, and its result. */
@@ -195,14 +234,18 @@ async function main([mode, command, directory]) {
     repository,
     token: env.GITHUB_TOKEN,
   });
+  const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
+  const deploy = await liveStagingDeploy(get);
+  const comparison = await get(`compare/${deploy.commit}...main?per_page=1`);
+  if (checkDeployed(deploy, comparison, head, env[SWITCHED]) === "switch") {
+    console.log(`staging runs ${deploy.commit} (${deploy.url}); switching to it from ${head}`);
+    const url = `${env.GITHUB_SERVER_URL || "https://github.com"}/${repository}.git`;
+    process.exitCode = switchTo(deploy.commit, url, ["run", command, path.resolve(directory)]);
+    return;
+  }
   // The command gets the staging credentials but not the job's GitHub token.
   delete env.GITHUB_TOKEN;
-  const candidate = execFileSync("git", ["rev-parse", "HEAD"], {
-    cwd: root,
-    encoding: "utf8",
-  }).trim();
-  const deploy = await liveStagingDeploy(get);
-  checkDeployed(deploy, candidate, (await get("branches/main")).commit.sha);
+  const candidate = deploy.commit;
   console.log(`${command} on ${candidate} against the staging deploy ${deploy.url}`);
 
   const { recordCommand } = await import("./evidence.mjs");
