@@ -188,7 +188,7 @@ import {
 import { PostgreSqlPreviewComparison } from "./preview-comparison.js";
 import { preparePreviewExperiment } from "./preview-experiment.js";
 import { fastForwardPreviewPair } from "./preview-fast-forward.js";
-import { qualificationOwner, qualifyArtifactSpill } from "./qualification.js";
+import { qualificationOwner, qualifyArtifactSpill, qualifyRoutes } from "./qualification.js";
 import {
   cognitiveEmbeddingConsumer,
   ingestionIndexConsumer,
@@ -1420,6 +1420,7 @@ export async function cancelWorldProvisioning(env: RuntimeEnvironment, input: un
 }
 
 export interface RuntimeEnvironment {
+  readonly QUALIFICATION_VERSION?: { readonly id: string };
   readonly WORLD_MODEL_CONFIG?: string;
   /** The world owner's approver of protected writes, `{"principal":…}` or `{"role":…}` (issue 359). */
   readonly WORLD_APPROVER?: string;
@@ -1499,7 +1500,15 @@ export interface RuntimeEnvironment {
       "initialize" | "submitNoOp" | "submitWorldCommand" | "resumeWorldCommand" | "inspectWorld"
     > &
       Partial<
-        Pick<SpaceDO, "catchUp" | "prepareCatchUp" | "runtimeState" | "fetch" | "advanceLocalClock">
+        Pick<
+          SpaceDO,
+          | "qualificationRoute"
+          | "catchUp"
+          | "prepareCatchUp"
+          | "runtimeState"
+          | "fetch"
+          | "advanceLocalClock"
+        >
       >
   >;
   /** Local-only retained credential owner; never exposed as a public route. */
@@ -2273,7 +2282,13 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
     });
   }
   const dependencies = composeRuntime(env);
-  if (new URL(request.url).pathname === "/v1/runtime/qualification/wave2") {
+  const pathname = new URL(request.url).pathname;
+  const startRoutes = pathname === "/v1/runtime/qualification/wave3/routes/start";
+  if (
+    pathname === "/v1/runtime/qualification/wave2" ||
+    startRoutes ||
+    pathname === "/v1/runtime/qualification/wave3/routes/finish"
+  ) {
     const staging =
       env.PROVIDER_ENVIRONMENT === "staging" &&
       env.RUNTIME_ORIGIN === "https://staging.clockgrove.dev";
@@ -2286,9 +2301,22 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
       staging,
     ).catch(() => undefined);
     if (!owner) return Response.json({ error: "qualification_refused" }, { status: 403 });
-    const bucket = env.ARTIFACTS_BUCKET;
-    if (!bucket) return new Response(null, { status: 503 });
     try {
+      if (pathname !== "/v1/runtime/qualification/wave2") {
+        const routes = await qualifyRoutes(
+          owner,
+          request.headers.get("x-qualification-candidate"),
+          startRoutes,
+          staging ? env.QUALIFICATION_VERSION?.id : "hosted only",
+          (name) => durableObject(env, env.SPACE_DO, name),
+        );
+        return Response.json(
+          { ...routes, locationHint: env.DURABLE_OBJECT_LOCATION_HINT },
+          { headers: { "cache-control": "no-store" } },
+        );
+      }
+      const bucket = env.ARTIFACTS_BUCKET;
+      if (!bucket) return new Response(null, { status: 503 });
       const result = await withHyperdrivePostgreSqlClient(
         env.HYPERDRIVE?.connectionString ?? "",
         (client) =>

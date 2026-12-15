@@ -236,6 +236,7 @@ import {
 import * as owners from "./owners.js";
 import { POLICY_SHADOW_MODEL, policyShadowDecider, shadowPolicyWake } from "./policy-shadow.js";
 import { evaluatePolicyWake } from "./policy-wakes.js";
+import type { RouteCheckpoint } from "./qualification.js";
 import { runtimeRouteName } from "./routing.js";
 import type { RulePassState, RulePassTarget } from "./rule-firings.js";
 import { type SceneAuthorityFacts, sceneAuthorityFacts } from "./scene-audience.js";
@@ -500,6 +501,49 @@ interface SceneReadAuthority {
   readonly facts: SceneAuthorityFacts;
 }
 export class SpaceDO extends OwnerAdapter {
+  async qualificationRoute(
+    scope: RuntimeScope,
+    context: TrustedExecutionContext,
+    candidate: string,
+    nonce: string | null,
+  ) {
+    const local = this.environment.PROVIDER_ENVIRONMENT === "local";
+    const version = local ? "hosted only" : this.environment.QUALIFICATION_VERSION?.id;
+    if (
+      !version ||
+      (!local &&
+        (this.environment.PROVIDER_ENVIRONMENT !== "staging" ||
+          this.environment.RUNTIME_ORIGIN !== "https://staging.clockgrove.dev"))
+    )
+      throw new Error("Route qualification unavailable");
+    let guard: "current" | "refused" = "current";
+    try {
+      await this.assertCommandRoute("space", scope, context, "runtime:world-operate");
+    } catch (error) {
+      if (!(error instanceof RuntimeRouteKeyMismatchError)) throw error;
+      guard = "refused";
+    }
+    const key = "qualification-wave3-route";
+    const instance = this.instanceId;
+    let checkpoint: RouteCheckpoint;
+    if (nonce !== null) {
+      checkpoint = { candidate, nonce, version, instance };
+      await this.state.storage.put(key, checkpoint);
+    } else {
+      const saved = await this.state.storage.get<RouteCheckpoint>(key);
+      // The native harness can evict the canonical SpaceDO only.
+      if (
+        !saved ||
+        saved.candidate !== candidate ||
+        (!local && saved.version === version) ||
+        ((!local || guard === "current") && saved.instance === instance)
+      )
+        throw new Error("Missing checkpoint or unchanged SpaceDO");
+      checkpoint = saved;
+    }
+    return { route: this.state.id.name, guard, checkpoint, instance, version };
+  }
+
   protected readonly sceneDelivery = new SceneDelivery<SceneReadAuthority>(
     (attachment) => this.authorizeScene(attachment),
     async (attachment, authority, from) => {
