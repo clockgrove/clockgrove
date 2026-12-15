@@ -182,18 +182,23 @@ activation decisions and turn checkpoints.
 
 ## Proactive activation
 
-Three POST routes, each with a JSON body of `version: 1`, `scope` and `actorId`:
+POST JSON with `version: 1`, `scope` and `actorId`.
 
 | Route | Also takes | Grant |
 | --- | --- | --- |
-| `/v1/runtime/activations/configure` | `policy`, optional `configuration` | `runtime:world-command`; a policy-only request (no `configuration`) also needs `runtime:world-operate` |
+| `/v1/runtime/activations/configure` | `policy`, optional `configuration` | `runtime:world-command`; policy-only also requires `runtime:world-operate` |
 | `/v1/runtime/activations/wake` | `wake` | `runtime:world-command` |
 | `/v1/runtime/activations/inspect` | | `runtime:world-observe` |
 
-All three need the caller's world persona, the `conversation` category, matching scope and an
-addressable cognitive actor. Identity comes from authentication, never the body. A policy-only
-configure changes only the policy, creating it, owned by the caller, if absent. A configuration
-belongs to a conversation session of that participant and actor.
+Authentication supplies identity. Routes require the caller's world persona, `conversation`
+category, matching scope and an addressable cognitive actor. Policy-only configure updates
+the policy or creates one owned by the caller.
+
+Optional, unstored `policy.exclusive` checks `allowModel` and `modelBudget` under the admission
+lock. Enabling requires matching values, no pending/deferred wakes and zero configurations.
+Disabling requires an enabled heartbeat matching ID and session, preserving both values if
+either changed. On disable, `exclusive.remove: true` removes only an otherwise unchanged
+operator heartbeat. Conflicts return `409 activation_policy_conflict`.
 
 **Configuration:**
 
@@ -223,16 +228,14 @@ belongs to a conversation session of that participant and actor.
 | `wakeLimit` | New causal receipts per period, 1 to 10,000; default 120; kept when omitted |
 | `revokedCapabilities` | Optional, at most 32 registry names; kept when omitted |
 
-Periods are fixed wall-clock windows from the Unix epoch. A new period renews both the wakes and the
-model allowance. A wake has `configurationId`, `causalRoot`, `reason` and `evidence`. Its reason is
-a scheduled intention, subscription, perception, threshold, heartbeat, tool completion or operator
-reason, with its identifier.
+Both allowances renew each fixed Unix-epoch-aligned wall-clock period. Wakes carry
+`configurationId`, `causalRoot`, `reason` and `evidence`. The reason identifies a scheduled intention,
+subscription, perception, threshold, heartbeat, tool completion or operator action by ID.
 
 ### Admission
 
 - The causal-root key coalesces deliveries before escalation.
-- Compiled routines and policy run before a model opportunity is reserved. A no-op or deferred
-  activation records its outcome without a model turn.
+- Compiled routines and policy precede model reservation. No-ops and deferrals record outcomes without model turns.
 - A compiled `noop` disables its configuration and clears its next wake until reconfigured.
 - An admitted model activation runs in the turn fiber with a stable message ID, in a wake session of
   the configured session, so wakes never fill the person's conversation. Inspection's `sessionId`

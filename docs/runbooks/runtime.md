@@ -1108,17 +1108,25 @@ three labelled cases built with the native scorer, one of which disagrees with u
 ## Remote MCP installation readiness
 
 [Hosted MCP and research](../protocols/mcp.md#remote-mcp-installation) require fixture staging,
-strict public fetch and validated deployment bindings. Only `https://mcp-staging.clockgrove.dev`
-is eligible. Local fixtures grant no production loopback access.
+strict public fetch, validated bindings and `https://mcp-staging.clockgrove.dev` exclusively.
+Local fixtures never authorize production loopback.
 
-- Local composition keeps one installation owner across requests and OAuth callbacks, with a
-  dedicated secret-provider connection and a separate versioned credential keyring. Never build the
-  PostgreSQL secret adapter per request or over a reconnecting pool.
+The probe requires no pending/deferred wakes or `beacon.master` configurations, even disabled
+`wave5-mcp`. Cleanup requests heartbeat removal and preserves model permission and budget changes.
+
+[Dispatch](development.md#hosted-qualification) `qualify:wave5:mcp:staging` with staging approval.
+The runner supplies `--out <dir>`. Pass the artifact root to
+`pnpm qualify:wave5 --hosted-evidence <dir>` on that candidate. Without evidence,
+`hosted MCP egress` stays pending. Locally expect `hosted only`.
+
+- Requests and OAuth callbacks share one local installation owner, dedicated
+  secret-provider connection and separate versioned credential keyring. Never use per-request
+  adapters or reconnecting pools.
 - Provider-session takeover fences old references; reconnect credentials after owner loss.
 - Prerequisites: [database runbook](database.md#mcp-secret-provider-prerequisite).
 - Actors and decision models cannot connect credentials, install, review or grant
   ([grant](#local-operator-lifecycle)).
-- Server descriptions, resources and prompts are untrusted data; prompts never become policy.
+- Distrust server descriptions, resources and prompts. Prompts never become policy.
 
 ## Moderation shadow report
 

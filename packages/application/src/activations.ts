@@ -48,6 +48,13 @@ export interface ActivationConfiguration {
 }
 
 export interface ActivationPolicy {
+  /** Configure only: expected shared settings for an exclusive heartbeat, never persisted. */
+  readonly exclusive?: {
+    readonly allowModel: boolean;
+    readonly modelBudget: number;
+    /** Remove a temporary heartbeat on disable only if its configuration is unchanged. */
+    readonly remove?: boolean;
+  };
   readonly allowModel: boolean;
   /** Model opportunities per budget period, shared by every configuration of this actor. */
   readonly modelBudget: number;
