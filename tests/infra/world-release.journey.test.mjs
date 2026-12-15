@@ -7,13 +7,18 @@ import { createServer } from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, expect, it } from "vitest";
+import { parse } from "yaml";
 import {
   collectEvidence,
   recordCommand,
   root,
   validateEvidence,
 } from "../../scripts/ci/evidence.mjs";
-import { assertQualifiedCandidate, deploymentRecord } from "../../scripts/ci/world-release.mjs";
+import {
+  assertQualifiedCandidate,
+  CLOCKGROVE_REPOSITORY,
+  deploymentRecord,
+} from "../../scripts/ci/world-release.mjs";
 import { readWorld } from "../../scripts/world/repository.mjs";
 
 const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
@@ -105,7 +110,8 @@ async function admit(world, { candidate = head } = {}) {
         ...process.env,
         GITHUB_API_URL: `http://127.0.0.1:${server.address().port}`,
         GITHUB_REPOSITORY: "owner/world",
-        CLOCKGROVE_REPOSITORY: "clockgrove/clockgrove",
+        // A caller-supplied source is ignored: admission reads Clockgrove itself.
+        CLOCKGROVE_REPOSITORY: "attacker/clockgrove",
         GITHUB_TOKEN: "dummy",
         GITHUB_OUTPUT: output,
         REPOSITORY_DEPLOYMENT_ENABLED: "true",
@@ -220,3 +226,30 @@ it("records the world, its pack version and the Clockgrove commit with each depl
     "incomplete evidence manifest",
   );
 }, 60_000);
+
+// The reusable deploy takes the engine, its admission code and its candidate evidence from
+// Clockgrove itself. A calling world repository picks only its world, environment and pin: no input
+// names a repository, and every repository a step checks out or downloads evidence from is
+// Clockgrove's, written as a literal rather than an expression a caller could fill.
+it("deploys only Clockgrove's own engine and qualification evidence, whoever calls it", async () => {
+  const workflow = parse(await readFile(path.join(root, ".github/workflows/deploy.yml"), "utf8"));
+  const inputs = Object.keys(workflow.on.workflow_call.inputs);
+  expect(inputs.filter((name) => /repo/iu.test(name))).toEqual([]);
+  for (const job of Object.values(workflow.jobs)) {
+    const steps = job.steps ?? [];
+    // A job laid out for a calling world checks Clockgrove out into clockgrove/, beside it.
+    const besideWorld = steps.some((step) => step.with?.path === "clockgrove");
+    for (const step of steps) {
+      const fetches = /^actions\/(checkout|download-artifact)@/u.exec(step.uses ?? "");
+      if (!fetches) continue;
+      const clockgrove =
+        step.with?.path === "clockgrove" || (fetches[1] === "download-artifact" && besideWorld);
+      if (clockgrove || step.with?.repository !== undefined)
+        expect(step.with?.repository, step.name ?? step.uses).toBe(CLOCKGROVE_REPOSITORY);
+    }
+    for (const value of [job.env, ...steps.map((step) => step.env)].flatMap((env) =>
+      Object.values(env ?? {}),
+    ))
+      expect(String(value)).not.toMatch(/inputs\.\w*repo/iu);
+  }
+});

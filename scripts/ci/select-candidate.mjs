@@ -6,6 +6,7 @@ import { shownValue } from "../check-secrets.mjs";
 import { readWorld, readWorldEnvironment, worldEnvironments } from "../world/repository.mjs";
 import { assertCommitOnMain } from "./candidate-on-main.mjs";
 import { missingRoutingMetadata } from "./routing-metadata.mjs";
+import { CLOCKGROVE_REPOSITORY } from "./world-release.mjs";
 
 // Runs only in the trusted release workflow, never in PR jobs.
 const environment = process.env;
@@ -174,8 +175,7 @@ if (process.argv[2] === "--admit-environment") {
     );
     process.exit(2);
   }
-  const clockgrove = environment.CLOCKGROVE_REPOSITORY?.trim() || environment.GITHUB_REPOSITORY;
-  const { run, artifact } = await qualifiedRun(clockgrove, values["quality-run"]);
+  const { run, artifact } = await qualifiedRun(CLOCKGROVE_REPOSITORY, values["quality-run"]);
   assert.equal(values.candidate, run.head_sha, "admission requires the exact qualified candidate");
   assert.equal(String(artifact.id), values.artifact, "admission requires the qualified artifact");
   await admitEnvironment(await readWorld(values.world, { commit: run.head_sha }), target);

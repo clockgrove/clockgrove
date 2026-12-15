@@ -2,6 +2,10 @@
 // names the world, its pack version and the Clockgrove commit it was qualified at.
 import assert from "node:assert/strict";
 
+// The engine and its qualification evidence come from Clockgrove itself: admission and the reusable
+// deploy (.github/workflows/deploy.yml) read this repository, never one a caller names.
+export const CLOCKGROVE_REPOSITORY = "clockgrove/clockgrove";
+
 export function assertQualifiedCandidate(manifest, { candidate, tree, runId }) {
   assert.equal(manifest.candidate.commit, candidate, "qualified artifact candidate mismatch");
   assert.equal(manifest.candidate.tree, tree, "qualified artifact tree mismatch");
