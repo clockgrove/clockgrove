@@ -89,6 +89,11 @@ it("restricts fixture probes, refuses a corrupted R2 spill before rollback and f
     });
     expect(after.body).not.toMatchObject({ current: { instance: saved.current.instance } });
 
+    // SpaceDO eviction alone leaves Miniflare's original Workflow invocation alive.
+    expect((await routes("start", candidate, "deployment")).status).toBe(200);
+    await owner.hibernateSpace();
+    expect(await routes("finish", candidate, "deployment")).toEqual(failed);
+
     const deployment = await routes("start", candidate, "deployment");
     expect(deployment).toEqual({
       status: 200,
@@ -96,6 +101,10 @@ it("restricts fixture probes, refuses a corrupted R2 spill before rollback and f
     });
     expect(await routes("finish", candidate, "deployment")).toEqual(failed);
     await owner.hibernateSpace();
+    expect(await owner.request("/qualification/restart-wait", deployment.body)).toEqual({
+      status: 200,
+      body: { restarted: true },
+    });
     expect(await routes("finish", candidate, "deployment")).toEqual({
       status: 200,
       body: {

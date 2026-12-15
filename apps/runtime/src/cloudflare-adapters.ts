@@ -4372,7 +4372,10 @@ export class TransferRecoveryWorkflow extends WorkflowEntrypoint<
       return step.do("portable-runtime-shell", () =>
         new workflows.TransferRecoveryWorkflow().run(event.payload),
       );
+    // A replay returns the stored value without executing this invocation's callback.
+    let wroteCheckpoint = false;
     const saved = await step.do("deployment-checkpoint", async () => {
+      wroteCheckpoint = true;
       const version =
         this.env.PROVIDER_ENVIRONMENT === "local"
           ? "hosted only"
@@ -4386,6 +4389,6 @@ export class TransferRecoveryWorkflow extends WorkflowEntrypoint<
       timeout: "24 hours",
     });
     if (resumed.payload !== probe.nonce) throw new Error("Mismatched deployment event");
-    return `${saved}:${resumed.payload}`;
+    return wroteCheckpoint ? "continued" : `replayed:${saved}:${resumed.payload}`;
   }
 }

@@ -244,7 +244,7 @@ export async function qualifyDeployment(
     observeWorkflow(resume, "complete"),
     observeWorkflow(cancel, "terminated"),
   ]);
-  if (result !== `${candidate}:${nonce}:${before}:${nonce}`)
+  if (result !== `replayed:${candidate}:${nonce}:${before}:${nonce}`)
     throw new Error("Workflow did not resume the saved step");
   return { candidate, nonce, version, workflow: "replayed" };
 }
