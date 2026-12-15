@@ -15,6 +15,8 @@ import {
   withAtomicWorldCommands,
 } from "@clockgrove/persistence";
 
+import type { SpaceDO } from "./cloudflare-adapters.js";
+import { runtimeRouteName } from "./routing.js";
 import type { TrustedRuntimeRequestAuthenticator } from "./trusted-composition.js";
 
 export async function qualificationOwner(
@@ -113,4 +115,48 @@ export async function qualifyArtifactSpill(
     }
   }
   throw new Error("Expected qualification rollback");
+}
+
+export interface RouteCheckpoint {
+  readonly candidate: string;
+  readonly nonce: string;
+  readonly version: string;
+  readonly instance: string;
+}
+
+export async function qualifyRoutes(
+  owner: Awaited<ReturnType<typeof qualificationOwner>>,
+  candidate: string | null,
+  start: boolean,
+  version: string | undefined,
+  space: (name: string) => Partial<Pick<SpaceDO, "qualificationRoute">>,
+) {
+  if (!candidate || !/^[a-f0-9]{40}$/u.test(candidate) || !version)
+    throw new Error("Missing qualification identity");
+  const route = await runtimeRouteName("space", owner.scope);
+  const nonce = start ? crypto.randomUUID() : null;
+  const observe = async (name: string, expected: "current" | "refused") => {
+    const stub = space(name);
+    if (!stub.qualificationRoute) throw new Error("Missing route probe");
+    const observation = await stub.qualificationRoute(owner.scope, owner.context, candidate, nonce);
+    if (
+      observation.route !== name ||
+      observation.guard !== expected ||
+      observation.version !== version
+    )
+      throw new Error("Unexpected SpaceDO route or deployment");
+    return observation;
+  };
+  const current = await observe(route, "current");
+  // A same-head redeploy keeps the current derivation. Exercise the old visible
+  // name format on the same digest without changing canonical routing.
+  const superseded = await observe(route.replace(/^v1-/u, "v0-"), "refused");
+  if (
+    current.checkpoint.nonce !== superseded.checkpoint.nonce ||
+    current.checkpoint.version !== superseded.checkpoint.version ||
+    current.instance === superseded.instance ||
+    current.checkpoint.instance === superseded.checkpoint.instance
+  )
+    throw new Error("Unpaired SpaceDO checkpoints");
+  return { current, superseded };
 }
