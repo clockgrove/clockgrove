@@ -94,7 +94,7 @@ Focused suites rerun files the canonical commands already run:
 | `pnpm run qualify:wave2 [--qualification <dir>] [--wave2 <dir>] [--out <dir>]` | `wave2-evidence-manifest.json`; exit items: `scripts/ci/wave2-exit-checklist.json`. `test:db` and `test:long-run` write its inputs only when `CLOCKGROVE_WAVE2_EVIDENCE` names a directory. |
 | `pnpm run qualify:wave3:load-curves [<dir>]` | `wave3-load-curves.json`: the §19 load fixture alone, with a 10-minute wall-time bound ([runtime.md](runtime.md#runtime-budgets-and-load-curves)). |
 | `pnpm run qualify:wave3 [--qualification <dir>] [--load-curves <dir>] [--out <dir>]` | `wave3-evidence-manifest.json`; exit items: `scripts/ci/wave3-exit-checklist.json`. |
-| `pnpm run qualify:wave5 [--out <dir>] [--hosted-evidence <dir>]` | `wave5-manifest.json`, default `.qualification/wave5-<ms>/`. Runs the suites in `scripts/ci/qualify-wave5-scenarios.json` and `test:db` on the fixture world with every live model switch and provider key cleared. |
+| `pnpm run qualify:wave5 [--out <dir>] [--hosted-evidence <dir>]...` | `wave5-manifest.json`, default `.qualification/wave5-<ms>/`. Runs the suites in `scripts/ci/qualify-wave5-scenarios.json` and `test:db` on the fixture world with every live model switch and provider key cleared. |
 | `pnpm qualify:wave8:local [--out <dir>]` | Local equivalent of `pnpm qualify:wave8:staging`. Use clean HEAD and fresh output. Nightly archives `wave8-manifest.json` in `wave8-local-evidence`. Hosting pending (#951). |
 
 Downstream, `clockgrove/raccoon-world` owns `test:visual`, `test:e2e:demo` and `test:world-pack:green-lake`. Pin the manifest’s commit for demo qualification.

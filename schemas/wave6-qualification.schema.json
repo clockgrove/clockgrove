@@ -17,7 +17,8 @@
     "checklist",
     "incomplete",
     "pending",
-    "artifacts"
+    "artifacts",
+    "hostedQualification"
   ],
   "properties": {
     "schemaVersion": {
@@ -149,9 +150,6 @@
               "pending"
             ]
           },
-          "ownerIssue": {
-            "type": "integer"
-          },
           "required": {
             "type": "array",
             "items": {
@@ -179,11 +177,22 @@
         "type": "object",
         "required": [
           "id",
-          "ownerIssue",
           "scope"
-        ]
+        ],
+        "if": {
+          "properties": {
+            "id": {
+              "const": "hosted-qualification"
+            }
+          }
+        },
+        "else": {
+          "required": [
+            "ownerIssue"
+          ]
+        }
       },
-      "minItems": 3,
+      "minItems": 2,
       "maxItems": 3
     },
     "artifacts": {
@@ -292,6 +301,68 @@
           "uniqueItems": true
         }
       }
+    },
+    "hostedQualification": {
+      "oneOf": [
+        {
+          "const": {
+            "status": "pending"
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "status",
+            "command",
+            "run",
+            "digest",
+            "candidate",
+            "deploy",
+            "baselines"
+          ],
+          "properties": {
+            "status": {
+              "const": "passed"
+            },
+            "command": {
+              "const": "qualify:wave6:staging"
+            },
+            "run": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*$"
+            },
+            "digest": {
+              "type": "string",
+              "pattern": "^sha256:[0-9a-f]{64}$"
+            },
+            "candidate": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}$"
+            },
+            "deploy": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*$"
+            },
+            "baselines": {
+              "type": "object",
+              "required": [
+                "fts",
+                "pgvector"
+              ],
+              "properties": {
+                "fts": {
+                  "$ref": "#/definitions/measurement"
+                },
+                "pgvector": {
+                  "$ref": "#/definitions/measurement"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
     }
   },
   "allOf": [
@@ -336,5 +407,24 @@
         }
       }
     }
-  ]
+  ],
+  "definitions": {
+    "measurement": {
+      "type": "object",
+      "required": [
+        "recall",
+        "latencyMs"
+      ],
+      "properties": {
+        "recall": {
+          "const": 1
+        },
+        "latencyMs": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    }
+  }
 }

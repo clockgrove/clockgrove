@@ -2,8 +2,7 @@
 // run's receipts and its load curves, and validated by recomputing every disposition from those facts. An item passes only from
 // receipts and evidence bound to the candidate. An item whose proof needs judgement names its review;
 // scope a dated plan amendment moved out of Wave 3 is deferred to its wave; an item that needs real
-// Cloudflare stays pending on the issue that owns the hosted evidence, and nothing here
-// can supply hosted evidence. The manifest never claims more than its evidence shows.
+// Cloudflare stays pending without a matching hosted-evidence artifact.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -13,6 +12,7 @@ import path from "node:path";
 import { runtimeCommands } from "../check-runtime-commands.mjs";
 import { sameCommand } from "./canonical-commands.mjs";
 import { digest, root as repositoryRoot } from "./evidence.mjs";
+import { readHostedEvidence } from "./hosted-qualification.mjs";
 import { nativeParityTranscript } from "./native-parity-transcript.mjs";
 import {
   DISTRIBUTED_DIRECTORY,
@@ -47,12 +47,16 @@ const COMMAND_RECEIPTS = { test: "test", "test:db": "test-db", "test:runtime": "
 export const UNOBSERVED_BUDGETS = {};
 const REVIEW = "independent review of the exact candidate";
 
-/** Hosted evidence: none of it can be produced locally or in Qualification, which deploys nothing. */
+/** The local qualification receipts cannot prove a hosted claim. */
 export const HOSTED = {
   cloudflare: {
     scope:
       "real Cloudflare staging qualification: plan §18.2 and the hosted rows of the §17 matrix",
     issues: [3],
+  },
+  deploymentParity: {
+    scope: "hosted deployment semantic hashes matching headless execution",
+    issues: [],
   },
   deployable: {
     scope: "a deploy of main to real staging and the authenticated staging path",
@@ -169,12 +173,19 @@ function reportsEveryRun(rows, required) {
   );
 }
 
+// The lanes whose native-parity logs the Wave 3 scenario rows are read from.
+const NATIVE_LANES = ["native-reference-golden", "native-reference-rule", "other-native"];
+
 // The read-back verifier authenticates both the observed hash and the reference selected by the
 // actual parent. The regular reference-fixture parent disables rules on both sides of its proof.
+// Only the native lanes count: the client-branch lane repeats some of their runs (cedar-growth)
+// with no authored golden, and its row must not replace the native lane's comparison or oracle.
 function nativeComparisons(proof) {
   if (!proof) return undefined;
   return new Map(
-    proof.lanes.flatMap((lane) => (lane.coverage.comparisons ?? []).map((row) => [row.id, row])),
+    proof.lanes
+      .filter((lane) => NATIVE_LANES.includes(lane.id))
+      .flatMap((lane) => (lane.coverage.comparisons ?? []).map((row) => [row.id, row])),
   );
 }
 
@@ -257,7 +268,7 @@ async function scenarios(root, directory, longRun, proof) {
   let source;
   if (proof) {
     const logs = [];
-    for (const id of ["native-reference-golden", "native-reference-rule", "other-native"]) {
+    for (const id of NATIVE_LANES) {
       const bytes = await readFile(
         path.join(directory, DISTRIBUTED_DIRECTORY, "lanes", id, "command.log"),
       );
@@ -423,13 +434,45 @@ export const faults = (matrixBytes, tests) => ({
   })),
 });
 
-/** Every literal §18.2 item, pending on the issue that owns hosted Cloudflare evidence. */
-export const cloudQualification = (hosted) =>
-  hosted.map((item) => ({
-    item,
-    disposition: "pending",
-    pending: { missing: HOSTED.cloudflare.scope, issues: HOSTED.cloudflare.issues },
-  }));
+/** Only the final dispatch proves §18.2. The start command precedes the redeploy. */
+async function stagingProof(directory, candidate, hosted) {
+  if (!directory) return undefined;
+  const command = "qualify:wave3:staging";
+  const { record, digest } = await readHostedEvidence(directory, { command, candidate });
+  assert.equal(record.environment, "staging");
+  assert.equal(record.world, "worlds/fixture");
+  assert.equal(record.outcome, "passed", "Wave 3 staging run did not pass");
+  assert.equal(record.evidence, "out");
+  assert.match(record.qualification?.runId, /^[1-9]\d*$/u);
+  assert.match(record.deploy.runId, /^[1-9]\d*$/u);
+  const result = JSON.parse(await readFile(path.join(directory, "out", "wave3.json"), "utf8"));
+  assert.deepEqual(result.items, hosted, "staging must prove every §18.2 item");
+  const measurements = {};
+  for (const load of ["hotSpace", "catchUpStorm"]) {
+    measurements[load] = {};
+    for (const metric of ["cpuMs", "memoryBytes", "subrequests", "wallMs", "bundleBytes"]) {
+      const value = result.measurements?.[load]?.[metric];
+      assert(Number.isFinite(value) && value >= 0, `invalid hosted ${load} ${metric}`);
+      measurements[load][metric] = value;
+    }
+  }
+  return {
+    citation: { command, run: record.qualification.runId, digest },
+    deploy: { runId: record.deploy.runId, commit: candidate },
+    measurements,
+  };
+}
+
+export const cloudQualification = (hosted, staging) =>
+  hosted.map((item) =>
+    staging
+      ? { item, disposition: "passed", citation: staging.citation, deploy: staging.deploy }
+      : {
+          item,
+          disposition: "pending",
+          pending: { missing: HOSTED.cloudflare.scope, issues: HOSTED.cloudflare.issues },
+        },
+  );
 
 /** One disposition per literal §23 item, derived only from the manifest's own facts. */
 export function exitChecklist(manifest, items) {
@@ -520,7 +563,7 @@ export function exitChecklist(manifest, items) {
       evidence: [...receipts("test-long-run"), "scenarios"],
       needs: ["test-long-run"],
       scenarios: true,
-      hosted: "cloudflare",
+      hosted: "deploymentParity",
       observed: manifest.distributedLongRun
         ? "Signed-rule runs match their authored goldens, the public food command matches its committed reference, and rules-off runs match the independent pure execution. The seven autonomous schedules agree with headless execution."
         : "Every native run ends on its committed hash for the declared command boundary, and live, frequent-alarm, sleep, catch-up, redelivery, restart and replacement runs match headless execution",
@@ -562,13 +605,15 @@ export function exitChecklist(manifest, items) {
       : facts.every((status) => status === "passed")
         ? "passed"
         : "pending";
+    const staged = rule.hosted === "cloudflare" && manifest.loadCurves.hosted;
+    const missingHost = rule.hosted && !staged;
     const disposition = rule.whole
       ? "deferred"
       : rule.review
         ? "review"
         : local === "failed"
           ? "failed"
-          : rule.hosted || local === "pending"
+          : missingHost || local === "pending"
             ? "pending"
             : "passed";
     // What a pending item lacks: local evidence this Qualification run supplies, then hosted evidence.
@@ -581,19 +626,23 @@ export function exitChecklist(manifest, items) {
         : []),
       ...(rule.loadCurves && manifest.loadCurves.status !== "passed" ? ["load curves"] : []),
     ].map((part) => `a passing ${part} at the candidate`);
-    if (rule.hosted) lacking.push(HOSTED[rule.hosted].scope);
+    if (missingHost) lacking.push(HOSTED[rule.hosted].scope);
     return {
       item,
       disposition,
-      evidence: rule.evidence,
+      evidence: staged ? [...rule.evidence, "cloudQualification"] : rule.evidence,
       observed:
         disposition === "passed" || (rule.hosted && local === "passed") ? rule.observed : null,
       review: rule.review ?? null,
       pending:
         disposition === "pending"
-          ? { missing: lacking.join("; "), issues: rule.hosted ? HOSTED[rule.hosted].issues : [] }
+          ? { missing: lacking.join("; "), issues: missingHost ? HOSTED[rule.hosted].issues : [] }
           : null,
-      hosted: rule.hosted ? { ...HOSTED[rule.hosted], local } : null,
+      hosted: staged
+        ? { local, citation: staged.citation, deploy: staged.deploy }
+        : rule.hosted
+          ? { ...HOSTED[rule.hosted], local }
+          : null,
       deferred: (rule.deferred ?? []).map((key) => DEFERRED[key]),
     };
   });
@@ -623,6 +672,7 @@ export async function buildWave3Manifest({
   root,
   qualificationDirectory,
   loadCurveDirectory,
+  hostedDirectory,
   execution,
   schema,
 }) {
@@ -643,6 +693,8 @@ export async function buildWave3Manifest({
   const load = await loadCurves(loadCurveDirectory, candidate);
   tests.push(load.receipt);
   const { checklist, hosted } = await literalItems(root);
+  const staging = await stagingProof(hostedDirectory, candidate.commit, hosted);
+  if (staging) load.hosted = staging;
   const manifest = {
     kind: "clockgrove.wave3-evidence-manifest",
     // 2: the database section digests the db/schema baseline; there is no migration head.
@@ -675,7 +727,7 @@ export async function buildWave3Manifest({
       proof,
     ),
     loadCurves: (({ receipt: _receipt, ...rest }) => rest)(load),
-    cloudQualification: cloudQualification(hosted),
+    cloudQualification: cloudQualification(hosted, staging),
     deferredScope: Object.values(DEFERRED),
   };
   manifest.exitChecklist = exitChecklist(manifest, checklist);
@@ -687,7 +739,12 @@ export async function buildWave3Manifest({
  * Repository-owned validation: shape, candidate binding and dispositions recomputed from facts;
  * scenario parity is checked against the committed scenario references under `root`.
  */
-export async function validateWave3Manifest(manifest, root, qualificationDirectory) {
+export async function validateWave3Manifest(
+  manifest,
+  root,
+  qualificationDirectory,
+  hostedDirectory,
+) {
   const proof = await validateDistributedProof(
     manifest.distributedLongRun,
     qualificationDirectory,
@@ -779,19 +836,16 @@ export async function validateWave3Manifest(manifest, root, qualificationDirecto
     "native scenario parity status exceeds its runs",
   );
   const { checklist, hosted } = await literalItems(root);
-  for (const entry of [
-    ...manifest.cloudQualification,
-    ...manifest.exitChecklist.filter((item) => item.hosted),
-  ])
-    assert.notEqual(
-      entry.disposition,
-      "passed",
-      `hosted item "${entry.item}" marked passed without hosted evidence`,
-    );
+  const staging = await stagingProof(hostedDirectory, manifest.candidate.commit, hosted);
+  assert.deepEqual(
+    manifest.loadCurves.hosted,
+    staging,
+    "hosted load measurements differ from staging evidence",
+  );
   assert.deepEqual(
     manifest.cloudQualification,
-    cloudQualification(hosted),
-    "every literal §18.2 item stays pending on issue 3",
+    cloudQualification(hosted, staging),
+    "§18.2 dispositions differ from hosted evidence",
   );
   assert.deepEqual(
     manifest.exitChecklist.map((entry) => entry.item),
@@ -801,7 +855,7 @@ export async function validateWave3Manifest(manifest, root, qualificationDirecto
   assert.deepEqual(
     manifest.exitChecklist,
     exitChecklist(manifest, checklist),
-    "dispositions exceed their receipts",
+    "dispositions exceed their receipts or passed without hosted evidence",
   );
   assert.deepEqual(
     manifest.exitDecision,

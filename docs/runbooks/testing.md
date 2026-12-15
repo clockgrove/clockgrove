@@ -124,13 +124,9 @@ A wave's qualification command runs its suites once on a frozen candidate and wr
 
 Run `pnpm eval:memory --suite learning [--out file]` for the paired Wave 6 decisions, testimony, and later observations. Default report: `.qualification/memory-learning.json`.
 
-For Wave 5:
+For Wave 5, commit or stash changes. With the [PostgreSQL toolchain](development.md#tools), run `pnpm run qualify:wave5 [--out <dir>] [--hosted-evidence <dir>]...` (nine §17 suites and `test:db`). Use fresh, empty output (default `.qualification/wave5-<ms>/`). Read `wave5-manifest.json` and `evidence/` (suite logs, scripted evals, §18 samples).
 
-1. Commit or stash changes for a clean candidate.
-2. With [PostgreSQL tools](development.md#tools), run `pnpm run qualify:wave5 [--out <dir>]` (nine §17 suites and `test:db`).
-3. Read `<dir>/wave5-manifest.json` (default `<dir>` is `.qualification/wave5-<ms>/`). Suite logs, scripted eval reports and §18 samples are in `<dir>/evidence/`.
-
-Use a fresh empty directory each time. Never edit results. Hosted rows await [staging evidence](development.md#wave-5-on-staging) (issue 1344). Real providers and human review remain pending (issue 3).
+Supply each downloaded artifact (`qualify:wave5:staging`, `qualify:wave5:mcp:staging`) with its own `--hosted-evidence`. Hosted rows otherwise stay pending ([staging evidence](development.md#wave-5-on-staging), issues 1344 and 731). Real providers and human review remain pending (issue 3). Never edit manifests.
 
 A manifest proves a claim only from evidence run on its candidate:
 

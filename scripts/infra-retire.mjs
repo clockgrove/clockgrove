@@ -24,7 +24,13 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { maskedOutput, maskSecretValues, shownName } from "./check-secrets.mjs";
-import { diagnosticCodes, tofuDiagnostics, tofuErrors, tofuLimits } from "./ci/deploy.mjs";
+import {
+  diagnosticCodes,
+  mcpFixtureWorkerName,
+  tofuDiagnostics,
+  tofuErrors,
+  tofuLimits,
+} from "./ci/deploy.mjs";
 import {
   deployScope,
   hostedTofuEnv,
@@ -559,6 +565,9 @@ export async function retire(target, commit, options = {}) {
         (await cloudflare.list(`${account}/workers/scripts`)).map((s) => s.id),
       );
       const workerExists = scripts.has(wrangler.name);
+      // The staging fixture also publishes its MCP fixture Worker beside the runtime.
+      const mcpName = await mcpFixtureWorkerName(world.directory, target);
+      const mcpWorker = mcpName && scripts.has(mcpName) ? mcpName : undefined;
       // Cloudflare refuses to delete a Worker that still consumes a Queue (code 10064), so step 3
       // first removes it from every Queue's consumers.
       const consumers = workerExists
@@ -591,6 +600,7 @@ export async function retire(target, commit, options = {}) {
         ).map(({ key }) => key);
       const worker = shownName(wrangler.name);
       log(`Worker: ${workerExists ? worker : `${worker} (already gone)`}`);
+      if (mcpWorker) log(`Worker: ${shownName(mcpWorker)}`);
       for (const { queue } of consumers) log(`Queue consumer: ${shownName(queue)} -> ${worker}`);
       for (const name of workflows) log(`Workflow: ${shownName(name)}`);
       for (const [bucket, keys] of Object.entries(objects)) {
@@ -616,6 +626,12 @@ export async function retire(target, commit, options = {}) {
           `${account}/workers/scripts/${encodeURIComponent(wrangler.name)}?force=true`,
         );
         log(`deleted Worker ${worker}`);
+      }
+      if (mcpWorker) {
+        await cloudflare.delete(
+          `${account}/workers/scripts/${encodeURIComponent(mcpWorker)}?force=true`,
+        );
+        log(`deleted Worker ${shownName(mcpWorker)}`);
       }
       for (const { name } of await cloudflare.list(`${account}/workflows`))
         if (workflowNames.has(name)) {

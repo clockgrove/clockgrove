@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 // Builds and validates the Wave 3 evidence manifest (plan §23).
-// Usage: pnpm run qualify:wave3 [--qualification <dir>] [--load-curves <dir>] [--out <dir>]
+// Usage: pnpm run qualify:wave3 [--qualification <dir>] [--load-curves <dir>] [--hosted <dir>] [--out <dir>]
 // --qualification is the Qualification job's evidence directory (the canonical, test:long-run and
 // qualify:wave0 receipts and their logs); --load-curves is the wave3-load-curves job's evidence
-// directory (its receipt and wave3-load-curves.json). Missing evidence stays missing or pending, and
-// hosted items stay pending. Exit 0 when the manifest validates, whatever the exit decision.
+// directory (its receipt and wave3-load-curves.json). --hosted takes the downloaded hosted-evidence
+// artifact of qualify:wave3:staging. Missing evidence stays missing or pending. Exit 0 when the manifest validates, whatever the exit decision.
 import assert from "node:assert/strict";
 import { access, mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -18,7 +18,7 @@ import {
   validateWave3Manifest,
 } from "./qualify-wave3-manifest.mjs";
 
-const options = { qualification: null, "load-curves": null, out: null };
+const options = { qualification: null, "load-curves": null, hosted: null, out: null };
 // pnpm 12 forwards a literal `--` separator to the script.
 const argv = process.argv.slice(2).filter((argument) => argument !== "--");
 for (let index = 0; index < argv.length; index += 2) {
@@ -56,6 +56,7 @@ await withDisposableDatabase(async ({ tools, environment }) => {
 const manifest = await buildWave3Manifest({
   root,
   qualificationDirectory: options.qualification,
+  hostedDirectory: options.hosted,
   loadCurveDirectory: options["load-curves"],
   execution: {
     provider: process.env.GITHUB_ACTIONS ? "github-actions" : "local",
@@ -64,7 +65,7 @@ const manifest = await buildWave3Manifest({
   },
   schema,
 });
-await validateWave3Manifest(manifest, root, options.qualification);
+await validateWave3Manifest(manifest, root, options.qualification, options.hosted);
 const out = options.out ?? (await mkdtemp(path.join(os.tmpdir(), "clockgrove-wave3-manifest-")));
 await mkdir(out, { recursive: true });
 await access(path.join(out, MANIFEST_FILE)).then(

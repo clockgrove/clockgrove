@@ -453,7 +453,7 @@ pnpm test:learning
 
 Run the listed suites locally against the native owner and PostgreSQL where they exercise the runtime. The vector and memory eval commands (`pnpm test:vector` and `pnpm eval:memory`) are planned with their capabilities. [#550](https://github.com/Clockgrove/Clockgrove/issues/550) · [#549](https://github.com/Clockgrove/Clockgrove/issues/549)
 
-The local qualification command `pnpm qualify:wave6` is planned to assemble the evidence in §21. Hosted qualification is tracked separately and is pending. [#560](https://github.com/Clockgrove/Clockgrove/issues/560) · [#737](https://github.com/Clockgrove/Clockgrove/issues/737)
+`pnpm qualify:wave6` assembles the evidence in §21. Supply the [hosted qualification artifact](../runbooks/wave6-qualification.md) from `pnpm qualify:wave6:staging` to include the staging retrieval baselines. [#560](https://github.com/Clockgrove/Clockgrove/issues/560)
 
 Required fixtures:
 
@@ -526,9 +526,9 @@ Wave 6 does not implement:
 - [ ] Guide generation never automatically publishes private cognition; sharing, source expansion, revocation and retention/deletion/rebuild or withdrawal pass existing privacy policy.
 - [ ] Physical world continues when indexing/models/consolidation fail.
 - [ ] The planned `pnpm qualify:wave6` passes against the local native owner and PostgreSQL, including evaluation, replay and deletion evidence. [#560](https://github.com/Clockgrove/Clockgrove/issues/560)
-- [ ] The separate hosted qualification passes. Pending [#737](https://github.com/Clockgrove/Clockgrove/issues/737).
+- [ ] The separate hosted qualification passes.
 
-The local manifest records commit, schema/policy/model/embedding versions, corpus hash, index coverage, eval reports, privacy matrix, replay hashes, behavioral-control comparison, cognitive-document/policy/evaluation versions and hashes, invalidation/fallback/shadow evidence, observation provenance/time policy, cost/latency/storage evidence, and the local exit decision. Record hosted evidence under #737.
+The local manifest records commit, schema/policy/model/embedding versions, corpus hash, index coverage, eval reports, privacy matrix, replay hashes, behavioral-control comparison, cognitive-document/policy/evaluation versions and hashes, invalidation/fallback/shadow evidence, observation provenance/time policy, cost/latency/storage evidence, and the local exit decision. The hosted result cites the candidate, staging deploy, qualification run and artifact digest.
 
 ---
 

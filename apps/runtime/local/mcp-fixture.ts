@@ -1,4 +1,4 @@
-// The deterministic MCP server of the local world (issue 670). The world's MCP installation operator
+// The local world (issue 670) shares its deterministic MCP handler with staging. Its operator
 // reaches it through its network port, in process: it listens on no port and nothing outside the
 // world can reach it, and no other host resolves, so a client's tests install a remote MCP server
 // with no network and no outside account. It serves the Streamable HTTP protocol through the MCP SDK
@@ -91,59 +91,63 @@ async function unanswered(request: Request): Promise<boolean> {
 // The fixture's documents and MCP endpoints are built on @modelcontextprotocol/server, the SDK the
 // world's own MCP endpoint uses: its handler speaks the protocol, its middleware serves the OAuth
 // metadata and the bearer challenge. Only the token and revocation answers are the fixture's own.
-const oauthMetadata: OAuthMetadata = {
-  issuer: MCP_FIXTURE_ISSUER,
-  authorization_endpoint: `${MCP_FIXTURE_ORIGIN}/authorize`,
-  token_endpoint: `${MCP_FIXTURE_ORIGIN}/token`,
-  revocation_endpoint: `${MCP_FIXTURE_ORIGIN}/revoke`,
-  response_types_supported: ["code"],
-  code_challenge_methods_supported: ["S256"],
-};
-const metadataOptions = {
-  oauthMetadata,
-  resourceServerUrl: new URL(`${MCP_FIXTURE_ORIGIN}/oauth`),
-};
-const tokens: OAuthTokens = {
-  token_type: "Bearer",
-  access_token: MCP_FIXTURE_TOKEN,
-  refresh_token: MCP_FIXTURE_TOKEN,
-  expires_in: 3600,
-};
-const verifier = {
-  verifyAccessToken: async (token: string) => {
-    if (token !== MCP_FIXTURE_TOKEN)
-      throw new OAuthError(OAuthErrorCode.InvalidToken, "not the fixture token");
-    return { token, clientId: "local-fixture", scopes: [], expiresAt: Date.now() / 1000 + 3600 };
-  },
-};
-const bearer = {
-  "/static": requireBearerAuth({ verifier }),
-  "/oauth": requireBearerAuth({
-    verifier,
-    resourceMetadataUrl: getOAuthProtectedResourceMetadataUrl(metadataOptions.resourceServerUrl),
-  }),
-} as const;
+export function fixtureHandler(origin: string) {
+  const oauthMetadata: OAuthMetadata = {
+    issuer: `${origin}/issuer`,
+    authorization_endpoint: `${origin}/authorize`,
+    token_endpoint: `${origin}/token`,
+    revocation_endpoint: `${origin}/revoke`,
+    response_types_supported: ["code"],
+    code_challenge_methods_supported: ["S256"],
+  };
+  const metadataOptions = {
+    oauthMetadata,
+    resourceServerUrl: new URL(`${origin}/oauth`),
+  };
+  const tokens: OAuthTokens = {
+    token_type: "Bearer",
+    access_token: MCP_FIXTURE_TOKEN,
+    refresh_token: MCP_FIXTURE_TOKEN,
+    expires_in: 3600,
+  };
+  const verifier = {
+    verifyAccessToken: async (token: string) => {
+      if (token !== MCP_FIXTURE_TOKEN)
+        throw new OAuthError(OAuthErrorCode.InvalidToken, "not the fixture token");
+      return { token, clientId: "local-fixture", scopes: [], expiresAt: Date.now() / 1000 + 3600 };
+    },
+  };
+  const bearer = {
+    "/static": requireBearerAuth({ verifier }),
+    "/oauth": requireBearerAuth({
+      verifier,
+      resourceMetadataUrl: getOAuthProtectedResourceMetadataUrl(metadataOptions.resourceServerUrl),
+    }),
+  } as const;
 
-async function answer(request: Request): Promise<Response> {
-  const path = new URL(request.url).pathname;
-  const metadata = oauthMetadataResponse(request, metadataOptions);
-  if (metadata) return metadata;
-  // RFC 8414 puts an issuer's path after the well-known segment; the SDK serves only the bare route.
-  if (path === "/.well-known/oauth-authorization-server/issuer")
-    return Response.json(oauthMetadata);
-  if (path === "/token") return Response.json(tokens);
-  if (path === "/revoke") return new Response(null, { status: 200 });
-  if (path !== "/anonymous" && path !== "/static" && path !== "/oauth")
-    return new Response(null, { status: 404 });
-  if (path !== "/anonymous") {
-    const auth = await bearer[path](request);
-    if (auth instanceof Response) return auth;
-  }
-  return createMcpHandler(fixtureServer, {
-    legacy: "stateless",
-    responseMode: "json",
-  }).fetch(request);
+  return async function answer(request: Request): Promise<Response> {
+    const path = new URL(request.url).pathname;
+    const metadata = oauthMetadataResponse(request, metadataOptions);
+    if (metadata) return metadata;
+    // RFC 8414 puts an issuer's path after the well-known segment; the SDK serves only the bare route.
+    if (path === "/.well-known/oauth-authorization-server/issuer")
+      return Response.json(oauthMetadata);
+    if (path === "/token") return Response.json(tokens);
+    if (path === "/revoke") return new Response(null, { status: 200 });
+    if (path !== "/anonymous" && path !== "/static" && path !== "/oauth")
+      return new Response(null, { status: 404 });
+    if (path !== "/anonymous") {
+      const auth = await bearer[path](request);
+      if (auth instanceof Response) return auth;
+    }
+    return createMcpHandler(fixtureServer, {
+      legacy: "stateless",
+      responseMode: "json",
+    }).fetch(request);
+  };
 }
+
+const answer = fixtureHandler(MCP_FIXTURE_ORIGIN);
 
 function fixtureServer(): McpServer {
   const server = new McpServer({ name: "clockgrove-local-fixture", version: "1" });
