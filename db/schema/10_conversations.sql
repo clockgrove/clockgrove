@@ -619,7 +619,8 @@ $$;
 
 -- The conversation protocol's AI disclosure item, worded by the world's installed pack policy
 -- (`clockgrove.ai-disclosure-policy`); NULL when the pack has none or the caller may not read
--- conversations. Only policy resources naming that type are parsed.
+-- conversations. Admission holds every policy resource to UTF-8 JSON, so each is parsed and
+-- matched on its decoded `type`, however the pack's bytes escape it.
 CREATE FUNCTION clockgrove.world_ai_disclosure(t text, w text) RETURNS jsonb
     LANGUAGE sql STABLE SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'clockgrove'
@@ -628,9 +629,7 @@ CREATE FUNCTION clockgrove.world_ai_disclosure(t text, w text) RETURNS jsonb
                             'text',policy.data->>'text','minorsWarning',policy.data->>'minorsWarning')
     FROM clockgrove_birth.pack_installations installation
     JOIN clockgrove_birth.pack_artifact_resources resource USING (tenant_id,pack_id,pack_version)
-    CROSS JOIN LATERAL (SELECT convert_from(resource.content,'UTF8') AS body) raw
-    CROSS JOIN LATERAL (SELECT CASE WHEN raw.body LIKE '%clockgrove.ai-disclosure-policy%'
-                                    THEN raw.body::jsonb END AS data) policy
+    CROSS JOIN LATERAL (SELECT convert_from(resource.content,'UTF8')::jsonb AS data) policy
    WHERE clockgrove.runtime_can_access(t,'conversation') IS TRUE
      AND installation.tenant_id=t AND installation.world_id=w
      AND resource.resource_kind='policies'

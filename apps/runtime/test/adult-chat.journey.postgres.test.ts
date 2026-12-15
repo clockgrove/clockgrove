@@ -152,6 +152,20 @@ it("refuses claimless free-text chat while watching stays open, and discloses AI
     ["talk-3", null],
     ["talk-3:reply", null],
   ]);
+  // The policy is matched on its decoded type, not on its bytes: stored with the type's dot
+  // escaped (valid JSON, which admission accepts), it still words the disclosure.
+  await on.sql(
+    `SET session_replication_role = replica;
+     UPDATE clockgrove_birth.pack_artifact_resources SET content = escaped, sha256 = encode(sha256(escaped),'hex')
+       FROM (SELECT path AS escaped_path, convert_to(replace(convert_from(content,'UTF8'),
+               '"clockgrove.ai-disclosure-policy"','"clockgrove\\u002eai-disclosure-policy"'),'UTF8') AS escaped
+               FROM clockgrove_birth.pack_artifact_resources WHERE resource_kind = 'policies') AS rewritten
+      WHERE resource_kind = 'policies' AND path = escaped_path;`,
+  );
+  const escaped = await on.post("/v1/runtime/conversations/create", adult.credential, {
+    actorId: ACTOR,
+  });
+  expect(escaped.body.aiDisclosure).toEqual(DISCLOSURE);
 
   // With the rule off, the same claimless player chats.
   const off = await world([]);
