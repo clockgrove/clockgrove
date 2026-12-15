@@ -1120,8 +1120,7 @@ Bind `MODERATION_SHADOW_CONFIG`; supply `VERCEL_AI_GATEWAY_API_KEY` separately:
 ```
 
 `modelAlias` and `model` are required; the rest are defaults, 6500
-[calibrated](../protocols/shadow-calibration.md#re-run). Omit the policy to disable. No answer
-ever blocks a message.
+[calibrated](../protocols/shadow-calibration.md#re-run). Omit the policy to disable.
 
 **Local report.**
 
@@ -1129,8 +1128,8 @@ ever blocks a message.
 node scripts/moderation-shadow-report.mjs --output "$TMPDIR/moderation-shadow.json"
 ```
 
-The output must not exist. It uses disposable PostgreSQL, a generated fixture world, labelled benign,
-borderline, abusive and injection messages, and the scripted decider (`measurement: "scripted"`). The
+The output must not exist. It uses disposable PostgreSQL, a generated fixture world, labelled
+messages and the scripted decider (`measurement: "scripted"`). The
 default compares two policies on six messages; one to three are accepted (at most 18 decisions, ten
 minutes). For an external world pass `--pack` with an absolute path. For real models, set
 `MODERATION_SHADOW_CONFIG` or `MODERATION_SHADOW_MODELS`, supply the key and add `--live`; actor
@@ -1155,8 +1154,11 @@ it as an optional Worker secret. Unbound, no judgement opens a case; provider bl
 pnpm exec wrangler secret put MODERATION_CASE_CONFIG --config infra/wrangler/<environment>.json
 ```
 
-Read cases with `PostgreSqlModerationCases.list` as a world member admitting `operator_evidence`. Failures log
-`moderation-case-failed` with a code; the turn continues.
+Members admitting `operator_evidence` read cases with `PostgreSqlModerationCases.list`. Owners and
+holders of the `runtime:moderation-review` grant review with `PostgreSqlModerationReview` under their
+own authorization, adding `conversation`: `openGrant`, `readExchange` within the hour, then
+`requestWidening` and another reviewer's `approveWidening` ([review](../protocols/decision-shadow.md#review)).
+Failures log `moderation-case-failed` with a code; the turn continues.
 
 ### Actor-reply judging
 
@@ -1185,8 +1187,6 @@ pnpm exec wrangler secret put TELEMETRY_PSEUDONYM_KEY --config infra/wrangler/<e
 - Unawaited, OTLP/HTTP JSON goes to `<endpoint>/v1/logs`,
   `/v1/metrics` and `/v1/traces`, with the token as bearer when bound. 10 s timeout, no retry;
   failures and redirects dropped.
-- Per judgement: a log record, counter points and a span, with a per-world principal pseudonym
-  when the key is bound.
 - The counters also reach `METRICS` per tenant and world. A world's block rate is its
   `moderation_judgements` `inbound_block` points over all `inbound_*` points; its injection rate is
   `moderation_injections` `detected` over all its points. `*_unanswered` counts low-confidence,

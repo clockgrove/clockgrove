@@ -209,6 +209,9 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'actor_reply_shadow', 'none'),
   ('clockgrove', 'moderation_shadow', 'participant_read'),
   ('clockgrove', 'moderation_cases', 'operator_read'),
+  ('clockgrove', 'moderation_case_grants', 'operator_read'),
+  ('clockgrove', 'moderation_case_widenings', 'operator_read'),
+  ('clockgrove', 'moderation_case_audit', 'operator_read'),
   ('clockgrove', 'actor_processes', 'process'),
   ('clockgrove', 'actor_process_segments', 'process'),
   ('clockgrove_management', 'principals', 'none'),
@@ -375,6 +378,7 @@ BEGIN
         'clockgrove.actor_activation_policies', 'clockgrove.actor_activations',
         'clockgrove.effect_intents', 'clockgrove.effect_attempts', 'clockgrove.effect_approvals', 'clockgrove.effect_resolutions',
         'clockgrove.wake_triage', 'clockgrove.mcp_installations', 'clockgrove.mcp_bindings', 'clockgrove.moderation_shadow', 'clockgrove.moderation_cases',
+        'clockgrove.moderation_case_grants', 'clockgrove.moderation_case_widenings', 'clockgrove.moderation_case_audit',
         'clockgrove.usage_events', 'clockgrove.actor_mutes', 'clockgrove.actor_mute_changes',
         'clockgrove.usage_webhooks', 'clockgrove.usage_budgets', 'clockgrove.usage_tallies',
         'clockgrove.usage_reservations', 'clockgrove.usage_admission_hooks', 'clockgrove.world_modes',
@@ -2693,6 +2697,64 @@ BEGIN
       RAISE EXCEPTION 'moderation cases accepted direct write: %',statement USING ERRCODE='XX999';
     EXCEPTION WHEN insufficient_privilege THEN NULL;
     END;
+  END LOOP;
+END;
+$$;
+-- Break-glass review (issue 270): the runtime only reads grants, widenings and audit under a
+-- reviewer's world authority; every write goes through the review functions, which refuse a
+-- context without that authority. (A reviewer's grant, read and widening are proved in
+-- moderation-review.postgres.test.ts.)
+DO $$
+DECLARE
+  relation text;
+  statement text;
+  context text[];
+  call text;
+BEGIN
+  FOREACH relation IN ARRAY ARRAY['clockgrove.moderation_case_grants','clockgrove.moderation_case_widenings',
+      'clockgrove.moderation_case_audit'] LOOP
+    IF NOT has_table_privilege('clockgrove_runtime',relation,'SELECT')
+       OR has_table_privilege('clockgrove_runtime',relation,'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
+       OR has_any_column_privilege('clockgrove_runtime',relation,'INSERT,UPDATE,REFERENCES') THEN
+      RAISE EXCEPTION '% runtime privileges are not exactly SELECT',relation;
+    END IF;
+    FOREACH statement IN ARRAY ARRAY[
+      format('INSERT INTO %s SELECT * FROM %s',relation,relation),
+      format('UPDATE %s SET world_id=world_id',relation),
+      format('DELETE FROM %s',relation),
+      format('TRUNCATE %s',relation)
+    ] LOOP
+      BEGIN
+        EXECUTE statement;
+        RAISE EXCEPTION 'moderation review accepted direct write: %',statement USING ERRCODE='XX999';
+      EXCEPTION WHEN insufficient_privilege THEN NULL;
+      END;
+    END LOOP;
+  END LOOP;
+  FOREACH context SLICE 1 IN ARRAY ARRAY[
+    ARRAY['tenant-a','principal-a','{"version":1,"allowedCategories":["conversation"]}'],
+    ARRAY['tenant-a','principal-a2','{"version":1,"allowedCategories":["conversation","operator_evidence"]}'],
+    ARRAY['tenant-b','principal-b','{"version":1,"allowedCategories":["conversation","operator_evidence"]}']
+  ] LOOP
+    PERFORM pg_temp.act_as(context[1],context[2],context[3]);
+    IF clockgrove.runtime_moderation_reviewer('tenant-a','world-a')
+       OR (SELECT count(*) FROM clockgrove.moderation_case_grants) <> 0
+       OR (SELECT count(*) FROM clockgrove.moderation_case_widenings) <> 0
+       OR (SELECT count(*) FROM clockgrove.moderation_case_audit) <> 0 THEN
+      RAISE EXCEPTION 'a context without review authority reviews world-a';
+    END IF;
+    FOREACH call IN ARRAY ARRAY[
+      'SELECT clockgrove.open_moderation_case_grant(''tenant-a'',''case_unknown'')',
+      'SELECT * FROM clockgrove.read_moderation_case_exchange(''tenant-a'',''case_unknown'')',
+      'SELECT clockgrove.request_moderation_case_widening(''tenant-a'',''case_unknown'',5)',
+      'SELECT clockgrove.approve_moderation_case_widening(''tenant-a'',''widen_unknown'')'
+    ] LOOP
+      BEGIN
+        EXECUTE call;
+        RAISE EXCEPTION 'moderation review accepted: %',call USING ERRCODE='XX999';
+      EXCEPTION WHEN SQLSTATE 'CG062' THEN NULL;
+      END;
+    END LOOP;
   END LOOP;
 END;
 $$;

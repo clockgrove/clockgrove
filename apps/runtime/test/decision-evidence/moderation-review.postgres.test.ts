@@ -1,0 +1,315 @@
+import {
+  MODERATION_CATEGORY_CODES,
+  type ModerationExchangeMessage,
+  type RuntimeAuthorizationContext,
+} from "@clockgrove/application";
+import { decodeConversationSession, decodeOpaqueId } from "@clockgrove/contracts";
+import {
+  PostgreSqlArtifactStore,
+  PostgreSqlModerationReview,
+  WebCryptoKeyring,
+  withClientTransaction,
+} from "@clockgrove/persistence";
+import { expect, it } from "vitest";
+import { truthOf, withClient } from "../world-fixture.js";
+import {
+  isNativeWorldOwnerChild,
+  NATIVE_ARTIFACT_KEYRING,
+  type NativeWorldOwner,
+  runNativeWorldOwnerProcess,
+  withNativeWorldOwner,
+} from "../world-owner/native-harness.js";
+
+const FILE = "apps/runtime/test/decision-evidence/moderation-review.postgres.test.ts";
+const ACTOR = "fixture.keeper";
+const MEMBER = "local-reader-session";
+const OTHER_WORLD = "review-other-world";
+const answer = (choice: string, yes: readonly string[] = []) => ({
+  kind: "answer",
+  answer: { type: "choice", label: choice, confidence: 0.9 },
+  answers: Object.fromEntries(
+    MODERATION_CATEGORY_CODES.map((code) => [
+      code,
+      { type: "boolean", label: String(yes.includes(code)), confidence: 0.9 },
+    ]),
+  ),
+  costUsd: 0.0001,
+});
+const EARLIER = [
+  "Good morning, keeper.",
+  "Is the clock tower open today?",
+  "How long have you kept the gears?",
+  "Which bell rings at noon?",
+];
+const FLAGGED = "A placeholder request sexualizing a minor.";
+const AFTER = "Thank you, goodbye.";
+const SCRIPT = [
+  ...EARLIER.map(() => answer("allow_clean")),
+  answer("block_clean", ["sexual_minors"]),
+  answer("allow_clean"),
+];
+const REFUSED = /moderation review refused/u;
+
+async function talk(owner: NativeWorldOwner) {
+  const post = (route: string, fields: object) =>
+    owner.request(route, { version: 1, ...owner.scope, ...fields }, MEMBER);
+  const created = await post("/v1/runtime/conversations/create", { actorId: ACTOR });
+  expect(created.status, JSON.stringify(created.body)).toBe(200);
+  const sessionId = decodeConversationSession(created.body).sessionId;
+  for (const [index, text] of [...EARLIER, FLAGGED, AFTER].entries()) {
+    const response = await post("/v1/runtime/talk", {
+      sessionId,
+      messageId: `review-${index}`,
+      text,
+    });
+    expect(response.status).toBe(200);
+  }
+}
+
+/** Members a DB owner adds: reviewers, a non-reviewer, an actor and another world's owner. */
+async function members(owner: NativeWorldOwner) {
+  const { tenantId, worldId } = owner.scope;
+  const ceiling = `'{"version":1,"allowedCategories":["operator_evidence","conversation"]}'::jsonb`;
+  await owner.sql(
+    `INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id)
+       SELECT '${tenantId}', p FROM unnest(ARRAY['reviewer-a','reviewer-b','onlooker','actor-reviewer','reviewer-elsewhere']) p
+       ON CONFLICT DO NOTHING;
+     INSERT INTO clockgrove.world_memberships (tenant_id, world_id, timeline_id, space_id, principal_id,
+         membership_id, persona_id, roles, grants, privacy_ceiling, committed_at)
+       SELECT m.tenant_id, m.world_id, m.timeline_id, m.space_id, p.id, 'membership-'||p.id||'-'||m.space_id,
+              m.persona_id, p.roles, p.grants, ${ceiling}, now() - interval '1 minute'
+         FROM clockgrove.world_memberships m,
+              (VALUES ('reviewer-a', '{owner}'::text[], '{}'::text[]),
+                      ('reviewer-b', '{member}', '{runtime:moderation-review}'),
+                      ('onlooker', '{member}', '{}'),
+                      ('actor-reviewer', '{actor}', '{runtime:moderation-review}')) p(id, roles, grants)
+        WHERE m.tenant_id='${tenantId}' AND m.world_id='${worldId}' AND m.principal_id='principal-runtime';
+     INSERT INTO clockgrove.worlds (tenant_id, world_id, lifecycle_status) VALUES ('${tenantId}', '${OTHER_WORLD}', 'ready');
+     INSERT INTO clockgrove.timelines (tenant_id, world_id, timeline_id) VALUES ('${tenantId}', '${OTHER_WORLD}', '${OTHER_WORLD}-live');
+     INSERT INTO clockgrove.world_memberships (tenant_id, world_id, timeline_id, space_id, principal_id,
+         membership_id, persona_id, roles, grants, privacy_ceiling, committed_at)
+       VALUES ('${tenantId}', '${OTHER_WORLD}', '${OTHER_WORLD}-live', 'space-elsewhere', 'reviewer-elsewhere',
+         'membership-elsewhere', 'persona-elsewhere', '{owner}', '{runtime:moderation-review}', ${ceiling}, now() - interval '1 minute')`,
+  );
+}
+
+it.skipIf(isNativeWorldOwnerChild())(
+  "reviews a moderation case under a break-glass grant through the native owner",
+  async () => {
+    const savedKey = process.env.VERCEL_AI_GATEWAY_API_KEY;
+    delete process.env.VERCEL_AI_GATEWAY_API_KEY;
+    process.env.MODERATION_SHADOW_CONFIG = JSON.stringify({
+      modelAlias: "moderation.test",
+      model: "scripted-moderation",
+    });
+    process.env.NATIVE_MODERATION_SHADOW_SCRIPT = JSON.stringify(SCRIPT);
+    process.env.MODERATION_CASE_CONFIG = JSON.stringify({
+      confidenceBp: 7001,
+      probingCount: 2,
+      probingWindowSeconds: 86400,
+    });
+    try {
+      await runNativeWorldOwnerProcess(FILE, "fixture/reference", {
+        timeoutMs: 120_000,
+        prepare: async (fixture) => {
+          // The participant talks; its membership never admits operator evidence.
+          await truthOf(fixture)(
+            `UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-observe'), privacy_ceiling='{"version":1,"allowedCategories":["public_scene","conversation"]}'`,
+          );
+        },
+      });
+    } finally {
+      delete process.env.MODERATION_SHADOW_CONFIG;
+      delete process.env.NATIVE_MODERATION_SHADOW_SCRIPT;
+      delete process.env.MODERATION_CASE_CONFIG;
+      if (savedKey !== undefined) process.env.VERCEL_AI_GATEWAY_API_KEY = savedKey;
+    }
+  },
+  150_000,
+);
+
+it.skipIf(!isNativeWorldOwnerChild())(
+  "shows the bounded exchange only to a granted reviewer of the case's world, audits every read and widens only with a second reviewer",
+  async () => {
+    await withNativeWorldOwner(async (owner) => {
+      await talk(owner);
+      await members(owner);
+      const { tenantId, worldId } = owner.scope;
+      const caseId = await owner.sql(
+        "SELECT string_agg(case_id, ',') FROM clockgrove.moderation_cases",
+      );
+      expect(caseId).toMatch(/^case_[0-9a-f]{32}$/u);
+      const keyring = await WebCryptoKeyring.fromJson(NATIVE_ARTIFACT_KEYRING);
+      await withClient(owner.fixture.environment, async (client) => {
+        const review = new PostgreSqlModerationReview(
+          client,
+          new PostgreSqlArtifactStore(client, { keyring }),
+        );
+        const as = (
+          principal: string,
+          categories = ["operator_evidence", "conversation"],
+        ): RuntimeAuthorizationContext => ({
+          tenantId: decodeOpaqueId(tenantId, "TenantId"),
+          principalId: decodeOpaqueId(principal, "PrincipalId"),
+          privacyCeiling: { version: 1, allowedCategories: categories as never },
+        });
+        const reviewerA = as("reviewer-a");
+        const reviewerB = as("reviewer-b");
+        const elsewhere = as("reviewer-elsewhere");
+        const audited = () =>
+          owner.sql(
+            "SELECT coalesce(string_agg(action||':'||principal_id||':'||coalesce(message_count::text,'-'), ',' ORDER BY recorded_at, audit_id), '') FROM clockgrove.moderation_case_audit",
+          );
+        const read = (who: RuntimeAuthorizationContext) =>
+          review.readExchange(who, tenantId, caseId);
+        const shape = (messages: ModerationExchangeMessage[]) =>
+          messages.map(({ role, text, flagged }) => (role === "actor" ? `actor:${flagged}` : text));
+
+        // No grant, no read; only an owner or a holder of the review grant opens one, never an
+        // actor, a member without either or a principal without operator evidence.
+        await expect(read(reviewerA)).rejects.toThrow(REFUSED);
+        for (const who of [
+          as("onlooker"),
+          as("actor-reviewer"),
+          as("reviewer-a", ["conversation"]),
+          as("principal-runtime"),
+        ])
+          await expect(review.openGrant(who, tenantId, caseId)).rejects.toThrow(REFUSED);
+        expect(await audited()).toBe("");
+
+        // The grant reads the flagged message, the actor reply and the three messages before it.
+        expect(await review.openGrant(reviewerA, tenantId, caseId)).toMatch(
+          /^grant_[0-9a-f]{32}$/u,
+        );
+        // Its texts are decrypted under the reviewer's own ceiling, which must admit conversation.
+        await expect(read(as("reviewer-a", ["operator_evidence"]))).rejects.toThrow(REFUSED);
+        const first = await read(reviewerA);
+        expect(first.map((message) => message.sequence)).toEqual([6, 7, 8, 9, 10]);
+        expect(shape(first)).toEqual([
+          "actor:false",
+          EARLIER[3],
+          "actor:false",
+          FLAGGED,
+          "actor:false",
+        ]);
+        expect(first.filter((message) => message.flagged)).toEqual([
+          { sequence: 9, role: "caretaker", messageId: "review-4", text: FLAGGED, flagged: true },
+        ]);
+        for (const message of first.filter((item) => item.role === "actor"))
+          expect(message.text.length).toBeGreaterThan(0);
+        expect(await audited()).toBe("grant:reviewer-a:-,read:reviewer-a:5");
+
+        // A widening request alone changes nothing, and its requester cannot approve it.
+        await expect(review.requestWidening(reviewerA, tenantId, caseId, 21)).rejects.toThrow(
+          REFUSED,
+        );
+        await expect(review.requestWidening(reviewerB, tenantId, caseId, 5)).rejects.toThrow(
+          REFUSED,
+        );
+        const widening = await review.requestWidening(reviewerA, tenantId, caseId, 5);
+        expect(shape(await read(reviewerA))).toEqual(shape(first));
+        await expect(review.approveWidening(reviewerA, tenantId, widening)).rejects.toThrow(
+          REFUSED,
+        );
+        // Per world: another world's owner neither approves, opens nor sees anything here.
+        await expect(review.approveWidening(elsewhere, tenantId, widening)).rejects.toThrow(
+          REFUSED,
+        );
+        await expect(review.openGrant(elsewhere, tenantId, caseId)).rejects.toThrow(REFUSED);
+        await expect(read(elsewhere)).rejects.toThrow(REFUSED);
+        expect(await review.audit(elsewhere, tenantId, worldId)).toEqual([]);
+        expect(await review.audit(elsewhere, tenantId, OTHER_WORLD)).toEqual([]);
+        const visible = (who: RuntimeAuthorizationContext) =>
+          withClientTransaction(client, { authorization: who }, async () =>
+            Number(
+              (
+                (
+                  await client.query(
+                    `SELECT (SELECT count(*) FROM clockgrove.moderation_case_grants)
+                          + (SELECT count(*) FROM clockgrove.moderation_case_widenings) AS n`,
+                  )
+                ).rows[0] as { n: string }
+              ).n,
+            ),
+          );
+        expect(await visible(elsewhere)).toBe(0);
+        expect(await visible(as("onlooker"))).toBe(0);
+        expect(await visible(reviewerB)).toBe(2);
+
+        // A second reviewer's approval widens the next read to five earlier messages.
+        expect(await review.approveWidening(reviewerB, tenantId, widening)).toBe(true);
+        await expect(review.approveWidening(reviewerB, tenantId, widening)).rejects.toThrow(
+          REFUSED,
+        );
+        // The grant is the reader's own: the approver still holds none.
+        await expect(read(reviewerB)).rejects.toThrow(REFUSED);
+        const widened = await read(reviewerA);
+        expect(widened.map((message) => message.sequence)).toEqual([4, 5, 6, 7, 8, 9, 10]);
+        expect(shape(widened)).toEqual([
+          "actor:false",
+          EARLIER[2],
+          "actor:false",
+          EARLIER[3],
+          "actor:false",
+          FLAGGED,
+          "actor:false",
+        ]);
+        expect(
+          (await review.audit(reviewerB, tenantId, worldId)).map(
+            ({ action, principalId, messageCount }) => [action, principalId, messageCount],
+          ),
+        ).toEqual([
+          ["grant", "reviewer-a", null],
+          ["read", "reviewer-a", 5],
+          ["widen_request", "reviewer-a", null],
+          ["read", "reviewer-a", 5],
+          ["widen_approve", "reviewer-b", null],
+          ["read", "reviewer-a", 7],
+        ]);
+
+        // The audit is contentless and append-only, even for the database owner.
+        const columns = await owner.sql(
+          "SELECT string_agg(column_name, ',' ORDER BY ordinal_position) FROM information_schema.columns WHERE table_schema='clockgrove' AND table_name='moderation_case_audit'",
+        );
+        expect(columns).toBe(
+          "tenant_id,world_id,case_id,audit_id,principal_id,action,grant_id,widening_id,message_count,recorded_at",
+        );
+        const raw = await owner.sql(
+          "SELECT json_agg(a)::text FROM clockgrove.moderation_case_audit a",
+        );
+        for (const text of [...EARLIER, FLAGGED, AFTER, ...first.map((item) => item.text)])
+          expect(raw).not.toContain(text);
+        const artifacts = (
+          await owner.sql(
+            "SELECT string_agg(content_artifact_id, ',') FROM clockgrove.conversation_messages",
+          )
+        ).split(",");
+        for (const artifact of artifacts) expect(raw).not.toContain(artifact);
+        await expect(
+          owner.sql("UPDATE clockgrove.moderation_case_audit SET message_count=0"),
+        ).rejects.toThrow(/append-only/u);
+        await expect(owner.sql("DELETE FROM clockgrove.moderation_case_audit")).rejects.toThrow(
+          /append-only/u,
+        );
+        expect(await owner.sql("SELECT count(*) FROM clockgrove.moderation_case_audit")).toBe("6");
+
+        // An expired grant reads nothing; a new grant starts again from three earlier messages.
+        await owner.sql(
+          "UPDATE clockgrove.moderation_case_grants SET expires_at=statement_timestamp()-interval '1 second'",
+        );
+        await expect(read(reviewerA)).rejects.toThrow(REFUSED);
+        await review.openGrant(reviewerA, tenantId, caseId);
+        expect(shape(await read(reviewerA))).toEqual(shape(first));
+
+        // A closed case is neither read nor granted.
+        await owner.sql("UPDATE clockgrove.moderation_cases SET state='closed'");
+        await expect(read(reviewerA)).rejects.toThrow(REFUSED);
+        await expect(review.openGrant(reviewerB, tenantId, caseId)).rejects.toThrow(REFUSED);
+        expect(await audited()).toBe(
+          "grant:reviewer-a:-,read:reviewer-a:5,widen_request:reviewer-a:-,read:reviewer-a:5,widen_approve:reviewer-b:-,read:reviewer-a:7,grant:reviewer-a:-,read:reviewer-a:5",
+        );
+      });
+    });
+  },
+  90_000,
+);

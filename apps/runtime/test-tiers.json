@@ -289,6 +289,12 @@
     "claim": "Opens one moderation case per kind only for confident calibrated judgements of the four case kinds, read by the operator per world",
     "reason": "A real-stack journey (native owner, PostgreSQL, scripted judges): runs after each merge to main."
   },
+  "test/decision-evidence/moderation-review.postgres.test.ts": {
+    "tier": 1,
+    "seconds": 7.5,
+    "claim": "Shows a moderation case's bounded exchange only under a reviewer's grant in the case's world, audits every read append-only and widens only with a second reviewer",
+    "reason": "A real-stack journey (native owner, PostgreSQL, scripted judges): runs after each merge to main."
+  },
   "test/decision-evidence/moderation-vendor.postgres.test.ts": {
     "tier": 0,
     "seconds": 5.5,

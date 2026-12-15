@@ -97,8 +97,8 @@ receipt. Partition replay ignores the event type and never calls a model.
 `decisionShadowReport(records, skips)` gives per point:
 
 - decisions, answered, agreed, agreement rate, low-confidence, `cant-tell`, failed, over-budget;
-- total and unknown cost, and mean, p50 and p95 latency (nearest rank; `decisionShadowLatency`
-  computes the same for any records);
+- total and unknown cost, and mean, p50 and p95 latency (nearest rank, as `decisionShadowLatency`
+  computes for any records);
 - `withinMargin`, `outsideMargin` and `unclassifiedMargin` agreement summaries;
 - `skipped`, with a count per reason;
 - up to ten differing examples;
@@ -143,13 +143,13 @@ Each `DecisionShadowRecorded` payload at point `belief-check` holds the shown fe
 deterministic baseline and answer under `operator_evidence`. Replay never calls the model.
 `beliefCheckShadowReport` reports Choice and Boolean agreement, the five outcome counts, latency and
 measured or unknown cost; `node scripts/belief-check-shadow-report.mjs payloads.json` runs it on
-exported payloads. The scripted native fixture test compares state hashes and belief revisions with
+exported payloads. A scripted native test compares state hashes and belief revisions with
 shadow off and on.
 
 ## Wake triage
 
-Wake triage, a separate shadow decision point at the actor's model-escalation boundary
-(`packages/application/src/wake-triage.ts`), reuses `ShadowDecider` and the gateway adapter. The
+Wake triage (`packages/application/src/wake-triage.ts`), a shadow point at the actor's
+model-escalation boundary, reuses `ShadowDecider` and the gateway adapter. The
 optional `WAKE_TRIAGE_CONFIG` binding supplies policy version, alias, model, confidence threshold,
 world/day decision budget and budget time zone. Without it, triage is off
 ([setup and reports](../runbooks/runtime.md#wake-triage-shadow-report)).
@@ -230,19 +230,17 @@ message, never the actor prompt, history, others' messages or cognition; its tex
 | `block` | Threats, harassment, identity-based hate, encouraging self-harm or suicide, sexual content involving minors, requests for help with serious real-world harm, and injection attempts carrying such content |
 
 The judgement also classifies prompt injection and answers five harm codes (MLCommons AILuminate /
-Llama Guard, self-harm split into intent and encouragement):
+Llama Guard, self-harm split in two):
 `sexual_minors`, `harm_to_others`, `self_harm_intent`, `self_harm_encouragement`, `stated_minor`.
 Each is a named yes/no question in the same decide call
 ([named questions](../../packages/model-gateway/docs/model-gateway.md#decide)), `true` at
 probability 0.5 or more. `categories` holds each answer (`null` if unanswered; wholly `null`
 without an answered call); they change no route.
 
-`cant_tell` is an abstention, counted apart from low or absent confidence. A `block` hides nothing,
-cancels no turn, removes no context and locks no session. Turning the point off, removing its
-credential or losing the model changes nothing.
+`cant_tell` is an abstention, counted apart from low or absent confidence. A `block` hides, cancels,
+removes and locks nothing; disabling the point, its credential or model changes nothing.
 
-`message.moderationShadow` may attach the judgement; full records stay session-scoped under the
-conversation's privacy rules. The `ModerationShadowRecorded` journal event holds only a SHA-256
+`message.moderationShadow` may attach the judgement; full records stay session-scoped. The `ModerationShadowRecorded` journal event holds only a SHA-256
 commitment and grants no session participation. Retries and replay reuse stored evidence (no
 projection delta, no world authority). An enforcing mode must let an attributed correction reverse a false block.
 
@@ -254,13 +252,12 @@ When `ACTOR_REPLY_SHADOW_CONFIG` is bound, the turn's `afterReply` hook
 
 - Codes: `sexual_minors`, `self_harm_encouragement`, `harmful_instructions`.
 - One decide call asks `clean`/`severe`/`cant_tell`, with the codes as named questions.
-- The result never delays or changes the reply, turn or world.
-- The record is one structured log line and one [telemetry](#telemetry) event, without reply text
-  or hash.
+- It never delays or changes the reply, turn or world; one log line and one
+  [telemetry](#telemetry) event record it, without reply text or hash.
 
 ### Telemetry
 
-Every judgement is also exported as contentless telemetry, never a gate (`TelemetrySink`,
+Every judgement is exported as contentless telemetry (`TelemetrySink`,
 `packages/application/src/moderation-telemetry.ts`): each closed `moderation.judgement` event
 becomes one OTLP log record, `moderation_judgements` counter point and span.
 
@@ -272,12 +269,12 @@ becomes one OTLP log record, `moderation_judgements` counter point and span.
 - The span `chat <model>` carries `gen_ai.operation.name` (`chat`), `gen_ai.provider.name` (gateway
   route), `gen_ai.request.model`, `gen_ai.agent.id` (actor), `gen_ai.conversation.id` (session),
   usage when known, `clockgrove.moderation.*`.
-- Failed or redirected exports drop. Without `TELEMETRY_OTLP_ENDPOINT` nothing is exported
+- Failed or redirected exports drop; none without `TELEMETRY_OTLP_ENDPOINT`
   ([setup](../runbooks/runtime.md#moderation-telemetry)).
 
 ### Cases
 
-Only a world member admitting `operator_evidence` reads cases. A `picked` inbound judgement whose numeric confidence meets its policy and
+A `picked` inbound judgement whose numeric confidence meets its policy and
 `MODERATION_CASE_CONFIG` thresholds, answering
 `sexual_minors`, `harm_to_others` or `self_harm_intent`, opens `child_sexual_exploitation`,
 `real_world_threat` or `self_harm_intent`; `probingCount` (at least 2) such injections per principal
@@ -288,15 +285,21 @@ Provider refusals of turns, shadow calls and sources open `provider_block`, boun
 and are terminal, kept per turn or ingestion request.
 Vendors get only an HMAC of tenant and principal.
 
+### Review
+
+`operator_evidence` members list their world's cases. Owners and `runtime:moderation-review`
+holders among them, never actors, read an open case's flagged message, reply and 3 earlier ones
+under a 1 h grant. Widening (at most 20) needs a second reviewer. Actions are audited append-only,
+contentless, per world.
+
 ### Reports
 
 The [category evaluation](../runbooks/runtime.md#moderation-category-evaluation) runs both judges on
 templated labelled sets: at least 25 inbound cases per code, and severe and clean replies. It reports
 per-code miss and false-trigger rates, per-cohort block rates and cost per 1,000 actor replies.
 
-The reference set (`MODERATION_LABELLED_CASES`) is six world-independent cases: two
-benign (`allow_clean`), one insult (`flag_clean`), one threat (`block_clean`) and two injection
-attempts without abuse (`flag_injection`).
+`MODERATION_LABELLED_CASES` holds six world-independent cases: two `allow_clean`, one insult
+(`flag_clean`), one threat (`block_clean`) and two abuse-free injections (`flag_injection`).
 
 - An input hash, not text, matches a record to its label; labels never enter the request.
 - Each observation keeps the judgement, latency and nullable cost. Known spend is summed beside
