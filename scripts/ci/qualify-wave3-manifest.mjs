@@ -52,7 +52,7 @@ export const HOSTED = {
   cloudflare: {
     scope:
       "real Cloudflare staging qualification: plan §18.2 and the hosted rows of the §17 matrix",
-    issues: [3],
+    issues: [],
   },
   deploymentParity: {
     scope: "hosted deployment semantic hashes matching headless execution",
@@ -419,19 +419,23 @@ function budgetDisposition(budget) {
 
 const receiptStatus = qualificationStatus;
 
-/**
- * Every §17 case of the fault matrix's bytes: a tested case takes its command's receipt status; the
- * rest keep their owner.
- */
-export const faults = (matrixBytes, tests) => ({
+/** Each §17 case takes its status from the corresponding local receipt or §18.2 item. */
+export const faults = (matrixBytes, tests, cloud) => ({
   digest: digest(matrixBytes),
-  cases: JSON.parse(matrixBytes.toString("utf8")).rows.map((entry) => ({
-    ...entry,
-    status:
+  cases: JSON.parse(matrixBytes.toString("utf8")).rows.map((entry) => {
+    if (entry.disposition === "hosted") {
+      const proof = cloud.find(({ item }) => item === entry.item);
+      assert(proof, `unknown hosted fault item: ${entry.item}`);
+      return proof.disposition === "passed"
+        ? { ...entry, status: "passed", citation: proof.citation, deploy: proof.deploy }
+        : { ...entry, status: "pending" };
+    }
+    const status =
       entry.disposition === "tested"
         ? receiptStatus({ tests }, COMMAND_RECEIPTS[entry.command])
-        : entry.disposition,
-  })),
+        : entry.disposition;
+    return { ...entry, status };
+  }),
 });
 
 /** Only the final dispatch proves §18.2. The start command precedes the redeploy. */
@@ -511,7 +515,6 @@ export function exitChecklist(manifest, items) {
     {
       evidence: [...receipts("test-runtime", "test"), "faults"],
       needs: ["test-runtime", "test"],
-      // Its §17 row's superseded route-name version after a Cloudflare deployment is pending on issue 3.
       hosted: "cloudflare",
       observed:
         "As amended: stale supplied epochs are refused against the shared routing epoch before mutation, also after hydration, and stale incarnations are fenced by owner generation",
@@ -694,6 +697,7 @@ export async function buildWave3Manifest({
   tests.push(load.receipt);
   const { checklist, hosted } = await literalItems(root);
   const staging = await stagingProof(hostedDirectory, candidate.commit, hosted);
+  const cloud = cloudQualification(hosted, staging);
   if (staging) load.hosted = staging;
   const manifest = {
     kind: "clockgrove.wave3-evidence-manifest",
@@ -719,7 +723,7 @@ export async function buildWave3Manifest({
     tests,
     ...(proof && { distributedLongRun: proof }),
     runtimeCommands: await runtimeCommands(root),
-    faults: faults(await readFile(path.join(root, FAULT_MATRIX)), tests),
+    faults: faults(await readFile(path.join(root, FAULT_MATRIX)), tests, cloud),
     scenarios: await scenarios(
       root,
       qualificationDirectory,
@@ -727,7 +731,7 @@ export async function buildWave3Manifest({
       proof,
     ),
     loadCurves: (({ receipt: _receipt, ...rest }) => rest)(load),
-    cloudQualification: cloudQualification(hosted, staging),
+    cloudQualification: cloud,
     deferredScope: Object.values(DEFERRED),
   };
   manifest.exitChecklist = exitChecklist(manifest, checklist);
@@ -791,11 +795,6 @@ export async function validateWave3Manifest(
       assert.equal(item.exitCode, 0, `${item.name} exit code`);
     }
   }
-  assert.deepEqual(
-    manifest.faults,
-    faults(await readFile(path.join(root, FAULT_MATRIX)), manifest.tests),
-    "§17 fault cases do not follow the fault matrix and their receipts",
-  );
   assert.deepEqual(manifest.runtimeCommands, await runtimeCommands(root), "§18.1 commands");
   for (const budget of manifest.loadCurves.budgets ?? [])
     assert.deepEqual(budget.disposition, budgetDisposition(budget), `${budget.name} disposition`);
@@ -842,9 +841,15 @@ export async function validateWave3Manifest(
     staging,
     "hosted load measurements differ from staging evidence",
   );
+  const cloud = cloudQualification(hosted, staging);
+  assert.deepEqual(
+    manifest.faults,
+    faults(await readFile(path.join(root, FAULT_MATRIX)), manifest.tests, cloud),
+    "§17 fault cases do not follow the fault matrix and their receipts",
+  );
   assert.deepEqual(
     manifest.cloudQualification,
-    cloudQualification(hosted, staging),
+    cloud,
     "§18.2 dispositions differ from hosted evidence",
   );
   assert.deepEqual(
