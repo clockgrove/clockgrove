@@ -18,7 +18,7 @@ Tool pins are in the [development reference](development.md#tools).
 - three SQLite Durable Objects and nine Workflows;
 - three queue consumers (`max_retries: 30`, `max_batch_timeout: 0`) and three dead-letter producers, which take a refused message at once;
 - the `ARTIFACTS_BUCKET` and `ASSETS_BUCKET` R2 bindings and the `METRICS` Analytics Engine dataset (created on first write);
-- crons and Worker observability.
+- crons, Worker observability and placement beside the database (`placement.region`).
 
 OpenTofu (`infra/opentofu/main.tf`) owns the queues and dead-letter queues, three R2 buckets (artifacts, assets, backups; expiry only under `ephemeral/`), Hyperdrive, AI Gateway, Turnstile, an Access service token, DNS, the Worker route, the WAF and rate-limit rulesets, the Neon project, branch, database and migration role, and other roles' generated passwords.
 
@@ -44,7 +44,7 @@ with: { world: ., environment: staging, candidate: <CLOCKGROVE_COMMIT>, quality_
 secrets: inherit
 ```
 
-A caller's workflow token cannot read Clockgrove's runs: the world repository's secret `CLOCKGROVE_EVIDENCE_TOKEN`, reading `clockgrove/clockgrove`'s Actions runs and artifacts, fetches the candidate's evidence. It deploys only a qualified candidate (`scripts/ci/world-release.mjs`) and uploads an evidence record naming the world `id`, pack version and Clockgrove commit. A direct `pnpm world:deploy` by a credential holder is the intended path; to require approval (`production` above all), keep the environment's cloud and state credentials only in its approval-guarded GitHub environment.
+A caller's workflow token cannot read Clockgrove's runs: the world repository's secret `CLOCKGROVE_EVIDENCE_TOKEN`, reading `clockgrove/clockgrove`'s Actions runs and artifacts, fetches the candidate's evidence. It deploys only a qualified candidate (`scripts/ci/world-release.mjs`) and uploads an evidence record naming the world `id`, pack version and Clockgrove commit. A direct `pnpm world:deploy` by a credential holder is the intended path; to require approval, keep the environment's cloud and state credentials only in its approval-guarded GitHub environment.
 
 **Guarded release** (`release.yml`) is the fixture world's caller, dispatched by hand with `environment`, `candidate` (the fixture's pin), `quality_run_id` and `artifact_id`. Clockgrove has no `production` deployment.
 
@@ -159,7 +159,7 @@ Review a dry run's list, then dispatch without `dry_run`. Stopped midway, dispat
 ## Protected deployment and recovery
 
 - The deploy's admission job reads the target with the [get-an-environment API](https://docs.github.com/en/rest/deployments/environments#get-an-environment); every environment needs exactly one required-reviewers rule; a missing or undeclared environment fails. That reviewer is the gate; no repository variable enables deploys.
-- The caller calls `deploy.yml` with `secrets: inherit`; a called workflow otherwise gets none. Each step maps only the secrets it uses.
+- The caller calls `deploy.yml` with `secrets: inherit`; a called workflow otherwise gets none. Each step maps only its secrets.
 - A deploy starts only when dispatched; a cut candidate deploys nothing by itself.
 - Deploys serialize per environment and are never cancelled.
 

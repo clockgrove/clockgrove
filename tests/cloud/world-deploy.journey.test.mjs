@@ -175,6 +175,7 @@ function scratchWrangler() {
     name: name("runtime"),
     compatibility_date: production.compatibilityDate,
     compatibility_flags: ["nodejs_compat"],
+    placement: { region: production.resources.database.region.replace("-", ":") },
     workers_dev: false,
     preview_urls: false,
     durable_objects: {

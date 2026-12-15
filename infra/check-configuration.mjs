@@ -60,6 +60,12 @@ export function verifyWrangler(config, manifest, surface, root, configPath) {
   assert.equal(config.name, manifest.resources.worker);
   assert.equal(config.compatibility_date, manifest.compatibilityDate);
   assert.deepEqual(config.compatibility_flags, ["nodejs_compat"]);
+  // Decision: requests run beside the database, in the cloud region of its Neon region, not beside
+  // the caller. An authenticated request makes many database round trips in sequence: on staging
+  // they took 2.3 to 2.8 s from PDX, beside the database, and 8.7 to 10.5 s from IAD.
+  assert.deepEqual(config.placement, {
+    region: manifest.resources.database.region.replace("-", ":"),
+  });
   const pairs = (items, key) => {
     assert.equal(new Set(items.map((item) => item[key])).size, items.length, "duplicate binding");
     return Object.fromEntries(items.map((item) => [item[key], item.class_name]));

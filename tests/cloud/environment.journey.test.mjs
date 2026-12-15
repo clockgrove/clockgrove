@@ -224,6 +224,31 @@ describe.runIf(!zeroResource(target))(`deployed ${target} runtime`, () => {
     }
   };
 
+  // The canonical database on the file's one connection, once its OpenTofu outputs are read: a
+  // scenario's HTTP steps do not wait for them.
+  const canonical = async (text) => (await database).sql(text);
+
+  // First, so its clock read and command run while the database's outputs are still read: it needs
+  // the database only once its message is consumed.
+  it.runIf(testOwner !== undefined)(
+    "a duplicate Queue delivery adds no effect, and the committed message is consumed",
+    async () => {
+      const owner = await asOwner(300);
+      const commandId = `queue-duplicate-${Date.now()}`;
+      await explained(owner, commandId, 240_000, () =>
+        duplicateQueueDelivery({
+          ...owner,
+          commandId,
+          deadlineMs: 120_000,
+          sql: canonical,
+          // One connection already: a transaction spans its calls.
+          session: (operation) => operation(canonical),
+        }),
+      );
+    },
+    240_000,
+  );
+
   it.runIf(testOwner !== undefined)(
     "a missed Queue delivery is reconciled by the operator's reconcile and leaves each effect exactly once",
     async () => {
@@ -234,33 +259,12 @@ describe.runIf(!zeroResource(target))(`deployed ${target} runtime`, () => {
           ...owner,
           commandId,
           deadlineMs: 120_000,
-          // The scenario reads the world's clock while the database's outputs are still read.
-          sql: async (text) => (await database).sql(text),
+          sql: canonical,
           reconcile: (messageId) => reconcilePublication(owner, messageId),
         }),
       );
     },
     300_000,
-  );
-
-  it.runIf(testOwner !== undefined)(
-    "a duplicate Queue delivery adds no effect, and the committed message is consumed",
-    async () => {
-      const owner = await asOwner(300);
-      const { sql } = await database;
-      const commandId = `queue-duplicate-${Date.now()}`;
-      await explained(owner, commandId, 240_000, () =>
-        duplicateQueueDelivery({
-          ...owner,
-          commandId,
-          deadlineMs: 120_000,
-          sql,
-          // One connection already: a transaction spans its calls.
-          session: (operation) => operation(sql),
-        }),
-      );
-    },
-    240_000,
   );
 
   it.runIf(testOwner !== undefined)(
