@@ -887,6 +887,51 @@ describe("authenticated native physical owner", () => {
   );
 
   it.skipIf(!isNativeWorldOwnerChild())(
+    "claims over a local owner generation its recreated database never reached, and a newer claim still fences it",
+    async () => {
+      await withNativeWorldOwner(async (owner) => {
+        const { world, sql } = owner;
+        const generation = () =>
+          sql("SELECT clock_owner_generation::text FROM clockgrove.partition_states");
+        const start = kernelModel(world).state.simulationTime;
+        const advance = async (id: string, minutes: bigint) =>
+          (await owner.submit(advanceCommand(world, id, start + minutes * 60_000n, null))).status;
+        // The journey above leaves this world's database fenced and corrupt; start from provisioning.
+        await owner.reset();
+        // Two incarnations on the same local storage leave it holding generation 2.
+        expect(await advance("generation-first", 1n)).toBe(200);
+        await owner.replace();
+        expect(await advance("generation-second", 2n)).toBe(200);
+        expect(await generation()).toBe("2");
+        // The database is recreated under the runtime's storage: its partition restarts at 0.
+        await owner.stop();
+        await sql(
+          "UPDATE clockgrove.partition_states SET clock_owner_generation = 0, clock_owner_id = NULL",
+        );
+        await owner.start();
+        expect(await advance("generation-recreated", 3n)).toBe(200);
+        expect(await generation()).toBe("1");
+        // A newer incarnation's claim fences the live one; the next incarnation claims after it.
+        await sql(
+          "UPDATE clockgrove.partition_states SET clock_owner_generation = 2, clock_owner_id = 'cloudflare:newer'",
+        );
+        expect(
+          await owner.submit(
+            advanceCommand(world, "generation-fenced", start + 4n * 60_000n, null),
+          ),
+        ).toEqual({
+          status: 409,
+          body: { error: "world_command_conflict", kind: "owner-generation" },
+        });
+        expect(await commandCounts(sql, "generation-fenced")).toBe("0|0|0");
+        expect(await advance("generation-after-fence", 4n)).toBe(200);
+        expect(await generation()).toBe("3");
+      });
+    },
+    60_000,
+  );
+
+  it.skipIf(!isNativeWorldOwnerChild())(
     "settles native connections when the journey callback fails",
     async () => {
       const failure = new Error("deliberate owner journey failure");

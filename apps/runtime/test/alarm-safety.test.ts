@@ -493,6 +493,8 @@ it.each(["activation", "cleanup"] as const)(
       if (key === "clock-alarm-generation" && typeof value === "bigint") currentGeneration = value;
     });
     clock.claim.mockResolvedValueOnce(1n).mockResolvedValueOnce(2n);
+    // PostgreSQL holds the latest claim: 1 once this owner claimed, 2 once the replacement did.
+    clock.observe.mockImplementation(async () => BigInt(clock.claim.mock.calls.length));
     const cleanupEntered = Promise.withResolvers<void>();
     const finishCleanup = Promise.withResolvers<void>();
     if (phase === "cleanup")
@@ -517,7 +519,7 @@ it.each(["activation", "cleanup"] as const)(
     expect(currentGeneration).toBe(2n);
     expect(clock.claim.mock.calls).toEqual([
       [scope, "cloudflare:123e4567-e89b-42d3-a456-426614174000", 0n],
-      [scope, "cloudflare:123e4567-e89b-42d3-a456-426614174001", 0n],
+      [scope, "cloudflare:123e4567-e89b-42d3-a456-426614174001", 1n],
     ]);
     expect(clock.plan.mock.calls.map((call) => call[2])).toEqual(
       phase === "activation" ? [1n, 2n] : [1n, 1n, 2n],
