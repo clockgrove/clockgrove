@@ -510,7 +510,8 @@ anything else is an error code. Routes under `/v1/runtime/`:
 
 - `talk` (`sessionId`, `messageId`, `text`): a talk receipt, or with
   `accept: application/x-ndjson` a stream of `delta`, `tool`, `receipt` and `refused` lines. A
-  self-harm message carries a [crisis referral](conversations.md#crisis-referral).
+  self-harm message carries a [crisis referral](conversations.md#crisis-referral); sessions and
+  actor replies carry the [AI disclosure](conversations.md#ai-disclosure).
 - `turns/status`, `turns/cancel` (`sessionId`, `messageId`): the turn's durable status.
 - `conversations/list` (`actorId`): the caller's sessions with the actor.
 - `conversations/create` (`actorId`, `title?`): a new session.
