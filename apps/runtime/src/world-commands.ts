@@ -1867,7 +1867,7 @@ export type WorldCommandRpcFailure =
   | Readonly<{ code: "stored_rejection"; value: unknown }>
   | Readonly<{ code: "owner_unavailable" }>
   | Readonly<{ code: OwnerMailboxRefusal; retryAfterSeconds: number }>
-  | Readonly<{ code: "world_command_failed"; failureClass?: RuntimeFailureClass }>;
+  | Readonly<{ code: "world_command_failed" } & Partial<RuntimeFailureDetail>>;
 
 /**
  * The owner could not be reached or failed in transport. The commit outcome is unknown: the caller
@@ -1893,15 +1893,60 @@ export type WorldCommandRpcReply<T> =
   | Readonly<{ ok: false; failure: WorldCommandRpcFailure }>;
 
 /**
+ * A server failure's fixed-vocabulary detail, as its log record carries it: the class, a PostgreSQL
+ * error's SQLSTATE, and the error's class name when it is one of `REPORTABLE_ERROR_NAMES`. Never a
+ * message, stack, SQL, identifier or anything from input or configuration.
+ */
+export interface RuntimeFailureDetail {
+  readonly failureClass: RuntimeFailureClass;
+  readonly sqlState?: string;
+  readonly errorName?: string;
+}
+
+/** The platform's own error class names; any other name (a project's, a library's) is withheld. */
+const REPORTABLE_ERROR_NAMES: ReadonlySet<string> = new Set([
+  "Error",
+  "TypeError",
+  "RangeError",
+  "ReferenceError",
+  "SyntaxError",
+  "AggregateError",
+  "EvalError",
+  "URIError",
+  "AbortError",
+  "TimeoutError",
+]);
+
+/**
  * An owner's server failure relayed through RPC. The owner that caught the cause logged it, so a
  * relay answers `world_command_failed` without logging again: one failure, one record. Only the
- * cause's class crosses, for the Worker's answered record.
+ * cause's fixed-vocabulary detail crosses, for the Worker's answered record and operator body.
  */
 export class WorldOwnerFailedError extends Error {
-  constructor(readonly failureClass: RuntimeFailureClass = "internal") {
+  readonly failureClass: RuntimeFailureClass;
+  constructor(readonly detail: RuntimeFailureDetail = { failureClass: "internal" }) {
     super("world owner failed");
     this.name = "WorldOwnerFailedError";
+    this.failureClass = detail.failureClass;
   }
+}
+
+/**
+ * A server failure's detail. A SQLSTATE comes only from an error the PostgreSQL server sent (it
+ * carries a severity; a socket error's code has the same shape and is not one).
+ */
+export function runtimeFailureDetail(error: unknown): RuntimeFailureDetail {
+  if (error instanceof WorldOwnerFailedError) return error.detail;
+  const failureClass = runtimeFailureClass(error) ?? "internal";
+  if (!(error instanceof Error)) return { failureClass };
+  const { code, severity } = error as { code?: unknown; severity?: unknown };
+  return {
+    failureClass,
+    ...(typeof severity === "string" && typeof code === "string" && /^[0-9A-Z]{5}$/u.test(code)
+      ? { sqlState: code }
+      : {}),
+    ...(REPORTABLE_ERROR_NAMES.has(error.name) ? { errorName: error.name } : {}),
+  };
 }
 
 /**
@@ -1995,10 +2040,17 @@ export async function worldCommandRpc<T>(
         failure: { code: error.code, retryAfterSeconds: error.retryAfterSeconds },
       };
     // Anything else is a server failure. Its cause is logged here and stays inside the owner.
-    const failureClass = runtimeFailureClass(error) ?? "internal";
+    const detail = runtimeFailureDetail(error);
     if (!(error instanceof WorldOwnerFailedError))
-      logger.log(runtimeLogRecord("error", "world_owner_failed", { ...ids, failureClass }, error));
-    return { ok: false, failure: { code: "world_command_failed", failureClass } };
+      logger.log(
+        runtimeLogRecord(
+          "error",
+          "world_owner_failed",
+          { ...ids, failureClass: detail.failureClass },
+          error,
+        ),
+      );
+    return { ok: false, failure: { code: "world_command_failed", ...detail } };
   }
 }
 
@@ -2037,7 +2089,11 @@ export function unwrapWorldCommandRpc<T>(reply: WorldCommandRpcReply<T>): T {
       case "owner_mailbox_timeout":
         throw new OwnerMailboxError(failure.code, failure.retryAfterSeconds);
       case "world_command_failed":
-        throw new WorldOwnerFailedError(failure.failureClass);
+        throw new WorldOwnerFailedError({
+          failureClass: failure.failureClass ?? "internal",
+          ...(failure.sqlState === undefined ? {} : { sqlState: failure.sqlState }),
+          ...(failure.errorName === undefined ? {} : { errorName: failure.errorName }),
+        });
     }
     throw new Error("unrecognized world owner reply");
   } finally {
