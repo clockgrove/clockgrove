@@ -13,9 +13,10 @@ import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { Worker } from "node:worker_threads";
 import { maskedOutput } from "./check-secrets.mjs";
 import { assertProvisionableWorld, runDeployment } from "./ci/deploy.mjs";
-import { digest, fileInventory, root } from "./ci/evidence.mjs";
+import { root } from "./ci/evidence.mjs";
 import { withEnvironmentPlans } from "./infra-plan.mjs";
 import { readWorld, readWorldEnvironment } from "./world/repository.mjs";
 
@@ -34,6 +35,26 @@ function parse(args) {
   return options;
 }
 
+// The build's digest, as the candidate's evidence computes it, in its own thread: the inventory's
+// secret scan holds its thread for seconds (one parse of the bundled Worker), which on the main
+// thread held the concurrent plan's next OpenTofu command until it ended.
+function inventoryDigest(directory) {
+  const worker = new Worker(
+    `const { parentPort, workerData } = require("node:worker_threads");
+    import(workerData.evidence).then(async ({ digest, fileInventory }) =>
+      parentPort.postMessage(digest(JSON.stringify(await fileInventory(workerData.directory)))));`,
+    {
+      eval: true,
+      workerData: { directory, evidence: new URL("./ci/evidence.mjs", import.meta.url).href },
+    },
+  );
+  return new Promise((resolve, reject) => {
+    worker.once("message", resolve);
+    worker.once("error", reject);
+    worker.once("exit", (code) => reject(new Error(`candidate build inventory exited (${code})`)));
+  });
+}
+
 async function buildDigest() {
   const temporary = await mkdtemp(path.join(os.tmpdir(), "clockgrove-world-build-"));
   try {
@@ -44,7 +65,7 @@ async function buildDigest() {
     });
     const [status] = await once(child, "exit");
     if (status !== 0) throw new Error(`candidate build failed (${status})`);
-    return digest(JSON.stringify(await fileInventory(temporary)));
+    return await inventoryDigest(temporary);
   } finally {
     await rm(temporary, { recursive: true, force: true });
   }
