@@ -1023,6 +1023,12 @@
     "claim": "Changes the viewed space and follows a selected actor with one of five dispositions, without changing any world fact",
     "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
   },
+  "test/hosted-mcp.journey.postgres.test.ts": {
+    "tier": 1,
+    "seconds": 9,
+    "claim": "The Wave 5 MCP qualifier records a successful read and completed research without certifying local egress.",
+    "reason": "A real-stack journey through the local Worker, queue, MCP fixture and PostgreSQL."
+  },
   "test/wave5-hosted.journey.postgres.test.ts": {
     "tier": 1,
     "seconds": 9,

@@ -1,0 +1,230 @@
+import assert from "node:assert/strict";
+import { mkdir, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { parseArgs } from "node:util";
+import { readWorld, readWorldEnvironment } from "../world/repository.mjs";
+import { root } from "./evidence.mjs";
+
+const fixture = path.join(root, "worlds/fixture");
+// Match the Wave 5 finish probe and leave time for cleanup before the owner token expires.
+const sessionMs = 5 * 60_000;
+const actorId = "beacon.master";
+const configurationId = "wave5-mcp";
+let stage = "setup";
+
+async function research(post, scope, capability) {
+  const action = (route, fields) => post(route, { version: 1, ...scope, ...fields });
+  const activation = (route, fields) =>
+    post(`activations/${route}`, { version: 1, scope, actorId, ...fields });
+  const { sessionId } = await action("conversations/create", { actorId });
+  const { policy } = await activation("inspect");
+  // As in reference/local-scenarios/research.json, member Talk lacks the tool grant.
+  // One explicit wake carries the installing owner's authority. No recurring alarm.
+  const configuration = {
+    id: configurationId,
+    sessionId,
+    kind: "heartbeat",
+    nextWakeAt: null,
+    intervalMs: null,
+    input: `fixture:use ${capability} {"query":"cedar"}`,
+    priority: 1,
+    enabled: true,
+    compiledRoutine: "escalate",
+  };
+  try {
+    await activation("configure", { configuration, policy: { allowModel: true, modelBudget: 10 } });
+    const causalRoot = crypto.randomUUID();
+    const wake = await activation("wake", {
+      wake: {
+        configurationId,
+        causalRoot,
+        reason: { kind: "heartbeat", heartbeatId: configurationId },
+        evidence: "wave5-mcp",
+      },
+    });
+    assert.equal(wake.causalRoot, causalRoot);
+    assert.equal(wake.input, configuration.input);
+    assert(["pending", "completed"].includes(wake.status));
+    const turn = { sessionId: wake.sessionId, messageId: wake.messageId };
+    stage = "turn";
+    // Match the scenario poll interval (local/scenario.ts) and research journey deadline.
+    const signal = AbortSignal.timeout(60_000);
+    while (true) {
+      const { phase } = await action("turns/status", turn);
+      if (phase === "completed") break;
+      assert(!["failed", "cancelled", "rejected", "abandoned"].includes(phase));
+      await delay(250, undefined, { signal });
+    }
+    stage = "recorded lookup";
+    const { runs } = await action("runs/inspect", turn);
+    const steps = runs
+      .filter(
+        (run) =>
+          run.sessionId === turn.sessionId &&
+          run.inputMessageId === turn.messageId &&
+          run.actorId === actorId,
+      )
+      .flatMap((run) => run.steps);
+    const calls = steps.filter((step) => step.kind === "tool_execution");
+    assert.equal(calls.length, 1);
+    const [call] = calls;
+    assert.equal(call.tool, capability);
+    assert.equal(call.status, "succeeded");
+    assert.equal(call.outcomeCode, "ok");
+    assert.equal(call.toolEvidence.status, "succeeded");
+    assert(call.toolEvidence.resultArtifactId);
+  } finally {
+    await activation("configure", {
+      configuration: { ...configuration, enabled: false },
+      policy: { allowModel: policy.allowModel, modelBudget: policy.modelBudget },
+    });
+    await action("conversations/delete", { sessionId });
+  }
+}
+
+async function probe({ origin, scope, token, url, hosted }) {
+  // Reserve the final minute of the Wave 5 owner session for cleanup.
+  const signal = AbortSignal.timeout(sessionMs - 60_000);
+  async function post(route, body) {
+    const response = await fetch(new URL(`/v1/runtime/${route}`, origin), {
+      method: "POST",
+      redirect: "error",
+      signal,
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    assert.equal(response.status, 200);
+    if (hosted && route === "mcp/list")
+      assert.equal(response.headers.get("X-Clockgrove-MCP-Strictly-Public"), "true");
+    return response.json();
+  }
+  const installationId = crypto.randomUUID();
+  const mcp = (route, fields) =>
+    post(`mcp/${route}`, {
+      ...scope,
+      commandId: crypto.randomUUID(),
+      installationId,
+      ...fields,
+    });
+  stage = "public routing";
+  await mcp("list");
+  // The same-zone fixture has its own Worker. Only a public fetch can reach its
+  // anonymous route through the guarded staging adapter, with no origin override.
+  await mcp("connect", { url });
+  try {
+    stage = "discovery";
+    const { installations } = await mcp("list");
+    const installed = installations.find((row) => row.installation_id === installationId);
+    assert.equal(installed.url, url);
+    assert.equal(installed.status, "active");
+    const { candidates, protocolVersion } = installed.snapshot;
+    assert.equal(protocolVersion, "2025-11-25");
+    assert.equal(candidates.length, 1);
+    const [tool] = candidates;
+    assert.equal(tool.kind, "tool");
+    assert.equal(tool.id, "lookup");
+    const pin = { candidateId: tool.id, schemaHash: tool.schemaHash, protocolVersion };
+    stage = "review and binding";
+    await mcp("review", { ...pin, effectClass: "read", enabled: true });
+    // The fixture research scenario's single-read allowance.
+    await mcp("bind", {
+      binding: {
+        ...pin,
+        installationId,
+        bindingId: configurationId,
+        scopeType: "actor",
+        scopeId: actorId,
+        effect: "allow",
+        enabled: true,
+        constraints: { callsPerTurn: 1, effectClasses: ["read"], budgetMicrousd: 250000 },
+      },
+    });
+    stage = "activation";
+    await research(
+      post,
+      scope,
+      `mcp:${installationId}:lookup:${protocolVersion}:${tool.schemaHash}`,
+    );
+  } finally {
+    await mcp("revoke");
+  }
+}
+
+async function local() {
+  const { runLocalWorld } = await import("../../apps/runtime/local/world.ts");
+  const ready = Promise.withResolvers();
+  const stop = Promise.withResolvers();
+  const running = runLocalWorld({ pack: fixture, port: 0, sessionMs }, ready.resolve, stop.promise);
+  try {
+    const world = await Promise.race([
+      ready.promise,
+      running.then(() => {
+        throw new Error("local world stopped");
+      }),
+    ]);
+    await probe({
+      origin: world.origin,
+      scope: world.scope,
+      token: world.owner.credential,
+      url: world.mcp.anonymous,
+      hosted: false,
+    });
+  } finally {
+    stop.resolve();
+    await running;
+  }
+}
+
+async function staging() {
+  assert.equal(path.resolve(process.env.CLOCKGROVE_CLOUD_WORLD), fixture);
+  const { mintTestOwnerToken } = await import("../../apps/runtime/local/hosted-fixture.ts");
+  const { worldScope } = await import("../../apps/runtime/local/world-pack.ts");
+  const world = await readWorld(fixture);
+  const { config } = await readWorldEnvironment(world, "staging");
+  assert.equal(config.domains.runtime, "staging.clockgrove.dev");
+  const { testOwner, trustedIssuers } = config.authentication;
+  const issuer = trustedIssuers.find((entry) => entry.issuer === testOwner.issuer);
+  const { token } = await mintTestOwnerToken(
+    issuer,
+    testOwner.subject,
+    process.env.TRUSTED_ISSUER_KEYS,
+    sessionMs / 1000,
+  );
+  await probe({
+    origin: `https://${config.domains.runtime}`,
+    scope: await worldScope(world.directory),
+    token,
+    url: "https://mcp-staging.clockgrove.dev/anonymous",
+    hosted: true,
+  });
+}
+
+try {
+  const {
+    values: { out },
+  } = parseArgs({ options: { out: { type: "string" } } });
+  assert(out);
+  const target = process.env.CLOCKGROVE_CLOUD_ENVIRONMENT;
+  assert(target === undefined || target === "staging");
+  await import("../../packages/simulator/cli/typescript-hooks.mjs");
+  if (target === undefined) await local();
+  else await staging();
+  stage = "receipt";
+  const boundary = target === undefined ? "hosted only" : "passed";
+  const receipt = {
+    environment: target ?? "local",
+    global_fetch_strictly_public: boundary,
+    noOwnZoneShortcuts: boundary,
+    lookup: "passed",
+    research: "passed",
+  };
+  await mkdir(out, { recursive: true });
+  await writeFile(path.join(out, "wave5-mcp.json"), `${JSON.stringify(receipt)}\n`, { flag: "wx" });
+  console.log(`Hosted MCP egress: ${boundary}`);
+  if (target === undefined) process.exitCode = 1;
+} catch {
+  // Never print runtime payloads or connection details.
+  console.error(`Wave 5 MCP qualification failed during ${stage}.`);
+  process.exitCode = 1;
+}
