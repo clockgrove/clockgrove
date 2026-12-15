@@ -73,12 +73,14 @@ export function verifyWrangler(config, manifest, surface, root, configPath) {
   );
   assert.equal(config.name, manifest.resources.worker);
   assert.equal(config.compatibility_date, manifest.compatibilityDate);
+  const fixtureStaging =
+    path.resolve(root, configPath) === path.join(root, "worlds/fixture/deploy/wrangler/staging.json");
+  if (fixtureStaging) assert.deepEqual(config.version_metadata, { binding: "QUALIFICATION_VERSION" });
   // The fixture requires this profile. A staged copy in another world can use the same
   // bindings without owning the fixture host, while ordinary worlds keep the base profile.
   const stagedMcp =
     manifest.environment === "staging" &&
-    (path.resolve(root, configPath) === path.join(root, "worlds/fixture/deploy/wrangler/staging.json") ||
-      config.compatibility_flags?.includes("global_fetch_strictly_public"));
+    (fixtureStaging || config.compatibility_flags?.includes("global_fetch_strictly_public"));
   assert.deepEqual(
     config.compatibility_flags,
     stagedMcp ? ["nodejs_compat", "global_fetch_strictly_public"] : ["nodejs_compat"],

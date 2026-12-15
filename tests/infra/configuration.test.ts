@@ -371,6 +371,11 @@ describe("infrastructure validator", () => {
     });
     expect(staged.migrations.at(-1)).toEqual({ tag: "v2", new_sqlite_classes: ["McpOperatorDO"] });
     expect(checkStaged).not.toThrow();
+    expect(staged.version_metadata).toEqual({ binding: "QUALIFICATION_VERSION" });
+    const metadata = staged.version_metadata;
+    delete staged.version_metadata;
+    expect(checkStaged).toThrow();
+    staged.version_metadata = metadata;
     const migration = staged.migrations.pop();
     expect(checkStaged).toThrow();
     staged.migrations.push(migration);
