@@ -4,18 +4,27 @@ import os from "node:os";
 import path from "node:path";
 import { restrictedRoleKeys } from "../database/deployment-roles.mjs";
 import { root } from "./evidence.mjs";
-import { stateStore } from "./state-store.mjs";
+import { scopeKeys, stateStore } from "./state-store.mjs";
 
 // The state backend's settings, read from the protected environment at job start: the bucket is
 // the environment variable INFRA_STATE_BUCKET, and its bucket-scoped R2 credentials are the
 // environment secrets INFRA_STATE_ACCESS_KEY_ID and INFRA_STATE_SECRET_ACCESS_KEY.
 export const stateSecrets = ["INFRA_STATE_ACCESS_KEY_ID", "INFRA_STATE_SECRET_ACCESS_KEY"];
 
+// A hosted deploy's scope: the (world, environment) pair that owns its state keys and resource names.
+export const deployScope = (world, environment) => ({ world: world.slug, environment });
+
+// The OpenTofu variables naming the scope, so derived names carry the pair's prefix.
+export const scopeVars = (scope) => [
+  `-var=environment=${scope.environment}`,
+  `-var=world=${scope.world}`,
+];
+
 // OpenTofu state in a Cloudflare R2 bucket through the S3-compatible backend, one object per
-// environment, locked with a conditional-write lock object. R2 encrypts objects at rest; state
+// (world, environment) pair, locked with a conditional-write lock object. R2 encrypts objects at rest; state
 // carries no OpenTofu encryption. Credentials stay out of the file: the backend reads them from
 // hostedTofuEnv.
-export function stateBackend(target, config, bucket) {
+export function stateBackend(scope, config, bucket) {
   assert(
     /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/u.test(bucket ?? ""),
     "INFRA_STATE_BUCKET must name an R2 bucket",
@@ -25,7 +34,7 @@ export function stateBackend(target, config, bucket) {
       backend: {
         s3: {
           bucket,
-          key: `${target}/terraform.tfstate`,
+          key: scopeKeys(scope).state,
           region: "auto",
           endpoints: {
             s3: `https://${config.safeIds.cloudflareAccountId}.r2.cloudflarestorage.com`,
@@ -45,9 +54,10 @@ export function stateBackend(target, config, bucket) {
 
 // A new temporary copy of infra/ wired to the environment's R2 state. Saved plans hold sensitive
 // values, so callers remove the whole directory when done. Returns it and its OpenTofu directory.
-export async function stateWorkspace(target, config, env) {
+export async function stateWorkspace(scope, config, env) {
   for (const name of stateSecrets) assert(env[name]?.trim(), `missing ${name}`);
-  const backend = stateBackend(target, config, env.INFRA_STATE_BUCKET);
+  const backend = stateBackend(scope, config, env.INFRA_STATE_BUCKET);
+  const target = scope.environment;
   const temporary = await mkdtemp(path.join(os.tmpdir(), `clockgrove-${target}-`));
   await cp(path.join(root, "infra"), path.join(temporary, "infra"), {
     recursive: true,
@@ -55,15 +65,21 @@ export async function stateWorkspace(target, config, env) {
       ![".terraform", "node_modules"].includes(path.basename(source)) &&
       !/\.tfstate|\.tfplan/u.test(source),
   });
+  // A hosted environment's configuration comes from its world; OpenTofu reads it beside local and ci.
+  if (!["local", "ci"].includes(target))
+    await writeFile(
+      path.join(temporary, `infra/environments/${target}.json`),
+      JSON.stringify(config),
+    );
   const work = path.join(temporary, "infra/opentofu");
   await writeFile(path.join(work, "backend.tf.json"), JSON.stringify(backend));
   return { temporary, work };
 }
 
 // A client for the environment's state bucket, with the same backend settings OpenTofu uses.
-export function stateStoreFor(target, config, env) {
+export function stateStoreFor(scope, config, env) {
   for (const name of stateSecrets) assert(env[name]?.trim(), `missing ${name}`);
-  return stateStore(stateBackend(target, config, env.INFRA_STATE_BUCKET).terraform.backend.s3, {
+  return stateStore(stateBackend(scope, config, env.INFRA_STATE_BUCKET).terraform.backend.s3, {
     accessKeyId: env.INFRA_STATE_ACCESS_KEY_ID,
     secretAccessKey: env.INFRA_STATE_SECRET_ACCESS_KEY,
   });
@@ -328,7 +344,7 @@ export async function assertNoUnrecordedDuplicates(config, env, inventory, targe
   assert(
     !first,
     first &&
-      `state does not record ${[first, ...rest].map(({ kind, name, ids }) => `the existing ${kind} ${name} (${ids.join(", ")})`).join(", ")}; a deploy would create a second copy. Restore the latest state backup (\`pnpm infra:state backups ${target}\`, then \`pnpm infra:state restore ${target} <key> --replace\`) or import the resources before deploying`,
+      `state does not record ${[first, ...rest].map(({ kind, name, ids }) => `the existing ${kind} ${name} (${ids.join(", ")})`).join(", ")}; a deploy would create a second copy. Restore the latest state backup (\`pnpm infra:state backups ${target} --world <dir>\`, then \`pnpm infra:state restore ${target} <key> --replace --world <dir>\`) or import the resources before deploying`,
   );
 }
 

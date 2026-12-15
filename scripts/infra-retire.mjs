@@ -1,5 +1,6 @@
-// `pnpm infra:retire <environment> <commit> [--delete]`: retires the deployment a hosted environment
-// got from <commit>, the runbook's "Moving a deployment to the Clockgrove names" steps 1 to 5
+// `pnpm infra:retire <environment> <commit> --world <dir> [--delete]`: retires the deployment a
+// world's hosted environment got from <commit>, a commit of the world's repository (for a world
+// inside the Clockgrove checkout, such as worlds/fixture, a Clockgrove commit), the runbook's "Moving a deployment to the Clockgrove names" steps 1 to 5
 // (docs/runbooks/infrastructure.md). Runs in the environment's GitHub job (.github/workflows/retire.yml)
 // with CLOUDFLARE_API_TOKEN, NEON_API_KEY, the INFRA_STATE_* settings, GITHUB_TOKEN and
 // GITHUB_REPOSITORY. Without --delete it is a dry run: it lists everything it would delete and
@@ -10,47 +11,94 @@
 //   2. records the newest state backup key;
 //   3. deletes the commit's Worker (Cloudflare's API) and any of its Workflows left;
 //   4. empties the commit's three buckets and applies a reviewed `tofu plan -destroy` made in a copy
-//      of the commit's infra/ with the `prevent_destroy` lines removed;
+//      of the commit's infra/, given the world's environment at that commit, with the
+//      `prevent_destroy` lines removed;
 //   5. checks that no name from the commit but the metrics dataset remains in Cloudflare or Neon.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { maskSecretValues, shownName } from "./check-secrets.mjs";
 import { tofuDiagnostics, tofuLimits } from "./ci/deploy.mjs";
-import { hostedTofuEnv, stateBackend, stateSecrets } from "./ci/deployment-authority.mjs";
+import {
+  deployScope,
+  hostedTofuEnv,
+  stateBackend,
+  stateSecrets,
+} from "./ci/deployment-authority.mjs";
 import { root } from "./ci/evidence.mjs";
 import { assertRoutingMetadata } from "./ci/routing-metadata.mjs";
-import { describeLock, isBackupKey, readLock, stateKeys, stateStore } from "./ci/state-store.mjs";
+import {
+  describeLock,
+  isBackupKey,
+  readLock,
+  scopeKeys,
+  shownKey,
+  stateStore,
+} from "./ci/state-store.mjs";
 import { ownedSubprocess } from "./lib/subprocess.mjs";
 import { withProviderIpc } from "./provider-ipc.mjs";
+import {
+  parseJsonFile,
+  readWorld,
+  readWorldEnvironment,
+  resourcePrefix,
+  worldEnvironments,
+  worldSlug,
+} from "./world/repository.mjs";
 
-const usage = "infra:retire <development|staging> <40-character commit> [--delete]";
-// The environments with OpenTofu state in R2, as for infra:state.
-const retirable = ["development", "staging"];
+const usage = "infra:retire <environment> <40-character commit> --world <dir> [--delete]";
 // Release runs in these states may still deploy (GitHub's run statuses that are not completed).
 const liveRunStatuses = ["queued", "waiting", "requested", "pending", "in_progress"];
 const requestTimeout = () => AbortSignal.timeout(30_000);
 
-// The commit's infra/ in a new temporary directory, from the repository's object store.
-function extractInfra(repository, commit, directory) {
-  const tar = execFileSync("git", ["-C", repository, "archive", "--format=tar", commit, "infra"], {
+// The paths at a commit of a repository, extracted into a new temporary directory from its object
+// store.
+function extract(repository, commit, paths, directory) {
+  const tar = execFileSync("git", ["-C", repository, "archive", "--format=tar", commit, ...paths], {
     maxBuffer: 64 * 1024 * 1024,
   });
   execFileSync("tar", ["-x", "-C", directory], { input: tar });
 }
 
+// The Clockgrove commit the world's commit pinned: its CLOCKGROVE_COMMIT then, or, for a world kept
+// in the Clockgrove checkout itself, the commit.
+function pinnedClockgrove(worldRepository, commit, prefix, inCheckout) {
+  let pin;
+  try {
+    pin = execFileSync(
+      "git",
+      ["-C", worldRepository, "show", `${commit}:${prefix}CLOCKGROVE_COMMIT`],
+      { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
+    ).replace(/\n$/u, "");
+  } catch {
+    assert(
+      inCheckout,
+      `commit ${commit} of the world's repository has no ${prefix}CLOCKGROVE_COMMIT`,
+    );
+    return commit;
+  }
+  assert(/^[0-9a-f]{40}$/u.test(pin), `commit ${commit} pins no 40-character Clockgrove commit`);
+  return pin;
+}
+
 // Every name the commit gave the environment: its manifest's resource names (but the metrics
 // dataset, which only ages out), its Worker and Workflow names, and the names main.tf builds from
 // the environment (the zone rulesets).
-export function commitNames(config, wrangler, mainTf, target) {
+// `scope` is the (world, environment) pair; the commit's main.tf names resources from its prefix.
+export function commitNames(config, wrangler, mainTf, scope) {
   const { analytics: _metrics, database, queues, buckets, ...single } = config.resources;
   const templated = [...mainTf.matchAll(/\bname\s*=\s*"([^"]*)"/gu)]
     .map(([, name]) => name)
-    .filter((name) => /\$\{var\.environment\}/u.test(name))
-    .map((name) => name.replaceAll(/\$\{var\.environment\}/gu, target))
+    .filter((name) => /\$\{(?:var\.environment|local\.prefix)\}/u.test(name))
+    .map((name) =>
+      name
+        .replaceAll("${local.prefix}", resourcePrefix(scope.world, scope.environment).slice(0, -1))
+        .replaceAll("${var.environment}", scope.environment),
+    )
     .filter((name) => !name.includes("${"));
   return [
     ...new Set([
@@ -65,6 +113,9 @@ export function commitNames(config, wrangler, mainTf, target) {
   ].sort();
 }
 
+// A name a message may print, or the withheld text (scripts/check-secrets.mjs).
+export { shownName };
+
 // The names a planned delete carries in its prior state: a resource's name, a queue's or a
 // bucket lifecycle's bucket name, a Worker route's script, an AI Gateway's id (its name).
 export function plannedNames({ type, change }) {
@@ -76,6 +127,28 @@ export function plannedNames({ type, change }) {
 
 // The Cloudflare API with the environment's token: one result, every page of a list, or a delete.
 // A refusal names the endpoint and Cloudflare's error codes, never the request.
+// The endpoint a refusal names: its fixed path words only. An account or zone ID, a resource name or
+// an R2 object key, which may hold anything, is printed as `…`.
+const endpointWords = new Set([
+  "consumers",
+  "objects",
+  "queues",
+  "r2",
+  "buckets",
+  "routes",
+  "scripts",
+  "workers",
+  "workflows",
+]);
+export const endpointKind = (suffix) =>
+  suffix
+    .split("?")[0]
+    .replace(/^(?:accounts|zones)\/[^/]+\//u, "")
+    .split("/")
+    .map((word) => (endpointWords.has(word) ? word : "…"))
+    .join("/")
+    .replace(/(?:\/…)+/gu, "/…");
+
 function cloudflareApi(token, request) {
   const base = "https://api.cloudflare.com/client/v4/";
   const call = async (suffix, method = "GET") => {
@@ -89,7 +162,7 @@ function cloudflareApi(token, request) {
     const codes = (body?.errors ?? []).map((error) => error.code).join(", ");
     assert(
       response.ok && body?.success,
-      `Cloudflare ${method} ${suffix.replace(/^(?:accounts|zones)\/[^/]+\//u, "").split("?")[0]} refused (HTTP ${response.status}${codes ? `, codes ${codes}` : ""})`,
+      `Cloudflare ${method} ${endpointKind(suffix)} refused (HTTP ${response.status}${codes ? `, codes ${codes}` : ""})`,
     );
     return body;
   };
@@ -165,7 +238,7 @@ async function remainingNames(names, project, config, env, cloudflare, request) 
     ["Worker route to", `${zone}/workers/routes`, "script"],
   ])
     for (const item of await cloudflare.list(suffix, options))
-      if (wanted.has(item[field])) found.push(`${kind} ${item[field]}`);
+      if (wanted.has(item[field])) found.push(`${kind} ${shownName(item[field])}`);
   const response = await request(
     `https://console.neon.tech/api/v2/projects?search=${encodeURIComponent(project)}&limit=400`,
     {
@@ -180,7 +253,8 @@ async function remainingNames(names, project, config, env, cloudflare, request) 
   const { projects } = await response.json();
   assert(Array.isArray(projects) && projects.length < 400, "Neon project listing incomplete");
   for (const { name, id } of projects)
-    if (name === project) found.push(`Neon project ${name} (${id})`);
+    if (name === project)
+      found.push(`Neon project ${shownName(name)} (${maskSecretValues(String(id))})`);
   return [...new Set(found)].sort();
 }
 
@@ -206,10 +280,13 @@ async function step(run, label, executable, args, options) {
   return result.stdout;
 }
 
-// Retires what `commit` deployed to `target`. Returns the report's lines; throws on a refusal.
-// `request` (fetch), `run` (a subprocess) and `repository` are replaced only by the test.
+// Retires what `commit` deployed to the world's `target`. Returns the report's lines; throws on a
+// refusal. `world` comes from readWorld; `request` (fetch), `run` (a subprocess) and `repository`
+// (the Clockgrove checkout) and `worldRepository` (the world's own repository) are replaced only by
+// the test.
 export async function retire(target, commit, options = {}) {
   const {
+    world,
     remove = false,
     env = process.env,
     request = fetch,
@@ -217,43 +294,113 @@ export async function retire(target, commit, options = {}) {
     repository = root,
     log = (line) => console.log(line),
   } = options;
-  const current = path.join(root, `infra/environments/${target}.json`);
+  const relative = world ? path.relative(root, world.directory) : "";
+  const inCheckout = !relative.startsWith("..") && !path.isAbsolute(relative);
+  assert(world, usage);
   assert(
-    retirable.includes(target) && existsSync(current),
-    `${usage}: ${target} is not a hosted environment with OpenTofu state in infra/environments/`,
+    (await worldEnvironments(world)).includes(target),
+    `${usage}: ${target} is not a hosted environment of ${world.id}`,
   );
   assert(/^[0-9a-f]{40}$/u.test(commit ?? ""), usage);
   for (const name of ["CLOUDFLARE_API_TOKEN", "NEON_API_KEY", ...stateSecrets])
     assert(env[name]?.trim(), `missing ${name}`);
-  const config = JSON.parse(await readFile(current, "utf8"));
+  const { config, files } = await readWorldEnvironment(world, target);
   assertRoutingMetadata(config, target);
+  // The world's place in its own repository, where the commit's files are read.
+  const prefix = execFileSync("git", ["-C", world.directory, "rev-parse", "--show-prefix"], {
+    encoding: "utf8",
+  }).trim();
+  const deploy = `${prefix}deploy`;
+  // The commit's deploy/ comes from the world's repository, and infra/ from the Clockgrove commit
+  // that commit pinned.
+  const worldRepository =
+    options.worldRepository ??
+    (inCheckout
+      ? repository
+      : execFileSync("git", ["-C", world.directory, "rev-parse", "--show-toplevel"], {
+          encoding: "utf8",
+        }).trim());
   const temporary = await mkdtemp(path.join(os.tmpdir(), `clockgrove-retire-${target}-`));
   try {
     try {
-      extractInfra(repository, commit, temporary);
+      extract(worldRepository, commit, [deploy, `${prefix}manifest.json`], temporary);
     } catch {
-      assert.fail(`commit ${commit} or its infra/ is not in this checkout`);
+      assert.fail(`commit ${commit} or its ${deploy}/ is not in the world's repository`);
+    }
+    const clockgrove = pinnedClockgrove(worldRepository, commit, prefix, inCheckout);
+    try {
+      extract(repository, clockgrove, ["infra"], temporary);
+    } catch {
+      assert.fail(`Clockgrove commit ${clockgrove} or its infra/ is not in this checkout`);
     }
     const infra = path.join(temporary, "infra");
     const read = async (file) => {
-      assert(existsSync(path.join(infra, file)), `commit ${commit} has no infra/${file}`);
-      return readFile(path.join(infra, file), "utf8");
+      assert(existsSync(path.join(temporary, file)), `commit ${commit} has no ${file}`);
+      return readFile(path.join(temporary, file), "utf8");
     };
-    const old = JSON.parse(await read(`environments/${target}.json`));
-    const wrangler = JSON.parse(await read(`wrangler/${target}.json`));
-    const mainTf = await read("opentofu/main.tf");
+    const oldConfig = await read(`${prefix}${files.config}`);
+    const old = parseJsonFile(oldConfig, `${commit}:${prefix}${files.config}`);
+    const wrangler = parseJsonFile(
+      await read(`${prefix}${files.wrangler}`),
+      `${commit}:${prefix}${files.wrangler}`,
+    );
+    const mainTf = await read("infra/opentofu/main.tf");
+    // The commit deployed this world: its manifest names the same world, so a repository that has
+    // since changed worlds retires nothing of the one it held before.
+    const oldManifest = parseJsonFile(
+      await read(`${prefix}manifest.json`),
+      `${commit}:${prefix}manifest.json`,
+    );
+    let oldSlug;
+    try {
+      oldSlug = worldSlug(oldManifest.id);
+    } catch {
+      oldSlug = undefined;
+    }
+    assert(
+      oldSlug === world.slug,
+      `commit ${commit} deploys another world than ${world.id}; refused`,
+    );
+    await mkdir(path.join(infra, "environments"), { recursive: true });
+    await writeFile(path.join(infra, `environments/${target}.json`), oldConfig);
     for (const id of ["cloudflareAccountId", "cloudflareZoneId"])
       assert.equal(
         old.safeIds?.[id],
         config.safeIds[id],
-        `commit ${commit} names a different Cloudflare ${id === "cloudflareAccountId" ? "account" : "zone"} for ${target} than infra/environments/${target}.json; refused`,
+        `commit ${commit} names a different Cloudflare ${id === "cloudflareAccountId" ? "account" : "zone"} for ${target} than ${files.config}; refused`,
       );
-    const buckets = Object.values(old.resources.buckets);
+    const buckets = Object.values(old.resources.buckets ?? {});
+    const scope = deployScope(world, target);
+    // Steps 3 and 4 delete the Worker (each Queue consumer is that Worker), its Workflows and the
+    // buckets outside OpenTofu, by the names the commit gives. Each must carry this pair's prefix,
+    // the one infra/environment-schema.ts enforces, or a commit could name another world's
+    // resource; every name is checked before the first request, the Worker first, and a refusal
+    // names the offending one unless it is not shaped as a resource name.
+    const pairPrefix = resourcePrefix(scope.world, scope.environment);
+    for (const name of [
+      wrangler.name,
+      old.resources.worker,
+      ...(wrangler.workflows ?? []).map((workflow) => workflow?.name),
+      ...buckets,
+    ])
+      assert(
+        typeof name === "string" && name.startsWith(pairPrefix) && name.length > pairPrefix.length,
+        `commit ${commit} names ${shownName(name)} outside this world's ${target} prefix ${pairPrefix}; refused`,
+      );
+    // The Worker the commit publishes is the one its environment declares.
+    assert(
+      wrangler.name === old.resources.worker,
+      `commit ${commit}'s ${files.wrangler} names another Worker than its ${files.config}; refused`,
+    );
+    assert(
+      buckets.length > 0,
+      `commit ${commit} names no bucket, so this pair's state cannot show it deployed them; refused`,
+    );
     assert(
       !buckets.includes(env.INFRA_STATE_BUCKET),
       "the OpenTofu state bucket is one of the environment's buckets; refused",
     );
-    const names = commitNames(old, wrangler, mainTf, target);
+    const names = commitNames(old, wrangler, mainTf, scope);
     // The names a destroy plan may delete: the commit's own names and those of the resources inside
     // its Neon project and zone (branch, database, roles, the runtime DNS record).
     const { database } = old.resources;
@@ -264,7 +411,7 @@ export async function retire(target, commit, options = {}) {
       ...Object.values(database.roles ?? {}),
       old.domains?.runtime,
     ]);
-    const backend = stateBackend(target, config, env.INFRA_STATE_BUCKET);
+    const backend = stateBackend(scope, config, env.INFRA_STATE_BUCKET);
     const store = stateStore(
       backend.terraform.backend.s3,
       {
@@ -282,60 +429,23 @@ export async function retire(target, commit, options = {}) {
       runs.length === 0,
       `a Guarded release run may deploy (${runs.join(", ")}); retire once it has finished`,
     );
-    const lock = await readLock(store, target);
-    assert(!lock, lock && `${describeLock(target, store, lock)}; nothing retired`);
+    const lock = await readLock(store, scope);
+    assert(!lock, lock && `${describeLock(scope, store, lock)}; nothing retired`);
 
     // Step 2: the newest state backup.
-    const backups = (await store.list(stateKeys(target).backups)).filter((key) =>
-      isBackupKey(target, key),
+    const backups = (await store.list(scopeKeys(scope).backups)).filter((key) =>
+      isBackupKey(scope, key),
     );
     const backup = backups.at(-1);
-    log(`newest state backup: ${backup ? `${store.bucket}/${backup}` : "none"}`);
+    log(`newest state backup: ${backup ? `${store.bucket}/${shownKey(scope, backup)}` : "none"}`);
     if (env.GITHUB_STEP_SUMMARY)
-      await writeFile(env.GITHUB_STEP_SUMMARY, `Newest state backup: \`${backup ?? "none"}\`\n`, {
-        flag: "a",
-      });
-
-    // What steps 3 and 4 delete.
-    const scripts = new Set((await cloudflare.list(`${account}/workers/scripts`)).map((s) => s.id));
-    const workerExists = scripts.has(wrangler.name);
-    // Cloudflare refuses to delete a Worker that still consumes a Queue (code 10064), so step 3
-    // first removes it from every Queue's consumers.
-    const consumers = workerExists
-      ? (await cloudflare.list(`${account}/queues`)).flatMap((queue) =>
-          (queue.consumers ?? [])
-            .filter(
-              (consumer) =>
-                (consumer.script ?? consumer.script_name ?? consumer.service) === wrangler.name,
-            )
-            .map((consumer) => ({
-              queue: queue.queue_name,
-              queueId: queue.queue_id,
-              consumerId: consumer.consumer_id,
-            })),
-        )
-      : [];
-    const workflowNames = new Set((wrangler.workflows ?? []).map(({ name }) => name));
-    const workflows = (await cloudflare.list(`${account}/workflows`))
-      .map(({ name }) => name)
-      .filter((name) => workflowNames.has(name));
-    const existingBuckets = new Set(
-      (await cloudflare.list(`${account}/r2/buckets`, { cursor: true })).map(({ name }) => name),
-    );
-    const objects = {};
-    for (const bucket of buckets.filter((name) => existingBuckets.has(name)))
-      objects[bucket] = (
-        await cloudflare.list(`${account}/r2/buckets/${bucket}/objects`, {
-          cursor: true,
-        })
-      ).map(({ key }) => key);
-    log(`Worker: ${workerExists ? wrangler.name : `${wrangler.name} (already gone)`}`);
-    for (const { queue } of consumers) log(`Queue consumer: ${queue} -> ${wrangler.name}`);
-    for (const name of workflows) log(`Workflow: ${name}`);
-    for (const [bucket, keys] of Object.entries(objects)) {
-      log(`bucket ${bucket}: ${keys.length} objects`);
-      for (const key of keys) log(`  object ${bucket}/${key}`);
-    }
+      await writeFile(
+        env.GITHUB_STEP_SUMMARY,
+        `Newest state backup: \`${backup ? shownKey(scope, backup) : "none"}\`\n`,
+        {
+          flag: "a",
+        },
+      );
 
     // The OpenTofu destroy, planned in the commit's own infra/ with its guards lifted only there.
     const work = path.join(infra, "opentofu");
@@ -354,6 +464,8 @@ export async function retire(target, commit, options = {}) {
         "-destroy",
         "-input=false",
         `-var=environment=${target}`,
+        // A commit's main.tf from before the (world, environment) prefix declares no world.
+        ...(/^variable "world"/mu.test(mainTf) ? [`-var=world=${scope.world}`] : []),
         "-var=activation_stage=routing",
         "-var=preserve_bindings=true",
         "-var=preserve_public_activation=true",
@@ -373,9 +485,73 @@ export async function retire(target, commit, options = {}) {
         const foreign = named.filter((name) => !ownNames.has(name));
         assert(
           foreign.length === 0,
-          `the destroy plan would delete ${change.address} named ${foreign.join(", ")}, which commit ${commit} did not deploy; the state holds another deployment; refused`,
+          `the destroy plan would delete ${change.address} named ${foreign.map(shownName).join(", ")}, which commit ${commit} did not deploy; the state holds another deployment; refused`,
         );
-        destroyed.push(`${change.address}${named.length ? ` (${named.join(", ")})` : ""}`);
+        destroyed.push(
+          `${change.address}${named.length ? ` (${named.map(shownName).join(", ")})` : ""}`,
+        );
+      }
+      // This pair's state holds the commit's deployment: the plan deletes each of its buckets. An
+      // empty or other state proves nothing of the Worker, Workflows and buckets deleted outside
+      // OpenTofu, so retirement stops before them.
+      // Only an R2 bucket's own delete counts: a lifecycle, queue or route of the same name does not.
+      const planned = new Set(
+        (proposed.resource_changes ?? [])
+          .filter(
+            (change) =>
+              change.type === "cloudflare_r2_bucket" && change.change.actions.includes("delete"),
+          )
+          .map((change) => change.change.before?.name),
+      );
+      const unowned = buckets.filter((bucket) => !planned.has(bucket));
+      assert(
+        unowned.length === 0,
+        `the state of ${scope.world}/${target} holds no bucket ${unowned.map(shownName).join(", ")} of commit ${commit}; it did not deploy this world's ${target}; refused`,
+      );
+      // Only now, with the state shown to hold the commit's deployment, are its resources read.
+      // What steps 3 and 4 delete.
+      const scripts = new Set(
+        (await cloudflare.list(`${account}/workers/scripts`)).map((s) => s.id),
+      );
+      const workerExists = scripts.has(wrangler.name);
+      // Cloudflare refuses to delete a Worker that still consumes a Queue (code 10064), so step 3
+      // first removes it from every Queue's consumers.
+      const consumers = workerExists
+        ? (await cloudflare.list(`${account}/queues`)).flatMap((queue) =>
+            (queue.consumers ?? [])
+              .filter(
+                (consumer) =>
+                  (consumer.script ?? consumer.script_name ?? consumer.service) === wrangler.name,
+              )
+              .map((consumer) => ({
+                queue: queue.queue_name,
+                queueId: queue.queue_id,
+                consumerId: consumer.consumer_id,
+              })),
+          )
+        : [];
+      const workflowNames = new Set((wrangler.workflows ?? []).map(({ name }) => name));
+      const workflows = (await cloudflare.list(`${account}/workflows`))
+        .map(({ name }) => name)
+        .filter((name) => workflowNames.has(name));
+      const existingBuckets = new Set(
+        (await cloudflare.list(`${account}/r2/buckets`, { cursor: true })).map(({ name }) => name),
+      );
+      const objects = {};
+      for (const bucket of buckets.filter((name) => existingBuckets.has(name)))
+        objects[bucket] = (
+          await cloudflare.list(`${account}/r2/buckets/${bucket}/objects`, {
+            cursor: true,
+          })
+        ).map(({ key }) => key);
+      const worker = shownName(wrangler.name);
+      log(`Worker: ${workerExists ? worker : `${worker} (already gone)`}`);
+      for (const { queue } of consumers) log(`Queue consumer: ${shownName(queue)} -> ${worker}`);
+      for (const name of workflows) log(`Workflow: ${shownName(name)}`);
+      for (const [bucket, keys] of Object.entries(objects)) {
+        log(`bucket ${shownName(bucket)}: ${keys.length} objects`);
+        // An object key is no resource name; only its secret-shaped spans are masked.
+        for (const key of keys) log(`  object ${shownName(bucket)}/${maskSecretValues(key)}`);
       }
       for (const address of destroyed) log(`OpenTofu destroys: ${address}`);
       if (!remove) {
@@ -386,7 +562,7 @@ export async function retire(target, commit, options = {}) {
       // Step 3: the Worker's Queue consumers, the Worker, then any of its Workflows Wrangler leaves.
       for (const { queue, queueId, consumerId } of consumers) {
         await cloudflare.delete(`${account}/queues/${queueId}/consumers/${consumerId}`);
-        log(`removed ${wrangler.name} from the consumers of Queue ${queue}`);
+        log(`removed ${worker} from the consumers of Queue ${shownName(queue)}`);
       }
       // Cloudflare's own delete, with the token the other steps use: `wrangler delete` asks
       // for more than the environment's token grants (code 10000) before it deletes anything.
@@ -394,12 +570,12 @@ export async function retire(target, commit, options = {}) {
         await cloudflare.delete(
           `${account}/workers/scripts/${encodeURIComponent(wrangler.name)}?force=true`,
         );
-        log(`deleted Worker ${wrangler.name}`);
+        log(`deleted Worker ${worker}`);
       }
       for (const { name } of await cloudflare.list(`${account}/workflows`))
         if (workflowNames.has(name)) {
           await cloudflare.delete(`${account}/workflows/${encodeURIComponent(name)}`);
-          log(`deleted Workflow ${name}`);
+          log(`deleted Workflow ${shownName(name)}`);
         }
 
       // Step 4: empty the buckets, then destroy exactly the reviewed plan.
@@ -416,7 +592,7 @@ export async function retire(target, commit, options = {}) {
           for (const key of keys) {
             assert(
               !deleted.has(key),
-              `R2 object ${bucket}/${key} is still listed after its delete`,
+              `R2 object ${shownName(bucket)}/${maskSecretValues(key)} is still listed after its delete`,
             );
             await cloudflare.delete(
               `${account}/r2/buckets/${bucket}/objects/${key.split("/").map(encodeURIComponent).join("/")}`,
@@ -424,7 +600,7 @@ export async function retire(target, commit, options = {}) {
             deleted.add(key);
           }
         }
-        log(`emptied bucket ${bucket} (${deleted.size} objects)`);
+        log(`emptied bucket ${shownName(bucket)} (${deleted.size} objects)`);
       }
       await tofu("OpenTofu destroy apply", ["apply", "-input=false", "-json", plan]);
     });
@@ -441,7 +617,7 @@ export async function retire(target, commit, options = {}) {
     );
     assert(left.length === 0, `still present after the retire: ${left.join(", ")}`);
     log(
-      `retired ${target} from ${commit}: no name from it remains but the metrics dataset ${old.resources.analytics}`,
+      `retired ${target} from ${commit}: no name from it remains but the metrics dataset ${shownName(old.resources.analytics)}`,
     );
   } finally {
     // Saved plans hold sensitive values.
@@ -450,10 +626,14 @@ export async function retire(target, commit, options = {}) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const [target, commit, flag, ...rest] = process.argv.slice(2);
+  const args = process.argv.slice(2);
   try {
+    const at = args.indexOf("--world");
+    assert(at >= 0 && args[at + 1], usage);
+    const [target, commit, flag, ...rest] = args.toSpliced(at, 2);
     assert(rest.length === 0 && (flag === undefined || flag === "--delete"), usage);
-    await retire(target, commit, { remove: flag === "--delete" });
+    const world = await readWorld(args[at + 1]);
+    await retire(target, commit, { world, remove: flag === "--delete" });
   } catch (error) {
     console.error(
       `infra:retire: ${error instanceof assert.AssertionError ? error.message.split("\n")[0] : error.message}`,

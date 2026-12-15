@@ -175,7 +175,7 @@ unreferenced artifacts. The guard refuses other ends.
 | --- | --- |
 | `deleted` | A deletion order names any request citing the same artifact. Requests of different principals share an artifact when their bytes and scope match, so one order moves every request citing it from `artifact_stored` to `available`, or `failed` (index `ingestion_requests_artifact`). An observation recorded before the order first settles its proposal outcome. |
 | `superseded` | `refresh: "supersede"`, and a newer request with the same principal, world, timeline, space, target spaces, world-target flag, class and `clientRequestKey` is `available` |
-| `retired` | `retention: "ephemeral"` and `available` for 30 days, the `retention.artifactDays` of `infra/environments/*.json`. A `durable` source is never retired. |
+| `retired` | `retention: "ephemeral"` and `available` for 30 days, the `retention.artifactDays` of the environment manifest. A `durable` source is never retired. |
 
 Settling never writes `failed`. When its retries run out the instance errors and the sweep restarts
 it.

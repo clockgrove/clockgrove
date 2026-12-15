@@ -1,7 +1,15 @@
 import { z } from "zod";
 import { assertNoSecretValues } from "../scripts/check-secrets.mjs";
+import {
+  resourcePrefix as worldResourcePrefix,
+  environmentName as worldEnvironmentName,
+} from "../scripts/world/repository.mjs";
 
-export const environments = ["local", "ci", "development", "staging"] as const;
+// `local` and `ci` are Clockgrove's no-account modes; any other name belongs to a world repository.
+const environmentName = z.union([
+  z.enum(["local", "ci"]),
+  z.string().regex(/^[a-z][a-z0-9-]{0,30}$/),
+]);
 const safe = z
   .string()
   .min(1)
@@ -13,12 +21,27 @@ const safe = z
       context.addIssue({ code: "custom", message: "secret-shaped value" });
     }
   });
-const name = safe.pipe(z.string().regex(/^[a-z][a-z0-9-]{1,62}$/));
+// Cloudflare's name limit for Workers and R2 buckets, held for every resource name. A name over it
+// is refused, never truncated.
+export const nameLimit = 63;
+const name = safe.pipe(
+  z
+    .string()
+    .regex(/^[a-z][a-z0-9-]+$/)
+    .refine((value) => value.length <= nameLimit, {
+      message: `longer than ${nameLimit} characters, Cloudflare's limit for Worker and R2 bucket names`,
+    }),
+);
+const reserved = ["local", "ci"];
+// Every name a deploy owns starts with the (world, environment) pair's prefix
+// (scripts/world/repository.mjs, resourcePrefix).
+export const resourcePrefix: (world: string | undefined, environment: string) => string = worldResourcePrefix;
+// The longest name OpenTofu derives from the prefix itself (infra/opentofu/main.tf).
+const derivedSuffixes = ["rate-limit", "waf"];
 const domain = safe.pipe(z.string().regex(/^(?:[a-z0-9-]+\.)+[a-z]{2,}$/));
 const queue = z.strictObject({ name, deadLetter: name });
-export const environmentSchema = z
-  .strictObject({
-    environment: z.enum(environments),
+const manifestShape = z.strictObject({
+    environment: environmentName,
     resources: z.strictObject({
       worker: name,
       queues: z.strictObject({
@@ -49,7 +72,7 @@ export const environmentSchema = z
       }),
     }),
     authentication: z.strictObject({
-      providerEnvironment: z.enum(environments),
+      providerEnvironment: environmentName,
       /** The token issuers the world trusts (issue 669); a shared key's value is a secret. */
       trustedIssuers: z.array(
         z.strictObject({
@@ -122,16 +145,38 @@ export const environmentSchema = z
       default: z.enum(["fixture", "interactive-standard"]),
       background: z.enum(["fixture", "background-standard"]),
     }),
-  })
-  .superRefine((manifest, context) => {
-    if (manifest.authentication.providerEnvironment !== manifest.environment)
-      context.addIssue({ code: "custom", message: "authentication environment mismatch" });
-    const testOwner = manifest.authentication.testOwner;
-    if (manifest.environment === "staging" && testOwner === undefined)
+  });
+const schemaFor = (world: string | undefined) =>
+  manifestShape.superRefine((manifest, context) => {
+    if (
+      world !== undefined &&
+      !reserved.includes(manifest.environment) &&
+      !worldEnvironmentName.test(manifest.environment)
+    )
       context.addIssue({
         code: "custom",
-        message: "staging declares a test owner of a shared-key test issuer",
+        message: `${manifest.environment} is no world environment name (${worldEnvironmentName})`,
       });
+    if (reserved.includes(manifest.environment) !== (world === undefined))
+      context.addIssue({
+        code: "custom",
+        message:
+          world === undefined
+            ? `${manifest.environment} is a world's environment; validate it with its world`
+            : `${manifest.environment} is Clockgrove's environment, not a world's`,
+      });
+    const prefix = resourcePrefix(world, manifest.environment);
+    for (const suffix of derivedSuffixes)
+      if (prefix.length + suffix.length > nameLimit)
+        context.addIssue({
+          code: "custom",
+          message: `${prefix}${suffix} is longer than ${nameLimit} characters, Cloudflare's limit for Worker and R2 bucket names; choose a shorter environment name`,
+        });
+    if (manifest.authentication.providerEnvironment !== manifest.environment)
+      context.addIssue({ code: "custom", message: "authentication environment mismatch" });
+    // A test owner is optional for every world; the fixture world's staging, Clockgrove's validation
+    // deployment, declares one (tests/infra/configuration.test.ts).
+    const testOwner = manifest.authentication.testOwner;
     if (
       testOwner !== undefined &&
       !manifest.authentication.trustedIssuers.some(
@@ -147,26 +192,29 @@ export const environmentSchema = z
       context.addIssue({ code: "custom", message: "queues must be distinct" });
     if (manifest.budgets.databaseMinCu > manifest.budgets.databaseMaxCu)
       context.addIssue({ code: "custom", message: "invalid database compute budget" });
-    const checkNames = (value: unknown): void => {
-      if (
-        typeof value === "string" &&
-        !value.startsWith(`clockgrove-${manifest.environment}-`) &&
-        value !== "aws-us-west-2" &&
-        !value.startsWith("clockgrove_")
-      )
+    // Every resource name, all but the database's fixed role names and its region, carries the
+    // pair's prefix.
+    const {
+      database: { roles: _roles, region: _region, ...database },
+      ...resources
+    } = manifest.resources;
+    const leaves = (value: unknown): unknown[] =>
+      typeof value === "object" && value !== null ? Object.values(value).flatMap(leaves) : [value];
+    for (const value of leaves({ ...resources, database }))
+      if (typeof value !== "string" || !value.startsWith(prefix))
         context.addIssue({
           code: "custom",
-          message: "resource must use canonical environment prefix",
+          message: `resource must use canonical environment prefix ${prefix}`,
         });
-      else if (typeof value === "object" && value !== null)
-        Object.values(value).forEach(checkNames);
-    };
-    checkNames(manifest.resources);
   });
-export type EnvironmentManifest = z.infer<typeof environmentSchema>;
+// Clockgrove's own no-account environments, `local` and `ci`.
+export const environmentSchema = schemaFor(undefined);
+// A world's environment; `world` is the world's slug (scripts/world/repository.mjs, worldSlug).
+export const worldEnvironmentSchema = (world: string) => schemaFor(world);
+export type EnvironmentManifest = z.infer<typeof manifestShape>;
 
 export const secretSchema = z.strictObject({
-  environment: z.enum(environments),
+  environment: environmentName,
   secrets: z
     .array(
       z.strictObject({

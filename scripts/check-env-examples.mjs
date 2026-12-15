@@ -15,7 +15,7 @@ const entry = /^([A-Z][A-Z0-9_]*)=(.*)$/u;
 
 const headers = {
   ".env.example": [
-    "# Operator and tooling secret names of the hosted environments (development, staging).",
+    "# Operator and tooling secret names of a world's hosted environments.",
     "# Names only: never write a value here. local and ci declare no secrets and need none of these.",
     "# Supply each from the operator's secret manager session, never from a committed file.",
     "# Worker secret bindings are in .dev.vars.example.",
@@ -24,7 +24,7 @@ const headers = {
     "# Worker secret bindings that runtimeBindingManifest declares (apps/runtime/src/cloudflare-entry.ts).",
     "# Names only: never write a value here. local and ci declare no secrets and need none of these.",
     "# Hosted environments receive them as Worker secrets set from the operator's secret manager",
-    "# session (for example wrangler secret put <NAME> --config infra/wrangler/<environment>.json),",
+    "# session (for example wrangler secret put <NAME> --config <world>/deploy/wrangler/<environment>.json),",
     "# never through a .dev.vars file: Wrangler reads infra/wrangler/.dev.vars only for local",
     "# wrangler dev and wrangler types. Never write a hosted value into a .dev.vars file.",
     "# Operator and tooling names are in .env.example.",

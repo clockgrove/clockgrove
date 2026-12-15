@@ -50,3 +50,10 @@ records the same firings.
 `long-runs/` holds the 30-day and one-year qualification scenarios: summarised recording, no
 goldens, not in the pack artifact. Only the qualification workflow runs them, through
 `pnpm run qualify:wave1:long-runs`.
+
+## Deploy inputs
+
+`deploy/` holds this world's `development` and `staging` environments, read by Clockgrove's deploy
+tooling as any world repository's are; pass `--world worlds/fixture`
+([infrastructure runbook](../../docs/runbooks/infrastructure.md)). Inside this checkout it is pinned
+to the checkout itself.
