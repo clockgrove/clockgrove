@@ -50,30 +50,19 @@ export class PostgreSqlManagementReaders
 
   /** Identity is the pair (issuer, subject); a padded or empty half refuses. */
   async resolveIdentity(issuer: string, subject: string) {
-    return (await this.resolveLink(issuer, subject))?.externalIdentityId;
-  }
-
-  /**
-   * The pair's live link with its live principal, in one read: the same row and checks that
-   * `resolvePrincipal` applies to the link's identity (`external_identity_id` is unique).
-   */
-  async resolveLink(issuer: string, subject: string) {
     if (!issuer || !subject || issuer.trim() !== issuer || subject.trim() !== subject)
       return undefined;
     return read(this.client, { "lookup.issuer": issuer, "lookup.subject": subject }, async () => {
       const row = await one(
         this.client,
-        `SELECT link.external_identity_id, link.principal_id FROM clockgrove_management.identity_links link
+        `SELECT link.external_identity_id FROM clockgrove_management.identity_links link
         JOIN clockgrove_management.principals principal USING(principal_id)
         WHERE link.issuer = $1 AND link.subject = $2 AND link.revoked_at IS NULL AND principal.revoked_at IS NULL`,
         [issuer, subject],
       );
       return row === undefined
         ? undefined
-        : {
-            externalIdentityId: decodeOpaqueId(row.external_identity_id, "ExternalIdentityId"),
-            principalId: decodeOpaqueId(row.principal_id, "PrincipalId"),
-          };
+        : decodeOpaqueId(row.external_identity_id, "ExternalIdentityId");
     });
   }
 
