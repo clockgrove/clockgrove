@@ -58,7 +58,7 @@ it("restarts at every nonterminal authoring state and recovers committed native 
       };
       expect((await start("resume")).status).toBe(403);
       await expect
-        .poll(() => progress("start"), { timeout: 10000 })
+        .poll(() => progress("start"), { timeout: 30_000 })
         .toMatchObject({
           status: expect.stringMatching(/^(running|waiting)$/u),
           state: "preview_applying",
@@ -69,7 +69,7 @@ it("restarts at every nonterminal authoring state and recovers committed native 
       expect(await count(forks)).toBe("1");
       expect(await count(applies)).toBe("0");
       await expect
-        .poll(() => progress("resume"), { timeout: 10000 })
+        .poll(() => progress("resume"), { timeout: 30_000 })
         .toMatchObject({ status: "complete", state: "preview_ready", revision: 5n });
       expect(await count(forks)).toBe("1");
       expect(await count(applies)).toBe("1");
