@@ -4,15 +4,15 @@ import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import test from "node:test";
 import Ajv from "ajv";
+import { onTestFinished, test } from "vitest";
 import schema from "../../schemas/wave8-evidence-manifest.schema.json" with { type: "json" };
 import { exitLines, writeWave8Manifest } from "../../scripts/ci/wave8-manifest.mjs";
 import declaration from "./wave8-entry.json" with { type: "json" };
 
-test("Wave 8 binds the frozen fixture evidence and separates failed local and pending hosted lines", async (t) => {
+test("Wave 8 binds the frozen fixture evidence and separates failed local and pending hosted lines", async () => {
   const out = await mkdtemp(path.join(tmpdir(), "wave8-"));
-  t.after(() => rm(out, { recursive: true, force: true }));
+  onTestFinished(() => rm(out, { recursive: true, force: true }));
   const root = path.resolve(import.meta.dirname, "../..");
   const commit = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
   const commands = Object.fromEntries(

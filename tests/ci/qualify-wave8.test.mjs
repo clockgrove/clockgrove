@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import { test } from "vitest";
 import pkg from "../../package.json" with { type: "json" };
 import { runProof, wave8Commands } from "../../scripts/ci/qualify-wave8.mjs";
 
