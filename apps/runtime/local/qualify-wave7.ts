@@ -11,13 +11,9 @@ import {
 } from "@clockgrove/contracts";
 import { Client } from "pg";
 import type { RuntimeStateView } from "../src/inspector.js";
-import {
-  FIXTURE_PACK,
-  mintTestOwnerToken,
-  TEST_OWNER_PRINCIPAL,
-  worldScope,
-} from "./hosted-fixture.js";
+import { mintTestOwnerToken, TEST_OWNER_PRINCIPAL } from "./hosted-fixture.js";
 import { type LocalWorldReady, runLocalWorld } from "./world.js";
+import { FIXTURE_PACK, worldScope } from "./world-pack.js";
 
 type Mode = "start" | "resume";
 type Target = Pick<LocalWorldReady, "origin" | "owner" | "scope"> & {

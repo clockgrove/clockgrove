@@ -70,7 +70,7 @@ import {
   teachingRewrites,
 } from "../local/showcase.js";
 import { HyperdrivePostgreSqlClient } from "../src/hyperdrive-postgres.js";
-import { seedProvisioningBirth as seedBirth } from "../src/workflows.js";
+import { seedProvisioningBirth as seedBirth } from "../src/provisioning-birth.js";
 import { adminSql } from "./admin-sql.js";
 import { nativeQualificationContext } from "./world-owner/native-qualification-context.js";
 

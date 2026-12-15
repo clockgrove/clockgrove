@@ -1,0 +1,109 @@
+// A world pack's source, built artifact, genesis birth and scope, from the pack toolchain alone (SDK,
+// simulator, kernel). `pnpm world:deploy` checks a pack can be provisioned through this module
+// before any build, without loading the runtime's provisioning, persistence or Workflows; local
+// worlds and a hosted environment's provisioning (./hosted-fixture.ts) read their packs through it.
+import { realpath } from "node:fs/promises";
+import path from "node:path";
+import { initializeNamedRandomStreams, sha256Hex } from "@clockgrove/kernel";
+import { createSimulatorPackPorts, previewSeedProjection } from "@clockgrove/simulator";
+import { buildWorldPack } from "@clockgrove/world-pack-sdk";
+import { readPackDirectory, sdkSource } from "../../../packages/simulator/cli/pack-source.js";
+import { seedProvisioningBirth } from "../src/provisioning-birth.js";
+import { rewriteFixture, showcaseVariant } from "./showcase.js";
+
+/** The fixture world's pack. */
+export const FIXTURE_PACK = path.resolve(import.meta.dirname, "../../../worlds/fixture/reference");
+
+/**
+ * A refusal the world helpers raise themselves (here and in ./hosted-fixture.ts); its message names
+ * the cause and holds no secret, so the deploy prints it.
+ */
+export class WorldRefusal extends Error {
+  override readonly name = "WorldRefusal";
+}
+
+const hashPorts = { sha256: async (bytes: Uint8Array) => sha256Hex(bytes) };
+
+interface PackSource {
+  readonly manifest: Record<string, unknown>;
+  readonly resources: Readonly<Record<string, Uint8Array>>;
+  readonly dependencyArtifacts: readonly unknown[];
+}
+
+interface RandomStreamDeclaration {
+  readonly name: string;
+  readonly seed: string;
+  readonly state: readonly number[];
+  readonly draws: number;
+}
+
+export async function isReferenceShowcase(pack: string, scenario?: string): Promise<boolean> {
+  return scenario === "showcase" && (await realpath(pack)) === (await realpath(FIXTURE_PACK));
+}
+
+/**
+ * The pack's source, with every declared random stream reseeded from `seed` (the kernel's
+ * installation seeding) and the seed projection hash that seeding gives, when a seed is given.
+ */
+export async function localWorldSource(
+  pack: string,
+  seed?: string,
+  scenario?: string,
+): Promise<PackSource> {
+  const original = sdkSource(await readPackDirectory(pack));
+  const source: PackSource = (await isReferenceShowcase(pack, scenario))
+    ? rewriteFixture(original, showcaseVariant)
+    : (original as PackSource);
+  if (seed === undefined) return source;
+  if (seed.length === 0) throw new WorldRefusal("--seed must not be empty");
+  const streams = (source.manifest.randomStreams ?? []) as readonly RandomStreamDeclaration[];
+  const seeded = initializeNamedRandomStreams(
+    { version: 1, seed },
+    streams.map((stream) => stream.name),
+  );
+  const manifest = {
+    ...source.manifest,
+    randomStreams: streams.map((stream) => ({
+      ...stream,
+      seed,
+      state: (seeded[stream.name]?.state ?? []).map(Number),
+      draws: 0,
+    })),
+  };
+  const preview = await previewSeedProjection({ ...source, manifest }, hashPorts);
+  if (!preview.ok) throw new WorldRefusal(`the pack cannot be seeded: ${preview.error.code}`);
+  return { ...source, manifest: { ...manifest, expectedSeedProjectionHash: preview.value.actual } };
+}
+
+/** The world a pack source seeds: its built artifact and genesis birth. */
+export async function localWorldBirth(source: PackSource) {
+  const built = await buildWorldPack(source, createSimulatorPackPorts(hashPorts));
+  if (!built.ok) throw new WorldRefusal(`the pack does not build: ${built.error.code}`);
+  const { artifact } = built.value;
+  const seeded = await seedProvisioningBirth(artifact, source);
+  if (!seeded.ok) throw new WorldRefusal(`the pack cannot be seeded: ${seeded.refusal.code}`);
+  return { artifact, birth: seeded.birth };
+}
+
+/** The pack's source, artifact and birth, refused when it declares no space. */
+export async function packWorld(pack: string) {
+  const source = await localWorldSource(pack);
+  const { artifact, birth } = await localWorldBirth(source);
+  const firstSpace = birth.spaces[0]?.spaceId;
+  if (firstSpace === undefined) throw new WorldRefusal("the pack declares no space");
+  return { source, artifact, birth, firstSpace };
+}
+
+/** The scope of the world `pack` seeds, at its first space. */
+export async function worldScope(pack: string): Promise<{
+  readonly tenantId: string;
+  readonly worldId: string;
+  readonly timelineId: string;
+  readonly spaceId: string;
+}> {
+  const { birth, firstSpace } = await packWorld(pack);
+  const { tenantId, worldId, timelineId } = birth.world;
+  return { tenantId, worldId, timelineId, spaceId: firstSpace };
+}
+
+export const fixtureWorldScope = () => worldScope(FIXTURE_PACK);

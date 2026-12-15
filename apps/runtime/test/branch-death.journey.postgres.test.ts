@@ -22,8 +22,8 @@ import { expect, it } from "vitest";
 import { applyMigrations, withDisposableDatabase } from "../../../scripts/database/lib.mjs";
 import { rewriteFixture } from "../local/showcase.js";
 import { perceptionReplayPorts } from "../src/perceptions.js";
+import { seedProvisioningBirth } from "../src/provisioning-birth.js";
 import { recordCommittedRuleFirings as recordRules } from "../src/rule-firings.js";
-import { seedProvisioningBirth } from "../src/workflows.js";
 import { trustedTestContext } from "./trusted-context.js";
 import {
   advanceCommand as advance,

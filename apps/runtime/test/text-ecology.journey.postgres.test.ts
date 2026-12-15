@@ -11,8 +11,9 @@ import {
 import { runTextClient } from "../../../packages/client/text/text-client.js";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import * as database from "../../../scripts/database/lib.mjs";
-import { FIXTURE_PACK, literal } from "../local/hosted-fixture.js";
+import { literal } from "../local/hosted-fixture.js";
 import { type LocalWorldReady, runLocalWorld } from "../local/world.js";
+import { FIXTURE_PACK } from "../local/world-pack.js";
 
 it("reads public Ecology against dev:world and refuses foreign scopes without ending text input", async () => {
   let fixture: { tools: { psql: string }; environment: Record<string, string> } | undefined;

@@ -13,9 +13,8 @@ export async function stagingRuntime(pathname, candidate) {
   const { trustedIssuers, testOwner } = config.authentication;
   const issuer = trustedIssuers.find((entry) => entry.issuer === testOwner.issuer);
   await import("../../packages/simulator/cli/typescript-hooks.mjs");
-  const { mintTestOwnerToken, worldScope } = await import(
-    "../../apps/runtime/local/hosted-fixture.ts"
-  );
+  const { mintTestOwnerToken } = await import("../../apps/runtime/local/hosted-fixture.ts");
+  const { worldScope } = await import("../../apps/runtime/local/world-pack.ts");
   const scope = await worldScope(directory);
   const origin = `https://${config.domains.runtime}`;
   const url = new URL(pathname, origin);

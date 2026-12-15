@@ -239,6 +239,7 @@ import {
 import * as owners from "./owners.js";
 import { POLICY_SHADOW_MODEL, policyShadowDecider, shadowPolicyWake } from "./policy-shadow.js";
 import { evaluatePolicyWake } from "./policy-wakes.js";
+import { seedProvisioningBirth } from "./provisioning-birth.js";
 import type { RouteCheckpoint } from "./qualification.js";
 import { runtimeRouteName } from "./routing.js";
 import type { RulePassState, RulePassTarget } from "./rule-firings.js";
@@ -4085,7 +4086,7 @@ abstract class BirthWorkflowAdapter extends WorkflowEntrypoint<
             store: this.createProvisioningStore(client, envelope),
             genesis: {
               seed: ({ artifact, source }) =>
-                workflows.seedProvisioningBirth(artifact, source, this.packLimits()),
+                seedProvisioningBirth(artifact, source, this.packLimits()),
             },
             decodeResource,
           },

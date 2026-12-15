@@ -14,15 +14,14 @@ import { expect, test } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import { applyMigrations, psqlQuery, withDisposableDatabase } from "../../../scripts/database/lib.mjs";
 import {
-  localWorldBirth,
   localWorldPrincipalRows,
-  localWorldSource,
   OWNER_CEILING,
   OWNER_GRANTS,
   principalRows,
   provisionHostedWorld,
   TEST_OWNER_PRINCIPAL,
 } from "../local/hosted-fixture.js";
+import { localWorldBirth, localWorldSource } from "../local/world-pack.js";
 import { testPlayerCaller } from "./trusted-context.js";
 import { type DatabaseFixture, truthOf, withClient } from "./world-fixture.js";
 

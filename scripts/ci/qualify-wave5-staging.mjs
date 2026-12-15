@@ -205,7 +205,10 @@ async function main([phase, ...args]) {
   assert(env === undefined || env === "staging");
   await import("../../packages/simulator/cli/typescript-hooks.mjs");
   const { probeWave5 } = await import("../../apps/runtime/local/wave5.ts");
-  const hostedFixture = await import("../../apps/runtime/local/hosted-fixture.ts");
+  const hostedFixture = {
+    ...(await import("../../apps/runtime/local/hosted-fixture.ts")),
+    ...(await import("../../apps/runtime/local/world-pack.ts")),
+  };
   const evidence =
     env === undefined
       ? await local(phase, probeWave5)

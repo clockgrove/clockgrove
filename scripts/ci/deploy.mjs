@@ -608,7 +608,8 @@ export function worldFailureReason(error) {
 export async function assertProvisionableWorld(directory) {
   try {
     await import("../../packages/simulator/cli/typescript-hooks.mjs");
-    const { worldScope } = await import("../../apps/runtime/local/hosted-fixture.ts");
+    // The pack toolchain alone: the runtime's provisioning and Workflows load only to provision.
+    const { worldScope } = await import("../../apps/runtime/local/world-pack.ts");
     await worldScope(directory);
   } catch (error) {
     throw new assert.AssertionError({

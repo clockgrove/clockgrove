@@ -23,11 +23,8 @@ import { applyMigrations, psqlQuery, withDisposableDatabase } from "../../../scr
 import { ownedSubprocess } from "../../../scripts/lib/subprocess.mjs";
 import { HyperdrivePostgreSqlClient } from "../src/hyperdrive-postgres.js";
 import {
-  isReferenceShowcase,
   literal,
-  localWorldBirth,
   localWorldPrincipalRows,
-  localWorldSource,
   OWNER_CEILING,
   OWNER_GRANTS,
   principalRows,
@@ -36,6 +33,7 @@ import {
 import { mcpFixtureEndpoints } from "./mcp-fixture.js";
 import { readScenario, runScenario } from "./scenario.js";
 import { createTestIssuer } from "./test-issuer.js";
+import { isReferenceShowcase, localWorldBirth, localWorldSource } from "./world-pack.js";
 
 const require = createRequire(import.meta.url);
 const wranglerPackage = require.resolve("wrangler/package.json");

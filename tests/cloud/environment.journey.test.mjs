@@ -23,12 +23,12 @@ import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { mintTestOwnerToken } from "../../apps/runtime/local/hosted-fixture.ts";
 import {
   localWorldBirth,
   localWorldSource,
-  mintTestOwnerToken,
   worldScope,
-} from "../../apps/runtime/local/hosted-fixture.ts";
+} from "../../apps/runtime/local/world-pack.ts";
 import { ownerJourney } from "../../apps/runtime/test/owner-journey.ts";
 import { queueDeliveries, reconcilePublication } from "../../apps/runtime/test/queue-delivery.ts";
 import { advanceCommand } from "../../apps/runtime/test/world-fixture.ts";

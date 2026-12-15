@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { expect, it } from "vitest";
-import { FIXTURE_PACK, fixtureWorldScope } from "../local/hosted-fixture.js";
 import { type LocalWorldReady, runLocalWorld } from "../local/world.js";
+import { FIXTURE_PACK, fixtureWorldScope } from "../local/world-pack.js";
 import { ownerJourney } from "./owner-journey.js";
 
 it("reaches a local fixture world as its test owner, and is refused once the token expires", async () => {

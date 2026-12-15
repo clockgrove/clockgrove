@@ -8,8 +8,8 @@ import {
 import { parseCommand, runTextClient } from "../../../packages/client/text/text-client.js";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import * as database from "../../../scripts/database/lib.mjs";
-import { FIXTURE_PACK } from "../local/hosted-fixture.js";
 import { type LocalWorldReady, runLocalWorld } from "../local/world.js";
+import { FIXTURE_PACK } from "../local/world-pack.js";
 
 it("reads Settings through dev:world with scoped consent, mute, privacy and safety", async () => {
   let fixture: { tools: { psql: string }; environment: Record<string, string> } | undefined;

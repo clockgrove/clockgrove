@@ -100,11 +100,11 @@ import { gatewayShadowDecider } from "../../src/decision-shadow.js";
 import { handleEffectEndpoint, isEffectRoute } from "../../src/effect-endpoint.js";
 import { withHyperdrivePostgreSqlClient } from "../../src/hyperdrive-postgres.js";
 import type { OwnerMailboxBounds } from "../../src/mailbox.js";
+import { seedProvisioningBirth } from "../../src/provisioning-birth.js";
 import { ingestionWorkflowInstanceId, stableRuntimeRouteName } from "../../src/routing.js";
 import { signSceneJoin } from "../../src/scene-connections.js";
 import { TrustedRuntimeRequestAuthenticator } from "../../src/trusted-composition.js";
 import type { RuntimeLocalState, RuntimeScope } from "../../src/types.js";
-import { seedProvisioningBirth } from "../../src/workflows.js";
 import { unwrapWorldCommandRpc } from "../../src/world-commands.js";
 import {
   type NativeResearchEnvironment,
