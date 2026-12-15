@@ -139,6 +139,23 @@ export class TrustedRuntimeRequestAuthenticator implements RuntimeRequestAuthent
   }
 
   /**
+   * A route's failure, or the mapping's refusal ahead of it when the identification's link or
+   * principal was revoked while its body arrived.
+   */
+  async refusedAfterBody(
+    identified: AuthenticatedRuntimePrincipal | undefined,
+    error: unknown,
+  ): Promise<unknown> {
+    if (identified === undefined || error instanceof AuthenticationRefusedError) return error;
+    try {
+      await this.confirmIdentified(identified);
+    } catch (refusal) {
+      return refusal;
+    }
+    return error;
+  }
+
+  /**
    * `identify` for an identity already verified another way (a scene stream's connection ticket):
    * the same principal mapping, with the scope the caller decoded and no command.
    */

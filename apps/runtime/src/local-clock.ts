@@ -57,10 +57,11 @@ export async function handleLocalClockAdvance(
 ): Promise<Response> {
   const headers = { "cache-control": "no-store" };
   if (request.method !== "POST") return new Response(null, { status: 405, headers });
+  const auth = new TrustedRuntimeRequestAuthenticator(ports.authentication);
+  let identified: Awaited<ReturnType<typeof auth.identifyWith>> | undefined;
   try {
-    const auth = new TrustedRuntimeRequestAuthenticator(ports.authentication);
     let fields: Record<string, unknown> = {};
-    const identified = await auth.identifyWith(request, async () => {
+    identified = await auth.identifyWith(request, async () => {
       const body: unknown = await request.json().catch(() => undefined);
       if (typeof body !== "object" || body === null) throw new InvalidClockAdvanceError();
       fields = body as Record<string, unknown>;
@@ -86,7 +87,9 @@ export async function handleLocalClockAdvance(
       },
       { headers },
     );
-  } catch (error) {
+  } catch (caught) {
+    // A link or principal revoked while the body arrived refuses first, as the mapping did.
+    const error = await auth.refusedAfterBody(identified, caught);
     if (error instanceof InvalidClockAdvanceError || error instanceof ContractDecodeError)
       return Response.json({ error: "invalid_clock_advance" }, { status: 400, headers });
     if (error instanceof AuthenticationRefusedError)

@@ -1278,6 +1278,8 @@ export class RuntimeWorker {
         } catch (error) {
           if (!(error instanceof AuthenticationRefusedError)) throw error;
           note.authorization = "unauthenticated";
+          note.outcome = "refused";
+          delete note.failureClass;
           response = authenticationRefusal(note, error);
           break;
         }

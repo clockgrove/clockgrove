@@ -167,18 +167,22 @@ describe("Hyperdrive PostgreSQL adapter", () => {
         method: "POST",
         headers: retry.headers,
         duplex: "half",
-        body: new ReadableStream<Uint8Array>({
-          async pull(controller) {
-            if (sent) return controller.close();
-            sent = true;
-            await psql(
-              tools,
-              environment,
-              "UPDATE clockgrove_management.principals SET revoked_at = now()",
-            );
-            controller.enqueue(retryBody);
+        // No high-water mark: nothing is pulled until the Worker reads the body, after the link read.
+        body: new ReadableStream<Uint8Array>(
+          {
+            async pull(controller) {
+              if (sent) return controller.close();
+              sent = true;
+              await psql(
+                tools,
+                environment,
+                "UPDATE clockgrove_management.principals SET revoked_at = now()",
+              );
+              controller.enqueue(retryBody);
+            },
           },
-        }),
+          { highWaterMark: 0 },
+        ),
       } as RequestInit);
       expect((await worker.fetch(trickled)).status).toBe(401);
       await psql(
