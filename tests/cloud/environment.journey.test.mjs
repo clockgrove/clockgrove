@@ -97,6 +97,19 @@ async function cloudCheck() {
 describe.runIf(!zeroResource(target))(`deployed ${target} runtime`, () => {
   // The runtime's own origin, as the deploy derives `RUNTIME_ORIGIN`.
   const origin = `https://${config.domains.runtime}`;
+  // The runtime answers JSON, refusals and failures included. Any other answer (a platform error
+  // page, an empty 5xx) fails naming its route, status, ray and body, never as a JSON syntax error.
+  const answered = async (response, pathname) => {
+    const text = await response.text();
+    try {
+      return JSON.parse(text);
+    } catch {
+      const header = (name) => response.headers.get(name) ?? "none";
+      throw new Error(
+        `${pathname} answered ${response.status} without JSON (cf-ray ${header("cf-ray")}, server ${header("server")}, content-type ${header("content-type")}): ${JSON.stringify(text.slice(0, 200))}`,
+      );
+    }
+  };
   it("refuses an unauthenticated runtime request", async () => {
     const response = await fetch(new URL("/v1/runtime/world-directory", origin), {
       method: "POST",
@@ -119,7 +132,7 @@ describe.runIf(!zeroResource(target))(`deployed ${target} runtime`, () => {
       signal: AbortSignal.timeout(30_000),
     });
     expect(
-      [response.status, await response.json()],
+      [response.status, await answered(response, "/v1/runtime/world-directory")],
       "the deployed runtime has no identity configuration (see identity_configuration_unavailable in Workers Logs)",
     ).toEqual([401, { error: "authentication_refused", reason: "malformed-token" }]);
   });
@@ -193,7 +206,7 @@ describe.runIf(!zeroResource(target))(`deployed ${target} runtime`, () => {
           signal: AbortSignal.timeout(30_000),
         });
         if (response.status >= 500) owner.serverFailed = true;
-        return { status: response.status, body: await response.json() };
+        return { status: response.status, body: await answered(response, pathname) };
       },
       scope: await worldScope(world.directory),
       advance: (id, through) => advanceCommand(born, id, through, null),
