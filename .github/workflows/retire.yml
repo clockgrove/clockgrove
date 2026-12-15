@@ -64,7 +64,7 @@ jobs:
       RETIRE_DRY_RUN: ${{ inputs.dry_run }}
       INFRA_STATE_BUCKET: ${{ vars.INFRA_STATE_BUCKET }}
     steps:
-      # Full history, so the retired commit's infra/ can be read.
+      # Full history, so the retired commit's infra/ and the fixture world's deploy/ can be read.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -95,4 +95,4 @@ jobs:
           fi
           delete=()
           if [[ "$RETIRE_DRY_RUN" == "false" ]]; then delete=(--delete); fi
-          pnpm run infra:retire "$RETIRE_ENVIRONMENT" "$RETIRE_COMMIT" "${delete[@]}"
+          pnpm run infra:retire "$RETIRE_ENVIRONMENT" "$RETIRE_COMMIT" --world worlds/fixture "${delete[@]}"

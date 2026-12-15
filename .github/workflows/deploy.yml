@@ -112,6 +112,8 @@ jobs:
           ARTIFACT_KEYRING: ${{ secrets.ARTIFACT_KEYRING }}
           INFRA_STATE_ACCESS_KEY_ID: ${{ secrets.INFRA_STATE_ACCESS_KEY_ID }}
           INFRA_STATE_SECRET_ACCESS_KEY: ${{ secrets.INFRA_STATE_SECRET_ACCESS_KEY }}
+          # The world repository whose environment this deploys: Clockgrove's fixture world.
+          DEPLOY_WORLD: worlds/fixture
         run: node scripts/ci/deploy.mjs
       # The deployed environment proves itself with the same commands people run: a read-only plan
       # with no pending change, then the cloud suite (the plan twice with one change-set digest, a
@@ -126,8 +128,8 @@ jobs:
           INFRA_STATE_ACCESS_KEY_ID: ${{ secrets.INFRA_STATE_ACCESS_KEY_ID }}
           INFRA_STATE_SECRET_ACCESS_KEY: ${{ secrets.INFRA_STATE_SECRET_ACCESS_KEY }}
         run: |
-          pnpm run infra:plan "$DEPLOY_ENVIRONMENT"
-          pnpm run test:cloud "$DEPLOY_ENVIRONMENT"
+          pnpm run infra:plan "$DEPLOY_ENVIRONMENT" --world worlds/fixture
+          pnpm run test:cloud "$DEPLOY_ENVIRONMENT" --world worlds/fixture
       - name: Retain deployment results without state or plans
         if: ${{ always() && !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
