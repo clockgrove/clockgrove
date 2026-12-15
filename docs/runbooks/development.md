@@ -103,10 +103,10 @@ Validation recomputes each exit disposition and rejects unsupported claims.
 
 ### Wave 5 on staging
 
-Dispatch Qualification (`hosted`) twice, approving each (issue 1344). Both check post-idle hibernation.
+Approve two hosted Qualification runs (issue 1344). Both check hibernation.
 
-1. `qualify:wave5:start:staging` saves the verified cursor. After success, redeploy the same commit.
-2. `qualify:wave5:staging` reconnects, resumes and checks a fixture conversation. Supply its downloaded artifact directory to `--hosted-evidence` on that clean commit. Mismatches and failures are refused. Both rows remain pending without evidence.
+1. `qualify:wave5:start:staging` checks the cursor. The runner saves it only on success with staging unchanged. Redeploy the same commit.
+2. `qualify:wave5:staging` resumes and checks a beacon.master conversation. Pass its artifact directory to `--hosted-evidence` on that clean commit. Mismatches and failures are refused. Both rows remain pending without evidence.
 
 Locally (unset `CLOCKGROVE_CLOUD_ENVIRONMENT`, pass `--out <dir>`), both report `hosted only` and exit 1.
 

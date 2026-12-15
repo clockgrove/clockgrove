@@ -156,6 +156,31 @@ export async function readHostedEvidence(directory, { command, candidate }) {
   return { record, digest: digest(bytes) };
 }
 
+async function publishStart(out, deploy) {
+  const { publishWave5Start } = await import("./qualify-wave5-staging.mjs");
+  await publishWave5Start(out, deploy);
+}
+
+export async function hostedFailure({ command, status, deploy, get, out }, publish = publishStart) {
+  if (status !== 0) return `${command} exited ${status}`;
+  const after = await liveStagingDeploy(get).catch((error) => ({ url: error.message }));
+  if (
+    after.runId !== deploy.runId ||
+    after.completedAt !== deploy.completedAt ||
+    after.commit !== deploy.commit
+  )
+    return `staging changed during the run: ${after.url}`;
+  if (command === "qualify:wave5:start:staging") {
+    try {
+      await publish(out, deploy);
+    } catch {
+      // Database errors can contain connection credentials.
+      return "could not publish the verified Wave 5 start";
+    }
+  }
+  return undefined;
+}
+
 async function main([mode, command, directory]) {
   const usage = "usage: hosted-qualification.mjs check <command> | run <command> <new directory>";
   const { scripts } = JSON.parse(await readFile(path.join(root, "package.json"), "utf8"));
@@ -192,12 +217,7 @@ async function main([mode, command, directory]) {
     timeoutMs: COMMAND_MINUTES * 60_000,
   });
   const finishedAt = new Date().toISOString();
-  let failure = status === 0 ? undefined : `${command} exited ${status}`;
-  if (!failure) {
-    const after = await liveStagingDeploy(get).catch((error) => ({ url: error.message }));
-    if (after.runId !== deploy.runId || after.completedAt !== deploy.completedAt)
-      failure = `staging changed during the run: ${after.url}`;
-  }
+  const failure = await hostedFailure({ command, status, deploy, get, out });
   const record = hostedRecord({
     command,
     candidate,

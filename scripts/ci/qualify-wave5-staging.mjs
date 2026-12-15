@@ -1,6 +1,6 @@
 // Two separate dispatches. Only the proved cursor crosses the release boundary.
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { parseArgs } from "node:util";
@@ -8,12 +8,12 @@ import { root } from "./evidence.mjs";
 
 const fixture = path.join(root, "worlds/fixture");
 
-async function local(phase, probe, pack) {
+async function local(phase, probe) {
   const { runLocalWorld } = await import("../../apps/runtime/local/world.ts");
   const ready = Promise.withResolvers();
   const stop = Promise.withResolvers();
   const running = runLocalWorld(
-    { pack, port: 0, sessionMs: 5 * 60_000 },
+    { pack: fixture, port: 0, sessionMs: 5 * 60_000 },
     ready.resolve,
     stop.promise,
   );
@@ -66,10 +66,40 @@ export async function checkpoint(client, scope, deploy, revision) {
   return { runId: rows[0].run_id, completedAt: rows[0].completed_at, revision: rows[0].revision };
 }
 
-async function staging(phase, probe, { mintTestOwnerToken, worldScope }) {
-  const { readWorld, readWorldEnvironment } = await import("../world/repository.mjs");
+async function stagingCheckpoint(world, scope, deploy, revision) {
   const { withEnvironmentDatabase } = await import("../infra-plan.mjs");
   const { Client } = createRequire(path.join(root, "apps/runtime/package.json"))("pg");
+  const connectionString = await withEnvironmentDatabase("staging", async (url) => url, world);
+  const client = new Client({ connectionString });
+  client.on("error", () => {});
+  await client.connect();
+  try {
+    return await checkpoint(client, scope, deploy, revision);
+  } finally {
+    await client.end();
+  }
+}
+
+// Only the runner knows that the deploy stayed unchanged throughout the start probe.
+export async function publishWave5Start(out, deploy) {
+  const evidence = JSON.parse(await readFile(path.join(out, "wave5-start.json"), "utf8"));
+  assert.equal(evidence.phase, "start");
+  assert.equal(evidence.environment, "staging");
+  assert.equal(evidence.hibernation, "passed");
+  assert.equal(evidence.candidate, deploy.commit);
+  assert.deepEqual(evidence.deploy, {
+    commit: deploy.commit,
+    runId: deploy.runId,
+    completedAt: deploy.completedAt,
+  });
+  assert(/^\d+$/u.test(evidence.revision));
+  const { readWorld } = await import("../world/repository.mjs");
+  const world = await readWorld(fixture, { commit: deploy.commit });
+  await stagingCheckpoint(world, evidence.scope, deploy, evidence.revision);
+}
+
+async function staging(phase, probe, { mintTestOwnerToken, worldScope }) {
+  const { readWorld, readWorldEnvironment } = await import("../world/repository.mjs");
   assert.equal(path.resolve(process.env.CLOCKGROVE_CLOUD_WORLD), fixture);
   const world = await readWorld(fixture);
   const { commit, runId, completedAt } = JSON.parse(process.env.CLOCKGROVE_STAGING_DEPLOY);
@@ -80,34 +110,25 @@ async function staging(phase, probe, { mintTestOwnerToken, worldScope }) {
   const { testOwner, trustedIssuers } = config.authentication;
   const issuer = trustedIssuers.find((entry) => entry.issuer === testOwner.issuer);
   const scope = await worldScope(world.directory);
-  const connectionString = await withEnvironmentDatabase("staging", async (url) => url, world);
-  const client = new Client({ connectionString });
-  client.on("error", () => {});
-  await client.connect();
-  try {
-    const start = phase === "finish" ? await checkpoint(client, scope, deploy) : undefined;
-    // The token only has to cover the five-minute network probe.
-    const { token } = await mintTestOwnerToken(
-      issuer,
-      testOwner.subject,
-      process.env.TRUSTED_ISSUER_KEYS,
-      5 * 60,
-    );
-    const result = await probe({
-      phase,
-      origin: `https://${config.domains.runtime}`,
-      scope,
-      token,
-      hosted: true,
-      priorRevision: start?.revision,
-    });
-    assert.equal(result.hibernation, "passed");
-    if (phase === "start") await checkpoint(client, scope, deploy, result.revision);
-    else assert.equal(result.conversation, "passed");
-    return { phase, environment: "staging", candidate: commit, deploy, start, ...result };
-  } finally {
-    await client.end();
-  }
+  const start = phase === "finish" ? await stagingCheckpoint(world, scope, deploy) : undefined;
+  // The token only has to cover the five-minute network probe.
+  const { token } = await mintTestOwnerToken(
+    issuer,
+    testOwner.subject,
+    process.env.TRUSTED_ISSUER_KEYS,
+    5 * 60,
+  );
+  const result = await probe({
+    phase,
+    origin: `https://${config.domains.runtime}`,
+    scope,
+    token,
+    hosted: true,
+    priorRevision: start?.revision,
+  });
+  assert.equal(result.hibernation, "passed");
+  if (phase === "finish") assert.equal(result.conversation, "passed");
+  return { phase, environment: "staging", candidate: commit, deploy, scope, start, ...result };
 }
 
 async function main([phase, ...args]) {
@@ -122,7 +143,7 @@ async function main([phase, ...args]) {
   const hostedFixture = await import("../../apps/runtime/local/hosted-fixture.ts");
   const evidence =
     env === undefined
-      ? await local(phase, probeWave5, hostedFixture.FIXTURE_PACK)
+      ? await local(phase, probeWave5)
       : await staging(phase, probeWave5, hostedFixture);
   await mkdir(out, { recursive: true });
   await writeFile(path.join(out, `wave5-${phase}.json`), `${JSON.stringify(evidence)}\n`, {
