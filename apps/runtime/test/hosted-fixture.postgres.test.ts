@@ -346,7 +346,7 @@ test("a redeploy that drops the test owner is refused while the test owner keeps
   );
 });
 
-test("dropping the test owner together with a pack version bump is refused while an earlier version's world keeps its memberships", async () => {
+test("a pack version bump refuses owner removal and keeps staging grants out of the earlier world", async () => {
   // The same pack at an earlier version: its world's tenant and world ids differ from the current
   // version's, so a check of the current world's rows alone would not see its memberships.
   const scratch = await mkdtemp(path.join(os.tmpdir(), "clockgrove-earlier-pack-"));
@@ -369,12 +369,9 @@ test("dropping the test owner together with a pack version bump is refused while
         expectedSeedProjectionHash: preview.value.actual,
       }),
     );
-    const [then, now] = await Promise.all(
-      [earlier, pack].map(
-        async (dir) => (await localWorldBirth(await localWorldSource(dir))).birth,
-      ),
-    );
-    expect(then?.world.worldId).not.toBe(now?.world.worldId);
+    const birth = async (dir: string) => (await localWorldBirth(await localWorldSource(dir))).birth;
+    const [then, now] = await Promise.all([birth(earlier), birth(pack)]);
+    expect(then.world.worldId).not.toBe(now.world.worldId);
     await withDisposableDatabase(
       async (
         fixture: DatabaseFixture & {
@@ -388,6 +385,24 @@ test("dropping the test owner together with a pack version bump is refused while
           await expect(provisionHostedWorld(pack, url)).rejects.toThrow(
             "the test owner principal still holds memberships in this world or an earlier version of its pack",
           );
+          const sql = truthOf(fixture);
+          const membership = async (worldId: string) =>
+            JSON.parse(
+              await sql(`SELECT to_jsonb(m) || jsonb_build_object('xmin', xmin::text)
+                FROM clockgrove.world_memberships m
+                WHERE world_id = '${worldId}' AND principal_id = '${TEST_OWNER_PRINCIPAL}'
+                  AND space_id = '${now.spaces[0]!.spaceId}'`),
+            );
+          const before = await membership(then.world.worldId);
+          expect(before.grants).toEqual(OWNER_GRANTS);
+          expect(before.privacy_ceiling.allowedCategories).toEqual(OWNER_CEILING);
+          expect(await provisionHostedWorld(pack, url, testOwner, "staging")).toBe("provisioned");
+          const current = await membership(now.world.worldId);
+          expect(current.grants).toContain("runtime:world-author");
+          expect(current.privacy_ceiling.allowedCategories).toContain("private_cognition");
+          expect(await membership(then.world.worldId)).toEqual(before);
+          expect(await provisionHostedWorld(pack, url, testOwner, "staging")).toBe("present");
+          expect(await membership(then.world.worldId)).toEqual(before);
         });
       },
     );

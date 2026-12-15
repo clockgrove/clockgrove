@@ -5,7 +5,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { expect, it } from "vitest";
 
-it("waits at the fork and applies one preview without certifying a local redeploy", async () => {
+it("waits at the fork and retries a completed preview without certifying a local redeploy", async () => {
   const cwd = path.resolve(import.meta.dirname, "../../..");
   const env = { ...process.env };
   delete env.CLOCKGROVE_CLOUD_ENVIRONMENT;

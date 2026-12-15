@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 import { decodeCanonicalNode, encodeCanonicalNode } from "@clockgrove/application";
 import {
+  type AuthoringWorkflowSnapshot,
   decodeAuthoringWorkflowSnapshot,
   decodeAuthoringWorkflowView,
   decodeBrowserScope,
@@ -23,11 +24,31 @@ type Target = Pick<LocalWorldReady, "origin" | "owner" | "scope"> & {
   author: LocalWorldReady["owner"];
 };
 
+function previewRecord(snapshot: AuthoringWorkflowSnapshot, runId: string) {
+  const { applicationRunId, state, revision, evidence } = snapshot;
+  const { branchTimelineId, previewReceipts = [], promotionReceipts = [] } = evidence;
+  assert.equal(applicationRunId, runId);
+  assert(state === "preview_applying" || state === "preview_ready");
+  const ready = state === "preview_ready";
+  assert.equal(revision, ready ? 5n : 4n);
+  assert(branchTimelineId?.startsWith("branch:"));
+  assert.equal(previewReceipts.length, ready ? 1 : 0);
+  assert.deepEqual(promotionReceipts, []);
+  return {
+    applicationRunId,
+    state,
+    revision: Number(revision),
+    branchTimelineId,
+    previewReceipts,
+    promotionReceipts,
+  };
+}
+
 async function preview(
   mode: Mode,
   applicationRunId: string,
   target: Target,
-  hosted?: { changeset: unknown },
+  hosted?: { changeset: unknown; prior: ReturnType<typeof previewRecord> | undefined },
 ) {
   const { owner, author, origin } = target;
   const scope = decodeBrowserScope(target.scope);
@@ -131,28 +152,16 @@ async function preview(
       const { snapshot, ...view } = decodeAuthoringWorkflowView(await response.json());
       assert.deepEqual(view, { version: 1, ...scope });
       assert.equal(snapshot.applicationRunId, applicationRunId);
-      const { state, revision, evidence } = snapshot;
-      const { branchTimelineId, previewReceipts = [], promotionReceipts = [] } = evidence;
-      assert.deepEqual(promotionReceipts, []);
+      assert.deepEqual(snapshot.evidence.promotionReceipts ?? [], []);
       const starting = delivery === "start";
       if (
         starting
           ? status === "waiting" ||
-            (!hosted && status === "running" && state === "preview_applying")
+            (!hosted && status === "running" && snapshot.state === "preview_applying")
           : status === "complete"
       ) {
-        assert.equal(state, starting ? "preview_applying" : "preview_ready");
-        assert.equal(revision, starting ? 4n : 5n);
-        assert(branchTimelineId?.startsWith("branch:"));
-        assert.equal(previewReceipts.length, starting ? 0 : 1);
-        return {
-          applicationRunId,
-          state,
-          revision: Number(revision),
-          branchTimelineId,
-          previewReceipts,
-          promotionReceipts,
-        };
+        assert.equal(snapshot.state, starting ? "preview_applying" : "preview_ready");
+        return previewRecord(snapshot, applicationRunId);
       }
       assert(
         status === "queued" || status === "running" || status === "waiting",
@@ -162,10 +171,17 @@ async function preview(
     }
   };
   if (mode === "start") return observe("start");
-  const before = hosted ? undefined : await observe("start");
+  const before = hosted ? hosted.prior : await observe("start");
   const result = await observe("resume");
   try {
-    if (before) assert.equal(result.branchTimelineId, before.branchTimelineId);
+    assert(before);
+    assert.equal(result.branchTimelineId, before.branchTimelineId);
+    // Locally exercise the same redelivery as a hosted retry after a lost completion.
+    const completed = hosted ? before : result;
+    if (completed.state === "preview_ready") {
+      const recovered = hosted ? result : await observe("resume");
+      assert.deepEqual(recovered, completed);
+    }
     const scene = await post("scene", {
       version: 1,
       ...scope,
@@ -220,7 +236,7 @@ export async function hostedPreview(
   });
   client.on("error", () => {});
   let changeset: unknown;
-  let branch: string | undefined;
+  let prior: ReturnType<typeof previewRecord> | undefined;
   try {
     await client.connect();
     await client.query("BEGIN READ ONLY");
@@ -234,14 +250,8 @@ export async function hostedPreview(
       assert(saved && typeof saved === "object" && "changeset" in saved && saved.changeset);
       changeset = saved.changeset;
       if (mode === "resume") {
-        const snapshot = decodeAuthoringWorkflowSnapshot(rows[0].snapshot);
-        assert.equal(snapshot.state, "preview_applying");
-        assert.equal(snapshot.revision, 4n);
-        assert.equal(snapshot.applicationRunId, runId);
-        assert.deepEqual(snapshot.evidence.previewReceipts ?? [], []);
-        assert.deepEqual(snapshot.evidence.promotionReceipts ?? [], []);
-        branch = snapshot.evidence.branchTimelineId;
-        assert(branch);
+        // A previous resume may have committed before its response reached the caller.
+        prior = previewRecord(decodeAuthoringWorkflowSnapshot(rows[0].snapshot), runId);
       }
     } else assert.equal(mode, "start");
   } finally {
@@ -251,7 +261,5 @@ export async function hostedPreview(
   assert(keys);
   const { token } = await mintTestOwnerToken(issuer, subject, keys, 300);
   const owner = { principalId: TEST_OWNER_PRINCIPAL, credential: token };
-  const result = await preview(mode, runId, { scope, origin, owner, author: owner }, { changeset });
-  if (branch) assert.equal(result.branchTimelineId, branch);
-  return result;
+  return preview(mode, runId, { scope, origin, owner, author: owner }, { changeset, prior });
 }
