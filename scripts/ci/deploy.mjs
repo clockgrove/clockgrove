@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { hkdfSync } from "node:crypto";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -189,10 +190,24 @@ export async function mcpFixtureWorker(directory, target, evidenceDirectory, acc
  * @param {{ MANAGEMENT_DATABASE_URL: string, WORLD_AUTHORIZATION_DATABASE_URL: string }} connections
  * @param {string | undefined} issuerKeys from `trustedIssuerKeys`
  * @param {string | undefined} keyring from `artifactKeyring`
+ * @param {boolean} [fixtureStaging] whether this deploy publishes the separate MCP fixture
  */
-export function workerSecrets(signingSecret, connections, issuerKeys, keyring) {
+export function workerSecrets(
+  signingSecret,
+  connections,
+  issuerKeys,
+  keyring,
+  fixtureStaging = false,
+) {
+  // Match the local provider's 256-bit AES-GCM key (apps/runtime/local/world.ts).
+  const mcpKey = fixtureStaging
+    ? hkdfSync("sha256", signingSecret, "", "clockgrove/fixture/staging/mcp-credential/v1", 32)
+    : undefined;
   return {
     RUNTIME_SIGNING_SECRET: signingSecret,
+    ...(mcpKey === undefined
+      ? {}
+      : { MCP_CREDENTIAL_KEY: Buffer.from(mcpKey).toString("base64url") }),
     MANAGEMENT_DATABASE_URL: connections.MANAGEMENT_DATABASE_URL,
     WORLD_AUTHORIZATION_DATABASE_URL: connections.WORLD_AUTHORIZATION_DATABASE_URL,
     // Only a world trusting a game backend's shared key has one.
@@ -876,7 +891,13 @@ export async function runDeployment() {
         phase,
         wranglerBin,
         wranglerFile,
-        workerSecrets(env.RUNTIME_SIGNING_SECRET, connections, issuerKeys, keyring),
+        workerSecrets(
+          env.RUNTIME_SIGNING_SECRET,
+          connections,
+          issuerKeys,
+          keyring,
+          Boolean(fixture),
+        ),
       );
       await apply("routing");
       result.status = "passed";

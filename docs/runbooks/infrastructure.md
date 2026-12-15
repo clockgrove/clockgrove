@@ -63,6 +63,7 @@ The `<environment>.secrets.json` beside each manifest declares names and consume
 | `SUPPORT_DATABASE_URL` | Read-only support connection. |
 | `BACKUP_DATABASE_URL` | Backup verification connection. |
 | `RUNTIME_SIGNING_SECRET` | Signs the runtime's connection tickets and internal scene join assertions; at least 32 characters. |
+| `MCP_CREDENTIAL_KEY` | Only the fixture staging world Worker receives this binding. The deploy derives 32 bytes with HKDF-SHA256 from the UTF-8 `RUNTIME_SIGNING_SECRET`, empty salt and info `clockgrove/fixture/staging/mcp-credential/v1`, encoded as unpadded base64url. No additional GitHub secret is needed. Rotating the signing secret changes this key. Re-encrypt stored MCP credentials during rotation or reinstall affected integrations. |
 | `MANAGEMENT_DATABASE_URL` | Generated direct PostgreSQL `clockgrove_management_reader` connection. |
 | `WORLD_AUTHORIZATION_DATABASE_URL` | Generated direct PostgreSQL `clockgrove_world_reader` connection. |
 | `MODEL_PROVIDER_API_KEY` | AI Gateway stored provider key; never an ordinary Worker variable. |

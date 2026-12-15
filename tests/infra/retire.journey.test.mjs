@@ -450,12 +450,32 @@ it("deletes in the runbook's order and leaves no old name", async () => {
     "empty clockgrove-clockgrove-test-world--staging--assets/pack/map.png",
     "tofu destroy",
   ]);
+  expect(lines).toContain(
+    "OpenTofu destroys: neon_project.world[0] (clockgrove-clockgrove-test-world--staging--postgres)",
+  );
+  expect(world.tofu.has("neon_project.world[0]")).toBe(false);
   expect([...world.scripts]).toEqual(["another-worker"]);
   expect([...world.buckets.keys()]).toEqual(["clockgrove-staging-state"]);
   expect([...world.state.keys()]).toContain(backup);
   expect(lines.at(-1)).toBe(
     `retired staging from ${oldCommit}: no name from it remains but the metrics dataset clockgrove-clockgrove-test-world--staging--metrics`,
   );
+});
+
+it("refuses retirement if the Neon project owning the MCP and research logins survives destroy", async () => {
+  const world = fakeWorld();
+  const request = world.fetch;
+  const name = "clockgrove-clockgrove-test-world--staging--postgres";
+  world.fetch = (input, init) => {
+    const url = new URL(input);
+    if (url.host !== "console.neon.tech") return request(input, init);
+    expect(url.searchParams.get("search")).toBe(name);
+    return Response.json({ projects: [{ id: "neon-1", name }] });
+  };
+  await expect(retireWith(world, oldCommit, true)).rejects.toThrow(
+    `still present after the retire: Neon project ${name} (neon-1)`,
+  );
+  expect(world.changes.at(-1)).toBe("tofu destroy");
 });
 
 it("refuses another account, an unknown environment, a held lock and a running deploy", async () => {

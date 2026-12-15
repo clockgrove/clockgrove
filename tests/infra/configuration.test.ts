@@ -66,6 +66,26 @@ const fixtureSchema = worldEnvironmentSchema("clockgrove-test-world");
 const staging = { world: "clockgrove-test-world", environment: "staging" };
 const stagingKey = (key: string) => `clockgrove-test-world/staging/${key}`;
 
+it("derives a stable MCP credential key only for the fixture staging world Worker", async () => {
+  const directory = path.join(root, "worlds/fixture");
+  const bindings = async (world: string, target: string) => {
+    const fixture = await mcpFixtureWorker(world, target, root, "account");
+    return workerSecrets(
+      "s".repeat(32),
+      { MANAGEMENT_DATABASE_URL: "management", WORLD_AUTHORIZATION_DATABASE_URL: "world" },
+      undefined,
+      undefined,
+      Boolean(fixture),
+    );
+  };
+  expect(await bindings(directory, "production")).not.toHaveProperty("MCP_CREDENTIAL_KEY");
+  expect(await bindings(root, "staging")).not.toHaveProperty("MCP_CREDENTIAL_KEY");
+  expect(await bindings(directory, "staging")).toHaveProperty(
+    "MCP_CREDENTIAL_KEY",
+    "H5Vyz3rBn9xsKHZ6HvrXzAoxJUkBvlfVl7f8IfOIDC4",
+  );
+});
+
 it("serves the standalone MCP Worker only for the fixture staging deployment", async () => {
   const directory = path.join(root, "worlds/fixture");
   const runtime = await readJson(root, "worlds/fixture/deploy/wrangler/staging.json");
