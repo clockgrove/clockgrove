@@ -55,6 +55,8 @@ it("restricts fixture probes, refuses a corrupted R2 spill before rollback, fenc
     };
     const routes = (phase: "start" | "finish", sha = candidate, probe = "routes") =>
       wave3(`${probe}/${phase}`, sha);
+    expect((await wave3("load/hotSpace")).status).toBe(403);
+    expect((await wave3("load/catchUpStorm")).status).toBe(403);
     expect(await wave3("services")).toEqual({
       status: 403,
       body: { error: "qualification_refused" },
@@ -81,6 +83,25 @@ it("restricts fixture probes, refuses a corrupted R2 spill before rollback, fenc
     ).toBe("0");
     const failed = { status: 500, body: { error: "qualification_failed" } };
     expect(await wave3("services", "invalid")).toEqual(failed);
+    const state = () =>
+      owner.sql("SELECT revision::text || '|' || state_hash FROM clockgrove.partition_states");
+    const original = await state();
+    // The seeded fixture needs two steps to drain due work through the two-minute target.
+    for (const [load, commands, clients] of [
+      ["hotSpace", 1, 4],
+      ["catchUpStorm", 2, 1],
+    ] as const) {
+      expect(await wave3(`load/${load}`, "invalid")).toEqual(failed);
+      const results = await Promise.all(
+        Array.from({ length: clients }, () => wave3(`load/${load}`)),
+      );
+      for (const result of results)
+        expect(result).toEqual({
+          status: 200,
+          body: { candidate, version: "hosted only", load, commands },
+        });
+      expect(await state()).toBe(original);
+    }
     const services = await wave3("services");
     expect(services).toEqual({
       status: 200,
