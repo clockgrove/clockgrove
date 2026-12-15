@@ -148,7 +148,7 @@ Before these names (#402), it reads the commit's `infra/environments/`, `infra/w
 1. **Hold deploys.** It refuses a live Guarded release run or held lock.
 2. **Back up.** It prints the newest state backup key.
 3. **Delete the old Worker** and its Workflows, after detaching it from its Queues (code 10064 otherwise).
-4. **Destroy the old resources.** It empties the three buckets and applies a reviewed `tofu plan -destroy` without `prevent_destroy`. It refuses a plan deleting a name the commit did not deploy.
+4. **Destroy the old resources.** It empties the three buckets and applies a reviewed `tofu plan -destroy` without `prevent_destroy`. It refuses a plan deleting a name the commit did not deploy. Deletes answered 404 leave state.
 5. **Check.** No old name but the metrics dataset remains in Cloudflare or Neon.
 
 Review a dry run's list, then dispatch without `dry_run`. Stopped midway, dispatch again. See [Held lock](#held-lock) and [Lost state](#lost-state).
