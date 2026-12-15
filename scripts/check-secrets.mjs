@@ -1,5 +1,6 @@
+import { AssertionError } from "node:assert";
 import { execFileSync } from "node:child_process";
-import { readFile, stat } from "node:fs/promises";
+import { appendFile, readFile, stat } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -244,6 +245,35 @@ export function maskSecretValues(text, env = {}) {
   for (const pattern of patterns.slice(0, 7))
     masked = masked.replace(new RegExp(pattern.source, `${pattern.flags}g`), "***");
   return masked;
+}
+
+/**
+ * The one exit point of an infra CLI's output (owner decision on #402): every line it prints and
+ * every step-summary write goes through it, masked whole by `maskSecretValues` with the shell's
+ * secret values, so a value a message builder missed is still never shown. Per-site `shownName`
+ * and `shownValue` stay; they keep the rest of a message readable.
+ */
+export function maskedOutput(env = process.env) {
+  const mask = (text) => maskSecretValues(String(text), env);
+  return {
+    log: (text) => console.log(mask(text)),
+    error: (text) => console.error(mask(text)),
+    summary: async (text) => {
+      if (env.GITHUB_STEP_SUMMARY) await appendFile(env.GITHUB_STEP_SUMMARY, mask(text));
+    },
+    // One line on stderr and exit code 1. An AssertionError shows its message's first line, never
+    // the values it compared; another error its message, or what `other` makes of it. Masked
+    // before it is cut, so a multi-line secret is matched whole.
+    fail(cli, error, other = (message) => message) {
+      const message = mask(error?.message ?? error);
+      console.error(
+        mask(
+          `${cli}: ${error instanceof AssertionError ? message.split("\n")[0] : other(message)}`,
+        ),
+      );
+      process.exitCode = 1;
+    },
+  };
 }
 
 export function assertNoSecretValues(source, location = "configuration") {

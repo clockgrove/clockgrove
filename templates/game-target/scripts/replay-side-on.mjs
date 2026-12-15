@@ -9,7 +9,7 @@ import { fixture } from "./fixture.mjs";
 const output = process.argv[2];
 if (!output) throw new Error("Provide an evidence output directory");
 await mkdir(output, { recursive: true });
-const files = fixture(output, true);
+const files = await fixture(output, true);
 const dist = path.join(output, "web");
 execFileSync(
   process.execPath,

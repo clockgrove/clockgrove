@@ -59,6 +59,11 @@
     "seconds": 0.2,
     "claim": "Wave 8 validates candidate evidence and records hosted lines as pending"
   },
+  "ci/workers-logs.test.mjs": {
+    "tier": 0,
+    "seconds": 0.1,
+    "claim": "A failed cloud-suite request's Workers Logs records print only fixed-vocabulary fields, and the lookup ends on the failure record's arrival"
+  },
   "ci/red-tier-report.test.mjs": {
     "tier": 0,
     "seconds": 3,
@@ -104,6 +109,11 @@
     "seconds": 12.5,
     "claim": "The infrastructure validator rejects unreviewed fields, secret-shaped values and Wrangler drift from the manifest",
     "reason": "Measured 12.5 s locally, within reach of tier 0's per-file budget on CI's slower runners, so it runs after each merge to main."
+  },
+  "infra/cli-output.journey.test.mjs": {
+    "tier": 0,
+    "seconds": 5,
+    "claim": "Every infra CLI masks a secret-shaped value planted in its failure from stdout, stderr and the step summary"
   },
   "infra/world-scope.journey.test.mjs": {
     "tier": 0,

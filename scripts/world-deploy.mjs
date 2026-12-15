@@ -13,6 +13,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { assertProvisionableWorld, runDeployment } from "./ci/deploy.mjs";
+import { maskedOutput } from "./check-secrets.mjs";
 import { digest, fileInventory, root } from "./ci/evidence.mjs";
 import { withEnvironmentPlans } from "./infra-plan.mjs";
 import { readWorld, readWorldEnvironment } from "./world/repository.mjs";
@@ -93,20 +94,18 @@ export async function deployWorld({ world: directory, environment }) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const output = maskedOutput();
   try {
     const options = parse(process.argv.slice(2));
     const report = await (options.plan ? planWorldDeploy : deployWorld)(options);
-    console.log(JSON.stringify(report, null, 2));
-    console.error(
+    output.log(JSON.stringify(report, null, 2));
+    output.error(
       report.applied
         ? `${report.world.id}@${report.world.packVersion} (${report.environment}) is served at ${report.servedAt}`
         : `${report.world.id}@${report.world.packVersion} (${report.environment}) would be served at ${report.servedAt}; nothing applied`,
     );
   } catch (error) {
-    const message =
-      error instanceof assert.AssertionError ? error.message.split("\n")[0] : error.message;
-    // A schema refusal carries the offending fields' paths, never their values; keep it one line.
-    console.error(`world:deploy: ${message.replace(/\s*\n\s*/g, " ")}`);
-    process.exitCode = 1;
+    // A schema refusal names the offending fields' paths and unrecognized keys; keep it one line.
+    output.fail("world:deploy", error, (message) => message.replace(/\s*\n\s*/g, " "));
   }
 }
