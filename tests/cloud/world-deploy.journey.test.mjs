@@ -17,6 +17,10 @@ import {
 import { loadPack } from "../../packages/simulator/test/conformance/pack-source.ts";
 import { root } from "../../scripts/ci/evidence.mjs";
 
+const TRACE = Buffer.from(
+  "aW1wb3J0IGNwIGZyb20gIm5vZGU6Y2hpbGRfcHJvY2VzcyI7CmltcG9ydCB7IHN5bmNCdWlsdGluRVNNRXhwb3J0cyB9IGZyb20gIm5vZGU6bW9kdWxlIjsKaW1wb3J0IHd0IGZyb20gIm5vZGU6d29ya2VyX3RocmVhZHMiOwpjb25zdCB0MCA9IHBlcmZvcm1hbmNlLm5vdygpOwpjb25zdCBsb2cgPSAobSkgPT4gcHJvY2Vzcy5zdGRlcnIud3JpdGUoYFt0cmFjZSAke01hdGgucm91bmQocGVyZm9ybWFuY2Uubm93KCkgLSB0MCl9bXNdICR7bX1cbmApOwpjb25zdCBvcmlnID0gY3Auc3Bhd247CmNwLnNwYXduID0gZnVuY3Rpb24gKGNtZCwgYXJncywgLi4ucmVzdCkgewogIGNvbnN0IGxhYmVsID0gYCR7U3RyaW5nKGNtZCkuc3BsaXQoIi8iKS5wb3AoKX0gJHsoYXJncyA/PyBbXSkuc2xpY2UoMCwgMikuam9pbigiICIpfWA7CiAgY29uc3QgcyA9IHBlcmZvcm1hbmNlLm5vdygpOwogIGxvZyhgc3RhcnQgJHtsYWJlbH1gKTsKICBjb25zdCBjaGlsZCA9IG9yaWcuY2FsbCh0aGlzLCBjbWQsIGFyZ3MsIC4uLnJlc3QpOwogIGNoaWxkLm9uY2UoImV4aXQiLCAoYykgPT4gbG9nKGBlbmQgJHtsYWJlbH0gKCR7TWF0aC5yb3VuZChwZXJmb3JtYW5jZS5ub3coKSAtIHMpfW1zLCAke2N9KWApKTsKICByZXR1cm4gY2hpbGQ7Cn07CmNvbnN0IE9XID0gd3QuV29ya2VyOwp3dC5Xb3JrZXIgPSBjbGFzcyBleHRlbmRzIE9XIHsgY29uc3RydWN0b3IoLi4uYSkgeyBzdXBlciguLi5hKTsgY29uc3QgcyA9IHBlcmZvcm1hbmNlLm5vdygpOyBsb2coIndvcmtlciBzdGFydCIpOyB0aGlzLm9uY2UoImV4aXQiLCAoKSA9PiBsb2coYHdvcmtlciBleGl0ICR7TWF0aC5yb3VuZChwZXJmb3JtYW5jZS5ub3coKSAtIHMpfW1zYCkpOyB0aGlzLm9uY2UoIm1lc3NhZ2UiLCAoKSA9PiBsb2coYHdvcmtlciBtZXNzYWdlICR7TWF0aC5yb3VuZChwZXJmb3JtYW5jZS5ub3coKSAtIHMpfW1zYCkpOyB9IH07CnN5bmNCdWlsdGluRVNNRXhwb3J0cygpOwpwcm9jZXNzLm9uKCJleGl0IiwgKCkgPT4gbG9nKCJwcm9jZXNzIGV4aXQiKSk7CmxvZygibG9hZGVkIik7Cg==",
+  "base64",
+);
 const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
 const temporaries = [];
 afterAll(() => Promise.all(temporaries.map((dir) => rm(dir, { recursive: true, force: true }))));
@@ -250,14 +254,21 @@ async function scratchWorld(pin, manifest = scratchManifest) {
 const pluginCache = await mkdtemp(path.join(os.tmpdir(), "clockgrove-world-deploy-providers-"));
 temporaries.push(pluginCache);
 
-// `pnpm world:deploy … --plan` as its own process; resolves with its exit status and output.
-const worldDeploy = (...args) =>
+// PROBE ONLY (never merged): times each child of a plan.
+const traceFile = path.join(pluginCache, "..", `probe-trace-${process.pid}.mjs`);
+await writeFile(traceFile, TRACE);
+const worldDeploy = (...args) => worldDeployWith(pluginCache, ...args);
+const worldDeployWith = (cache, ...args) =>
   new Promise((resolve) => {
-    const child = spawn(process.execPath, ["scripts/world-deploy.mjs", ...args, "--plan"], {
-      cwd: root,
-      env: { ...process.env, TF_PLUGIN_CACHE_DIR: pluginCache },
-      stdio: ["ignore", "pipe", "pipe"],
-    });
+    const child = spawn(
+      process.execPath,
+      ["--import", traceFile, "scripts/world-deploy.mjs", ...args, "--plan"],
+      {
+        cwd: root,
+        env: { ...process.env, TF_PLUGIN_CACHE_DIR: cache },
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
     const stdout = [];
     const stderr = [];
     child.stdout.on("data", (chunk) => stdout.push(chunk));
@@ -291,6 +302,13 @@ beforeAll(() => {
   };
 });
 
+const show = (label, result) =>
+  console.log(
+    `PROBE ${label} cpus=${os.availableParallelism()}\n${result.stderr
+      .split("\n")
+      .filter((l) => l.startsWith("[trace"))
+      .join("\n")}`,
+  );
 function expectPlanned(result, expected) {
   expect(result.status, result.stderr).toBe(0);
   const report = JSON.parse(result.stdout);
@@ -306,6 +324,7 @@ it("starts from a scratch world pack the SDK validates, builds and seeds as reco
 }, 120_000);
 
 it("plans a world repository outside the checkout through the deploy path", async () => {
+  show("outside (overlapped)", await plans.outside);
   expectPlanned(await plans.outside, {
     world: { id: "scratch.harbour", packVersion: "0.4.0" },
     environment: "production",
@@ -318,6 +337,7 @@ it("plans worlds/fixture's staging through the same path", async () => {
     await readFile(path.join(root, "worlds/fixture/manifest.json"), "utf8"),
   );
   expect(id).toBe("clockgrove.test-world");
+  show("fixture (overlapped)", await plans.fixture);
   expectPlanned(await plans.fixture, {
     world: { id, packVersion: version },
     environment: "staging",
@@ -348,3 +368,17 @@ it("refuses a world pinned to another Clockgrove commit before building", async 
     `world:deploy: scratch.harbour pins Clockgrove ${pin} but the checkout is ${head}; check Clockgrove out at the pinned commit`,
   );
 }, 60_000);
+
+it("PROBE: one plan alone, warm cache, then one alone with a cold cache, then one alone with no cache", async () => {
+  show("alone warm", await worldDeploy("--world", "worlds/fixture", "--environment", "staging"));
+  const cold = await mkdtemp(path.join(os.tmpdir(), "probe-cold-"));
+  temporaries.push(cold);
+  show(
+    "alone cold cache",
+    await worldDeployWith(cold, "--world", "worlds/fixture", "--environment", "staging"),
+  );
+  show(
+    "alone no cache",
+    await worldDeployWith("", "--world", "worlds/fixture", "--environment", "staging"),
+  );
+}, 600_000);
