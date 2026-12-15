@@ -1,46 +1,12 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { randomInt } from "node:crypto";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { readWorld, readWorldEnvironment } from "../world/repository.mjs";
 import { root } from "./evidence.mjs";
 import { stagingRuntime } from "./staging-runtime.mjs";
-
-async function compressedBytes(config, worker) {
-  const directory = await mkdtemp(path.join(tmpdir(), "wave3-bundle-"));
-  try {
-    const output = path.join(directory, "wrangler.jsonl");
-    // Keep Wrangler's exact gzip byte count, not the rounded KiB in the console.
-    const built = spawnSync(
-      path.join(root, "node_modules/.bin/wrangler"),
-      ["deploy", "--config", config, "--dry-run", "--outdir", path.join(directory, "build")],
-      {
-        cwd: root,
-        stdio: "ignore",
-        env: {
-          PATH: process.env.PATH,
-          HOME: directory,
-          TMPDIR: directory,
-          WRANGLER_SEND_METRICS: "false",
-          WRANGLER_OUTPUT_FILE_PATH: output,
-        },
-      },
-    );
-    assert(built.status === 0, "staging bundle failed");
-    const records = (await readFile(output, "utf8"))
-      .trim()
-      .split("\n")
-      .map((line) => JSON.parse(line));
-    const bytes = records.find((r) => r.type === "deploy" && r.worker_name === worker)?.bundle_size
-      ?.gzip_bytes;
-    assert(Number.isSafeInteger(bytes) && bytes > 0, "missing staging bundle size");
-    return bytes;
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
-}
+import { compressedBytes } from "./wave3-bundle.mjs";
+import { workersLogsRefusal } from "./workers-logs.mjs";
 
 // One group per version and invocation type. Only fetches are driven by these loads.
 const query = `query Wave3($account: string!, $script: string!, $from: Time!, $to: Time!) {
@@ -58,8 +24,11 @@ const query = `query Wave3($account: string!, $script: string!, $from: Time!, $t
   }
 }`;
 
+const analyticsFailure =
+  "Worker analytics query failed. Check Account Analytics Read on the staging token.";
+
 export function platformMeasurement(response, version, requests, bundleBytes) {
-  assert(!response.errors?.length, "Worker analytics query failed");
+  assert(!response.errors?.length, analyticsFailure);
   const accounts = response.data?.viewer?.accounts;
   assert(accounts?.length === 1, "missing staging account");
   const rows = accounts[0].workersInvocationsAdaptive;
@@ -90,27 +59,66 @@ export function platformMeasurement(response, version, requests, bundleBytes) {
   };
 }
 
-async function observe(variables, version, requests, bundleBytes) {
-  // Same ingestion allowance as tests/cloud/environment.journey.test.mjs. At most
-  // twelve queries five seconds apart, never replay a load to fill missing data.
-  const signal = AbortSignal.timeout(60_000);
-  for (let attempt = 0; attempt < 12; attempt++) {
-    if (attempt) await delay(5000, undefined, { signal });
-    const response = await fetch("https://api.cloudflare.com/client/v4/graphql", {
+// Only invocation records count. Application logs can share their event type.
+// https://developers.cloudflare.com/workers/observability/logs/workers-logs/
+export function verifyProbeWindow(response, version, urls) {
+  const events = response.result?.events?.events;
+  assert(
+    response.success && Array.isArray(events) && events.length < 100,
+    "missing or truncated Workers Logs",
+  );
+  const pending = new Set(urls);
+  assert(pending.size === urls.length, "duplicate probe marker");
+  for (const event of events) {
+    if (event.$metadata?.type !== "cf-worker-event") continue;
+    const worker = event.$workers;
+    assert(
+      worker?.eventType === "fetch" &&
+        worker.scriptVersion?.id === version &&
+        worker.event?.request?.method === "POST" &&
+        pending.delete(worker.event.request.url),
+      "unexpected Worker traffic",
+    );
+  }
+  assert(pending.size === 0, "missing probe invocation");
+}
+
+async function observe(variables, version, urls, bundleBytes) {
+  // Allow the full cloud-suite ingestion minute before reading either dataset.
+  // Query all fetches, never just those containing the markers.
+  await delay(60_000);
+  const { account, script, from, to } = variables;
+  const post = (endpoint, body) =>
+    fetch(`https://api.cloudflare.com/client/v4/${endpoint}`, {
       method: "POST",
       headers: {
         authorization: `Bearer ${process.env.CLOUDFLARE_API_TOKEN}`,
         "content-type": "application/json",
       },
-      body: JSON.stringify({ query, variables }),
+      body: JSON.stringify(body),
       redirect: "error",
-      signal,
+      signal: AbortSignal.timeout(30_000),
     });
-    assert(response.ok, "Worker analytics unavailable");
-    const result = platformMeasurement(await response.json(), version, requests, bundleBytes);
-    if (result) return result;
-  }
-  throw new Error("incomplete Worker analytics");
+  const logs = await post(`accounts/${account}/workers/observability/telemetry/query`, {
+    queryId: "clockgrove-wave3-load",
+    timeframe: { from: Date.parse(from), to: Date.parse(to) },
+    view: "events",
+    limit: 100,
+    dry: true,
+    parameters: {
+      filters: [
+        { key: "$workers.scriptName", operation: "eq", type: "string", value: script },
+        { key: "$workers.eventType", operation: "eq", type: "string", value: "fetch" },
+      ],
+    },
+  });
+  if (!logs.ok) throw new Error(await workersLogsRefusal(logs));
+  verifyProbeWindow(await logs.json(), version, urls);
+  const response = await post("graphql", { query, variables });
+  assert(response.ok, analyticsFailure);
+  const result = platformMeasurement(await response.json(), version, urls.length, bundleBytes);
+  assert(result, "incomplete Worker analytics");
+  return result;
 }
 
 export async function qualifyPlatform(candidate, version) {
@@ -125,9 +133,10 @@ export async function qualifyPlatform(candidate, version) {
       version.trim() &&
       version !== "hosted only",
   );
-  const { config, files } = await readWorldEnvironment(await readWorld(directory), "staging");
+  const environment = await readWorldEnvironment(await readWorld(directory), "staging");
+  const { config } = environment;
   const script = config.resources.worker;
-  const bundleBytes = await compressedBytes(path.join(directory, files.wrangler), script);
+  const bundleBytes = await compressedBytes(environment);
   const account = config.safeIds.cloudflareAccountId;
   const measurements = {};
   // Bounded points from apps/runtime/test/load-curves.long-run.test.ts, one request
@@ -136,15 +145,23 @@ export async function qualifyPlatform(candidate, version) {
     ["hotSpace", 32, 4],
     ["catchUpStorm", 1, 1],
   ]) {
-    await delay(1000);
+    // Staging limits /v1 to ten requests per ten seconds per IP and colo
+    // (infra/opentofu/main.tf). Leave a full window after any previous probes.
+    const gap = 11_000;
+    await delay(gap);
+    const urls = [];
     const from = new Date(Math.floor(Date.now() / 1000) * 1000).toISOString();
     for (let sent = 0; sent < requests; sent += clients) {
+      if (sent) await delay(gap);
       await Promise.all(
         Array.from({ length: clients }, async () => {
-          const result = await stagingRuntime(
-            `/v1/runtime/qualification/wave3/load/${load}`,
-            candidate,
-          );
+          // Alphabetic markers avoid Workers Logs' redaction of ID-like URL values.
+          const probe = Array.from({ length: 20 }, () =>
+            String.fromCharCode(97 + randomInt(26)),
+          ).join("");
+          const route = `/v1/runtime/qualification/wave3/load/${load}?probe=${probe}`;
+          urls.push(`https://${config.domains.runtime}${route}`);
+          const result = await stagingRuntime(route, candidate);
           const { commands } = result;
           assert(
             Number.isSafeInteger(commands) &&
@@ -156,13 +173,7 @@ export async function qualifyPlatform(candidate, version) {
       );
     }
     const to = new Date((Math.floor(Date.now() / 1000) + 1) * 1000).toISOString();
-    await delay(1000);
-    measurements[load] = await observe(
-      { account, script, from, to },
-      version,
-      requests,
-      bundleBytes,
-    );
+    measurements[load] = await observe({ account, script, from, to }, version, urls, bundleBytes);
   }
   return measurements;
 }

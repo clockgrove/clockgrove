@@ -107,12 +107,12 @@ Follow these steps in order.
    | Account | Turnstile: Edit | The abuse-verification widget |
    | Account | Access: Service Tokens: Edit | The operations service token |
    | Account | Workers R2 Storage: Edit | The R2 buckets |
-   | Account | Workers Observability: Read | Cloud-suite failure logs |
+   | Account | Workers Observability: Read | Cloud-suite failure logs and Wave 3 invocation checks |
    | Zone (the environment's zone) | DNS: Edit | The DNS record |
    | Zone | Workers Routes: Edit | Routing the zone to the Worker |
    | Zone | Zone WAF: Edit | The rate-limit and firewall rules |
 
-   Wave 3 staging measurements additionally require [Account Analytics Read](https://developers.cloudflare.com/analytics/graphql-api/getting-started/authentication/api-token-auth/), pending owner approval.
+   Wave 3 staging measurements additionally require [Account Analytics Read](https://developers.cloudflare.com/analytics/graphql-api/getting-started/authentication/api-token-auth/).
 
 5. **OpenTofu state bucket.** Create an R2 bucket in the same account and an R2 API token with Object Read & Write on that bucket only. Its key ID and secret become `INFRA_STATE_ACCESS_KEY_ID` and `INFRA_STATE_SECRET_ACCESS_KEY`.
 6. **Neon.** Create an organization API key (`NEON_API_KEY`). On Neon Free, keep retention at the Free maximum and compute within 2 CU. The config sets no suspend timeout; Free refuses one.

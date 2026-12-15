@@ -18,7 +18,10 @@ import {
   RECEIPTS,
   validateWave3Manifest,
 } from "../../scripts/ci/qualify-wave3-manifest.mjs";
-import { platformMeasurement } from "../../scripts/ci/qualify-wave3-platform.mjs";
+import {
+  platformMeasurement,
+  verifyProbeWindow,
+} from "../../scripts/ci/qualify-wave3-platform.mjs";
 import checklist from "../../scripts/ci/wave3-exit-checklist.json" with { type: "json" };
 import { worldPackDirectories } from "../../scripts/ci/world-packs.mjs";
 
@@ -194,6 +197,40 @@ it("accepts only complete unsampled fetch counters for the deployed Worker", () 
   expect(() => read({ sum: { ...row.sum, errors: 1 } })).toThrow("failed");
   expect(() => read({ sum: { ...row.sum, requests: 33 } })).toThrow("traffic");
   expect(() => read({ max: { ...row.max, memoryUsageBytes: null } })).toThrow("counters");
+});
+
+it("requires the exact probe invocations even when unrelated traffic matches the count", () => {
+  const url = "https://fixture.example/v1/runtime/qualification/wave3/load/catchUpStorm?probe=abc";
+  const verify = (...urls) =>
+    verifyProbeWindow(
+      {
+        success: true,
+        result: {
+          events: {
+            events: urls.map((url) => ({
+              $metadata: { type: "cf-worker-event" },
+              $workers: {
+                eventType: "fetch",
+                scriptVersion: { id: "new" },
+                event: { request: { method: "POST", url } },
+              },
+            })),
+          },
+        },
+      },
+      "new",
+      [url],
+    );
+  verify(url);
+  expect(() => verify()).toThrow("missing probe");
+  expect(() => verify(url.replace("abc", "xyz"))).toThrow("traffic");
+  expect(() => verify(url, url)).toThrow("traffic");
+});
+
+it("names the missing GraphQL permission without exposing the provider error", () => {
+  expect(() =>
+    platformMeasurement({ errors: [{ message: "not authorized" }] }, "new", 1, 1024),
+  ).toThrow("Account Analytics Read");
 });
 
 function stagingFixture() {
