@@ -1,13 +1,15 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, expect, it } from "vitest";
 import {
   checkDeployed,
   hostedCommand,
+  hostedFailure,
   hostedRecord,
   liveStagingDeploy,
   readHostedEvidence,
+  watchWave5Redeploy,
   writeHostedEvidence,
 } from "../../scripts/ci/hosted-qualification.mjs";
 
@@ -145,4 +147,57 @@ it("records the run, binds every evidence file and refuses a changed one", async
   await expect(
     readHostedEvidence(directory, { command: "qualify:wave6:staging", candidate: main }),
   ).rejects.toThrow("hosted evidence files differ from their record");
+});
+
+it("dispatches both Wave 5 scripts through the hosted runner", async () => {
+  const { scripts } = JSON.parse(
+    await readFile(new URL("../../package.json", import.meta.url), "utf8"),
+  );
+  for (const command of ["qualify:wave5:start:staging", "qualify:wave5:staging"])
+    expect(hostedCommand(command, scripts)).toBe(command);
+});
+
+it("publishes a Wave 5 cursor only after a successful start on an unchanged deploy", async () => {
+  const staging = run(2, "2026-12-15T02:00:00Z", deployed, main);
+  const get = github([staging]);
+  const deploy = await liveStagingDeploy(get);
+  const start = { command: "qualify:wave5:start:staging", status: 0, deploy, get, out: "out" };
+  const saved = [];
+  const publish = (...args) => saved.push(args);
+  await expect(hostedFailure({ ...start, status: 1 }, publish)).resolves.toMatch(/exited 1/u);
+  const rerun = { ...staging, jobs: [{ ...deployed, completed_at: "t3" }] };
+  await expect(hostedFailure({ ...start, get: github([rerun]) }, publish)).resolves.toMatch(
+    /staging changed/u,
+  );
+  expect(saved).toEqual([]);
+  await expect(hostedFailure(start, publish)).resolves.toBeUndefined();
+  expect(saved).toEqual([["out", deploy]]);
+});
+
+it("signals a verified Wave 5 redeploy only after readiness on the original deploy", async () => {
+  directory = await mkdtemp(path.join(tmpdir(), "wave5-watch-"));
+  const first = "2026-12-15T02:00:00Z";
+  const second = "2026-12-15T03:00:00Z";
+  const before = run(2, first, { ...deployed, completed_at: first }, main);
+  const after = run(2, second, { ...deployed, completed_at: second }, main);
+  const deploy = await liveStagingDeploy(github([before]));
+  const signal = new AbortController().signal;
+  const options = { out: directory, signal, deploy };
+  await writeFile(path.join(directory, "wave5-ready.json"), "{}");
+  await expect(watchWave5Redeploy({ ...options, get: github([after]) })).rejects.toThrow(
+    "staging changed before socket readiness",
+  );
+  const sequence = [before, before, { ...after, status: "in_progress" }, after];
+  let index = 0;
+  const get = (suffix) => github([sequence[index]])(suffix);
+  const expected = { ...deploy, completedAt: second };
+  await expect(
+    watchWave5Redeploy({ ...options, get }, async (ms) => {
+      expect(ms).toBe(30_000);
+      index++;
+    }),
+  ).resolves.toEqual(expected);
+  expect(JSON.parse(await readFile(path.join(directory, "wave5-redeploy.json"), "utf8"))).toEqual(
+    expected,
+  );
 });

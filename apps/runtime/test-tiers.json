@@ -1023,6 +1023,12 @@
     "claim": "Changes the viewed space and follows a selected actor with one of five dispositions, without changing any world fact",
     "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
   },
+  "test/wave5-hosted.journey.postgres.test.ts": {
+    "tier": 1,
+    "seconds": 9,
+    "claim": "The Wave 5 qualifier reaches the fixture scene and private conversation over the runtime without certifying hosted eviction.",
+    "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface) runs after each merge to main."
+  },
   "test/wake-sessions.journey.postgres.test.ts": {
     "tier": 1,
     "seconds": 5.9,

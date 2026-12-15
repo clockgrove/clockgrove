@@ -94,12 +94,21 @@ Focused suites rerun files the canonical commands already run:
 | `pnpm run qualify:wave2 [--qualification <dir>] [--wave2 <dir>] [--out <dir>]` | `wave2-evidence-manifest.json`; exit items: `scripts/ci/wave2-exit-checklist.json`. `test:db` and `test:long-run` write its inputs only when `CLOCKGROVE_WAVE2_EVIDENCE` names a directory. |
 | `pnpm run qualify:wave3:load-curves [<dir>]` | `wave3-load-curves.json`: the §19 load fixture alone, with a 10-minute wall-time bound ([runtime.md](runtime.md#runtime-budgets-and-load-curves)). |
 | `pnpm run qualify:wave3 [--qualification <dir>] [--load-curves <dir>] [--out <dir>]` | `wave3-evidence-manifest.json`; exit items: `scripts/ci/wave3-exit-checklist.json`. |
-| `pnpm run qualify:wave5 [--out <dir>]` | `wave5-manifest.json`, default `.qualification/wave5-<ms>/`. Runs the suites in `scripts/ci/qualify-wave5-scenarios.json` and `test:db` on the fixture world with every live model switch and provider key cleared. |
+| `pnpm run qualify:wave5 [--out <dir>] [--hosted-evidence <dir>]...` | `wave5-manifest.json`, default `.qualification/wave5-<ms>/`. Runs the suites in `scripts/ci/qualify-wave5-scenarios.json` and `test:db` on the fixture world with every live model switch and provider key cleared. |
 | `pnpm qualify:wave8:local [--out <dir>]` | Local equivalent of `pnpm qualify:wave8:staging`. Use clean HEAD and fresh output. Nightly archives `wave8-manifest.json` in `wave8-local-evidence`. Hosting pending (#951). |
 
 Downstream, `clockgrove/raccoon-world` owns `test:visual`, `test:e2e:demo` and `test:world-pack:green-lake`. Pin the manifest’s commit for demo qualification.
 
 Validation recomputes each exit disposition and rejects unsupported claims.
+
+### Wave 5 on staging
+
+Approve both Qualification runs (issue 1344).
+
+1. During `qualify:wave5:start:staging`, wait for “Wave 5 ready for redeploy”. Redeploy the same commit while the socket remains open.
+2. After start succeeds, `qualify:wave5:staging` checks its PostgreSQL checkpoint and a beacon.master conversation. Both rows await passing `--hosted-evidence`.
+
+Locally (unset `CLOCKGROVE_CLOUD_ENVIRONMENT`, pass `--out <dir>`), both report `hosted only` and exit 1.
 
 ### CI
 
@@ -188,15 +197,15 @@ Contract drift: `scripts/contracts.generated.json` holds one digest per contract
 
 ## Runtime composition
 
-- `apps/runtime/src/cloudflare-entry.ts` is the Cloudflare entry, exported as `@clockgrove/runtime/cloudflare`. It holds the default handler, the Durable Object and Workflow classes and `runtimeBindingManifest`. The manifest is the exact deployment surface: every binding and queue-name variable is declared there once.
-- Portable shells (`apps/runtime/src/owners.ts`, `worker.ts` and the packages) stay free of Cloudflare types; `scripts/check-boundaries.mjs` enforces it.
-- `injectRuntimeComposition` is a local and test override only, never a deployed initializer. Hyperdrive supplies the canonical journal and state reader.
-- The world-reactions consumer verifies committed batches durably. Cognitive-indexing and external-effects consumers refuse.
-- The post-commit notifier and the scheduled handler run the dispatch sweep through `WORLD_REACTIONS_QUEUE`. The notifier also hints actors subscribed to the committed events ([proactive activation](../protocols/conversation-fibers.md#proactive-activation)).
-- The scheduled handler also runs the snapshot sweep (verification replay, then a snapshot) over the artifact store `composeArtifactStore` builds on `ARTIFACTS_BUCKET`, with no keyring.
-- Scene admission and bounded projection delivery work locally ([realtime projection](../protocols/realtime-projection.md#bounded-native-delivery-and-recovery)). Hosted hibernation and redeploy are not qualified; tracked in issue 3.
-- Default metadata uses the decoded command ID as its logical request ID. Clients keep `x-correlation-id` when retrying the exact command bytes; otherwise each invocation gets a new one.
-- The gateway answers an authentication refusal with 401, an authorization refusal with 403 and other request conflicts with 409. Clients rely on the distinction.
+- `apps/runtime/src/cloudflare-entry.ts` (`@clockgrove/runtime/cloudflare`) exports the default handler, Durable Object and Workflow classes and `runtimeBindingManifest`, declaring every binding and queue-name variable once.
+- `scripts/check-boundaries.mjs` excludes Cloudflare types from portable `apps/runtime/src/owners.ts`, `worker.ts` and packages.
+- `injectRuntimeComposition` overrides only local and test composition. Hyperdrive reads canonical journal and state.
+- World reactions durably verify committed batches. Cognitive-indexing and external-effects consumers refuse.
+- The post-commit notifier and scheduled handler sweep dispatch via `WORLD_REACTIONS_QUEUE`. The notifier hints subscribed actors ([proactive activation](../protocols/conversation-fibers.md#proactive-activation)).
+- The scheduled handler sweeps snapshots (verification replay then snapshot) using `composeArtifactStore` over `ARTIFACTS_BUCKET` without a keyring.
+- [Scene admission and bounded delivery](../protocols/realtime-projection.md#bounded-native-delivery-and-recovery) work locally.
+- Logical request IDs default to decoded command IDs. Reuse `x-correlation-id` only for byte-identical retries. Otherwise assign a fresh ID.
+- Clients distinguish gateway refusals by status (401 authentication, 403 authorization, 409 other conflicts).
 
 ## Local world
 

@@ -117,8 +117,90 @@ it("maps every §17 suite and scenario, fiber phase, wake kind and security fixt
   ]);
 });
 
+it("credits both hosted rows only to a passing Wave 5 finish on this candidate", async () => {
+  const candidate = { commit: "a".repeat(40), clean: true };
+  const deploy = { runId: "42", commit: candidate.commit, completedAt: "2026-12-15T00:00:00Z" };
+  const command = "qualify:wave5:staging";
+  const record = hostedRecord({
+    command,
+    candidate: candidate.commit,
+    deploy,
+    qualification: { runId: "43" },
+  });
+  const pending = await wave5HostedQualification(candidate);
+  expect(
+    pending.map(({ item, status, ownerIssue, evidence }) => [item, status, ownerIssue, evidence]),
+  ).toEqual([
+    [command, "pending", 1344, null],
+    ["scene-socket hibernation", "pending", 1344, null],
+    ["real-provider staging tests", "pending", 3, null],
+    ["hosted MCP egress", "pending", 731, null],
+  ]);
+  const directory = await mkdtemp(path.join(tmpdir(), "wave5-evidence-"));
+  const mcpDirectory = await mkdtemp(path.join(tmpdir(), "wave5-hosted-"));
+  try {
+    const digest = await writeHostedEvidence(directory, record);
+    const evidence = { command, run: "43", digest, candidate: candidate.commit, deploy };
+    expect(await wave5HostedQualification(candidate, [directory])).toEqual([
+      { ...pending[0], status: "passed", evidence },
+      { ...pending[1], status: "passed", evidence },
+      ...pending.slice(2),
+    ]);
+    // Both artifacts together credit all three hosted rows; real providers stay manual.
+    const mcp = { ...record, command: "qualify:wave5:mcp:staging", qualification: { runId: "44" } };
+    const mcpDigest = await writeHostedEvidence(mcpDirectory, hostedRecord(mcp));
+    expect(await wave5HostedQualification(candidate, [directory, mcpDirectory])).toEqual([
+      { ...pending[0], status: "passed", evidence },
+      { ...pending[1], status: "passed", evidence },
+      pending[2],
+      {
+        ...pending[3],
+        status: "passed",
+        evidence: { ...evidence, command: mcp.command, run: "44", digest: mcpDigest },
+      },
+    ]);
+    await expect(wave5HostedQualification(candidate, [directory, directory])).rejects.toThrow(
+      "two hosted evidence directories",
+    );
+    await expect(
+      wave5HostedQualification({ ...candidate, clean: false }, [directory]),
+    ).rejects.toThrow("clean candidate");
+    await expect(
+      wave5HostedQualification({ ...candidate, commit: "b".repeat(40) }, [directory]),
+    ).rejects.toThrow("another candidate");
+    await rm(path.join(directory, "hosted-evidence.json"));
+    await writeHostedEvidence(
+      directory,
+      hostedRecord({ ...record, command: "qualify:wave6:staging" }),
+    );
+    await expect(wave5HostedQualification(candidate, [directory])).rejects.toThrow(
+      "not Wave 5 hosted evidence",
+    );
+    await rm(path.join(directory, "hosted-evidence.json"));
+    await writeHostedEvidence(directory, { ...record, outcome: "failed" });
+    await expect(wave5HostedQualification(candidate, [directory])).rejects.toThrow("did not pass");
+    for (const invalid of [
+      { deploy: { ...deploy, runId: " " } },
+      { deploy: { ...deploy, runId: 42 } },
+      { qualification: { runId: "0" } },
+      { qualification: { runId: " " } },
+      { deploy: { ...deploy, completedAt: " " } },
+      { deploy: { ...deploy, completedAt: "2026-02-30T00:00:00Z" } },
+    ]) {
+      await rm(path.join(directory, "hosted-evidence.json"));
+      await writeHostedEvidence(directory, { ...record, ...invalid });
+      await expect(wave5HostedQualification(candidate, [directory])).rejects.toThrow(
+        "invalid staging deploy or qualification run",
+      );
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+    await rm(mcpDirectory, { recursive: true, force: true });
+  }
+});
+
 it("credits only hosted MCP egress from passing staging evidence on this candidate", async () => {
-  const candidate = "a".repeat(40);
+  const candidate = { commit: "a".repeat(40), clean: true };
   const command = "qualify:wave5:mcp:staging";
   const pending = await wave5HostedQualification(candidate);
   expect(pending).toContainEqual(
@@ -130,32 +212,34 @@ it("credits only hosted MCP egress from passing staging evidence on this candida
   );
   const directory = await mkdtemp(path.join(tmpdir(), "wave5-hosted-"));
   try {
+    const deploy = { runId: "41", commit: candidate.commit, completedAt: "2026-12-15T00:00:00Z" };
     const input = {
       command,
-      candidate,
-      deploy: { commit: candidate },
+      candidate: candidate.commit,
+      deploy,
       qualification: { runId: "42" },
     };
     await writeFile(path.join(directory, "receipt.json"), "{}");
     const digest = await writeHostedEvidence(directory, hostedRecord(input));
-    const rows = await wave5HostedQualification(candidate, directory);
+    const rows = await wave5HostedQualification(candidate, [directory]);
     expect(rows.filter(({ status }) => status === "passed")).toEqual([
       {
         item: "hosted MCP egress",
         note: expect.any(String),
         status: "passed",
-        evidence: { command, run: "42", digest },
+        ownerIssue: 731,
+        evidence: { command, run: "42", digest, candidate: candidate.commit, deploy },
       },
     ]);
     expect(rows.filter(({ status }) => status === "pending")).toEqual(
       pending.filter(({ item }) => item !== "hosted MCP egress"),
     );
-    await expect(wave5HostedQualification("b".repeat(40), directory)).rejects.toThrow(
-      "another candidate",
-    );
+    await expect(
+      wave5HostedQualification({ ...candidate, commit: "b".repeat(40) }, [directory]),
+    ).rejects.toThrow("another candidate");
     await rm(path.join(directory, "hosted-evidence.json"));
     await writeHostedEvidence(directory, hostedRecord({ ...input, failure: "exited 1" }));
-    await expect(wave5HostedQualification(candidate, directory)).rejects.toThrow("did not pass");
+    await expect(wave5HostedQualification(candidate, [directory])).rejects.toThrow("did not pass");
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
