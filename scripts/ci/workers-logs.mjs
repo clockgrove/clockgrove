@@ -19,6 +19,7 @@ export const WORKERS_LOG_FIELDS = [
   "status",
   "errorName",
   "sqlState",
+  "site",
   "owner",
   "outcome",
 ];
@@ -86,6 +87,8 @@ export function workersLogRecords(response, id, env = {}) {
       sqlState: /^[0-9A-Z]{5}$/u.test(record.error?.sqlState ?? "")
         ? record.error.sqlState
         : undefined,
+      // The step of the owner's request that threw: a closed set (`RuntimeFailureSite`).
+      site: identifier(record.site, env),
       // The owner that logged it: a Durable Object class, or the Worker itself.
       owner:
         identifier(workers.entrypoint, env) ??

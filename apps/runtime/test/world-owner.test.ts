@@ -256,8 +256,10 @@ it("logs a failed world command once, at the owner, with its IDs and a redacted 
             await worldCommandRpc(
               logger,
               ownerLogIds(input.scope, trusted, input.command.commandId),
-              () =>
-                Promise.reject(
+              async (at) => {
+                at("route_check");
+                at("placement");
+                return Promise.reject(
                   // As the Hyperdrive client throws it: its SQLSTATE kept, here permission denied.
                   Object.assign(
                     new Error(
@@ -273,7 +275,8 @@ it("logs a failed world command once, at the owner, with its IDs and a redacted 
                     ),
                     { code: "42501" },
                   ),
-                ),
+                );
+              },
             ),
           ),
         deny: async () => {
@@ -316,12 +319,14 @@ it("logs a failed world command once, at the owner, with its IDs and a redacted 
     commandId: "failed-command",
   };
   const failure = { failureClass: "internal", retryable: false };
+  // The last step the owner began names where the cause was thrown.
   expect(record).toEqual({
-    schemaVersion: 8,
+    schemaVersion: 9,
     level: "error",
     event: "world_owner_failed",
     ...ids,
     ...failure,
+    site: "placement",
   });
   expect(new Date(timestamp).toISOString()).toBe(timestamp);
   expect([error.name, error.message]).toEqual([
@@ -331,7 +336,7 @@ it("logs a failed world command once, at the owner, with its IDs and a redacted 
   expect(error.stack).not.toContain(secret);
   expect(error.sqlState).toBe("42501");
   expect({ ...answered, timestamp: undefined }).toEqual({
-    schemaVersion: 8,
+    schemaVersion: 9,
     level: "warn",
     event: "world_command_answered",
     ...ids,
@@ -662,7 +667,7 @@ it("answers each world command with one record: committed, replayed, refused, co
     statuses.push((await send(commandId)).status);
   expect(statuses).toEqual([200, 200, 403, 409, 409]);
   const record = (commandId: string, fields: Record<string, unknown>) => ({
-    schemaVersion: 8,
+    schemaVersion: 9,
     level: "info",
     event: "world_command_answered",
     ...scope,

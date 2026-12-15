@@ -38,6 +38,7 @@ const ownerFailed = {
   tenantId: "tenant-a",
   failureClass: "internal",
   retryable: false,
+  site: "placement",
   error: {
     name: "Error",
     message: `connect ${connection} failed`,
@@ -94,6 +95,7 @@ describe("Workers Logs lookup for a failed cloud-suite request", () => {
         failureClass: "internal",
         errorName: "Error",
         sqlState: "42501",
+        site: "placement",
         owner: "SpaceDO",
         outcome: "ok",
       },
@@ -102,6 +104,7 @@ describe("Workers Logs lookup for a failed cloud-suite request", () => {
         event: "world_owner_failed",
         level: "error",
         failureClass: "internal",
+        site: "placement",
         owner: "SpaceDO",
         outcome: "ok",
       },
@@ -156,7 +159,7 @@ describe("Workers Logs lookup for a failed cloud-suite request", () => {
       `https://api.cloudflare.com/client/v4/accounts/${"a".repeat(32)}/workers/observability/telemetry/query`,
     );
     expect(lines[0]).toBe(
-      `Workers Logs ${id}: event=world_owner_failed level=error failureClass=internal errorName=Error sqlState=42501 owner=SpaceDO outcome=ok`,
+      `Workers Logs ${id}: event=world_owner_failed level=error failureClass=internal errorName=Error sqlState=42501 site=placement owner=SpaceDO outcome=ok`,
     );
   });
 

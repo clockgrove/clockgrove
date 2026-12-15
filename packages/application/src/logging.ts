@@ -14,8 +14,9 @@
  * action routes' events, the two world-reactions alert events, and `messageId`). 5: the union of
  * both, so a version-5 record's shape is unambiguous. 6: `activation_hint_failed` and its
  * `recovered-by-poll` disposition. 7: `identity_configuration_unavailable`. 8: `error.sqlState`.
+ * 9: `site`.
  */
-export const RUNTIME_LOG_SCHEMA_VERSION = 8;
+export const RUNTIME_LOG_SCHEMA_VERSION = 9;
 
 export type RuntimeLogEvent =
   // A server failure, written once by the component that caught its cause.
@@ -224,6 +225,13 @@ export type PartitionIntegrityCheck =
   | "artifact"
   | "journal";
 
+/**
+ * The step of a `WorldDO` request that threw a server failure: its route check, the placement read
+ * from PostgreSQL, or the space owner's call and reply. It places a cause that its class and name
+ * do not (a plain `Error` with no SQLSTATE). Logged only, never answered.
+ */
+export type RuntimeFailureSite = "route_check" | "placement" | "space_owner";
+
 /** The record's identity, each field where known. Opaque IDs only. */
 export interface RuntimeLogIds {
   readonly tenantId?: string | undefined;
@@ -253,6 +261,7 @@ export interface RuntimeLogFields extends RuntimeLogIds {
   /** The partition revision a committed or replayed world command left. */
   readonly revision?: number | undefined;
   readonly failureClass?: RuntimeFailureClass | undefined;
+  readonly site?: RuntimeFailureSite | undefined;
   readonly channel?: "world-reactions" | "cognitive-indexing" | "external-effects" | undefined;
   readonly attempt?: number | undefined;
   readonly trigger?: "hint" | "cron" | undefined;
@@ -351,6 +360,7 @@ const STRING_FIELDS = [
   "trigger",
   "port",
   "failureClass",
+  "site",
   "disposition",
   "integrityCheck",
 ] as const;
