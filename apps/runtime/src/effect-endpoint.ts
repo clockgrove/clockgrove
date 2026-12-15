@@ -18,6 +18,7 @@ import {
 } from "./trusted-composition.js";
 
 export interface EffectEndpointConfiguration {
+  readonly operatorOnly?: boolean;
   readonly authentication: RuntimeAuthenticationDependencies;
   readonly research: {
     readonly admitApproval: EffectControlsConfiguration["admitCall"];
@@ -55,6 +56,8 @@ export async function handleEffectEndpoint(
     const operatorAction =
       ["resolve", "retry"].includes(action) ||
       (action === "uncertain" && body.sessionId === undefined);
+    if (ports.operatorOnly && !operatorAction)
+      return Response.json({ error: "effect_controls_unavailable" }, { status: 503, headers });
     let context;
     try {
       context = await auth.authorize(

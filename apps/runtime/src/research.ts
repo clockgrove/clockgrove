@@ -54,7 +54,7 @@ import {
   withClientTransaction,
 } from "@clockgrove/persistence";
 import { now, nowDate } from "./clock.js";
-import type { ApprovalCallBinding } from "./effect-controls.js";
+import { type ApprovalCallBinding, installOperatorScope } from "./effect-controls.js";
 import { externalEffectsConsumer } from "./external-effects.js";
 import { isHostedMcpNetwork } from "./hosted-mcp.js";
 import { readPreviewWeather } from "./preview-captured-weather.js";
@@ -990,7 +990,7 @@ export function composeResearch(configuration: ResearchConfiguration) {
       !auth.privacyCeiling.allowedCategories.includes("conversation")
     )
       throw new Error("Effect retry unavailable");
-    return configuration.withClient(async (client) => {
+    const admitRetry = async (client: PostgreSqlClient) => {
       const membership = await client.query(
         `SELECT persona_id AS "personaId",privacy_ceiling AS "privacyCeiling" FROM clockgrove.world_memberships
         WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND space_id=$4 AND principal_id=$5 AND revoked_at IS NULL
@@ -1040,7 +1040,27 @@ export function composeResearch(configuration: ResearchConfiguration) {
         privacyCeiling: member.privacyCeiling,
         simulationTime: "0",
       };
-      const input = await get(client, c, original.argumentsArtifactId);
+      return {
+        c,
+        participant,
+        original,
+        sessionId,
+        messageId,
+        argumentsId: original.argumentsArtifactId,
+      };
+    };
+    const admitted = configuration.withRuntimeClient
+      ? await configuration.withRuntimeClient((client) =>
+          withClientTransaction(client, { authorization: auth }, async () => {
+            await installOperatorScope(client, scope);
+            return admitRetry(client);
+          }),
+        )
+      : await configuration.withClient(admitRetry);
+    const { c, participant, original, sessionId, messageId, argumentsId } = admitted;
+    // Recheck the exact call under the usual executor restrictions before opening the retry turn.
+    return configuration.withClient(async (client) => {
+      const input = await get(client, c, argumentsId);
       const proposal: StoredCommandProposal = {
         capability: original.capabilityId,
         input,

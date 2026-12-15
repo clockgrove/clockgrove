@@ -2483,12 +2483,18 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
   if (isEffectRoute(new URL(request.url).pathname)) {
     const configuration = dependencies.researchConfiguration;
     const research = dependencies.research;
-    if (env.PROVIDER_ENVIRONMENT !== "local" || !configuration || !research)
+    const hosted = env.PROVIDER_ENVIRONMENT !== "local";
+    // composeGuardedResearch returns a hosted service only for validated fixture staging.
+    if (!configuration || !research || (hosted && !configuration.withRuntimeClient))
       return Response.json({ error: "effect_controls_unavailable" }, { status: 503 });
     return handleEffectEndpoint(request, {
       authentication: dependencies.authentication,
       research,
-      configuration,
+      operatorOnly: hosted,
+      configuration: {
+        artifacts: configuration.artifacts,
+        withClient: hosted ? configuration.withRuntimeClient! : configuration.withClient,
+      },
       wake: async (target) => {
         const route = await runtimeRouteName(
           "actor-agent",

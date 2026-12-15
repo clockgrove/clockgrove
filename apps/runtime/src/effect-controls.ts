@@ -7,6 +7,7 @@ import { type BrowserScope, decodeOpaqueId } from "@clockgrove/contracts";
 import {
   type EffectApprovalAddress,
   type EffectResolutionRequest,
+  installAuthorization,
   type PostgreSqlClient,
   PostgreSqlEffectApprovals,
   PostgreSqlEffectResolutions,
@@ -60,6 +61,13 @@ const scopeValues = (scope: BrowserScope) => [
   scope.timelineId,
   scope.spaceId,
 ];
+
+export async function installOperatorScope(client: PostgreSqlClient, scope: BrowserScope) {
+  await client.query(
+    `SELECT set_config('app.world_id',$1,true),set_config('app.timeline_id',$2,true),set_config('app.space_id',$3,true)`,
+    [scope.worldId, scope.timelineId, scope.spaceId],
+  );
+}
 
 /** Human-only controls; no control method is registered as an actor tool. */
 export function composeEffectControls(configuration: EffectControlsConfiguration) {
@@ -196,6 +204,8 @@ export function composeEffectControls(configuration: EffectControlsConfiguration
       .withClient((client) =>
         operation(
           guarded(client, async () => {
+            await installAuthorization(client, authorization);
+            await installOperatorScope(client, scope);
             await authorize(client, authorization, scope, true);
           }),
           authorization,
