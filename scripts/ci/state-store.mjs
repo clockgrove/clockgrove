@@ -4,7 +4,7 @@
 // memory and no response body is ever printed.
 import assert from "node:assert/strict";
 import { createHash, createHmac } from "node:crypto";
-import { hasSecretShape } from "../check-secrets.mjs";
+import { hasSecretShape, shownValue } from "../check-secrets.mjs";
 import { environmentName, slugShape } from "../world/repository.mjs";
 
 const sha256 = (value) => createHash("sha256").update(value).digest("hex");
@@ -84,7 +84,7 @@ export function stateStore(backend, credentials, fetcher = fetch) {
     return fetcher(url, { method, headers: signed, body, signal: AbortSignal.timeout(30_000) });
   }
   const failed = (operation, key, response) =>
-    new Error(`state bucket ${operation} of ${key} failed (HTTP ${response.status})`);
+    new Error(`state bucket ${operation} of ${shownValue(key)} failed (HTTP ${response.status})`);
   // The object's bytes and ETag, or null when it does not exist.
   async function read(key) {
     const response = await request("GET", key);
@@ -102,16 +102,17 @@ export function stateStore(backend, credentials, fetcher = fetch) {
     // Writes only when no object holds the key, so nothing is ever overwritten.
     async create(key, body) {
       const response = await request("PUT", key, { body, headers: { "if-none-match": "*" } });
-      if (response.status === 412) throw new Error(`state bucket object ${key} already exists`);
+      if (response.status === 412)
+        throw new Error(`state bucket object ${shownValue(key)} already exists`);
       if (!response.ok) throw failed("write", key, response);
     },
     // Overwrites only the exact object version that was read (its ETag), so a change made since
     // the read is never overwritten.
     async replace(key, body, etag) {
-      assert(etag, `no ETag for ${key}`);
+      assert(etag, `no ETag for ${shownValue(key)}`);
       const response = await request("PUT", key, { body, headers: { "if-match": etag } });
       if (response.status === 412 || response.status === 404)
-        throw new Error(`state bucket object ${key} changed since it was read`);
+        throw new Error(`state bucket object ${shownValue(key)} changed since it was read`);
       if (!response.ok) throw failed("write", key, response);
     },
     async delete(key) {
@@ -158,10 +159,10 @@ const unescapeXml = (value) =>
 // the world's slug (scripts/world/repository.mjs, worldSlug). Neither part may hold a `/`, so two
 // pairs never share a key or a prefix.
 export const stateKeys = (world, environment) => {
-  assert(typeof world === "string" && slugShape.test(world), `no world slug: ${world}`);
+  assert(typeof world === "string" && slugShape.test(world), `no world slug: ${shownValue(world)}`);
   assert(
     typeof environment === "string" && environmentName.test(environment),
-    `no environment name: ${environment}`,
+    `no environment name: ${shownValue(environment)}`,
   );
   const base = `${world}/${environment}/`;
   return {

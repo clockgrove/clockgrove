@@ -540,6 +540,49 @@ it("withholds a refused name shaped as a resource name that holds a secret shape
   expect(world.changes).toEqual([]);
 });
 
+it("withholds a secret-shaped newest backup key from the log and the step summary", async () => {
+  const world = fakeWorld();
+  // It sorts after every dated backup, so it is the newest.
+  world.state.set(`clockgrove-test-world/staging/backups/${pastedName}.tfstate`, "{}");
+  const directory = await mkdtemp(path.join(os.tmpdir(), "retire-summary-"));
+  const summary = path.join(directory, "summary.md");
+  try {
+    const lines = [];
+    await retire("staging", oldCommit, {
+      world: fixtureWorld,
+      remove: false,
+      env: { ...env, GITHUB_STEP_SUMMARY: summary },
+      request: world.fetch,
+      run: world.run,
+      repository,
+      log: (line) => lines.push(line),
+    });
+    const withheld = "a value that is not a backup key of this pair (withheld)";
+    expect(lines[0]).toBe(`newest state backup: clockgrove-staging-state/${withheld}`);
+    expect(await readFile(summary, "utf8")).toBe(`Newest state backup: \`${withheld}\`\n`);
+    expect(lines.join("\n")).not.toContain(pastedName);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+it("names only the endpoint's kind when Cloudflare refuses a delete", async () => {
+  const world = fakeWorld();
+  const artifacts = "clockgrove-clockgrove-test-world--staging--artifacts";
+  world.buckets.get(artifacts).add(`runs/${pastedName}.json`);
+  const fetcher = world.fetch;
+  world.fetch = async (input, init = {}) =>
+    (init.method ?? "GET") === "DELETE" && decodeURIComponent(String(input)).includes(pastedName)
+      ? new Response(JSON.stringify({ success: false, errors: [{ code: 10007 }] }), {
+          status: 403,
+        })
+      : fetcher(input, init);
+  const error = await retireWith(world, oldCommit, true).catch((caught) => caught);
+  expect(error.message).toBe(
+    "Cloudflare DELETE r2/buckets/…/objects/… refused (HTTP 403, codes 10007)",
+  );
+});
+
 it("does not take a lifecycle or queue of a bucket's name as the bucket in state", async () => {
   const world = fakeWorld();
   // The state lost the assets bucket; a lifecycle and a queue still carry its name.
@@ -588,7 +631,7 @@ it("stops before any destroy when Cloudflare refuses the Worker delete, naming o
       : fetch(input, init);
   const failure = retireWith(world, oldCommit, true);
   await expect(failure).rejects.toThrow(
-    "Cloudflare DELETE workers/scripts/clockgrove-clockgrove-test-world--staging--runtime refused (HTTP 403, codes 10000)",
+    "Cloudflare DELETE workers/scripts/… refused (HTTP 403, codes 10000)",
   );
   await expect(failure).rejects.not.toThrow(/abc123|0123456789abcdef/u);
   expect(world.changes).not.toContain("tofu destroy");

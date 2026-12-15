@@ -271,6 +271,32 @@ describe("two worlds with one environment name in one account and bucket", () =>
     await expect(readWorldEnvironment(a, "staging")).resolves.toBeTruthy();
   });
 
+  it("withholds a secret-shaped workflow or binding name from the Wrangler file's refusal", async () => {
+    const file = path.join(a.directory, "deploy/wrangler/staging.json");
+    const original = await readFile(file, "utf8");
+    try {
+      for (const change of [
+        (wrangler) => {
+          wrangler.workflows[0].name = `${resourcePrefix(a.slug, "staging")}${pasted}`;
+        },
+        (wrangler) => {
+          wrangler.workflows[0].binding = pasted;
+          wrangler.workflows[0].script_name = "another-worker";
+        },
+      ]) {
+        const wrangler = JSON.parse(original);
+        change(wrangler);
+        await writeFile(file, JSON.stringify(wrangler));
+        const error = await readWorldEnvironment(a, "staging").catch((caught) => caught);
+        expect(error).toBeInstanceOf(Error);
+        expect(error.message).toMatch(/withheld/u);
+        expect(error.message).not.toContain(pasted);
+      }
+    } finally {
+      await writeFile(file, original);
+    }
+  });
+
   it("refuses an over-long (world, environment) pair with the limit named, never truncating", async () => {
     const staging = await readFile(
       path.join(root, "worlds/fixture/deploy/environments/staging.json"),
@@ -435,5 +461,22 @@ describe("infra:state for one world", () => {
     await expect(run("restore", "staging", `${keys.backups}${pasted}x.tfstate`)).rejects.toThrow(
       /^no backup a value that is not a backup key of this pair \(withheld\)$/u,
     );
+  });
+
+  it("withholds a secret-shaped key from a refused state bucket request", async () => {
+    const keys = stateKeys(a.slug, "staging");
+    const bucket = fakeBucket({ [keys.state]: "{}", [`${keys.backups}${pasted}.tfstate`]: "{}" });
+    // The bucket refuses the read of that one object.
+    vi.stubGlobal("fetch", async (input, init) =>
+      decodeURIComponent(new URL(input).pathname).includes(pasted)
+        ? new Response("", { status: 403 })
+        : bucket.fetcher(input, init),
+    );
+    const error = await infraState(
+      ["restore", "staging", `${keys.backups}${pasted}.tfstate`, "--world", a.directory],
+      env,
+      new Date("2026-12-02T00:00:00Z"),
+    ).catch((caught) => caught);
+    expect(error.message).toBe("state bucket read of (withheld) failed (HTTP 403)");
   });
 });

@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
+import { shownName, shownValue } from "../scripts/check-secrets.mjs";
 import {
   readWorld,
   readWorldEnvironment,
@@ -72,7 +73,7 @@ export function verifyWrangler(config, manifest, surface, root, configPath) {
     for (const item of items)
       assert(
         item.script_name === undefined,
-        `${configPath}: ${kind} binding ${item[key]} names another Worker through script_name; the runtime's own must be in its own Worker`,
+        `${configPath}: ${kind} binding ${shownValue(item[key])} names another Worker through script_name; the runtime's own must be in its own Worker`,
       );
   const localObjects = manifest.environment === "local" ? surface.manifest.localDurableObjects : {};
   assert.deepEqual(pairs(config.durable_objects.bindings, "name"), {
@@ -156,7 +157,7 @@ function verifyWorkflowNames(wrangler, prefix, configPath) {
     );
     assert(
       name.length <= nameLimit,
-      `${configPath}: workflow ${name} is longer than ${nameLimit} characters, Cloudflare's name limit`,
+      `${configPath}: workflow ${shownName(name)} is longer than ${nameLimit} characters, Cloudflare's name limit`,
     );
   }
 }

@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { assertNoSecretValues } from "../check-secrets.mjs";
+import { assertNoSecretValues, shownValue } from "../check-secrets.mjs";
 
 // Node built-ins only at load: the release workflow's admission and selection steps import this
 // module on a fresh checkout with no dependencies installed. The Zod schema is loaded only to
@@ -149,7 +149,9 @@ export async function readWorldEnvironment(world, name, { validate = true } = {}
   if (reservedEnvironments.includes(name))
     throw new Error(`${world.id}: ${name} is Clockgrove's environment, not a world's`);
   if (typeof name !== "string" || !environmentName.test(name))
-    throw new Error(`${world.id}: ${name} is no world environment name (${environmentName})`);
+    throw new Error(
+      `${world.id}: ${shownValue(name)} is no world environment name (${environmentName})`,
+    );
   const files = {
     config: `deploy/environments/${name}.json`,
     secrets: `deploy/environments/${name}.secrets.json`,

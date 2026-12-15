@@ -21,7 +21,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { hasSecretShape, maskSecretValues } from "./check-secrets.mjs";
+import { maskSecretValues, shownName } from "./check-secrets.mjs";
 import { tofuDiagnostics, tofuLimits } from "./ci/deploy.mjs";
 import {
   deployScope,
@@ -31,7 +31,14 @@ import {
 } from "./ci/deployment-authority.mjs";
 import { root } from "./ci/evidence.mjs";
 import { assertRoutingMetadata } from "./ci/routing-metadata.mjs";
-import { describeLock, isBackupKey, readLock, scopeKeys, stateStore } from "./ci/state-store.mjs";
+import {
+  describeLock,
+  isBackupKey,
+  readLock,
+  scopeKeys,
+  shownKey,
+  stateStore,
+} from "./ci/state-store.mjs";
 import { ownedSubprocess } from "./lib/subprocess.mjs";
 import { withProviderIpc } from "./provider-ipc.mjs";
 import {
@@ -106,16 +113,8 @@ export function commitNames(config, wrangler, mainTf, scope) {
   ].sort();
 }
 
-// A name a message may print: shaped as a resource name (lowercase words joined by hyphens, at most
-// 63 characters) and free of every secret shape the repository's secret check detects
-// (scripts/check-secrets.mjs). Anything else, a credential pasted into a name field say, is withheld.
-export function shownName(name) {
-  return typeof name === "string" &&
-    /^(?=.{1,63}$)[a-z0-9]+(?:--?[a-z0-9]+)+$/u.test(name) &&
-    !hasSecretShape(name)
-    ? name
-    : "a value that is not a resource name (withheld)";
-}
+// A name a message may print, or the withheld text (scripts/check-secrets.mjs).
+export { shownName };
 
 // The names a planned delete carries in its prior state: a resource's name, a queue's or a
 // bucket lifecycle's bucket name, a Worker route's script, an AI Gateway's id (its name).
@@ -128,6 +127,28 @@ export function plannedNames({ type, change }) {
 
 // The Cloudflare API with the environment's token: one result, every page of a list, or a delete.
 // A refusal names the endpoint and Cloudflare's error codes, never the request.
+// The endpoint a refusal names: its fixed path words only. An account or zone ID, a resource name or
+// an R2 object key, which may hold anything, is printed as `…`.
+const endpointWords = new Set([
+  "consumers",
+  "objects",
+  "queues",
+  "r2",
+  "buckets",
+  "routes",
+  "scripts",
+  "workers",
+  "workflows",
+]);
+export const endpointKind = (suffix) =>
+  suffix
+    .split("?")[0]
+    .replace(/^(?:accounts|zones)\/[^/]+\//u, "")
+    .split("/")
+    .map((word) => (endpointWords.has(word) ? word : "…"))
+    .join("/")
+    .replace(/(?:\/…)+/gu, "/…");
+
 function cloudflareApi(token, request) {
   const base = "https://api.cloudflare.com/client/v4/";
   const call = async (suffix, method = "GET") => {
@@ -141,7 +162,7 @@ function cloudflareApi(token, request) {
     const codes = (body?.errors ?? []).map((error) => error.code).join(", ");
     assert(
       response.ok && body?.success,
-      `Cloudflare ${method} ${suffix.replace(/^(?:accounts|zones)\/[^/]+\//u, "").split("?")[0]} refused (HTTP ${response.status}${codes ? `, codes ${codes}` : ""})`,
+      `Cloudflare ${method} ${endpointKind(suffix)} refused (HTTP ${response.status}${codes ? `, codes ${codes}` : ""})`,
     );
     return body;
   };
@@ -416,11 +437,15 @@ export async function retire(target, commit, options = {}) {
       isBackupKey(scope, key),
     );
     const backup = backups.at(-1);
-    log(`newest state backup: ${backup ? `${store.bucket}/${backup}` : "none"}`);
+    log(`newest state backup: ${backup ? `${store.bucket}/${shownKey(scope, backup)}` : "none"}`);
     if (env.GITHUB_STEP_SUMMARY)
-      await writeFile(env.GITHUB_STEP_SUMMARY, `Newest state backup: \`${backup ?? "none"}\`\n`, {
-        flag: "a",
-      });
+      await writeFile(
+        env.GITHUB_STEP_SUMMARY,
+        `Newest state backup: \`${backup ? shownKey(scope, backup) : "none"}\`\n`,
+        {
+          flag: "a",
+        },
+      );
 
     // The OpenTofu destroy, planned in the commit's own infra/ with its guards lifted only there.
     const work = path.join(infra, "opentofu");

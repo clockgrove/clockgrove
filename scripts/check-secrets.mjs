@@ -208,6 +208,22 @@ export function hasSecretShape(text) {
   return typeof text === "string" && patterns.slice(0, 7).some((pattern) => pattern.test(text));
 }
 
+/**
+ * A name a message may print: shaped as a resource name (lowercase words joined by hyphens, at most
+ * 63 characters) and free of every secret shape `hasSecretShape` detects. Anything else, a
+ * credential pasted into a name field say, is withheld.
+ */
+export function shownName(name) {
+  return typeof name === "string" &&
+    /^(?=.{1,63}$)[a-z0-9]+(?:--?[a-z0-9]+)+$/u.test(name) &&
+    !hasSecretShape(name)
+    ? name
+    : "a value that is not a resource name (withheld)";
+}
+
+/** Any other value a message may print: shown only when no secret shape is found in it. */
+export const shownValue = (value) => (hasSecretShape(String(value)) ? "(withheld)" : String(value));
+
 /** Secret-holding environment variable names; their values are the job's own secrets. */
 const secretNames = /TOKEN|SECRET|PASSWORD|PASSWD|API_KEY|PRIVATE_KEY|CREDENTIAL|DATABASE_URL/iu;
 
