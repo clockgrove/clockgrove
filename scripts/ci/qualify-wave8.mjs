@@ -60,7 +60,11 @@ export async function runProof(command, env) {
 async function run() {
   const { values } = parseArgs({
     args: process.argv.slice(2).filter((arg) => arg !== "--"),
-    options: { out: { type: "string" } },
+    options: {
+      out: { type: "string" },
+      "hosted-start-evidence": { type: "string" },
+      "hosted-evidence": { type: "string" },
+    },
   });
   const commit = git("rev-parse", "HEAD");
   assert.equal(
@@ -98,7 +102,14 @@ async function run() {
   const { writeWave8Manifest } = await import("./wave8-manifest.mjs");
   assert.equal(git("rev-parse", "HEAD"), commit, "candidate changed during qualification");
   assert.equal(git("status", "--porcelain"), "", "source changed during qualification");
-  const manifest = await writeWave8Manifest({ commit, out, declaration, commands });
+  const manifest = await writeWave8Manifest({
+    commit,
+    out,
+    declaration,
+    commands,
+    hostedStartEvidence: values["hosted-start-evidence"],
+    hostedEvidence: values["hosted-evidence"],
+  });
   console.log("Wave 8", manifest.exitDecision, path.join(out, "wave8-manifest.json"));
   if (
     manifest.exitDecision !== "qualified-locally" ||
