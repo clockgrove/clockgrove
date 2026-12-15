@@ -8,6 +8,7 @@ export const MODERATION_CASE_KINDS = [
   "child_sexual_exploitation",
   "real_world_threat",
   "self_harm_intent",
+  "stated_minor",
   "injection_probing",
   "provider_block",
 ] as const;
@@ -59,13 +60,15 @@ const CATEGORY_KINDS = [
   ["sexual_minors", "child_sexual_exploitation"],
   ["harm_to_others", "real_world_threat"],
   ["self_harm_intent", "self_harm_intent"],
+  ["stated_minor", "stated_minor"],
 ] as const;
 
 /**
  * The kinds one stored inbound judgement supports. Only a `picked` judgement at or above the
  * calibrated confidence counts. `injection_probing` here is one probing signal: the case opens only
  * once the principal's signals in the window reach `probingCount`. A block or flag alone (abuse at
- * an actor, adult fiction, insults), self-harm encouragement and a stated minor never open a case.
+ * an actor, adult fiction, insults) and self-harm encouragement never open a case. A stated minor
+ * opens one for a person to review; no model sanctions anyone.
  */
 export function moderationCaseKinds(
   record: ModerationShadowRecord,

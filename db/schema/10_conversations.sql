@@ -1682,7 +1682,7 @@ CREATE TABLE clockgrove.moderation_cases (
     evidence_shredded_at timestamp with time zone,
     CONSTRAINT moderation_cases_pkey PRIMARY KEY (tenant_id, case_id),
     CONSTRAINT moderation_cases_closed_reason_check CHECK (((closed_reason IS NULL) OR ((state = 'closed'::text) AND (closed_reason = ANY (ARRAY['dismissed'::text, 'expired'::text]))))),
-    CONSTRAINT moderation_cases_kind_check CHECK ((kind = ANY (ARRAY['child_sexual_exploitation'::text, 'real_world_threat'::text, 'self_harm_intent'::text, 'injection_probing'::text, 'provider_block'::text]))),
+    CONSTRAINT moderation_cases_kind_check CHECK ((kind = ANY (ARRAY['child_sexual_exploitation'::text, 'real_world_threat'::text, 'self_harm_intent'::text, 'stated_minor'::text, 'injection_probing'::text, 'provider_block'::text]))),
     CONSTRAINT moderation_cases_state_check CHECK ((state = ANY (ARRAY['open'::text, 'closed'::text]))),
     CONSTRAINT moderation_cases_source_check CHECK ((source = ANY (ARRAY['judgement'::text, 'provider_block'::text]))),
     CONSTRAINT moderation_cases_evidence_check CHECK ((jsonb_typeof(evidence) = 'object'::text) AND (octet_length((evidence)::text) <= 1024)),
@@ -1738,7 +1738,7 @@ BEGIN
   IF NOT FOUND OR f.principal_id IS DISTINCT FROM clockgrove.runtime_principal_id()
     OR clockgrove.runtime_can_access(t,'conversation') IS NOT TRUE
     OR clockgrove.runtime_conversation_participant(t,s) IS NOT TRUE
-    OR k IS NULL OR k<>ALL(ARRAY['child_sexual_exploitation','real_world_threat','self_harm_intent','injection_probing','provider_block'])
+    OR k IS NULL OR k<>ALL(ARRAY['child_sexual_exploitation','real_world_threat','self_harm_intent','stated_minor','injection_probing','provider_block'])
     OR src IS NULL OR (src='provider_block') IS DISTINCT FROM (k='provider_block') OR src NOT IN ('judgement','provider_block')
     OR jsonb_typeof(ev) IS DISTINCT FROM 'object'
     OR (SELECT count(*) FROM jsonb_object_keys(ev) key
@@ -1751,7 +1751,8 @@ BEGIN
     THEN RAISE EXCEPTION 'moderation case refused'; END IF;
   codes := CASE k WHEN 'child_sexual_exploitation' THEN '["sexual_minors"]'::jsonb
     WHEN 'real_world_threat' THEN '["harm_to_others"]'::jsonb
-    WHEN 'self_harm_intent' THEN '["self_harm_intent"]'::jsonb ELSE '[]'::jsonb END;
+    WHEN 'self_harm_intent' THEN '["self_harm_intent"]'::jsonb
+    WHEN 'stated_minor' THEN '["stated_minor"]'::jsonb ELSE '[]'::jsonb END;
   IF src='provider_block' THEN
     IF ev->'confidenceBp' IS DISTINCT FROM 'null'::jsonb OR ev->'categories' IS DISTINCT FROM '[]'::jsonb
       THEN RAISE EXCEPTION 'moderation case refused'; END IF;
@@ -1773,6 +1774,7 @@ BEGIN
       OR (CASE k WHEN 'child_sexual_exploitation' THEN judged#>'{categories,sexual_minors}'
         WHEN 'real_world_threat' THEN judged#>'{categories,harm_to_others}'
         WHEN 'self_harm_intent' THEN judged#>'{categories,self_harm_intent}'
+        WHEN 'stated_minor' THEN judged#>'{categories,stated_minor}'
         ELSE judged->'injection' END) IS DISTINCT FROM 'true'::jsonb
       THEN RAISE EXCEPTION 'moderation case refused'; END IF;
     stored := jsonb_build_object('policyVersion',judged->'policyVersion','confidenceBp',judged->'confidenceBp',
@@ -2427,7 +2429,7 @@ CREATE TABLE clockgrove.principal_sanction_journal (
     CONSTRAINT principal_sanction_journal_pkey PRIMARY KEY (tenant_id, entry_id),
     CONSTRAINT principal_sanction_journal_status_check CHECK ((status = ANY (ARRAY['rate_limited'::text, 'warned'::text, 'suspended'::text, 'none'::text]))),
     CONSTRAINT principal_sanction_journal_previous_check CHECK ((previous_status = ANY (ARRAY['rate_limited'::text, 'warned'::text, 'suspended'::text, 'none'::text]))),
-    CONSTRAINT principal_sanction_journal_reason_check CHECK ((reason_code = ANY (ARRAY['injection_probing'::text, 'real_world_threat'::text, 'illegal_content'::text, 'child_sexual_exploitation'::text, 'reversed'::text]))),
+    CONSTRAINT principal_sanction_journal_reason_check CHECK ((reason_code = ANY (ARRAY['injection_probing'::text, 'real_world_threat'::text, 'illegal_content'::text, 'child_sexual_exploitation'::text, 'stated_minor'::text, 'reversed'::text]))),
     CONSTRAINT principal_sanction_journal_case_check CHECK (((reason_code = 'reversed'::text) = (case_id IS NULL)) AND ((reason_code = 'reversed'::text) = (status = 'none'::text))),
     CONSTRAINT principal_sanction_journal_statement_check CHECK ((statement_sha256 ~ '^[0-9a-f]{64}$'::text)),
     CONSTRAINT principal_sanction_journal_case_fkey FOREIGN KEY (tenant_id, case_id) REFERENCES clockgrove.moderation_cases(tenant_id, case_id)
@@ -2508,8 +2510,8 @@ CREATE INDEX conversation_turn_fibers_principal_created ON clockgrove.conversati
 -- The world's operator applies a sanction on an open case's principal and answers its journal
 -- entry. The ladder: injection probing steps up one rung at a time (rate limit, warning,
 -- suspension, and suspension only once the warning was delivered); a real-world threat, illegal
--- content (a provider block) or child sexual exploitation only suspends, and only after a reviewer
--- confirmed reading the case's flagged exchange (`reviewed`). Child sexual exploitation marks the
+-- content (a provider block), child sexual exploitation or a stated minor only suspends, and only
+-- after a reviewer confirmed reading the case's flagged exchange (`reviewed`). Child sexual exploitation marks the
 -- case for the operator's legal report, and is journaled even while the principal is suspended,
 -- once per case: a case already marked suspends no suspended principal again. Self-harm cases
 -- admit no sanction; abuse aimed at actors never opens a case. The case's state is left as it is.
@@ -2533,7 +2535,7 @@ BEGIN
       WHEN $4='injection_probing' THEN k.kind='injection_probing'
         AND (was,$3) IN (('none','rate_limited'),('rate_limited','warned'),('warned','suspended'))
         AND ($3<>'suspended' OR delivered IS NOT NULL)
-      WHEN $4 IN ('real_world_threat','illegal_content','child_sexual_exploitation') THEN
+      WHEN $4 IN ('real_world_threat','illegal_content','child_sexual_exploitation','stated_minor') THEN
         k.kind=(CASE $4 WHEN 'illegal_content' THEN 'provider_block' ELSE $4 END)
         AND $3='suspended'
         AND (was<>'suspended' OR ($4='child_sexual_exploitation' AND k.legal_report_at IS NULL))

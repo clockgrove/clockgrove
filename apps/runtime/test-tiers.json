@@ -302,7 +302,7 @@
   "test/decision-evidence/moderation-sanctions.postgres.test.ts": {
     "tier": 0,
     "seconds": 12,
-    "claim": "Applies only the world operator's journaled, reversible sanctions on the ladder (probing steps up, suspension after review, legal report for child exploitation, none for self-harm) and refuses the principal's next turn"
+    "claim": "Applies only the world operator's journaled, reversible sanctions on the ladder (probing steps up, suspension after review, a stated minor decided by a person, legal report for child exploitation, none for self-harm) and refuses the principal's next turn"
   },
   "test/decision-evidence/moderation-retention.postgres.test.ts": {
     "tier": 0,
