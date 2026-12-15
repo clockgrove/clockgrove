@@ -1,5 +1,5 @@
 // The Wave 2 evidence manifest (its items in wave2-exit-checklist.json): built from one
-// Qualification run's receipts and the journal long-run results, and validated by recomputing every disposition from those facts. An
+// Qualification run's receipts, journal long-run results and optional staging evidence. An
 // item whose proof needs judgement names its review and stays `review`; scope the maintainer moved to a later
 // wave is `deferred` with its issue, as is an item whose remaining proof passed but whose retired
 // evidence (the prior-release fixtures, issue 584) can no longer run. The manifest never claims more
@@ -9,6 +9,7 @@ import { execFileSync } from "node:child_process";
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { digest } from "./evidence.mjs";
+import { readHostedEvidence } from "./hosted-qualification.mjs";
 import {
   DISTRIBUTED_DIRECTORY,
   distributedProof,
@@ -391,6 +392,23 @@ function exitDecision(checklist) {
   };
 }
 
+async function r2Staging(directory, candidate) {
+  if (!directory) return { disposition: "pending" };
+  const command = "qualify:wave2:staging";
+  const { record, digest } = await readHostedEvidence(directory, { command, candidate });
+  assert.equal(record.environment, "staging");
+  assert.equal(record.world, "worlds/fixture");
+  assert.equal(record.outcome, "passed", "Wave 2 hosted command did not pass");
+  assert.equal(record.evidence, "out");
+  const run = record.qualification?.runId;
+  const { runId, commit } = record.deploy;
+  assert.match(run, /^[1-9]\d*$/u, "qualification run ID");
+  assert.match(runId, /^[1-9]\d*$/u, "staging deploy run ID");
+  const result = JSON.parse(await readFile(path.join(directory, "out", "wave2.json"), "utf8"));
+  assert.equal(result.r2, "passed", "R2 staging round-trip did not pass");
+  return { disposition: "passed", citation: { command, run, digest }, deploy: { runId, commit } };
+}
+
 /**
  * `schema` is the migrated database's schema identity, measured by the caller (see qualify-wave2.mjs).
  */
@@ -398,6 +416,7 @@ export async function buildWave2Manifest({
   root,
   qualificationDirectory,
   wave2Directory,
+  hostedDirectory,
   execution,
   schema,
 }) {
@@ -461,6 +480,7 @@ export async function buildWave2Manifest({
     scenarios: goldens,
     journal: await journal(wave2Directory, candidate, goldens),
     bootstrap: await bootstrap(qualificationDirectory, candidate),
+    r2Staging: await r2Staging(hostedDirectory, candidate.commit),
     deferredScope: Object.values(DEFERRED),
   };
   if (proof)
@@ -475,7 +495,17 @@ export async function buildWave2Manifest({
 }
 
 /** Repository-owned validation: shape, candidate binding and dispositions recomputed from facts. */
-export async function validateWave2Manifest(manifest, root, qualificationDirectory) {
+export async function validateWave2Manifest(
+  manifest,
+  root,
+  qualificationDirectory,
+  hostedDirectory,
+) {
+  assert.deepEqual(
+    manifest.r2Staging,
+    await r2Staging(hostedDirectory, manifest.candidate.commit),
+    "R2 staging disposition differs from hosted evidence",
+  );
   const proof = await validateDistributedProof(
     manifest.distributedLongRun,
     qualificationDirectory,

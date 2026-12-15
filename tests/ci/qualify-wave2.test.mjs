@@ -2,12 +2,13 @@
 // pass only the items they prove, review items stay `review`, deferred items name their issue, and a
 // journal result that disagrees with a golden or an upgraded disposition is refused.
 import { execFileSync } from "node:child_process";
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { digest } from "../../scripts/ci/evidence.mjs";
+import { hostedRecord, writeHostedEvidence } from "../../scripts/ci/hosted-qualification.mjs";
 import {
   buildWave2Manifest,
   exitChecklist,
@@ -50,11 +51,12 @@ afterAll(async () => {
   if (directory) await rm(directory, { recursive: true, force: true });
 });
 
-const build = () =>
+const build = (hostedDirectory) =>
   buildWave2Manifest({
     root,
     qualificationDirectory: directory,
     wave2Directory: directory,
+    hostedDirectory,
     execution: { provider: "local", runId: null, runAttempt: null },
     schema: { hash: digest("schema"), method: "test", postgres: "18.6" },
   });
@@ -181,4 +183,36 @@ it("defers RW-0209's prior-release items to issue 584, never passes them, and di
   await expect(validateWave2Manifest(failedReceipt, root)).rejects.toThrow("dispositions exceed");
   const items = manifest.exitChecklist.map((entry) => entry.item);
   expect(exitChecklist(failedReceipt, items)[1].disposition).toBe("failed");
+});
+
+it("binds a passed R2 staging entry to the hosted artifact and its deploy", async () => {
+  expect((await build()).r2Staging).toEqual({ disposition: "pending" });
+  const hosted = path.join(directory, "hosted");
+  await mkdir(path.join(hosted, "out"), { recursive: true });
+  const file = path.join(hosted, "out", "wave2.json");
+  await writeFile(file, JSON.stringify({ r2: "passed" }));
+  const candidate = git("rev-parse", "HEAD");
+  const record = hostedRecord({
+    command: "qualify:wave2:staging",
+    candidate,
+    deploy: { runId: "83", commit: candidate },
+    qualification: { runId: "91" },
+  });
+  const written = await writeHostedEvidence(hosted, record);
+  const manifest = await validateWave2Manifest(await build(hosted), root, directory, hosted);
+  expect(manifest.r2Staging).toEqual({
+    disposition: "passed",
+    citation: { command: "qualify:wave2:staging", run: "91", digest: written },
+    deploy: { runId: "83", commit: candidate },
+  });
+  await expect(validateWave2Manifest(manifest, root, directory)).rejects.toThrow("R2 staging");
+  await writeFile(file, JSON.stringify({ r2: "hosted only" }));
+  await expect(validateWave2Manifest(manifest, root, directory, hosted)).rejects.toThrow(
+    "hosted evidence files differ",
+  );
+  const local = path.join(directory, "local");
+  await mkdir(path.join(local, "out"), { recursive: true });
+  await writeFile(path.join(local, "out", "wave2.json"), JSON.stringify({ r2: "hosted only" }));
+  await writeHostedEvidence(local, record);
+  await expect(build(local)).rejects.toThrow("R2 staging round-trip did not pass");
 });
