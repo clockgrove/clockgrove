@@ -1,36 +1,64 @@
-import { expect, it } from "vitest";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { expect, it, onTestFinished, vi } from "vitest";
 import {
   isNativeWorldOwnerChild,
   runNativeWorldOwnerProcess,
+  untilFact,
   withNativeWorldOwner,
 } from "./world-owner/native-harness.js";
 
-it("restricts fixture probes, refuses a corrupted R2 spill before rollback and fences the superseded route after eviction", async () => {
+it("restricts fixture probes, refuses a corrupted R2 spill before rollback, fences the superseded route after eviction and observes native service delivery", async () => {
   if (!isNativeWorldOwnerChild()) {
     return runNativeWorldOwnerProcess(
       "apps/runtime/test/qualification.journey.postgres.test.ts",
       "fixture/reference",
+      { queues: true },
     );
   }
+  const traces: string[] = [];
+  const collector = createServer(async (request, response) => {
+    if (request.method !== "POST" || request.url !== "/v1/traces") {
+      response.writeHead(404).end();
+      return;
+    }
+    let body = "";
+    for await (const chunk of request.setEncoding("utf8")) body += chunk;
+    traces.push(body);
+    response.writeHead(200, { "content-type": "application/json" }).end("{}");
+  });
+  await new Promise<void>((ready) => collector.listen(0, "127.0.0.1", ready));
+  onTestFinished(() => {
+    collector.close();
+    vi.unstubAllEnvs();
+  });
+  vi.stubEnv(
+    "TELEMETRY_OTLP_ENDPOINT",
+    `http://127.0.0.1:${(collector.address() as AddressInfo).port}`,
+  );
+  vi.stubEnv("TELEMETRY_OTLP_TOKEN", undefined);
   await withNativeWorldOwner(async (owner) => {
     const candidate = "a".repeat(40);
-    const routes = async (phase: "start" | "finish", sha = candidate, probe = "routes") => {
+    const wave3 = async (path: string, sha = candidate) => {
       const response = await owner.fetch(
-        new Request(
-          new URL(`/v1/runtime/qualification/wave3/${probe}/${phase}`, await owner.origin()),
-          {
-            method: "POST",
-            headers: {
-              authorization: `Bearer ${await owner.token("local-reader-session")}`,
-              "content-type": "application/json",
-              "x-qualification-candidate": sha,
-            },
-            body: JSON.stringify(owner.scope),
+        new Request(new URL(`/v1/runtime/qualification/wave3/${path}`, await owner.origin()), {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${await owner.token("local-reader-session")}`,
+            "content-type": "application/json",
+            "x-qualification-candidate": sha,
           },
-        ),
+          body: JSON.stringify(owner.scope),
+        }),
       );
       return { status: response.status, body: await response.json() };
     };
+    const routes = (phase: "start" | "finish", sha = candidate, probe = "routes") =>
+      wave3(`${probe}/${phase}`, sha);
+    expect(await wave3("services")).toEqual({
+      status: 403,
+      body: { error: "qualification_refused" },
+    });
     expect(await routes("start")).toEqual({
       status: 403,
       body: { error: "qualification_refused" },
@@ -52,6 +80,56 @@ it("restricts fixture probes, refuses a corrupted R2 spill before rollback and f
       ),
     ).toBe("0");
     const failed = { status: 500, body: { error: "qualification_failed" } };
+    expect(await wave3("services", "invalid")).toEqual(failed);
+    const services = await wave3("services");
+    expect(services).toEqual({
+      status: 200,
+      body: {
+        candidate,
+        version: "hosted only",
+        hyperdrive: { latencyMs: expect.any(Number), poolReuse: "hosted only", interrupted: true },
+        alarm: "delivered",
+        queue: { attempts: 2, delayed: true, dlq: "sent" },
+        trace: "exported",
+      },
+    });
+    expect(
+      (services.body as { hyperdrive: { latencyMs: number } }).hyperdrive.latencyMs,
+    ).toBeGreaterThanOrEqual(0);
+    let dlq: unknown;
+    await untilFact(
+      async () => {
+        const response = await owner.request("/dispatches/dlq", {});
+        expect(response.status).toBe(200);
+        dlq = response.body;
+        return Array.isArray(dlq) && dlq.length > 0;
+      },
+      20_000,
+      500,
+    );
+    expect(dlq).toEqual([
+      {
+        attempts: 1,
+        body: {
+          probe: "qualification-wave3-services",
+          version: "hosted only",
+          traceparent: expect.stringMatching(/^00-[a-f0-9]{32}-[a-f0-9]{16}-01$/u),
+        },
+      },
+    ]);
+    const [, traceId, parentSpanId] = (
+      dlq as [{ body: { traceparent: string } }]
+    )[0].body.traceparent.split("-");
+    const span = {
+      name: "qualification-wave3-services",
+      kind: 5,
+      traceId,
+      parentSpanId,
+      spanId: expect.stringMatching(/^[a-f0-9]{16}$/u),
+    };
+    expect(traces.map((body) => JSON.parse(body))).toMatchObject([
+      { resourceSpans: [{ scopeSpans: [{ spans: [span] }] }] },
+    ]);
     expect(await routes("finish")).toEqual(failed);
     const before = await routes("start");
     expect(before).toMatchObject({

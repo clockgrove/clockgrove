@@ -197,6 +197,15 @@ import {
   qualifyDeployment,
   qualifyRoutes,
 } from "./qualification.js";
+import { qualifyHyperdrive } from "./qualification-hyperdrive.js";
+import {
+  deliverServiceProbe,
+  isServiceMessage,
+  RETRY_SECONDS,
+  runServiceProbe,
+  SERVICE_PROBE,
+  serviceVersion,
+} from "./qualification-services.js";
 import {
   cognitiveEmbeddingConsumer,
   ingestionIndexConsumer,
@@ -1552,6 +1561,7 @@ export interface RuntimeEnvironment {
         Pick<
           SpaceDO,
           | "qualificationRoute"
+          | "qualificationService"
           | "catchUp"
           | "prepareCatchUp"
           | "runtimeState"
@@ -2418,12 +2428,14 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
   }
   const dependencies = composeRuntime(env);
   const pathname = new URL(request.url).pathname;
+  const services = pathname === "/v1/runtime/qualification/wave3/services";
   const startDeployment = pathname === "/v1/runtime/qualification/wave3/deployment/start";
   const deployment =
     startDeployment || pathname === "/v1/runtime/qualification/wave3/deployment/finish";
   const startRoutes =
     startDeployment || pathname === "/v1/runtime/qualification/wave3/routes/start";
   if (
+    services ||
     pathname === "/v1/runtime/qualification/wave2" ||
     deployment ||
     startRoutes ||
@@ -2442,6 +2454,23 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
     ).catch(() => undefined);
     if (!owner) return Response.json({ error: "qualification_refused" }, { status: 403 });
     try {
+      if (services) {
+        const candidate = request.headers.get("x-qualification-candidate");
+        const version = serviceVersion(env);
+        if (!candidate || !/^[a-f0-9]{40}$/u.test(candidate) || !version)
+          throw new Error("Missing qualification identity");
+        const hyperdrive = await qualifyHyperdrive(
+          (operation) =>
+            withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", operation),
+          staging,
+        );
+        const observations = await runServiceProbe(
+          durableObject(env, env.SPACE_DO, SERVICE_PROBE),
+          version,
+          env.WORLD_REACTIONS_QUEUE,
+        );
+        return Response.json({ candidate, version, hyperdrive, ...observations });
+      }
       if (pathname !== "/v1/runtime/qualification/wave2") {
         const routes = await qualifyRoutes(
           owner,
@@ -3032,6 +3061,23 @@ export default {
     const [channel, consumer, dlq] = queue;
     for (const message of batch.messages) {
       try {
+        if (
+          channel === "world-reactions" &&
+          isServiceMessage(message.body) &&
+          message.body.version === serviceVersion(env)
+        ) {
+          const result = await deliverServiceProbe(
+            durableObject(env, env.SPACE_DO, SERVICE_PROBE),
+            message.body,
+            message.id,
+            message.attempts,
+            dlq,
+            env,
+          );
+          if (result === "retry") message.retry({ delaySeconds: RETRY_SECONDS });
+          else message.ack();
+          continue;
+        }
         await consumer.consume(message.body, (value) => value);
         // Acknowledgement always follows the durable consumption transaction and client cleanup.
         message.ack();

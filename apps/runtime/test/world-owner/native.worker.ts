@@ -1589,20 +1589,34 @@ export default {
         await observer.recordDeadLetter(message.body, message.attempts);
       return;
     }
-    // Native at-least-once duplicate delivery races two fresh production compositions on the
-    // first committed batch. Only the first copy owns transport acknowledgement.
-    if (
-      batch.messages.some(
-        ({ body, attempts }) =>
-          attempts === 1 && observedMessageId(body) === "queue-first:dispatch:world-reactions",
-      )
-    ) {
+    // Race two production compositions on the first committed batch or the probe's retry.
+    // Only the first copy owns transport acknowledgement.
+    const duplicates = batch.messages.some(
+      ({ body, attempts }) =>
+        attempts === 1 && observedMessageId(body) === "queue-first:dispatch:world-reactions",
+    )
+      ? batch.messages
+      : batch.messages.filter(
+          ({ body, attempts }) =>
+            attempts === 2 &&
+            typeof body === "object" &&
+            body !== null &&
+            "probe" in body &&
+            body.probe === "qualification-wave3-services",
+        );
+    if (duplicates.length > 0) {
       await Promise.all([
         worker.queue(batch, env),
         worker.queue(
           {
-            ...batch,
-            messages: batch.messages.map((message) => ({ ...message, ack: () => undefined })),
+            queue: batch.queue,
+            messages: duplicates.map(({ id, body, attempts }) => ({
+              id,
+              body,
+              attempts,
+              ack: () => undefined,
+              retry: () => undefined,
+            })),
           },
           env,
         ),
