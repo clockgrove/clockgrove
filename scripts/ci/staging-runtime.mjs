@@ -4,7 +4,7 @@ import { readWorld, readWorldEnvironment } from "../world/repository.mjs";
 import { root } from "./evidence.mjs";
 
 /** Use the deployed fixture's test owner, as in tests/cloud/environment.journey.test.mjs. */
-export async function stagingRuntime(pathname, candidate) {
+export async function stagingOwner() {
   const env = process.env;
   assert.equal(env.CLOCKGROVE_CLOUD_ENVIRONMENT, "staging");
   const directory = path.resolve(env.CLOCKGROVE_CLOUD_WORLD);
@@ -17,8 +17,6 @@ export async function stagingRuntime(pathname, candidate) {
   const { worldScope } = await import("../../apps/runtime/local/world-pack.ts");
   const scope = await worldScope(directory);
   const origin = `https://${config.domains.runtime}`;
-  const url = new URL(pathname, origin);
-  assert.equal(url.origin, origin);
   // One cloud-suite request deadline plus the same allowance for delivery and clock skew.
   const timeout = 30_000;
   const { token } = await mintTestOwnerToken(
@@ -27,6 +25,13 @@ export async function stagingRuntime(pathname, candidate) {
     env.TRUSTED_ISSUER_KEYS,
     (2 * timeout) / 1000,
   );
+  return { origin, scope, token, timeout };
+}
+
+export async function stagingRuntime(pathname, candidate) {
+  const { origin, scope, token, timeout } = await stagingOwner();
+  const url = new URL(pathname, origin);
+  assert.equal(url.origin, origin);
   const response = await fetch(url, {
     method: "POST",
     redirect: "error",

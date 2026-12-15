@@ -890,7 +890,14 @@ for each Qualification dispatch. Set `hosted` as follows.
 
 - Wave 2 uses `qualify:wave2:staging` for R2 spill, hash verification and corruption refusal.
 - Wave 3 starts with `qualify:wave3:start:staging`. After success, redeploy the same commit
-  as a new Worker version before the planned final dispatch, `qualify:wave3:staging`.
+  as a new Worker version and dispatch `qualify:wave3:staging` within the Workflow's one-day wait.
+  The staging token requires Workers Observability Read and Account Analytics Read
+  ([permissions](infrastructure.md)). Keep the fixture idle during the final dispatch.
+  It checks the requested placement hint, route replacement and Workflow replay across the
+  redeploy, then service delivery and scene attachment recovery after 20 quiet seconds on
+  the new version. The placement hint does not establish physical location. Unrelated fetches
+  during either load window invalidate the measurements. If the final dispatch fails, start
+  again with a fresh checkpoint and redeploy because the Workflow event is consumed.
 
 Extract each final artifact separately. From the candidate checkout, use the directory containing
 `hosted-evidence.json`.

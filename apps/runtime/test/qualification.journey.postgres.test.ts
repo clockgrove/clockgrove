@@ -1,6 +1,7 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { expect, it, onTestFinished, vi } from "vitest";
+import { probeHibernation } from "../local/wave5.js";
 import {
   isNativeWorldOwnerChild,
   runNativeWorldOwnerProcess,
@@ -102,6 +103,12 @@ it("restricts fixture probes, refuses a corrupted R2 spill before rollback, fenc
         });
       expect(await state()).toBe(original);
     }
+    expect(
+      await probeHibernation(
+        { origin: await owner.origin(), scope: owner.scope, token: await owner.token() },
+        { version: "local", evict: owner.hibernateSpace },
+      ),
+    ).toBe(original.split("|")[0]);
     const services = await wave3("services");
     expect(services).toEqual({
       status: 200,
