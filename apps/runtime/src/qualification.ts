@@ -39,6 +39,11 @@ export async function qualificationOwner(
   return { context, scope: identified.scope };
 }
 
+// R2 allows one write per second per key: https://developers.cloudflare.com/r2/api/error-codes/
+function waitForNextR2Write() {
+  return new Promise<void>((resolve) => setTimeout(resolve, 1_000));
+}
+
 export async function qualifyArtifactSpill(
   client: PostgreSqlClient,
   authorization: RuntimeAuthorizationContext,
@@ -80,6 +85,7 @@ export async function qualifyArtifactSpill(
       if (read.ref.contentHash !== `sha256:${hash}` || (await sha256Hex(read.bytes)) !== hash)
         throw new Error("Unexpected artifact");
       bytes[0] = 0;
+      await waitForNextR2Write();
       await bucket.put(key, bytes, {
         sha256: await sha256Hex(bytes),
         httpMetadata: { contentType: mediaType },
@@ -101,7 +107,10 @@ export async function qualifyArtifactSpill(
     if (error !== rollback) throw error;
     return { byteLength: bytes.byteLength, verified: true, corruption: "hash" };
   } finally {
-    if (attempted) await bucket.delete(key);
+    if (attempted) {
+      await waitForNextR2Write();
+      await bucket.delete(key);
+    }
   }
   throw new Error("Expected qualification rollback");
 }
