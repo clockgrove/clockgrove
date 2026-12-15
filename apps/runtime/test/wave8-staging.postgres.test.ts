@@ -43,7 +43,7 @@ it("binds a waiting preview to HEAD and resumes without certifying a local redep
       ],
       options,
     );
-    expect(JSON.parse(finish)).toEqual({
+    expect(JSON.parse(finish.trim().split("\n").at(-1) ?? "")).toEqual({
       ...start,
       preview: {
         ...start.preview,
