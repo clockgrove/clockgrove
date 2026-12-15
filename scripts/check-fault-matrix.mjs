@@ -1,6 +1,6 @@
 // Wave 3 failure and recovery matrix (docs/runbooks/runtime.md, "Failure and recovery matrix").
 // Each fault the matrix lists under `faults` maps to cases, and each case is tested by a named test
-// that exists, deferred to a later wave, or pending on its owning issue. `pnpm check` runs this, so deleting or renaming a
+// that exists, deferred to a later wave, or proved by a hosted checklist item. `pnpm check` runs this, so deleting or renaming a
 // cited test fails the check instead of silently leaving its case unproven.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -8,8 +8,8 @@ import path from "node:path";
 import ts from "typescript";
 
 const MATRIX = "scripts/ci/wave3-fault-matrix.json";
-const FIELDS = { tested: ["file", "test", "command"], deferred: ["wave"], pending: ["issue"] };
-const FORMS = { deferred: ["wave", /^Wave \d+$/u], pending: ["issue", /^#\d+$/u] };
+const FIELDS = { tested: ["file", "test", "command"], deferred: ["wave"], hosted: ["item"] };
+const FORMS = { deferred: ["wave", /^Wave \d+$/u] };
 
 /** The canonical command that runs a test file (docs/runbooks/development.md). */
 function commandOf(file, databaseFiles) {
@@ -40,7 +40,7 @@ export function faultMatrixProblems(matrix, rows, sources, databaseFiles) {
     if (!rows.includes(entry.row)) problems.push(`${at}: not a fault row`);
     if (typeof entry.case !== "string" || entry.case === "") problems.push(`${at}: no case`);
     if (fields === undefined) {
-      problems.push(`${at}: disposition must be tested, deferred or pending`);
+      problems.push(`${at}: disposition must be tested, deferred or hosted`);
       continue;
     }
     const keys = ["row", "case", "disposition", ...fields];
@@ -74,6 +74,36 @@ export async function checkFaultMatrix(root) {
   const matrix = JSON.parse(await read(MATRIX));
   const rows = matrix.faults;
   assert(Array.isArray(rows) && rows.length > 0, `${MATRIX} lists no faults`);
+  const { hosted } = JSON.parse(await read("scripts/ci/wave3-exit-checklist.json"));
+  const expected = [
+    {
+      row: "DO creation, eviction, restart, local migration, and deployment",
+      case: "Cloudflare eviction and deployment of a Durable Object",
+      item: hosted[0],
+    },
+    {
+      row: "Hyperdrive connection refusal, interruption, latency, and pool reuse",
+      case: "Hyperdrive latency and pool reuse",
+      item: hosted[2],
+    },
+    {
+      row: "stale routing epoch and namespace version",
+      case: "an instance under a superseded route-name version after a Cloudflare deployment",
+      item: hosted[1],
+    },
+    {
+      row: "Workflow step crash, retry, cancel, deploy, and result reconciliation",
+      case: "Cloudflare Workflow deployment compatibility",
+      item: hosted[5],
+    },
+  ];
+  const actual = matrix.rows.filter((entry) => entry.disposition === "hosted");
+  assert.equal(actual.length, expected.length, "unexpected hosted fault count");
+  for (const { row, case: name, item } of expected)
+    assert(
+      actual.some((entry) => entry.row === row && entry.case === name && entry.item === item),
+      `missing hosted fault: ${name} requires ${item}`,
+    );
   const files = [...new Set(matrix.rows.flatMap((entry) => (entry.file ? [entry.file] : [])))];
   const sources = new Map(
     await Promise.all(files.map(async (file) => [file, await read(file).catch(() => undefined)])),
@@ -106,3 +136,5 @@ export async function checkFaultMatrix(root) {
   assert.deepEqual(problems, [], problems.join("\n"));
   console.log(`fault matrix: ${matrix.rows.length} cases cover the ${rows.length} fault rows`);
 }
+
+if (import.meta.main) await checkFaultMatrix(path.resolve(import.meta.dirname, ".."));

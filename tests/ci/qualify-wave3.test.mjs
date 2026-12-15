@@ -83,6 +83,34 @@ const build = (hostedDirectory) =>
     execution: { provider: "local", runId: null, runAttempt: null },
     schema: { hash: digest("schema"), method: "test", postgres: "18.6" },
   });
+const hostedCases = [
+  {
+    row: "DO creation, eviction, restart, local migration, and deployment",
+    case: "Cloudflare eviction and deployment of a Durable Object",
+    item: "DO placement, eviction/restart, deployment, and hibernation metadata",
+    disposition: "hosted",
+  },
+  {
+    row: "Hyperdrive connection refusal, interruption, latency, and pool reuse",
+    case: "Hyperdrive latency and pool reuse",
+    item: "Hyperdrive interruptions/pooling",
+    disposition: "hosted",
+  },
+  {
+    row: "stale routing epoch and namespace version",
+    case: "an instance under a superseded route-name version after a Cloudflare deployment",
+    item: "Workers RPC and namespace migration behavior",
+    disposition: "hosted",
+  },
+  {
+    row: "Workflow step crash, retry, cancel, deploy, and result reconciliation",
+    case: "Cloudflare Workflow deployment compatibility",
+    item: "Workflow replay/wait/cancel/deployment compatibility",
+    disposition: "hosted",
+  },
+];
+const hostedFaults = (manifest) =>
+  manifest.faults.cases.filter((entry) => entry.disposition === "hosted");
 const validate = (manifest) => validateWave3Manifest(manifest, root);
 const dispositions = (manifest) => manifest.exitChecklist.map((entry) => entry.disposition);
 /** The validator refuses `manifest` after `change`, naming `message`. */
@@ -105,7 +133,7 @@ it("passes local items from receipts, defers and reviews by the plan, and keeps 
   expect(manifest.exitChecklist[3].pending).toEqual({
     missing:
       "real Cloudflare staging qualification: plan §18.2 and the hosted rows of the §17 matrix",
-    issues: [3],
+    issues: [],
   });
   expect(manifest.exitDecision.status).toBe("not-qualified");
   expect(manifest.cloudQualification.map((entry) => entry.disposition)).toEqual(
@@ -114,7 +142,11 @@ it("passes local items from receipts, defers and reviews by the plan, and keeps 
   expect(manifest.scenarios.status).toBe("incomplete");
   expect(manifest.loadCurves.status).toBe("missing");
 
+  expect(hostedFaults(manifest)).toEqual(
+    hostedCases.map((entry) => ({ ...entry, status: "pending" })),
+  );
   const forgeries = [
+    [(m) => (hostedFaults(m)[0].status = "passed"), "fault matrix"],
     [(m) => Object.assign(m.exitChecklist[17], { disposition: "passed" }), "without hosted"],
     [(m) => (m.exitDecision.status = "pending-review"), "exit decision"],
     [(m) => (m.tests[2].commit = "0".repeat(40)), "receipt candidate mismatch"],
@@ -122,8 +154,11 @@ it("passes local items from receipts, defers and reviews by the plan, and keeps 
     [(m) => (m.scenarios.status = "passed"), "native scenario parity status"],
     [(m) => (m.scenarios.goldens = []), "committed goldens"],
     [(m) => Object.assign(m.cloudQualification[0], { disposition: "deferred" }), "§18.2"],
-    [(m) => (m.cloudQualification[1].pending.issues = []), "§18.2"],
-    [(m) => (m.faults.cases = m.faults.cases.filter((e) => e.issue !== "#3")), "fault matrix"],
+    [(m) => (m.cloudQualification[1].pending.issues = [3]), "§18.2"],
+    [
+      (m) => (m.faults.cases = m.faults.cases.filter((e) => e.disposition !== "hosted")),
+      "fault matrix",
+    ],
     [(m) => (m.faults.digest = digest("forged")), "fault matrix"],
   ];
   for (const [change, message] of forgeries) await refuses(manifest, change, message);
@@ -162,6 +197,12 @@ it("cites the final staging run for all eight items and both loads without repla
   expect(manifest.cloudQualification).toEqual(
     checklist.hosted.map((item) => ({ item, disposition: "passed", citation, deploy })),
   );
+  expect(hostedFaults(manifest)).toEqual(
+    hostedCases.map((entry) => ({ ...entry, status: "passed", citation, deploy })),
+  );
+  const forged = structuredClone(manifest);
+  hostedFaults(forged)[1].citation = { ...citation, run: "9" };
+  await expect(validateWave3Manifest(forged, root, directory, dir)).rejects.toThrow("fault matrix");
   expect(manifest.loadCurves.hosted).toEqual({ measurements, citation, deploy });
   expect(manifest.loadCurves.status).toBe("missing");
   expect(manifest.exitChecklist[3].disposition).toBe("passed");

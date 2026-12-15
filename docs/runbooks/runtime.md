@@ -1,9 +1,9 @@
 # Runtime runbook
 
-`apps/runtime` composes the Worker, the `WorldDO`, `SpaceDO` and `ActorAgentDO` owners, the Workflows
-and Queues over the PostgreSQL journal. Tests run the production Worker and Durable Object
-adapters in workerd (through Miniflare) over disposable PostgreSQL 18 (any minor release) with pgvector 0.8.6 or later in 0.8. Evidence
-is local. Hosted Cloudflare behavior is not qualified; tracked in issue 3.
+`apps/runtime` combines the Worker, WorldDO, SpaceDO, ActorAgentDO, Workflows and Queues over
+the PostgreSQL journal. Local tests run production Worker and Durable Object adapters in workerd
+via Miniflare with disposable PostgreSQL 18.x and pgvector 0.8.6+ (0.8.x).
+See [Staging evidence](#staging-evidence) for Cloudflare checks.
 
 ## Trusted token issuers
 
@@ -878,21 +878,31 @@ end (`deleted`, `superseded`, `retired`) and erases tombstoned bucket objects. I
 
 ## Failure and recovery matrix
 
-[`scripts/ci/wave3-fault-matrix.json`](../../scripts/ci/wave3-fault-matrix.json) lists the faults to
-inject in `faults` and maps each row to cases, each with its `row`, `case` and `disposition`:
+The [fault matrix](../../scripts/ci/wave3-fault-matrix.json) maps §17 faults to tested cases,
+deferrals (ActorAgentDO to Wave 5, transfer to Wave 11) or [hosted items](../../scripts/ci/wave3-exit-checklist.json).
+`pnpm check` validates row coverage, files, test titles and commands. Cite literal titles
+(keep `it.each` placeholders like `%s`). Vitest reports only native-harness parent tests.
 
-| Disposition | Fields |
-| --- | --- |
-| `tested` | `file`, exact `test` title and the `command` that runs it (`test`, `test:db` or `test:runtime`) |
-| `deferred` | `wave`: the ActorAgentDO row to Wave 5, the transfer row to Wave 11 |
-| `pending` | `issue`: hosted behavior (eviction, deployment, Hyperdrive, route-name change, Workflow deployment) on issue 3 |
+### Staging evidence
 
-`test` is the title as written, not Vitest's full name; an `it.each` title keeps its `%s`.
-Native-harness tests run in a child process, so a Vitest report shows only the parent test.
+Deploy the main candidate to staging for `worlds/fixture`. Follow [Hosted qualification](development.md#hosted-qualification)
+for each Qualification dispatch. Set `hosted` as follows.
 
-`pnpm check` runs `scripts/check-fault-matrix.mjs`. It fails when a row has no case, a case names a
-non-§17 row, a cited file or test no longer exists outside comments, or a case's command does not run
-its file.
+- Wave 2 uses `qualify:wave2:staging` for R2 spill, hash verification and corruption refusal.
+- Wave 3 starts with `qualify:wave3:start:staging`. After success, redeploy the same commit
+  as a new Worker version before the planned final dispatch, `qualify:wave3:staging`.
+
+Extract each final artifact separately. From the candidate checkout, use the directory containing
+`hosted-evidence.json`.
+
+```sh
+pnpm run qualify:wave2 --hosted <wave2-directory>
+pnpm run qualify:wave3 --hosted <wave3-directory>
+```
+
+R2, all eight Wave 3 items and four linked fault cases stay pending until the matching builder
+validates the final command, candidate and staging evidence. Each hosted case shares its item's
+run, digest and deployment.
 
 ### Canonical-database outage
 
