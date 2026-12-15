@@ -52,7 +52,11 @@ import {
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import { decodePartitionCognitionRow } from "./postgres-partition-cognition.js";
 import { decodePendingScheduleRow } from "./postgres-schedules.js";
-import { committedPartitionOf, PostgreSqlSnapshotStore } from "./postgres-snapshots.js";
+import {
+  committedPartitionOf,
+  PostgreSqlSnapshotStore,
+  readCommittedPartitionRows,
+} from "./postgres-snapshots.js";
 import type { PostgreSqlBranchTimelines } from "./postgres-timeline-branches.js";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
 import { clockPolicyOf, readTimelineClockPolicy } from "./postgres-world-command.js";
@@ -112,7 +116,6 @@ interface Barrier {
 
 /** One partition's rows as `clockgrove.fork_barrier` reads them under the barrier's locks. */
 interface PartitionRead {
-  readonly state: readonly unknown[];
   readonly cognition: readonly unknown[];
   readonly schedules: readonly unknown[];
   readonly policy: readonly unknown[];
@@ -476,9 +479,10 @@ export class PostgreSqlTimelineForks {
   /**
    * Holds every live partition head, then every perception cursor, reads the cut and each partition's
    * committed state, and releases them. One deadline bounds the whole barrier: it runs from the head
-   * lock request, and the barrier's one statement (`clockgrove.fork_barrier`) gets only the time left
-   * (`statement_timeout`), so live is never held past the bound. The recorded pause runs from the head
-   * lock request to the commit. One statement keeps the hold to three round trips wherever the caller runs.
+   * lock request, and every statement gets only the time left (`statement_timeout`), so live is never
+   * held past the bound. The recorded pause runs from the head lock request to the commit. The locks
+   * and most reads are one call (`clockgrove.fork_barrier`), so the hold costs three round trips plus
+   * two per partition, wherever the caller runs.
    */
   private async barrier(
     fork: Fork,
@@ -497,8 +501,9 @@ export class PostgreSqlTimelineForks {
     };
     const read = await this.transaction(fork, async () => {
       started = performance.now();
-      // One statement locks the heads in begin_command's order, so a fork and a command never
-      // deadlock, then the cursors, and reads the cut and each partition (db/schema/08_cognition.sql).
+      // One call locks the heads in begin_command's order, so a fork and a command never deadlock,
+      // then the cursors, and reads the cut and each partition's cognition, schedules and clock
+      // policy (db/schema/08_cognition.sql).
       const { barrier } = (
         await timed.query("SELECT clockgrove.fork_barrier($1, $2, $3, $4) AS barrier", [
           tenantId,
@@ -509,7 +514,8 @@ export class PostgreSqlTimelineForks {
       ).rows[0] as { barrier: { cut: Cut; partitions: readonly PartitionRead[] } };
       const { cut, partitions: reads } = barrier;
       if (failAt === "barrier") throw new Error("fork failed at its barrier");
-      const partitions = cut.heads.map((head, index) => {
+      const partitions = [];
+      for (const [index, head] of cut.heads.entries()) {
         const scope = {
           tenantId,
           worldId,
@@ -517,21 +523,22 @@ export class PostgreSqlTimelineForks {
           partitionId: decodeOpaqueId(head.partitionId, "PartitionId"),
         };
         const read = reads[index];
-        if (read === undefined || read.state.length === 0)
+        const rows = await readCommittedPartitionRows(timed, scope);
+        if (read === undefined || rows.length === 0)
           throw new TypeError("a live partition has no state");
         if (read.policy.length !== 1) throw new JournalRouteNotFoundError(scope.partitionId);
         const cognition = read.cognition[0];
-        return {
+        partitions.push({
           head,
           scope,
           read: committedPartitionOf(
-            read.state,
+            rows,
             cognition === undefined ? undefined : decodePartitionCognitionRow(cognition),
             read.schedules.map(decodePendingScheduleRow),
           ),
           policy: clockPolicyOf(read.policy[0] as Row),
-        };
-      });
+        });
+      }
       return { cut, partitions };
     });
     const pauseMs = Math.ceil(performance.now() - started);

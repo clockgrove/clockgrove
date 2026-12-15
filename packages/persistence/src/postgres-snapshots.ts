@@ -89,12 +89,25 @@ function values(ref: SnapshotRef): readonly unknown[] {
 /**
  * One partition's committed projection, read in the caller's open transaction. Its statements belong
  * to one commit only when that transaction gives them one (repeatable read, or rows the caller locks).
- * The fork barrier reads the same rows inside `clockgrove.fork_barrier`; keep the two in step.
  */
 export async function readCommittedPartition(
   client: PostgreSqlClient,
   scope: WorldPartitionScope,
 ): Promise<CommittedPartitionState | undefined> {
+  const rows = await readCommittedPartitionRows(client, scope);
+  if (rows.length === 0) return undefined;
+  return committedPartitionOf(
+    rows,
+    await readPartitionCognition(client, scope),
+    await readPendingSchedules(client, scope),
+  );
+}
+
+/** The partition's state rows with its route stream, for `committedPartitionOf`. */
+export async function readCommittedPartitionRows(
+  client: PostgreSqlClient,
+  scope: WorldPartitionScope,
+): Promise<readonly unknown[]> {
   const result = await client.query(
     `SELECT state.tenant_id, state.world_id, state.timeline_id, state.partition_id, state.space_id,
           stream.stream_id, state.covered_head_sequence::text AS covered_partition_sequence,
@@ -112,18 +125,12 @@ export async function readCommittedPartition(
     WHERE state.tenant_id = $1 AND state.world_id = $2 AND state.timeline_id = $3 AND state.partition_id = $4`,
     [scope.tenantId, scope.worldId, scope.timelineId, scope.partitionId],
   );
-  if (result.rows.length === 0) return undefined;
-  return committedPartitionOf(
-    result.rows,
-    await readPartitionCognition(client, scope),
-    await readPendingSchedules(client, scope),
-  );
+  return result.rows;
 }
 
 /**
  * A committed partition from its state rows (the route stream joined), its cognition record and its
- * pending schedules, as `readCommittedPartition` and the fork barrier (`clockgrove.fork_barrier`)
- * read them.
+ * pending schedules, as `readCommittedPartition` and the fork barrier read them.
  */
 export function committedPartitionOf(
   rows: readonly unknown[],

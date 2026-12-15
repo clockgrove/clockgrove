@@ -2953,12 +2953,13 @@ RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_cata
 $$;
 REVOKE ALL ON FUNCTION clockgrove.document_death_accessible(text,text,text,text,text,integer) FROM PUBLIC;
 
--- The fork barrier (packages/persistence/src/postgres-timeline-forks.ts) as one statement, so the
--- caller's single statement_timeout bounds its whole hold on live in about three round trips. It
--- locks every live partition head in begin_command's order, then every perception cursor. Each
--- later statement of this VOLATILE function takes its snapshot after both locks: the cut is one
--- statement, so one snapshot, and the partition reads match `readCommittedPartition`,
--- `readPartitionCognition`, `readPendingSchedules` and `readTimelineClockPolicy`; keep them in step.
+-- The fork barrier's locks and reads (packages/persistence/src/postgres-timeline-forks.ts) in one
+-- call under the caller's statement_timeout, so the hold on live costs few round trips. It locks
+-- every live partition head in begin_command's order, then every perception cursor. Each later
+-- statement of this VOLATILE function takes its snapshot after both locks: the cut is one
+-- statement, so one snapshot. Each partition's cognition, pending schedules and clock policy match
+-- `readPartitionCognition`, `readPendingSchedules` and `readTimelineClockPolicy`; keep them in
+-- step. The caller reads each partition's state row next, under the same locks.
 CREATE FUNCTION clockgrove.fork_barrier(p_tenant text, p_world text, p_timeline text, p_kernel_events text[])
 RETURNS jsonb LANGUAGE plpgsql SET search_path TO 'pg_catalog', 'clockgrove' AS $$
 DECLARE
@@ -3042,22 +3043,6 @@ BEGIN
     'snapshot', pg_current_snapshot()::text)
     INTO v_cut;
   SELECT coalesce(jsonb_agg(jsonb_build_object(
-      'state', (SELECT coalesce(jsonb_agg(to_jsonb(read)), '[]') FROM (
-        SELECT state.tenant_id, state.world_id, state.timeline_id, state.partition_id, state.space_id,
-               stream.stream_id, state.covered_head_sequence::text AS covered_partition_sequence,
-               coalesce((SELECT event.stream_sequence FROM clockgrove.events AS event
-                          WHERE event.tenant_id = state.tenant_id AND event.timeline_id = state.timeline_id
-                            AND event.partition_id = state.partition_id AND event.stream_id = stream.stream_id
-                            AND event.partition_sequence <= state.covered_head_sequence
-                          ORDER BY event.partition_sequence DESC LIMIT 1), 0)::text AS covered_sequence,
-               installation.content_hash, state.revision::text AS revision,
-               state.simulation_time::text AS simulation_time, state.document_version, state.document,
-               state.document_hash, state.state_hash, state.continuation IS NOT NULL AS continuation_open
-          FROM clockgrove.partition_states AS state
-          JOIN clockgrove.streams AS stream USING (tenant_id, world_id, timeline_id, partition_id, space_id)
-          JOIN clockgrove_birth.pack_installations AS installation USING (tenant_id, world_id)
-         WHERE state.tenant_id = p_tenant AND state.world_id = p_world AND state.timeline_id = p_timeline
-           AND state.partition_id = head.value->>'partitionId') AS read),
       'cognition', (SELECT coalesce(jsonb_agg(to_jsonb(saved)), '[]') FROM (
         SELECT document_version, document, cognition_hash FROM clockgrove.partition_cognition
          WHERE tenant_id = p_tenant AND timeline_id = p_timeline
