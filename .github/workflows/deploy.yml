@@ -45,6 +45,12 @@ on:
         required: false
       INFRA_STATE_SECRET_ACCESS_KEY:
         required: false
+      # A world repository's own workflow token reaches only that repository, so a token of the
+      # caller's that can read clockgrove/clockgrove's Actions runs and artifacts reads the qualified
+      # candidate's Quality run and downloads its evidence. Admission runs outside the environment,
+      # so it is a repository or organization secret. Clockgrove's own fixture world uses its token.
+      CLOCKGROVE_EVIDENCE_TOKEN:
+        required: false
 
 permissions:
   contents: read
@@ -96,7 +102,7 @@ jobs:
       - id: admit
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          REPOSITORY_DEPLOYMENT_ENABLED: ${{ vars.REPOSITORY_DEPLOYMENT_ENABLED }}
+          CLOCKGROVE_EVIDENCE_TOKEN: ${{ github.repository == 'clockgrove/clockgrove' && github.token || secrets.CLOCKGROVE_EVIDENCE_TOKEN }}
           ADMISSION_ENVIRONMENT: ${{ inputs.environment }}
           ADMISSION_WORLD: ${{ inputs.world }}
           ADMISSION_CANDIDATE: ${{ inputs.candidate }}
@@ -127,8 +133,6 @@ jobs:
       DEPLOY_ENVIRONMENT: ${{ inputs.environment }}
       DEPLOY_CANDIDATE: ${{ inputs.candidate }}
       QUALITY_RUN_ID: ${{ inputs.quality_run_id }}
-      OWNER_SETUP_READY: ${{ vars.OWNER_SETUP_READY }}
-      ACTIVATION_PREREQUISITES_READY: ${{ vars.ACTIVATION_PREREQUISITES_READY }}
       INFRA_STATE_BUCKET: ${{ vars.INFRA_STATE_BUCKET }}
     steps:
       - name: Initialize runner-local evidence directory
@@ -174,7 +178,7 @@ jobs:
           artifact-ids: ${{ inputs.artifact_id }}
           run-id: ${{ inputs.quality_run_id }}
           repository: clockgrove/clockgrove
-          github-token: ${{ github.token }}
+          github-token: ${{ github.repository == 'clockgrove/clockgrove' && github.token || secrets.CLOCKGROVE_EVIDENCE_TOKEN }}
           path: ${{ env.CI_EVIDENCE_DIR }}
           merge-multiple: true
       # Session/Management/World reader URLs are generated from owned Neon roles in memory.

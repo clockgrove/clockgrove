@@ -1,18 +1,24 @@
 name: Guarded release
 
+# Clockgrove is the fixture world's repository; this is that world's deploy, the same reusable path
+# every world repository calls (issue 402).
 on:
-  workflow_run:
-    workflows: [Quality]
-    types: [completed]
-    branches: [main]
   workflow_dispatch:
     inputs:
+      environment:
+        description: An environment worlds/fixture declares, e.g. development or staging
+        required: true
+        type: string
       candidate:
-        description: Exact qualified main commit for protected staging approval
+        description: The exact commit worlds/fixture is pinned to, a qualified main commit
         required: true
         type: string
       quality_run_id:
-        description: Successful dispatched main Quality run (a cut release candidate) bound to that candidate
+        description: Its successful dispatched Quality run
+        required: true
+        type: string
+      artifact_id:
+        description: That run's quality-evidence artifact id
         required: true
         type: string
 
@@ -21,68 +27,15 @@ permissions:
   actions: read
 
 jobs:
-  select:
-    # Only a cut release candidate (a dispatched Quality run on main) carries release evidence
-    # (issue 725); push and pull-request runs are skipped. While deployment admission is held, a cut
-    # candidate's run is skipped too rather than failing in select-candidate.mjs; a manual dispatch
-    # of this workflow still runs and reports the hold.
-    if: ${{ github.event_name == 'workflow_dispatch' || (vars.REPOSITORY_DEPLOYMENT_ENABLED == 'true' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.head_repository.full_name == github.repository) }}
-    runs-on: ubuntu-26.04
-    outputs:
-      candidate: ${{ steps.select.outputs.candidate }}
-      run_id: ${{ steps.select.outputs.run_id }}
-      artifact_id: ${{ steps.select.outputs.artifact_id }}
-      artifact_digest: ${{ steps.select.outputs.artifact_digest }}
-      environment: ${{ steps.select.outputs.environment }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24.21.0
-          package-manager-cache: false
-      - id: select
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          REPOSITORY_DEPLOYMENT_ENABLED: ${{ vars.REPOSITORY_DEPLOYMENT_ENABLED }}
-        run: node scripts/ci/select-candidate.mjs
-
-  # Skipped until worlds/fixture/deploy/environments/development.json carries development's own routing metadata:
-  # select-candidate.mjs names no environment for a cut candidate before then.
-  development:
-    needs: select
-    if: ${{ needs.select.outputs.environment == 'development' }}
+  deploy:
+    name: ${{ inputs.environment }}
     uses: ./.github/workflows/deploy.yml
     with:
       world: worlds/fixture
-      environment: development
-      candidate: ${{ needs.select.outputs.candidate }}
-      quality_run_id: ${{ needs.select.outputs.run_id }}
-      artifact_id: ${{ needs.select.outputs.artifact_id }}
+      environment: ${{ inputs.environment }}
+      candidate: ${{ inputs.candidate }}
+      quality_run_id: ${{ inputs.quality_run_id }}
+      artifact_id: ${{ inputs.artifact_id }}
     # A called workflow sees no secrets, its job's environment secrets included, unless the
     # caller passes them. deploy.yml maps only the environment's five deploy secrets into one step.
     secrets: inherit
-
-  staging:
-    needs: select
-    if: ${{ needs.select.outputs.environment == 'staging' }}
-    uses: ./.github/workflows/deploy.yml
-    with:
-      world: worlds/fixture
-      environment: staging
-      candidate: ${{ needs.select.outputs.candidate }}
-      quality_run_id: ${{ needs.select.outputs.run_id }}
-      artifact_id: ${{ needs.select.outputs.artifact_id }}
-    # Same as development: without this the staging secrets arrive empty.
-    secrets: inherit
-
-  production:
-    if: ${{ false }}
-    needs: select
-    environment:
-      name: production
-      url: https://github.com/${{ github.repository }}/commit/${{ needs.select.outputs.candidate }}
-    runs-on: ubuntu-26.04
-    steps:
-      - run: echo 'Production is disabled; explicit release policy and human authorization are required.'
