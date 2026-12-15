@@ -228,7 +228,7 @@ export const fixtureWorldScope = () => worldScope(FIXTURE_PACK);
  * Provisions the world `pack` seeds through `connectionString` (a role that bypasses row security,
  * the deploy's migrator) and, when `testOwner` is given, links it to TEST_OWNER_PRINCIPAL as the
  * world's owner. A database whose world has a routed epoch and, with a test owner, the owner's link
- * and a membership in each of its spaces is left as it is ("present"); the check reads this world's
+ * and a membership in each of its spaces needs only the staging fixture author check. We read its
  * own rows, so a link an earlier pack version's world left does not pass it. A run stopped part way
  * is finished by the next: provisioning resumes its case, an existing link is kept, and the
  * memberships and epoch commit together. A link or membership an operator revoked stays revoked.
@@ -237,8 +237,9 @@ export async function provisionHostedWorld(
   pack: string,
   connectionString: string,
   testOwner?: { readonly issuer: string; readonly subject: string },
+  environment?: string,
 ): Promise<"provisioned" | "present"> {
-  const { source, artifact, birth } = await packWorld(pack);
+  const { source, artifact, birth, firstSpace } = await packWorld(pack);
   const scope = birth.world;
   const spaces = birth.spaces.map((space) => space.spaceId);
   const client = new Client({ connectionString });
@@ -296,7 +297,27 @@ export async function provisionHostedWorld(
         artifact.contentHash,
       ],
     );
-    if (existing.rows[0]?.present === true) return "present";
+    // A previous deploy may already have created the owner before authoring was enabled.
+    const reconcileAuthor = async () => {
+      if (!testOwner || environment !== "staging" || pack !== path.dirname(FIXTURE_PACK))
+        return false;
+      const { rowCount } = await client.query(
+        `UPDATE clockgrove.world_memberships AS m
+            SET grants = CASE WHEN 'runtime:world-author' = ANY(grants) THEN grants
+                              ELSE array_append(grants, 'runtime:world-author') END,
+                privacy_ceiling = CASE WHEN privacy_ceiling->'allowedCategories' ? 'private_cognition'
+                                       THEN privacy_ceiling
+                                       ELSE jsonb_insert(privacy_ceiling, '{allowedCategories,-1}', '"private_cognition"', true) END
+          WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND space_id = $4
+            AND principal_id = $5 AND clockgrove.membership_in_force(m)
+            AND (NOT ('runtime:world-author' = ANY(grants))
+              OR NOT (privacy_ceiling->'allowedCategories' ? 'private_cognition'))`,
+        [scope.tenantId, scope.worldId, scope.timelineId, firstSpace, TEST_OWNER_PRINCIPAL],
+      );
+      return rowCount === 1;
+    };
+    if (existing.rows[0]?.present === true)
+      return (await reconcileAuthor()) ? "provisioned" : "present";
     await client.query("BEGIN");
     await client.query(
       `INSERT INTO clockgrove.tenants (tenant_id, display_name) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
@@ -333,6 +354,7 @@ export async function provisionHostedWorld(
       [scope.tenantId, scope.worldId],
     );
     if (testOwner) await linkHostedTestOwner(client, testOwner, scope, spaces);
+    await reconcileAuthor();
     await client.query("COMMIT");
     return "provisioned";
   } catch (error) {

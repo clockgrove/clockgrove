@@ -349,6 +349,7 @@ export async function runLocalWorld(
                       },
                     }
                   : {}),
+                AUTHORING_WORKFLOW: { name: "authoring", className: "AuthoringWorkflow" },
                 WORLD_CATCH_UP_WORKFLOW: {
                   name: "world-catch-up",
                   className: "WorldCatchUpWorkflow",

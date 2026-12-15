@@ -75,11 +75,13 @@ import {
   type ActorProcess,
   type ActorProcessBudget,
   type ActorProcessMode,
+  type AuthoringWorkflowRequest,
   type BrowserScope,
   CONSOLIDATION_STEPS,
   type ConsolidationJobState,
   ContractDecodeError,
   type ConversationSessionParticipant,
+  decodeAuthoringWorkflowRequest,
   decodeOpaqueId,
   decodeSceneConnectionAttachment,
   encodeOperatorSceneMessage,
@@ -102,6 +104,7 @@ import type { DecisionAdapter, ModelGateway } from "@clockgrove/model-gateway";
 import {
   PostgreSqlActorDocuments,
   PostgreSqlActorReplyShadow,
+  PostgreSqlAuthoringWorkflowStore,
   type PostgreSqlClient,
   PostgreSqlGuideSharing,
   PostgreSqlLifecycleWorkflowStore,
@@ -4298,9 +4301,52 @@ export class ConsolidationWorkflow extends WorkflowEntrypoint<
     return { version: 1, state } as const;
   }
 }
-/** Hosted authoring waits and event delivery are qualified separately (#737). */
-export class AuthoringWorkflow extends WorkflowAdapter {
-  protected readonly shell = new workflows.AuthoringWorkflowProviderShell();
+/** The fork pins the preview cut before waiting across deployments. */
+export class AuthoringWorkflow extends WorkflowEntrypoint<
+  RuntimeEnvironment,
+  AuthoringWorkflowRequest
+> {
+  override async run(
+    event: { readonly payload: AuthoringWorkflowRequest },
+    step: WorkflowStep & {
+      waitForEvent(
+        name: string,
+        options: { type: string; timeout: string },
+      ): Promise<{ payload: unknown }>;
+    },
+  ) {
+    const input = decodeAuthoringWorkflowRequest(event.payload);
+    const drive = (phase: "fork" | "apply" | "abandon") =>
+      step.do(`authoring-${phase}-v1`, birthWorkflowStepConfig, async () => {
+        const snapshot = await withLifecycleWorkflowClient(this.env, (storeClient) =>
+          withLifecycleWorkflowClient(this.env, (client) =>
+            new workflows.AuthoringWorkflow().run(input, {
+              store: new PostgreSqlAuthoringWorkflowStore(storeClient),
+              client,
+              membership: composeRuntime(this.env).authentication.world,
+              now: () => BigInt(clockNow()),
+              durablePhase: phase,
+              stopAtPreviewReady: true,
+            }),
+          ),
+        );
+        return snapshot.state;
+      });
+    const state = await drive("fork");
+    if (state !== "preview_applying") return { version: 1, state };
+    try {
+      const resume = await step.waitForEvent("authoring-resume-v1", {
+        type: "resume",
+        timeout: "7 days",
+      });
+      if (resume.payload !== input.applicationRunId)
+        throw new NonRetryableError("authoring run mismatch");
+    } catch (error) {
+      await drive("abandon");
+      throw error;
+    }
+    return { version: 1, state: await drive("apply") };
+  }
 }
 export class AgentJobWorkflow extends WorkflowAdapter {
   protected readonly shell = new workflows.AgentJobWorkflow();
