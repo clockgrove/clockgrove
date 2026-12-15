@@ -106,17 +106,20 @@
       {
         "queue": "clockgrove-clockgrove-test-world--development--reactions",
         "dead_letter_queue": "clockgrove-clockgrove-test-world--development--reactions-dlq",
-        "max_retries": 30
+        "max_retries": 30,
+        "max_batch_timeout": 0
       },
       {
         "queue": "clockgrove-clockgrove-test-world--development--indexing",
         "dead_letter_queue": "clockgrove-clockgrove-test-world--development--indexing-dlq",
-        "max_retries": 30
+        "max_retries": 30,
+        "max_batch_timeout": 0
       },
       {
         "queue": "clockgrove-clockgrove-test-world--development--effects",
         "dead_letter_queue": "clockgrove-clockgrove-test-world--development--effects-dlq",
-        "max_retries": 30
+        "max_retries": 30,
+        "max_batch_timeout": 0
       }
     ]
   },

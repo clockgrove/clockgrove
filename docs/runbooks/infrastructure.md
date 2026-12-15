@@ -16,13 +16,13 @@ Tool pins are in the [development reference](development.md#tools).
 [`runtimeBindingManifest`](../../apps/runtime/src/cloudflare-entry.ts) is the exact deployment surface. Wrangler owns:
 
 - three SQLite Durable Objects and nine Workflows;
-- three queue consumers (`max_retries: 30`) and three dead-letter producers, which take a refused message at once;
+- three queue consumers (`max_retries: 30`, `max_batch_timeout: 0`) and three dead-letter producers, which take a refused message at once;
 - the `ARTIFACTS_BUCKET` and `ASSETS_BUCKET` R2 bindings and the `METRICS` Analytics Engine dataset (created on first write);
 - crons and Worker observability.
 
-OpenTofu (`infra/opentofu/main.tf`) owns the queues and dead-letter queues, three R2 buckets (artifacts, assets, backups; expiry only under `ephemeral/`), Hyperdrive, AI Gateway, Turnstile, an Access service token, DNS, the Worker route, the WAF and rate-limit rulesets, the Neon project, branch, database and migration role, and the other roles' generated passwords.
+OpenTofu (`infra/opentofu/main.tf`) owns the queues and dead-letter queues, three R2 buckets (artifacts, assets, backups; expiry only under `ephemeral/`), Hyperdrive, AI Gateway, Turnstile, an Access service token, DNS, the Worker route, the WAF and rate-limit rulesets, the Neon project, branch, database and migration role, and other roles' generated passwords.
 
-The deploy adds the `HYPERDRIVE` binding at publication; the backups bucket stays unbound. Keep queue names, DLQ targets and `_QUEUE_NAME` values identical. Grants, pgvector and the schema belong to the [database runbook](database.md#schema-ownership-and-roles).
+The deploy adds the `HYPERDRIVE` binding at publication; the backups bucket stays unbound. Keep queue names, DLQ targets and `_QUEUE_NAME` values identical. Grants, pgvector and schema belong to the [database runbook](database.md#schema-ownership-and-roles).
 
 ## Environments
 
