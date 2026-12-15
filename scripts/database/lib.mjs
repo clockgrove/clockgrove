@@ -400,9 +400,12 @@ async function bootstrapRolesAndDatabase(tools, environment, password) {
  * preserves an earlier schema, so a database that already holds the `clockgrove` schema is refused:
  * it is recreated from the baseline. The one exception is a fresh copy of the shared test server's
  * migrated baseline, which the server marks unclaimed: the first call claims it and returns, and a
- * second is refused like any other. `options` is accepted and ignored, so callers keep their call.
+ * second is refused like any other. With `recreateOtherSchema` (the staging deploy only,
+ * `scripts/database/migrate.mjs`), another baseline is not refused: every `clockgrove`-prefixed
+ * schema is dropped and the baseline applied in the same transaction, so a failure keeps the old
+ * one. Returns `"recreated"` then, otherwise `"created"`, `"unchanged"` or `"claimed"`.
  */
-export async function applyMigrations(tools, environment, _options = {}) {
+export async function applyMigrations(tools, environment, options = {}) {
   const schemaDirectory = path.join(repositoryRoot, "db/schema");
   const files = (await readdir(schemaDirectory)).filter((name) => name.endsWith(".sql")).sort();
   if (files.length === 0) throw new Error("no schema baseline was found in db/schema");
@@ -438,16 +441,17 @@ export async function applyMigrations(tools, environment, _options = {}) {
     throw new Error(
       `database locale ${locale} is not ${databaseLocale}; recreate: CREATE DATABASE <name> ${databaseCreateOptions}`,
     );
-  if (schema === "t" && same === "t" && unclaimed !== "t") return;
+  if (schema === "t" && same === "t" && unclaimed !== "t") return "unchanged";
   if (schema === "t" && unclaimed === "t") {
     await psql(
       tools,
       environment,
       "DO $$ BEGIN EXECUTE format('COMMENT ON DATABASE %I IS NULL', current_database()); END $$;",
     );
-    return;
+    return "claimed";
   }
-  if (schema === "t")
+  const recreate = schema === "t";
+  if (recreate && options.recreateOtherSchema !== true)
     throw new Error(
       "the database already holds another clockgrove schema; before 1.0 a database is recreated from the baseline in db/schema, never changed in place",
     );
@@ -461,6 +465,7 @@ export async function applyMigrations(tools, environment, _options = {}) {
       "--set=ON_ERROR_STOP=1",
       "--single-transaction",
       "--command=SET ROLE clockgrove_migrator",
+      ...(recreate ? [`--command=${dropClockgroveSchemas}`] : []),
       ...files.map((name) => `--file=${path.join(schemaDirectory, name)}`),
       `--command=COMMENT ON SCHEMA clockgrove IS ${literal(stamp)}`,
     ],
@@ -468,7 +473,20 @@ export async function applyMigrations(tools, environment, _options = {}) {
     // against a fresh hosted database (the staging deploy of 6fb189b stopped at ETIMEDOUT).
     { environment, timeoutMs: 300_000 },
   );
+  return recreate ? "recreated" : "created";
 }
+
+// Drops every schema an earlier baseline created, named `clockgrove` or `clockgrove_…`, with all
+// it holds: tables, functions, policies and the grants on them. Roles, the `vector` extension and
+// the database itself stay. Run as `clockgrove_migrator`, which owns them; a schema it does not own
+// stops the transaction.
+const dropClockgroveSchemas = `DO $$
+DECLARE stale text;
+BEGIN
+  FOR stale IN SELECT nspname FROM pg_namespace WHERE nspname ~ '^clockgrove(_.*)?$' LOOP
+    EXECUTE format('DROP SCHEMA %I CASCADE', stale);
+  END LOOP;
+END $$;`;
 
 export async function verifyPgvectorVersion(tools, environment) {
   const installedVersion = (

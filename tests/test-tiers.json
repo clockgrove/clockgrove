@@ -115,6 +115,11 @@
     "seconds": 0.2,
     "claim": "Lists everything a dry run would delete and deletes nothing"
   },
+  "infra/staging-database.postgres.test.mjs": {
+    "tier": 0,
+    "seconds": 3.4,
+    "claim": "The deploy's database step recreates a staging database holding another schema, refuses it on development, and leaves the same schema as it is"
+  },
   "infra/secrets.test.mjs": {
     "tier": 0,
     "seconds": 0.9,
