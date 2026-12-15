@@ -97,7 +97,7 @@
   "cloud/environment.journey.test.mjs": {
     "tier": 0,
     "seconds": 0,
-    "claim": "Plans ${target} reproducibly with no pending change; a hosted test owner reaches the fixture world through the client SDK and is refused once its token expires"
+    "claim": "Plans ${target} reproducibly with no pending change; a world named to it passes its cloud check of queues, recovery, the database and limits; a hosted test owner reaches the fixture world through the client SDK and is refused once its token expires"
   },
   "cloud/world-deploy.journey.test.mjs": {
     "tier": 0,
@@ -114,6 +114,11 @@
     "tier": 0,
     "seconds": 5,
     "claim": "Every infra CLI masks a secret-shaped value planted in its failure from stdout, stderr and the step summary"
+  },
+  "infra/world-cloud-check.journey.test.mjs": {
+    "tier": 0,
+    "seconds": 0.5,
+    "claim": "The fixture world's environments pass the cloud check by name, and one keeping no database history is refused under recovery"
   },
   "infra/world-scope.journey.test.mjs": {
     "tier": 0,

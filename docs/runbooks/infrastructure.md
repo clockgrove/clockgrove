@@ -84,6 +84,8 @@ The `<environment>.secrets.json` beside each manifest declares names and consume
 
 `pnpm test:cloud [environment] [--world <dir>]` (default `staging`) plans twice: same digest, no change. A hosted origin must answer over HTTPS and refuse an unauthenticated runtime request with 401. It checks missed and duplicate deliveries.
 
+`pnpm test:cloud ci --world <dir>` runs the world's cloud check for each of its environments without an account: queues with their dead-letter queues and retries, recovery (the reconciliation cron, database history and the backups bucket), the database and the rate limits. The hosted run after a deploy does the same for the deployed environment beside its live probes.
+
 ## Setting up a hosted environment
 
 Do these in order for a new hosted environment; the first deploy fails by name on a skipped step.

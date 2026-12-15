@@ -1,7 +1,8 @@
 // `pnpm test:cloud [environment] [--world <dir>]`: the cloud suite (tests/cloud) against one
 // environment, staging by default. On `local` and `ci` it proves the zero-resource plan; any other
 // environment is a world's (`--world`, passed to the suite as CLOCKGROVE_CLOUD_WORLD), and the suite
-// also probes its deployed runtime. It needs what `pnpm infra:plan <environment>` needs.
+// also probes its deployed runtime. `--world` on `local` or `ci` adds the world's account-free cloud
+// check of each of its environments. It needs what `pnpm infra:plan <environment>` needs.
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { maskedOutput } from "./check-secrets.mjs";

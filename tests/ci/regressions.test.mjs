@@ -392,6 +392,10 @@ it("a change runs the supply-chain and infrastructure checks only when it touche
       "test-cloud",
     ]);
   expect(names(undefined)).toHaveLength(6);
+  expect(shareCommands("checks", changeScope(["infra/main.tf"])).at(-1)).toEqual([
+    "test-cloud",
+    ["pnpm", "run", "test:cloud", "ci", "--world", "worlds/fixture"],
+  ]);
   expect(shareCommands("tests", changeScope([]))).toHaveLength(1);
   expect(shareCommands("runtime", changeScope([]))).toHaveLength(1);
 });

@@ -10,6 +10,9 @@
 // When the runtime answers a Queue check's request with a server failure, the check's error also
 // carries that command's Workers Logs records, fixed-vocabulary fields only
 // (scripts/ci/workers-logs.mjs; the token needs Workers Observability Read).
+// With a world (CLOCKGROVE_CLOUD_WORLD), its cloud check (scripts/world/cloud-check.mjs) confirms
+// queues, recovery, the database and limits: for each of its environments on `local` and `ci`,
+// for the deployed one otherwise.
 //
 // Waits end on facts. Work that only waits on something else (the two OpenTofu plans, the owner's
 // token running out, the database's OpenTofu outputs) starts when the file starts and runs beside
@@ -32,6 +35,7 @@ import {
   reconcilePublication,
 } from "../../apps/runtime/test/queue-delivery.ts";
 import { advanceCommand } from "../../apps/runtime/test/world-fixture.ts";
+import { expectedRateLimitRule } from "../../infra/check-configuration.mjs";
 import { root } from "../../scripts/ci/evidence.mjs";
 import { explainRuntimeFailure } from "../../scripts/ci/workers-logs.mjs";
 import {
@@ -39,15 +43,21 @@ import {
   withEnvironmentPlans,
   zeroResource,
 } from "../../scripts/infra-plan.mjs";
-import { readWorld, readWorldEnvironment } from "../../scripts/world/repository.mjs";
+import { worldCloudCheck } from "../../scripts/world/cloud-check.mjs";
+import {
+  readWorld,
+  readWorldEnvironment,
+  worldEnvironments,
+} from "../../scripts/world/repository.mjs";
 
 const { Client } = createRequire(path.join(root, "apps/runtime/package.json"))("pg");
 const target = process.env.CLOCKGROVE_CLOUD_ENVIRONMENT;
 if (!target) throw new Error("run the cloud suite with pnpm test:cloud [environment]");
+const checkedWorld = process.env.CLOCKGROVE_CLOUD_WORLD
+  ? await readWorld(process.env.CLOCKGROVE_CLOUD_WORLD)
+  : undefined;
 // A hosted environment is a world's; `local` and `ci` are Clockgrove's own.
-const world = zeroResource(target)
-  ? undefined
-  : await readWorld(process.env.CLOCKGROVE_CLOUD_WORLD ?? "");
+const world = zeroResource(target) ? undefined : (checkedWorld ?? (await readWorld("")));
 const config = world
   ? (await readWorldEnvironment(world, target)).config
   : JSON.parse(await readFile(path.join(root, `infra/environments/${target}.json`), "utf8"));
@@ -242,6 +252,36 @@ describe.runIf(!zeroResource(target))(`deployed ${target} runtime`, () => {
     },
     120_000,
   );
+});
+
+const named = checkedWorld
+  ? `world ${checkedWorld.id} ${checkedWorld.packVersion} at ${checkedWorld.clockgroveCommit}`
+  : "no world";
+describe.runIf(checkedWorld !== undefined)(named, () => {
+  it("confirms queues, recovery, the database and limits for each environment checked", async () => {
+    const environments = zeroResource(target) ? await worldEnvironments(checkedWorld) : [target];
+    expect(environments).not.toEqual([]);
+    for (const environment of environments) {
+      const { config } = await readWorldEnvironment(checkedWorld, environment);
+      const report = await worldCloudCheck(checkedWorld, environment);
+      expect(report.world).toEqual({ id: checkedWorld.id, packVersion: checkedWorld.packVersion });
+      expect(report.environment).toBe(environment);
+      const declared = Object.values(config.resources.queues);
+      expect(declared).not.toEqual([]);
+      expect(report.queues.map(({ name, deadLetter }) => ({ name, deadLetter }))).toEqual(declared);
+      expect(report.recovery).toEqual({
+        reconciliationCron: "*/5 * * * *",
+        deadLetters: declared.map(({ deadLetter }) => deadLetter),
+        databaseHistorySeconds: config.retention.databaseSeconds,
+        backupsBucket: config.resources.buckets.backups,
+      });
+      expect(report.database).toMatchObject({
+        hyperdrive: config.resources.hyperdrive,
+        database: config.resources.database.database,
+      });
+      expect(report.limits.rateLimit).toEqual(expectedRateLimitRule(config));
+    }
+  });
 });
 
 // Last, so the runtime checks run while OpenTofu plans.
