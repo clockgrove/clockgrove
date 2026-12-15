@@ -68,11 +68,15 @@ const stagingKey = (key: string) => `clockgrove-test-world/staging/${key}`;
 
 it("derives a stable MCP credential key only for the fixture staging world Worker", async () => {
   const directory = path.join(root, "worlds/fixture");
+  const url = (host: string) => `postgres://${host}.example.test/db`;
   const bindings = async (world: string, target: string) => {
     const fixture = await mcpFixtureWorker(world, target, root, "account");
     return workerSecrets(
       "s".repeat(32),
-      { MANAGEMENT_DATABASE_URL: "management", WORLD_AUTHORIZATION_DATABASE_URL: "world" },
+      {
+        MANAGEMENT_DATABASE_URL: url("management"),
+        WORLD_AUTHORIZATION_DATABASE_URL: url("world"),
+      },
       undefined,
       undefined,
       Boolean(fixture),
