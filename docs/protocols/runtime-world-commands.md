@@ -40,7 +40,6 @@ vectors pin the derivation. Full policy: [runtime runbook](../runbooks/runtime.m
 - After a rename, a running world's clock advances only when its new SpaceDO is next reached by a
   command or catch-up. The bump must wake every ready partition or record the maintainer's
   acceptance of that stall.
-- A version bump is a reviewed change that updates the golden route vectors.
 
 ## Rule controls
 
@@ -55,10 +54,8 @@ receipt. The command keeps the physical state hash, revision, schedules and cont
 See [execution controls](rules.md#execution-controls) for the effect on firings.
 
 For a pack [ecology envelope control](../../packages/world-pack-sdk/docs/ecology-envelopes.md#control-declarations-and-window-evaluation),
-use its declared `controls[measure]` rule ID with these commands. `DisableRule` switches that
-intervention off; `EnableRule` switches it on. The switch does not change the pack envelope
-or repair an out-of-envelope measurement. A disabled control remains reportable as outside
-its envelope; world-wide rule disable also takes precedence over an enabled individual control.
+pass its declared `controls[measure]` rule ID. The switch neither changes the envelope nor repairs
+an out-of-envelope measurement, which stays reportable.
 
 ## Timeline clock controls
 
@@ -172,11 +169,16 @@ Results are `encodeCanonicalNode(WorldCommandResult)` with `commandId`, `outcome
 | 409 | `world_mode_refused` (+ `mode`, `reason`) | The space is `read_only` or `paused` ([world modes](usage.md#world-modes)); nothing ran. Clock controls are admitted in every mode |
 | 503 | `world_catching_up` | More than 8 catch-up steps; retry after `Retry-After` |
 | 500 | `durable_state_corrupt` | Stored state failed decoding or verification |
-| 500 | `world_command_failed` | Server failure; the commit outcome may be unknown |
+| 500 | `world_command_failed` (+ cause, to an operator) | Server failure; the commit outcome may be unknown |
 | 503 | `owner_unavailable`, `database_unavailable` | Owner or PostgreSQL unreachable; the commit outcome may be unknown |
 | 503 | `owner_mailbox_full` (+ `retryAfterSeconds`) | The owner's mailbox is full; nothing ran |
 | 503 | `owner_mailbox_expired` (+ `retryAfterSeconds`) | The deadline passed while waiting; nothing ran |
 | 503 | `owner_mailbox_timeout` (+ `retryAfterSeconds`) | The deadline passed after the command started; it may still commit |
+
+To a `runtime:world-operate` holder, `world_command_failed` also names its cause in log
+vocabulary: `failureClass` (always; `internal` when unknown), `sqlState` (a PostgreSQL server
+error's SQLSTATE) and `errorName` (only a platform error class, like `TypeError`).
+Never a message, stack, SQL or identifier; others get the code alone.
 
 The `owner_mailbox_*` answers also carry `Retry-After`. On any 5xx, retry with the same accepted
 bytes and authenticated metadata: a committed command returns its stored outcome, even if the epoch
