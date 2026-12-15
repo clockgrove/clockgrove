@@ -1129,8 +1129,8 @@ ever blocks a message.
 node scripts/moderation-shadow-report.mjs --output "$TMPDIR/moderation-shadow.json"
 ```
 
-The output must not exist. It uses disposable PostgreSQL, a generated fixture world, labelled benign,
-borderline, abusive and injection messages, and the scripted decider (`measurement: "scripted"`). The
+The output must not exist. It uses disposable PostgreSQL, a generated fixture world, labelled
+messages and the scripted decider (`measurement: "scripted"`). The
 default compares two policies on six messages; one to three are accepted (at most 18 decisions, ten
 minutes). For an external world pass `--pack` with an absolute path. For real models, set
 `MODERATION_SHADOW_CONFIG` or `MODERATION_SHADOW_MODELS`, supply the key and add `--live`; actor
@@ -1155,8 +1155,10 @@ it as an optional Worker secret. Unbound, no judgement opens a case; provider bl
 pnpm exec wrangler secret put MODERATION_CASE_CONFIG --config infra/wrangler/<environment>.json
 ```
 
-Read cases with `PostgreSqlModerationCases.list` as a world member admitting `operator_evidence`. Failures log
-`moderation-case-failed` with a code; the turn continues.
+Members admitting `operator_evidence` read cases with `PostgreSqlModerationCases.list`;
+[reviewers](../protocols/decision-shadow.md#review) use `PostgreSqlModerationReview`, adding
+`conversation`.
+Failures log `moderation-case-failed` with a code; the turn continues.
 
 ### Actor-reply judging
 

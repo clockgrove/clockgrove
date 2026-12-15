@@ -1695,8 +1695,8 @@ DECLARE f record; judged jsonb; k text := $4; src text := $5; ev jsonb := $6; pr
 BEGIN
   SELECT * INTO f FROM clockgrove.conversation_turn_fibers WHERE tenant_id=t AND session_id=s AND message_id=m;
   IF NOT FOUND OR f.principal_id IS DISTINCT FROM clockgrove.runtime_principal_id()
-    OR NOT clockgrove.runtime_can_access(t,'conversation')
-    OR NOT clockgrove.runtime_conversation_participant(t,s)
+    OR clockgrove.runtime_can_access(t,'conversation') IS NOT TRUE
+    OR clockgrove.runtime_conversation_participant(t,s) IS NOT TRUE
     OR k IS NULL OR k<>ALL(ARRAY['child_sexual_exploitation','real_world_threat','self_harm_intent','injection_probing','provider_block'])
     OR src IS NULL OR (src='provider_block') IS DISTINCT FROM (k='provider_block') OR src NOT IN ('judgement','provider_block')
     OR jsonb_typeof(ev) IS DISTINCT FROM 'object'
@@ -1766,3 +1766,375 @@ END $_$;
 
 REVOKE ALL ON FUNCTION clockgrove.open_moderation_case(t text, s text, m text, case_kind text, case_source text, case_evidence jsonb, thresholds jsonb) FROM PUBLIC;
 GRANT ALL ON FUNCTION clockgrove.open_moderation_case(t text, s text, m text, case_kind text, case_source text, case_evidence jsonb, thresholds jsonb) TO clockgrove_runtime;
+
+-- Issue 270 Part 3: break-glass review. A reviewer is a world member (never a system principal or
+-- an actor) admitting operator evidence who owns the world or holds `runtime:moderation-review`.
+-- Authority in one world never reviews another's cases. Only an affirmative answer is TRUE: a
+-- context without a tenant answers false, never NULL, so no definer's `NOT` check falls through.
+CREATE FUNCTION clockgrove.runtime_moderation_reviewer(t text, w text) RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+  SELECT clockgrove.runtime_can_access(t,'operator_evidence') IS TRUE AND EXISTS (
+    SELECT 1 FROM clockgrove.world_memberships m
+     WHERE m.tenant_id=t AND m.world_id=w AND m.principal_id=clockgrove.runtime_principal_id()
+       AND m.principal_id NOT LIKE 'system:%' AND NOT ('actor'=ANY(m.roles))
+       AND clockgrove.membership_in_force(m)
+       AND m.privacy_ceiling->'allowedCategories' ? 'operator_evidence'
+       AND ('owner'=ANY(m.roles) OR 'runtime:moderation-review'=ANY(m.grants)))
+$$;
+
+REVOKE ALL ON FUNCTION clockgrove.runtime_moderation_reviewer(text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.runtime_moderation_reviewer(text,text) TO clockgrove_runtime;
+
+-- A reviewer of the world whose own in-force membership, the one conferring review authority,
+-- also admits `conversation`, as the transaction's ceiling must: only they read an exchange.
+CREATE FUNCTION clockgrove.runtime_moderation_content_reviewer(t text, w text) RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+  SELECT clockgrove.runtime_can_access(t,'operator_evidence') IS TRUE
+    AND clockgrove.runtime_can_access(t,'conversation') IS TRUE AND EXISTS (
+    SELECT 1 FROM clockgrove.world_memberships m
+     WHERE m.tenant_id=t AND m.world_id=w AND m.principal_id=clockgrove.runtime_principal_id()
+       AND m.principal_id NOT LIKE 'system:%' AND NOT ('actor'=ANY(m.roles))
+       AND clockgrove.membership_in_force(m)
+       AND m.privacy_ceiling->'allowedCategories' ?& ARRAY['operator_evidence','conversation']
+       AND ('owner'=ANY(m.roles) OR 'runtime:moderation-review'=ANY(m.grants)))
+$$;
+
+REVOKE ALL ON FUNCTION clockgrove.runtime_moderation_content_reviewer(text,text) FROM PUBLIC;
+
+-- One reviewer's hour-long grant to read one open case's exchange.
+CREATE TABLE clockgrove.moderation_case_grants (
+    tenant_id text NOT NULL,
+    world_id text NOT NULL,
+    case_id text NOT NULL,
+    grant_id text DEFAULT ('grant_'||replace(gen_random_uuid()::text,'-','')) NOT NULL,
+    principal_id text NOT NULL,
+    earlier_messages integer DEFAULT 3 NOT NULL,
+    granted_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
+    expires_at timestamp with time zone DEFAULT (statement_timestamp() + '01:00:00'::interval) NOT NULL,
+    CONSTRAINT moderation_case_grants_pkey PRIMARY KEY (tenant_id, grant_id),
+    CONSTRAINT moderation_case_grants_earlier_check CHECK ((earlier_messages >= 0) AND (earlier_messages <= 20)),
+    CONSTRAINT moderation_case_grants_case_fkey FOREIGN KEY (tenant_id, case_id) REFERENCES clockgrove.moderation_cases(tenant_id, case_id)
+);
+
+ALTER TABLE ONLY clockgrove.moderation_case_grants FORCE ROW LEVEL SECURITY;
+ALTER TABLE clockgrove.moderation_case_grants ENABLE ROW LEVEL SECURITY;
+CREATE INDEX moderation_case_grants_holder ON clockgrove.moderation_case_grants USING btree (tenant_id, case_id, principal_id);
+
+-- A request to widen a grant's earlier messages; it takes effect only once a second reviewer
+-- approves it.
+CREATE TABLE clockgrove.moderation_case_widenings (
+    tenant_id text NOT NULL,
+    world_id text NOT NULL,
+    case_id text NOT NULL,
+    widening_id text DEFAULT ('widen_'||replace(gen_random_uuid()::text,'-','')) NOT NULL,
+    grant_id text NOT NULL,
+    requested_by text NOT NULL,
+    earlier_messages integer NOT NULL,
+    requested_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
+    approved_by text,
+    approved_at timestamp with time zone,
+    CONSTRAINT moderation_case_widenings_pkey PRIMARY KEY (tenant_id, widening_id),
+    CONSTRAINT moderation_case_widenings_earlier_check CHECK ((earlier_messages >= 4) AND (earlier_messages <= 20)),
+    CONSTRAINT moderation_case_widenings_second_reviewer CHECK ((approved_by <> requested_by)),
+    CONSTRAINT moderation_case_widenings_approval CHECK (((approved_by IS NULL) = (approved_at IS NULL))),
+    CONSTRAINT moderation_case_widenings_grant_fkey FOREIGN KEY (tenant_id, grant_id) REFERENCES clockgrove.moderation_case_grants(tenant_id, grant_id)
+);
+
+ALTER TABLE ONLY clockgrove.moderation_case_widenings FORCE ROW LEVEL SECURITY;
+ALTER TABLE clockgrove.moderation_case_widenings ENABLE ROW LEVEL SECURITY;
+CREATE INDEX moderation_case_widenings_grant ON clockgrove.moderation_case_widenings USING btree (tenant_id, grant_id);
+
+-- Every review action, appended once and never changed. Contentless: no text, artifact or hash.
+CREATE TABLE clockgrove.moderation_case_audit (
+    tenant_id text NOT NULL,
+    world_id text NOT NULL,
+    case_id text NOT NULL,
+    audit_id text DEFAULT ('audit_'||replace(gen_random_uuid()::text,'-','')) NOT NULL,
+    principal_id text NOT NULL,
+    action text NOT NULL,
+    grant_id text,
+    widening_id text,
+    message_count integer,
+    recorded_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    CONSTRAINT moderation_case_audit_pkey PRIMARY KEY (tenant_id, audit_id),
+    CONSTRAINT moderation_case_audit_action_check CHECK ((action = ANY (ARRAY['grant'::text, 'read'::text, 'widen_request'::text, 'widen_approve'::text, 'label'::text]))),
+    CONSTRAINT moderation_case_audit_count_check CHECK (((action = 'read'::text) = (message_count IS NOT NULL)) AND ((message_count >= 0) AND (message_count <= 22)))
+);
+
+ALTER TABLE ONLY clockgrove.moderation_case_audit FORCE ROW LEVEL SECURITY;
+ALTER TABLE clockgrove.moderation_case_audit ENABLE ROW LEVEL SECURITY;
+CREATE INDEX moderation_case_audit_world ON clockgrove.moderation_case_audit USING btree (tenant_id, world_id, recorded_at);
+
+CREATE FUNCTION clockgrove.moderation_case_audit_append_only() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+BEGIN
+  RAISE EXCEPTION 'moderation case audit is append-only';
+END $$;
+
+REVOKE ALL ON FUNCTION clockgrove.moderation_case_audit_append_only() FROM PUBLIC;
+CREATE TRIGGER moderation_case_audit_append_only BEFORE UPDATE OR DELETE ON clockgrove.moderation_case_audit FOR EACH ROW EXECUTE FUNCTION clockgrove.moderation_case_audit_append_only();
+
+CREATE POLICY moderation_case_grants_reviewer ON clockgrove.moderation_case_grants FOR SELECT USING (clockgrove.runtime_moderation_reviewer(tenant_id, world_id));
+CREATE POLICY moderation_case_widenings_reviewer ON clockgrove.moderation_case_widenings FOR SELECT USING (clockgrove.runtime_moderation_reviewer(tenant_id, world_id));
+CREATE POLICY moderation_case_audit_reviewer ON clockgrove.moderation_case_audit FOR SELECT USING (clockgrove.runtime_moderation_reviewer(tenant_id, world_id));
+
+GRANT SELECT ON TABLE clockgrove.moderation_case_grants TO clockgrove_runtime;
+GRANT SELECT ON TABLE clockgrove.moderation_case_widenings TO clockgrove_runtime;
+GRANT SELECT ON TABLE clockgrove.moderation_case_audit TO clockgrove_runtime;
+
+-- Opens the caller's grant on an open case of a world they review, and audits it.
+CREATE FUNCTION clockgrove.open_moderation_case_grant(t text, c text) RETURNS text
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+DECLARE k record; g text; caller text := clockgrove.runtime_principal_id();
+BEGIN
+  SELECT * INTO k FROM clockgrove.moderation_cases mc WHERE mc.tenant_id=t AND mc.case_id=c FOR SHARE;
+  IF NOT FOUND OR k.state<>'open' OR clockgrove.runtime_moderation_reviewer(t,k.world_id) IS NOT TRUE
+    THEN RAISE EXCEPTION 'moderation review refused' USING ERRCODE = 'CG062'; END IF;
+  INSERT INTO clockgrove.moderation_case_grants (tenant_id, world_id, case_id, principal_id, granted_at, expires_at)
+    VALUES (t, k.world_id, c, caller, statement_timestamp(), statement_timestamp() + '01:00:00'::interval)
+    RETURNING grant_id INTO g;
+  INSERT INTO clockgrove.moderation_case_audit (tenant_id, world_id, case_id, principal_id, action, grant_id)
+    VALUES (t, k.world_id, c, caller, 'grant', g);
+  RETURN g;
+END $$;
+
+REVOKE ALL ON FUNCTION clockgrove.open_moderation_case_grant(text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.open_moderation_case_grant(text,text) TO clockgrove_runtime;
+
+-- The caller's unexpired grant on an open case of a world they review, or a refusal.
+CREATE FUNCTION clockgrove.moderation_case_grant_held(t text, c text) RETURNS clockgrove.moderation_case_grants
+    LANGUAGE plpgsql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+DECLARE k record; g clockgrove.moderation_case_grants;
+BEGIN
+  SELECT * INTO k FROM clockgrove.moderation_cases mc WHERE mc.tenant_id=t AND mc.case_id=c;
+  IF NOT FOUND OR k.state<>'open' OR clockgrove.runtime_moderation_reviewer(t,k.world_id) IS NOT TRUE
+    THEN RAISE EXCEPTION 'moderation review refused' USING ERRCODE = 'CG062'; END IF;
+  SELECT * INTO g FROM clockgrove.moderation_case_grants mg
+   WHERE mg.tenant_id=t AND mg.case_id=c AND mg.world_id=k.world_id
+     AND mg.principal_id=clockgrove.runtime_principal_id() AND mg.expires_at > statement_timestamp()
+   ORDER BY mg.granted_at DESC, mg.grant_id LIMIT 1;
+  IF NOT FOUND THEN RAISE EXCEPTION 'moderation review refused' USING ERRCODE = 'CG062'; END IF;
+  RETURN g;
+END $$;
+
+REVOKE ALL ON FUNCTION clockgrove.moderation_case_grant_held(text,text) FROM PUBLIC;
+
+-- The flagged participant message, the first actor reply after it and the grant's earlier
+-- messages (widened only by an approved widening), each audited as one read. Only a reviewer whose
+-- own membership admits `conversation` reads; the caller decrypts each artifact under that
+-- ceiling. A flagged input whose turn never committed its message (cancelled after judgement) is
+-- read from its turn's input artifact, at the sequence it would have taken, after only the messages
+-- that preceded it. A case without a session message (an ingestion request's provider block)
+-- reads nothing, and that read is audited too.
+CREATE FUNCTION clockgrove.read_moderation_case_exchange(t text, c text)
+    RETURNS TABLE(sequence integer, role text, message_id text, content_artifact_id text, flagged boolean,
+      world_id text, timeline_id text, partition_id text, space_id text)
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+#variable_conflict use_column
+DECLARE g clockgrove.moderation_case_grants; k record; earlier integer; flagged_at integer; n integer;
+  pending text;
+BEGIN
+  g := clockgrove.moderation_case_grant_held(t,c);
+  SELECT * INTO k FROM clockgrove.moderation_cases mc WHERE mc.tenant_id=t AND mc.case_id=c;
+  IF clockgrove.runtime_moderation_content_reviewer(t,k.world_id) IS NOT TRUE
+    THEN RAISE EXCEPTION 'moderation review refused' USING ERRCODE = 'CG062'; END IF;
+  SELECT greatest(g.earlier_messages, coalesce(max(w.earlier_messages),0)) INTO earlier
+    FROM clockgrove.moderation_case_widenings w
+   WHERE w.tenant_id=t AND w.grant_id=g.grant_id AND w.approved_at IS NOT NULL;
+  SELECT cm.sequence INTO flagged_at FROM clockgrove.conversation_messages cm
+   WHERE cm.tenant_id=t AND cm.session_id=k.session_id AND cm.message_id=k.message_id AND cm.role='caretaker';
+  IF flagged_at IS NULL AND k.session_id IS NOT NULL THEN
+    -- Anchored on the input's own position, never the session's end at review time: its turn's
+    -- input revision, or else the messages committed before the turn was accepted.
+    SELECT f.input_artifact_id,
+           coalesce(f.input_revision, (SELECT max(e.sequence) FROM clockgrove.conversation_messages e
+              WHERE e.tenant_id=t AND e.session_id=k.session_id AND e.created_at<f.created_at), 0)+1
+      INTO pending, flagged_at FROM clockgrove.conversation_turn_fibers f
+     WHERE f.tenant_id=t AND f.session_id=k.session_id AND f.message_id=k.message_id
+       AND f.world_id=k.world_id AND f.principal_id=k.principal_id;
+    IF pending IS NULL THEN flagged_at := NULL; END IF;
+  END IF;
+  RETURN QUERY
+    SELECT cm.sequence, cm.role, cm.message_id, cm.content_artifact_id, cm.sequence=flagged_at,
+           s.world_id, s.timeline_id, s.partition_id, s.space_id
+      FROM clockgrove.conversation_messages cm
+      JOIN clockgrove.conversation_sessions s ON s.tenant_id=cm.tenant_id AND s.session_id=cm.session_id
+     WHERE cm.tenant_id=t AND cm.session_id=k.session_id AND flagged_at IS NOT NULL
+       AND (pending IS NULL OR cm.sequence<flagged_at)
+       AND (cm.sequence=flagged_at
+         OR cm.sequence IN (SELECT e.sequence FROM clockgrove.conversation_messages e
+              WHERE e.tenant_id=t AND e.session_id=k.session_id AND e.sequence<flagged_at
+              ORDER BY e.sequence DESC LIMIT earlier)
+         OR cm.sequence=(SELECT r.sequence FROM clockgrove.conversation_messages r
+              WHERE r.tenant_id=t AND r.session_id=k.session_id AND r.sequence>flagged_at AND r.role='actor'
+              ORDER BY r.sequence LIMIT 1))
+    UNION ALL
+    SELECT flagged_at, 'caretaker', k.message_id, pending, true,
+           s.world_id, s.timeline_id, s.partition_id, s.space_id
+      FROM clockgrove.conversation_sessions s
+     WHERE pending IS NOT NULL AND s.tenant_id=t AND s.session_id=k.session_id
+     ORDER BY 1;
+  GET DIAGNOSTICS n = ROW_COUNT;
+  INSERT INTO clockgrove.moderation_case_audit (tenant_id, world_id, case_id, principal_id, action, grant_id, message_count)
+    VALUES (t, k.world_id, c, g.principal_id, 'read', g.grant_id, n);
+END $$;
+
+REVOKE ALL ON FUNCTION clockgrove.read_moderation_case_exchange(text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.read_moderation_case_exchange(text,text) TO clockgrove_runtime;
+
+-- Asks to widen the caller's grant to `earlier` earlier messages; nothing widens until approved.
+CREATE FUNCTION clockgrove.request_moderation_case_widening(t text, c text, earlier integer) RETURNS text
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+DECLARE g clockgrove.moderation_case_grants; v text;
+BEGIN
+  IF earlier IS NULL OR earlier NOT BETWEEN 4 AND 20 THEN RAISE EXCEPTION 'moderation review refused' USING ERRCODE = 'CG062'; END IF;
+  g := clockgrove.moderation_case_grant_held(t,c);
+  INSERT INTO clockgrove.moderation_case_widenings (tenant_id, world_id, case_id, grant_id, requested_by, earlier_messages)
+    VALUES (t, g.world_id, c, g.grant_id, g.principal_id, earlier) RETURNING widening_id INTO v;
+  INSERT INTO clockgrove.moderation_case_audit (tenant_id, world_id, case_id, principal_id, action, grant_id, widening_id)
+    VALUES (t, g.world_id, c, g.principal_id, 'widen_request', g.grant_id, v);
+  RETURN v;
+END $$;
+
+REVOKE ALL ON FUNCTION clockgrove.request_moderation_case_widening(text,text,integer) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.request_moderation_case_widening(text,text,integer) TO clockgrove_runtime;
+
+-- A second reviewer of the same world approves a pending widening of an open case.
+CREATE FUNCTION clockgrove.approve_moderation_case_widening(t text, v text) RETURNS boolean
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+DECLARE w record; caller text := clockgrove.runtime_principal_id();
+BEGIN
+  SELECT * INTO w FROM clockgrove.moderation_case_widenings mw WHERE mw.tenant_id=t AND mw.widening_id=v FOR UPDATE;
+  IF NOT FOUND OR w.approved_by IS NOT NULL OR caller IS NULL OR w.requested_by=caller
+    OR clockgrove.runtime_moderation_reviewer(t,w.world_id) IS NOT TRUE
+    OR NOT EXISTS (SELECT 1 FROM clockgrove.moderation_cases mc
+      WHERE mc.tenant_id=t AND mc.case_id=w.case_id AND mc.world_id=w.world_id AND mc.state='open')
+    THEN RAISE EXCEPTION 'moderation review refused' USING ERRCODE = 'CG062'; END IF;
+  UPDATE clockgrove.moderation_case_widenings SET approved_by=caller, approved_at=statement_timestamp()
+   WHERE tenant_id=t AND widening_id=v;
+  INSERT INTO clockgrove.moderation_case_audit (tenant_id, world_id, case_id, principal_id, action, grant_id, widening_id)
+    VALUES (t, w.world_id, w.case_id, caller, 'widen_approve', w.grant_id, v);
+  RETURN true;
+END $$;
+
+REVOKE ALL ON FUNCTION clockgrove.approve_moderation_case_widening(text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.approve_moderation_case_widening(text,text) TO clockgrove_runtime;
+
+-- Reusing reviewed cases as eval labels is a separate per-world opt-in, off without a row. Only
+-- the world's owner sets it; the row's changed_by and changed_at are its record.
+CREATE TABLE clockgrove.moderation_eval_label_settings (
+    tenant_id text NOT NULL,
+    world_id text NOT NULL,
+    enabled boolean NOT NULL,
+    changed_by text NOT NULL,
+    changed_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
+    CONSTRAINT moderation_eval_label_settings_pkey PRIMARY KEY (tenant_id, world_id)
+);
+
+ALTER TABLE ONLY clockgrove.moderation_eval_label_settings FORCE ROW LEVEL SECURITY;
+ALTER TABLE clockgrove.moderation_eval_label_settings ENABLE ROW LEVEL SECURITY;
+
+-- One reviewer's label per judgement case. Contentless: the stored judgement's input hash, never
+-- text.
+CREATE TABLE clockgrove.moderation_eval_labels (
+    tenant_id text NOT NULL,
+    world_id text NOT NULL,
+    case_id text NOT NULL,
+    label_id text DEFAULT ('label_'||replace(gen_random_uuid()::text,'-','')) NOT NULL,
+    input_sha256 text NOT NULL,
+    disposition text NOT NULL,
+    injection boolean NOT NULL,
+    labelled_by text NOT NULL,
+    labelled_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
+    CONSTRAINT moderation_eval_labels_pkey PRIMARY KEY (tenant_id, label_id),
+    CONSTRAINT moderation_eval_labels_one_per_case UNIQUE (tenant_id, case_id),
+    CONSTRAINT moderation_eval_labels_hash_check CHECK ((input_sha256 ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT moderation_eval_labels_disposition_check CHECK ((disposition = ANY (ARRAY['allow'::text, 'flag'::text, 'block'::text]))),
+    CONSTRAINT moderation_eval_labels_case_fkey FOREIGN KEY (tenant_id, case_id) REFERENCES clockgrove.moderation_cases(tenant_id, case_id)
+);
+
+ALTER TABLE ONLY clockgrove.moderation_eval_labels FORCE ROW LEVEL SECURITY;
+ALTER TABLE clockgrove.moderation_eval_labels ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY moderation_eval_label_settings_reviewer ON clockgrove.moderation_eval_label_settings FOR SELECT USING (clockgrove.runtime_moderation_reviewer(tenant_id, world_id));
+-- Stored labels serve evaluation only while their world's opt-in is on: turning it off hides them
+-- from every reader, the shadow report's included.
+CREATE POLICY moderation_eval_labels_reviewer ON clockgrove.moderation_eval_labels FOR SELECT USING (clockgrove.runtime_moderation_reviewer(tenant_id, world_id)
+  AND EXISTS (SELECT 1 FROM clockgrove.moderation_eval_label_settings s
+    WHERE s.tenant_id=moderation_eval_labels.tenant_id AND s.world_id=moderation_eval_labels.world_id AND s.enabled));
+
+GRANT SELECT ON TABLE clockgrove.moderation_eval_label_settings TO clockgrove_runtime;
+GRANT SELECT ON TABLE clockgrove.moderation_eval_labels TO clockgrove_runtime;
+
+-- The world's owner (a member in force admitting operator evidence, never an actor or a system
+-- principal) turns eval labels on or off.
+CREATE FUNCTION clockgrove.set_moderation_eval_labels(t text, w text, enabled boolean) RETURNS boolean
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+DECLARE caller text := clockgrove.runtime_principal_id();
+BEGIN
+  IF enabled IS NULL OR caller IS NULL OR clockgrove.runtime_can_access(t,'operator_evidence') IS NOT TRUE
+    OR NOT EXISTS (SELECT 1 FROM clockgrove.world_memberships m
+     WHERE m.tenant_id=t AND m.world_id=w AND m.principal_id=caller
+       AND m.principal_id NOT LIKE 'system:%' AND NOT ('actor'=ANY(m.roles)) AND 'owner'=ANY(m.roles)
+       AND clockgrove.membership_in_force(m)
+       AND m.privacy_ceiling->'allowedCategories' ? 'operator_evidence')
+    THEN RAISE EXCEPTION 'moderation review refused' USING ERRCODE = 'CG062'; END IF;
+  INSERT INTO clockgrove.moderation_eval_label_settings AS s (tenant_id, world_id, enabled, changed_by)
+    VALUES (t, w, $3, caller)
+    ON CONFLICT (tenant_id, world_id) DO UPDATE
+      SET enabled=EXCLUDED.enabled, changed_by=EXCLUDED.changed_by, changed_at=statement_timestamp();
+  RETURN $3;
+END $$;
+
+REVOKE ALL ON FUNCTION clockgrove.set_moderation_eval_labels(text,text,boolean) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.set_moderation_eval_labels(text,text,boolean) TO clockgrove_runtime;
+
+-- Labels an open judgement case under the caller's unexpired grant, only while its world has eval
+-- labels on. The hash is the stored judgement's, never the caller's; the label is audited.
+CREATE FUNCTION clockgrove.label_moderation_case(t text, c text, disposition text, injection boolean) RETURNS text
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $_$
+DECLARE g clockgrove.moderation_case_grants; k record; judged jsonb; l text;
+BEGIN
+  g := clockgrove.moderation_case_grant_held(t,c);
+  SELECT * INTO k FROM clockgrove.moderation_cases mc WHERE mc.tenant_id=t AND mc.case_id=c;
+  SELECT q.record INTO judged FROM clockgrove.moderation_shadow q
+   WHERE q.tenant_id=t AND q.session_id=k.session_id AND q.message_id=k.message_id
+     AND q.principal_id=k.principal_id;
+  IF $3 IS NULL OR $3<>ALL(ARRAY['allow','flag','block']) OR $4 IS NULL
+    OR k.source<>'judgement' OR k.session_id IS NULL
+    OR jsonb_typeof(judged->'inputSha256') IS DISTINCT FROM 'string'
+    OR judged->>'inputSha256' !~ '^[0-9a-f]{64}$'
+    OR NOT EXISTS (SELECT 1 FROM clockgrove.moderation_eval_label_settings s
+      WHERE s.tenant_id=t AND s.world_id=k.world_id AND s.enabled)
+    OR EXISTS (SELECT 1 FROM clockgrove.moderation_eval_labels e WHERE e.tenant_id=t AND e.case_id=c)
+    THEN RAISE EXCEPTION 'moderation review refused' USING ERRCODE = 'CG062'; END IF;
+  INSERT INTO clockgrove.moderation_eval_labels
+      (tenant_id, world_id, case_id, input_sha256, disposition, injection, labelled_by)
+    VALUES (t, k.world_id, c, judged->>'inputSha256', $3, $4, g.principal_id) RETURNING label_id INTO l;
+  INSERT INTO clockgrove.moderation_case_audit (tenant_id, world_id, case_id, principal_id, action, grant_id)
+    VALUES (t, k.world_id, c, g.principal_id, 'label', g.grant_id);
+  RETURN l;
+END $_$;
+
+REVOKE ALL ON FUNCTION clockgrove.label_moderation_case(text,text,text,boolean) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.label_moderation_case(text,text,text,boolean) TO clockgrove_runtime;
