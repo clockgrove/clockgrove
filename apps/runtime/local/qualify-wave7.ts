@@ -157,8 +157,8 @@ async function preview(
       const starting = delivery === "start";
       if (
         starting
-          ? status === "waiting" ||
-            (!hosted && status === "running" && snapshot.state === "preview_applying")
+          ? // The protocol's start contract: the fork committed and the run is at, or entering, its wait.
+            status === "waiting" || (status === "running" && snapshot.state === "preview_applying")
           : status === "complete"
       ) {
         assert.equal(snapshot.state, starting ? "preview_applying" : "preview_ready");

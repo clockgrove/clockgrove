@@ -16,7 +16,8 @@ export interface PartitionCognitionKey {
   readonly partitionId: string;
 }
 
-function decodeRecord(value: unknown): EncodedPartitionCognition {
+/** One cognition record row (`document_version`, `document`, `cognition_hash`). */
+export function decodePartitionCognitionRow(value: unknown): EncodedPartitionCognition {
   const row = value as Row;
   const { document, document_version: documentVersion, cognition_hash: cognitionHash } = row;
   if (
@@ -49,7 +50,7 @@ export async function readPartitionCognition(
       WHERE tenant_id = $1 AND timeline_id = $2 AND partition_id = $3`,
     [key.tenantId, key.timelineId, key.partitionId],
   );
-  return result.rows.length === 0 ? undefined : decodeRecord(result.rows[0]);
+  return result.rows.length === 0 ? undefined : decodePartitionCognitionRow(result.rows[0]);
 }
 
 /**
@@ -147,7 +148,7 @@ export async function readSnapshotCognition(
       WHERE tenant_id = $1 AND snapshot_id = $2`,
     [tenantId, snapshotId],
   );
-  return result.rows.length === 0 ? undefined : decodeRecord(result.rows[0]);
+  return result.rows.length === 0 ? undefined : decodePartitionCognitionRow(result.rows[0]);
 }
 
 /**

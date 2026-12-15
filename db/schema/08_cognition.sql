@@ -2952,3 +2952,141 @@ RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_cata
      AND clockgrove.dead_actor_memory_accessible(t,w,cut.branch_timeline_id,a)) END
 $$;
 REVOKE ALL ON FUNCTION clockgrove.document_death_accessible(text,text,text,text,text,integer) FROM PUBLIC;
+
+-- The fork barrier (packages/persistence/src/postgres-timeline-forks.ts) as one statement, so the
+-- caller's single statement_timeout bounds its whole hold on live in about three round trips. It
+-- locks every live partition head in begin_command's order, then every perception cursor. Each
+-- later statement of this VOLATILE function takes its snapshot after both locks: the cut is one
+-- statement, so one snapshot, and the partition reads match `readCommittedPartition`,
+-- `readPartitionCognition`, `readPendingSchedules` and `readTimelineClockPolicy`; keep them in step.
+CREATE FUNCTION clockgrove.fork_barrier(p_tenant text, p_world text, p_timeline text, p_kernel_events text[])
+RETURNS jsonb LANGUAGE plpgsql SET search_path TO 'pg_catalog', 'clockgrove' AS $$
+DECLARE
+  v_cut jsonb;
+  v_partitions jsonb;
+BEGIN
+  PERFORM 1 FROM clockgrove.timeline_partitions
+   WHERE tenant_id = p_tenant AND timeline_id = p_timeline
+   ORDER BY tenant_id, timeline_id, partition_id FOR UPDATE;
+  -- Through the owner: 0091 lets only the world's system principal lock (or move) a cursor.
+  PERFORM clockgrove.lock_perception_cursors(p_tenant, p_timeline);
+  -- Heads are the partitions holding state; a route-only partition has nothing to fork.
+  SELECT jsonb_build_object(
+    'heads', (SELECT coalesce(jsonb_agg(jsonb_build_object('partitionId', head.partition_id,
+        'spaceId', head.space_id, 'headSequence', head.head_sequence::text,
+        'routingEpoch', head.routing_epoch::text, 'stateRevision', state.revision::text,
+        'simulationTime', state.simulation_time::text, 'stateHash', state.state_hash)
+        ORDER BY head.partition_id), '[]')
+       FROM clockgrove.timeline_partitions AS head
+       JOIN clockgrove.partition_states AS state USING (tenant_id, world_id, timeline_id, partition_id)
+      WHERE head.tenant_id = p_tenant AND head.world_id = p_world AND head.timeline_id = p_timeline),
+    'cognitiveHeads', (SELECT coalesce(jsonb_agg(jsonb_build_object('actorId', actor_id,
+        'actorSequence', actor_sequence::text, 'eventId', event_id, 'commandId', command_id)), '[]')
+       FROM (SELECT DISTINCT ON (actor_id) actor_id, actor_sequence, event_id, command_id
+               FROM clockgrove.cognitive_events
+              WHERE tenant_id = p_tenant AND world_id = p_world AND timeline_id = p_timeline
+              ORDER BY actor_id, actor_sequence DESC) AS head),
+    'beliefs', (SELECT coalesce(jsonb_agg(jsonb_build_object('actorId', actor_id, 'beliefId', belief_id,
+        'revision', revision::text)), '[]')
+       FROM clockgrove.actor_beliefs WHERE tenant_id = p_tenant AND world_id = p_world AND timeline_id = p_timeline),
+    'documentHeads', (SELECT coalesce(jsonb_agg(jsonb_build_object(
+        'documentId', doc.document_id, 'version', doc.current_version)), '[]')
+       FROM clockgrove.actor_documents doc
+       JOIN clockgrove.actor_document_versions ver
+         ON (ver.tenant_id,ver.document_id,ver.version)=(doc.tenant_id,doc.document_id,doc.current_version)
+      WHERE doc.tenant_id=p_tenant AND doc.world_id=p_world AND doc.timeline_id=p_timeline
+        AND doc.session_id IS NULL AND doc.kind <> 'field-guide'),
+    'policyAdoptions', (SELECT coalesce(jsonb_agg(jsonb_build_object(
+        'bindingId', binding.binding_id, 'retired', retirement.binding_id IS NOT NULL)), '[]')
+       FROM clockgrove.actor_policy_bindings binding
+       LEFT JOIN clockgrove.actor_policy_retirements retirement USING (tenant_id,binding_id)
+      WHERE binding.tenant_id=p_tenant AND binding.world_id=p_world AND binding.timeline_id=p_timeline),
+    'cursors', (SELECT coalesce(jsonb_agg(jsonb_build_object('partitionId', partition_id,
+        'coveredSequence', covered_sequence::text)), '[]')
+       FROM clockgrove.perception_cursors WHERE tenant_id = p_tenant AND world_id = p_world AND timeline_id = p_timeline),
+    'ruleBaseline', jsonb_build_object(
+      'controls', (SELECT coalesce(jsonb_agg(jsonb_build_object('ruleId', setting.rule_id,
+            'enabled', setting.enabled) ORDER BY setting.rule_id), '[]')
+        FROM (SELECT DISTINCT ON (coalesce(payload->>'ruleId','')) payload->>'ruleId' AS rule_id,
+                (payload->>'enabled')::boolean AS enabled
+              FROM clockgrove.events WHERE tenant_id=p_tenant AND world_id=p_world AND timeline_id=p_timeline
+                AND event_type='RuleControlChanged'
+              ORDER BY coalesce(payload->>'ruleId',''), journal_position DESC) AS setting),
+      'incomplete', (SELECT coalesce(jsonb_agg(head.partition_id ORDER BY head.partition_id),'[]')
+        FROM clockgrove.timeline_partitions head
+        LEFT JOIN clockgrove.rule_pass_cursors cursor USING (tenant_id, world_id, timeline_id, partition_id)
+        WHERE head.tenant_id=p_tenant AND head.world_id=p_world AND head.timeline_id=p_timeline AND (
+          cursor.carry ? 'held' OR EXISTS (SELECT 1 FROM clockgrove.rule_firings firing
+            WHERE firing.tenant_id=p_tenant AND firing.world_id=p_world AND firing.timeline_id=p_timeline
+              AND firing.partition_id=head.partition_id AND firing.disposition='pending')
+          OR (EXISTS (SELECT 1 FROM clockgrove_birth.pack_installations install
+              JOIN clockgrove_birth.pack_artifact_resources resource USING (tenant_id,pack_id,pack_version)
+              WHERE install.tenant_id=p_tenant AND install.world_id=p_world AND resource.resource_kind='rules')
+            AND EXISTS (SELECT 1 FROM clockgrove.events event
+              WHERE event.tenant_id=p_tenant AND event.world_id=p_world AND event.timeline_id=p_timeline
+                AND event.partition_id=head.partition_id AND event.partition_sequence > coalesce(cursor.covered_sequence,0)
+                AND event.event_type=ANY(p_kernel_events))))),
+      'carry', (SELECT coalesce(jsonb_object_agg(partition_id,
+            jsonb_strip_nulls(jsonb_build_object('cooldowns', carry->'cooldowns','depth',carry->'depth'))), '{}')
+        FROM clockgrove.rule_pass_cursors WHERE tenant_id=p_tenant AND world_id=p_world AND timeline_id=p_timeline)),
+    'scheduleOrigins', (SELECT coalesce(jsonb_object_agg(origin.partition_id, origin.items), '{}')
+       FROM (SELECT partition_id, jsonb_agg(jsonb_build_object('scheduleId', schedule_id,
+                    'idempotencyKey', idempotency_key, 'commandId', scheduled_by_command_id)) AS items
+               FROM clockgrove.partition_schedules
+              WHERE tenant_id = p_tenant AND world_id = p_world AND timeline_id = p_timeline AND status = 'pending'
+              GROUP BY partition_id) AS origin),
+    'pack', (SELECT jsonb_build_object('packId', pack_id, 'packVersion', pack_version,
+        'contentHash', content_hash)
+       FROM clockgrove_birth.pack_installations WHERE tenant_id = p_tenant AND world_id = p_world),
+    'physicalMembershipHash', clockgrove.fork_member_hash(p_tenant,p_world,p_timeline),
+    'snapshot', pg_current_snapshot()::text)
+    INTO v_cut;
+  SELECT coalesce(jsonb_agg(jsonb_build_object(
+      'state', (SELECT coalesce(jsonb_agg(to_jsonb(read)), '[]') FROM (
+        SELECT state.tenant_id, state.world_id, state.timeline_id, state.partition_id, state.space_id,
+               stream.stream_id, state.covered_head_sequence::text AS covered_partition_sequence,
+               coalesce((SELECT event.stream_sequence FROM clockgrove.events AS event
+                          WHERE event.tenant_id = state.tenant_id AND event.timeline_id = state.timeline_id
+                            AND event.partition_id = state.partition_id AND event.stream_id = stream.stream_id
+                            AND event.partition_sequence <= state.covered_head_sequence
+                          ORDER BY event.partition_sequence DESC LIMIT 1), 0)::text AS covered_sequence,
+               installation.content_hash, state.revision::text AS revision,
+               state.simulation_time::text AS simulation_time, state.document_version, state.document,
+               state.document_hash, state.state_hash, state.continuation IS NOT NULL AS continuation_open
+          FROM clockgrove.partition_states AS state
+          JOIN clockgrove.streams AS stream USING (tenant_id, world_id, timeline_id, partition_id, space_id)
+          JOIN clockgrove_birth.pack_installations AS installation USING (tenant_id, world_id)
+         WHERE state.tenant_id = p_tenant AND state.world_id = p_world AND state.timeline_id = p_timeline
+           AND state.partition_id = head.value->>'partitionId') AS read),
+      'cognition', (SELECT coalesce(jsonb_agg(to_jsonb(saved)), '[]') FROM (
+        SELECT document_version, document, cognition_hash FROM clockgrove.partition_cognition
+         WHERE tenant_id = p_tenant AND timeline_id = p_timeline
+           AND partition_id = head.value->>'partitionId') AS saved),
+      'schedules', (SELECT coalesce(jsonb_agg(to_jsonb(due) - ARRAY['sort_due', 'sort_priority', 'sort_tie']
+                     ORDER BY due.sort_due, due.sort_priority, due.sort_tie), '[]') FROM (
+        SELECT schedule_id, idempotency_key, owner_partition_id, due_at::text AS due_at,
+               priority::text AS priority, tie_break_key, kind, payload_version, catch_up_class,
+               supersedes, item, item_hash, schedule.due_at AS sort_due,
+               schedule.priority AS sort_priority, schedule.tie_break_key AS sort_tie
+          FROM clockgrove.partition_schedules AS schedule
+         WHERE tenant_id = p_tenant AND timeline_id = p_timeline
+           AND partition_id = head.value->>'partitionId' AND status = 'pending') AS due),
+      'policy', (SELECT coalesce(jsonb_agg(to_jsonb(policy)), '[]') FROM (
+        SELECT state.clock_policy, state.fork_clock_policy, birth.clock_policy AS genesis_clock_policy,
+               state.simulation_time::text AS simulation_time,
+               (SELECT event.payload FROM clockgrove.events AS event
+                 WHERE event.tenant_id = state.tenant_id AND event.timeline_id = state.timeline_id
+                   AND event.partition_id = state.partition_id AND event.event_type = 'ClockPolicyChanged'
+                 ORDER BY event.partition_sequence DESC LIMIT 1) AS journal_clock_event
+          FROM clockgrove.partition_states AS state
+          LEFT JOIN clockgrove_birth.world_birth_states AS birth USING (tenant_id, world_id, timeline_id)
+         WHERE state.tenant_id = p_tenant AND state.timeline_id = p_timeline
+           AND state.partition_id = head.value->>'partitionId') AS policy))
+      ORDER BY head.ord), '[]')
+    INTO v_partitions
+    FROM jsonb_array_elements(v_cut->'heads') WITH ORDINALITY AS head(value, ord);
+  RETURN jsonb_build_object('cut', v_cut, 'partitions', v_partitions);
+END;
+$$;
+REVOKE ALL ON FUNCTION clockgrove.fork_barrier(text,text,text,text[]) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.fork_barrier(text,text,text,text[]) TO clockgrove_runtime;

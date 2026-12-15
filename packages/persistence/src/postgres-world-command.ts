@@ -987,7 +987,10 @@ async function readLearnedCognition(
   }
 }
 
-/** Reads the committed policy under the caller's authorized transaction and existing state lock. */
+/**
+ * Reads the committed policy under the caller's authorized transaction and existing state lock. The
+ * fork barrier reads the same row inside `clockgrove.fork_barrier`; keep the two in step.
+ */
 export async function readTimelineClockPolicy(
   client: PostgreSqlClient,
   key: Pick<WorldPartitionScope, "tenantId" | "timelineId" | "partitionId">,

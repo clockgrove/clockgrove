@@ -2,6 +2,7 @@ import type {
   ArtifactScope,
   CommittedPartitionState,
   EncodedPartitionCognition,
+  EncodedScheduleItem,
   PartitionSnapshotStore,
   RuntimeAuthorizationContext,
   SnapshotCompatibility,
@@ -88,6 +89,7 @@ function values(ref: SnapshotRef): readonly unknown[] {
 /**
  * One partition's committed projection, read in the caller's open transaction. Its statements belong
  * to one commit only when that transaction gives them one (repeatable read, or rows the caller locks).
+ * The fork barrier reads the same rows inside `clockgrove.fork_barrier`; keep the two in step.
  */
 export async function readCommittedPartition(
   client: PostgreSqlClient,
@@ -110,15 +112,31 @@ export async function readCommittedPartition(
     WHERE state.tenant_id = $1 AND state.world_id = $2 AND state.timeline_id = $3 AND state.partition_id = $4`,
     [scope.tenantId, scope.worldId, scope.timelineId, scope.partitionId],
   );
-  const row = result.rows[0] as Row | undefined;
-  if (row === undefined) return undefined;
-  if (result.rows.length !== 1) throw new TypeError("the partition has more than one route stream");
+  if (result.rows.length === 0) return undefined;
+  return committedPartitionOf(
+    result.rows,
+    await readPartitionCognition(client, scope),
+    await readPendingSchedules(client, scope),
+  );
+}
+
+/**
+ * A committed partition from its state rows (the route stream joined), its cognition record and its
+ * pending schedules, as `readCommittedPartition` and the fork barrier (`clockgrove.fork_barrier`)
+ * read them.
+ */
+export function committedPartitionOf(
+  rows: readonly unknown[],
+  cognition: EncodedPartitionCognition | undefined,
+  schedules: readonly EncodedScheduleItem[],
+): CommittedPartitionState {
+  if (rows.length !== 1) throw new TypeError("the partition has more than one route stream");
+  const row = rows[0] as Row;
   const document = row.document;
   const documentVersion = row.document_version;
   if (!Array.isArray(document) || typeof documentVersion !== "number") {
     throw new TypeError("PostgreSQL returned a malformed partition state");
   }
-  const cognition = await readPartitionCognition(client, scope);
   return {
     scope: decodeScope(row),
     streamId: decodeOpaqueId(text(row, "stream_id"), "StreamId"),
@@ -132,7 +150,7 @@ export async function readCommittedPartition(
       document,
       documentHash: text(row, "document_hash"),
       stateHash: text(row, "state_hash"),
-      schedules: await readPendingSchedules(client, scope),
+      schedules,
     },
     continuationOpen: row.continuation_open === true,
     // Row-level security leaves it out unless the reader's ceiling holds private_cognition.

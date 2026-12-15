@@ -40,7 +40,8 @@ const SCHEDULE_COLUMNS = `schedule_id, idempotency_key, owner_partition_id, due_
   priority::text AS priority, tie_break_key, kind, payload_version, catch_up_class, supersedes, item,
   item_hash`;
 
-function scheduleRow(value: unknown): EncodedScheduleItem {
+/** One pending schedule row, as `readPendingSchedules` and `clockgrove.fork_barrier` select it. */
+export function decodePendingScheduleRow(value: unknown): EncodedScheduleItem {
   const row = record(value, "schedule row");
   const item = row.item;
   const payloadVersion = row.payload_version;
@@ -81,7 +82,7 @@ export async function readPendingSchedules(
       ORDER BY ${DUE_ORDER}`,
     [key.tenantId, key.timelineId, key.partitionId],
   );
-  return result.rows.map(scheduleRow);
+  return result.rows.map(decodePendingScheduleRow);
 }
 
 /** The partition's stored continuation, inside the caller's authorized transaction. */

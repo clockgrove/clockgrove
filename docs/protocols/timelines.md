@@ -40,14 +40,14 @@ Branch IDs are opaque. Actor, object and space IDs persist across timelines. Act
 
 ## The barrier
 
-The barrier locks live partition heads in `begin_command` order and existing perception cursors. Commands and cursor updates wait. One statement captures the cut. Snapshot and manifest writes follow lock release.
+The barrier locks live partition heads in `begin_command` order and existing perception cursors. Commands and cursor updates wait. One statement captures the cut. The locks, the cut and the partition reads run in one database call, `clockgrove.fork_barrier`, so the hold costs about three round trips wherever the caller runs. Snapshot and manifest writes follow lock release.
 
 - **Cut.** The manifest includes live events and cognitive events visible to the snapshot. A
   cognitive head's causing event is at or before its partition head. First perceptions and episode
   proposals can commit during the pause. The manifest excludes subsequent commits.
 - **Bound.** The smallest partition `forkPauseBoundMs` sets the deadline, from 1 through
   2,000 ms, default 2,000. Later clock updates retain the bound when omitted.
-  Each statement gets the time remaining since the first lock request via `statement_timeout`.
+  That call gets the time remaining since the first lock request via `statement_timeout`.
   On timeout the transaction rolls back, live resumes and the fork returns `fork_barrier_timeout`.
   [Runtime world commands](runtime-world-commands.md)
 - **Audit.** The manifest row stores the elapsed `barrier_pause_ms` and `pg_current_snapshot()`

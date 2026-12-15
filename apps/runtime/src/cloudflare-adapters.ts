@@ -30,6 +30,7 @@ import {
   decodeLifecycleWorkflowEnvelope,
   type EventlessContinuationCommit,
   emitModerationJudgement,
+  ForkRefusedError,
   INGESTION_STEP_RETRIES,
   type IngestionPorts,
   type IngestionWorkflowEnvelope,
@@ -4363,19 +4364,27 @@ export class AuthoringWorkflow extends WorkflowEntrypoint<
     const input = decodeAuthoringWorkflowRequest(event.payload);
     const drive = (phase: "fork" | "apply" | "abandon") =>
       step.do(`authoring-${phase}-v1`, birthWorkflowStepConfig, async () => {
-        const snapshot = await withLifecycleWorkflowClient(this.env, (storeClient) =>
-          withLifecycleWorkflowClient(this.env, (client) =>
-            new workflows.AuthoringWorkflow().run(input, {
-              store: new PostgreSqlAuthoringWorkflowStore(storeClient),
-              client,
-              membership: composeRuntime(this.env).authentication.world,
-              now: () => BigInt(clockNow()),
-              durablePhase: phase,
-              stopAtPreviewReady: true,
-            }),
-          ),
-        );
-        return snapshot.state;
+        try {
+          const snapshot = await withLifecycleWorkflowClient(this.env, (storeClient) =>
+            withLifecycleWorkflowClient(this.env, (client) =>
+              new workflows.AuthoringWorkflow().run(input, {
+                store: new PostgreSqlAuthoringWorkflowStore(storeClient),
+                client,
+                membership: composeRuntime(this.env).authentication.world,
+                now: () => BigInt(clockNow()),
+                durablePhase: phase,
+                stopAtPreviewReady: true,
+              }),
+            ),
+          );
+          return snapshot.state;
+        } catch (error) {
+          // A fork refusal is recorded under the step's fork request ID, so every retry replays it:
+          // fail the step without retrying, as for a deterministic birth failure.
+          if (error instanceof ForkRefusedError)
+            throw new NonRetryableError(`${error.name}: ${error.message}`);
+          throw error;
+        }
       });
     const state = await drive("fork");
     if (state !== "preview_applying") return { version: 1, state };

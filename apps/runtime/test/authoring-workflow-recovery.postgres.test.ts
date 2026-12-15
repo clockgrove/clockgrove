@@ -108,6 +108,24 @@ it("restarts at every nonterminal authoring state and recovers committed native 
       });
       expect(await owner.sql(branchState.replaceAll("$RUN", abandoned))).toBe("archived");
       expect(await owner.sql(applies.replaceAll("$RUN", abandoned))).toBe("0");
+      // A refused fork ends the instance at once: every retry would only replay the recorded refusal.
+      const refused = decodeOpaqueId("refused-preview", "RunId");
+      await owner.withSqlClient(async (holder) => {
+        await holder.query("BEGIN");
+        await holder.query(
+          "SELECT partition_id FROM clockgrove.timeline_partitions WHERE timeline_id = $1 FOR UPDATE",
+          [f.scope.timelineId],
+        );
+        await expect
+          .poll(() => progress("start", refused), { timeout: 30_000 })
+          .toMatchObject({ status: "errored", state: "preview_creating", revision: 3n });
+        await holder.query("ROLLBACK");
+      });
+      expect(
+        await owner.sql(`SELECT decision.reason_code FROM clockgrove.command_receipts receipt
+          JOIN clockgrove.authority_decisions decision USING (tenant_id, authority_decision_id)
+          WHERE receipt.command_id LIKE '%refused-preview%' AND receipt.status = 'rejected'`),
+      ).toBe("fork_barrier_timeout");
       const effects: Record<string, string> = {
         validating: "validate",
         preview_creating: "fork",
