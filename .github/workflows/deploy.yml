@@ -1,12 +1,24 @@
-name: Protected candidate deployment
+name: Protected world deployment
 
+# The reusable world deploy (issue 402): a world repository (a world pack, its deploy/ environments
+# and a CLOCKGROVE_COMMIT pin) calls this workflow to deploy its world into its own accounts, behind
+# its own GitHub environment. Clockgrove's release.yml calls it for its fixture world (worlds/fixture).
 on:
   workflow_call:
+    # A caller picks only its world directory, its environment and its pinned commit. The engine, its
+    # admission code and its qualification evidence always come from clockgrove/clockgrove, a fixed
+    # value rather than an input (tests/infra/world-release.journey.test.mjs).
     inputs:
+      # The world's directory in the calling repository: `.` for a world repository, worlds/fixture
+      # when Clockgrove calls it.
+      world:
+        required: true
+        type: string
       environment:
         required: true
         type: string
       candidate:
+        # The world's pinned Clockgrove commit; world:deploy refuses any other.
         required: true
         type: string
       quality_run_id:
@@ -15,13 +27,33 @@ on:
       artifact_id:
         required: true
         type: string
+    # The world repository's credentials, declared statically and mapped into single steps. Each is
+    # optional to the call (a `secrets: inherit` caller holds them as environment secrets, which
+    # GitHub cannot see when it validates the call); the deploy stops on a missing one.
+    secrets:
+      CLOUDFLARE_API_TOKEN:
+        required: false
+      NEON_API_KEY:
+        required: false
+      RUNTIME_SIGNING_SECRET:
+        required: false
+      TRUSTED_ISSUER_KEYS:
+        required: false
+      ARTIFACT_KEYRING:
+        required: false
+      INFRA_STATE_ACCESS_KEY_ID:
+        required: false
+      INFRA_STATE_SECRET_ACCESS_KEY:
+        required: false
 
 permissions:
   contents: read
   actions: read
 
+# Keyed by the world's one spelling: admission refuses any other (`./`, a trailing slash, a `..`
+# segment), so the same world and environment always share this group, retire.yml's included.
 concurrency:
-  group: deploy-${{ inputs.environment }}
+  group: deploy-${{ github.repository }}-${{ inputs.world }}-${{ inputs.environment }}
   # Persisted-state mutations finish or recover before another candidate enters.
   cancel-in-progress: false
 
@@ -30,9 +62,32 @@ jobs:
     runs-on: ubuntu-26.04
     outputs:
       environment: ${{ steps.admit.outputs.environment }}
+      world: ${{ steps.admit.outputs.world }}
+    defaults:
+      run:
+        working-directory: clockgrove
+    env:
+      # Clockgrove and a calling world repository are sibling checkouts. Admission confines the
+      # caller's world to its own checkout and refuses a path through a symbolic link, so a world
+      # repository's world is never inside Clockgrove's checkout and must carry its own
+      # CLOCKGROVE_COMMIT pin. Clockgrove's own fixture world lies inside its checkout.
+      WORLD_ROOT: ${{ github.repository == 'clockgrove/clockgrove' && '.' || '../world-repository' }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Admission runs Clockgrove's main-branch tooling, not the candidate's own: it checks the
+      # supplied candidate against Clockgrove's repository (a successful dispatched Quality run on
+      # main, the commit on main, its quality-evidence artifact) before any job runs the candidate.
+      - name: Check out Clockgrove's trusted admission tooling (main)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          repository: clockgrove/clockgrove
+          ref: main
+          path: clockgrove
+          persist-credentials: false
+      - name: Check out the calling world repository beside it
+        if: ${{ github.repository != 'clockgrove/clockgrove' }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: world-repository
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -43,19 +98,32 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           REPOSITORY_DEPLOYMENT_ENABLED: ${{ vars.REPOSITORY_DEPLOYMENT_ENABLED }}
           ADMISSION_ENVIRONMENT: ${{ inputs.environment }}
-        run: node scripts/ci/select-candidate.mjs --admit-environment "$ADMISSION_ENVIRONMENT"
+          ADMISSION_WORLD: ${{ inputs.world }}
+          ADMISSION_CANDIDATE: ${{ inputs.candidate }}
+          ADMISSION_RUN: ${{ inputs.quality_run_id }}
+          ADMISSION_ARTIFACT: ${{ inputs.artifact_id }}
+        run: >-
+          node scripts/ci/select-candidate.mjs --admit-environment "$ADMISSION_ENVIRONMENT"
+          --world "$ADMISSION_WORLD" --world-root "$WORLD_ROOT" --candidate "$ADMISSION_CANDIDATE"
+          --quality-run "$ADMISSION_RUN" --artifact "$ADMISSION_ARTIFACT"
 
   deploy:
     needs: admit
-    if: ${{ needs.admit.outputs.environment == inputs.environment && (inputs.environment == 'development' || inputs.environment == 'staging') }}
-    # A fresh GitHub-hosted VM per job: nothing persists on the runner. The protected environment's
-    # required reviewer approves the exact candidate before the job starts.
+    # Any environment the world declares, production included, once admission has checked it and its
+    # one required reviewer. A fresh GitHub-hosted VM per job: nothing persists on the runner. The
+    # protected environment's required reviewer approves the exact candidate before the job starts.
+    if: ${{ needs.admit.outputs.environment == inputs.environment && needs.admit.outputs.world != '' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     environment:
       name: ${{ inputs.environment }}
-      url: https://github.com/${{ github.repository }}/commit/${{ inputs.candidate }}
+      url: https://github.com/clockgrove/clockgrove/commit/${{ inputs.candidate }}
+    defaults:
+      run:
+        working-directory: clockgrove
     env:
+      # Only the directory admission checked and confined.
+      WORLD_DIR: ${{ needs.admit.outputs.world }}
       DEPLOY_ENVIRONMENT: ${{ inputs.environment }}
       DEPLOY_CANDIDATE: ${{ inputs.candidate }}
       QUALITY_RUN_ID: ${{ inputs.quality_run_id }}
@@ -65,16 +133,27 @@ jobs:
     steps:
       - name: Initialize runner-local evidence directory
         shell: bash
+        # Runs before the checkout creates the directory the job's other steps run in.
+        working-directory: ${{ github.workspace }}
         run: |
           if [[ ! "$DEPLOY_CANDIDATE" =~ ^[a-f0-9]{40}$ ]]; then
             echo 'invalid DEPLOY_CANDIDATE: expected exact lowercase commit SHA' >&2
             exit 1
           fi
           printf 'CI_EVIDENCE_DIR=%s/release-evidence-%s\n' "$RUNNER_TEMP" "$DEPLOY_CANDIDATE" >> "$GITHUB_ENV"
-      - name: Check out the exact approved candidate
+      - name: Check out Clockgrove at the exact approved candidate
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          repository: clockgrove/clockgrove
           ref: ${{ inputs.candidate }}
+          path: clockgrove
+          persist-credentials: false
+          lfs: true
+      - name: Check out the calling world repository beside it
+        if: ${{ github.repository != 'clockgrove/clockgrove' }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: world-repository
           persist-credentials: false
           lfs: true
       - name: Set up repository Node.js
@@ -94,6 +173,7 @@ jobs:
         with:
           artifact-ids: ${{ inputs.artifact_id }}
           run-id: ${{ inputs.quality_run_id }}
+          repository: clockgrove/clockgrove
           github-token: ${{ github.token }}
           path: ${{ env.CI_EVIDENCE_DIR }}
           merge-multiple: true
@@ -112,9 +192,7 @@ jobs:
           ARTIFACT_KEYRING: ${{ secrets.ARTIFACT_KEYRING }}
           INFRA_STATE_ACCESS_KEY_ID: ${{ secrets.INFRA_STATE_ACCESS_KEY_ID }}
           INFRA_STATE_SECRET_ACCESS_KEY: ${{ secrets.INFRA_STATE_SECRET_ACCESS_KEY }}
-          # The world repository whose environment this deploys: Clockgrove's fixture world.
-          DEPLOY_WORLD: worlds/fixture
-        run: node scripts/ci/deploy.mjs
+        run: pnpm world:deploy --world "$WORLD_DIR" --environment "$DEPLOY_ENVIRONMENT"
       # The deployed environment proves itself with the same commands people run: a read-only plan
       # with no pending change, then the cloud suite (the plan twice with one change-set digest, a
       # 401 on an unauthenticated runtime request and, where the environment names a test owner, its
@@ -128,8 +206,8 @@ jobs:
           INFRA_STATE_ACCESS_KEY_ID: ${{ secrets.INFRA_STATE_ACCESS_KEY_ID }}
           INFRA_STATE_SECRET_ACCESS_KEY: ${{ secrets.INFRA_STATE_SECRET_ACCESS_KEY }}
         run: |
-          pnpm run infra:plan "$DEPLOY_ENVIRONMENT" --world worlds/fixture
-          pnpm run test:cloud "$DEPLOY_ENVIRONMENT" --world worlds/fixture
+          pnpm run infra:plan "$DEPLOY_ENVIRONMENT" --world "$WORLD_DIR"
+          pnpm run test:cloud "$DEPLOY_ENVIRONMENT" --world "$WORLD_DIR"
       - name: Retain deployment results without state or plans
         if: ${{ always() && !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
