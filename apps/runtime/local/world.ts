@@ -443,6 +443,7 @@ export async function runLocalWorld(
                   keys: { "local-kek-1": randomBytes(32).toString("base64url") },
                 }),
                 PROVIDER_ENVIRONMENT: "local",
+                DURABLE_OBJECT_LOCATION_HINT: "wnam",
                 WORLD_REACTIONS_QUEUE_NAME: REACTIONS_QUEUE,
                 COGNITIVE_INDEXING_QUEUE_NAME: INDEXING_QUEUE,
                 EXTERNAL_EFFECTS_QUEUE_NAME: EXTERNAL_EFFECTS_QUEUE,

@@ -314,7 +314,25 @@ export {
 
 export interface DurableObjectNamespace<T> {
   idFromName(name: string): { readonly name?: string; toString(): string };
-  get(id: ReturnType<DurableObjectNamespace<T>["idFromName"]>): T;
+  get(
+    id: ReturnType<DurableObjectNamespace<T>["idFromName"]>,
+    options?: { readonly locationHint: string | undefined },
+  ): T;
+}
+
+/**
+ * The named Durable Object. A new object is created beside the database, in the Cloudflare region
+ * `DURABLE_OBJECT_LOCATION_HINT` names (`infra/check-configuration.mjs` derives it from the
+ * database's region); an existing one stays where it was first created.
+ */
+export function durableObject<T>(
+  env: Pick<RuntimeEnvironment, "DURABLE_OBJECT_LOCATION_HINT">,
+  namespace: DurableObjectNamespace<T>,
+  name: string,
+): T {
+  return namespace.get(namespace.idFromName(name), {
+    locationHint: env.DURABLE_OBJECT_LOCATION_HINT,
+  });
 }
 export interface QueueBinding {
   send(body: unknown): Promise<void>;
@@ -423,7 +441,7 @@ export async function reconcileWorldCatchUp(
   let replacement: boolean;
   if (ownerGeneration === undefined) {
     const name = await runtimeRouteName("space", envelope);
-    const owner = env.SPACE_DO.get(env.SPACE_DO.idFromName(name));
+    const owner = durableObject(env, env.SPACE_DO, name);
     if (owner.prepareCatchUp === undefined) throw new Error("physical catch-up owner required");
     const prepared = await owner.prepareCatchUp(envelope);
     if (prepared.disposition === "superseded") return { disposition: "not-needed" } as const;
@@ -788,13 +806,13 @@ export function withGovernedDelivery<T>(
 }
 
 export function composeActivationOwners(
-  env: Pick<RuntimeEnvironment, "ACTOR_AGENT_DO">,
+  env: Pick<RuntimeEnvironment, "ACTOR_AGENT_DO" | "DURABLE_OBJECT_LOCATION_HINT">,
 ): ActivationOwners {
   const owner = async (scope: BrowserScope, actorId: string) =>
-    env.ACTOR_AGENT_DO.get(
-      env.ACTOR_AGENT_DO.idFromName(
-        await runtimeRouteName("actor-agent", scope, decodeOpaqueId(actorId, "SubjectId")),
-      ),
+    durableObject(
+      env,
+      env.ACTOR_AGENT_DO,
+      await runtimeRouteName("actor-agent", scope, decodeOpaqueId(actorId, "SubjectId")),
     );
   return {
     moderationReport: async (scope, context, participant, actorId) =>
@@ -818,12 +836,14 @@ export function composeActivationOwners(
 }
 
 /** Talk turns run in the session actor's `ActorAgentDO`, over Workers RPC. */
-export function composeTurnOwners(env: Pick<RuntimeEnvironment, "ACTOR_AGENT_DO">): TurnOwners {
+export function composeTurnOwners(
+  env: Pick<RuntimeEnvironment, "ACTOR_AGENT_DO" | "DURABLE_OBJECT_LOCATION_HINT">,
+): TurnOwners {
   const owner = async (scope: BrowserScope, actorId: string) =>
-    env.ACTOR_AGENT_DO.get(
-      env.ACTOR_AGENT_DO.idFromName(
-        await runtimeRouteName("actor-agent", scope, decodeOpaqueId(actorId, "SubjectId")),
-      ),
+    durableObject(
+      env,
+      env.ACTOR_AGENT_DO,
+      await runtimeRouteName("actor-agent", scope, decodeOpaqueId(actorId, "SubjectId")),
     );
   return {
     talk: async (actorId, participant, context, request) =>
@@ -1068,14 +1088,14 @@ export function withIngestionPorts<T>(
 }
 
 async function submitOwnedWorldCommand(
-  env: Pick<RuntimeEnvironment, "WORLD_DO">,
+  env: Pick<RuntimeEnvironment, "WORLD_DO" | "DURABLE_OBJECT_LOCATION_HINT">,
   input: WorldCommandInput,
   context: TrustedContext,
 ) {
   const route = await runtimeRouteName("world", input.scope);
   return unwrapWorldCommandRpc(
     await callWorldOwner(() =>
-      env.WORLD_DO.get(env.WORLD_DO.idFromName(route)).submitWorldCommand(input, context),
+      durableObject(env, env.WORLD_DO, route).submitWorldCommand(input, context),
     ),
   );
 }
@@ -1439,6 +1459,11 @@ export interface RuntimeEnvironment {
   readonly CLIENT_ORIGINS?: string;
   /** The safety rules this world enables (issue 669): a JSON list of rule names. */
   readonly SAFETY_RULES?: string;
+  /**
+   * The Cloudflare location hint new Durable Objects are created at: the database's region, so an
+   * owner's many sequential statements stay in that region.
+   */
+  readonly DURABLE_OBJECT_LOCATION_HINT?: string;
   /** Optional secret: a JSON object mapping each shared-key issuer to its base64url key. */
   readonly TRUSTED_ISSUER_KEYS?: string;
   readonly HYPERDRIVE?: HyperdriveBinding;
@@ -1572,6 +1597,7 @@ export const runtimeBindingManifest = {
     "TRUSTED_ISSUERS",
     "CLIENT_ORIGINS",
     "SAFETY_RULES",
+    "DURABLE_OBJECT_LOCATION_HINT",
     "WORLD_REACTIONS_QUEUE_NAME",
     "COGNITIVE_INDEXING_QUEUE_NAME",
     "EXTERNAL_EFFECTS_QUEUE_NAME",
@@ -1786,7 +1812,7 @@ function composeGuardedResearch(
   const execute = async (request: AdmittedMcpExecution, intent: EffectIntentMetadata) => {
     const owners = env.MCP_OPERATOR_DO;
     if (!owners) throw new McpReadFailure("credential_unavailable", "not_sent");
-    const result = await owners.get(owners.idFromName("local-mcp-operator")).read(intent, request);
+    const result = await durableObject(env, owners, "local-mcp-operator").read(intent, request);
     if (!result.ok) throw new McpReadFailure(result.code, result.disposition);
     return result.value;
   };
@@ -1800,7 +1826,7 @@ function composeGuardedResearch(
         target.scope,
         decodeOpaqueId(target.actorId, "SubjectId"),
       );
-      await env.ACTOR_AGENT_DO.get(env.ACTOR_AGENT_DO.idFromName(route)).toolCompleted(target);
+      await durableObject(env, env.ACTOR_AGENT_DO, route).toolCompleted(target);
     },
     adapter: { execute, executeWrite: execute },
     internalRead: composeResearchInternalRead(env, supplied.authentication),
@@ -1825,9 +1851,11 @@ function composeGuardedMcpOperator(
   if (owners === undefined) return undefined;
   return {
     execute: async (action, input, context) => {
-      const result = await owners
-        .get(owners.idFromName("local-mcp-operator"))
-        .execute(action, input, context);
+      const result = await durableObject(env, owners, "local-mcp-operator").execute(
+        action,
+        input,
+        context,
+      );
       if (result.ok) return result.value;
       if (result.code === PreviewCredentialDenied.code) throw new PreviewCredentialDenied();
       const refusal = safeMcpNetworkRefusal(new McpRefusal(result.code));
@@ -1964,9 +1992,7 @@ function composeOwnedMcpOperator(
           },
           decodeOpaqueId(actorId, "SubjectId"),
         );
-        await env.ACTOR_AGENT_DO.get(env.ACTOR_AGENT_DO.idFromName(route)).reconcileCapabilities(
-          revision,
-        );
+        await durableObject(env, env.ACTOR_AGENT_DO, route).reconcileCapabilities(revision);
       }
     },
   });
@@ -2232,7 +2258,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
         );
         const canonicalScope = { ...scope, spaceId: canonical.spaceId };
         const route = await runtimeRouteName("space", canonicalScope);
-        const stub = env.SPACE_DO.get(env.SPACE_DO.idFromName(route));
+        const stub = durableObject(env, env.SPACE_DO, route);
         if (stub.advanceLocalClock === undefined)
           throw new Error("local clock advance unavailable");
         // Called on the stub itself: an RPC method taken off its stub is not callable.
@@ -2258,7 +2284,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           target.scope,
           decodeOpaqueId(target.actorId, "SubjectId"),
         );
-        await env.ACTOR_AGENT_DO.get(env.ACTOR_AGENT_DO.idFromName(route)).toolCompleted(target);
+        await durableObject(env, env.ACTOR_AGENT_DO, route).toolCompleted(target);
       },
     });
   }
@@ -2325,7 +2351,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           ...(freeTextRefusal(context, rules) === undefined ? {} : { talkRefused: true }),
         });
         const route = await runtimeRouteName("space", scope);
-        const stub = env.SPACE_DO.get(env.SPACE_DO.idFromName(route));
+        const stub = durableObject(env, env.SPACE_DO, route);
         if (stub.fetch === undefined) return new Response(null, { status: 503 });
         return stub.fetch(
           new Request("https://scene.internal/v1/projection", {
@@ -2708,7 +2734,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
         submit: (input, context) => submitOwnedWorldCommand(env, input, context),
       },
       getSpace(routeName: string, scope: RuntimeScope): PortableSpaceDO {
-        const stub = env.SPACE_DO.get(env.SPACE_DO.idFromName(routeName));
+        const stub = durableObject(env, env.SPACE_DO, routeName);
         // The portable binding names a concrete shell. Only this provider seam
         // adapts its two used methods to RPC; no portable signature is changed.
         return {
@@ -2917,7 +2943,7 @@ function runtimeStatePorts(env: RuntimeEnvironment): RuntimeStatePorts {
   return {
     owner: async (scope, context) => {
       const name = await runtimeRouteName("space", scope);
-      const owner = env.SPACE_DO.get(env.SPACE_DO.idFromName(name));
+      const owner = durableObject(env, env.SPACE_DO, name);
       if (owner.runtimeState === undefined) throw new Error("space owner runtime state required");
       return owner.runtimeState(scope, context);
     },
@@ -3368,7 +3394,7 @@ export async function hintPerceivers(
           },
           decodeOpaqueId(actorId, "SubjectId"),
         );
-        await env.ACTOR_AGENT_DO.get(env.ACTOR_AGENT_DO.idFromName(route)).hintActivations();
+        await durableObject(env, env.ACTOR_AGENT_DO, route).hintActivations();
       }),
     );
   };
@@ -3434,7 +3460,7 @@ export function activationHintNotifier(
               },
               decodeOpaqueId(actorId, "SubjectId"),
             );
-            await env.ACTOR_AGENT_DO.get(env.ACTOR_AGENT_DO.idFromName(route)).hintActivations();
+            await durableObject(env, env.ACTOR_AGENT_DO, route).hintActivations();
           }),
         );
       };

@@ -9,6 +9,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, expect, it } from "vitest";
+import { durableObjectLocationHint } from "../../infra/check-configuration.mjs";
 import {
   checkSeedGenesis,
   checkValidateAndBuild,
@@ -214,6 +215,7 @@ function scratchWrangler() {
       TRUSTED_ISSUERS: JSON.stringify(authentication.trustedIssuers),
       CLIENT_ORIGINS: JSON.stringify(authentication.clientOrigins),
       SAFETY_RULES: JSON.stringify(authentication.safetyRules),
+      DURABLE_OBJECT_LOCATION_HINT: durableObjectLocationHint(production.resources.database.region),
     },
     analytics_engine_datasets: [{ binding: "METRICS", dataset: name("metrics") }],
     r2_buckets: [

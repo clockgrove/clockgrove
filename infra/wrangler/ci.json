@@ -134,7 +134,8 @@
     "PROVIDER_ENVIRONMENT": "ci",
     "TRUSTED_ISSUERS": "[]",
     "CLIENT_ORIGINS": "[]",
-    "SAFETY_RULES": "[]"
+    "SAFETY_RULES": "[]",
+    "DURABLE_OBJECT_LOCATION_HINT": "wnam"
   },
   "analytics_engine_datasets": [
     {

@@ -1028,6 +1028,7 @@ export async function withNativeWorldOwner(
         ARTIFACT_KEYRING: NATIVE_ARTIFACT_KEYRING,
         RUNTIME_ORIGIN: "https://runtime.example.test",
         PROVIDER_ENVIRONMENT: "local",
+        DURABLE_OBJECT_LOCATION_HINT: "wnam",
         WORLD_REACTIONS_QUEUE_NAME: "clockgrove-production-world-reactions",
         COGNITIVE_INDEXING_QUEUE_NAME: "clockgrove-production-cognitive-indexing",
         EXTERNAL_EFFECTS_QUEUE_NAME: "clockgrove-production-external-effects",
