@@ -7,6 +7,8 @@
 // failure's message and an assertion's values included, and its verbose reporter names each passing
 // check, the world's (its id, pack version and Clockgrove commit) among them.
 import { spawn } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { maskedOutput, maskSecretValues } from "./check-secrets.mjs";
 import { root } from "./ci/evidence.mjs";
@@ -30,6 +32,18 @@ if (rest.length > 1) refuse(usage);
 const target = rest[0] ?? "staging";
 if (!reservedEnvironments.includes(target) && !world)
   refuse(`${target} is a world's environment; ${usage}`);
+// One OpenTofu plugin cache for the whole suite, unless the caller names its own: the suite's
+// files run at once, and each plan, state read and rate-limit evaluation otherwise unpacks every
+// locked provider (hundreds of megabytes) into its own data directory beside the others' builds.
+// OpenTofu installs each provider into it once, under its own lock, and links it into every working
+// directory only when it matches the lock file's hashes (scripts/lib/opentofu.mjs).
+// biome-ignore lint/suspicious/noUndeclaredEnvVars: where providers install from, not what any task outputs
+const callerCache = process.env.TF_PLUGIN_CACHE_DIR?.trim();
+// Absolute: OpenTofu runs in each working directory.
+const pluginCache = callerCache
+  ? path.resolve(callerCache)
+  : mkdtempSync(path.join(os.tmpdir(), "clockgrove-cloud-providers-"));
+if (!callerCache) process.on("exit", () => rmSync(pluginCache, { recursive: true, force: true }));
 const child = spawn(
   path.join(root, "node_modules/.bin/vitest"),
   [
@@ -48,6 +62,7 @@ const child = spawn(
     env: {
       ...process.env,
       CLOCKGROVE_CLOUD_ENVIRONMENT: target,
+      TF_PLUGIN_CACHE_DIR: pluginCache,
       ...(world ? { CLOCKGROVE_CLOUD_WORLD: path.resolve(world) } : {}),
     },
   },
