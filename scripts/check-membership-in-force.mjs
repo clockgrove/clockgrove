@@ -73,6 +73,10 @@ export const ALLOWED = new Map([
     "A refusal read, as in physical_branch_member: a revoked row on a timeline nearer the fork withdraws the private reach an ancestor's membership gives there. The rule would hide exactly the rows that refuse.",
   ],
   [
+    "clockgrove.retire_moderation_records():ended",
+    "Retention (issue 270) retires a principal's moderation record 2 years after their life in the world ended: it reads exactly the memberships the rule excludes, revoked or banned, for their latest end, and none while any is neither. It admits no one.",
+  ],
+  [
     "clockgrove.summary_observable_spaces(text,text,text):m",
     "Lists candidate spaces from the caller's membership rows. Every candidate is then admitted only by feed_cursor_owner and summary_event_observable, which apply the rule.",
   ],
@@ -387,6 +391,9 @@ const SETTINGS = new Set([
   "default_tablespace",
   "search_path",
   "app.journal_command",
+  // Issue 270: the moderation retention functions' transaction-local exemption from the shadows',
+  // case audit's and sanction journal's no-delete triggers.
+  "clockgrove.moderation_retention",
 ]);
 
 const names = (list) => (list ?? []).map((item) => item.String?.sval);

@@ -2097,9 +2097,11 @@ BEGIN
       SELECT e.sequence AS at, e.role AS who, e.message_id AS id, e.envelope AS bytes
         FROM clockgrove.moderation_case_evidence e WHERE e.tenant_id=t AND e.case_id=c
     ), pos AS (
-      SELECT coalesce(s.at, l.at) AS at, coalesce(s.who, l.who) AS who, coalesce(s.id, l.id) AS id,
-             l.artifact, s.bytes
-        FROM live l FULL JOIN sealed s ON s.at=l.at
+      -- A sealed position is served from its sealed copy, any other from the conversation.
+      SELECT s.at, s.who, s.id, NULL::text AS artifact, s.bytes FROM sealed s
+      UNION ALL
+      SELECT l.at, l.who, l.id, l.artifact, NULL::bytea FROM live l
+       WHERE NOT EXISTS (SELECT 1 FROM sealed o WHERE o.at=l.at)
     )
     SELECT p.at, p.who, p.id, p.artifact, p.at=flagged_at, p.bytes
       FROM pos p
@@ -2674,8 +2676,9 @@ BEGIN
   DELETE FROM clockgrove.moderation_case_evidence e WHERE e.tenant_id=t AND e.case_id=c;
   DELETE FROM clockgrove.moderation_case_keys ck WHERE ck.tenant_id=t AND ck.case_id=c;
   DELETE FROM clockgrove.moderation_eval_labels l WHERE l.tenant_id=t AND l.case_id=c;
-  DELETE FROM clockgrove.principal_sanction_statements s USING clockgrove.principal_sanction_journal j
-   WHERE s.tenant_id=t AND j.tenant_id=t AND s.entry_id=j.entry_id AND j.case_id=c;
+  DELETE FROM clockgrove.principal_sanction_statements s
+   WHERE s.tenant_id=t AND s.entry_id IN (SELECT j.entry_id FROM clockgrove.principal_sanction_journal j
+     WHERE j.tenant_id=t AND j.case_id=c);
   UPDATE clockgrove.moderation_cases SET evidence_shredded_at=statement_timestamp()
    WHERE tenant_id=t AND case_id=c;
   IF k.session_id IS NOT NULL
@@ -2784,14 +2787,18 @@ BEGIN
   DELETE FROM clockgrove.principal_sanctions ps WHERE ps.tenant_id=t AND ps.world_id=w AND ps.principal_id=p;
   DELETE FROM clockgrove.principal_sanction_statements s WHERE s.tenant_id=t AND s.world_id=w AND s.principal_id=p;
   DELETE FROM clockgrove.principal_sanction_journal j WHERE j.tenant_id=t AND j.world_id=w AND j.principal_id=p;
-  DELETE FROM clockgrove.moderation_legal_holds x USING clockgrove.moderation_cases mc
-   WHERE x.tenant_id=t AND mc.tenant_id=t AND x.case_id=mc.case_id AND mc.world_id=w AND mc.principal_id=p;
-  DELETE FROM clockgrove.moderation_case_audit a USING clockgrove.moderation_cases mc
-   WHERE a.tenant_id=t AND mc.tenant_id=t AND a.case_id=mc.case_id AND mc.world_id=w AND mc.principal_id=p;
-  DELETE FROM clockgrove.moderation_case_widenings v USING clockgrove.moderation_cases mc
-   WHERE v.tenant_id=t AND mc.tenant_id=t AND v.case_id=mc.case_id AND mc.world_id=w AND mc.principal_id=p;
-  DELETE FROM clockgrove.moderation_case_grants g USING clockgrove.moderation_cases mc
-   WHERE g.tenant_id=t AND mc.tenant_id=t AND g.case_id=mc.case_id AND mc.world_id=w AND mc.principal_id=p;
+  DELETE FROM clockgrove.moderation_legal_holds x
+   WHERE x.tenant_id=t AND x.case_id IN (SELECT mc.case_id FROM clockgrove.moderation_cases mc
+     WHERE mc.tenant_id=t AND mc.world_id=w AND mc.principal_id=p);
+  DELETE FROM clockgrove.moderation_case_audit a
+   WHERE a.tenant_id=t AND a.case_id IN (SELECT mc.case_id FROM clockgrove.moderation_cases mc
+     WHERE mc.tenant_id=t AND mc.world_id=w AND mc.principal_id=p);
+  DELETE FROM clockgrove.moderation_case_widenings v
+   WHERE v.tenant_id=t AND v.case_id IN (SELECT mc.case_id FROM clockgrove.moderation_cases mc
+     WHERE mc.tenant_id=t AND mc.world_id=w AND mc.principal_id=p);
+  DELETE FROM clockgrove.moderation_case_grants g
+   WHERE g.tenant_id=t AND g.case_id IN (SELECT mc.case_id FROM clockgrove.moderation_cases mc
+     WHERE mc.tenant_id=t AND mc.world_id=w AND mc.principal_id=p);
   DELETE FROM clockgrove.moderation_cases mc WHERE mc.tenant_id=t AND mc.world_id=w AND mc.principal_id=p;
   PERFORM set_config('clockgrove.moderation_retention', '', true);
 END $$;
@@ -2816,11 +2823,12 @@ BEGIN
        AND clockgrove.moderation_case_held(mc.tenant_id, mc.case_id) IS NOT TRUE
        AND (mc.opened_at <= statement_timestamp() - interval '2 years'
          OR mc.closed_reason='dismissed'
-         OR (SELECT min(r.decided_at) FROM clockgrove.principal_sanction_journal r
+         OR (SELECT r.decided_at FROM clockgrove.principal_sanction_journal r
               WHERE r.tenant_id=mc.tenant_id AND r.world_id=mc.world_id AND r.principal_id=mc.principal_id
                 AND r.reason_code='reversed'
                 AND r.decided_at > (SELECT max(j.decided_at) FROM clockgrove.principal_sanction_journal j
-                  WHERE j.tenant_id=mc.tenant_id AND j.case_id=mc.case_id))
+                  WHERE j.tenant_id=mc.tenant_id AND j.case_id=mc.case_id)
+              ORDER BY r.decided_at LIMIT 1)
             <= statement_timestamp() - interval '1 year')
      ORDER BY mc.opened_at, mc.case_id LIMIT 100
      FOR UPDATE OF mc SKIP LOCKED
@@ -2834,11 +2842,13 @@ BEGIN
   END LOOP;
   FOR p IN
     SELECT DISTINCT mc.tenant_id, mc.world_id, mc.principal_id FROM clockgrove.moderation_cases mc
-     WHERE NOT EXISTS (SELECT 1 FROM clockgrove.world_memberships m
-         WHERE m.tenant_id=mc.tenant_id AND m.world_id=mc.world_id AND m.principal_id=mc.principal_id
-           AND m.revoked_at IS NULL AND m.banned_at IS NULL)
-       AND (SELECT max(greatest(m.revoked_at, m.banned_at)) FROM clockgrove.world_memberships m
-         WHERE m.tenant_id=mc.tenant_id AND m.world_id=mc.world_id AND m.principal_id=mc.principal_id)
+     -- The principal's life in the world ended when every membership there was revoked or banned:
+     -- null while any is not, else the latest end.
+     WHERE (SELECT CASE WHEN bool_or(ended.revoked_at IS NULL AND ended.banned_at IS NULL) THEN NULL
+                   ELSE max(greatest(ended.revoked_at, ended.banned_at)) END
+              FROM clockgrove.world_memberships ended
+             WHERE ended.tenant_id=mc.tenant_id AND ended.world_id=mc.world_id
+               AND ended.principal_id=mc.principal_id)
            <= statement_timestamp() - interval '2 years'
        AND NOT EXISTS (SELECT 1 FROM clockgrove.moderation_cases held
          WHERE held.tenant_id=mc.tenant_id AND held.world_id=mc.world_id AND held.principal_id=mc.principal_id
