@@ -89,6 +89,14 @@ export function worldSlug(id) {
 export const resourcePrefix = (world, environment) =>
   world === undefined ? `clockgrove-${environment}-` : `clockgrove-${world}--${environment}--`;
 
+// The AI Gateway's id is the one name Cloudflare refuses with `--` in it (its API's id pattern is
+// `^[a-z0-9_]+(?:-[a-z0-9_]+)*$`, at most 64 characters; code 7001, "not valid ID format"), so it
+// takes this prefix instead: `_` closes the slug and the environment name, which hold none
+// (`clockgrove-clockgrove-test-world_staging_`). It is as unique to the pair as resourcePrefix and,
+// shorter by two characters, within every limit that prefix meets.
+export const gatewayPrefix = (world, environment) =>
+  world === undefined ? resourcePrefix(world, environment) : `clockgrove-${world}_${environment}_`;
+
 const head = () =>
   execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
 
