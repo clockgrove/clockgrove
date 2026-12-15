@@ -16,7 +16,8 @@
 //
 // Waits end on facts. Work that only waits on something else (the two OpenTofu plans, the world's
 // cloud check, the owner's token running out, the database's OpenTofu outputs) starts when the file
-// starts and runs beside the runtime checks; each test awaits its own.
+// starts and runs beside the runtime checks, as do the two Queue deliveries, ordered only where they
+// share a table; each test awaits its own.
 
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -29,11 +30,7 @@ import {
   worldScope,
 } from "../../apps/runtime/local/hosted-fixture.ts";
 import { ownerJourney } from "../../apps/runtime/test/owner-journey.ts";
-import {
-  duplicateQueueDelivery,
-  missedQueueDelivery,
-  reconcilePublication,
-} from "../../apps/runtime/test/queue-delivery.ts";
+import { queueDeliveries, reconcilePublication } from "../../apps/runtime/test/queue-delivery.ts";
 import { advanceCommand } from "../../apps/runtime/test/world-fixture.ts";
 import { root } from "../../scripts/ci/evidence.mjs";
 import { explainRuntimeFailure } from "../../scripts/ci/workers-logs.mjs";
@@ -241,23 +238,48 @@ describe.runIf(!zeroResource(target))(`deployed ${target} runtime`, () => {
   // scenario's HTTP steps do not wait for them.
   const canonical = async (text) => (await database).sql(text);
 
-  // First, so its clock read and command run while the database's outputs are still read: it needs
-  // the database only once its message is consumed.
-  it.runIf(testOwner !== undefined)(
-    "a duplicate Queue delivery adds no effect, and the committed message is consumed",
-    async () => {
-      const owner = await asOwner(300);
-      const commandId = `queue-duplicate-${Date.now()}`;
-      await explained(owner, commandId, 240_000, () =>
-        duplicateQueueDelivery({
-          ...owner,
-          commandId,
+  // The two Queue deliveries, started at once, each as its own owner, while the database's outputs
+  // are still read: they need the database only once a command is answered. `queueDeliveries`
+  // orders them where they share the dispatch table, so they share the file's one connection: the
+  // duplicate's transaction begins once the missed delivery has ended. Each test awaits its own.
+  let deliveries;
+  beforeAll(() => {
+    if (testOwner === undefined) return;
+    deliveries = started(async () => {
+      const [duplicateOwner, missedOwner] = await Promise.all([asOwner(300), asOwner(300)]);
+      const stamp = Date.now();
+      const duplicateId = `queue-duplicate-${stamp}`;
+      const missedId = `queue-missed-${stamp}`;
+      const runs = queueDeliveries(
+        {
+          ...missedOwner,
+          commandId: missedId,
+          deadlineMs: 120_000,
+          sql: canonical,
+          reconcile: (messageId) => reconcilePublication(missedOwner, messageId),
+        },
+        {
+          ...duplicateOwner,
+          commandId: duplicateId,
           deadlineMs: 120_000,
           sql: canonical,
           // One connection already: a transaction spans its calls.
           session: (operation) => operation(canonical),
-        }),
+        },
       );
+      return {
+        duplicate: started(() =>
+          explained(duplicateOwner, duplicateId, 240_000, () => runs.duplicate),
+        ),
+        missed: started(() => explained(missedOwner, missedId, 300_000, () => runs.missed)),
+      };
+    });
+  });
+
+  it.runIf(testOwner !== undefined)(
+    "a duplicate Queue delivery adds no effect, and the committed message is consumed",
+    async () => {
+      await (await deliveries).duplicate;
     },
     240_000,
   );
@@ -265,17 +287,7 @@ describe.runIf(!zeroResource(target))(`deployed ${target} runtime`, () => {
   it.runIf(testOwner !== undefined)(
     "a missed Queue delivery is reconciled by the operator's reconcile and leaves each effect exactly once",
     async () => {
-      const owner = await asOwner(300);
-      const commandId = `queue-missed-${Date.now()}`;
-      await explained(owner, commandId, 300_000, () =>
-        missedQueueDelivery({
-          ...owner,
-          commandId,
-          deadlineMs: 120_000,
-          sql: canonical,
-          reconcile: (messageId) => reconcilePublication(owner, messageId),
-        }),
-      );
+      await (await deliveries).missed;
     },
     300_000,
   );

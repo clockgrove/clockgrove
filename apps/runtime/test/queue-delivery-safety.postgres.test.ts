@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { duplicateQueueDelivery, missedQueueDelivery, runtimeState } from "./queue-delivery.js";
+import { queueDeliveries, runtimeState } from "./queue-delivery.js";
 import { advanceCommand } from "./world-fixture.js";
 import {
   isNativeWorldOwnerChild,
@@ -37,55 +37,57 @@ describe("Queue delivery safety", () => {
           );
 
         // A missed delivery: the post-commit claim fails, so the Queue never receives the message
-        // until scheduled reconciliation publishes it. The cloud suite runs the same scenario.
+        // until scheduled reconciliation publishes it. Beside it, a duplicate delivery: the consumed
+        // message is replayed through its source Queue. The cloud suite runs the same scenarios.
         const failed = () => owner.logs().filter((log) => log.includes("sweep_failed"));
-        await missedQueueDelivery({
-          request: (path, body) => owner.request(path, body),
-          scope: owner.scope,
-          advance: (id, through) => advanceCommand(world, id, through, null),
-          commandId: "queue-missed",
-          deadlineMs: 120_000,
-          sql,
-          refused: async () => {
-            await untilFact(() => failed().length > 0, 60_000);
-            expect(failed()).toHaveLength(1);
-          },
-          // The cron itself: the cloud suite runs its sweep through the operator's
-          // reconcile-publication instead.
-          reconcile: async () => {
-            await owner.reconcileDispatches();
-          },
-        });
-
-        // A duplicate delivery: the consumed message is replayed through its source Queue.
         const events = () =>
           sql(
             "SELECT md5(jsonb_agg(to_jsonb(e) ORDER BY event_id)::text) FROM clockgrove.events e",
           );
         let consumed = { at: "", events: "" };
-        await duplicateQueueDelivery({
-          request: (path, body) => owner.request(path, body),
-          scope: owner.scope,
-          advance: (id, through) => advanceCommand(world, id, through, null),
-          commandId: "queue-duplicate",
-          deadlineMs: 30_000,
-          consumed: async () => {
-            consumed = {
-              at: await dispatch("queue-duplicate", "consumed_at::text"),
-              events: await events(),
-            };
+        const deliveries = queueDeliveries(
+          {
+            request: (path, body) => owner.request(path, body),
+            scope: owner.scope,
+            advance: (id, through) => advanceCommand(world, id, through, null),
+            commandId: "queue-missed",
+            deadlineMs: 120_000,
+            sql,
+            refused: async () => {
+              await untilFact(() => failed().length > 0, 60_000);
+              expect(failed()).toHaveLength(1);
+            },
+            // The cron itself: the cloud suite runs its sweep through the operator's
+            // reconcile-publication instead.
+            reconcile: async () => {
+              await owner.reconcileDispatches();
+            },
           },
-          session: (operation) =>
-            owner.withSqlClient((client) =>
-              operation(async (text) => {
-                const row = (await client.query(text)).rows[0] as
-                  | Record<string, unknown>
-                  | undefined;
-                return row === undefined ? "" : String(Object.values(row)[0]);
-              }),
-            ),
-          sql,
-        });
+          {
+            request: (path, body) => owner.request(path, body),
+            scope: owner.scope,
+            advance: (id, through) => advanceCommand(world, id, through, null),
+            commandId: "queue-duplicate",
+            deadlineMs: 30_000,
+            consumed: async () => {
+              consumed = {
+                at: await dispatch("queue-duplicate", "consumed_at::text"),
+                events: await events(),
+              };
+            },
+            session: (operation) =>
+              owner.withSqlClient((client) =>
+                operation(async (text) => {
+                  const row = (await client.query(text)).rows[0] as
+                    | Record<string, unknown>
+                    | undefined;
+                  return row === undefined ? "" : String(Object.values(row)[0]);
+                }),
+              ),
+            sql,
+          },
+        );
+        await Promise.all([deliveries.missed, deliveries.duplicate]);
         expect(await dispatch("queue-duplicate", "consumed_at::text")).toBe(consumed.at);
         expect(await events()).toBe(consumed.events);
 

@@ -16,6 +16,16 @@
 // it: locally the cron itself, in the cloud suite the operator's `reconcile-publication`, which runs
 // the cron's sweep for the world at once. Each command's effects are counted the same way: one committed receipt with its events, one
 // world-reactions message, consumed once.
+//
+// The two run at once (`queueDeliveries`), ordered by facts only where they meet in
+// clockgrove.event_dispatches:
+// - The fault refuses a claim page that holds its message, so another command's message in that
+//   page waits for the cron. The duplicate's command is submitted once the fault is removed.
+// - DROP TRIGGER takes an ACCESS EXCLUSIVE lock. Behind the duplicate's row lock it would queue
+//   every later access to the table, the reads and the consumer the duplicate waits for among
+//   them. The duplicate locks its row once the missed delivery has ended, so its transaction never
+//   meets the fault's DDL or the missed delivery's statements on a shared session, and the records
+//   it compares are read with the missed delivery's effects already in place.
 import { decodeCanonicalNode, encodeCanonicalNode } from "@clockgrove/application";
 import type { CommandEnvelope } from "@clockgrove/contracts";
 import { expect } from "vitest";
@@ -92,7 +102,28 @@ export interface MissedDeliveryTarget
   reconcile(messageId: string): Promise<void>;
 }
 
-export async function missedQueueDelivery(target: MissedDeliveryTarget): Promise<void> {
+/** The missed and the duplicate delivery at once; each promise settles with its own scenario. */
+export function queueDeliveries(missed: MissedDeliveryTarget, duplicate: QueueDeliveryTarget) {
+  let removed = () => {};
+  const faultRemoved = new Promise<void>((resolve) => {
+    removed = resolve;
+  });
+  const missedDelivery = missedQueueDelivery(missed, () => removed());
+  const ended = missedDelivery.then(
+    () => undefined,
+    () => undefined,
+  );
+  return {
+    missed: missedDelivery,
+    // A missed delivery that fails before making its fault ends without removing one.
+    duplicate: duplicateQueueDelivery(duplicate, Promise.race([faultRemoved, ended]), ended),
+  };
+}
+
+async function missedQueueDelivery(
+  target: MissedDeliveryTarget,
+  removed: () => void,
+): Promise<void> {
   const { sql, commandId } = target;
   const messageId = `${commandId}:dispatch:world-reactions`;
   if (!/^[a-z0-9-]+$/.test(commandId)) throw new Error("a missed delivery's command id is a slug");
@@ -123,9 +154,13 @@ export async function missedQueueDelivery(target: MissedDeliveryTarget): Promise
     );
     await target.refused?.();
   } finally {
-    await sql(
-      `DROP TRIGGER IF EXISTS ${trigger} ON clockgrove.event_dispatches; DROP FUNCTION IF EXISTS ${fault}(); DROP SEQUENCE IF EXISTS ${fault}`,
-    );
+    try {
+      await sql(
+        `DROP TRIGGER IF EXISTS ${trigger} ON clockgrove.event_dispatches; DROP FUNCTION IF EXISTS ${fault}(); DROP SEQUENCE IF EXISTS ${fault}`,
+      );
+    } finally {
+      removed();
+    }
   }
   await target.reconcile(messageId);
   await until(
@@ -166,8 +201,10 @@ export async function reconcilePublication(
   ).toEqual({ status: 200, body: { action, messageId, outcome: "reconciled" } });
 }
 
-export async function duplicateQueueDelivery(
+async function duplicateQueueDelivery(
   target: QueueDeliveryTarget,
+  faultRemoved: Promise<void>,
+  missedEnded: Promise<void>,
 ): Promise<{ messageId: string; journalHead: bigint }> {
   const messageId = `${target.commandId}:dispatch:world-reactions`;
   const state = async () => {
@@ -182,7 +219,8 @@ export async function duplicateQueueDelivery(
     return { view, consumed, total };
   };
 
-  const before = await state();
+  // The clock is read while the fault is removed: the command advances it 60 s past this read.
+  const [before] = await Promise.all([state(), faultRemoved]);
   await submitAdvance(target, before.view.clock.value.simulationTime);
   if (!/^[a-z0-9-]+$/.test(target.commandId))
     throw new Error("a duplicate delivery's command id is a slug");
@@ -219,6 +257,7 @@ export async function duplicateQueueDelivery(
     return { journalHead: committed.view.placement.value.journalHead, original };
   };
 
+  await missedEnded;
   const row = `SELECT 1 FROM clockgrove.event_dispatches WHERE dispatch_id='${messageId}' FOR UPDATE`;
   // A row lock writes its holder's transaction ID to the row's xmax; an update, to its new xmin.
   const locker = `SELECT (CASE WHEN xmax = '0'::xid THEN xmin ELSE xmax END)::text FROM clockgrove.event_dispatches WHERE dispatch_id='${messageId}'`;
