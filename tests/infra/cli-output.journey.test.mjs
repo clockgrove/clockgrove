@@ -166,3 +166,24 @@ it("infra:validate: a secret-shaped value in a failed assertion's diff is masked
     "AssertionError [ERR_ASSERTION]",
   );
 });
+
+it("test:cloud: a secret-shaped world path in the suite's load failure is masked", async () => {
+  // A world repository outside the checkout with no CLOCKGROVE_COMMIT: the suite's world reader
+  // refuses it at load, naming its directory.
+  const dir = path.join(temporary, pasted);
+  await mkdir(dir);
+  await writeFile(
+    path.join(dir, "manifest.json"),
+    JSON.stringify({ id: "clockgrove.test-world", version: "1.0.0" }),
+  );
+  await expectWithheld(
+    cli("scripts/test-cloud.mjs", [
+      "ci",
+      "--world",
+      dir,
+      "--",
+      "tests/cloud/environment.journey.test.mjs",
+    ]),
+    "no CLOCKGROVE_COMMIT pin",
+  );
+}, 60_000);

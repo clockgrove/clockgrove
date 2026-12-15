@@ -8,7 +8,7 @@
 // values and are removed with their temporary directory.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { cp, mkdtemp, rm } from "node:fs/promises";
+import { cp, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -43,9 +43,11 @@ async function hostedConfig(target, world) {
 
 // Hosted runs withhold OpenTofu's output, as the deploy does.
 // Asynchronous, so a caller's other work (the cloud suite's runtime checks) runs while it waits.
-async function tofu(args, options, withhold) {
+async function tofu(args, { input, ...options }, withhold) {
   const result = await new Promise((resolve, reject) => {
-    const child = spawn("tofu", args, { ...options, stdio: ["ignore", "pipe", "pipe"] });
+    const stdin = input === undefined ? "ignore" : "pipe";
+    const child = spawn("tofu", args, { ...options, stdio: [stdin, "pipe", "pipe"] });
+    if (input !== undefined) child.stdin.end(input);
     const stdout = [];
     const stderr = [];
     let size = 0;
@@ -98,7 +100,10 @@ export async function withEnvironmentPlans(target, operation, world) {
   return hostedPlans(deployScope(world, target), config, operation);
 }
 
-async function zeroResourcePlans(target, operation) {
+// A new temporary copy of `infra/` with no credentials or backend, holding `environments` (a
+// world's, `[{name, config}]`) beside local and ci, initialised; `operation` gets its options
+// (`options(network, extra)`) and directory.
+async function withOfflineWorkspace(environments, operation) {
   const temporary = await mkdtemp(path.join(os.tmpdir(), "clockgrove-plan-"));
   try {
     const { env, mirror } = await isolatedTofu(root, temporary);
@@ -108,6 +113,11 @@ async function zeroResourcePlans(target, operation) {
         ![".terraform", "node_modules"].includes(path.basename(source)) &&
         !/\.tfstate|\.tfplan/u.test(source),
     });
+    for (const { name, config } of environments)
+      await writeFile(
+        path.join(temporary, `infra/environments/${name}.json`),
+        JSON.stringify(config),
+      );
     const work = path.join(temporary, "infra/opentofu");
     return await withProviderIpc(work, async (ipc) => {
       const options = (network, extra = {}) => ({
@@ -119,34 +129,67 @@ async function zeroResourcePlans(target, operation) {
         ["init", "-backend=false", "-input=false", "-lockfile=readonly", "-no-color"],
         options(!mirror),
       );
-      let count = 0;
-      return operation(async () => {
-        const plan = path.join(temporary, `${target}-${++count}.tfplan`);
-        // The Neon provider refuses to configure without a token even when it owns nothing. This
-        // placeholder is never sent: the plan has no resources and runs with HTTP refused.
-        await tofu(
-          [
-            "plan",
-            "-input=false",
-            "-lock=false",
-            "-no-color",
-            `-var=environment=${target}`,
-            `-state=${path.join(temporary, `${target}.tfstate`)}`,
-            `-out=${plan}`,
-          ],
-          options(false, { NEON_TOKEN: "unused" }),
-        );
-        const summary = summarizePlan(
-          target,
-          JSON.parse(await tofu(["show", "-json", plan], options(false))),
-        );
-        assert.equal(summary.resources, 0, `${target} must own no cloud resources`);
-        return summary;
-      });
+      return operation(options, temporary);
     });
   } finally {
     await rm(temporary, { recursive: true, force: true });
   }
+}
+
+/**
+ * Each of a world's environments' rate-limiting rule as OpenTofu itself evaluates it from the
+ * environment's manifest (`local.rate_limit_rule`, which the zone's ruleset applies): offline, with
+ * no state, credentials or HTTP, as infra:validate evaluates it. The cloud check compares its
+ * report with this, so a rule OpenTofu would apply differently is caught.
+ * @param {{ name: string, config: object }[]} environments
+ * @returns {Promise<Record<string, object>>}
+ */
+export async function evaluatedRateLimitRules(environments) {
+  return withOfflineWorkspace(environments, async (options, temporary) => {
+    const rules = {};
+    for (const { name } of environments) {
+      const output = await tofu(
+        [
+          "console",
+          "-no-color",
+          `-var=environment=${name}`,
+          `-state=${path.join(temporary, "console.tfstate")}`,
+        ],
+        { ...options(false), input: "jsonencode(local.rate_limit_rule)\n" },
+      );
+      rules[name] = JSON.parse(JSON.parse(output.trim()));
+    }
+    return rules;
+  });
+}
+
+async function zeroResourcePlans(target, operation) {
+  return withOfflineWorkspace([], async (options, temporary) => {
+    let count = 0;
+    return operation(async () => {
+      const plan = path.join(temporary, `${target}-${++count}.tfplan`);
+      // The Neon provider refuses to configure without a token even when it owns nothing. This
+      // placeholder is never sent: the plan has no resources and runs with HTTP refused.
+      await tofu(
+        [
+          "plan",
+          "-input=false",
+          "-lock=false",
+          "-no-color",
+          `-var=environment=${target}`,
+          `-state=${path.join(temporary, `${target}.tfstate`)}`,
+          `-out=${plan}`,
+        ],
+        options(false, { NEON_TOKEN: "unused" }),
+      );
+      const summary = summarizePlan(
+        target,
+        JSON.parse(await tofu(["show", "-json", plan], options(false))),
+      );
+      assert.equal(summary.resources, 0, `${target} must own no cloud resources`);
+      return summary;
+    });
+  });
 }
 
 async function hostedPlans(scope, config, operation) {
