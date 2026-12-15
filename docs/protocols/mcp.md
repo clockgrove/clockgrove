@@ -108,25 +108,29 @@ native client that sends no `Origin` is admitted on its token.
 
 An operator installs a remote MCP server, reviews its tools and binds them to actors. The local
 path is in [local runtime composition](#local-runtime-composition) and the
-[operator procedure](../runbooks/runtime.md#local-operator-lifecycle). Hosted composition is
-off until issue 3's hosted egress check passes: `apps/runtime/src/mcp-composition.ts` throws outside
-`local`.
-
-To enable it, turn on the Workers
+[operator procedure](../runbooks/runtime.md#local-operator-lifecycle). Hosted MCP and
+research are limited to fixture staging. The runtime checks its deployment bindings and refuses
+to compose the hosted adapter unless the Workers
 [`global_fetch_strictly_public`](https://developers.cloudflare.com/workers/configuration/compatibility-flags/#global-fetch-strictly-public)
-flag. The hosted check covers private and metadata destinations, redirects and DNS rebinding. If a
-rebinding hole remains, use an egress adapter that pins addresses.
+flag is active.
 
 ## Transport and untrusted discovery
 
 `SafeMcpHttpClient` (`packages/application/src/mcp-network.ts`) connects through a trusted
-`McpNetworkPort`. The port resolves addresses and connects only to admitted ones, verifying the
-original HTTPS hostname. There is no global-fetch adapter and no production loopback setting.
+`McpNetworkPort`. Every adapter verifies the original HTTPS hostname and pins the connection to
+the admitted addresses, with one exception to pinning.
+
+Only the deployment-owned adapter in `apps/runtime/src/hosted-mcp.ts` on fixture staging may use
+Workers fetch without pinning, solely for `https://mcp-staging.clockgrove.dev`. Workers fetch cannot
+select an admitted IP, and Workers refuse TCP sockets to the fixture's Cloudflare addresses.
+Strict public fetch blocks private, loopback and link-local destinations at connection time. The
+adapter supplies no own-zone origin override or custom Host header. The DNS checks below detect
+changes across a hop but cannot establish which public IP Workers used.
 
 - Only HTTPS URLs without user info, fragment or query are accepted.
 - Private, loopback, link-local, metadata and special-purpose addresses are refused, literal or
   resolved, with fixed codes.
-- DNS is checked before and after each hop; the connection is pinned to the admitted addresses.
+- DNS is checked before and after each hop on every adapter. A changed address set is refused.
 - Redirects must keep origin and method (307/308). Credentials never cross origins.
 - A URL that contains the bearer, raw or decoded, is refused before any request
   (`credential_url_refused`).
