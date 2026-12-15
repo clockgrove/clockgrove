@@ -21,7 +21,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { maskSecretValues, shownName } from "./check-secrets.mjs";
+import { maskedOutput, maskSecretValues, shownName } from "./check-secrets.mjs";
 import { tofuDiagnostics, tofuLimits } from "./ci/deploy.mjs";
 import {
   deployScope,
@@ -276,7 +276,7 @@ async function step(run, label, executable, args, options) {
       `${label} ${result.timedOut ? "stopped at its time limit" : "failed"}${why ? `; ${why}` : ""}; other output withheld${executable === "tofu" ? "; the state lock may be held (pnpm infra:state lock)" : ""}`,
     );
   }
-  console.log(`${label}: done`);
+  maskedOutput().log(`${label}: done`);
   return result.stdout;
 }
 
@@ -292,7 +292,7 @@ export async function retire(target, commit, options = {}) {
     request = fetch,
     run = ownedSubprocess,
     repository = root,
-    log = (line) => console.log(line),
+    log = (line) => maskedOutput(env).log(line),
   } = options;
   const relative = world ? path.relative(root, world.directory) : "";
   const inCheckout = !relative.startsWith("..") && !path.isAbsolute(relative);
@@ -438,14 +438,9 @@ export async function retire(target, commit, options = {}) {
     );
     const backup = backups.at(-1);
     log(`newest state backup: ${backup ? `${store.bucket}/${shownKey(scope, backup)}` : "none"}`);
-    if (env.GITHUB_STEP_SUMMARY)
-      await writeFile(
-        env.GITHUB_STEP_SUMMARY,
-        `Newest state backup: \`${backup ? shownKey(scope, backup) : "none"}\`\n`,
-        {
-          flag: "a",
-        },
-      );
+    await maskedOutput(env).summary(
+      `Newest state backup: \`${backup ? shownKey(scope, backup) : "none"}\`\n`,
+    );
 
     // The OpenTofu destroy, planned in the commit's own infra/ with its guards lifted only there.
     const work = path.join(infra, "opentofu");
@@ -627,6 +622,7 @@ export async function retire(target, commit, options = {}) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
+  const output = maskedOutput();
   try {
     const at = args.indexOf("--world");
     assert(at >= 0 && args[at + 1], usage);
@@ -635,9 +631,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const world = await readWorld(args[at + 1]);
     await retire(target, commit, { world, remove: flag === "--delete" });
   } catch (error) {
-    console.error(
-      `infra:retire: ${error instanceof assert.AssertionError ? error.message.split("\n")[0] : error.message}`,
-    );
-    process.exitCode = 1;
+    output.fail("infra:retire", error);
   }
 }
