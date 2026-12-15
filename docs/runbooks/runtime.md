@@ -878,38 +878,31 @@ end (`deleted`, `superseded`, `retired`) and erases tombstoned bucket objects. I
 
 ## Failure and recovery matrix
 
-The [fault matrix](../../scripts/ci/wave3-fault-matrix.json) maps §17 faults to tested cases,
-deferrals (ActorAgentDO to Wave 5, transfer to Wave 11) or [hosted items](../../scripts/ci/wave3-exit-checklist.json).
-`pnpm check` validates row coverage, files, test titles and commands. Cite literal titles
-(keep `it.each` placeholders like `%s`). Vitest reports only native-harness parent tests.
+The [matrix](../../scripts/ci/wave3-fault-matrix.json) maps §17 faults to tests,
+[hosted items](../../scripts/ci/wave3-exit-checklist.json) or deferrals (ActorAgentDO Wave 5, transfer Wave 11).
+`pnpm check` verifies coverage, files, commands and literal titles (retain `it.each` placeholders
+like `%s`). Vitest reports only native-harness parents.
 
 ### Staging evidence
 
-Deploy the main candidate to staging for `worlds/fixture`. Follow [Hosted qualification](development.md#hosted-qualification)
-for each Qualification dispatch. Set `hosted` as follows.
+Deploy main’s `worlds/fixture` to staging. Choose a [dispatch](development.md#hosted-qualification) value for `hosted`.
 
-- Wave 2 uses `qualify:wave2:staging` for R2 spill, hash verification and corruption refusal.
-- Wave 3 starts with `qualify:wave3:start:staging`. After success, redeploy the same commit
-  as a new Worker version and dispatch `qualify:wave3:staging` within the Workflow's one-day wait.
-  The staging token requires Workers Observability Read and Account Analytics Read
-  ([permissions](infrastructure.md)). Keep the fixture idle during the final dispatch.
-  It checks the requested placement hint, route replacement and Workflow replay across the
-  redeploy, then service delivery and scene attachment recovery after 20 quiet seconds on
-  the new version. The placement hint does not establish physical location. Unrelated fetches
-  during either load window invalidate the measurements. If the final dispatch fails, start
-  again with a fresh checkpoint and redeploy because the Workflow event is consumed.
+- `qualify:wave2:staging` for R2 spill, hash verification and corruption refusal.
+- `qualify:wave3:start:staging`. After success, redeploy that commit as a new Worker version,
+  then dispatch `qualify:wave3:staging` within 24 hours. The token
+  [requires](infrastructure.md) Workers Observability Read and Account Analytics Read.
+  Keep staging idle for 20-second socket recovery and both load windows. Unrelated fetches
+  invalidate measurements. After failure, repeat from start including redeploy. Replay consumes the checkpoint.
 
-Extract each final artifact separately. From the candidate checkout, use the directory containing
-`hosted-evidence.json`.
+From that checkout, pass each extracted artifact’s `hosted-evidence.json` directory.
 
 ```sh
 pnpm run qualify:wave2 --hosted <wave2-directory>
 pnpm run qualify:wave3 --hosted <wave3-directory>
 ```
 
-R2, all eight Wave 3 items and four linked fault cases stay pending until the matching builder
-validates the final command, candidate and staging evidence. Each hosted case shares its item's
-run, digest and deployment.
+R2, eight Wave 3 items and four linked faults stay pending until builders validate
+candidate, final command and staging evidence. Faults inherit their item’s run, digest and deployment.
 
 ### Canonical-database outage
 
