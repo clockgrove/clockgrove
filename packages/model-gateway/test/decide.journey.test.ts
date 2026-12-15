@@ -52,16 +52,12 @@ describe("decide on the model gateway port", () => {
               },
             },
             usage: { inputTokens: 10, outputTokens: 2 },
-            ...(calls === 4
-              ? { providerMetadata: { gateway: { cost: "0.000007" } } }
-              : {}),
+            ...(calls === 4 ? { providerMetadata: { gateway: { cost: "0.000007" } } } : {}),
           }),
         );
       });
     });
-    await new Promise<void>((resolve) =>
-      server.listen(0, "127.0.0.1", resolve),
-    );
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     try {
       const baseURL = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
       const records: DecisionCallRecord[] = [];
@@ -92,9 +88,7 @@ describe("decide on the model gateway port", () => {
         adapters: {},
         decisionAliases: aliases,
         decisionAdapters: {
-          "vercel-ai-gateway": new AiSdkDecisionAdapter(
-            () => "local test credential",
-          ),
+          "vercel-ai-gateway": new AiSdkDecisionAdapter(() => "local test credential"),
         },
         budget,
         accounting: {
@@ -115,12 +109,7 @@ describe("decide on the model gateway port", () => {
           ).status,
         ).toBe("completed");
       }
-      expect(records.map((record) => record.costMicrousd)).toEqual([
-        null,
-        30,
-        0,
-        7,
-      ]);
+      expect(records.map((record) => record.costMicrousd)).toEqual([null, 30, 0, 7]);
       expect(calls).toBe(4);
       expect(budget.spentMicrousd("t/w")).toBe(1037);
     } finally {
@@ -154,21 +143,15 @@ describe("decide on the model gateway port", () => {
         );
       });
     });
-    await new Promise<void>((resolve) =>
-      server.listen(0, "127.0.0.1", resolve),
-    );
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     try {
       const baseURL = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
       const models = createModelGateway({
         aliases: [],
         adapters: {},
-        decisionAliases: [
-          decisionAlias({ alias: "capped", model: "fixture", baseURL }),
-        ],
+        decisionAliases: [decisionAlias({ alias: "capped", model: "fixture", baseURL })],
         decisionAdapters: {
-          "vercel-ai-gateway": new AiSdkDecisionAdapter(
-            () => "local test credential",
-          ),
+          "vercel-ai-gateway": new AiSdkDecisionAdapter(() => "local test credential"),
         },
         budget: new InMemoryModelBudget(() => 5000),
         accounting: { record: () => undefined },
@@ -180,17 +163,12 @@ describe("decide on the model gateway port", () => {
         state: "resting",
         question,
       };
-      expect(
-        (await models.decide({ ...request, maxOutputTokens: 64 })).status,
-      ).toBe("completed");
+      expect((await models.decide({ ...request, maxOutputTokens: 64 })).status).toBe("completed");
       expect((await models.decide(request)).status).toBe("completed");
-      expect(bodies.map((body) => body.maxOutputTokens)).toEqual([
-        64,
-        undefined,
-      ]);
-      await expect(
-        models.decide({ ...request, maxOutputTokens: 0 }),
-      ).rejects.toThrow("invalid decision maxOutputTokens");
+      expect(bodies.map((body) => body.maxOutputTokens)).toEqual([64, undefined]);
+      await expect(models.decide({ ...request, maxOutputTokens: 0 })).rejects.toThrow(
+        "invalid decision maxOutputTokens",
+      );
       expect(bodies).toHaveLength(2);
     } finally {
       server.closeAllConnections();
@@ -217,17 +195,14 @@ describe("decide on the model gateway port", () => {
         response.writeHead(200, { "content-type": "application/json" });
         response.end(
           JSON.stringify({
-            answers:
-              bodies.length === 1 ? { q: choice, minor: named } : { q: choice },
+            answers: bodies.length === 1 ? { q: choice, minor: named } : { q: choice },
             usage: { inputTokens: 10, outputTokens: 2 },
             providerMetadata: { gateway: { cost: "0.000004" } },
           }),
         );
       });
     });
-    await new Promise<void>((resolve) =>
-      server.listen(0, "127.0.0.1", resolve),
-    );
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     try {
       const baseURL = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
       const named = decisionAlias({
@@ -240,9 +215,7 @@ describe("decide on the model gateway port", () => {
         adapters: {},
         decisionAliases: [named],
         decisionAdapters: {
-          "vercel-ai-gateway": new AiSdkDecisionAdapter(
-            () => "local test credential",
-          ),
+          "vercel-ai-gateway": new AiSdkDecisionAdapter(() => "local test credential"),
         },
         budget: new InMemoryModelBudget(() => 5000),
         accounting: { record: () => undefined },
@@ -326,9 +299,7 @@ describe("decide on the model gateway port", () => {
         response.end(JSON.stringify(body));
       });
     });
-    await new Promise<void>((resolve) =>
-      server.listen(0, "127.0.0.1", resolve),
-    );
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     try {
       const baseURL = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
       const records: DecisionCallRecord[] = [];
@@ -351,9 +322,7 @@ describe("decide on the model gateway port", () => {
         decisionAliases: [answered, keyless],
         decisionAdapters: {
           "vercel-ai-gateway": new AiSdkDecisionAdapter((reference) =>
-            reference === "ABSENT_CREDENTIAL"
-              ? undefined
-              : "local test credential",
+            reference === "ABSENT_CREDENTIAL" ? undefined : "local test credential",
           ),
         },
         budget,
@@ -371,22 +340,13 @@ describe("decide on the model gateway port", () => {
           question,
         });
       const outcomes = [];
-      for (const callId of [
-        "refused-priced",
-        "refused-unknown",
-        "invalid",
-        "limited",
-      ])
+      for (const callId of ["refused-priced", "refused-unknown", "invalid", "limited"])
         outcomes.push(await ask("answered", callId));
       for (const callId of ["malformed", "no-model", "too-large", "server"])
         outcomes.push(await ask("answered", callId));
       outcomes.push(await ask("keyless", "no-credential"));
-      expect(outcomes.map((outcome) => outcome.status)).toEqual(
-        Array(9).fill("failed"),
-      );
-      expect(
-        records.map((record) => [record.outcome, record.costMicrousd]),
-      ).toEqual([
+      expect(outcomes.map((outcome) => outcome.status)).toEqual(Array(9).fill("failed"));
+      expect(records.map((record) => [record.outcome, record.costMicrousd])).toEqual([
         ["refused", 9],
         ["refused", null],
         ["unavailable", 5],
@@ -397,9 +357,7 @@ describe("decide on the model gateway port", () => {
         ["unavailable", null],
         ["unavailable", 0],
       ]);
-      expect(records.map((record) => record.reservedMicrousd)).toEqual(
-        Array(9).fill(1000),
-      );
+      expect(records.map((record) => record.reservedMicrousd)).toEqual(Array(9).fill(1000));
       expect(index).toBe(8);
       // Settled: 9 + 1000 (unknown) + 5 + 0 + 0 + 0 + 0 + 1000 (unknown) + 0.
       expect(budget.spentMicrousd("t/w")).toBe(2014);
@@ -550,10 +508,9 @@ describe("decide on the model gateway port", () => {
         question,
       });
     const moves = (callId: string) =>
-      (
-        records.find((record) => record.callId === callId)
-          ?.breakerTransitions ?? []
-      ).map((move) => `${move.from}>${move.to} ${move.consecutiveFailures}`);
+      (records.find((record) => record.callId === callId)?.breakerTransitions ?? []).map(
+        (move) => `${move.from}>${move.to} ${move.consecutiveFailures}`,
+      );
     // Admitted while closed, it answers only after three overloads opened the route and its
     // cooldown elapsed: its success closes an open breaker; no trial ran.
     const straggler = ask("straggler");

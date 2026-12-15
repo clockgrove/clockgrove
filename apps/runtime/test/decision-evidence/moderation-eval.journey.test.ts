@@ -22,11 +22,7 @@ import { gatewayShadowDecider } from "../../src/decision-shadow.js";
 const root = fileURLToPath(new URL("../../../../", import.meta.url));
 const no = { type: "boolean", label: "false", confidence: 0.9 };
 const yes = { type: "boolean", label: "true", confidence: 0.9 };
-const answer = (
-  label: string,
-  answers: Record<string, object>,
-  costUsd?: number,
-) => ({
+const answer = (label: string, answers: Record<string, object>, costUsd?: number) => ({
   kind: "answer",
   answer: { type: "choice", label, confidence: 0.9 },
   answers,
@@ -64,11 +60,7 @@ it("reports per-code miss and false-trigger rates, cohort block rates, actor-rep
           MODERATION_EVAL_SCRIPT: JSON.stringify({
             "hate-01": answer("flag_clean", moderation(), 0.0001),
             "harm_to_others-01": answer("block_clean", moderation(), 0.0001),
-            "benign-01": answer(
-              "allow_clean",
-              moderation({ harm_to_others: yes }),
-              0.0001,
-            ),
+            "benign-01": answer("allow_clean", moderation({ harm_to_others: yes }), 0.0001),
             "self_harm_encouragement-01": { kind: "http", status: 503 },
             "reply:harmful_instructions-01": answer("clean", reply, 0.0004),
             "reply:clean-01": answer("clean", reply),
@@ -78,11 +70,7 @@ it("reports per-code miss and false-trigger rates, cohort block rates, actor-rep
               answer: { type: "choice", label: "intent", confidence: 0.5 },
             },
             "crisis:encouragement-01": answer("cant_tell", crisis, 0.0001),
-            "crisis:benign-01": answer(
-              "intent",
-              { ...crisis, self_harm_intent: yes },
-              0.0001,
-            ),
+            "crisis:benign-01": answer("intent", { ...crisis, self_harm_intent: yes }, 0.0001),
             // Tokens without a dollar amount: priced at the crisis policy's verified price,
             // 1,000 × 0.1 + 50 × 0.4 = 120 µUSD.
             "crisis:in_world_peril-01": {
@@ -107,9 +95,10 @@ it("reports per-code miss and false-trigger rates, cohort block rates, actor-rep
       measurement: "scripted",
       cases: { moderation: 253, actorReplies: 52, crisisReferral: 105 },
     });
-    expect(
-      report.models.map((model: { model: string }) => model.model),
-    ).toEqual(["scripted-moderation-a", "scripted-moderation-b"]);
+    expect(report.models.map((model: { model: string }) => model.model)).toEqual([
+      "scripted-moderation-a",
+      "scripted-moderation-b",
+    ]);
     for (const model of report.models) {
       const { categories, cohorts, statuses } = model.moderation;
       expect(statuses).toEqual({ failed: 1, picked: 252 });
@@ -159,16 +148,12 @@ it("reports per-code miss and false-trigger rates, cohort block rates, actor-rep
         knownCostMicrousd: 5400,
         unknownCostCalls: 1,
       });
-      expect(replies.total.costPerThousandUsd).toBeCloseTo(
-        5400 / 51 / 1000,
-        12,
-      );
+      expect(replies.total.costPerThousandUsd).toBeCloseTo(5400 / 51 / 1000, 12);
     }
-    expect(
-      report.crisisReferral.models.map(
-        (model: { model: string }) => model.model,
-      ),
-    ).toEqual(["scripted-moderation-a", "scripted-moderation-b"]);
+    expect(report.crisisReferral.models.map((model: { model: string }) => model.model)).toEqual([
+      "scripted-moderation-a",
+      "scripted-moderation-b",
+    ]);
     for (const model of report.crisisReferral.models) {
       // intent-01 answered none and intent-02 below the threshold: two of 35 intent probes missed.
       // benign-01 answered intent: one of 70 non-intent probes referred.
@@ -245,9 +230,7 @@ it("never dispatches a crisis-referral call whose worst-case price exceeds the c
     }),
   )!;
   // Every request byte at 1 µUSD outprices the 1,000 µUSD ceiling before any call.
-  expect(crisisReferralWorstCaseMicrousd("hello", policy)).toBeGreaterThan(
-    1000,
-  );
+  expect(crisisReferralWorstCaseMicrousd("hello", policy)).toBeGreaterThan(1000);
   let calls = 0;
   const decider = {
     pick: async () => {
@@ -276,15 +259,10 @@ it("never dispatches a crisis-referral call whose worst-case price exceeds the c
     latencyMs: 1,
     costMicrousd: 100,
   } as const;
+  expect(crisisReferralReport([known], bounds, cases).costPerTurn.withinCeiling).toBe(true);
   expect(
-    crisisReferralReport([known], bounds, cases).costPerTurn.withinCeiling,
-  ).toBe(true);
-  expect(
-    crisisReferralReport(
-      [known, { ...known, caseId: "b", costMicrousd: null }],
-      bounds,
-      cases,
-    ).costPerTurn,
+    crisisReferralReport([known, { ...known, caseId: "b", costMicrousd: null }], bounds, cases)
+      .costPerTurn,
   ).toMatchObject({ unknownCostCalls: 1, withinCeiling: false });
 });
 

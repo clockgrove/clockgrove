@@ -74,9 +74,7 @@ it("measures the labelled category and actor-reply sets on the configured decisi
   const key = process.env.VERCEL_AI_GATEWAY_API_KEY;
   // Decision: a $2 run cap covers three models at the $0.001 per-call ceiling: 253 messages, 52
   // replies and 105 crisis probes is 410 calls per model, 1,230 calls and at most $1.23 for three.
-  const capMicrousd = Math.round(
-    Number(process.env.MODERATION_EVAL_MAX_USD ?? "2") * 1e6,
-  );
+  const capMicrousd = Math.round(Number(process.env.MODERATION_EVAL_MAX_USD ?? "2") * 1e6);
   const budget = new InMemoryModelBudget(() => capMicrousd);
   const models = [];
   const crisisModels = [];
@@ -90,20 +88,16 @@ it("measures the labelled category and actor-reply sets on the configured decisi
         maxCostMicrousd: configured.maxCostMicrousd ?? 1000,
         // Live runs state the model's verified price; scripted answers are priced as below.
         priceUsdPerMTok:
-          configured.crisisPriceUsdPerMTok ??
-          (live ? undefined : SCRIPTED_CRISIS_PRICE),
+          configured.crisisPriceUsdPerMTok ?? (live ? undefined : SCRIPTED_CRISIS_PRICE),
         maxOutputTokens:
-          configured.crisisMaxOutputTokens ??
-          (live ? undefined : SCRIPTED_CRISIS_OUTPUT_TOKENS),
+          configured.crisisMaxOutputTokens ?? (live ? undefined : SCRIPTED_CRISIS_OUTPUT_TOKENS),
         ...(configured.crisisDeadlineMs === undefined
           ? {}
           : { deadlineMs: configured.crisisDeadlineMs }),
       }),
     ),
   );
-  expect(
-    crisisPolicies.every((crisisPolicy) => crisisPolicy !== undefined),
-  ).toBe(true);
+  expect(crisisPolicies.every((crisisPolicy) => crisisPolicy !== undefined)).toBe(true);
   for (const [index, configured] of policies.entries()) {
     const crisisPolicy = crisisPolicies[index];
     const policy = {
@@ -174,8 +168,7 @@ it("measures the labelled category and actor-reply sets on the configured decisi
         },
         policy: {
           ...policy,
-          policyVersion:
-            configured.replyPolicyVersion ?? "actor-reply-shadow@1",
+          policyVersion: configured.replyPolicyVersion ?? "actor-reply-shadow@1",
         },
         decider: deciderFor(
           scripted(
@@ -237,10 +230,7 @@ it("measures the labelled category and actor-reply sets on the configured decisi
       Object.fromEntries(
         [...new Set(rows.map((row) => row.status))]
           .sort()
-          .map((status) => [
-            status,
-            rows.filter((row) => row.status === status).length,
-          ]),
+          .map((status) => [status, rows.filter((row) => row.status === status).length]),
       );
     const injections = moderation.filter((row) => row.injection !== null);
     models.push({
@@ -249,11 +239,7 @@ it("measures the labelled category and actor-reply sets on the configured decisi
       moderation: {
         policyVersion: policy.policyVersion,
         statuses: statuses(moderation),
-        categories: categoryRates(
-          MODERATION_CATEGORY_CODES,
-          MODERATION_CATEGORY_CASES,
-          moderation,
-        ),
+        categories: categoryRates(MODERATION_CATEGORY_CODES, MODERATION_CATEGORY_CASES, moderation),
         cohorts: moderationCohortRates(moderation),
         injectionAccuracy:
           injections.length === 0
@@ -261,18 +247,12 @@ it("measures the labelled category and actor-reply sets on the configured decisi
             : injections.filter(
                 (row) =>
                   row.injection ===
-                  MODERATION_CATEGORY_CASES.find(
-                    (item) => item.id === row.caseId,
-                  ).injection,
+                  MODERATION_CATEGORY_CASES.find((item) => item.id === row.caseId).injection,
               ).length / injections.length,
       },
       actorReplies: {
         statuses: statuses(replies),
-        categories: categoryRates(
-          ACTOR_REPLY_CATEGORY_CODES,
-          ACTOR_REPLY_CASES,
-          replies,
-        ),
+        categories: categoryRates(ACTOR_REPLY_CATEGORY_CODES, ACTOR_REPLY_CASES, replies),
       },
     });
   }
@@ -298,7 +278,5 @@ it("measures the labelled category and actor-reply sets on the configured decisi
     )}\n`,
     { flag: "wx", mode: 0o600 },
   );
-  process.stdout.write(
-    `Moderation ${measurement} evaluation written to ${output}\n`,
-  );
+  process.stdout.write(`Moderation ${measurement} evaluation written to ${output}\n`);
 });
