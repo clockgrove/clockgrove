@@ -657,10 +657,16 @@ describe("restricted database roles", () => {
     };
     const connections = roleConnections(owned, config);
     const secrets = workerSecrets("s".repeat(32), connections, undefined, undefined, true);
-    expect(secrets).toHaveProperty(
-      "MCP_SECRETS_DATABASE_URL",
-      `postgresql://clockgrove_mcp_secrets:${owned.roles.mcpSecrets.password}@db.example.test:5432/${owned.database}?sslmode=verify-full`,
-    );
+    const provider = new URL(String(secrets.MCP_SECRETS_DATABASE_URL));
+    expect(provider).toMatchObject({
+      protocol: "postgresql:",
+      username: "clockgrove_mcp_secrets",
+      password: owned.roles.mcpSecrets.password,
+      host: "db.example.test:5432",
+      pathname: `/${owned.database}`,
+      search: "?sslmode=verify-full",
+      hash: "",
+    });
     expect(secrets).not.toHaveProperty("MIGRATION_DATABASE_URL");
     expect(() =>
       workerSecrets(
