@@ -1108,27 +1108,25 @@ three labelled cases built with the native scorer, one of which disagrees with u
 ## Remote MCP installation readiness
 
 [Hosted MCP and research](../protocols/mcp.md#remote-mcp-installation) require fixture staging,
-strict public fetch and validated bindings. Only `https://mcp-staging.clockgrove.dev` is eligible.
-Local fixtures grant no production loopback access.
+strict public fetch, validated bindings and `https://mcp-staging.clockgrove.dev` exclusively.
+Local fixtures never authorize production loopback.
 
-Before dispatch, check that `beacon.master` has no pending or deferred wakes and no activation
-configurations except an optional disabled `wave5-mcp` heartbeat. The probe refuses to start
-the heartbeat on conflict. Cleanup preserves changes an operator makes to model execution
-or its budget during the run.
+The probe refuses pending/deferred wakes or any `beacon.master` configuration except a disabled
+`wave5-mcp` heartbeat. Cleanup preserves operator changes to model permission and budget.
 
-[Dispatch](development.md#hosted-qualification) `qualify:wave5:mcp:staging` and approve staging.
-The runner supplies `--out <dir>`. Pass the downloaded artifact root to
-`pnpm qualify:wave5 --hosted-evidence <dir>` on the same candidate. Without the receipt,
-`hosted MCP egress` stays pending. Local runs report `hosted only`.
+[Dispatch](development.md#hosted-qualification) `qualify:wave5:mcp:staging` with staging approval.
+The runner supplies `--out <dir>`. Pass the artifact root to
+`pnpm qualify:wave5 --hosted-evidence <dir>` on that candidate. Without evidence,
+`hosted MCP egress` stays pending. Locally expect `hosted only`.
 
-- Keep one local installation owner across requests and OAuth callbacks, with a dedicated
-  secret-provider connection and separate versioned credential keyring. Never create per-request
-  adapters or use reconnecting pools.
+- Requests and OAuth callbacks share one local installation owner, dedicated
+  secret-provider connection and separate versioned credential keyring. Never use per-request
+  adapters or reconnecting pools.
 - Provider-session takeover fences old references; reconnect credentials after owner loss.
 - Prerequisites: [database runbook](database.md#mcp-secret-provider-prerequisite).
 - Actors and decision models cannot connect credentials, install, review or grant
   ([grant](#local-operator-lifecycle)).
-- Server descriptions, resources and prompts are untrusted data; prompts never become policy.
+- Distrust server descriptions, resources and prompts. Prompts never become policy.
 
 ## Moderation shadow report
 
