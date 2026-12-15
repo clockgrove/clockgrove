@@ -158,6 +158,34 @@ describe("Hyperdrive PostgreSQL adapter", () => {
       const duplicate = await worker.fetch(request());
       expect(duplicate.status).toBe(200);
       expect(await duplicate.json()).toEqual(await accepted.json());
+      // A principal revoked while the body arrives refuses even an exact retry, which is answered
+      // from its stored outcome without authorization.
+      const retry = request();
+      const retryBody = new TextEncoder().encode(await retry.text());
+      let sent = false;
+      const trickled = new Request(retry.url, {
+        method: "POST",
+        headers: retry.headers,
+        duplex: "half",
+        body: new ReadableStream<Uint8Array>({
+          async pull(controller) {
+            if (sent) return controller.close();
+            sent = true;
+            await psql(
+              tools,
+              environment,
+              "UPDATE clockgrove_management.principals SET revoked_at = now()",
+            );
+            controller.enqueue(retryBody);
+          },
+        }),
+      } as RequestInit);
+      expect((await worker.fetch(trickled)).status).toBe(401);
+      await psql(
+        tools,
+        environment,
+        "UPDATE clockgrove_management.principals SET revoked_at = NULL",
+      );
       expect((await worker.fetch(request({ actionId: "conflict" }))).status).toBe(409);
       expect(
         (

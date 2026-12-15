@@ -60,6 +60,12 @@ export interface RuntimeRequestMetadata {
 export class TrustedRuntimeRequestAuthenticator implements RuntimeRequestAuthenticator {
   constructor(private readonly dependencies: RuntimeAuthenticationDependencies) {}
 
+  /**
+   * Each identification's mapping read again once its body has arrived, keyed by the verified
+   * identity object that identification returned (spreads of the request keep it).
+   */
+  private readonly remapped = new WeakMap<VerifiedExternalIdentity, Promise<void>>();
+
   async authenticate(request: Request): Promise<TrustedExecutionContext> {
     return this.authorize(await this.identify(request));
   }
@@ -74,7 +80,8 @@ export class TrustedRuntimeRequestAuthenticator implements RuntimeRequestAuthent
 
   /**
    * Authentication with the request's scope: the steps of `authenticatePrincipal`, with the scope
-   * decoded between verification and principal mapping. Never resolves world authority.
+   * decoded from the body, after which the principal mapping is read again. Never resolves world
+   * authority.
    */
   async identify(request: Request): Promise<IdentifiedRuntimeRequest> {
     return this.identifyWith(request, () => request.clone().json());
@@ -89,9 +96,9 @@ export class TrustedRuntimeRequestAuthenticator implements RuntimeRequestAuthent
     readBody: () => Promise<unknown>,
   ): Promise<IdentifiedRuntimeRequest> {
     const identity = await this.verifiedIdentity(request);
-    // Mapped before the body, whose read lasts as long as the caller sends it. The link and its
-    // principal are checked at verification; a revocation during the body's read is seen by the
-    // next request. World membership is read after the body, at authorization.
+    // Mapped before the body, whose read lasts as long as the caller sends it; the mapping is read
+    // again once the body has arrived (`afterBody`), so a link or principal revoked meanwhile still
+    // refuses this request.
     const principal = await this.principalOf(request, identity);
     const body: unknown = await readBody();
     if (typeof body !== "object" || body === null)
@@ -103,7 +110,32 @@ export class TrustedRuntimeRequestAuthenticator implements RuntimeRequestAuthent
       timelineId: decodeOpaqueId(input.timelineId, "TimelineId"),
       spaceId: decodeOpaqueId(input.spaceId, "SpaceId"),
     };
+    this.afterBody(identity, principal.principalId);
     return { ...principal, scope, commandId: input.commandId };
+  }
+
+  /**
+   * Starts the mapping's second read without waiting for it: `authorize` waits for it beside its own
+   * reads, and `confirmIdentified` before any answer given without authorization. A copy of the
+   * identity carries no principal from its link read, so Management is read afresh.
+   */
+  private afterBody(identity: VerifiedExternalIdentity, principalId: PrincipalId): void {
+    const check = resolveRuntimePrincipal({ ...identity }, this.dependencies.mapping).then(
+      (current) => {
+        if (current !== principalId) throw new TokenRefusedError("unmapped-identity");
+      },
+    );
+    // Awaited later, or never when the request ends first (a malformed input).
+    check.catch(() => undefined);
+    this.remapped.set(identity, check);
+  }
+
+  /**
+   * Refuses, as the mapping would have, when the identification's link or principal was revoked
+   * while its body arrived. Call it before answering from `identified` without `authorize`.
+   */
+  async confirmIdentified(identified: AuthenticatedRuntimePrincipal): Promise<void> {
+    await this.remapped.get(identified.identity);
   }
 
   /**
@@ -179,16 +211,24 @@ export class TrustedRuntimeRequestAuthenticator implements RuntimeRequestAuthent
       identified.scope.timelineId.startsWith("branch:") && branchUse !== undefined
         ? readers[branchUse]
         : undefined;
-    const authority = await authorizeRuntimePrincipal(
-      identified.identity,
-      identified.principalId,
-      identified.scope,
-      branchWorld === undefined
-        ? this.dependencies
-        : { workspace: this.dependencies.workspace, world: branchWorld },
-      requiredGrant,
-      requestMetadata,
-    );
+    // The mapping's second read runs beside the workspace and World reads; its refusal comes first,
+    // as the mapping's own did before authorization.
+    const [mapped, authorized] = await Promise.allSettled([
+      this.confirmIdentified(identified),
+      authorizeRuntimePrincipal(
+        identified.identity,
+        identified.principalId,
+        identified.scope,
+        branchWorld === undefined
+          ? this.dependencies
+          : { workspace: this.dependencies.workspace, world: branchWorld },
+        requiredGrant,
+        requestMetadata,
+      ),
+    ]);
+    if (mapped.status === "rejected") throw mapped.reason;
+    if (authorized.status === "rejected") throw authorized.reason;
+    const authority = authorized.value;
     return constructTrustedExecutionContext({
       version: 1,
       ...identified.scope,

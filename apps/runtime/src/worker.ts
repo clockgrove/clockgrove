@@ -285,6 +285,7 @@ import {
 } from "./rule-inspector.js";
 import { RunNotFoundError } from "./runs.js";
 import {
+  type AuthenticatedRuntimePrincipal,
   authenticationRefusalBody,
   type IdentifiedRuntimeRequest,
   type RuntimeRequestMetadata,
@@ -583,6 +584,8 @@ interface RequestNote {
   failureClass?: RuntimeFailureClass;
   /** The authorized caller holds `runtime:world-operate`: a server failure's body names its detail. */
   operator?: boolean;
+  /** The request's identifications, whose mappings the answer waits to see read again. */
+  identified?: AuthenticatedRuntimePrincipal[];
 }
 
 /** The outcome each stable error code stands for, when no command outcome was set. */
@@ -1229,7 +1232,7 @@ export class RuntimeWorker {
    */
   private async connectionTicket(request: Request, note: RequestNote): Promise<Response> {
     try {
-      const identified = await this.authenticator.identifyWith(request, async () =>
+      const identified = await this.identifyWith(note, request, async () =>
         decodeConnectionTicketRequest(await request.json()),
       );
       const metadata = readMetadata(identified.correlationHeader);
@@ -1265,7 +1268,19 @@ export class RuntimeWorker {
     handle: (note: RequestNote) => Promise<Response>,
   ): Promise<Response> {
     const note: RequestNote = { ids: {}, authorization: "not_evaluated" };
-    const response = await handle(note);
+    let response = await handle(note);
+    // A link or principal revoked while a body arrived refuses the request, ahead of any answer
+    // given without authorization (which itself waits for it), as the mapping's own refusal did.
+    if (response.status !== 401)
+      for (const identified of note.identified ?? [])
+        try {
+          await this.authenticator.confirmIdentified(identified);
+        } catch (error) {
+          if (!(error instanceof AuthenticationRefusedError)) throw error;
+          note.authorization = "unauthenticated";
+          response = authenticationRefusal(note, error);
+          break;
+        }
     this.logger.log(
       runtimeLogRecord(response.status < 400 ? "info" : "warn", event, {
         ...note.ids,
@@ -1281,12 +1296,30 @@ export class RuntimeWorker {
     return response;
   }
 
+  /** `identify`, kept on the request's note for its answer. */
+  private async identify(note: RequestNote, request: Request): Promise<IdentifiedRuntimeRequest> {
+    const identified = await this.authenticator.identify(request);
+    (note.identified ??= []).push(identified);
+    return identified;
+  }
+
+  /** `identifyWith`, kept on the request's note for its answer. */
+  private async identifyWith(
+    note: RequestNote,
+    request: Request,
+    readBody: () => Promise<unknown>,
+  ): Promise<IdentifiedRuntimeRequest> {
+    const identified = await this.authenticator.identifyWith(request, readBody);
+    (note.identified ??= []).push(identified);
+    return identified;
+  }
+
   private async noOpCommand(request: Request, note: RequestNote): Promise<Response> {
     let input: DecodedNoOpRequest | undefined;
     let metadata: NoOpRequestMetadata | undefined;
     try {
       // Authentication refusals (401) happen here and are never recorded.
-      const identified = await this.authenticator.identify(request.clone());
+      const identified = await this.identify(note, request.clone());
       let undecodable: unknown;
       try {
         input = decodeNoOpRequest(await request.json());
@@ -1601,7 +1634,7 @@ export class RuntimeWorker {
   ): Promise<Response> {
     let input: WorldCommandInput | undefined;
     try {
-      const identified = await this.authenticator.identify(request.clone());
+      const identified = await this.identify(note, request.clone());
       const decoded = await decode(identified);
       // A reuse conflict reveals placement just as a missing route or unready partition does.
       // Exact retries still replay their stored receipt below.
@@ -1777,7 +1810,8 @@ export class RuntimeWorker {
   private async startAuthoringWorkflow(request: Request, note: RequestNote): Promise<Response> {
     try {
       let body: unknown;
-      const identified = await this.authenticator.identifyWith(
+      const identified = await this.identifyWith(
+        note,
         request,
         async () => (body = await request.json()),
       );
@@ -1805,7 +1839,7 @@ export class RuntimeWorker {
 
   private async authoringWorkflow(request: Request, note: RequestNote): Promise<Response> {
     try {
-      const identified = await this.authenticator.identify(request.clone());
+      const identified = await this.identify(note, request.clone());
       const input = decodeAuthoringWorkflowRequest(await request.json());
       const metadata = readMetadata(identified.correlationHeader);
       note.ids = { ...input, ...metadata };
@@ -1828,7 +1862,7 @@ export class RuntimeWorker {
 
   private async residentHistory(request: Request, note: RequestNote): Promise<Response> {
     try {
-      const identified = await this.authenticator.identify(request.clone());
+      const identified = await this.identify(note, request.clone());
       const input = decodeResidentHistoryRequest(await request.json());
       const metadata = readMetadata(identified.correlationHeader);
       note.ids = { ...input, ...metadata };
@@ -1907,7 +1941,7 @@ export class RuntimeWorker {
       | "summary-read" = "scene",
   ): Promise<Response> {
     try {
-      const identified = await this.authenticator.identify(request.clone());
+      const identified = await this.identify(note, request.clone());
       const value: unknown = await request.json();
       const selected = kind === "entity" ? decodeEntitySelectionRequest(value) : undefined;
       let readThroughEventId: import("@clockgrove/contracts").EventId | undefined;
@@ -1971,7 +2005,7 @@ export class RuntimeWorker {
   /** The moments that changed a surface's zones, under the observe grant. */
   private async flashbackMarks(request: Request, note: RequestNote): Promise<Response> {
     try {
-      const identified = await this.authenticator.identify(request.clone());
+      const identified = await this.identify(note, request.clone());
       const call = decodeFlashbackMarksRequest(await request.json());
       const metadata = readMetadata(identified.correlationHeader);
       note.ids = {
@@ -2000,7 +2034,7 @@ export class RuntimeWorker {
 
   private async settings(request: Request, note: RequestNote, path: string): Promise<Response> {
     try {
-      const identified = await this.authenticator.identify(request.clone());
+      const identified = await this.identify(note, request.clone());
       const body = await request.json();
       const input =
         path === "/v1/runtime/settings"
@@ -2092,7 +2126,7 @@ export class RuntimeWorker {
   ): Promise<Response> {
     const inbox = sink !== null;
     try {
-      const identified = await this.authenticator.identify(request.clone());
+      const identified = await this.identify(note, request.clone());
       const body = await request.json();
       const call = inbox ? previewInboxCall(body) : deliveryConsentCall(body);
       const metadata = readMetadata(identified.correlationHeader);
@@ -2220,7 +2254,7 @@ export class RuntimeWorker {
     route: ConversationRoute,
   ): Promise<Response> {
     try {
-      const identified = await this.authenticator.identify(request.clone());
+      const identified = await this.identify(note, request.clone());
       const call = conversationCall(route, await request.json());
       const metadata = readMetadata(identified.correlationHeader);
       note.ids = { ...call.scope, ...metadata };
@@ -2357,7 +2391,7 @@ export class RuntimeWorker {
    */
   private async say(request: Request, note: RequestNote): Promise<Response> {
     try {
-      const identified = await this.authenticator.identify(request.clone());
+      const identified = await this.identify(note, request.clone());
       const say = decodeSayRequest(await request.json());
       const metadata = readMetadata(identified.correlationHeader);
       note.ids = { ...say.scope, ...metadata };
@@ -2469,7 +2503,8 @@ export class RuntimeWorker {
       const scopeHeaders = new Headers(request.headers);
       scopeHeaders.delete("content-length");
       const authorize = async (scope: BrowserScope) => {
-        const identified = await this.authenticator.identify(
+        const identified = await this.identify(
+          note,
           new Request(request.url, {
             method: "POST",
             headers: scopeHeaders,
@@ -2583,7 +2618,7 @@ export class RuntimeWorker {
   ): Promise<Response> {
     try {
       let body: unknown;
-      const identified = await this.authenticator.identifyWith(request, async () => {
+      const identified = await this.identifyWith(note, request, async () => {
         const text = await readBoundedText(request, 64 * 1024);
         if (text === undefined) throw new BodyTooLargeError();
         body = JSON.parse(text);
@@ -3277,8 +3312,8 @@ export class RuntimeWorker {
     try {
       const identified =
         maxBodyBytes === undefined
-          ? await this.authenticator.identify(request.clone())
-          : await this.authenticator.identifyWith(request, () => readBounded(maxBodyBytes));
+          ? await this.identify(note, request.clone())
+          : await this.identifyWith(note, request, () => readBounded(maxBodyBytes));
       let input: I;
       try {
         input = route.decode(

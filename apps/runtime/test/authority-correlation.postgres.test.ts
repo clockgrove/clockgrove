@@ -94,10 +94,10 @@ it("attributes production membership authorization reads to the validated reques
         expect((await authenticator.authorize(identified, undefined, grant)).correlationId).toBe(
           id,
         );
-        // One Management read maps the token to its link and principal, then the workspace and
-        // World reads run together: three connections of BEGIN READ ONLY, one set_config, the
-        // read, COMMIT and the confirming SELECT 1.
-        expect([connections.size, statements]).toEqual([3, 15]);
+        // One Management read maps the token to its link and principal before the body; after it,
+        // the mapping's second read runs beside the workspace and World reads. Four connections of
+        // BEGIN READ ONLY, one set_config, the read, COMMIT and the confirming SELECT 1.
+        expect([connections.size, statements]).toEqual([4, 20]);
       }
       expect(observed).toEqual([
         "correlation-inspector",
@@ -122,6 +122,25 @@ it("attributes production membership authorization reads to the validated reques
         timelineId: "timeline-runtime",
         spaceId: "space-runtime",
       });
+      // A principal revoked while the body arrives refuses at authorization, after the mapping.
+      const uploading = await authenticator.identifyWith(request(scopeBody), async () => {
+        await truth("UPDATE clockgrove_management.principals SET revoked_at = now()");
+        return JSON.parse(scopeBody) as unknown;
+      });
+      await expect(
+        authenticator.authorize(
+          uploading,
+          {
+            requestId: "request-upload",
+            correlationId: decodeOpaqueId("correlation-upload", "CorrelationId"),
+          },
+          "runtime:world-inspect",
+        ),
+      ).rejects.toMatchObject({
+        name: "TokenRefusedError",
+        reason: "unmapped-identity",
+      });
+      await truth("UPDATE clockgrove_management.principals SET revoked_at = NULL");
       const verified = await authentication.provider.authenticate(token);
       await expect(authenticator.identify(request("not JSON"))).rejects.toThrow(SyntaxError);
       await truth("UPDATE clockgrove_management.principals SET revoked_at = now()");
