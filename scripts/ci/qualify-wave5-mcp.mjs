@@ -97,7 +97,7 @@ async function research(post, cleanup, scope, capability) {
           scope,
           actorId,
           configuration: { ...configuration, enabled: false },
-          policy: { ...previous, exclusive: allowance },
+          policy: { ...previous, exclusive: { ...allowance, remove: true } },
         });
       }
     } finally {

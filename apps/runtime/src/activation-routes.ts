@@ -192,7 +192,7 @@ export function activationCall(route: ActivationRoute, value: unknown): Activati
   ]);
   const exclusive =
     policyValue.exclusive === undefined ? undefined : object(policyValue.exclusive, "exclusive");
-  if (exclusive) keys(exclusive, ["allowModel", "modelBudget"]);
+  if (exclusive) keys(exclusive, ["allowModel", "modelBudget", "remove"]);
   const revoked = policyValue.revokedCapabilities;
   if (
     revoked !== undefined &&
@@ -206,6 +206,9 @@ export function activationCall(route: ActivationRoute, value: unknown): Activati
           exclusive: {
             allowModel: boolean(exclusive.allowModel, "allowModel"),
             modelBudget: integer(exclusive.modelBudget, "modelBudget", 1000),
+            ...(exclusive.remove === undefined
+              ? {}
+              : { remove: boolean(exclusive.remove, "remove") }),
           },
         }),
     allowModel: boolean(policyValue.allowModel, "allowModel"),

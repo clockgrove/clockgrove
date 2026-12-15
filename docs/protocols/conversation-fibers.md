@@ -194,10 +194,11 @@ Authentication supplies identity. Routes require the caller's world persona, `co
 category, matching scope and an addressable cognitive actor. Policy-only configure updates
 the policy or creates one owned by the caller.
 
-Optional, unstored `policy.exclusive` expectations (`allowModel`, `modelBudget`) apply under
-the admission lock. Enabling requires matching values, no pending/deferred wakes and only
-an empty slot or same-ID disabled heartbeat. Disabling requires a matching enabled heartbeat
-(ID and session), preserving both values if either changed. Conflicts return `409 activation_policy_conflict`.
+Optional, unstored `policy.exclusive` checks `allowModel` and `modelBudget` under the admission
+lock. Enabling requires matching values, no pending/deferred wakes and zero configurations.
+Disabling requires an enabled heartbeat matching ID and session, preserving both values if
+either changed. On disable, `exclusive.remove: true` removes only an otherwise unchanged
+operator heartbeat. Conflicts return `409 activation_policy_conflict`.
 
 **Configuration:**
 

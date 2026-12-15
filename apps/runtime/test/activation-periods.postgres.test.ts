@@ -17,6 +17,8 @@ const ACTORS = [
   "reshaped",
   "exclusive",
   "shared",
+  "collision",
+  "temporary",
 ];
 const MINUTE = 60_000;
 const HOUR = 3_600_000;
@@ -297,4 +299,46 @@ it("disables an exclusive heartbeat without reversing newer operator limits", as
   await expect(
     activations.configure(address, heartbeat, { ...temporary, exclusive: original }),
   ).rejects.toThrow("activation policy conflict");
+});
+
+it("preserves a disabled operator heartbeat with the probe ID", async () => {
+  const address = at("collision");
+  const original = { allowModel: false, modelBudget: 0 };
+  const saved = { ...config("collision", MINUTE), id: "wave5-mcp", enabled: false };
+  await activations.configure(address, saved, original);
+  const probe = { ...saved, enabled: true, input: "lookup", intervalMs: null, nextWakeAt: null };
+  await expect(
+    activations.configure(address, probe, {
+      allowModel: true,
+      modelBudget: 10,
+      exclusive: original,
+    }),
+  ).rejects.toThrow("activation policy conflict");
+  expect(await activations.inspect(address)).toMatchObject({
+    policy: original,
+    configurations: [saved],
+  });
+});
+
+it("removes only an unchanged temporary heartbeat and permits a fresh setup", async () => {
+  const address = at("temporary");
+  const original = { allowModel: false, modelBudget: 0 };
+  const temporary = { allowModel: true, modelBudget: 10 };
+  const setup = { ...temporary, exclusive: original };
+  const cleanup = { ...original, exclusive: { ...temporary, remove: true } };
+  const heartbeat = config("temporary", null);
+  const disabled = { ...heartbeat, enabled: false };
+  await activations.configure(address, undefined, original);
+  await activations.configure(address, heartbeat, setup);
+  await expect(
+    activations.configure(address, { ...disabled, input: "different" }, cleanup),
+  ).rejects.toThrow("activation policy conflict");
+  expect(await activations.configure(address, disabled, cleanup)).toMatchObject({
+    policy: original,
+    configurations: [],
+  });
+  expect(await activations.configure(address, heartbeat, setup)).toMatchObject({
+    policy: temporary,
+    configurations: [heartbeat],
+  });
 });

@@ -1111,8 +1111,8 @@ three labelled cases built with the native scorer, one of which disagrees with u
 strict public fetch, validated bindings and `https://mcp-staging.clockgrove.dev` exclusively.
 Local fixtures never authorize production loopback.
 
-The probe refuses pending/deferred wakes or any `beacon.master` configuration except a disabled
-`wave5-mcp` heartbeat. Cleanup preserves operator changes to model permission and budget.
+The probe requires no pending/deferred wakes or `beacon.master` configurations, even disabled
+`wave5-mcp`. Cleanup requests heartbeat removal and preserves model permission and budget changes.
 
 [Dispatch](development.md#hosted-qualification) `qualify:wave5:mcp:staging` with staging approval.
 The runner supplies `--out <dir>`. Pass the artifact root to

@@ -142,7 +142,10 @@ export class PostgreSqlActivations {
       const configs = row.configurations as ActivationConfiguration[];
       let { allowModel, modelBudget } = policy;
       const expected = policy.exclusive;
-      if (expected !== undefined && config?.kind !== "heartbeat")
+      if (
+        expected !== undefined &&
+        (config?.kind !== "heartbeat" || (expected.remove && config.enabled))
+      )
         throw new Error("invalid activation configuration");
       if (config !== undefined) {
         const prior = configs.find((c) => c.id === config.id);
@@ -155,7 +158,7 @@ export class PostgreSqlActivations {
             // Inspection pages omit older deferred wakes. Check the entire actor under the admission lock.
             if (
               !matches ||
-              configs.some((c) => c.id !== config.id || c.kind !== "heartbeat" || c.enabled) ||
+              configs.length !== 0 ||
               (
                 await this.client.query(
                   `SELECT 1 FROM clockgrove.actor_activations WHERE ${KEY} AND status IN ('pending','deferred') LIMIT 1`,
@@ -168,7 +171,11 @@ export class PostgreSqlActivations {
             if (
               !prior?.enabled ||
               prior.kind !== "heartbeat" ||
-              prior.sessionId !== config.sessionId
+              prior.sessionId !== config.sessionId ||
+              (expected.remove &&
+                (prior.origin !== undefined ||
+                  JSON.stringify(encodeCanonicalNode(prior)) !==
+                    JSON.stringify(encodeCanonicalNode({ ...config, enabled: true }))))
             )
               throw new Error("activation policy conflict");
             next = { ...prior, enabled: false };
@@ -180,7 +187,8 @@ export class PostgreSqlActivations {
         }
         configs.splice(0, configs.length, ...configs.filter((c) => c.id !== config.id));
         // An operator sees and may disable an actor's own configuration; it stays the actor's.
-        configs.push(prior?.origin === undefined ? next : { ...next, origin: prior.origin });
+        if (!expected?.remove)
+          configs.push(prior?.origin === undefined ? next : { ...next, origin: prior.origin });
         if (configs.length > 64) throw new Error("activation configuration limit reached");
       }
       await this.client.query(
