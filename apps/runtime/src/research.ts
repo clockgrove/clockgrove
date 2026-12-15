@@ -1190,19 +1190,23 @@ export function composeResearch(configuration: ResearchConfiguration) {
                 return true;
               });
             }
+            const readCapture = (runtime: PostgreSqlClient) =>
+              readPreviewWeather(
+                runtime,
+                configuration.artifacts(runtime),
+                fiber,
+                call,
+                authorization(c),
+                c.grants,
+                proposal,
+              );
             const frozen =
               c.timelineKind === "branch" &&
               call.capability === proposal.capability &&
               !(await killed(client, c))
-                ? await readPreviewWeather(
-                    client,
-                    configuration.artifacts(client),
-                    fiber,
-                    call,
-                    authorization(c),
-                    c.grants,
-                    proposal,
-                  )
+                ? configuration.withRuntimeClient
+                  ? await configuration.withRuntimeClient(readCapture)
+                  : await readCapture(client)
                 : undefined;
             if (!frozen)
               return {
