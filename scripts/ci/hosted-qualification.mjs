@@ -186,6 +186,7 @@ async function main([mode, command, directory]) {
   await mkdir(out, { recursive: true });
   env.CLOCKGROVE_CLOUD_ENVIRONMENT = "staging";
   env.CLOCKGROVE_CLOUD_WORLD = path.join(root, WORLD);
+  env.CLOCKGROVE_STAGING_DEPLOY = JSON.stringify(deploy);
   const startedAt = new Date().toISOString();
   const status = await recordCommand(directory, name, ["pnpm", "run", command, "--out", out], {
     timeoutMs: COMMAND_MINUTES * 60_000,
@@ -194,7 +195,8 @@ async function main([mode, command, directory]) {
   let failure = status === 0 ? undefined : `${command} exited ${status}`;
   if (!failure) {
     const after = await liveStagingDeploy(get).catch((error) => ({ url: error.message }));
-    if (after.runId !== deploy.runId) failure = `staging changed during the run: ${after.url}`;
+    if (after.runId !== deploy.runId || after.completedAt !== deploy.completedAt)
+      failure = `staging changed during the run: ${after.url}`;
   }
   const record = hostedRecord({
     command,

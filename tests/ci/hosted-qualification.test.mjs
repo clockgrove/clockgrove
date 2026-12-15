@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, expect, it } from "vitest";
@@ -137,4 +137,12 @@ it("records the run, binds every evidence file and refuses a changed one", async
   await expect(
     readHostedEvidence(directory, { command: "qualify:wave6:staging", candidate: main }),
   ).rejects.toThrow("hosted evidence files differ from their record");
+});
+
+it("dispatches both Wave 5 scripts through the hosted runner", async () => {
+  const { scripts } = JSON.parse(
+    await readFile(new URL("../../package.json", import.meta.url), "utf8"),
+  );
+  for (const command of ["qualify:wave5:start:staging", "qualify:wave5:staging"])
+    expect(hostedCommand(command, scripts)).toBe(command);
 });

@@ -70,6 +70,8 @@
     "qualify:wave2": "node scripts/ci/qualify-wave2.mjs",
     "qualify:wave3": "node scripts/ci/qualify-wave3.mjs",
     "qualify:wave3:load-curves": "node scripts/ci/qualify-wave3-load-curves.mjs",
+    "qualify:wave5:start:staging": "node scripts/ci/qualify-wave5-staging.mjs start",
+    "qualify:wave5:staging": "node scripts/ci/qualify-wave5-staging.mjs finish",
     "qualify:wave5": "node scripts/ci/qualify-wave5.mjs",
     "dev:world": "node scripts/dev-world.mjs",
     "text-client": "node packages/client/bin/clockgrove-text.mjs",
