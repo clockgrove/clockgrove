@@ -105,8 +105,8 @@ Validation recomputes each exit disposition and rejects unsupported claims.
 
 Approve both Qualification runs (issue 1344).
 
-1. `qualify:wave5:start:staging` leaves a native scene pair connected after hibernation. On success with staging unchanged, the runner checkpoints attachment ID and revision in PostgreSQL. Redeploy the same commit.
-2. `qualify:wave5:staging` checks the surviving socket against that checkpoint in a new SpaceDO incarnation and Worker version, then tests a beacon.master conversation. Both rows stay pending without its passing `--hosted-evidence` artifact on that clean commit.
+1. During `qualify:wave5:start:staging`, wait for “Wave 5 ready for redeploy”. Redeploy the same commit while the socket remains open.
+2. After start succeeds, `qualify:wave5:staging` checks its PostgreSQL checkpoint and a beacon.master conversation. Both rows await passing `--hosted-evidence`.
 
 Locally (unset `CLOCKGROVE_CLOUD_ENVIRONMENT`, pass `--out <dir>`), both report `hosted only` and exit 1.
 

@@ -256,7 +256,7 @@ import type {
 import { RuntimeRouteKeyMismatchError } from "./types.js";
 import { type AdmissionAnswer, admitSpend, admittedShadowDecider } from "./usage-admission.js";
 import { shadowActorWake, wakeTriageDecider, wakeTriagePolicy } from "./wake-triage.js";
-import { Wave5Probe } from "./wave5-attachment.js";
+import { qualifyAttachment } from "./wave5-attachment.js";
 import * as workflows from "./workflows.js";
 import {
   assertWorldCommandContext,
@@ -301,7 +301,7 @@ export interface DurableObjectState {
   abort(reason?: string): void;
   acceptWebSocket?(socket: WebSocket, tags?: string[]): void;
   getTags?(socket: WebSocket): string[];
-  getWebSockets?(tag?: string): WebSocket[];
+  getWebSockets?(): WebSocket[];
 }
 
 abstract class OwnerAdapter extends DurableObject<RuntimeEnvironment> {
@@ -654,25 +654,10 @@ export class SpaceDO extends OwnerAdapter {
       }),
     );
   }
-  private readonly wave5 = new Wave5Probe();
-
-  private sceneSockets(fanout = false) {
-    const sockets = this.state.getWebSockets?.() ?? [];
-    if (
-      this.environment.PROVIDER_ENVIRONMENT !== "local" &&
-      this.environment.PROVIDER_ENVIRONMENT !== "staging"
-    )
-      return sockets;
-    return sockets.filter((socket) => {
-      const tags = this.state.getTags?.(socket);
-      return !tags?.includes("wave5:peer") && !(fanout && tags?.includes("wave5:scene"));
-    });
-  }
-
   private async fanoutScene(): Promise<void> {
     // One authority lookup per principal; one PostgreSQL read and encoding per decided audience.
     const reads = sceneReads();
-    const sockets = this.sceneSockets(true);
+    const sockets = this.state.getWebSockets?.() ?? [];
     for (const socket of sockets) {
       try {
         await this.sceneDelivery.publish(socket, reads);
@@ -780,7 +765,7 @@ export class SpaceDO extends OwnerAdapter {
             );
           if (this.state.acceptWebSocket === undefined)
             throw new Error("native hibernation API required");
-          const resident = this.sceneSockets().map(
+          const resident = (this.state.getWebSockets?.() ?? []).map(
             (socket) => decodeSceneConnectionAttachment(socket.deserializeAttachment()).principalId,
           );
           if (
@@ -807,7 +792,10 @@ export class SpaceDO extends OwnerAdapter {
             authentication: claims.authentication,
             ...(claims.talkRefused === undefined ? {} : { talkRefused: true }),
           });
-          this.state.acceptWebSocket(pair[1]);
+          const probeEnabled =
+            this.environment.PROVIDER_ENVIRONMENT === "local" ||
+            this.environment.PROVIDER_ENVIRONMENT === "staging";
+          this.state.acceptWebSocket(pair[1], probeEnabled ? [crypto.randomUUID()] : []);
           this.sceneDelivery.admitted(pair[1], claims.authorityEpoch);
           this.sceneAdmission(known, "admitted");
           const init = {
@@ -835,14 +823,7 @@ export class SpaceDO extends OwnerAdapter {
     if (
       (this.environment.PROVIDER_ENVIRONMENT === "local" ||
         this.environment.PROVIDER_ENVIRONMENT === "staging") &&
-      this.wave5.relay(this.state, socket, message)
-    )
-      return;
-    if (
-      (this.environment.PROVIDER_ENVIRONMENT === "local" ||
-        this.environment.PROVIDER_ENVIRONMENT === "staging") &&
-      typeof message === "string" &&
-      message.startsWith("wave5:")
+      (message === "wave5:save" || message === "wave5:open" || message === "wave5:verify")
     ) {
       try {
         const attachment = decodeSceneConnectionAttachment(socket.deserializeAttachment());
@@ -854,16 +835,20 @@ export class SpaceDO extends OwnerAdapter {
         const { facts } = await this.authorizeScene(attachment);
         if (
           !facts.inspect ||
-          !(await this.wave5.control(
+          !(await qualifyAttachment(
             message,
             socket,
-            this.state,
+            this.state.getTags?.(socket)[0],
             this.instanceId,
             this.environment.PROVIDER_ENVIRONMENT === "local"
               ? "local"
               : this.environment.QUALIFICATION_VERSION?.id,
-            this.environment.PROVIDER_ENVIRONMENT === "local",
-            this.sceneDelivery,
+            () =>
+              this.sceneDelivery.resume(socket, {
+                protocolVersion: 1,
+                type: "resume",
+                lastAppliedRevision: null,
+              }),
           ))
         )
           this.sceneDelivery.disconnect(socket, "unauthorized");
@@ -1763,7 +1748,7 @@ export class SpaceDO extends OwnerAdapter {
     const active = mailbox.active;
     return {
       observedAt: clockNow(),
-      connections: this.sceneSockets().map((socket) => {
+      connections: (this.state.getWebSockets?.() ?? []).map((socket) => {
         const { principalId, acknowledgedRevision, connectionVersion } =
           decodeSceneConnectionAttachment(socket.deserializeAttachment());
         return { principalId, acknowledgedRevision, connectionVersion };

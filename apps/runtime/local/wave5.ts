@@ -3,6 +3,7 @@ import {
   decodeObserverSceneMessage,
   decodeOpaqueId,
   decodeSceneServerControl,
+  encodeSceneConnectionControl,
   SCENE_PROTOCOL,
 } from "@clockgrove/contracts";
 import { sceneSocket, WorldClient } from "../../../packages/client/src/index.js";
@@ -14,44 +15,70 @@ interface Probe {
   token: string;
   phase: "start" | "finish";
   hosted: boolean;
+  waitForRedeploy?: (signal: AbortSignal) => Promise<void>;
   start?: { revision: string; attachmentId: string };
 }
 
 async function recover(probe: Probe, signal: AbortSignal) {
   const scope = decodeBrowserScope(probe.scope);
-  if (probe.phase === "finish" && !probe.start) throw new Error("missing start attachment");
   const socket = await sceneSocket(scope, async () => probe.token, probe.origin, { signal });
   let idle: ReturnType<typeof setTimeout> | undefined;
   try {
     return await new Promise<{ revision: string; attachmentId: string }>((resolve, reject) => {
-      let state: "wave5:open" | "wave5:ack" | "idle" | "wave5:save" | "wave5:verify" =
-        probe.phase === "start" ? "wave5:open" : "wave5:verify";
-      let revision = probe.start ? BigInt(probe.start.revision) : null;
-      let attachmentId = probe.start?.attachmentId;
+      let state: "initial" | "idle" | "wave5:open" | "wave5:save" | "wave5:verify" = "initial";
+      let revision: bigint | null = null;
       let projected = false;
+      let attachmentId: string | undefined;
+      let instance: string | undefined;
+      let worker: string | undefined;
       signal.addEventListener("abort", () => reject(signal.reason), { once: true });
       socket.onclose = socket.onerror = () => reject(new Error("scene socket lost"));
       socket.onopen = () => {
         if (socket.protocol !== SCENE_PROTOCOL) return reject(new Error("scene protocol mismatch"));
-        socket.send(state);
+        socket.send(
+          encodeSceneConnectionControl({
+            protocolVersion: 1,
+            type: "resume",
+            lastAppliedRevision: null,
+          }),
+        );
       };
-      socket.onmessage = ({ data }) => {
+      socket.onmessage = async ({ data }) => {
         try {
           if (state === "idle") throw new Error("scene did not stay idle");
-          const relay = JSON.parse(data);
-          if (relay.type !== "wave5:relay") throw new Error("expected a native probe response");
-          const value = JSON.parse(relay.message);
+          const value = JSON.parse(data);
           if (value.type === "recovery" || value.type === "disconnect") {
             const control = decodeSceneServerControl(value);
             if (control.type === "recovery" && control.reason === "snapshot_required") return;
             throw new Error("unexpected scene recovery");
           }
-          if (value.type === state) {
-            if (!projected || revision === null) throw new Error("missing projection");
-            if (state === "wave5:ack") {
-              if (value.revision !== String(revision)) throw new Error("incorrect native cursor");
+          if (state !== "initial" && value.type === state) {
+            const version =
+              probe.hosted || state === "wave5:open" ? 1 : state === "wave5:save" ? 2 : 3;
+            if (
+              !projected ||
+              revision === null ||
+              value.revision !== String(revision) ||
+              value.connectionVersion !== version ||
+              typeof value.instance !== "string" ||
+              !value.instance ||
+              typeof value.worker !== "string" ||
+              !value.worker
+            )
+              throw new Error(
+                "scene attachment did not resume at the expected version and revision",
+              );
+            projected = false;
+            if (state === "wave5:open") {
+              if (
+                typeof value.attachmentId !== "string" ||
+                !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/u.test(value.attachmentId)
+              )
+                throw new Error("missing scene attachment identity");
+              attachmentId = value.attachmentId;
+              instance = value.instance;
+              worker = value.worker;
               state = "idle";
-              projected = false;
               // Allow 20 quiet seconds for staging eviction. The incarnation check proves it.
               idle = setTimeout(
                 () => {
@@ -62,22 +89,25 @@ async function recover(probe: Probe, signal: AbortSignal) {
               );
               return;
             }
-            const version =
-              probe.hosted || state === "wave5:open" ? 1 : state === "wave5:save" ? 2 : 3;
-            if (value.connectionVersion !== version) throw new Error("incorrect native version");
-            if (state === "wave5:open") {
-              attachmentId = value.attachmentId;
-              state = "wave5:ack";
-              socket.send(`wave5:ack:${revision}`);
+            if (
+              !attachmentId ||
+              value.attachmentId !== attachmentId ||
+              (probe.hosted &&
+                (value.instance === instance ||
+                  (value.worker !== worker) !== (state === "wave5:verify")))
+            )
+              throw new Error("expected the original socket on a restarted owner");
+            if (state === "wave5:save") {
+              instance = value.instance;
+              state = "idle";
+              if (probe.hosted) {
+                if (!probe.waitForRedeploy) throw new Error("missing redeploy monitor");
+                await probe.waitForRedeploy(signal);
+              }
+              state = "wave5:verify";
+              socket.send(state);
               return;
             }
-            if (
-              typeof attachmentId !== "string" ||
-              !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/u.test(attachmentId) ||
-              value.attachmentId !== attachmentId ||
-              value.revision !== String(revision)
-            )
-              throw new Error("native attachment does not match checkpoint");
             return resolve({ revision: String(revision), attachmentId });
           }
           const frame = decodeObserverSceneMessage(value);
@@ -95,7 +125,19 @@ async function recover(probe: Probe, signal: AbortSignal) {
             (frame.type === "patch" && frame.payload.fromRevision !== revision)
           )
             throw new Error("scene did not resume in scope from the acknowledged revision");
-          if (state === "wave5:open") revision = frame.projectionRevision;
+          if (state === "initial") {
+            revision = frame.projectionRevision;
+            socket.send(
+              encodeSceneConnectionControl({
+                protocolVersion: 1,
+                type: "ack",
+                revision,
+                connectionVersion: 1,
+              }),
+            );
+            state = "wave5:open";
+            socket.send(state);
+          }
           projected = true;
         } catch (error) {
           reject(error);
@@ -137,13 +179,15 @@ async function conversation(probe: Probe, signal: AbortSignal) {
 }
 
 export async function probeWave5(probe: Probe) {
-  // Bound the entire network probe, including the idle window and SDK ticket retries.
-  const signal = AbortSignal.timeout(5 * 60_000);
-  const { revision, attachmentId } = await recover(probe, signal);
+  // Leave ten minutes of the hosted runner's 110-minute limit for setup and recording.
+  const minutes = probe.hosted && probe.phase === "start" ? 100 : 5;
+  const signal = AbortSignal.timeout(minutes * 60_000);
+  const proof = probe.phase === "start" ? await recover(probe, signal) : probe.start;
+  if (!proof) throw new Error("missing start attachment");
   if (probe.phase === "finish") await conversation(probe, signal);
   return {
-    revision,
-    attachmentId,
+    revision: proof.revision,
+    attachmentId: proof.attachmentId,
     hibernation: probe.hosted ? "passed" : "hosted only",
     ...(probe.phase === "finish" ? { conversation: "passed" } : {}),
   };

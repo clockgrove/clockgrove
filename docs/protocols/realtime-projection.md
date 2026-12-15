@@ -296,12 +296,10 @@ four-command `OWNER_ACTIVATION_BUDGET` window) and `stalledMs` 30 s.
 - Ledgers, indexes, interest maps, projections and recent patches are memory only.
 
 Local and [staging](../runbooks/development.md#wave-5-on-staging) probes (issue 1344) use text controls.
-The inspector opens a native scene pair with `wave5:open` and acknowledges its projection.
-SpaceDO accepts both ends through the hibernation API. The pair stays connected between jobs.
-After idle, `wave5:save` and, after redeploy, `wave5:verify` resume the same socket without hints.
-A fresh inspector for the same principal and audience renews credentials. The peer relays the
-projection and attachment identity. Staging requires a new incarnation each time, a changed
-Worker version on redeploy and connection version one. Recovery awaits hosted evidence.
+`wave5:open` reports the acknowledged native socket tag and revision. After idle, `wave5:save`
+and, after redeploy, `wave5:verify` resume that socket without hints. Staging requires fresh
+incarnations, connection version one, matching projections and a Worker version change
+only on redeploy. Recovery awaits hosted evidence.
 
 ### Server-decided audiences
 
