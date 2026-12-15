@@ -454,7 +454,7 @@ pnpm qualify:wave7:local
 
 Local qualification runs against the native owner and PostgreSQL. Without hosted evidence, the manifest records staging as pending.
 
-Before dispatch, the staging fixture test owner needs `runtime:world-author` in the fixture’s first space. An operator must grant this permission separately. Qualification and deployment leave grants unchanged.
+On staging only, deployment adds any missing `runtime:world-author` and `private_cognition` grants to the test owner’s active membership in the first space of `worlds/fixture`. Redeploying with both grants present leaves the membership unchanged. Qualification never changes grants.
 
 1. Dispatch Qualification with `hosted=qualify:wave7:start:staging` against the fixture world on staging. Save the unpacked `hosted-evidence` artifact in a start directory.
 2. Redeploy the same main commit to staging to create a new Worker version. Dispatch Qualification with `hosted=qualify:wave7:staging` and unpack its artifact in a separate finish directory.
