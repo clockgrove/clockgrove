@@ -21,8 +21,10 @@ import {
   ConversationRefusedError,
   type ConversationResponder,
   type ConversationStore,
+  type CrisisReferralPolicy,
   catchUpWorkflowReference,
   consolidationStepFor,
+  crisisReferralPolicy,
   decodeCatchUpWorkflowEnvelope,
   decodeIngestionWorkflowEnvelope,
   decodeLifecycleWorkflowEnvelope,
@@ -38,6 +40,7 @@ import {
   type JournalExecuteResult,
   type JournalPostCommitNotifier,
   JournalRevisionConflictError,
+  judgeCrisisReferral,
   type LifecycleWorkflowEnvelope,
   MAX_ACTOR_ACTIVATIONS,
   type ModerationJudgement,
@@ -189,6 +192,12 @@ import {
   scriptedConversationReply,
   type TurnOwnerAnswer,
 } from "./conversations.js";
+import {
+  type CrisisReferralWorldPolicy,
+  judgeCrisisReply,
+  readCrisisReferralWorldPolicy,
+  type TurnCrisisReferral,
+} from "./crisis-referral.js";
 import { UnrecordedGraphProviderRefusal } from "./graph-extraction.js";
 import {
   INSPECT_GRANT,
@@ -1788,6 +1797,13 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
   readonly #talkContexts = new Map<string, TrustedExecutionContext>();
   /** Each member's read of the world's actor-command declaration (issue 359), by world and principal. */
   readonly #actorCommands = new Map<string, Promise<ActorCommandPolicy | undefined>>();
+  /** Each member's read of the world's crisis-referral policy (issue 268), by world and principal. */
+  readonly #crisisReferralWorlds = new Map<
+    string,
+    Promise<CrisisReferralWorldPolicy | undefined>
+  >();
+  /** Set once a bound but invalid `CRISIS_REFERRAL_CONFIG` has been logged. */
+  #crisisReferralConfigWarned = false;
 
   #talkContext(who: { readonly principalId: string; readonly personaId: string }) {
     return this.#talkContexts.get(`${who.principalId}:${who.personaId}`);
@@ -1862,6 +1878,16 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
   }
   protected moderationDecider(
     policy: ModerationShadowPolicy,
+    fiber: TurnFiber,
+  ): ShadowDecider | undefined {
+    return moderationShadowDecider(this.modelBindings(), policy, fiber);
+  }
+  /**
+   * The live crisis-referral judge's decider (issue 268). Not usage-admitted: a spent budget must
+   * never suppress a referral, and the policy's per-call ceiling bounds the cost.
+   */
+  protected crisisReferralDecider(
+    policy: CrisisReferralPolicy,
     fiber: TurnFiber,
   ): ShadowDecider | undefined {
     return moderationShadowDecider(this.modelBindings(), policy, fiber);
@@ -2801,6 +2827,94 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     return read;
   }
 
+  /** The installed pack's crisis-referral policy, cached exactly as `actorCommands` is. */
+  private crisisReferralWorld(
+    context: TrustedExecutionContext,
+    scope: { readonly tenantId: string; readonly worldId: string },
+  ): Promise<CrisisReferralWorldPolicy | undefined> {
+    const key = `${scope.tenantId}:${scope.worldId}:${context.principalId}`;
+    const known = this.#crisisReferralWorlds.get(key);
+    if (known !== undefined) return known;
+    const read = withActorCapabilityClient(this.environment, (client) =>
+      readCrisisReferralWorldPolicy(client, worldAuthorization(context), scope),
+    );
+    this.#crisisReferralWorlds.set(key, read);
+    read.catch(() => this.#crisisReferralWorlds.delete(key));
+    return read;
+  }
+
+  /**
+   * A human turn's live crisis referral (issue 268): undefined without a valid operator
+   * configuration or the world's policy, or for an autonomous wake; throws without the member's
+   * context. Its telemetry is content-free.
+   */
+  private async crisisReferral(
+    participant: ConversationParticipant,
+    fiber: TurnFiber,
+    message: string,
+  ): Promise<TurnCrisisReferral | undefined> {
+    const source = this.environment.CRISIS_REFERRAL_CONFIG;
+    const policy = crisisReferralPolicy(source);
+    if (policy === undefined) {
+      if (source !== undefined && !this.#crisisReferralConfigWarned) {
+        this.#crisisReferralConfigWarned = true;
+        console.warn(JSON.stringify({ event: "crisis-referral-config-invalid" }));
+      }
+      return undefined;
+    }
+    // Only a durable activation makes a turn an autonomous wake: a person may name a message so.
+    if (
+      fiber.messageId.startsWith("activation:") &&
+      (await this.activationWake(participant, fiber))
+    )
+      return undefined;
+    // A recovered turn without the member's context is left open for an attempt that has it.
+    const context = this.#talkContext(participant);
+    if (context === undefined) throw new Error("crisis referral context unavailable");
+    const { tenantId, worldId } = fiber.scope;
+    const world = await this.crisisReferralWorld(context, { tenantId, worldId });
+    if (world === undefined) return undefined;
+    const { sessionId, messageId } = fiber;
+    return {
+      referral: {
+        type: "crisis_referral",
+        protocol: world.version,
+        text: world.text,
+        resource: world.resource,
+      },
+      steering: world.steering,
+      judge: () =>
+        judgeCrisisReferral({
+          sessionId,
+          messageId,
+          message,
+          policy,
+          decider: this.crisisReferralDecider(policy, fiber),
+        }).then((result) => result.outcome),
+      replySafe: (reply) =>
+        judgeCrisisReply({
+          sessionId,
+          messageId,
+          reply,
+          policy,
+          decider: this.crisisReferralDecider(policy, fiber),
+        }),
+      count: (label) => {
+        this.objectState.waitUntil(
+          Promise.resolve().then(() =>
+            analyticsEngineMetrics(this.environment.METRICS).record({
+              name: "crisis_referrals",
+              tenantId,
+              worldId,
+              label,
+              value: 1,
+            }),
+          ),
+        );
+      },
+    };
+  }
+
   /** The actor's grants: the registry's, bounded by the grants of the participating member. */
   private async grants(
     participant: ConversationSessionParticipant,
@@ -3325,15 +3439,11 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     return policyShadowDecider(this.modelBindings(), fiber);
   }
 
-  private async policyResponse(
-    participant: ConversationParticipant,
-    fiber: TurnFiber,
-  ): Promise<{ readonly evaluationId: string; readonly text: string } | undefined> {
-    if (!fiber.messageId.startsWith("activation:")) return undefined;
-    const scope = fiber.scope as RuntimeScope;
+  /** The durable activation that woke this turn and its configuration; undefined for a person's turn. */
+  private async activationWake(participant: ConversationParticipant, fiber: TurnFiber) {
     const inspection = await withActivations(this.environment, (store) =>
       store.inspect({
-        scope: scope as ActivationAddress["scope"],
+        scope: fiber.scope as ActivationAddress["scope"],
         participant,
         actorId: fiber.actorId,
       }),
@@ -3341,10 +3451,22 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     const wake = inspection.activations.find(
       (entry) => entry.messageId === fiber.messageId && entry.sessionId === fiber.sessionId,
     );
-    const configuration = inspection.configurations.find(
-      (entry) => entry.id === wake?.configurationId,
-    );
     if (wake === undefined) return undefined;
+    const configuration = inspection.configurations.find(
+      (entry) => entry.id === wake.configurationId,
+    );
+    return { wake, configuration };
+  }
+
+  private async policyResponse(
+    participant: ConversationParticipant,
+    fiber: TurnFiber,
+  ): Promise<{ readonly evaluationId: string; readonly text: string } | undefined> {
+    if (!fiber.messageId.startsWith("activation:")) return undefined;
+    const scope = fiber.scope as RuntimeScope;
+    const found = await this.activationWake(participant, fiber);
+    if (found === undefined) return undefined;
+    const { configuration } = found;
     const policyEnabled =
       configuration?.enabled === true && configuration.compiledRoutine === "policy";
     if (!policyEnabled && fiber.attempt === 1) return undefined;
@@ -3638,6 +3760,8 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
       checkpointed: (fiber, phase) => this.turnCheckpointed(fiber, phase),
       afterReply: (participant, fiber, reply, prompt) =>
         this.judgeActorReply(participant, fiber, reply, prompt),
+      crisisReferral: (participant, fiber, message) =>
+        this.crisisReferral(participant, fiber, message),
       providerBlocked: async (participant, fiber) => {
         const { alias, aliases } = actorModelConfiguration(this.environment.WORLD_MODEL_CONFIG);
         const policyVersion = aliases.find((item) => item.alias === alias)?.policyVersion ?? null;

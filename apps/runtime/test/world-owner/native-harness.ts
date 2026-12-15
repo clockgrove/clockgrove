@@ -982,6 +982,8 @@ export async function withNativeWorldOwner(
             "NATIVE_BELIEF_CHECK_SHADOW_SCRIPT",
             "CONVERSATION_MESSAGE_LIMIT",
             "ACTIVATION_EVENT_PAGE",
+            "CRISIS_REFERRAL_CONFIG",
+            "NATIVE_CRISIS_REFERRAL_SCRIPT",
           ].flatMap((key) => (process.env[key] === undefined ? [] : [[key, process.env[key]]])),
         ),
         ...(process.env.WAKE_TRIAGE_CONFIG === undefined

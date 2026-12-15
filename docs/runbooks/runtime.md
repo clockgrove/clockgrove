@@ -1071,15 +1071,18 @@ pnpm shadow:decision --pack worlds/fixture/reference --alias /absolute/path/shad
 From an external world repository, run `node ../clockgrove/scripts/decision-shadow.mjs` with the same
 flags.
 
-| Flag | Meaning |
-| --- | --- |
-| `--span-ms` | required; simulation ms from genesis (the example is one day) |
-| `--spend-microusd` | required; shared cap for reference cases (run first) and world observations. Each call reserves its ceiling permanently; past the cap, decisions record `over-budget` (`shared-budget`). Zero is valid. |
-| `--margin <gap>` | sample decisions whose top-two utility gap is at most this. Without it, the pack's decision points, else every decision with two or more candidates. `sampling` names the rule. |
-| `--cohort-margin <gap>` | classify within/outside margin by this instead of the pack's `policy.utility.ambiguity` (version 2: `maxMarginBp`). `cohortMargin.source` is `pack`, `operator` or `none`. |
-| `--models-off` | no provider calls, no accuracy |
-| `--reference-pack` | a compatible fixture copy for the reference cases |
-| `--confidence-threshold` | the operator point's cut; default 5500, [calibrated](../protocols/shadow-calibration.md#re-run) |
+- `--span-ms` (required): simulation ms from genesis (the example is one day).
+- `--spend-microusd` (required): shared cap for reference cases (run first) and world observations.
+  Each call reserves its ceiling permanently; past the cap, decisions record `over-budget`
+  (`shared-budget`). Zero is valid.
+- `--margin <gap>`: sample decisions whose top-two utility gap is at most this; else the pack's
+  decision points, else every decision with two or more candidates. `sampling` names the rule.
+- `--cohort-margin <gap>`: classify within/outside margin by this, not the pack's
+  `policy.utility.ambiguity` (version 2: `maxMarginBp`); `cohortMargin.source` is `pack`, `operator`
+  or `none`.
+- `--models-off`: no provider calls, no accuracy. `--reference-pack`: a compatible fixture copy for
+  the reference cases. `--confidence-threshold`: the operator point's cut, default 5500
+  ([calibrated](../protocols/shadow-calibration.md#re-run)).
 
 Alias options follow `decisionAlias`. The model
 sees features with units and ranges, never scores or ranking. Skipped decisions are counted in
@@ -1140,9 +1143,9 @@ replies stay scripted. Without a key it records `measurement: "model-unavailable
 body. It needs the world-command grant, the `conversation` category and session participation,
 covering only that principal's messages.
 
-- `models` gives labelled accuracy and cohorts per policy; `modelAgreement` compares pairs.
-  Agreement is not correctness. Null cost is unknown.
-- False positives and negatives are defined in the [contract](../protocols/decision-shadow.md#reports).
+`models` gives labelled accuracy and cohorts per policy; `modelAgreement` compares pairs, which is not
+correctness. Null cost is unknown. False positives and negatives follow the
+[contract](../protocols/decision-shadow.md#reports).
 
 Record candidates on issue 76.
 
@@ -1172,6 +1175,27 @@ Each judgement is one `console.log` line, `{"event":"actor-reply-shadow", ...}`,
 [structured log](#structured-logs) record and has its own `schemaVersion` 1. Failures log
 `actor-reply-shadow-failed` and `actor-reply-shadow-config-invalid`.
 
+### Crisis referral
+
+The one live judgement ([contract](../protocols/decision-shadow.md#live-crisis-referral)). Bind
+`CRISIS_REFERRAL_CONFIG` beside the key:
+
+```json
+{
+  "modelAlias": "operator.crisis-referral",
+  "model": "<operator-selected-decision-model>",
+  "priceUsdPerMTok": { "input": 0.1, "output": 0.4 },
+  "maxOutputTokens": 64
+}
+```
+
+These four are required (the verified price); defaults: `crisis-referral@1`, threshold 6500,
+`maxCostMicrousd` 1000, `deadlineMs` 1500 (at most 5000). The pack needs a
+`clockgrove.crisis-referral-policy`. The [evaluation](#moderation-category-evaluation)'s
+`crisisReferral` gives false-trigger and miss rates, per-cohort trigger rates, latency against the
+deadline and cost per turn against the ceiling; `--live` needs `crisisPriceUsdPerMTok` and
+`crisisMaxOutputTokens` per model.
+
 ### Moderation telemetry
 
 Every inbound and reply judgement goes to one OTLP backend as contentless telemetry
@@ -1184,15 +1208,13 @@ pnpm exec wrangler secret put TELEMETRY_OTLP_TOKEN --config infra/wrangler/<envi
 pnpm exec wrangler secret put TELEMETRY_PSEUDONYM_KEY --config infra/wrangler/<environment>.json
 ```
 
-- Unawaited, OTLP/HTTP JSON goes to `<endpoint>/v1/logs`,
-  `/v1/metrics` and `/v1/traces`, with the token as bearer when bound. 10 s timeout, no retry;
-  failures and redirects dropped.
-- Per judgement: a log record, counter points and a span, with a per-world principal pseudonym
-  when the key is bound.
-- The counters also reach `METRICS` per tenant and world. A world's block rate is its
-  `moderation_judgements` `inbound_block` points over all `inbound_*` points; its injection rate is
-  `moderation_injections` `detected` over all its points. `*_unanswered` counts low-confidence,
-  `cant_tell`, failed and skipped judgements.
+Unawaited OTLP/HTTP JSON goes to `<endpoint>/v1/logs`, `/v1/metrics` and `/v1/traces`, the token
+as bearer when bound; 10 s timeout, no retry, failures and redirects dropped. Each judgement gives a
+log record, counter points and a span, with a per-world principal pseudonym when the key is bound.
+The counters also reach `METRICS` per tenant and world. A world's block rate is its
+`moderation_judgements` `inbound_block` points over all `inbound_*` points; its injection rate is
+`moderation_injections` `detected` over all its points. `*_unanswered` counts low-confidence,
+`cant_tell`, failed and skipped judgements.
 
 ### Moderation category evaluation
 
@@ -1245,11 +1267,13 @@ node scripts/runtime-chat.mjs read --url https://runtime.example.test \
 A world reproduces as long as it runs. Limits are pack behavior-policy settings,
 all fail-closed:
 
-| Setting | Default | Range | Limits |
-| --- | --- | --- | --- |
-| `policy.lifecycle.reproduction.maxPopulation` (per kind, `schemaVersion: 2`) | declared by the pack | 1 to 128 | living and gestating actors of a kind; a conception past it is excluded `population-cap` |
-| entity budget (engine bound) | 128 | fixed | the living, other objects and the dead still named; a conception needing more is excluded `population-cap` |
-| lifecycle lineage (engine bound) | 1,024 dead | fixed | dead kept for Why and family links; past it the earliest dead no living actor names leave the state; the journal keeps their events |
+- `policy.lifecycle.reproduction.maxPopulation` (per kind, `schemaVersion: 2`; declared by the pack,
+  1 to 128) limits living and gestating actors of a kind; a conception past it is excluded
+  `population-cap`.
+- The entity budget (fixed engine bound, 128) covers the living, other objects and the dead still
+  named; a conception needing more is excluded `population-cap`.
+- Lifecycle lineage (fixed engine bound, 1,024 dead) keeps the dead for Why and family links; past
+  it the earliest dead no living actor names leave the state; the journal keeps their events.
 
 A birth that finds the record or entity budget full first moves the dead from `state.entities`,
 wellbeing and counted lifecycle entries into `state.lifecycle.lineage`
@@ -1261,14 +1285,19 @@ event.
 Remote MCP installation runs through `POST /v1/runtime/mcp/<action>`. It needs `runtime:mcp-install`
 and `operator_evidence`; world owners hold the grant by default.
 
-| Action | Does |
-| --- | --- |
-| `list` | lists installations |
-| `connect`, `connect-static`, `oauth-begin`, `oauth-callback` | connects an HTTPS endpoint anonymously, with a static token, or by OAuth (a registered public client). Credentials stay in the isolated provider, never the journal. |
-| `review` | reviews a tool's exact pin and effect class. All remote text is untrusted. Tools start disabled at `external-write`; resources and prompts stay disabled. |
-| `bind` | binds tools to an actor, narrowing input fields, destinations, calls per turn, effect class, microdollar budget and expiry. Empty lists allow none. `enabled: false` revokes a binding and keeps its audit. |
-| `refresh` | rediscovers. A changed tool is drifted and disabled until re-reviewed. A failed credential refresh disables the installation. |
-| `revoke` | removes all remote admission. Revocation is canonical before remote credential cleanup; uncertain cleanup never restores enablement. |
+- `list` lists installations.
+- `connect`, `connect-static`, `oauth-begin` and `oauth-callback` connect an HTTPS endpoint
+  anonymously, with a static token, or by OAuth (a registered public client). Credentials stay in the
+  isolated provider, never the journal.
+- `review` reviews a tool's exact pin and effect class. All remote text is untrusted. Tools start
+  disabled at `external-write`; resources and prompts stay disabled.
+- `bind` binds tools to an actor, narrowing input fields, destinations, calls per turn, effect class,
+  microdollar budget and expiry. Empty lists allow none. `enabled: false` revokes a binding and keeps
+  its audit.
+- `refresh` rediscovers. A changed tool is drifted and disabled until re-reviewed. A failed
+  credential refresh disables the installation.
+- `revoke` removes all remote admission. Revocation is canonical before remote credential cleanup;
+  uncertain cleanup never restores enablement.
 
 Actor admission reloads canonical state before each proposal. Remote execution needs the separate
 governed research composition.

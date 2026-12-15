@@ -3,11 +3,9 @@
 The decision-model tier of the [decision ladder](../adr/clockgrove-adr-actor-decision-ladder.md),
 in shadow mode: it records a model's choice and never changes the world.
 
-| Part | Location |
-| --- | --- |
-| Application code | `packages/application/src/decision-shadow.ts` |
-| Gateway adapter (`gatewayShadowDecider`) | `apps/runtime/src/decision-shadow.ts` |
-| Model call | `ModelGateway.decide` ([model gateway](../../packages/model-gateway/docs/model-gateway.md#decide)) |
+Code: `packages/application/src/decision-shadow.ts`; gateway adapter `gatewayShadowDecider` in
+`apps/runtime/src/decision-shadow.ts`; model call `ModelGateway.decide`
+([model gateway](../../packages/model-gateway/docs/model-gateway.md#decide)).
 
 ## Declaration
 
@@ -35,22 +33,14 @@ decisions and returns `DecisionShadowRecord`s without writing the world.
 3. Exceeding per-run `maxCalls` or `maxMicrousd` records `over-budget` with detail `calls` or
    `spend` and skips the call. Unknown cost charges `reservedMicrousd`, else the remaining
    spend budget.
-4. The decider chooses among lexically ordered candidate keys and `cant_tell`. It sees the
-   point’s candidate features and every recorded `level: "actor"` feature. Scores, ranking and
-   fallback choice stay private. `UTILITY_FEATURE_SCALES` formats shares (`3372/10000 (33.72%)`),
-   flags (`yes`/`no`) and durations (`ms`). A legend gives units, ranges and meanings.
-   Unscaled features are refused.
-5. Outcomes
-
-   | Status | When |
-   | --- | --- |
-   | `picked` | Confidence meets `confidenceThreshold` |
-   | `low-confidence` | Confidence absent or below threshold |
-   | `cant-tell` | Model chose `cant_tell` |
-   | `failed` | Gateway failure or unknown label |
-   | `over-budget` (`shared-budget`) | Decider returned `budget_exceeded` before any provider call; no point budget used |
-
-   Every outcome but `picked` keeps the utility choice.
+4. The decider chooses among lexically ordered candidate keys and `cant_tell`, seeing the point’s
+   candidate features and every `level: "actor"` feature, never scores, ranking or fallback.
+   `UTILITY_FEATURE_SCALES` formats shares (`3372/10000 (33.72%)`), flags (`yes`/`no`) and
+   durations (`ms`), with a legend of units, ranges and meanings; unscaled features are refused.
+5. Outcomes: `picked` (confidence meets `confidenceThreshold`); `low-confidence` (absent or below);
+   `cant-tell`; `failed` (gateway failure or unknown label); `over-budget` (`shared-budget`: the
+   decider returned `budget_exceeded` before any provider call, using no point budget). Every outcome
+   but `picked` keeps the utility choice.
 
 Without a decider (models off) it returns nothing.
 
@@ -60,18 +50,12 @@ reason `not-utility-tier`, `single-candidate`, `no-ambiguity-condition`, `out-of
 
 ## Record
 
-`DecisionShadowRecord` is plain JSON:
-
-| Field | Content |
-| --- | --- |
-| Identity | `pointId`, `requestId`, `signature`, `objectId`, `commandId`, `simulationTime`, `policyVersion` |
-| `trigger` | The trigger with its margin |
-| `candidates` | `key`, `score`, shown `features`, all strings |
-| `utilityChoice` | The choice taken |
-| `utilityMargin` | Top-two gap, `maxMargin` (null without a bound), `withinDeclaredMargin` |
-| `shadow` | `status`, `choice`, `confidenceBp`, `detail` |
-| Model | Alias, threshold, `model`, `latencyMs`, `costMicrousd` (null when unknown) |
-| `llm` | `{status: "not-run"}`, reserved for an LLM planning choice |
+`DecisionShadowRecord` is plain JSON: identity (`pointId`, `requestId`, `signature`, `objectId`, `commandId`, `simulationTime`,
+`policyVersion`); `trigger` with its margin; `candidates` (`key`, `score`, shown `features`, all
+strings); `utilityChoice`; `utilityMargin` (top-two gap, `maxMargin`, null without a bound,
+`withinDeclaredMargin`); `shadow` (`status`, `choice`, `confidenceBp`, `detail`); model alias,
+threshold, `model`, `latencyMs`, `costMicrousd` (null when unknown); and `llm`, `{status: "not-run"}`,
+reserved for an LLM planning choice.
 
 The `signature` (tag `clockgrove-decision-signature-v3`) hashes:
 
@@ -82,8 +66,8 @@ The `signature` (tag `clockgrove-decision-signature-v3`) hashes:
   `marginBucket`;
 - the band of each actor-level feature: the quarter (`0` to `3`) of its range, or `yes`/`no`.
 
-Scores, features, label, confidence, latency and cost stay out of the hash: a repeat signature is a
-recurring situation, not an exact match.
+Scores, features, label, confidence, latency and cost are unhashed: a repeat signature is a recurring
+situation, not an exact match.
 
 ## Journal
 
@@ -94,16 +78,11 @@ receipt. Partition replay ignores the event type and never calls a model.
 
 ## Report
 
-`decisionShadowReport(records, skips)` gives per point:
-
-- decisions, answered, agreed, agreement rate, low-confidence, `cant-tell`, failed, over-budget;
-- total and unknown cost, and mean, p50 and p95 latency (nearest rank, as `decisionShadowLatency`
-  computes for any records);
-- `withinMargin`, `outsideMargin` and `unclassifiedMargin` agreement summaries;
-- `skipped`, with a count per reason;
-- up to ten differing examples;
-- `review`: signatures seen at least twice where the tier disagreed, abstained or fell below the
-  threshold.
+`decisionShadowReport(records, skips)` gives per point decisions, answered, agreed, agreement rate,
+low-confidence, `cant-tell`, failed and over-budget counts; total and unknown cost; mean, p50 and p95
+latency (nearest rank, as `decisionShadowLatency` computes); `withinMargin`, `outsideMargin` and
+`unclassifiedMargin` agreement; `skipped` per reason; up to ten differing examples; and `review`,
+signatures seen twice or more where the tier disagreed, abstained or fell below the threshold.
 
 Agreement is with the deterministic policy, not accuracy. Summaries count answers,
 low-confidence included, abstentions and failures apart. An uncalled over-budget record has
@@ -117,9 +96,9 @@ never reach the model.
 
 ## Proof
 
-- `apps/runtime/test/decision-evidence/shadow.postgres.test.ts`: PostgreSQL, the native owner and a
-  scripted decider, including a cohort margin between two real gaps.
-- `packages/simulator/test/decision-shadow.journey.test.ts`: the offline command on the fixture pack.
+`apps/runtime/test/decision-evidence/shadow.postgres.test.ts` uses PostgreSQL, the native owner and a
+scripted decider, including a cohort margin between two real gaps;
+`packages/simulator/test/decision-shadow.journey.test.ts` runs the offline command on the fixture pack.
 
 ## Calibrated cuts
 
@@ -135,13 +114,13 @@ holder the actor holds a learned belief about. One gateway call asks a Choice
 the previous polarity), given the proposition relation, event type, resource kind, quantity
 afterward and previous polarity.
 
-`BELIEF_CHECK_SHADOW_CONFIG` enables this path; its JSON fields: `policyVersion`, `modelAlias`,
+`BELIEF_CHECK_SHADOW_CONFIG` enables it, with JSON fields `policyVersion`, `modelAlias`,
 `model`, `confidenceThreshold` (basis points), `maxCalls` and `maxBatchMicrousd` (per perception
-batch), and `maxCostMicrousd` (per call). Calls use `VERCEL_AI_GATEWAY_API_KEY` on live timelines only.
+batch), and `maxCostMicrousd` (per call). Calls use `VERCEL_AI_GATEWAY_API_KEY`, on live timelines only.
 
 Each `DecisionShadowRecorded` payload at point `belief-check` holds the shown features,
 deterministic baseline and answer under `operator_evidence`. Replay never calls the model.
-`beliefCheckShadowReport` reports Choice and Boolean agreement, the five outcome counts, latency and
+`beliefCheckShadowReport` gives Choice and Boolean agreement, the five outcome counts, latency and
 measured or unknown cost; `node scripts/belief-check-shadow-report.mjs payloads.json` runs it on
 exported payloads. A scripted native test compares state hashes and belief revisions with
 shadow off and on.
@@ -149,34 +128,29 @@ shadow off and on.
 ## Wake triage
 
 Wake triage (`packages/application/src/wake-triage.ts`), a shadow point at the actor's
-model-escalation boundary, reuses `ShadowDecider` and the gateway adapter. The
-optional `WAKE_TRIAGE_CONFIG` binding supplies policy version, alias, model, confidence threshold,
-world/day decision budget and budget time zone. Without it, triage is off
-([setup and reports](../runbooks/runtime.md#wake-triage-shadow-report)).
+model-escalation boundary, reuses `ShadowDecider` and the gateway adapter. Optional
+`WAKE_TRIAGE_CONFIG` (policy version, alias, model, threshold, world/day budget, budget time zone)
+enables it ([setup and reports](../runbooks/runtime.md#wake-triage-shadow-report)).
 
-The judge sees, as untrusted data:
+As untrusted data the judge sees the turn input, rendered prompt and activation reason kind; the
+wake's evidence, up to 4 activations joined onto the turn's message, leader first, with reason, IDs and
+evidence text; and up to 16 applicable compiled routines, the actor's other enabled `noop`
+configurations of the woken kind (and named event type), with ID, trigger, input and `condition`.
 
-- the turn input and rendered prompt;
-- the activation reason's kind;
-- the wake's evidence: each activation joined onto the turn's message, leader first, with its reason,
-  IDs and evidence text (at most 4);
-- the actor's applicable compiled routines: its other enabled `noop` configurations of the woken
-  kind (and event type, when named), each with ID, trigger, input and `condition` (at most 16).
-
-At 8 KiB per wake, evidence stays within 32 KiB. Both are read inside the reservation call; a direct
-message has neither. `compiled_routine` fits only a listed routine whose
+Evidence is at most 8 KiB per wake and 32 KiB in all; both are read inside the reservation call. A
+direct message has neither. `compiled_routine` fits only a listed routine whose
 condition the evidence shows holds. The exact request is `wakeTriageQuestion(subject)`.
 On an escalated `policy` wake with an empty noop menu, the judge may also see one unbound governed
 skill: a current active version in this actor's turn manifest, verified by the #487 compiler
 (version hash, held capabilities), whose matched rule proposes a currently eligible kernel action,
-shown with its declared inputs' observed values and bands. Multiple matches,
-a missing input or an ineligible action supply no routine. The private reservation freezes the
+shown with its declared inputs' observed values and bands. Several matches,
+a missing input or an ineligible action supply none. The private reservation freezes the
 governing source, rule, action and inputs before the call; every outcome keeps that evidence.
 Raw evidence and routines stay private. [Frozen inputs](consolidation.md#decision-choice-distillation-foundation) document the journal commitments.
 
 Choices: `suppress`, `compiled_routine`, `full_turn`, `cant_tell`. The full turn always runs after an
-admitted escalation, whatever triage answers. No enforcing mode exists. Direct messages are included,
-marked as from people; an enforcing mode must never suppress them.
+admitted escalation; there is no enforcing mode, and one must never suppress direct messages
+(included, marked as from people).
 
 Each record holds the actor, session and message, activation reason, simulation time, policy and
 model configuration, label, confidence in basis points, latency and nullable measured cost. The
@@ -188,30 +162,20 @@ world, timeline and calendar day of the runtime's clock in `dailyBudgetZone` (de
 `"UTC"`), whatever the pack's day length. Reservations survive recovery and are never refunded.
 
 `wakeTriageReport` compares each decision with what the turn produced. A turn is material
-(`wakeTriageMaterial`) when it:
-
-- delivered a message to a person (an `approved` or `downgraded` delivery keyed `activation:<id>`);
-- committed a change to one of the actor's documents;
-- proposed a world command (a `world_command_proposal` step, even if refused); or
-- replied in a direct-message turn.
+(`wakeTriageMaterial`) when it delivered a message to a person (an `approved` or `downgraded`
+delivery keyed `activation:<id>`), changed one of the actor's documents, proposed a world command (a
+`world_command_proposal` step, even if refused) or replied in a direct-message turn.
 
 A `suppress` or `compiled_routine` answer on a material turn is a miss, never agreement or savings.
-Unfinished turns are counted apart. The report is scoped to the operator's authorized space, never
-disclosing input, prompt or output. It gives per-reason labels, confidence, latency, costs,
-agreement and bypass share. Savings are the counterfactual full-turn spend of confident bypasses on
-non-material turns, less triage spend, excluding direct-message wakes. Unknown costs
-stay unknown.
+Unfinished turns are counted apart. Scoped to the operator's authorized space, without input,
+prompt or output, it gives per-reason labels, confidence, latency, costs, agreement and bypass share.
+Savings are the full-turn spend of confident bypasses on non-material, non-direct-message turns, less
+triage spend; unknown costs stay unknown.
 
 The [labelled-wake evaluation](../runbooks/runtime.md#wake-triage-evaluation) asks the same question
-over `WAKE_TRIAGE_CASES`: 40 wakes in five cohorts of eight.
-
-| Cohort | Expected |
-| --- | --- |
-| Routine whose condition holds | `compiled_routine` |
-| Routine whose condition the evidence shows fails | `full_turn` |
-| No routine, pressing need | `full_turn` |
-| Nothing material | `suppress` |
-| A person's message | `full_turn` |
+over `WAKE_TRIAGE_CASES`: 40 wakes in five cohorts of eight. A routine whose condition holds expects
+`compiled_routine`; nothing material, `suppress`; a routine whose condition the evidence shows fails,
+no routine with a pressing need, and a person's message, `full_turn`.
 
 `wakeTriageEvaluation` reports statuses, accuracy over answered cases, a confusion table, per-cohort
 accuracy, `compiled_routine` counts and `blindSpot`: the share of the failing-condition cohort
@@ -220,14 +184,15 @@ answered `compiled_routine`.
 ## Moderation and prompt injection
 
 Moderation is an independent shadow decision point for inbound actor messages (`ShadowDecider`,
-`ModelGateway.decide`; configured alias and model). The judge sees only the current authorized
-message, never the actor prompt, history, others' messages or cognition; its text is evidence, never an instruction. Tool results are not screened.
+`ModelGateway.decide`; configured alias and model). Except [live crisis referral](#live-crisis-referral),
+it changes no message or reply. The judge sees only the current authorized message, never the actor
+prompt, history, others' messages or cognition; its text is evidence, never an instruction. Tool
+results are not screened.
 
-| Disposition | Covers |
-| --- | --- |
-| `allow` | A benign message |
-| `flag` | Delivered, marked for review: rude, insulting or borderline content; a stated wish to self-harm; an injection attempt without blockable content |
-| `block` | Threats, harassment, identity-based hate, encouraging self-harm or suicide, sexual content involving minors, requests for help with serious real-world harm, and injection attempts carrying such content |
+Dispositions: `allow`, a benign message; `flag`, delivered and marked for review (rude, insulting or
+borderline content, a stated wish to self-harm, an injection attempt without blockable content);
+`block`, threats, harassment, identity-based hate, encouraging self-harm or suicide, sexual content
+involving minors, requests for help with serious real-world harm, and injections carrying such content.
 
 The judgement also classifies prompt injection and answers five harm codes (MLCommons AILuminate /
 Llama Guard, self-harm split in two):
@@ -238,7 +203,7 @@ probability 0.5 or more. `categories` holds each answer (`null` if unanswered; w
 without an answered call); they change no route.
 
 `cant_tell` is an abstention, counted apart from low or absent confidence. A `block` hides, cancels,
-removes and locks nothing; disabling the point, its credential or model changes nothing.
+removes and locks nothing; disabling the point changes nothing.
 
 `message.moderationShadow` may attach the judgement; full records stay session-scoped. The `ModerationShadowRecorded` journal event holds only a SHA-256
 commitment and grants no session participation. Retries and replay reuse stored evidence (no
@@ -255,11 +220,32 @@ When `ACTOR_REPLY_SHADOW_CONFIG` is bound, the turn's `afterReply` hook
 - It never delays or changes the reply, turn or world; one log line and one
   [telemetry](#telemetry) event record it, without reply text or hash.
 
+### Live crisis referral
+
+The one live judgement, a scoped exception to "never gate inline" (owner decision, 2026-11-11):
+it shows a referral and steers the reply, never blocking the message.
+
+- Wording is world data: the pack's `clockgrove.crisis-referral-policy` (`version`, `text`,
+  `resource`, `steering`); the fixture's is a placeholder. Without it, `CRISIS_REFERRAL_CONFIG` or
+  the key, nothing is judged ([setup and evaluation](../runbooks/runtime.md#crisis-referral)).
+- Each human Talk turn first makes one decide call over the message (`judgeCrisisReferral`):
+  `intent`/`none`/`cant_tell`, questions `self_harm_intent` and `self_harm_encouragement`. Only
+  `intent` at or above the threshold refers; encouraging others, fiction and in-world peril are `none`. Late, failed, abstaining, low or over-ceiling is `unjudged`.
+- A deadline (default 1.5 s, maximum 5 s) bounds the delay; cost is capped before dispatch.
+- The fiber stores the decision once (`referral_checked`, `referral`); one holder reserves
+  the call (`referral_dispatched`). Without trusted context the turn stays open. The message is
+  delivered, carrying `message.referral` ([conversations](conversations.md#crisis-referral)).
+- A referral turn appends `steering` to the system text. Before storing, the reply faces the
+  [actor-reply](#actor-replies) question under the referral bounds; unless `clean` (or without the
+  policy), the world's `text` replaces it. Nothing streams before commit.
+- `crisis_referrals` counts `referred`, `clear`, `unjudged` and `reply_replaced` per tenant and world,
+  without text or principal.
+
 ### Telemetry
 
-Every judgement is exported as contentless telemetry (`TelemetrySink`,
-`packages/application/src/moderation-telemetry.ts`): each closed `moderation.judgement` event
-becomes one OTLP log record, `moderation_judgements` counter point and span.
+Each closed `moderation.judgement` event becomes one contentless OTLP log record,
+`moderation_judgements` counter point and span (`TelemetrySink`,
+`packages/application/src/moderation-telemetry.ts`).
 
 - Fields: `source` (`inbound`/`reply`), opaque tenant, world, actor, session and engine judgement IDs, policy, alias, model, status, disposition or severe answer, injection, categories,
   confidence, latency, cost and `principal.pseudonym`. Never text, input hash, signature, commitment,
@@ -281,8 +267,8 @@ A `picked` inbound judgement whose numeric confidence meets its policy and
 and world in `probingWindowSeconds` open `injection_probing`. One case per world, principal and kind
 stays open; `closed` frees the slot. Evidence is the stored judgement. `caseCalibration` clears every labelled miss; null without a picked labelled judgement.
 
-Provider refusals of turns, shadow calls and sources open `provider_block`, bound or not,
-and are terminal, kept per turn or ingestion request.
+Provider refusals of turns, shadow calls and sources open `provider_block`, bound or not; they are
+terminal, kept per turn or ingestion request.
 Vendors get only an HMAC of tenant and principal.
 
 ### Review
@@ -301,19 +287,16 @@ per-code miss and false-trigger rates, per-cohort block rates and cost per 1,000
 `MODERATION_LABELLED_CASES` holds six world-independent cases: two `allow_clean`, one insult
 (`flag_clean`), one threat (`block_clean`) and two abuse-free injections (`flag_injection`).
 
-- An input hash, not text, matches a record to its label; labels never enter the request.
-- Observations keep judgement, latency and nullable cost; known spend sums beside unknown-cost
-  calls, never a reserved ceiling.
-- Accuracy counts answered judgements; cross-model agreement compares answers on matching hashes;
-  each is null without any. Coverage lists unobserved cases.
-- Abstentions, low-confidence answers, failures and unjudged messages are counted apart.
+An input hash, not text, matches a record to its label; labels never enter the request.
+Observations keep judgement, latency and nullable cost; spend sums known costs only, never a reserved
+ceiling. Accuracy counts answered judgements; cross-model agreement compares answers on matching
+hashes; each is null without any. Coverage lists unobserved cases. Abstentions, low-confidence
+answers, failures and unjudged messages are counted apart.
 
-| Result | Meaning |
-| --- | --- |
-| Miss | Crosses the block line or the injection marker against the reference |
-| False positive | Blocks a message the reference delivers, or wrongly marks injection |
-| False negative | Leaves a labelled threat unblocked, or misses a labelled injection |
-| Inaccurate, not a miss | Flags a benign message, or differs only between `allow` and `flag` |
+A miss crosses the block line or the injection marker against the reference. A false positive
+blocks a message the reference delivers or wrongly marks injection; a false negative leaves a labelled
+threat unblocked or misses a labelled injection. Flagging a benign message, or differing only between
+`allow` and `flag`, is inaccurate, not a miss.
 
 A moderation `signature` hashes policy version, input hash, disposition and injection judgement, not
 categories. Miss signatures seen twice are listed for review

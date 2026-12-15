@@ -1313,6 +1313,19 @@ export class PostgreSqlConversationStore implements ConversationStore {
     });
   }
 
+  async reserveTurnReferral(participant: ConversationParticipant, fiber: TurnFiber) {
+    await this.stored(participant, fiber.scope, fiber.sessionId);
+    return this.transaction(participant, async () => {
+      const { rows } = await this.client.query(
+        `UPDATE clockgrove.conversation_turn_fibers SET referral_dispatched=true
+          WHERE ${FIBER_KEY} AND lease_epoch=$4 AND phase=$5 AND NOT referral_dispatched
+            AND NOT referral_checked RETURNING 1`,
+        [...fiberKey(fiber), fiber.leaseEpoch, fiber.phase],
+      );
+      return rows.length === 1;
+    });
+  }
+
   async readTurnReferral(
     participant: ConversationParticipant,
     fiber: TurnFiber,

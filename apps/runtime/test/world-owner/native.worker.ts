@@ -2,6 +2,7 @@ import type {
   ActorReplyShadowRecord,
   ConversationParticipant,
   ConversationResponder,
+  CrisisReferralPolicy,
   EventlessContinuationCommit,
   IngestionPorts,
   JournalExecuteResult,
@@ -497,10 +498,16 @@ export class ActorAgentDO extends ProductionActorAgentDO {
   private readonly moderationScript: string | undefined;
   private readonly moderationScriptedTurns: boolean;
   private readonly triageTurnCost: number | undefined;
+  private readonly crisisScript: string | undefined;
   constructor(...args: ConstructorParameters<typeof ProductionActorAgentDO>) {
     // Before `super`: the production constructor reads the clock (`startedAt`, issue 625).
     bootClock(args[1]);
+    const crisisScript = (args[1] as { NATIVE_CRISIS_REFERRAL_SCRIPT?: string })
+      .NATIVE_CRISIS_REFERRAL_SCRIPT;
+    // A crisis-referral run records the owner's metric points for `/snapshots/metrics`.
+    if (crisisScript !== undefined) args[1] = { ...args[1], METRICS: recordedMetrics } as never;
     super(...args);
+    this.crisisScript = crisisScript;
     const [state, environment] = args;
     const name = state.id.name;
     if (name !== undefined)
@@ -629,6 +636,9 @@ export class ActorAgentDO extends ProductionActorAgentDO {
   protected override responder(): ConversationResponder {
     if (this.bypassScriptedResponder) return super.responder();
     const respond = this.nativeResponder();
+    if (this.crisisScript !== undefined)
+      return async (...args) =>
+        args[5] === undefined ? respond(...args) : { text: `steered: ${args[5]}` };
     const breaker = this.preparedBreaker();
     if ((this.researchEnvironment as { NATIVE_SCRIPTED_BREAKER?: boolean }).NATIVE_SCRIPTED_BREAKER)
       return async (...args) => (await breaker(...args)).send();
@@ -828,6 +838,43 @@ export class ActorAgentDO extends ProductionActorAgentDO {
           adapters: {},
           decisionAliases: [alias],
           decisionAdapters: { "vercel-ai-gateway": decider },
+          budget: new InMemoryModelBudget(() => policy.maxCostMicrousd),
+          accounting: { record: () => undefined },
+        });
+        return gatewayShadowDecider(gateway, {
+          tenantId: fiber.scope.tenantId,
+          worldId: fiber.scope.worldId,
+          actorId: fiber.actorId,
+        }).pick(request);
+      },
+    };
+  }
+  /**
+   * The crisis judges answer by message ID and call kind (`crisis-referral` or `crisis-reply`)
+   * through a real gateway; an unscripted call fails.
+   */
+  protected override crisisReferralDecider(
+    policy: CrisisReferralPolicy,
+    fiber: TurnFiber,
+  ): ShadowDecider | undefined {
+    const source = this.crisisScript;
+    if (source === undefined) return super.crisisReferralDecider(policy, fiber);
+    const script = JSON.parse(source) as Record<string, Record<string, ScriptedDecisionStep>>;
+    const alias = decisionAlias({
+      alias: policy.modelAlias,
+      model: policy.model,
+      maxCostMicrousd: policy.maxCostMicrousd,
+    });
+    return {
+      pick: (request) => {
+        const step = script[fiber.messageId]?.[request.callId.split(":")[0]!];
+        const gateway = createModelGateway({
+          aliases: [],
+          adapters: {},
+          decisionAliases: [alias],
+          decisionAdapters: {
+            "vercel-ai-gateway": new ScriptedDecider({ [alias.route.id]: step ? [step] : [] }),
+          },
           budget: new InMemoryModelBudget(() => policy.maxCostMicrousd),
           accounting: { record: () => undefined },
         });

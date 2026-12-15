@@ -1400,6 +1400,8 @@ export interface RuntimeEnvironment {
   /** The world owner's pack size raises, JSON such as `{"resources":2048}`; absent, the defaults. */
   readonly WORLD_PACK_LIMITS?: string;
   readonly MODERATION_SHADOW_CONFIG?: string;
+  /** The live crisis-referral judge's configuration (issue 268); absent, no message is judged. */
+  readonly CRISIS_REFERRAL_CONFIG?: string;
   /** Calibrated moderation case thresholds (issue 270), a Worker secret; absent, no case opens. */
   readonly MODERATION_CASE_CONFIG?: string;
   /** Optional actor-reply shadow judging (issue 271); absent, replies are not judged. */
