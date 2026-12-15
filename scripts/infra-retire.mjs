@@ -15,6 +15,10 @@
 //      `prevent_destroy` lines removed;
 //   5. checks that no name from the commit but the metrics dataset remains in Cloudflare or Neon.
 //
+// A reviewed delete Cloudflare answers with 404 is dropped from state and the destroy goes on. A
+// retire from before the world scope whose earlier run destroyed the buckets and then failed
+// resumes when dispatched again (destroyedByThisRetire).
+//
 // A Clockgrove commit from before the (world, environment) scope (#402), whose main.tf declares no
 // `world`, deployed Clockgrove's own `development` or `staging` (scripts/ci/state-store.mjs,
 // preWorldScope). For the world inside the checkout, the fixture world, such a commit is retired as
@@ -29,7 +33,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { maskedOutput, maskSecretValues, shownName } from "./check-secrets.mjs";
-import { tofuDiagnostics, tofuLimits } from "./ci/deploy.mjs";
+import { diagnosticCodes, tofuDiagnostics, tofuErrors, tofuLimits } from "./ci/deploy.mjs";
 import {
   deployScope,
   hostedTofuEnv,
@@ -267,9 +271,94 @@ async function remainingNames(names, project, config, env, cloudflare, request) 
   return [...new Set(found)].sort();
 }
 
+// The managed resource instances of a raw OpenTofu state, each as its address parts and ID, and
+// the names of its R2 buckets. Null when the text is no state.
+function stateInstances(text) {
+  let state;
+  try {
+    state = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(state?.resources)) return null;
+  const instances = new Set();
+  const buckets = new Set();
+  for (const resource of state.resources.filter(({ mode }) => mode === "managed"))
+    for (const { index_key: key, attributes } of resource.instances ?? []) {
+      instances.add(
+        JSON.stringify([
+          resource.module ?? "",
+          resource.type,
+          resource.name,
+          key ?? null,
+          attributes?.id ?? null,
+        ]),
+      );
+      if (resource.type === "cloudflare_r2_bucket") buckets.add(attributes?.name);
+    }
+  return { instances, buckets };
+}
+
+// Before the world scope only: whether this pair's state lacks the commit's buckets `missing`
+// because an earlier run of this same retire destroyed them and then failed. The newest backup
+// `backup` is the one the commit's own deploy wrote last (its label ends in the commit's first 12
+// characters) and holds every bucket of the commit; the state holds no resource instance that backup
+// does not (same address and ID), so it is that deployment less what was destroyed; and no missing
+// bucket is left in Cloudflare. Cloudflare is read only once the state bucket has shown the rest.
+async function destroyedByThisRetire({
+  store,
+  scope,
+  backup,
+  commit,
+  buckets,
+  missing,
+  listBuckets,
+}) {
+  if (!backup?.endsWith(`-${commit.slice(0, 12)}.tfstate`)) return false;
+  const saved = stateInstances(String((await store.get(backup)) ?? ""));
+  const now = stateInstances(String((await store.get(scopeKeys(scope).state)) ?? ""));
+  if (!saved || !now) return false;
+  if (!buckets.every((bucket) => saved.buckets.has(bucket))) return false;
+  if (![...now.instances].every((instance) => saved.instances.has(instance))) return false;
+  const left = new Set((await listBuckets()).map(({ name }) => name));
+  return !missing.some((bucket) => left.has(bucket));
+}
+
+// The reviewed deletes a failed destroy apply found already gone: every error is an HTTP 404 and
+// every errored resource is a delete of `reviewed` not dropped before. Empty for any other failure.
+function goneOnDelete(result, reviewed, dropped) {
+  if (result.timedOut || result.signal || !Number.isInteger(result.status)) return [];
+  const errored = [];
+  for (const line of String(result.stdout ?? "").split("\n")) {
+    let event;
+    try {
+      event = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (event?.type === "apply_errored") errored.push(event.hook ?? {});
+  }
+  const addresses = [...new Set(errored.map((hook) => hook.resource?.addr))];
+  const errors = tofuErrors(result.stdout);
+  const gone =
+    errored.length > 0 &&
+    errors.length > 0 &&
+    errored.every(
+      ({ action, resource }) =>
+        action === "delete" && reviewed.has(resource?.addr) && !dropped.has(resource?.addr),
+    ) &&
+    errors.every(
+      (diagnostic) =>
+        diagnosticCodes(diagnostic).has("404") &&
+        (!diagnostic.address || addresses.includes(diagnostic.address)),
+    );
+  return gone ? addresses : [];
+}
+
 // One OpenTofu or Wrangler call, bounded like the deploy's (scripts/ci/deploy.mjs, tofuLimits).
-// Output is withheld on failure but for OpenTofu's reduced diagnostics.
-async function step(run, label, executable, args, options) {
+// Output is withheld on failure but for OpenTofu's reduced diagnostics. A failure `accept` takes
+// returns null instead.
+async function step(run, label, executable, args, options, accept = () => false) {
   const apply = args[0] === "apply";
   const result = await run(executable, args, {
     encoding: "utf8",
@@ -280,6 +369,7 @@ async function step(run, label, executable, args, options) {
     ...options,
   });
   if (result.status !== 0 || result.timedOut) {
+    if (accept(result)) return null;
     const why = executable === "tofu" ? tofuDiagnostics(result.stdout) : "";
     assert.fail(
       `${label} ${result.timedOut ? "stopped at its time limit" : "failed"}${why ? `; ${why}` : ""}; other output withheld${executable === "tofu" ? "; the state lock may be held (pnpm infra:state lock)" : ""}`,
@@ -477,38 +567,52 @@ export async function retire(target, commit, options = {}) {
       const tofu = (label, args) => step(run, label, "tofu", args, { cwd: anchor, env: tofuEnv });
       await tofu("OpenTofu initialization", ["init", "-input=false", "-lockfile=readonly"]);
       const plan = path.join(anchor, "retire.tfplan");
-      await tofu("OpenTofu destroy plan", [
-        "plan",
-        "-destroy",
-        "-input=false",
-        `-var=environment=${target}`,
-        // A commit's main.tf from before the (world, environment) prefix declares no world.
-        ...(worldVariable ? [`-var=world=${scope.world}`] : []),
-        "-var=activation_stage=routing",
-        "-var=preserve_bindings=true",
-        "-var=preserve_public_activation=true",
-        `-out=${plan}`,
-      ]);
-      const proposed = JSON.parse(await tofu("OpenTofu destroy review", ["show", "-json", plan]));
+      const planDestroy = () =>
+        tofu("OpenTofu destroy plan", [
+          "plan",
+          "-destroy",
+          "-input=false",
+          `-var=environment=${target}`,
+          // A commit's main.tf from before the (world, environment) prefix declares no world.
+          ...(worldVariable ? [`-var=world=${scope.world}`] : []),
+          "-var=activation_stage=routing",
+          "-var=preserve_bindings=true",
+          "-var=preserve_public_activation=true",
+          `-out=${plan}`,
+        ]);
+      const show = async () =>
+        JSON.parse(await tofu("OpenTofu destroy review", ["show", "-json", plan]));
       // The state holds whatever was last deployed, not necessarily `commit`'s deployment: every
       // named delete must carry one of the commit's names, or the plan destroys another deployment.
-      const destroyed = [];
-      for (const change of proposed.resource_changes ?? []) {
-        assert(
-          change.change.actions.every((action) => ["delete", "read", "no-op"].includes(action)),
-          `the destroy plan would ${change.change.actions.join("+")} ${change.address}; refused`,
-        );
-        if (!change.change.actions.includes("delete")) continue;
-        const named = plannedNames(change);
-        const foreign = named.filter((name) => !ownNames.has(name));
-        assert(
-          foreign.length === 0,
-          `the destroy plan would delete ${change.address} named ${foreign.map(shownName).join(", ")}, which commit ${commit} did not deploy; the state holds another deployment; refused`,
-        );
-        destroyed.push(
-          `${change.address}${named.length ? ` (${named.map(shownName).join(", ")})` : ""}`,
-        );
-      }
+      // A plan made again after a resource was found gone deletes only what the first one did.
+      const review = (proposed, allowed) => {
+        const destroyed = [];
+        for (const change of proposed.resource_changes ?? []) {
+          assert(
+            change.change.actions.every((action) => ["delete", "read", "no-op"].includes(action)),
+            `the destroy plan would ${change.change.actions.join("+")} ${change.address}; refused`,
+          );
+          if (!change.change.actions.includes("delete")) continue;
+          const named = plannedNames(change);
+          const foreign = named.filter((name) => !ownNames.has(name));
+          assert(
+            foreign.length === 0,
+            `the destroy plan would delete ${change.address} named ${foreign.map(shownName).join(", ")}, which commit ${commit} did not deploy; the state holds another deployment; refused`,
+          );
+          assert(
+            !allowed || allowed.has(change.address),
+            `the destroy plan made again would delete ${change.address}, which the reviewed plan did not; refused`,
+          );
+          destroyed.push({
+            address: change.address,
+            line: `${change.address}${named.length ? ` (${named.map(shownName).join(", ")})` : ""}`,
+          });
+        }
+        return destroyed;
+      };
+      await planDestroy();
+      const proposed = await show();
+      const destroyed = review(proposed);
       // This pair's state holds the commit's deployment: the plan deletes each of its buckets. An
       // empty or other state proves nothing of the Worker, Workflows and buckets deleted outside
       // OpenTofu, so retirement stops before them.
@@ -522,8 +626,25 @@ export async function retire(target, commit, options = {}) {
           .map((change) => change.change.before?.name),
       );
       const unowned = buckets.filter((bucket) => !planned.has(bucket));
+      // Before the world scope, a retire that destroyed the buckets and then failed may resume.
+      const resumed =
+        unowned.length > 0 &&
+        scope.preWorld &&
+        (await destroyedByThisRetire({
+          store,
+          scope,
+          backup,
+          commit,
+          buckets,
+          missing: unowned,
+          listBuckets: () => cloudflare.list(`${account}/r2/buckets`, { cursor: true }),
+        }));
+      if (resumed)
+        log(
+          `resuming: this retire already destroyed bucket ${unowned.map(shownName).join(", ")}; the state holds only what backup ${shownKey(scope, backup)} held`,
+        );
       assert(
-        unowned.length === 0,
+        unowned.length === 0 || resumed,
         `the state of ${scopeName(scope)} holds no bucket ${unowned.map(shownName).join(", ")} of commit ${commit}; it did not deploy this world's ${target}; refused`,
       );
       // Only now, with the state shown to hold the commit's deployment, are its resources read.
@@ -571,7 +692,7 @@ export async function retire(target, commit, options = {}) {
         // An object key is no resource name; only its secret-shaped spans are masked.
         for (const key of keys) log(`  object ${shownName(bucket)}/${maskSecretValues(key)}`);
       }
-      for (const address of destroyed) log(`OpenTofu destroys: ${address}`);
+      for (const { line } of destroyed) log(`OpenTofu destroys: ${line}`);
       if (!remove) {
         log(`dry run: nothing deleted; dispatch again with dry_run off to delete the above`);
         return;
@@ -620,7 +741,30 @@ export async function retire(target, commit, options = {}) {
         }
         log(`emptied bucket ${shownName(bucket)} (${deleted.size} objects)`);
       }
-      await tofu("OpenTofu destroy apply", ["apply", "-input=false", "-json", plan]);
+      // A reviewed delete Cloudflare answers with 404 is already gone (a Worker's route goes with
+      // the Worker): it is dropped from state and the rest planned, reviewed and applied again.
+      // Each round drops a reviewed address not dropped before, so the rounds end.
+      const reviewed = new Set(destroyed.map(({ address }) => address));
+      const dropped = new Set();
+      for (;;) {
+        let gone = [];
+        const applied = await step(
+          run,
+          "OpenTofu destroy apply",
+          "tofu",
+          ["apply", "-input=false", "-json", plan],
+          { cwd: anchor, env: tofuEnv },
+          (result) => (gone = goneOnDelete(result, reviewed, dropped)).length > 0,
+        );
+        if (applied !== null) break;
+        for (const address of gone) {
+          log(`OpenTofu destroy apply: ${address} is already gone (HTTP 404)`);
+          await tofu(`OpenTofu drops ${address} from state`, ["state", "rm", address]);
+          dropped.add(address);
+        }
+        await planDestroy();
+        review(await show(), reviewed);
+      }
     });
     if (!remove) return;
 

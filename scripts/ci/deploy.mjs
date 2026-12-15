@@ -249,7 +249,7 @@ export function wranglerDiagnostics(output) {
   return tail.length ? providerMessage(`error: ${tail.join(" ")}`) : "";
 }
 // The error diagnostics in OpenTofu's `-json` output.
-function tofuErrors(stdout) {
+export function tofuErrors(stdout) {
   const errors = [];
   for (const line of String(stdout ?? "").split("\n")) {
     let event;
@@ -263,15 +263,20 @@ function tofuErrors(stdout) {
   }
   return errors;
 }
+// The HTTP statuses and provider error codes a diagnostic's detail names.
+export function diagnosticCodes(diagnostic) {
+  const codes = new Set();
+  for (const match of String(diagnostic.detail ?? "").matchAll(
+    /"code"\s*:\s*(\d{3,6})|\((\d{4,6})\)|status(?: code)?:?\s*(\d{3})\b|\b([45]\d\d) (?:Bad Request|Unauthorized|Forbidden|Not Found|Conflict|Too Many Requests)/gu,
+  ))
+    codes.add(match[1] ?? match[2] ?? match[3] ?? match[4]);
+  return codes;
+}
 export function tofuDiagnostics(stdout) {
   const found = [];
   for (const diagnostic of tofuErrors(stdout)) {
     const detail = String(diagnostic.detail ?? "");
-    const codes = new Set();
-    for (const match of detail.matchAll(
-      /"code"\s*:\s*(\d{3,6})|\((\d{4,6})\)|status(?: code)?:?\s*(\d{3})\b|\b([45]\d\d) (?:Bad Request|Unauthorized|Forbidden|Not Found|Conflict|Too Many Requests)/gu,
-    ))
-      codes.add(match[1] ?? match[2] ?? match[3] ?? match[4]);
+    const codes = diagnosticCodes(diagnostic);
     const summary = String(diagnostic.summary ?? "error")
       .replace(/\s+/gu, " ")
       .slice(0, 160);
