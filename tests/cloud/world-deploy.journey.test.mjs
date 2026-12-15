@@ -306,3 +306,22 @@ it("refuses a world pinned to another Clockgrove commit before building", async 
     `world:deploy: scratch.harbour pins Clockgrove ${pin} but the checkout is ${head}; check Clockgrove out at the pinned commit`,
   );
 }, 60_000);
+
+// PROBE ONLY (never merged): one traced plan at a time, three times, then three refusals' wall time.
+const TRACE = Buffer.from("aW1wb3J0IGNwIGZyb20gIm5vZGU6Y2hpbGRfcHJvY2VzcyI7CmltcG9ydCB7IHN5bmNCdWlsdGluRVNNRXhwb3J0cyB9IGZyb20gIm5vZGU6bW9kdWxlIjsKaW1wb3J0IHd0IGZyb20gIm5vZGU6d29ya2VyX3RocmVhZHMiOwpjb25zdCB0MCA9IHBlcmZvcm1hbmNlLm5vdygpOwpjb25zdCBsb2cgPSAobSkgPT4gcHJvY2Vzcy5zdGRlcnIud3JpdGUoYFt0cmFjZSAke01hdGgucm91bmQocGVyZm9ybWFuY2Uubm93KCkgLSB0MCl9bXNdICR7bX1cbmApOwpjb25zdCBvcmlnID0gY3Auc3Bhd247CmNwLnNwYXduID0gZnVuY3Rpb24gKGNtZCwgYXJncywgLi4ucmVzdCkgewogIGNvbnN0IGxhYmVsID0gYCR7U3RyaW5nKGNtZCkuc3BsaXQoIi8iKS5wb3AoKX0gJHsoYXJncyA/PyBbXSkuc2xpY2UoMCwgMikuam9pbigiICIpfWA7CiAgY29uc3QgcyA9IHBlcmZvcm1hbmNlLm5vdygpOwogIGxvZyhgc3RhcnQgJHtsYWJlbH1gKTsKICBjb25zdCBjaGlsZCA9IG9yaWcuY2FsbCh0aGlzLCBjbWQsIGFyZ3MsIC4uLnJlc3QpOwogIGNoaWxkLm9uY2UoImV4aXQiLCAoYykgPT4gbG9nKGBlbmQgJHtsYWJlbH0gKCR7TWF0aC5yb3VuZChwZXJmb3JtYW5jZS5ub3coKSAtIHMpfW1zLCAke2N9KWApKTsKICByZXR1cm4gY2hpbGQ7Cn07CmNvbnN0IE9XID0gd3QuV29ya2VyOwp3dC5Xb3JrZXIgPSBjbGFzcyBleHRlbmRzIE9XIHsgY29uc3RydWN0b3IoLi4uYSkgeyBzdXBlciguLi5hKTsgY29uc3QgcyA9IHBlcmZvcm1hbmNlLm5vdygpOyBsb2coIndvcmtlciBzdGFydCIpOyB0aGlzLm9uY2UoImV4aXQiLCAoKSA9PiBsb2coYHdvcmtlciBleGl0ICR7TWF0aC5yb3VuZChwZXJmb3JtYW5jZS5ub3coKSAtIHMpfW1zYCkpOyB0aGlzLm9uY2UoIm1lc3NhZ2UiLCAoKSA9PiBsb2coYHdvcmtlciBtZXNzYWdlICR7TWF0aC5yb3VuZChwZXJmb3JtYW5jZS5ub3coKSAtIHMpfW1zYCkpOyB9IH07CnN5bmNCdWlsdGluRVNNRXhwb3J0cygpOwpwcm9jZXNzLm9uKCJleGl0IiwgKCkgPT4gbG9nKCJwcm9jZXNzIGV4aXQiKSk7CmxvZygibG9hZGVkIik7Cg==", "base64");
+it("PROBE: traced plans one at a time", async () => {
+  const { spawnSync: run } = await import("node:child_process");
+  const traceFile = path.join(os.tmpdir(), `probe-trace-${process.pid}.mjs`);
+  await writeFile(traceFile, TRACE);
+  temporaries.push(traceFile);
+  for (let i = 1; i <= 3; i++) {
+    const r = run(process.execPath, ["--import", traceFile, "scripts/world-deploy.mjs", "--world", "worlds/fixture", "--environment", "staging", "--plan"], { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+    console.log(`PROBE plan ${i} cpus=${os.availableParallelism()} status=${r.status}\n${r.stderr.split("\n").filter((l) => l.startsWith("[trace")).join("\n")}`);
+  }
+  const spaceless = await scratchWorld(head, { ...scratchManifest, spaces: [] });
+  for (let i = 1; i <= 3; i++) {
+    const s = performance.now();
+    const r = run(process.execPath, ["scripts/world-deploy.mjs", "--world", spaceless, "--environment", "production", "--plan"], { cwd: root, encoding: "utf8" });
+    console.log(`PROBE refusal ${i} ${Math.round(performance.now() - s)}ms status=${r.status}`);
+  }
+}, 600_000);
