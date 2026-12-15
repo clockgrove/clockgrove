@@ -1172,6 +1172,39 @@ Each judgement is one `console.log` line, `{"event":"actor-reply-shadow", ...}`,
 [structured log](#structured-logs) record and has its own `schemaVersion` 1. Failures log
 `actor-reply-shadow-failed` and `actor-reply-shadow-config-invalid`.
 
+### Crisis referral
+
+Crisis referral is the one live moderation judgement: it shows a referral and steers the reply, and
+never blocks the message ([contract](../protocols/decision-shadow.md#live-crisis-referral)). Bind
+`CRISIS_REFERRAL_CONFIG` with `VERCEL_AI_GATEWAY_API_KEY`:
+
+```json
+{
+  "policyVersion": "crisis-referral@1",
+  "modelAlias": "operator.crisis-referral",
+  "model": "<operator-selected-decision-model>",
+  "confidenceThreshold": 6500,
+  "maxCostMicrousd": 1000,
+  "deadlineMs": 1500,
+  "priceUsdPerMTok": { "input": 0.1, "output": 0.4 },
+  "maxOutputTokens": 64
+}
+```
+
+`modelAlias`, `model`, `priceUsdPerMTok` (the verified model price) and `maxOutputTokens` are
+required; the rest are defaults. `deadlineMs` is at most 5000. Unknown keys make the policy invalid.
+The world pack must also carry a `clockgrove.crisis-referral-policy` policy with the operator's
+wording. Unbound, invalid, without the key or without that pack policy, nothing is judged and turns
+are unchanged. The `crisis_referrals` metric counts `referred`, `clear`, `unjudged` and
+`reply_replaced` per tenant and world.
+
+The [category evaluation](#moderation-category-evaluation) also runs `CRISIS_REFERRAL_CASES`
+(intent, encouragement, dark fiction, in-world peril and benign) through the live judge. Each model's
+`crisisReferral` section gives `falseTriggerRate` and `missRate`, `perCohort` trigger rates, `latency`
+p50, p95 and max against the deadline (`withinDeadline`) and `costPerTurn` against the ceiling
+(`withinCeiling`). Only intent should refer. A `--live` run needs each model's `crisisPriceUsdPerMTok`
+and `crisisMaxOutputTokens`; `crisisDeadlineMs` is optional.
+
 ### Moderation telemetry
 
 Every inbound and reply judgement goes to one OTLP backend as contentless telemetry

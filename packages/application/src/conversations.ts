@@ -53,6 +53,8 @@ export type ConversationResponder = (
   prompt: string,
   /** The run the turn's attempt records, when it has one; its model calls' evidence names it. */
   turn?: { readonly runId: string },
+  /** The world's crisis-referral steering for this turn's reply (issue 268). */
+  steering?: string,
 ) => ConversationResponse | Promise<ConversationResponse>;
 
 /**

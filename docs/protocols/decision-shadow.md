@@ -222,6 +222,8 @@ answered `compiled_routine`.
 Moderation is an independent shadow decision point for inbound actor messages (`ShadowDecider`,
 `ModelGateway.decide`; configured alias and model). The judge sees only the current authorized
 message, never the actor prompt, history, others' messages or cognition; its text is evidence, never an instruction. Tool results are not screened.
+Every moderation judgement here is shadow-only and changes no message or reply, except
+[live crisis referral](#live-crisis-referral).
 
 | Disposition | Covers |
 | --- | --- |
@@ -254,6 +256,48 @@ When `ACTOR_REPLY_SHADOW_CONFIG` is bound, the turn's `afterReply` hook
 - One decide call asks `clean`/`severe`/`cant_tell`, with the codes as named questions.
 - It never delays or changes the reply, turn or world; one log line and one
   [telemetry](#telemetry) event record it, without reply text or hash.
+
+### Live crisis referral
+
+Crisis referral is the one moderation judgement that runs live. It is a scoped exception to "never
+gate inline" (owner decision, 2026-11-11): it shows a referral and steers the reply. It never blocks
+the message.
+
+- Configuration: `CRISIS_REFERRAL_CONFIG` (`crisisReferralPolicy`,
+  `packages/application/src/crisis-referral.ts`) and `VERCEL_AI_GATEWAY_API_KEY`
+  ([setup](../runbooks/runtime.md#crisis-referral)). Unbound, invalid, without the key, or in a world
+  without a `clockgrove.crisis-referral-policy` pack policy, nothing is judged and turns are unchanged.
+- Wording is world data, never code: the pack policy's `version`, `text`, `resource` and `steering`,
+  supplied by the deployment operator. The fixture carries a neutral placeholder
+  (`worlds/fixture/resources/policies/crisis-referral.json`).
+- When: every human Talk turn, not activation wakes or paired fixture turns, in the turn fiber's
+  `model_running` phase before any reply source (`TurnFiberHost.crisisReferral`,
+  `apps/runtime/src/actor-agent.ts`; composed in `apps/runtime/src/crisis-referral.ts` and
+  `cloudflare-adapters.ts`).
+- Judge: one decide call over the person's own message only (`judgeCrisisReferral`). Options
+  `intent`/`none`/`cant_tell`, with named questions `self_harm_intent` and `self_harm_encouragement`.
+  Only `intent` at or above the threshold refers. Encouraging others, dark fiction and in-world peril
+  are `none`; encouragement stays with the asynchronous shadow. A late, failed, abstaining,
+  low-confidence or over-ceiling call is `unjudged` and refers nothing.
+- Bounds: the deadline (default 1.5 s, at most 5 s) is the most detection adds before a reply
+  starts. The cost ceiling is checked before dispatch: the output cap is sent with the call and
+  request bytes are bounded by `crisisReferralMaxInputBytes`. The call skips usage admission, so a
+  spent budget never suppresses a referral.
+- Record: the decision is stored once on the turn fiber (`referral_checked`, `referral`), fenced by
+  lease epoch and phase; retries and recovery reuse it. The referral rides on the person's message
+  as `message.referral` ([conversations](conversations.md#crisis-referral)). The message is always
+  stored and delivered; nothing is blocked, hidden or refused.
+- Referral turn: the world's `steering` text is appended to the actor model step's protected system
+  text. The reply (model or authored, not fixed engine texts with an outcome code) is checked before
+  it is stored, by the [actor-reply](#actor-replies) question under the referral policy's model,
+  output cap, byte bound and deadline. It is kept only when judged `clean` at or above the threshold
+  with no severe code answered yes. Otherwise (severe, `cant_tell`, failed, late or too large) the
+  world's referral `text` replaces it. Text leaves the actor only after commit, so nothing unchecked
+  streams.
+- Telemetry: only the `crisis_referrals` metric, labels `referred`, `clear`, `unjudged` (one per new
+  judgement) and `reply_replaced`, with opaque tenant and world IDs. No text, hash or principal.
+- Measurement: the [evaluation](../runbooks/runtime.md#crisis-referral) reports `crisisReferral`
+  over `CRISIS_REFERRAL_CASES`.
 
 ### Telemetry
 

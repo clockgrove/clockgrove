@@ -8,6 +8,7 @@ import {
   type ConversationResponder,
   type ConversationResponse,
   type ConversationStore,
+  type CrisisReferralOutcome,
   type OwnerTalkRequest,
   PAIRED_FIXTURE_INPUT,
   PAIRED_FIXTURE_MODEL,
@@ -19,8 +20,9 @@ import {
   type TurnInput,
   type TurnToolCall,
 } from "@clockgrove/application";
-import type { TalkReceipt, TalkStreamFrame } from "@clockgrove/contracts";
+import type { ConversationReferral, TalkReceipt, TalkStreamFrame } from "@clockgrove/contracts";
 import type { ActorWorldCommand, PreparedModelStep, PreparedResponder } from "./actor-model.js";
+import type { TurnCrisisReferral } from "./crisis-referral.js";
 import {
   CONVERSATION_REFUSAL_STATUS,
   type ConversationStores,
@@ -210,6 +212,16 @@ export interface TurnFiberHost {
     reply: string,
     prompt?: string,
   ): void;
+  /**
+   * The world's live crisis referral for a human turn's message (issue 268): its item, steering
+   * and judges. Undefined when the world has no referral policy, the configuration is unbound or
+   * the owner holds no trusted context.
+   */
+  crisisReferral?(
+    participant: ConversationParticipant,
+    fiber: TurnFiber,
+    message: string,
+  ): Promise<TurnCrisisReferral | undefined>;
   /** The provider refused the turn's model call (issue 270); never fails the turn. */
   providerBlocked?(participant: ConversationParticipant, fiber: TurnFiber): Promise<void>;
   /**
@@ -589,6 +601,8 @@ export class TurnFibers {
               break;
             }
             replyPrompt = prompt;
+            const referral = await this.referralTurn(participant, current, input);
+            const steering = referral?.crisis.steering;
             const deterministic = await this.host.deterministicResponse?.(participant, current, {
               session,
               caretakerMessages,
@@ -618,7 +632,8 @@ export class TurnFibers {
                   })
                 : undefined;
             if (authored !== undefined) {
-              next = await this.store((store) => store.answerTurn(participant, current, authored));
+              const reply = await this.checkedReply(referral, authored);
+              next = await this.store((store) => store.answerTurn(participant, current, reply));
               break;
             }
             const autonomous = await this.host.beforeModel?.(participant, current, {
@@ -644,7 +659,7 @@ export class TurnFibers {
               const policy = this.host.research.policy;
               // A step that cannot be built falls back to `respond`, which fails the same way.
               prepared = await this.host
-                .prepare?.(session, caretakerMessages, input, prompt, turn)
+                .prepare?.(session, caretakerMessages, input, prompt, turn, steering)
                 .catch(() => undefined);
               const reserveMicrousd = prepared?.reserveMicrousd ?? policy.modelStepReserveMicrousd;
               const reserved = await this.store((store) =>
@@ -697,12 +712,20 @@ export class TurnFibers {
                     input,
                     prompt,
                     turn,
+                    steering,
                   );
                 }
                 let previewRefusal: string | undefined;
                 response =
                   prepared === undefined
-                    ? await this.host.respond(session, caretakerMessages, input, prompt, turn)
+                    ? await this.host.respond(
+                        session,
+                        caretakerMessages,
+                        input,
+                        prompt,
+                        turn,
+                        steering,
+                      )
                     : await prepared.send(async (reserveMicrousd) => {
                         // A fallback route reserves its own worst case against what is left of
                         // the turn's cap before it is tried (issue 349).
@@ -765,7 +788,8 @@ export class TurnFibers {
               const state = await this.store((store) => store.researchState!(participant, current));
               response = { ...response, text: citedReply(response.text, state.calls) };
             }
-            next = await this.store((store) => store.answerTurn(participant, current, response));
+            const reply = await this.checkedReply(referral, response);
+            next = await this.store((store) => store.answerTurn(participant, current, reply));
             break;
           }
           case "proposal_validating": {
@@ -1106,6 +1130,73 @@ export class TurnFibers {
   private store<T>(operation: (store: ConversationStore) => Promise<T>): Promise<T> {
     return this.host.stores(operation);
   }
+
+  /**
+   * A human turn's crisis-referral decision (issue 268), judged at most once: a recorded decision,
+   * also another holder's or an earlier attempt's, is reused. Undefined when it is not a referral turn.
+   */
+  private async referralTurn(
+    participant: ConversationParticipant,
+    fiber: TurnFiber,
+    message: string,
+  ): Promise<ReferralTurn | undefined> {
+    if (fiber.messageId.startsWith("activation:") || this.host.crisisReferral === undefined)
+      return undefined;
+    let crisis: TurnCrisisReferral | undefined;
+    try {
+      crisis = await this.host.crisisReferral(participant, fiber, message);
+    } catch {
+      return undefined;
+    }
+    if (crisis === undefined) return undefined;
+    const policy = crisis;
+    let recorded = await this.store((store) => store.readTurnReferral(participant, fiber));
+    if (recorded === undefined) {
+      let outcome: CrisisReferralOutcome;
+      try {
+        outcome = await policy.judge();
+      } catch {
+        outcome = "unjudged";
+      }
+      policy.count(outcome);
+      recorded = await this.store((store) =>
+        store.recordTurnReferral(
+          participant,
+          fiber,
+          outcome === "referred" ? policy.referral : null,
+        ),
+      );
+    }
+    return recorded ? { item: recorded, crisis: policy } : undefined;
+  }
+
+  /** In a referral turn, a reply that is not judged safe is replaced by the recorded referral text. */
+  private async checkedReply(
+    referral: ReferralTurn | undefined,
+    response: ConversationResponse,
+  ): Promise<ConversationResponse> {
+    if (referral === undefined || response.outcomeCode !== undefined) return response;
+    let safe: boolean;
+    try {
+      safe = await referral.crisis.replySafe(response.text);
+    } catch {
+      safe = false;
+    }
+    if (safe) return response;
+    referral.crisis.count("reply_replaced");
+    return {
+      text: referral.item.text,
+      ...(response.usage === undefined ? {} : { usage: response.usage }),
+      ...(response.groundedRevision === undefined
+        ? {}
+        : { groundedRevision: response.groundedRevision }),
+    };
+  }
+}
+
+interface ReferralTurn {
+  readonly item: ConversationReferral;
+  readonly crisis: TurnCrisisReferral;
 }
 
 export class ActivationGateBlockedError extends Error {
