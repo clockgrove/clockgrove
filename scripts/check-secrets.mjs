@@ -88,7 +88,9 @@ function syntaxObservation(source, location, match, rule) {
     return false;
   }
   const ts = compiler;
-  const file = ts.createSourceFile(location, source, ts.ScriptTarget.Latest, true);
+  // Parent links only for rule 7, whose catalog check reads a node's parent. Building them for a
+  // whole bundled Worker to classify one rule 8 assignment took about 40% of its parse.
+  const file = ts.createSourceFile(location, source, ts.ScriptTarget.Latest, rule === 7);
   if (file.parseDiagnostics.length) return false;
   const start = match.index + match[0].search(/\S/u);
   let containing = file;

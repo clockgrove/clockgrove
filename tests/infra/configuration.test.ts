@@ -36,6 +36,7 @@ import {
   resourceAddresses,
   restoresRetiredRoles,
   restrictedRolePasswords,
+  roleConnections,
   stateBackend,
   unrecordedDuplicates,
   verifyPlan,
@@ -65,6 +66,51 @@ const fixture = () => readJson(root, hosted("development"));
 const fixtureSchema = worldEnvironmentSchema("clockgrove-test-world");
 const staging = { world: "clockgrove-test-world", environment: "staging" };
 const stagingKey = (key: string) => `clockgrove-test-world/staging/${key}`;
+
+it("derives a stable MCP credential key only for the fixture staging world Worker", async () => {
+  const directory = path.join(root, "worlds/fixture");
+  const url = (host: string) => `postgres://${host}.example.test/db`;
+  const bindings = async (world: string, target: string) => {
+    const fixture = await mcpFixtureWorker(world, target, root, "account");
+    return workerSecrets(
+      "s".repeat(32),
+      {
+        MANAGEMENT_DATABASE_URL: url("management"),
+        MCP_SECRETS_DATABASE_URL: url("mcp"),
+        WORLD_AUTHORIZATION_DATABASE_URL: url("world"),
+      },
+      undefined,
+      undefined,
+      Boolean(fixture),
+    );
+  };
+  expect(await bindings(directory, "production")).not.toHaveProperty("MCP_CREDENTIAL_KEY");
+  expect(await bindings(root, "staging")).not.toHaveProperty("MCP_CREDENTIAL_KEY");
+  expect(await bindings(root, "staging")).not.toHaveProperty("MCP_SECRETS_DATABASE_URL");
+  expect(await bindings(directory, "production")).not.toHaveProperty("MCP_SECRETS_DATABASE_URL");
+  const utf8 = new TextEncoder();
+  const signingKey = await crypto.subtle.importKey(
+    "raw",
+    utf8.encode("s".repeat(32)),
+    "HKDF",
+    false,
+    ["deriveBits"],
+  );
+  const expected = await crypto.subtle.deriveBits(
+    {
+      name: "HKDF",
+      hash: "SHA-256",
+      salt: new Uint8Array(),
+      info: utf8.encode("clockgrove/fixture/staging/mcp-credential/v1"),
+    },
+    signingKey,
+    256,
+  );
+  expect(await bindings(directory, "staging")).toHaveProperty(
+    "MCP_CREDENTIAL_KEY",
+    Buffer.from(expected).toString("base64url"),
+  );
+});
 
 it("serves the standalone MCP Worker only for the fixture staging deployment", async () => {
   const directory = path.join(root, "worlds/fixture");
@@ -318,6 +364,30 @@ describe("infrastructure validator", () => {
     const local = await readJson(root, localFile);
     const localManifest = await readJson(root, "infra/environments/local.json");
     expect(() => verifyWrangler(local, localManifest, surface, root, localFile)).not.toThrow();
+    const stagedFile = "worlds/fixture/deploy/wrangler/staging.json";
+    const staged = await readJson(root, stagedFile);
+    const stagedManifest = await readJson(root, hosted("staging"));
+    const checkStaged = () => verifyWrangler(staged, stagedManifest, surface, root, stagedFile);
+    expect(staged.compatibility_flags).toEqual(["nodejs_compat", "global_fetch_strictly_public"]);
+    expect(staged.durable_objects.bindings.at(-1)).toEqual({
+      name: "MCP_OPERATOR_DO",
+      class_name: "McpOperatorDO",
+    });
+    expect(staged.migrations.at(-1)).toEqual({ tag: "v2", new_sqlite_classes: ["McpOperatorDO"] });
+    expect(checkStaged).not.toThrow();
+    expect(staged.version_metadata).toEqual({ binding: "QUALIFICATION_VERSION" });
+    const metadata = staged.version_metadata;
+    delete staged.version_metadata;
+    expect(checkStaged).toThrow();
+    staged.version_metadata = metadata;
+    const migration = staged.migrations.pop();
+    expect(checkStaged).toThrow();
+    staged.migrations.push(migration);
+    staged.durable_objects.bindings.pop();
+    expect(checkStaged).toThrow();
+    staged.migrations.pop();
+    staged.compatibility_flags.pop();
+    expect(checkStaged).toThrow();
     const missingOwner = structuredClone(local);
     missingOwner.durable_objects.bindings = missingOwner.durable_objects.bindings.filter(
       ({ name }: { name: string }) => name !== "MCP_OPERATOR_DO",
@@ -488,7 +558,7 @@ describe("restricted database roles", () => {
     expect([...owned].filter((address) => address.startsWith("neon_role."))).toEqual([
       'neon_role.database["migrations"]',
     ]);
-    for (const key of restrictedRoleKeys) {
+    for (const key of [...restrictedRoleKeys, "mcpSecrets"]) {
       expect(owned.has(`random_password.database["${key}"]`)).toBe(true);
       // A state holding a restricted API role is outside the owned addresses.
       expect(owned.has(`neon_role.database["${key}"]`)).toBe(false);
@@ -580,10 +650,50 @@ describe("restricted database roles", () => {
     ).resolves.toMatch(/^restored/u);
   });
 
+  it("publishes a dedicated direct TLS provider login only to the staging world Worker", async () => {
+    const config = await readJson(root, hosted("staging"));
+    expect(config.resources.database.roles.mcpSecrets).toBe("clockgrove_mcp_secrets");
+    const owned = {
+      ...credentials(config),
+      project_id: "test",
+      branch_id: "branch",
+      host: "db.example.test",
+      database: config.resources.database.database,
+    };
+    const connections = roleConnections(owned, config);
+    const secrets = workerSecrets("s".repeat(32), connections, undefined, undefined, true);
+    const provider = new URL(String(secrets.MCP_SECRETS_DATABASE_URL));
+    expect(provider).toMatchObject({
+      protocol: "postgresql:",
+      username: "clockgrove_mcp_secrets",
+      password: owned.roles.mcpSecrets.password,
+      host: "db.example.test:5432",
+      pathname: `/${owned.database}`,
+      search: "?sslmode=verify-full",
+      hash: "",
+    });
+    expect(secrets).not.toHaveProperty("MIGRATION_DATABASE_URL");
+    expect(() =>
+      workerSecrets(
+        "s".repeat(32),
+        { ...connections, MCP_SECRETS_DATABASE_URL: undefined },
+        undefined,
+        undefined,
+        true,
+      ),
+    ).toThrow(/missing MCP provider/u);
+    const development = await readJson(root, hosted("development"));
+    expect(resourceAddresses(development).has('random_password.database["mcpSecrets"]')).toBe(
+      false,
+    );
+    development.resources.database.roles.mcpSecrets = "clockgrove_mcp_secrets";
+    expect(fixtureSchema.safeParse(development).success).toBe(false);
+  });
+
   it("hands psql only letter-and-digit passwords, on standard input, and reports checks by name", async () => {
     const config = await readJson(root, hosted("staging"));
     const passwords = restrictedRolePasswords(credentials(config), config);
-    expect(Object.keys(passwords)).toEqual(restrictedRoleKeys);
+    expect(Object.keys(passwords)).toEqual([...restrictedRoleKeys, "mcpSecrets"]);
     const input = await deploymentRolesInput(passwords);
     expect(input.split("\n").slice(0, restrictedRoleKeys.length)).toEqual(
       restrictedRoleKeys.map((key) => `\\set password_${key} '${passwords[key]}'`),

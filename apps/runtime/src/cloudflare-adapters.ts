@@ -75,11 +75,13 @@ import {
   type ActorProcess,
   type ActorProcessBudget,
   type ActorProcessMode,
+  type AuthoringWorkflowRequest,
   type BrowserScope,
   CONSOLIDATION_STEPS,
   type ConsolidationJobState,
   ContractDecodeError,
   type ConversationSessionParticipant,
+  decodeAuthoringWorkflowRequest,
   decodeOpaqueId,
   decodeSceneConnectionAttachment,
   encodeOperatorSceneMessage,
@@ -102,6 +104,7 @@ import type { DecisionAdapter, ModelGateway } from "@clockgrove/model-gateway";
 import {
   PostgreSqlActorDocuments,
   PostgreSqlActorReplyShadow,
+  PostgreSqlAuthoringWorkflowStore,
   type PostgreSqlClient,
   PostgreSqlGuideSharing,
   PostgreSqlLifecycleWorkflowStore,
@@ -236,6 +239,7 @@ import {
 import * as owners from "./owners.js";
 import { POLICY_SHADOW_MODEL, policyShadowDecider, shadowPolicyWake } from "./policy-shadow.js";
 import { evaluatePolicyWake } from "./policy-wakes.js";
+import type { RouteCheckpoint } from "./qualification.js";
 import { runtimeRouteName } from "./routing.js";
 import type { RulePassState, RulePassTarget } from "./rule-firings.js";
 import { type SceneAuthorityFacts, sceneAuthorityFacts } from "./scene-audience.js";
@@ -501,6 +505,49 @@ interface SceneReadAuthority {
   readonly facts: SceneAuthorityFacts;
 }
 export class SpaceDO extends OwnerAdapter {
+  async qualificationRoute(
+    scope: RuntimeScope,
+    context: TrustedExecutionContext,
+    candidate: string,
+    nonce: string | null,
+  ) {
+    const local = this.environment.PROVIDER_ENVIRONMENT === "local";
+    const version = local ? "hosted only" : this.environment.QUALIFICATION_VERSION?.id;
+    if (
+      !version ||
+      (!local &&
+        (this.environment.PROVIDER_ENVIRONMENT !== "staging" ||
+          this.environment.RUNTIME_ORIGIN !== "https://staging.clockgrove.dev"))
+    )
+      throw new Error("Route qualification unavailable");
+    let guard: "current" | "refused" = "current";
+    try {
+      await this.assertCommandRoute("space", scope, context, "runtime:world-operate");
+    } catch (error) {
+      if (!(error instanceof RuntimeRouteKeyMismatchError)) throw error;
+      guard = "refused";
+    }
+    const key = "qualification-wave3-route";
+    const instance = this.instanceId;
+    let checkpoint: RouteCheckpoint;
+    if (nonce !== null) {
+      checkpoint = { candidate, nonce, version, instance };
+      await this.state.storage.put(key, checkpoint);
+    } else {
+      const saved = await this.state.storage.get<RouteCheckpoint>(key);
+      // The native harness can evict the canonical SpaceDO only.
+      if (
+        !saved ||
+        saved.candidate !== candidate ||
+        (!local && saved.version === version) ||
+        ((!local || guard === "current") && saved.instance === instance)
+      )
+        throw new Error("Missing checkpoint or unchanged SpaceDO");
+      checkpoint = saved;
+    }
+    return { route: this.state.id.name, guard, checkpoint, instance, version };
+  }
+
   protected readonly sceneDelivery = new SceneDelivery<SceneReadAuthority>(
     (attachment) => this.authorizeScene(attachment),
     async (attachment, authority, from) => {
@@ -4287,9 +4334,52 @@ export class ConsolidationWorkflow extends WorkflowEntrypoint<
     return { version: 1, state } as const;
   }
 }
-/** Hosted authoring waits and event delivery are qualified separately (#737). */
-export class AuthoringWorkflow extends WorkflowAdapter {
-  protected readonly shell = new workflows.AuthoringWorkflowProviderShell();
+/** The fork pins the preview cut before waiting across deployments. */
+export class AuthoringWorkflow extends WorkflowEntrypoint<
+  RuntimeEnvironment,
+  AuthoringWorkflowRequest
+> {
+  override async run(
+    event: { readonly payload: AuthoringWorkflowRequest },
+    step: WorkflowStep & {
+      waitForEvent(
+        name: string,
+        options: { type: string; timeout: string },
+      ): Promise<{ payload: unknown }>;
+    },
+  ) {
+    const input = decodeAuthoringWorkflowRequest(event.payload);
+    const drive = (phase: "fork" | "apply" | "abandon") =>
+      step.do(`authoring-${phase}-v1`, birthWorkflowStepConfig, async () => {
+        const snapshot = await withLifecycleWorkflowClient(this.env, (storeClient) =>
+          withLifecycleWorkflowClient(this.env, (client) =>
+            new workflows.AuthoringWorkflow().run(input, {
+              store: new PostgreSqlAuthoringWorkflowStore(storeClient),
+              client,
+              membership: composeRuntime(this.env).authentication.world,
+              now: () => BigInt(clockNow()),
+              durablePhase: phase,
+              stopAtPreviewReady: true,
+            }),
+          ),
+        );
+        return snapshot.state;
+      });
+    const state = await drive("fork");
+    if (state !== "preview_applying") return { version: 1, state };
+    try {
+      const resume = await step.waitForEvent("authoring-resume-v1", {
+        type: "resume",
+        timeout: "7 days",
+      });
+      if (resume.payload !== input.applicationRunId)
+        throw new NonRetryableError("authoring run mismatch");
+    } catch (error) {
+      await drive("abandon");
+      throw error;
+    }
+    return { version: 1, state: await drive("apply") };
+  }
 }
 export class AgentJobWorkflow extends WorkflowAdapter {
   protected readonly shell = new workflows.AgentJobWorkflow();

@@ -927,7 +927,6 @@
     "pack": ["worlds"]
   },
   "deviations": [
-    "Hosted qualification remains pending on #737.",
     "RW-0701 through RW-0709 dependencies were closed per the maintainer release decision; RW-0710 is this qualification Objective and its final PR cannot certify its own merge. The landings row remains pending merge.",
     "Counterfactual Why performs one bounded deterministic evaluation with no model calls, future simulation or effect execution. Exhaustion proofs exercise the native preview model-call and kernel fast-forward budgets; no stochastic counterfactual search is claimed."
   ],

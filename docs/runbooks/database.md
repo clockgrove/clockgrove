@@ -341,13 +341,13 @@ The new runtime silently skips old snapshots (`isSnapshotCompatible`), and `snap
 
 ## MCP secret provider prerequisite
 
-`db/schema/12_mcp.sql` grants to `clockgrove_mcp_secrets`, so the role must exist before the baseline is applied. The disposable bootstrap creates it for tests; a hosted deploy's [`deployment-grants.sql`](../../scripts/database/deployment-grants.sql) creates it as the migrator:
+Before `db/schema/12_mcp.sql`, test bootstrap or hosted [migration SQL](../../scripts/database/deployment-grants.sql) creates `clockgrove_mcp_secrets`. The local migrator stays `NOCREATEROLE`.
 
 ```sql
 CREATE ROLE clockgrove_mcp_secrets
   NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
 ```
 
-The local migrator stays `NOCREATEROLE`. Never grant this role to `clockgrove_runtime`, support, backup, authentication readers or actors. It reads sealed envelopes in its own schema, never plaintext or the credential keyring. Forced RLS checks the full installation and owner scope, and the provider holds an exclusive session lock.
+Only fixture staging enables LOGIN with a dedicated generated password. Other deployments enforce NOLOGIN and clear this role’s password. The provider has only SELECT/INSERT/UPDATE on sealed `clockgrove_mcp.credentials` envelopes, with forced installation/owner RLS, no plaintext, keyring or canonical access. Never grant membership to runtime, support, backup, readers or actors.
 
-Opening a successor provider fences all earlier scoped references, including pending OAuth connections. Reconnect after session loss or restart. Do not use transaction pooling, transparent reconnect or a per-request adapter. Revocation tombstones are kept for the installation's lifetime.
+Hold an exclusive session lock. Reconnect after loss or restart. Successors fence earlier references, including pending OAuth connections. Do not use transaction pooling, transparent reconnects and per-request adapters. Keep revocation tombstones throughout installation lifetime.

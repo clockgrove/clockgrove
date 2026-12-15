@@ -214,6 +214,23 @@ export async function removeWorldStorage(directory) {
   await removeDirectory(directory);
 }
 
+/** A path for a world's storage under the process's directory, which is removed when it exits. */
+export function worldStoragePath(name) {
+  return path.join(storageRoot(), name);
+}
+
+/**
+ * Removes a world's storage without restarting the shared runtime: storage the runtime still runs
+ * on is removed when the next world moves it (a restart that world makes anyway) or when the
+ * process exits, not after a move onto an empty directory first, which `removeWorldStorage` makes.
+ */
+export async function retireWorldStorage(directory) {
+  const state = shared();
+  if (state.on === directory || state.on?.startsWith(`${directory}${path.sep}`))
+    state.retired.push(directory);
+  else await removeDirectory(directory);
+}
+
 /**
  * Stops every runtime of this process (the shared one and each world's own) and frees the shared
  * runtime's line, for a caller whose worlds overran their deadline and may never return it. A world

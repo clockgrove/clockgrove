@@ -2,7 +2,7 @@
 // The runtime connection's own check: it is the runtime role and cannot create in the canonical schema.
 export const runtimeRoleIsolationQuery =
   "SELECT current_user = 'clockgrove_runtime' AND NOT has_schema_privilege(current_user, 'clockgrove', 'CREATE') AS isolated";
-export const databaseIsolationQuery = `
+const isolationQuery = (providerLogin) => `
       WITH RECURSIVE effective AS (
         SELECT oid AS role_oid, oid AS inherited FROM pg_roles WHERE rolname IN ('clockgrove_runtime', 'clockgrove_support', 'clockgrove_backup', 'clockgrove_management_reader', 'clockgrove_world_reader', 'clockgrove_mcp_secrets')
         UNION
@@ -42,8 +42,15 @@ export const databaseIsolationQuery = `
           WHERE n.nspname = 'clockgrove_management' AND c.relkind = 'r' AND c.relrowsecurity AND c.relforcerowsecurity) AS management_forced_rls,
         has_table_privilege('clockgrove_management_reader', 'clockgrove_management.identity_links', 'SELECT') AND has_table_privilege('clockgrove_management_reader', 'clockgrove_management.principals', 'SELECT') AND has_table_privilege('clockgrove_management_reader', 'clockgrove_management.workspace_memberships', 'SELECT') AS management_read,
         has_table_privilege('clockgrove_world_reader', 'clockgrove.world_memberships', 'SELECT') AS world_authorization_read,
-        (SELECT NOT rolcanlogin AND NOT rolsuper AND NOT rolbypassrls AND NOT rolcreatedb AND NOT rolcreaterole
+        (SELECT rolcanlogin = ${providerLogin} AND NOT rolsuper AND NOT rolbypassrls AND NOT rolcreatedb AND NOT rolcreaterole
            FROM pg_roles WHERE rolname = 'clockgrove_mcp_secrets') AS secret_provider_isolated_role,
+        has_schema_privilege('clockgrove_mcp_secrets', 'clockgrove_mcp', 'USAGE')
+          AND NOT has_schema_privilege('clockgrove_mcp_secrets', 'clockgrove_mcp', 'CREATE')
+          AND has_table_privilege('clockgrove_mcp_secrets', 'clockgrove_mcp.credentials', 'SELECT')
+          AND has_table_privilege('clockgrove_mcp_secrets', 'clockgrove_mcp.credentials', 'INSERT')
+          AND has_table_privilege('clockgrove_mcp_secrets', 'clockgrove_mcp.credentials', 'UPDATE')
+          AND NOT has_table_privilege('clockgrove_mcp_secrets', 'clockgrove_mcp.credentials',
+            'DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN') AS secret_provider_grants,
         NOT EXISTS (SELECT 1 FROM effective JOIN pg_roles role ON role.oid = effective.role_oid
           WHERE role.rolname <> 'clockgrove_mcp_secrets' AND
             (has_schema_privilege(effective.inherited, 'clockgrove_mcp', 'USAGE') OR
@@ -58,3 +65,6 @@ export const databaseIsolationQuery = `
             AND c.relkind IN ('r', 'p')
             AND has_table_privilege(effective.inherited, c.oid, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER'))
           AS secret_provider_no_canonical_access`;
+
+export const databaseIsolationQuery = isolationQuery(false);
+export const fixtureDatabaseIsolationQuery = isolationQuery(true);

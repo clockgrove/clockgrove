@@ -181,14 +181,14 @@ it("authenticates HTTP MCP install, OAuth callback, review, bind, refresh and re
               logs.push(message);
             }
           }
-          const worker = new Miniflare(
+          const options = (compatibilityFlags: string[]) =>
             convertV4MiniflareOptions({
               name: "mcp-native",
               modules: true,
               modulesRoot: output,
               scriptPath: path.join(output, "mcp-runtime.worker.js"),
               compatibilityDate: "2026-10-01",
-              compatibilityFlags: ["nodejs_compat"],
+              compatibilityFlags,
               cf: false,
               log: new CapturedLog(),
               durableObjects: { MCP_OPERATOR_DO: { className: "McpOperatorDO", useSQLite: true } },
@@ -201,8 +201,8 @@ it("authenticates HTTP MCP install, OAuth callback, review, bind, refresh and re
                 SECRET_DATABASE_URL: secret.toString(),
                 FIXTURE_ORIGIN: origin,
               },
-            }),
-          );
+            });
+          const worker = new Miniflare(options(["nodejs_compat", "global_fetch_strictly_public"]));
           const revision = async () =>
             Number(await sql("SELECT sum(revision) FROM clockgrove.mcp_installations"));
           let command = 0;
@@ -228,9 +228,14 @@ it("authenticates HTTP MCP install, OAuth callback, review, bind, refresh and re
             );
             const body = await response.json();
             outputs.push(body);
-            return { status: response.status, body };
+            const strict = response.headers.get("X-Clockgrove-MCP-Strictly-Public");
+            if (action !== "list" || !response.ok) expect(strict).toBeNull();
+            return { status: response.status, body, ...(action === "list" ? { strict } : {}) };
           };
           try {
+            expect((await post("list", {}, false)).status).toBe(401);
+            expect(await post("list")).toMatchObject({ status: 200, strict: "true" });
+            await worker.setOptions(options(["nodejs_compat"]));
             expect(
               (
                 await post(
@@ -253,6 +258,7 @@ it("authenticates HTTP MCP install, OAuth callback, review, bind, refresh and re
             ).toEqual({ status: 200, body: { ok: true } });
             const listed = await post("list");
             expect(listed.status).toBe(200);
+            expect(listed.strict).toBe("false");
             // Each answer decodes through the client contract `@clockgrove/client` publishes.
             const row = decodeMcpInstallationsAnswer(listed.body).installations[0]!;
             const candidate = row.snapshot.candidates[0]!;

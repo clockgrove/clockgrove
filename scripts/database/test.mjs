@@ -17,7 +17,11 @@ import {
   restrictedRoleKeys,
   roleCheckFailures,
 } from "./deployment-roles.mjs";
-import { databaseIsolationQuery, runtimeRoleIsolationQuery } from "./isolation.mjs";
+import {
+  databaseIsolationQuery,
+  fixtureDatabaseIsolationQuery,
+  runtimeRoleIsolationQuery,
+} from "./isolation.mjs";
 import {
   applyMigrations,
   applySqlFile,
@@ -170,6 +174,47 @@ await withDisposableDatabase(
         "t",
         `hosted-shape ${role} identity`,
       );
+    passwords.mcpSecrets = generated();
+    assertStrict.equal(await provision(), "passed");
+    assertStrict.match(
+      (await psqlQuery(tools, migrator, fixtureDatabaseIsolationQuery)).trim(),
+      /^t(?:\|t)+$/u,
+      "fixture staging isolation",
+    );
+    const provider = as("clockgrove_mcp_secrets", "mcpSecrets");
+    assertStrict.equal(
+      (
+        await psqlQuery(
+          tools,
+          provider,
+          `SELECT current_user, count(*) FROM clockgrove_mcp.credentials;
+           SELECT string_agg(privilege_type, ',' ORDER BY privilege_type)
+             FROM information_schema.table_privileges
+            WHERE table_schema LIKE 'clockgrove%' AND grantee = current_user;`,
+        )
+      ).trim(),
+      "clockgrove_mcp_secrets|0\nINSERT,SELECT,UPDATE",
+    );
+    await assertStrict.rejects(
+      psqlQuery(tools, provider, "DELETE FROM clockgrove_mcp.credentials"),
+      /permission denied for table credentials/u,
+    );
+    await assertStrict.rejects(
+      psqlQuery(tools, provider, "SELECT * FROM clockgrove.tenants"),
+      /permission denied for (schema clockgrove|table tenants)/u,
+    );
+    delete passwords.mcpSecrets;
+    assertStrict.equal(await provision(), "passed");
+    assertStrict.equal(
+      (
+        await psqlQuery(
+          tools,
+          environment,
+          "SELECT rolcanlogin, rolpassword IS NULL FROM pg_authid WHERE rolname = 'clockgrove_mcp_secrets'",
+        )
+      ).trim(),
+      "f|t",
+    );
     // Membership in neon_superuser, which Neon gives its API roles, is refused by name.
     await psql(tools, environment, "GRANT neon_superuser TO clockgrove_support;");
     assertStrict.equal(await provision(), "clockgrove_support is a member of neon_superuser");
