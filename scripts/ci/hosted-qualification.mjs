@@ -17,7 +17,9 @@
 // CLOCKGROVE_CLOUD_ENVIRONMENT and CLOCKGROVE_CLOUD_WORLD set as `pnpm test:cloud` sets them, and
 // CLOCKGROVE_STAGING_DEPLOY_COMPLETED_AT set to the live deploy job’s completion time. It runs
 // without GITHUB_TOKEN. Then it writes <directory>/hosted-evidence.json (hostedRecord) and exits
-// non-zero unless the command passed and staging still runs the same deploy.
+// non-zero unless the command passed and staging still runs the same deploy. Wave 5 start
+// instead holds its socket across an operator redeploy of the same commit. The runner checks
+// the original deploy at readiness and the new one again after the command completes.
 //
 // The contract a hosted command follows: it writes its evidence only under the `--out` directory,
 // secret-free, and exits 0 only when every item it proves passed. A wave's manifest builder
@@ -27,8 +29,9 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -64,6 +67,8 @@ export function gitHubReader({ api, repository, token }, request = fetch) {
   };
 }
 
+class ReleaseInFlight extends Error {}
+
 /**
  * The live staging deploy: the most recently started release.yml run whose `staging / deploy` job
  * ran, as { runId, url, commit, completedAt }. Refuses while any release run is in flight, and
@@ -73,7 +78,7 @@ export async function liveStagingDeploy(get) {
   const { workflow_runs: runs } = await get("actions/workflows/release.yml/runs?per_page=100");
   const live = runs.filter(({ status }) => status !== "completed");
   if (live.length > 0)
-    throw new Error(
+    throw new ReleaseInFlight(
       `release run ${live.map(({ html_url }) => html_url).join(", ")} is in flight; dispatch again once it has finished`,
     );
   // A re-run restarts an older run, so order by the latest attempt's start.
@@ -221,6 +226,43 @@ export async function hostedFailure({ command, status, deploy, get, out }, publi
   return undefined;
 }
 
+const redeployFile = (out) => path.join(out, "wave5-redeploy.json");
+
+// The command's deadline bounds this watch. Only the runner can read the release API.
+export async function watchWave5Redeploy({ get, deploy, out, signal }, wait = delay) {
+  const current = () =>
+    liveStagingDeploy((suffix) => {
+      signal.throwIfAborted();
+      return get(suffix);
+    });
+  while (!existsSync(path.join(out, "wave5-ready.json"))) await wait(1000, undefined, { signal });
+  assert.deepEqual(await current(), deploy, "staging changed before socket readiness");
+  signal.throwIfAborted();
+  console.log("Wave 5 ready for redeploy");
+  for (;;) {
+    // Limit API usage while the operator dispatches and approves the release.
+    await wait(30_000, undefined, { signal });
+    let next;
+    try {
+      next = await current();
+    } catch (error) {
+      if (error instanceof ReleaseInFlight) continue;
+      throw error;
+    }
+    assert.equal(next.commit, deploy.commit, "redeployed a different candidate");
+    if (next.runId === deploy.runId && next.completedAt === deploy.completedAt) continue;
+    assert(
+      Date.parse(next.completedAt) > Date.parse(deploy.completedAt),
+      "expected a newer deploy",
+    );
+    signal.throwIfAborted();
+    const file = redeployFile(out);
+    await writeFile(`${file}.tmp`, JSON.stringify(next), { flag: "wx" });
+    await rename(`${file}.tmp`, file);
+    return next;
+  }
+}
+
 async function main([mode, command, directory]) {
   const usage = "usage: hosted-qualification.mjs check <command> | run <command> <new directory>";
   const { scripts } = JSON.parse(await readFile(path.join(root, "package.json"), "utf8"));
@@ -258,11 +300,28 @@ async function main([mode, command, directory]) {
   env.CLOCKGROVE_STAGING_DEPLOY = JSON.stringify(deploy);
   env.CLOCKGROVE_STAGING_DEPLOY_COMPLETED_AT = deploy.completedAt;
   const startedAt = new Date().toISOString();
+  const controller = new AbortController();
+  const watch =
+    command === "qualify:wave5:start:staging"
+      ? watchWave5Redeploy({ deploy, get, out, signal: controller.signal }).catch(async () => {
+          if (!controller.signal.aborted) {
+            console.error("Could not verify the Wave 5 redeploy");
+            await writeFile(path.join(out, "wave5-aborted.json"), "{}").catch(() => {});
+          }
+          return null;
+        })
+      : deploy;
   const status = await recordCommand(directory, name, ["pnpm", "run", command, "--out", out], {
     timeoutMs: COMMAND_MINUTES * 60_000,
-  });
+  }).finally(() => controller.abort());
   const finishedAt = new Date().toISOString();
-  const failure = await hostedFailure({ command, status, deploy, get, out });
+  const expected = await watch;
+  const failure = expected
+    ? await hostedFailure({ command, status, deploy: expected, get, out }, async () => {
+        assert.deepEqual(JSON.parse(await readFile(redeployFile(out), "utf8")), expected);
+        await publishStart(out, deploy);
+      })
+    : "Wave 5 start ended without a verified redeploy";
   const record = hostedRecord({
     command,
     candidate,
