@@ -7,7 +7,11 @@ import {
   type RuntimeAuthorizationContext,
 } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
-import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
+import {
+  joinsWorldCommandGroup,
+  type PostgreSqlClient,
+  withClientTransaction,
+} from "./postgres-transaction.js";
 
 const decoder = new TextDecoder();
 
@@ -44,12 +48,16 @@ export class PostgreSqlModerationReview {
   /**
    * The case's bounded exchange under the reviewer's unexpired grant, one audited read. The texts
    * are decrypted under the same authorization, so its ceiling must also admit `conversation`.
+   * The read's audit commits before any text is answered, so the client must not be a world
+   * command group's, whose later failure would roll that audit back.
    */
   async readExchange(
     authorization: RuntimeAuthorizationContext,
     tenantId: string,
     caseId: string,
   ): Promise<ModerationExchangeMessage[]> {
+    if (joinsWorldCommandGroup(this.client))
+      throw new Error("a moderation evidence read commits its audit on its own client");
     const rows = await withClientTransaction(this.client, { authorization }, async () => {
       const result = await this.client.query(
         `SELECT sequence, role, message_id, content_artifact_id, flagged,

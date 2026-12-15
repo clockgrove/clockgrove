@@ -288,9 +288,9 @@ Vendors get only an HMAC of tenant and principal.
 ### Review
 
 `operator_evidence` members list their world's cases. Owners and `runtime:moderation-review`
-holders among them, never actors, read an open case's flagged message, reply and 3 earlier ones for
-1 h; a second reviewer approves widening (max 20). Actions are audited append-only. Eval labels,
-off until the owner opts in, keep hashes, never text.
+holders among them admitting `conversation`, never actors, read an open case's flagged input,
+reply and 3 earlier messages for 1 h; a second reviewer approves widening (max 20), all audited
+append-only. Eval labels, hidden while the owner's opt-in is off, keep hashes.
 
 ### Reports
 

@@ -11,6 +11,7 @@ import {
   PostgreSqlArtifactStore,
   PostgreSqlModerationReview,
   WebCryptoKeyring,
+  withAtomicWorldCommands,
   withClientTransaction,
 } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
@@ -75,17 +76,20 @@ async function members(owner: NativeWorldOwner) {
   const ceiling = `'{"version":1,"allowedCategories":["operator_evidence","conversation"]}'::jsonb`;
   await owner.sql(
     `INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id)
-       SELECT '${tenantId}', p FROM unnest(ARRAY['reviewer-a','reviewer-b','onlooker','actor-reviewer','reviewer-elsewhere']) p
+       SELECT '${tenantId}', p FROM unnest(ARRAY['reviewer-a','reviewer-b','onlooker','actor-reviewer','reviewer-narrow','reviewer-elsewhere']) p
        ON CONFLICT DO NOTHING;
      INSERT INTO clockgrove.world_memberships (tenant_id, world_id, timeline_id, space_id, principal_id,
          membership_id, persona_id, roles, grants, privacy_ceiling, committed_at)
        SELECT m.tenant_id, m.world_id, m.timeline_id, m.space_id, p.id, 'membership-'||p.id||'-'||m.space_id,
-              m.persona_id, p.roles, p.grants, ${ceiling}, now() - interval '1 minute'
+              m.persona_id, p.roles, p.grants, coalesce(p.ceiling, ${ceiling}), now() - interval '1 minute'
          FROM clockgrove.world_memberships m,
-              (VALUES ('reviewer-a', '{owner}'::text[], '{}'::text[]),
-                      ('reviewer-b', '{member}', '{runtime:moderation-review}'),
-                      ('onlooker', '{member}', '{}'),
-                      ('actor-reviewer', '{actor}', '{runtime:moderation-review}')) p(id, roles, grants)
+              (VALUES ('reviewer-a', '{owner}'::text[], '{}'::text[], NULL::jsonb),
+                      ('reviewer-b', '{member}', '{runtime:moderation-review}', NULL),
+                      ('onlooker', '{member}', '{}', NULL),
+                      ('actor-reviewer', '{actor}', '{runtime:moderation-review}', NULL),
+                      -- Reviews, but its own membership never admits conversation.
+                      ('reviewer-narrow', '{member}', '{runtime:moderation-review}',
+                        '{"version":1,"allowedCategories":["operator_evidence"]}')) p(id, roles, grants, ceiling)
         WHERE m.tenant_id='${tenantId}' AND m.world_id='${worldId}' AND m.principal_id='principal-runtime';
      INSERT INTO clockgrove.worlds (tenant_id, world_id, lifecycle_status) VALUES ('${tenantId}', '${OTHER_WORLD}', 'ready');
      INSERT INTO clockgrove.timelines (tenant_id, world_id, timeline_id) VALUES ('${tenantId}', '${OTHER_WORLD}', '${OTHER_WORLD}-live');
@@ -178,6 +182,24 @@ it.skipIf(!isNativeWorldOwnerChild())(
           as("principal-runtime"),
         ])
           await expect(review.openGrant(who, tenantId, caseId)).rejects.toThrow(REFUSED);
+        // Without an installed tenant, even the world's owner is refused: authority is only TRUE.
+        const tenantless = (sql: string, values: unknown[]) =>
+          withClientTransaction(client, { authorization: reviewerA }, async () => {
+            await client.query("SELECT set_config('app.tenant_id', '', true)");
+            return client.query(sql, values);
+          });
+        await expect(
+          tenantless("SELECT clockgrove.open_moderation_case_grant($1,$2)", [tenantId, caseId]),
+        ).rejects.toMatchObject({ code: "CG062" });
+        await expect(
+          tenantless("SELECT clockgrove.set_moderation_eval_labels($1,$2,true)", [
+            tenantId,
+            worldId,
+          ]),
+        ).rejects.toMatchObject({ code: "CG062" });
+        expect(
+          await owner.sql("SELECT count(*) FROM clockgrove.moderation_eval_label_settings"),
+        ).toBe("0");
         expect(await audited()).toBe("");
 
         // The grant reads the flagged message, the actor reply and the three messages before it.
@@ -359,13 +381,60 @@ it.skipIf(!isNativeWorldOwnerChild())(
         expect(after.cohorts.abusive?.messages).toBe(1);
         expect(after.unlabelled).toBe(before.unlabelled - 1);
         expect(after.labelCoverage).toEqual(before.labelCoverage);
+        // Turning the opt-in off again hides stored labels from evaluation.
+        await review.setEvalLabels(reviewerA, tenantId, worldId, false);
+        expect(await review.evalLabels(reviewerB, tenantId, worldId)).toEqual([]);
+        expect(await labelRows()).toBe("1");
+
+        // A reviewer whose own membership excludes conversation reads nothing, whatever ceiling
+        // the transaction carries.
+        await review.openGrant(as("reviewer-narrow"), tenantId, caseId);
+        await expect(read(as("reviewer-narrow"))).rejects.toThrow(REFUSED);
+        // A read never joins a world command transaction, whose rollback would undo its audit.
+        await expect(
+          withAtomicWorldCommands(client, reviewerA, (scoped) =>
+            new PostgreSqlModerationReview(
+              scoped,
+              new PostgreSqlArtifactStore(scoped, { keyring }),
+            ).readExchange(reviewerA, tenantId, caseId),
+          ),
+        ).rejects.toThrow(/commits its audit/u);
 
         // A closed case is neither read nor granted.
         await owner.sql("UPDATE clockgrove.moderation_cases SET state='closed'");
         await expect(read(reviewerA)).rejects.toThrow(REFUSED);
         await expect(review.openGrant(reviewerB, tenantId, caseId)).rejects.toThrow(REFUSED);
+
+        // A flagged input whose turn never committed its message (cancelled after judgement) is
+        // read from the turn's input, after the session's last three committed messages.
+        await owner.sql(
+          `INSERT INTO clockgrove.conversation_turn_fibers
+             SELECT (jsonb_populate_record(NULL::clockgrove.conversation_turn_fibers, to_jsonb(f)
+               || '{"message_id":"review-pending","phase":"accepted","attempt":0,"lease_epoch":0,"lease_holder":null,"run_id":null,"reply_artifact_id":null,"proposal_artifact_id":null,"outcome_code":null,"answer_grounding":null}'::jsonb)).*
+               FROM clockgrove.conversation_turn_fibers f WHERE f.message_id='review-4';
+           INSERT INTO clockgrove.moderation_cases
+               (tenant_id, world_id, kind, principal_id, session_id, message_id, source, evidence)
+             SELECT tenant_id, world_id, kind, principal_id, session_id, 'review-pending', source, evidence
+               FROM clockgrove.moderation_cases`,
+        );
+        const pendingCase = await owner.sql(
+          "SELECT case_id FROM clockgrove.moderation_cases WHERE message_id='review-pending'",
+        );
+        await review.openGrant(reviewerA, tenantId, pendingCase);
+        const pending = await review.readExchange(reviewerA, tenantId, pendingCase);
+        expect(pending.map((message) => message.sequence)).toEqual([10, 11, 12, 13]);
+        expect(shape(pending)).toEqual(["actor:false", AFTER, "actor:false", FLAGGED]);
+        expect(pending.filter((message) => message.flagged)).toEqual([
+          {
+            sequence: 13,
+            role: "caretaker",
+            messageId: "review-pending",
+            text: FLAGGED,
+            flagged: true,
+          },
+        ]);
         expect(await audited()).toBe(
-          "grant:reviewer-a:-,read:reviewer-a:5,widen_request:reviewer-a:-,read:reviewer-a:5,widen_approve:reviewer-b:-,read:reviewer-a:7,grant:reviewer-a:-,read:reviewer-a:5,label:reviewer-a:-",
+          "grant:reviewer-a:-,read:reviewer-a:5,widen_request:reviewer-a:-,read:reviewer-a:5,widen_approve:reviewer-b:-,read:reviewer-a:7,grant:reviewer-a:-,read:reviewer-a:5,label:reviewer-a:-,grant:reviewer-narrow:-,grant:reviewer-a:-,read:reviewer-a:4",
         );
       });
     });
