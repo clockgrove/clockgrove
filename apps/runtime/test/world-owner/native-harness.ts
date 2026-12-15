@@ -23,7 +23,7 @@ import {
 import { REPO_ROOT } from "../../../../packages/simulator/cli/repo.js";
 // biome-ignore format: @ts-expect-error covers only the next line.
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
-import { abandonSharedRuntime, bundleWorker, createWorldClock, createWorldDatabase, removeWorldStorage, runtimeBundleVariable, withRuntimeWorld } from "../../../../packages/testkit/src/runtime.mjs";
+import { abandonSharedRuntime, bundleWorker, createWorldClock, createWorldDatabase, removeWorldStorage, retireWorldStorage, runtimeBundleVariable, withRuntimeWorld, worldStoragePath } from "../../../../packages/testkit/src/runtime.mjs";
 // biome-ignore format: @ts-expect-error covers only the next line.
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import { applyMigrations, psql, withDisposableDatabase } from "../../../../scripts/database/lib.mjs";
@@ -417,8 +417,13 @@ export async function runNativeWorldOwnerProcess(
             "postgres",
           )(`CREATE DATABASE ${fixture.database}_pristine TEMPLATE ${fixture.database}`);
           const { output, entry } = await bundle;
-          // The child must not write the parent's Qualification evidence.
-          const { CLOCKGROVE_WAVE2_EVIDENCE: _evidence, ...inherited } = process.env;
+          // The child must not write the parent's Qualification evidence, nor its test timings: the
+          // parent's file duration already holds the child's, which the artifact would add again.
+          const {
+            CLOCKGROVE_WAVE2_EVIDENCE: _evidence,
+            CLOCKGROVE_TEST_TIMINGS_DIR: _timings,
+            ...inherited
+          } = process.env;
           const bridge = { connections, reuseSessions: !Object.hasOwn(FRESH_SESSIONS, testFile) };
           await fixture.withLoopbackTransport(async (port) => {
             const native: NativeFixture = {
@@ -650,6 +655,23 @@ export function isNativeWorldOwnerChild(): boolean {
   return inProcess.getStore() !== undefined || process.env[fixtureVariable] !== undefined;
 }
 
+/**
+ * Each repository pack's compiled world, compiled once per test process: every world of a pack
+ * starts from the same birth and source, which no test changes. A pack a test wrote to a directory
+ * of its own (an absolute path) is compiled again each time.
+ */
+const compiledWorlds = new Map<string, ReturnType<typeof testWorld>>();
+function compiledWorld(packName: string): ReturnType<typeof testWorld> {
+  if (path.isAbsolute(packName)) return testWorld(packName);
+  let world = compiledWorlds.get(packName);
+  if (world === undefined) {
+    world = testWorld(packName);
+    compiledWorlds.set(packName, world);
+    world.catch(() => compiledWorlds.delete(packName));
+  }
+  return world;
+}
+
 /** A test's world: its copy of the provisioned database and its storage, made on first use. */
 interface WorldOfTest {
   readonly database: string;
@@ -676,12 +698,14 @@ function worldOfTest(test: object, parent: NativeFixture, file: string): WorldOf
   made.catch(() => {});
   const world: WorldOfTest = {
     database,
-    storage: path.join(parent.owner, "worlds", id),
+    // Outside the run's directory, so that neither this world's end nor the run's moves the shared
+    // runtime off it: the next world's start does (retireWorldStorage).
+    storage: worldStoragePath(`world-${id}`),
     made,
     async end() {
       testWorlds.delete(test);
       await made.catch(() => {});
-      await removeWorldStorage(world.storage);
+      await retireWorldStorage(world.storage);
       for (const copy of copies) await cluster(`DROP DATABASE IF EXISTS ${copy} WITH (FORCE)`);
     },
   };
@@ -828,7 +852,7 @@ export async function withNativeWorldOwner(
           }),
         }),
   };
-  const world = await testWorld(fixture.packName);
+  const world = await compiledWorld(fixture.packName);
   const space = world.birth.spaces[0];
   if (space === undefined) throw new Error("native pack requires a space");
   const scope = {
