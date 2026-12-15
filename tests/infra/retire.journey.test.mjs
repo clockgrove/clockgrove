@@ -438,6 +438,8 @@ it("retires an external world's commit from its own repository and its Clockgrov
 
 it("deletes in the runbook's order and leaves no old name", async () => {
   const world = fakeWorld();
+  const password = 'random_password.database["mcpSecrets"]';
+  world.tofu.set(password, ["password", undefined]);
   const lines = await retireWith(world, oldCommit, true);
   expect(world.changes).toEqual([
     "queues/q-clockgrove-clockgrove-test-world--staging--reactions/consumers/c-1",
@@ -454,6 +456,8 @@ it("deletes in the runbook's order and leaves no old name", async () => {
     "OpenTofu destroys: neon_project.world[0] (clockgrove-clockgrove-test-world--staging--postgres)",
   );
   expect(world.tofu.has("neon_project.world[0]")).toBe(false);
+  expect(lines).toContain(`OpenTofu destroys: ${password}`);
+  expect(world.tofu.has(password)).toBe(false);
   expect([...world.scripts]).toEqual(["another-worker"]);
   expect([...world.buckets.keys()]).toEqual(["clockgrove-staging-state"]);
   expect([...world.state.keys()]).toContain(backup);

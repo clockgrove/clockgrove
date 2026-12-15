@@ -184,7 +184,7 @@ Object names.
 ## PostgreSQL secret provider
 
 `packages/persistence/src/postgres-mcp-secrets.ts` implements the storage port in its own schema.
-Only the non-login `clockgrove_mcp_secrets` role can reach it; the runtime role cannot. Forced RLS
+Only `clockgrove_mcp_secrets` can reach it. This role permits login only on fixture staging. Forced RLS
 binds each operation to tenant, world, timeline, installation and installing owner. SQL guards block
 clearing a fence, changing scope, deleting tombstones and reusing a revision. The adapter sees only
 sealed envelopes and opaque references and writes nothing to the Journal.

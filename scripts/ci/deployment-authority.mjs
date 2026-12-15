@@ -111,6 +111,12 @@ export function ownedInventory(state) {
   return resources.sort((a, b) => a.address.localeCompare(b.address));
 }
 
+export function deploymentRoleKeys(config) {
+  return config.resources.database.roles.mcpSecrets
+    ? [...restrictedRoleKeys, "mcpSecrets"]
+    : restrictedRoleKeys;
+}
+
 export function resourceAddresses(config) {
   return new Set([
     ...Object.keys(config.resources.queues).flatMap((key) => [
@@ -122,7 +128,7 @@ export function resourceAddresses(config) {
       `cloudflare_r2_bucket_lifecycle.retention["${key}"]`,
     ]),
     'neon_role.database["migrations"]',
-    ...restrictedRoleKeys.map((key) => `random_password.database["${key}"]`),
+    ...deploymentRoleKeys(config).map((key) => `random_password.database["${key}"]`),
     "neon_project.world[0]",
     "neon_database.world[0]",
     "cloudflare_hyperdrive_config.world[0]",
@@ -378,7 +384,7 @@ export async function verifyPriorActivation(config, token, inventory) {
 // The generated passwords of the roles the migration role creates with SQL, keyed by role key.
 export function restrictedRolePasswords(credentials, config) {
   return Object.fromEntries(
-    restrictedRoleKeys.map((key) => {
+    deploymentRoleKeys(config).map((key) => {
       const role = credentials?.roles?.[key];
       assert(
         role?.name === config.resources.database.roles[key] && role.password,
@@ -462,6 +468,9 @@ export function roleConnections(credentials, config) {
     ["migrations", "MIGRATION_DATABASE_URL"],
     ["management", "MANAGEMENT_DATABASE_URL"],
     ["worldAuthorization", "WORLD_AUTHORIZATION_DATABASE_URL"],
+    ...(config.resources.database.roles.mcpSecrets
+      ? [["mcpSecrets", "MCP_SECRETS_DATABASE_URL"]]
+      : []),
   ]) {
     const role = credentials.roles?.[key];
     assert(

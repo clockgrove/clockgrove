@@ -6,7 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkInfrastructure, expectedRateLimitRule } from "../infra/check-configuration.mjs";
 import { maskedOutput } from "./check-secrets.mjs";
-import { restrictedRoleKeys } from "./database/deployment-roles.mjs";
+import { deploymentRoleKeys } from "./ci/deployment-authority.mjs";
 import { isolatedTofu, offline } from "./lib/opentofu.mjs";
 import { withProviderIpc } from "./provider-ipc.mjs";
 import {
@@ -128,7 +128,7 @@ try {
         const { migrations, ...restricted } = manifest.resources.database.roles;
         assert.deepEqual(apiRoles, { migrations }, `${environment} Neon API roles`);
         assert.deepEqual(restrictedRoles, restricted, `${environment} SQL-created roles`);
-        assert.deepEqual(Object.keys(restricted).sort(), [...restrictedRoleKeys].sort());
+        assert.deepEqual(Object.keys(restricted).sort(), [...deploymentRoleKeys(manifest)].sort());
         output.log(`${environment}: ${manifest.cloudflareZonePlan}-zone rate-limiting rule`);
       }
     });
