@@ -2377,14 +2377,16 @@ GRANT EXECUTE ON FUNCTION clockgrove.lift_principal_sanction(text,text,text,text
 -- journal rows and their digests stay. Run by the database owner (the retention tiers of issue 270
 -- Part 5 call it); the runtime role is never granted it.
 CREATE FUNCTION clockgrove.shred_principal_sanction_statements(t text, w text, p text) RETURNS integer
-    LANGUAGE sql
+    LANGUAGE plpgsql
     SET search_path TO 'pg_catalog', 'clockgrove'
     AS $$
-  WITH shredded AS (
-    DELETE FROM clockgrove.principal_sanction_statements s
-     WHERE s.tenant_id=t AND s.world_id=w AND s.principal_id=p RETURNING 1)
-  SELECT count(*)::integer FROM shredded
-$$;
+DECLARE n integer;
+BEGIN
+  DELETE FROM clockgrove.principal_sanction_statements s
+   WHERE s.tenant_id=t AND s.world_id=w AND s.principal_id=p;
+  GET DIAGNOSTICS n = ROW_COUNT;
+  RETURN n;
+END $$;
 
 REVOKE ALL ON FUNCTION clockgrove.shred_principal_sanction_statements(text,text,text) FROM PUBLIC;
 

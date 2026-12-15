@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   MODERATION_CATEGORY_CODES,
   MODERATION_SANCTION_REASONS,
@@ -13,7 +14,6 @@ import {
   PostgreSqlModerationSanctions,
   WebCryptoKeyring,
 } from "@clockgrove/persistence";
-import { createHash } from "node:crypto";
 import { expect, it } from "vitest";
 import { truthOf, withClient } from "../world-fixture.js";
 import {
@@ -418,9 +418,9 @@ it.skipIf(!isNativeWorldOwnerChild())(
             `SELECT clockgrove.shred_principal_sanction_statements('${tenantId}','${worldId}','${PRINCIPAL}')`,
           ),
         ).toBe("7");
-        expect(await owner.sql("SELECT count(*) FROM clockgrove.principal_sanction_statements")).toBe(
-          "0",
-        );
+        expect(
+          await owner.sql("SELECT count(*) FROM clockgrove.principal_sanction_statements"),
+        ).toBe("0");
         expect(
           await owner.sql(
             "SELECT string_agg(entry_id||':'||statement_sha256, ',' ORDER BY entry_id) FROM clockgrove.principal_sanction_journal",
@@ -435,7 +435,9 @@ it.skipIf(!isNativeWorldOwnerChild())(
 
       // The journal is append-only, even for the database owner.
       await expect(
-        owner.sql("UPDATE clockgrove.principal_sanction_journal SET statement_sha256=repeat('0',64)"),
+        owner.sql(
+          "UPDATE clockgrove.principal_sanction_journal SET statement_sha256=repeat('0',64)",
+        ),
       ).rejects.toThrow(/append-only/u);
       await expect(owner.sql("DELETE FROM clockgrove.principal_sanction_journal")).rejects.toThrow(
         /append-only/u,
