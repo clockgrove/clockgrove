@@ -1,4 +1,5 @@
 import { now } from "./clock.js";
+import { exportConsumerSpan, type OtlpTelemetryEnvironment } from "./otlp-telemetry-sink.js";
 
 // A fixed object outside every versioned space route cannot displace a world's alarm.
 export const SERVICE_PROBE = "qualification-wave3-services";
@@ -44,13 +45,11 @@ export type ProbeRecord = {
   alarm?: boolean;
   first?: { id: string; at: number };
   redelivery?: boolean;
-  exported?: boolean;
   sent?: boolean;
 };
 
 type ProbeTarget = {
   qualificationService?(message: ProbeMessage, action: ProbeAction): Promise<boolean>;
-  fetch?(request: Request): Promise<Response>;
 };
 
 const hex = () => crypto.randomUUID().replaceAll("-", "");
@@ -82,52 +81,22 @@ export async function runServiceProbe(
   throw new Error("Service probe incomplete");
 }
 
-// OTLP/HTTP JSON, following otlp-telemetry-sink.ts. The receiver independently checks the
-// propagated W3C parent against the producer's checkpoint before accepting the consumer span.
 export async function deliverServiceProbe(
   target: ProbeTarget,
   message: ProbeMessage,
   id: string,
   attempt: number,
   dlq: { send(body: unknown): Promise<void> } | undefined,
+  environment: OtlpTelemetryEnvironment,
 ) {
   const start = now();
   if (!(await target.qualificationService?.(message, { kind: "delivery", id, attempt })))
     return "stale";
   if (attempt === 1) return "retry";
   const [, traceId, parentSpanId] = message.traceparent.split("-");
-  const span = {
-    traceId,
-    parentSpanId,
-    spanId: hex().slice(0, 16),
-    name: SERVICE_PROBE,
-    kind: 5, // OTLP SPAN_KIND_CONSUMER
-    startTimeUnixNano: (BigInt(start) * 1_000_000n).toString(),
-    endTimeUnixNano: (BigInt(now()) * 1_000_000n).toString(),
-  };
-  const response = await target.fetch?.(
-    new Request("https://qualification.invalid/v1/traces", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ resourceSpans: [{ scopeSpans: [{ spans: [span] }] }] }),
-    }),
-  );
-  if (response?.status !== 200 || !dlq) throw new Error("Service export failed");
+  if (!traceId || !parentSpanId || !dlq) throw new Error("Service export failed");
+  await exportConsumerSpan(environment, SERVICE_PROBE, traceId, parentSpanId, start);
   await dlq.send(message);
   await target.qualificationService?.(message, { kind: "sent" });
   return "sent";
-}
-
-export function matchesServiceSpan(body: unknown, parent: string) {
-  const data = body as {
-    resourceSpans?: { scopeSpans?: { spans?: Record<string, unknown>[] }[] }[];
-  };
-  const span = data?.resourceSpans?.[0]?.scopeSpans?.[0]?.spans?.[0];
-  return (
-    span?.name === SERVICE_PROBE &&
-    span.kind === 5 &&
-    typeof span.spanId === "string" &&
-    /^[a-f0-9]{16}$/u.test(span.spanId) &&
-    `00-${span.traceId}-${span.parentSpanId}-01` === parent
-  );
 }

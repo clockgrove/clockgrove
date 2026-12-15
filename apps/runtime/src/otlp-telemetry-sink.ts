@@ -179,6 +179,64 @@ function otlpModerationBodies(event: ModerationJudgementEvent, nowMs: number) {
   };
 }
 
+function otlpExporter(environment: OtlpTelemetryEnvironment) {
+  const endpoint = environment.TELEMETRY_OTLP_ENDPOINT?.replace(/\/+$/, "");
+  if (!endpoint) return undefined;
+  const headers: Record<string, string> = {
+    "content-type": "application/json",
+    ...(environment.TELEMETRY_OTLP_TOKEN
+      ? { authorization: `Bearer ${environment.TELEMETRY_OTLP_TOKEN}` }
+      : {}),
+  };
+  return (path: string, body: unknown) =>
+    fetch(`${endpoint}${path}`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(body),
+      // One backend only: a redirect is dropped, never followed to another origin.
+      redirect: "manual",
+      signal: AbortSignal.timeout(OTLP_TIMEOUT_MS),
+    });
+}
+
+/** Qualification awaits collector acceptance, unlike background moderation telemetry. */
+export async function exportConsumerSpan(
+  environment: OtlpTelemetryEnvironment,
+  name: string,
+  traceId: string,
+  parentSpanId: string,
+  start: number,
+): Promise<void> {
+  const post = otlpExporter(environment);
+  if (!post) throw new Error("Missing OTLP exporter");
+  const span = {
+    name,
+    traceId,
+    parentSpanId,
+    spanId: randomHex(8),
+    kind: 5, // CONSUMER
+    startTimeUnixNano: nanos(start),
+    endTimeUnixNano: nanos(now()),
+  };
+  const response = await post("/v1/traces", {
+    resourceSpans: [{ resource: RESOURCE, scopeSpans: [{ scope: { name }, spans: [span] }] }],
+  });
+  if (response.status !== 200) {
+    await response.body?.cancel();
+    throw new Error("OTLP export failed");
+  }
+  const result: unknown = await response.json();
+  if (!result || typeof result !== "object" || Array.isArray(result))
+    throw new Error("Invalid OTLP response");
+  if (!("partialSuccess" in result)) return;
+  const partial = result.partialSuccess;
+  if (!partial || typeof partial !== "object" || Array.isArray(partial))
+    throw new Error("Invalid OTLP response");
+  const rejected = "rejectedSpans" in partial ? partial.rejectedSpans : undefined;
+  if (rejected !== undefined && rejected !== 0 && rejected !== "0")
+    throw new Error("OTLP span rejected");
+}
+
 /**
  * Exports each event to one OTLP/HTTP JSON backend behind `background`, so a turn never awaits it.
  * No retries: a failed or timed-out export is dropped, since telemetry is not canonical. Unbound,
@@ -188,14 +246,8 @@ export function otlpTelemetrySink(
   environment: OtlpTelemetryEnvironment,
   background: (work: Promise<unknown>) => void,
 ): TelemetrySink {
-  const endpoint = environment.TELEMETRY_OTLP_ENDPOINT?.replace(/\/+$/, "");
-  if (!endpoint) return NO_TELEMETRY;
-  const headers: Record<string, string> = {
-    "content-type": "application/json",
-    ...(environment.TELEMETRY_OTLP_TOKEN
-      ? { authorization: `Bearer ${environment.TELEMETRY_OTLP_TOKEN}` }
-      : {}),
-  };
+  const post = otlpExporter(environment);
+  if (!post) return NO_TELEMETRY;
   return {
     emit(event) {
       try {
@@ -203,14 +255,7 @@ export function otlpTelemetrySink(
         background(
           Promise.all(
             Object.entries(bodies).map(([path, body]) =>
-              fetch(`${endpoint}${path}`, {
-                method: "POST",
-                headers,
-                body: JSON.stringify(body),
-                // One backend only: a redirect is dropped, never followed to another origin.
-                redirect: "manual",
-                signal: AbortSignal.timeout(OTLP_TIMEOUT_MS),
-              })
+              post(path, body)
                 .then((response) => response.body?.cancel())
                 .catch(() => undefined),
             ),

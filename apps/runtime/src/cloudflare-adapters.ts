@@ -243,7 +243,6 @@ import { evaluatePolicyWake } from "./policy-wakes.js";
 import { seedProvisioningBirth } from "./provisioning-birth.js";
 import type { RouteCheckpoint } from "./qualification.js";
 import {
-  matchesServiceSpan,
   type ProbeAction,
   type ProbeRecord,
   RETRY_SECONDS,
@@ -536,23 +535,27 @@ export class SpaceDO extends OwnerAdapter {
       await storage.setAlarm(toPlatform(due));
       return (await storage.getAlarm()) === toPlatform(due);
     }
-    const record = await storage.get<ProbeRecord>(SERVICE_PROBE);
-    if (!record || record.message.traceparent !== message.traceparent) return false;
-    if (action.kind === "status")
-      return Boolean(record.alarm && record.sent && record.exported && record.redelivery);
-    if (action.kind === "sent" && record.exported) record.sent = true;
-    else if (action.kind === "delivery" && action.attempt === 1 && !record.first)
-      record.first = { id: action.id, at: clockNow() };
-    else if (
-      action.kind === "delivery" &&
-      action.attempt === 2 &&
-      record.first?.id === action.id &&
-      clockNow() - record.first.at >= RETRY_SECONDS * 1000
-    )
-      record.redelivery = true;
-    else return false;
-    await storage.put(SERVICE_PROBE, record);
-    return true;
+    // Commit the claim before the Queue consumer can export or send, even on duplicate delivery.
+    return storage.transaction(async (transaction) => {
+      const record = await transaction.get<ProbeRecord>(SERVICE_PROBE);
+      if (!record || record.message.traceparent !== message.traceparent) return false;
+      if (action.kind === "status")
+        return Boolean(record.alarm && record.sent && record.redelivery);
+      if (action.kind === "sent" && record.redelivery && !record.sent) record.sent = true;
+      else if (action.kind === "delivery" && action.attempt === 1 && !record.first)
+        record.first = { id: action.id, at: clockNow() };
+      else if (
+        action.kind === "delivery" &&
+        action.attempt === 2 &&
+        !record.redelivery &&
+        record.first?.id === action.id &&
+        clockNow() - record.first.at >= RETRY_SECONDS * 1000
+      )
+        record.redelivery = true;
+      else return false;
+      await transaction.put(SERVICE_PROBE, record);
+      return true;
+    });
   }
 
   async qualificationRoute(
@@ -758,22 +761,6 @@ export class SpaceDO extends OwnerAdapter {
   }
   /** Internal-only route: the gateway strips all external authority before forwarding its assertion. */
   async fetch(request: Request): Promise<Response> {
-    if (
-      this.state.id.name === SERVICE_PROBE &&
-      request.method === "POST" &&
-      new URL(request.url).pathname === "/v1/traces"
-    ) {
-      const body: unknown = await request.json();
-      const record = await this.state.storage.get<ProbeRecord>(SERVICE_PROBE);
-      if (
-        !record?.redelivery ||
-        record.message.version !== serviceVersion(this.environment) ||
-        !matchesServiceSpan(body, record.message.traceparent)
-      )
-        return new Response(null, { status: 400 });
-      await this.state.storage.put(SERVICE_PROBE, { ...record, exported: true });
-      return Response.json({});
-    }
     if (new URL(request.url).pathname !== "/v1/projection" || request.method !== "GET")
       return new Response(null, { status: 404 });
     if (
@@ -1099,13 +1086,15 @@ export class SpaceDO extends OwnerAdapter {
   }
   async alarm(): Promise<void> {
     if (this.state.id.name === SERVICE_PROBE) {
-      const record = await this.state.storage.get<ProbeRecord>(SERVICE_PROBE);
-      if (
-        record &&
-        record.message.version === serviceVersion(this.environment) &&
-        clockNow() >= record.due
-      )
-        await this.state.storage.put(SERVICE_PROBE, { ...record, alarm: true });
+      await this.state.storage.transaction(async (transaction) => {
+        const record = await transaction.get<ProbeRecord>(SERVICE_PROBE);
+        if (
+          record &&
+          record.message.version === serviceVersion(this.environment) &&
+          clockNow() >= record.due
+        )
+          await transaction.put(SERVICE_PROBE, { ...record, alarm: true });
+      });
       return;
     }
     const started = performance.now();

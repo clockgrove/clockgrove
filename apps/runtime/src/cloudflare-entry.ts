@@ -3072,6 +3072,7 @@ export default {
             message.id,
             message.attempts,
             dlq,
+            env,
           );
           if (result === "retry") message.retry({ delaySeconds: RETRY_SECONDS });
           else message.ack();
