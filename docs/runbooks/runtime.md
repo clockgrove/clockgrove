@@ -1111,6 +1111,11 @@ three labelled cases built with the native scorer, one of which disagrees with u
 strict public fetch and validated bindings. Only `https://mcp-staging.clockgrove.dev` is eligible.
 Local fixtures grant no production loopback access.
 
+Before dispatch, check that `beacon.master` has no pending or deferred wakes and no activation
+configurations except an optional disabled `wave5-mcp` heartbeat. The probe refuses to start
+the heartbeat on conflict. Cleanup preserves changes an operator makes to model execution
+or its budget during the run.
+
 [Dispatch](development.md#hosted-qualification) `qualify:wave5:mcp:staging` and approve staging.
 The runner supplies `--out <dir>`. Pass the downloaded artifact root to
 `pnpm qualify:wave5 --hosted-evidence <dir>` on the same candidate. Without the receipt,

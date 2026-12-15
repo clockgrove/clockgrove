@@ -13,11 +13,16 @@ const actorId = "beacon.master";
 const configurationId = "wave5-mcp";
 let stage = "setup";
 
+class ActivationConflict extends Error {}
+
 async function research(post, cleanup, scope, capability) {
   const action = (route, fields) => post(route, { version: 1, ...scope, ...fields });
   const activation = (route, fields) =>
     post(`activations/${route}`, { version: 1, scope, actorId, ...fields });
   const { policy } = await activation("inspect");
+  const previous = { allowModel: policy.allowModel, modelBudget: policy.modelBudget };
+  // Keep the heartbeat budget of worlds/fixture/reference/local-scenarios/research.json.
+  const allowance = { allowModel: true, modelBudget: 10 };
   const { sessionId } = await action("conversations/create", { actorId });
   // As in reference/local-scenarios/research.json, member Talk lacks the tool grant.
   // One explicit wake carries the installing owner's authority. No recurring alarm.
@@ -32,9 +37,18 @@ async function research(post, cleanup, scope, capability) {
     enabled: true,
     compiledRoutine: "escalate",
   };
+  // A lost response can follow a committed write. Only a definite refusal rules it out.
+  let restore = true;
   try {
-    // Keep the heartbeat budget of worlds/fixture/reference/local-scenarios/research.json.
-    await activation("configure", { configuration, policy: { allowModel: true, modelBudget: 10 } });
+    try {
+      await activation("configure", {
+        configuration,
+        policy: { ...allowance, exclusive: previous },
+      });
+    } catch (error) {
+      if (error instanceof ActivationConflict) restore = false;
+      throw error;
+    }
     const causalRoot = crypto.randomUUID();
     const wake = await activation("wake", {
       wake: {
@@ -77,13 +91,15 @@ async function research(post, cleanup, scope, capability) {
     assert(call.toolEvidence.resultArtifactId);
   } finally {
     try {
-      await cleanup("activations/configure", {
-        version: 1,
-        scope,
-        actorId,
-        configuration: { ...configuration, enabled: false },
-        policy: { allowModel: policy.allowModel, modelBudget: policy.modelBudget },
-      });
+      if (restore) {
+        await cleanup("activations/configure", {
+          version: 1,
+          scope,
+          actorId,
+          configuration: { ...configuration, enabled: false },
+          policy: { ...previous, exclusive: allowance },
+        });
+      }
     } finally {
       const result = await cleanup("conversations/delete", { version: 1, ...scope, sessionId });
       assert.equal(result.deleted, true);
@@ -104,6 +120,8 @@ async function probe({ origin, scope, token, url, hosted }) {
       headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
       body: JSON.stringify(body),
     });
+    if (route === "activations/configure" && response.status === 409)
+      throw new ActivationConflict();
     assert.equal(response.status, 200);
     if (hosted && route === "mcp/list")
       assert.equal(response.headers.get("X-Clockgrove-MCP-Strictly-Public"), "true");
