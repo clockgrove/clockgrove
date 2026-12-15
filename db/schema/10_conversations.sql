@@ -1941,8 +1941,9 @@ BEGIN
          OR cm.sequence IN (SELECT e.sequence FROM clockgrove.conversation_messages e
               WHERE e.tenant_id=t AND e.session_id=k.session_id AND e.sequence<flagged_at
               ORDER BY e.sequence DESC LIMIT earlier)
-         OR cm.sequence=(SELECT min(r.sequence) FROM clockgrove.conversation_messages r
-              WHERE r.tenant_id=t AND r.session_id=k.session_id AND r.sequence>flagged_at AND r.role='actor'))
+         OR cm.sequence=(SELECT r.sequence FROM clockgrove.conversation_messages r
+              WHERE r.tenant_id=t AND r.session_id=k.session_id AND r.sequence>flagged_at AND r.role='actor'
+              ORDER BY r.sequence LIMIT 1))
      ORDER BY cm.sequence;
   GET DIAGNOSTICS n = ROW_COUNT;
   INSERT INTO clockgrove.moderation_case_audit (tenant_id, world_id, case_id, principal_id, action, grant_id, message_count)
