@@ -67,8 +67,12 @@ it("carries only the last matching start across a later staging deployment", asy
             completedAt: "2026-12-15T00:00:00Z",
           };
           const next = { ...first, completedAt: "2026-12-15T01:00:00Z" };
-          await checkpoint(client, scope, first, "1");
-          await checkpoint(client, scope, first, "2");
+          const attachmentId = crypto.randomUUID();
+          await checkpoint(client, scope, first, {
+            revision: "1",
+            attachmentId: crypto.randomUUID(),
+          });
+          await checkpoint(client, scope, first, { revision: "2", attachmentId });
           await expect(checkpoint(client, scope, first)).rejects.toThrow("before redeploy");
           await expect(
             checkpoint(client, scope, { ...next, commit: "b".repeat(40) }),
@@ -77,6 +81,7 @@ it("carries only the last matching start across a later staging deployment", asy
             runId: "42",
             completedAt: new Date(first.completedAt),
             revision: "2",
+            attachmentId,
           });
         } finally {
           await client.end();

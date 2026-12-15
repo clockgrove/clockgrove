@@ -236,9 +236,8 @@ acknowledgement. `ack` means the client applied that revision on that connection
 alone delivers nothing, so it cannot be acknowledged. Notices carry typed reasons, never exception
 details. Revisions are bigints in memory and decimal strings on the wire.
 
-The runtime decides whether a `resume` hint yields history or a snapshot, from its stored
-acknowledged cursor and outstanding-frame debt. The client commits reducer output before notifying
-subscribers. Retiring a socket cancels its timers and detaches its callbacks; its successor waits
+The acknowledged cursor and outstanding-frame debt determine whether `resume` yields history or
+a snapshot. The client commits reducer output before notifying subscribers. Retiring a socket cancels its timers and detaches its callbacks; its successor waits
 for the close.
 
 ## Bounded native delivery and recovery
@@ -248,8 +247,8 @@ against current world participation, `runtime:world-observe` and `public_scene`.
 cannot keep a revoked grant. The stream reuses the authorized HTTP living-scene field mapping; raw
 owner documents and event payloads never reach the wire.
 
-**Resume.** A fresh upgrade gets no projection until a compatible `resume`. A resume starts from
-the stored acknowledged revision if there is one, else the client's hint. A verified contiguous
+**Resume.** A fresh upgrade gets no projection until a compatible `resume`. The stored
+acknowledgement takes precedence over the client’s hint. A verified contiguous
 journal range becomes one ordered patch spanning it. Recovery reads at most 64 event revisions
 (decision: a conservative history count, not a measured network capacity). A missing range,
 excessive lag, an unknown or topology-changing event or an unusable cursor falls back to an
@@ -284,22 +283,24 @@ four-command `OWNER_ACTIVATION_BUDGET` window) and `stalledMs` 30 s.
 - A delivery read the owner mailbox refuses (`owner_mailbox_full`, `_expired`, `_timeout`) also
   ends with `recovery/backpressure` and 1013, never `internal_error`.
 - Recovery and disconnect notices bypass the coalesced projection lane.
-- Each read compares the routing epoch with the one the socket was admitted under (after memory
-  loss, the first one read). A change sends `disconnect/stale_authority_epoch` and closes with 1008.
+- Each read checks the routing epoch against admission (first read after memory loss).
+  A change sends `disconnect/stale_authority_epoch` and closes with 1008.
 
 **Fanout.** One coalescing fanout task per owner serves its sockets.
 
-- Within a turn, each principal and requested audience gets its own authority lookup;
-  authorization is never shared across principals.
+- Each turn checks authority separately per principal and requested audience.
 - Sockets with the same decided audience share one PostgreSQL read per cursor. Equal frames (same
   audience hash, revision, base revision and source events) are encoded once and sent as identical
   bytes, `messageId` included. A client is never sent a superset to filter.
 - A fanout failure never rolls back a command.
 - Ledgers, indexes, interest maps, projections and recent patches are memory only.
 
-[Staging](../runbooks/development.md#wave-5-on-staging) (issue 1344) requires duplicate ack
-rejection after idle and version retention on hintless resume, before and after redeploy.
-Reconnect uses the verified cursor. Recovery stays pending without a passing receipt.
+Local and [staging](../runbooks/development.md#wave-5-on-staging) probes (issue 1344) use text controls.
+After idle, `wave5:save` stores the attachment’s acknowledged cursor, audience hash and version
+in one SpaceDO slot. After redeploy, `wave5:restore` restores that state only after fresh authentication
+for the same principal and audience. Each control, including `wave5:verify` after another idle interval,
+resumes without hints and reports the version after projection. Idle resumes require v1 on
+staging and v2 locally. Recovery awaits hosted evidence.
 
 ### Server-decided audiences
 

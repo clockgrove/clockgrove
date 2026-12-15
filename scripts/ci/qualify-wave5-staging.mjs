@@ -1,4 +1,4 @@
-// Two separate dispatches. Only the proved cursor crosses the release boundary.
+// Two separate dispatches. Only the proved cursor and attachment identity cross the release boundary.
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -32,9 +32,9 @@ async function local(phase, probe) {
     };
     // The disposable world starts afresh on each invocation.
     const start = await probe({ ...access, phase: "start" });
-    const result =
-      phase === "start" ? start : await probe({ ...access, phase, priorRevision: start.revision });
-    return { phase, environment: "local", ...result };
+    const result = phase === "start" ? start : await probe({ ...access, phase, start });
+    const { attachmentId: _id, ...localResult } = result;
+    return { phase, environment: "local", ...localResult };
   } finally {
     stop.resolve();
     await running;
@@ -43,30 +43,36 @@ async function local(phase, probe) {
 
 // The staging database owner replaces a single operational row, outside the world schemas.
 // A release rerun reuses the run id, so order deployments by job completion.
-export async function checkpoint(client, scope, deploy, revision) {
-  if (revision !== undefined) {
+export async function checkpoint(client, scope, deploy, saved) {
+  if (saved !== undefined) {
     await client.query(`CREATE TABLE IF NOT EXISTS public.wave5_checkpoint (
       singleton boolean PRIMARY KEY CHECK (singleton), scope jsonb NOT NULL,
       candidate text NOT NULL, run_id text NOT NULL, completed_at timestamptz NOT NULL,
-      revision bigint NOT NULL CHECK (revision >= 0))`);
+      revision bigint NOT NULL CHECK (revision >= 0), attachment_id uuid NOT NULL)`);
     await client.query(
-      `INSERT INTO public.wave5_checkpoint VALUES (true, $1, $2, $3, $4, $5)
+      `INSERT INTO public.wave5_checkpoint VALUES (true, $1, $2, $3, $4, $5, $6)
       ON CONFLICT (singleton) DO UPDATE SET scope = EXCLUDED.scope, candidate = EXCLUDED.candidate,
-        run_id = EXCLUDED.run_id, completed_at = EXCLUDED.completed_at, revision = EXCLUDED.revision`,
-      [scope, deploy.commit, deploy.runId, deploy.completedAt, revision],
+        run_id = EXCLUDED.run_id, completed_at = EXCLUDED.completed_at, revision = EXCLUDED.revision,
+        attachment_id = EXCLUDED.attachment_id`,
+      [scope, deploy.commit, deploy.runId, deploy.completedAt, saved.revision, saved.attachmentId],
     );
     return;
   }
   const { rows } = await client.query(
-    `SELECT run_id, completed_at, revision::text AS revision
+    `SELECT run_id, completed_at, revision::text AS revision, attachment_id
     FROM public.wave5_checkpoint WHERE scope = $1 AND candidate = $2 AND completed_at < $3`,
     [scope, deploy.commit, deploy.completedAt],
   );
   assert.equal(rows.length, 1, "expected a start on this candidate before redeploy");
-  return { runId: rows[0].run_id, completedAt: rows[0].completed_at, revision: rows[0].revision };
+  return {
+    runId: rows[0].run_id,
+    completedAt: rows[0].completed_at,
+    revision: rows[0].revision,
+    attachmentId: rows[0].attachment_id,
+  };
 }
 
-async function stagingCheckpoint(world, scope, deploy, revision) {
+async function stagingCheckpoint(world, scope, deploy, saved) {
   const { withEnvironmentDatabase } = await import("../infra-plan.mjs");
   const { Client } = createRequire(path.join(root, "apps/runtime/package.json"))("pg");
   const connectionString = await withEnvironmentDatabase("staging", async (url) => url, world);
@@ -74,7 +80,7 @@ async function stagingCheckpoint(world, scope, deploy, revision) {
   client.on("error", () => {});
   await client.connect();
   try {
-    return await checkpoint(client, scope, deploy, revision);
+    return await checkpoint(client, scope, deploy, saved);
   } finally {
     await client.end();
   }
@@ -95,7 +101,7 @@ export async function publishWave5Start(out, deploy) {
   assert(/^\d+$/u.test(evidence.revision));
   const { readWorld } = await import("../world/repository.mjs");
   const world = await readWorld(fixture, { commit: deploy.commit });
-  await stagingCheckpoint(world, evidence.scope, deploy, evidence.revision);
+  await stagingCheckpoint(world, evidence.scope, deploy, evidence);
 }
 
 async function staging(phase, probe, { mintTestOwnerToken, worldScope }) {
@@ -124,7 +130,7 @@ async function staging(phase, probe, { mintTestOwnerToken, worldScope }) {
     scope,
     token,
     hosted: true,
-    priorRevision: start?.revision,
+    start,
   });
   assert.equal(result.hibernation, "passed");
   if (phase === "finish") assert.equal(result.conversation, "passed");

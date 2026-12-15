@@ -15,38 +15,45 @@ interface Probe {
   token: string;
   phase: "start" | "finish";
   hosted: boolean;
-  priorRevision?: string;
+  start?: { revision: string; attachmentId: string };
 }
 
 async function recover(probe: Probe, signal: AbortSignal) {
   const scope = decodeBrowserScope(probe.scope);
-  const prior = probe.priorRevision === undefined ? null : BigInt(probe.priorRevision);
-  if (probe.hosted && probe.phase === "finish" && prior === null)
-    throw new Error("missing start cursor");
+  if (probe.phase === "finish" && !probe.start) throw new Error("missing start attachment");
   const socket = await sceneSocket(scope, async () => probe.token, probe.origin, { signal });
   let idle: ReturnType<typeof setTimeout> | undefined;
   try {
-    return await new Promise<string>((resolve, reject) => {
-      let state: "initial" | "idle" | "duplicate" | "restored" | "warm" | "barrier" = "initial";
-      let revision = prior;
-      const resume = (lastAppliedRevision: bigint | null) =>
-        socket.send(
-          encodeSceneConnectionControl({ protocolVersion: 1, type: "resume", lastAppliedRevision }),
+    return await new Promise<{ revision: string; attachmentId: string }>((resolve, reject) => {
+      let state: "initial" | "idle" | "wave5:restore" | "wave5:save" | "wave5:verify" =
+        probe.phase === "start" ? "initial" : "wave5:restore";
+      let revision = probe.start ? BigInt(probe.start.revision) : null;
+      let projected = false;
+      const waitForEviction = () => {
+        state = "idle";
+        projected = false;
+        // Allow 20 quiet seconds for staging to evict the SpaceDO. Only its reply proves it.
+        idle = setTimeout(
+          () => {
+            state = probe.phase === "start" ? "wave5:save" : "wave5:verify";
+            socket.send(state);
+          },
+          probe.hosted ? 20_000 : 0,
         );
-      const acknowledge = (revision: bigint) =>
-        socket.send(
-          encodeSceneConnectionControl({
-            protocolVersion: 1,
-            type: "ack",
-            revision,
-            connectionVersion: 1,
-          }),
-        );
+      };
       signal.addEventListener("abort", () => reject(signal.reason), { once: true });
       socket.onclose = socket.onerror = () => reject(new Error("scene socket lost"));
       socket.onopen = () => {
         if (socket.protocol !== SCENE_PROTOCOL) return reject(new Error("scene protocol mismatch"));
-        resume(prior);
+        socket.send(
+          probe.phase === "finish"
+            ? "wave5:restore"
+            : encodeSceneConnectionControl({
+                protocolVersion: 1,
+                type: "resume",
+                lastAppliedRevision: null,
+              }),
+        );
       };
       socket.onmessage = ({ data }) => {
         try {
@@ -54,25 +61,39 @@ async function recover(probe: Probe, signal: AbortSignal) {
           const value = JSON.parse(data);
           if (value.type === "recovery" || value.type === "disconnect") {
             const control = decodeSceneServerControl(value);
-            if (state === "duplicate") {
-              if (control.type !== "recovery" || control.reason !== "revision_unavailable")
-                throw new Error("expected rejection of the stored acknowledgement");
-              state = "restored";
-              resume(null);
-              return;
-            }
-            if (
-              state === "warm" &&
-              control.type === "recovery" &&
-              control.reason === "revision_unavailable"
-            ) {
-              state = "barrier";
-              return;
-            }
             if (control.type === "recovery" && control.reason === "snapshot_required") return;
             throw new Error("unexpected scene recovery");
           }
-          if (state === "duplicate") throw new Error("missing stored acknowledgement");
+          // Fanout can supply a projection but never the post-resume version confirmation.
+          if (state !== "initial" && value.type === state) {
+            const version = state === "wave5:restore" || probe.hosted ? 1 : 2;
+            if (
+              !projected ||
+              revision === null ||
+              value.revision !== String(revision) ||
+              value.connectionVersion !== version
+            )
+              throw new Error(
+                "scene attachment did not resume at the expected version and revision",
+              );
+            if (state === "wave5:restore") {
+              if (
+                value.attachmentId !== probe.start?.attachmentId ||
+                (probe.hosted && value.restarted !== true)
+              )
+                throw new Error("expected the saved attachment on a restarted owner");
+              waitForEviction();
+              return;
+            }
+            const attachmentId =
+              state === "wave5:save" ? value.attachmentId : probe.start?.attachmentId;
+            if (
+              typeof attachmentId !== "string" ||
+              !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/u.test(attachmentId)
+            )
+              throw new Error("missing scene attachment identity");
+            return resolve({ revision: String(revision), attachmentId });
+          }
           const frame = decodeObserverSceneMessage(value);
           if (frame.type !== "snapshot" && frame.type !== "patch")
             throw new Error("expected projection");
@@ -88,29 +109,19 @@ async function recover(probe: Probe, signal: AbortSignal) {
             (frame.type === "patch" && frame.payload.fromRevision !== revision)
           )
             throw new Error("scene did not resume in scope from the acknowledged revision");
-          if (state === "warm") throw new Error("expected the warm scene to reject version one");
-          if (state === "barrier") return resolve(String(revision));
-          revision = frame.projectionRevision;
           if (state === "initial") {
-            const cursor = revision;
-            acknowledge(cursor);
-            state = "idle";
-            // Allow 20 quiet seconds for staging to evict the SpaceDO. Elapsed time alone proves nothing.
-            idle = setTimeout(
-              () => {
-                // Without a stored cursor, SceneDelivery accepts this as a new ack
-                // after eviction. Only a duplicate must get revision_unavailable.
-                state = "duplicate";
-                acknowledge(cursor);
-              },
-              probe.hosted ? 20_000 : 0,
+            revision = frame.projectionRevision;
+            socket.send(
+              encodeSceneConnectionControl({
+                protocolVersion: 1,
+                type: "ack",
+                revision,
+                connectionVersion: 1,
+              }),
             );
+            waitForEviction();
           } else {
-            // SceneDelivery.resume increments a resident intent's version. Only a lost
-            // intent keeps v1. The next projection fences any revision_unavailable reply.
-            acknowledge(revision);
-            state = probe.hosted ? "barrier" : "warm";
-            resume(null);
+            projected = true;
           }
         } catch (error) {
           reject(error);
@@ -154,10 +165,11 @@ async function conversation(probe: Probe, signal: AbortSignal) {
 export async function probeWave5(probe: Probe) {
   // Bound the entire network probe, including the idle window and SDK ticket retries.
   const signal = AbortSignal.timeout(5 * 60_000);
-  const revision = await recover(probe, signal);
+  const { revision, attachmentId } = await recover(probe, signal);
   if (probe.phase === "finish") await conversation(probe, signal);
   return {
     revision,
+    attachmentId,
     hibernation: probe.hosted ? "passed" : "hosted only",
     ...(probe.phase === "finish" ? { conversation: "passed" } : {}),
   };

@@ -252,6 +252,7 @@ import type {
 import { RuntimeRouteKeyMismatchError } from "./types.js";
 import { type AdmissionAnswer, admitSpend, admittedShadowDecider } from "./usage-admission.js";
 import { shadowActorWake, wakeTriageDecider, wakeTriagePolicy } from "./wake-triage.js";
+import { qualifyAttachment } from "./wave5-attachment.js";
 import * as workflows from "./workflows.js";
 import {
   assertWorldCommandContext,
@@ -768,6 +769,38 @@ export class SpaceDO extends OwnerAdapter {
     }
   }
   async webSocketMessage(socket: WebSocket, message: string | ArrayBuffer): Promise<void> {
+    if (
+      (this.environment.PROVIDER_ENVIRONMENT === "local" ||
+        this.environment.PROVIDER_ENVIRONMENT === "staging") &&
+      (message === "wave5:save" || message === "wave5:restore" || message === "wave5:verify")
+    ) {
+      try {
+        const attachment = decodeSceneConnectionAttachment(socket.deserializeAttachment());
+        if (
+          attachment.authentication?.method === "issuer-token" &&
+          clockNow() >= attachment.authentication.expiresAt
+        )
+          return this.sceneDelivery.disconnect(socket, "authentication_expired");
+        const { facts } = await this.authorizeScene(attachment);
+        if (
+          !facts.inspect ||
+          !(await qualifyAttachment(message, socket, this.state.storage, this.instanceId, () =>
+            this.sceneDelivery.resume(socket, {
+              protocolVersion: 1,
+              type: "resume",
+              lastAppliedRevision: null,
+            }),
+          ))
+        )
+          this.sceneDelivery.disconnect(socket, "unauthorized");
+      } catch (error) {
+        this.sceneDelivery.disconnect(
+          socket,
+          error instanceof AuthorizationRefusedError ? "unauthorized" : "internal_error",
+        );
+      }
+      return;
+    }
     let control;
     try {
       if (typeof message !== "string") throw new ContractDecodeError("control", "text required");

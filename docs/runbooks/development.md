@@ -103,10 +103,10 @@ Validation recomputes each exit disposition and rejects unsupported claims.
 
 ### Wave 5 on staging
 
-Approve two hosted Qualification runs (issue 1344). Both check hibernation.
+Approve both Qualification runs (issue 1344).
 
-1. `qualify:wave5:start:staging` checks the cursor. The runner saves it only on success with staging unchanged. Redeploy the same commit.
-2. `qualify:wave5:staging` resumes and checks a beacon.master conversation. Pass its artifact directory to `--hosted-evidence` on that clean commit. Mismatches and failures are refused. Both rows remain pending without evidence.
+1. `qualify:wave5:start:staging` checks hibernation. On success with staging unchanged, the runner checkpoints attachment ID and revision in PostgreSQL. Redeploy the same commit.
+2. `qualify:wave5:staging` checks restoration against that checkpoint in another SpaceDO incarnation, hibernation and a beacon.master conversation. Both rows stay pending without its passing `--hosted-evidence` artifact on that clean commit.
 
 Locally (unset `CLOCKGROVE_CLOUD_ENVIRONMENT`, pass `--out <dir>`), both report `hosted only` and exit 1.
 
