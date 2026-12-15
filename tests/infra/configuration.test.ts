@@ -318,6 +318,25 @@ describe("infrastructure validator", () => {
     const local = await readJson(root, localFile);
     const localManifest = await readJson(root, "infra/environments/local.json");
     expect(() => verifyWrangler(local, localManifest, surface, root, localFile)).not.toThrow();
+    const stagedFile = "worlds/fixture/deploy/wrangler/staging.json";
+    const staged = await readJson(root, stagedFile);
+    const stagedManifest = await readJson(root, hosted("staging"));
+    const checkStaged = () => verifyWrangler(staged, stagedManifest, surface, root, stagedFile);
+    expect(staged.compatibility_flags).toEqual(["nodejs_compat", "global_fetch_strictly_public"]);
+    expect(staged.durable_objects.bindings.at(-1)).toEqual({
+      name: "MCP_OPERATOR_DO",
+      class_name: "McpOperatorDO",
+    });
+    expect(staged.migrations.at(-1)).toEqual({ tag: "v2", new_sqlite_classes: ["McpOperatorDO"] });
+    expect(checkStaged).not.toThrow();
+    const migration = staged.migrations.pop();
+    expect(checkStaged).toThrow();
+    staged.migrations.push(migration);
+    staged.durable_objects.bindings.pop();
+    expect(checkStaged).toThrow();
+    staged.migrations.pop();
+    staged.compatibility_flags.pop();
+    expect(checkStaged).toThrow();
     const missingOwner = structuredClone(local);
     missingOwner.durable_objects.bindings = missingOwner.durable_objects.bindings.filter(
       ({ name }: { name: string }) => name !== "MCP_OPERATOR_DO",
