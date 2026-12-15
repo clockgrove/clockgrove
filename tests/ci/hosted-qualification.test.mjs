@@ -65,7 +65,11 @@ it("finds the live staging deploy and refuses an unknown staging state", async (
   const development = run(3, "2026-12-15T03:00:00Z");
   const staging = run(2, "2026-12-15T02:00:00Z", deployed, main);
   const refused = run(4, "2026-12-15T04:00:00Z", { ...deployed, conclusion: "skipped" });
+  // A re-run keeps each attempt's artifact for the same commit.
   const rerun = run(1, "2026-12-15T05:00:00Z", deployed, older);
+  rerun.artifacts.push({ name: `deployment-staging-${older}` });
+  const mixed = run(7, "2026-12-15T08:00:00Z", deployed, older);
+  mixed.artifacts.push({ name: `deployment-staging-${main}` });
   expect(await liveStagingDeploy(github([refused, development, staging]))).toEqual({
     runId: "2",
     url: "https://github.com/o/r/actions/runs/2",
@@ -81,6 +85,9 @@ it("finds the live staging deploy and refuses an unknown staging state", async (
   const waiting = run(6, "2026-12-15T07:00:00Z", undefined, undefined, "waiting");
   await expect(liveStagingDeploy(github([waiting, staging]))).rejects.toThrow(/is in flight/u);
   await expect(liveStagingDeploy(github([development]))).rejects.toThrow(/no staging deploy/u);
+  await expect(liveStagingDeploy(github([mixed, staging]))).rejects.toThrow(
+    /runs\/7 names no single deployed staging commit/u,
+  );
 });
 
 it("qualifies the deployed commit when main contains it, switching the checkout to it", () => {
