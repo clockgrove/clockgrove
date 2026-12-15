@@ -127,10 +127,12 @@ Run `pnpm eval:memory --suite learning [--out file]` for the paired Wave 6 decis
 For Wave 5:
 
 1. Commit or stash every change, so the manifest records a clean candidate.
-2. On a host with the PostgreSQL toolchain of [development.md](development.md#tools), run `pnpm run qualify:wave5 [--out <dir>]`. It runs the nine §17 suites and `test:db`.
+2. On a host with the PostgreSQL toolchain of [development.md](development.md#tools), run `pnpm run qualify:wave5 [--out <dir>] [--hosted-evidence <dir>]`. It runs the nine §17 suites and `test:db`.
 3. Read `<dir>/wave5-manifest.json` (default `<dir>` is `.qualification/wave5-<ms>/`). Suite logs, scripted eval reports and §18 samples are in `<dir>/evidence/`.
 
-A second run needs a new, empty directory. Hosted, real-provider and human-owned items stay `pending` with their owner; never edit a manifest to change them.
+For `--hosted-evidence`, supply the downloaded Qualification artifact directory containing `hosted-evidence.json` from `qualify:wave5:mcp:staging`. The builder checks the candidate, staging deployment, fixture world, command, result and file digests. It refuses invalid evidence and cites the command, run ID and record digest for a pass. Without the directory, `hosted MCP egress` stays `pending`.
+
+A second run needs a new, empty directory. Other hosted, real-provider and human-owned items stay `pending` with their owner. Never edit a manifest to change them.
 
 A manifest proves a claim only from evidence run on its candidate:
 

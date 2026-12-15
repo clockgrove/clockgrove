@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 // Builds the Wave 5 qualification manifest (Wave 5 §20, RW-0510) on one frozen candidate.
-// Usage: pnpm run qualify:wave5 [--out <dir>]
+// Usage: pnpm run qualify:wave5 [--out <dir>] [--hosted-evidence <dir>]
 // Records the declared comparison domains first, then runs the §17 local suites and the database
 // attack suite on this checkout with CLOCKGROVE_WAVE5_EVIDENCE set, so the native world-owner
 // journeys write their §18 samples beside the manifest, and runs the scripted evals. It maps every
 // §17 scenario, the crash matrix, the security fixtures, the §18 gates and the §20 items to the
-// tests that prove them, aggregates the §18 measurements, and keeps hosted and real-provider items
-// pending on issue 3 and the rubric pilot pending on its owner; a row whose claim is only what a
+// tests that prove them, aggregates the §18 measurements, and cites supplied hosted MCP evidence.
+// Other hosted items and the rubric pilot stay pending; a row whose claim is only what a
 // person sees is not applicable to the engine. The manifest and its evidence are written once to a
 // directory this run owns and made read-only; a second run never overwrites them.
 // Exit 0 when the manifest is written, whatever the exit decision.
@@ -14,14 +14,14 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { access, chmod, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { parseArgs } from "node:util";
 import { ownedSubprocess } from "../lib/subprocess.mjs";
 import { digest, root } from "./evidence.mjs";
+import { HOSTED, wave5HostedQualification } from "./qualify-wave5-hosted.mjs";
 
 const MANIFEST_FILE = "wave5-manifest.json";
 const MATRIX = "scripts/ci/qualify-wave5-scenarios.json";
 const COMPARISON = "scripts/ci/qualify-wave5-comparison.json";
-/** Hosted qualification of Waves 2-5 (owner decision 2a, issue 169), blocked on staging and deploy. */
-const HOSTED = { ownerIssue: 3, blockedOn: [1, 2] };
 const json = async (file) => JSON.parse(await readFile(file, "utf8"));
 /**
  * The §17 local suites in the matrix's order, then the database attack suite, with the files each runs
@@ -40,12 +40,11 @@ const EVALS = [
   { name: "moderation", script: "scripts/moderation-eval.mjs" },
 ];
 
-const argv = process.argv.slice(2).filter((argument) => argument !== "--");
-assert(
-  argv.length === 0 || (argv.length === 2 && argv[0] === "--out"),
-  "usage: qualify:wave5 [--out <dir>]",
-);
-const out = path.resolve(argv[1] ?? path.join(root, ".qualification", `wave5-${Date.now()}`));
+const { values } = parseArgs({
+  args: process.argv.slice(2).filter((argument) => argument !== "--"),
+  options: { out: { type: "string" }, "hosted-evidence": { type: "string" } },
+});
+const out = path.resolve(values.out ?? path.join(root, ".qualification", `wave5-${Date.now()}`));
 // The run owns its directory: an existing one, even an aborted run's without a manifest, is refused,
 // so no earlier attempt's evidence or samples are counted into this candidate.
 await access(path.join(out, MANIFEST_FILE)).then(
@@ -105,6 +104,12 @@ const comparisonDomains = {
 
 // The frozen candidate: the commit, and whether the working tree differs from it.
 const candidate = { commit: git("rev-parse", "HEAD"), clean: git("status", "--porcelain") === "" };
+
+const hostedQualification = await wave5HostedQualification(
+  candidate.commit,
+  values["hosted-evidence"],
+);
+const pendingHosted = hostedQualification.filter(({ status }) => status === "pending");
 
 // Schema, policy, model and tool versions, read from their sources of truth.
 const POLICY_FILES = [
@@ -502,21 +507,6 @@ const observabilityStatus =
       : "partial"
     : "missing";
 
-// Hosted and real-provider items stay pending on issue 3 and are never relabelled by local runs.
-const hostedQualification = [
-  {
-    item: "qualify:wave5:staging",
-    note: "the hosted Wave 5 qualification; the command does not exist yet",
-  },
-  {
-    item: "real-provider staging tests",
-    note: "manual only, with a repository secret, never in CI by default (owner decision, issue 19): CLOCKGROVE_MODEL_LIVE=1 pnpm --filter @clockgrove/model-gateway test:live, and the evals with --live",
-  },
-  {
-    item: "hosted MCP egress",
-    note: "the deterministic fixture MCP servers deployed as their own staging Worker on a separate host (owner decision 3a, issue 169)",
-  },
-].map((entry) => ({ ...entry, status: "pending", ...HOSTED, evidence: null }));
 const humanItems = [
   {
     item: "conversation-usefulness rubric pilot (Kirk plus two testers, three recorded real-route conversations)",
@@ -620,7 +610,7 @@ const blockers = [
     .map(({ name }) => `scripted eval ${name} failed`),
   ...(observabilityStatus === "missing" ? ["§18 observability samples missing or failed"] : []),
   ...deviations.map(({ id, reason }) => `${id}: ${reason}`),
-  ...hostedQualification.map(({ item }) => `${item}: pending on issue 3`),
+  ...pendingHosted.map(({ item }) => `${item}: pending on issue 3`),
   ...humanItems.map(({ item, owner }) => `${item}: pending on ${owner}`),
   ...section20
     .filter(({ status }) => status !== "passed")
@@ -673,7 +663,7 @@ await chmod(out, 0o555);
 for (const entry of section20)
   process.stdout.write(`${entry.status.padEnd(9)} §20 ${entry.item}\n`);
 process.stdout.write(
-  `deviations: ${deviations.length}; hosted items pending on issue 3: ${hostedQualification.length}\n` +
+  `deviations: ${deviations.length}; hosted items pending on issue 3: ${pendingHosted.length}\n` +
     `§18 samples: ${samples.length} (${observabilityStatus}); unknown-cost model attempts: ${observability.measured.unknownCost.modelAttempts}\n` +
     `exit decision: ${manifest.exitDecision.status}\n` +
     `Wave 5 manifest: ${path.join(out, MANIFEST_FILE)} ${digest(await readFile(path.join(out, MANIFEST_FILE)))}\n`,
