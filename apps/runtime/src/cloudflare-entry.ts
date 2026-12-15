@@ -343,6 +343,13 @@ export interface QueueBinding {
 interface BatchQueueBinding extends QueueBinding {
   sendBatch(messages: readonly { readonly body: unknown }[]): Promise<void>;
 }
+// Miniflare exposes the durable step output while an event waiter remains running.
+function localWorkflowCheckpoint(status: object, expected: string) {
+  if (!("__LOCAL_DEV_STEP_OUTPUTS" in status)) return false;
+  const outputs = status.__LOCAL_DEV_STEP_OUTPUTS;
+  return Array.isArray(outputs) && outputs.length === 1 && outputs[0] === expected;
+}
+
 export interface WorkflowBinding {
   create(input: { readonly id: string; readonly params: WorkflowShellInput }): Promise<unknown>;
 }
@@ -2327,6 +2334,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
                 env.TRANSFER_RECOVERY_WORKFLOW,
                 routes.current,
                 startDeployment,
+                staging ? undefined : localWorkflowCheckpoint,
               )
             : { ...routes, locationHint: env.DURABLE_OBJECT_LOCATION_HINT },
           { headers: { "cache-control": "no-store" } },

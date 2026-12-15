@@ -189,11 +189,16 @@ export interface ProbeBinding {
 
 // Two observation phases share the 30 s transport budget. Allow 10 s each
 // and reserve the last third for auth, route RPC, creation and event delivery.
-async function observeWorkflow(instance: ProbeInstance, expected: string) {
+async function observeWorkflow(
+  instance: ProbeInstance,
+  expected: string,
+  localWait?: (status: object) => boolean,
+) {
   for (let second = 0; second <= 10; second++) {
     if (second) await new Promise<void>((resolve) => setTimeout(resolve, 1_000));
     const result = await instance.status();
-    if (result.status === expected) return result.output;
+    if (result.status === expected || (result.status === "running" && localWait?.(result)))
+      return result.output;
     if (["errored", "terminated", "complete"].includes(result.status)) break;
   }
   throw new Error("Unexpected qualification Workflow status");
@@ -208,6 +213,7 @@ export async function qualifyDeployment(
   },
   current: Awaited<ReturnType<typeof qualifyRoutes>>["current"],
   start: boolean,
+  localCheckpoint?: (status: object, expected: string) => boolean,
 ) {
   const { candidate, nonce, version: before } = current.checkpoint;
   const { version } = current;
@@ -223,7 +229,11 @@ export async function qualifyDeployment(
       await binding.create({ id, params });
     }
     const instance = await binding.get(id);
-    await observeWorkflow(instance, "waiting");
+    await observeWorkflow(
+      instance,
+      "waiting",
+      localCheckpoint && ((status) => localCheckpoint(status, `${candidate}:${nonce}:${before}`)),
+    );
     return instance;
   };
   const [resume, cancel] = await Promise.all([open("resume"), open("cancel")]);
