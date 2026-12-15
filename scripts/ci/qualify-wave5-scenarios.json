@@ -36,7 +36,7 @@
       "name": "test:capabilities",
       "files": [
         "^apps/runtime/test/actor-self-capabilities\\.journey\\.postgres\\.test\\.ts$",
-        "^apps/runtime/test/(approval-waiting|approved-research|effect-approvals|effect-reservation)\\.postgres\\.test\\.ts$",
+        "^apps/runtime/test/(actor-household|approval-waiting|approved-research|effect-approvals|effect-reservation)\\.postgres\\.test\\.ts$",
         "^packages/application/test/world-command-authorization\\.test\\.ts$"
       ]
     },
@@ -109,7 +109,7 @@
         },
         {
           "file": "apps/runtime/test/turn-fibers.journey.postgres.test.ts",
-          "marker": "// A session's turns are ordered: while one runs, another message of it is refused busy, and"
+          "marker": "expect(await talk(ordered, \"o2\")).toEqual(refused(\"conversation_busy\"));"
         }
       ]
     },
@@ -124,7 +124,7 @@
         },
         {
           "file": "apps/runtime/test/conversations.journey.postgres.test.ts",
-          "marker": "// Each voice mode opens with its own disclosure on the session and the reply: cognitive, interpreted, canonical."
+          "marker": "\"Narrated interpretation of modeled state; the object is not sentient\","
         }
       ]
     },
@@ -234,11 +234,11 @@
       "evidence": [
         {
           "file": "apps/runtime/test/turn-fibers.journey.postgres.test.ts",
-          "marker": "// A crash at each boundary interrupts the request; the same message then resumes or retries."
+          "marker": "recovers turns crashed at every phase boundary without duplicating a message, run commit or turn"
         },
         {
           "file": "apps/runtime/test/turn-fibers.journey.postgres.test.ts",
-          "marker": "// An owner that lost its local storage (and so the SDK's fiber rows) resumes from PostgreSQL."
+          "marker": "await expect.poll(() => status(lost, \"l1\")).toMatchObject({ phase: \"completed\", attempt: 2 });"
         },
         {
           "file": "apps/runtime/test/approval-waiting.postgres.test.ts",
@@ -257,7 +257,7 @@
       "evidence": [
         {
           "file": "apps/runtime/test/turn-fibers.journey.postgres.test.ts",
-          "marker": "// Duplicate activations of one message coalesce into one turn, one run and one inbox entry."
+          "marker": "expect(await agent({ op: \"perception\", sessionId: duplicated, messageId: \"d1\" })).toEqual({"
         },
         {
           "file": "apps/runtime/test/conversations.journey.postgres.test.ts",
@@ -341,7 +341,7 @@
       "evidence": [
         {
           "file": "apps/runtime/test/turn-fibers.journey.postgres.test.ts",
-          "marker": "// The browser saw a streamed token, then the stream broke: tokens are not the turn."
+          "marker": "expect(text).not.toContain('\"receipt\"');"
         },
         {
           "file": "apps/runtime/test/conversations.journey.postgres.test.ts",
@@ -375,11 +375,11 @@
       "evidence": [
         {
           "file": "apps/runtime/test/turn-fibers.journey.postgres.test.ts",
-          "marker": "// ActorProcess: a stable process ID across bounded segments, checkpoints and lease epochs."
+          "marker": "{ segment: 3, leaseEpoch: 3, fromCheckpoint: 8, toCheckpoint: 10 },"
         },
         {
           "file": "apps/runtime/test/turn-fibers.journey.postgres.test.ts",
-          "marker": "// ActorProcess: a continuously_eligible process keeps its budgets across a deployment."
+          "marker": "refusal: \"process_budget_exhausted\","
         }
       ]
     }
@@ -568,7 +568,7 @@
       "evidence": [
         {
           "file": "apps/runtime/test/turn-fibers.journey.postgres.test.ts",
-          "marker": "// Duplicate activations of one message coalesce into one turn, one run and one inbox entry."
+          "marker": "|| '/' || (SELECT count(*) FROM clockgrove.agent_runs WHERE session_id = '${duplicated}')"
         },
         {
           "file": "apps/runtime/test/turn-fibers.journey.postgres.test.ts",
@@ -1033,7 +1033,7 @@
         },
         {
           "file": "apps/runtime/test/governed-delivery.journey.postgres.test.ts",
-          "marker": "expect(await store((s) => s.replay(authorization, target, \"preview\"))).toEqual(preview.receipt);"
+          "marker": "expect(await store((s) => s.replay(authorization, branch, \"branch-inbox\"))).toEqual("
         },
         {
           "file": "apps/runtime/test/external-effects.postgres.test.ts",
@@ -1142,7 +1142,7 @@
         },
         {
           "file": "apps/runtime/test/turn-fibers.journey.postgres.test.ts",
-          "marker": "// An owner that lost its local storage (and so the SDK's fiber rows) resumes from PostgreSQL."
+          "marker": "await expect.poll(() => status(lost, \"l1\")).toMatchObject({ phase: \"completed\", attempt: 2 });"
         }
       ]
     },
@@ -1157,7 +1157,7 @@
         },
         {
           "file": "apps/runtime/test/conversations.journey.postgres.test.ts",
-          "marker": "// Each voice mode opens with its own disclosure on the session and the reply: cognitive, interpreted, canonical."
+          "marker": "expect(new Set(disclosures).size).toBe(3);"
         }
       ]
     },
@@ -1172,7 +1172,7 @@
         },
         {
           "file": "apps/runtime/test/turn-fibers.journey.postgres.test.ts",
-          "marker": "// Duplicate activations of one message coalesce into one turn, one run and one inbox entry."
+          "marker": "const [first, second] = await Promise.all([talk(duplicated, \"d1\"), talk(duplicated, \"d1\")]);"
         },
         {
           "file": "apps/runtime/test/activation-cursor.postgres.test.ts",
@@ -1214,7 +1214,7 @@
         },
         {
           "file": "apps/runtime/test/context.journey.postgres.test.ts",
-          "marker": "// Redacted: session B's ID, hash and size never reach session A's manifest."
+          "marker": "expect(manifest.entries).toEqual(["
         },
         {
           "file": "apps/runtime/test/runs.journey.postgres.test.ts",
