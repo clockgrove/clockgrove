@@ -103,6 +103,11 @@ it("restricts fixture probes, refuses a corrupted R2 spill before rollback, fenc
         });
       expect(await state()).toBe(original);
     }
+    await owner.sql(
+      `UPDATE clockgrove.world_memberships
+       SET grants = ARRAY(SELECT DISTINCT unnest(grants || ARRAY['runtime:world-observe', 'runtime:world-inspect']))
+       WHERE principal_id = 'principal-runtime'`,
+    );
     expect(
       await probeHibernation(
         { origin: await owner.origin(), scope: owner.scope, token: await owner.token() },
