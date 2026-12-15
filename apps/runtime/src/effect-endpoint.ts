@@ -46,9 +46,10 @@ export async function handleEffectEndpoint(
 ): Promise<Response> {
   const headers = { "cache-control": "no-store" };
   if (request.method !== "POST") return new Response(null, { status: 405, headers });
+  const auth = new TrustedRuntimeRequestAuthenticator(ports.authentication);
+  let identified: Awaited<ReturnType<typeof auth.identify>> | undefined;
   try {
-    const auth = new TrustedRuntimeRequestAuthenticator(ports.authentication);
-    const identified = await auth.identify(request);
+    identified = await auth.identify(request);
     const action = new URL(request.url).pathname.slice("/v1/runtime/effects/".length);
     const body = (await request.json()) as Record<string, unknown>;
     if (body.sessionId !== undefined && typeof body.sessionId !== "string") throw new Error();
@@ -114,7 +115,9 @@ export async function handleEffectEndpoint(
       );
     }
     return Response.json(value, { headers });
-  } catch (error) {
+  } catch (caught) {
+    // A link or principal revoked while the body arrived refuses first, as the mapping did.
+    const error = await auth.refusedAfterBody(identified, caught);
     if (error instanceof AuthenticationRefusedError)
       return Response.json(authenticationRefusalBody(error), { status: 401, headers });
     return Response.json({ error: "effect_control_refused" }, { status: 403, headers });

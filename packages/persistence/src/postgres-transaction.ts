@@ -157,26 +157,30 @@ export async function withClientTransaction<T>(
   }
 }
 
+/**
+ * Installs the authority in one statement: every transaction pays its round trips on the request's
+ * path. A reinstalled authorization never carries an owner step (`asWorldOwner`, issue 1236) over.
+ */
 export async function installAuthorization(
   client: PostgreSqlClient,
   authorization: RuntimeAuthorizationContext,
 ): Promise<void> {
-  if (authorization.correlationId === undefined) {
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [authorization.tenantId]);
-  } else {
-    await client.query(
-      "SELECT set_config('app.tenant_id', $1, true), set_config('application_name', $2, true)",
-      [authorization.tenantId, authorization.correlationId],
-    );
-  }
-  await client.query("SELECT set_config('app.principal_id', $1, true)", [
+  const authority = [
+    authorization.tenantId,
     authorization.principalId,
-  ]);
-  // A reinstalled authorization never carries an owner step (`asWorldOwner`, issue 1236) over.
+    JSON.stringify(authorization.privacyCeiling),
+  ];
   await client.query(
-    `SELECT set_config('app.privacy_ceiling', $1, true), set_config('app.world_step', '', true),
-            set_config('app.world_step_timeline', '', true)`,
-    [JSON.stringify(authorization.privacyCeiling)],
+    `SELECT set_config('app.tenant_id', $1, true), set_config('app.principal_id', $2, true),
+            set_config('app.privacy_ceiling', $3, true), set_config('app.world_step', '', true),
+            set_config('app.world_step_timeline', '', true)${
+              authorization.correlationId === undefined
+                ? ""
+                : ", set_config('application_name', $4, true)"
+            }`,
+    authorization.correlationId === undefined
+      ? authority
+      : [...authority, authorization.correlationId],
   );
 }
 

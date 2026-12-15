@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { decodeOpaqueId } from "@clockgrove/contracts";
 import { expect, it, vi } from "vitest";
 import {
   applyMigrations,
@@ -44,9 +45,14 @@ it("attributes production membership authorization reads to the validated reques
     const token = await issuer.mint("local-subject");
     const query = HyperdrivePostgreSqlClient.prototype.query;
     const observed: string[] = [];
+    // Each request's authority connections and the statements sent on them, confirms included.
+    let connections = new Set<HyperdrivePostgreSqlClient>();
+    let statements = 0;
     const observer = vi
       .spyOn(HyperdrivePostgreSqlClient.prototype, "query")
       .mockImplementation(async function (this: HyperdrivePostgreSqlClient, sql, values) {
+        connections.add(this);
+        statements += 1;
         const result = await query.call(this, sql, values);
         if (
           sql.includes("FROM clockgrove_management.workspace_memberships") ||
@@ -70,6 +76,8 @@ it("attributes production membership authorization reads to the validated reques
         ["correlation-inspector", "runtime:world-inspect"],
         ["correlation-operator", "runtime:world-operate"],
       ] as const) {
+        connections = new Set();
+        statements = 0;
         const identified = await authenticator.identify(
           new Request("http://runtime.test", {
             method: "POST",
@@ -86,6 +94,10 @@ it("attributes production membership authorization reads to the validated reques
         expect((await authenticator.authorize(identified, undefined, grant)).correlationId).toBe(
           id,
         );
+        // One Management read maps the token to its link and principal before the body; after it,
+        // the mapping's second read runs beside the workspace and World reads. Four connections of
+        // BEGIN READ ONLY, one set_config, the read, COMMIT and the confirming SELECT 1.
+        expect([connections.size, statements]).toEqual([4, 20]);
       }
       expect(observed).toEqual([
         "correlation-inspector",
@@ -93,6 +105,58 @@ it("attributes production membership authorization reads to the validated reques
         "correlation-operator",
         "correlation-operator",
       ]);
+      // The link read's principal is bound to the identity object that verification returned. One
+      // composition serves every request here, as the local world's entry composes once per
+      // isolate. Requests refused after the link read and before any mapping (an exchange refused
+      // before admission, a malformed body) leave nothing another identity can pick up: once the
+      // principal is revoked, a connection ticket's identity is mapped from Management and refused.
+      const request = (body: string) =>
+        new Request("http://runtime.test", {
+          method: "POST",
+          headers: { authorization: `Bearer ${token}` },
+          body,
+        });
+      const scopeBody = JSON.stringify({
+        tenantId: "tenant-runtime",
+        worldId: "world-runtime",
+        timelineId: "timeline-runtime",
+        spaceId: "space-runtime",
+      });
+      // A principal revoked while the body arrives refuses at authorization, after the mapping.
+      const uploading = await authenticator.identifyWith(request(scopeBody), async () => {
+        await truth("UPDATE clockgrove_management.principals SET revoked_at = now()");
+        return JSON.parse(scopeBody) as unknown;
+      });
+      await expect(
+        authenticator.authorize(
+          uploading,
+          {
+            requestId: "request-upload",
+            correlationId: decodeOpaqueId("correlation-upload", "CorrelationId"),
+          },
+          "runtime:world-inspect",
+        ),
+      ).rejects.toMatchObject({
+        name: "TokenRefusedError",
+        reason: "unmapped-identity",
+      });
+      await truth("UPDATE clockgrove_management.principals SET revoked_at = NULL");
+      const verified = await authentication.provider.authenticate(token);
+      await expect(authenticator.identify(request("not JSON"))).rejects.toThrow(SyntaxError);
+      await truth("UPDATE clockgrove_management.principals SET revoked_at = now()");
+      const ticketIdentity = { ...verified };
+      await expect(
+        authenticator.identifyVerified(request(scopeBody), ticketIdentity, {
+          tenantId: decodeOpaqueId("tenant-runtime", "TenantId"),
+          worldId: decodeOpaqueId("world-runtime", "WorldId"),
+          timelineId: decodeOpaqueId("timeline-runtime", "TimelineId"),
+          spaceId: decodeOpaqueId("space-runtime", "SpaceId"),
+        }),
+      ).rejects.toMatchObject({ name: "TokenRefusedError", reason: "unmapped-identity" });
+      await expect(authenticator.identify(request(scopeBody))).rejects.toMatchObject({
+        name: "TokenRefusedError",
+        reason: "unmapped-identity",
+      });
     } finally {
       observer.mockRestore();
     }

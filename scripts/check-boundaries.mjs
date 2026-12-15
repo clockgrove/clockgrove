@@ -749,7 +749,7 @@ async function assertDurableAuthorityComposition() {
   }
   visit(file);
   assert(
-    readers.includes('"SET TRANSACTION READ ONLY"'),
+    readers.includes('begin: "BEGIN READ ONLY"'),
     "authority lookups require read-only transactions",
   );
   assert(
