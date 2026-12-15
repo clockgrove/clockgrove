@@ -275,10 +275,22 @@ export async function duplicateQueueDelivery(
     await sql(row);
     return { ...read, since, duplicate };
   });
-  // Events record their transaction's full ID; xmax holds its low 32 bits.
+  // xmax holds the low 32 bits of a transaction ID, or a multixact's ID when several sessions lock
+  // the row at once. Widened with this owner's epoch, it must name a transaction begun after this
+  // owner's and since committed; a multixact's ID is refused here rather than attributed.
+  const [transaction, status] = (
+    await target.sql(
+      `SELECT CASE WHEN x > s AND x < pg_snapshot_xmax(pg_current_snapshot()) THEN x::text || '|' || coalesce(pg_xact_status(x), '') ELSE '' END FROM (SELECT s, ((n - mod(n, 4294967296)) + ${duplicate} + CASE WHEN ${duplicate} < mod(n, 4294967296) THEN 4294967296 ELSE 0 END)::text::xid8 AS x FROM (SELECT '${since}'::xid8 AS s, '${since}'::numeric AS n) AS owner) AS widened`,
+    )
+  ).split("|");
+  if (status !== "committed")
+    throw new Error(
+      `${messageId}'s duplicate left the row locked by ${duplicate}, not a transaction committed after this owner's lock (a multixact?)`,
+    );
+  // Events record their transaction's full ID.
   expect(
     await target.sql(
-      `SELECT count(*) FROM clockgrove.events WHERE tenant_id='${target.scope.tenantId}' AND world_id='${target.scope.worldId}' AND timeline_id='${target.scope.timelineId}' AND transaction_id > '${since}'::xid8 AND transaction_id::text::numeric % 4294967296 = ${duplicate}`,
+      `SELECT count(*) FROM clockgrove.events WHERE tenant_id='${target.scope.tenantId}' AND world_id='${target.scope.worldId}' AND timeline_id='${target.scope.timelineId}' AND transaction_id = '${transaction}'::xid8`,
     ),
   ).toBe("0");
   const after = await state();
