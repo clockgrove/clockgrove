@@ -15,6 +15,7 @@
 // checks the command against that commit's package.json. The candidate runner runs
 // `pnpm run <command> --out <directory>/out` through recordCommand, with the job's environment and
 // CLOCKGROVE_CLOUD_ENVIRONMENT and CLOCKGROVE_CLOUD_WORLD set as `pnpm test:cloud` sets them, and
+// CLOCKGROVE_STAGING_DEPLOY_COMPLETED_AT set to the live deploy job’s completion time. It runs
 // without GITHUB_TOKEN. Then it writes <directory>/hosted-evidence.json (hostedRecord) and exits
 // non-zero unless the command passed and staging still runs the same deploy.
 //
@@ -229,6 +230,7 @@ async function main([mode, command, directory]) {
   await mkdir(out, { recursive: true });
   env.CLOCKGROVE_CLOUD_ENVIRONMENT = "staging";
   env.CLOCKGROVE_CLOUD_WORLD = path.join(root, WORLD);
+  env.CLOCKGROVE_STAGING_DEPLOY_COMPLETED_AT = deploy.completedAt;
   const startedAt = new Date().toISOString();
   const status = await recordCommand(directory, name, ["pnpm", "run", command, "--out", out], {
     timeoutMs: COMMAND_MINUTES * 60_000,

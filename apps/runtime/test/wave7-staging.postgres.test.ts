@@ -28,10 +28,15 @@ it("waits at the fork and retries a completed preview without certifying a local
     previewReceipts: [],
     promotionReceipts: [],
   });
-  expect(await run("qualify:wave7:staging")).toEqual({
+  const before = Date.now();
+  const finish = await run("qualify:wave7:staging");
+  expect(finish).toEqual({
     ...start,
     revision: 5,
     state: "preview_ready",
+    previewCompletedAt: expect.any(String),
     previewReceipts: [expect.any(String)],
   });
+  expect(Date.parse(finish.previewCompletedAt)).toBeGreaterThanOrEqual(before);
+  expect(Date.parse(finish.previewCompletedAt)).toBeLessThanOrEqual(Date.now());
 });

@@ -38,6 +38,7 @@ function previewRecord(snapshot: AuthoringWorkflowSnapshot, runId: string) {
     applicationRunId,
     state,
     revision: Number(revision),
+    ...(ready ? { previewCompletedAt: new Date(Number(snapshot.enteredAt)).toISOString() } : {}),
     branchTimelineId,
     previewReceipts,
     promotionReceipts,
@@ -181,6 +182,15 @@ async function preview(
     if (completed.state === "preview_ready") {
       const recovered = hosted ? result : await observe("resume");
       assert.deepEqual(recovered, completed);
+    }
+    if (hosted) {
+      const deployedAt = process.env.CLOCKGROVE_STAGING_DEPLOY_COMPLETED_AT;
+      assert(
+        deployedAt &&
+          result.previewCompletedAt &&
+          Date.parse(result.previewCompletedAt) > Date.parse(deployedAt),
+        "Preview must complete after redeploy",
+      );
     }
     const scene = await post("scene", {
       version: 1,
