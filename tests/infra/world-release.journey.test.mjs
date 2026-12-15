@@ -2,7 +2,7 @@
 // one required reviewer on its repository's GitHub environment; a release needs a qualified
 // candidate, and its evidence record names the world, the pack version and the Clockgrove commit.
 import { execFileSync, spawn } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -55,30 +55,33 @@ const qualified = () => ({
   status: "completed",
   head_sha: head,
 });
-const api = {
-  "/repos/clockgrove/clockgrove/actions/runs/7": () => qualityRun,
-  "/repos/clockgrove/clockgrove/branches/main": () => ({ commit: { sha: head } }),
-  [`/repos/clockgrove/clockgrove/compare/${head}...${head}`]: () => ({
-    status: "identical",
-    merge_base_commit: { sha: head },
+const api = new Map(
+  Object.entries({
+    "/repos/clockgrove/clockgrove/actions/runs/7": () => qualityRun,
+    "/repos/clockgrove/clockgrove/branches/main": () => ({ commit: { sha: head } }),
+    [`/repos/clockgrove/clockgrove/compare/${head}...${head}`]: () => ({
+      status: "identical",
+      merge_base_commit: { sha: head },
+    }),
+    "/repos/clockgrove/clockgrove/actions/runs/7/jobs": () => ({
+      jobs: [{ name: "quality", conclusion: "success" }],
+    }),
+    "/repos/clockgrove/clockgrove/actions/runs/7/artifacts": () => ({
+      artifacts: [
+        { id: 11, name: "quality-evidence", expired: false, workflow_run: { head_sha: head } },
+      ],
+    }),
+    "/repos/owner/world/environments/production": () => ({
+      id: 1,
+      name: "production",
+      protection_rules: rules,
+    }),
   }),
-  "/repos/clockgrove/clockgrove/actions/runs/7/jobs": () => ({
-    jobs: [{ name: "quality", conclusion: "success" }],
-  }),
-  "/repos/clockgrove/clockgrove/actions/runs/7/artifacts": () => ({
-    artifacts: [
-      { id: 11, name: "quality-evidence", expired: false, workflow_run: { head_sha: head } },
-    ],
-  }),
-  "/repos/owner/world/environments/production": () => ({
-    id: 1,
-    name: "production",
-    protection_rules: rules,
-  }),
-};
+);
 const server = createServer((request, response) => {
   requests.push(request.url);
-  const answer = api[request.url];
+  // A Map, so a request path never reaches an inherited property.
+  const answer = api.get(request.url);
   response.statusCode = answer ? 200 : 404;
   response.setHeader("content-type", "application/json");
   response.end(JSON.stringify(answer ? answer() : {}));
@@ -86,6 +89,8 @@ const server = createServer((request, response) => {
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 afterAll(() => new Promise((resolve) => server.close(resolve)));
 
+// The world is named as its reusable-deploy caller names it: a directory relative to the calling
+// repository's checkout (`scratch` here).
 async function admit(world, { candidate = head } = {}) {
   const output = path.join(scratch, `output-${requests.length}-${Math.random()}`);
   await writeFile(output, "");
@@ -96,7 +101,9 @@ async function admit(world, { candidate = head } = {}) {
       "--admit-environment",
       "production",
       "--world",
-      world,
+      path.isAbsolute(world) ? path.relative(scratch, world) : world,
+      "--world-root",
+      scratch,
       "--candidate",
       candidate,
       "--quality-run",
@@ -130,7 +137,10 @@ it("admits production only for a world that declares it behind one required revi
   qualityRun = qualified();
   const declaring = await worldRepository("declaring", ["production"]);
   rules = [reviewers];
-  expect(await admit(declaring)).toMatchObject({ code: 0, output: "environment=production\n" });
+  expect(await admit(declaring)).toMatchObject({
+    code: 0,
+    output: `environment=production\nworld=${declaring}\n`,
+  });
   expect(environmentLookups()).toEqual(["/repos/owner/world/environments/production"]);
   rules = [];
   const unapproved = await admit(declaring);
@@ -161,6 +171,47 @@ it("admits only the qualified candidate of Clockgrove's Quality run, before any 
   expect(other.code).not.toBe(0);
   expect(other.stderr).toContain("admission requires the exact qualified candidate");
   expect(environmentLookups()).toEqual([]);
+});
+
+it("prints no compared value when it refuses a candidate", async () => {
+  rules = [reviewers];
+  qualityRun = qualified();
+  const declaring = await worldRepository("masked", ["production"]);
+  // The credential-shaped value of tests/infra/world-scope.journey.test.mjs, built at run time.
+  const pasted = ["sk", "proj", "abcdefghijklmnopqrstuvwx"].join("-");
+  const refused = await admit(declaring, { candidate: pasted });
+  expect(refused.code).toBe(1);
+  expect(refused.stderr).toContain(
+    "deployment admission: admission requires the exact qualified candidate",
+  );
+  expect(refused.stderr).not.toContain(pasted);
+  expect(refused.stderr).not.toContain(head);
+});
+
+// A caller's world names one directory one way, inside its own checkout: the deploy's concurrency
+// group is keyed by that spelling, and only a world inside Clockgrove's checkout goes unpinned.
+it("admits a world only by its one spelling inside the calling repository's checkout", async () => {
+  rules = [reviewers];
+  qualityRun = qualified();
+  await worldRepository("spelled", ["production"]);
+  await symlink(path.join(root, "worlds/fixture"), path.join(scratch, "linked"));
+  for (const spelling of ["./spelled", "spelled/", "spelled//", "../spelled", "/spelled", ""]) {
+    requests.length = 0;
+    const refused = await admit(spelling || ".", {});
+    expect(refused.code, spelling).not.toBe(0);
+    expect(refused.output, spelling).toBe("");
+    expect(environmentLookups(), spelling).toEqual([]);
+  }
+  for (const spelling of ["./spelled", "../repo/worlds/fixture"]) {
+    const refused = await admit(spelling);
+    expect(refused.stderr).toContain('must be "." or a normalized relative directory');
+  }
+  // Clockgrove's own fixture world, reached through the caller's checkout, is outside it.
+  const linked = await admit("linked");
+  expect(linked.code).not.toBe(0);
+  expect(linked.stderr).toContain("deployment admission: world linked lies outside its repository");
+  expect(linked.output).toBe("");
+  expect(await admit("spelled")).toMatchObject({ code: 0 });
 });
 
 it("releases only a qualified candidate", () => {

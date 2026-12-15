@@ -247,16 +247,23 @@ export async function provisionHostedWorld(
   await client.connect();
   try {
     // An environment that no longer declares a test owner leaves none behind: the deploy refuses
-    // while the test owner principal still holds a membership in this world.
+    // while the test owner principal still holds a membership in this world or in any world an
+    // earlier version of this pack provisioned here (a world's ids derive from the pack version, so
+    // a version bump alone would otherwise hide the earlier world's memberships).
     if (testOwner === undefined) {
       const lingering = await client.query(
-        `SELECT 1 FROM clockgrove.world_memberships
-          WHERE tenant_id = $1 AND world_id = $2 AND principal_id = $3 LIMIT 1`,
-        [scope.tenantId, scope.worldId, TEST_OWNER_PRINCIPAL],
+        `SELECT 1 FROM clockgrove.world_memberships m
+          WHERE m.principal_id = $3
+            AND ((m.tenant_id = $1 AND m.world_id = $2)
+              OR EXISTS (SELECT 1 FROM clockgrove_birth.provisioning_cases c
+                          WHERE c.tenant_id = m.tenant_id AND c.case_id = 'case-' || m.world_id
+                            AND c.pack_id = $4))
+          LIMIT 1`,
+        [scope.tenantId, scope.worldId, TEST_OWNER_PRINCIPAL, artifact.packId],
       );
       if (lingering.rows.length > 0)
         throw new WorldRefusal(
-          "the environment declares no test owner, but the test owner principal still holds memberships in this world; remove them or declare the test owner",
+          "the environment declares no test owner, but the test owner principal still holds memberships in this world or an earlier version of its pack; remove them or declare the test owner",
         );
     }
     const existing = await client.query(

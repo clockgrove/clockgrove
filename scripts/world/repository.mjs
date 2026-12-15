@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { readdir, readFile } from "node:fs/promises";
+import { readdir, readFile, realpath } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { assertNoSecretValues, shownValue } from "../check-secrets.mjs";
@@ -205,4 +205,32 @@ export async function worldEnvironments(world) {
     .filter((entry) => entry.endsWith(".json") && !entry.endsWith(".secrets.json"))
     .map((entry) => entry.slice(0, -".json".length))
     .sort();
+}
+
+// A world directory a caller of the reusable deploy names, relative to its repository's checkout:
+// `.` or a normalized relative path (no `.` or `..` segment, no leading, doubled or trailing
+// slash). Each directory then has one spelling, which keys the deploy's concurrency group, and lies
+// inside that checkout, so a caller never reaches Clockgrove's checkout and its in-repository pin.
+const worldInput = /^(?:\.|[A-Za-z0-9_-][A-Za-z0-9._-]*(?:\/[A-Za-z0-9_-][A-Za-z0-9._-]*)*)$/u;
+
+// Returns the admitted directory as `checkout`/`input`; refuses any other spelling, and a directory
+// that resolves, symbolic links followed, outside `checkout`.
+export async function admittedWorldDirectory(input, checkout) {
+  if (typeof input !== "string" || !worldInput.test(input))
+    throw new Error(
+      `deployment admission: world ${shownValue(input)} must be "." or a normalized relative directory`,
+    );
+  const directory = input === "." ? checkout : path.posix.join(checkout, input);
+  let base;
+  let resolved;
+  try {
+    [base, resolved] = await Promise.all([realpath(checkout), realpath(directory)]);
+  } catch (error) {
+    if (absent(error)) throw new Error(`deployment admission: world ${input} not found`);
+    throw error;
+  }
+  const relative = path.relative(base, resolved);
+  if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative))
+    throw new Error(`deployment admission: world ${input} lies outside its repository`);
+  return directory;
 }
