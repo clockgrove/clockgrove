@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import Ajv from "ajv";
 import {
-  assembleWave6,
+  buildWave6,
   cases,
   dependencyIssues,
   digest,
@@ -39,6 +39,7 @@ const { values } = parseArgs({
   options: {
     out: { type: "string" },
     only: { type: "string" },
+    "hosted-evidence": { type: "string" },
     assemble: { type: "boolean" },
     "native-file": { type: "string", multiple: true, default: [] },
     help: { type: "boolean" },
@@ -46,7 +47,7 @@ const { values } = parseArgs({
 });
 if (values.help) {
   console.log(
-    "pnpm qualify:wave6 [--out directory] [--only stage | --assemble] [--native-file apps/runtime/test/file.postgres.test.ts]\nStages: " +
+    "pnpm qualify:wave6 [--out directory] [--only stage | --assemble] [--hosted-evidence directory] [--native-file apps/runtime/test/file.postgres.test.ts]\nStages: " +
       stages.join(", "),
   );
   process.exit(0);
@@ -360,14 +361,17 @@ for (const stage of stages) {
     errors[stage] = e.code === "ENOENT" ? "No completed capture" : e.message;
   }
 }
-const manifest = assembleWave6({
-  candidate: initial,
-  versions,
-  landings: protectedLandings(),
-  packets,
-  errors,
-  corpora,
-});
+const manifest = await buildWave6(
+  {
+    candidate: initial,
+    versions,
+    landings: protectedLandings(),
+    packets,
+    errors,
+    corpora,
+  },
+  values["hosted-evidence"],
+);
 const validate = new Ajv({ strict: false }).compile(
   json(path.join(root, "schemas/wave6-qualification.schema.json")),
 );
