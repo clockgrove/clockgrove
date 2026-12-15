@@ -40,9 +40,9 @@ it("restricts fixture probes, refuses a corrupted R2 spill before rollback, fenc
   vi.stubEnv("TELEMETRY_OTLP_TOKEN", undefined);
   await withNativeWorldOwner(async (owner) => {
     const candidate = "a".repeat(40);
-    const wave3 = async (path: string, sha = candidate) => {
+    const probe = async (path: string, sha = candidate) => {
       const response = await owner.fetch(
-        new Request(new URL(`/v1/runtime/qualification/wave3/${path}`, await owner.origin()), {
+        new Request(new URL(`/v1/runtime/qualification/${path}`, await owner.origin()), {
           method: "POST",
           headers: {
             authorization: `Bearer ${await owner.token("local-reader-session")}`,
@@ -54,6 +54,11 @@ it("restricts fixture probes, refuses a corrupted R2 spill before rollback, fenc
       );
       return { status: response.status, body: await response.json() };
     };
+    const wave3 = (path: string, sha = candidate) => probe(`wave3/${path}`, sha);
+    expect(await probe("wave8/demo")).toEqual({
+      status: 403,
+      body: { error: "qualification_refused" },
+    });
     const routes = (phase: "start" | "finish", sha = candidate, probe = "routes") =>
       wave3(`${probe}/${phase}`, sha);
     expect((await wave3("load/hotSpace")).status).toBe(403);
@@ -84,6 +89,19 @@ it("restricts fixture probes, refuses a corrupted R2 spill before rollback, fenc
     ).toBe("0");
     const failed = { status: 500, body: { error: "qualification_failed" } };
     expect(await wave3("services", "invalid")).toEqual(failed);
+    expect(await probe("wave8/demo", "invalid")).toEqual(failed);
+    expect(await probe("wave8/demo")).toEqual({
+      status: 200,
+      body: {
+        candidate,
+        version: "hosted only",
+        status: "hosted only",
+        alias: "keeper.conversation",
+        gateway: "vercel-ai-gateway",
+        model: "anthropic/claude-opus-5.5",
+        calls: 0,
+      },
+    });
     const state = () =>
       owner.sql("SELECT revision::text || '|' || state_hash FROM clockgrove.partition_states");
     const original = await state();

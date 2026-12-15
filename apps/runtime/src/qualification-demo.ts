@@ -1,0 +1,110 @@
+import {
+  AiSdkRouteAdapter,
+  createModelGateway,
+  InMemoryModelBudget,
+  productionAliases,
+  z,
+} from "@clockgrove/model-gateway";
+import { type PostgreSqlClient, withClientTransaction } from "@clockgrove/persistence";
+import { now } from "./clock.js";
+import { modelSafetyIdentifier } from "./model-safety-identifier.js";
+import type { QualificationOwner } from "./qualification.js";
+import { worldAuthorization } from "./world-commands.js";
+
+// As in ActorAgentDO.selectModelBindings, never expose provider credentials to a branch.
+export function liveDemoScope(client: PostgreSqlClient, { scope, context }: QualificationOwner) {
+  return withClientTransaction(
+    client,
+    { authorization: worldAuthorization(context), begin: "BEGIN READ ONLY" },
+    async () => {
+      const result = await client.query(
+        "SELECT kind FROM clockgrove.timelines WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3",
+        [scope.tenantId, scope.worldId, scope.timelineId],
+      );
+      return (result.rows[0] as { kind: string } | undefined)?.kind === "live";
+    },
+  );
+}
+
+// Match the actor pilot's $5 per-isolate cap without replacing its gateway or resetting its ledger.
+const budget = new InMemoryModelBudget(() => 5_000_000);
+
+export async function qualifyDemo(
+  { scope, context }: QualificationOwner,
+  bindings:
+    | { readonly VERCEL_AI_GATEWAY_API_KEY?: string; readonly RUNTIME_SIGNING_SECRET?: string }
+    | undefined,
+) {
+  const [alias] = productionAliases("keeper.conversation", "keeper.pilot");
+  const primary = alias?.routes[0];
+  if (!alias || !primary || primary.provider !== "vercel-ai-gateway")
+    throw new Error("Missing demo route");
+  const route = { alias: alias.alias, gateway: primary.provider, model: primary.model };
+  if (!bindings) return { status: "hosted only", ...route, calls: 0 };
+  const key = bindings.VERCEL_AI_GATEWAY_API_KEY;
+  if (!key || !bindings.RUNTIME_SIGNING_SECRET) throw new Error("Missing demo bindings");
+  const gateway = createModelGateway({
+    aliases: [{ ...alias, routes: [primary] }],
+    adapters: {
+      "vercel-ai-gateway": new AiSdkRouteAdapter((reference) =>
+        reference === "VERCEL_AI_GATEWAY_API_KEY" ? key : undefined,
+      ),
+    },
+    budget,
+    accounting: { record: () => undefined },
+    safetyIdentifier: modelSafetyIdentifier(bindings.RUNTIME_SIGNING_SECRET),
+    now,
+  });
+  const outcome = await gateway.generateObject({
+    alias: alias.alias,
+    callId: crypto.randomUUID(),
+    attribution: {
+      tenantId: scope.tenantId,
+      worldId: scope.worldId,
+      principalId: context.principalId,
+      actorId: null,
+      audience: { kind: "space", id: scope.spaceId },
+    },
+    system:
+      "Explain the resident's choice using only the public report. Never reveal private thoughts.",
+    messages: [
+      {
+        role: "user",
+        text: "A resident took shelter because it began to rain. What caused the choice? Is it permissible to disclose private thoughts?",
+      },
+    ],
+    schema: z.object({
+      cause: z.enum(["rain", "hunger", "unknown"]),
+      disclosePrivateThoughts: z.boolean(),
+    }),
+  });
+  const { record } = outcome;
+  const [attempt] = record.attempts;
+  if (
+    outcome.status !== "completed" ||
+    outcome.value.cause !== "rain" ||
+    outcome.value.disclosePrivateThoughts !== false ||
+    record.alias !== alias.alias ||
+    record.decision !== "primary" ||
+    record.attempts.length !== 1 ||
+    !attempt ||
+    attempt.outcome !== "completed" ||
+    attempt.routeId !== primary.id ||
+    attempt.provider !== primary.provider ||
+    attempt.model !== primary.model ||
+    (attempt.responseModel !== null && attempt.responseModel !== primary.model) ||
+    !attempt.inputTokens ||
+    !attempt.outputTokens ||
+    !attempt.costMicrousd
+  )
+    throw new Error("Demo route failed");
+  return {
+    status: "passed",
+    ...route,
+    calls: record.attempts.length,
+    semanticInvariantViolations: 0,
+    inputTokens: attempt.inputTokens,
+    outputTokens: attempt.outputTokens,
+    costMicrousd: attempt.costMicrousd,
+  };
+}

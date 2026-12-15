@@ -197,6 +197,7 @@ import {
   qualifyDeployment,
   qualifyRoutes,
 } from "./qualification.js";
+import { liveDemoScope, qualifyDemo } from "./qualification-demo.js";
 import { qualifyHyperdrive } from "./qualification-hyperdrive.js";
 import { LOAD_PROBE } from "./qualification-load.js";
 import {
@@ -2436,6 +2437,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
       : pathname === "/v1/runtime/qualification/wave3/load/catchUpStorm"
         ? "catchUpStorm"
         : undefined;
+  const demo = pathname === "/v1/runtime/qualification/wave8/demo";
   const services = pathname === "/v1/runtime/qualification/wave3/services";
   const startDeployment = pathname === "/v1/runtime/qualification/wave3/deployment/start";
   const deployment =
@@ -2444,6 +2446,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
     startDeployment || pathname === "/v1/runtime/qualification/wave3/routes/start";
   if (
     load ||
+    demo ||
     services ||
     pathname === "/v1/runtime/qualification/wave2" ||
     deployment ||
@@ -2461,13 +2464,29 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
       new TrustedRuntimeRequestAuthenticator(dependencies.authentication),
       staging,
     ).catch(() => undefined);
-    if (!owner) return Response.json({ error: "qualification_refused" }, { status: 403 });
+    if (
+      !owner ||
+      (demo && !owner.context.grants.some((grant) => grant === "runtime:world-command"))
+    )
+      return Response.json({ error: "qualification_refused" }, { status: 403 });
     try {
-      if (load || services) {
+      if (load || services || demo) {
         const candidate = request.headers.get("x-qualification-candidate");
         const version = serviceVersion(env);
         if (!candidate || !/^[a-f0-9]{40}$/u.test(candidate) || !version)
           throw new Error("Missing qualification identity");
+        if (demo) {
+          const live = await withHyperdrivePostgreSqlClient(
+            env.HYPERDRIVE?.connectionString ?? "",
+            (client) => liveDemoScope(client, owner),
+          );
+          if (!live) return Response.json({ error: "qualification_refused" }, { status: 403 });
+          const result = await qualifyDemo(owner, staging ? env : undefined);
+          return Response.json(
+            { candidate, version, ...result },
+            { headers: { "cache-control": "no-store" } },
+          );
+        }
         if (load) {
           const space = durableObject(env, env.SPACE_DO, LOAD_PROBE);
           if (!space.qualificationLoad) throw new Error("Missing load probe");
