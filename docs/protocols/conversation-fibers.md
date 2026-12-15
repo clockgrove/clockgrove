@@ -159,14 +159,18 @@ A new turn first asks `principal_turn_sanction` for its principal's own status i
 270) before the mute check, then again under the principal's sanction lock where its fiber is
 inserted; a turn already accepted keeps running. It answers `403 principal_suspended`; `409
 principal_warned` once after a warning, stamping it delivered; `429 principal_rate_limited` at 10
-turns in the last hour while rate limited or warned. A proactive wake (a recorded activation, not
-just an `activation:` ID) never delivers the warning: it settles when suspended and is held at the
+turns in the last hour while rate limited or warned. A proactive wake (a recorded activation that
+started the turn, pending or completed, never a deferred or no-op one and not just an
+`activation:` ID) never delivers the warning: it settles when suspended and is held at the
 rate limit.
 
 Only the world's owner (a member in force admitting `operator_evidence`; a
 `runtime:moderation-review` holder only reviews) applies a sanction on an open case's principal
 with `apply_principal_sanction`: a reason code and a statement of 1 to 2,000 characters, journaled
-append-only in `principal_sanction_journal`. `lift_principal_sanction` reverses it as `reversed`.
+append-only in `principal_sanction_journal`. The journal row keeps only the statement's SHA-256
+digest; the text sits in `principal_sanction_statements`, which
+`shred_principal_sanction_statements` (database owner only) deletes for a principal while the
+journal and digests stay. `lift_principal_sanction` reverses it as `reversed`.
 Any refusal is `CG063`. The ladder: an `injection_probing` case steps `rate_limited`, `warned`,
 `suspended`, one rung at a time, suspending only after the warning was delivered.
 `real_world_threat`, `illegal_content` (a `provider_block` case) and `child_sexual_exploitation`

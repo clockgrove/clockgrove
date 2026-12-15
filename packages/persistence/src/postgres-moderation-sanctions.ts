@@ -91,7 +91,10 @@ export class PostgreSqlModerationSanctions {
     });
   }
 
-  /** The principal's journal in the world, oldest first; empty for anyone but its operator. */
+  /**
+   * The principal's journal in the world, oldest first; empty for anyone but its operator. A
+   * shredded statement reads as null, while its entry and digest stay.
+   */
   journal(
     authorization: RuntimeAuthorizationContext,
     tenantId: string,
@@ -100,12 +103,14 @@ export class PostgreSqlModerationSanctions {
   ): Promise<ModerationSanctionEntry[]> {
     return withClientTransaction(this.client, { authorization }, async () => {
       const result = await this.client.query(
-        `SELECT entry_id, world_id, principal_id, status, previous_status, reason_code, case_id,
-                statement, decided_by,
-                to_char(decided_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS decided_at
-           FROM clockgrove.principal_sanction_journal
-          WHERE tenant_id=$1 AND world_id=$2 AND principal_id=$3
-          ORDER BY decided_at, entry_id`,
+        `SELECT j.entry_id, j.world_id, j.principal_id, j.status, j.previous_status, j.reason_code,
+                j.case_id, s.statement, j.statement_sha256, j.decided_by,
+                to_char(j.decided_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS decided_at
+           FROM clockgrove.principal_sanction_journal j
+           LEFT JOIN clockgrove.principal_sanction_statements s
+             ON s.tenant_id=j.tenant_id AND s.entry_id=j.entry_id
+          WHERE j.tenant_id=$1 AND j.world_id=$2 AND j.principal_id=$3
+          ORDER BY j.decided_at, j.entry_id`,
         [tenantId, worldId, principalId],
       );
       return result.rows.map((value) => {
@@ -118,7 +123,8 @@ export class PostgreSqlModerationSanctions {
           previousStatus: row.previous_status,
           reasonCode: row.reason_code,
           caseId: row.case_id,
-          statement: row.statement,
+          statement: row.statement ?? null,
+          statementSha256: row.statement_sha256,
           decidedBy: row.decided_by,
           decidedAt: row.decided_at,
         } as ModerationSanctionEntry;

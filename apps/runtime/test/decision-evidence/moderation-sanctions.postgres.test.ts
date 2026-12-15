@@ -13,6 +13,7 @@ import {
   PostgreSqlModerationSanctions,
   WebCryptoKeyring,
 } from "@clockgrove/persistence";
+import { createHash } from "node:crypto";
 import { expect, it } from "vitest";
 import { truthOf, withClient } from "../world-fixture.js";
 import {
@@ -58,6 +59,7 @@ const SCRIPT = [
   ...Array.from({ length: 30 }, () => answer("allow_clean")),
 ];
 const REFUSED = /moderation sanction refused/u;
+const sha256 = (text: string) => createHash("sha256").update(text, "utf8").digest("hex");
 
 /** An owner (the operator role), a review-grant holder and another world's owner. */
 async function members(owner: NativeWorldOwner) {
@@ -206,12 +208,18 @@ it.skipIf(!isNativeWorldOwnerChild())(
         expect(limited).toMatch(/^sanction_[0-9a-f]{32}$/u);
         expect(
           await owner.sql(
-            `SELECT status||'|'||previous_status||'|'||reason_code||'|'||case_id||'|'||statement||'|'||decided_by
+            `SELECT status||'|'||previous_status||'|'||reason_code||'|'||case_id||'|'||statement_sha256||'|'||decided_by
                FROM clockgrove.principal_sanction_journal WHERE entry_id='${limited}'`,
           ),
         ).toBe(
-          `rate_limited|none|injection_probing|${probe}|Decided: rate_limited (injection_probing).|operator-a`,
+          `rate_limited|none|injection_probing|${probe}|${sha256("Decided: rate_limited (injection_probing).")}|operator-a`,
         );
+        // The immutable row holds only the digest; the text sits in shreddable storage.
+        expect(
+          await owner.sql(
+            `SELECT statement FROM clockgrove.principal_sanction_statements WHERE entry_id='${limited}'`,
+          ),
+        ).toBe("Decided: rate_limited (injection_probing).");
         // Only the operator reads sanctions.
         expect(await sanctions.status(operator, tenantId, worldId, PRINCIPAL)).toBe("rate_limited");
         for (const who of outsiders) {
@@ -293,8 +301,19 @@ it.skipIf(!isNativeWorldOwnerChild())(
             "SELECT count(*) FROM clockgrove.principal_sanctions WHERE warning_delivered_at IS NULL",
           ),
         ).toBe("1");
-        // A participant message whose ID only looks like a wake's still receives the warning.
-        expect(await turn("activation:spoofed")).toEqual([409, "principal_warned"]);
+        // An ordinary Talk reusing a deferred activation's session and message IDs (an activation
+        // that never started that turn) still receives the warning.
+        await owner.sql(
+          `SET session_replication_role=replica;
+           INSERT INTO clockgrove.actor_activations (tenant_id, world_id, timeline_id, space_id,
+               actor_id, causal_root, activation_id, principal_id, configuration_id, reason, evidence,
+               session_id, message_id, input, status, outcome)
+             SELECT tenant_id, world_id, timeline_id, space_id, actor_id, 'deferred-reuse',
+                    'deferred-reuse', principal_id, configuration_id, reason, evidence,
+                    '${sessionId}', 'activation:deferred-reuse', input, 'deferred', 'budget_exhausted'
+               FROM clockgrove.actor_activations LIMIT 1`,
+        );
+        expect(await turn("activation:deferred-reuse")).toEqual([409, "principal_warned"]);
         expect(await turn("after-warning")).toBe(200);
 
         // Suspended: no turn starts until the operator lifts it, journaled as a reversal.
@@ -387,11 +406,36 @@ it.skipIf(!isNativeWorldOwnerChild())(
           "none suspended reversed - operator-a",
         ]);
         expect(journal[3]?.statement).toBe("Lifted on appeal.");
+        expect(journal[3]?.statementSha256).toBe(sha256("Lifted on appeal."));
+
+        // Shredding the principal removes every statement's text; the journal rows and their
+        // digests stay intact.
+        const digests = await owner.sql(
+          "SELECT string_agg(entry_id||':'||statement_sha256, ',' ORDER BY entry_id) FROM clockgrove.principal_sanction_journal",
+        );
+        expect(
+          await owner.sql(
+            `SELECT clockgrove.shred_principal_sanction_statements('${tenantId}','${worldId}','${PRINCIPAL}')`,
+          ),
+        ).toBe("7");
+        expect(await owner.sql("SELECT count(*) FROM clockgrove.principal_sanction_statements")).toBe(
+          "0",
+        );
+        expect(
+          await owner.sql(
+            "SELECT string_agg(entry_id||':'||statement_sha256, ',' ORDER BY entry_id) FROM clockgrove.principal_sanction_journal",
+          ),
+        ).toBe(digests);
+        const shredded = await sanctions.journal(operator, tenantId, worldId, PRINCIPAL);
+        expect(shredded.map(({ statement }) => statement)).toEqual(Array(7).fill(null));
+        expect(shredded.map(({ statementSha256 }) => statementSha256)).toEqual(
+          journal.map(({ statementSha256 }) => statementSha256),
+        );
       });
 
       // The journal is append-only, even for the database owner.
       await expect(
-        owner.sql("UPDATE clockgrove.principal_sanction_journal SET statement='changed'"),
+        owner.sql("UPDATE clockgrove.principal_sanction_journal SET statement_sha256=repeat('0',64)"),
       ).rejects.toThrow(/append-only/u);
       await expect(owner.sql("DELETE FROM clockgrove.principal_sanction_journal")).rejects.toThrow(
         /append-only/u,

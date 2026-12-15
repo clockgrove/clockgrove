@@ -216,6 +216,7 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'moderation_eval_labels', 'operator_read'),
   ('clockgrove', 'principal_sanctions', 'operator_read'),
   ('clockgrove', 'principal_sanction_journal', 'operator_read'),
+  ('clockgrove', 'principal_sanction_statements', 'operator_read'),
   ('clockgrove', 'actor_processes', 'process'),
   ('clockgrove', 'actor_process_segments', 'process'),
   ('clockgrove_management', 'principals', 'none'),
@@ -384,7 +385,7 @@ BEGIN
         'clockgrove.wake_triage', 'clockgrove.mcp_installations', 'clockgrove.mcp_bindings', 'clockgrove.moderation_shadow', 'clockgrove.moderation_cases',
         'clockgrove.moderation_case_grants', 'clockgrove.moderation_case_widenings', 'clockgrove.moderation_case_audit',
         'clockgrove.moderation_eval_label_settings', 'clockgrove.moderation_eval_labels',
-        'clockgrove.principal_sanctions', 'clockgrove.principal_sanction_journal',
+        'clockgrove.principal_sanctions', 'clockgrove.principal_sanction_journal', 'clockgrove.principal_sanction_statements',
         'clockgrove.usage_events', 'clockgrove.actor_mutes', 'clockgrove.actor_mute_changes',
         'clockgrove.usage_webhooks', 'clockgrove.usage_budgets', 'clockgrove.usage_tallies',
         'clockgrove.usage_reservations', 'clockgrove.usage_admission_hooks', 'clockgrove.world_modes',
@@ -2781,7 +2782,7 @@ DECLARE
   context text[];
   call text;
 BEGIN
-  FOREACH relation IN ARRAY ARRAY['clockgrove.principal_sanctions','clockgrove.principal_sanction_journal'] LOOP
+  FOREACH relation IN ARRAY ARRAY['clockgrove.principal_sanctions','clockgrove.principal_sanction_journal','clockgrove.principal_sanction_statements'] LOOP
     IF NOT has_table_privilege('clockgrove_runtime',relation,'SELECT')
        OR has_table_privilege('clockgrove_runtime',relation,'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
        OR has_any_column_privilege('clockgrove_runtime',relation,'INSERT,UPDATE,REFERENCES') THEN
@@ -2805,6 +2806,11 @@ BEGIN
         AND tgname IN ('principal_sanction_journal_append_only','principal_sanction_journal_no_truncate')) <> 2 THEN
     RAISE EXCEPTION 'the sanction journal lost its append-only triggers';
   END IF;
+  -- Only the database owner shreds statements of reasons; the runtime never can.
+  IF has_function_privilege('clockgrove_runtime',
+       'clockgrove.shred_principal_sanction_statements(text,text,text)','EXECUTE') THEN
+    RAISE EXCEPTION 'the runtime can shred sanction statements';
+  END IF;
   FOREACH context SLICE 1 IN ARRAY ARRAY[
     ARRAY['tenant-a','principal-a','{"version":1,"allowedCategories":["conversation"]}'],
     ARRAY['tenant-a','principal-a2','{"version":1,"allowedCategories":["conversation","operator_evidence"]}'],
@@ -2813,7 +2819,8 @@ BEGIN
     PERFORM pg_temp.act_as(context[1],context[2],context[3]);
     IF clockgrove.runtime_moderation_operator('tenant-a','world-a')
        OR (SELECT count(*) FROM clockgrove.principal_sanctions) <> 0
-       OR (SELECT count(*) FROM clockgrove.principal_sanction_journal) <> 0 THEN
+       OR (SELECT count(*) FROM clockgrove.principal_sanction_journal) <> 0
+       OR (SELECT count(*) FROM clockgrove.principal_sanction_statements) <> 0 THEN
       RAISE EXCEPTION 'a context without the operator role sanctions world-a';
     END IF;
     -- A principal without a sanction is never refused a turn.

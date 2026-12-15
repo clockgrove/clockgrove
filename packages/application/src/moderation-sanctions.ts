@@ -28,8 +28,10 @@ export interface ModerationSanctionEntry {
   readonly reasonCode: ModerationSanctionReason | "reversed";
   /** The case the sanction rests on; null for a reversal. */
   readonly caseId: string | null;
-  /** The stored statement of reasons. */
-  readonly statement: string;
+  /** The statement of reasons, kept in shreddable storage; null once shredded. */
+  readonly statement: string | null;
+  /** The SHA-256 digest (hex) of the statement, kept in the immutable journal row. */
+  readonly statementSha256: string;
   readonly decidedBy: string;
   readonly decidedAt: string;
 }
