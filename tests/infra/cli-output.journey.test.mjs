@@ -140,20 +140,15 @@ it("infra:retire: a release run id from GitHub's response is masked in the refus
   );
 });
 
-it("deploy: an evidence manifest field named by a secret-shaped value is masked", async () => {
+it("world:deploy: an evidence manifest field named by a secret-shaped value is masked", async () => {
   const evidence = path.join(temporary, "evidence");
   await mkdir(evidence);
   await writeFile(path.join(evidence, "evidence-manifest.json"), JSON.stringify({ [pasted]: 1 }));
   await expectWithheld(
-    cli("scripts/ci/deploy.mjs", [], {
-      env: {
-        DEPLOY_ENVIRONMENT: "staging",
-        DEPLOY_WORLD: fixture,
-        DEPLOY_CANDIDATE: head,
-        CI_EVIDENCE_DIR: evidence,
-      },
+    cli("scripts/world-deploy.mjs", ["--world", fixture, "--environment", "staging"], {
+      env: { DEPLOY_CANDIDATE: head, CI_EVIDENCE_DIR: evidence },
     }),
-    "deployment held or failed: incomplete evidence manifest",
+    "world:deploy: incomplete evidence manifest",
   );
 });
 

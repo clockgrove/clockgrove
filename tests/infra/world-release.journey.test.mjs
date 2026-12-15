@@ -21,7 +21,10 @@ import {
 } from "../../scripts/ci/world-release.mjs";
 import { readWorld } from "../../scripts/world/repository.mjs";
 
-const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
+const head = execFileSync("git", ["rev-parse", "HEAD"], {
+  cwd: root,
+  encoding: "utf8",
+}).trim();
 const scratch = await mkdtemp(path.join(os.tmpdir(), "clockgrove-release-"));
 afterAll(() => rm(scratch, { recursive: true, force: true }));
 
@@ -68,7 +71,12 @@ const api = new Map(
     },
     "/repos/clockgrove/clockgrove/actions/runs/7/artifacts": {
       artifacts: [
-        { id: 11, name: "quality-evidence", expired: false, workflow_run: { head_sha: head } },
+        {
+          id: 11,
+          name: "quality-evidence",
+          expired: false,
+          workflow_run: { head_sha: head },
+        },
       ],
     },
   }),
@@ -83,6 +91,10 @@ const server = createServer((request, response) => {
   if (request.url === environmentPath)
     body = { id: 1, name: "production", protection_rules: rules };
   if (request.url === qualityRunPath) body = qualityRun;
+  // Like GitHub, the calling repository's workflow token reaches only that repository: Clockgrove's
+  // runs and artifacts answer only the caller's token for Clockgrove's evidence.
+  const token = request.url.startsWith("/repos/clockgrove/clockgrove/") ? "evidence" : "dummy";
+  if (request.headers.authorization !== `Bearer ${token}`) body = undefined;
   response.statusCode = body ? 200 : 404;
   response.setHeader("content-type", "application/json");
   response.end(JSON.stringify(body ?? {}));
@@ -92,13 +104,9 @@ afterAll(() => new Promise((resolve) => server.close(resolve)));
 
 // The world is named as its reusable-deploy caller names it: a directory relative to the calling
 // repository's checkout (`scratch` here).
-async function admit(world, { candidate = head } = {}) {
-  const output = path.join(scratch, `output-${requests.length}-${Math.random()}`);
-  await writeFile(output, "");
-  const child = spawn(
-    process.execPath,
+async function admit(world, { candidate = head, evidenceToken } = {}) {
+  return selectCandidate(
     [
-      "scripts/ci/select-candidate.mjs",
       "--admit-environment",
       "production",
       "--world",
@@ -112,20 +120,26 @@ async function admit(world, { candidate = head } = {}) {
       "--artifact",
       "11",
     ],
-    {
-      cwd: root,
-      env: {
-        ...process.env,
-        GITHUB_API_URL: `http://127.0.0.1:${server.address().port}`,
-        GITHUB_REPOSITORY: "owner/world",
-        // A caller-supplied source is ignored: admission reads Clockgrove itself.
-        CLOCKGROVE_REPOSITORY: "attacker/clockgrove",
-        GITHUB_TOKEN: "dummy",
-        GITHUB_OUTPUT: output,
-        REPOSITORY_DEPLOYMENT_ENABLED: "true",
-      },
-    },
+    { evidenceToken },
   );
+}
+
+async function selectCandidate(args, { evidenceToken = "evidence" } = {}) {
+  const output = path.join(scratch, `output-${requests.length}-${Math.random()}`);
+  await writeFile(output, "");
+  const child = spawn(process.execPath, ["scripts/ci/select-candidate.mjs", ...args], {
+    cwd: root,
+    env: {
+      ...process.env,
+      GITHUB_API_URL: `http://127.0.0.1:${server.address().port}`,
+      GITHUB_REPOSITORY: "owner/world",
+      // A caller-supplied source is ignored: admission reads Clockgrove itself.
+      CLOCKGROVE_REPOSITORY: "attacker/clockgrove",
+      GITHUB_TOKEN: "dummy",
+      CLOCKGROVE_EVIDENCE_TOKEN: evidenceToken,
+      GITHUB_OUTPUT: output,
+    },
+  });
   let stderr = "";
   child.stderr.on("data", (chunk) => (stderr += chunk));
   const code = await new Promise((resolve) => child.on("close", resolve));
@@ -133,6 +147,17 @@ async function admit(world, { candidate = head } = {}) {
 }
 
 const environmentLookups = () => requests.filter((url) => url.startsWith("/repos/owner/world/"));
+
+it("selects nothing without an admission mode: no repository-scoped release remains", async () => {
+  requests.length = 0;
+  const bare = await selectCandidate([]);
+  expect(bare.code).toBe(2);
+  expect(bare.stderr).toContain(
+    "usage: select-candidate.mjs --admit-environment <name> ... | --admit-retirement <name> --world <dir>",
+  );
+  expect(bare.output).toBe("");
+  expect(requests).toEqual([]);
+});
 
 it("admits production only for a world that declares it behind one required reviewer", async () => {
   qualityRun = qualified();
@@ -172,6 +197,23 @@ it("admits only the qualified candidate of Clockgrove's Quality run, before any 
   expect(other.code).not.toBe(0);
   expect(other.stderr).toContain("admission requires the exact qualified candidate");
   expect(environmentLookups()).toEqual([]);
+});
+
+// A world repository's own workflow token cannot read Clockgrove's Quality runs or download their
+// evidence, so admission reads them only with the caller's CLOCKGROVE_EVIDENCE_TOKEN.
+it("reads Clockgrove's qualification evidence with the caller's evidence token, not its workflow token", async () => {
+  rules = [reviewers];
+  qualityRun = qualified();
+  const declaring = await worldRepository("tokened", ["production"]);
+  requests.length = 0;
+  const missing = await admit(declaring, { evidenceToken: "" });
+  expect(missing.code).toBe(1);
+  expect(missing.stderr).toContain("deployment admission: missing CLOCKGROVE_EVIDENCE_TOKEN");
+  expect(missing.output).toBe("");
+  expect(requests).toEqual([]);
+  expect(await admit(declaring)).toMatchObject({ code: 0 });
+  expect(requests).toContain(qualityRunPath);
+  expect(environmentLookups()).toEqual([environmentPath]);
 });
 
 it("prints no compared value when it refuses a candidate", async () => {
@@ -233,7 +275,11 @@ it("releases only a qualified candidate", () => {
     commands: [{ status: "passed" }],
     extensions: { missingCommands: ["test:runtime"] },
   };
-  const expected = { candidate: "a".repeat(40), tree: "b".repeat(40), runId: "7" };
+  const expected = {
+    candidate: "a".repeat(40),
+    tree: "b".repeat(40),
+    runId: "7",
+  };
   expect(() => assertQualifiedCandidate(qualified, expected)).not.toThrow();
   expect(() =>
     assertQualifiedCandidate(
@@ -260,7 +306,10 @@ it("records the world, its pack version and the Clockgrove commit with each depl
   const manifest = {
     ...collected,
     candidate: { ...collected.candidate, buildDigest },
-    artifacts: collected.artifacts.map((artifact) => ({ ...artifact, buildDigest })),
+    artifacts: collected.artifacts.map((artifact) => ({
+      ...artifact,
+      buildDigest,
+    })),
   };
   const record = deploymentRecord(world, "production", manifest);
   expect(record).toEqual({

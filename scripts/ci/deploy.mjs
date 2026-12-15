@@ -3,7 +3,6 @@ import { execFileSync } from "node:child_process";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { maskedOutput } from "../check-secrets.mjs";
 import { deploymentRolesInput, roleCheckFailures } from "../database/deployment-roles.mjs";
 import { databaseIsolationQuery, runtimeRoleIsolationQuery } from "../database/isolation.mjs";
@@ -626,7 +625,6 @@ export async function runDeployment() {
     );
   };
   try {
-    assert.equal(required("OWNER_SETUP_READY"), "true", "owner setup issue 1 remains pending");
     for (const name of consumedSecrets) required(name);
     const environment = await readWorldEnvironment(world, target);
     config = environment.config;
@@ -637,11 +635,6 @@ export async function runDeployment() {
         `undeclared consumed secret ${name}`,
       );
     assertRoutingMetadata(config, target);
-    assert.equal(
-      required("ACTIVATION_PREREQUISITES_READY"),
-      "true",
-      "activation prerequisites are not ready",
-    );
     // Facts that would otherwise stop the deploy only after provisioning and migrations, checked
     // while nothing has changed.
     assert(
@@ -871,11 +864,3 @@ export async function runDeployment() {
   }
   return { result, config };
 }
-if (process.argv[1] === fileURLToPath(import.meta.url))
-  await runDeployment().catch((error) =>
-    output.fail(
-      "deployment held or failed",
-      error,
-      () => "operation failed; sensitive details withheld",
-    ),
-  );

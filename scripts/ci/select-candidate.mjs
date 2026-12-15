@@ -1,28 +1,23 @@
 import assert from "node:assert/strict";
-import { appendFile, readFile } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
+import { appendFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import { maskedOutput, shownValue } from "../check-secrets.mjs";
-import {
-  admittedWorldDirectory,
-  readWorld,
-  readWorldEnvironment,
-  worldEnvironments,
-} from "../world/repository.mjs";
+import { admittedWorldDirectory, readWorld, worldEnvironments } from "../world/repository.mjs";
 import { assertCommitOnMain } from "./candidate-on-main.mjs";
-import { missingRoutingMetadata } from "./routing-metadata.mjs";
 import { CLOCKGROVE_REPOSITORY } from "./world-release.mjs";
 
 // Every failure leaves through the one masked exit point: an assertion shows only its message's
 // first line, never the values it compared (a caller-supplied candidate, say).
 async function main() {
-  // Runs only in the trusted release workflow, never in PR jobs.
+  // Runs only in the reusable world deploy and retire workflows, never in PR jobs.
   const environment = process.env;
-  assert.equal(
-    environment.REPOSITORY_DEPLOYMENT_ENABLED,
-    "true",
-    "deployment admission held: repository variable REPOSITORY_DEPLOYMENT_ENABLED is pending",
-  );
+  const mode = process.argv[2];
+  if (mode !== "--admit-environment" && mode !== "--admit-retirement") {
+    console.error(
+      "usage: select-candidate.mjs --admit-environment <name> ... | --admit-retirement <name> --world <dir>",
+    );
+    process.exit(2);
+  }
   assert(environment.GITHUB_TOKEN?.trim(), "deployment admission: missing GITHUB_TOKEN");
   // A world deploys only an environment it declares, and only behind one required reviewer on the
   // world repository's GitHub environment of that name.
@@ -99,11 +94,11 @@ async function main() {
       `${label} required approval protection missing or ambiguous`,
     );
   };
-  // `api(repository)(suffix)` reads `repos/<repository>/<suffix>` with the workflow's token.
-  const api = (repository) => async (suffix) => {
+  // `api(repository, token)(suffix)` reads `repos/<repository>/<suffix>` with that token.
+  const api = (repository, token) => async (suffix) => {
     const response = await fetch(`${environment.GITHUB_API_URL}/repos/${repository}/${suffix}`, {
       headers: {
-        authorization: `Bearer ${environment.GITHUB_TOKEN}`,
+        authorization: `Bearer ${token}`,
         accept: "application/vnd.github+json",
       },
     });
@@ -113,9 +108,9 @@ async function main() {
   // A qualified candidate, read from Clockgrove's repository through the API: a successful dispatched
   // Quality run on main (a cut release candidate) whose commit is on main, its quality job passed, and
   // its one unexpired quality-evidence artifact. Returns the run and that artifact.
-  const qualifiedRun = async (repository, runId) => {
+  const qualifiedRun = async (repository, token, runId) => {
     assert(/^\d+$/u.test(runId ?? ""), "missing qualified Quality run ID");
-    const read = api(repository);
+    const read = api(repository, token);
     const run = await read(`actions/runs/${runId}`);
     assert.equal(run.path, ".github/workflows/quality.yml", "candidate must come from Quality");
     // A release candidate is cut by dispatching Quality on main; only that run builds the receipts,
@@ -191,7 +186,19 @@ async function main() {
       );
       process.exit(2);
     }
-    const { run, artifact } = await qualifiedRun(CLOCKGROVE_REPOSITORY, values["quality-run"]);
+    // A calling repository's own workflow token reaches only that repository, so Clockgrove's
+    // Quality run and its evidence are read with the caller's CLOCKGROVE_EVIDENCE_TOKEN, a token
+    // that can read Clockgrove's Actions runs and artifacts (Clockgrove passes its own token).
+    const evidenceToken = environment.CLOCKGROVE_EVIDENCE_TOKEN?.trim();
+    assert(
+      evidenceToken,
+      "deployment admission: missing CLOCKGROVE_EVIDENCE_TOKEN, a token that reads clockgrove/clockgrove's Actions runs and artifacts",
+    );
+    const { run, artifact } = await qualifiedRun(
+      CLOCKGROVE_REPOSITORY,
+      evidenceToken,
+      values["quality-run"],
+    );
     assert.equal(
       values.candidate,
       run.head_sha,
@@ -204,35 +211,6 @@ async function main() {
     await appendFile(environment.GITHUB_OUTPUT, `environment=${target}\nworld=${directory}\n`);
     process.exit(0);
   }
-  const event = JSON.parse(await readFile(environment.GITHUB_EVENT_PATH, "utf8"));
-  const automatic = environment.GITHUB_EVENT_NAME === "workflow_run";
-  // A cut release candidate deploys to development only once the fixture world's development
-  // environment carries its own routing metadata. Until then the run names no environment, so no
-  // development deploy is queued.
-  const fixture = await readWorld(fileURLToPath(new URL("../../worlds/fixture", import.meta.url)));
-  if (automatic) {
-    const { config: development } = await readWorldEnvironment(fixture, "development", {
-      validate: false,
-    });
-    if (missingRoutingMetadata(development).length) {
-      console.log("development is not configured; no deployment selected");
-      process.exit(0);
-    }
-  }
-  const runId = automatic ? String(event.workflow_run.id) : event.inputs.quality_run_id;
-  const { run, artifact } = await qualifiedRun(environment.GITHUB_REPOSITORY, runId);
-  if (!automatic)
-    assert.equal(
-      event.inputs.candidate,
-      run.head_sha,
-      "protected staging approval requires exact candidate",
-    );
-  const target = automatic ? "development" : "staging";
-  await admitEnvironment(fixture, target);
-  await appendFile(
-    environment.GITHUB_OUTPUT,
-    `candidate=${run.head_sha}\nrun_id=${runId}\nartifact_id=${artifact.id}\nartifact_digest=${artifact.digest}\nenvironment=${target}\n`,
-  );
 }
 
 try {
