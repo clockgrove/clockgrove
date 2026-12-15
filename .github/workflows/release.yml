@@ -48,7 +48,7 @@ jobs:
           REPOSITORY_DEPLOYMENT_ENABLED: ${{ vars.REPOSITORY_DEPLOYMENT_ENABLED }}
         run: node scripts/ci/select-candidate.mjs
 
-  # Skipped until infra/environments/development.json carries development's own routing metadata:
+  # Skipped until worlds/fixture/deploy/environments/development.json carries development's own routing metadata:
   # select-candidate.mjs names no environment for a cut candidate before then.
   development:
     needs: select
