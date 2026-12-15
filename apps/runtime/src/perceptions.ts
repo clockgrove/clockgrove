@@ -103,11 +103,12 @@ export async function recordCommittedPerceptions(
   };
 }
 
-export async function perceptionDeadline<T>(operation: () => Promise<T>): Promise<T> {
+/** Rejects with `ETIMEDOUT` once a post-commit pass has run `HINT_PASS_DEADLINE_MS`. */
+export async function hintPassDeadline<T>(operation: () => Promise<T>): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<never>((_, reject) => {
     timer = setTimeout(
-      () => reject(Object.assign(new Error("perception pass deadline"), { code: "ETIMEDOUT" })),
+      () => reject(Object.assign(new Error("hint pass deadline"), { code: "ETIMEDOUT" })),
       HINT_PASS_DEADLINE_MS,
     );
   });
@@ -136,7 +137,7 @@ export function recoverDeathPages(
 ): DeathRecovery {
   return async (authorization, scope, through) => {
     for (;;) {
-      const pass = await perceptionDeadline(() =>
+      const pass = await hintPassDeadline(() =>
         run(async (client, artifacts) => {
           const ports = perceptionReplayPorts(client, artifacts, authorization);
           if (((await ports.store.cursor(authorization, scope)) ?? 0n) >= through) return;
