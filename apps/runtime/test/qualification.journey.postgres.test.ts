@@ -88,10 +88,10 @@ it("restricts fixture probes, refuses a corrupted R2 spill before rollback, fenc
       owner.sql("SELECT revision::text || '|' || state_hash FROM clockgrove.partition_states");
     const original = await state();
     let loadObject: string | undefined;
-    // The seeded fixture needs two steps to drain due work through the two-minute target.
+    // The alarm drains one due deadline in two minutes. Only manual advance adds a lazy settlement.
     for (const [load, commands, clients] of [
       ["hotSpace", 1, 4],
-      ["catchUpStorm", 2, 1],
+      ["catchUpStorm", 1, 1],
     ] as const) {
       expect(await wave3(`load/${load}`, "invalid")).toEqual(failed);
       const results = await Promise.all(

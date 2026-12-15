@@ -204,7 +204,6 @@ import {
   type TurnCrisisReferral,
 } from "./crisis-referral.js";
 import { UnrecordedGraphProviderRefusal } from "./graph-extraction.js";
-import { withHyperdrivePostgreSqlClient } from "./hyperdrive-postgres.js";
 import {
   INSPECT_GRANT,
   OBSERVE_GRANT,
@@ -532,39 +531,37 @@ export class SpaceDO extends OwnerAdapter {
       load === "hotSpace" ? requestEntry("command", scope, context) : { kind: "alarm" },
       scope,
       () =>
-        withHyperdrivePostgreSqlClient(
-          this.environment.HYPERDRIVE?.connectionString ?? "",
-          (client) =>
-            qualifyLoad(client, owner, load, async (clock, wallTime) => {
-              const ownerGeneration = await clock.clockOwnerGeneration(scope);
-              const before = await clock.reader.clockOwner(scope, ownerGeneration);
-              if (!before || !(await clock.catchUpPending(scope, wallTime, ownerGeneration)))
-                throw new Error("No overdue clock work");
-              const activation = {
-                id: crypto.randomUUID(),
-                policyVersion: before.policy.version,
-                ownerGeneration,
-              };
-              let commands = 0;
-              const stopped = await this.activateClock(
-                clock,
-                scope,
-                activation,
-                wallTime,
-                performance.now(),
-                (results) => {
-                  if (results.some((result) => result.outcome !== "committed"))
-                    throw new Error("Storm command refused");
-                  commands += results.length;
-                },
-              );
-              if (
-                stopped === "refused" ||
-                (await clock.catchUpPending(scope, wallTime, ownerGeneration))
-              )
-                throw new Error("Incomplete catch-up");
-              return commands;
-            }),
+        withActorCapabilityClient(this.environment, (client) =>
+          qualifyLoad(client, owner, load, async (clock, wallTime) => {
+            const ownerGeneration = await clock.clockOwnerGeneration(scope);
+            const before = await clock.reader.clockOwner(scope, ownerGeneration);
+            if (!before || !(await clock.catchUpPending(scope, wallTime, ownerGeneration)))
+              throw new Error("No overdue clock work");
+            const activation = {
+              id: crypto.randomUUID(),
+              policyVersion: before.policy.version,
+              ownerGeneration,
+            };
+            let commands = 0;
+            const stopped = await this.activateClock(
+              clock,
+              scope,
+              activation,
+              wallTime,
+              performance.now(),
+              (results) => {
+                if (results.some((result) => result.outcome !== "committed"))
+                  throw new Error("Storm command refused");
+                commands += results.length;
+              },
+            );
+            if (
+              stopped === "refused" ||
+              (await clock.catchUpPending(scope, wallTime, ownerGeneration))
+            )
+              throw new Error("Incomplete catch-up");
+            return commands;
+          }),
         ),
     );
   }
