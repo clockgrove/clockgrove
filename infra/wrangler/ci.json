@@ -106,17 +106,20 @@
       {
         "queue": "clockgrove-ci-world-reactions",
         "dead_letter_queue": "clockgrove-ci-world-reactions-dlq",
-        "max_retries": 30
+        "max_retries": 30,
+        "max_batch_timeout": 0
       },
       {
         "queue": "clockgrove-ci-cognitive-indexing",
         "dead_letter_queue": "clockgrove-ci-cognitive-indexing-dlq",
-        "max_retries": 30
+        "max_retries": 30,
+        "max_batch_timeout": 0
       },
       {
         "queue": "clockgrove-ci-external-effects",
         "dead_letter_queue": "clockgrove-ci-external-effects-dlq",
-        "max_retries": 30
+        "max_retries": 30,
+        "max_batch_timeout": 0
       }
     ]
   },

@@ -134,6 +134,9 @@ export function verifyWrangler(config, manifest, surface, root, configPath) {
       config.queues.producers.find(({ binding }) => binding === surface.manifest.deadLetterQueues[index]),
       { binding: surface.manifest.deadLetterQueues[index], queue: queues[index].deadLetter },
     );
+    // Decision: `max_batch_timeout: 0`, as the local runtime consumes. The consumer handles each
+    // message on its own, so waiting to fill a batch (Cloudflare's default, 5 s) only delays a
+    // reaction or an effect; messages already waiting still arrive together.
     assert.deepEqual(
       config.queues.consumers.filter(({ queue }) => queue === producer.queue),
       [
@@ -141,6 +144,7 @@ export function verifyWrangler(config, manifest, surface, root, configPath) {
           queue: producer.queue,
           dead_letter_queue: queues[index].deadLetter,
           max_retries: 30,
+          max_batch_timeout: 0,
         },
       ],
     );
