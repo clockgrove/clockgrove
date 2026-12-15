@@ -144,7 +144,8 @@ Proactive wakes run in a wake session of their configured session. Wake sessions
 neither a person's messages nor the 100 sessions; the list shows only the newest wake session per
 configured session ([proactive activation](conversation-fibers.md#proactive-activation)). Delete
 hides a session and its messages from every route and refuses new messages. Rows and ciphertext stay
-until the data key is crypto-shredded (`db/retention.json`).
+until the data key is crypto-shredded (`db/retention.json`); its moderation judgements are deleted at
+once, bar a case's [evidence](decision-shadow.md#retention).
 
 ## Safety rules
 
