@@ -8,6 +8,8 @@ import { launchBrowser } from "./browser.mjs";
 import { fixture } from "./fixture.mjs";
 
 const output = process.argv[2];
+const t0 = performance.now();
+const mark = (what) => process.stderr.write(`[proof-timing] ${((performance.now() - t0) / 1000).toFixed(2)}s ${what}\n`);
 const buildFixture = async (directory, sideOn = false) => {
   const files = await fixture(directory, sideOn);
   const web = path.join(directory, "web");
@@ -31,8 +33,8 @@ const sideOn = path.join(output, "side-on");
 await mkdir(sideOn);
 // A runner's first Chromium start reads the browser from a cold disk for seconds; both fixture builds
 // overlap it instead of running before and after it.
-const browserStart = launchBrowser(output);
-const builds = Promise.all([buildFixture(output), buildFixture(sideOn, true)]);
+const browserStart = launchBrowser(output).then((b) => (mark("browser launched"), b));
+const builds = Promise.all([buildFixture(output), buildFixture(sideOn, true)]).then((w) => (mark("fixtures built"), w));
 const [[overheadWeb, sideOnWeb]] = await Promise.all([builds, browserStart]).catch(
   async (error) => {
     await browserStart.then((started) => started.close()).catch(() => {});
@@ -238,6 +240,7 @@ try {
   }
 } finally {
   await browser.close();
+  mark("browser closed");
   server.closeAllConnections();
   await new Promise((resolve) => server.close(resolve));
 }

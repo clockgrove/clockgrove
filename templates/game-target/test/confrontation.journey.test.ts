@@ -10,7 +10,7 @@ it("plays both fixture confrontation outcomes in Chromium and restores consequen
     execFileSync(
       process.execPath,
       [path.resolve(import.meta.dirname, "../scripts/confrontation-proof.mjs"), output],
-      { timeout: 30_000, stdio: "pipe" },
+      { timeout: 30_000, stdio: ["ignore", "inherit", "inherit"] },
     );
   } finally {
     await rm(output, { recursive: true, force: true });
