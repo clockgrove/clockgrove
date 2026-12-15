@@ -2,8 +2,8 @@
 
 `apps/runtime` composes the Worker, the `WorldDO`, `SpaceDO` and `ActorAgentDO` owners, the Workflows
 and Queues over the PostgreSQL journal. Tests run the production Worker and Durable Object
-adapters in workerd (through Miniflare) over disposable PostgreSQL 18 (any minor release) with pgvector 0.8.6 or later in 0.8. Evidence
-is local. Hosted Cloudflare behavior is not qualified; tracked in issue 3.
+adapters in workerd (through Miniflare) over disposable PostgreSQL 18 (any minor release) with pgvector 0.8.6 or later in 0.8. These
+tests provide local evidence. For hosted Cloudflare checks, see [Staging evidence](#staging-evidence).
 
 ## Trusted token issuers
 
@@ -885,7 +885,7 @@ inject in `faults` and maps each row to cases, each with its `row`, `case` and `
 | --- | --- |
 | `tested` | `file`, exact `test` title and the `command` that runs it (`test`, `test:db` or `test:runtime`) |
 | `deferred` | `wave`: the ActorAgentDO row to Wave 5, the transfer row to Wave 11 |
-| `pending` | `issue`: hosted behavior (eviction, deployment, Hyperdrive, route-name change, Workflow deployment) on issue 3 |
+| `hosted` | `item` names the exact frozen Wave 3 §18.2 checklist entry below |
 
 `test` is the title as written, not Vitest's full name; an `it.each` title keeps its `%s`.
 Native-harness tests run in a child process, so a Vitest report shows only the parent test.
@@ -893,6 +893,38 @@ Native-harness tests run in a child process, so a Vitest report shows only the p
 `pnpm check` runs `scripts/check-fault-matrix.mjs`. It fails when a row has no case, a case names a
 non-§17 row, a cited file or test no longer exists outside comments, or a case's command does not run
 its file.
+
+### Staging evidence
+
+Deploy the candidate from main to staging for `worlds/fixture`. Dispatch the Qualification workflow
+once per command below, setting its `hosted` input to the script name. The owner approves the staging
+environment for each run. The hosted job cannot deploy.
+
+- **Wave 2.** Dispatch `qualify:wave2:staging`. The artifact store spills an oversized artifact to R2,
+  verifies its hash on read and refuses a corrupted object.
+- **Wave 3.** Dispatch `qualify:wave3:start:staging` and wait for success. Redeploy the same commit
+  to staging as a new Worker version. The planned final dispatch, `qualify:wave3:staging`, checks
+  all eight [hosted items](../../scripts/ci/wave3-exit-checklist.json) after the redeploy. The
+  start run alone cannot pass any item.
+
+Download and extract each successful final run's `hosted-evidence` artifact separately. From the
+candidate checkout, pass the directory containing `hosted-evidence.json` to the matching builder:
+
+```sh
+pnpm run qualify:wave2 --hosted <wave2-directory>
+pnpm run qualify:wave3 --hosted <wave3-directory>
+```
+
+Without hosted evidence the R2 entry, the Wave 3 hosted items and the four fault cases below stay
+pending. Each builder validates the final command, candidate and staging evidence before recording
+a pass. Each hosted fault case cites the same run, evidence digest and staging deployment as its item.
+
+| Fault case | Exact `item` |
+| --- | --- |
+| Durable Object eviction and deployment | `DO placement, eviction/restart, deployment, and hibernation metadata` |
+| Hyperdrive latency and pool reuse | `Hyperdrive interruptions/pooling` |
+| Instance under a superseded route-name version after deployment | `Workers RPC and namespace migration behavior` |
+| Workflow deployment compatibility | `Workflow replay/wait/cancel/deployment compatibility` |
 
 ### Canonical-database outage
 
