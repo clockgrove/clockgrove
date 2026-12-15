@@ -373,7 +373,13 @@ it("a change runs the supply-chain and infrastructure checks only when it touche
   const names = (files) => shareCommands("checks", changeScope(files)).map(([name]) => name);
   expect(names(["README.md", "packages/kernel/src/index.ts"])).toEqual(["check", "verify-docs"]);
   expect(names(["pnpm-lock.yaml"])).toEqual(["check", "verify-docs", "supply-chain"]);
-  for (const file of ["infra/main.tf", "tests/cloud/a.test.mjs", "scripts/lib/opentofu.mjs"])
+  // The world reader names its root with `new URL("../..", import.meta.url)`, a directory.
+  for (const file of [
+    "infra/main.tf",
+    "tests/cloud/a.test.mjs",
+    "scripts/lib/opentofu.mjs",
+    "scripts/world/repository.mjs",
+  ])
     expect(names([file])).toEqual([
       "check",
       "verify-docs",

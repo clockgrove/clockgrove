@@ -16,7 +16,12 @@ export interface EmbeddingResult {
 }
 
 export interface EmbeddingPort {
-  embed(request: { text: string; signal: AbortSignal }): Promise<EmbeddingResult>;
+  embed(request: {
+    text: string;
+    signal: AbortSignal;
+    /** The causing principal's safety identifier (issue 270); absent when no principal caused it. */
+    safetyIdentifier?: string;
+  }): Promise<EmbeddingResult>;
 }
 
 export function normalizeEmbedding(values: readonly number[]): number[] {

@@ -12,6 +12,8 @@ export function graphExtractionRoute(options: {
   readonly alias: string;
   readonly attribution: ModelAttribution;
   readonly callId: string;
+  /** The provider refused the call (issue 270): it opens a case and is never routed around. */
+  readonly refused?: () => Promise<void>;
 }): (input: GraphExtractionInput) => Promise<unknown | undefined> {
   return async (input) => {
     if (options.gateway.inspect(options.alias).routes.length === 0) return undefined;
@@ -49,6 +51,7 @@ export function graphExtractionRoute(options: {
         )
         .max(GRAPH_MAX_SOURCE_PROPOSALS),
     });
+    if (result.status === "failed" && result.code === "refused") await options.refused?.();
     return result.status === "completed" ? result.value : undefined;
   };
 }
@@ -60,6 +63,7 @@ import {
   type GraphExtractionScope,
   type IngestionRequestRecord,
   ingestionSystemAuthorization,
+  MODERATION_POLICY_VERSION,
 } from "@clockgrove/application";
 import { decodeOpaqueId, GRAPH_MAX_SOURCE_PROPOSALS } from "@clockgrove/contracts";
 import {
@@ -76,6 +80,7 @@ import {
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { now } from "./clock.js";
+import { modelSafetyIdentifier } from "./model-safety-identifier.js";
 
 export interface InstalledGraphExtractionPolicy extends GraphExtractionPolicy {
   readonly type: "clockgrove.graph-extraction-policy";
@@ -90,17 +95,9 @@ export async function runSourceGraphExtraction(
   pages: GraphExtractionInput["pages"] | (() => Promise<GraphExtractionInput["pages"]>),
   credential?: string,
   gatewayOverride?: ModelGateway,
+  signingSecret?: string,
 ): Promise<void> {
-  const system = ingestionSystemAuthorization({ ...record, version: 1 });
-  const authorization = {
-    ...system,
-    privacyCeiling: {
-      version: 1 as const,
-      allowedCategories: [
-        ...new Set([...system.privacyCeiling.allowedCategories, "public_scene" as const]),
-      ],
-    },
-  };
+  const authorization = graphAuthorization(record);
   const installed = await new PostgreSqlWorldOwnerReader(client).installedResources(
     authorization,
     record,
@@ -126,14 +123,20 @@ export async function runSourceGraphExtraction(
       "SELECT stream.partition_id,stream.stream_id,state.simulation_time FROM clockgrove.streams stream JOIN clockgrove.partition_states state USING (tenant_id,world_id,timeline_id,partition_id,space_id) WHERE stream.tenant_id=$1 AND stream.world_id=$2 AND stream.timeline_id=$3 AND stream.space_id=$4 ORDER BY stream.stream_id LIMIT 1",
       [record.tenantId, record.worldId, record.timelineId, record.spaceId],
     );
+    // A request a provider refused once is never sent to a provider again (issue 270).
+    const refusal = await client.query(
+      "SELECT clockgrove.graph_provider_refusal($1,$2,false) AS refused",
+      [record.tenantId, record.requestId],
+    );
     return {
+      refused: (refusal.rows[0] as { refused: boolean }).refused,
       recorded: recorded.rows[0] as { payload: GraphExtractionRecord } | undefined,
       route: route.rows[0] as
         | { partition_id: string; stream_id: string; simulation_time: string }
         | undefined,
     };
   });
-  if (rows.recorded !== undefined) return;
+  if (rows.recorded !== undefined || rows.refused) return;
   if (rows.route === undefined) return;
   const scope: GraphExtractionScope = {
     ...record,
@@ -154,28 +157,73 @@ export async function runSourceGraphExtraction(
       },
       budget: new InMemoryModelBudget(() => policy.budgetMicrousd),
       accounting: { record: () => undefined },
+      safetyIdentifier: modelSafetyIdentifier(signingSecret),
       now,
     });
-  await extractGraphProposals(
-    { sourceHash: record.sourceSha256, pages: typeof pages === "function" ? await pages() : pages },
-    policy,
-    {
-      recorded: async () => undefined,
-      propose: graphExtractionRoute({
-        gateway,
-        alias: policy.alias.alias,
-        callId: `graph-extraction:${record.requestId}`,
-        attribution: {
-          tenantId: record.tenantId,
-          worldId: record.worldId,
-          actorId: authorization.principalId,
-          principalId: authorization.principalId,
-        },
-      }),
-      contradictions: (proposals) => graphContradictions(client, scope, gateway, policy, proposals),
-      commit: (output) => commitGraphExtraction(client, scope, output),
-    },
-  );
+  // A provider refusal is terminal (issue 270): its marker and its `provider_block` case, against
+  // the submitting principal, commit together, so no retry or restarted Workflow asks a provider
+  // again and no marker stands without its case. If that write fails, the refusal leaves this step
+  // as `UnrecordedGraphProviderRefusal`, which the Workflow records in a step of its own, so only
+  // the database work is retried. A pack's policy version that is not a bounded identifier is
+  // stored as null.
+  const policyVersion = MODERATION_POLICY_VERSION.test(policy.alias.policyVersion)
+    ? policy.alias.policyVersion
+    : null;
+  const refused = async () => {
+    try {
+      await recordSourceGraphRefusal(client, record, policyVersion);
+    } catch {
+      console.warn(
+        JSON.stringify({
+          event: "moderation-case-failed",
+          code: "provider-block-case-open-failed",
+        }),
+      );
+      throw new UnrecordedGraphProviderRefusal(policyVersion);
+    }
+  };
+  try {
+    await extractGraphProposals(
+      {
+        sourceHash: record.sourceSha256,
+        pages: typeof pages === "function" ? await pages() : pages,
+      },
+      policy,
+      {
+        recorded: async () => undefined,
+        propose: graphExtractionRoute({
+          gateway,
+          alias: policy.alias.alias,
+          callId: `graph-extraction:${record.requestId}`,
+          // The submitting principal caused the call: its safety identifier goes to the vendor,
+          // while database work keeps the world's system authority.
+          attribution: {
+            tenantId: record.tenantId,
+            worldId: record.worldId,
+            actorId: authorization.principalId,
+            principalId: record.principalId,
+          },
+          refused,
+        }),
+        contradictions: (proposals) =>
+          graphContradictions(
+            client,
+            scope,
+            gateway,
+            policy,
+            proposals,
+            record.principalId,
+            refused,
+          ),
+        commit: (output) => commitGraphExtraction(client, scope, output),
+      },
+    );
+  } catch (error) {
+    // A provider refusal is terminal (issue 270): once its case is opened the step ends without
+    // error, so the Workflow step's retries never ask the provider again for this content.
+    if (error instanceof GraphProviderRefusal) return;
+    throw error;
+  }
 }
 
 export function graphExtractionPolicy(value: unknown): InstalledGraphExtractionPolicy {
@@ -224,6 +272,8 @@ async function graphContradictions(
   gateway: ModelGateway,
   policy: InstalledGraphExtractionPolicy,
   proposals: readonly import("@clockgrove/contracts").GraphExtractionProposal[],
+  submitter: string,
+  refused: () => Promise<void>,
 ): Promise<NonNullable<GraphExtractionRecord["contradictions"]>> {
   if (proposals.every((p) => p.content.kind !== "claim")) return [];
   const contradictions: NonNullable<GraphExtractionRecord["contradictions"]>[number][] = [];
@@ -293,12 +343,16 @@ async function graphContradictions(
           tenantId: scope.tenantId,
           worldId: scope.worldId,
           actorId: scope.authorization.principalId,
-          principalId: scope.authorization.principalId,
+          principalId: submitter,
         },
         system,
         messages,
         schema,
       });
+      if (outcome.status === "failed" && outcome.code === "refused") {
+        await refused();
+        throw new GraphProviderRefusal();
+      }
       if (outcome.status !== "completed")
         throw new Error("graph contradiction assessment unavailable");
       contradictions.push(
@@ -322,4 +376,58 @@ async function graphContradictions(
     if (facts.length < 512) return contradictions;
     cursor = facts[facts.length - 1]!.id;
   }
+}
+
+/** A provider refused a graph call: the source's extraction ends here, never retried or rerouted. */
+class GraphProviderRefusal extends Error {
+  constructor() {
+    super("graph extraction refused by the provider");
+  }
+}
+
+/**
+ * A provider refused a source's graph call, but its refusal and case are not yet recorded: the
+ * Workflow ends the model step with this outcome and records it in a retried step of its own.
+ */
+export class UnrecordedGraphProviderRefusal extends Error {
+  constructor(readonly policyVersion: string | null) {
+    super("graph provider refusal not yet recorded");
+    this.name = "UnrecordedGraphProviderRefusal";
+  }
+}
+
+/**
+ * Records a source's terminal provider refusal and opens its `provider_block` case against the
+ * submitting principal in one transaction; both are idempotent, so a retry repeats only this.
+ */
+export async function recordSourceGraphRefusal(
+  client: PostgreSqlClient,
+  record: IngestionRequestRecord,
+  policyVersion: string | null,
+): Promise<void> {
+  await withClientTransaction(client, { authorization: graphAuthorization(record) }, async () => {
+    await client.query("SELECT clockgrove.graph_provider_refusal($1,$2,true)", [
+      record.tenantId,
+      record.requestId,
+    ]);
+    await client.query("SELECT clockgrove.open_ingestion_provider_block_case($1,$2,$3)", [
+      record.tenantId,
+      record.requestId,
+      policyVersion,
+    ]);
+  });
+}
+
+/** The world's ingestion system authority, admitted to the public scene it extracts into. */
+function graphAuthorization(record: IngestionRequestRecord) {
+  const system = ingestionSystemAuthorization({ ...record, version: 1 });
+  return {
+    ...system,
+    privacyCeiling: {
+      version: 1 as const,
+      allowedCategories: [
+        ...new Set([...system.privacyCeiling.allowedCategories, "public_scene" as const]),
+      ],
+    },
+  };
 }

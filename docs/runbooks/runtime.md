@@ -11,9 +11,8 @@ The engine authenticates; it signs no one up or in. A game's own app signs playe
 with any provider and hands the client a short-lived token. The runtime checks the token, maps
 (issuer, subject) to its principal and applies its own authorization.
 
-**Configure issuers.** `TRUSTED_ISSUERS` is a JSON list of every issuer a world trusts. Hosted
-environments declare it as `authentication.trustedIssuers` in `infra/environments/<environment>.json`;
-deploy writes it to the Worker.
+**Configure issuers.** `TRUSTED_ISSUERS` is a JSON list of every issuer a world trusts. A world's
+environment declares it (`authentication.trustedIssuers`); deploy writes it to the Worker.
 
 ```json
 [
@@ -24,7 +23,7 @@ deploy writes it to the Worker.
 
 | Kind | Behavior |
 | --- | --- |
-| `oidc` | An https OpenID Connect issuer. The runtime reads `jwks_uri` from `<issuer>/.well-known/openid-configuration` and verifies RS256, PS256, ES256 or EdDSA. An unseen key ID refetches the key set (at most once per 30 s), so rotation needs no redeploy. Fetches happen once per isolate, abort after 5 s, and refuse a discovery document over 64 KiB. A failed discovery retries at most once per 30 s; meanwhile tokens are refused `issuer-unavailable`, which a client retries. |
+| `oidc` | An https OpenID Connect issuer. The runtime reads `jwks_uri` from `<issuer>/.well-known/openid-configuration` and verifies RS256, PS256, ES256 or EdDSA. An unseen key ID refetches the key set (at most every 30 s), so rotation needs no redeploy. Fetches happen once per isolate, abort after 5 s, and refuse a discovery document over 64 KiB. A failed discovery retries at most every 30 s, meanwhile refusing tokens as client-retryable `issuer-unavailable`. |
 | `shared-key` | A game backend minting HS256 tokens. The key is in the secret `TRUSTED_ISSUER_KEYS`, a JSON object from issuer to a base64url key of at least 32 bytes. Deploy stops when a `shared-key` issuer has no key. |
 | `test` | The built-in test issuer, keys inline. Honored only when `PROVIDER_ENVIRONMENT` is `local` or `ci`. |
 
@@ -74,7 +73,7 @@ grants, and safety rules read its facts as a person's.
 `shared-key` test issuer keyed by `TRUSTED_ISSUER_KEYS`. Its deploy provisions the fixture world and
 links that owner with owner grants (`apps/runtime/local/hosted-fixture.ts`). `pnpm test:cloud` reads
 the world's status through `@clockgrove/client` with a 30-second owner token, then expects 401.
-The same journey runs against a local world
+It also runs locally
 (`apps/runtime/test/owner-journey.journey.postgres.test.ts`).
 
 **Tokens are never kept.** No token or ticket is stored, journaled or logged
@@ -125,8 +124,6 @@ declare it as `authentication.safetyRules`; `pnpm dev:world` takes `--safety-rul
 | --- | --- | --- |
 | `adults-only-free-text-chat` | Say (`/v1/runtime/say`), Talk (`/v1/runtime/talk`) and `/v1/runtime/conversations/create`. A player without the fact keeps list, read, title, archive, delete, turn status and cancel. The interaction card's Talk is disabled (`conversation_not_permitted`). | `ageVerified` true |
 
-A rule never reads a provider claim directly.
-
 **Pass a token.** HTTP requests send `Authorization: Bearer <token>`. For the scene stream
 (`GET /v1/projection`), a client first posts the token to `POST /v1/connection-tickets` with body
 `tenantId`, `worldId`, `timelineId`, `spaceId`.
@@ -175,7 +172,7 @@ refusal, 401 authentication refusal. `durable_state_corrupt` means stored state 
 | `surface.repair` | `runtime:world-repair` |
 | fork the live timeline ([timelines](../protocols/timelines.md)) | `runtime:world-author` and a `private_cognition` ceiling |
 
-Grant these by adding them to the member's `clockgrove.world_memberships.grants`.
+Grant these in the member's `clockgrove.world_memberships.grants`.
 `runtime:world-author` is never an owner default. Workspace administration, `runtime:no-op` and
 caller authority fields cannot substitute. Tenant members get `409 world_not_ready` before readiness;
 unauthenticated callers and outsiders learn nothing about readiness.
@@ -213,8 +210,8 @@ Mailbox order is admission order only; PostgreSQL assigns canonical order at com
   `owner_mailbox_expired` (no kernel call, no write). One already running answers 503
   `owner_mailbox_timeout` but runs on and may commit; its exact retry returns the stored receipt. If it
   then fails, the owner logs `world_owner_failed`.
-- **Cancellation.** Only the deadline drop cancels. A started entry runs to its journal outcome, and a
-  disconnecting caller does not stop it. No settled entry strands its successors.
+- **Cancellation.** Only the deadline drop cancels. A started entry runs to its journal outcome even if
+  the caller disconnects. No settled entry strands its successors.
 - **Clock work** has no deadline and takes no client slot: a 503 from the engine's clock is
   false back-pressure. A request joins a waiting entry of its kind and target: at most one alarm,
   reconciliation per scope, and catch-up prepare and step per run wait.
@@ -485,7 +482,7 @@ The tuples live only in `runtimeRouteName` (same file); `owners.ts`, `worker.ts`
 - **A change renames Durable Objects.** Changing `ROUTE_VERSION`, the prefix, the framing or a tuple
   gives new, empty instances that rehydrate from PostgreSQL. Old storage is rebuildable, never
   migrated ([route names and epochs](../protocols/runtime-world-commands.md#route-names-and-epochs)).
-  The routing epoch does not change, so it does not fence old names.
+  The unchanged routing epoch does not fence old names.
 - **Old names refuse.** Every entry point that can claim or commit recomputes its own name and throws
   `RuntimeRouteKeyMismatchError` on mismatch: SpaceDO and WorldDO commands, inspection, alarm
   reconciliation, the native alarm, catch-up and owner initialization.
@@ -494,7 +491,7 @@ The tuples live only in `runtimeRouteName` (same file); `owners.ts`, `worker.ts`
   bump non-gradually; a rollback is a second rename.
 - **Running clocks wait.** The scheduled Worker never visits running partitions. After a rename, a
   clock advances only when a world command or open catch-up reaches the new SpaceDO; a no-op does not
-  wake it. The bump either wakes every ready partition (for example a reviewed sweep calling
+  wake it. The bump either wakes every ready partition (e.g. a reviewed sweep calling
   `reconcileAlarm`) or its PR records acceptance of the stall.
 - **A bump is a reviewed change.** It updates the literal golden route vectors in
   `apps/runtime/test/runtime.postgres.test.ts`, computed independently of `stableRuntimeRouteName`, and
@@ -503,7 +500,7 @@ The tuples live only in `runtimeRouteName` (same file); `owners.ts`, `worker.ts`
 
 ## Scheduled snapshots and verification replay
 
-Every `infra/wrangler/*.json` declares two Cron Triggers (`runtimeBindingManifest.crons`,
+Every Wrangler file declares two Cron Triggers (`runtimeBindingManifest.crons`,
 `apps/runtime/src/cloudflare-entry.ts`; `pnpm check` refuses a mismatch):
 
 | Cron | Runs |
@@ -616,7 +613,7 @@ shipping is out of scope.
 
 `RuntimeMetrics` (`packages/application/src/metrics.ts`) uses `analyticsEngineMetrics`
 (`cloudflare-metrics.ts`) for the Workers Analytics Engine `METRICS` binding
-(`clockgrove-<environment>-metrics`). Local runs/tests use `NO_METRICS` or `InMemoryRuntimeMetrics`.
+(`clockgrove-<world>--<environment>--metrics`). Local runs/tests use `NO_METRICS` or `InMemoryRuntimeMetrics`.
 Points contain blobs `[name, tenantId, worldId, label]`, doubles `[value, count]`, index `tenantId`.
 `RUNTIME_METRIC_LABELS` declares names and closed label sets; count 0 means none.
 
@@ -678,7 +675,7 @@ Server logs use `RuntimeLogger` (`packages/application/src/logging.ts`).
 `console.error`/`warn`/`log`. [Workers Logs](https://developers.cloudflare.com/workers/observability/logs/workers-logs/)
 indexes it; Logpush exports it in `workers_trace_events` `Logs`. Tests use `InMemoryRuntimeLogger`.
 `releaseRuntimeLogger` stamps `codeVersion` (currently `wave0`) and `environment` from
-`PROVIDER_ENVIRONMENT` (`local`, `ci`, `development`, `staging`, otherwise `unconfigured`).
+`PROVIDER_ENVIRONMENT` (`local`, `ci`, a world environment, else `unconfigured`).
 
 Records contain `{ schemaVersion, level, event, timestamp, codeVersion, environment }` and only these
 fields:
@@ -757,7 +754,7 @@ records use `RuntimeOwnerBindings.journal`; bindings without one skip both.
 
 ## Local recovery evidence
 
-`pnpm run test:runtime` proves that destroyed runtime-local state rehydrates from PostgreSQL
+`pnpm run test:runtime` proves destroyed runtime-local state rehydrates from PostgreSQL
 (`rehydrated`) and stale local placement, projection, fidelity and epochs are replaced
 (`reconciled`), with authoritative rows unchanged. Stale request epochs are refused. Repeated
 initialization and delivery give one receipt, one event and one dispatch effect.
@@ -776,7 +773,7 @@ tree, lockfile and bundle hashes and tool versions read from the lockfile.
 ## World-reactions Queue lifecycle
 
 For committed commands with events, the journal triggers `DispatchHintNotifier`. Its
-`waitUntil` schedules `sweepDispatches` asynchronously for the world principal
+`waitUntil` schedules `sweepDispatches` for the world principal
 (16 rows per claim via `WORLD_REACTIONS_QUEUE`). Cron sweeps all due principals every
 five minutes, logging `world_reactions_sweep_failed` per failure and continuing.
 `cognitive-indexing` refuses messages. Local research uses governed `external-effects`.
@@ -803,7 +800,7 @@ commands or external effects.
   `infra/check-configuration.mjs`) allows about 25 minutes for database failover.
 - Immediately forward malformed or inconsistent envelopes to the channel DLQ
   (`*_DLQ` producer), then acknowledge. Missing bindings and failed sends retry normally.
-- After exhaustion, Cloudflare routes the message to `clockgrove-<environment>-world-reactions-dlq`. The
+- After exhaustion, Cloudflare routes the message to `deadLetter`. The
   31st failed attempt, or a refused message's first, writes `world_reactions_dead_lettered`.
 - Where the body names a dispatch, the consumer records `dead_letter_class` and `dead_lettered_at`
   on it (best effort) for the [runtime-state inspector](#runtime-state-inspector).
@@ -815,7 +812,7 @@ Publication failures stay in PostgreSQL (`failed`, `last_error_class`). Poison m
 
 1. **Alert.** Count records whose `event` is `world_reactions_publication_failed` or
    `world_reactions_dead_lettered`, per environment, in Workers Logs or Logpush. Fire at 1 or more in
-   any 5-minute window. Delivering the alert to a destination is not built.
+   any 5-minute window. Alert delivery is not built.
 2. **Diagnose.** `POST /v1/runtime/runtime-state` lists failed publications (`status: failed`) and
    dead-lettered messages (`status: delivered` with `deadLetter`), with their message IDs. A due
    pending row or expired lease needs nothing.
@@ -910,7 +907,7 @@ PostgreSQL too, authentication refuses 401 first (`hyperdrive.postgres.test.ts`)
 
 `ActorAgentDO` answers Talk through the `actor.pilot` alias when `ANTHROPIC_API_KEY` or
 `VERCEL_AI_GATEWAY_API_KEY` is bound, else the scripted fixture. Deploy step:
-`pnpm exec wrangler secret put VERCEL_AI_GATEWAY_API_KEY --config infra/wrangler/<environment>.json`.
+`pnpm exec wrangler secret put VERCEL_AI_GATEWAY_API_KEY --config <world>/deploy/wrangler/<environment>.json`.
 The model sees the actor's perceptions in the member's public scene
 ([context assembly](../protocols/context-assembly.md)) and answers `{reply, command}`.
 `proposal_validating` checks the command against member grants and the pack's
@@ -934,7 +931,7 @@ hibernation does not reset it).
   `scene_connections_full`.
 
 Proof: `apps/runtime/test/scene-delivery.postgres.test.ts`. Hosted hibernation and redeploy are
-not qualified; tracked in issue 3.
+not qualified (issue 3).
 
 ## Proactive actor activation
 
@@ -977,7 +974,7 @@ wakes 64 oldest; completed and no-op 256 newest.
 
 ## Wake-triage shadow report
 
-Bind `WAKE_TRIAGE_CONFIG` to a JSON object to enable wake triage; omit it to disable. `{}` selects
+Bind `WAKE_TRIAGE_CONFIG` to a JSON object to enable wake triage, or omit it. `{}` selects
 these defaults:
 
 ```json
@@ -1101,8 +1098,8 @@ network port is never a production loopback allowance.
   PostgreSQL secret adapter per request or over a reconnecting pool.
 - Provider-session takeover fences old references; reconnect credentials after owner loss.
 - Prerequisites: [database runbook](database.md#mcp-secret-provider-prerequisite).
-- Installation and binding changes need `runtime:mcp-install`, held by world owners by default.
-  Actors and decision models cannot connect credentials, install, review or grant.
+- Actors and decision models cannot connect credentials, install, review or grant
+  ([grant](#local-operator-lifecycle)).
 - Server descriptions, resources and prompts are untrusted data; prompts never become policy.
 
 ## Moderation shadow report
@@ -1149,12 +1146,24 @@ covering only that principal's messages.
 
 Record candidates on issue 76.
 
+### Moderation cases
+
+The report command prints `caseCalibration` ([rules](../protocols/decision-shadow.md#cases)). Bind
+it as an optional Worker secret. Unbound, no judgement opens a case; provider blocks still do:
+
+```sh
+pnpm exec wrangler secret put MODERATION_CASE_CONFIG --config infra/wrangler/<environment>.json
+```
+
+Read cases with `PostgreSqlModerationCases.list` as a world member admitting `operator_evidence`. Failures log
+`moderation-case-failed` with a code; the turn continues.
+
 ### Actor-reply judging
 
 Bind `ACTOR_REPLY_SHADOW_CONFIG` to a policy of the same shape (default `policyVersion`
 `actor-reply-shadow@1`) to judge every committed actor reply
 ([codes](../protocols/decision-shadow.md#actor-replies)). One decide call per reply; the turn never waits.
-Omit policy or key to turn it off.
+Omit policy or key to disable it.
 
 Each judgement is one `console.log` line, `{"event":"actor-reply-shadow", ...}`, and one
 [telemetry](#moderation-telemetry) event, never the reply or its hash. The line is not a
@@ -1231,7 +1240,7 @@ node scripts/runtime-chat.mjs read --url https://runtime.example.test \
 
 ## Population over generations
 
-A world keeps reproducing as long as it runs. Limits are pack behavior-policy settings,
+A world reproduces as long as it runs. Limits are pack behavior-policy settings,
 all fail-closed:
 
 | Setting | Default | Range | Limits |
@@ -1341,7 +1350,7 @@ variable fails its step. Use fixed IDs so runs repeat.
 }
 ```
 
-`pnpm test:db` tests each scenario through `@clockgrove/client`. The approvals scenario runs alone. The others start five worlds concurrently.
+`pnpm test:db` tests each scenario through `@clockgrove/client`. Approvals runs alone; the others start five worlds concurrently.
 
 ## Local world clock
 
@@ -1368,7 +1377,7 @@ Each step reaches scene subscribers as it commits. Advance each ready-line `spac
 - Any world whose `PROVIDER_ENVIRONMENT` is not `local` answers `404 local_clock_unavailable`.
 
 With the clock paused, the same pack, `--seed`, scenario and advances give the same revisions and
-times. `ResumeWorld` and `SetClockPolicy` still run on wall time, which is not repeatable.
+times. `ResumeWorld` and `SetClockPolicy` still run on unrepeatable wall time.
 `apps/runtime/test/dev-world.journey.postgres.test.ts` (`test:db`) proves it;
 `apps/runtime/test/cloudflare-entry.test.ts` checks the production refusal.
 

@@ -6,7 +6,7 @@ PostgreSQL journal events are canonical; runtime actors, queues, caches, indexes
 
 The baseline in [`db/schema/`](../../db/schema) is split by area. Objects belong in their area's file; constraints, triggers and policies depending on later areas go there.
 
-Before 1.0, edit the owning baseline file; recreate deployed databases. No migrations, backfills, upcasters or compatibility tests. `pnpm check` (`scripts/check-boundaries.mjs`) refuses files under `db/migrations/`.
+Before 1.0, edit the owning baseline file; recreate deployed databases. A `staging` deploy does it itself; others refuse. No migrations, backfills, upcasters or compatibility tests. `pnpm check` (`scripts/check-boundaries.mjs`) refuses files under `db/migrations/`.
 
 ## Local prerequisites and isolation
 
@@ -31,7 +31,7 @@ A `vitest.runtime.config.ts` run (`test:runtime`, the files `test:db` names, eve
 
 Server-wide state is shared: roles, `pg_stat_activity`, `pg_locks`, server lifetime, database names and transaction IDs. A write transaction open in another file holds back `pg_snapshot_xmin` in every copy, so tests wait on activation events with `expect.poll`.
 
-A file that stops or restarts the server, changes or counts roles' sessions, reads `pg_locks` by relation or creates databases by fixed names calls `needsOwnDatabaseServer("<why>")` at its top level. Its databases then come from a cluster of their own. So does every call passing server `settings`, and every call outside such a run (plain Node scripts, long-run and load-curve configs). A developer command a test spawns (`pnpm dev:world`, `pnpm playground`) drops `CLOCKGROVE_TEST_DATABASE_SERVER` and builds its own cluster.
+A file that stops or restarts the server, changes or counts roles' sessions, reads `pg_locks` by relation or creates databases by fixed names calls `needsOwnDatabaseServer("<why>")` at its top level and gets databases from its own cluster, as does every call passing server `settings` or outside such a run (plain Node scripts, long-run and load-curve configs). A developer command a test spawns (`pnpm dev:world`, `pnpm playground`) drops `CLOCKGROVE_TEST_DATABASE_SERVER` and builds its own cluster.
 
 The shared cluster allows 500 connections and runs with `fsync`, `synchronous_commit` and `full_page_writes` off.
 
@@ -92,7 +92,7 @@ The engine stores no sign-in, session or credential; it verifies tokens from the
 
 The Hyperdrive adapter uses `pg` 8.23.1 with one connection per operation, closed in `finally`; cleanup rolls back unfinished transactions. A connection error seen during cleanup fails the operation.
 
-Closing a connection can hide a server termination the operation has not read: `pg-cloudflare` 1.4.1 drops undelivered data on Workers, and `pg` ignores the Terminate write's EPIPE on a Unix socket. So authority reads (`authenticationRead`, `apps/runtime/src/cloudflare-entry.ts`) confirm their session with `SELECT 1` on the same connection after reading. A termination fails that query on every transport and refuses the read (SQLSTATE 08006 when no server error arrives). Rule: an authority read that observes a termination refuses. Canonical state and journal reads skip it: a later termination only causes a retry.
+Closing a connection can hide a server termination the operation has not read: `pg-cloudflare` 1.4.1 drops undelivered data on Workers, and `pg` ignores the Terminate write's EPIPE on a Unix socket. So authority reads (`authenticationRead`, `apps/runtime/src/cloudflare-entry.ts`) confirm their session with `SELECT 1` on the same connection after reading. A termination fails that query on every transport and refuses the read (SQLSTATE 08006 when no server error arrives). Canonical state and journal reads skip it: a later termination only causes a retry.
 
 In `socket` mode the test URL's `host` carries the NUL-prefixed abstract socket address, reached through pg's `stream` option.
 
@@ -130,7 +130,7 @@ The suite's `attack_surface` list must cover every RLS table in `clockgrove`, `c
 
 A `PostgreSqlClient` is one connection and runs one transaction at a time. Two concurrent calls on one client would mix their authorization settings.
 
-- Give each request its own client, as `withHyperdrivePostgreSqlClient` does. Never share a client across concurrent calls.
+- Give each request its own client, as `withHyperdrivePostgreSqlClient` does.
 - Every adapter opens its transaction through `withClientTransaction` (`packages/persistence/src/postgres-transaction.ts`). It refuses a second in-flight transaction, including a nested one, with `ConcurrentClientTransactionError` before sending any statement.
 - No adapter sends `BEGIN` itself.
 
@@ -155,7 +155,7 @@ Lock order: heads before `partition_states`; fence state only through `clockgrov
 
 ### Critical lookup plans
 
-[`tests/database/journal-plans.mjs`](../../tests/database/journal-plans.mjs) checks `append_command` collision, dispatch and `begin_command` partition-head lookups. Run `node tests/database/journal-plans.mjs`, also included in `pnpm run test:db`.
+[`tests/database/journal-plans.mjs`](../../tests/database/journal-plans.mjs) checks `append_command` collision, dispatch and `begin_command` partition-head lookups. Run `node tests/database/journal-plans.mjs` (also in `pnpm run test:db`).
 
 To add a lookup, extract its production SQL and seed representative rows. Explain with `EXPLAIN (FORMAT JSON)` as `clockgrove_runtime`, RLS on, transaction-local context; assert literal node type, index name and index condition, never costs/timing. Mutate the predicate to verify diagnostics name the lookup, expected index and actual plan. Dispatch selection omits only `FOR UPDATE`: runtime lacks UPDATE; production locks inside SECURITY DEFINER. No grants change.
 
@@ -169,11 +169,11 @@ Actors' scripted cognition stays out of `public_scene` partition state (`db/sche
 - A partition state that still embeds cognition is moved out at its next command and is not snapshotted (the sweep counts it `legacyHeads`; a direct call throws `SnapshotLegacyStateError`).
 - `clockgrove.decision_cognition_reads` holds one `private_cognition` row per committed routine decision that read a belief or memory, with the same RLS, grants and immutability. Replay reads none of it.
 
-`inspector_accesses` subject `decision-cognition` records each `POST /v1/runtime/decision-cognition` access; an access without `private_cognition` is answered `withheld` and recorded with reason `withheld`.
+`inspector_accesses` subject `decision-cognition` records each `POST /v1/runtime/decision-cognition` access; an access without `private_cognition` is answered and recorded with reason `withheld`.
 
 ## Dispatch claims and leases
 
-Migrator-owned `SECURITY DEFINER` functions (`db/schema/03_journal.sql`) own every `event_dispatches` transition; the runtime has no UPDATE or DELETE. They filter with `clockgrove.runtime_can_access` themselves, reaching only the installed tenant within its ceiling.
+Migrator-owned `SECURITY DEFINER` functions (`db/schema/03_journal.sql`) own every `event_dispatches` transition; the runtime has no UPDATE or DELETE. They filter with `clockgrove.runtime_can_access`, reaching only the installed tenant within its ceiling.
 
 | Function | Effect |
 | --- | --- |
@@ -219,7 +219,7 @@ The adapter is `PostgreSqlArtifactStore` (port `ArtifactStore`). It reauthorizes
 - **Spill:** larger or binary artifacts go to the `bucket` option (`R2BucketLike`), written before any SQL. A get takes the key from the authorized row. A missing, truncated or altered object is `ArtifactIntegrityError` (`missing`, `size`, `hash`); no bucket gives `ArtifactBlobStorageUnavailableError`. `MemoryR2Bucket` is the local fake.
 - **Tombstones:** `clockgrove.artifact_tombstones` holds one immutable row per ended ingestion source, written through `tombstone_ingestion_artifact`. A read or put at a tombstoned ID is `ArtifactTombstonedError`. Only the ingestion store (`ingestionArtifactStore`) gets an `eraser` (`R2ObjectEraser`), which deletes only tombstoned objects ([context ingestion](../protocols/context-ingestion.md#ends)).
 
-The runtime's `composeArtifactStore` (`apps/runtime/src/cloudflare-entry.ts`) uses the `ARTIFACTS_BUCKET` binding through `workersR2Bucket` and no keyring, so it stores `public_scene` only. Private conversations and ingestion compose their own stores with the `ARTIFACT_KEYRING` keyring. Every `infra/wrangler/<env>.json` binds `ARTIFACTS_BUCKET` to that environment's `resources.buckets.artifacts`; `pnpm check` (`infra/check-configuration.mjs`) refuses another bucket.
+The runtime's `composeArtifactStore` (`apps/runtime/src/cloudflare-entry.ts`) uses the `ARTIFACTS_BUCKET` binding through `workersR2Bucket` and no keyring, so it stores `public_scene` only. Private conversations and ingestion use their own `ARTIFACT_KEYRING` stores. Every Wrangler file binds `ARTIFACTS_BUCKET` to that environment's `resources.buckets.artifacts`; `pnpm check` (`infra/check-configuration.mjs`) refuses another bucket.
 
 
 ### Artifact key rotation
@@ -242,6 +242,7 @@ Each table below has forced RLS and states its bound in `db/retention.json`. The
 | `actor_documents`, `actor_document_versions`, `document_change_sets`, `context_manifests` | Guards `guard_actor_document_version` (`CG023`, `CG024`) and `guard_actor_document` (`CG022`). `actor_context_candidates` returns metadata only. | [context assembly](../protocols/context-assembly.md) |
 | `conversation_turns.model` | `conversation_turns_model_check` admits `^[a-z0-9][a-z0-9._-]{0,127}$`. | [capabilities](../protocols/capabilities.md) |
 | `conversation_turn_fibers` (`10_conversations.sql`), `actor_processes`, `actor_process_segments` (`07_actors.sql`) | `guard_turn_fiber` moves phases forward only; one open turn per session. `append_actor_process_segment` admits a segment only under the current lease (`CG022`) and budget (`CG025`). | [turn fibers](../protocols/conversation-fibers.md) |
+| `moderation_cases` (`10_conversations.sql`) | `runtime_moderation_case_reader`: membership in the row's world admitting `operator_evidence`. Only `open_moderation_case` writes; one open per world, principal and kind. | [cases](../protocols/decision-shadow.md#cases) |
 | `fork_manifests` (`03_journal.sql`), branch rows in `timelines` | A branch needs a parent, a `runtime:world-author` decision and a manifest in the same transaction. A ninth non-archived branch is refused (`CG026`). | [timelines](../protocols/timelines.md) |
 | `graph_nodes`, `graph_edges`, `graph_evidence` (`09_graph.sql`) | Written only by the world's system principal. `traverse_world_graph` is `SECURITY INVOKER` and refuses over its node cap (`CG028`) or bounds (`CG029`). | [world graph](../protocols/world-graph.md) |
 | `effect_intents`, `effect_attempts` (`11_effects.sql`); `mcp_read_turn_budgets`, `mcp_read_admissions`, `mcp_read_switches`, `mcp_read_retry_refusals` (`12_mcp.sql`) | No ordinary runtime access. Kept for the world's lifetime. Arguments and results are encrypted artifact references; never store credentials or remote error bodies. Unknown cost is NULL. | [MCP effect ledger](../protocols/mcp.md#effect-ledger) |
@@ -308,7 +309,7 @@ From the repository root, after `pnpm install --frozen-lockfile --ignore-scripts
 | --- | --- |
 | `pnpm run test:db` | RLS, roles, receipt immutability, atomic append, concurrency, retry, fault injection, decisions and the runtime gateway over PostgreSQL |
 | `pnpm run test:replay` | The accepted goldens and deterministic state evidence |
-| `pnpm run db:verify` | Creates the schema on an empty database and checks it, then recreates it with the representative fixture and checks again: pgvector, table families, roles, grants, forced RLS, triggers, named CHECKs and cosine behavior |
+| `pnpm run db:verify` | Creates and checks the schema on an empty database, then again with the representative fixture: pgvector, table families, roles, grants, forced RLS, triggers, named CHECKs and cosine behavior |
 
 ## Owned local backup/restore integrity
 
@@ -336,7 +337,7 @@ If the postmaster cannot be confirmed stopped, its directory is kept and the ope
 
 A snapshot records the kernel registry hash it was written under, and `requireSnapshotCompatibility` refuses any other. So a registry change (a command or event version added or retired) makes every existing snapshot and exported replay bundle unusable. Re-export replay bundles after the deploy (`exportReplayBundle`).
 
-The new runtime passes over old snapshots (`isSnapshotCompatible`) without reporting a failure, and `snapshot_due_partitions` makes every partition due. The scheduled sweep ([runtime.md](runtime.md#scheduled-snapshots-and-verification-replay)) then snapshots up to four partitions every 5 minutes, least recently attempted first, each after an exact verification replay. A partition with an old snapshot gets its new one once its head moves past it. Each partition's first verification replay runs from birth (`replay_events_per_second`, label `birth`). The new snapshot gets a new artifact, because the artifact ID carries the compatibility hash.
+The new runtime silently skips old snapshots (`isSnapshotCompatible`), and `snapshot_due_partitions` makes every partition due. The scheduled sweep ([runtime.md](runtime.md#scheduled-snapshots-and-verification-replay)) then snapshots up to four partitions every 5 minutes, least recently attempted first, each after an exact verification replay. A partition with an old snapshot gets its new one once its head moves past it. Each partition's first verification replay runs from birth (`replay_events_per_second`, label `birth`). The new snapshot gets a new artifact, since its ID carries the compatibility hash.
 
 ## MCP secret provider prerequisite
 

@@ -1,5 +1,5 @@
 // `pnpm infra:retire` against a fake Cloudflare, Neon, state bucket and GitHub, with a fake `tofu`
-// process, retiring staging as a commit with the old `rw-` names deployed it.
+// process, retiring staging as a commit of the fixture world deployed it.
 import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -7,12 +7,15 @@ import path from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { root } from "../../scripts/ci/evidence.mjs";
 import { retire } from "../../scripts/infra-retire.mjs";
+import { readWorld } from "../../scripts/world/repository.mjs";
 
+const fixtureWorld = await readWorld(path.join(root, "worlds/fixture"));
 const current = JSON.parse(
-  await readFile(path.join(root, "infra/environments/staging.json"), "utf8"),
+  await readFile(path.join(root, "worlds/fixture/deploy/environments/staging.json"), "utf8"),
 );
 const account = current.safeIds.cloudflareAccountId;
-const backup = "staging/backups/2026-11-11T08-00-00-000Z-routing-659aa0e00000.tfstate";
+const backup =
+  "clockgrove-test-world/staging/backups/2026-11-11T08-00-00-000Z-routing-659aa0e00000.tfstate";
 // Credentials are placeholders the fakes accept; only the state bucket's name is read back.
 const env = {
   PATH: process.env.PATH,
@@ -31,8 +34,17 @@ const env = {
 let repository;
 let oldCommit;
 let otherAccountCommit;
+let otherWorldCommit;
+let foreignWorkflowCommit;
+let foreignWorkerCommit;
+let secretWorkflowCommit;
+let pastedWorkflowCommit;
+const pastedName = ["sk", "proj", "abcdefghijklmnopqrstuvwx"].join("-");
+// The world identity a commit's manifest holds; retire reads only its id.
+const manifestOf = (id) => JSON.stringify({ id, version: "1.0.0" });
 
-// A repository whose commits hold today's staging infra/ under the old names, then another account.
+// A repository whose commits hold today's fixture-world staging environment and infra/, then
+// another account, another world and a Workflow named for another world.
 beforeAll(async () => {
   repository = await mkdtemp(path.join(os.tmpdir(), "clockgrove-retire-test-"));
   const git = (...args) =>
@@ -41,62 +53,148 @@ beforeAll(async () => {
       encoding: "utf8",
     }).trim();
   git("init", "-q");
-  const old = (file) =>
-    readFile(path.join(root, file), "utf8").then((text) =>
-      text.replaceAll("clockgrove-staging-", "rw-staging-").replaceAll("clockgrove-${", "rw-${"),
-    );
-  for (const directory of ["environments", "wrangler", "opentofu"])
-    await mkdir(path.join(repository, "infra", directory), { recursive: true });
+  const old = (file) => readFile(path.join(root, file), "utf8");
+  for (const directory of [
+    "infra/opentofu",
+    "worlds/fixture/deploy/environments",
+    "worlds/fixture/deploy/wrangler",
+  ])
+    await mkdir(path.join(repository, directory), { recursive: true });
   for (const file of [
-    "infra/environments/staging.json",
-    "infra/wrangler/staging.json",
+    "worlds/fixture/deploy/environments/staging.json",
+    "worlds/fixture/deploy/wrangler/staging.json",
     "infra/opentofu/main.tf",
   ])
     await writeFile(path.join(repository, file), await old(file));
+  await writeFile(
+    path.join(repository, "worlds/fixture/manifest.json"),
+    manifestOf(fixtureWorld.id),
+  );
   git("add", ".");
-  git("commit", "-qm", "old names");
+  git("commit", "-qm", "deployed");
   oldCommit = git("rev-parse", "HEAD");
-  const manifest = path.join(repository, "infra/environments/staging.json");
+  const manifest = path.join(repository, "worlds/fixture/deploy/environments/staging.json");
   await writeFile(manifest, (await readFile(manifest, "utf8")).replace(account, "1".repeat(32)));
   git("commit", "-qam", "another account");
   otherAccountCommit = git("rev-parse", "HEAD");
+  git("reset", "-q", "--hard", oldCommit);
+  await writeFile(
+    path.join(repository, "worlds/fixture/manifest.json"),
+    manifestOf("harbour.world"),
+  );
+  git("commit", "-qam", "another world");
+  otherWorldCommit = git("rev-parse", "HEAD");
+  git("reset", "-q", "--hard", oldCommit);
+  // The right world id and buckets, but one Workflow named for another world's staging.
+  const wrangler = path.join(repository, "worlds/fixture/deploy/wrangler/staging.json");
+  await writeFile(
+    wrangler,
+    (await readFile(wrangler, "utf8")).replace(
+      '"clockgrove-clockgrove-test-world--staging--agent-job"',
+      '"clockgrove-harbour-world--staging--agent-job"',
+    ),
+  );
+  git("commit", "-qam", "a Workflow of another world");
+  foreignWorkflowCommit = git("rev-parse", "HEAD");
+  // A credential pasted where a Workflow's name belongs.
+  git("reset", "-q", "--hard", oldCommit);
+  await writeFile(
+    wrangler,
+    (await readFile(wrangler, "utf8")).replace(
+      '"clockgrove-clockgrove-test-world--staging--agent-job"',
+      '"Sk_Live_1234567890abcdefGHIJ_secret"',
+    ),
+  );
+  git("commit", "-qam", "a credential as a Workflow name");
+  secretWorkflowCommit = git("rev-parse", "HEAD");
+  // A credential shaped as a resource name, built at run time, where a Workflow's name belongs.
+  git("reset", "-q", "--hard", oldCommit);
+  await writeFile(
+    wrangler,
+    (await readFile(wrangler, "utf8")).replace(
+      '"clockgrove-clockgrove-test-world--staging--agent-job"',
+      JSON.stringify(pastedName),
+    ),
+  );
+  git("commit", "-qam", "a resource-shaped credential as a Workflow name");
+  pastedWorkflowCommit = git("rev-parse", "HEAD");
+  // Only the Wrangler Worker names another world's staging.
+  git("reset", "-q", "--hard", oldCommit);
+  await writeFile(
+    wrangler,
+    (await readFile(wrangler, "utf8")).replace(
+      '"name": "clockgrove-clockgrove-test-world--staging--runtime"',
+      '"name": "clockgrove-harbour-world--staging--runtime"',
+    ),
+  );
+  git("commit", "-qam", "a Worker of another world");
+  foreignWorkerCommit = git("rev-parse", "HEAD");
 });
 afterAll(() => rm(repository, { recursive: true, force: true }));
 
 // The attribute holding each kind's name in a planned delete's prior state.
-const nameField = { queue: "queue_name", route: "script" };
+const nameField = { queue: "queue_name", route: "script", lifecycle: "bucket_name" };
 
 // The old deployment, as the two providers and the state bucket hold it, and every change made.
 function fakeWorld() {
   const world = {
-    scripts: new Set(["rw-staging-runtime", "another-worker"]),
-    workflows: new Set(["rw-staging-ingestion-workflow", "rw-staging-agent-job-workflow"]),
+    scripts: new Set(["clockgrove-clockgrove-test-world--staging--runtime", "another-worker"]),
+    workflows: new Set([
+      "clockgrove-clockgrove-test-world--staging--ingestion",
+      "clockgrove-clockgrove-test-world--staging--agent-job",
+    ]),
     buckets: new Map([
-      ["rw-staging-artifacts", new Set(["runs/1.json", "runs/2.json"])],
-      ["rw-staging-assets", new Set(["pack/map.png"])],
-      ["rw-staging-backups", new Set()],
+      [
+        "clockgrove-clockgrove-test-world--staging--artifacts",
+        new Set(["runs/1.json", "runs/2.json"]),
+      ],
+      ["clockgrove-clockgrove-test-world--staging--assets", new Set(["pack/map.png"])],
+      ["clockgrove-clockgrove-test-world--staging--backups", new Set()],
       ["clockgrove-staging-state", new Set()],
     ]),
     // What OpenTofu owns, by address and name.
     tofu: new Map([
-      ['cloudflare_queue.runtime["worldReactions"]', ["queue", "rw-staging-world-reactions"]],
-      ['cloudflare_r2_bucket.artifacts["artifacts"]', ["bucket", "rw-staging-artifacts"]],
-      ['cloudflare_r2_bucket.artifacts["assets"]', ["bucket", "rw-staging-assets"]],
-      ['cloudflare_r2_bucket.artifacts["backups"]', ["bucket", "rw-staging-backups"]],
-      ["cloudflare_hyperdrive_config.world[0]", ["hyperdrive", "rw-staging-postgres"]],
-      ["cloudflare_ruleset.waf[0]", ["ruleset", "rw-staging-waf"]],
-      ["cloudflare_workers_route.runtime[0]", ["route", "rw-staging-runtime"]],
-      ["neon_project.world[0]", ["neon", "rw-staging-postgres"]],
+      [
+        'cloudflare_queue.runtime["worldReactions"]',
+        ["queue", "clockgrove-clockgrove-test-world--staging--reactions"],
+      ],
+      [
+        'cloudflare_r2_bucket.artifacts["artifacts"]',
+        ["bucket", "clockgrove-clockgrove-test-world--staging--artifacts"],
+      ],
+      [
+        'cloudflare_r2_bucket.artifacts["assets"]',
+        ["bucket", "clockgrove-clockgrove-test-world--staging--assets"],
+      ],
+      [
+        'cloudflare_r2_bucket.artifacts["backups"]',
+        ["bucket", "clockgrove-clockgrove-test-world--staging--backups"],
+      ],
+      [
+        "cloudflare_hyperdrive_config.world[0]",
+        ["hyperdrive", "clockgrove-clockgrove-test-world--staging--postgres"],
+      ],
+      ["cloudflare_ruleset.waf[0]", ["ruleset", "clockgrove-clockgrove-test-world--staging--waf"]],
+      [
+        "cloudflare_workers_route.runtime[0]",
+        ["route", "clockgrove-clockgrove-test-world--staging--runtime"],
+      ],
+      ["neon_project.world[0]", ["neon", "clockgrove-clockgrove-test-world--staging--postgres"]],
     ]),
     state: new Map([
-      ["staging/terraform.tfstate", "{}"],
-      ["staging/backups/2026-11-10T08-00-00-000Z-routing-0aa0e0000000.tfstate", "{}"],
+      ["clockgrove-test-world/staging/terraform.tfstate", "{}"],
+      [
+        "clockgrove-test-world/staging/backups/2026-11-10T08-00-00-000Z-routing-0aa0e0000000.tfstate",
+        "{}",
+      ],
       [backup, "{}"],
     ]),
     // Queues the Worker consumes: Cloudflare refuses to delete it until none is left.
-    consumers: new Set(["rw-staging-world-reactions"]),
+    consumers: new Set(["clockgrove-clockgrove-test-world--staging--reactions"]),
     runs: [],
     requests: 0,
+    // Reads of the Cloudflare API: none may come before the state shows the commit's deployment.
+    cloudflareReads: 0,
     changes: [],
     lifted: undefined,
   };
@@ -132,6 +230,7 @@ function fakeWorld() {
         projects: owned("neon").map((name) => ({ id: "neon-1", name })),
       });
     expect(url.host).toBe("api.cloudflare.com");
+    world.cloudflareReads++;
     const route = url.pathname.replace(/^\/client\/v4\/(?:accounts|zones)\/[^/]+\//u, "");
     if (Number(url.searchParams.get("page") ?? 1) > 1) return listed([]);
     const objects = /^r2\/buckets\/([^/]+)\/objects\/?(.*)$/u.exec(route);
@@ -167,7 +266,13 @@ function fakeWorld() {
         queue_name,
         queue_id: `q-${queue_name}`,
         consumers: world.consumers.has(queue_name)
-          ? [{ consumer_id: "c-1", script: "rw-staging-runtime", type: "worker" }]
+          ? [
+              {
+                consumer_id: "c-1",
+                script: "clockgrove-clockgrove-test-world--staging--runtime",
+                type: "worker",
+              },
+            ]
           : [],
       })),
       "hyperdrive/configs": owned("hyperdrive").map((name) => ({ name })),
@@ -217,7 +322,7 @@ function fakeWorld() {
       );
     if (command === "apply") {
       if (
-        world.scripts.has("rw-staging-runtime") ||
+        world.scripts.has("clockgrove-clockgrove-test-world--staging--runtime") ||
         owned("bucket").some((name) => world.buckets.get(name).size)
       )
         return { ...done(), status: 1 };
@@ -230,9 +335,10 @@ function fakeWorld() {
   return world;
 }
 
-const retireWith = (world, commit, remove) => {
+const retireWith = (world, commit, remove, deployed = fixtureWorld) => {
   const lines = [];
   const run = retire("staging", commit, {
+    world: deployed,
     remove,
     env,
     request: world.fetch,
@@ -248,16 +354,16 @@ it("lists everything a dry run would delete and deletes nothing", async () => {
   const lines = await retireWith(world, oldCommit, false);
   expect(lines).toEqual([
     `newest state backup: clockgrove-staging-state/${backup}`,
-    "Worker: rw-staging-runtime",
-    "Queue consumer: rw-staging-world-reactions -> rw-staging-runtime",
-    "Workflow: rw-staging-ingestion-workflow",
-    "Workflow: rw-staging-agent-job-workflow",
-    "bucket rw-staging-artifacts: 2 objects",
-    "  object rw-staging-artifacts/runs/1.json",
-    "  object rw-staging-artifacts/runs/2.json",
-    "bucket rw-staging-assets: 1 objects",
-    "  object rw-staging-assets/pack/map.png",
-    "bucket rw-staging-backups: 0 objects",
+    "Worker: clockgrove-clockgrove-test-world--staging--runtime",
+    "Queue consumer: clockgrove-clockgrove-test-world--staging--reactions -> clockgrove-clockgrove-test-world--staging--runtime",
+    "Workflow: clockgrove-clockgrove-test-world--staging--ingestion",
+    "Workflow: clockgrove-clockgrove-test-world--staging--agent-job",
+    "bucket clockgrove-clockgrove-test-world--staging--artifacts: 2 objects",
+    "  object clockgrove-clockgrove-test-world--staging--artifacts/runs/1.json",
+    "  object clockgrove-clockgrove-test-world--staging--artifacts/runs/2.json",
+    "bucket clockgrove-clockgrove-test-world--staging--assets: 1 objects",
+    "  object clockgrove-clockgrove-test-world--staging--assets/pack/map.png",
+    "bucket clockgrove-clockgrove-test-world--staging--backups: 0 objects",
     ...[...world.tofu].map(([address, [, name]]) => `OpenTofu destroys: ${address} (${name})`),
     "dry run: nothing deleted; dispatch again with dry_run off to delete the above",
   ]);
@@ -266,24 +372,78 @@ it("lists everything a dry run would delete and deletes nothing", async () => {
   expect(world.tofu.size).toBe(8);
 });
 
+// A world repository outside the checkout: its commit holds the old deploy/ inputs and pins the
+// Clockgrove commit whose infra/ deployed them; its working tree holds today's inputs.
+it("retires an external world's commit from its own repository and its Clockgrove pin", async () => {
+  const external = await mkdtemp(path.join(os.tmpdir(), "clockgrove-retire-world-"));
+  try {
+    const git = (...args) =>
+      execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.org", ...args], {
+        cwd: external,
+        encoding: "utf8",
+      }).trim();
+    git("init", "-q");
+    for (const directory of ["deploy/environments", "deploy/wrangler"])
+      await mkdir(path.join(external, directory), { recursive: true });
+    const files = [
+      "deploy/environments/staging.json",
+      "deploy/environments/staging.secrets.json",
+      "deploy/wrangler/staging.json",
+    ];
+    const at = (file) => path.join(external, file);
+    // The old names as the test repository's old commit holds them; the secret declaration is today's.
+    for (const file of files)
+      await writeFile(
+        at(file),
+        file.endsWith(".secrets.json")
+          ? await readFile(path.join(root, "worlds/fixture", file))
+          : execFileSync("git", ["show", `${oldCommit}:worlds/fixture/${file}`], {
+              cwd: repository,
+            }),
+      );
+    await writeFile(at("CLOCKGROVE_COMMIT"), `${oldCommit}\n`);
+    await writeFile(at("manifest.json"), manifestOf("clockgrove.test-world"));
+    git("add", ".");
+    git("commit", "-qm", "deployed");
+    const worldCommit = git("rev-parse", "HEAD");
+    for (const file of files)
+      await writeFile(at(file), await readFile(path.join(root, "worlds/fixture", file), "utf8"));
+    const world = fakeWorld();
+    const lines = await retireWith(world, worldCommit, false, {
+      directory: external,
+      // Its inputs are the fixture world's, whose names carry the fixture world's slug.
+      id: "clockgrove.test-world",
+      slug: "clockgrove-test-world",
+    });
+    expect(lines.at(-1)).toBe(
+      "dry run: nothing deleted; dispatch again with dry_run off to delete the above",
+    );
+    expect(lines).toContain("Worker: clockgrove-clockgrove-test-world--staging--runtime");
+    expect(world.tofu.size).toBe(8);
+    expect(world.changes).toEqual([]);
+  } finally {
+    await rm(external, { recursive: true, force: true });
+  }
+});
+
 it("deletes in the runbook's order and leaves no old name", async () => {
   const world = fakeWorld();
   const lines = await retireWith(world, oldCommit, true);
   expect(world.changes).toEqual([
-    "queues/q-rw-staging-world-reactions/consumers/c-1",
-    "workers/scripts/rw-staging-runtime",
-    "workflows/rw-staging-ingestion-workflow",
-    "workflows/rw-staging-agent-job-workflow",
-    "empty rw-staging-artifacts/runs/1.json",
-    "empty rw-staging-artifacts/runs/2.json",
-    "empty rw-staging-assets/pack/map.png",
+    "queues/q-clockgrove-clockgrove-test-world--staging--reactions/consumers/c-1",
+    "workers/scripts/clockgrove-clockgrove-test-world--staging--runtime",
+    "workflows/clockgrove-clockgrove-test-world--staging--ingestion",
+    "workflows/clockgrove-clockgrove-test-world--staging--agent-job",
+    "empty clockgrove-clockgrove-test-world--staging--artifacts/runs/1.json",
+    "empty clockgrove-clockgrove-test-world--staging--artifacts/runs/2.json",
+    "empty clockgrove-clockgrove-test-world--staging--assets/pack/map.png",
     "tofu destroy",
   ]);
   expect([...world.scripts]).toEqual(["another-worker"]);
   expect([...world.buckets.keys()]).toEqual(["clockgrove-staging-state"]);
   expect([...world.state.keys()]).toContain(backup);
   expect(lines.at(-1)).toBe(
-    `retired staging from ${oldCommit}: no name from it remains but the metrics dataset rw-staging-metrics`,
+    `retired staging from ${oldCommit}: no name from it remains but the metrics dataset clockgrove-clockgrove-test-world--staging--metrics`,
   );
 });
 
@@ -295,6 +455,7 @@ it("refuses another account, an unknown environment, a held lock and a running d
   expect(world.requests).toBe(0);
   await expect(
     retire("preview", oldCommit, {
+      world: fixtureWorld,
       env,
       request: world.fetch,
       run: world.run,
@@ -306,20 +467,153 @@ it("refuses another account, an unknown environment, a held lock and a running d
     "a Guarded release run may deploy (7 (waiting))",
   );
   world.runs.length = 0;
-  world.state.set("staging/terraform.tfstate.tflock", JSON.stringify({ ID: "lock-1", Who: "ci" }));
+  world.state.set(
+    "clockgrove-test-world/staging/terraform.tfstate.tflock",
+    JSON.stringify({ ID: "lock-1", Who: "ci" }),
+  );
   await expect(retireWith(world, oldCommit, true)).rejects.toThrow(/held by ci .*nothing retired/u);
   expect(world.changes).toEqual([]);
 });
 
-it("refuses a destroy plan of another deployment than the commit's", async () => {
+it("refuses a commit of another world before any request", async () => {
   const world = fakeWorld();
-  // The state now holds the deployment under the clockgrove- names, made after the old one retired.
-  world.scripts.delete("rw-staging-runtime");
-  for (const [address, [kind, name]] of world.tofu)
-    world.tofu.set(address, [kind, name.replace("rw-staging-", "clockgrove-staging-")]);
+  for (const remove of [false, true])
+    await expect(retireWith(world, otherWorldCommit, remove)).rejects.toThrow(
+      `commit ${otherWorldCommit} deploys another world than clockgrove.test-world; refused`,
+    );
+  expect(world.requests).toBe(0);
+  expect(world.changes).toEqual([]);
+});
+
+it("refuses a commit naming a Workflow outside this pair's prefix before any request", async () => {
+  const world = fakeWorld();
+  for (const remove of [false, true])
+    await expect(retireWith(world, foreignWorkflowCommit, remove)).rejects.toThrow(
+      `commit ${foreignWorkflowCommit} names clockgrove-harbour-world--staging--agent-job outside this world's staging prefix clockgrove-clockgrove-test-world--staging--; refused`,
+    );
+  expect(world.requests).toBe(0);
+  expect(world.changes).toEqual([]);
+  expect([...world.workflows]).toContain("clockgrove-clockgrove-test-world--staging--agent-job");
+});
+
+it("deletes nothing when this pair's state does not hold the commit's deployment", async () => {
+  const world = fakeWorld();
+  // The pair's state is empty: the commit's Worker and buckets may be another world's.
+  world.tofu.clear();
   for (const remove of [false, true])
     await expect(retireWith(world, oldCommit, remove)).rejects.toThrow(
-      `the destroy plan would delete cloudflare_queue.runtime["worldReactions"] named clockgrove-staging-world-reactions, which commit ${oldCommit} did not deploy`,
+      `the state of clockgrove-test-world/staging holds no bucket clockgrove-clockgrove-test-world--staging--artifacts, clockgrove-clockgrove-test-world--staging--assets, clockgrove-clockgrove-test-world--staging--backups of commit ${oldCommit}; it did not deploy this world's staging; refused`,
+    );
+  expect(world.changes).toEqual([]);
+  expect(world.cloudflareReads).toBe(0);
+  expect([...world.scripts]).toContain("clockgrove-clockgrove-test-world--staging--runtime");
+});
+
+it("refuses a Wrangler Worker of another world, naming it, before any request", async () => {
+  const world = fakeWorld();
+  for (const remove of [false, true])
+    await expect(retireWith(world, foreignWorkerCommit, remove)).rejects.toThrow(
+      `commit ${foreignWorkerCommit} names clockgrove-harbour-world--staging--runtime outside this world's staging prefix clockgrove-clockgrove-test-world--staging--; refused`,
+    );
+  expect(world.requests).toBe(0);
+  expect(world.changes).toEqual([]);
+});
+
+it("withholds a refused name that is not shaped as a resource name", async () => {
+  const world = fakeWorld();
+  const failure = retireWith(world, secretWorkflowCommit, true);
+  await expect(failure).rejects.toThrow(
+    `commit ${secretWorkflowCommit} names a value that is not a resource name (withheld) outside this world's staging prefix`,
+  );
+  await expect(failure).rejects.not.toThrow(/Sk_Live|abcdefGHIJ/u);
+  expect(world.requests).toBe(0);
+});
+
+it("withholds a refused name shaped as a resource name that holds a secret shape", async () => {
+  const world = fakeWorld();
+  const failure = retireWith(world, pastedWorkflowCommit, true);
+  await expect(failure).rejects.toThrow(
+    `commit ${pastedWorkflowCommit} names a value that is not a resource name (withheld) outside this world's staging prefix`,
+  );
+  await expect(failure).rejects.not.toThrow(pastedName);
+  expect(world.requests).toBe(0);
+  expect(world.changes).toEqual([]);
+});
+
+it("withholds a secret-shaped newest backup key from the log and the step summary", async () => {
+  const world = fakeWorld();
+  // It sorts after every dated backup, so it is the newest.
+  world.state.set(`clockgrove-test-world/staging/backups/${pastedName}.tfstate`, "{}");
+  const directory = await mkdtemp(path.join(os.tmpdir(), "retire-summary-"));
+  const summary = path.join(directory, "summary.md");
+  try {
+    const lines = [];
+    await retire("staging", oldCommit, {
+      world: fixtureWorld,
+      remove: false,
+      env: { ...env, GITHUB_STEP_SUMMARY: summary },
+      request: world.fetch,
+      run: world.run,
+      repository,
+      log: (line) => lines.push(line),
+    });
+    const withheld = "a value that is not a backup key of this pair (withheld)";
+    expect(lines[0]).toBe(`newest state backup: clockgrove-staging-state/${withheld}`);
+    expect(await readFile(summary, "utf8")).toBe(`Newest state backup: \`${withheld}\`\n`);
+    expect(lines.join("\n")).not.toContain(pastedName);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+it("names only the endpoint's kind when Cloudflare refuses a delete", async () => {
+  const world = fakeWorld();
+  const artifacts = "clockgrove-clockgrove-test-world--staging--artifacts";
+  world.buckets.get(artifacts).add(`runs/${pastedName}.json`);
+  const fetcher = world.fetch;
+  world.fetch = async (input, init = {}) =>
+    (init.method ?? "GET") === "DELETE" && decodeURIComponent(String(input)).includes(pastedName)
+      ? new Response(JSON.stringify({ success: false, errors: [{ code: 10007 }] }), {
+          status: 403,
+        })
+      : fetcher(input, init);
+  const error = await retireWith(world, oldCommit, true).catch((caught) => caught);
+  expect(error.message).toBe(
+    "Cloudflare DELETE r2/buckets/…/objects/… refused (HTTP 403, codes 10007)",
+  );
+});
+
+it("does not take a lifecycle or queue of a bucket's name as the bucket in state", async () => {
+  const world = fakeWorld();
+  // The state lost the assets bucket; a lifecycle and a queue still carry its name.
+  const assets = "clockgrove-clockgrove-test-world--staging--assets";
+  world.tofu.delete('cloudflare_r2_bucket.artifacts["assets"]');
+  world.tofu.set('cloudflare_r2_bucket_lifecycle.retention["assets"]', ["lifecycle", assets]);
+  world.tofu.set('cloudflare_queue.runtime["assets"]', ["queue", assets]);
+  for (const remove of [false, true])
+    await expect(retireWith(world, oldCommit, remove)).rejects.toThrow(
+      `the state of clockgrove-test-world/staging holds no bucket ${assets} of commit ${oldCommit}`,
+    );
+  expect(world.changes).toEqual([]);
+  expect(world.cloudflareReads).toBe(0);
+  expect(world.buckets.get(assets).size).toBe(1);
+});
+
+it("refuses a destroy plan of another deployment than the commit's", async () => {
+  const world = fakeWorld();
+  // The state now holds a later deployment under other names, made after the commit's retired.
+  world.scripts.delete("clockgrove-clockgrove-test-world--staging--runtime");
+  for (const [address, [kind, name]] of world.tofu)
+    world.tofu.set(address, [
+      kind,
+      name.replace(
+        "clockgrove-clockgrove-test-world--staging--",
+        "clockgrove-clockgrove-test-world--staging--next-",
+      ),
+    ]);
+  for (const remove of [false, true])
+    await expect(retireWith(world, oldCommit, remove)).rejects.toThrow(
+      `the destroy plan would delete cloudflare_queue.runtime["worldReactions"] named clockgrove-clockgrove-test-world--staging--next-reactions, which commit ${oldCommit} did not deploy`,
     );
   expect(world.changes).toEqual([]);
   expect(world.tofu.size).toBe(8);
@@ -337,7 +631,7 @@ it("stops before any destroy when Cloudflare refuses the Worker delete, naming o
       : fetch(input, init);
   const failure = retireWith(world, oldCommit, true);
   await expect(failure).rejects.toThrow(
-    "Cloudflare DELETE workers/scripts/rw-staging-runtime refused (HTTP 403, codes 10000)",
+    "Cloudflare DELETE workers/scripts/… refused (HTTP 403, codes 10000)",
   );
   await expect(failure).rejects.not.toThrow(/abc123|0123456789abcdef/u);
   expect(world.changes).not.toContain("tofu destroy");

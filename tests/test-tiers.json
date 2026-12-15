@@ -99,16 +99,31 @@
     "seconds": 0,
     "claim": "Plans ${target} reproducibly with no pending change; a hosted test owner reaches the fixture world through the client SDK and is refused once its token expires"
   },
+  "cloud/world-deploy.journey.test.mjs": {
+    "tier": 0,
+    "seconds": 15,
+    "claim": "A world repository outside the checkout and worlds/fixture each plan through pnpm world:deploy --plan to their own served origin with nothing applied, and a world pinned to another Clockgrove commit is refused before any build"
+  },
   "infra/configuration.test.ts": {
     "tier": 1,
     "seconds": 12.5,
     "claim": "The infrastructure validator rejects unreviewed fields, secret-shaped values and Wrangler drift from the manifest",
     "reason": "Measured 12.5 s locally, within reach of tier 0's per-file budget on CI's slower runners, so it runs after each merge to main."
   },
+  "infra/world-scope.journey.test.mjs": {
+    "tier": 0,
+    "seconds": 0.5,
+    "claim": "Two worlds sharing one account, state bucket and environment name own disjoint state keys and resource names"
+  },
   "infra/retire.journey.test.mjs": {
     "tier": 0,
     "seconds": 0.2,
     "claim": "Lists everything a dry run would delete and deletes nothing"
+  },
+  "infra/staging-database.postgres.test.mjs": {
+    "tier": 0,
+    "seconds": 3.4,
+    "claim": "The deploy's database step recreates a staging database holding another schema, refuses it on development, and leaves the same schema as it is"
   },
   "infra/secrets.test.mjs": {
     "tier": 0,

@@ -6,17 +6,21 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { deploymentRolesInput, roleCheckFailures } from "../database/deployment-roles.mjs";
 import { databaseIsolationQuery, runtimeRoleIsolationQuery } from "../database/isolation.mjs";
+import { stagingRecreatedNotice } from "../database/migrate.mjs";
 import { ownedSubprocess } from "../lib/subprocess.mjs";
 import { withProviderIpc } from "../provider-ipc.mjs";
+import { readWorld, readWorldEnvironment } from "../world/repository.mjs";
 import {
   assertNoUnrecordedDuplicates,
   assertWorkersDevSubdomain,
   awaitNeonOperations,
+  deployScope,
   hostedTofuEnv,
   ownedInventory,
   resourceAddresses,
   restrictedRolePasswords,
   roleConnections,
+  scopeVars,
   stateSecrets,
   stateStoreFor,
   stateWorkspace,
@@ -506,12 +510,18 @@ export async function applyStage(stage, context) {
 // project's latest operation before each create, so serial creates each start after the previous
 // one finished, where parallel ones all start at once and all but one get 423 Locked. Retries cover
 // what is left; each first refuses a held lock and re-reads state for a lost duplicable resource.
-export function provisionOptions(store, target, readInventory) {
+// The database step's command. Only staging, whose data is test data, recreates a database that
+// holds another clockgrove schema; every other environment refuses it (scripts/database/migrate.mjs).
+export function migrationArguments(target) {
+  return [path.join(root, "scripts/database/migrate.mjs"), `--environment=${target}`];
+}
+
+export function provisionOptions(store, scope, readInventory) {
   return {
     applyArgs: ["-parallelism=1"],
     retry: provisionRetry,
     beforeRetry: async (attempt) => {
-      await assertUnlocked(store, target);
+      await assertUnlocked(store, scope);
       await readInventory(attempt);
     },
   };
@@ -544,7 +554,10 @@ export function failedDeploymentStatus(phases, started) {
 }
 async function runDeployment() {
   const target = required("DEPLOY_ENVIRONMENT");
-  assert(["development", "staging"].includes(target), "unknown deployment environment");
+  // The world repository whose environment this deploys (its directory).
+  const world = await readWorld(required("DEPLOY_WORLD"));
+  // Its state keys and resource names are the (world, environment) pair's own.
+  const scope = deployScope(world, target);
   const candidate = required("DEPLOY_CANDIDATE");
   assert.equal(
     execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim(),
@@ -621,17 +634,12 @@ async function runDeployment() {
   try {
     assert.equal(required("OWNER_SETUP_READY"), "true", "owner setup issue 1 remains pending");
     for (const name of consumedSecrets) required(name);
-    const declarations = JSON.parse(
-      await readFile(path.join(root, `infra/environments/${target}.secrets.json`), "utf8"),
-    );
+    const { config, secrets: declarations, wrangler } = await readWorldEnvironment(world, target);
     for (const name of consumedSecrets)
       assert(
         declarations.secrets.some((secret) => secret.name === name),
         `undeclared consumed secret ${name}`,
       );
-    const config = JSON.parse(
-      await readFile(path.join(root, `infra/environments/${target}.json`), "utf8"),
-    );
     assertRoutingMetadata(config, target);
     assert.equal(
       required("ACTIVATION_PREREQUISITES_READY"),
@@ -650,16 +658,13 @@ async function runDeployment() {
       config.authentication.trustedIssuers,
       env.TRUSTED_ISSUER_KEYS,
     );
-    const wrangler = JSON.parse(
-      await readFile(path.join(root, `infra/wrangler/${target}.json`), "utf8"),
-    );
     if (workersDevSubdomainRequired(wrangler))
       await assertWorkersDevSubdomain(config, env.CLOUDFLARE_API_TOKEN);
     // A lock left by an interrupted run would fail the first plan with its output withheld, so it
     // is reported first by holder and age. It is never cleared here.
-    store = stateStoreFor(target, config, env);
-    await assertUnlocked(store, target);
-    ({ temporary, work } = await stateWorkspace(target, config, env));
+    store = stateStoreFor(scope, config, env);
+    await assertUnlocked(store, scope);
+    ({ temporary, work } = await stateWorkspace(scope, config, env));
     await withProviderIpc(work, async (ipc) => {
       providerIpc = ipc;
       await phase("OpenTofu initialization", "tofu", [
@@ -700,7 +705,7 @@ async function runDeployment() {
           work,
           phase,
           planArgs: [
-            `-var=environment=${target}`,
+            ...scopeVars(scope),
             `-var=activation_stage=${stage}`,
             `-var=preserve_bindings=${preserveBindings}`,
             `-var=preserve_public_activation=${preservePublic}`,
@@ -709,10 +714,10 @@ async function runDeployment() {
           ...options,
         });
         // Only a passed apply is backed up.
-        const backup = await backupState(store, target, `${stage}-${candidate.slice(0, 12)}`);
+        const backup = await backupState(store, scope, `${stage}-${candidate.slice(0, 12)}`);
         console.log(`state backup: ${store.bucket}/${backup}`);
       };
-      await apply("provision", provisionOptions(store, target, readInventory));
+      await apply("provision", provisionOptions(store, scope, readInventory));
       const credentials = JSON.parse(
         await phase("owned generated role credentials", "tofu", [
           "output",
@@ -750,16 +755,14 @@ async function runDeployment() {
           explain: (_stdout, stderr) => roleCheckFailures(stderr),
         },
       );
-      await phase(
-        "database migrations",
-        "node",
-        [path.join(root, "scripts/database/migrate.mjs")],
-        {
-          env: migrationEnv,
-          // Migration SQL carries no secrets; the first error line names why it stopped.
-          explain: (_stdout, stderr) => roleCheckFailures(stderr),
-        },
-      );
+      const migrated = await phase("database migrations", "node", migrationArguments(target), {
+        env: migrationEnv,
+        // Migration SQL carries no secrets; the first error line names why it stopped.
+        explain: (_stdout, stderr) => roleCheckFailures(stderr),
+      });
+      // The one migration line shown: a fixed text, never output the script did not write.
+      if (migrated.split("\n").includes(stagingRecreatedNotice))
+        console.log(stagingRecreatedNotice);
       await verifyDatabaseIsolation(connections.MIGRATION_DATABASE_URL);
       const runtime = new Client({ connectionString: connections.DATABASE_URL });
       runtime.on("error", () => {});
@@ -857,8 +860,8 @@ async function runDeployment() {
       last.status !== "passed" &&
       (last.command[0].startsWith("OpenTofu") || last.reason === "timeout")
     )
-      await readLock(store, target)
-        .then((lock) => lock && console.error(describeLock(target, store, lock)))
+      await readLock(store, scope)
+        .then((lock) => lock && console.error(describeLock(scope, store, lock)))
         .catch(() => {});
     result.status = failedDeploymentStatus(result.phases, Boolean(work));
     throw error;

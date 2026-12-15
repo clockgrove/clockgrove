@@ -1,11 +1,16 @@
 import { spawnSync } from "node:child_process";
-import { chmod, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, cp, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { deploymentSurface, readJson, verifyWrangler } from "../../infra/check-configuration.mjs";
-import { environmentSchema } from "../../infra/environment-schema.ts";
+import {
+  checkInfrastructure,
+  deploymentSurface,
+  readJson,
+  verifyWrangler,
+} from "../../infra/check-configuration.mjs";
+import { environmentSchema, worldEnvironmentSchema } from "../../infra/environment-schema.ts";
 import {
   applyStage,
   artifactKeyring,
@@ -48,21 +53,109 @@ import {
   roleCheckFailures,
 } from "../../scripts/database/deployment-roles.mjs";
 import { restore } from "../../scripts/infra-state.mjs";
+import { readWorld, readWorldEnvironment } from "../../scripts/world/repository.mjs";
 
 // infra:validate proves the committed manifests pass; these prove the validator still refuses drift.
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-const fixture = () => readJson(root, "infra/environments/development.json");
+// The fixture world's hosted environments live in the world, not in infra/.
+const hosted = (name: string) => `worlds/fixture/deploy/environments/${name}.json`;
+const fixture = () => readJson(root, hosted("development"));
+// The fixture world's slug (`clockgrove.test-world`) and the deploy scope of its staging.
+const fixtureSchema = worldEnvironmentSchema("clockgrove-test-world");
+const staging = { world: "clockgrove-test-world", environment: "staging" };
+const stagingKey = (key: string) => `clockgrove-test-world/staging/${key}`;
 
 describe("canonical environment CLI", () => {
-  it("refuses production exactly like another unknown environment", () => {
+  const plan = (...args: string[]) =>
+    spawnSync(process.execPath, ["scripts/infra-plan.mjs", ...args], {
+      cwd: fileURLToPath(new URL("../../", import.meta.url)),
+      encoding: "utf8",
+    });
+  it("refuses production exactly like another environment the world does not declare", () => {
     for (const name of ["production", "unknown-environment"]) {
-      const result = spawnSync(process.execPath, ["scripts/infra-plan.mjs", name], {
-        cwd: fileURLToPath(new URL("../../", import.meta.url)),
-        encoding: "utf8",
-      });
+      const result = plan(name, "--world", "worlds/fixture");
       expect(result.status).toBe(1);
-      expect(result.stderr).toContain("unknown environment");
+      expect(result.stderr).toContain(`no ${name} environment`);
     }
+  });
+  it("refuses a hosted environment without its world", () => {
+    const result = plan("staging");
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("needs --world");
+  });
+});
+
+describe("world repository", () => {
+  const scratch: string[] = [];
+  afterAll(() => Promise.all(scratch.map((dir) => rm(dir, { recursive: true, force: true }))));
+  // A world outside the checkout holding the fixture world's staging inputs, pinned to HEAD.
+  async function externalWorld() {
+    const dir = await mkdtemp(path.join(tmpdir(), "clockgrove-world-"));
+    scratch.push(dir);
+    await cp(path.join(root, "worlds/fixture/deploy"), path.join(dir, "deploy"), {
+      recursive: true,
+      filter: (source) => !/development/u.test(path.basename(source)),
+    });
+    const wrangler = path.join(dir, "deploy/wrangler/staging.json");
+    const { main: _main, ...config } = JSON.parse(await readFile(wrangler, "utf8"));
+    await writeFile(wrangler, JSON.stringify(config));
+    await writeFile(
+      path.join(dir, "manifest.json"),
+      JSON.stringify({ id: "clockgrove.test-world", version: "1.0.0" }),
+    );
+    const head = spawnSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" });
+    await writeFile(path.join(dir, "CLOCKGROVE_COMMIT"), head.stdout);
+    return dir;
+  }
+
+  it("loads only Node built-ins where the release workflow selects and admits, with no install", async () => {
+    // Every module select-candidate.mjs loads statically, followed through relative imports.
+    const seen = new Set<string>();
+    const bare: string[] = [];
+    const visit = async (file: string) => {
+      if (seen.has(file)) return;
+      seen.add(file);
+      const source = await readFile(file, "utf8");
+      for (const [, specifier] of source.matchAll(
+        /^(?:import|export)\b[^;]*?\bfrom\s+"([^"]+)"/gmu,
+      ))
+        if (specifier.startsWith(".")) await visit(path.resolve(path.dirname(file), specifier));
+        else if (!specifier.startsWith("node:"))
+          bare.push(`${path.relative(root, file)}: ${specifier}`);
+    };
+    await visit(path.join(root, "scripts/ci/select-candidate.mjs"));
+    expect(seen).toContain(path.join(root, "scripts/world/repository.mjs"));
+    expect(bare).toEqual([]);
+  });
+
+  it("validates the selected world's inputs, not the fixture world's", async () => {
+    const dir = await externalWorld();
+    await expect(checkInfrastructure(root, dir)).resolves.toBeUndefined();
+    const file = path.join(dir, "deploy/environments/staging.json");
+    const config = JSON.parse(await readFile(file, "utf8"));
+    await writeFile(file, JSON.stringify({ ...config, unreviewed: true }));
+    await expect(checkInfrastructure(root, dir)).rejects.toThrow(/unreviewed/u);
+  }, 60_000);
+
+  it("names a malformed world file and where it stopped, never its contents", async () => {
+    const dir = await externalWorld();
+    // A secret-shaped value, assembled so the repository's secret scan never meets it in source.
+    const value = ["sk", "live", "pastedSecretValue123"].join("_");
+    await writeFile(path.join(dir, "deploy/environments/staging.json"), `{"key": ${value}}`);
+    const world = await readWorld(dir);
+    const failure = await readWorldEnvironment(world, "staging").catch((error: Error) => error);
+    expect(failure).toBeInstanceOf(Error);
+    expect((failure as Error).message).toMatch(
+      /^deploy\/environments\/staging\.json is not valid JSON; its contents are withheld$/u,
+    );
+    expect((failure as Error).message).not.toContain("pastedSecretValue");
+    // Where the parser names a place, the diagnostic keeps it.
+    await writeFile(path.join(dir, "manifest.json"), `{"id": "${value}" 1}`);
+    const manifest = await readWorld(dir).catch((error: Error) => error);
+    expect((manifest as Error).message).toMatch(
+      /manifest\.json is not valid JSON at position 38 \(line 1 column 39\); its contents are withheld$/u,
+    );
+    expect((manifest as Error).message).not.toContain("pastedSecretValue");
   });
 });
 
@@ -71,35 +164,40 @@ describe("infrastructure validator", () => {
     const base = await fixture();
     const unreviewed = structuredClone(base);
     unreviewed.resources.unreviewed = "value";
-    expect(() => environmentSchema.parse(unreviewed)).toThrow();
+    expect(() => fixtureSchema.parse(unreviewed)).toThrow();
     const secret = structuredClone(base);
     secret.domains[Object.keys(secret.domains)[0]] = "ghp_" + "b".repeat(36);
-    expect(() => environmentSchema.parse(secret)).toThrow();
+    expect(() => fixtureSchema.parse(secret)).toThrow();
     const legacy = structuredClone(base);
     legacy.resources.worker = `rw-${base.environment}-runtime`;
-    expect(() => environmentSchema.parse(legacy)).toThrow(/canonical environment prefix/u);
+    expect(() => fixtureSchema.parse(legacy)).toThrow(/canonical environment prefix/u);
+    // The environment-only prefix is no longer the world's: two worlds would share it.
+    legacy.resources.worker = `clockgrove-${base.environment}-runtime`;
+    expect(() => fixtureSchema.parse(legacy)).toThrow(
+      /canonical environment prefix clockgrove-clockgrove-test-world--development--/u,
+    );
     expect(() =>
-      environmentSchema.parse({
+      fixtureSchema.parse({
         ...base,
         authentication: { ...base.authentication, providerEnvironment: "staging" },
       }),
     ).toThrow(/authentication environment mismatch/u);
     const issuer = { kind: "oidc", issuer: "https://idp.example.test", audience: "world" };
     expect(() =>
-      environmentSchema.parse({
+      fixtureSchema.parse({
         ...base,
         authentication: { ...base.authentication, trustedIssuers: [issuer, issuer] },
       }),
     ).toThrow(/each trusted issuer is named once/u);
     const kind = (callerKind: unknown) =>
-      environmentSchema.safeParse({
+      fixtureSchema.safeParse({
         ...base,
         authentication: { ...base.authentication, trustedIssuers: [{ ...issuer, callerKind }] },
       }).success;
     expect([kind("service"), kind("system")]).toEqual([true, false]);
     // The test owner's issuer must be a shared-key issuer the world trusts.
     const owner = (trustedIssuers: unknown[]) =>
-      environmentSchema.safeParse({
+      fixtureSchema.safeParse({
         ...base,
         authentication: {
           ...base.authentication,
@@ -112,21 +210,32 @@ describe("infrastructure validator", () => {
       false,
       false,
     ]);
-    // Staging declares a test owner of a shared-key test issuer; the other environments need none.
-    for (const name of ["local", "ci", "development", "staging"])
+    // The fixture world's staging, Clockgrove's validation deployment, declares a test owner of a
+    // shared-key test issuer; another world's staging, like every other environment, needs none.
+    for (const file of [
+      "infra/environments/local.json",
+      "infra/environments/ci.json",
+      hosted("development"),
+      hosted("staging"),
+    ])
       expect([
-        name,
-        environmentSchema.safeParse(await readJson(root, `infra/environments/${name}.json`))
-          .success,
-      ]).toEqual([name, true]);
-    const staging = await readJson(root, "infra/environments/staging.json");
-    const { testOwner: _, ...withoutOwner } = staging.authentication;
+        file,
+        (file.startsWith("infra/") ? environmentSchema : fixtureSchema).safeParse(
+          await readJson(root, file),
+        ).success,
+      ]).toEqual([file, true]);
+    const staging = await readJson(root, hosted("staging"));
+    const { testOwner, ...withoutOwner } = staging.authentication;
+    expect(
+      staging.authentication.trustedIssuers.some(
+        ({ kind, issuer }: { kind: string; issuer: string }) =>
+          kind === "shared-key" && issuer === testOwner?.issuer,
+      ),
+    ).toBe(true);
     for (const authentication of [{ ...withoutOwner, trustedIssuers: [] }, withoutOwner])
-      expect(() => environmentSchema.parse({ ...staging, authentication })).toThrow(
-        /staging declares a test owner of a shared-key test issuer/u,
-      );
+      expect(fixtureSchema.safeParse({ ...staging, authentication }).success).toBe(true);
     const origins = (clientOrigins: unknown[]) =>
-      environmentSchema.safeParse({
+      fixtureSchema.safeParse({
         ...base,
         authentication: { ...base.authentication, clientOrigins },
       }).success;
@@ -135,7 +244,7 @@ describe("infrastructure validator", () => {
     for (const refused of ["http://game.example", "https://play.game.example/", "*", 1])
       expect([refused, origins([refused])]).toEqual([refused, false]);
     const rules = (safetyRules: unknown[]) =>
-      environmentSchema.safeParse({
+      fixtureSchema.safeParse({
         ...base,
         authentication: { ...base.authentication, safetyRules },
       }).success;
@@ -149,7 +258,7 @@ describe("infrastructure validator", () => {
       await readFile(path.join(root, "apps/runtime/src/cloudflare-entry.ts"), "utf8"),
     );
     const manifest = await fixture();
-    const file = "infra/wrangler/development.json";
+    const file = "worlds/fixture/deploy/wrangler/development.json";
     const original = await readJson(root, file);
     const localFile = "infra/wrangler/local.json";
     const local = await readJson(root, localFile);
@@ -191,28 +300,47 @@ describe("infrastructure validator", () => {
       expect(() => verifyWrangler(config, manifest, surface, root, file)).toThrow();
     }
   });
+  it("refuses a runtime Durable Object or Workflow bound to another world's Worker", async () => {
+    const surface = deploymentSurface(
+      await readFile(path.join(root, "apps/runtime/src/cloudflare-entry.ts"), "utf8"),
+    );
+    const manifest = await fixture();
+    const file = "worlds/fixture/deploy/wrangler/development.json";
+    const original = await readJson(root, file);
+    const objects = structuredClone(original);
+    objects.durable_objects.bindings[0].script_name =
+      "clockgrove-harbour-world--development--runtime";
+    expect(() => verifyWrangler(objects, manifest, surface, root, file)).toThrow(
+      `${file}: Durable Object binding WORLD_DO names another Worker through script_name`,
+    );
+    const workflows = structuredClone(original);
+    workflows.workflows[0].script_name = "clockgrove-harbour-world--development--runtime";
+    expect(() => verifyWrangler(workflows, manifest, surface, root, file)).toThrow(
+      `${file}: workflow binding ${original.workflows[0].binding} names another Worker through script_name`,
+    );
+  });
 });
 
 describe("hosted deploy inputs", () => {
   it("keeps state in the account's R2 bucket with no credentials or encryption in the file", async () => {
-    const config = await readJson(root, "infra/environments/staging.json");
-    const backend = stateBackend("staging", config, "clockgrove-staging-state");
+    const config = await readJson(root, hosted("staging"));
+    const backend = stateBackend(staging, config, "clockgrove-staging-state");
     expect(Object.keys(backend.terraform)).toEqual(["backend"]);
     const { s3 } = backend.terraform.backend;
     expect(s3).toMatchObject({
       bucket: "clockgrove-staging-state",
-      key: "staging/terraform.tfstate",
+      key: stagingKey("terraform.tfstate"),
       endpoints: { s3: `https://${config.safeIds.cloudflareAccountId}.r2.cloudflarestorage.com` },
       use_lockfile: true,
     });
     expect(s3).not.toHaveProperty("access_key");
     expect(s3).not.toHaveProperty("secret_key");
     for (const bucket of [undefined, "", "Upper", "a"])
-      expect(() => stateBackend("staging", config, bucket)).toThrow(/INFRA_STATE_BUCKET/u);
+      expect(() => stateBackend(staging, config, bucket)).toThrow(/INFRA_STATE_BUCKET/u);
   });
 
   it("treats placeholder routing metadata as an unconfigured environment", async () => {
-    const config = await readJson(root, "infra/environments/staging.json");
+    const config = await readJson(root, hosted("staging"));
     expect(missingRoutingMetadata(config)).toEqual([]);
     const placeholder = structuredClone(config);
     placeholder.safeIds.cloudflareZoneId = "0".repeat(32);
@@ -221,7 +349,7 @@ describe("hosted deploy inputs", () => {
   });
 
   it("refuses a create when state lost a resource the provider would duplicate", async () => {
-    const config = await readJson(root, "infra/environments/staging.json");
+    const config = await readJson(root, hosted("staging"));
     const found = duplicableResources(config).map((resource) => ({
       ...resource,
       ids: ["existing"],
@@ -243,8 +371,8 @@ describe("hosted deploy inputs", () => {
     ).toEqual([]);
   });
   it("refuses, before provisioning, an account whose missing workers.dev subdomain would stop Worker publication", async () => {
-    const config = await readJson(root, "infra/environments/staging.json");
-    const wrangler = await readJson(root, "infra/wrangler/staging.json");
+    const config = await readJson(root, hosted("staging"));
+    const wrangler = await readJson(root, "worlds/fixture/deploy/wrangler/staging.json");
     // Every hosted Worker defines its Workflows with workers.dev off, so Wrangler needs the subdomain.
     expect(workersDevSubdomainRequired(wrangler)).toBe(true);
     expect(workersDevSubdomainRequired({ ...wrangler, workers_dev: true })).toBe(false);
@@ -301,7 +429,7 @@ describe("restricted database roles", () => {
   });
 
   it("owns only the migration role as a Neon API role, and plan review refuses deleting any role at every stage", async () => {
-    const config = await readJson(root, "infra/environments/staging.json");
+    const config = await readJson(root, hosted("staging"));
     const owned = resourceAddresses(config);
     expect([...owned].filter((address) => address.startsWith("neon_role."))).toEqual([
       'neon_role.database["migrations"]',
@@ -368,7 +496,7 @@ describe("restricted database roles", () => {
           [...held.keys()].filter((key) => key.startsWith(prefix)).sort(),
       };
     };
-    const backup = (name: string) => `staging/backups/${name}.tfstate`;
+    const backup = (name: string) => stagingKey(`backups/${name}.tfstate`);
     const backups = {
       [backup("2026-11-09T10-00-00-000Z-provision-pre")]: pre,
       [backup("2026-11-10T10-00-00-000Z-provision-post")]: post,
@@ -377,29 +505,29 @@ describe("restricted database roles", () => {
     // Lost state: the newer backup shows the environment migrated.
     const lost = bucket(backups);
     await expect(
-      restore(lost, "staging", backup("2026-11-09T10-00-00-000Z-provision-pre")),
+      restore(lost, staging, backup("2026-11-09T10-00-00-000Z-provision-pre")),
     ).rejects.toThrow(refusal);
-    expect(lost.held.has("staging/terraform.tfstate")).toBe(false);
-    expect(lost.held.has("staging/terraform.tfstate.tflock")).toBe(false);
+    expect(lost.held.has(stagingKey("terraform.tfstate"))).toBe(false);
+    expect(lost.held.has(stagingKey("terraform.tfstate.tflock"))).toBe(false);
     await expect(
-      restore(lost, "staging", backup("2026-11-10T10-00-00-000Z-provision-post")),
+      restore(lost, staging, backup("2026-11-10T10-00-00-000Z-provision-post")),
     ).resolves.toMatch(/^restored/u);
     // Present state that holds the passwords.
-    const present = bucket({ ...backups, "staging/terraform.tfstate": post });
+    const present = bucket({ ...backups, [stagingKey("terraform.tfstate")]: post });
     await expect(
-      restore(present, "staging", backup("2026-11-09T10-00-00-000Z-provision-pre"), {
+      restore(present, staging, backup("2026-11-09T10-00-00-000Z-provision-pre"), {
         replace: true,
       }),
     ).rejects.toThrow(refusal);
     // An environment that never migrated restores its own backups.
     const never = bucket({ [backup("2026-11-09T10-00-00-000Z-provision-pre")]: pre });
     await expect(
-      restore(never, "staging", backup("2026-11-09T10-00-00-000Z-provision-pre")),
+      restore(never, staging, backup("2026-11-09T10-00-00-000Z-provision-pre")),
     ).resolves.toMatch(/^restored/u);
   });
 
   it("hands psql only letter-and-digit passwords, on standard input, and reports checks by name", async () => {
-    const config = await readJson(root, "infra/environments/staging.json");
+    const config = await readJson(root, hosted("staging"));
     const passwords = restrictedRolePasswords(credentials(config), config);
     expect(Object.keys(passwords)).toEqual(restrictedRoleKeys);
     const input = await deploymentRolesInput(passwords);
@@ -543,35 +671,37 @@ describe("state bucket access", () => {
     };
     expect(
       describeLock(
-        "staging",
+        staging,
         { bucket: "clockgrove-staging-state" },
         lock,
         new Date("2026-11-09T21:30:00Z"),
       ),
     ).toBe(
-      "state lock clockgrove-staging-state/staging/terraform.tfstate.tflock held by runner (OperationTypeApply) for 90 min (since 2026-11-09T20:00:00Z), lock ID 6c2fddfa-6ce2-5a65-e602-8837ac0179a3",
+      "state lock clockgrove-staging-state/clockgrove-test-world/staging/terraform.tfstate.tflock held by runner (OperationTypeApply) for 90 min (since 2026-11-09T20:00:00Z), lock ID 6c2fddfa-6ce2-5a65-e602-8837ac0179a3",
     );
   });
 
   it("takes only a plain backup file name under the environment's backups prefix", () => {
     expect(
       isBackupKey(
-        "staging",
-        "staging/backups/2026-11-09T20-00-00-000Z-provision-0123456789ab.tfstate",
+        staging,
+        "clockgrove-test-world/staging/backups/2026-11-09T20-00-00-000Z-provision-0123456789ab.tfstate",
       ),
     ).toBe(true);
     for (const key of [
-      "staging/backups/../../development/backups/x.tfstate",
-      "staging/backups/%2e%2e/%2E%2E/development/backups/x.tfstate",
-      "staging/backups/..\\..\\development\\backups\\x.tfstate",
-      "staging/backups/.\t./x.tfstate",
-      "staging/backups/..",
-      "staging/terraform.tfstate",
-      "development/backups/x.tfstate",
-      "staging/backups/nested/x.tfstate",
+      "clockgrove-test-world/staging/backups/../../development/backups/x.tfstate",
+      "clockgrove-test-world/staging/backups/%2e%2e/%2E%2E/development/backups/x.tfstate",
+      "clockgrove-test-world/staging/backups/..\\..\\development\\backups\\x.tfstate",
+      "clockgrove-test-world/staging/backups/.\t./x.tfstate",
+      "clockgrove-test-world/staging/backups/..",
+      "clockgrove-test-world/staging/terraform.tfstate",
+      "clockgrove-test-world/development/backups/x.tfstate",
+      "other-world/staging/backups/2026-11-09T20-00-00-000Z-provision-0123456789ab.tfstate",
+      "staging/backups/2026-11-09T20-00-00-000Z-provision-0123456789ab.tfstate",
+      "clockgrove-test-world/staging/backups/nested/x.tfstate",
       undefined,
     ])
-      expect(isBackupKey("staging", key)).toBe(false);
+      expect(isBackupKey(staging, key)).toBe(false);
   });
 });
 
@@ -662,7 +792,7 @@ describe("trusted issuer keys", () => {
   });
 
   it("publishes the staging issuer keys with the Worker and removes the secret file on failure", async () => {
-    const staging = await readJson(root, "infra/environments/staging.json");
+    const staging = await readJson(root, hosted("staging"));
     const issuers = staging.authentication.trustedIssuers;
     const keys = JSON.stringify({ [staging.authentication.testOwner.issuer]: key });
     const url = (host: string) => `postgresql://${host}.example.test/world`;
@@ -823,7 +953,7 @@ describe("provision retry", () => {
     options: object = {},
     stuck?: { executable: string; options: object },
   ) {
-    const config = await readJson(root, "infra/environments/staging.json");
+    const config = await readJson(root, hosted("staging"));
     const result = { phases: [] as Phase[] };
     const calls: string[][] = [];
     const sleeps: number[] = [];
@@ -955,7 +1085,7 @@ describe("provision retry", () => {
       { status: 0, stdout: "" },
     ];
     const free = await provision(failThenPass(), undefined, {
-      ...provisionOptions(store(false), "staging", readInventory),
+      ...provisionOptions(store(false), staging, readInventory),
     });
     expect(free.outcome).toBe("passed");
     expect(applies(free.calls)[0]).toContain("-parallelism=1");
@@ -963,9 +1093,11 @@ describe("provision retry", () => {
     const migrations = { command: ["database migrations"], status: "failed" };
     expect(failedDeploymentStatus([...free.result.phases, migrations], true)).toBe("failed");
     const held = await provision(failThenPass(), undefined, {
-      ...provisionOptions(store(true), "staging", readInventory),
+      ...provisionOptions(store(true), staging, readInventory),
     });
-    expect(held.outcome).toMatch(/^state lock clockgrove-staging-state\/staging\/terraform/u);
+    expect(held.outcome).toMatch(
+      /^state lock clockgrove-staging-state\/clockgrove-test-world\/staging\/terraform/u,
+    );
     expect(reads).toEqual([2]);
     expect(failedDeploymentStatus(held.result.phases, true)).toBe("unknown");
   });

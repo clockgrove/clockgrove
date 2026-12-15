@@ -21,6 +21,7 @@ type Behaviour =
       cacheRead?: number;
       cacheWrite?: number;
       thinking?: number;
+      stopReason?: string;
     }
   | { stallAfter: string[] }
   | { overloadAfter: string[] }
@@ -97,7 +98,7 @@ beforeAll(async () => {
       response.write(
         sse({
           type: "message_delta",
-          delta: { stop_reason: "end_turn", stop_sequence: null },
+          delta: { stop_reason: behaviour.stopReason ?? "end_turn", stop_sequence: null },
           usage: {
             output_tokens: behaviour.output,
             ...(behaviour.thinking === undefined
@@ -360,6 +361,25 @@ describe("model gateway through the AI SDK adapter", () => {
     });
     expect(refused.record).toMatchObject({ decision: "input_refused", attempts: [] });
     expect(received).toHaveLength(1);
+  });
+
+  it("ends a refused call as terminal even after a retryable primary attempt", async () => {
+    const records: ModelCallRecord[] = [];
+    queues.primary = [{ status: 529 }];
+    queues.fallback = [{ reply: [], input: 1, output: 1, stopReason: "refusal" }];
+    const outcome = await localGateway(records).stream({
+      alias: "resident.local",
+      callId: "r-1",
+      attribution,
+      ...ask,
+    });
+    expect(outcome).toMatchObject({ status: "failed", code: "refused", retryable: false });
+    expect(records[0]?.attempts.map((attempt) => attempt.outcome)).toEqual([
+      "unavailable",
+      "refused",
+    ]);
+    queues.primary = [];
+    queues.fallback = [];
   });
 
   it("opens the breaker after three overloads and routes around it visibly", async () => {

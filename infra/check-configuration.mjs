@@ -1,8 +1,18 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import ts from "typescript";
-import { environmentSchema, environments, secretSchema } from "./environment-schema.ts";
+import { shownName, shownValue } from "../scripts/check-secrets.mjs";
+import {
+  readWorld,
+  readWorldEnvironment,
+  reservedEnvironments,
+  worldEnvironments,
+} from "../scripts/world/repository.mjs";
+import { environmentSchema, nameLimit, resourcePrefix, secretSchema } from "./environment-schema.ts";
+
+const rootDirectory = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
 
 export async function readJson(root, relative) {
   return JSON.parse(await readFile(path.join(root, relative), "utf8"));
@@ -54,6 +64,17 @@ export function verifyWrangler(config, manifest, surface, root, configPath) {
     assert.equal(new Set(items.map((item) => item[key])).size, items.length, "duplicate binding");
     return Object.fromEntries(items.map((item) => [item[key], item.class_name]));
   };
+  // The runtime's own Durable Objects and Workflows run in this Worker: a `script_name` would bind
+  // the same names to another Worker, another world's in a shared account.
+  for (const [kind, items, key] of [
+    ["Durable Object", config.durable_objects?.bindings ?? [], "name"],
+    ["workflow", config.workflows ?? [], "binding"],
+  ])
+    for (const item of items)
+      assert(
+        item.script_name === undefined,
+        `${configPath}: ${kind} binding ${shownValue(item[key])} names another Worker through script_name; the runtime's own must be in its own Worker`,
+      );
   const localObjects = manifest.environment === "local" ? surface.manifest.localDurableObjects : {};
   assert.deepEqual(pairs(config.durable_objects.bindings, "name"), {
     ...surface.manifest.durableObjects,
@@ -126,6 +147,39 @@ export function verifyWrangler(config, manifest, surface, root, configPath) {
   }
 }
 
+// Workflows are named per account like the declared resources, so they carry the same
+// (world, environment) prefix and limit.
+function verifyWorkflowNames(wrangler, prefix, configPath) {
+  for (const { name } of wrangler.workflows ?? []) {
+    assert(
+      typeof name === "string" && name.startsWith(prefix),
+      `${configPath}: each workflow name must start with ${prefix}`,
+    );
+    assert(
+      name.length <= nameLimit,
+      `${configPath}: workflow ${shownName(name)} is longer than ${nameLimit} characters, Cloudflare's name limit`,
+    );
+  }
+}
+
+const runtimeEntry = (root) => path.join(root, "apps/runtime/src/cloudflare-entry.ts");
+
+// One world environment's Wrangler file against its validated manifest and the runtime entry: the
+// Worker, every binding and every workflow are the environment's own, before a deploy publishes
+// them or a retire deletes them. A world outside the checkout cannot point at Clockgrove's entry;
+// the deploy sets `main` to it, so its file is checked as if it did, and so is one that names none.
+export async function checkWorldWrangler(world, manifest, wrangler, file, root = rootDirectory) {
+  const surface = deploymentSurface(await readFile(runtimeEntry(root), "utf8"));
+  const configPath = path.relative(root, path.join(world.directory, file));
+  const outside = configPath.startsWith("..") || path.isAbsolute(configPath);
+  const checked =
+    wrangler.main === undefined || outside
+      ? { ...wrangler, main: path.relative(path.dirname(path.join(root, configPath)), runtimeEntry(root)) }
+      : wrangler;
+  verifyWrangler(checked, manifest, surface, root, configPath);
+  verifyWorkflowNames(wrangler, resourcePrefix(world.slug, manifest.environment), configPath);
+}
+
 // The zone's rate-limiting rule for an environment, as OpenTofu must choose it from the manifest's
 // zone plan. Cloudflare Free allows only the Path field and 10-second periods and timeouts
 // (https://developers.cloudflare.com/waf/rate-limiting-rules/#availability); Pro and up also allow
@@ -166,7 +220,9 @@ export const requiredSecrets = Object.fromEntries([
   ["ARTIFACT_KEYRING", "runtime/artifact-encryption"],
 ]);
 
-export async function checkInfrastructure(root) {
+// Checks Clockgrove's no-account environments and every environment of one world (by default the
+// fixture world, Clockgrove's own).
+export async function checkInfrastructure(root, worldDirectory = path.join(root, "worlds/fixture")) {
   const surface = deploymentSurface(
     await readFile(path.join(root, "apps/runtime/src/cloudflare-entry.ts"), "utf8"),
   );
@@ -177,23 +233,53 @@ export async function checkInfrastructure(root) {
     "ARTIFACT_KEYRING",
   ]);
   const allQueues = [];
-  for (const environment of environments) {
-    const manifest = environmentSchema.parse(
-      await readJson(root, `infra/environments/${environment}.json`),
-    );
+  // Clockgrove's own no-account environments, then every environment of the world.
+  const world = await readWorld(worldDirectory);
+  const declared = [
+    ...reservedEnvironments.map((environment) => ({
+      environment,
+      configPath: `infra/wrangler/${environment}.json`,
+      read: async () => ({
+        config: environmentSchema.parse(
+          await readJson(root, `infra/environments/${environment}.json`),
+        ),
+        secrets: secretSchema.parse(
+          await readJson(root, `infra/environments/${environment}.secrets.json`),
+        ),
+        wrangler: await readJson(root, `infra/wrangler/${environment}.json`),
+      }),
+    })),
+    ...(await worldEnvironments(world)).map((environment) => ({
+      environment,
+      configPath: path.relative(
+        root,
+        path.join(world.directory, `deploy/wrangler/${environment}.json`),
+      ),
+      // A world outside the checkout cannot point at Clockgrove's entry; the deploy and
+      // infra:validate set `main` to it, so a file that names none is checked as if it did.
+      read: async () => {
+        const read = await readWorldEnvironment(world, environment);
+        if (read.wrangler.main !== undefined) return read;
+        const entry = path.join(root, "apps/runtime/src/cloudflare-entry.ts");
+        const directory = path.join(world.directory, "deploy/wrangler");
+        return { ...read, wrangler: { ...read.wrangler, main: path.relative(directory, entry) } };
+      },
+    })),
+  ];
+  for (const { environment, configPath, read } of declared) {
+    const { config: manifest, secrets: declaration, wrangler } = await read();
     assert.equal(manifest.environment, environment);
-    const declaration = secretSchema.parse(
-      await readJson(root, `infra/environments/${environment}.secrets.json`),
-    );
     assert.equal(declaration.environment, environment);
     assert.deepEqual(
       Object.fromEntries(declaration.secrets.map(({ name, consumer }) => [name, consumer])),
-      ["local", "ci"].includes(environment)
-        ? {}
-        : requiredSecrets,
+      reservedEnvironments.includes(environment) ? {} : requiredSecrets,
     );
-    const configPath = `infra/wrangler/${environment}.json`;
-    verifyWrangler(await readJson(root, configPath), manifest, surface, root, configPath);
+    verifyWrangler(wrangler, manifest, surface, root, configPath);
+    verifyWorkflowNames(
+      wrangler,
+      resourcePrefix(reservedEnvironments.includes(environment) ? undefined : world.slug, environment),
+      configPath,
+    );
     allQueues.push(
       ...Object.values(manifest.resources.queues).flatMap(({ name, deadLetter }) => [
         name,

@@ -4,6 +4,8 @@
 // memory and no response body is ever printed.
 import assert from "node:assert/strict";
 import { createHash, createHmac } from "node:crypto";
+import { hasSecretShape, shownValue } from "../check-secrets.mjs";
+import { environmentName, slugShape } from "../world/repository.mjs";
 
 const sha256 = (value) => createHash("sha256").update(value).digest("hex");
 const hmac = (key, value) => createHmac("sha256", key).update(value).digest();
@@ -82,7 +84,7 @@ export function stateStore(backend, credentials, fetcher = fetch) {
     return fetcher(url, { method, headers: signed, body, signal: AbortSignal.timeout(30_000) });
   }
   const failed = (operation, key, response) =>
-    new Error(`state bucket ${operation} of ${key} failed (HTTP ${response.status})`);
+    new Error(`state bucket ${operation} of ${shownValue(key)} failed (HTTP ${response.status})`);
   // The object's bytes and ETag, or null when it does not exist.
   async function read(key) {
     const response = await request("GET", key);
@@ -100,16 +102,17 @@ export function stateStore(backend, credentials, fetcher = fetch) {
     // Writes only when no object holds the key, so nothing is ever overwritten.
     async create(key, body) {
       const response = await request("PUT", key, { body, headers: { "if-none-match": "*" } });
-      if (response.status === 412) throw new Error(`state bucket object ${key} already exists`);
+      if (response.status === 412)
+        throw new Error(`state bucket object ${shownValue(key)} already exists`);
       if (!response.ok) throw failed("write", key, response);
     },
     // Overwrites only the exact object version that was read (its ETag), so a change made since
     // the read is never overwritten.
     async replace(key, body, etag) {
-      assert(etag, `no ETag for ${key}`);
+      assert(etag, `no ETag for ${shownValue(key)}`);
       const response = await request("PUT", key, { body, headers: { "if-match": etag } });
       if (response.status === 412 || response.status === 404)
-        throw new Error(`state bucket object ${key} changed since it was read`);
+        throw new Error(`state bucket object ${shownValue(key)} changed since it was read`);
       if (!response.ok) throw failed("write", key, response);
     },
     async delete(key) {
@@ -151,25 +154,48 @@ const unescapeXml = (value) =>
     (_, name) => ({ lt: "<", gt: ">", quot: '"', apos: "'", amp: "&" })[name],
   );
 
-// The bucket keys of one environment: its state object, OpenTofu's lock object beside it and the
-// prefix of its dated backups.
-export const stateKeys = (target) => ({
-  state: `${target}/terraform.tfstate`,
-  lock: `${target}/terraform.tfstate.tflock`,
-  backups: `${target}/backups/`,
-});
+// The bucket keys a deploy owns for one (world, environment) pair, all under `<world>/<environment>/`:
+// its state object, OpenTofu's lock object beside it and the prefix of its dated backups. `world` is
+// the world's slug (scripts/world/repository.mjs, worldSlug). Neither part may hold a `/`, so two
+// pairs never share a key or a prefix.
+export const stateKeys = (world, environment) => {
+  assert(typeof world === "string" && slugShape.test(world), `no world slug: ${shownValue(world)}`);
+  assert(
+    typeof environment === "string" && environmentName.test(environment),
+    `no environment name: ${shownValue(environment)}`,
+  );
+  const base = `${world}/${environment}/`;
+  return {
+    state: `${base}terraform.tfstate`,
+    lock: `${base}terraform.tfstate.tflock`,
+    backups: `${base}backups/`,
+  };
+};
+// A deploy's scope, `{ world, environment }`: the world's slug and the environment's name.
+export const scopeKeys = (scope) => stateKeys(scope?.world, scope?.environment);
+export const scopeName = (scope) => `${scope.world}/${scope.environment}`;
 
 // A backup key: one plain file name directly under the environment's backups prefix, so no `..`,
 // `%2e`, `/` or `\` can lead outside it.
-export const isBackupKey = (target, key) =>
+export const isBackupKey = (scope, key) =>
   typeof key === "string" &&
-  key.startsWith(stateKeys(target).backups) &&
-  /^[A-Za-z0-9][A-Za-z0-9._-]*\.tfstate$/u.test(key.slice(stateKeys(target).backups.length));
+  key.startsWith(scopeKeys(scope).backups) &&
+  /^[A-Za-z0-9][A-Za-z0-9._-]*\.tfstate$/u.test(key.slice(scopeKeys(scope).backups.length));
+
+// A state key a message may print: a backup key of this pair's own, free of every secret shape the
+// repository's secret check detects (scripts/check-secrets.mjs). Anything else is withheld.
+export const shownKey = (scope, key) =>
+  isBackupKey(scope, key) && !hasSecretShape(key)
+    ? key
+    : "a value that is not a backup key of this pair (withheld)";
+
+// A lock record's field, withheld when it holds a secret shape.
+const shownField = (value) => (hasSecretShape(value) ? "(withheld)" : value);
 
 // OpenTofu's lock record (ID, Operation, Who, Version, Created) and the lock object's ETag, or null
 // when no lock is held.
-export async function readLock(store, target) {
-  const object = await store.read(stateKeys(target).lock);
+export async function readLock(store, scope) {
+  const object = await store.read(scopeKeys(scope).lock);
   if (object === null) return null;
   const { body, etag } = object;
   let info;
@@ -189,12 +215,12 @@ export async function readLock(store, target) {
 
 // One line naming the lock object, its holder and its age. Holds no state or plan content. OpenTofu
 // records the holder as user@hostname; only the user is named, since deploy logs are public.
-export function describeLock(target, store, lock, now = new Date()) {
+export function describeLock(scope, store, lock, now = new Date()) {
   const created = Date.parse(lock.created);
   const age = Number.isNaN(created)
     ? "of unknown age"
-    : `for ${Math.max(0, Math.round((now - created) / 60_000))} min (since ${lock.created})`;
-  return `state lock ${store.bucket}/${stateKeys(target).lock} held by ${lock.who.split("@")[0] || "unknown"} (${lock.operation}) ${age}, lock ID ${lock.id || "unknown"}`;
+    : `for ${Math.max(0, Math.round((now - created) / 60_000))} min (since ${shownField(lock.created)})`;
+  return `state lock ${store.bucket}/${scopeKeys(scope).lock} held by ${shownField(lock.who.split("@")[0]) || "unknown"} (${shownField(lock.operation)}) ${age}, lock ID ${shownField(lock.id) || "unknown"}`;
 }
 
 // The deploy job's 45-minute timeout plus 15 minutes for clock skew between the holder and the owner
@@ -206,30 +232,30 @@ export const liveLockMinutes = 60;
 export const keptBackups = 15;
 
 // Refuses with the holder's name and age when the environment's state is locked.
-export async function assertUnlocked(store, target) {
-  const lock = await readLock(store, target);
+export async function assertUnlocked(store, scope) {
+  const lock = await readLock(store, scope);
   assert(
     !lock,
     lock &&
-      `${describeLock(target, store, lock)}; if no deploy, plan or cloud test is running, the owner clears it with \`pnpm infra:state unlock ${target} <lock ID>\``,
+      `${describeLock(scope, store, lock)}; if no deploy, plan or cloud test is running, the owner clears it with \`pnpm infra:state unlock ${scope.environment} <lock ID> --world <dir>\` for world ${scope.world}`,
   );
 }
 
 // A dated copy of the current state object, written beside it and never overwritten.
-export async function backupState(store, target, label, now = new Date()) {
-  const keys = stateKeys(target);
+export async function backupState(store, scope, label, now = new Date()) {
+  const keys = scopeKeys(scope);
   const state = await store.get(keys.state);
   assert(state, `state object ${keys.state} missing after apply`);
-  return saveBackup(store, target, label, state, now);
+  return saveBackup(store, scope, label, state, now);
 }
 
 // Writes one dated backup, then deletes all but the newest `keptBackups`, never the one just written
 // or one in `keep`. Backup names start with their UTC time, so name order is age order.
-export async function saveBackup(store, target, label, state, now = new Date(), keep = []) {
-  const keys = stateKeys(target);
+export async function saveBackup(store, scope, label, state, now = new Date(), keep = []) {
+  const keys = scopeKeys(scope);
   const key = `${keys.backups}${now.toISOString().replace(/[:.]/gu, "-")}-${label}.tfstate`;
   await store.create(key, state);
-  const backups = (await store.list(keys.backups)).filter((name) => isBackupKey(target, name));
+  const backups = (await store.list(keys.backups)).filter((name) => isBackupKey(scope, name));
   for (const old of backups.slice(0, -keptBackups))
     if (old !== key && !keep.includes(old)) await store.delete(old);
   return key;

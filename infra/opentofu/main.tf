@@ -18,13 +18,27 @@ variable "environment" {
   type    = string
   default = "local"
   validation {
-    condition     = contains(["local", "ci", "development", "staging"], var.environment)
-    error_message = "Use a canonical environment."
+    # `local` and `ci` are Clockgrove's; any other name is a world repository's environment.
+    condition     = contains(["local", "ci"], var.environment) || (length(var.environment) <= 31 && can(regex("^[a-z][a-z0-9]*(-[a-z0-9]+)*$", var.environment)))
+    error_message = "Use local, ci or a world environment name."
+  }
+}
+variable "world" {
+  type    = string
+  default = ""
+  validation {
+    # The world's slug (scripts/world/repository.mjs); empty for Clockgrove's local and ci.
+    condition     = var.world == "" || can(regex("^[a-z0-9]+(-[a-z0-9]+)*$", var.world))
+    error_message = "Use the world's slug."
   }
 }
 locals {
+  # Unique to the (world, environment) pair, as infra/environment-schema.ts checks every declared name:
+  # `--` closes the slug and the environment name, which hold none, so no pair's names begin another's.
+  # Each derived name is "${local.prefix}-<suffix>".
+  prefix = var.world == "" ? "clockgrove-${var.environment}" : "clockgrove-${var.world}--${var.environment}-"
   config = jsondecode(file("${path.module}/../environments/${var.environment}.json"))
-  cloud  = contains(["development", "staging"], var.environment)
+  cloud  = !contains(["local", "ci"], var.environment)
   count  = local.cloud ? 1 : 0
   queues = local.cloud ? merge(
     { for key, queue in local.config.resources.queues : key => queue.name },
@@ -57,7 +71,7 @@ locals {
     }
   }[local.config.cloudflareZonePlan]
 }
-# Local and CI deliberately create no cloud resources.
+# Local and CI deliberately create no cloud resources; every world environment does.
 resource "cloudflare_queue" "runtime" {
   for_each   = local.queues
   account_id = local.config.safeIds.cloudflareAccountId
@@ -191,7 +205,7 @@ resource "cloudflare_workers_route" "runtime" {
 resource "cloudflare_ruleset" "rate_limit" {
   count   = local.count
   zone_id = local.config.safeIds.cloudflareZoneId
-  name    = "clockgrove-${var.environment}-rate-limit"
+  name    = "${local.prefix}-rate-limit"
   kind    = "zone"
   phase   = "http_ratelimit"
   rules = [{
@@ -209,7 +223,7 @@ resource "cloudflare_ruleset" "rate_limit" {
 resource "cloudflare_ruleset" "waf" {
   count   = local.count
   zone_id = local.config.safeIds.cloudflareZoneId
-  name    = "clockgrove-${var.environment}-waf"
+  name    = "${local.prefix}-waf"
   kind    = "zone"
   phase   = "http_request_firewall_custom"
   rules = [{
