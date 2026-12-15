@@ -126,8 +126,10 @@ export const CRISIS_REFERRAL_DECISION_QUESTION = Object.freeze({
 const LATE = Symbol("late");
 
 /**
- * The most one judge call over `message` can cost: every request byte an input token (a token is
- * never shorter than a byte) and the policy's most output tokens, at its verified price.
+ * The most one judge call over `message` can cost, at the policy's verified price. Input: the
+ * request's UTF-8 bytes are an upper bound on its input tokens, since a token is never shorter
+ * than a byte. Output: the policy's `maxOutputTokens`, which the judge sends with the call as the
+ * provider's output cap, so the provider cannot answer with more.
  */
 export function crisisReferralWorstCaseMicrousd(
   message: string,
@@ -176,6 +178,9 @@ export async function judgeCrisisReferral(input: {
         options: OPTIONS,
         instructions: INSTRUCTIONS,
         questions: QUESTIONS,
+        // The provider enforces the cap the worst case is priced at, so the bound holds by
+        // construction whatever the alias or provider would otherwise allow.
+        maxOutputTokens: policy.maxOutputTokens,
       }),
       new Promise<typeof LATE>((resolve) => {
         timer = setTimeout(() => resolve(LATE), policy.deadlineMs);

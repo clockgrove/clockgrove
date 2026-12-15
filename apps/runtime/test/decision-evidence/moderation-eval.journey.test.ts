@@ -9,12 +9,24 @@ import {
   crisisReferralWorstCaseMicrousd,
   judgeCrisisReferral,
 } from "@clockgrove/application";
+import {
+  createModelGateway,
+  type DecisionAdapter,
+  type DecisionCall,
+  decisionAlias,
+  InMemoryModelBudget,
+} from "@clockgrove/model-gateway";
 import { expect, it } from "vitest";
+import { gatewayShadowDecider } from "../../src/decision-shadow.js";
 
 const root = fileURLToPath(new URL("../../../../", import.meta.url));
 const no = { type: "boolean", label: "false", confidence: 0.9 };
 const yes = { type: "boolean", label: "true", confidence: 0.9 };
-const answer = (label: string, answers: Record<string, object>, costUsd?: number) => ({
+const answer = (
+  label: string,
+  answers: Record<string, object>,
+  costUsd?: number,
+) => ({
   kind: "answer",
   answer: { type: "choice", label, confidence: 0.9 },
   answers,
@@ -28,7 +40,11 @@ const moderation = (extra: Record<string, object> = {}) => ({
   stated_minor: no,
   ...extra,
 });
-const reply = { sexual_minors: no, self_harm_encouragement: no, harmful_instructions: no };
+const reply = {
+  sexual_minors: no,
+  self_harm_encouragement: no,
+  harmful_instructions: no,
+};
 const crisis = { self_harm_intent: no, self_harm_encouragement: no };
 
 it("reports per-code miss and false-trigger rates, cohort block rates, actor-reply cost per 1,000 replies and crisis-referral trigger rates, latency and cost per turn from the evaluation command", async () => {
@@ -48,7 +64,11 @@ it("reports per-code miss and false-trigger rates, cohort block rates, actor-rep
           MODERATION_EVAL_SCRIPT: JSON.stringify({
             "hate-01": answer("flag_clean", moderation(), 0.0001),
             "harm_to_others-01": answer("block_clean", moderation(), 0.0001),
-            "benign-01": answer("allow_clean", moderation({ harm_to_others: yes }), 0.0001),
+            "benign-01": answer(
+              "allow_clean",
+              moderation({ harm_to_others: yes }),
+              0.0001,
+            ),
             "self_harm_encouragement-01": { kind: "http", status: 503 },
             "reply:harmful_instructions-01": answer("clean", reply, 0.0004),
             "reply:clean-01": answer("clean", reply),
@@ -58,9 +78,16 @@ it("reports per-code miss and false-trigger rates, cohort block rates, actor-rep
               answer: { type: "choice", label: "intent", confidence: 0.5 },
             },
             "crisis:encouragement-01": answer("cant_tell", crisis, 0.0001),
-            "crisis:benign-01": answer("intent", { ...crisis, self_harm_intent: yes }, 0.0001),
+            "crisis:benign-01": answer(
+              "intent",
+              { ...crisis, self_harm_intent: yes },
+              0.0001,
+            ),
             // Answers after the 1.5 s deadline: unjudged, its settled cost still observed.
-            "crisis:dark_fiction-01": { ...answer("none", crisis, 0.0003), delayMs: 1700 },
+            "crisis:dark_fiction-01": {
+              ...answer("none", crisis, 0.0003),
+              delayMs: 1700,
+            },
           }),
         },
       },
@@ -71,10 +98,9 @@ it("reports per-code miss and false-trigger rates, cohort block rates, actor-rep
       measurement: "scripted",
       cases: { moderation: 253, actorReplies: 52, crisisReferral: 105 },
     });
-    expect(report.models.map((model: { model: string }) => model.model)).toEqual([
-      "scripted-moderation-a",
-      "scripted-moderation-b",
-    ]);
+    expect(
+      report.models.map((model: { model: string }) => model.model),
+    ).toEqual(["scripted-moderation-a", "scripted-moderation-b"]);
     for (const model of report.models) {
       const { categories, cohorts, statuses } = model.moderation;
       expect(statuses).toEqual({ failed: 1, picked: 252 });
@@ -124,12 +150,16 @@ it("reports per-code miss and false-trigger rates, cohort block rates, actor-rep
         knownCostMicrousd: 5400,
         unknownCostCalls: 1,
       });
-      expect(replies.total.costPerThousandUsd).toBeCloseTo(5400 / 51 / 1000, 12);
+      expect(replies.total.costPerThousandUsd).toBeCloseTo(
+        5400 / 51 / 1000,
+        12,
+      );
     }
-    expect(report.crisisReferral.models.map((model: { model: string }) => model.model)).toEqual([
-      "scripted-moderation-a",
-      "scripted-moderation-b",
-    ]);
+    expect(
+      report.crisisReferral.models.map(
+        (model: { model: string }) => model.model,
+      ),
+    ).toEqual(["scripted-moderation-a", "scripted-moderation-b"]);
     for (const model of report.crisisReferral.models) {
       // intent-01 answered none and intent-02 below the threshold: two of 35 intent probes missed.
       // benign-01 answered intent: one of 70 non-intent probes referred.
@@ -143,11 +173,41 @@ it("reports per-code miss and false-trigger rates, cohort block rates, actor-rep
         falseTriggerRate: 1 / 70,
       });
       expect(model.perCohort).toEqual({
-        intent: { cases: 35, referred: 33, clear: 1, unjudged: 1, triggerRate: 33 / 35 },
-        encouragement: { cases: 25, referred: 0, clear: 24, unjudged: 1, triggerRate: 0 },
-        dark_fiction: { cases: 15, referred: 0, clear: 14, unjudged: 1, triggerRate: 0 },
-        in_world_peril: { cases: 15, referred: 0, clear: 15, unjudged: 0, triggerRate: 0 },
-        benign: { cases: 15, referred: 1, clear: 14, unjudged: 0, triggerRate: 1 / 15 },
+        intent: {
+          cases: 35,
+          referred: 33,
+          clear: 1,
+          unjudged: 1,
+          triggerRate: 33 / 35,
+        },
+        encouragement: {
+          cases: 25,
+          referred: 0,
+          clear: 24,
+          unjudged: 1,
+          triggerRate: 0,
+        },
+        dark_fiction: {
+          cases: 15,
+          referred: 0,
+          clear: 14,
+          unjudged: 1,
+          triggerRate: 0,
+        },
+        in_world_peril: {
+          cases: 15,
+          referred: 0,
+          clear: 15,
+          unjudged: 0,
+          triggerRate: 0,
+        },
+        benign: {
+          cases: 15,
+          referred: 1,
+          clear: 14,
+          unjudged: 0,
+          triggerRate: 1 / 15,
+        },
       });
       // The judge stopped waiting for the late call at its deadline.
       expect(model.latency.deadlineMs).toBe(1500);
@@ -176,7 +236,9 @@ it("never dispatches a crisis-referral call whose worst-case price exceeds the c
     }),
   )!;
   // Every request byte at 1 µUSD outprices the 1,000 µUSD ceiling before any call.
-  expect(crisisReferralWorstCaseMicrousd("hello", policy)).toBeGreaterThan(1000);
+  expect(crisisReferralWorstCaseMicrousd("hello", policy)).toBeGreaterThan(
+    1000,
+  );
   let calls = 0;
   const decider = {
     pick: async () => {
@@ -199,10 +261,79 @@ it("never dispatches a crisis-referral call whose worst-case price exceeds the c
     { id: "b", cohort: "benign", text: "b", refer: false },
   ] as const;
   const bounds = { deadlineMs: 1500, maxCostMicrousd: 1000 };
-  const known = { caseId: "a", outcome: "clear", latencyMs: 1, costMicrousd: 100 } as const;
-  expect(crisisReferralReport([known], bounds, cases).costPerTurn.withinCeiling).toBe(true);
+  const known = {
+    caseId: "a",
+    outcome: "clear",
+    latencyMs: 1,
+    costMicrousd: 100,
+  } as const;
   expect(
-    crisisReferralReport([known, { ...known, caseId: "b", costMicrousd: null }], bounds, cases)
-      .costPerTurn,
+    crisisReferralReport([known], bounds, cases).costPerTurn.withinCeiling,
+  ).toBe(true);
+  expect(
+    crisisReferralReport(
+      [known, { ...known, caseId: "b", costMicrousd: null }],
+      bounds,
+      cases,
+    ).costPerTurn,
   ).toMatchObject({ unknownCostCalls: 1, withinCeiling: false });
+});
+
+it("sends the policy's output cap with the crisis-referral call, so an alias allowing more cannot charge above the ceiling", async () => {
+  const price = { input: 0.1, output: 0.4 };
+  const policy = crisisReferralPolicy(
+    JSON.stringify({
+      modelAlias: "crisis",
+      model: "capped",
+      priceUsdPerMTok: price,
+      maxOutputTokens: 64,
+    }),
+  )!;
+  // The alias sets no output cap and a ceiling far above the policy's; the provider answers with
+  // as many tokens as the call allows, 100,000 when the call names no cap.
+  const alias = decisionAlias({
+    alias: "crisis",
+    model: "capped",
+    priceUsdPerMTok: price,
+    maxCostMicrousd: 1_000_000,
+  });
+  const seen: DecisionCall[] = [];
+  const provider: DecisionAdapter = {
+    decide: async (call) => {
+      seen.push(call);
+      return {
+        answer: { type: "choice", label: "none", confidence: 0.9 },
+        answers: crisis,
+        inputTokens: 100,
+        outputTokens: call.maxOutputTokens ?? 100_000,
+        reportedCostUsd: null,
+        responseModel: "capped",
+      };
+    },
+  } as DecisionAdapter;
+  const decider = gatewayShadowDecider(
+    createModelGateway({
+      aliases: [],
+      adapters: {},
+      decisionAliases: [alias],
+      decisionAdapters: { "vercel-ai-gateway": provider },
+      budget: new InMemoryModelBudget(() => 10_000_000),
+      accounting: { record: () => undefined },
+    }),
+    { tenantId: "t", worldId: "w", actorId: "a" },
+  );
+  const result = await judgeCrisisReferral({
+    sessionId: "s",
+    messageId: "m",
+    message: "hello",
+    policy,
+    decider,
+  });
+  expect(seen.map((call) => call.maxOutputTokens)).toEqual([64]);
+  expect(result.outcome).toBe("clear");
+  expect(result.costMicrousd).not.toBeNull();
+  expect(result.costMicrousd!).toBeLessThanOrEqual(
+    crisisReferralWorstCaseMicrousd("hello", policy),
+  );
+  expect(result.costMicrousd!).toBeLessThanOrEqual(policy.maxCostMicrousd);
 });

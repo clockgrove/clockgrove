@@ -183,6 +183,11 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
     const names = Object.keys(request.questions ?? {});
     if (names.some((name) => name === "q" || !/^[a-z][a-z0-9_]{0,63}$/u.test(name)))
       throw new Error("invalid decision question name");
+    if (
+      request.maxOutputTokens !== undefined &&
+      !(Number.isSafeInteger(request.maxOutputTokens) && request.maxOutputTokens > 0)
+    )
+      throw new Error("invalid decision maxOutputTokens");
     if (outer?.aborted) return fail("cancelled", true);
     const routeBreaker = breaker(route);
     const admission = routeBreaker.admit(started);
@@ -215,6 +220,9 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
           question: request.question,
           ...(request.questions === undefined ? {} : { questions: request.questions }),
           ...(safetyIdentifier === undefined ? {} : { safetyIdentifier }),
+          ...(request.maxOutputTokens === undefined
+            ? {}
+            : { maxOutputTokens: request.maxOutputTokens }),
           signal: controller.signal,
         }),
         alias.timeoutMs,

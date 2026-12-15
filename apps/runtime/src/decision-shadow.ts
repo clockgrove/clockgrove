@@ -34,6 +34,9 @@ export function gatewayShadowDecider(
                 ]),
               ),
             }),
+        ...(request.maxOutputTokens === undefined
+          ? {}
+          : { maxOutputTokens: request.maxOutputTokens }),
       });
       const { record } = outcome;
       const accounting = {

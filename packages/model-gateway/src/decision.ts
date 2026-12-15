@@ -26,6 +26,11 @@ export interface DecisionRequest {
    * the outcome's `answers` under its name.
    */
   readonly questions?: Readonly<Record<string, DecisionQuestion>>;
+  /**
+   * The most output tokens the provider may answer with, a positive integer. The adapter sends it
+   * with the call, so the provider enforces it; a caller pricing a call's worst case passes it.
+   */
+  readonly maxOutputTokens?: number;
 }
 
 /** `confidence` is the model's probability for its answer, or null when it reported none. */
@@ -105,6 +110,8 @@ export interface DecisionCall {
   readonly questions?: Readonly<Record<string, DecisionQuestion>>;
   /** The principal's pseudonymous safety identifier; absent when the call has no principal. */
   readonly safetyIdentifier?: string;
+  /** The request's output cap, sent to the provider; absent, the provider's own default. */
+  readonly maxOutputTokens?: number;
   readonly signal: AbortSignal;
 }
 

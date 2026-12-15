@@ -163,6 +163,7 @@ export class AiSdkDecisionAdapter implements DecisionAdapter {
         state: call.state,
         questions,
         maxRetries: 0,
+        ...(call.maxOutputTokens === undefined ? {} : { maxOutputTokens: call.maxOutputTokens }),
         abortSignal: call.signal,
         ...safetyProviderOptions(route.provider, call.safetyIdentifier),
       });

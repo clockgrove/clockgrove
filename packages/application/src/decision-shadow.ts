@@ -116,6 +116,8 @@ export interface ShadowDecider {
       instructions: string;
       /** Named yes/no questions asked in the same call, name to instructions (issue 271). */
       questions?: Readonly<Record<string, string>>;
+      /** The most output tokens the provider may answer with, enforced by the provider. */
+      maxOutputTokens?: number;
     }>,
   ): Promise<ShadowModelOutcome>;
 }
