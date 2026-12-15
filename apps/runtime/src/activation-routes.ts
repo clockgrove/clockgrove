@@ -188,7 +188,11 @@ export function activationCall(route: ActivationRoute, value: unknown): Activati
     "wakeLimit",
     "budgetPeriodMs",
     "revokedCapabilities",
+    "exclusive",
   ]);
+  const exclusive =
+    policyValue.exclusive === undefined ? undefined : object(policyValue.exclusive, "exclusive");
+  if (exclusive) keys(exclusive, ["allowModel", "modelBudget"]);
   const revoked = policyValue.revokedCapabilities;
   if (
     revoked !== undefined &&
@@ -196,6 +200,14 @@ export function activationCall(route: ActivationRoute, value: unknown): Activati
   )
     invalid("revokedCapabilities");
   const policy: ActivationPolicy = {
+    ...(exclusive === undefined
+      ? {}
+      : {
+          exclusive: {
+            allowModel: boolean(exclusive.allowModel, "allowModel"),
+            modelBudget: integer(exclusive.modelBudget, "modelBudget", 1000),
+          },
+        }),
     allowModel: boolean(policyValue.allowModel, "allowModel"),
     modelBudget: integer(policyValue.modelBudget, "modelBudget", 1000),
     ...(policyValue.wakeLimit === undefined
@@ -303,6 +315,7 @@ function need(value: unknown): "hunger" | "thirst" {
 const ACTIVATION_REFUSALS: Readonly<
   Record<string, { readonly error: string; readonly status: number }>
 > = {
+  "activation policy conflict": { error: "activation_policy_conflict", status: 409 },
   "activation policy not found": { error: "activation_not_found", status: 404 },
   "activation configuration not found": { error: "activation_not_found", status: 404 },
   "activation conversation not found": { error: "conversation_not_found", status: 404 },

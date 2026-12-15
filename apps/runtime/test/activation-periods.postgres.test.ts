@@ -8,7 +8,16 @@ import { connect, holdCluster, truthOf } from "./world-fixture.js";
 
 // Issue 358: wakes and model opportunities are limited per wall-clock period, not per lifetime.
 const BASE = { tenantId: "tenant-p", principalId: "principal-p", worldId: "world-p" };
-const ACTORS = ["beat", "hourly", "capped", "budgeted", "inspected", "reshaped"];
+const ACTORS = [
+  "beat",
+  "hourly",
+  "capped",
+  "budgeted",
+  "inspected",
+  "reshaped",
+  "exclusive",
+  "shared",
+];
 const MINUTE = 60_000;
 const HOUR = 3_600_000;
 const START = 1_924_992_000_000; // 2031-01-01T00:00:00Z, an hour boundary
@@ -250,4 +259,42 @@ it("charges no ended period's wakes to the window a new period length starts", a
     wakes: 1,
     endsAt: START + 408 * HOUR,
   });
+});
+
+it("refuses exclusive execution alongside another configuration or a deferred wake", async () => {
+  const address = at("shared");
+  const previous = { allowModel: false, modelBudget: 0 };
+  const setup = { allowModel: true, modelBudget: 10, exclusive: previous };
+  const heartbeat = { ...config("shared", null), enabled: false };
+  await activations.configure(address, heartbeat, previous);
+  await expect(
+    activations.configure(address, { ...heartbeat, id: "other", enabled: true }, setup),
+  ).rejects.toThrow("activation policy conflict");
+  expect((await activations.admit(address, wake("shared", "waiting"))).status).toBe("deferred");
+  await expect(
+    activations.configure(address, { ...heartbeat, enabled: true }, setup),
+  ).rejects.toThrow("activation policy conflict");
+  expect(await activations.inspect(address)).toMatchObject({
+    policy: previous,
+    configurations: [heartbeat],
+    activations: [{ status: "deferred" }],
+  });
+});
+
+it("disables an exclusive heartbeat without reversing newer operator limits", async () => {
+  const address = at("exclusive");
+  const original = { allowModel: true, modelBudget: 20 };
+  const temporary = { allowModel: true, modelBudget: 10 };
+  const restricted = { allowModel: false, modelBudget: 1 };
+  const heartbeat = config("exclusive", null);
+  await activations.configure(address, undefined, original);
+  await activations.configure(address, heartbeat, { ...temporary, exclusive: original });
+  await activations.configure(address, undefined, restricted);
+  const disabled = { ...heartbeat, enabled: false };
+  expect(
+    await activations.configure(address, disabled, { ...original, exclusive: temporary }),
+  ).toMatchObject({ policy: restricted, configurations: [disabled] });
+  await expect(
+    activations.configure(address, heartbeat, { ...temporary, exclusive: original }),
+  ).rejects.toThrow("activation policy conflict");
 });

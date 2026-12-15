@@ -140,11 +140,47 @@ export class PostgreSqlActivations {
       const row = await this.roll(a);
       if (row.space_id !== a.scope.spaceId) throw new Error("activation policy not found");
       const configs = row.configurations as ActivationConfiguration[];
+      let { allowModel, modelBudget } = policy;
+      const expected = policy.exclusive;
+      if (expected !== undefined && config?.kind !== "heartbeat")
+        throw new Error("invalid activation configuration");
       if (config !== undefined) {
         const prior = configs.find((c) => c.id === config.id);
+        let next = config;
+        if (expected !== undefined) {
+          const matches =
+            expected.allowModel === row.allow_model &&
+            expected.modelBudget === Number(row.model_budget);
+          if (config.enabled) {
+            // Inspection pages omit older deferred wakes. Check the entire actor under the admission lock.
+            if (
+              !matches ||
+              configs.some((c) => c.id !== config.id || c.kind !== "heartbeat" || c.enabled) ||
+              (
+                await this.client.query(
+                  `SELECT 1 FROM clockgrove.actor_activations WHERE ${KEY} AND status IN ('pending','deferred') LIMIT 1`,
+                  values(a),
+                )
+              ).rows.length
+            )
+              throw new Error("activation policy conflict");
+          } else {
+            if (
+              !prior?.enabled ||
+              prior.kind !== "heartbeat" ||
+              prior.sessionId !== config.sessionId
+            )
+              throw new Error("activation policy conflict");
+            next = { ...prior, enabled: false };
+            if (!matches) {
+              allowModel = row.allow_model === true;
+              modelBudget = Number(row.model_budget);
+            }
+          }
+        }
         configs.splice(0, configs.length, ...configs.filter((c) => c.id !== config.id));
         // An operator sees and may disable an actor's own configuration; it stays the actor's.
-        configs.push(prior?.origin === undefined ? config : { ...config, origin: prior.origin });
+        configs.push(prior?.origin === undefined ? next : { ...next, origin: prior.origin });
         if (configs.length > 64) throw new Error("activation configuration limit reached");
       }
       await this.client.query(
@@ -157,8 +193,8 @@ export class PostgreSqlActivations {
         [
           ...values(a),
           JSON.stringify(configs),
-          policy.allowModel,
-          policy.modelBudget,
+          allowModel,
+          modelBudget,
           policy.revokedCapabilities === undefined ? null : [...policy.revokedCapabilities],
           policy.wakeLimit ?? null,
           policy.budgetPeriodMs ?? null,

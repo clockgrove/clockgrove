@@ -195,6 +195,12 @@ addressable cognitive actor. Identity comes from authentication, never the body.
 configure changes only the policy, creating it, owned by the caller, if absent. A configuration
 belongs to a conversation session of that participant and actor.
 
+An optional `policy.exclusive` carries the expected `allowModel` and `modelBudget` for a heartbeat.
+Under the admission lock, enabling requires matching settings, no pending or deferred wakes,
+and no configuration except a disabled heartbeat of the same ID. Disabling requires the enabled
+heartbeat of that ID and session. If the settings changed, disabling preserves both current values.
+Conflicts return `409 activation_policy_conflict`. The expectations are never stored.
+
 **Configuration:**
 
 | Field | Value |
