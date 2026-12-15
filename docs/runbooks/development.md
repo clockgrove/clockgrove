@@ -120,7 +120,7 @@ Validation recomputes each exit disposition and rejects unsupported claims.
 
 #### Hosted qualification
 
-Dispatching Qualification with `hosted` naming one `qualify:<name>:staging` script runs only that command, once the `staging` environment's reviewer approves, against staging's last successful deploy, which must be main's head. Its `hosted-evidence-<run>-<attempt>` artifact holds the command's `out/` evidence, receipt and `hosted-evidence.json`, which manifests cite by run id and digest. `scripts/ci/hosted-qualification.mjs` holds the contract.
+Dispatching Qualification with `hosted` naming one `qualify:<name>:staging` script runs it alone, after the `staging` environment's approval, on staging's last successful deploy, which main must contain, checked out in place. The `hosted-evidence-<run>-<attempt>` artifact holds the `out/` evidence, receipt and `hosted-evidence.json`, which manifests cite by run id and digest. `scripts/ci/hosted-qualification.mjs` holds the contract.
 
 ### Repository checks
 
