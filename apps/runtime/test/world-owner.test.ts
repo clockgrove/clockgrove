@@ -350,6 +350,117 @@ it("logs a failed world command once, at the owner, with its IDs and a redacted 
   expect(logger.records.length).toBe(2);
 });
 
+it("names a failed world command's fixed-vocabulary cause to an operator, and only its code to others", async () => {
+  const authority = authenticationFixture();
+  const context = trustedTestContext();
+  const scope = {
+    tenantId: context.tenantId,
+    worldId: context.worldId,
+    timelineId: context.timelineId,
+    spaceId: context.spaceId,
+  };
+  const world = await testWorld();
+  const secret = ["fixture", "secret"].join("-");
+  // As pg throws a server error: a severity, a SQLSTATE, and the name `error` (not reportable).
+  const postgres = (code: string) =>
+    Object.assign(new Error(`relation clockgrove.${secret} ${secret}`), {
+      name: "error",
+      severity: "ERROR",
+      code,
+    });
+  class FixtureSecretError extends Error {
+    override name = `FixtureSecretError ${secret}`;
+  }
+  const send = async (commandId: string, cause: unknown, where: "owner" | "worker") => {
+    const reject = () => Promise.reject(cause);
+    const response = await new RuntimeWorker(
+      authority.authenticator,
+      {
+        getSpace: () => {
+          throw new Error("world commands do not use the no-op owner");
+        },
+        worldCommands: {
+          prepare: async () => ({ tenantMember: true, ready: true }),
+          submit: async (input, trusted) =>
+            where === "worker"
+              ? reject()
+              : unwrapWorldCommandRpc(
+                  await worldCommandRpc(
+                    new InMemoryRuntimeLogger(),
+                    ownerLogIds(input.scope, trusted, input.command.commandId),
+                    reject,
+                  ),
+                ),
+          deny: async () => {
+            throw new Error("an authorized command is not denied");
+          },
+        },
+      },
+      new InMemoryRuntimeLogger(),
+    ).fetch(
+      new Request("http://runtime.test/v1/runtime/commands", {
+        method: "POST",
+        headers: { authorization: "Bearer valid", "content-type": "application/json" },
+        body: JSON.stringify({
+          schemaVersion: 1,
+          ...scope,
+          routingEpoch: "1",
+          authorityEpoch: "1",
+          command: encodeCanonicalNode({
+            ...advanceCommand(world, commandId, 1n, null),
+            target: {
+              version: 1,
+              tenantId: scope.tenantId,
+              worldId: scope.worldId,
+              timelineId: scope.timelineId,
+              kind: "world",
+              id: scope.worldId,
+            },
+          }),
+        }),
+      }),
+    );
+    expect(response.status).toBe(500);
+    return response.json();
+  };
+  const failed = (detail: Record<string, string>) => ({ error: "world_command_failed", ...detail });
+
+  // A caller holding `runtime:world-operate`: the class, a server SQLSTATE, a platform error's name.
+  authority.setWorldGrants(
+    ["runtime:world-command", "runtime:world-operate"].map((grant) =>
+      decodeOpaqueId(grant, "GrantRef"),
+    ),
+  );
+  expect(await send("owner-lock", postgres("55P03"), "owner")).toEqual(
+    failed({ failureClass: "lock_timeout", sqlState: "55P03" }),
+  );
+  expect(await send("owner-denied", postgres("42501"), "owner")).toEqual(
+    failed({ failureClass: "internal", sqlState: "42501" }),
+  );
+  expect(await send("worker-denied", postgres("42501"), "worker")).toEqual(
+    failed({ failureClass: "internal", sqlState: "42501" }),
+  );
+  expect(await send("owner-defect", new TypeError(secret), "owner")).toEqual(
+    failed({ failureClass: "internal", errorName: "TypeError" }),
+  );
+  // An unknown cause, or a SQLSTATE-shaped code the server did not send, names only its class.
+  expect(await send("owner-unknown", new FixtureSecretError(secret), "owner")).toEqual(
+    failed({ failureClass: "internal" }),
+  );
+  expect(
+    await send(
+      "owner-unsent",
+      Object.assign(new FixtureSecretError(secret), { code: "XX000" }),
+      "owner",
+    ),
+  ).toEqual(failed({ failureClass: "internal" }));
+
+  // Any other caller gets the stable code alone.
+  authority.setWorldGrants([decodeOpaqueId("runtime:world-command", "GrantRef")]);
+  expect(await send("plain-lock", postgres("55P03"), "owner")).toEqual(failed({}));
+  expect(await send("plain-defect", new TypeError(secret), "worker")).toEqual(failed({}));
+});
+
 it("answers 503 database_unavailable when PostgreSQL is unreachable, in the owner or in the Worker", async () => {
   const authority = authenticationFixture();
   authority.setWorldGrants([decodeOpaqueId("runtime:world-command", "GrantRef")]);

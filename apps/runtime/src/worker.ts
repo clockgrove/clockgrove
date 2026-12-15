@@ -306,6 +306,7 @@ import {
   type PreparedBuiltCommand,
   type PreparedCommandFields,
   runtimeFailureClass,
+  runtimeFailureDetail,
   unplacedDenial,
   WorldCatchingUpError,
   type WorldCommandInput,
@@ -580,6 +581,8 @@ interface RequestNote {
   routingEpoch?: bigint;
   revision?: string;
   failureClass?: RuntimeFailureClass;
+  /** The authorized caller holds `runtime:world-operate`: a server failure's body names its detail. */
+  operator?: boolean;
 }
 
 /** The outcome each stable error code stands for, when no command outcome was set. */
@@ -1677,6 +1680,7 @@ export class RuntimeWorker {
         }
         throw error;
       }
+      note.operator = holdsOperateGrant(context);
       if (input.mcpClientId !== undefined && context.personaId === undefined)
         throw new AuthorizationRefusedError("world persona required");
       if (options.grant === PURCHASE_GRANT && !mayHoldPurchaseGrant(context))
@@ -1743,14 +1747,21 @@ export class RuntimeWorker {
     // Server failures: the commit outcome may be unknown, so retry with the same accepted bytes.
     if (error instanceof WorldOwnerUnavailableError)
       return failure(note, error, "owner_unavailable", 503);
-    // The cause stays in the server log; the response names only the stable code. A relayed
-    // owner failure was logged by the owner that caught it. PostgreSQL unreachable, here or in the
+    // The cause stays in the server log; the response names only the stable code and, to an
+    // operator, the cause's fixed-vocabulary detail (`runtimeFailureDetail`). A relayed owner
+    // failure was logged by the owner that caught it. PostgreSQL unreachable, here or in the
     // owner (its class crosses the relay), is an outage, not a failure of the command: retry the
     // same accepted bytes later, as for `owner_unavailable`.
     const response =
       runtimeFailureClass(error) === "database_unavailable"
         ? failure(note, error, "database_unavailable", 503)
-        : failure(note, error, "world_command_failed", 500);
+        : failure(
+            note,
+            error,
+            "world_command_failed",
+            500,
+            note.operator === true ? { ...runtimeFailureDetail(error) } : {},
+          );
     if (!(error instanceof WorldOwnerFailedError))
       this.logger.log(
         runtimeLogRecord(
@@ -2596,6 +2607,7 @@ export class RuntimeWorker {
       const metadata = this.authenticator.metadata(common);
       const parent = await this.authenticator.authorize(common, metadata, "runtime:world-author");
       note.authorization = "authorized";
+      note.operator = holdsOperateGrant(parent);
       note.ids = {
         ...input.scope,
         requestId: metadata.requestId,
@@ -3414,6 +3426,10 @@ function jsonResponse(
 function authenticationRefusal(note: RequestNote, error: unknown): Response {
   note.code = "authentication_refused";
   return jsonResponse(authenticationRefusalBody(error), 401);
+}
+
+function holdsOperateGrant(context: TrustedContext): boolean {
+  return context.grants.some((grant) => grant === OPERATE_GRANT);
 }
 
 /** A refusal answered with its stable code. */
