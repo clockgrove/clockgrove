@@ -304,6 +304,11 @@ it("a committed death locks its sessions atomically with consumption and duplica
           await raced;
           committedOutcome = committed.outcome;
           expect(await sql(`SELECT pg_terminate_backend(${ownerPid})`)).toBe("t");
+          // The session's FATAL is on its socket once its backend has exited: the operation then
+          // reads it before it ends. pg_terminate_backend returns when it has signalled, not then.
+          await expect
+            .poll(() => sql(`SELECT count(*) FROM pg_stat_activity WHERE pid=${ownerPid}`))
+            .toBe("0");
           return committed;
         }),
       ).rejects.toMatchObject({ code: "57P01" });
