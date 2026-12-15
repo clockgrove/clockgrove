@@ -152,7 +152,7 @@ import { PostgreSqlFlashbackReader } from "./flashback.js";
 import { PostgreSqlFlashbackMarksReader } from "./flashback-marks.js";
 import { recordSourceGraphRefusal, runSourceGraphExtraction } from "./graph-extraction.js";
 import { PostgreSqlGraphInspector } from "./graph-inspector.js";
-import { hostedMcpNetwork, mcpStrictlyPublic } from "./hosted-mcp.js";
+import { createHostedMcpNetwork, isHostedMcpNetwork } from "./hosted-mcp.js";
 import {
   HyperdrivePostgreSqlClient,
   withHyperdrivePostgreSqlClient,
@@ -1858,15 +1858,23 @@ export function composeResearchInternalRead(
   };
 }
 
+function mcpStrictlyPublic(): boolean {
+  const platform = globalThis as typeof globalThis & {
+    Cloudflare?: { compatibilityFlags?: { global_fetch_strictly_public?: boolean } };
+  };
+  return platform.Cloudflare?.compatibilityFlags?.global_fetch_strictly_public === true;
+}
+
+const hostedNetwork = createHostedMcpNetwork(mcpStrictlyPublic);
+
 function hostedMcp(env: RuntimeEnvironment) {
-  const network = hostedMcpNetwork(env.PROVIDER_ENVIRONMENT);
   const secretDatabaseUrl = env.MCP_SECRETS_DATABASE_URL;
   const executor = env.RESEARCH_EXECUTOR_DATABASE_URL;
   const runtime = env.HYPERDRIVE?.connectionString;
   const artifacts = env.ARTIFACT_KEYRING;
   const key = env.MCP_CREDENTIAL_KEY;
   if (
-    !network ||
+    !isHostedMcpNetwork(env.PROVIDER_ENVIRONMENT, hostedNetwork) ||
     env.RUNTIME_ORIGIN !== "https://staging.clockgrove.dev" ||
     !env.MCP_OPERATOR_DO ||
     !runtime ||
@@ -1899,7 +1907,7 @@ function hostedMcp(env: RuntimeEnvironment) {
     return undefined;
   }
   const researchConfiguration: NonNullable<RuntimeComposition["researchConfiguration"]> = {
-    network,
+    network: hostedNetwork,
     withClient: (operation) => withHyperdrivePostgreSqlClient(executor, operation),
     withRuntimeClient: (operation) => withHyperdrivePostgreSqlClient(runtime, operation),
     artifacts: (client) => researchArtifactStore(client, WebCryptoKeyring.fromJson(artifacts)),
@@ -1915,7 +1923,7 @@ function hostedMcp(env: RuntimeEnvironment) {
         ["encrypt", "decrypt"],
       );
       return {
-        network,
+        network: hostedNetwork,
         secretDatabaseUrl,
         credentialKeyring: { activeVersion: "v1", keys: new Map([["v1", credential]]) },
         // Match the fixture world's retained session budget in local/world-entry.ts.

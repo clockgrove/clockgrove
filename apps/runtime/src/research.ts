@@ -56,7 +56,7 @@ import {
 import { now, nowDate } from "./clock.js";
 import type { ApprovalCallBinding } from "./effect-controls.js";
 import { externalEffectsConsumer } from "./external-effects.js";
-import { hostedMcpNetwork } from "./hosted-mcp.js";
+import { isHostedMcpNetwork } from "./hosted-mcp.js";
 import { readPreviewWeather } from "./preview-captured-weather.js";
 
 /** Use the same scoped client for artifact metadata and its optional admission callback. */
@@ -189,8 +189,7 @@ export function composeResearch(configuration: ResearchConfiguration) {
   if (
     configuration.environment !== "local" &&
     (!configuration.withRuntimeClient ||
-      !configuration.network ||
-      configuration.network !== hostedMcpNetwork(configuration.environment))
+      !isHostedMcpNetwork(configuration.environment, configuration.network))
   )
     throw new Error("Research hosted configuration required");
   const policy: ResearchPolicy = configuration.policy ?? {

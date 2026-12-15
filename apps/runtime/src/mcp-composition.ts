@@ -1,6 +1,6 @@
 import type { McpNetworkPort, McpOAuthClient } from "@clockgrove/application";
 import type { McpSecretPostgreSqlClient } from "@clockgrove/persistence";
-import { hostedMcpNetwork } from "./hosted-mcp.js";
+import { isHostedMcpNetwork } from "./hosted-mcp.js";
 import {
   type McpRuntimeConfiguration,
   McpRuntimeOperator,
@@ -28,8 +28,7 @@ export interface McpCompositionConfiguration {
 export function composeMcpOperator(configuration: McpCompositionConfiguration): McpRuntimeOperator {
   if (
     configuration.environment !== "local" &&
-    (!configuration.network ||
-      configuration.network !== hostedMcpNetwork(configuration.environment))
+    !isHostedMcpNetwork(configuration.environment, configuration.network)
   )
     throw new Error("MCP hosted configuration required");
   if (
