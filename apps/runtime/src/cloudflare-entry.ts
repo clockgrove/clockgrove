@@ -152,6 +152,7 @@ import { PostgreSqlFlashbackReader } from "./flashback.js";
 import { PostgreSqlFlashbackMarksReader } from "./flashback-marks.js";
 import { recordSourceGraphRefusal, runSourceGraphExtraction } from "./graph-extraction.js";
 import { PostgreSqlGraphInspector } from "./graph-inspector.js";
+import { hostedMcpNetwork, mcpStrictlyPublic } from "./hosted-mcp.js";
 import {
   HyperdrivePostgreSqlClient,
   withHyperdrivePostgreSqlClient,
@@ -208,6 +209,7 @@ import {
   composeResearch,
   type ResearchConfiguration,
   type ResearchResumeTarget,
+  researchArtifactStore,
   worldApprover,
 } from "./research.js";
 import { PostgreSqlResidentHistoryReader } from "./resident-history.js";
@@ -1490,6 +1492,9 @@ export interface RuntimeEnvironment {
   readonly RUNTIME_SIGNING_SECRET?: string;
   /** Keys each usage webhook's signing secret (0083); absent, webhooks cannot be registered or delivered. */
   readonly USAGE_WEBHOOK_SECRET?: string;
+  readonly MCP_SECRETS_DATABASE_URL?: string;
+  readonly RESEARCH_EXECUTOR_DATABASE_URL?: string;
+  readonly MCP_CREDENTIAL_KEY?: string;
   readonly MANAGEMENT_DATABASE_URL?: string;
   readonly WORLD_AUTHORIZATION_DATABASE_URL?: string;
   /** The runtime's own exact origin; the world MCP resource is `${RUNTIME_ORIGIN}/mcp`. */
@@ -1555,7 +1560,7 @@ export interface RuntimeEnvironment {
         >
       >
   >;
-  /** Local-only retained credential owner; never exposed as a public route. */
+  /** Retained credential owner; never exposed as a public route. */
   readonly MCP_OPERATOR_DO?: DurableObjectNamespace<
     Pick<McpOperatorDO, "execute" | "read" | "close">
   >;
@@ -1669,7 +1674,7 @@ export interface RuntimeComposition {
     "environment" | "publish" | "wake" | "adapter" | "internalRead"
   >;
 
-  /** Trusted local composition; hosted activation remains guarded pending issue 3. */
+  /** Only local composition may inject an operator. */
   readonly mcp?: import("./mcp.js").McpRuntimePort | undefined;
   readonly mcpConfiguration?: Omit<
     import("./mcp-composition.js").McpCompositionConfiguration,
@@ -1723,8 +1728,10 @@ export function runtimeLogger(env: RuntimeEnvironment): RuntimeLogger {
 
 export function composeRuntime(env: RuntimeEnvironment): RuntimeComposition {
   const supplied = suppliedComposition(env);
+  const hosted = hostedMcp(env);
   const injected = {
     ...supplied,
+    ...(hosted && { researchConfiguration: hosted.researchConfiguration }),
     logger: composedLogger(supplied, env),
     authentication: {
       ...supplied.authentication,
@@ -1743,8 +1750,8 @@ export function composeRuntime(env: RuntimeEnvironment): RuntimeComposition {
         : undefined,
   };
   const connectionString = env.HYPERDRIVE?.connectionString;
-  const mcp = composeGuardedMcpOperator(env, injected);
-  const research = composeGuardedResearch(env, injected);
+  const mcp = composeGuardedMcpOperator(env, injected, hosted);
+  const research = composeGuardedResearch(env, injected, hosted);
   const consumers = research
     ? { ...injected.consumers, externalEffects: research.consumer }
     : injected.consumers;
@@ -1851,19 +1858,83 @@ export function composeResearchInternalRead(
   };
 }
 
-function mcpStrictlyPublic(): boolean {
-  const platform = globalThis as typeof globalThis & {
-    Cloudflare?: { compatibilityFlags?: { global_fetch_strictly_public?: boolean } };
+function hostedMcp(env: RuntimeEnvironment) {
+  const network = hostedMcpNetwork(env.PROVIDER_ENVIRONMENT);
+  const secretDatabaseUrl = env.MCP_SECRETS_DATABASE_URL;
+  const executor = env.RESEARCH_EXECUTOR_DATABASE_URL;
+  const runtime = env.HYPERDRIVE?.connectionString;
+  const artifacts = env.ARTIFACT_KEYRING;
+  const key = env.MCP_CREDENTIAL_KEY;
+  if (
+    !network ||
+    env.RUNTIME_ORIGIN !== "https://staging.clockgrove.dev" ||
+    !env.MCP_OPERATOR_DO ||
+    !runtime ||
+    !secretDatabaseUrl ||
+    !executor ||
+    !artifacts ||
+    !key ||
+    !/^[A-Za-z0-9_-]{43}$/u.test(key)
+  )
+    return undefined;
+  try {
+    const authority = new URL(env.MANAGEMENT_DATABASE_URL ?? "");
+    for (const [connection, role] of [
+      [secretDatabaseUrl, "clockgrove_mcp_secrets"],
+      [executor, "clockgrove_research_executor"],
+    ] as const) {
+      assertReaderConnection(connection, role);
+      const direct = new URL(connection);
+      if (
+        connection === runtime ||
+        !direct.password ||
+        direct.host !== authority.host ||
+        direct.pathname !== authority.pathname ||
+        direct.searchParams.has("host") ||
+        direct.searchParams.get("sslmode") !== "verify-full"
+      )
+        return undefined;
+    }
+  } catch {
+    return undefined;
+  }
+  const researchConfiguration: NonNullable<RuntimeComposition["researchConfiguration"]> = {
+    network,
+    withClient: (operation) => withHyperdrivePostgreSqlClient(executor, operation),
+    withRuntimeClient: (operation) => withHyperdrivePostgreSqlClient(runtime, operation),
+    artifacts: (client) => researchArtifactStore(client, WebCryptoKeyring.fromJson(artifacts)),
   };
-  return platform.Cloudflare?.compatibilityFlags?.global_fetch_strictly_public === true;
+  return {
+    researchConfiguration,
+    async operator(): Promise<NonNullable<RuntimeComposition["mcpConfiguration"]>> {
+      const credential = await crypto.subtle.importKey(
+        "raw",
+        Buffer.from(key, "base64url"),
+        "AES-GCM",
+        false,
+        ["encrypt", "decrypt"],
+      );
+      return {
+        network,
+        secretDatabaseUrl,
+        credentialKeyring: { activeVersion: "v1", keys: new Map([["v1", credential]]) },
+        // Match the fixture world's retained session budget in local/world-entry.ts.
+        maxInstallations: 8,
+        oauthClient: () => {
+          throw new Error("No hosted OAuth client registered");
+        },
+      };
+    },
+  };
 }
 
 function composeGuardedResearch(
   env: RuntimeEnvironment,
   supplied: Pick<RuntimeComposition, "research" | "researchConfiguration" | "authentication">,
+  hosted: ReturnType<typeof hostedMcp>,
 ): ReturnType<typeof composeResearch> | undefined {
-  if (env.PROVIDER_ENVIRONMENT !== "local") return undefined;
-  if (supplied.research) return supplied.research;
+  if (!hosted && env.PROVIDER_ENVIRONMENT !== "local") return undefined;
+  if (!hosted && supplied.research) return supplied.research;
   const configuration = supplied.researchConfiguration;
   if (!configuration) return undefined;
   const execute = async (request: AdmittedMcpExecution, intent: EffectIntentMetadata) => {
@@ -1875,7 +1946,7 @@ function composeGuardedResearch(
   };
   return composeResearch({
     ...configuration,
-    environment: "local",
+    environment: env.PROVIDER_ENVIRONMENT ?? "",
     publish: (message) => env.EXTERNAL_EFFECTS_QUEUE.send(message),
     wake: async (target) => {
       const route = await runtimeRouteName(
@@ -1900,10 +1971,13 @@ function composeGuardedResearch(
 function composeGuardedMcpOperator(
   env: RuntimeEnvironment,
   supplied: Pick<RuntimeComposition, "mcp" | "mcpConfiguration">,
+  hosted: ReturnType<typeof hostedMcp>,
 ): import("./mcp.js").McpRuntimePort | undefined {
-  if (env.PROVIDER_ENVIRONMENT !== "local") return undefined;
-  if (supplied.mcp !== undefined) return supplied.mcp;
-  if (supplied.mcpConfiguration === undefined) return undefined;
+  if (!hosted) {
+    if (env.PROVIDER_ENVIRONMENT !== "local") return undefined;
+    if (supplied.mcp !== undefined) return supplied.mcp;
+    if (supplied.mcpConfiguration === undefined) return undefined;
+  }
   const owners = env.MCP_OPERATOR_DO;
   if (owners === undefined) return undefined;
   return {
@@ -1923,7 +1997,17 @@ function composeGuardedMcpOperator(
 
 /** Socket I/O belongs to this object across RPCs, never to a Worker request context. */
 class McpOperatorDO extends DurableObject<RuntimeEnvironment> {
-  private operator: ReturnType<typeof composeOwnedMcpOperator> | undefined;
+  private operator: Promise<ReturnType<typeof composeOwnedMcpOperator>> | undefined;
+
+  private async openOperator() {
+    const env = this.environment;
+    const configuration =
+      env.PROVIDER_ENVIRONMENT === "local"
+        ? suppliedComposition(env).mcpConfiguration
+        : await hostedMcp(env)?.operator();
+    if (!configuration) throw new Error("MCP unavailable");
+    return composeOwnedMcpOperator(env, configuration);
+  }
 
   constructor(
     state: unknown,
@@ -1938,11 +2022,8 @@ class McpOperatorDO extends DurableObject<RuntimeEnvironment> {
     context: TrustedContext,
   ): Promise<{ ok: true; value: unknown } | { ok: false; code: string }> {
     try {
-      if (this.environment.PROVIDER_ENVIRONMENT !== "local") throw new Error("MCP unavailable");
-      const supplied = suppliedComposition(this.environment);
-      if (supplied.mcpConfiguration === undefined) throw new Error("MCP unavailable");
-      this.operator ??= composeOwnedMcpOperator(this.environment, supplied.mcpConfiguration);
-      return { ok: true, value: await this.operator.execute(action, input, context) };
+      const operator = await (this.operator ??= this.openOperator());
+      return { ok: true, value: await operator.execute(action, input, context) };
     } catch (error) {
       // RPC serializes Errors without their class identity. Reconstruct only closed policy codes.
       if (error instanceof PreviewCredentialDenied) return { ok: false, code: error.code };
@@ -1958,10 +2039,12 @@ class McpOperatorDO extends DurableObject<RuntimeEnvironment> {
     | { ok: false; code: string; disposition: "not_sent" | "uncertain" | "result_refused" }
   > {
     try {
-      if (this.environment.PROVIDER_ENVIRONMENT !== "local") throw new Error();
-      const supplied = suppliedComposition(this.environment);
-      if (!supplied.researchConfiguration || !supplied.mcpConfiguration) throw new Error();
-      const installationId = await supplied.researchConfiguration.withClient(async (client) => {
+      const configuration =
+        this.environment.PROVIDER_ENVIRONMENT === "local"
+          ? suppliedComposition(this.environment).researchConfiguration
+          : hostedMcp(this.environment)?.researchConfiguration;
+      if (!configuration) throw new Error();
+      const installationId = await configuration.withClient(async (client) => {
         const admitted = request.admittedReadOnly
           ? await new PostgreSqlMcpReadAdmission(client).admit(intent, request.arguments)
           : await new PostgreSqlMcpWriteAdmission(client)
@@ -1982,15 +2065,15 @@ class McpOperatorDO extends DurableObject<RuntimeEnvironment> {
         return id ? { installationId: id, request: admitted } : null;
       });
       if (!installationId) throw new Error();
-      this.operator ??= composeOwnedMcpOperator(this.environment, supplied.mcpConfiguration);
+      const operator = await (this.operator ??= this.openOperator());
       return {
         ok: true,
         value: installationId.request.admittedReadOnly
-          ? await this.operator.executeRead(
+          ? await operator.executeRead(
               { ...intent, installationId: installationId.installationId },
               installationId.request,
             )
-          : await this.operator.executeWrite(
+          : await operator.executeWrite(
               { ...intent, installationId: installationId.installationId },
               installationId.request,
             ),
@@ -2005,7 +2088,7 @@ class McpOperatorDO extends DurableObject<RuntimeEnvironment> {
   }
 
   async close(): Promise<void> {
-    await this.operator?.close();
+    await (await this.operator)?.close();
   }
 }
 
@@ -2454,7 +2537,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
   const worker = new RuntimeWorker(
     new TrustedRuntimeRequestAuthenticator(dependencies.authentication),
     {
-      mcp: env.PROVIDER_ENVIRONMENT === "local" ? dependencies.mcp : undefined,
+      mcp: dependencies.mcp,
       mcpStrictlyPublic,
       identityLinking: dependencies.identityLinking,
       connectionTickets: { secret: env.RUNTIME_SIGNING_SECRET ?? "" },

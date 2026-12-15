@@ -11,7 +11,8 @@ function configure(env: Environment) {
   return (ready ??= crypto.subtle
     .importKey("raw", new Uint8Array(32).fill(4), "AES-GCM", false, ["encrypt", "decrypt"])
     .then((key) => {
-      const supplied = composeRuntime(env);
+      // The disposable database speaks plaintext. Compose only its identity readers as local.
+      const supplied = composeRuntime({ ...env, PROVIDER_ENVIRONMENT: "local" });
       injectRuntimeComposition(() => ({
         ...supplied,
         mcpConfiguration: {
@@ -44,6 +45,13 @@ export class McpOperatorDO extends Owner {
 export default {
   async fetch(request: Request, env: Environment): Promise<Response> {
     await configure(env);
+    if (new URL(request.url).pathname === "/research") {
+      const runtime = composeRuntime(env);
+      return Response.json({
+        active:
+          !!runtime.research && runtime.consumers.externalEffects === runtime.research.consumer,
+      });
+    }
     if (new URL(request.url).pathname === "/close") {
       await env.MCP_OPERATOR_DO!.get(env.MCP_OPERATOR_DO!.idFromName("local-mcp-operator")).close();
       return Response.json({ ok: true });

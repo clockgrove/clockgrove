@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
@@ -18,6 +19,7 @@ import {
   withDisposableDatabase,
   // @ts-expect-error -- repository-local helper.
 } from "../../../scripts/database/lib.mjs";
+import { mintTestOwnerToken } from "../local/hosted-fixture.js";
 import { createTestIssuer } from "../local/test-issuer.js";
 import { composeMcpOperator } from "../src/mcp-composition.js";
 import type { DatabaseFixture } from "./world-fixture.js";
@@ -160,7 +162,7 @@ it("authenticates HTTP MCP install, OAuth callback, review, bind, refresh and re
             maxInstallations: 1,
             changed: async () => undefined,
           }),
-        ).toThrow("MCP hosted activation pending issue 3");
+        ).toThrow("MCP hosted configuration required");
         const issuer = await createTestIssuer();
         const ownerToken = await issuer.mint("owner", { expiresIn: 3600 });
         await sql(`INSERT INTO clockgrove_management.principals VALUES ('principal-j-a',NULL);
@@ -181,7 +183,26 @@ it("authenticates HTTP MCP install, OAuth callback, review, bind, refresh and re
               logs.push(message);
             }
           }
-          const options = (compatibilityFlags: string[]) =>
+          const keys = JSON.stringify({ [issuer.issuer]: randomBytes(32).toString("base64url") });
+          const stagingToken = (await mintTestOwnerToken(issuer, "owner", keys, 3600)).token;
+          const staging = {
+            PROVIDER_ENVIRONMENT: "staging",
+            RUNTIME_ORIGIN: "https://staging.clockgrove.dev",
+            TRUSTED_ISSUERS: JSON.stringify([
+              { kind: "shared-key", issuer: issuer.issuer, audience: issuer.audience },
+            ]),
+            TRUSTED_ISSUER_KEYS: keys,
+            MCP_CREDENTIAL_KEY: randomBytes(32).toString("base64url"),
+            ARTIFACT_KEYRING: JSON.stringify({
+              version: 1,
+              current: "test",
+              keys: { test: randomBytes(32).toString("base64url") },
+            }),
+            MCP_SECRETS_DATABASE_URL: connection("clockgrove_mcp_secrets") + "?sslmode=verify-full",
+            RESEARCH_EXECUTOR_DATABASE_URL:
+              connection("clockgrove_research_executor") + "?sslmode=verify-full",
+          };
+          const options = (compatibilityFlags: string[], bindings: Record<string, string> = {}) =>
             convertV4MiniflareOptions({
               name: "mcp-native",
               modules: true,
@@ -200,6 +221,7 @@ it("authenticates HTTP MCP install, OAuth callback, review, bind, refresh and re
                 TRUSTED_ISSUERS: JSON.stringify([issuer.setting]),
                 SECRET_DATABASE_URL: secret.toString(),
                 FIXTURE_ORIGIN: origin,
+                ...bindings,
               },
             });
           const worker = new Miniflare(options(["nodejs_compat", "global_fetch_strictly_public"]));
@@ -207,14 +229,19 @@ it("authenticates HTTP MCP install, OAuth callback, review, bind, refresh and re
             Number(await sql("SELECT sum(revision) FROM clockgrove.mcp_installations"));
           let command = 0;
           const outputs: unknown[] = [];
-          const post = async (action: string, fields: object = {}, authenticated = true) => {
+          const post = async (
+            action: string,
+            fields: object = {},
+            authenticated = true,
+            token = ownerToken,
+          ) => {
             const response = await worker.dispatchFetch(
               `https://operator.example/v1/runtime/mcp/${action}`,
               {
                 method: "POST",
                 headers: {
                   "content-type": "application/json",
-                  ...(authenticated ? { authorization: `Bearer ${ownerToken}` } : {}),
+                  ...(authenticated ? { authorization: `Bearer ${token}` } : {}),
                 },
                 body: JSON.stringify({
                   tenantId: "tenant-j-a",
@@ -235,6 +262,32 @@ it("authenticates HTTP MCP install, OAuth callback, review, bind, refresh and re
           try {
             expect((await post("list", {}, false)).status).toBe(401);
             expect(await post("list")).toMatchObject({ status: 200, strict: "true" });
+            const research = async () =>
+              (await worker.dispatchFetch("https://operator.example/research")).json();
+            const hostedList = () => post("list", {}, true, stagingToken);
+            const strictFlags = ["nodejs_compat", "global_fetch_strictly_public"];
+            await worker.setOptions(options(["nodejs_compat"], staging));
+            expect(await hostedList()).toEqual({
+              status: 503,
+              body: { error: "mcp_unavailable" },
+              strict: null,
+            });
+            expect(await research()).toEqual({ active: false });
+            await worker.setOptions(
+              options(strictFlags, {
+                ...staging,
+                RESEARCH_EXECUTOR_DATABASE_URL: staging.MCP_SECRETS_DATABASE_URL,
+              }),
+            );
+            expect((await hostedList()).status).toBe(503);
+            expect(await research()).toEqual({ active: false });
+            await worker.setOptions(options(strictFlags, staging));
+            expect(await hostedList()).toEqual({
+              status: 200,
+              body: { installations: [] },
+              strict: "true",
+            });
+            expect(await research()).toEqual({ active: true });
             await worker.setOptions(options(["nodejs_compat"]));
             expect(
               (

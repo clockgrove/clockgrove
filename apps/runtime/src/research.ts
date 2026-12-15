@@ -56,6 +56,7 @@ import {
 import { now, nowDate } from "./clock.js";
 import type { ApprovalCallBinding } from "./effect-controls.js";
 import { externalEffectsConsumer } from "./external-effects.js";
+import { hostedMcpNetwork } from "./hosted-mcp.js";
 import { readPreviewWeather } from "./preview-captured-weather.js";
 
 /** Use the same scoped client for artifact metadata and its optional admission callback. */
@@ -185,8 +186,13 @@ const ATTEMPT_RECONCILIATION_MS = 60_000;
 const ATTEMPT_HEARTBEAT_MS = 15_000;
 
 export function composeResearch(configuration: ResearchConfiguration) {
-  if (configuration.environment !== "local")
-    throw new Error("Research hosted activation pending issue 3");
+  if (
+    configuration.environment !== "local" &&
+    (!configuration.withRuntimeClient ||
+      !configuration.network ||
+      configuration.network !== hostedMcpNetwork(configuration.environment))
+  )
+    throw new Error("Research hosted configuration required");
   const policy: ResearchPolicy = configuration.policy ?? {
     maxCalls: MCP_READ_TURN_DEFAULTS.maxCalls,
     maxModelSteps: MCP_READ_TURN_DEFAULTS.maxModelSteps,
