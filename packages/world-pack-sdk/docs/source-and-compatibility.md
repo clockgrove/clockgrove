@@ -63,6 +63,7 @@ At most one of each: a second is `DUPLICATE_POLICY` (clock aside); an unknown ty
 | `clockgrove.world-behavior-policy` | [collections](collections.md) |
 | `clockgrove.actor-command-policy` | [collections](collections.md) |
 | `clockgrove.crisis-referral-policy` | `version`, `text`, `resource`, `steering`: the operator's wording |
+| `clockgrove.ai-disclosure-policy` | optional, exact `{ type, version, text, minorsWarning }`: the operator's AI disclosure and minors warning wording; `version` at most 256 bytes, the policy at most 8 KiB |
 | `clockgrove.perception-policy` | see below |
 | `clockgrove.ecology-envelope-policy` | [Ecology envelopes](ecology-envelopes.md) |
 | `clockgrove.belief-policy` | see below; absent means the engine default, learning on ([kernel beliefs](../../kernel/docs/beliefs.md)) |

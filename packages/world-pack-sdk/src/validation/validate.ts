@@ -34,6 +34,7 @@ import {
   type ActorDefinitionDocument,
   type ActorLifecycleSeed,
   type ActorPlacement,
+  AI_DISCLOSURE_POLICY_TYPE,
   type AssetEntry,
   BEHAVIOR_POLICY_TYPE,
   BELIEF_POLICY_TYPE,
@@ -291,6 +292,27 @@ function checkCrisisReferralPolicy(value: unknown, loc: string): void {
 }
 const CRISIS_REFERRAL_MAX_VERSION_BYTES = 256;
 const CRISIS_REFERRAL_MAX_ITEM_BYTES = 8192;
+
+/** Validation only, like the crisis referral policy: build hashes do not change. */
+function checkAiDisclosurePolicy(value: unknown, loc: string): void {
+  const record = exact(
+    value,
+    ["type", "version", "text", "minorsWarning"],
+    [],
+    loc,
+    "INVALID_POLICY",
+  );
+  const bytes = (value: string) => new TextEncoder().encode(value).length;
+  for (const field of ["version", "text", "minorsWarning"]) {
+    text(record[field], `${loc}.${field}`, "INVALID_POLICY");
+    if ((record[field] as string).includes("\0") || /\p{Cs}/u.test(record[field] as string))
+      fail("INVALID_POLICY", `${loc}.${field}`, "jsonb holds no NUL or unpaired surrogate");
+  }
+  if (bytes(record.version as string) > CRISIS_REFERRAL_MAX_VERSION_BYTES)
+    fail("INVALID_POLICY", `${loc}.version`, "at most 256 bytes");
+  if (bytes(JSON.stringify(record)) > CRISIS_REFERRAL_MAX_ITEM_BYTES)
+    fail("INVALID_POLICY", loc, "the AI disclosure policy exceeds 8 KiB");
+}
 
 const PERCEPTION_MODALITIES = [
   "sight",
@@ -764,6 +786,7 @@ export async function validateWorldPackSource(
   const behaviors: WorldBehaviorPolicy[] = [];
   let actorCommandPolicySeen = false;
   let crisisReferralPolicySeen = false;
+  let aiDisclosurePolicySeen = false;
   let perceptionPolicySeen = false;
   let beliefPolicySeen = false;
   let relationshipPolicySeen = false;
@@ -811,6 +834,13 @@ export async function validateWorldPackSource(
         fail("DUPLICATE_POLICY", policy.loc, "at most one crisis referral policy");
       crisisReferralPolicySeen = true;
       checkCrisisReferralPolicy(decoded, policy.loc);
+      return;
+    }
+    if (isRecord(decoded) && decoded.type === AI_DISCLOSURE_POLICY_TYPE) {
+      if (aiDisclosurePolicySeen)
+        fail("DUPLICATE_POLICY", policy.loc, "at most one AI disclosure policy");
+      aiDisclosurePolicySeen = true;
+      checkAiDisclosurePolicy(decoded, policy.loc);
       return;
     }
     if (isRecord(decoded) && decoded.type === PERCEPTION_POLICY_TYPE) {
@@ -950,7 +980,7 @@ export async function validateWorldPackSource(
       fail(
         "UNSUPPORTED_POLICY",
         policy.loc,
-        `only ${CLOCK_POLICY_TYPE}, ${MATERIALITY_POLICY_TYPE}, ${BEHAVIOR_POLICY_TYPE}, ${ACTOR_COMMAND_POLICY_TYPE}, ${CRISIS_REFERRAL_POLICY_TYPE}, ${PERCEPTION_POLICY_TYPE}, ${BELIEF_POLICY_TYPE}, ${RELATIONSHIP_POLICY_TYPE}, ${CONSOLIDATION_POLICY_TYPE}, ${DISCLOSURE_POLICY_TYPE}, ${SUCCESSOR_POLICY_TYPE}, ${STRUCTURAL_RELATIONSHIPS_TYPE}, ${EXTERNAL_OBSERVATION_POLICY_TYPE}, ${ECOLOGY_ENVELOPE_POLICY_TYPE} and clockgrove.death-policy policies are supported`,
+        `only ${CLOCK_POLICY_TYPE}, ${MATERIALITY_POLICY_TYPE}, ${BEHAVIOR_POLICY_TYPE}, ${ACTOR_COMMAND_POLICY_TYPE}, ${CRISIS_REFERRAL_POLICY_TYPE}, ${AI_DISCLOSURE_POLICY_TYPE}, ${PERCEPTION_POLICY_TYPE}, ${BELIEF_POLICY_TYPE}, ${RELATIONSHIP_POLICY_TYPE}, ${CONSOLIDATION_POLICY_TYPE}, ${DISCLOSURE_POLICY_TYPE}, ${SUCCESSOR_POLICY_TYPE}, ${STRUCTURAL_RELATIONSHIPS_TYPE}, ${EXTERNAL_OBSERVATION_POLICY_TYPE}, ${ECOLOGY_ENVELOPE_POLICY_TYPE} and clockgrove.death-policy policies are supported`,
       );
     if (clocks.length > 0) fail("DUPLICATE_CLOCK_POLICY", policy.loc, "exactly one clock policy");
     clocks.push(parseClockPolicy(decoded, policy.loc));
