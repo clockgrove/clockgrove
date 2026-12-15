@@ -42,6 +42,7 @@ import {
   type RuntimeAuthorizationContext,
   type RuntimeAuthorizationDenial,
   type RuntimeFailureClass,
+  type RuntimeFailureSite,
   type RuntimeLogger,
   type RuntimeLogIds,
   type RuntimeMetrics,
@@ -1933,14 +1934,23 @@ export function ownerLogIds(
   };
 }
 
-/** RPC transports copy standard Error fields but not application exception types or their fences. */
+/**
+ * RPC transports copy standard Error fields but not application exception types or their fences.
+ * `operation` names each step as it starts (`at`); a server failure's record carries the last one.
+ */
 export async function worldCommandRpc<T>(
   logger: RuntimeLogger,
   ids: RuntimeLogIds,
-  operation: () => Promise<T>,
+  operation: (at: (site: RuntimeFailureSite) => void) => Promise<T>,
 ): Promise<WorldCommandRpcReply<T>> {
+  let site: RuntimeFailureSite | undefined;
   try {
-    return { ok: true, value: await operation() };
+    return {
+      ok: true,
+      value: await operation((step) => {
+        site = step;
+      }),
+    };
   } catch (error) {
     if (error instanceof JournalRevisionConflictError)
       return {
@@ -1997,7 +2007,9 @@ export async function worldCommandRpc<T>(
     // Anything else is a server failure. Its cause is logged here and stays inside the owner.
     const failureClass = runtimeFailureClass(error) ?? "internal";
     if (!(error instanceof WorldOwnerFailedError))
-      logger.log(runtimeLogRecord("error", "world_owner_failed", { ...ids, failureClass }, error));
+      logger.log(
+        runtimeLogRecord("error", "world_owner_failed", { ...ids, failureClass, site }, error),
+      );
     return { ok: false, failure: { code: "world_command_failed", failureClass } };
   }
 }

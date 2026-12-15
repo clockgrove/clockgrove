@@ -382,8 +382,10 @@ export class WorldDO extends OwnerAdapter {
     proposingActorId?: string,
   ) {
     const ids = ownerLogIds(input.scope, context, input.command.commandId);
-    return worldCommandRpc(this.logger, ids, async () => {
+    return worldCommandRpc(this.logger, ids, async (at) => {
+      at("route_check");
       await this.assertCommandRoute("world", input.scope, context, worldCommandGrant(input));
+      at("placement");
       const canonical = await physicalCommandRoute(
         this.environment,
         context,
@@ -396,6 +398,7 @@ export class WorldDO extends OwnerAdapter {
               (input.command.type === "social.tell" || input.command.type === "social.teach"))),
       );
       const scope = { ...input.scope, spaceId: canonical.spaceId };
+      at("space_owner");
       const route = await runtimeRouteName("space", scope);
       const result = await callWorldOwner(() =>
         this.environment.SPACE_DO.get(
@@ -407,13 +410,16 @@ export class WorldDO extends OwnerAdapter {
   }
   async resumeWorldCommand(scope: RuntimeScope, context: TrustedExecutionContext) {
     const ids = ownerLogIds(scope, context);
-    return worldCommandRpc(this.logger, ids, async () => {
+    return worldCommandRpc(this.logger, ids, async (at) => {
+      at("route_check");
       await this.assertCommandRoute("world", scope, context);
+      at("placement");
       const canonical = await withCommandOwner(
         this.environment.HYPERDRIVE?.connectionString ?? "",
         (owner) => owner.reader.route(worldAuthorization(context), scope),
       );
       const canonicalScope = { ...scope, spaceId: canonical.spaceId };
+      at("space_owner");
       const route = await runtimeRouteName("space", canonicalScope);
       const result = await callWorldOwner(() =>
         this.environment.SPACE_DO.get(

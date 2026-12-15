@@ -691,15 +691,15 @@ fields:
   `serialization_failure` (class 40), `database_unavailable` (classes 08, 53, 57, socket errors),
   `owner_unavailable`, `owner_mailbox`, `integrity`, `internal`, and for Queue work `malformed`,
   `inconsistent`, `transient`. `retryable` (`RUNTIME_FAILURE_RETRYABLE`) is false only for
-  `idempotency_conflict`, `integrity`, `internal`, `malformed` and `inconsistent`.
+  `idempotency_conflict`, `integrity`, `internal`, `malformed` and `inconsistent`. `site`: the
+  throwing `WorldDO` step.
 - **Envelope:** `channel`, `attempt`, `trigger` (`hint` or `cron`), `disposition`.
 - **Verification:** `integrityCheck`.
 - **Adapter call:** `port` (`model`, `tool`, `mcp`), `step`, `runId`, `outcome`.
 - **`error`:** class name, message, stack (redacted, capped), PostgreSQL `sqlState`.
 
-The event set is closed. `schemaVersion` is 8 (`RUNTIME_LOG_SCHEMA_VERSION`) and increases whenever
-an event or field is added, removed or changes meaning. Filter by `correlationId` or `commandId` to
-follow one request.
+The event set is closed. `schemaVersion` is 9 (`RUNTIME_LOG_SCHEMA_VERSION`) and increases with any
+added, removed or changed event or field. Filter by `correlationId` or `commandId` per request.
 
 | `event` | Written by | Fields |
 | --- | --- | --- |
