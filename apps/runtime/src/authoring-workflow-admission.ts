@@ -6,6 +6,7 @@ import {
   type WorldAuthorizationPort,
 } from "@clockgrove/application";
 import {
+  type AuthoringWorkflowRequest,
   type AuthoringWorkflowView,
   ContractDecodeError,
   decodeOpaqueId,
@@ -27,7 +28,11 @@ export async function startAuthoringWorkflow(
   membership: WorldAuthorizationPort,
   input: StartAuthoringWorkflowRequest,
   author: TrustedExecutionContext,
-): Promise<AuthoringWorkflowView> {
+  delivery?: {
+    mode: "start" | "resume";
+    dispatch: (request: AuthoringWorkflowRequest, release: boolean) => Promise<string>;
+  },
+): Promise<AuthoringWorkflowView & { providerStatus?: string }> {
   assertWorldCommandContext(author, input, "runtime:world-author");
   // Workflow revisions persist as PostgreSQL bigint; reserve its full positive range.
   decodeForkRequest({
@@ -68,12 +73,14 @@ export async function startAuthoringWorkflow(
       existing.worldId !== input.worldId ||
       existing.timelineId !== input.timelineId ||
       request.source !== "hand-authored" ||
+      (request.delivery === "durable") !== !!delivery ||
       request.spaceId !== input.spaceId ||
       request.authorPrincipalId !== author.principalId ||
       !equal(request.changeset, changeset)
     )
       throw new AuthorizationRefusedError("workflow request identity conflict");
   } else {
+    if (delivery?.mode === "resume") throw new AuthorizationRefusedError("workflow not admitted");
     try {
       await admitNativeAuthoringWorkflow(
         store,
@@ -84,6 +91,8 @@ export async function startAuthoringWorkflow(
         input,
         changeset,
         BigInt(runtimeNow()),
+        false,
+        !!delivery,
       );
     } catch (error) {
       if (error instanceof TypeError && error.message === "invalid hand-authored changeset")
@@ -97,6 +106,16 @@ export async function startAuthoringWorkflow(
         throw new AuthorizationRefusedError("workflow request identity conflict");
       throw error;
     }
+  }
+  if (delivery) {
+    const { changeset: _, ...envelope } = input;
+    const providerStatus = await delivery.dispatch(
+      envelope,
+      existing?.snapshot.state === "preview_applying",
+    );
+    const { snapshot } = await store.read(authorization, key);
+    const { applicationRunId: _run, ...scope } = envelope;
+    return { ...scope, snapshot, providerStatus };
   }
   const snapshot = await runNativeAuthoringWorkflow(
     { ...key, worldId: input.worldId },

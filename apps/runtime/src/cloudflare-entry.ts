@@ -122,6 +122,10 @@ import {
 } from "./actor-model.js";
 import { readAuthoringWorkflow } from "./authoring-observation.js";
 import { startAuthoringWorkflow } from "./authoring-workflow-admission.js";
+import {
+  type AuthoringWorkflowBinding,
+  dispatchAuthoringWorkflow,
+} from "./authoring-workflow-delivery.js";
 import { type BeliefCheckRoute, recordBeliefChecks } from "./belief-check-shadow.js";
 import {
   type CanonicalRuntimeStateSource,
@@ -1540,7 +1544,7 @@ export interface RuntimeEnvironment {
   readonly WORLD_PACK_UPGRADE_WORKFLOW: WorkflowBinding;
   readonly INGESTION_WORKFLOW: IngestionWorkflowBinding;
   readonly CONSOLIDATION_WORKFLOW?: ConsolidationWorkflowBinding;
-  readonly AUTHORING_WORKFLOW: WorkflowBinding;
+  readonly AUTHORING_WORKFLOW: AuthoringWorkflowBinding | WorkflowBinding;
   readonly AGENT_JOB_WORKFLOW: WorkflowBinding;
   readonly TRANSFER_RECOVERY_WORKFLOW: WorkflowBinding;
   readonly WORLD_REACTIONS_QUEUE_NAME: string;
@@ -2450,7 +2454,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
             authorize,
           ),
         ),
-      startAuthoringWorkflow: (input, context) =>
+      startAuthoringWorkflow: (input, context, mode) =>
         withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (storeClient) =>
           withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (effectsClient) =>
             startAuthoringWorkflow(
@@ -2459,6 +2463,13 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
               composeRuntime(env).authentication.world,
               input,
               context,
+              mode
+                ? {
+                    mode,
+                    dispatch: (request, release) =>
+                      dispatchAuthoringWorkflow(env.AUTHORING_WORKFLOW, request, mode, release),
+                  }
+                : undefined,
             ),
           ),
         ),

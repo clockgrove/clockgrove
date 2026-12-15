@@ -134,7 +134,7 @@ export class AuthoringWorkflow {
     return resumeAuthoringPrelude(...args);
   }
 }
-/** Provider integration placeholder; local authoring execution is AuthoringWorkflow.run. */
+/** Stable shell identity retained for deployment compatibility checks. */
 export class AuthoringWorkflowProviderShell extends WorkflowShell {
   protected override readonly workflowName = "AuthoringWorkflow";
 }

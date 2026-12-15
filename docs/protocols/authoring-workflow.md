@@ -3,8 +3,7 @@
 `packages/application/src/authoring-workflow.ts` defines the provider-neutral transition
 reducer. The reducer is composed with PostgreSQL storage and the local runtime native effect owner
 in `apps/runtime/src/authoring-workflow-effects.ts`. The local driver advances runnable steps
-until a durable human wait or terminal result. Hosted workflow delivery and compatibility
-remain qualification work under #737.
+until a durable human wait or terminal result. Hosted previews use the same native owner.
 
 A requested value starts at revision zero. Each accepted event returns a new immutable snapshot
 and one transition record containing source, destination, revision, supplied wall time, effective
@@ -151,6 +150,17 @@ caller-selected stop state. Retry with the same scope, author, run ID and change
 bytes returns the retained preview. Reusing a run with another author, scope or
 changeset is refused. The existing workflow read remains read-only; native review
 and promotion behavior is unchanged.
+
+For a durable preview, send `x-clockgrove-authoring: start` on the same authenticated
+request. The provider forks once and waits up to seven days at `preview_applying`
+(revision 4). This pins the branch before a deployment can advance live heads.
+The same author sends identical input with `x-clockgrove-authoring: resume` to
+release the branch application. Resume never creates an instance. The delivery
+mode is part of the stored request, so a synchronous retry cannot bypass the wait.
+Both calls return the current snapshot and `x-clockgrove-authoring-status` from
+the provider. Retry start until the branch exists and the provider reports
+`waiting` or `running`. Retry resume until `complete` and `preview_ready`
+(revision 5). A timeout leaves the fork unapplied and grants no promotion authority.
 
 As with existing branch authoring, the cut needs a resumable physical snapshot.
 A newly seeded scripted showcase records its physical head on the first normal
