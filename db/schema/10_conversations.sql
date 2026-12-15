@@ -1666,6 +1666,8 @@ CREATE TABLE clockgrove.moderation_cases (
     source text NOT NULL,
     evidence jsonb NOT NULL,
     opened_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
+    -- Set when a child sexual exploitation suspension marks the case for the operator's legal report.
+    legal_report_at timestamp with time zone,
     CONSTRAINT moderation_cases_pkey PRIMARY KEY (tenant_id, case_id),
     CONSTRAINT moderation_cases_kind_check CHECK ((kind = ANY (ARRAY['child_sexual_exploitation'::text, 'real_world_threat'::text, 'self_harm_intent'::text, 'injection_probing'::text, 'provider_block'::text]))),
     CONSTRAINT moderation_cases_state_check CHECK ((state = ANY (ARRAY['open'::text, 'closed'::text]))),
@@ -2160,3 +2162,191 @@ END $_$;
 
 REVOKE ALL ON FUNCTION clockgrove.label_moderation_case(text,text,text,boolean) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.label_moderation_case(text,text,text,boolean) TO clockgrove_runtime;
+
+-- Issue 270 Part 4: sanctions. The operator role of a world is its owner: a member in force
+-- admitting operator evidence, never a system principal or an actor. A `runtime:moderation-review`
+-- holder reviews cases but never sanctions. Only an affirmative answer is TRUE, never NULL.
+CREATE FUNCTION clockgrove.runtime_moderation_operator(t text, w text) RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+  SELECT clockgrove.runtime_can_access(t,'operator_evidence') IS TRUE AND EXISTS (
+    SELECT 1 FROM clockgrove.world_memberships m
+     WHERE m.tenant_id=t AND m.world_id=w AND m.principal_id=clockgrove.runtime_principal_id()
+       AND m.principal_id NOT LIKE 'system:%' AND NOT ('actor'=ANY(m.roles)) AND 'owner'=ANY(m.roles)
+       AND clockgrove.membership_in_force(m)
+       AND m.privacy_ceiling->'allowedCategories' ? 'operator_evidence')
+$$;
+
+REVOKE ALL ON FUNCTION clockgrove.runtime_moderation_operator(text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.runtime_moderation_operator(text,text) TO clockgrove_runtime;
+
+-- Every sanction a person decided and every reversal, appended once and never changed. A sanction
+-- rests on a case; only a reversal names none.
+CREATE TABLE clockgrove.principal_sanction_journal (
+    tenant_id text NOT NULL,
+    world_id text NOT NULL,
+    entry_id text DEFAULT ('sanction_'||replace(gen_random_uuid()::text,'-','')) NOT NULL,
+    principal_id text NOT NULL,
+    status text NOT NULL,
+    previous_status text NOT NULL,
+    reason_code text NOT NULL,
+    case_id text,
+    statement text NOT NULL,
+    decided_by text NOT NULL,
+    decided_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    CONSTRAINT principal_sanction_journal_pkey PRIMARY KEY (tenant_id, entry_id),
+    CONSTRAINT principal_sanction_journal_status_check CHECK ((status = ANY (ARRAY['rate_limited'::text, 'warned'::text, 'suspended'::text, 'none'::text]))),
+    CONSTRAINT principal_sanction_journal_previous_check CHECK ((previous_status = ANY (ARRAY['rate_limited'::text, 'warned'::text, 'suspended'::text, 'none'::text]))),
+    CONSTRAINT principal_sanction_journal_reason_check CHECK ((reason_code = ANY (ARRAY['injection_probing'::text, 'real_world_threat'::text, 'illegal_content'::text, 'child_sexual_exploitation'::text, 'reversed'::text]))),
+    CONSTRAINT principal_sanction_journal_case_check CHECK (((reason_code = 'reversed'::text) = (case_id IS NULL)) AND ((reason_code = 'reversed'::text) = (status = 'none'::text))),
+    CONSTRAINT principal_sanction_journal_statement_check CHECK (((char_length(statement) >= 1) AND (char_length(statement) <= 2000))),
+    CONSTRAINT principal_sanction_journal_case_fkey FOREIGN KEY (tenant_id, case_id) REFERENCES clockgrove.moderation_cases(tenant_id, case_id)
+);
+
+ALTER TABLE ONLY clockgrove.principal_sanction_journal FORCE ROW LEVEL SECURITY;
+ALTER TABLE clockgrove.principal_sanction_journal ENABLE ROW LEVEL SECURITY;
+CREATE INDEX principal_sanction_journal_principal ON clockgrove.principal_sanction_journal USING btree (tenant_id, world_id, principal_id, decided_at);
+
+CREATE FUNCTION clockgrove.principal_sanction_journal_append_only() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+BEGIN
+  RAISE EXCEPTION 'principal sanction journal is append-only';
+END $$;
+
+REVOKE ALL ON FUNCTION clockgrove.principal_sanction_journal_append_only() FROM PUBLIC;
+CREATE TRIGGER principal_sanction_journal_append_only BEFORE UPDATE OR DELETE ON clockgrove.principal_sanction_journal FOR EACH ROW EXECUTE FUNCTION clockgrove.principal_sanction_journal_append_only();
+CREATE TRIGGER principal_sanction_journal_no_truncate BEFORE TRUNCATE ON clockgrove.principal_sanction_journal FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.principal_sanction_journal_append_only();
+
+-- A principal's sanction in force in one world, set by its journal entry. No row is no sanction.
+CREATE TABLE clockgrove.principal_sanctions (
+    tenant_id text NOT NULL,
+    world_id text NOT NULL,
+    principal_id text NOT NULL,
+    status text NOT NULL,
+    entry_id text NOT NULL,
+    changed_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
+    -- The warned principal's first turn after the warning is refused once, then this is set.
+    warning_delivered_at timestamp with time zone,
+    CONSTRAINT principal_sanctions_pkey PRIMARY KEY (tenant_id, world_id, principal_id),
+    CONSTRAINT principal_sanctions_status_check CHECK ((status = ANY (ARRAY['rate_limited'::text, 'warned'::text, 'suspended'::text]))),
+    CONSTRAINT principal_sanctions_entry_fkey FOREIGN KEY (tenant_id, entry_id) REFERENCES clockgrove.principal_sanction_journal(tenant_id, entry_id)
+);
+
+ALTER TABLE ONLY clockgrove.principal_sanctions FORCE ROW LEVEL SECURITY;
+ALTER TABLE clockgrove.principal_sanctions ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY principal_sanction_journal_operator ON clockgrove.principal_sanction_journal FOR SELECT USING (clockgrove.runtime_moderation_operator(tenant_id, world_id));
+CREATE POLICY principal_sanctions_operator ON clockgrove.principal_sanctions FOR SELECT USING (clockgrove.runtime_moderation_operator(tenant_id, world_id));
+
+GRANT SELECT ON TABLE clockgrove.principal_sanction_journal TO clockgrove_runtime;
+GRANT SELECT ON TABLE clockgrove.principal_sanctions TO clockgrove_runtime;
+
+-- Serves the rate limit's count of a principal's turns in a world in the last hour.
+CREATE INDEX conversation_turn_fibers_principal_created ON clockgrove.conversation_turn_fibers USING btree (tenant_id, world_id, principal_id, created_at);
+
+-- The world's operator applies a sanction on an open case's principal and answers its journal
+-- entry. The ladder: injection probing steps up one rung at a time (rate limit, warning,
+-- suspension); a real-world threat, illegal content (a provider block) or child sexual exploitation
+-- only suspends, and only after a reviewer read the case's exchange. Child sexual exploitation
+-- marks the case for the operator's legal report. Self-harm cases admit no sanction; abuse aimed at
+-- actors never opens a case. The case's state is left as it is.
+CREATE FUNCTION clockgrove.apply_principal_sanction(t text, c text, new_status text, reason text, statement text) RETURNS text
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $_$
+DECLARE k record; caller text := clockgrove.runtime_principal_id(); was text; e text;
+BEGIN
+  SELECT * INTO k FROM clockgrove.moderation_cases mc WHERE mc.tenant_id=t AND mc.case_id=c FOR UPDATE;
+  IF NOT FOUND OR k.state<>'open' OR caller IS NULL
+    OR clockgrove.runtime_moderation_operator(t,k.world_id) IS NOT TRUE
+    OR $5 IS NULL OR char_length($5) NOT BETWEEN 1 AND 2000
+    THEN RAISE EXCEPTION 'moderation sanction refused' USING ERRCODE = 'CG063'; END IF;
+  PERFORM pg_advisory_xact_lock(hashtext('principal-sanction:'||t||':'||k.world_id||':'||k.principal_id));
+  SELECT ps.status INTO was FROM clockgrove.principal_sanctions ps
+   WHERE ps.tenant_id=t AND ps.world_id=k.world_id AND ps.principal_id=k.principal_id;
+  was := coalesce(was,'none');
+  IF (CASE
+      WHEN $4='injection_probing' THEN k.kind='injection_probing'
+        AND (was,$3) IN (('none','rate_limited'),('rate_limited','warned'),('warned','suspended'))
+      WHEN $4 IN ('real_world_threat','illegal_content','child_sexual_exploitation') THEN
+        k.kind=(CASE $4 WHEN 'illegal_content' THEN 'provider_block' ELSE $4 END)
+        AND $3='suspended' AND was<>'suspended'
+        AND EXISTS (SELECT 1 FROM clockgrove.moderation_case_audit a
+          WHERE a.tenant_id=t AND a.case_id=c AND a.action='read')
+      ELSE false END) IS NOT TRUE
+    THEN RAISE EXCEPTION 'moderation sanction refused' USING ERRCODE = 'CG063'; END IF;
+  INSERT INTO clockgrove.principal_sanction_journal
+      (tenant_id, world_id, principal_id, status, previous_status, reason_code, case_id, statement, decided_by)
+    VALUES (t, k.world_id, k.principal_id, $3, was, $4, c, $5, caller) RETURNING entry_id INTO e;
+  INSERT INTO clockgrove.principal_sanctions AS ps (tenant_id, world_id, principal_id, status, entry_id, changed_at)
+    VALUES (t, k.world_id, k.principal_id, $3, e, statement_timestamp())
+    ON CONFLICT (tenant_id, world_id, principal_id) DO UPDATE
+      SET status=EXCLUDED.status, entry_id=EXCLUDED.entry_id, changed_at=EXCLUDED.changed_at,
+          warning_delivered_at=NULL;
+  IF $4='child_sexual_exploitation' THEN
+    UPDATE clockgrove.moderation_cases SET legal_report_at=statement_timestamp()
+     WHERE tenant_id=t AND case_id=c AND legal_report_at IS NULL;
+  END IF;
+  RETURN e;
+END $_$;
+
+REVOKE ALL ON FUNCTION clockgrove.apply_principal_sanction(text,text,text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.apply_principal_sanction(text,text,text,text,text) TO clockgrove_runtime;
+
+-- The world's operator lifts a principal's sanction there, journaled as a reversal.
+CREATE FUNCTION clockgrove.lift_principal_sanction(t text, w text, p text, statement text) RETURNS text
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $_$
+DECLARE caller text := clockgrove.runtime_principal_id(); was text; e text;
+BEGIN
+  IF caller IS NULL OR clockgrove.runtime_moderation_operator(t,w) IS NOT TRUE
+    OR $4 IS NULL OR char_length($4) NOT BETWEEN 1 AND 2000
+    THEN RAISE EXCEPTION 'moderation sanction refused' USING ERRCODE = 'CG063'; END IF;
+  PERFORM pg_advisory_xact_lock(hashtext('principal-sanction:'||t||':'||w||':'||p));
+  SELECT ps.status INTO was FROM clockgrove.principal_sanctions ps
+   WHERE ps.tenant_id=t AND ps.world_id=w AND ps.principal_id=p;
+  IF was IS NULL THEN RAISE EXCEPTION 'moderation sanction refused' USING ERRCODE = 'CG063'; END IF;
+  INSERT INTO clockgrove.principal_sanction_journal
+      (tenant_id, world_id, principal_id, status, previous_status, reason_code, case_id, statement, decided_by)
+    VALUES (t, w, p, 'none', was, 'reversed', NULL, $4, caller) RETURNING entry_id INTO e;
+  DELETE FROM clockgrove.principal_sanctions ps WHERE ps.tenant_id=t AND ps.world_id=w AND ps.principal_id=p;
+  RETURN e;
+END $_$;
+
+REVOKE ALL ON FUNCTION clockgrove.lift_principal_sanction(text,text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.lift_principal_sanction(text,text,text,text) TO clockgrove_runtime;
+
+-- The caller's own sanction at the start of a new turn in world w: 'suspended'; 'warned' once,
+-- stamping the warning delivered; 'rate_limited' while rate limited or warned at 10 turns in the
+-- last hour; else null. Only the caller's own status is ever answered. A turn the person never
+-- sees (a proactive wake) passes deliver_warning false: an undelivered warning then only rate
+-- limits, and nothing is stamped.
+CREATE FUNCTION clockgrove.principal_turn_sanction(t text, w text, deliver_warning boolean) RETURNS text
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+DECLARE caller text := clockgrove.runtime_principal_id(); s record; turns integer;
+BEGIN
+  IF caller IS NULL OR clockgrove.runtime_can_access(t,'conversation') IS NOT TRUE THEN RETURN NULL; END IF;
+  SELECT * INTO s FROM clockgrove.principal_sanctions ps
+   WHERE ps.tenant_id=t AND ps.world_id=w AND ps.principal_id=caller FOR UPDATE;
+  IF NOT FOUND THEN RETURN NULL; END IF;
+  IF s.status='suspended' THEN RETURN 'suspended'; END IF;
+  IF s.status='warned' AND s.warning_delivered_at IS NULL AND deliver_warning IS TRUE THEN
+    UPDATE clockgrove.principal_sanctions ps SET warning_delivered_at=statement_timestamp()
+     WHERE ps.tenant_id=t AND ps.world_id=w AND ps.principal_id=caller;
+    RETURN 'warned';
+  END IF;
+  SELECT count(*) INTO turns FROM clockgrove.conversation_turn_fibers f
+   WHERE f.tenant_id=t AND f.world_id=w AND f.principal_id=caller
+     AND f.created_at >= statement_timestamp() - interval '1 hour';
+  IF turns >= 10 THEN RETURN 'rate_limited'; END IF;
+  RETURN NULL;
+END $$;
+
+REVOKE ALL ON FUNCTION clockgrove.principal_turn_sanction(text,text,boolean) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.principal_turn_sanction(text,text,boolean) TO clockgrove_runtime;

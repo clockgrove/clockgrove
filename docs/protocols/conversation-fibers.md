@@ -153,6 +153,26 @@ message stored once; abandoned attempts in the runs; coalesced duplicates; per-s
 cross-session concurrency; cancel; recovery after lost local storage; the capability hook; and an
 `ActorProcess` that keeps its ID and budget across segments, restarts, lease epochs and a deployment.
 
+## Sanctions
+
+A new turn first asks `principal_turn_sanction` for its principal's own status in the world (issue
+270), in its own transaction, before the mute check; a turn already accepted keeps running. It
+answers `403 principal_suspended`; `409 principal_warned` once after a warning, stamping it
+delivered; `429 principal_rate_limited` at 10 turns in the last hour while rate limited or warned.
+A proactive wake (an `activation:` message) never delivers the warning: it settles when suspended
+and is held at the rate limit, an undelivered warning included.
+
+Only the world's owner (a member in force admitting `operator_evidence`; a
+`runtime:moderation-review` holder only reviews) applies a sanction on an open case's principal
+with `apply_principal_sanction`: a reason code and a statement of 1 to 2,000 characters, journaled
+append-only in `principal_sanction_journal`. `lift_principal_sanction` reverses it as `reversed`.
+Any refusal is `CG063`. The ladder: an `injection_probing` case steps `rate_limited`, `warned`,
+`suspended`, one rung at a time. `real_world_threat`, `illegal_content` (a `provider_block` case)
+and `child_sexual_exploitation` only suspend, after a reviewer read the case's exchange; the last
+sets the case's `legal_report_at` for the operator's legal report. Self-harm cases admit none;
+abuse aimed at actors opens no case. Proved in
+`apps/runtime/test/decision-evidence/moderation-sanctions.postgres.test.ts`.
+
 ## Known gaps
 
 Local owner recovery does not qualify hosted delivery, deployment or eviction. An owner that loses all

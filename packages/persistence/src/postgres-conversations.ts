@@ -84,6 +84,7 @@ import {
 import { actorMuted } from "./postgres-actor-mutes.js";
 import { PostgreSqlGovernedDelivery } from "./postgres-deliveries.js";
 import { guideOperationBinding } from "./postgres-guide-sharing.js";
+import { principalTurnSanction } from "./postgres-moderation-sanctions.js";
 import { admitPreviewActivity } from "./postgres-preview-activity.js";
 import {
   NO_CALL_USAGE,
@@ -642,6 +643,14 @@ export class PostgreSqlConversationStore implements ConversationStore {
         throw new ConversationRefusedError("conversation_not_active");
       if (Number(stored.row.message_count) + 2 > this.messageLimit)
         throw new ConversationRefusedError("conversation_full");
+    }
+    // A sanctioned principal starts no new turn (issue 270); a turn already accepted keeps
+    // running. Its own transaction commits the warning's delivery with the refusal.
+    if (receipt === undefined && existing === undefined) {
+      const sanction = await this.transaction(participant, () =>
+        principalTurnSanction(this.client, scope, !messageId.startsWith("activation:")),
+      );
+      if (sanction !== null) throw new ConversationRefusedError(`principal_${sanction}`);
     }
     // A muted actor or conversation starts no turn (issue 374, G8): checked before anything is
     // written or any model is asked; a receipt already committed is still answered above.

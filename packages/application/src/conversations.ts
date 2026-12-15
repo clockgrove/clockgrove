@@ -459,6 +459,12 @@ export type ConversationRefusalCode =
   /** The world's mode is `read_only` or `paused`: no turn starts (issue 329, 0085). */
   | "world_mode_refused"
   | "branch_stopped"
+  /** The operator suspended the principal in this world: no turn starts (issue 270). */
+  | "principal_suspended"
+  /** The principal is rate limited in this world and reached its turns this hour (issue 270). */
+  | "principal_rate_limited"
+  /** The operator warned the principal: the first turn after the warning is refused (issue 270). */
+  | "principal_warned"
   /** The offer was not shown in this session, or was withdrawn since (issue 329, 0086). */
   | "offer_not_available";
 

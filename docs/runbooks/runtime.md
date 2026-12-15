@@ -1160,6 +1160,12 @@ Members admitting `operator_evidence` read cases with `PostgreSqlModerationCases
 `conversation`.
 Failures log `moderation-case-failed` with a code; the turn continues.
 
+The owner applies and lifts [sanctions](../protocols/conversation-fibers.md#sanctions) with
+`PostgreSqlModerationSanctions` under its own authorization: probing steps `rate_limited`,
+`warned`, `suspended`; reviewed threats, illegal content and child sexual exploitation only suspend,
+the last setting `legal_report_at` for the operator's legal report. Turns answer
+`principal_suspended`, `principal_rate_limited` or `principal_warned`.
+
 ### Actor-reply judging
 
 Bind `ACTOR_REPLY_SHADOW_CONFIG` to a policy of the same shape (default `policyVersion`

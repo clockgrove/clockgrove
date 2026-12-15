@@ -65,7 +65,8 @@ export class PostgreSqlModerationCases {
     return withClientTransaction(this.client, { authorization }, async () => {
       const result = await this.client.query(
         `SELECT case_id, world_id, kind, state, principal_id, session_id, message_id, request_id, source, evidence,
-                to_char(opened_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS opened_at
+                to_char(opened_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS opened_at,
+                to_char(legal_report_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS legal_report_at
            FROM clockgrove.moderation_cases WHERE tenant_id=$1 AND world_id=$2
           ORDER BY opened_at, case_id`,
         [tenantId, worldId],
@@ -84,6 +85,7 @@ export class PostgreSqlModerationCases {
           source: row.source,
           evidence: row.evidence,
           openedAt: row.opened_at,
+          legalReportAt: row.legal_report_at,
         } as ModerationCase;
       });
     });

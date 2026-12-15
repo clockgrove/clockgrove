@@ -155,6 +155,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
             ...evidence,
           },
           openedAt: expect.stringMatching(/Z$/u),
+          legalReportAt: null,
         });
         // Low-confidence, can't-tell, failed and sub-calibration judgements, abuse at the actor,
         // adult fiction, an insult and one confident injection open nothing beyond the first case.

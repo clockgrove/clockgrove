@@ -321,6 +321,9 @@ export const CONVERSATION_REFUSAL_STATUS: Readonly<
   conversation_muted: 409,
   world_mode_refused: 409,
   branch_stopped: 409,
+  principal_suspended: 403,
+  principal_rate_limited: 429,
+  principal_warned: 409,
   offer_not_available: 409,
 };
 

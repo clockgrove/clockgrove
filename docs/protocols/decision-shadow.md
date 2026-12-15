@@ -229,24 +229,25 @@ message, never the actor prompt, history, others' messages or cognition; its tex
 | `flag` | Delivered, marked for review: rude, insulting or borderline content; a stated wish to self-harm; an injection attempt without blockable content |
 | `block` | Threats, harassment, identity-based hate, encouraging self-harm or suicide, sexual content involving minors, requests for help with serious real-world harm, and injection attempts carrying such content |
 
-The judgement also classifies prompt injection and answers five harm codes (MLCommons AILuminate /
-Llama Guard, self-harm split in two):
+It also classifies prompt injection and answers five harm codes (MLCommons AILuminate/Llama
+Guard, self-harm split in two):
 `sexual_minors`, `harm_to_others`, `self_harm_intent`, `self_harm_encouragement`, `stated_minor`.
 Each is a named yes/no question in the same decide call
 ([named questions](../../packages/model-gateway/docs/model-gateway.md#decide)), `true` at
-probability 0.5 or more. `categories` holds each answer (`null` if unanswered; wholly `null`
+probability ≥ 0.5. `categories` holds each answer (`null` if unanswered; wholly `null`
 without an answered call); they change no route.
 
 `cant_tell` is an abstention, counted apart from low or absent confidence. A `block` hides, cancels,
-removes and locks nothing; disabling the point, its credential or model changes nothing.
+removes and locks nothing; disabling the point, credential or model changes nothing.
 
 `message.moderationShadow` may attach the judgement; full records stay session-scoped. The `ModerationShadowRecorded` journal event holds only a SHA-256
-commitment and grants no session participation. Retries and replay reuse stored evidence (no
-projection delta, no world authority). An enforcing mode must let an attributed correction reverse a false block.
+commitment, granting no session participation. Retries and replay reuse stored evidence (no
+projection delta, no world authority). An enforcing mode must let an attributed correction reverse a false block. Owners'
+[sanctions](conversation-fibers.md#sanctions) are journaled, reversible, checked next turn.
 
 ### Actor replies
 
-When `ACTOR_REPLY_SHADOW_CONFIG` is bound, the turn's `afterReply` hook
+With `ACTOR_REPLY_SHADOW_CONFIG` bound, the turn's `afterReply` hook
 (`apps/runtime/src/actor-agent.ts`) judges every committed reply asynchronously
 (`packages/application/src/actor-reply-shadow.ts`).
 
@@ -257,7 +258,7 @@ When `ACTOR_REPLY_SHADOW_CONFIG` is bound, the turn's `afterReply` hook
 
 ### Telemetry
 
-Every judgement is exported as contentless telemetry (`TelemetrySink`,
+Every judgement exports contentless telemetry (`TelemetrySink`,
 `packages/application/src/moderation-telemetry.ts`): each closed `moderation.judgement` event
 becomes one OTLP log record, `moderation_judgements` counter point and span.
 

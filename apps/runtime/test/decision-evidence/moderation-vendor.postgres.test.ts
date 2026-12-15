@@ -169,6 +169,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
           source: "provider_block",
           evidence: { policyVersion, confidenceBp: null, categories: [], probingCount: null },
           openedAt: expect.stringMatching(/Z$/u),
+          legalReportAt: null,
         });
         expect(cases).toEqual([
           block("principal-runtime", "vendor-3", "keeper.pilot@1"),
