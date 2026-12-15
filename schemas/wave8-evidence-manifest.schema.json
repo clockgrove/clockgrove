@@ -15,7 +15,8 @@
     "checklist",
     "limitations",
     "deviations",
-    "exitDecision"
+    "exitDecision",
+    "hostedQualification"
   ],
   "definitions": {
     "hash": {
@@ -39,6 +40,79 @@
         "passed",
         "failed"
       ]
+    },
+    "run": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]*$"
+    },
+    "citation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "command",
+        "run",
+        "digest",
+        "candidate",
+        "deploy"
+      ],
+      "properties": {
+        "command": {
+          "type": "string"
+        },
+        "run": {
+          "$ref": "#/definitions/run"
+        },
+        "digest": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "candidate": {
+          "$ref": "#/definitions/revision"
+        },
+        "deploy": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "runId",
+            "commit",
+            "url",
+            "completedAt"
+          ],
+          "properties": {
+            "runId": {
+              "$ref": "#/definitions/run"
+            },
+            "commit": {
+              "$ref": "#/definitions/revision"
+            },
+            "url": {
+              "type": "string",
+              "pattern": "^\\S+$"
+            },
+            "completedAt": {
+              "type": "string",
+              "pattern": "^\\S+$"
+            }
+          }
+        }
+      }
+    },
+    "probe": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "evidence"
+      ],
+      "properties": {
+        "status": {
+          "const": "passed"
+        },
+        "evidence": {
+          "type": "string",
+          "pattern": "^\\S+$"
+        }
+      }
     }
   },
   "properties": {
@@ -317,7 +391,9 @@
           }
         },
         "then": {
-          "required": ["incompleteJourneys"]
+          "required": [
+            "incompleteJourneys"
+          ]
         },
         "properties": {
           "incompleteJourneys": {
@@ -343,12 +419,137 @@
       "$ref": "#/definitions/messages"
     },
     "deviations": {
-      "$ref": "#/definitions/messages"
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
     },
     "exitDecision": {
       "enum": [
         "qualified-locally",
         "not-qualified"
+      ]
+    },
+    "hostedQualification": {
+      "oneOf": [
+        {
+          "const": {
+            "status": "pending"
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "status",
+            "start",
+            "finish",
+            "marker",
+            "redeploy",
+            "items"
+          ],
+          "properties": {
+            "status": {
+              "const": "passed"
+            },
+            "start": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/citation"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "command": {
+                      "const": "qualify:wave8:start:staging"
+                    }
+                  }
+                }
+              ]
+            },
+            "finish": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/citation"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "command": {
+                      "const": "qualify:wave8:staging"
+                    }
+                  }
+                }
+              ]
+            },
+            "marker": {
+              "type": "string",
+              "pattern": "^\\S+$"
+            },
+            "redeploy": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "status"
+              ],
+              "properties": {
+                "status": {
+                  "const": "passed"
+                }
+              }
+            },
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "scenarios",
+                "demo",
+                "observation",
+                "mcp"
+              ],
+              "properties": {
+                "scenarios": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "status",
+                    "evidence",
+                    "ids"
+                  ],
+                  "properties": {
+                    "status": {
+                      "const": "passed"
+                    },
+                    "evidence": {
+                      "type": "string",
+                      "pattern": "^\\S+$"
+                    },
+                    "ids": {
+                      "type": "array",
+                      "minItems": 10,
+                      "maxItems": 10,
+                      "uniqueItems": true,
+                      "items": {
+                        "type": "string",
+                        "pattern": "^\\S+$"
+                      }
+                    }
+                  }
+                },
+                "demo": {
+                  "$ref": "#/definitions/probe"
+                },
+                "observation": {
+                  "$ref": "#/definitions/probe"
+                },
+                "mcp": {
+                  "$ref": "#/definitions/probe"
+                }
+              }
+            }
+          }
+        }
       ]
     }
   },

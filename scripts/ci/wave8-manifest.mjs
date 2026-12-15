@@ -8,6 +8,8 @@ import { validateSoakReport } from "../../packages/testkit/src/soak/report.mjs";
 
 import { readProductRubric, validateProductReport } from "../product-eval/report.mjs";
 
+import { hostedQualification } from "./wave8-hosted.mjs";
+
 const root = path.resolve(import.meta.dirname, "../..");
 const read = (file) => readFile(path.resolve(root, file));
 const json = async (file) => JSON.parse(await read(file));
@@ -133,13 +135,15 @@ async function soakEvidence(out) {
   return manifest;
 }
 
-export function exitLines(commands, report) {
+export function exitLines(commands, report, hosted = { status: "pending" }) {
   const local = (line, ...proofs) => ({
     line,
     proofs,
     status: proofs.every((key) => commands[key]?.status === "passed") ? "passed" : "failed",
   });
   const pending = (line) => ({ line, status: "pending", issue: 951 });
+  const staging = (line) =>
+    hosted.status === "passed" ? { line, status: "passed" } : pending(line);
   const downstream = (line) => ({
     line,
     status: "downstream",
@@ -179,11 +183,11 @@ export function exitLines(commands, report) {
     local("Away summaries", "test:summaries"),
     local("Four grounded interaction modes", "test:conversations"),
     local("Scripted and model-off north-star chain", chain),
-    pending("Production-demo route"),
-    pending("Live observation feed and MCP lookup"),
+    staging("Production-demo route"),
+    staging("Live observation feed and MCP lookup"),
     local("Learned document revision, policy reuse, fallback and control trace", chain),
     local("All ten local scenarios", "test:scenarios"),
-    pending("All ten deployed paths"),
+    staging("All ten deployed paths"),
     local("Field guide, verification, next edition and counterfactual Why", chain, "test:social"),
     local("Guide disclosure, isolation and replay", chain, "test:scenarios"),
     local(
@@ -191,17 +195,30 @@ export function exitLines(commands, report) {
       chain,
       "test:scenarios",
     ),
-    pending("Worker/DO deploy"),
+    staging("Worker/DO deploy"),
     downstream("Visual, audio, performance and responsive gates"),
     local("Text parity and accessibility", "test:a11y"),
     local("Scripted product evaluation", "eval:product"),
     downstream("Demo thresholds and human assessment"),
     pending("Main deployment and clean setup"),
-    pending("qualify:wave8:staging"),
+    staging("qualify:wave8:staging"),
   ];
 }
 
-export async function writeWave8Manifest({ commit, out, declaration, commands }) {
+export async function writeWave8Manifest({
+  commit,
+  out,
+  declaration,
+  commands,
+  hostedStartEvidence,
+  hostedEvidence,
+}) {
+  const hosted = await hostedQualification(
+    commit,
+    declaration.scenarios,
+    hostedStartEvidence,
+    hostedEvidence,
+  );
   const { versions, scenarios } = await inputs(declaration);
   const passed = (name) => commands[name]?.status === "passed";
   const report = passed("eval:product")
@@ -212,7 +229,7 @@ export async function writeWave8Manifest({ commit, out, declaration, commands })
     assert.equal(report.candidate, commit);
     assert.equal(report.rubricHash, versions.evaluation);
   }
-  const checklist = exitLines(commands, report);
+  const checklist = exitLines(commands, report, hosted);
   const manifest = {
     manifestVersion: 1,
     candidate: { commit },
@@ -226,12 +243,13 @@ export async function writeWave8Manifest({ commit, out, declaration, commands })
       suite: (await json("package.json")).scripts["test:a11y"],
     },
     productEvaluation: report,
+    hostedQualification: hosted,
     checklist,
     limitations: [
-      "Local captured observations and research only. Human assessment remains pending.",
+      "Local suites use captured observations and research. Human assessment remains pending.",
       "Client assets and visual evidence belong to the downstream demo repository.",
     ],
-    deviations: ["Local qualification substitutes for staging until #951."],
+    deviations: hosted.status === "passed" ? [] : ["No hosted Wave 8 evidence supplied."],
     exitDecision: checklist.some((row) => row.status === "failed")
       ? "not-qualified"
       : "qualified-locally",
