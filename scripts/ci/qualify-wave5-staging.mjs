@@ -45,12 +45,8 @@ async function local(phase, probe) {
 // A release rerun reuses the run id, so order deployments by job completion.
 export async function checkpoint(client, scope, deploy, saved) {
   if (saved !== undefined) {
-    await client.query(`CREATE TABLE IF NOT EXISTS public.wave5_checkpoint (
-      singleton boolean PRIMARY KEY CHECK (singleton), scope jsonb NOT NULL,
-      candidate text NOT NULL, run_id text NOT NULL, completed_at timestamptz NOT NULL,
-      revision bigint NOT NULL CHECK (revision >= 0), attachment_id uuid NOT NULL)`);
     await client.query(
-      `INSERT INTO public.wave5_checkpoint VALUES (true, $1, $2, $3, $4, $5, $6)
+      `INSERT INTO clockgrove_qualification.wave5_checkpoint VALUES (true, $1, $2, $3, $4, $5, $6)
       ON CONFLICT (singleton) DO UPDATE SET scope = EXCLUDED.scope, candidate = EXCLUDED.candidate,
         run_id = EXCLUDED.run_id, completed_at = EXCLUDED.completed_at, revision = EXCLUDED.revision,
         attachment_id = EXCLUDED.attachment_id`,
@@ -60,7 +56,7 @@ export async function checkpoint(client, scope, deploy, saved) {
   }
   const { rows } = await client.query(
     `SELECT run_id, completed_at, revision::text AS revision, attachment_id
-    FROM public.wave5_checkpoint WHERE scope = $1 AND candidate = $2 AND completed_at < $3`,
+    FROM clockgrove_qualification.wave5_checkpoint WHERE scope = $1 AND candidate = $2 AND completed_at < $3`,
     [scope, deploy.commit, deploy.completedAt],
   );
   assert.equal(rows.length, 1, "expected a start on this candidate before redeploy");
@@ -80,6 +76,7 @@ async function stagingCheckpoint(world, scope, deploy, saved) {
   client.on("error", () => {});
   await client.connect();
   try {
+    await client.query("SET ROLE clockgrove_migrator");
     return await checkpoint(client, scope, deploy, saved);
   } finally {
     await client.end();
@@ -110,7 +107,10 @@ async function staging(phase, probe, { mintTestOwnerToken, worldScope }) {
   const world = await readWorld(fixture);
   const { commit, runId, completedAt } = JSON.parse(process.env.CLOCKGROVE_STAGING_DEPLOY);
   assert.equal(commit, world.clockgroveCommit);
-  assert(/^\d+$/u.test(runId) && Number.isFinite(Date.parse(completedAt)));
+  assert(typeof runId === "string" && /^[1-9]\d*$/u.test(runId));
+  assert(typeof completedAt === "string");
+  assert.match(completedAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/u);
+  assert.equal(new Date(completedAt).toISOString().slice(0, 19), completedAt.slice(0, 19));
   const deploy = { commit, runId, completedAt };
   const { config } = await readWorldEnvironment(world, "staging");
   const { testOwner, trustedIssuers } = config.authentication;

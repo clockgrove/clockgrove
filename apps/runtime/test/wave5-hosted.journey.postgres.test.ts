@@ -7,7 +7,7 @@ import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript command has no declarations.
 import { checkpoint } from "../../../scripts/ci/qualify-wave5-staging.mjs";
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
-import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";
+import { applyMigrations, withDisposableDatabase } from "../../../scripts/database/lib.mjs";
 
 it("resumes the fixture scene and verifies a private conversation without certifying hosted eviction", async () => {
   const out = await mkdtemp(path.join(tmpdir(), "wave5-local-"));
@@ -46,10 +46,12 @@ it("resumes the fixture scene and verifies a private conversation without certif
 it("carries only the last matching start across a later staging deployment", async () => {
   await withDisposableDatabase(
     async (fixture: {
+      tools: unknown;
       environment: Record<string, string>;
       withLoopbackTransport<T>(use: (port: number) => Promise<T>): Promise<T>;
-    }) =>
-      fixture.withLoopbackTransport(async (port) => {
+    }) => {
+      await applyMigrations(fixture.tools, fixture.environment);
+      await fixture.withLoopbackTransport(async (port) => {
         const { PGUSER, PGDATABASE, PGPASSWORD } = fixture.environment;
         const client = new Client({
           host: "127.0.0.1",
@@ -60,6 +62,7 @@ it("carries only the last matching start across a later staging deployment", asy
         });
         await client.connect();
         try {
+          await client.query("SET ROLE clockgrove_migrator");
           const scope = { worldId: "fixture" };
           const first = {
             commit: "a".repeat(40),
@@ -67,6 +70,7 @@ it("carries only the last matching start across a later staging deployment", asy
             completedAt: "2026-12-15T00:00:00Z",
           };
           const next = { ...first, completedAt: "2026-12-15T01:00:00Z" };
+          await expect(checkpoint(client, scope, first)).rejects.toThrow("before redeploy");
           const attachmentId = crypto.randomUUID();
           await checkpoint(client, scope, first, {
             revision: "1",
@@ -86,6 +90,7 @@ it("carries only the last matching start across a later staging deployment", asy
         } finally {
           await client.end();
         }
-      }),
+      });
+    },
   );
 });
