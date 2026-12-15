@@ -1,4 +1,6 @@
-import { expect, it } from "vitest";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { expect, it, onTestFinished, vi } from "vitest";
 import {
   isNativeWorldOwnerChild,
   runNativeWorldOwnerProcess,
@@ -14,6 +16,27 @@ it("restricts fixture probes, refuses a corrupted R2 spill before rollback, fenc
       { queues: true },
     );
   }
+  const traces: string[] = [];
+  const collector = createServer(async (request, response) => {
+    if (request.method !== "POST" || request.url !== "/v1/traces") {
+      response.writeHead(404).end();
+      return;
+    }
+    let body = "";
+    for await (const chunk of request.setEncoding("utf8")) body += chunk;
+    traces.push(body);
+    response.writeHead(200, { "content-type": "application/json" }).end("{}");
+  });
+  await new Promise<void>((ready) => collector.listen(0, "127.0.0.1", ready));
+  onTestFinished(() => {
+    collector.close();
+    vi.unstubAllEnvs();
+  });
+  vi.stubEnv(
+    "TELEMETRY_OTLP_ENDPOINT",
+    `http://127.0.0.1:${(collector.address() as AddressInfo).port}`,
+  );
+  vi.stubEnv("TELEMETRY_OTLP_TOKEN", undefined);
   await withNativeWorldOwner(async (owner) => {
     const candidate = "a".repeat(40);
     const wave3 = async (path: string, sha = candidate) => {
@@ -93,6 +116,19 @@ it("restricts fixture probes, refuses a corrupted R2 spill before rollback, fenc
           traceparent: expect.stringMatching(/^00-[a-f0-9]{32}-[a-f0-9]{16}-01$/u),
         },
       },
+    ]);
+    const [, traceId, parentSpanId] = (
+      dlq as [{ body: { traceparent: string } }]
+    )[0].body.traceparent.split("-");
+    const span = {
+      name: "qualification-wave3-services",
+      kind: 5,
+      traceId,
+      parentSpanId,
+      spanId: expect.stringMatching(/^[a-f0-9]{16}$/u),
+    };
+    expect(traces.map((body) => JSON.parse(body))).toMatchObject([
+      { resourceSpans: [{ scopeSpans: [{ spans: [span] }] }] },
     ]);
     expect(await routes("finish")).toEqual(failed);
     const before = await routes("start");
