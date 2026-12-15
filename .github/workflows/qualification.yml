@@ -10,7 +10,8 @@ name: Qualification
 # dependencies' advisories every night and keeps one issue open for new ones. A dispatch may name
 # one job in `only`: the other jobs and the `qualification` job are skipped, so that run is a
 # partial run and never a Qualification pass, and the `partial` job says so in the run's summary.
-run-name: ${{ inputs.only && inputs.only != 'all' && format('Qualification (only {0})', inputs.only) || 'Qualification' }}
+# A dispatch may instead name one hosted command in `hosted`: only the `hosted` job runs (see it).
+run-name: ${{ inputs.hosted && format('Qualification (hosted {0})', inputs.hosted) || inputs.only && inputs.only != 'all' && format('Qualification (only {0})', inputs.only) || 'Qualification' }}
 on:
   # Decision (2026-10-27): once a day; the `stale` job skips the day when this workflow already
   # succeeded on main's head. 03:17 UTC
@@ -34,12 +35,17 @@ on:
           - wave3-load-curves
           - wave7-local
           - advisories
+      hosted:
+        description: Run one hosted command against staging alone, e.g. qualify:wave6:staging (waits for the staging environment's approval; `only` is ignored)
+        type: string
+        default: ""
 
 # GitHub keeps one pending run per group and cancels an older pending one. A dispatch of one job
 # (`only`) has a group of its own, so it never cancels a nightly run waiting on main; a scheduled
-# run has no inputs, so its group is still qualification-<ref>, as is a full dispatch's.
+# run has no inputs, so its group is still qualification-<ref>, as is a full dispatch's. A hosted
+# dispatch has a group of its own too, so at most one runs against staging at a time.
 concurrency:
-  group: qualification-${{ github.ref }}${{ inputs.only && inputs.only != 'all' && '-partial' || '' }}
+  group: qualification-${{ github.ref }}${{ inputs.hosted && '-hosted' || inputs.only && inputs.only != 'all' && '-partial' || '' }}
   cancel-in-progress: false
 
 permissions:
@@ -103,7 +109,7 @@ jobs:
 
   long-run-start:
     needs: [stale]
-    if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.stale.outputs.qualify == 'true') && (github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'long-run') }}
+    if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.stale.outputs.qualify == 'true') && (github.event_name != 'workflow_dispatch' || !inputs.hosted && (inputs.only == 'all' || inputs.only == 'long-run')) }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     outputs:
@@ -199,7 +205,7 @@ jobs:
 
   qualification-commands:
     needs: [stale]
-    if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.stale.outputs.qualify == 'true') && (github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'qualification-commands') }}
+    if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.stale.outputs.qualify == 'true') && (github.event_name != 'workflow_dispatch' || !inputs.hosted && (inputs.only == 'all' || inputs.only == 'qualification-commands')) }}
     runs-on: ${{ vars.QUALITY_RUNNER || 'ubuntu-26.04' }}
     timeout-minutes: 120
     env:
@@ -309,7 +315,7 @@ jobs:
   qualification:
     # This exact job name is consumed by the Wave 0 release check.
     needs: [stale, long-run-start, long-run, qualification-commands]
-    if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.stale.outputs.qualify == 'true') && (github.event_name != 'workflow_dispatch' || inputs.only == 'all') }}
+    if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.stale.outputs.qualify == 'true') && (github.event_name != 'workflow_dispatch' || !inputs.hosted && inputs.only == 'all') }}
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     steps:
@@ -386,7 +392,7 @@ jobs:
     # The Wave 1 30-day and one-year runs of green-lake-yard@1 and test-world@1 on Node and workerd
     # (plan §9.3, §13). A job of its own, so the year-long runs do not lengthen the canonical gate.
     needs: [stale]
-    if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.stale.outputs.qualify == 'true') && (github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'wave1-long-runs') }}
+    if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.stale.outputs.qualify == 'true') && (github.event_name != 'workflow_dispatch' || !inputs.hosted && (inputs.only == 'all' || inputs.only == 'wave1-long-runs')) }}
     runs-on: ${{ vars.QUALITY_RUNNER || 'ubuntu-26.04' }}
     timeout-minutes: 150
     env:
@@ -444,7 +450,7 @@ jobs:
     # Dedicated lane for the four-cell 365-day fixture matrix (#959).
     # Existing scenario/native supervisors allow 30+52 minutes, with bootstrap headroom.
     needs: [stale]
-    if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.stale.outputs.qualify == 'true') && (github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'fixture-soak') }}
+    if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.stale.outputs.qualify == 'true') && (github.event_name != 'workflow_dispatch' || !inputs.hosted && (inputs.only == 'all' || inputs.only == 'fixture-soak')) }}
     runs-on: ${{ vars.QUALITY_RUNNER || 'ubuntu-26.04' }}
     timeout-minutes: 100
     env:
@@ -480,7 +486,7 @@ jobs:
     # scripts/ci/qualify-wave3-load-curves.mjs), scaled up for a slower host by its calibration and
     # handed to the fixture as CLOCKGROVE_WAVE3_LOAD_CURVES_BOUND_MS.
     needs: [stale]
-    if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.stale.outputs.qualify == 'true') && (github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'wave3-load-curves') }}
+    if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.stale.outputs.qualify == 'true') && (github.event_name != 'workflow_dispatch' || !inputs.hosted && (inputs.only == 'all' || inputs.only == 'wave3-load-curves')) }}
     runs-on: ${{ vars.QUALITY_RUNNER || 'ubuntu-26.04' }}
     timeout-minutes: 30
     env:
@@ -539,7 +545,7 @@ jobs:
 
   wave7-local:
     needs: [stale]
-    if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.stale.outputs.qualify == 'true') && (github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'wave7-local') }}
+    if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.stale.outputs.qualify == 'true') && (github.event_name != 'workflow_dispatch' || !inputs.hosted && (inputs.only == 'all' || inputs.only == 'wave7-local')) }}
     runs-on: ${{ vars.QUALITY_RUNNER || 'ubuntu-26.04' }}
     timeout-minutes: 120
     env:
@@ -595,7 +601,7 @@ jobs:
   # lookup's own 180 s limit and registry retries (scripts/supply-chain.mjs) plus the install fit
   # well within it.
   advisories:
-    if: ${{ github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'advisories' }}
+    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.hosted && (inputs.only == 'all' || inputs.only == 'advisories') }}
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
@@ -730,7 +736,7 @@ jobs:
   # alone; skipped jobs fail nothing, and with `qualification` skipped neither `stale` nor the
   # Wave 0 release check takes the run for a pass.
   partial:
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.only != 'all' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && !inputs.hosted && inputs.only != 'all' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
@@ -739,6 +745,66 @@ jobs:
           ONLY: ${{ inputs.only }}
         run: |
           printf '## Partial run of `%s`\n\nOnly the `%s` job ran. The `qualification` job and every other job were skipped on purpose, so this run is not a Qualification pass.\n' "$ONLY" "$ONLY" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # A dispatch naming one hosted command (owner decision 2026-12-15; issues 730, 737, 951, 731
+  # and 3) runs it alone against the staging deploy of worlds/fixture, once the staging
+  # environment's required reviewer approves. Never scheduled and never a Qualification pass.
+  # scripts/ci/hosted-qualification.mjs checks the command before anything else runs, refuses
+  # unless staging's last successful deploy is main's head and that head is the checked-out
+  # candidate, and writes the hosted-evidence record this job retains. The job reads only the
+  # secrets and variable of the deploy job's cloud-suite step, and restores no cache. Decision: 120
+  # minutes, as wave7-local, the longest one-command qualification job; the command itself gets
+  # 110, so its evidence is still retained. The load curves' local bound is 10 minutes on the
+  # reference host; hosted, every request also crosses the network to Cloudflare and Neon.
+  hosted:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.hosted }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 120
+    environment: staging
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Check out the dispatched commit, the candidate, with Git LFS
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: true
+          persist-credentials: false
+      - name: Set up repository Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.21.0
+          package-manager-cache: false
+      - name: Check the hosted command against its pattern and package.json
+        env:
+          HOSTED: ${{ inputs.hosted }}
+        run: node scripts/ci/hosted-qualification.mjs check "$HOSTED"
+      - name: Install the pinned pnpm, OpenTofu and PostgreSQL client
+        run: |
+          corepack enable
+          scripts/ci/toolchain.sh postgresql opentofu
+      - name: Install the locked dependencies without scripts
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Run the hosted command against the live staging deploy
+        env:
+          HOSTED: ${{ inputs.hosted }}
+          GITHUB_TOKEN: ${{ github.token }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+          TRUSTED_ISSUER_KEYS: ${{ secrets.TRUSTED_ISSUER_KEYS }}
+          INFRA_STATE_ACCESS_KEY_ID: ${{ secrets.INFRA_STATE_ACCESS_KEY_ID }}
+          INFRA_STATE_SECRET_ACCESS_KEY: ${{ secrets.INFRA_STATE_SECRET_ACCESS_KEY }}
+          INFRA_STATE_BUCKET: ${{ vars.INFRA_STATE_BUCKET }}
+        run: node scripts/ci/hosted-qualification.mjs run "$HOSTED" "$RUNNER_TEMP/hosted-evidence"
+      - name: Retain the hosted evidence including failed runs
+        if: ${{ always() && !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hosted-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/hosted-evidence
+          if-no-files-found: warn
+          include-hidden-files: true
+          retention-days: 90
 
   # A failed nightly run opens one P0 issue, or comments on the open one, so a red night is never
   # silent (owner decision 2026-12-01: per-PR CI runs only the fast checks, so this run is the only

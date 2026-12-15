@@ -1,0 +1,224 @@
+// Runs one hosted qualification command against the live staging deploy of worlds/fixture: the
+// Qualification workflow's dispatch-only `hosted` job (owner decision 2026-12-15; issues 730, 737,
+// 951, 731 and 3).
+//
+//   node scripts/ci/hosted-qualification.mjs check <command>
+//   node scripts/ci/hosted-qualification.mjs run <command> <new directory>
+//
+// `check` accepts only a `qualify:<name>:staging` script of the root package.json. It needs no
+// installed dependency, so the job runs it before anything else. `run` checks the command again,
+// then refuses unless the last successful staging deploy (a release.yml run's `staging / deploy`
+// job) deployed main's head and that head is the checked-out candidate. It runs
+// `pnpm run <command> --out <directory>/out` through recordCommand, with the job's environment and
+// CLOCKGROVE_CLOUD_ENVIRONMENT and CLOCKGROVE_CLOUD_WORLD set as `pnpm test:cloud` sets them, and
+// without GITHUB_TOKEN. Then it writes <directory>/hosted-evidence.json (hostedRecord) and exits
+// non-zero unless the command passed and staging still runs the same deploy.
+//
+// The contract a hosted command follows: it writes its evidence only under the `--out` directory,
+// secret-free, and exits 0 only when every item it proves passed. A wave's manifest builder
+// (`qualify:waveN`) takes the run's downloaded hosted-evidence artifact, reads it with
+// readHostedEvidence and cites it as { command, run: qualification.runId, digest }.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+export const HOSTED_COMMAND = /^qualify:[a-z0-9-]+(?::[a-z0-9-]+)*:staging$/u;
+export const RECORD = "hosted-evidence.json";
+const WORLD = "worlds/fixture";
+// Below the job's 120 minutes, so the record is still written and uploaded after a timeout.
+const COMMAND_MINUTES = 110;
+const STAGING_DEPLOY_JOB = "staging / deploy";
+const digest = (bytes) => `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
+
+/** `command` when it is a `qualify:<name>:staging` script of `scripts`; throws otherwise. */
+export function hostedCommand(command, scripts) {
+  if (typeof command !== "string" || !HOSTED_COMMAND.test(command))
+    throw new Error(`${JSON.stringify(command)} is not a hosted command (qualify:<name>:staging)`);
+  if (!Object.hasOwn(scripts ?? {}, command))
+    throw new Error(`package.json has no ${command} script`);
+  return command;
+}
+
+/** A reader of `repos/<repository>/<suffix>` from the GitHub REST API. */
+export function gitHubReader({ api, repository, token }, request = fetch) {
+  return async (suffix) => {
+    const response = await request(`${api}/repos/${repository}/${suffix}`, {
+      headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github+json" },
+      signal: AbortSignal.timeout(30_000),
+    });
+    assert(response.ok, `GitHub ${suffix.split("?")[0]} unavailable (HTTP ${response.status})`);
+    return response.json();
+  };
+}
+
+/**
+ * The live staging deploy: the most recently started release.yml run whose `staging / deploy` job
+ * ran, as { runId, url, commit, completedAt }. Refuses while any release run is in flight, and
+ * when that job did not succeed, since staging's state is then unknown.
+ */
+export async function liveStagingDeploy(get) {
+  const { workflow_runs: runs } = await get("actions/workflows/release.yml/runs?per_page=100");
+  const live = runs.filter(({ status }) => status !== "completed");
+  if (live.length > 0)
+    throw new Error(
+      `release run ${live.map(({ html_url }) => html_url).join(", ")} is in flight; dispatch again once it has finished`,
+    );
+  // A re-run restarts an older run, so order by the latest attempt's start.
+  for (const run of runs.toSorted((a, b) => b.run_started_at.localeCompare(a.run_started_at))) {
+    const { jobs } = await get(`actions/runs/${run.id}/jobs?per_page=100`);
+    const job = jobs.find(({ name }) => name === STAGING_DEPLOY_JOB);
+    if (!job || job.conclusion === "skipped") continue;
+    if (job.conclusion !== "success")
+      throw new Error(
+        `the latest staging deploy (${run.html_url}) ended ${job.conclusion}, so staging's state is unknown; deploy main's head to staging with release.yml, then dispatch again`,
+      );
+    const { artifacts } = await get(`actions/runs/${run.id}/artifacts?per_page=100`);
+    const commits = artifacts.flatMap(
+      ({ name }) => /^deployment-staging-([0-9a-f]{40})$/u.exec(name)?.slice(1) ?? [],
+    );
+    assert.equal(commits.length, 1, `${run.html_url} names no single deployed staging commit`);
+    return {
+      runId: String(run.id),
+      url: run.html_url,
+      commit: commits[0],
+      completedAt: job.completed_at,
+    };
+  }
+  throw new Error(
+    "no staging deploy among the last 100 release runs; deploy main's head to staging with release.yml first",
+  );
+}
+
+/** Refuses unless the candidate is main's head and staging runs it. */
+export function checkDeployed(deploy, candidate, mainHead) {
+  if (candidate !== mainHead)
+    throw new Error(
+      `the candidate ${candidate} is not main's head ${mainHead}; dispatch again on main`,
+    );
+  if (deploy.commit !== mainHead)
+    throw new Error(
+      `staging runs ${deploy.commit} (${deploy.url}), not main's head ${mainHead}; deploy main's head to staging with release.yml, then dispatch again`,
+    );
+}
+
+/** The hosted-evidence record: what ran, on which candidate, against which deploy, and its result. */
+export function hostedRecord({
+  command,
+  candidate,
+  deploy,
+  qualification,
+  startedAt,
+  finishedAt,
+  failure,
+  receipt,
+}) {
+  return {
+    command,
+    environment: "staging",
+    world: WORLD,
+    candidate,
+    deploy,
+    qualification,
+    startedAt,
+    finishedAt,
+    outcome: failure ? "failed" : "passed",
+    ...(failure ? { failure } : {}),
+    receipt,
+    evidence: "out",
+  };
+}
+
+/** Writes `record` to <directory>/hosted-evidence.json with the digest of every file beside it. */
+export async function writeHostedEvidence(directory, record) {
+  const { fileInventory } = await import("./evidence.mjs");
+  const bytes = `${JSON.stringify({ ...record, files: await fileInventory(directory) }, null, 2)}\n`;
+  await writeFile(path.join(directory, RECORD), bytes, { flag: "wx" });
+  return digest(bytes);
+}
+
+/**
+ * A downloaded hosted-evidence artifact, checked: its record names `command` and `candidate`, and
+ * every file it lists has its digest and no other file is present. Returns { record, digest }.
+ */
+export async function readHostedEvidence(directory, { command, candidate }) {
+  const { fileInventory } = await import("./evidence.mjs");
+  const bytes = await readFile(path.join(directory, RECORD));
+  const { files, ...record } = JSON.parse(bytes.toString("utf8"));
+  assert.equal(record.command, command, "hosted evidence is for another command");
+  assert.equal(record.candidate, candidate, "hosted evidence is for another candidate");
+  assert.equal(record.deploy?.commit, candidate, "hosted evidence ran against another deploy");
+  const present = (await fileInventory(directory)).filter(({ path: file }) => file !== RECORD);
+  assert.deepEqual(present, files, "hosted evidence files differ from their record");
+  return { record, digest: digest(bytes) };
+}
+
+async function main([mode, command, directory]) {
+  const usage = "usage: hosted-qualification.mjs check <command> | run <command> <new directory>";
+  const { scripts } = JSON.parse(await readFile(path.join(root, "package.json"), "utf8"));
+  hostedCommand(command, scripts);
+  if (mode === "check") return console.log(`${command} is a hosted command`);
+  assert(mode === "run" && directory, usage);
+  const env = process.env;
+  const repository = env.GITHUB_REPOSITORY;
+  assert(repository && env.GITHUB_TOKEN, "GITHUB_REPOSITORY and GITHUB_TOKEN are required");
+  const get = gitHubReader({
+    api: env.GITHUB_API_URL || "https://api.github.com",
+    repository,
+    token: env.GITHUB_TOKEN,
+  });
+  // The command gets the staging credentials but not the job's GitHub token.
+  delete env.GITHUB_TOKEN;
+  const candidate = execFileSync("git", ["rev-parse", "HEAD"], {
+    cwd: root,
+    encoding: "utf8",
+  }).trim();
+  const deploy = await liveStagingDeploy(get);
+  checkDeployed(deploy, candidate, (await get("branches/main")).commit.sha);
+  console.log(`${command} on ${candidate} against the staging deploy ${deploy.url}`);
+
+  const { recordCommand } = await import("./evidence.mjs");
+  const name = command.replaceAll(":", "-");
+  const out = path.join(directory, "out");
+  await mkdir(out, { recursive: true });
+  env.CLOCKGROVE_CLOUD_ENVIRONMENT = "staging";
+  env.CLOCKGROVE_CLOUD_WORLD = path.join(root, WORLD);
+  const startedAt = new Date().toISOString();
+  const status = await recordCommand(directory, name, ["pnpm", "run", command, "--out", out], {
+    timeoutMs: COMMAND_MINUTES * 60_000,
+  });
+  const finishedAt = new Date().toISOString();
+  let failure = status === 0 ? undefined : `${command} exited ${status}`;
+  if (!failure) {
+    const after = await liveStagingDeploy(get).catch((error) => ({ url: error.message }));
+    if (after.runId !== deploy.runId) failure = `staging changed during the run: ${after.url}`;
+  }
+  const record = hostedRecord({
+    command,
+    candidate,
+    deploy,
+    qualification: {
+      runId: env.GITHUB_RUN_ID,
+      runAttempt: env.GITHUB_RUN_ATTEMPT,
+      url: `${env.GITHUB_SERVER_URL}/${repository}/actions/runs/${env.GITHUB_RUN_ID}`,
+    },
+    startedAt,
+    finishedAt,
+    failure,
+    receipt: `${name}.result.json`,
+  });
+  const recorded = await writeHostedEvidence(directory, record);
+  const line = `Hosted \`${command}\` ${record.outcome} on ${candidate} against ${deploy.url} (${RECORD} ${recorded}). A hosted run is never a Qualification pass.`;
+  console.log(failure ? `${line}\n${failure}` : line);
+  if (env.GITHUB_STEP_SUMMARY) await appendFile(env.GITHUB_STEP_SUMMARY, `${line}\n`);
+  process.exitCode = failure ? 1 : 0;
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url))
+  await main(process.argv.slice(2)).catch((error) => {
+    console.error(`hosted-qualification: ${error.message}`);
+    process.exitCode = 1;
+  });

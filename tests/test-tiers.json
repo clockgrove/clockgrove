@@ -64,6 +64,11 @@
     "seconds": 0.1,
     "claim": "A failed cloud-suite request's Workers Logs records print only fixed-vocabulary fields, and the lookup ends on the failure record's arrival"
   },
+  "ci/hosted-qualification.test.mjs": {
+    "tier": 0,
+    "seconds": 0.5,
+    "claim": "A hosted qualification runs only a qualify:<name>:staging script against a successful staging deploy of main's head, and its record binds every evidence file"
+  },
   "ci/red-tier-report.test.mjs": {
     "tier": 0,
     "seconds": 3,
