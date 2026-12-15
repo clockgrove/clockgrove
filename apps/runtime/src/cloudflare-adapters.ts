@@ -203,7 +203,6 @@ import {
   type TurnCrisisReferral,
 } from "./crisis-referral.js";
 import { UnrecordedGraphProviderRefusal } from "./graph-extraction.js";
-import { withHyperdrivePostgreSqlClient } from "./hyperdrive-postgres.js";
 import {
   INSPECT_GRANT,
   OBSERVE_GRANT,
@@ -4275,9 +4274,8 @@ export class AuthoringWorkflow extends WorkflowEntrypoint<
     const input = decodeAuthoringWorkflowRequest(event.payload);
     const drive = (phase: "fork" | "apply") =>
       step.do(`authoring-${phase}-v1`, birthWorkflowStepConfig, async () => {
-        const connection = this.env.HYPERDRIVE?.connectionString ?? "";
-        const snapshot = await withHyperdrivePostgreSqlClient(connection, (storeClient) =>
-          withHyperdrivePostgreSqlClient(connection, (client) =>
+        const snapshot = await withLifecycleWorkflowClient(this.env, (storeClient) =>
+          withLifecycleWorkflowClient(this.env, (client) =>
             new workflows.AuthoringWorkflow().run(input, {
               store: new PostgreSqlAuthoringWorkflowStore(storeClient),
               client,
