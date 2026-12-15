@@ -2115,9 +2115,14 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
         .catch((error: unknown) => {
           // A muted actor or conversation starts no turn: the wake settles with that refusal. A
           // read-only or paused world (0085) starts none either, but the wake is held, not lost.
+          // A sanctioned principal's wake (issue 270) settles when suspended and is held while
+          // rate limited; a wake never delivers a warning, so it is never refused as warned.
           if (
             error instanceof ConversationRefusedError &&
-            (error.code === "conversation_muted" || error.code === "world_mode_refused")
+            (error.code === "conversation_muted" ||
+              error.code === "world_mode_refused" ||
+              error.code === "principal_suspended" ||
+              error.code === "principal_rate_limited")
           )
             return { refused: error.code, receipt: undefined };
           throw error;
@@ -2126,7 +2131,9 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
       // wake a world mode holds: it stays pending and runs at the first alarm once the mode allows.
       if (
         result.receipt === undefined &&
-        (result.refused === "conversation_busy" || result.refused === "world_mode_refused")
+        (result.refused === "conversation_busy" ||
+          result.refused === "world_mode_refused" ||
+          result.refused === "principal_rate_limited")
       )
         return admitted;
       if (result.receipt !== undefined && admitted.delivery !== undefined)

@@ -53,6 +53,7 @@ export * from "./metrics.js";
 export * from "./moderation-cases.js";
 export * from "./moderation-categories.js";
 export * from "./moderation-review.js";
+export * from "./moderation-sanctions.js";
 export * from "./moderation-shadow.js";
 export * from "./moderation-telemetry.js";
 export * from "./partition-replay.js";

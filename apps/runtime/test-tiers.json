@@ -299,6 +299,11 @@
     "seconds": 9,
     "claim": "Shows a moderation case's bounded exchange only under a reviewer's grant in the case's world, audits every read append-only, widens only with a second reviewer and stores eval labels only under the owner's opt-in"
   },
+  "test/decision-evidence/moderation-sanctions.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 12,
+    "claim": "Applies only the world operator's journaled, reversible sanctions on the ladder (probing steps up, suspension after review, legal report for child exploitation, none for self-harm) and refuses the principal's next turn"
+  },
   "test/decision-evidence/moderation-vendor.postgres.test.ts": {
     "tier": 0,
     "seconds": 5.5,

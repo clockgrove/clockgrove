@@ -137,7 +137,8 @@ refusals that start no turn:
 | Answer | Cause |
 | --- | --- |
 | `409 conversation_muted` | An operator muted the actor or conversation ([operator mute](context-assembly.md#operator-mute)). |
-| `409 world_mode_refused` | The space is `read_only` or `paused` ([world modes](usage.md#world-modes)); a proactive wake there is held. |
+| `409 world_mode_refused` | The space is `read_only` or `paused` ([world modes](usage.md#world-modes)); a proactive wake is held. |
+| `principal_*` | [Sanctions](conversation-fibers.md#sanctions) |
 
 Proactive wakes run in a wake session of their configured session. Wake sessions count toward
 neither a person's messages nor the 100 sessions; the list shows only the newest wake session per

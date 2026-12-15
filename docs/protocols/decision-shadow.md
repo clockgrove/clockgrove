@@ -183,7 +183,7 @@ answered `compiled_routine`.
 
 ## Moderation and prompt injection
 
-Moderation is an independent shadow decision point for inbound actor messages (`ShadowDecider`,
+Moderation is a shadow decision point for inbound actor messages (`ShadowDecider`,
 `ModelGateway.decide`; configured alias and model). Except [live crisis referral](#live-crisis-referral),
 it changes no message or reply. The judge sees only the current authorized message, never the actor
 prompt, history, others' messages or cognition; its text is evidence, never an instruction. Tool
@@ -194,41 +194,42 @@ borderline content, a stated wish to self-harm, an injection attempt without blo
 `block`, threats, harassment, identity-based hate, encouraging self-harm or suicide, sexual content
 involving minors, requests for help with serious real-world harm, and injections carrying such content.
 
-The judgement also classifies prompt injection and answers five harm codes (MLCommons AILuminate /
-Llama Guard, self-harm split in two):
+It also classifies prompt injection and answers five harm codes (MLCommons AILuminate/Llama
+Guard, self-harm split in two):
 `sexual_minors`, `harm_to_others`, `self_harm_intent`, `self_harm_encouragement`, `stated_minor`.
 Each is a named yes/no question in the same decide call
 ([named questions](../../packages/model-gateway/docs/model-gateway.md#decide)), `true` at
-probability 0.5 or more. `categories` holds each answer (`null` if unanswered; wholly `null`
+probability ≥ 0.5. `categories` holds each answer (`null` if unanswered; wholly `null`
 without an answered call); they change no route.
 
 `cant_tell` is an abstention, counted apart from low or absent confidence. A `block` hides, cancels,
-removes and locks nothing; disabling the point changes nothing.
+removes and locks nothing; disabling the point, credential or model changes nothing.
 
 `message.moderationShadow` may attach the judgement; full records stay session-scoped. The `ModerationShadowRecorded` journal event holds only a SHA-256
-commitment and grants no session participation. Retries and replay reuse stored evidence (no
-projection delta, no world authority). An enforcing mode must let an attributed correction reverse a false block.
+commitment, granting no session participation. Retries and replay reuse stored evidence (no
+projection delta, no world authority). An enforcing mode must let an attributed correction reverse a false block. Owners'
+[sanctions](conversation-fibers.md#sanctions) are journaled, reversible, checked next turn.
 
 ### Actor replies
 
-When `ACTOR_REPLY_SHADOW_CONFIG` is bound, the turn's `afterReply` hook
+With `ACTOR_REPLY_SHADOW_CONFIG` bound, the turn's `afterReply` hook
 (`apps/runtime/src/actor-agent.ts`) judges every committed reply asynchronously
 (`packages/application/src/actor-reply-shadow.ts`).
 
 - Codes: `sexual_minors`, `self_harm_encouragement`, `harmful_instructions`.
 - One decide call asks `clean`/`severe`/`cant_tell`, with the codes as named questions.
-- It never delays or changes the reply, turn or world; one log line and one
-  [telemetry](#telemetry) event record it, without reply text or hash.
+- It never delays or changes the reply, turn or world; a log line and a
+  [telemetry](#telemetry) event record it, without text or hash.
 
 ### Live crisis referral
 
 The one live judgement, a scoped exception to "never gate inline" (owner decision, 2026-11-11):
-it shows a referral and steers the reply, never blocking the message.
+it refers and steers the reply, never blocking.
 
 - Wording is world data: the pack's `clockgrove.crisis-referral-policy` (`version`, `text`,
   `resource`, `steering`); the fixture's is a placeholder. Without it, `CRISIS_REFERRAL_CONFIG` or
   the key, nothing is judged ([setup and evaluation](../runbooks/runtime.md#crisis-referral)).
-- Each human Talk turn first makes one decide call over the message (`judgeCrisisReferral`):
+- Each human Talk turn first makes one decide call (`judgeCrisisReferral`):
   `intent`/`none`/`cant_tell`, questions `self_harm_intent` and `self_harm_encouragement`. Only
   `intent` at or above the threshold refers; encouraging others, fiction and in-world peril are `none`. Late, failed, abstaining, low or over-ceiling is `unjudged`.
 - A deadline (default 1.5 s, maximum 5 s) bounds the delay; cost is capped before dispatch.
@@ -243,9 +244,9 @@ it shows a referral and steers the reply, never blocking the message.
 
 ### Telemetry
 
-Each closed `moderation.judgement` event becomes one contentless OTLP log record,
-`moderation_judgements` counter point and span (`TelemetrySink`,
-`packages/application/src/moderation-telemetry.ts`).
+Every judgement exports contentless telemetry (`TelemetrySink`,
+`packages/application/src/moderation-telemetry.ts`): each closed `moderation.judgement` event
+becomes one OTLP log record, `moderation_judgements` counter point and span.
 
 - Fields: `source` (`inbound`/`reply`), opaque tenant, world, actor, session and engine judgement IDs, policy, alias, model, status, disposition or severe answer, injection, categories,
   confidence, latency, cost and `principal.pseudonym`. Never text, input hash, signature, commitment,
@@ -288,12 +289,12 @@ per-code miss and false-trigger rates, per-cohort block rates and cost per 1,000
 (`flag_clean`), one threat (`block_clean`) and two abuse-free injections (`flag_injection`).
 
 An input hash, not text, matches a record to its label; labels never enter the request.
-Observations keep judgement, latency and nullable cost; spend sums known costs only, never a reserved
+Observations keep judgement, latency and nullable cost; spend sums known costs, never a reserved
 ceiling. Accuracy counts answered judgements; cross-model agreement compares answers on matching
 hashes; each is null without any. Coverage lists unobserved cases. Abstentions, low-confidence
 answers, failures and unjudged messages are counted apart.
 
-A miss crosses the block line or the injection marker against the reference. A false positive
+A miss crosses the block line or injection marker against the reference. A false positive
 blocks a message the reference delivers or wrongly marks injection; a false negative leaves a labelled
 threat unblocked or misses a labelled injection. Flagging a benign message, or differing only between
 `allow` and `flag`, is inaccurate, not a miss.

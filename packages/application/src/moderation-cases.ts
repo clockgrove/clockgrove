@@ -51,6 +51,8 @@ export interface ModerationCase {
   readonly source: ModerationCaseSource;
   readonly evidence: ModerationCaseEvidence;
   readonly openedAt: string;
+  /** When a child sexual exploitation suspension marked it for the operator's legal report. */
+  readonly legalReportAt: string | null;
 }
 
 const CATEGORY_KINDS = [

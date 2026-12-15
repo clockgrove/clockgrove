@@ -214,6 +214,9 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'moderation_case_audit', 'operator_read'),
   ('clockgrove', 'moderation_eval_label_settings', 'operator_read'),
   ('clockgrove', 'moderation_eval_labels', 'operator_read'),
+  ('clockgrove', 'principal_sanctions', 'operator_read'),
+  ('clockgrove', 'principal_sanction_journal', 'operator_read'),
+  ('clockgrove', 'principal_sanction_statements', 'operator_read'),
   ('clockgrove', 'actor_processes', 'process'),
   ('clockgrove', 'actor_process_segments', 'process'),
   ('clockgrove_management', 'principals', 'none'),
@@ -382,6 +385,7 @@ BEGIN
         'clockgrove.wake_triage', 'clockgrove.mcp_installations', 'clockgrove.mcp_bindings', 'clockgrove.moderation_shadow', 'clockgrove.moderation_cases',
         'clockgrove.moderation_case_grants', 'clockgrove.moderation_case_widenings', 'clockgrove.moderation_case_audit',
         'clockgrove.moderation_eval_label_settings', 'clockgrove.moderation_eval_labels',
+        'clockgrove.principal_sanctions', 'clockgrove.principal_sanction_journal', 'clockgrove.principal_sanction_statements',
         'clockgrove.usage_events', 'clockgrove.actor_mutes', 'clockgrove.actor_mute_changes',
         'clockgrove.usage_webhooks', 'clockgrove.usage_budgets', 'clockgrove.usage_tallies',
         'clockgrove.usage_reservations', 'clockgrove.usage_admission_hooks', 'clockgrove.world_modes',
@@ -2752,6 +2756,7 @@ BEGIN
     FOREACH call IN ARRAY ARRAY[
       'SELECT clockgrove.open_moderation_case_grant(''tenant-a'',''case_unknown'')',
       'SELECT * FROM clockgrove.read_moderation_case_exchange(''tenant-a'',''case_unknown'')',
+      'SELECT clockgrove.confirm_moderation_case_review(''tenant-a'',''case_unknown'')',
       'SELECT clockgrove.request_moderation_case_widening(''tenant-a'',''case_unknown'',5)',
       'SELECT clockgrove.approve_moderation_case_widening(''tenant-a'',''widen_unknown'')',
       'SELECT clockgrove.set_moderation_eval_labels(''tenant-a'',''world-a'',true)',
@@ -2761,6 +2766,76 @@ BEGIN
         EXECUTE call;
         RAISE EXCEPTION 'moderation review accepted: %',call USING ERRCODE='XX999';
       EXCEPTION WHEN SQLSTATE 'CG062' THEN NULL;
+      END;
+    END LOOP;
+  END LOOP;
+END;
+$$;
+-- Sanctions (issue 270): the runtime only reads sanctions and their journal under the world
+-- owner's authority; only the sanction functions write, and they refuse a context that is not the
+-- operator role of the world (CG063). The journal's triggers refuse UPDATE, DELETE and TRUNCATE for
+-- every role. (The ladder and the turn check are proved in moderation-sanctions.postgres.test.ts.)
+DO $$
+DECLARE
+  relation text;
+  statement text;
+  context text[];
+  call text;
+BEGIN
+  FOREACH relation IN ARRAY ARRAY['clockgrove.principal_sanctions','clockgrove.principal_sanction_journal','clockgrove.principal_sanction_statements'] LOOP
+    IF NOT has_table_privilege('clockgrove_runtime',relation,'SELECT')
+       OR has_table_privilege('clockgrove_runtime',relation,'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
+       OR has_any_column_privilege('clockgrove_runtime',relation,'INSERT,UPDATE,REFERENCES') THEN
+      RAISE EXCEPTION '% runtime privileges are not exactly SELECT',relation;
+    END IF;
+    FOREACH statement IN ARRAY ARRAY[
+      format('INSERT INTO %s SELECT * FROM %s',relation,relation),
+      format('UPDATE %s SET world_id=world_id',relation),
+      format('DELETE FROM %s',relation),
+      format('TRUNCATE %s',relation)
+    ] LOOP
+      BEGIN
+        EXECUTE statement;
+        RAISE EXCEPTION 'sanctions accepted direct write: %',statement USING ERRCODE='XX999';
+      EXCEPTION WHEN insufficient_privilege THEN NULL;
+      END;
+    END LOOP;
+  END LOOP;
+  IF (SELECT count(*) FROM pg_trigger WHERE NOT tgisinternal
+        AND tgrelid='clockgrove.principal_sanction_journal'::regclass
+        AND tgname IN ('principal_sanction_journal_append_only','principal_sanction_journal_no_truncate')) <> 2 THEN
+    RAISE EXCEPTION 'the sanction journal lost its append-only triggers';
+  END IF;
+  -- Only the database owner shreds statements of reasons; the runtime never can.
+  IF has_function_privilege('clockgrove_runtime',
+       'clockgrove.shred_principal_sanction_statements(text,text,text)','EXECUTE') THEN
+    RAISE EXCEPTION 'the runtime can shred sanction statements';
+  END IF;
+  FOREACH context SLICE 1 IN ARRAY ARRAY[
+    ARRAY['tenant-a','principal-a','{"version":1,"allowedCategories":["conversation"]}'],
+    ARRAY['tenant-a','principal-a2','{"version":1,"allowedCategories":["conversation","operator_evidence"]}'],
+    ARRAY['tenant-b','principal-b','{"version":1,"allowedCategories":["conversation","operator_evidence"]}']
+  ] LOOP
+    PERFORM pg_temp.act_as(context[1],context[2],context[3]);
+    IF clockgrove.runtime_moderation_operator('tenant-a','world-a')
+       OR (SELECT count(*) FROM clockgrove.principal_sanctions) <> 0
+       OR (SELECT count(*) FROM clockgrove.principal_sanction_journal) <> 0
+       OR (SELECT count(*) FROM clockgrove.principal_sanction_statements) <> 0 THEN
+      RAISE EXCEPTION 'a context without the operator role sanctions world-a';
+    END IF;
+    -- A principal without a sanction is never refused a turn.
+    IF clockgrove.principal_turn_sanction('tenant-a','world-a','session-a','message-a',true) IS NOT NULL THEN
+      RAISE EXCEPTION 'an unsanctioned principal was refused a turn';
+    END IF;
+    FOREACH call IN ARRAY ARRAY[
+      'SELECT clockgrove.apply_principal_sanction(''tenant-a'',''case_unknown'',''suspended'',''child_sexual_exploitation'',''statement'')',
+      'SELECT clockgrove.apply_principal_sanction(''tenant-a'',''case_unknown'',''rate_limited'',''injection_probing'',''statement'')',
+      'SELECT clockgrove.lift_principal_sanction(''tenant-a'',''world-a'',''principal-a'',''statement'')'
+    ] LOOP
+      BEGIN
+        EXECUTE call;
+        RAISE EXCEPTION 'sanction accepted: %',call USING ERRCODE='XX999';
+      EXCEPTION WHEN SQLSTATE 'CG063' THEN NULL;
       END;
     END LOOP;
   END LOOP;
