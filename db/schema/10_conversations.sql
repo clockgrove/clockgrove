@@ -1933,8 +1933,8 @@ REVOKE ALL ON FUNCTION clockgrove.moderation_case_grant_held(text,text) FROM PUB
 -- messages (widened only by an approved widening), each audited as one read. Only a reviewer whose
 -- own membership admits `conversation` reads; the caller decrypts each artifact under that
 -- ceiling. A flagged input whose turn never committed its message (cancelled after judgement) is
--- read from its turn's input artifact, at the sequence it would have taken, after the session's
--- committed messages. A case without a session message (an ingestion request's provider block)
+-- read from its turn's input artifact, at the sequence it would have taken, after only the messages
+-- that preceded it. A case without a session message (an ingestion request's provider block)
 -- reads nothing, and that read is audited too.
 CREATE FUNCTION clockgrove.read_moderation_case_exchange(t text, c text)
     RETURNS TABLE(sequence integer, role text, message_id text, content_artifact_id text, flagged boolean,
@@ -1956,13 +1956,15 @@ BEGIN
   SELECT cm.sequence INTO flagged_at FROM clockgrove.conversation_messages cm
    WHERE cm.tenant_id=t AND cm.session_id=k.session_id AND cm.message_id=k.message_id AND cm.role='caretaker';
   IF flagged_at IS NULL AND k.session_id IS NOT NULL THEN
-    SELECT f.input_artifact_id INTO pending FROM clockgrove.conversation_turn_fibers f
+    -- Anchored on the input's own position, never the session's end at review time: its turn's
+    -- input revision, or else the messages committed before the turn was accepted.
+    SELECT f.input_artifact_id,
+           coalesce(f.input_revision, (SELECT max(e.sequence) FROM clockgrove.conversation_messages e
+              WHERE e.tenant_id=t AND e.session_id=k.session_id AND e.created_at<f.created_at), 0)+1
+      INTO pending, flagged_at FROM clockgrove.conversation_turn_fibers f
      WHERE f.tenant_id=t AND f.session_id=k.session_id AND f.message_id=k.message_id
        AND f.world_id=k.world_id AND f.principal_id=k.principal_id;
-    IF pending IS NOT NULL THEN
-      SELECT coalesce(max(e.sequence),0)+1 INTO flagged_at FROM clockgrove.conversation_messages e
-       WHERE e.tenant_id=t AND e.session_id=k.session_id;
-    END IF;
+    IF pending IS NULL THEN flagged_at := NULL; END IF;
   END IF;
   RETURN QUERY
     SELECT cm.sequence, cm.role, cm.message_id, cm.content_artifact_id, cm.sequence=flagged_at,

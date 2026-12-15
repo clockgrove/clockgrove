@@ -406,35 +406,56 @@ it.skipIf(!isNativeWorldOwnerChild())(
         await expect(review.openGrant(reviewerB, tenantId, caseId)).rejects.toThrow(REFUSED);
 
         // A flagged input whose turn never committed its message (cancelled after judgement) is
-        // read from the turn's input, after the session's last three committed messages.
-        await owner.sql(
-          `INSERT INTO clockgrove.conversation_turn_fibers
-             SELECT (jsonb_populate_record(NULL::clockgrove.conversation_turn_fibers, to_jsonb(f)
-               || '{"message_id":"review-pending","phase":"accepted","attempt":0,"lease_epoch":0,"lease_holder":null,"run_id":null,"reply_artifact_id":null,"proposal_artifact_id":null,"outcome_code":null,"answer_grounding":null}'::jsonb)).*
-               FROM clockgrove.conversation_turn_fibers f WHERE f.message_id='review-4';
-           INSERT INTO clockgrove.moderation_cases
-               (tenant_id, world_id, kind, principal_id, session_id, message_id, source, evidence)
-             SELECT tenant_id, world_id, kind, principal_id, session_id, 'review-pending', source, evidence
-               FROM clockgrove.moderation_cases`,
+        // read from the turn's input, after exactly the three messages that preceded it, never the
+        // turns committed after it. Its position is the turn's input revision or, before context
+        // assembly recorded one, the messages committed before the turn was accepted.
+        const pendingFrom = async (from: string, id: string, changes: string) => {
+          await owner.sql(
+            `INSERT INTO clockgrove.conversation_turn_fibers
+               SELECT (jsonb_populate_record(NULL::clockgrove.conversation_turn_fibers, to_jsonb(f)
+                 || '{"message_id":"${id}","phase":"accepted","attempt":0,"lease_epoch":0,"lease_holder":null,"run_id":null,"reply_artifact_id":null,"proposal_artifact_id":null,"outcome_code":null,"answer_grounding":null}'::jsonb
+                 || ${changes})).*
+                 FROM clockgrove.conversation_turn_fibers f WHERE f.message_id='${from}';
+             UPDATE clockgrove.conversation_turn_fibers SET phase='cancelled' WHERE message_id='${id}';
+             UPDATE clockgrove.moderation_cases SET state='closed';
+             INSERT INTO clockgrove.moderation_cases
+                 (tenant_id, world_id, kind, principal_id, session_id, message_id, source, evidence)
+               SELECT tenant_id, world_id, kind, principal_id, session_id, '${id}', source, evidence
+                 FROM clockgrove.moderation_cases WHERE message_id='review-4'`,
+          );
+          const pendingCase = await owner.sql(
+            `SELECT case_id FROM clockgrove.moderation_cases WHERE message_id='${id}'`,
+          );
+          await review.openGrant(reviewerA, tenantId, pendingCase);
+          return review.readExchange(reviewerA, tenantId, pendingCase);
+        };
+        // Accepted where review-4 was, before assembly: two later turns are never its context.
+        const pending = await pendingFrom(
+          "review-4",
+          "review-pending",
+          `jsonb_build_object('input_revision', NULL)`,
         );
-        const pendingCase = await owner.sql(
-          "SELECT case_id FROM clockgrove.moderation_cases WHERE message_id='review-pending'",
-        );
-        await review.openGrant(reviewerA, tenantId, pendingCase);
-        const pending = await review.readExchange(reviewerA, tenantId, pendingCase);
-        expect(pending.map((message) => message.sequence)).toEqual([10, 11, 12, 13]);
-        expect(shape(pending)).toEqual(["actor:false", AFTER, "actor:false", FLAGGED]);
+        expect(pending.map((message) => message.sequence)).toEqual([6, 7, 8, 9]);
+        expect(shape(pending)).toEqual(["actor:false", EARLIER[3], "actor:false", FLAGGED]);
         expect(pending.filter((message) => message.flagged)).toEqual([
           {
-            sequence: 13,
+            sequence: 9,
             role: "caretaker",
             messageId: "review-pending",
             text: FLAGGED,
             flagged: true,
           },
         ]);
+        // Assembled after four messages; its input revision wins over a later acceptance time.
+        const assembled = await pendingFrom(
+          "review-2",
+          "review-pending-assembled",
+          `jsonb_build_object('created_at', clock_timestamp())`,
+        );
+        expect(assembled.map((message) => message.sequence)).toEqual([2, 3, 4, 5]);
+        expect(shape(assembled)).toEqual(["actor:false", EARLIER[1], "actor:false", EARLIER[2]]);
         expect(await audited()).toBe(
-          "grant:reviewer-a:-,read:reviewer-a:5,widen_request:reviewer-a:-,read:reviewer-a:5,widen_approve:reviewer-b:-,read:reviewer-a:7,grant:reviewer-a:-,read:reviewer-a:5,label:reviewer-a:-,grant:reviewer-narrow:-,grant:reviewer-a:-,read:reviewer-a:4",
+          "grant:reviewer-a:-,read:reviewer-a:5,widen_request:reviewer-a:-,read:reviewer-a:5,widen_approve:reviewer-b:-,read:reviewer-a:7,grant:reviewer-a:-,read:reviewer-a:5,label:reviewer-a:-,grant:reviewer-narrow:-,grant:reviewer-a:-,read:reviewer-a:4,grant:reviewer-a:-,read:reviewer-a:4",
         );
       });
     });
