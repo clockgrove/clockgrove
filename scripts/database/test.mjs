@@ -175,12 +175,54 @@ await withDisposableDatabase(
         `hosted-shape ${role} identity`,
       );
     passwords.mcpSecrets = generated();
+    passwords.researchExecutor = generated();
+    assertStrict.equal(await provision(), "passed");
+    await applySqlFile(tools, migrator, "scripts/database/research-grants.sql");
+    passwords.researchExecutor = generated();
     assertStrict.equal(await provision(), "passed");
     assertStrict.match(
       (await psqlQuery(tools, migrator, fixtureDatabaseIsolationQuery)).trim(),
       /^t(?:\|t)+$/u,
       "fixture staging isolation",
     );
+    await applySqlFile(tools, migrator, "scripts/database/research-grants.sql");
+    const executor = as("clockgrove_research_executor", "researchExecutor");
+    assertStrict.equal(
+      (
+        await psqlQuery(
+          tools,
+          executor,
+          `SELECT current_user, count(*) FROM clockgrove.effect_intents;
+        SELECT privilege_type, string_agg(table_name, ',' ORDER BY table_name)
+        FROM information_schema.table_privileges
+        WHERE table_schema LIKE 'clockgrove%' AND grantee=current_user GROUP BY 1 ORDER BY 1;
+        SELECT table_name,string_agg(column_name, ',' ORDER BY column_name)
+        FROM information_schema.column_privileges
+        WHERE table_schema LIKE 'clockgrove%' AND grantee=current_user AND privilege_type='UPDATE'
+        GROUP BY 1 ORDER BY 1;`,
+        )
+      ).trim(),
+      [
+        "clockgrove_research_executor|0",
+        "INSERT|artifact_data_keys,artifact_references,effect_approvals,effect_attempts,effect_intents,event_dispatches,mcp_read_admissions,mcp_read_retry_refusals,mcp_read_turn_budgets",
+        "SELECT|actor_activation_policies,actor_activations,agent_runs,artifact_data_keys,artifact_references,artifact_tombstones,conversation_participants,conversation_sessions,conversation_turn_fibers,effect_approvals,effect_attempts,effect_intents,event_dispatches,mcp_bindings,mcp_installations,mcp_read_admissions,mcp_read_switches,mcp_read_turn_budgets,research_partition_clock,streams,timeline_partitions,timelines,world_memberships,worlds",
+        "conversation_turn_fibers|research_reserved_microusd",
+        "effect_approvals|consumed_by,state",
+        "effect_attempts|cost_microusd,disposition,ended_at,heartbeat_at,outcome_code,result_artifact_id",
+        "effect_intents|disposition,ended_at,outcome_code",
+        "event_dispatches|dead_letter_class,dead_lettered_at",
+        "mcp_read_turn_budgets|calls,reserved_microusd,reserved_output_bytes,reserved_time_ms",
+      ].join("\n"),
+    );
+    for (const sql of [
+      "SELECT * FROM clockgrove_mcp.credentials",
+      "SELECT * FROM clockgrove.tenants",
+      "DELETE FROM clockgrove.effect_intents",
+      "UPDATE clockgrove.effect_approvals SET decided_by = NULL",
+      "INSERT INTO clockgrove.events DEFAULT VALUES",
+      "SET ROLE clockgrove_runtime",
+    ])
+      await assertStrict.rejects(psqlQuery(tools, executor, sql), /permission denied/u);
     const provider = as("clockgrove_mcp_secrets", "mcpSecrets");
     assertStrict.equal(
       (
@@ -204,6 +246,7 @@ await withDisposableDatabase(
       /permission denied for (schema clockgrove|table tenants)/u,
     );
     delete passwords.mcpSecrets;
+    delete passwords.researchExecutor;
     assertStrict.equal(await provision(), "passed");
     assertStrict.equal(
       (

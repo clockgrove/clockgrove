@@ -7,7 +7,8 @@
 -- passwords never appear in arguments, the environment or logs. A failed check raises
 -- "clockgrove role check: <role> <problem>", which the deploy reports by name.
 -- Never grant runtime, support, backup or the readers the migration/provider operator role.
-DO $preconditions$
+CREATE FUNCTION pg_temp.check_existing_roles(fixture boolean) RETURNS void
+LANGUAGE plpgsql AS $preconditions$
 DECLARE
   restricted text;
   parents text;
@@ -17,7 +18,8 @@ BEGIN
   END IF;
   -- An existing restricted role must be one this role created: no role membership, administered
   -- by this role. A Neon API role fails here, by name, before anything changes.
-  FOREACH restricted IN ARRAY ARRAY['clockgrove_runtime', 'clockgrove_support', 'clockgrove_backup', 'clockgrove_management_reader', 'clockgrove_world_reader', 'clockgrove_mcp_secrets'] LOOP
+  FOREACH restricted IN ARRAY ARRAY['clockgrove_runtime', 'clockgrove_support', 'clockgrove_backup', 'clockgrove_management_reader', 'clockgrove_world_reader', 'clockgrove_mcp_secrets','clockgrove_research_executor'] LOOP
+    CONTINUE WHEN NOT fixture AND restricted = 'clockgrove_research_executor';
     CONTINUE WHEN NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = restricted);
     SELECT string_agg(parent.rolname, ', ' ORDER BY parent.rolname) INTO parents
       FROM pg_auth_members membership
@@ -39,6 +41,7 @@ BEGIN
   END LOOP;
 END;
 $preconditions$;
+SELECT pg_temp.check_existing_roles(:{?password_researchExecutor});
 
 SELECT format('CREATE ROLE %I NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS', restricted)
   FROM unnest(ARRAY['clockgrove_runtime', 'clockgrove_support', 'clockgrove_backup', 'clockgrove_management_reader', 'clockgrove_world_reader', 'clockgrove_mcp_secrets']) AS restricted
@@ -92,6 +95,12 @@ SELECT pg_temp.set_password($1, $2) \bind 'clockgrove_support' :password_support
 SELECT pg_temp.set_password($1, $2) \bind 'clockgrove_backup' :password_backup \g
 SELECT pg_temp.set_password($1, $2) \bind 'clockgrove_management_reader' :password_management \g
 SELECT pg_temp.set_password($1, $2) \bind 'clockgrove_world_reader' :password_worldAuthorization \g
+\if :{?password_researchExecutor}
+SELECT 'CREATE ROLE clockgrove_research_executor NOLOGIN NOINHERIT'
+ WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='clockgrove_research_executor')
+\gexec
+SELECT pg_temp.set_password($1, $2) \bind 'clockgrove_research_executor' :password_researchExecutor \g
+\endif
 \if :{?password_mcpSecrets}
 SELECT pg_temp.set_password($1, $2) \bind 'clockgrove_mcp_secrets' :password_mcpSecrets \g
 \else
@@ -106,7 +115,7 @@ DECLARE
 BEGIN
   FOR restricted IN
     SELECT role.rolname,
-           role.rolcanlogin <> (provider_login OR role.rolname <> 'clockgrove_mcp_secrets') OR role.rolsuper
+           role.rolcanlogin <> (provider_login OR role.rolname NOT IN ('clockgrove_mcp_secrets','clockgrove_research_executor')) OR role.rolsuper
              OR role.rolcreatedb OR role.rolcreaterole OR role.rolinherit OR role.rolreplication
              OR role.rolbypassrls AS elevated,
            (SELECT string_agg(parent.rolname, ', ' ORDER BY parent.rolname)
@@ -114,6 +123,7 @@ BEGIN
              WHERE membership.member = role.oid) AS parents
       FROM pg_roles role
      WHERE role.rolname IN ('clockgrove_runtime', 'clockgrove_support', 'clockgrove_backup', 'clockgrove_management_reader', 'clockgrove_world_reader', 'clockgrove_mcp_secrets')
+        OR (provider_login AND role.rolname='clockgrove_research_executor')
   LOOP
     IF restricted.parents IS NOT NULL THEN
       RAISE EXCEPTION 'clockgrove role check: % is a member of %', restricted.rolname, restricted.parents;

@@ -21,6 +21,7 @@ import { expect, it } from "vitest";
 import {
   applyMigrations,
   applySqlFile,
+  needsOwnDatabaseServer,
   psqlQuery,
   withDisposableDatabase,
   // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
@@ -29,6 +30,8 @@ import { McpRuntimeOperator, openPostgreSqlMcpProvider } from "../src/mcp.js";
 import { composeResearch } from "../src/research.js";
 import { testPlayerCaller } from "./trusted-context.js";
 import { connect, type DatabaseFixture } from "./world-fixture.js";
+
+needsOwnDatabaseServer("creates the deployment research executor role");
 
 it("governs encrypted queued research against malicious HTTP fixtures and reconciles lost attempts without resend", async () => {
   const canary = "fixture-research-canary";
@@ -112,6 +115,12 @@ it("governs encrypted queued research against malicious HTTP fixtures and reconc
       await applySqlFile(fixture.tools, fixture.environment, "tests/database/seed.sql");
       const sql = async (q: string) =>
         (await psqlQuery(fixture.tools, fixture.environment, q)).trim();
+      await sql("CREATE ROLE clockgrove_research_executor NOLOGIN NOINHERIT");
+      await applySqlFile(
+        fixture.tools,
+        fixture.environment,
+        "scripts/database/research-grants.sql",
+      );
       const keyring = await WebCryptoKeyring.fromJson(
         JSON.stringify({
           version: 1,
@@ -331,7 +340,16 @@ it("governs encrypted queued research against malicious HTTP fixtures and reconc
       const research = composeResearch({
         environment: "local",
         attemptHeartbeatMs: 200,
-        withClient: withAdmin,
+        withClient: (operation) =>
+          withAdmin(async (client) => {
+            await client.query("SET ROLE clockgrove_research_executor");
+            return operation(client);
+          }),
+        withRuntimeClient: (operation) =>
+          withAdmin(async (client) => {
+            await client.query("SET ROLE clockgrove_runtime");
+            return operation(client);
+          }),
         network,
         artifacts: (client) => new PostgreSqlArtifactStore(client, { keyring }),
         adapter: { execute, executeWrite: execute },

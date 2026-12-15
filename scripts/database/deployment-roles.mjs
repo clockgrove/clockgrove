@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
-// Restricted login roles common to every deploy. Fixture staging also supplies mcpSecrets.
+// Restricted login roles common to every deploy. Fixture staging also supplies mcpSecrets and researchExecutor.
 export const restrictedRoleKeys = [
   "runtime",
   "support",
@@ -15,7 +15,7 @@ export const restrictedRoleKeys = [
 // its quoted value nor start a psql meta-command, and it never needs escaping.
 export async function deploymentRolesInput(passwords) {
   const keys = Object.hasOwn(passwords, "mcpSecrets")
-    ? [...restrictedRoleKeys, "mcpSecrets"]
+    ? [...restrictedRoleKeys, "mcpSecrets", "researchExecutor"]
     : restrictedRoleKeys;
   const lines = keys.map((key) => {
     const password = passwords[key];

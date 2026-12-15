@@ -62,6 +62,7 @@ In `loopback` mode each run draws a fresh 256-bit password. The admin password r
 | `clockgrove_management_reader` | Reads scoped Management identity, principal and workspace facts. Its one write is `clockgrove_management.link_identity`, a `SECURITY DEFINER` function that inserts a new identity link to a live principal with who linked it and when |
 | `clockgrove_world_reader` | Reads committed World participation through forced RLS: live memberships, and revoked ones only when banned |
 | `clockgrove_mcp_secrets` | See [MCP secret provider prerequisite](#mcp-secret-provider-prerequisite) |
+| `clockgrove_research_executor` | Fixture staging only. The [post-migration grants](../../scripts/database/research-grants.sql) allow turn and policy lookup, encrypted conversation artifacts, admissions, effect attempts and external-effect dispatches. A partition clock view provides the journal time without unrelated event payloads. Journal commands, dispatch leases and retry conversations still use the ordinary authorized runtime connection. The executor cannot approve its own requests, access provider credentials or inherit another role. |
 
 `applyMigrations(tools, environment)` in `scripts/database/lib.mjs` creates the schema:
 
