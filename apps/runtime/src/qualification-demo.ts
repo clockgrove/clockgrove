@@ -92,7 +92,12 @@ export async function qualifyDemo(
     attempt.routeId !== primary.id ||
     attempt.provider !== primary.provider ||
     attempt.model !== primary.model ||
-    (attempt.responseModel !== null && attempt.responseModel !== primary.model) ||
+    // The provider reports a native id or gateway id (production-route.journey.test.ts).
+    !attempt.responseModel ||
+    !/^(?:anthropic\/)?claude-opus-5[.-]5$/u.test(attempt.responseModel) ||
+    record.costMicrousd !== attempt.costMicrousd ||
+    attempt.costMicrousd === null ||
+    attempt.costMicrousd > record.reservedMicrousd ||
     !attempt.inputTokens ||
     !attempt.outputTokens ||
     !attempt.costMicrousd
@@ -101,6 +106,7 @@ export async function qualifyDemo(
   return {
     status: "passed",
     ...route,
+    responseModel: attempt.responseModel,
     calls: record.attempts.length,
     semanticInvariantViolations: 0,
     inputTokens: attempt.inputTokens,

@@ -40,8 +40,14 @@ export async function wave8Demo({ candidate, deploy }) {
   });
   assert.equal(response.status, 200);
   const result = await response.json();
-  const { version, inputTokens, outputTokens, costMicrousd } = result;
-  assert(/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/iu.test(version));
+  const { version, responseModel, inputTokens, outputTokens, costMicrousd } = result;
+  assert(
+    typeof responseModel === "string" &&
+      /^(?:anthropic\/)?claude-opus-5[.-]5$/u.test(responseModel),
+  );
+  assert(
+    typeof version === "string" && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/iu.test(version),
+  );
   assert(result.candidate === candidate && result.status === "passed" && result.calls === 1);
   assert(
     result.alias === pin.alias && result.gateway === pin.gateway && result.model === pin.model,
@@ -56,6 +62,7 @@ export async function wave8Demo({ candidate, deploy }) {
     ...identity,
     status: "passed",
     version,
+    responseModel,
     alias: pin.alias,
     gateway: pin.gateway,
     model: pin.model,
