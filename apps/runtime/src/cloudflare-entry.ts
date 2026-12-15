@@ -179,11 +179,7 @@ import {
 } from "./observation.js";
 import type { OwnerActivation } from "./owner-activation.js";
 import type { SpaceDO as PortableSpaceDO } from "./owners.js";
-import {
-  perceptionDeadline,
-  recordCommittedPerceptions,
-  recoverDeathPages,
-} from "./perceptions.js";
+import { hintPassDeadline, recordCommittedPerceptions, recoverDeathPages } from "./perceptions.js";
 import {
   type PolicyBindingRetireRequest,
   type PolicyBindingsRequest,
@@ -3170,16 +3166,11 @@ export async function sweepPartitionSnapshots(
 }
 
 /**
- * In-flight hint sweeps per world in this isolate. An entry older than one pass deadline is stale
- * (its sweep hung, or a Durable Object reset cancelled it before `finally`) and never blocks a hint.
- */
-const worldHintSweeps = new Map<string, { rerun: boolean; passStartedAt: number }>();
-
-/**
- * Post-commit wake for the committing world only. It is scheduled with `waitUntil` and never
- * awaited, so a command returns without the sweep's connection, claims or Queue sends. A lost or
- * failed hint costs latency only: the rows stay due for the cron sweep. Hints coalesce per world:
- * a commit during a running sweep requests one more pass instead of another connection.
+ * Post-commit publication for the committing world only: each commit with events starts its own
+ * claim-and-publish pass at once, scheduled with `waitUntil` and never awaited, so a command
+ * returns without the pass's connection, claims or Queue sends, and its message never waits behind
+ * another pass of the world. Concurrent passes lease disjoint rows (`SKIP LOCKED`). A lost, failed
+ * or timed-out pass costs latency only: its rows stay due for the cron sweep.
  */
 export function worldReactionNotifier(
   env: RuntimeEnvironment,
@@ -3197,49 +3188,17 @@ export function worldReactionNotifier(
       callerKind: "system",
       authentication: { method: "system" },
     };
-    const key = JSON.stringify([event.tenantId, event.worldId]);
-    const running = worldHintSweeps.get(key);
-    if (running !== undefined && now() - running.passStartedAt < HINT_PASS_DEADLINE_MS) {
-      running.rerun = true;
-      return;
-    }
-    const entry = { rerun: false, passStartedAt: now() };
-    worldHintSweeps.set(key, entry);
-    const pass = () =>
-      withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
-        // Decision: 16 per claim. A command adds one world-reactions dispatch; a larger backlog
-        // keeps each lease transaction short and the loop drains only this world's due rows.
-        sweepWorldReactions(env, new PostgreSqlDispatchStore(client), authorization, 16),
-      );
-    const sweep = async () => {
-      const logger = runtimeLogger(env);
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      try {
-        do {
-          entry.rerun = false;
-          entry.passStartedAt = now();
-          const deadline = new Promise<never>((_, reject) => {
-            timer = setTimeout(
-              () => reject(Object.assign(new Error("hint sweep deadline"), { code: "ETIMEDOUT" })),
-              HINT_PASS_DEADLINE_MS,
-            );
-          });
-          try {
-            await Promise.race([pass(), deadline]);
-          } catch (error) {
-            logWorldReactionSweepFailure(logger, "hint", queueFailureClass(error));
-            // A timed-out pass is abandoned, not retried: the database is likely unavailable.
-            if ((error as { code?: unknown }).code === "ETIMEDOUT") break;
-          } finally {
-            clearTimeout(timer);
-          }
-        } while (entry.rerun && worldHintSweeps.get(key) === entry);
-      } finally {
-        // A newer sweep may have replaced a stale entry; only the owner clears it.
-        if (worldHintSweeps.get(key) === entry) worldHintSweeps.delete(key);
-      }
-    };
-    waitUntil(sweep());
+    waitUntil(
+      hintPassDeadline(() =>
+        withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
+          // Decision: 16 per claim. A command adds one world-reactions dispatch; a larger backlog
+          // keeps each lease transaction short and the pass drains only this world's due rows.
+          sweepWorldReactions(env, new PostgreSqlDispatchStore(client), authorization, 16),
+        ),
+      ).catch((error: unknown) =>
+        logWorldReactionSweepFailure(runtimeLogger(env), "hint", queueFailureClass(error)),
+      ),
+    );
   });
 }
 
@@ -3257,7 +3216,7 @@ export async function recordPerceptionPass(
   readonly recorded: boolean;
   readonly beliefChecks?: readonly BeliefCheckSubject[];
 }> {
-  return perceptionDeadline(() =>
+  return hintPassDeadline(() =>
     withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
       recordCommittedPerceptions(
         client,

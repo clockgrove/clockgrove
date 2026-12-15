@@ -45,7 +45,7 @@ export interface QueueDeliveryTarget {
   sql(text: string): Promise<string>;
 }
 
-async function runtimeState(
+export async function runtimeState(
   target: Pick<QueueDeliveryTarget, "request" | "scope">,
 ): Promise<RuntimeStateView> {
   const response = await target.request("/v1/runtime/runtime-state", {

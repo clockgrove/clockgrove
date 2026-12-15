@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { duplicateQueueDelivery, missedQueueDelivery } from "./queue-delivery.js";
+import { duplicateQueueDelivery, missedQueueDelivery, runtimeState } from "./queue-delivery.js";
 import { advanceCommand } from "./world-fixture.js";
 import {
   isNativeWorldOwnerChild,
   runNativeWorldOwnerProcess,
   untilFact,
+  waitForOwnerSql,
   withNativeWorldOwner,
 } from "./world-owner/native-harness.js";
 
@@ -100,6 +101,42 @@ describe("Queue delivery safety", () => {
             "SELECT count(*) FROM clockgrove.event_dispatches WHERE channel='world-reactions' AND consumed_at IS NOT NULL",
           ),
         ).toBe("2");
+
+        // Each commit publishes its own message: while another pass of the world holds a claim, the
+        // next commit's message is still consumed.
+        await sql(
+          "CREATE FUNCTION clockgrove.queue_held() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.dispatch_id='queue-held:dispatch:world-reactions' AND NEW.status='leased' THEN PERFORM pg_advisory_xact_lock(1320); END IF; RETURN NEW; END $$; CREATE TRIGGER queue_held BEFORE UPDATE ON clockgrove.event_dispatches FOR EACH ROW EXECUTE FUNCTION clockgrove.queue_held()",
+        );
+        const time = (await runtimeState(owner)).clock.value.simulationTime;
+        await owner.withSqlClient(async (client) => {
+          await client.query("SELECT pg_advisory_lock(1320)");
+          const submit = (id: string, through: bigint) =>
+            owner.submit(advanceCommand(world, id, through, null));
+          expect((await submit("queue-held", time + 60_000n)).status).toBe(200);
+          await waitForOwnerSql(
+            sql,
+            "SELECT count(*) FROM pg_locks WHERE locktype='advisory' AND objid=1320 AND NOT granted",
+            "1",
+          );
+          expect((await submit("queue-next", time + 120_000n)).status).toBe(200);
+          await waitForOwnerSql(
+            sql,
+            "SELECT (consumed_at IS NOT NULL)::text FROM clockgrove.event_dispatches WHERE dispatch_id='queue-next:dispatch:world-reactions'",
+            "true",
+          );
+          expect(await dispatch("queue-held", "status || '|' || (consumed_at IS NULL)")).toBe(
+            "pending|true",
+          );
+          await client.query("SELECT pg_advisory_unlock(1320)");
+        });
+        await waitForOwnerSql(
+          sql,
+          "SELECT (consumed_at IS NOT NULL)::text FROM clockgrove.event_dispatches WHERE dispatch_id='queue-held:dispatch:world-reactions'",
+          "true",
+        );
+        await sql(
+          "DROP TRIGGER queue_held ON clockgrove.event_dispatches; DROP FUNCTION clockgrove.queue_held()",
+        );
       });
     },
     110_000,
