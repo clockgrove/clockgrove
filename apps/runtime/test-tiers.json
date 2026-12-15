@@ -1493,5 +1493,10 @@
     "tier": 0,
     "seconds": 20,
     "claim": "In the fixture world, free-text chat needs a trusted issuer's adult-assurance claim only while the safety rule is on, watching needs none, and conversations carry the world's AI disclosure at the start and every 3 hours"
+  },
+  "test/wave6-staging.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 3,
+    "claim": "The Wave 6 staging command measures exact retrieval on runtime PostgreSQL without certifying a local run as hosted."
   }
 }
