@@ -14,6 +14,13 @@
 //      of the commit's infra/, given the world's environment at that commit, with the
 //      `prevent_destroy` lines removed;
 //   5. checks that no name from the commit but the metrics dataset remains in Cloudflare or Neon.
+//
+// A Clockgrove commit from before the (world, environment) scope (#402), whose main.tf declares no
+// `world`, deployed Clockgrove's own `development` or `staging` (scripts/ci/state-store.mjs,
+// preWorldScope). For the world inside the checkout, the fixture world, such a commit is retired as
+// it deployed: its environment and Wrangler files are its infra/environments/ and infra/wrangler/
+// ones, its names carry `clockgrove-<environment>-` and hold no `--`, and its state is
+// `<environment>/terraform.tfstate`.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -34,8 +41,10 @@ import { assertRoutingMetadata } from "./ci/routing-metadata.mjs";
 import {
   describeLock,
   isBackupKey,
+  preWorldScope,
   readLock,
   scopeKeys,
+  scopeName,
   shownKey,
   stateStore,
 } from "./ci/state-store.mjs";
@@ -322,11 +331,6 @@ export async function retire(target, commit, options = {}) {
         }).trim());
   const temporary = await mkdtemp(path.join(os.tmpdir(), `clockgrove-retire-${target}-`));
   try {
-    try {
-      extract(worldRepository, commit, [deploy, `${prefix}manifest.json`], temporary);
-    } catch {
-      assert.fail(`commit ${commit} or its ${deploy}/ is not in the world's repository`);
-    }
     const clockgrove = pinnedClockgrove(worldRepository, commit, prefix, inCheckout);
     try {
       extract(repository, clockgrove, ["infra"], temporary);
@@ -338,13 +342,25 @@ export async function retire(target, commit, options = {}) {
       assert(existsSync(path.join(temporary, file)), `commit ${commit} has no ${file}`);
       return readFile(path.join(temporary, file), "utf8");
     };
-    const oldConfig = await read(`${prefix}${files.config}`);
-    const old = parseJsonFile(oldConfig, `${commit}:${prefix}${files.config}`);
-    const wrangler = parseJsonFile(
-      await read(`${prefix}${files.wrangler}`),
-      `${commit}:${prefix}${files.wrangler}`,
-    );
     const mainTf = await read("infra/opentofu/main.tf");
+    const worldVariable = /^variable "world"/mu.test(mainTf);
+    // A commit before the world scope; only the checkout's own world can have one.
+    const preWorld = inCheckout && !worldVariable;
+    try {
+      extract(
+        worldRepository,
+        commit,
+        [...(preWorld ? [] : [deploy]), `${prefix}manifest.json`],
+        temporary,
+      );
+    } catch {
+      assert.fail(`commit ${commit} or its ${deploy}/ is not in the world's repository`);
+    }
+    const configFile = preWorld ? `infra/environments/${target}.json` : `${prefix}${files.config}`;
+    const wranglerFile = preWorld ? `infra/wrangler/${target}.json` : `${prefix}${files.wrangler}`;
+    const oldConfig = await read(configFile);
+    const old = parseJsonFile(oldConfig, `${commit}:${configFile}`);
+    const wrangler = parseJsonFile(await read(wranglerFile), `${commit}:${wranglerFile}`);
     // The commit deployed this world: its manifest names the same world, so a repository that has
     // since changed worlds retires nothing of the one it held before.
     const oldManifest = parseJsonFile(
@@ -370,13 +386,20 @@ export async function retire(target, commit, options = {}) {
         `commit ${commit} names a different Cloudflare ${id === "cloudflareAccountId" ? "account" : "zone"} for ${target} than ${files.config}; refused`,
       );
     const buckets = Object.values(old.resources.buckets ?? {});
-    const scope = deployScope(world, target);
+    const scope = preWorld ? preWorldScope(target) : deployScope(world, target);
     // Steps 3 and 4 delete the Worker (each Queue consumer is that Worker), its Workflows and the
     // buckets outside OpenTofu, by the names the commit gives. Each must carry this pair's prefix,
     // the one infra/environment-schema.ts enforces, or a commit could name another world's
     // resource; every name is checked before the first request, the Worker first, and a refusal
     // names the offending one unless it is not shaped as a resource name.
+    // A name from before the world scope holds no `--`, which every world's name holds, so it is
+    // none of a world's whose slug begins with the environment's name.
     const pairPrefix = resourcePrefix(scope.world, scope.environment);
+    const within = (name) =>
+      typeof name === "string" &&
+      name.startsWith(pairPrefix) &&
+      name.length > pairPrefix.length &&
+      !(scope.preWorld && name.includes("--"));
     for (const name of [
       wrangler.name,
       old.resources.worker,
@@ -384,13 +407,13 @@ export async function retire(target, commit, options = {}) {
       ...buckets,
     ])
       assert(
-        typeof name === "string" && name.startsWith(pairPrefix) && name.length > pairPrefix.length,
-        `commit ${commit} names ${shownName(name)} outside this world's ${target} prefix ${pairPrefix}; refused`,
+        within(name),
+        `commit ${commit} names ${shownName(name)} outside ${scope.preWorld ? `${target}'s names before the world scope, prefix ${pairPrefix} without \`--\`` : `this world's ${target} prefix ${pairPrefix}`}; refused`,
       );
     // The Worker the commit publishes is the one its environment declares.
     assert(
       wrangler.name === old.resources.worker,
-      `commit ${commit}'s ${files.wrangler} names another Worker than its ${files.config}; refused`,
+      `commit ${commit}'s ${wranglerFile} names another Worker than its ${configFile}; refused`,
     );
     assert(
       buckets.length > 0,
@@ -460,7 +483,7 @@ export async function retire(target, commit, options = {}) {
         "-input=false",
         `-var=environment=${target}`,
         // A commit's main.tf from before the (world, environment) prefix declares no world.
-        ...(/^variable "world"/mu.test(mainTf) ? [`-var=world=${scope.world}`] : []),
+        ...(worldVariable ? [`-var=world=${scope.world}`] : []),
         "-var=activation_stage=routing",
         "-var=preserve_bindings=true",
         "-var=preserve_public_activation=true",
@@ -501,7 +524,7 @@ export async function retire(target, commit, options = {}) {
       const unowned = buckets.filter((bucket) => !planned.has(bucket));
       assert(
         unowned.length === 0,
-        `the state of ${scope.world}/${target} holds no bucket ${unowned.map(shownName).join(", ")} of commit ${commit}; it did not deploy this world's ${target}; refused`,
+        `the state of ${scopeName(scope)} holds no bucket ${unowned.map(shownName).join(", ")} of commit ${commit}; it did not deploy this world's ${target}; refused`,
       );
       // Only now, with the state shown to hold the commit's deployment, are its resources read.
       // What steps 3 and 4 delete.

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { assertNoSecretValues } from "../scripts/check-secrets.mjs";
 import {
+  gatewayPrefix,
   resourcePrefix as worldResourcePrefix,
   environmentName as worldEnvironmentName,
 } from "../scripts/world/repository.mjs";
@@ -32,6 +33,19 @@ const name = safe.pipe(
       message: `longer than ${nameLimit} characters, Cloudflare's limit for Worker and R2 bucket names`,
     }),
 );
+// An AI Gateway id: Cloudflare's own id pattern (`aig_config_id`: runs of `[a-z0-9_]` joined by
+// single hyphens, at most 64 characters), so it holds no `--` (scripts/world/repository.mjs,
+// gatewayPrefix).
+const gatewayId = safe.pipe(
+  z
+    .string()
+    .regex(/^[a-z][a-z0-9_]*(?:-[a-z0-9_]+)*$/, {
+      message: "not an AI Gateway id: lower-case letters, digits and `_` in runs joined by single hyphens",
+    })
+    .refine((value) => value.length <= nameLimit, {
+      message: `longer than ${nameLimit} characters, Cloudflare's limit for Worker and R2 bucket names`,
+    }),
+);
 const reserved = ["local", "ci"];
 // Every name a deploy owns starts with the (world, environment) pair's prefix
 // (scripts/world/repository.mjs, resourcePrefix).
@@ -53,7 +67,7 @@ const manifestShape = z.strictObject({
       hyperdrive: name,
       // Workers Analytics Engine dataset; Wrangler binds it and the first write creates it.
       analytics: name,
-      aiGateway: name,
+      aiGateway: gatewayId,
       serviceToken: name,
       turnstile: name,
       database: z.strictObject({
@@ -193,11 +207,19 @@ const schemaFor = (world: string | undefined) =>
     if (manifest.budgets.databaseMinCu > manifest.budgets.databaseMaxCu)
       context.addIssue({ code: "custom", message: "invalid database compute budget" });
     // Every resource name, all but the database's fixed role names and its region, carries the
-    // pair's prefix.
+    // pair's prefix; the AI Gateway id carries the pair's gateway prefix.
     const {
       database: { roles: _roles, region: _region, ...database },
+      aiGateway,
       ...resources
     } = manifest.resources;
+    const gateway = gatewayPrefix(world, manifest.environment);
+    if (!aiGateway.startsWith(gateway))
+      context.addIssue({
+        code: "custom",
+        path: ["resources", "aiGateway"],
+        message: `the AI Gateway id must use canonical gateway prefix ${gateway}`,
+      });
     const leaves = (value: unknown): unknown[] =>
       typeof value === "object" && value !== null ? Object.values(value).flatMap(leaves) : [value];
     for (const value of leaves({ ...resources, database }))

@@ -36,7 +36,8 @@ const production = {
     buckets: { artifacts: name("artifacts"), assets: name("assets"), backups: name("backups") },
     hyperdrive: name("postgres"),
     analytics: name("metrics"),
-    aiGateway: name("models"),
+    // The AI Gateway id holds no `--` (scripts/world/repository.mjs, gatewayPrefix).
+    aiGateway: "clockgrove-scratch-harbour_production_models",
     serviceToken: name("operations"),
     turnstile: name("public"),
     database: {

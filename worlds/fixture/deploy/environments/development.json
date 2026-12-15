@@ -23,7 +23,7 @@
     },
     "hyperdrive": "clockgrove-clockgrove-test-world--development--postgres",
     "analytics": "clockgrove-clockgrove-test-world--development--metrics",
-    "aiGateway": "clockgrove-clockgrove-test-world--development--models",
+    "aiGateway": "clockgrove-clockgrove-test-world_development_models",
     "serviceToken": "clockgrove-clockgrove-test-world--development--operations",
     "turnstile": "clockgrove-clockgrove-test-world--development--public",
     "database": {

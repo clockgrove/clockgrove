@@ -134,15 +134,17 @@ The deploy prints the cause, never secrets:
 
 ### Moving a deployment to the Clockgrove names
 
-Resources are named `clockgrove-<world>--<environment>--<resource>`, `<world>` being the slug of the manifest `id` (`scripts/world/repository.mjs`), so no two pairs share a name. Names over 63 characters are refused. A rename cannot happen in place: the plan review refuses replacing queues, buckets, Hyperdrive and the Neon database (`prevent_destroy`), a zone holds one ruleset per phase and a renamed Worker is new. So retire, then deploy fresh. The old names are in the last-deployed commit's files.
+Resources are named `clockgrove-<world>--<environment>--<resource>`, `<world>` being the manifest `id`'s slug (`scripts/world/repository.mjs`); no two pairs share one. The AI Gateway, refused with `--`, is `clockgrove-<world>_<environment>_models`. Names over 63 characters are refused. A rename cannot happen in place (`prevent_destroy`, one zone ruleset per phase, a renamed Worker is new), so retire, then deploy fresh. The old names are in the last-deployed commit's files.
 
-**What it loses:** Durable Objects and Workflows; queued messages; uncopied R2 objects; the Neon database and its restore window; metrics history; generated passwords, Turnstile keys and the Access token; hand-set Worker secrets; availability from step 3 to step 6. The state bucket, GitHub environment, secrets and variables are kept.
+**What it loses:** Durable Objects and Workflows; queued messages; uncopied R2 objects; the Neon database and its restore window; metrics history; generated passwords, Turnstile keys and the Access token; hand-set Worker secrets; availability from step 3 to step 6. The state bucket, GitHub environment, secrets and variables stay.
 
-The hand-dispatched **Retire a deployment** workflow (`.github/workflows/retire.yml`) does steps 1 to 5. Give it `environment`, the last-deployed `commit` and `dry_run`; it waits for the environment's required reviewer and runs `pnpm infra:retire <environment> <commit> --world worlds/fixture [--delete]`. It refuses a commit naming anything outside the pair's prefix.
+The hand-dispatched **Retire a deployment** workflow (`.github/workflows/retire.yml`) does steps 1 to 5. Give it `environment`, the last-deployed `commit` and `dry_run`; after the required reviewer, it runs `pnpm infra:retire <environment> <commit> --world worlds/fixture [--delete]`. It refuses a commit naming anything outside the pair's prefix.
+
+Before these names (#402), it reads the commit's `infra/environments/`, `infra/wrangler/` and state `<environment>/terraform.tfstate`, refusing names with `--`.
 
 1. **Hold deploys.** It refuses a live Guarded release run or held lock.
 2. **Back up.** It prints the newest state backup key.
-3. **Delete the old Worker** and its Workflows, after detaching it from its Queues (Cloudflare refuses otherwise, code 10064).
+3. **Delete the old Worker** and its Workflows, after detaching it from its Queues (code 10064 otherwise).
 4. **Destroy the old resources.** It empties the three buckets and applies a reviewed `tofu plan -destroy` without `prevent_destroy`. It refuses a plan deleting a name the commit did not deploy.
 5. **Check.** No old name but the metrics dataset remains in Cloudflare or Neon.
 

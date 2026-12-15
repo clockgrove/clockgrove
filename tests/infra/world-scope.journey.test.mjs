@@ -19,6 +19,7 @@ import { stateKeys } from "../../scripts/ci/state-store.mjs";
 import { commitNames, shownName } from "../../scripts/infra-retire.mjs";
 import { main as infraState } from "../../scripts/infra-state.mjs";
 import {
+  gatewayPrefix,
   readWorld,
   readWorldEnvironment,
   resourcePrefix,
@@ -49,10 +50,15 @@ async function worldRepository(id) {
     const text = await readFile(path.join(dir, file), "utf8");
     // Outside the checkout the file names no `main`; the deploy sets it to Clockgrove's entry.
     const { main: _main, ...json } = JSON.parse(
-      text.replaceAll(
-        "clockgrove-clockgrove-test-world--staging--",
-        resourcePrefix(worldSlug(id), "staging"),
-      ),
+      text
+        .replaceAll(
+          "clockgrove-clockgrove-test-world--staging--",
+          resourcePrefix(worldSlug(id), "staging"),
+        )
+        .replaceAll(
+          "clockgrove-clockgrove-test-world_staging_",
+          gatewayPrefix(worldSlug(id), "staging"),
+        ),
     );
     await writeFile(path.join(dir, file), JSON.stringify(json));
   }
@@ -214,6 +220,47 @@ describe("two worlds with one environment name in one account and bucket", () =>
     expect(JSON.stringify(result.error?.issues)).toMatch(
       /canonical environment prefix clockgrove-harbour-world--staging--/u,
     );
+  });
+
+  it("gives the AI Gateway an id Cloudflare accepts, under the pair's own gateway prefix", async () => {
+    // Cloudflare's AI Gateway id pattern and length (its API schema, `POST .../ai-gateway/gateways`).
+    const cloudflareGatewayId = /^[a-z0-9_]+(?:-[a-z0-9_]+)*$/u;
+    const ids = [];
+    for (const world of [a, b])
+      ids.push((await readWorldEnvironment(world, "staging")).config.resources.aiGateway);
+    for (const environment of ["staging", "development"])
+      ids.push(
+        JSON.parse(
+          await readFile(
+            path.join(root, `worlds/fixture/deploy/environments/${environment}.json`),
+            "utf8",
+          ),
+        ).resources.aiGateway,
+      );
+    expect(ids).toEqual([
+      "clockgrove-clockgrove-test-world_staging_models",
+      "clockgrove-harbour-world_staging_models",
+      "clockgrove-clockgrove-test-world_staging_models",
+      "clockgrove-clockgrove-test-world_development_models",
+    ]);
+    for (const id of ids)
+      expect([id, cloudflareGatewayId.test(id), id.length <= 64]).toEqual([id, true, true]);
+    const { config } = await readWorldEnvironment(a, "staging");
+    const schema = worldEnvironmentSchema("clockgrove-test-world");
+    for (const [id, message] of [
+      // The id #1286 first gave it, which Cloudflare refused (code 7001, "not valid ID format").
+      ["clockgrove-clockgrove-test-world--staging--models", /not an AI Gateway id/u],
+      [
+        "clockgrove-harbour-world_staging_models",
+        /canonical gateway prefix clockgrove-clockgrove-test-world_staging_/u,
+      ],
+    ]) {
+      const manifest = structuredClone(config);
+      manifest.resources.aiGateway = id;
+      const result = schema.safeParse(manifest);
+      expect(result.success).toBe(false);
+      expect(JSON.stringify(result.error?.issues)).toMatch(message);
+    }
   });
 
   it("holds every resource name to the prefix: the region literal is the database region's alone", async () => {
