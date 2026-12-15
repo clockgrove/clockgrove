@@ -3,13 +3,19 @@
 // its deployed HTTPS origin. One with a test owner (`authentication.testOwner`) is reached through
 // the client SDK with a short-lived token of its test issuer, which `TRUSTED_ISSUER_KEYS` signs,
 // and as that owner replays a consumed Queue message to show a duplicate delivery adds no effect,
-// counted in the environment's canonical database. A missed delivery is made in the environment's canonical database, as its owner: the message's
-// post-commit claim is refused until the deployed cron reconciles it, and its effects are counted.
+// counted in the environment's canonical database. A missed delivery is made in the environment's
+// canonical database, as its owner: the message's post-commit claim is refused until the test
+// owner, an operator of the fixture world, runs the cron's reconciliation through
+// `reconcile-publication`, and its effects are counted. The cron itself is covered locally.
+//
+// Waits end on facts. Work that only waits on something else (the two OpenTofu plans, the owner's
+// token running out, the database's OpenTofu outputs) starts when the file starts and runs beside
+// the runtime checks; each test awaits its own.
 
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   FIXTURE_PACK,
   fixtureWorldScope,
@@ -21,6 +27,7 @@ import { ownerJourney } from "../../apps/runtime/test/owner-journey.ts";
 import {
   duplicateQueueDelivery,
   missedQueueDelivery,
+  reconcilePublication,
 } from "../../apps/runtime/test/queue-delivery.ts";
 import { advanceCommand } from "../../apps/runtime/test/world-fixture.ts";
 import { root } from "../../scripts/ci/evidence.mjs";
@@ -37,15 +44,17 @@ const config = JSON.parse(
   await readFile(path.join(root, `infra/environments/${target}.json`), "utf8"),
 );
 
-it(`plans ${target} reproducibly with no pending change`, async () => {
-  const [first, second] = await withEnvironmentPlans(target, async (plan) => [
-    await plan(),
-    await plan(),
-  ]);
-  expect(second.changeDigest).toBe(first.changeDigest);
-  expect(first.pending).toEqual([]);
-  if (zeroResource(target)) expect(first.resources).toBe(0);
-}, 600_000);
+// Starts `operation` now; the returned promise is awaited by a test, which reports its failure.
+const started = (operation) => {
+  const promise = operation();
+  promise.catch(() => {});
+  return promise;
+};
+
+let plans;
+beforeAll(() => {
+  plans = started(() => withEnvironmentPlans(target, async (plan) => [await plan(), await plan()]));
+});
 
 describe.runIf(!zeroResource(target))(`deployed ${target} runtime`, () => {
   // The runtime's own origin, as the deploy derives `RUNTIME_ORIGIN`.
@@ -86,26 +95,55 @@ describe.runIf(!zeroResource(target))(`deployed ${target} runtime`, () => {
     );
     return { issuer, keys };
   };
-  it.runIf(testOwner !== undefined)(
-    "reaches the fixture world as its test owner, and is refused once the token expires",
-    async () => {
+
+  // The environment's canonical database, as its owner, on one connection for the file: OpenTofu's
+  // outputs are read once. Never prints the connection or its parameters.
+  const openDatabase = async () => {
+    const connectionString = await withEnvironmentDatabase(target, async (url) => url);
+    const client = new Client({ connectionString });
+    client.on("error", () => {});
+    await client.connect();
+    const sql = async (text) => {
+      const results = await client.query(text);
+      const last = Array.isArray(results) ? results.at(-1) : results;
+      const row = last?.rows?.[0];
+      return row === undefined ? "" : String(Object.values(row)[0]);
+    };
+    return { client, sql };
+  };
+
+  let database;
+  let journey;
+  let birth;
+  beforeAll(() => {
+    if (testOwner === undefined) return;
+    database = started(openDatabase);
+    birth = started(
+      async () => (await localWorldBirth(await localWorldSource(FIXTURE_PACK))).birth,
+    );
+    // The journey waits out its token, so it runs beside the Queue checks.
+    journey = started(async () => {
       const { issuer, keys } = ownerIssuer();
-      await ownerJourney({
+      return ownerJourney({
         origin,
         issuer,
         subject: testOwner.subject,
         keys,
         scope: await fixtureWorldScope(),
-        lifetimeSeconds: 30,
+        // Long enough for the first read to reach a cold database, and no longer.
+        lifetimeSeconds: 10,
       });
-    },
-    120_000,
-  );
+    });
+  });
+  afterAll(async () => {
+    const opened = await database?.catch(() => undefined);
+    await opened?.client.end().catch(() => {});
+  });
 
   const asOwner = async (lifetimeSeconds) => {
     const { issuer, keys } = ownerIssuer();
     const { token } = await mintTestOwnerToken(issuer, testOwner.subject, keys, lifetimeSeconds);
-    const { birth } = await localWorldBirth(await localWorldSource(FIXTURE_PACK));
+    const world = { birth: await birth };
     return {
       request: async (pathname, body) => {
         const response = await fetch(new URL(pathname, origin), {
@@ -117,60 +155,56 @@ describe.runIf(!zeroResource(target))(`deployed ${target} runtime`, () => {
         return { status: response.status, body: await response.json() };
       },
       scope: await fixtureWorldScope(),
-      advance: (id, through) => advanceCommand({ birth }, id, through, null),
+      advance: (id, through) => advanceCommand(world, id, through, null),
     };
   };
 
-  // Runs `operation` with SQL as the environment's canonical database owner. Never prints the
-  // connection or its parameters.
-  const asDatabaseOwner = (operation) =>
-    withEnvironmentDatabase(target, async (connectionString) => {
-      const client = new Client({ connectionString });
-      client.on("error", () => {});
-      await client.connect();
-      try {
-        return await operation(async (text) => {
-          const results = await client.query(text);
-          const last = Array.isArray(results) ? results.at(-1) : results;
-          const row = last?.rows?.[0];
-          return row === undefined ? "" : String(Object.values(row)[0]);
-        });
-      } finally {
-        await client.end().catch(() => {});
-      }
-    });
-
   it.runIf(testOwner !== undefined)(
-    "a missed Queue delivery is reconciled by the cron and leaves each effect exactly once",
+    "a missed Queue delivery is reconciled by the operator's reconcile and leaves each effect exactly once",
     async () => {
-      const owner = await asOwner(900);
-      await asDatabaseOwner((sql) =>
-        missedQueueDelivery({
-          ...owner,
-          commandId: `queue-missed-${Date.now()}`,
-          // The world-reactions cron runs every five minutes.
-          deadlineMs: 420_000,
-          sql,
-        }),
-      );
+      const owner = await asOwner(300);
+      const { sql } = await database;
+      await missedQueueDelivery({
+        ...owner,
+        commandId: `queue-missed-${Date.now()}`,
+        deadlineMs: 120_000,
+        sql,
+        reconcile: (messageId) => reconcilePublication(owner, messageId),
+      });
     },
-    900_000,
+    300_000,
   );
 
   it.runIf(testOwner !== undefined)(
     "a duplicate Queue delivery adds no effect, and the committed message is consumed",
     async () => {
       const owner = await asOwner(300);
-      await asDatabaseOwner((sql) =>
-        duplicateQueueDelivery({
-          ...owner,
-          commandId: `queue-duplicate-${Date.now()}`,
-          deadlineMs: 120_000,
-          settle: () => new Promise((resolve) => setTimeout(resolve, 15_000)),
-          sql,
-        }),
-      );
+      const { sql } = await database;
+      await duplicateQueueDelivery({
+        ...owner,
+        commandId: `queue-duplicate-${Date.now()}`,
+        deadlineMs: 120_000,
+        sql,
+        // One connection already: a transaction spans its calls.
+        session: (operation) => operation(sql),
+      });
     },
     240_000,
   );
+
+  it.runIf(testOwner !== undefined)(
+    "reaches the fixture world as its test owner, and is refused once the token expires",
+    async () => {
+      await journey;
+    },
+    120_000,
+  );
 });
+
+// Last, so the runtime checks run while OpenTofu plans.
+it(`plans ${target} reproducibly with no pending change`, async () => {
+  const [first, second] = await plans;
+  expect(second.changeDigest).toBe(first.changeDigest);
+  expect(first.pending).toEqual([]);
+  if (zeroResource(target)) expect(first.resources).toBe(0);
+}, 600_000);

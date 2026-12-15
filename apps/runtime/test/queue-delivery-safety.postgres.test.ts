@@ -49,6 +49,8 @@ describe("Queue delivery safety", () => {
             await untilFact(() => failed().length > 0, 60_000);
             expect(failed()).toHaveLength(1);
           },
+          // The cron itself: the cloud suite runs its sweep through the operator's
+          // reconcile-publication instead.
           reconcile: async () => {
             await owner.reconcileDispatches();
           },
@@ -72,9 +74,15 @@ describe("Queue delivery safety", () => {
               events: await events(),
             };
           },
-          settle: async () => {
-            await sql("SELECT pg_sleep(2)");
-          },
+          session: (operation) =>
+            owner.withSqlClient((client) =>
+              operation(async (text) => {
+                const row = (await client.query(text)).rows[0] as
+                  | Record<string, unknown>
+                  | undefined;
+                return row === undefined ? "" : String(Object.values(row)[0]);
+              }),
+            ),
           sql,
         });
         expect(await dispatch("queue-duplicate", "consumed_at::text")).toBe(consumed.at);

@@ -131,6 +131,8 @@ export type RuntimeResponseCode =
   | "world_mode_refused"
   | "purchase_not_granted"
   | "owner_unavailable"
+  /** PostgreSQL was unreachable for a command; nothing more is known than for `owner_unavailable`. */
+  | "database_unavailable"
   | "owner_mailbox_full"
   | "owner_mailbox_expired"
   | "owner_mailbox_timeout"

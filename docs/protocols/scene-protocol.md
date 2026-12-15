@@ -593,10 +593,10 @@ Socket refusals are the [server controls](#server-controls) and
 - `500 world_command_failed`, `durable_state_corrupt`, `inspection_failed`: outcome may be
   unknown. Retry the same body later.
 - `503 world_catching_up` (`retry-after: 1`), `owner_mailbox_full`, `owner_mailbox_expired`,
-  `owner_mailbox_timeout` (`retryAfterSeconds`), `owner_unavailable`, `inspector_unavailable`:
-  retry the same body after the hint.
+  `owner_mailbox_timeout` (`retryAfterSeconds`), `owner_unavailable`, `database_unavailable`,
+  `inspector_unavailable`: retry the same body after the hint.
 - `503 safety_rules_invalid`: `SAFETY_RULES` names no applicable rule; Say and Talk fail closed.
-  Show it; the deployment must fix it.
+  Show it; the deployment fixes it.
 - Talk codes, such as `409 conversation_busy`: see [private conversations](conversations.md).
 
 ## Arrival milestones

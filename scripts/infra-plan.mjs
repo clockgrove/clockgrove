@@ -6,7 +6,7 @@
 // resource addresses, actions and a digest of the change set are printed; saved plans hold sensitive
 // values and are removed with their temporary directory.
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { cp, mkdtemp, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -30,13 +30,28 @@ export const zeroResource = (target) => ["local", "ci"].includes(target);
 const planned = ["local", "ci", "development", "staging"];
 
 // Hosted runs withhold OpenTofu's output, as the deploy does.
-function tofu(args, options, withhold) {
-  const result = spawnSync("tofu", args, {
-    encoding: "utf8",
-    maxBuffer: 64 * 1024 * 1024,
-    ...options,
+// Asynchronous, so a caller's other work (the cloud suite's runtime checks) runs while it waits.
+async function tofu(args, options, withhold) {
+  const result = await new Promise((resolve, reject) => {
+    const child = spawn("tofu", args, { ...options, stdio: ["ignore", "pipe", "pipe"] });
+    const stdout = [];
+    const stderr = [];
+    let size = 0;
+    child.stdout.on("data", (chunk) => {
+      size += chunk.length;
+      if (size > 64 * 1024 * 1024) child.kill();
+      else stdout.push(chunk);
+    });
+    child.stderr.on("data", (chunk) => stderr.push(chunk));
+    child.on("error", reject);
+    child.on("close", (status) =>
+      resolve({
+        status,
+        stdout: Buffer.concat(stdout).toString("utf8"),
+        stderr: Buffer.concat(stderr).toString("utf8"),
+      }),
+    );
   });
-  if (result.error) throw result.error;
   if (result.status !== 0) {
     if (!withhold) process.stderr.write(result.stderr);
     throw new Error(
@@ -93,7 +108,7 @@ async function zeroResourcePlans(target, operation) {
         env: { ...env, ...(network ? {} : offline), TMPDIR: ipc, ...extra },
       });
       // From the mirror this runs offline; otherwise it is the sole network phase.
-      tofu(
+      await tofu(
         ["init", "-backend=false", "-input=false", "-lockfile=readonly", "-no-color"],
         options(!mirror),
       );
@@ -102,7 +117,7 @@ async function zeroResourcePlans(target, operation) {
         const plan = path.join(temporary, `${target}-${++count}.tfplan`);
         // The Neon provider refuses to configure without a token even when it owns nothing. This
         // placeholder is never sent: the plan has no resources and runs with HTTP refused.
-        tofu(
+        await tofu(
           [
             "plan",
             "-input=false",
@@ -116,7 +131,7 @@ async function zeroResourcePlans(target, operation) {
         );
         const summary = summarizePlan(
           target,
-          JSON.parse(tofu(["show", "-json", plan], options(false))),
+          JSON.parse(await tofu(["show", "-json", plan], options(false))),
         );
         assert.equal(summary.resources, 0, `${target} must own no cloud resources`);
         return summary;
@@ -137,15 +152,15 @@ async function hostedPlans(target, config, operation) {
   try {
     return await withProviderIpc(work, async (ipc) => {
       const options = { cwd: work, env: hostedTofuEnv(env, ipc, work) };
-      tofu(["init", "-input=false", "-lockfile=readonly", "-no-color"], options, true);
-      const inventory = ownedInventory(JSON.parse(tofu(["show", "-json"], options, true)));
+      await tofu(["init", "-input=false", "-lockfile=readonly", "-no-color"], options, true);
+      const inventory = ownedInventory(JSON.parse(await tofu(["show", "-json"], options, true)));
       await assertNoUnrecordedDuplicates(config, env, inventory, target);
       let count = 0;
       return operation(async () => {
         const plan = path.join(work, `plan-${++count}.tfplan`);
         // The full configuration of a completed deploy: every stage's resources, so an applied
         // environment plans with no pending change.
-        tofu(
+        await tofu(
           [
             "plan",
             "-input=false",
@@ -159,7 +174,7 @@ async function hostedPlans(target, config, operation) {
           options,
           true,
         );
-        const proposed = JSON.parse(tofu(["show", "-json", plan], options, true));
+        const proposed = JSON.parse(await tofu(["show", "-json", plan], options, true));
         verifyPlan(proposed, config, "routing", true);
         return summarizePlan(target, proposed);
       });
@@ -172,7 +187,7 @@ async function hostedPlans(target, config, operation) {
 /**
  * Hands `operation` the hosted environment's canonical database owner connection
  * (`MIGRATION_DATABASE_URL`), built from its OpenTofu outputs as the deploy builds it. It reads
- * state and never applies; the cloud suite's missed-delivery check is its one caller.
+ * state and never applies; the cloud suite opens it once for its Queue checks.
  * @template T
  * @param {string} target
  * @param {(connectionString: string) => Promise<T>} operation
@@ -193,9 +208,9 @@ export async function withEnvironmentDatabase(target, operation) {
   try {
     return await withProviderIpc(work, async (ipc) => {
       const options = { cwd: work, env: hostedTofuEnv(env, ipc, work) };
-      tofu(["init", "-input=false", "-lockfile=readonly", "-no-color"], options, true);
+      await tofu(["init", "-input=false", "-lockfile=readonly", "-no-color"], options, true);
       const credentials = JSON.parse(
-        tofu(["output", "-json", "database_credentials"], options, true),
+        await tofu(["output", "-json", "database_credentials"], options, true),
       );
       return operation(roleConnections(credentials, config).MIGRATION_DATABASE_URL);
     });

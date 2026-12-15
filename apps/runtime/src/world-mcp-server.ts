@@ -152,7 +152,10 @@ const operationSchemas: Record<WorldMcpOperationTool, JsonSchemaType> = {
   runtime_state: envelope(operationScope),
   runtime_action: envelope({
     ...operationScope,
-    action: { type: "string", enum: ["repair-publication", "replay-message"] },
+    action: {
+      type: "string",
+      enum: ["repair-publication", "replay-message", "reconcile-publication"],
+    },
     messageId: id,
   }),
   changeset_prepare: envelope(operationScope),
