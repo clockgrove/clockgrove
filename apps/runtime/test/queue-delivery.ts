@@ -6,9 +6,10 @@
 // Queue. The wait for the duplicate ends on facts: the owner holds the message's dispatch row locked
 // until the consumer is seen waiting for it, then waits for the consumer's transaction to end. While
 // the row is held no delivery can consume the message, so the owner's view and the records the
-// duplicate is compared with are read then, beside the replay. The duplicate must change neither
-// the journal head nor the consumed message, and in the canonical database, as its owner, neither
-// the message's consumption nor the command's events: its effects are counted there.
+// duplicate is compared with are read then, beside the replay. The duplicate's consumption must
+// append no event to the journal, and in the canonical database, as its owner, change neither the
+// message's consumption nor the command's events: its effects are counted there. The journal head
+// itself is no measure: the world's clock runs, so its alarms commit their own steps meanwhile.
 //
 // For the missed delivery, a trigger refuses the message's post-commit claim, so the Queue never
 // receives it, until the fault is removed (or lapses) and the scheduled reconciliation publishes
@@ -219,13 +220,19 @@ export async function duplicateQueueDelivery(
   };
 
   const row = `SELECT 1 FROM clockgrove.event_dispatches WHERE dispatch_id='${messageId}' FOR UPDATE`;
-  const { journalHead, original } = await target.session(async (sql) => {
+  // A row lock writes its holder's transaction ID to the row's xmax; an update, to its new xmin.
+  const locker = `SELECT (CASE WHEN xmax = '0'::xid THEN xmin ELSE xmax END)::text FROM clockgrove.event_dispatches WHERE dispatch_id='${messageId}'`;
+  const { journalHead, original, since, duplicate } = await target.session(async (sql) => {
     // The consumer reads the dispatch row FOR UPDATE, so while this transaction holds it the
     // duplicate's consumption waits on this transaction's ID, where pg_locks shows it.
     await sql("BEGIN");
+    let held = "";
+    let since = "";
     const read = await (async () => {
       try {
         await sql(row);
+        held = await sql(locker);
+        since = await sql("SELECT pg_current_xact_id()::text");
         const [committed, replayed] = await Promise.all([
           committedRecords(),
           target.request("/v1/runtime/actions", {
@@ -252,13 +259,29 @@ export async function duplicateQueueDelivery(
         await sql("COMMIT");
       }
     })();
+    // The waiting consumer takes the row next: its lock names the duplicate's transaction, whose
+    // ID was assigned after this one's.
+    let duplicate = held;
+    await until(
+      async () => {
+        duplicate = await sql(locker);
+        return duplicate !== held;
+      },
+      target.deadlineMs,
+      `${messageId}'s duplicate did not lock its message`,
+    );
     // The waiting consumer holds the row's tuple lock, so this lock is granted only once the
     // duplicate's transaction has ended.
     await sql(row);
-    return read;
+    return { ...read, since, duplicate };
   });
+  // Events record their transaction's full ID; xmax holds its low 32 bits.
+  expect(
+    await target.sql(
+      `SELECT count(*) FROM clockgrove.events WHERE tenant_id='${target.scope.tenantId}' AND world_id='${target.scope.worldId}' AND timeline_id='${target.scope.timelineId}' AND transaction_id > '${since}'::xid8 AND transaction_id::text::numeric % 4294967296 = ${duplicate}`,
+    ),
+  ).toBe("0");
   const after = await state();
-  expect(after.view.placement.value.journalHead).toBe(journalHead);
   expect(after.consumed).toBe(true);
   expect(await records()).toBe(original);
   expect(await commandEffects(target.sql, target.commandId)).toBe("committed|t|1|1");
