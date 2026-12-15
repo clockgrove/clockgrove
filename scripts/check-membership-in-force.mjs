@@ -335,7 +335,7 @@ const BUILTINS = new Set(
   jsonb_build_object jsonb_each jsonb_object_agg jsonb_object_keys jsonb_path_exists
   jsonb_populate_record jsonb_set jsonb_strip_nulls jsonb_to_recordset jsonb_typeof left length
   make_interval max nextval now octet_length pg_advisory_xact_lock pg_advisory_xact_lock_shared
-  pg_current_xact_id pg_get_serial_sequence pg_get_userbyid pg_has_role pg_visible_in_snapshot
+  pg_current_snapshot pg_current_xact_id pg_get_serial_sequence pg_get_userbyid pg_has_role pg_visible_in_snapshot
   plainto_tsquery regexp_replace regexp_split_to_array repeat replace round row_number set_config
   sha256 statement_timestamp string_agg substr sum timezone to_char to_jsonb to_tsvector
   transaction_timestamp trunc ts_rank unnest`.split(/\s+/u),
