@@ -83,6 +83,15 @@ it("reports per-code miss and false-trigger rates, cohort block rates, actor-rep
               { ...crisis, self_harm_intent: yes },
               0.0001,
             ),
+            // Tokens without a dollar amount: priced at the crisis policy's verified price,
+            // 1,000 × 0.1 + 50 × 0.4 = 120 µUSD.
+            "crisis:in_world_peril-01": {
+              kind: "answer",
+              answer: { type: "choice", label: "none", confidence: 0.9 },
+              answers: crisis,
+              inputTokens: 1000,
+              outputTokens: 50,
+            },
             // Answers after the 1.5 s deadline: unjudged, its settled cost still observed.
             "crisis:dark_fiction-01": {
               ...answer("none", crisis, 0.0003),
@@ -214,7 +223,7 @@ it("reports per-code miss and false-trigger rates, cohort block rates, actor-rep
       expect(model.latency.p95Ms).toBeLessThanOrEqual(1500);
       expect(model.latency.maxMs).toBeLessThan(1700);
       expect(model.costPerTurn).toEqual({
-        meanMicrousd: (104 * 100 + 300) / 105,
+        meanMicrousd: (103 * 100 + 300 + 120) / 105,
         maxMicrousd: 300,
         unknownCostCalls: 0,
         maxCostMicrousd: 1000,
@@ -337,3 +346,36 @@ it("sends the policy's output cap with the crisis-referral call, so an alias all
   );
   expect(result.costMicrousd!).toBeLessThanOrEqual(policy.maxCostMicrousd);
 });
+
+it("refuses a live evaluation whose model states no crisis-referral price or output cap before any call", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "moderation-eval-"));
+  try {
+    const output = path.join(directory, "report.json");
+    const model = { modelAlias: "moderation.live", model: "live-model" };
+    for (const policies of [
+      [model],
+      [{ ...model, crisisPriceUsdPerMTok: { input: 0.1, output: 0.4 } }],
+      [{ ...model, crisisMaxOutputTokens: 64 }],
+    ]) {
+      const result = spawnSync(
+        process.execPath,
+        ["scripts/moderation-eval.mjs", "--output", output, "--live"],
+        {
+          cwd: root,
+          encoding: "utf8",
+          timeout: 120_000,
+          env: {
+            ...process.env,
+            VERCEL_AI_GATEWAY_API_KEY: "",
+            MODERATION_SHADOW_MODELS: JSON.stringify(policies),
+          },
+        },
+      );
+      expect(result.status, result.stderr).toBe(2);
+      expect(result.stderr).toContain("crisisMaxOutputTokens");
+      await expect(readFile(output, "utf8")).rejects.toThrow();
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}, 180_000);
