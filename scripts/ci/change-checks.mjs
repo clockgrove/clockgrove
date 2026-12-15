@@ -195,7 +195,8 @@ export function shareCommands(share, scope, suites = everySuite, base = undefine
         ? [
             command("infra-validate"),
             ["infra-plan", ["pnpm", "run", "infra:plan", "ci"]],
-            ["test-cloud", ["pnpm", "run", "test:cloud", "ci"]],
+            // The fixture world's cloud check runs beside the zero-resource plan (issue 402).
+            ["test-cloud", ["pnpm", "run", "test:cloud", "ci", "--world", "worlds/fixture"]],
           ]
         : []),
     ],

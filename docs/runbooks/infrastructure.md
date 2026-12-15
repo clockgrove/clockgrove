@@ -7,7 +7,7 @@ Tool pins are in the [development reference](development.md#tools).
 `pnpm run infra:validate` needs no credentials and creates nothing. It type-checks the Zod environment schema (`infra/environment-schema.ts`), runs the infrastructure tests, installs the pinned providers temporarily, runs `tofu fmt -check` and `tofu validate` without a backend, and dry-runs every Wrangler configuration, `--world`'s (default fixture).
 
 - Providers come from the mirror `scripts/ci/toolchain.sh opentofu-providers` fills, else from the OpenTofu registry. `tofu init -lockfile=readonly` refuses any hash not in `infra/opentofu/.terraform.lock.hcl`.
-- Every Wrangler configuration must enable `nodejs_compat`, which the `pg` driver needs.
+- Every Wrangler configuration enables `nodejs_compat` for the `pg` driver.
 - `pnpm check` checks every manifest and scans HEAD, the index and the working tree for secret-shaped values, with no exemptions.
 - Infra CLIs and the deploy print only through `maskedOutput` (`scripts/check-secrets.mjs`), masking those and the shell's secrets.
 
@@ -82,7 +82,7 @@ The `<environment>.secrets.json` beside each manifest declares names and consume
 - `local` and `ci` plan offline without credentials and must be empty.
 - `development` and `staging` need `CLOUDFLARE_API_TOKEN`, `NEON_API_KEY`, routing metadata and the [state settings](#opentofu-state).
 
-`pnpm test:cloud [environment] [--world <dir>]` (default `staging`) plans twice: same digest, no change. A hosted origin must answer over HTTPS and refuse an unauthenticated runtime request with 401. It checks missed and duplicate deliveries.
+`pnpm test:cloud [environment] [--world <dir>]` (default `staging`) plans twice: same digest, no change. A hosted origin must refuse unauthenticated HTTPS requests with 401 and survive missed and duplicate deliveries. `--world` adds its cloud check (queues, recovery, database, limits), on `ci` per environment.
 
 ## Setting up a hosted environment
 
@@ -134,11 +134,11 @@ The deploy prints the cause, never secrets:
 
 ### Moving a deployment to the Clockgrove names
 
-Resources are named `clockgrove-<world>--<environment>--<resource>`, `<world>` being the slug of the manifest `id` (`scripts/world/repository.mjs`), so no two pairs share a name. Names over 63 characters are refused. A rename cannot happen in place: the plan review refuses replacing queues, buckets, Hyperdrive and the Neon database (`prevent_destroy`), a zone holds one ruleset per phase and a renamed Worker is new. So retire, then deploy fresh. The old names are in the last-deployed commit's files.
+Resources are named `clockgrove-<world>--<environment>--<resource>`, `<world>` being the slug of the manifest `id` (`scripts/world/repository.mjs`), so no two pairs share a name. Names over 63 characters are refused. No rename happens in place: the plan review refuses replacing queues, buckets, Hyperdrive and the Neon database (`prevent_destroy`), a zone holds one ruleset per phase and a renamed Worker is new; retire, then deploy fresh. The old names are in the last-deployed commit's files.
 
 **What it loses:** Durable Objects and Workflows; queued messages; uncopied R2 objects; the Neon database and its restore window; metrics history; generated passwords, Turnstile keys and the Access token; hand-set Worker secrets; availability from step 3 to step 6. The state bucket, GitHub environment, secrets and variables are kept.
 
-The hand-dispatched **Retire a deployment** workflow (`.github/workflows/retire.yml`) does steps 1 to 5. Give it `environment`, the last-deployed `commit` and `dry_run`; it waits for the environment's required reviewer and runs `pnpm infra:retire <environment> <commit> --world worlds/fixture [--delete]`. It refuses a commit naming anything outside the pair's prefix.
+The hand-dispatched **Retire a deployment** workflow (`.github/workflows/retire.yml`) does steps 1 to 5. Give it `environment`, the last-deployed `commit` and `dry_run`; it waits for its required reviewer and runs `pnpm infra:retire <environment> <commit> --world worlds/fixture [--delete]`. It refuses a commit naming anything outside the pair's prefix.
 
 1. **Hold deploys.** It refuses a live Guarded release run or held lock.
 2. **Back up.** It prints the newest state backup key.
@@ -242,7 +242,7 @@ A timeout here leaves the deployment `unknown`; the remote operation may have co
 - **`database migrations`:** check for a surviving session. Outside `staging`, if the `clockgrove` schema exists, recreate the database as above.
 - **`Wrangler Worker publication`:** check whether the version with the release's secret bindings was uploaded or activated. Routing has not run.
 
-A non-zero exit of a migration, apply or publication is also `unknown`. A failed migration leaves the schema it found; read the first error line.
+A failed migration, apply or publication is also `unknown`. A failed migration leaves the schema it found; read the first error line.
 
 ### Database roles
 
