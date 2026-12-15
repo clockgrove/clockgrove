@@ -944,6 +944,7 @@ export async function withNativeWorldOwner(
           name: "native-transfer-recovery",
           className: "TransferRecoveryWorkflow",
         },
+        AUTHORING_WORKFLOW: { name: "native-authoring", className: "AuthoringWorkflow" },
         INGESTION_WORKFLOW: { name: "native-ingestion", className: "IngestionWorkflow" },
         WORLD_CATCH_UP_WORKFLOW: {
           name: "native-world-catch-up",

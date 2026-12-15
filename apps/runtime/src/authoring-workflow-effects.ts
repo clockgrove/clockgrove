@@ -49,6 +49,7 @@ export interface HandAuthoredRequest {
   readonly source: "hand-authored";
   readonly changesetHash: string;
   readonly needsAnswers: boolean;
+  readonly delivery?: "durable";
   readonly authorPrincipalId: string;
   readonly spaceId: string;
   readonly changeset: unknown;
@@ -82,6 +83,7 @@ export interface NativeAuthoringWorkflowPorts {
   readonly compiler?: AuthoringCompilerPorts;
   /** Public authoring stops after applied preview; comparison has separate inspection authority. */
   readonly stopAtPreviewReady?: boolean;
+  readonly durablePhase?: "fork" | "apply" | "abandon";
 }
 
 export interface NativeAuthoringDecision {
@@ -124,16 +126,22 @@ export async function runNativeAuthoringWorkflow(
   ports: NativeAuthoringWorkflowPorts,
 ) {
   const key = { tenantId: input.tenantId, applicationRunId: input.applicationRunId };
-  const authorization = {
-    tenantId: input.tenantId,
-    principalId: decodeOpaqueId(`system:world:${input.worldId}`, "PrincipalId"),
-    privacyCeiling: { version: 1 as const, allowedCategories: ["public_scene" as const] },
-  };
+  const authorization = authoringSystem(input);
   const record = await ports.store.read(authorization, key);
   if (record.worldId !== input.worldId)
     throw new AuthorizationRefusedError("workflow world mismatch");
+  const request = requestOf(record.request);
+  if (
+    (request.source === "hand-authored" && request.delivery === "durable") !==
+    (ports.durablePhase !== undefined)
+  )
+    throw new AuthorizationRefusedError("workflow delivery mismatch");
+  if (ports.durablePhase === "abandon") {
+    return abandonDurablePreview(input, ports.store, ports.now);
+  }
   let snapshot = record.snapshot;
   while (!isAuthoringWorkflowTerminal(snapshot.state)) {
+    if (ports.durablePhase === "fork" && snapshot.state === "preview_applying") return snapshot;
     if (ports.stopAtPreviewReady && snapshot.state === "preview_ready") return snapshot;
     const next = await resumeNativeAuthoringWorkflow(
       ports.store,
@@ -152,6 +160,44 @@ export async function runNativeAuthoringWorkflow(
   return snapshot;
 }
 
+function authoringSystem(input: NativeAuthoringWorkflowEnvelope) {
+  return {
+    tenantId: input.tenantId,
+    principalId: decodeOpaqueId(`system:world:${input.worldId}`, "PrincipalId"),
+    privacyCeiling: { version: 1 as const, allowedCategories: ["public_scene" as const] },
+  };
+}
+
+export async function abandonDurablePreview(
+  input: NativeAuthoringWorkflowEnvelope,
+  store: PostgreSqlAuthoringWorkflowStore,
+  now: () => bigint,
+) {
+  const authorization = authoringSystem(input);
+  return store.withWorkflowLock(authorization, input, async (scoped, record) => {
+    const { snapshot } = record;
+    const request = requestOf(record.request);
+    if (
+      record.worldId !== input.worldId ||
+      request.source !== "hand-authored" ||
+      request.delivery !== "durable"
+    )
+      throw new AuthorizationRefusedError("durable preview required");
+    if (snapshot.state !== "preview_applying") return snapshot;
+    const branch = snapshot.evidence.branchTimelineId;
+    if (!branch) throw new Error("missing durable fork");
+    await scoped.archiveBranch(authorization, input, branch);
+    return scoped.transition(
+      authorization,
+      input,
+      `${input.applicationRunId}:${snapshot.revision}:abandon`,
+      snapshot.revision,
+      { type: "fail", reasonCode: "preview-resume-unavailable" },
+      now(),
+    );
+  });
+}
+
 function requestOf(value: unknown): NativeAuthoringRequest {
   if (value === null || typeof value !== "object" || Array.isArray(value))
     throw new TypeError("native authoring request required");
@@ -159,7 +205,10 @@ function requestOf(value: unknown): NativeAuthoringRequest {
   const keys = Object.keys(request).sort().join(",");
   const valid =
     request.source === "hand-authored"
-      ? keys === "authorPrincipalId,caller,changeset,changesetHash,needsAnswers,source,spaceId" &&
+      ? (keys === "authorPrincipalId,caller,changeset,changesetHash,needsAnswers,source,spaceId" ||
+          (keys ===
+            "authorPrincipalId,caller,changeset,changesetHash,delivery,needsAnswers,source,spaceId" &&
+            request.delivery === "durable")) &&
         typeof request.needsAnswers === "boolean" &&
         typeof request.changesetHash === "string" &&
         /^sha256:[a-f0-9]{64}$/u.test(request.changesetHash)
@@ -186,6 +235,7 @@ export async function admitNativeAuthoringWorkflow(
   changeset: unknown,
   now: bigint,
   needsAnswers = false,
+  durable = false,
 ) {
   if (
     authorization.tenantId !== scope.tenantId ||
@@ -211,6 +261,7 @@ export async function admitNativeAuthoringWorkflow(
         source: "hand-authored",
         changesetHash: plan.changesetHash,
         needsAnswers,
+        ...(durable ? { delivery: "durable" as const } : {}),
         authorPrincipalId: author.principalId,
         spaceId: scope.spaceId,
         changeset,

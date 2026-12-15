@@ -22,13 +22,13 @@
   },
   "test/activations.journey.postgres.test.ts": {
     "tier": 1,
-    "seconds": 26.4,
+    "seconds": 22.3,
     "claim": "Causal and heartbeat wakes coalesce, no-ops are suppressed, budgets defer and an alarm turn recovers",
     "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
   },
   "test/actor-commands.journey.postgres.test.ts": {
     "tier": 1,
-    "seconds": 11.3,
+    "seconds": 21,
     "claim": "An actor can propose only the commands its world declares",
     "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
   },
@@ -44,13 +44,13 @@
   },
   "test/actor-mute.journey.postgres.test.ts": {
     "tier": 1,
-    "seconds": 6.8,
+    "seconds": 3.7,
     "claim": "Mutes an actor or one conversation at once: no turn, delivery or model call starts",
     "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
   },
   "test/actor-self-capabilities.journey.postgres.test.ts": {
     "tier": 1,
-    "seconds": 25.3,
+    "seconds": 19.2,
     "claim": "An actor governs its own subscriptions, intentions, perception, self-inspection and documents through its model",
     "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
   },
@@ -82,7 +82,7 @@
   },
   "test/approved-write.journey.postgres.test.ts": {
     "tier": 1,
-    "seconds": 18.3,
+    "seconds": 13.3,
     "claim": "Recovers approved writes at the wait, interrupted transport and reply boundaries without resending",
     "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
   },
@@ -103,7 +103,7 @@
   },
   "test/autonomous-cap.postgres.test.ts": {
     "tier": 1,
-    "seconds": 8.8,
+    "seconds": 6.2,
     "claim": "A one millisecond admission cap retains unused admission and finishes its continuation after cap reduction and loss",
     "reason": "Measured 8.8 s locally, over or within reach of tier 0's 15 s on CI's slower runners, so it runs after each merge to main."
   },
@@ -121,7 +121,7 @@
   },
   "test/autonomous-recovery.postgres.test.ts": {
     "tier": 1,
-    "seconds": 9.7,
+    "seconds": 7.8,
     "claim": "A committed alarm advances the world after Resume without a client credential or further requests",
     "reason": "Measured 9.7 s locally, over or within reach of tier 0's 15 s on CI's slower runners, so it runs after each merge to main."
   },
@@ -215,13 +215,13 @@
   },
   "test/channel-conversations.journey.postgres.test.ts": {
     "tier": 1,
-    "seconds": 5,
+    "seconds": 3,
     "claim": "Verified channel threads normalize into private Talk, keep their actions and collapse exact retries",
     "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
   },
   "test/cli-conversations.journey.postgres.test.ts": {
     "tier": 1,
-    "seconds": 4.9,
+    "seconds": 3,
     "claim": "The CLI keeps canonical actor, private Talk, public Say, retries and member isolation",
     "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
   },
@@ -267,19 +267,19 @@
   },
   "test/context.journey.postgres.test.ts": {
     "tier": 1,
-    "seconds": 13.3,
+    "seconds": 11,
     "claim": "Each turn's context is assembled authorization-first and reproducibly, without grants or capabilities in the prompt",
     "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
   },
   "test/conversations.journey.postgres.test.ts": {
     "tier": 1,
-    "seconds": 7,
+    "seconds": 4.8,
     "claim": "Two private Keeper sessions stay separate across browser restart and owner eviction",
     "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
   },
   "test/decision-cognition.journey.postgres.test.ts": {
     "tier": 1,
-    "seconds": 18.9,
+    "seconds": 18,
     "claim": "Follows a keeper's decision back to the world events behind the beliefs it read",
     "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
   },
@@ -290,7 +290,7 @@
   },
   "test/decision-evidence/moderation-cases.postgres.test.ts": {
     "tier": 1,
-    "seconds": 9.5,
+    "seconds": 7.2,
     "claim": "Opens one moderation case per kind only for confident calibrated judgements of the four case kinds, read by the operator per world",
     "reason": "A real-stack journey (native owner, PostgreSQL, scripted judges): runs after each merge to main."
   },
@@ -327,13 +327,13 @@
   },
   "test/decision-evidence/moderation-telemetry.postgres.test.ts": {
     "tier": 1,
-    "seconds": 4.1,
+    "seconds": 3,
     "claim": "Exports each moderation judgement as contentless OTLP logs, counters and GenAI spans with per-world pseudonyms",
     "reason": "A real-stack journey (native owner, PostgreSQL, OTLP receiver): runs after each merge to main."
   },
   "test/decision-evidence/crisis-referral.postgres.test.ts": {
     "tier": 1,
-    "seconds": 4.2,
+    "seconds": 2.9,
     "claim": "Refers a stated self-harm intent in its turn, steers and checks the reply, shows nothing on a late judgement and counts without content",
     "reason": "A real-stack journey (native owner, PostgreSQL): runs after each merge to main."
   },
@@ -385,7 +385,7 @@
   },
   "test/delayed-delivery.journey.postgres.test.ts": {
     "tier": 1,
-    "seconds": 5.5,
+    "seconds": 4,
     "claim": "Automatically resumes quiet-hour delivery after actor replacement without another turn or duplicate send",
     "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
   },
@@ -518,7 +518,7 @@
   },
   "test/governed-delivery.journey.postgres.test.ts": {
     "tier": 1,
-    "seconds": 6.1,
+    "seconds": 4.5,
     "claim": "Reserves before governed delivery, preserves private provenance and isolates fake/preview replay",
     "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
   },
@@ -569,7 +569,7 @@
   },
   "test/keeper-command.journey.postgres.test.ts": {
     "tier": 1,
-    "seconds": 7,
+    "seconds": 8.6,
     "claim": "Keeper's unbacked offer and every ungranted command proposal are refused through the ordinary Journal",
     "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
   },
@@ -597,7 +597,7 @@
   },
   "test/mcp-actor.journey.postgres.test.ts": {
     "tier": 1,
-    "seconds": 11,
+    "seconds": 5.2,
     "claim": "Canonical MCP admission is refreshed before an actor uses it, and no remote tool executes",
     "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
   },
@@ -644,7 +644,7 @@
   },
   "test/mirror-room-goal.journey.postgres.test.ts": {
     "tier": 1,
-    "seconds": 4.6,
+    "seconds": 1.8,
     "claim": "The installed mirror's explicit goal is available to its own session and absent from the witness's session before any model turn.",
     "reason": "Requires a provisioned pack, authorized native operator setup and participant-scoped PostgreSQL reads."
   },
@@ -790,13 +790,13 @@
   },
   "test/offers.journey.postgres.test.ts": {
     "tier": 1,
-    "seconds": 3.9,
+    "seconds": 1.7,
     "claim": "A developer's offers show in an actor conversation, and shown and chosen become journaled events",
     "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
   },
   "test/operator-inspector.postgres.test.ts": {
     "tier": 1,
-    "seconds": 9,
+    "seconds": 6.2,
     "claim": "The operator inspector diagnoses a failed publication or poison message, then repairs and replays it",
     "reason": "Measured 9.0 s locally, over or within reach of tier 0's 15 s on CI's slower runners, so it runs after each merge to main."
   },
@@ -818,7 +818,7 @@
   },
   "test/perceptions.journey.postgres.test.ts": {
     "tier": 1,
-    "seconds": 26.6,
+    "seconds": 23.1,
     "claim": "Each cognitive actor in an event's audience gets exactly one perception of it",
     "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
   },
@@ -829,19 +829,19 @@
   },
   "test/proactive-delivery.journey.postgres.test.ts": {
     "tier": 1,
-    "seconds": 6.7,
+    "seconds": 9.3,
     "claim": "Delivers a canonical proactive reply once with snapshotted intent, consent and quiet-hour governance",
     "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
   },
   "test/proactive-write.journey.postgres.test.ts": {
     "tier": 1,
-    "seconds": 6.7,
+    "seconds": 5.1,
     "claim": "Keeps proactive activation pending through human approval and tool completion",
     "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
   },
   "test/purchases.journey.postgres.test.ts": {
     "tier": 1,
-    "seconds": 4.1,
+    "seconds": 2,
     "claim": "A purchase reported by the developer's server is granted once, explained by Why, and refunds as a recorded removal",
     "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
   },
@@ -852,13 +852,13 @@
   },
   "test/queue-delivery-safety.postgres.test.ts": {
     "tier": 1,
-    "seconds": 9.4,
+    "seconds": 2.5,
     "claim": "One missed and one duplicate Queue delivery leave each logical effect in PostgreSQL exactly once",
     "reason": "Measured 9.4 s locally, over or within reach of tier 0's 15 s on CI's slower runners, so it runs after each merge to main."
   },
   "test/queue-lifecycle.postgres.test.ts": {
     "tier": 1,
-    "seconds": 16,
+    "seconds": 12.4,
     "claim": "World-reactions batches publish canonically, redeliveries deduplicate and a poison message does not block its siblings",
     "reason": "Measured 16.0 s locally, over or within reach of tier 0's 15 s on CI's slower runners, so it runs after each merge to main."
   },
@@ -869,7 +869,7 @@
   },
   "test/reply-governance.journey.postgres.test.ts": {
     "tier": 1,
-    "seconds": 5.2,
+    "seconds": 3.7,
     "claim": "Commits each solicited private reply with one governed reservation independently of proactive consent",
     "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
   },
@@ -881,7 +881,7 @@
   },
   "test/research.journey.postgres.test.ts": {
     "tier": 1,
-    "seconds": 20.7,
+    "seconds": 16,
     "claim": "Research resumes at both tool boundaries, replays recorded answers and visibly bounds the loop",
     "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
   },
@@ -892,7 +892,7 @@
   },
   "test/retrieval.journey.postgres.test.ts": {
     "tier": 1,
-    "seconds": 19.8,
+    "seconds": 14.3,
     "claim": "A keeper turn about food retrieves its belief and episode, scoped, budgeted and reproducibly",
     "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
   },
@@ -918,7 +918,7 @@
   },
   "test/runs.journey.postgres.test.ts": {
     "tier": 1,
-    "seconds": 7.6,
+    "seconds": 5.7,
     "claim": "Every Talk attempt gets one durable disposition an inspector can walk from turn to consequence",
     "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
   },
@@ -946,7 +946,7 @@
   },
   "test/scene-fanout.journey.postgres.test.ts": {
     "tier": 1,
-    "seconds": 7.7,
+    "seconds": 7.1,
     "claim": "Fans one committed change out to every scene socket and measures it per turn",
     "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
   },
@@ -964,7 +964,7 @@
   },
   "test/timeline-clock.postgres.test.ts": {
     "tier": 1,
-    "seconds": 15.9,
+    "seconds": 10.6,
     "claim": "Clock controls commit, fence stale work and reconstruct the policy from the Journal",
     "reason": "Measured 15.9 s locally, over or within reach of tier 0's 15 s on CI's slower runners, so it runs after each merge to main."
   },
@@ -986,7 +986,7 @@
   },
   "test/turn-fibers.journey.postgres.test.ts": {
     "tier": 1,
-    "seconds": 15.8,
+    "seconds": 13.1,
     "claim": "Turns that crash at any phase boundary recover without a duplicate message, run commit or turn",
     "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
   },
@@ -1007,13 +1007,13 @@
   },
   "test/usage-webhooks.journey.postgres.test.ts": {
     "tier": 1,
-    "seconds": 6.4,
+    "seconds": 3,
     "claim": "Usage goes out as signed webhooks, a refused delivery retries with the same events, and none repeats once delivered",
     "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
   },
   "test/usage.journey.postgres.test.ts": {
     "tier": 1,
-    "seconds": 4.4,
+    "seconds": 2.2,
     "claim": "Every ended model step becomes one usage event a developer can query by player and window",
     "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
   },
@@ -1025,13 +1025,13 @@
   },
   "test/wake-sessions.journey.postgres.test.ts": {
     "tier": 1,
-    "seconds": 10.9,
+    "seconds": 5.9,
     "claim": "A day of heartbeats rotates wake sessions and leaves the person free to talk",
     "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
   },
   "test/world-approver.journey.postgres.test.ts": {
     "tier": 1,
-    "seconds": 17.8,
+    "seconds": 9.4,
     "claim": "Decodes WORLD_APPROVER as the id contract does and refuses any other value",
     "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
   },
@@ -1074,7 +1074,7 @@
   },
   "test/world-mcp-public.postgres.test.ts": {
     "tier": 1,
-    "seconds": 9.8,
+    "seconds": 6.3,
     "claim": "Trusted-issuer tokens reach the public MCP application APIs only within current isolation",
     "reason": "Measured 9.8 s locally, over or within reach of tier 0's 15 s on CI's slower runners, so it runs after each merge to main."
   },
@@ -1498,6 +1498,11 @@
     "tier": 0,
     "seconds": 20,
     "claim": "In the fixture world, free-text chat needs a trusted issuer's adult-assurance claim only while the safety rule is on, watching needs none, and conversations carry the world's AI disclosure at the start and every 3 hours"
+  },
+  "test/wave7-staging.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 20,
+    "claim": "Both Wave 7 staging commands reach the durable preview wait and completion locally without certifying a hosted redeploy."
   },
   "test/wave6-staging.postgres.test.ts": {
     "tier": 0,

@@ -4,7 +4,10 @@
 import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { decodeForkRequest } from "@clockgrove/application";
+import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import { sha256Hex } from "@clockgrove/kernel";
+import { PostgreSqlArtifactStore, PostgreSqlTimelineForks } from "@clockgrove/persistence";
 import { previewSeedProjection } from "@clockgrove/simulator";
 import { expect, test } from "vitest";
 // biome-ignore format: @ts-expect-error covers only the next line.
@@ -12,12 +15,16 @@ import { expect, test } from "vitest";
 import { applyMigrations, psqlQuery, withDisposableDatabase } from "../../../scripts/database/lib.mjs";
 import {
   localWorldBirth,
+  localWorldPrincipalRows,
   localWorldSource,
+  OWNER_CEILING,
   OWNER_GRANTS,
+  principalRows,
   provisionHostedWorld,
   TEST_OWNER_PRINCIPAL,
 } from "../local/hosted-fixture.js";
-import type { DatabaseFixture } from "./world-fixture.js";
+import { testPlayerCaller } from "./trusted-context.js";
+import { type DatabaseFixture, truthOf, withClient } from "./world-fixture.js";
 
 const pack = path.resolve(import.meta.dirname, "../../../worlds/fixture");
 const testOwner = { issuer: "https://fixture-test-issuer.example", subject: "fixture-test-owner" };
@@ -215,6 +222,111 @@ const migratorUrl = (fixture: DatabaseFixture, port: number) => {
   return url.toString();
 };
 
+test("only the first staging fixture space authorizes the test owner to fork, including on redeploy", async () => {
+  const { birth } = await localWorldBirth(await localWorldSource(pack));
+  const { tenantId, worldId, timelineId } = birth.world;
+  const first = birth.spaces[0]!.spaceId;
+  const owner = TEST_OWNER_PRINCIPAL;
+  await withDisposableDatabase(
+    async (
+      fixture: DatabaseFixture & {
+        withLoopbackTransport<T>(operation: (port: number) => Promise<T>): Promise<T>;
+      },
+    ) => {
+      await applyMigrations(fixture.tools, fixture.environment);
+      const sql = truthOf(fixture);
+      await fixture.withLoopbackTransport(async (port) => {
+        const url = migratorUrl(fixture, port);
+        await provisionHostedWorld(pack, url, testOwner, "production");
+        // The deployed pack currently declares one space. Add a second membership to detect scope leaks.
+        await sql(
+          principalRows(
+            "outside",
+            owner,
+            testOwner.issuer,
+            "outside",
+            birth.world,
+            ["other"],
+            OWNER_GRANTS,
+            OWNER_CEILING,
+          ),
+        );
+        await sql(localWorldPrincipalRows("https://local.example", birth.world, [first], false));
+        const members = async () =>
+          JSON.parse(
+            await sql(`SELECT json_agg(m ORDER BY membership_id) FROM (
+        SELECT xmin::text, membership_id, principal_id, space_id, persona_id, grants, privacy_ceiling, roles
+        FROM clockgrove.world_memberships WHERE principal_id IN ('${owner}', 'principal-runtime')) m`),
+          );
+        const before = await members();
+        for (const row of before) {
+          expect(row.grants).not.toContain("runtime:world-author");
+          expect(row.privacy_ceiling.allowedCategories).not.toContain("private_cognition");
+        }
+        expect(await provisionHostedWorld(pack, url, testOwner, "staging")).toBe("provisioned");
+        const after = await members();
+        expect(await provisionHostedWorld(pack, url, testOwner, "staging")).toBe("present");
+        expect(await members()).toEqual(after);
+        const fork = async (spaceId: string) => {
+          const row = after.find(
+            (r: { space_id: string; principal_id: string }) =>
+              r.space_id === spaceId && r.principal_id === owner,
+          );
+          const context = constructTrustedExecutionContext({
+            ...testPlayerCaller,
+            version: 1,
+            tenantId,
+            worldId,
+            timelineId,
+            spaceId,
+            principalId: owner,
+            worldMembershipId: row.membership_id,
+            personaId: row.persona_id,
+            roles: row.roles,
+            grants: row.grants,
+            privacyCeiling: row.privacy_ceiling,
+            correlationId: "qualification",
+            requestId: "qualification",
+            codeVersion: "test",
+            protocolVersion: 1,
+          });
+          return withClient(fixture.environment, (client) =>
+            new PostgreSqlTimelineForks(client, {
+              artifacts: new PostgreSqlArtifactStore(client),
+            }).fork(
+              context,
+              decodeForkRequest({
+                version: 1,
+                tenantId,
+                worldId,
+                parentTimelineId: timelineId,
+                forkRequestId: "qualification",
+              }),
+            ),
+          );
+        };
+        expect(after).toEqual(
+          before.map((row: { space_id: string; principal_id: string }) =>
+            row.space_id === first && row.principal_id === owner
+              ? {
+                  ...row,
+                  xmin: expect.any(String),
+                  grants: [...OWNER_GRANTS, "runtime:world-author"],
+                  privacy_ceiling: {
+                    version: 1,
+                    allowedCategories: [...OWNER_CEILING, "private_cognition"],
+                  },
+                }
+              : row,
+          ),
+        );
+        await expect(fork("other")).rejects.toThrow("forking needs a world membership");
+        expect((await fork(first)).branchTimelineId).toBeDefined();
+      });
+    },
+  );
+});
+
 test("a redeploy that drops the test owner is refused while the test owner keeps its memberships", async () => {
   await withDisposableDatabase(
     async (
@@ -234,7 +346,7 @@ test("a redeploy that drops the test owner is refused while the test owner keeps
   );
 });
 
-test("dropping the test owner together with a pack version bump is refused while an earlier version's world keeps its memberships", async () => {
+test("a pack version bump refuses owner removal and keeps staging grants out of the earlier world", async () => {
   // The same pack at an earlier version: its world's tenant and world ids differ from the current
   // version's, so a check of the current world's rows alone would not see its memberships.
   const scratch = await mkdtemp(path.join(os.tmpdir(), "clockgrove-earlier-pack-"));
@@ -257,12 +369,9 @@ test("dropping the test owner together with a pack version bump is refused while
         expectedSeedProjectionHash: preview.value.actual,
       }),
     );
-    const [then, now] = await Promise.all(
-      [earlier, pack].map(
-        async (dir) => (await localWorldBirth(await localWorldSource(dir))).birth,
-      ),
-    );
-    expect(then?.world.worldId).not.toBe(now?.world.worldId);
+    const birth = async (dir: string) => (await localWorldBirth(await localWorldSource(dir))).birth;
+    const [then, now] = await Promise.all([birth(earlier), birth(pack)]);
+    expect(then.world.worldId).not.toBe(now.world.worldId);
     await withDisposableDatabase(
       async (
         fixture: DatabaseFixture & {
@@ -276,6 +385,24 @@ test("dropping the test owner together with a pack version bump is refused while
           await expect(provisionHostedWorld(pack, url)).rejects.toThrow(
             "the test owner principal still holds memberships in this world or an earlier version of its pack",
           );
+          const sql = truthOf(fixture);
+          const membership = async (worldId: string) =>
+            JSON.parse(
+              await sql(`SELECT to_jsonb(m) || jsonb_build_object('xmin', xmin::text)
+                FROM clockgrove.world_memberships m
+                WHERE world_id = '${worldId}' AND principal_id = '${TEST_OWNER_PRINCIPAL}'
+                  AND space_id = '${now.spaces[0]!.spaceId}'`),
+            );
+          const before = await membership(then.world.worldId);
+          expect(before.grants).toEqual(OWNER_GRANTS);
+          expect(before.privacy_ceiling.allowedCategories).toEqual(OWNER_CEILING);
+          expect(await provisionHostedWorld(pack, url, testOwner, "staging")).toBe("provisioned");
+          const current = await membership(now.world.worldId);
+          expect(current.grants).toContain("runtime:world-author");
+          expect(current.privacy_ceiling.allowedCategories).toContain("private_cognition");
+          expect(await membership(then.world.worldId)).toEqual(before);
+          expect(await provisionHostedWorld(pack, url, testOwner, "staging")).toBe("present");
+          expect(await membership(then.world.worldId)).toEqual(before);
         });
       },
     );
