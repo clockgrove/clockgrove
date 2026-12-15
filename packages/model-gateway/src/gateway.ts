@@ -180,9 +180,22 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
         ? 0
         : encoder.encode(JSON.stringify(request.questions)).length);
     if (bytes > alias.maxInputBytes) return fail("input_too_large", false);
+    if (
+      request.maxInputBytes !== undefined &&
+      !(Number.isSafeInteger(request.maxInputBytes) && request.maxInputBytes > 0)
+    )
+      throw new Error("invalid decision maxInputBytes");
+    // The provider-facing body holds at least these bytes; the adapter checks the exact body.
+    if (request.maxInputBytes !== undefined && bytes > request.maxInputBytes)
+      return fail("input_too_large", false);
     const names = Object.keys(request.questions ?? {});
     if (names.some((name) => name === "q" || !/^[a-z][a-z0-9_]{0,63}$/u.test(name)))
       throw new Error("invalid decision question name");
+    if (
+      request.maxOutputTokens !== undefined &&
+      !(Number.isSafeInteger(request.maxOutputTokens) && request.maxOutputTokens > 0)
+    )
+      throw new Error("invalid decision maxOutputTokens");
     if (outer?.aborted) return fail("cancelled", true);
     const routeBreaker = breaker(route);
     const admission = routeBreaker.admit(started);
@@ -215,6 +228,10 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
           question: request.question,
           ...(request.questions === undefined ? {} : { questions: request.questions }),
           ...(safetyIdentifier === undefined ? {} : { safetyIdentifier }),
+          ...(request.maxOutputTokens === undefined
+            ? {}
+            : { maxOutputTokens: request.maxOutputTokens }),
+          ...(request.maxInputBytes === undefined ? {} : { maxInputBytes: request.maxInputBytes }),
           signal: controller.signal,
         }),
         alias.timeoutMs,
@@ -294,8 +311,8 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
         withMoves({
           costMicrousd: cost,
           reservedMicrousd: reservation.microusd,
-          // A missing credential fails in the adapter before any request is sent.
-          providerCalled: kind !== "credential_missing",
+          // A missing credential or an oversized body fails in the adapter before any request is sent.
+          providerCalled: kind !== "credential_missing" && kind !== "input_too_large",
           inputTokens:
             billing.kind === "none" ? 0 : billing.kind === "usage" ? billing.inputTokens : null,
           outputTokens:
@@ -565,7 +582,11 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
         result = { attempt: attempt("cancelled", { firstByteMs }), text, retryable: true };
       } else if (error instanceof ProviderFailure) {
         result = {
-          attempt: attempt(error.kind, { httpStatus: error.httpStatus, firstByteMs }),
+          // Only a decision adapter bounds its request body; a model route has no such outcome.
+          attempt: attempt(error.kind === "input_too_large" ? "request_rejected" : error.kind, {
+            httpStatus: error.httpStatus,
+            firstByteMs,
+          }),
           text,
           retryable: error.retryable,
         };

@@ -1,6 +1,7 @@
 import type {
   BrowserScope,
   ConversationChannel,
+  ConversationReferral,
   ConversationSession,
   ConversationTranscript,
   ObjectId,
@@ -250,6 +251,22 @@ export interface ConversationStore {
   ): Promise<TurnFiber | undefined>;
   /** What the turn's model reads: its session, its Caretaker message count and its input text. */
   turnInput(participant: ConversationParticipant, fiber: TurnFiber): Promise<TurnInput>;
+  /**
+   * Records the turn's crisis-referral decision once: the referral it raises, or null for none.
+   * Returns the stored decision, so a retry or recovery reuses the first one recorded. The first
+   * record is fenced by the fiber's lease epoch and phase: a holder a newer claim or a cancel has
+   * overtaken records nothing and gets undefined while no decision is recorded.
+   */
+  recordTurnReferral(
+    participant: ConversationParticipant,
+    fiber: TurnFiber,
+    referral: ConversationReferral | null,
+  ): Promise<ConversationReferral | null | undefined>;
+  /** The turn's recorded referral decision; undefined while it has not been decided. */
+  readTurnReferral(
+    participant: ConversationParticipant,
+    fiber: TurnFiber,
+  ): Promise<ConversationReferral | null | undefined>;
   /** Reads the admission of a completed declared turn in the participant's session. */
   fixtureAdmission?(
     participant: ConversationParticipant,

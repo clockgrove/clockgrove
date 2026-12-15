@@ -11,8 +11,14 @@ import {
 } from "../src/index.js";
 
 const attribution = { tenantId: "t", worldId: "w", actorId: "resident" };
-const alias = decisionAlias({ alias: "shadow.default", model: "perplexity/pplx-decider-v1.2" });
-const question = { type: "choice", options: { stay: null, "seek-food:bin": "the bin" } } as const;
+const alias = decisionAlias({
+  alias: "shadow.default",
+  model: "perplexity/pplx-decider-v1.2",
+});
+const question = {
+  type: "choice",
+  options: { stay: null, "seek-food:bin": "the bin" },
+} as const;
 
 function gateway(decider: ScriptedDecider, records: DecisionCallRecord[]) {
   return createModelGateway({
@@ -21,7 +27,10 @@ function gateway(decider: ScriptedDecider, records: DecisionCallRecord[]) {
     decisionAliases: [alias],
     decisionAdapters: { "vercel-ai-gateway": decider },
     budget: new InMemoryModelBudget(() => 2000),
-    accounting: { record: () => undefined, recordDecision: (record) => void records.push(record) },
+    accounting: {
+      record: () => undefined,
+      recordDecision: (record) => void records.push(record),
+    },
   });
 }
 
@@ -110,6 +119,64 @@ describe("decide on the model gateway port", () => {
       );
     }
   });
+  it("sends a request's output cap to the provider, and refuses one that is not a positive integer", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    const server = createServer((request, response) => {
+      let body = "";
+      request.on("data", (chunk) => {
+        body += chunk;
+      });
+      request.on("end", () => {
+        bodies.push(JSON.parse(body) as Record<string, unknown>);
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(
+          JSON.stringify({
+            answers: {
+              q: {
+                type: "choice",
+                choice: "stay",
+                probabilities: { stay: 0.9, "seek-food:bin": 0.1 },
+              },
+            },
+            usage: { inputTokens: 10, outputTokens: 2 },
+          }),
+        );
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const baseURL = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      const models = createModelGateway({
+        aliases: [],
+        adapters: {},
+        decisionAliases: [decisionAlias({ alias: "capped", model: "fixture", baseURL })],
+        decisionAdapters: {
+          "vercel-ai-gateway": new AiSdkDecisionAdapter(() => "local test credential"),
+        },
+        budget: new InMemoryModelBudget(() => 5000),
+        accounting: { record: () => undefined },
+      });
+      const request = {
+        alias: "capped",
+        callId: "c",
+        attribution,
+        state: "resting",
+        question,
+      };
+      expect((await models.decide({ ...request, maxOutputTokens: 64 })).status).toBe("completed");
+      expect((await models.decide(request)).status).toBe("completed");
+      expect(bodies.map((body) => body.maxOutputTokens)).toEqual([64, undefined]);
+      await expect(models.decide({ ...request, maxOutputTokens: 0 })).rejects.toThrow(
+        "invalid decision maxOutputTokens",
+      );
+      expect(bodies).toHaveLength(2);
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve, reject) =>
+        server.close((error) => (error ? reject(error) : resolve())),
+      );
+    }
+  });
   it("asks named questions in the same decisions call and fails a call that leaves one unanswered", async () => {
     const bodies: unknown[] = [];
     const server = createServer((request, response) => {
@@ -138,7 +205,11 @@ describe("decide on the model gateway port", () => {
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     try {
       const baseURL = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-      const named = decisionAlias({ alias: "named", model: "fixture", baseURL });
+      const named = decisionAlias({
+        alias: "named",
+        model: "fixture",
+        baseURL,
+      });
       const models = createModelGateway({
         aliases: [],
         adapters: {},
@@ -155,7 +226,9 @@ describe("decide on the model gateway port", () => {
         attribution,
         state: "resting",
         question,
-        questions: { minor: { type: "boolean", instructions: "Is the sender a minor?" } },
+        questions: {
+          minor: { type: "boolean", instructions: "Is the sender a minor?" },
+        },
       } as const;
       const answered = await models.decide(request);
       expect(answered).toMatchObject({
@@ -191,7 +264,13 @@ describe("decide on the model gateway port", () => {
         },
       ],
       // A model refusal with tokens but no reported cost or price: unknown.
-      [200, { answers: { q: { type: "refusal" } }, usage: { inputTokens: 40, outputTokens: 1 } }],
+      [
+        200,
+        {
+          answers: { q: { type: "refusal" } },
+          usage: { inputTokens: 40, outputTokens: 1 },
+        },
+      ],
       // An answer the SDK rejects after the provider replied (an option never offered): priced.
       [
         200,
@@ -224,7 +303,11 @@ describe("decide on the model gateway port", () => {
     try {
       const baseURL = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
       const records: DecisionCallRecord[] = [];
-      const answered = decisionAlias({ alias: "answered", model: "fixture", baseURL });
+      const answered = decisionAlias({
+        alias: "answered",
+        model: "fixture",
+        baseURL,
+      });
       const keyless = decisionAlias({
         alias: "keyless",
         // Its own route, so the breaker the failures above trip does not stop it first.
@@ -249,7 +332,13 @@ describe("decide on the model gateway port", () => {
         },
       });
       const ask = (alias: string, callId: string) =>
-        models.decide({ alias, callId, attribution, state: "resting", question });
+        models.decide({
+          alias,
+          callId,
+          attribution,
+          state: "resting",
+          question,
+        });
       const outcomes = [];
       for (const callId of ["refused-priced", "refused-unknown", "invalid", "limited"])
         outcomes.push(await ask("answered", callId));
@@ -292,7 +381,13 @@ describe("decide on the model gateway port", () => {
       ],
     });
     const models = gateway(decider, records);
-    const request = { alias: alias.alias, callId: "c1", attribution, state: "hungry", question };
+    const request = {
+      alias: alias.alias,
+      callId: "c1",
+      attribution,
+      state: "hungry",
+      question,
+    };
     const answered = await models.decide(request);
     expect(answered.status).toBe("completed");
     expect(records[0]).toMatchObject({
@@ -304,8 +399,16 @@ describe("decide on the model gateway port", () => {
     });
     expect(typeof records[0]?.latencyMs).toBe("number");
     const limited = await models.decide({ ...request, callId: "c2" });
-    expect(limited).toMatchObject({ status: "failed", code: "rate_limited", retryable: true });
-    expect(records[1]).toMatchObject({ outcome: "rate_limited", label: null, costMicrousd: 0 });
+    expect(limited).toMatchObject({
+      status: "failed",
+      code: "rate_limited",
+      retryable: true,
+    });
+    expect(records[1]).toMatchObject({
+      outcome: "rate_limited",
+      label: null,
+      costMicrousd: 0,
+    });
     const exhausted = await models.decide({ ...request, callId: "c3" });
     expect(exhausted).toMatchObject({ status: "failed", code: "unavailable" });
   });
@@ -326,7 +429,13 @@ describe("decide on the model gateway port", () => {
       ],
     });
     const models = gateway(decider, records);
-    const request = { alias: alias.alias, callId: "u1", attribution, state: "hungry", question };
+    const request = {
+      alias: alias.alias,
+      callId: "u1",
+      attribution,
+      state: "hungry",
+      question,
+    };
     await models.decide(request);
     await models.decide({ ...request, callId: "u2" });
     await models.decide({ ...request, callId: "u3" });
@@ -354,7 +463,10 @@ describe("decide on the model gateway port", () => {
       decisionAliases: [alias],
       decisionAdapters: { "vercel-ai-gateway": new ScriptedDecider({}) },
       budget: new InMemoryModelBudget(() => 0),
-      accounting: { record: () => undefined, recordDecision: (record) => void broke.push(record) },
+      accounting: {
+        record: () => undefined,
+        recordDecision: (record) => void broke.push(record),
+      },
     }).decide({ ...request, callId: "u5" });
     expect(broke.map(usage)).toEqual([["budget_exceeded", false, 0, 0]]);
   });
@@ -388,7 +500,13 @@ describe("decide on the model gateway port", () => {
       now: () => clock,
     });
     const ask = (callId: string) =>
-      models.decide({ alias: "shadow.default", callId, attribution, state: "resting", question });
+      models.decide({
+        alias: "shadow.default",
+        callId,
+        attribution,
+        state: "resting",
+        question,
+      });
     const moves = (callId: string) =>
       (records.find((record) => record.callId === callId)?.breakerTransitions ?? []).map(
         (move) => `${move.from}>${move.to} ${move.consecutiveFailures}`,
@@ -432,10 +550,22 @@ describe("decide on the model gateway port", () => {
       now: () => clock,
     });
     for (const callId of ["r-1", "r-2", "r-3"])
-      await again.decide({ alias: "shadow.default", callId, attribution, state: "s", question });
+      await again.decide({
+        alias: "shadow.default",
+        callId,
+        attribution,
+        state: "s",
+        question,
+      });
     clock += 31_000;
     for (const callId of ["trial-refused", "trial-answered"])
-      await again.decide({ alias: "shadow.default", callId, attribution, state: "s", question });
+      await again.decide({
+        alias: "shadow.default",
+        callId,
+        attribution,
+        state: "s",
+        question,
+      });
     expect(["r-3", "trial-refused", "trial-answered"].map(moves)).toEqual([
       ["closed>open 3"],
       ["open>half_open 3", "half_open>open 3"],

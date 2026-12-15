@@ -2,6 +2,7 @@ import { QUEUE_CHANNELS, type SceneRecoveryReason } from "@clockgrove/contracts"
 
 import type { ArtifactIntegrityFailure } from "./artifacts.js";
 import { isTrustedId } from "./authority-decision.js";
+import type { CrisisReferralOutcome } from "./crisis-referral.js";
 import type { JournalRevisionConflictKind } from "./journal.js";
 import type { PartitionIntegrityCheck, RuntimeFailureClass } from "./logging.js";
 import { isClockCommand } from "./timeline-clock.js";
@@ -99,6 +100,16 @@ export const RUNTIME_METRIC_LABELS = {
     "backpressure",
     "runtime_restarted",
   ] as const satisfies readonly SceneRecoveryReason[],
+  /**
+   * One live crisis-referral judgement per person's turn (issue 268) by its outcome, and
+   * `reply_replaced` when a referral replaced the actor's reply. Opaque tenant and world IDs only.
+   */
+  crisis_referrals: [
+    "referred",
+    "clear",
+    "unjudged",
+    "reply_replaced",
+  ] as const satisfies readonly (CrisisReferralOutcome | "reply_replaced")[],
   /**
    * Moderation judgements (issue 270) by source and confident outcome, so a world's block rate is
    * `inbound_block` over all `inbound_*`. Unanswered: low confidence, can't tell, failed or skipped.
