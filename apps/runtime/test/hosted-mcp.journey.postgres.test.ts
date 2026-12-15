@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { expect, it } from "vitest";
 
 it("records the governed lookup and completed research without certifying local egress", async () => {
@@ -86,24 +87,25 @@ it("bounds Wave 8 actor research by the reviewed read and records both clocks", 
 it("binds the live Worker location to the actor query", async () => {
   const { default: worker } = await import("../local/mcp-fixture-entry.js");
   const query = `edge-location:${crypto.randomUUID()}`;
-  const request = new Request("https://mcp-staging.clockgrove.dev/anonymous", {
-    method: "POST",
-    headers: {
-      accept: "application/json, text/event-stream",
-      "content-type": "application/json",
-      "mcp-protocol-version": "2025-11-25",
-    },
-    body: JSON.stringify({
-      jsonrpc: "2.0",
-      id: 1,
-      method: "tools/call",
-      params: { name: "lookup", arguments: { query } },
-    }),
-  });
-  const response = await worker.fetch(Object.assign(request, { cf: { colo: "SEA" } }), {
-    MCP_FIXTURE_ORIGIN: new URL(request.url).origin,
-  });
-  expect(await response.json()).toMatchObject({
-    result: { content: [{ type: "text", text: `${query}:SEA` }] },
-  });
+  const endpoint = new URL("https://mcp-staging.clockgrove.dev/anonymous");
+  const client = new Client(
+    { name: "wave8-probe", version: "1.0.0" },
+    { versionNegotiation: { mode: "legacy" } },
+  );
+  try {
+    await client.connect(
+      new StreamableHTTPClientTransport(endpoint, {
+        fetch: (url, init) =>
+          worker.fetch(Object.assign(new Request(url, init), { cf: { colo: "SEA" } }), {
+            MCP_FIXTURE_ORIGIN: endpoint.origin,
+          }),
+      }),
+    );
+    expect(client.getNegotiatedProtocolVersion()).toBe("2025-11-25");
+    const result = await client.callTool({ name: "lookup", arguments: { query } });
+    expect(result.isError).not.toBe(true);
+    expect(result.content).toEqual([{ type: "text", text: `${query}:SEA` }]);
+  } finally {
+    await client.close();
+  }
 }, 30_000);
