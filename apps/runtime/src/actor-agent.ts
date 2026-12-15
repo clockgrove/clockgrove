@@ -214,8 +214,9 @@ export interface TurnFiberHost {
   ): void;
   /**
    * The world's live crisis referral for a human turn's message (issue 268): its item, steering
-   * and judges. Undefined when the world has no referral policy, the configuration is unbound or
-   * the owner holds no trusted context.
+   * and judges. Undefined when the configuration is unbound, the world has no referral policy or
+   * the turn is an autonomous wake its durable activation names. Throws when it cannot tell: the
+   * owner holds no trusted context (a recovered turn) or the world's policy cannot be read.
    */
   crisisReferral?(
     participant: ConversationParticipant,
@@ -602,7 +603,7 @@ export class TurnFibers {
             }
             replyPrompt = prompt;
             const referral = await this.referralTurn(participant, current, input);
-            const steering = referral?.crisis.steering;
+            const steering = referral?.crisis?.steering;
             const deterministic = await this.host.deterministicResponse?.(participant, current, {
               session,
               caretakerMessages,
@@ -1132,58 +1133,64 @@ export class TurnFibers {
   }
 
   /**
-   * A human turn's crisis-referral decision (issue 268), judged at most once: a recorded decision,
-   * also another holder's or an earlier attempt's, is reused. Undefined when it is not a referral turn.
+   * A human turn's crisis-referral decision (issue 268), judged at most once. The durable decision
+   * is read first: a recorded one, also another holder's or an earlier attempt's, is reused, and a
+   * recorded referral still replaces the reply when this attempt cannot regain the world's steering
+   * or reply judge. An undecided turn whose referral cannot be resolved (no trusted context, the
+   * policy unreadable) throws, so the attempt is abandoned and the turn waits for one that can judge
+   * it. Only the holder that reserves the judgement calls the judge; a later holder records the turn
+   * unjudged, so detection costs one call per turn. Undefined when it is not a referral turn.
    */
   private async referralTurn(
     participant: ConversationParticipant,
     fiber: TurnFiber,
     message: string,
   ): Promise<ReferralTurn | undefined> {
-    if (fiber.messageId.startsWith("activation:") || this.host.crisisReferral === undefined)
-      return undefined;
+    if (this.host.crisisReferral === undefined) return undefined;
+    const decided = await this.store((store) => store.readTurnReferral(participant, fiber));
+    if (decided === null) return undefined;
     let crisis: TurnCrisisReferral | undefined;
     try {
       crisis = await this.host.crisisReferral(participant, fiber, message);
-    } catch {
-      return undefined;
+    } catch (error) {
+      if (decided !== undefined) return { item: decided, crisis: undefined };
+      throw error;
     }
+    if (decided !== undefined) return { item: decided, crisis };
     if (crisis === undefined) return undefined;
     const policy = crisis;
-    let recorded = await this.store((store) => store.readTurnReferral(participant, fiber));
-    if (recorded === undefined) {
-      let outcome: CrisisReferralOutcome;
+    let outcome: CrisisReferralOutcome = "unjudged";
+    if (await this.store((store) => store.reserveTurnReferral(participant, fiber))) {
       try {
         outcome = await policy.judge();
       } catch {
         outcome = "unjudged";
       }
       policy.count(outcome);
-      recorded = await this.store((store) =>
-        store.recordTurnReferral(
-          participant,
-          fiber,
-          outcome === "referred" ? policy.referral : null,
-        ),
-      );
     }
+    const recorded = await this.store((store) =>
+      store.recordTurnReferral(participant, fiber, outcome === "referred" ? policy.referral : null),
+    );
     return recorded ? { item: recorded, crisis: policy } : undefined;
   }
 
-  /** In a referral turn, a reply that is not judged safe is replaced by the recorded referral text. */
+  /**
+   * In a referral turn, a reply that is not judged safe is replaced by the recorded referral text;
+   * without the world's reply judge, every reply is.
+   */
   private async checkedReply(
     referral: ReferralTurn | undefined,
     response: ConversationResponse,
   ): Promise<ConversationResponse> {
     if (referral === undefined || response.outcomeCode !== undefined) return response;
-    let safe: boolean;
+    let safe = false;
     try {
-      safe = await referral.crisis.replySafe(response.text);
+      safe = (await referral.crisis?.replySafe(response.text)) === true;
     } catch {
       safe = false;
     }
     if (safe) return response;
-    referral.crisis.count("reply_replaced");
+    referral.crisis?.count("reply_replaced");
     return {
       text: referral.item.text,
       ...(response.usage === undefined ? {} : { usage: response.usage }),
@@ -1196,7 +1203,8 @@ export class TurnFibers {
 
 interface ReferralTurn {
   readonly item: ConversationReferral;
-  readonly crisis: TurnCrisisReferral;
+  /** Undefined when a recorded referral's attempt could not regain the world's policy. */
+  readonly crisis: TurnCrisisReferral | undefined;
 }
 
 export class ActivationGateBlockedError extends Error {

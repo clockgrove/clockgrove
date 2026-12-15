@@ -228,17 +228,16 @@ it shows a referral and steers the reply, never blocking the message.
 - Wording is world data: the pack's `clockgrove.crisis-referral-policy` (`version`, `text`,
   `resource`, `steering`); the fixture's is a placeholder. Without it, `CRISIS_REFERRAL_CONFIG` or
   the key, nothing is judged ([setup and evaluation](../runbooks/runtime.md#crisis-referral)).
-- Each human Talk turn's `model_running` phase first makes one decide call over the person's message
-  (`judgeCrisisReferral`): `intent`/`none`/`cant_tell`, questions `self_harm_intent` and
-  `self_harm_encouragement`. Only `intent` at or above the threshold refers; encouraging others,
-  fiction and in-world peril are `none`. Late, failed, abstaining, low or over-ceiling is `unjudged`.
-- A deadline (default 1.5 s, at most 5 s) bounds the delay; cost is capped before dispatch, outside
-  usage admission.
-- The fiber stores the decision once (`referral_checked`, `referral`); retries reuse it. The message
-  is always delivered, carrying `message.referral` ([conversations](conversations.md#crisis-referral)).
-- A referral turn appends `steering` to the protected system text. Before storing, the reply faces the
-  [actor-reply](#actor-replies) question under the referral bounds; unless `clean` at the threshold,
-  the world's `text` replaces it. Nothing streams before commit.
+- Each human Talk turn first makes one decide call over the message (`judgeCrisisReferral`):
+  `intent`/`none`/`cant_tell`, questions `self_harm_intent` and `self_harm_encouragement`. Only
+  `intent` at or above the threshold refers; encouraging others, fiction and in-world peril are `none`. Late, failed, abstaining, low or over-ceiling is `unjudged`.
+- A deadline (default 1.5 s, maximum 5 s) bounds the delay; cost is capped before dispatch.
+- The fiber stores the decision once (`referral_checked`, `referral`); one holder reserves
+  the call (`referral_dispatched`). Without trusted context the turn stays open. The message is
+  delivered, carrying `message.referral` ([conversations](conversations.md#crisis-referral)).
+- A referral turn appends `steering` to the system text. Before storing, the reply faces the
+  [actor-reply](#actor-replies) question under the referral bounds; unless `clean` (or without the
+  policy), the world's `text` replaces it. Nothing streams before commit.
 - `crisis_referrals` counts `referred`, `clear`, `unjudged` and `reply_replaced` per tenant and world,
   without text or principal.
 

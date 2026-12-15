@@ -2845,7 +2845,8 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
 
   /**
    * A human turn's live crisis referral (issue 268): undefined without a valid operator
-   * configuration, the member's context or the world's policy. Its telemetry is content-free.
+   * configuration or the world's policy, or for an autonomous wake; throws without the member's
+   * context. Its telemetry is content-free.
    */
   private async crisisReferral(
     participant: ConversationParticipant,
@@ -2861,8 +2862,15 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
       }
       return undefined;
     }
+    // Only a durable activation makes a turn an autonomous wake: a person may name a message so.
+    if (
+      fiber.messageId.startsWith("activation:") &&
+      (await this.activationWake(participant, fiber))
+    )
+      return undefined;
+    // A recovered turn without the member's context is left open for an attempt that has it.
     const context = this.#talkContext(participant);
-    if (context === undefined) return undefined;
+    if (context === undefined) throw new Error("crisis referral context unavailable");
     const { tenantId, worldId } = fiber.scope;
     const world = await this.crisisReferralWorld(context, { tenantId, worldId });
     if (world === undefined) return undefined;
@@ -3431,15 +3439,11 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     return policyShadowDecider(this.modelBindings(), fiber);
   }
 
-  private async policyResponse(
-    participant: ConversationParticipant,
-    fiber: TurnFiber,
-  ): Promise<{ readonly evaluationId: string; readonly text: string } | undefined> {
-    if (!fiber.messageId.startsWith("activation:")) return undefined;
-    const scope = fiber.scope as RuntimeScope;
+  /** The durable activation that woke this turn and its configuration; undefined for a person's turn. */
+  private async activationWake(participant: ConversationParticipant, fiber: TurnFiber) {
     const inspection = await withActivations(this.environment, (store) =>
       store.inspect({
-        scope: scope as ActivationAddress["scope"],
+        scope: fiber.scope as ActivationAddress["scope"],
         participant,
         actorId: fiber.actorId,
       }),
@@ -3447,10 +3451,22 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     const wake = inspection.activations.find(
       (entry) => entry.messageId === fiber.messageId && entry.sessionId === fiber.sessionId,
     );
-    const configuration = inspection.configurations.find(
-      (entry) => entry.id === wake?.configurationId,
-    );
     if (wake === undefined) return undefined;
+    const configuration = inspection.configurations.find(
+      (entry) => entry.id === wake.configurationId,
+    );
+    return { wake, configuration };
+  }
+
+  private async policyResponse(
+    participant: ConversationParticipant,
+    fiber: TurnFiber,
+  ): Promise<{ readonly evaluationId: string; readonly text: string } | undefined> {
+    if (!fiber.messageId.startsWith("activation:")) return undefined;
+    const scope = fiber.scope as RuntimeScope;
+    const found = await this.activationWake(participant, fiber);
+    if (found === undefined) return undefined;
+    const { configuration } = found;
     const policyEnabled =
       configuration?.enabled === true && configuration.compiledRoutine === "policy";
     if (!policyEnabled && fiber.attempt === 1) return undefined;
