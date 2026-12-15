@@ -248,6 +248,7 @@ await withDisposableDatabase(
       tools,
       environment,
       `INSERT INTO clockgrove.tenants (tenant_id,display_name) VALUES ('t','T');
+      INSERT INTO clockgrove.tenant_principals (tenant_id,principal_id) VALUES ('t','p');
       INSERT INTO clockgrove.worlds (tenant_id,world_id,lifecycle_status) VALUES ('t','w','ready');
       INSERT INTO clockgrove.timelines (tenant_id,world_id,timeline_id) VALUES ('t','w','l');
       INSERT INTO clockgrove.timeline_partitions (tenant_id,world_id,timeline_id,partition_id,space_id)
@@ -263,9 +264,10 @@ await withDisposableDatabase(
         SELECT clockgrove.runtime_can_access('t','operator_evidence'),
           (SELECT count(*) FROM clockgrove.artifact_data_keys),
           (SELECT count(*) FROM clockgrove.artifact_references)`,
+          { viaStdin: true },
         )
       ).trim(),
-      "t|0|0",
+      "SET\nSET\nSET\nt|0|0",
     );
     for (const insert of [key(2), reference("new")])
       await assertStrict.rejects(
