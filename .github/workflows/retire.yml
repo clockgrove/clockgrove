@@ -48,7 +48,6 @@ jobs:
       - id: admit
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          REPOSITORY_DEPLOYMENT_ENABLED: ${{ vars.REPOSITORY_DEPLOYMENT_ENABLED }}
           ADMISSION_ENVIRONMENT: ${{ inputs.environment }}
         run: node scripts/ci/select-candidate.mjs --admit-retirement "$ADMISSION_ENVIRONMENT" --world worlds/fixture
 
