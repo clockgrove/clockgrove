@@ -20,7 +20,7 @@
     "Guide generation never automatically publishes private cognition; sharing, source expansion, revocation and retention/deletion/rebuild or withdrawal pass existing privacy policy.",
     "Physical world continues when indexing/models/consolidation fail.",
     "The planned `pnpm qualify:wave6` passes against the local native owner and PostgreSQL, including evaluation, replay and deletion evidence. [#560](https://github.com/Clockgrove/Clockgrove/issues/560)",
-    "The separate hosted qualification passes. Pending [#737](https://github.com/Clockgrove/Clockgrove/issues/737)."
+    "The separate hosted qualification passes."
   ],
   "pendingObligations": [
     {
@@ -37,7 +37,6 @@
     },
     {
       "id": "hosted-qualification",
-      "ownerIssue": 737,
       "scope": "Validation deployment and hosted Wave 6 qualification."
     }
   ]

@@ -169,12 +169,19 @@ function reportsEveryRun(rows, required) {
   );
 }
 
+// The lanes whose native-parity logs the Wave 3 scenario rows are read from.
+const NATIVE_LANES = ["native-reference-golden", "native-reference-rule", "other-native"];
+
 // The read-back verifier authenticates both the observed hash and the reference selected by the
 // actual parent. The regular reference-fixture parent disables rules on both sides of its proof.
+// Only the native lanes count: the client-branch lane repeats some of their runs (cedar-growth)
+// with no authored golden, and its row must not replace the native lane's comparison or oracle.
 function nativeComparisons(proof) {
   if (!proof) return undefined;
   return new Map(
-    proof.lanes.flatMap((lane) => (lane.coverage.comparisons ?? []).map((row) => [row.id, row])),
+    proof.lanes
+      .filter((lane) => NATIVE_LANES.includes(lane.id))
+      .flatMap((lane) => (lane.coverage.comparisons ?? []).map((row) => [row.id, row])),
   );
 }
 
@@ -257,7 +264,7 @@ async function scenarios(root, directory, longRun, proof) {
   let source;
   if (proof) {
     const logs = [];
-    for (const id of ["native-reference-golden", "native-reference-rule", "other-native"]) {
+    for (const id of NATIVE_LANES) {
       const bytes = await readFile(
         path.join(directory, DISTRIBUTED_DIRECTORY, "lanes", id, "command.log"),
       );

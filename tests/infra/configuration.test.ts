@@ -17,6 +17,7 @@ import {
   boundedDeploymentPhase,
   deploymentBounds,
   failedDeploymentStatus,
+  mcpFixtureWorker,
   providerMessage,
   provisionOptions,
   publishWorker,
@@ -64,6 +65,59 @@ const fixture = () => readJson(root, hosted("development"));
 const fixtureSchema = worldEnvironmentSchema("clockgrove-test-world");
 const staging = { world: "clockgrove-test-world", environment: "staging" };
 const stagingKey = (key: string) => `clockgrove-test-world/staging/${key}`;
+
+it("serves the standalone MCP Worker only for the fixture staging deployment", async () => {
+  const directory = path.join(root, "worlds/fixture");
+  const runtime = await readJson(root, "worlds/fixture/deploy/wrangler/staging.json");
+  const publication = (world: string, target: string) =>
+    mcpFixtureWorker(world, target, root, "account");
+  expect(await publication(directory, "production")).toBeUndefined();
+  expect(await publication(root, "staging")).toBeUndefined();
+  const worker = await publication(directory, "staging");
+  expect(worker.main).toBe(path.join(root, "build/mcp-fixture/mcp-fixture-entry.js"));
+  expect(worker.name).not.toBe(runtime.name);
+  expect(worker.routes).toEqual([{ pattern: "mcp-staging.clockgrove.dev", custom_domain: true }]);
+  const source = await readJson(root, "infra/wrangler/mcp-fixture.json");
+  const { unstable_dev } = await import("wrangler");
+  const server = await unstable_dev(path.resolve(root, "infra/wrangler", source.main), {
+    logLevel: "error",
+    local: true,
+    compatibilityDate: worker.compatibility_date,
+    compatibilityFlags: worker.compatibility_flags,
+    vars: worker.vars,
+    experimental: { disableExperimentalWarning: true, disableDevRegistry: true },
+  });
+  try {
+    const metadata = await server.fetch("/.well-known/oauth-authorization-server/issuer");
+    expect(await metadata.json()).toMatchObject({
+      issuer: "https://mcp-staging.clockgrove.dev/issuer",
+    });
+    const call = (endpoint: string) =>
+      server.fetch(endpoint, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json, text/event-stream",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "lookup", arguments: { query: "word" } },
+        }),
+      });
+    expect((await call("/static")).status).toBe(401);
+    expect((await call("/oauth")).status).toBe(401);
+    const events = await (await call("/anonymous")).text();
+    const data = events.split("\n").find((line) => line.startsWith("data:"));
+    expect(JSON.parse(data?.slice(5) ?? "null")).toMatchObject({
+      id: 1,
+      result: { content: [{ type: "text", text: "fixture" }] },
+    });
+  } finally {
+    await server.stop();
+  }
+});
 
 describe("canonical environment CLI", () => {
   const plan = (...args: string[]) =>

@@ -10,6 +10,8 @@ import {
   RETRIEVAL_NATIVE,
 } from "../score-retrieval-query.mjs";
 
+import { readHostedEvidence } from "./hosted-qualification.mjs";
+
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const cases = JSON.parse(readFileSync(path.join(here, "wave6-cases.json")));
 export const checklist = JSON.parse(readFileSync(path.join(here, "wave6-exit-checklist.json")));
@@ -32,7 +34,7 @@ export const dependencyIssues = [
 ];
 
 // Each entry corresponds to the literal exit checklist, in order. The penultimate
-// row is the local assembly itself; the final hosted row is explicitly deferred.
+// row is the local assembly itself; only staging evidence can satisfy the final row.
 const rows = [
   ["landings"],
   ["ingestion", "rawDeletion"],
@@ -237,7 +239,40 @@ export const observationChecks = {
     ),
 };
 
-export function assembleWave6({ candidate, versions, landings, packets, errors, corpora }) {
+export async function buildWave6(input, directory) {
+  if (directory === undefined) return assembleWave6(input);
+  const command = "qualify:wave6:staging";
+  const candidate = input.candidate.commit;
+  const { record, digest } = await readHostedEvidence(directory, { command, candidate });
+  assert.equal(record.environment, "staging");
+  assert.equal(record.world, "worlds/fixture");
+  assert.equal(record.outcome, "passed");
+  assert.equal(record.failure, undefined);
+  const run = record.qualification?.runId;
+  const deploy = record.deploy.runId;
+  for (const id of [run, deploy])
+    assert.ok(typeof id === "string" && /^[1-9]\d*$/u.test(id), "Invalid hosted run id");
+
+  const result = JSON.parse(readFileSync(path.join(directory, "out/wave6.json")));
+  assert.equal(result.status, "passed");
+  const baselines = {};
+  for (const method of ["fts", "pgvector"]) {
+    const { recall, latencyMs } = result.baselines[method];
+    assert.equal(recall, 1);
+    assert.ok(Number.isFinite(latencyMs) && latencyMs >= 0, "Invalid retrieval latency");
+    baselines[method] = { recall, latencyMs };
+  }
+  return assemble(input, { status: "passed", command, run, digest, candidate, deploy, baselines });
+}
+
+export function assembleWave6(input) {
+  return assemble(input, { status: "pending" });
+}
+
+function assemble(
+  { candidate, versions, landings, packets, errors, corpora },
+  hostedQualification,
+) {
   const checks = [];
   const merged = dependencyIssues.flatMap((issue) => {
     const matches = landings.filter(
@@ -499,7 +534,7 @@ export function assembleWave6({ candidate, versions, landings, packets, errors, 
         ...stages.map((stage) => `${stage}Run`),
       ],
     },
-    { item: checklist.items.at(-1), status: "pending", ownerIssue: 737 },
+    { item: checklist.items.at(-1), status: hostedQualification.status },
   );
   return {
     schemaVersion: 1,
@@ -513,7 +548,10 @@ export function assembleWave6({ candidate, versions, landings, packets, errors, 
     checks,
     checklist: decisions,
     incomplete,
-    pending: checklist.pendingObligations,
+    hostedQualification,
+    pending: checklist.pendingObligations.filter(
+      ({ id }) => id !== "hosted-qualification" || hostedQualification.status === "pending",
+    ),
     artifacts: Object.fromEntries(
       Object.entries(packets).map(([stage, value]) => [stage, value.artifacts]),
     ),

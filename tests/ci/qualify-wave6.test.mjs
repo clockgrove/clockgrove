@@ -1,8 +1,13 @@
 import { readFileSync } from "node:fs";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import Ajv from "ajv";
 import { expect, it } from "vitest";
+import { hostedRecord, writeHostedEvidence } from "../../scripts/ci/hosted-qualification.mjs";
 import {
   assembleWave6,
+  buildWave6,
   cases,
   dependencyIssues,
   measuredObservation,
@@ -230,12 +235,85 @@ function example() {
     errors: {},
   };
 }
-it("accepts a complete packet while preserving all three separately owned outcomes", () => {
-  const manifest = assembleWave6(example());
+it("keeps hosted retrieval pending without evidence even when local checks pass", async () => {
+  const manifest = await buildWave6(example());
   expect(manifest.incomplete).toEqual([]);
   expect(manifest.decision).toBe("qualified");
-  expect(manifest.pending.map((x) => x.ownerIssue)).toEqual([529, 560, 737]);
+  expect(manifest.pending.slice(0, 2).map((x) => x.ownerIssue)).toEqual([529, 560]);
+  expect(manifest.pending[2].id).toBe("hosted-qualification");
+  expect(manifest.hostedQualification).toEqual({ status: "pending" });
+  expect(manifest.checklist.at(-1).status).toBe("pending");
   expect(validate(manifest), JSON.stringify(validate.errors)).toBe(true);
+});
+it("binds both retrieval measurements to a passed staging artifact for this candidate", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "wave6-"));
+  try {
+    const command = "qualify:wave6:staging";
+    const baselines = {
+      fts: { recall: 1, latencyMs: 0.7 },
+      pgvector: { recall: 1, latencyMs: 1.5 },
+    };
+    const result = path.join(directory, "out/wave6.json");
+    await mkdir(path.join(directory, "out"));
+    await writeFile(result, JSON.stringify({ status: "passed", baselines }));
+    const digest = await writeHostedEvidence(
+      directory,
+      hostedRecord({
+        command,
+        candidate: commit,
+        deploy: { commit, runId: "31" },
+        qualification: { runId: "42" },
+      }),
+    );
+    const input = example();
+    const manifest = await buildWave6(input, directory);
+    expect(manifest.hostedQualification).toEqual({
+      status: "passed",
+      command,
+      run: "42",
+      digest,
+      candidate: commit,
+      deploy: "31",
+      baselines,
+    });
+    expect(manifest.pending.map((x) => x.ownerIssue)).toEqual([529, 560]);
+    expect(manifest.checklist.at(-1).status).toBe("passed");
+    expect(validate(manifest), JSON.stringify(validate.errors)).toBe(true);
+    await writeFile(result, "{}");
+    await expect(buildWave6(input, directory)).rejects.toThrow("files differ");
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+it.each([
+  ["failed run", { failure: "command failed" }, "passed", 1],
+  ["local run", {}, "hosted only", 1],
+  ["incomplete recall", {}, "passed", 0],
+])("rejects hosted retrieval evidence with %s", async (_, overrides, status, recall) => {
+  const directory = await mkdtemp(path.join(tmpdir(), "wave6-"));
+  try {
+    await mkdir(path.join(directory, "out"));
+    await writeFile(
+      path.join(directory, "out/wave6.json"),
+      JSON.stringify({
+        status,
+        baselines: { fts: { recall: 1, latencyMs: 2 }, pgvector: { recall, latencyMs: 3 } },
+      }),
+    );
+    await writeHostedEvidence(
+      directory,
+      hostedRecord({
+        command: "qualify:wave6:staging",
+        candidate: commit,
+        deploy: { commit, runId: "31" },
+        qualification: { runId: "42" },
+        ...overrides,
+      }),
+    );
+    await expect(buildWave6(example(), directory)).rejects.toThrow();
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });
 it("identifies the missing protected issue and refuses an absent deletion observation", () => {
   const input = example();

@@ -97,6 +97,8 @@ it("authenticates the Wave 0 inventory and every Wave 1–3 proof without report
   expect(pure.oracle).toBe("pure-rules-off");
   expect(pure.finalStateHash).toBe(pure.pureFinalStateHash);
   expect(runs.get("fixture/reference/elder-teaches-young:main").oracle).toBe("authored-golden");
+  // The client-branch lane repeats cedar-growth without a golden; the native lane's oracle stands.
+  expect(runs.get("fixture/reference/cedar-growth:main").oracle).toBe("authored-golden");
   expect(runs.get("fixture/reference/food-decay-and-conservation:main")).toMatchObject({
     oracle: "public-command-reference",
     boundary: "public-command",
