@@ -4,12 +4,12 @@
 // world's environment, builds the candidate worker and plans Clockgrove's no-account provision
 // (`infra:plan ci`), then reports on stdout what would be served where; nothing is applied and no
 // account is needed. Secret values and environment contents are never printed.
-import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { maskedOutput } from "./check-secrets.mjs";
 import { digest, fileInventory, root } from "./ci/evidence.mjs";
 import { withEnvironmentPlans } from "./infra-plan.mjs";
 import { readWorld, readWorldEnvironment } from "./world/repository.mjs";
@@ -66,18 +66,16 @@ export async function planWorldDeploy({ world: directory, environment }) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const output = maskedOutput();
   try {
     const options = parse(process.argv.slice(2));
     const report = await planWorldDeploy(options);
-    console.log(JSON.stringify(report, null, 2));
-    console.error(
+    output.log(JSON.stringify(report, null, 2));
+    output.error(
       `${report.world.id}@${report.world.packVersion} (${report.environment}) would be served at ${report.servedAt}; nothing applied`,
     );
   } catch (error) {
-    const message =
-      error instanceof assert.AssertionError ? error.message.split("\n")[0] : error.message;
-    // A schema refusal carries the offending fields' paths, never their values; keep it one line.
-    console.error(`world:deploy: ${message.replace(/\s*\n\s*/g, " ")}`);
-    process.exitCode = 1;
+    // A schema refusal names the offending fields' paths and unrecognized keys; keep it one line.
+    output.fail("world:deploy", error, (message) => message.replace(/\s*\n\s*/g, " "));
   }
 }

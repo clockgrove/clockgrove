@@ -4,12 +4,13 @@
 // also probes its deployed runtime. It needs what `pnpm infra:plan <environment>` needs.
 import { spawnSync } from "node:child_process";
 import path from "node:path";
+import { maskedOutput } from "./check-secrets.mjs";
 import { root } from "./ci/evidence.mjs";
 import { reservedEnvironments } from "./world/repository.mjs";
 
 const usage = "usage: pnpm test:cloud [environment] [--world <dir>]";
 const refuse = (message) => {
-  console.error(`test:cloud: ${message}`);
+  maskedOutput().error(`test:cloud: ${message}`);
   process.exit(1);
 };
 const args = process.argv.slice(2);
