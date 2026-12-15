@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { expect, it } from "vitest";
 
 it("records the governed lookup and completed research without certifying local egress", async () => {
@@ -27,3 +28,84 @@ it("records the governed lookup and completed research without certifying local 
     await rm(out, { recursive: true, force: true });
   }
 }, 60_000);
+
+it("bounds Wave 8 actor research by the reviewed read and records both clocks", () => {
+  const { CLOCKGROVE_CLOUD_ENVIRONMENT: _target, ...env } = process.env;
+  const result = spawnSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "--eval",
+      `
+    import assert from "node:assert/strict";
+    import { wave8Mcp, servingEdge } from "./scripts/ci/wave8-mcp.mjs";
+    const query = "edge-location:" + crypto.randomUUID();
+    const check = (text) => servingEdge({artifactId: "r", text: JSON.stringify({
+      trust: "untrusted_evidence", status: "ok", content: [{type:"text", text}],
+    })}, "r", query, true);
+    assert.equal(check(query + ":SEA"), "SEA");
+    assert.throws(() => check("fixture"));
+    assert.throws(() => check("edge-location:" + crypto.randomUUID() + ":SEA"));
+    const summary = await wave8Mcp({candidate: "a".repeat(40), deploy: null});
+    console.log(JSON.stringify(summary));
+  `,
+    ],
+    {
+      cwd: path.resolve(import.meta.dirname, "../../.."),
+      encoding: "utf8",
+      env,
+    },
+  );
+  expect(result.status, result.stderr).toBe(0);
+  const clock = { wallTime: expect.any(String), simulationMs: expect.stringMatching(/^\d+$/u) };
+  const { grantId, costMicrousd, queueLatencyMs, ...evidence } = JSON.parse(
+    result.stdout.trim().split("\n").at(-1) ?? "",
+  );
+  if (grantId !== null) expect(grantId).toEqual(expect.any(String));
+  if (costMicrousd !== null) expect(costMicrousd).toBeLessThanOrEqual(250000);
+  if (queueLatencyMs !== null) expect(queueLatencyMs).toBeGreaterThanOrEqual(0);
+  expect(evidence).toEqual({
+    name: "mcp",
+    candidate: "a".repeat(40),
+    deploy: null,
+    status: "hosted only",
+    actorId: "beacon.master",
+    edgeLocation: null,
+    source: "https://mcp.fixture.clockgrove.test/anonymous",
+    pin: { candidateId: "lookup", protocolVersion: "2025-11-25", schemaHash: expect.any(String) },
+    constraints: { callsPerTurn: 1, effectClasses: ["read"], budgetMicrousd: 250000 },
+    calls: 1,
+    causalRoot: expect.any(String),
+    callId: expect.any(String),
+    resultArtifactId: expect.any(String),
+    recordedAt: expect.any(String),
+    before: clock,
+    after: clock,
+  });
+}, 60_000);
+
+it("binds the live Worker location to the actor query", async () => {
+  const { default: worker } = await import("../local/mcp-fixture-entry.js");
+  const query = `edge-location:${crypto.randomUUID()}`;
+  const endpoint = new URL("https://mcp-staging.clockgrove.dev/anonymous");
+  const client = new Client(
+    { name: "wave8-probe", version: "1.0.0" },
+    { versionNegotiation: { mode: "legacy" } },
+  );
+  try {
+    await client.connect(
+      new StreamableHTTPClientTransport(endpoint, {
+        fetch: (url, init) =>
+          worker.fetch(Object.assign(new Request(url, init), { cf: { colo: "SEA" } }), {
+            MCP_FIXTURE_ORIGIN: endpoint.origin,
+          }),
+      }),
+    );
+    expect(client.getNegotiatedProtocolVersion()).toBe("2025-11-25");
+    const result = await client.callTool({ name: "lookup", arguments: { query } });
+    expect(result.isError).not.toBe(true);
+    expect(result.content).toEqual([{ type: "text", text: `${query}:SEA` }]);
+  } finally {
+    await client.close();
+  }
+}, 30_000);

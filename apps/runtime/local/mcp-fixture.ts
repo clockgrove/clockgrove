@@ -4,7 +4,7 @@
 // with no network and no outside account. It serves the Streamable HTTP protocol through the MCP SDK
 // and offers one tool, `lookup`, which answers "fixture" to every query but `unanswered`, a call it
 // receives and never answers (issue 674), at three endpoints:
-//   /anonymous  no credential
+//   /anonymous  no credential; staging can also report the serving edge for Wave 8
 //   /static     the bearer token MCP_FIXTURE_TOKEN
 //   /oauth      OAuth: protected-resource and authorization-server metadata, a token endpoint that
 //               issues MCP_FIXTURE_TOKEN for any code and a revocation endpoint.
@@ -91,7 +91,7 @@ async function unanswered(request: Request): Promise<boolean> {
 // The fixture's documents and MCP endpoints are built on @modelcontextprotocol/server, the SDK the
 // world's own MCP endpoint uses: its handler speaks the protocol, its middleware serves the OAuth
 // metadata and the bearer challenge. Only the token and revocation answers are the fixture's own.
-export function fixtureHandler(origin: string) {
+export function fixtureHandler(origin: string, colo?: string) {
   const oauthMetadata: OAuthMetadata = {
     issuer: `${origin}/issuer`,
     authorization_endpoint: `${origin}/authorize`,
@@ -140,7 +140,7 @@ export function fixtureHandler(origin: string) {
       const auth = await bearer[path](request);
       if (auth instanceof Response) return auth;
     }
-    return createMcpHandler(fixtureServer, {
+    return createMcpHandler(() => fixtureServer(path === "/anonymous" ? colo : undefined), {
       legacy: "stateless",
       responseMode: "json",
     }).fetch(request);
@@ -149,7 +149,7 @@ export function fixtureHandler(origin: string) {
 
 const answer = fixtureHandler(MCP_FIXTURE_ORIGIN);
 
-function fixtureServer(): McpServer {
+function fixtureServer(colo?: string): McpServer {
   const server = new McpServer({ name: "clockgrove-local-fixture", version: "1" });
   server.registerTool(
     "lookup",
@@ -161,7 +161,14 @@ function fixtureServer(): McpServer {
         required: ["query"],
       }),
     },
-    async () => ({ content: [{ type: "text", text: "fixture" }] }),
+    async (args) => {
+      const { query } = args as { query: string };
+      const text =
+        colo && /^[A-Z]{3}$/u.test(colo) && /^edge-location:[a-f0-9-]{36}$/u.test(query)
+          ? `${query}:${colo}`
+          : "fixture";
+      return { content: [{ type: "text", text }] };
+    },
   );
   return server;
 }

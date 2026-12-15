@@ -110,7 +110,9 @@ Operators install servers, review tools and bind them to actors. See [local comp
 and the [operator procedure](../runbooks/runtime.md#local-operator-lifecycle). Hosted MCP and research
 require fixture staging bindings and the Workers
 [`global_fetch_strictly_public`](https://developers.cloudflare.com/workers/configuration/compatibility-flags/#global-fetch-strictly-public)
-flag. Each fixture staging deploy publishes a separate deterministic MCP Worker. Without the
+flag. Each fixture staging deploy publishes a separate MCP Worker. Wave 8 checks its live
+serving location (`request.cf.colo`) against a unique actor query in the recorded result.
+Other dictionary replies remain deterministic. Without the
 flag the hosted adapter refuses to compose. The [egress receipt](../runbooks/runtime.md#remote-mcp-installation-readiness)
 requires `X-Clockgrove-MCP-Strictly-Public: true` from the runtime and a successful public lookup through
 that adapter in a completed research turn. A local run cannot attest to Workers routing.
