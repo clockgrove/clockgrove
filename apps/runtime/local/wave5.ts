@@ -27,7 +27,7 @@ async function recover(probe: Probe, signal: AbortSignal) {
   let idle: ReturnType<typeof setTimeout> | undefined;
   try {
     return await new Promise<string>((resolve, reject) => {
-      let state: "initial" | "idle" | "restored" | "barrier" = "initial";
+      let state: "initial" | "idle" | "restored" | "warm" | "barrier" = "initial";
       let revision = prior;
       const resume = (lastAppliedRevision: bigint | null) =>
         socket.send(
@@ -54,6 +54,14 @@ async function recover(probe: Probe, signal: AbortSignal) {
           const value = JSON.parse(data);
           if (value.type === "recovery" || value.type === "disconnect") {
             const control = decodeSceneServerControl(value);
+            if (
+              state === "warm" &&
+              control.type === "recovery" &&
+              control.reason === "revision_unavailable"
+            ) {
+              state = "barrier";
+              return;
+            }
             if (control.type === "recovery" && control.reason === "snapshot_required") return;
             throw new Error("unexpected scene recovery");
           }
@@ -72,6 +80,7 @@ async function recover(probe: Probe, signal: AbortSignal) {
             (frame.type === "patch" && frame.payload.fromRevision !== revision)
           )
             throw new Error("scene did not resume in scope from the acknowledged revision");
+          if (state === "warm") throw new Error("expected the warm scene to reject version one");
           if (state === "barrier") return resolve(String(revision));
           revision = frame.projectionRevision;
           if (state === "initial") {
@@ -88,8 +97,8 @@ async function recover(probe: Probe, signal: AbortSignal) {
           } else {
             // SceneDelivery.resume increments a resident intent's version. Only a lost
             // intent keeps v1. The next projection fences any revision_unavailable reply.
-            if (probe.hosted) acknowledge(revision);
-            state = "barrier";
+            acknowledge(revision);
+            state = probe.hosted ? "barrier" : "warm";
             resume(null);
           }
         } catch (error) {
