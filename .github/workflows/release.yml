@@ -55,6 +55,7 @@ jobs:
     if: ${{ needs.select.outputs.environment == 'development' }}
     uses: ./.github/workflows/deploy.yml
     with:
+      world: worlds/fixture
       environment: development
       candidate: ${{ needs.select.outputs.candidate }}
       quality_run_id: ${{ needs.select.outputs.run_id }}
@@ -68,6 +69,7 @@ jobs:
     if: ${{ needs.select.outputs.environment == 'staging' }}
     uses: ./.github/workflows/deploy.yml
     with:
+      world: worlds/fixture
       environment: staging
       candidate: ${{ needs.select.outputs.candidate }}
       quality_run_id: ${{ needs.select.outputs.run_id }}
