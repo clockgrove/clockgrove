@@ -296,11 +296,12 @@ four-command `OWNER_ACTIVATION_BUDGET` window) and `stalledMs` 30 s.
 - Ledgers, indexes, interest maps, projections and recent patches are memory only.
 
 Local and [staging](../runbooks/development.md#wave-5-on-staging) probes (issue 1344) use text controls.
-After idle, `wave5:save` stores the attachment’s acknowledged cursor, audience hash and version
-in one SpaceDO slot. After redeploy, `wave5:restore` restores that state only after fresh authentication
-for the same principal and audience. Each control, including `wave5:verify` after another idle interval,
-resumes without hints and reports the version after projection. Idle resumes require v1 on
-staging and v2 locally. Recovery awaits hosted evidence.
+The inspector opens a native scene pair with `wave5:open` and acknowledges its projection.
+SpaceDO accepts both ends through the hibernation API. The pair stays connected between jobs.
+After idle, `wave5:save` and, after redeploy, `wave5:verify` resume the same socket without hints.
+A fresh inspector for the same principal and audience renews credentials. The peer relays the
+projection and attachment identity. Staging requires a new incarnation each time, a changed
+Worker version on redeploy and connection version one. Recovery awaits hosted evidence.
 
 ### Server-decided audiences
 
