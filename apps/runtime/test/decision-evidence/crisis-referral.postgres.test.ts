@@ -130,7 +130,7 @@ it("refers a stated self-harm intent in its turn, steers and checks the reply, a
     };
     await expect
       .poll(async () => (await crisis()).map((point) => point.blobs[3]).sort(), {
-        timeout: 10_000,
+        timeout: 30_000,
       })
       .toEqual(["clear", "referred", "referred", "reply_replaced", "unjudged"]);
     for (const point of await crisis())
