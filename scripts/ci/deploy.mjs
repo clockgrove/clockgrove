@@ -162,11 +162,19 @@ export function artifactKeyring(value) {
 }
 
 // Only the fixture in this checkout owns this host. A downstream world can share its slug.
-export async function mcpFixtureWorker(directory, target, evidenceDirectory, accountId) {
+async function mcpFixtureConfig(directory, target) {
   if (directory !== path.join(root, "worlds/fixture") || target !== "staging") return undefined;
-  const config = JSON.parse(
-    await readFile(path.join(root, "infra/wrangler/mcp-fixture.json"), "utf8"),
-  );
+  return JSON.parse(await readFile(path.join(root, "infra/wrangler/mcp-fixture.json"), "utf8"));
+}
+
+/** The MCP fixture Worker's name where this world's target publishes one, for retire. */
+export async function mcpFixtureWorkerName(directory, target) {
+  return (await mcpFixtureConfig(directory, target))?.name;
+}
+
+export async function mcpFixtureWorker(directory, target, evidenceDirectory, accountId) {
+  const config = await mcpFixtureConfig(directory, target);
+  if (!config) return undefined;
   return {
     ...config,
     account_id: accountId,

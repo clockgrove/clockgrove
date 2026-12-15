@@ -141,7 +141,7 @@ function fakeWorld() {
   const named = "clockgrove-clockgrove-test-world--staging--";
   const keys = "clockgrove-test-world/staging/";
   const world = {
-    scripts: new Set([`${named}runtime`, "another-worker"]),
+    scripts: new Set([`${named}runtime`, `${named}mcp`, "another-worker"]),
     workflows: new Set([`${named}ingestion`, `${named}agent-job`]),
     buckets: new Map([
       [`${named}artifacts`, new Set(["runs/1.json", "runs/2.json"])],
@@ -364,6 +364,7 @@ it("lists everything a dry run would delete and deletes nothing", async () => {
   expect(lines).toEqual([
     `newest state backup: clockgrove-staging-state/${backup}`,
     "Worker: clockgrove-clockgrove-test-world--staging--runtime",
+    "Worker: clockgrove-clockgrove-test-world--staging--mcp",
     "Queue consumer: clockgrove-clockgrove-test-world--staging--reactions -> clockgrove-clockgrove-test-world--staging--runtime",
     "Workflow: clockgrove-clockgrove-test-world--staging--ingestion",
     "Workflow: clockgrove-clockgrove-test-world--staging--agent-job",
@@ -441,6 +442,7 @@ it("deletes in the runbook's order and leaves no old name", async () => {
   expect(world.changes).toEqual([
     "queues/q-clockgrove-clockgrove-test-world--staging--reactions/consumers/c-1",
     "workers/scripts/clockgrove-clockgrove-test-world--staging--runtime",
+    "workers/scripts/clockgrove-clockgrove-test-world--staging--mcp",
     "workflows/clockgrove-clockgrove-test-world--staging--ingestion",
     "workflows/clockgrove-clockgrove-test-world--staging--agent-job",
     "empty clockgrove-clockgrove-test-world--staging--artifacts/runs/1.json",
