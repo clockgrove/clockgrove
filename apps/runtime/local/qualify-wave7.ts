@@ -1,0 +1,248 @@
+import assert from "node:assert/strict";
+import { setTimeout as delay } from "node:timers/promises";
+import { decodeCanonicalNode, encodeCanonicalNode } from "@clockgrove/application";
+import {
+  decodeAuthoringWorkflowSnapshot,
+  decodeAuthoringWorkflowView,
+  decodeBrowserScope,
+  decodeLivingScene,
+  decodeWorldStatus,
+} from "@clockgrove/contracts";
+import { Client } from "pg";
+import type { RuntimeStateView } from "../src/inspector.js";
+import {
+  FIXTURE_PACK,
+  mintTestOwnerToken,
+  TEST_OWNER_PRINCIPAL,
+  worldScope,
+} from "./hosted-fixture.js";
+import { type LocalWorldReady, runLocalWorld } from "./world.js";
+
+type Mode = "start" | "resume";
+type Target = Pick<LocalWorldReady, "origin" | "owner" | "scope"> & {
+  author: LocalWorldReady["owner"];
+};
+
+async function preview(
+  mode: Mode,
+  applicationRunId: string,
+  target: Target,
+  hosted?: { changeset: unknown },
+) {
+  const { owner, author, origin } = target;
+  const scope = decodeBrowserScope(target.scope);
+  // Match the deployed cloud journey deadline. Poll once a second to limit owner traffic.
+  const signal = AbortSignal.timeout(120_000);
+  const post = async (route: string, body: object, delivery?: Mode) => {
+    const response = await fetch(`${origin}/v1/runtime/${route}`, {
+      method: "POST",
+      signal,
+      redirect: "error",
+      headers: {
+        authorization: `Bearer ${(delivery ? author : owner).credential}`,
+        "content-type": "application/json",
+        ...(delivery ? { "x-clockgrove-authoring": delivery } : {}),
+      },
+      body: JSON.stringify(body),
+    });
+    assert.equal(response.status, 200, `${route} HTTP ${response.status}`);
+    return response;
+  };
+  const placement = async () => {
+    const response = await post("runtime-state", { schemaVersion: 1, ...scope });
+    return (decodeCanonicalNode(await response.json()) as RuntimeStateView).placement.value;
+  };
+  // The scripted showcase needs its first physical command and rule pass for a resumable cut.
+  if (!hosted) {
+    const head = await placement();
+    const key = "wave7-local-weather";
+    const response = await post("commands", {
+      schemaVersion: 1,
+      ...scope,
+      routingEpoch: String(head.routingEpoch),
+      authorityEpoch: String(head.routingEpoch),
+      command: encodeCanonicalNode({
+        schemaVersion: 1,
+        commandId: key,
+        type: "world.weather.set",
+        target: {
+          version: 1,
+          tenantId: scope.tenantId,
+          worldId: scope.worldId,
+          timelineId: scope.timelineId,
+          kind: "world",
+          id: scope.worldId,
+        },
+        expected: { partitionRevision: head.projectionRevision },
+        issuedAt: new Date().toISOString(),
+        context: { version: 1, correlationId: key, requestId: key },
+        attribution: { effectiveActorId: owner.principalId, causalRootActionId: key },
+        payload: { schemaVersion: 2, rainIntensity: 9000 },
+      }),
+    });
+    const command = decodeCanonicalNode(await response.json()) as { outcome: string };
+    assert.equal(command.outcome, "committed");
+    const status = decodeWorldStatus(
+      await (await post("world-status", { version: 1, ...scope })).json(),
+    );
+    const settled = await post("clock/advance", {
+      ...scope,
+      throughMs: Number(status.clock.simulationTime),
+    });
+    assert.equal(((await settled.json()) as { complete: boolean }).complete, true);
+  }
+  const fresh = async () => {
+    const head = await placement();
+    return {
+      changesetId: applicationRunId,
+      intentSummary: "Preview rain on a separate branch.",
+      source: { kind: "hand-authored", authorRef: author.principalId },
+      base: {
+        timelineId: scope.timelineId,
+        heads: [{ partitionId: head.partitionId, revision: head.projectionRevision }],
+      },
+      requiredGrants: [{ grant: "world.author.resources" }],
+      operations: [
+        {
+          opId: "rain",
+          action: "seed",
+          kind: "environment",
+          field: "weather.rainIntensity",
+          value: 2500,
+        },
+      ],
+      assumptions: [],
+      questions: [],
+      expectedEffects: [],
+      risks: [],
+      compiler: { name: "hand", version: "1" },
+    };
+  };
+  const request = {
+    version: 1,
+    ...scope,
+    applicationRunId,
+    changeset: encodeCanonicalNode(hosted?.changeset ?? (await fresh())),
+  };
+  const observe = async (delivery: Mode) => {
+    for (;;) {
+      const response = await post("authoring-workflow/start", request, delivery);
+      const status = response.headers.get("x-clockgrove-authoring-status");
+      const { snapshot, ...view } = decodeAuthoringWorkflowView(await response.json());
+      assert.deepEqual(view, { version: 1, ...scope });
+      assert.equal(snapshot.applicationRunId, applicationRunId);
+      const { state, revision, evidence } = snapshot;
+      const { branchTimelineId, previewReceipts = [], promotionReceipts = [] } = evidence;
+      assert.deepEqual(promotionReceipts, []);
+      const starting = delivery === "start";
+      if (
+        starting
+          ? status === "waiting" ||
+            (!hosted && status === "running" && state === "preview_applying")
+          : status === "complete"
+      ) {
+        assert.equal(state, starting ? "preview_applying" : "preview_ready");
+        assert.equal(revision, starting ? 4n : 5n);
+        assert(branchTimelineId?.startsWith("branch:"));
+        assert.equal(previewReceipts.length, starting ? 0 : 1);
+        return {
+          applicationRunId,
+          state,
+          revision: Number(revision),
+          branchTimelineId,
+          previewReceipts,
+          promotionReceipts,
+        };
+      }
+      assert(
+        status === "queued" || status === "running" || status === "waiting",
+        "Unexpected provider status",
+      );
+      await delay(1000, undefined, { signal });
+    }
+  };
+  if (mode === "start") return observe("start");
+  const before = hosted ? undefined : await observe("start");
+  const result = await observe("resume");
+  if (before) assert.equal(result.branchTimelineId, before.branchTimelineId);
+  const scene = await post("scene", { version: 1, ...scope, timelineId: result.branchTimelineId });
+  assert.deepEqual(decodeLivingScene(await scene.json()).weather, { rainIntensity: 2500 });
+  return result;
+}
+
+export async function localPreview(mode: Mode, runId: string) {
+  const ready = Promise.withResolvers<LocalWorldReady>();
+  const stop = Promise.withResolvers<void>();
+  const running = runLocalWorld(
+    {
+      pack: FIXTURE_PACK,
+      scenario: "showcase",
+      port: 0,
+      sessionMs: 300_000,
+      onRuntimeLog: () => {},
+    },
+    ready.resolve,
+    stop.promise,
+  );
+  try {
+    const world = await Promise.race([ready.promise, running]);
+    assert(world?.author);
+    return await preview(mode, runId, { ...world, author: world.author });
+  } finally {
+    stop.resolve();
+    await running;
+  }
+}
+
+export async function hostedPreview(
+  mode: Mode,
+  runId: string,
+  connectionString: string,
+  directory: string,
+  origin: string,
+  issuer: { issuer: string; audience: string },
+  subject: string,
+) {
+  const scope = await worldScope(directory);
+  const client = new Client({
+    connectionString,
+    connectionTimeoutMillis: 30_000,
+    query_timeout: 30_000,
+  });
+  client.on("error", () => {});
+  let changeset: unknown;
+  let branch: string | undefined;
+  try {
+    await client.connect();
+    await client.query("BEGIN READ ONLY");
+    const { rows } = await client.query<{ request: unknown; snapshot: unknown }>(
+      `SELECT request, snapshot FROM clockgrove.authoring_workflows
+    WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND run_id=$4 AND request_encoding='canonical-node'`,
+      [scope.tenantId, scope.worldId, scope.timelineId, runId],
+    );
+    if (rows[0]) {
+      const saved = decodeCanonicalNode(rows[0].request);
+      assert(saved && typeof saved === "object" && "changeset" in saved && saved.changeset);
+      changeset = saved.changeset;
+      if (mode === "resume") {
+        const snapshot = decodeAuthoringWorkflowSnapshot(rows[0].snapshot);
+        assert.equal(snapshot.state, "preview_applying");
+        assert.equal(snapshot.revision, 4n);
+        assert.equal(snapshot.applicationRunId, runId);
+        assert.deepEqual(snapshot.evidence.previewReceipts ?? [], []);
+        assert.deepEqual(snapshot.evidence.promotionReceipts ?? [], []);
+        branch = snapshot.evidence.branchTimelineId;
+        assert(branch);
+      }
+    } else assert.equal(mode, "start");
+  } finally {
+    await client.end();
+  }
+  const { TRUSTED_ISSUER_KEYS: keys } = process.env;
+  assert(keys);
+  const { token } = await mintTestOwnerToken(issuer, subject, keys, 300);
+  const owner = { principalId: TEST_OWNER_PRINCIPAL, credential: token };
+  const result = await preview(mode, runId, { scope, origin, owner, author: owner }, { changeset });
+  if (branch) assert.equal(result.branchTimelineId, branch);
+  return result;
+}
