@@ -2278,7 +2278,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
       new TrustedRuntimeRequestAuthenticator(dependencies.authentication),
       staging,
     ).catch(() => undefined);
-    if (!owner) return new Response(null, { status: 403 });
+    if (!owner) return Response.json({ error: "qualification_refused" }, { status: 403 });
     const bucket = env.ARTIFACTS_BUCKET;
     if (!bucket) return new Response(null, { status: 503 });
     try {
@@ -2295,7 +2295,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
       );
       return Response.json(result, { headers: { "cache-control": "no-store" } });
     } catch {
-      return new Response(null, { status: 500 });
+      return Response.json({ error: "qualification_failed" }, { status: 500 });
     }
   }
   if (isEffectRoute(new URL(request.url).pathname)) {
