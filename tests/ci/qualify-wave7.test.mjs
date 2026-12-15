@@ -126,6 +126,8 @@ test("Wave 7 binds the same preview across two staging deploys of one candidate"
     ...startResult,
     state: "preview_ready",
     revision: 5,
+    // The first resume committed on the new deploy before this retry started.
+    previewCompletedAt: "2026-12-15T11:00:30.000Z",
     previewReceipts: ["command-1"],
   };
   try {
@@ -162,6 +164,10 @@ test("Wave 7 binds the same preview across two staging deploys of one candidate"
       { branchTimelineId: "other" },
       { status: "hosted only" },
       { revision: 4 },
+      { previewCompletedAt: undefined },
+      { previewCompletedAt: "2026-12-15T10:59:59.999Z" },
+      { previewCompletedAt: "2026-12-15T11:00:00.000Z" },
+      { previewCompletedAt: "2026-12-15T11:02:00.001Z" },
       { state: "preview_applying" },
       { previewReceipts: [] },
       { promotionReceipts: ["unexpected"] },

@@ -170,11 +170,11 @@ export async function hostedQualification(candidate, startDirectory, finishDirec
     "qualify:wave7:start:staging",
     candidate,
   );
-  const { citation: finish, deployedAt } = await hostedStep(
-    finishDirectory,
-    "qualify:wave7:staging",
-    candidate,
-  );
+  const {
+    citation: finish,
+    deployedAt,
+    finishedAt: runFinishedAt,
+  } = await hostedStep(finishDirectory, "qualify:wave7:staging", candidate);
   const hosted = { status: "passed", start, finish };
   const check = ajv.getSchema("#/properties/hostedQualification");
   assert.ok(check(hosted), JSON.stringify(check.errors));
@@ -192,6 +192,14 @@ export async function hostedQualification(candidate, startDirectory, finishDirec
   assert.ok(
     start.deploy !== finish.deploy && finishedAt <= deployedAt,
     "Expected a staging redeploy between the two qualification runs",
+  );
+  // A retry can recover a preview completed before the retry started, but never before redeploy.
+  const completedAt = Date.parse(finish.result.previewCompletedAt);
+  assert.ok(
+    deployedAt < completedAt &&
+      completedAt <= runFinishedAt &&
+      new Date(completedAt).toISOString() === finish.result.previewCompletedAt,
+    "Expected a preview completed after redeploy and by the end of qualification",
   );
   return hosted;
 }

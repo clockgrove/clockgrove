@@ -209,6 +209,7 @@
                         "promotionReceipts",
                         "state",
                         "revision",
+                        "previewCompletedAt",
                         "previewReceipts",
                         "branchTimelineId"
                       ],
@@ -228,6 +229,9 @@
                         },
                         "revision": {
                           "const": 5
+                        },
+                        "previewCompletedAt": {
+                          "type": "string"
                         },
                         "previewReceipts": {
                           "type": "array",
