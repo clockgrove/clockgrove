@@ -1,0 +1,140 @@
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, expect, it } from "vitest";
+import {
+  checkDeployed,
+  hostedCommand,
+  hostedRecord,
+  liveStagingDeploy,
+  readHostedEvidence,
+  writeHostedEvidence,
+} from "../../scripts/ci/hosted-qualification.mjs";
+
+// The Qualification workflow's hosted job (owner decision 2026-12-15): its dispatch input, the
+// live staging deploy it runs against and the evidence record later manifests cite.
+const main = "a".repeat(40);
+const older = "b".repeat(40);
+const scripts = { "qualify:wave6:staging": "node x.mjs", "qualify:wave6": "node y.mjs" };
+let directory;
+afterEach(() => directory && rm(directory, { recursive: true, force: true }));
+
+it("accepts only a qualify:<name>:staging script of package.json", () => {
+  expect(hostedCommand("qualify:wave6:staging", scripts)).toBe("qualify:wave6:staging");
+  for (const command of [
+    "qualify:wave6",
+    "qualify:Wave6:staging",
+    "qualify::staging",
+    "qualify:wave6:staging\n",
+    'qualify:wave6:staging" && curl x',
+    "test:cloud",
+    "",
+    undefined,
+  ])
+    expect(() => hostedCommand(command, { ...scripts, [command]: "x" }), String(command)).toThrow(
+      /is not a hosted command/u,
+    );
+  expect(() => hostedCommand("qualify:wave7:staging", scripts)).toThrow(
+    "package.json has no qualify:wave7:staging script",
+  );
+});
+
+// release.yml runs, newest first by creation; `jobs` and `artifacts` are each run's.
+function github(runs) {
+  return async (suffix) => {
+    if (suffix.startsWith("actions/workflows/release.yml/runs"))
+      return { workflow_runs: runs.map(({ jobs, artifacts, ...run }) => run) };
+    const [, id, kind] = /^actions\/runs\/(\d+)\/(jobs|artifacts)/u.exec(suffix);
+    const run = runs.find((each) => String(each.id) === id);
+    return { [kind]: run[kind] };
+  };
+}
+const run = (id, started, deploy, commit, status = "completed") => ({
+  id,
+  status,
+  html_url: `https://github.com/o/r/actions/runs/${id}`,
+  run_started_at: started,
+  jobs: deploy ? [{ name: "staging / admit", conclusion: "success" }, deploy] : [],
+  artifacts: commit ? [{ name: `deployment-staging-${commit}` }] : [],
+});
+const deployed = { name: "staging / deploy", conclusion: "success", completed_at: "t2" };
+
+it("finds the live staging deploy and refuses an unknown staging state", async () => {
+  const development = run(3, "2026-12-15T03:00:00Z");
+  const staging = run(2, "2026-12-15T02:00:00Z", deployed, main);
+  const refused = run(4, "2026-12-15T04:00:00Z", { ...deployed, conclusion: "skipped" });
+  const rerun = run(1, "2026-12-15T05:00:00Z", deployed, older);
+  expect(await liveStagingDeploy(github([refused, development, staging]))).toEqual({
+    runId: "2",
+    url: "https://github.com/o/r/actions/runs/2",
+    commit: main,
+    completedAt: "t2",
+  });
+  // A re-run of an older run deployed last.
+  expect((await liveStagingDeploy(github([development, staging, rerun]))).commit).toBe(older);
+  const failed = run(5, "2026-12-15T06:00:00Z", { ...deployed, conclusion: "failure" });
+  await expect(liveStagingDeploy(github([failed, staging]))).rejects.toThrow(
+    /runs\/5\) ended failure, so staging's state is unknown/u,
+  );
+  const waiting = run(6, "2026-12-15T07:00:00Z", undefined, undefined, "waiting");
+  await expect(liveStagingDeploy(github([waiting, staging]))).rejects.toThrow(/is in flight/u);
+  await expect(liveStagingDeploy(github([development]))).rejects.toThrow(/no staging deploy/u);
+});
+
+it("refuses unless staging runs main's head and the candidate is that head", () => {
+  const deploy = { url: "https://run/2", commit: main };
+  expect(() => checkDeployed(deploy, main, main)).not.toThrow();
+  expect(() => checkDeployed({ ...deploy, commit: older }, main, main)).toThrow(
+    `staging runs ${older} (https://run/2), not main's head ${main}; deploy main's head`,
+  );
+  expect(() => checkDeployed(deploy, older, main)).toThrow(/is not main's head/u);
+});
+
+it("records the run, binds every evidence file and refuses a changed one", async () => {
+  directory = await mkdtemp(path.join(tmpdir(), "hosted-evidence-"));
+  await mkdir(path.join(directory, "out"));
+  await writeFile(path.join(directory, "out", "wave6.json"), "{}\n");
+  await writeFile(path.join(directory, "qualify-wave6-staging.result.json"), "{}\n");
+  const deploy = { runId: "2", url: "https://run/2", commit: main, completedAt: "t2" };
+  const record = hostedRecord({
+    command: "qualify:wave6:staging",
+    candidate: main,
+    deploy,
+    qualification: { runId: "9", runAttempt: "1", url: "https://run/9" },
+    startedAt: "t3",
+    finishedAt: "t4",
+    receipt: "qualify-wave6-staging.result.json",
+  });
+  const written = await writeHostedEvidence(directory, record);
+  const read = await readHostedEvidence(directory, {
+    command: "qualify:wave6:staging",
+    candidate: main,
+  });
+  expect(read).toEqual({
+    digest: written,
+    record: {
+      command: "qualify:wave6:staging",
+      environment: "staging",
+      world: "worlds/fixture",
+      candidate: main,
+      deploy,
+      qualification: { runId: "9", runAttempt: "1", url: "https://run/9" },
+      startedAt: "t3",
+      finishedAt: "t4",
+      outcome: "passed",
+      receipt: "qualify-wave6-staging.result.json",
+      evidence: "out",
+    },
+  });
+  expect(hostedRecord({ ...record, failure: "exited 1" })).toMatchObject({
+    outcome: "failed",
+    failure: "exited 1",
+  });
+  await expect(
+    readHostedEvidence(directory, { command: "qualify:wave6:staging", candidate: older }),
+  ).rejects.toThrow("another candidate");
+  await writeFile(path.join(directory, "out", "wave6.json"), '{"passed":true}\n');
+  await expect(
+    readHostedEvidence(directory, { command: "qualify:wave6:staging", candidate: main }),
+  ).rejects.toThrow("hosted evidence files differ from their record");
+});

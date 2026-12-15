@@ -14,18 +14,18 @@
 
 - Optional mise pins Node and pnpm.
 - On Ubuntu 26.04, CI’s `scripts/ci/toolchain.sh` installs PostgreSQL, pgvector, OpenTofu and its provider mirror. `--check` only verifies.
-- `node scripts/bootstrap.mjs` checks every pin, including PostgreSQL, OpenTofu and hydrated Git LFS inputs (see [Local qualification](#local-qualification)).
+- `node scripts/bootstrap.mjs` checks every pin ([Local qualification](#local-qualification)).
 - Verify and install in a clean checkout:
 
   ```bash
-  command -v node >/dev/null || { echo 'Node.js 24.21.0 LTS is required; install it from https://nodejs.org/ or with mise.' >&2; exit 1; }
+  command -v node >/dev/null || { echo 'Node.js 24.21.0 LTS is required (nodejs.org or mise).' >&2; exit 1; }
   node -e "if (process.versions.node !== '24.21.0') { console.error('Node.js 24.21.0 LTS is required; found ' + process.version); process.exit(1) }"
-  command -v corepack >/dev/null || { echo 'Corepack is required; install it using the official Node.js Corepack instructions.' >&2; exit 1; }
-  command -v python3 >/dev/null || { echo 'Python 3 is required for documentation validation; install your distribution Python 3 package.' >&2; exit 1; }
-  command -v git >/dev/null || { echo 'Git is required; install your distribution Git package.' >&2; exit 1; }
-  command -v git-lfs >/dev/null || { echo 'Git LFS is required; install it from https://git-lfs.com/ or your distribution package.' >&2; exit 1; }
+  command -v corepack >/dev/null || { echo 'Corepack is required.' >&2; exit 1; }
+  command -v python3 >/dev/null || { echo 'Python 3 is required for verify:docs.' >&2; exit 1; }
+  command -v git >/dev/null || { echo 'Git is required.' >&2; exit 1; }
+  command -v git-lfs >/dev/null || { echo 'Git LFS is required (git-lfs.com).' >&2; exit 1; }
   corepack enable
-  pnpm --version | grep -qx '12.9.1' || { echo 'pnpm 12.9.1 is required; let Corepack activate the packageManager version declared in package.json.' >&2; exit 1; }
+  pnpm --version | grep -qx '12.9.1' || { echo 'pnpm 12.9.1 is required (packageManager in package.json).' >&2; exit 1; }
   pnpm install --frozen-lockfile --ignore-scripts
   ```
 
@@ -106,7 +106,7 @@ Validation recomputes each exit disposition and rejects unsupported claims.
 | Workflow | When | What |
 | --- | --- | --- |
 | Quality (`.github/workflows/quality.yml`, required check `quality`) | PRs, main pushes; dispatch [cuts a candidate](release.md#release-candidates) | Shares `checks`, `tests`, `runtime`, `database` run `node scripts/ci/change-checks.mjs run <share> <base>`. A candidate swaps `runtime` for `build`, recording receipts (`node scripts/bootstrap.mjs <dir> --only <names>`) into an evidence manifest. `quality` requires every share. |
-| Qualification (`.github/workflows/qualification.yml`) | Daily 03:17 UTC and dispatch (`only`: one job, partial); never required | Canonical commands, distributed long-run suites, `qualify:wave0`, Wave 1 long runs, Wave 3 load curves, Wave 8 local qualification and advisory scan. Evidence retained 90 days. |
+| Qualification (`.github/workflows/qualification.yml`) | Daily 03:17 UTC and dispatch (`only`: one job, partial; `hosted`: one staging command); never required | Canonical commands, distributed long-run suites, `qualify:wave0`, Wave 1 long runs, Wave 3 load curves, Wave 8 local qualification and advisory scan. Evidence retained 90 days. |
 | REUSE (`.github/workflows/reuse.yml`) | PRs, merge queue, main | `reuse lint`. |
 
 - Quality runs only a change's related `test:runtime` files; `runtime.yml` runs all post-merge. Main's push skips `runtime` and `database` for a queue-passed commit and base.
@@ -117,6 +117,10 @@ Validation recomputes each exit disposition and rejects unsupported claims.
 - Command jobs use `QUALITY_RUNNER` (default `ubuntu-26.04`). Six standard long-run runners share 30 minutes. Rerun all jobs together for same-attempt evidence.
 - Nightly skips previously qualified main commits. Failures open or update one `qualification-red` P0 issue.
 - Release cuts build wave manifests from a dispatched run's retained receipts.
+
+#### Hosted qualification
+
+Dispatching Qualification with `hosted` naming one `qualify:<name>:staging` script runs only that command, once the `staging` environment's reviewer approves, against staging's last successful deploy, which must be main's head. Its `hosted-evidence-<run>-<attempt>` artifact holds the command's `out/` evidence, receipt and `hosted-evidence.json`, which manifests cite by run id and digest. `scripts/ci/hosted-qualification.mjs` holds the contract.
 
 ### Repository checks
 
