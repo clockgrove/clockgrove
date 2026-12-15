@@ -206,12 +206,13 @@ jobs:
           path: .turbo/cache
           key: turbo-${{ matrix.share }}-${{ runner.os }}-${{ github.sha }}
 
-      # Read-only and credential-free: the ci environment owns no cloud resources.
+      # Read-only and credential-free: the ci environment owns no cloud resources. The cloud suite
+      # also runs the fixture world's cloud check of each of its environments (issue 402).
       - name: Zero-resource infrastructure plan and cloud suite
         if: ${{ matrix.share == 'checks' && github.event_name == 'workflow_dispatch' }}
         run: |
           pnpm run infra:plan ci
-          pnpm run test:cloud ci
+          pnpm run test:cloud ci --world worlds/fixture
 
       - name: Build immutable candidate artifacts
         if: ${{ github.event_name == 'workflow_dispatch' && matrix.share == 'build' }}
