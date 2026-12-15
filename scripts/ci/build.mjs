@@ -18,26 +18,32 @@ try {
     cwd: root,
     encoding: "utf8",
   }).trim();
-  const result = spawnSync(
-    path.join(root, "node_modules/.bin/wrangler"),
-    ["deploy", "--config", "infra/wrangler/ci.json", "--dry-run", "--outdir", worker],
-    {
-      cwd: root,
-      stdio: "inherit",
-      env: {
-        ...process.env,
-        WRANGLER_SEND_METRICS: "false",
-        CLOCKGROVE_BUILD_DATE: new Date(date).toISOString(),
-        NODE_OPTIONS: `--import=${path.join(root, "scripts/ci/build-metadata.mjs")}`,
+  for (const [config, artifact] of [
+    ["ci", "worker"],
+    ["mcp-fixture", "mcp-fixture"],
+  ]) {
+    const output = path.join(worker, artifact);
+    const result = spawnSync(
+      path.join(root, "node_modules/.bin/wrangler"),
+      ["deploy", "--config", `infra/wrangler/${config}.json`, "--dry-run", "--outdir", output],
+      {
+        cwd: root,
+        stdio: "inherit",
+        env: {
+          ...process.env,
+          WRANGLER_SEND_METRICS: "false",
+          CLOCKGROVE_BUILD_DATE: new Date(date).toISOString(),
+          NODE_OPTIONS: `--import=${path.join(root, "scripts/ci/build-metadata.mjs")}`,
+        },
       },
-    },
-  );
-  const observed = subprocessEvidence(result);
-  if (observed.status !== "passed")
-    throw new Error(
-      `candidate production bundle failed: ${JSON.stringify(observed)}; usage unknown`,
     );
-  await cp(worker, path.join(directory, "worker"), { recursive: true });
+    const observed = subprocessEvidence(result);
+    if (observed.status !== "passed")
+      throw new Error(
+        `candidate ${artifact} bundle failed: ${JSON.stringify(observed)}; usage unknown`,
+      );
+    await cp(output, path.join(directory, artifact), { recursive: true });
+  }
 } finally {
   await rm(worker, { recursive: true, force: true });
 }
