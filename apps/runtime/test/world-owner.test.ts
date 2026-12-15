@@ -258,16 +258,20 @@ it("logs a failed world command once, at the owner, with its IDs and a redacted 
               ownerLogIds(input.scope, trusted, input.command.commandId),
               () =>
                 Promise.reject(
-                  new Error(
-                    [
-                      `connect ${leaked} ${["password", secret].join("=")}`,
-                      `${["client_secret", secret].join("=")}&${["access_token", secret].join("=")}`,
-                      `${["api_key", secret].join("=")} ${["x-api-key", secret].join(": ")}`,
-                      JSON.stringify({ user: "rt", ["pass" + "word"]: secret }),
-                      // A value holding `,` or `;`, and text after a closing quote, go whole.
-                      `${["password", `ab,${secret};${secret}`].join("=")}`,
-                      `${["client_secret", `"ab"${secret}`].join("=")}`,
-                    ].join(" "),
+                  // As the Hyperdrive client throws it: its SQLSTATE kept, here permission denied.
+                  Object.assign(
+                    new Error(
+                      [
+                        `connect ${leaked} ${["password", secret].join("=")}`,
+                        `${["client_secret", secret].join("=")}&${["access_token", secret].join("=")}`,
+                        `${["api_key", secret].join("=")} ${["x-api-key", secret].join(": ")}`,
+                        JSON.stringify({ user: "rt", ["pass" + "word"]: secret }),
+                        // A value holding `,` or `;`, and text after a closing quote, go whole.
+                        `${["password", `ab,${secret};${secret}`].join("=")}`,
+                        `${["client_secret", `"ab"${secret}`].join("=")}`,
+                      ].join(" "),
+                    ),
+                    { code: "42501" },
                   ),
                 ),
             ),
@@ -313,7 +317,7 @@ it("logs a failed world command once, at the owner, with its IDs and a redacted 
   };
   const failure = { failureClass: "internal", retryable: false };
   expect(record).toEqual({
-    schemaVersion: 7,
+    schemaVersion: 8,
     level: "error",
     event: "world_owner_failed",
     ...ids,
@@ -325,8 +329,9 @@ it("logs a failed world command once, at the owner, with its IDs and a redacted 
     `connect [url] password=[redacted] client_secret=[redacted]&access_token=[redacted] api_key=[redacted] x-api-key: [redacted] {"user":"rt","${"pass"}word":"[redacted]"} password=[redacted] client_secret=[redacted]`,
   ]);
   expect(error.stack).not.toContain(secret);
+  expect(error.sqlState).toBe("42501");
   expect({ ...answered, timestamp: undefined }).toEqual({
-    schemaVersion: 7,
+    schemaVersion: 8,
     level: "warn",
     event: "world_command_answered",
     ...ids,
@@ -546,7 +551,7 @@ it("answers each world command with one record: committed, replayed, refused, co
     statuses.push((await send(commandId)).status);
   expect(statuses).toEqual([200, 200, 403, 409, 409]);
   const record = (commandId: string, fields: Record<string, unknown>) => ({
-    schemaVersion: 7,
+    schemaVersion: 8,
     level: "info",
     event: "world_command_answered",
     ...scope,

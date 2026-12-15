@@ -72,8 +72,8 @@ The `<environment>.secrets.json` beside each manifest declares names and consume
 `scripts/check-env-examples.mjs` generates [`.dev.vars.example`](../../.dev.vars.example) (the four Worker secret bindings) and [`.env.example`](../../.env.example) (operator and tooling names) from `requiredSecrets` in [`infra/check-configuration.mjs`](../../infra/check-configuration.mjs) and the first clause of each row above. `pnpm check` refuses drift; `--write` regenerates them.
 
 - Never write a value into the examples, `.env` or `infra/wrangler/.dev.vars`. Wrangler reads that file only for local `wrangler dev` and `wrangler types`.
-- A hosted Worker gets its secrets from the operator's secret manager, for example `wrangler secret put <NAME> --config <world>/deploy/wrangler/<environment>.json`.
-- Never reuse hosted environment secrets elsewhere. Rotate through the owning consumer with a reviewed dual-key transition.
+- A hosted Worker gets its secrets from the operator's secret manager, e.g. `wrangler secret put <NAME> --config <world>/deploy/wrangler/<environment>.json`.
+- Never reuse hosted secrets elsewhere. Rotate through the owning consumer, dual-key and reviewed.
 - The optional environment secret `TRUSTED_ISSUER_KEYS` holds shared issuer keys ([runtime runbook](runtime.md#trusted-token-issuers)).
 
 ## Planning and cloud tests
@@ -83,7 +83,7 @@ The `<environment>.secrets.json` beside each manifest declares names and consume
 - `local` and `ci` plan offline without credentials and must be empty.
 - `development` and `staging` need `CLOUDFLARE_API_TOKEN`, `NEON_API_KEY`, routing metadata and the [state settings](#opentofu-state).
 
-`pnpm test:cloud [environment] [--world <dir>]` (default `staging`) plans twice, expecting the same digest and no change. A hosted environment's origin must answer over HTTPS and refuse an unauthenticated runtime request with 401. It also checks missed and duplicate deliveries.
+`pnpm test:cloud [environment] [--world <dir>]` (default `staging`) plans twice: same digest, no change. A hosted origin must answer over HTTPS and refuse an unauthenticated runtime request with 401. It checks missed and duplicate deliveries.
 
 ## Setting up a hosted environment
 
@@ -105,6 +105,7 @@ Do these in order for a new `staging` or `development` environment. The first de
    | Account | Turnstile: Edit | The abuse-verification widget |
    | Account | Access: Service Tokens: Edit | The operations service token |
    | Account | Workers R2 Storage: Edit | The R2 buckets |
+   | Account | Workers Observability: Read | Cloud-suite failure logs |
    | Zone (the environment's zone) | DNS: Edit | The DNS record |
    | Zone | Workers Routes: Edit | Routing the zone to the Worker |
    | Zone | Zone WAF: Edit | The rate-limit and firewall rules |
@@ -154,7 +155,7 @@ A dry run only lists; review it, then dispatch without `dry_run`. Stopped midway
 ## Protected deployment and recovery
 
 - The release selector and the deploy's admission job both require the repository variable `REPOSITORY_DEPLOYMENT_ENABLED` to equal `true`. Neither job declares an environment, so an environment variable cannot supply it.
-- Both read the target with the [get-an-environment API](https://docs.github.com/en/rest/deployments/environments#get-an-environment); `staging` must have exactly one required-reviewers rule; a missing environment fails.
+- Both read the target with the [get-an-environment API](https://docs.github.com/en/rest/deployments/environments#get-an-environment); `staging` needs exactly one required-reviewers rule; a missing environment fails.
 - The deploy requires `OWNER_SETUP_READY` and `ACTIVATION_PREREQUISITES_READY` to equal `true`.
 - `release.yml` calls `deploy.yml` with `secrets: inherit`; a called workflow otherwise gets none. Each step maps only the secrets it uses.
 - A cut candidate deploys to `development` only once `development.json` holds real routing metadata.
@@ -166,7 +167,7 @@ The required reviewer's approval of the waiting `staging` job is the only sign-o
 
 ### Runner
 
-The deploy runs on a fresh GitHub-hosted `ubuntu-26.04` VM, with a 45-minute timeout and no cache.
+The deploy runs on a fresh GitHub-hosted `ubuntu-26.04` VM, with a 45-minute timeout, no cache.
 
 ### OpenTofu state
 
