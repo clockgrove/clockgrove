@@ -264,12 +264,11 @@ diffs it against the current projection, even past the recovery budget; such a p
 on its connection version. Duplicate, stale, impossible and obsolete-version acks never advance the
 stored cursor. Replacing a delivery intent fences its results, errors and cleanup.
 
-**Memory loss.** The SpaceDO rebuilds delivery from the attachment and PostgreSQL, with no patch
-cache. A restored socket with an acknowledged revision resumes from it; one without gets
-`recovery/runtime_restarted`. A late ack on the stored connection version is accepted when it
-advances the cursor and does not pass the revision PostgreSQL shows. Only the first late ack
-restores a ledger, so a client with several frames outstanding may need to reconnect. A socket this
-incarnation closed is never restored.
+**Memory loss.** SpaceDO rebuilds delivery from the attachment and PostgreSQL without cached
+patches. Sockets resume from acknowledged revisions or receive `recovery/runtime_restarted`.
+Late acks must match the stored connection version and advance the cursor at most to PostgreSQL's
+revision. Only the first restores a ledger, so multiple outstanding frames may require reconnection.
+Sockets closed by this incarnation stay closed.
 
 **Bounds.** `SCENE_DELIVERY_BOUNDS` allows four unacknowledged projection frames per socket (the
 four-command `OWNER_ACTIVATION_BUDGET` window) and `stalledMs` 30 s.
@@ -298,12 +297,9 @@ four-command `OWNER_ACTIVATION_BUDGET` window) and `stalledMs` 30 s.
 - A fanout failure never rolls back a command.
 - Ledgers, indexes, interest maps, projections and recent patches are memory only.
 
-Local tests model hibernation by restarting workerd and restoring attachments. The
-[staging qualification](../runbooks/development.md#wave-5-on-staging) (issue 1344) checks the
-live socket after idle. A warm repeat resume increments the connection version. Recovery after
-memory loss retains the stored version and reads PostgreSQL again. After a redeploy of the same
-commit, the next job opens a new socket and resumes from the verified revision. A passing finish
-receipt qualifies both steps for that candidate. Local tests alone leave hosted recovery pending.
+Local tests restart workerd and restore attachments. [Staging](../runbooks/development.md#wave-5-on-staging)
+(issue 1344) requires post-idle version retention and reconnecting from the verified revision
+after redeploy. Hosted recovery stays pending without a passing receipt.
 
 ### Server-decided audiences
 
