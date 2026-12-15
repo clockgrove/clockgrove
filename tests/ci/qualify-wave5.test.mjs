@@ -1,6 +1,11 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { expect, it } from "vitest";
+import { hostedRecord, writeHostedEvidence } from "../../scripts/ci/hosted-qualification.mjs";
+import { wave5HostedQualification } from "../../scripts/ci/qualify-wave5-hosted.mjs";
 
 // Issue 169: qualify:wave5 is only as honest as its matrix. Every cited marker must still be in its
 // file, every cited file must be run by a suite of the run, each suite's files must be the ones its
@@ -110,4 +115,48 @@ it("maps every §17 suite and scenario, fiber phase, wake kind and security fixt
     "SEC-result-widens-grants",
     "SEC-secrets-canary",
   ]);
+});
+
+it("credits only hosted MCP egress from passing staging evidence on this candidate", async () => {
+  const candidate = "a".repeat(40);
+  const command = "qualify:wave5:mcp:staging";
+  const pending = await wave5HostedQualification(candidate);
+  expect(pending).toContainEqual(
+    expect.objectContaining({
+      item: "hosted MCP egress",
+      status: "pending",
+      evidence: null,
+    }),
+  );
+  const directory = await mkdtemp(path.join(tmpdir(), "wave5-hosted-"));
+  try {
+    const input = {
+      command,
+      candidate,
+      deploy: { commit: candidate },
+      qualification: { runId: "42" },
+    };
+    await writeFile(path.join(directory, "receipt.json"), "{}");
+    const digest = await writeHostedEvidence(directory, hostedRecord(input));
+    const rows = await wave5HostedQualification(candidate, directory);
+    expect(rows.filter(({ status }) => status === "passed")).toEqual([
+      {
+        item: "hosted MCP egress",
+        note: expect.any(String),
+        status: "passed",
+        evidence: { command, run: "42", digest },
+      },
+    ]);
+    expect(rows.filter(({ status }) => status === "pending")).toEqual(
+      pending.filter(({ item }) => item !== "hosted MCP egress"),
+    );
+    await expect(wave5HostedQualification("b".repeat(40), directory)).rejects.toThrow(
+      "another candidate",
+    );
+    await rm(path.join(directory, "hosted-evidence.json"));
+    await writeHostedEvidence(directory, hostedRecord({ ...input, failure: "exited 1" }));
+    await expect(wave5HostedQualification(candidate, directory)).rejects.toThrow("did not pass");
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });

@@ -1,0 +1,11 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "clockgrove-clockgrove-test-world--staging--mcp",
+  "main": "../../apps/runtime/local/mcp-fixture-entry.ts",
+  "compatibility_date": "2026-10-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "mcp-staging.clockgrove.dev", "custom_domain": true }],
+  "vars": { "MCP_FIXTURE_ORIGIN": "https://mcp-staging.clockgrove.dev" }
+}

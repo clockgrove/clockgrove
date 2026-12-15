@@ -161,6 +161,19 @@ export function artifactKeyring(value) {
   return value;
 }
 
+// Only the fixture in this checkout owns this host. A downstream world can share its slug.
+export async function mcpFixtureWorker(directory, target, evidenceDirectory, accountId) {
+  if (directory !== path.join(root, "worlds/fixture") || target !== "staging") return undefined;
+  const config = JSON.parse(
+    await readFile(path.join(root, "infra/wrangler/mcp-fixture.json"), "utf8"),
+  );
+  return {
+    ...config,
+    account_id: accountId,
+    main: path.join(evidenceDirectory, "build/mcp-fixture/mcp-fixture-entry.js"),
+  };
+}
+
 /**
  * The secret bindings published with the Worker. The deploy passes only the input file's path to
  * Wrangler.
@@ -833,6 +846,24 @@ export async function runDeployment() {
       const wranglerFile = path.join(work, "wrangler.json");
       await writeFile(wranglerFile, JSON.stringify(wrangler));
       const wranglerBin = path.join(root, "node_modules/.bin/wrangler");
+      const fixture = await mcpFixtureWorker(
+        world.directory,
+        target,
+        evidenceDirectory,
+        wrangler.account_id,
+      );
+      if (fixture) {
+        const file = path.join(work, "wrangler-mcp.json");
+        await writeFile(file, JSON.stringify(fixture));
+        await phase(
+          "Wrangler MCP fixture publication",
+          wranglerBin,
+          ["deploy", "--config", file, "--no-bundle"],
+          {
+            explain: (stdout, stderr) => wranglerDiagnostics(`${stdout ?? ""}\n${stderr ?? ""}`),
+          },
+        );
+      }
       await publishWorker(
         phase,
         wranglerBin,
