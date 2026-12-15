@@ -240,7 +240,7 @@ describe.runIf(!zeroResource(target))(`deployed ${target} runtime`, () => {
     }
   };
 
-  // The canonical database on the file's one connection, once its OpenTofu outputs are read: a
+  // The canonical database on the file's shared connection, once its OpenTofu outputs are read: a
   // scenario's HTTP steps do not wait for them.
   const canonical = async (text) => (await database).sql(text);
 
