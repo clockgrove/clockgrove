@@ -557,6 +557,14 @@ export interface IngestionPorts {
     record: IngestionRequestRecord,
     pages: () => Promise<readonly { readonly page?: number; readonly text: string }[]>,
   ) => Promise<void>;
+  /**
+   * Records a source's terminal provider refusal and its case, when the graph step could not
+   * (issue 270): retried on its own, it never repeats the refused model call.
+   */
+  readonly graphRefusal?: (
+    record: IngestionRequestRecord,
+    policyVersion: string | null,
+  ) => Promise<void>;
   readonly store: IngestionStore;
   readonly artifacts: ArtifactStore & ArtifactEraser;
   readonly pdf: IngestionPdfExtractor;

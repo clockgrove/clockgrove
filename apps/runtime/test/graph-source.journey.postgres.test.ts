@@ -38,7 +38,9 @@ import { expect, it } from "vitest";
 import { applyMigrations, withDisposableDatabase } from "../../../scripts/database/lib.mjs";
 import {
   type InstalledGraphExtractionPolicy,
+  recordSourceGraphRefusal,
   runSourceGraphExtraction,
+  UnrecordedGraphProviderRefusal,
 } from "../src/graph-extraction.js";
 import { ingestionPort } from "../src/ingestion.js";
 import { unpdfExtractor } from "../src/ingestion-pdf.js";
@@ -402,6 +404,48 @@ it("ingests text, gates attributed claims, journals contradictions and replays w
       ).toBe(
         `provider_block ${auth.principalId} ${requestId} true {"categories": [], "confidenceBp": null, "probingCount": null, "policyVersion": "${policy.alias.policyVersion}"}`,
       );
+      // The refusal's marker and case commit together. When the case cannot be written, neither
+      // stands and the model step ends with the unrecorded refusal; the Workflow's own recording
+      // step then writes both, and the provider is never asked again (issue 270).
+      await sql("DELETE FROM clockgrove.moderation_cases");
+      await sql("DELETE FROM clockgrove.graph_provider_refusals");
+      const failingCases = new Proxy(client, {
+        get(target, property, receiver) {
+          if (property !== "query") return Reflect.get(target, property, receiver);
+          return (text: string, values?: unknown[]) =>
+            text.includes("open_ingestion_provider_block_case")
+              ? Promise.reject(new Error("case write failed"))
+              : target.query(text, values);
+        },
+      });
+      const unrecorded = await runSourceGraphExtraction(
+        failingCases,
+        (await store.read(auth, envelope))!,
+        [{ text }],
+        undefined,
+        refusing,
+      ).catch((error: unknown) => error);
+      expect(unrecorded).toBeInstanceOf(UnrecordedGraphProviderRefusal);
+      expect(refusals).toHaveLength(2);
+      expect(await sql("SELECT count(*) FROM clockgrove.graph_provider_refusals")).toBe("0");
+      expect(await sql("SELECT count(*) FROM clockgrove.moderation_cases")).toBe("0");
+      await recordSourceGraphRefusal(
+        client,
+        (await store.read(auth, envelope))!,
+        (unrecorded as UnrecordedGraphProviderRefusal).policyVersion,
+      );
+      await runSourceGraphExtraction(
+        client,
+        (await store.read(auth, envelope))!,
+        [{ text }],
+        undefined,
+        refusing,
+      );
+      expect(refusals).toHaveLength(2);
+      expect(await sql("SELECT count(*) FROM clockgrove.graph_provider_refusals")).toBe("1");
+      expect(
+        await sql("SELECT string_agg(kind||' '||request_id,',') FROM clockgrove.moderation_cases"),
+      ).toBe(`provider_block ${requestId}`);
       // A refused contradiction assessment is terminal: the extraction step ends without error, so
       // the Workflow step's retries never ask the provider again, and the source keeps one case.
       // The same source stands in for a fresh one: its refusal and case are cleared.

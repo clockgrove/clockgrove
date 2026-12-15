@@ -56,24 +56,6 @@ export class PostgreSqlModerationCases {
       return (result.rows[0] as { opened: true | null }).opened;
     });
   }
-  /**
-   * Opens the `provider_block` case of a source whose graph extraction a provider refused, against
-   * its submitting principal; only the world's ingestion system authority opens one.
-   */
-  openIngestionProviderBlock(
-    authorization: RuntimeAuthorizationContext,
-    tenantId: string,
-    requestId: string,
-    policyVersion: string | null,
-  ): Promise<true> {
-    return withClientTransaction(this.client, { authorization }, async () => {
-      await this.client.query(
-        "SELECT clockgrove.open_ingestion_provider_block_case($1,$2,$3) AS opened",
-        [tenantId, requestId, policyVersion],
-      );
-      return true as const;
-    });
-  }
   /** The world's cases, for a principal whose membership in that world admits operator evidence. */
   list(
     authorization: RuntimeAuthorizationContext,

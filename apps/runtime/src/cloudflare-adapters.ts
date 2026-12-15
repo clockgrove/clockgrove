@@ -189,6 +189,7 @@ import {
   scriptedConversationReply,
   type TurnOwnerAnswer,
 } from "./conversations.js";
+import { UnrecordedGraphProviderRefusal } from "./graph-extraction.js";
 import {
   INSPECT_GRANT,
   OBSERVE_GRANT,
@@ -3988,9 +3989,35 @@ export class IngestionWorkflow extends WorkflowEntrypoint<
         );
         if (settled === "available") {
           try {
-            await step.do(`ingestion-graph-extract-v1-${index}`, this.stepConfig(), () =>
-              this.withPorts((ports) => workflow.step(envelope, ports)),
+            // A provider refusal ends the model step; when its recording failed there, the step
+            // returns the refusal and only the recording is retried, in a step of its own, so the
+            // refused content is never sent to a provider again (issue 270).
+            const refusal = await step.do(
+              `ingestion-graph-extract-v1-${index}`,
+              this.stepConfig(),
+              () =>
+                this.withPorts(async (ports) => {
+                  try {
+                    await workflow.step(envelope, ports);
+                    return null;
+                  } catch (error) {
+                    if (error instanceof UnrecordedGraphProviderRefusal)
+                      return { policyVersion: error.policyVersion };
+                    throw error;
+                  }
+                }),
             );
+            if (refusal !== null)
+              await step.do(`ingestion-graph-refusal-v1-${index}`, this.stepConfig(), () =>
+                this.withPorts(async (ports) => {
+                  const record = await ports.store.read(authorization, envelope);
+                  if (record === undefined || ports.graphRefusal === undefined)
+                    throw new NonRetryableError(
+                      `ingestion request ${envelope.requestId} cannot record its graph refusal`,
+                    );
+                  await ports.graphRefusal(record, refusal.policyVersion);
+                }),
+              );
           } finally {
             // An end may have become due while the model was running.
             settled = await step.do(

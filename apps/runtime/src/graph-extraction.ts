@@ -75,7 +75,6 @@ import {
 import {
   commitGraphExtraction,
   type PostgreSqlClient,
-  PostgreSqlModerationCases,
   PostgreSqlWorldOwnerReader,
   withClientTransaction,
 } from "@clockgrove/persistence";
@@ -98,16 +97,7 @@ export async function runSourceGraphExtraction(
   gatewayOverride?: ModelGateway,
   signingSecret?: string,
 ): Promise<void> {
-  const system = ingestionSystemAuthorization({ ...record, version: 1 });
-  const authorization = {
-    ...system,
-    privacyCeiling: {
-      version: 1 as const,
-      allowedCategories: [
-        ...new Set([...system.privacyCeiling.allowedCategories, "public_scene" as const]),
-      ],
-    },
-  };
+  const authorization = graphAuthorization(record);
   const installed = await new PostgreSqlWorldOwnerReader(client).installedResources(
     authorization,
     record,
@@ -170,25 +160,27 @@ export async function runSourceGraphExtraction(
       safetyIdentifier: modelSafetyIdentifier(signingSecret),
       now,
     });
-  // A provider refusal is recorded against the request first, so no retry or restarted Workflow
-  // asks a provider again; a failure to record it fails the step. It then opens the source's
-  // `provider_block` case against its submitting principal (issue 270). A pack's policy version
-  // that is not a bounded identifier is stored as null.
+  // A provider refusal is terminal (issue 270): its marker and its `provider_block` case, against
+  // the submitting principal, commit together, so no retry or restarted Workflow asks a provider
+  // again and no marker stands without its case. If that write fails, the refusal leaves this step
+  // as `UnrecordedGraphProviderRefusal`, which the Workflow records in a step of its own, so only
+  // the database work is retried. A pack's policy version that is not a bounded identifier is
+  // stored as null.
+  const policyVersion = MODERATION_POLICY_VERSION.test(policy.alias.policyVersion)
+    ? policy.alias.policyVersion
+    : null;
   const refused = async () => {
-    await withClientTransaction(client, { authorization }, () =>
-      client.query("SELECT clockgrove.graph_provider_refusal($1,$2,true)", [
-        record.tenantId,
-        record.requestId,
-      ]),
-    );
-    await openIngestionProviderBlock(
-      client,
-      authorization,
-      record,
-      MODERATION_POLICY_VERSION.test(policy.alias.policyVersion)
-        ? policy.alias.policyVersion
-        : null,
-    );
+    try {
+      await recordSourceGraphRefusal(client, record, policyVersion);
+    } catch {
+      console.warn(
+        JSON.stringify({
+          event: "moderation-case-failed",
+          code: "provider-block-case-open-failed",
+        }),
+      );
+      throw new UnrecordedGraphProviderRefusal(policyVersion);
+    }
   };
   try {
     await extractGraphProposals(
@@ -393,21 +385,49 @@ class GraphProviderRefusal extends Error {
   }
 }
 
-/** Opens a refused source's case; telemetry, never a gate: a failure is only logged, without ids. */
-async function openIngestionProviderBlock(
+/**
+ * A provider refused a source's graph call, but its refusal and case are not yet recorded: the
+ * Workflow ends the model step with this outcome and records it in a retried step of its own.
+ */
+export class UnrecordedGraphProviderRefusal extends Error {
+  constructor(readonly policyVersion: string | null) {
+    super("graph provider refusal not yet recorded");
+    this.name = "UnrecordedGraphProviderRefusal";
+  }
+}
+
+/**
+ * Records a source's terminal provider refusal and opens its `provider_block` case against the
+ * submitting principal in one transaction; both are idempotent, so a retry repeats only this.
+ */
+export async function recordSourceGraphRefusal(
   client: PostgreSqlClient,
-  authorization: Parameters<PostgreSqlModerationCases["openIngestionProviderBlock"]>[0],
   record: IngestionRequestRecord,
   policyVersion: string | null,
 ): Promise<void> {
-  await new PostgreSqlModerationCases(client)
-    .openIngestionProviderBlock(authorization, record.tenantId, record.requestId, policyVersion)
-    .catch(() =>
-      console.warn(
-        JSON.stringify({
-          event: "moderation-case-failed",
-          code: "provider-block-case-open-failed",
-        }),
-      ),
-    );
+  await withClientTransaction(client, { authorization: graphAuthorization(record) }, async () => {
+    await client.query("SELECT clockgrove.graph_provider_refusal($1,$2,true)", [
+      record.tenantId,
+      record.requestId,
+    ]);
+    await client.query("SELECT clockgrove.open_ingestion_provider_block_case($1,$2,$3)", [
+      record.tenantId,
+      record.requestId,
+      policyVersion,
+    ]);
+  });
+}
+
+/** The world's ingestion system authority, admitted to the public scene it extracts into. */
+function graphAuthorization(record: IngestionRequestRecord) {
+  const system = ingestionSystemAuthorization({ ...record, version: 1 });
+  return {
+    ...system,
+    privacyCeiling: {
+      version: 1 as const,
+      allowedCategories: [
+        ...new Set([...system.privacyCeiling.allowedCategories, "public_scene" as const]),
+      ],
+    },
+  };
 }
