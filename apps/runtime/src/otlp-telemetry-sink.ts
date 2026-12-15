@@ -180,8 +180,12 @@ function otlpModerationBodies(event: ModerationJudgementEvent, nowMs: number) {
 }
 
 function otlpExporter(environment: OtlpTelemetryEnvironment) {
-  const endpoint = environment.TELEMETRY_OTLP_ENDPOINT?.replace(/\/+$/, "");
-  if (!endpoint) return undefined;
+  const base = environment.TELEMETRY_OTLP_ENDPOINT;
+  if (!base) return undefined;
+  let end = base.length;
+  while (end > 0 && base[end - 1] === "/") end--;
+  if (end === 0) return undefined;
+  const endpoint = base.slice(0, end);
   const headers: Record<string, string> = {
     "content-type": "application/json",
     ...(environment.TELEMETRY_OTLP_TOKEN
