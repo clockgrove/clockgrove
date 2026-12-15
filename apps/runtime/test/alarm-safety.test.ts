@@ -554,6 +554,30 @@ it.each(["activation", "cleanup"] as const)(
     expect(state.abort).toHaveBeenCalledWith("clock owner superseded by a newer generation");
   },
 );
+it("claims over a local generation from a database since recreated, which PostgreSQL never reached", async () => {
+  const { owner, storage, state } = await alarmFixture();
+  let currentGeneration = 9n;
+  storage.get.mockImplementation(async (key) =>
+    key === "clock-alarm-generation"
+      ? currentGeneration
+      : key === "clock-alarm-scope"
+        ? scope
+        : undefined,
+  );
+  storage.put.mockImplementation(async (key, value) => {
+    if (key === "clock-alarm-generation" && typeof value === "bigint") currentGeneration = value;
+  });
+  // The recreated database's partition is at generation 0 until this incarnation claims 1.
+  clock.observe.mockImplementation(async () => (clock.claim.mock.calls.length > 0 ? 1n : 0n));
+  await owner.reconcileAlarm(scope);
+  expect(clock.claim.mock.calls).toEqual([
+    [scope, "cloudflare:123e4567-e89b-42d3-a456-426614174000", 0n],
+  ]);
+  expect(currentGeneration).toBe(1n);
+  expect(clock.plan.mock.calls.map((call) => call[2])).toEqual([1n]);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(state.abort).not.toHaveBeenCalled();
+});
 it("fences the native trusted continuation RPC with the cached owner generation", async () => {
   const { owner } = await alarmFixture();
   clock.resume.mockResolvedValueOnce(undefined);

@@ -854,8 +854,9 @@ export class SpaceDO extends OwnerAdapter {
    * retry, so a lost-response retry recovers this incarnation's claim, and an incarnation that a
    * newer one superseded is refused at any delay. A fenced owner never claims again.
    *
-   * The local generation tells how the incarnation found its local storage: none (`rehydrated`, a
-   * new owner or lost storage), an older generation (`reconciled`) or its own (`unchanged`).
+   * The local generation tells how the incarnation found its local storage: none or one from a
+   * recreated database (`rehydrated`, a new owner or lost storage), an older generation
+   * (`reconciled`) or its own (`unchanged`).
    */
   private async claimAlarmGeneration(scope: RuntimeScope): Promise<bigint> {
     if (this.ownerClaim === undefined) {
@@ -868,16 +869,21 @@ export class SpaceDO extends OwnerAdapter {
       });
     }
     const generation = await this.ownerClaim;
+    // A local generation above this claim was written by a newer incarnation, which fences this
+    // one, unless PostgreSQL still holds this claim: then the local one belongs to a database since
+    // recreated (a generation only grows within one), and the canonical claim replaces it.
+    const local = await this.state.storage.get<bigint>("clock-alarm-generation");
+    const recreated =
+      local !== undefined &&
+      local > generation &&
+      (await this.withOwner((owner) => owner.clockOwnerGeneration(scope))) === generation;
     const disposition = await this.state.storage.transaction(async (transaction) => {
       const current = await transaction.get<bigint>("clock-alarm-generation");
-      if (current !== undefined && current > generation)
+      const lost = current === undefined || (recreated && current === local);
+      if (!lost && current > generation)
         throw new JournalRevisionConflictError("owner-generation", generation, current);
       if (current !== generation) await transaction.put("clock-alarm-generation", generation);
-      return current === undefined
-        ? "rehydrated"
-        : current === generation
-          ? "unchanged"
-          : "reconciled";
+      return lost ? "rehydrated" : current === generation ? "unchanged" : "reconciled";
     });
     this.initialized(scope, disposition);
     return generation;
