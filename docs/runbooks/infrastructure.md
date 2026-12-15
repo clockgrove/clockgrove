@@ -253,12 +253,12 @@ After provisioning, deployment waits up to 180 seconds for Neon operations. As `
 
 1. It rejects restricted roles with memberships or outside `clockgrove_migrator` administration.
 2. It creates any missing `clockgrove_runtime`, `clockgrove_support`, `clockgrove_backup`, `clockgrove_management_reader`, `clockgrove_world_reader` and `clockgrove_mcp_secrets`, with no elevated attributes.
-3. It sets each login role's password from `random_password.database["<key>"]`. Only fixture staging enables login for `clockgrove_mcp_secrets` (key `mcpSecrets`).
+3. It sets each login role's password from `random_password.database["<key>"]`. Only fixture staging enables login for `clockgrove_mcp_secrets` (key `mcpSecrets`) and provisions the dedicated `clockgrove_research_executor` login (key `researchExecutor`).
 4. It refuses any role left elevated, then revokes `CREATE` on schema `public` and the database from `PUBLIC`.
 
 Passwords reach `psql` only on standard input ([`deployment-roles.mjs`](../../scripts/database/deployment-roles.mjs)) as bound parameters, never in statement text or logs; `pnpm run test:db` proves it. They still leak with `log_statement = all`, a low `log_min_duration_statement` or `pg_stat_statements.track = all`. None is Neon's default.
 
-Deployment checks effective privileges, forced RLS and migrator ownership before publication. Only the fixture staging world Worker receives the verified direct provider connection `MCP_SECRETS_DATABASE_URL`. Retirement destroys its generated password and Neon project.
+After migration, fixture staging applies [research grants](../../scripts/database/research-grants.sql) in one transaction as the migrator. Deployment checks effective privileges, forced RLS and migrator ownership before publication. Only the fixture staging world Worker receives the verified direct connections `MCP_SECRETS_DATABASE_URL` and `RESEARCH_EXECUTOR_DATABASE_URL`. Retirement destroys both generated passwords and the Neon project that owns the logins.
 
 **Rotating a generated password.** With the lock held and a backup taken, run `tofu state rm 'random_password.database["<key>"]'`, then deploy. Reader connections fail until secret publication. The runtime key cannot rotate this way, because Hyperdrive carries its password.
 

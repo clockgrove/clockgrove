@@ -77,6 +77,7 @@ it("derives a stable MCP credential key only for the fixture staging world Worke
       {
         MANAGEMENT_DATABASE_URL: url("management"),
         MCP_SECRETS_DATABASE_URL: url("mcp"),
+        RESEARCH_EXECUTOR_DATABASE_URL: url("research"),
         WORLD_AUTHORIZATION_DATABASE_URL: url("world"),
       },
       undefined,
@@ -88,6 +89,10 @@ it("derives a stable MCP credential key only for the fixture staging world Worke
   expect(await bindings(root, "staging")).not.toHaveProperty("MCP_CREDENTIAL_KEY");
   expect(await bindings(root, "staging")).not.toHaveProperty("MCP_SECRETS_DATABASE_URL");
   expect(await bindings(directory, "production")).not.toHaveProperty("MCP_SECRETS_DATABASE_URL");
+  expect(await bindings(root, "staging")).not.toHaveProperty("RESEARCH_EXECUTOR_DATABASE_URL");
+  expect(await bindings(directory, "production")).not.toHaveProperty(
+    "RESEARCH_EXECUTOR_DATABASE_URL",
+  );
   const utf8 = new TextEncoder();
   const signingKey = await crypto.subtle.importKey(
     "raw",
@@ -558,7 +563,7 @@ describe("restricted database roles", () => {
     expect([...owned].filter((address) => address.startsWith("neon_role."))).toEqual([
       'neon_role.database["migrations"]',
     ]);
-    for (const key of [...restrictedRoleKeys, "mcpSecrets"]) {
+    for (const key of [...restrictedRoleKeys, "mcpSecrets", "researchExecutor"]) {
       expect(owned.has(`random_password.database["${key}"]`)).toBe(true);
       // A state holding a restricted API role is outside the owned addresses.
       expect(owned.has(`neon_role.database["${key}"]`)).toBe(false);
@@ -650,7 +655,7 @@ describe("restricted database roles", () => {
     ).resolves.toMatch(/^restored/u);
   });
 
-  it("publishes a dedicated direct TLS provider login only to the staging world Worker", async () => {
+  it("publishes dedicated direct TLS provider and executor logins only to the staging world Worker", async () => {
     const config = await readJson(root, hosted("staging"));
     expect(config.resources.database.roles.mcpSecrets).toBe("clockgrove_mcp_secrets");
     const owned = {
@@ -672,6 +677,16 @@ describe("restricted database roles", () => {
       search: "?sslmode=verify-full",
       hash: "",
     });
+    const executor = new URL(String(secrets.RESEARCH_EXECUTOR_DATABASE_URL));
+    expect(executor).toMatchObject({
+      protocol: "postgresql:",
+      username: "clockgrove_research_executor",
+      password: owned.roles.researchExecutor.password,
+      host: "db.example.test:5432",
+      pathname: `/${owned.database}`,
+      search: "?sslmode=verify-full",
+      hash: "",
+    });
     expect(secrets).not.toHaveProperty("MIGRATION_DATABASE_URL");
     expect(() =>
       workerSecrets(
@@ -682,21 +697,41 @@ describe("restricted database roles", () => {
         true,
       ),
     ).toThrow(/missing MCP provider/u);
+    expect(() =>
+      workerSecrets(
+        "s".repeat(32),
+        { ...connections, RESEARCH_EXECUTOR_DATABASE_URL: undefined },
+        undefined,
+        undefined,
+        true,
+      ),
+    ).toThrow(/missing research executor/u);
+    delete config.resources.database.roles.researchExecutor;
+    expect(fixtureSchema.safeParse(config).success).toBe(false);
     const development = await readJson(root, hosted("development"));
     expect(resourceAddresses(development).has('random_password.database["mcpSecrets"]')).toBe(
       false,
     );
+    expect(resourceAddresses(development).has('random_password.database["researchExecutor"]')).toBe(
+      false,
+    );
     development.resources.database.roles.mcpSecrets = "clockgrove_mcp_secrets";
+    expect(fixtureSchema.safeParse(development).success).toBe(false);
+    development.resources.database.roles.researchExecutor = "clockgrove_research_executor";
     expect(fixtureSchema.safeParse(development).success).toBe(false);
   });
 
   it("hands psql only letter-and-digit passwords, on standard input, and reports checks by name", async () => {
     const config = await readJson(root, hosted("staging"));
     const passwords = restrictedRolePasswords(credentials(config), config);
-    expect(Object.keys(passwords)).toEqual([...restrictedRoleKeys, "mcpSecrets"]);
+    expect(Object.keys(passwords)).toEqual([
+      ...restrictedRoleKeys,
+      "mcpSecrets",
+      "researchExecutor",
+    ]);
     const input = await deploymentRolesInput(passwords);
-    expect(input.split("\n").slice(0, restrictedRoleKeys.length)).toEqual(
-      restrictedRoleKeys.map((key) => `\\set password_${key} '${passwords[key]}'`),
+    expect(input.split("\n").slice(0, Object.keys(passwords).length)).toEqual(
+      Object.keys(passwords).map((key) => `\\set password_${key} '${passwords[key]}'`),
     );
     expect(input).toContain("\\bind 'clockgrove_world_reader' :password_worldAuthorization \\g");
     for (const unsafe of [`${generated()}'`, `${generated()}\n\\! id`, generated().slice(0, 20)])

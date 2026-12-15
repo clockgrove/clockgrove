@@ -82,6 +82,7 @@ const manifestShape = z.strictObject({
           management: z.literal("clockgrove_management_reader"),
           worldAuthorization: z.literal("clockgrove_world_reader"),
           mcpSecrets: z.literal("clockgrove_mcp_secrets").optional(),
+          researchExecutor: z.literal("clockgrove_research_executor").optional(),
         }),
         region: z.enum(["aws-us-west-2"]),
       }),
@@ -180,7 +181,10 @@ const schemaFor = (world: string | undefined) =>
             ? `${manifest.environment} is a world's environment; validate it with its world`
             : `${manifest.environment} is Clockgrove's environment, not a world's`,
       });
-    if (manifest.resources.database.roles.mcpSecrets && manifest.environment !== "staging")
+    const { mcpSecrets, researchExecutor } = manifest.resources.database.roles;
+    if (Boolean(mcpSecrets) !== Boolean(researchExecutor))
+      context.addIssue({code: "custom", message: "Fixture staging requires the MCP provider and research executor together"});
+    if (mcpSecrets && manifest.environment !== "staging")
       context.addIssue({code: "custom", message: "MCP provider login is restricted to fixture staging"});
     const prefix = resourcePrefix(world, manifest.environment);
     for (const suffix of derivedSuffixes)
