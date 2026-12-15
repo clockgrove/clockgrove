@@ -8,7 +8,7 @@ import { stagingRuntime } from "./staging-runtime.mjs";
 import { compressedBytes } from "./wave3-bundle.mjs";
 import { workersLogsRefusal } from "./workers-logs.mjs";
 
-// One group per version and invocation type. Only fetches are driven by these loads.
+// One group per version and invocation type. Include the SpaceDO RPCs and alarm.
 const query = `query Wave3($account: string!, $script: string!, $from: Time!, $to: Time!) {
   viewer {
     accounts(filter: { accountTag: $account }) {
@@ -27,41 +27,54 @@ const query = `query Wave3($account: string!, $script: string!, $from: Time!, $t
 const analyticsFailure =
   "Worker analytics query failed. Check Account Analytics Read on the staging token.";
 
-export function platformMeasurement(response, version, requests, bundleBytes) {
+export function observedPlacement(current) {
+  assert.match(current.colo, /^[A-Z]{3}$/u, "missing SpaceDO placement");
+  return current.colo;
+}
+
+const invocationType = (type) => (type === "jsrpc" ? "rpc" : type);
+
+export function platformMeasurement(response, version, expected, bundleBytes) {
   assert(!response.errors?.length, analyticsFailure);
   const accounts = response.data?.viewer?.accounts;
   assert(accounts?.length === 1, "missing staging account");
   const rows = accounts[0].workersInvocationsAdaptive;
   assert(Array.isArray(rows) && rows.length < 100, "missing or truncated Worker analytics");
-  const fetches = rows.filter((row) => row.dimensions.eventType === "fetch");
-  if (!fetches.length) return undefined;
-  const [{ dimensions, avg, max, sum }] = fetches;
-  assert(fetches.length === 1 && dimensions.scriptVersion === version, "unexpected Worker version");
-  assert(avg.sampleInterval === 1 && sum.errors === 0, "sampled or failed Worker requests");
-  assert(
-    Number.isSafeInteger(sum.requests) && sum.requests >= 0 && sum.requests <= requests,
-    "unexpected Worker traffic",
-  );
-  if (sum.requests < requests) return undefined;
-  // Workers Analytics reports both peak durations in microseconds.
-  assert(
-    [max.cpuTime, max.wallTime, max.memoryUsageBytes, sum.subrequests].every(
-      (n) => Number.isSafeInteger(n) && n >= 0,
-    ) && max.memoryUsageBytes > 0,
-    "missing Worker counters",
-  );
-  return {
-    cpuMs: max.cpuTime / 1000,
-    memoryBytes: max.memoryUsageBytes,
-    subrequests: sum.subrequests,
-    wallMs: max.wallTime / 1000,
-    bundleBytes,
-  };
+  const pending = new Map(Object.entries(expected));
+  let cpuMs = 0;
+  let memoryBytes = 0;
+  let wallMs = 0;
+  let subrequests = 0;
+  for (const { dimensions, avg, max, sum } of rows) {
+    const type = invocationType(dimensions.eventType);
+    const requests = pending.get(type);
+    assert(dimensions.scriptVersion === version, "unexpected Worker version");
+    assert(avg.sampleInterval === 1 && sum.errors === 0, "sampled or failed Worker requests");
+    assert(
+      Number.isSafeInteger(sum.requests) && sum.requests >= 0 && sum.requests <= requests,
+      "unexpected Worker traffic",
+    );
+    if (sum.requests < requests) return undefined;
+    // Workers Analytics reports both peak durations in microseconds.
+    assert(
+      [max.cpuTime, max.wallTime, max.memoryUsageBytes, sum.subrequests].every(
+        (n) => Number.isSafeInteger(n) && n >= 0,
+      ) && max.memoryUsageBytes > 0,
+      "missing Worker counters",
+    );
+    pending.delete(type);
+    cpuMs = Math.max(cpuMs, max.cpuTime / 1000);
+    wallMs = Math.max(wallMs, max.wallTime / 1000);
+    memoryBytes = Math.max(memoryBytes, max.memoryUsageBytes);
+    subrequests += sum.subrequests;
+  }
+  if (pending.size) return undefined;
+  return { cpuMs, memoryBytes, subrequests, wallMs, bundleBytes };
 }
 
 // Only invocation records count. Application logs can share their event type.
 // https://developers.cloudflare.com/workers/observability/logs/workers-logs/
-export function verifyProbeWindow(response, version, urls) {
+export function verifyProbeWindow(response, version, urls, objectId, load) {
   const events = response.result?.events?.events;
   assert(
     response.success && Array.isArray(events) && events.length < 100,
@@ -69,23 +82,35 @@ export function verifyProbeWindow(response, version, urls) {
   );
   const pending = new Set(urls);
   assert(pending.size === urls.length, "duplicate probe marker");
+  assert.match(objectId, /^[a-f0-9]{64}$/u);
+  const expected = { fetch: urls.length, rpc: urls.length };
+  if (load === "catchUpStorm") expected.alarm = 1;
+  const remaining = new Map(Object.entries(expected));
   for (const event of events) {
     if (event.$metadata?.type !== "cf-worker-event") continue;
     const worker = event.$workers;
+    const type = invocationType(worker?.eventType);
+    const count = remaining.get(type);
     assert(
-      worker?.eventType === "fetch" &&
-        worker.scriptVersion?.id === version &&
-        worker.event?.request?.method === "POST" &&
-        pending.delete(worker.event.request.url),
+      worker?.scriptVersion?.id === version &&
+        count > 0 &&
+        (type === "fetch"
+          ? worker.event?.request?.method === "POST" && pending.delete(worker.event.request.url)
+          : worker.durableObjectId === objectId),
       "unexpected Worker traffic",
     );
+    remaining.set(type, count - 1);
   }
-  assert(pending.size === 0, "missing probe invocation");
+  assert(
+    [...remaining.values()].every((count) => count === 0),
+    "missing probe invocation",
+  );
+  return expected;
 }
 
-async function observe(variables, version, urls, bundleBytes) {
+async function observe(variables, version, urls, objectId, load, bundleBytes) {
   // Allow the full cloud-suite ingestion minute before reading either dataset.
-  // Query all fetches, never just those containing the markers.
+  // Query all invocations, never just those containing the markers.
   await delay(60_000);
   const { account, script, from, to } = variables;
   const post = (endpoint, body) =>
@@ -108,15 +133,15 @@ async function observe(variables, version, urls, bundleBytes) {
     parameters: {
       filters: [
         { key: "$workers.scriptName", operation: "eq", type: "string", value: script },
-        { key: "$workers.eventType", operation: "eq", type: "string", value: "fetch" },
+        { key: "$metadata.type", operation: "eq", type: "string", value: "cf-worker-event" },
       ],
     },
   });
   if (!logs.ok) throw new Error(await workersLogsRefusal(logs));
-  verifyProbeWindow(await logs.json(), version, urls);
+  const expected = verifyProbeWindow(await logs.json(), version, urls, objectId, load);
   const response = await post("graphql", { query, variables });
   assert(response.ok, analyticsFailure);
-  const result = platformMeasurement(await response.json(), version, urls.length, bundleBytes);
+  const result = platformMeasurement(await response.json(), version, expected, bundleBytes);
   assert(result, "incomplete Worker analytics");
   return result;
 }
@@ -139,6 +164,8 @@ export async function qualifyPlatform(candidate, version) {
   const bundleBytes = await compressedBytes(environment);
   const account = config.safeIds.cloudflareAccountId;
   const measurements = {};
+  let objectId;
+  let mailboxDepthMax = 0;
   // Bounded points from apps/runtime/test/load-curves.long-run.test.ts, one request
   // per weather command or one two-minute advance. Use disjoint whole-second windows.
   for (const [load, requests, clients] of [
@@ -162,18 +189,40 @@ export async function qualifyPlatform(candidate, version) {
           const route = `/v1/runtime/qualification/wave3/load/${load}?probe=${probe}`;
           urls.push(`https://${config.domains.runtime}${route}`);
           const result = await stagingRuntime(route, candidate);
-          const { commands } = result;
+          const { commands, depth } = result;
+          objectId ??= result.objectId;
+          assert.match(objectId, /^[a-f0-9]{64}$/u);
+          if (load === "hotSpace") {
+            assert(Number.isSafeInteger(depth) && depth >= 1 && depth <= clients);
+            mailboxDepthMax = Math.max(mailboxDepthMax, depth);
+          }
           assert(
             Number.isSafeInteger(commands) &&
               commands > 0 &&
               (load !== "hotSpace" || commands === 1),
           );
-          assert.deepEqual(result, { candidate, version, load, commands });
+          assert.deepEqual(result, {
+            candidate,
+            version,
+            load,
+            commands,
+            objectId,
+            ...(load === "hotSpace" ? { depth } : {}),
+          });
         }),
       );
     }
     const to = new Date((Math.floor(Date.now() / 1000) + 1) * 1000).toISOString();
-    measurements[load] = await observe({ account, script, from, to }, version, urls, bundleBytes);
+    if (load === "hotSpace") assert(mailboxDepthMax > 1, "missing mailbox contention");
+    measurements[load] = await observe(
+      { account, script, from, to },
+      version,
+      urls,
+      objectId,
+      load,
+      bundleBytes,
+    );
+    if (load === "hotSpace") measurements[load].mailboxDepthMax = mailboxDepthMax;
   }
   return measurements;
 }

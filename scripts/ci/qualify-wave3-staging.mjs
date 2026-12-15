@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { root } from "./evidence.mjs";
-import { qualifyPlatform } from "./qualify-wave3-platform.mjs";
+import { observedPlacement, qualifyPlatform } from "./qualify-wave3-platform.mjs";
 import { stagingOwner, stagingRuntime } from "./staging-runtime.mjs";
 import checklist from "./wave3-exit-checklist.json" with { type: "json" };
 
@@ -36,6 +36,7 @@ async function qualify() {
   assert.notEqual(version, before);
   assert.match(nonce, uuid);
   assert.equal(locationHint, "wnam");
+  const colo = observedPlacement(current);
   assert.match(current.route, /^v1-space-[a-f0-9]{64}$/u);
   assert.equal(superseded.route, current.route.replace(/^v1-/u, "v0-"));
   for (const [route, guard] of [
@@ -76,6 +77,7 @@ async function qualify() {
     before,
     nonce,
     locationHint,
+    colo,
     workflow: "replayed",
     hibernation: { revision },
     services,

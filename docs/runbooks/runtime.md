@@ -891,8 +891,8 @@ Deploy main’s `worlds/fixture` to staging. Choose a [dispatch](development.md#
 - `qualify:wave3:start:staging`. After success, redeploy that commit as a new Worker version,
   then dispatch `qualify:wave3:staging` within 24 hours. The token
   [requires](infrastructure.md) Workers Observability Read and Account Analytics Read.
-  Keep staging idle for 20-second socket recovery and both load windows. Unrelated fetches
-  invalidate measurements. After failure, repeat from start including redeploy. Replay consumes the checkpoint.
+  Keep staging idle for 20-second socket recovery and both loads (fetch, SpaceDO RPC and storm alarm).
+  Check the SpaceDO egress colo alongside the hint. After failure repeat from start, including redeploy.
 
 From that checkout, pass each extracted artifact’s `hosted-evidence.json` directory.
 

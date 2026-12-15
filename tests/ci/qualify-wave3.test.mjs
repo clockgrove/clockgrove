@@ -19,6 +19,7 @@ import {
   validateWave3Manifest,
 } from "../../scripts/ci/qualify-wave3-manifest.mjs";
 import {
+  observedPlacement,
   platformMeasurement,
   verifyProbeWindow,
 } from "../../scripts/ci/qualify-wave3-platform.mjs";
@@ -168,6 +169,13 @@ it("passes local items from receipts, defers and reviews by the plan, and keeps 
   for (const [change, message] of forgeries) await refuses(manifest, change, message);
 });
 
+it("requires a SpaceDO colo independently of the configured placement hint", () => {
+  const hint = { locationHint: "wnam" };
+  expect(() => observedPlacement(hint)).toThrow("placement");
+  expect(() => observedPlacement({ ...hint, colo: "hosted only" })).toThrow("placement");
+  expect(observedPlacement({ ...hint, colo: "LHR" })).toBe("LHR");
+});
+
 it("accepts only complete unsampled fetch counters for the deployed Worker", () => {
   const row = {
     dimensions: { scriptVersion: "new", eventType: "fetch" },
@@ -181,7 +189,7 @@ it("accepts only complete unsampled fetch counters for the deployed Worker", () 
         data: { viewer: { accounts: [{ workersInvocationsAdaptive: [{ ...row, ...change }] }] } },
       },
       version,
-      32,
+      { fetch: 32 },
       1024,
     );
   expect(read({})).toEqual({
@@ -201,30 +209,58 @@ it("accepts only complete unsampled fetch counters for the deployed Worker", () 
 
 it("requires the exact probe invocations even when unrelated traffic matches the count", () => {
   const url = "https://fixture.example/v1/runtime/qualification/wave3/load/catchUpStorm?probe=abc";
-  const verify = (...urls) =>
-    verifyProbeWindow(
-      {
-        success: true,
-        result: {
-          events: {
-            events: urls.map((url) => ({
-              $metadata: { type: "cf-worker-event" },
-              $workers: {
-                eventType: "fetch",
-                scriptVersion: { id: "new" },
-                event: { request: { method: "POST", url } },
-              },
-            })),
-          },
-        },
-      },
+  const objectId = "a".repeat(64);
+  const window = (durableObjectId, types, ...urls) => {
+    const events = [
+      ...urls.map((url) => ({ eventType: "fetch", event: { request: { method: "POST", url } } })),
+      ...types.map((eventType) => ({ eventType, durableObjectId })),
+    ].map((worker) => ({
+      $metadata: { type: "cf-worker-event" },
+      $workers: { scriptVersion: { id: "new" }, ...worker },
+    }));
+    return verifyProbeWindow(
+      { success: true, result: { events: { events } } },
       "new",
       [url],
+      objectId,
+      "catchUpStorm",
     );
-  verify(url);
+  };
+  const verify = (...urls) => window(objectId, ["jsrpc", "alarm"], ...urls);
+  const expected = verify(url);
   expect(() => verify()).toThrow("missing probe");
   expect(() => verify(url.replace("abc", "xyz"))).toThrow("traffic");
   expect(() => verify(url, url)).toThrow("traffic");
+  expect(() => window(objectId, [], url)).toThrow("missing probe");
+  expect(() => window(objectId, ["jsrpc"], url)).toThrow("missing probe");
+  expect(() => window("c".repeat(64), ["jsrpc", "alarm"], url)).toThrow("traffic");
+
+  const read = (...types) => {
+    const workersInvocationsAdaptive = types.map((eventType) => ({
+      dimensions: { scriptVersion: "new", eventType },
+      avg: { sampleInterval: 1 },
+      max: {
+        cpuTime: eventType === "alarm" ? 3300 : 1000,
+        memoryUsageBytes: eventType === "rpc" ? 128 : 64,
+        wallTime: eventType === "fetch" ? 12345 : 2000,
+      },
+      sum: { requests: 1, errors: 0, subrequests: 2 },
+    }));
+    return platformMeasurement(
+      { data: { viewer: { accounts: [{ workersInvocationsAdaptive }] } } },
+      "new",
+      expected,
+      1024,
+    );
+  };
+  expect(read("fetch", "rpc")).toBeUndefined();
+  expect(read("fetch", "rpc", "alarm")).toEqual({
+    cpuMs: 3.3,
+    memoryBytes: 128,
+    wallMs: 12.345,
+    subrequests: 6,
+    bundleBytes: 1024,
+  });
 });
 
 it("names the missing GraphQL permission without exposing the provider error", () => {
