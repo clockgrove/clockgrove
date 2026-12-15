@@ -65,6 +65,9 @@ async function recover(probe: Probe, signal: AbortSignal) {
             frame.worldId !== scope.worldId ||
             frame.timelineId !== scope.timelineId ||
             frame.spaceId !== scope.spaceId ||
+            frame.projectionRevision === undefined ||
+            frame.projectionRevision !==
+              (frame.type === "snapshot" ? frame.payload.revision : frame.payload.toRevision) ||
             (revision !== null && frame.projectionRevision < revision) ||
             (frame.type === "patch" && frame.payload.fromRevision !== revision)
           )
