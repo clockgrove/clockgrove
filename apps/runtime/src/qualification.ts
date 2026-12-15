@@ -123,7 +123,19 @@ export interface RouteCheckpoint {
   readonly instance: string;
 }
 
-type QualificationOwner = Awaited<ReturnType<typeof qualificationOwner>>;
+export type QualificationOwner = Awaited<ReturnType<typeof qualificationOwner>>;
+
+// Only the egress colo is evidence. Never retain or forward the rest of the trace.
+export async function observePlacement() {
+  const response = await fetch("https://www.cloudflare.com/cdn-cgi/trace", {
+    redirect: "error",
+    signal: AbortSignal.timeout(5_000), // Leave most of the staging transport deadline for route checks.
+  });
+  if (!response.ok) throw new Error("Placement observation failed");
+  const colo = /^colo=([A-Z]{3})$/mu.exec(await response.text())?.[1];
+  if (!colo) throw new Error("Missing placement observation");
+  return colo;
+}
 
 interface RouteProbe {
   qualificationRoute?(
@@ -133,6 +145,7 @@ interface RouteProbe {
     nonce: string | null,
   ): Promise<{
     readonly route: string | undefined;
+    readonly colo?: string;
     readonly guard: "current" | "refused";
     readonly checkpoint: RouteCheckpoint;
     readonly instance: string;

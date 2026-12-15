@@ -241,7 +241,12 @@ import * as owners from "./owners.js";
 import { POLICY_SHADOW_MODEL, policyShadowDecider, shadowPolicyWake } from "./policy-shadow.js";
 import { evaluatePolicyWake } from "./policy-wakes.js";
 import { seedProvisioningBirth } from "./provisioning-birth.js";
-import type { RouteCheckpoint } from "./qualification.js";
+import {
+  observePlacement,
+  type QualificationOwner,
+  type RouteCheckpoint,
+} from "./qualification.js";
+import { LOAD_PROBE, type QualificationLoad, qualifyLoad } from "./qualification-load.js";
 import {
   type ProbeAction,
   type ProbeRecord,
@@ -514,7 +519,87 @@ interface SceneReadAuthority {
   readonly context: TrustedExecutionContext;
   readonly facts: SceneAuthorityFacts;
 }
+type LoadWake = { owner: QualificationOwner; due: number; commands?: number };
+
 export class SpaceDO extends OwnerAdapter {
+  // The waiting RPC owns the wake. Eviction loses the request, never a durable authorization.
+  private loadWake: LoadWake | undefined;
+
+  private runLoad(owner: QualificationOwner, load: QualificationLoad) {
+    const { context, scope } = owner;
+    return this.admit(
+      load === "hotSpace" ? requestEntry("command", scope, context) : { kind: "alarm" },
+      scope,
+      () =>
+        withActorCapabilityClient(this.environment, (client) =>
+          qualifyLoad(client, owner, load, async (clock, wallTime) => {
+            const ownerGeneration = await clock.clockOwnerGeneration(scope);
+            const before = await clock.reader.clockOwner(scope, ownerGeneration);
+            if (!before || !(await clock.catchUpPending(scope, wallTime, ownerGeneration)))
+              throw new Error("No overdue clock work");
+            const activation = {
+              id: crypto.randomUUID(),
+              policyVersion: before.policy.version,
+              ownerGeneration,
+            };
+            let commands = 0;
+            const stopped = await this.activateClock(
+              clock,
+              scope,
+              activation,
+              wallTime,
+              performance.now(),
+              (results) => {
+                if (results.some((result) => result.outcome !== "committed"))
+                  throw new Error("Storm command refused");
+                commands += results.length;
+              },
+            );
+            if (
+              stopped === "refused" ||
+              (await clock.catchUpPending(scope, wallTime, ownerGeneration))
+            )
+              throw new Error("Incomplete catch-up");
+            return commands;
+          }),
+        ),
+    );
+  }
+
+  async qualificationLoad(owner: QualificationOwner, load: QualificationLoad, version: string) {
+    if (
+      this.state.id.name !== LOAD_PROBE ||
+      !version ||
+      version !== serviceVersion(this.environment)
+    )
+      throw new Error("Load qualification unavailable");
+    assertWorldCommandContext(owner.context, owner.scope, "runtime:world-operate");
+    const objectId = this.state.id.toString();
+    if (load === "hotSpace") {
+      assertWorldCommandContext(owner.context, owner.scope);
+      const result = this.runLoad(owner, load);
+      return { objectId, depth: this.mailboxState().depth, commands: await result };
+    }
+    assertWorldCommandContext(owner.context, owner.scope, "runtime:world-clock");
+    if (this.loadWake) throw new Error("Storm already armed");
+    const wake: LoadWake = { owner, due: clockNow() };
+    this.loadWake = wake;
+    try {
+      await this.state.storage.setAlarm(toPlatform(wake.due));
+      // Same 20s delivery budget and cadence as the service probe, outside the mailbox.
+      for (let poll = 0; poll < 40; poll++) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 500));
+        if (wake.commands !== undefined) {
+          if (!wake.commands) throw new Error("Storm alarm failed");
+          return { objectId, commands: wake.commands };
+        }
+      }
+      throw new Error("Storm alarm missed");
+    } finally {
+      this.loadWake = undefined;
+    }
+  }
+
   async qualificationService(
     message: ProbeRecord["message"],
     action: ProbeAction,
@@ -598,7 +683,11 @@ export class SpaceDO extends OwnerAdapter {
         throw new Error("Missing checkpoint or unchanged SpaceDO");
       checkpoint = saved;
     }
-    return { route: this.state.id.name, guard, checkpoint, instance, version };
+    const placement =
+      nonce === null && guard === "current"
+        ? { colo: local ? "hosted only" : await observePlacement() }
+        : {};
+    return { route: this.state.id.name, guard, checkpoint, instance, version, ...placement };
   }
 
   protected readonly sceneDelivery = new SceneDelivery<SceneReadAuthority>(
@@ -974,6 +1063,7 @@ export class SpaceDO extends OwnerAdapter {
     activation: AlarmActivation,
     wallTime: bigint,
     started: number,
+    onStep?: (results: readonly WorldCommandResult[]) => void,
   ): Promise<"drained" | "refused" | "continued"> {
     const { maxCommands, startWithinMs } = this.activationBudget();
     for (let attempt = 0; attempt < maxCommands; attempt += 1) {
@@ -984,7 +1074,8 @@ export class SpaceDO extends OwnerAdapter {
         admit: attempt === 0,
         ownerGeneration: activation.ownerGeneration,
       });
-      this.hydrated(result.commands);
+      if (onStep) onStep(result.commands);
+      else this.hydrated(result.commands);
       if (result.status === "idle") return "drained";
       if (result.status === "refused") return "refused";
     }
@@ -1085,6 +1176,14 @@ export class SpaceDO extends OwnerAdapter {
     });
   }
   async alarm(): Promise<void> {
+    if (this.state.id.name === LOAD_PROBE) {
+      const wake = this.loadWake;
+      if (wake && wake.commands === undefined && clockNow() >= wake.due) {
+        // A failed bounded probe must fail its dispatch, never reschedule itself.
+        wake.commands = await this.runLoad(wake.owner, "catchUpStorm").catch(() => 0);
+      }
+      return;
+    }
     if (this.state.id.name === SERVICE_PROBE) {
       await this.state.storage.transaction(async (transaction) => {
         const record = await transaction.get<ProbeRecord>(SERVICE_PROBE);

@@ -198,7 +198,7 @@ import {
   qualifyRoutes,
 } from "./qualification.js";
 import { qualifyHyperdrive } from "./qualification-hyperdrive.js";
-import { qualifyLoad } from "./qualification-load.js";
+import { LOAD_PROBE } from "./qualification-load.js";
 import {
   deliverServiceProbe,
   isServiceMessage,
@@ -1561,6 +1561,7 @@ export interface RuntimeEnvironment {
       Partial<
         Pick<
           SpaceDO,
+          | "qualificationLoad"
           | "qualificationRoute"
           | "qualificationService"
           | "catchUp"
@@ -2468,11 +2469,10 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
         if (!candidate || !/^[a-f0-9]{40}$/u.test(candidate) || !version)
           throw new Error("Missing qualification identity");
         if (load) {
-          const commands = await withHyperdrivePostgreSqlClient(
-            env.HYPERDRIVE?.connectionString ?? "",
-            (client) => qualifyLoad(client, owner, load),
-          );
-          return Response.json({ candidate, version, load, commands });
+          const space = durableObject(env, env.SPACE_DO, LOAD_PROBE);
+          if (!space.qualificationLoad) throw new Error("Missing load probe");
+          const result = await space.qualificationLoad(owner, load, version);
+          return Response.json({ candidate, version, load, ...result });
         }
         const hyperdrive = await qualifyHyperdrive(
           (operation) =>

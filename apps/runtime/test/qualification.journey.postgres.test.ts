@@ -1,6 +1,7 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { expect, it, onTestFinished, vi } from "vitest";
+import { probeHibernation } from "../local/wave5.js";
 import {
   isNativeWorldOwnerChild,
   runNativeWorldOwnerProcess,
@@ -86,22 +87,48 @@ it("restricts fixture probes, refuses a corrupted R2 spill before rollback, fenc
     const state = () =>
       owner.sql("SELECT revision::text || '|' || state_hash FROM clockgrove.partition_states");
     const original = await state();
-    // The seeded fixture needs two steps to drain due work through the two-minute target.
+    let loadObject: string | undefined;
+    // The alarm drains one due deadline in two minutes. Only manual advance adds a lazy settlement.
     for (const [load, commands, clients] of [
       ["hotSpace", 1, 4],
-      ["catchUpStorm", 2, 1],
+      ["catchUpStorm", 1, 1],
     ] as const) {
       expect(await wave3(`load/${load}`, "invalid")).toEqual(failed);
       const results = await Promise.all(
         Array.from({ length: clients }, () => wave3(`load/${load}`)),
       );
-      for (const result of results)
+      let maxDepth = 0;
+      for (const result of results) {
+        const { objectId, depth } = result.body as { objectId: string; depth: number };
+        loadObject ??= objectId;
+        expect(loadObject).toMatch(/^[a-f0-9]{64}$/u);
+        if (load === "hotSpace") maxDepth = Math.max(maxDepth, depth);
         expect(result).toEqual({
           status: 200,
-          body: { candidate, version: "hosted only", load, commands },
+          body: {
+            candidate,
+            version: "hosted only",
+            load,
+            commands,
+            objectId: loadObject,
+            ...(load === "hotSpace" ? { depth } : {}),
+          },
         });
+      }
+      if (load === "hotSpace") expect(maxDepth).toBeGreaterThan(1);
       expect(await state()).toBe(original);
     }
+    await owner.sql(
+      `UPDATE clockgrove.world_memberships
+       SET grants = ARRAY(SELECT DISTINCT unnest(grants || ARRAY['runtime:world-observe', 'runtime:world-inspect']))
+       WHERE principal_id = 'principal-runtime'`,
+    );
+    expect(
+      await probeHibernation(
+        { origin: await owner.origin(), scope: owner.scope, token: await owner.token() },
+        { version: "local", evict: owner.hibernateSpace },
+      ),
+    ).toBe(original.split("|")[0]);
     const services = await wave3("services");
     expect(services).toEqual({
       status: 200,
@@ -180,6 +207,7 @@ it("restricts fixture probes, refuses a corrupted R2 spill before rollback, fenc
         current: {
           guard: "current",
           version: "hosted only",
+          colo: "hosted only",
           instance: expect.any(String),
           checkpoint: saved.current.checkpoint,
         },

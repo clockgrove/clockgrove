@@ -19,7 +19,25 @@ interface Probe {
   start?: { revision: string; attachmentId: string };
 }
 
-async function recover(probe: Probe, signal: AbortSignal) {
+interface Hibernation {
+  version: string;
+  evict?: () => Promise<void>;
+}
+
+export async function probeHibernation(
+  access: Pick<Probe, "origin" | "scope" | "token">,
+  observation: Hibernation,
+) {
+  // Same transport deadline as staging-runtime.mjs, including the idle window.
+  const { revision } = await recover(
+    { ...access, phase: "start", hosted: !observation.evict },
+    AbortSignal.timeout(30_000),
+    observation,
+  );
+  return revision;
+}
+
+async function recover(probe: Probe, signal: AbortSignal, observation?: Hibernation) {
   const scope = decodeBrowserScope(probe.scope);
   const socket = await sceneSocket(scope, async () => probe.token, probe.origin, { signal });
   const monitor = new AbortController();
@@ -56,7 +74,11 @@ async function recover(probe: Probe, signal: AbortSignal) {
           }
           if (state !== "initial" && state !== "redeploy" && value.type === state) {
             const version =
-              probe.hosted || state === "wave5:open" ? 1 : state === "wave5:save" ? 2 : 3;
+              observation || probe.hosted || state === "wave5:open"
+                ? 1
+                : state === "wave5:save"
+                  ? 2
+                  : 3;
             if (
               !projected ||
               revision === null ||
@@ -65,7 +87,8 @@ async function recover(probe: Probe, signal: AbortSignal) {
               typeof value.instance !== "string" ||
               !value.instance ||
               typeof value.worker !== "string" ||
-              !value.worker
+              !value.worker ||
+              (observation && value.worker !== observation.version)
             )
               throw new Error(
                 "scene attachment did not resume at the expected version and revision",
@@ -81,6 +104,13 @@ async function recover(probe: Probe, signal: AbortSignal) {
               instance = value.instance;
               worker = value.worker;
               state = "idle";
+              if (observation?.evict) {
+                await observation.evict();
+                signal.throwIfAborted();
+                state = "wave5:save";
+                socket.send(state);
+                return;
+              }
               // Allow 20 quiet seconds for staging eviction. The incarnation check proves it.
               idle = setTimeout(
                 () => {
@@ -94,11 +124,12 @@ async function recover(probe: Probe, signal: AbortSignal) {
             if (
               !attachmentId ||
               value.attachmentId !== attachmentId ||
-              (probe.hosted &&
+              ((probe.hosted || observation) &&
                 (value.instance === instance ||
                   (value.worker !== worker) !== (state === "wave5:verify")))
             )
               throw new Error("expected the original socket on a restarted owner");
+            if (observation) return resolve({ revision: String(revision), attachmentId });
             if (state === "wave5:save") {
               instance = value.instance;
               state = "redeploy";
