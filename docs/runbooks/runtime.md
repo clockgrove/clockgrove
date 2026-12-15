@@ -71,7 +71,10 @@ grants, and safety rules read its facts as a person's.
 
 **The hosted test owner.** An environment naming `authentication.testOwner` (staging) trusts a
 `shared-key` test issuer keyed by `TRUSTED_ISSUER_KEYS`. Its deploy provisions the world's pack and
-links that owner with owner grants (`apps/runtime/local/hosted-fixture.ts`). `pnpm test:cloud` reads
+links that owner with owner grants (`apps/runtime/local/hosted-fixture.ts`). On staging only, the deploy also
+reconciles `runtime:world-author` and the `private_cognition` ceiling required to fork for that
+owner in the first space of this checkout's `worlds/fixture`. It leaves revoked memberships
+revoked and skips writes when both permissions are already present. `pnpm test:cloud` reads
 the world's status through `@clockgrove/client` with a 30-second owner token, then expects 401.
 It also runs locally
 (`apps/runtime/test/owner-journey.journey.postgres.test.ts`).

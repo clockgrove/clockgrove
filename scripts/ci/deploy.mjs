@@ -837,7 +837,7 @@ export async function runDeployment() {
       }
       // The world, from its repository's pack, and its test owner's access when the environment
       // declares one, created with the engine's own provisioning code
-      // (apps/runtime/local/hosted-fixture.ts); a redeploy leaves them as they are.
+      // (apps/runtime/local/hosted-fixture.ts), including staging fixture author reconciliation.
       let outcome;
       try {
         await import("../../packages/simulator/cli/typescript-hooks.mjs");
@@ -846,6 +846,7 @@ export async function runDeployment() {
           world.directory,
           connections.MIGRATION_DATABASE_URL,
           config.authentication.testOwner,
+          target,
         );
       } catch (error) {
         throw new assert.AssertionError({
