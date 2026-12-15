@@ -292,7 +292,8 @@ Four tiers (`packages/application/src/moderation-retention.ts`, `db/retention.js
    (an open case closes `expired`), whichever is first.
 3. The content-free record (case, grants, widenings, audit, sanction journal) is retired two years
    after the principal's last world membership ends.
-4. A legal hold in force (`cybertipline_report` or `legal_request`, 1 day to 3 years) stops both;
+4. A legal hold in force (`cybertipline_report` or `legal_request`, 1 day to 3 years, placed once a
+   read sealed the flagged message) stops both;
    a case dismissed while held is shredded once the hold ends.
 
 Dismissal and holds are the moderation operator's (`operator_evidence`-admitting owner); refusals are

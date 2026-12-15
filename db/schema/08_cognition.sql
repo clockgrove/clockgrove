@@ -698,6 +698,8 @@ BEGIN
      OR NOT clockgrove.runtime_conversation_participant(t, s) THEN
     RAISE EXCEPTION 'actor reply shadow refused' USING ERRCODE = '42501';
   END IF;
+  -- The session's judgement lock, shared: a purge of the deleted session waits for this write.
+  PERFORM pg_advisory_xact_lock_shared(hashtextextended('moderation-session:'||t||':'||s,0));
   SELECT * INTO sess FROM clockgrove.conversation_sessions x
    WHERE x.tenant_id = t AND x.session_id = s AND x.state <> 'deleted';
   IF NOT FOUND
@@ -747,6 +749,8 @@ BEGIN
         AND a.actor_id=f.actor_id AND a.session_id=s AND a.message_id=m
         AND a.principal_id=f.principal_id)
     THEN RAISE EXCEPTION 'moderation shadow refused'; END IF;
+  -- The session's judgement lock, shared: a purge of the deleted session waits for this write.
+  PERFORM pg_advisory_xact_lock_shared(hashtextextended('moderation-session:'||t||':'||s,0));
   SELECT * INTO sess FROM clockgrove.conversation_sessions WHERE tenant_id=t AND session_id=s AND state<>'deleted';
   IF NOT FOUND THEN RAISE EXCEPTION 'moderation shadow refused'; END IF;
   SELECT simulation_time INTO sim FROM clockgrove.partition_states

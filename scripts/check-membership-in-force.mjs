@@ -73,7 +73,7 @@ export const ALLOWED = new Map([
     "A refusal read, as in physical_branch_member: a revoked row on a timeline nearer the fork withdraws the private reach an ancestor's membership gives there. The rule would hide exactly the rows that refuse.",
   ],
   [
-    "clockgrove.retire_moderation_records():ended",
+    "clockgrove.moderation_principal_life_ended_at(text,text,text):ended",
     "Retention (issue 270) retires a principal's moderation record 2 years after their life in the world ended: it reads exactly the memberships the rule excludes, revoked or banned, for their latest end, and none while any is neither. It admits no one.",
   ],
   [

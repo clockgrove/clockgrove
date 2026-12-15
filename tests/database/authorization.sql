@@ -2766,7 +2766,9 @@ BEGIN
       'SELECT clockgrove.set_moderation_eval_labels(''tenant-a'',''world-a'',true)',
       'SELECT clockgrove.label_moderation_case(''tenant-a'',''case_unknown'',''block'',false)',
       'SELECT * FROM clockgrove.moderation_case_key(''tenant-a'',''case_unknown'',''kek-a'',''\x00''::bytea)',
-      'SELECT clockgrove.seal_moderation_case_evidence(''tenant-a'',''case_unknown'',ARRAY[1],ARRAY[''\x00''::bytea])'
+      'SELECT clockgrove.seal_moderation_case_evidence(''tenant-a'',''case_unknown'',ARRAY[1],ARRAY[''\x00''::bytea])',
+      'SELECT * FROM clockgrove.moderation_case_keys_under(''tenant-a'',''world-a'',''kek-a'')',
+      'SELECT clockgrove.rewrap_moderation_case_key(''tenant-a'',''case_unknown'',''kek-a'',''kek-b'',''\x00''::bytea)'
     ] LOOP
       BEGIN
         EXECUTE call;
@@ -2877,7 +2879,8 @@ BEGIN
   END LOOP;
   IF NOT has_function_privilege('clockgrove_runtime','clockgrove.retire_moderation_records()','EXECUTE')
      OR has_function_privilege('clockgrove_runtime','clockgrove.shred_moderation_case(text,text)','EXECUTE')
-     OR has_function_privilege('clockgrove_runtime','clockgrove.retire_moderation_principal(text,text,text)','EXECUTE')
+     OR has_function_privilege('clockgrove_runtime','clockgrove.retire_moderation_principal(text,text,text,integer)','EXECUTE')
+     OR has_function_privilege('clockgrove_runtime','clockgrove.moderation_principal_life_ended_at(text,text,text)','EXECUTE')
      OR has_function_privilege('clockgrove_runtime','clockgrove.moderation_case_held(text,text)','EXECUTE')
      OR has_function_privilege('clockgrove_runtime',
        'clockgrove.moderation_case_window(text,text,clockgrove.moderation_case_grants)','EXECUTE') THEN

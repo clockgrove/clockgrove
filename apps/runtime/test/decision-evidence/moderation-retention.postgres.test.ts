@@ -208,6 +208,32 @@ it.skipIf(!isNativeWorldOwnerChild())(
         ).toBe(0);
         expect(await review.readExchange(reviewer, tenantId, exploitation)).toEqual(shown);
 
+        // KEK rotation: only the world's operator rewraps its case keys to the new KEK, once, after
+        // which a keyring holding the new KEK alone still opens the sealed evidence.
+        const ring = JSON.parse(NATIVE_ARTIFACT_KEYRING) as {
+          current: string;
+          keys: Record<string, string>;
+        };
+        const fresh = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
+        const ringOf = (keys: Record<string, string>) =>
+          WebCryptoKeyring.fromJson(JSON.stringify({ version: 1, current: "rotated-kek", keys }));
+        const rotating = new PostgreSqlModerationReview(
+          client,
+          artifacts,
+          await ringOf({ ...ring.keys, "rotated-kek": fresh }),
+        );
+        await expect(
+          rotating.rewrapCaseKeys(reviewer, tenantId, worldId, ring.current),
+        ).rejects.toThrow(/moderation review refused/u);
+        expect(await rotating.rewrapCaseKeys(operator, tenantId, worldId, ring.current)).toBe(1);
+        expect(await rotating.rewrapCaseKeys(operator, tenantId, worldId, ring.current)).toBe(0);
+        const rotated = new PostgreSqlModerationReview(
+          client,
+          artifacts,
+          await ringOf({ "rotated-kek": fresh }),
+        );
+        expect(await rotated.readExchange(reviewer, tenantId, exploitation)).toEqual(shown);
+
         // Tier 1: deleting the conversation deletes its judgements in the same transaction, except
         // the one the case is anchored on while the case keeps its evidence.
         expect(await judgements(first)).toBe("first-0,first-1,first-2");
@@ -267,7 +293,12 @@ it.skipIf(!isNativeWorldOwnerChild())(
         expect(await evidence(probing)).toEqual([0, 0]);
 
         // A sanction resting on the case refuses dismissal, even once lifted; one year after the
-        // lift the sweep shreds its evidence, label and the sanction's statement of reasons.
+        // lift the sweep shreds its evidence, label and the statements of reasons of the sanction
+        // and of its reversal, whose journal digests stay.
+        // A hold needs the case's evidence sealed under its own key: an unread case refuses one.
+        await expect(
+          retention.placeHold(operator, tenantId, threat, "legal_request", ahead(30)),
+        ).rejects.toThrow(REFUSED);
         await read(threat);
         await review.setEvalLabels(operator, tenantId, worldId, true);
         await review.label(reviewer, tenantId, threat, "block", false);
@@ -299,14 +330,13 @@ it.skipIf(!isNativeWorldOwnerChild())(
         expect(
           await count(`FROM clockgrove.moderation_eval_labels WHERE case_id='${threat}'`),
         ).toBe(0);
+        expect(await count("FROM clockgrove.principal_sanction_statements")).toBe(0);
         expect(
-          await owner.sql(
-            "SELECT string_agg(entry_id, ',') FROM clockgrove.principal_sanction_statements",
+          await count(
+            `FROM clockgrove.principal_sanction_journal WHERE entry_id IN ('${suspension}','${lifted}')
+               AND statement_sha256 ~ '^[0-9a-f]{64}$'`,
           ),
-        ).toBe(lifted);
-        expect(
-          await count(`FROM clockgrove.principal_sanction_journal WHERE entry_id='${suspension}'`),
-        ).toBe(1);
+        ).toBe(2);
         // The live conversation keeps its judgements.
         expect(
           await count("FROM clockgrove.moderation_shadow WHERE message_id LIKE 'second-%'"),
@@ -335,24 +365,56 @@ it.skipIf(!isNativeWorldOwnerChild())(
         );
 
         // Tier 3: two years after the principal's last membership ended, the sweep retires the
-        // whole contentless record, but not while a hold on any of its cases is in force.
-        const retiring = await retention.placeHold(
-          operator,
-          tenantId,
-          selfHarm,
-          "legal_request",
-          ahead(30),
-        );
+        // whole contentless record, but not while a hold on any of its cases is in force, even one
+        // committed while the sweep was already retiring the principal.
         await owner.sql(
           `UPDATE clockgrove.world_memberships SET committed_at=now()-interval '3 years',
                   revoked_at=now()-interval '731 days' WHERE principal_id='${PRINCIPAL}'`,
         );
-        expect(await retention.sweep()).toEqual({ shredded: 0, retired: 0 });
+        const retiring = await withClient(owner.fixture.environment, async (other) => {
+          let commit!: () => void;
+          const gate = new Promise<void>((resolve) => {
+            commit = resolve;
+          });
+          let placed!: (hold: string) => void;
+          const placing = new Promise<string>((resolve) => {
+            placed = resolve;
+          });
+          const holding = withClientTransaction(other, { authorization: operator }, async () => {
+            const result = await other.query(
+              "SELECT clockgrove.place_moderation_legal_hold($1,$2,'legal_request',now()+interval '30 days') AS id",
+              [tenantId, selfHarm],
+            );
+            placed(String((result.rows[0] as { id: string }).id));
+            await gate;
+          });
+          const hold = await placing;
+          const sweeping = retention.sweep();
+          await new Promise((resolve) => setTimeout(resolve, 300));
+          commit();
+          await holding;
+          expect(await sweeping).toEqual({ shredded: 0, retired: 0 });
+          return hold;
+        });
         expect(await count("FROM clockgrove.moderation_cases")).toBe(4);
+        expect(
+          await count(`FROM clockgrove.moderation_legal_holds WHERE hold_id='${retiring}'`),
+        ).toBe(1);
+        // Retirement shreds within the sweep's 100 cases: a principal with more evidence left
+        // waits until the case sweep has shredded enough.
         await owner.sql(
-          `UPDATE clockgrove.moderation_legal_holds SET held_until=now()-interval '1 minute' WHERE hold_id='${retiring}'`,
+          `INSERT INTO clockgrove.moderation_cases
+             SELECT (jsonb_populate_record(k, jsonb_build_object('case_id', 'copy-'||i, 'opened_at', now(),
+                       'evidence_shredded_at', NULL, 'closed_reason', NULL))).*
+               FROM clockgrove.moderation_cases k, generate_series(1, 101) i WHERE k.case_id='${selfHarm}';
+           UPDATE clockgrove.moderation_legal_holds SET held_until=now()-interval '1 minute' WHERE hold_id='${retiring}'`,
         );
-        expect(await retention.sweep()).toEqual({ shredded: 0, retired: 1 });
+        expect(await retention.sweep()).toEqual({ shredded: 0, retired: 0 });
+        await owner.sql(
+          `UPDATE clockgrove.moderation_cases SET evidence_shredded_at=now()
+            WHERE case_id LIKE 'copy-%' AND case_id<>'copy-1'`,
+        );
+        expect(await retention.sweep()).toEqual({ shredded: 1, retired: 1 });
         for (const table of [
           "moderation_cases",
           "moderation_case_grants",

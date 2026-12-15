@@ -1176,7 +1176,8 @@ with `PostgreSqlModerationRetention`; refusals throw `ModerationRetentionRefused
 
 - `dismiss(authorization, tenantId, caseId)` closes an open case no sanction rests on and shreds its
   evidence (a sanctioned case's goes a year after the lift; a held one's when the hold ends).
-- `placeHold(authorization, tenantId, caseId, reason, heldUntil)` holds a case 1 day to 3 years.
+- `placeHold(authorization, tenantId, caseId, reason, heldUntil)` holds a case 1 day to 3 years,
+  once a review read has sealed its flagged message (refused before).
   After a CyberTipline report, place `cybertipline_report` for at least one year: preservation is
   the operator's act, never automatic. `legal_request` covers other legal demands; `releaseHold`
   ends either early.

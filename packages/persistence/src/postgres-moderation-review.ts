@@ -201,6 +201,46 @@ export class PostgreSqlModerationReview {
     }).catch(refusal);
   }
 
+  /**
+   * KEK rotation step 2 for moderation case keys (docs/runbooks/database.md), under the world
+   * operator's authorization: rewraps every case key of the world still wrapped under `fromKekId`
+   * to the keyring's current KEK, bound to the same case, and answers how many it rewrapped.
+   * Idempotent: a second run finds none.
+   */
+  async rewrapCaseKeys(
+    authorization: RuntimeAuthorizationContext,
+    tenantId: string,
+    worldId: string,
+    fromKekId: string,
+  ): Promise<number> {
+    const toKekId = this.keyring.currentKekId;
+    if (fromKekId === toKekId) return 0;
+    return withClientTransaction(this.client, { authorization }, async () => {
+      const rows = (
+        await this.client.query(
+          "SELECT case_id, wrapped_key FROM clockgrove.moderation_case_keys_under($1,$2,$3)",
+          [tenantId, worldId, fromKekId],
+        )
+      ).rows as { case_id: string; wrapped_key: Uint8Array }[];
+      for (const row of rows) {
+        const rewrapped = await this.keyring.rewrap(
+          { aad: (kekId) => caseKeyAad(tenantId, worldId, row.case_id, kekId) },
+          fromKekId,
+          row.wrapped_key,
+          toKekId,
+        );
+        await this.client.query("SELECT clockgrove.rewrap_moderation_case_key($1,$2,$3,$4,$5)", [
+          tenantId,
+          row.case_id,
+          fromKekId,
+          toKekId,
+          rewrapped,
+        ]);
+      }
+      return rows.length;
+    }).catch(refusal);
+  }
+
   /** Asks to widen the reviewer's grant to `earlierMessages` (4 to 20); a second reviewer approves. */
   requestWidening(
     authorization: RuntimeAuthorizationContext,
