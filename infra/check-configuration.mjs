@@ -52,6 +52,20 @@ export function deploymentSurface(source) {
   return { manifest, exports };
 }
 
+// Decision: Durable Objects are created beside the database too: `placement` moves only the
+// Worker's fetch handlers, and an owner's command makes about 40 sequential statements. Cloudflare's
+// location hints (developers.cloudflare.com/durable-objects/reference/data-location/) by database
+// region; closed, so a region gets its hint here before any environment can use it.
+const durableObjectLocationHints = { "aws-us-west-2": "wnam" };
+
+export function durableObjectLocationHint(region) {
+  assert(
+    Object.hasOwn(durableObjectLocationHints, region),
+    `no Durable Object location hint for database region ${region}`,
+  );
+  return durableObjectLocationHints[region];
+}
+
 export function verifyWrangler(config, manifest, surface, root, configPath) {
   assert.equal(
     path.resolve(root, path.dirname(configPath), config.main),
@@ -66,6 +80,10 @@ export function verifyWrangler(config, manifest, surface, root, configPath) {
   assert.deepEqual(config.placement, {
     region: manifest.resources.database.region.replace("-", ":"),
   });
+  assert.equal(
+    config.vars?.DURABLE_OBJECT_LOCATION_HINT,
+    durableObjectLocationHint(manifest.resources.database.region),
+  );
   const pairs = (items, key) => {
     assert.equal(new Set(items.map((item) => item[key])).size, items.length, "duplicate binding");
     return Object.fromEntries(items.map((item) => [item[key], item.class_name]));

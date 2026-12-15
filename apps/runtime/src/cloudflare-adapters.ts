@@ -151,6 +151,7 @@ import {
   composeRuntime,
   composeWorldOwnerReader,
   consolidationConnection,
+  durableObject,
   hintPerceivers,
   perceiveListing,
   perceiveScene,
@@ -401,9 +402,10 @@ export class WorldDO extends OwnerAdapter {
       at("space_owner");
       const route = await runtimeRouteName("space", scope);
       const result = await callWorldOwner(() =>
-        this.environment.SPACE_DO.get(
-          this.environment.SPACE_DO.idFromName(route),
-        ).submitWorldCommand({ ...input, scope }, context),
+        durableObject(this.environment, this.environment.SPACE_DO, route).submitWorldCommand(
+          { ...input, scope },
+          context,
+        ),
       );
       return unwrapWorldCommandRpc(result);
     });
@@ -422,9 +424,10 @@ export class WorldDO extends OwnerAdapter {
       at("space_owner");
       const route = await runtimeRouteName("space", canonicalScope);
       const result = await callWorldOwner(() =>
-        this.environment.SPACE_DO.get(
-          this.environment.SPACE_DO.idFromName(route),
-        ).resumeWorldCommand(canonicalScope, context),
+        durableObject(this.environment, this.environment.SPACE_DO, route).resumeWorldCommand(
+          canonicalScope,
+          context,
+        ),
       );
       return unwrapWorldCommandRpc(result);
     });
@@ -3414,9 +3417,11 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
       try {
         result = unwrapWorldCommandRpc(
           await callWorldOwner(() =>
-            this.environment.WORLD_DO.get(
-              this.environment.WORLD_DO.idFromName(route),
-            ).submitWorldCommand(input, context, fiber.actorId),
+            durableObject(this.environment, this.environment.WORLD_DO, route).submitWorldCommand(
+              input,
+              context,
+              fiber.actorId,
+            ),
           ),
         );
       } catch (error) {
@@ -3620,9 +3625,10 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
           const route = await runtimeRouteName("world", scope);
           committed = unwrapWorldCommandRpc(
             await callWorldOwner(() =>
-              this.environment.WORLD_DO.get(
-                this.environment.WORLD_DO.idFromName(route),
-              ).submitWorldCommand(prepared.input!, context),
+              durableObject(this.environment, this.environment.WORLD_DO, route).submitWorldCommand(
+                prepared.input!,
+                context,
+              ),
             ),
           );
         }
@@ -4048,7 +4054,7 @@ export class WorldCatchUpWorkflow extends WorkflowEntrypoint<
         `catch-up-owner-activation-v1-${index}`,
         this.stepConfig(),
         async () => {
-          const owner = this.env.SPACE_DO.get(this.env.SPACE_DO.idFromName(name));
+          const owner = durableObject(this.env, this.env.SPACE_DO, name);
           if (owner.catchUp === undefined) throw new Error("physical catch-up owner required");
           return owner.catchUp(envelope);
         },

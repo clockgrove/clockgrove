@@ -768,6 +768,19 @@ async function assertDurableAuthorityComposition() {
     !entry.includes("runtime composition has not been injected"),
     "deployed composition cannot require initialization",
   );
+  // Every Durable Object is reached through `durableObject`, which passes the environment's
+  // location hint, so a new object is created beside the database.
+  for (const file of ["cloudflare-entry.ts", "cloudflare-adapters.ts"]) {
+    const source =
+      file === "cloudflare-entry.ts"
+        ? entry
+        : await readFile(path.join(repositoryRoot, "apps/runtime/src", file), "utf8");
+    assert.equal(
+      source.match(/\.idFromName\(/gu)?.length ?? 0,
+      file === "cloudflare-entry.ts" ? 1 : 0,
+      `${file}: reach Durable Objects through durableObject, which passes their location hint`,
+    );
+  }
 }
 
 async function assertNoMigrationHistory() {
