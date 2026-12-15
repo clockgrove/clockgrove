@@ -301,6 +301,8 @@ it(
           deployments: [
             {
               environment: "staging",
+              world: { id: "clockgrove.test-world", packVersion: "1.0.0" },
+              clockgroveCommit: manifest.candidate.commit,
               commit: manifest.candidate.commit,
               buildDigest: `sha256:${"1".repeat(64)}`,
               status: "passed",
@@ -327,6 +329,8 @@ it(
         deployments: [
           {
             environment: "staging",
+            world: { id: "clockgrove.test-world", packVersion: "1.0.0" },
+            clockgroveCommit: manifest.candidate.commit,
             commit: manifest.candidate.commit,
             buildDigest,
             status: "unknown",

@@ -2,13 +2,13 @@
 
 ## Release candidates
 
-Receipts and immutable candidates are built for releases and nightly, never pull requests.
+Receipts and immutable candidates are built for releases and nightly only.
 
-To cut one, run **Actions → Quality → Run workflow** on `main`; it uploads `quality-evidence`. **Guarded release** deploys only such a run: to `development` automatically, to `staging` when dispatched ([infrastructure](infrastructure.md)).
+Cut one with **Actions → Quality → Run workflow** on `main`, which uploads `quality-evidence`. **Guarded release** deploys only a run of a world's pin, to a declared environment with one required reviewer (`scripts/ci/world-release.mjs`): `development` automatically, `staging` when dispatched ([infrastructure](infrastructure.md)).
 
 ## The `@clockgrove/client` package
 
-`@clockgrove/client` bundles the client-facing protocol (`packages/contracts/src/client.ts`) without dependencies; see the [client README](../../packages/client/README.md#published-package). Engine source workspaces remain private; the [world toolchain](#world-toolchain) stages a separate public artifact.
+`@clockgrove/client` bundles the client-facing protocol (`packages/contracts/src/client.ts`) without dependencies; see the [client README](../../packages/client/README.md#published-package). Engine workspaces stay private; the [world toolchain](#world-toolchain) stages a separate public artifact.
 
 The `Client release` workflow (`.github/workflows/client-release.yml`) publishes it with npm trusted publishing. No npm token is stored anywhere. Each version carries npm provenance naming the workflow run and commit.
 
@@ -17,7 +17,7 @@ The `Client release` workflow (`.github/workflows/client-release.yml`) publishes
 Start it manually (`workflow_dispatch`) on `main`.
 
 1. **build** packs the tarball once with `node packages/client/release/pack.mjs <dir>`, which writes `clockgrove-client-<version>.tgz` and its `.sha256`. Then:
-   - `node packages/client/release/verify.mjs <tarball>` checks the checksum and the contents. It requires built JavaScript and declarations, README, MIT licence, and a manifest with `repository`, `homepage`, `bugs` and `engines` and no dependencies or scripts. It refuses test files, sources, engine contracts, `workspace:` references and build paths. It installs the tarball into an empty project outside the workspace, then type-checks and runs a small client against it.
+   - `node packages/client/release/verify.mjs <tarball>` checks the checksum and the contents. It requires built JavaScript and declarations, README, MIT licence, and a manifest with `repository`, `homepage`, `bugs` and `engines` and no dependencies or scripts. It refuses test files, sources, engine contracts, `workspace:` references and build paths. It installs the tarball outside the workspace, then type-checks and runs a small client against it.
    - `node packages/client/release/check.mjs <tarball>` refuses a version already on npm, a tarball of any other package, and any other workspace package that is not `private`.
 
    It uploads the tarball and checksum as the `client-tarball` artifact.
@@ -32,7 +32,7 @@ The same commands run locally: `pnpm --filter @clockgrove/client run release:pac
 3. Approve the `npm-release` deployment once the build job has passed.
 4. Check that `https://www.npmjs.com/package/@clockgrove/client` shows the version with its provenance.
 
-Existing npm versions are refused before approval.
+Existing npm versions are refused.
 
 ### One-time setup
 

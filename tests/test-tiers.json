@@ -110,6 +110,11 @@
     "seconds": 0.5,
     "claim": "Two worlds sharing one account, state bucket and environment name own disjoint state keys and resource names"
   },
+  "infra/world-release.journey.test.mjs": {
+    "tier": 0,
+    "seconds": 2,
+    "claim": "A world deploys only an environment it declares behind one required reviewer, from a qualified candidate, recording the world, pack version and Clockgrove commit"
+  },
   "infra/retire.journey.test.mjs": {
     "tier": 0,
     "seconds": 0.2,

@@ -31,11 +31,11 @@ The deploy adds the `HYPERDRIVE` binding at publication; the backups bucket stay
 | `development` | `clockgrove-clockgrove-test-world--development--*` resources; deploys qualified main commits. |
 | `staging` | `clockgrove-clockgrove-test-world--staging--*` resources; the validation deployment of release candidates. |
 
-Clockgrove has no production deployment; a world's belongs to its own deployment.
+Clockgrove has no production deployment; a world has its own.
 
-A deployment is a world (a pack, a `CLOCKGROVE_COMMIT` pin and `deploy/` inputs) in its developer's accounts. `pnpm world:deploy --world <dir> --environment <name> --plan` checks the pin, builds, plans and reports where it would be served. Without `--plan` it deploys: the candidate is the world's pin (a differing `DEPLOY_CANDIDATE` is refused), and it needs what `scripts/ci/deploy.mjs` needs (qualified evidence in `CI_EVIDENCE_DIR`, `QUALITY_RUN_ID`, the world's declared secrets in the environment, `OWNER_SETUP_READY` and `ACTIVATION_PREREQUISITES_READY`). It provisions the world from its own pack, links the environment's test owner when one is declared, and reports the origin it is served at and the deployment status. Commands on a world's environment take `--world <dir>`; the fixture world's are in `worlds/fixture/deploy/`.
+A world (a pack, a `CLOCKGROVE_COMMIT` pin and `deploy/` inputs) deploys into its developer's accounts: `pnpm world:deploy --world <dir> --environment <name>` deploys the pin's qualified candidate, provisions the world's pack and reports where it is served; `--plan` needs no account. Commands on a world's environment take `--world <dir>`; the fixture world's are in `worlds/fixture/deploy/`.
 
-Each environment manifest (`infra/environments/` or a world's `deploy/environments/`) holds resource names, domains, `cloudflareZonePlan`, `safeIds` (Cloudflare account and zone IDs), retention, budgets, compatibility date, model aliases and `authentication`. Unknown fields are refused. Zero IDs and `example.org` domains are placeholders, replaced before planning. A zone allows one entry-point ruleset per phase, so each hosted environment needs its own zone.
+Each environment manifest (`infra/environments/` or a world's `deploy/environments/`) holds resource names, domains, `cloudflareZonePlan`, `safeIds` (Cloudflare account and zone IDs), retention, budgets, compatibility date, model aliases and `authentication`. Unknown fields are refused. Zero IDs and `example.org` domains are placeholders. A zone allows one entry-point ruleset per phase, so each hosted environment needs its own zone.
 
 `cloudflareZonePlan` (`free`, or `paid` for Pro and up) picks the rate-limit rule; Free allows only the Path field and 10-second periods ([Cloudflare rate limiting](https://developers.cloudflare.com/waf/rate-limiting-rules/#availability)):
 

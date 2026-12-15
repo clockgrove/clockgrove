@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { appendFile, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { readWorld, readWorldEnvironment } from "../world/repository.mjs";
+import { shownValue } from "../check-secrets.mjs";
+import { readWorld, readWorldEnvironment, worldEnvironments } from "../world/repository.mjs";
 import { assertCommitOnMain } from "./candidate-on-main.mjs";
 import { missingRoutingMetadata } from "./routing-metadata.mjs";
 
@@ -13,8 +14,13 @@ assert.equal(
   "deployment admission held: repository variable REPOSITORY_DEPLOYMENT_ENABLED is pending",
 );
 assert(environment.GITHUB_TOKEN?.trim(), "deployment admission: missing GITHUB_TOKEN");
-const admitEnvironment = async (target) => {
-  assert(["development", "staging"].includes(target), "deployment admission: unknown environment");
+// A world deploys only an environment it declares, and only behind one required reviewer on the
+// world repository's GitHub environment of that name.
+const admitEnvironment = async (world, target) => {
+  assert(
+    (await worldEnvironments(world)).includes(target),
+    `deployment admission: ${world.id} does not enable ${shownValue(target)}`,
+  );
   const label = `deployment admission: ${target}`;
   let setup;
   try {
@@ -78,16 +84,19 @@ const admitEnvironment = async (target) => {
         `${label} branch protection configuration malformed`,
       );
   }
-  if (target === "staging")
-    assert(
-      setup.protection_rules.filter((rule) => rule.type === "required_reviewers").length === 1,
-      `${label} required approval protection missing or ambiguous`,
-    );
+  assert(
+    setup.protection_rules.filter((rule) => rule.type === "required_reviewers").length === 1,
+    `${label} required approval protection missing or ambiguous`,
+  );
 };
 // The reusable workflow also checks admission in a job with no environment declaration.
 if (process.argv[2] === "--admit-environment") {
   const target = process.argv[3];
-  await admitEnvironment(target);
+  if (process.argv[4] !== "--world" || !process.argv[5]) {
+    console.error("usage: select-candidate.mjs --admit-environment <name> --world <dir>");
+    process.exit(2);
+  }
+  await admitEnvironment(await readWorld(process.argv[5]), target);
   await appendFile(environment.GITHUB_OUTPUT, `environment=${target}\n`);
   process.exit(0);
 }
@@ -96,12 +105,11 @@ const automatic = environment.GITHUB_EVENT_NAME === "workflow_run";
 // A cut release candidate deploys to development only once the fixture world's development
 // environment carries its own routing metadata. Until then the run names no environment, so no
 // development deploy is queued.
+const fixture = await readWorld(fileURLToPath(new URL("../../worlds/fixture", import.meta.url)));
 if (automatic) {
-  const { config: development } = await readWorldEnvironment(
-    await readWorld(fileURLToPath(new URL("../../worlds/fixture", import.meta.url))),
-    "development",
-    { validate: false },
-  );
+  const { config: development } = await readWorldEnvironment(fixture, "development", {
+    validate: false,
+  });
   if (missingRoutingMetadata(development).length) {
     console.log("development is not configured; no deployment selected");
     process.exit(0);
@@ -159,7 +167,7 @@ const matches = artifacts.artifacts.filter(
 assert.equal(matches.length, 1, "qualified candidate evidence artifact missing or ambiguous");
 assert.equal(matches[0].workflow_run.head_sha, run.head_sha, "artifact candidate mismatch");
 const target = automatic ? "development" : "staging";
-await admitEnvironment(target);
+await admitEnvironment(fixture, target);
 await appendFile(
   environment.GITHUB_OUTPUT,
   `candidate=${run.head_sha}\nrun_id=${runId}\nartifact_id=${matches[0].id}\nartifact_digest=${matches[0].digest}\nenvironment=${target}\n`,

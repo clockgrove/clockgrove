@@ -40,6 +40,7 @@ import {
 } from "./evidence.mjs";
 import { assertRoutingMetadata } from "./routing-metadata.mjs";
 import { assertUnlocked, backupState, describeLock, readLock } from "./state-store.mjs";
+import { assertQualifiedCandidate, deploymentRecord } from "./world-release.mjs";
 
 const env = process.env;
 const require = createRequire(path.join(root, "apps/runtime/package.json"));
@@ -570,42 +571,17 @@ export async function runDeployment() {
     JSON.parse(await readFile(path.join(evidenceDirectory, "evidence-manifest.json"), "utf8")),
     evidenceDirectory,
   );
-  assert.equal(manifest.candidate.commit, candidate, "qualified artifact candidate mismatch");
-  assert.equal(
-    manifest.candidate.tree,
-    execFileSync("git", ["rev-parse", "HEAD^{tree}"], { cwd: root, encoding: "utf8" }).trim(),
-    "qualified artifact tree mismatch",
-  );
-  assert.equal(manifest.execution.runId, required("QUALITY_RUN_ID"), "qualified CI run mismatch");
-  // test:runtime runs only in Qualification (quality.yml's cut-candidate gate allows the same).
-  const missing = manifest.extensions.missingCommands.filter((name) => name !== "test:runtime");
-  assert(
-    manifest.commands.length > 0 &&
-      manifest.commands.every((command) => command.status === "passed") &&
-      missing.length === 0,
-    `required actual CI outcomes missing or failed${missing.length ? `: ${missing.join(", ")} missing` : ""}`,
-  );
-  assert.equal(
-    manifest.execution.provider,
-    "github-actions",
-    "qualified candidate requires authenticated CI evidence",
-  );
-  assert(
-    manifest.candidate.clean && manifest.candidate.buildDigest,
-    "qualified build evidence absent",
-  );
+  assertQualifiedCandidate(manifest, {
+    candidate,
+    tree: execFileSync("git", ["rev-parse", "HEAD^{tree}"], { cwd: root, encoding: "utf8" }).trim(),
+    runId: required("QUALITY_RUN_ID"),
+  });
   assert.equal(
     digest(JSON.stringify(await fileInventory(path.join(evidenceDirectory, "build")))),
     manifest.candidate.buildDigest,
     "qualified build digest mismatch",
   );
-  const result = {
-    environment: target,
-    commit: candidate,
-    buildDigest: manifest.candidate.buildDigest,
-    status: "held",
-    phases: [],
-  };
+  const result = deploymentRecord(world, target, manifest);
   manifest.deployments.push(result);
   let temporary;
   let work;

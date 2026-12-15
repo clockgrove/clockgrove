@@ -1,0 +1,152 @@
+// A world owns its environments, `production` included: admission needs the world to declare it and
+// one required reviewer on its repository's GitHub environment; a release needs a qualified
+// candidate, and its evidence record names the world, the pack version and the Clockgrove commit.
+import { execFileSync, spawn } from "node:child_process";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { afterAll, expect, it } from "vitest";
+import {
+  collectEvidence,
+  recordCommand,
+  root,
+  validateEvidence,
+} from "../../scripts/ci/evidence.mjs";
+import { assertQualifiedCandidate, deploymentRecord } from "../../scripts/ci/world-release.mjs";
+import { readWorld } from "../../scripts/world/repository.mjs";
+
+const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
+const scratch = await mkdtemp(path.join(os.tmpdir(), "clockgrove-release-"));
+afterAll(() => rm(scratch, { recursive: true, force: true }));
+
+async function worldRepository(name, environments) {
+  const dir = path.join(scratch, name);
+  await mkdir(path.join(dir, "deploy/environments"), { recursive: true });
+  await writeFile(path.join(dir, "manifest.json"), '{"id":"acme.harbour","version":"2.4.1"}');
+  await writeFile(path.join(dir, "CLOCKGROVE_COMMIT"), `${head}\n`);
+  for (const environment of environments)
+    await writeFile(path.join(dir, `deploy/environments/${environment}.json`), "{}");
+  return dir;
+}
+
+const reviewers = {
+  id: 2,
+  type: "required_reviewers",
+  prevent_self_review: true,
+  reviewers: [{ type: "User", reviewer: { id: 9 } }],
+};
+let rules = [];
+const requests = [];
+const server = createServer((request, response) => {
+  requests.push(request.url);
+  response.setHeader("content-type", "application/json");
+  response.end(JSON.stringify({ id: 1, name: "production", protection_rules: rules }));
+});
+await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+afterAll(() => new Promise((resolve) => server.close(resolve)));
+
+async function admit(world) {
+  const output = path.join(scratch, `output-${requests.length}-${Math.random()}`);
+  await writeFile(output, "");
+  const child = spawn(
+    process.execPath,
+    ["scripts/ci/select-candidate.mjs", "--admit-environment", "production", "--world", world],
+    {
+      cwd: root,
+      env: {
+        ...process.env,
+        GITHUB_API_URL: `http://127.0.0.1:${server.address().port}`,
+        GITHUB_REPOSITORY: "owner/world",
+        GITHUB_TOKEN: "dummy",
+        GITHUB_OUTPUT: output,
+        REPOSITORY_DEPLOYMENT_ENABLED: "true",
+      },
+    },
+  );
+  let stderr = "";
+  child.stderr.on("data", (chunk) => (stderr += chunk));
+  const code = await new Promise((resolve) => child.on("close", resolve));
+  return { code, stderr, output: await readFile(output, "utf8") };
+}
+
+it("admits production only for a world that declares it behind one required reviewer", async () => {
+  const declaring = await worldRepository("declaring", ["production"]);
+  rules = [reviewers];
+  expect(await admit(declaring)).toMatchObject({ code: 0, output: "environment=production\n" });
+  expect(requests).toEqual(["/repos/owner/world/environments/production"]);
+  rules = [];
+  const unapproved = await admit(declaring);
+  expect(unapproved.code).not.toBe(0);
+  expect(unapproved.stderr).toContain(
+    "deployment admission: production required approval protection missing or ambiguous",
+  );
+  requests.length = 0;
+  const refused = await admit(await worldRepository("undeclared", ["staging"]));
+  expect(refused.stderr).toContain("deployment admission: acme.harbour does not enable production");
+  expect(requests).toEqual([]);
+});
+
+it("releases only a qualified candidate", () => {
+  const qualified = {
+    candidate: {
+      commit: "a".repeat(40),
+      tree: "b".repeat(40),
+      clean: true,
+      buildDigest: "sha256:1",
+    },
+    execution: { runId: "7", provider: "github-actions" },
+    commands: [{ status: "passed" }],
+    extensions: { missingCommands: ["test:runtime"] },
+  };
+  const expected = { candidate: "a".repeat(40), tree: "b".repeat(40), runId: "7" };
+  expect(() => assertQualifiedCandidate(qualified, expected)).not.toThrow();
+  expect(() =>
+    assertQualifiedCandidate(
+      { ...qualified, execution: { runId: "7", provider: "local" } },
+      expected,
+    ),
+  ).toThrow("qualified candidate requires authenticated CI evidence");
+  expect(() =>
+    assertQualifiedCandidate({ ...qualified, commands: [{ status: "failed" }] }, expected),
+  ).toThrow("required actual CI outcomes missing or failed");
+});
+
+it("records the world, its pack version and the Clockgrove commit with each deployment", async () => {
+  const world = await readWorld(await worldRepository("recorded", ["production"]));
+  const evidence = path.join(scratch, "evidence");
+  await mkdir(evidence);
+  await recordCommand(evidence, "node-version", ["node", "--version"]);
+  const collected = await collectEvidence(evidence, {
+    provider: "local",
+    runId: null,
+    runAttempt: null,
+  });
+  const buildDigest = `sha256:${"1".repeat(64)}`;
+  const manifest = {
+    ...collected,
+    candidate: { ...collected.candidate, buildDigest },
+    artifacts: collected.artifacts.map((artifact) => ({ ...artifact, buildDigest })),
+  };
+  const record = deploymentRecord(world, "production", manifest);
+  expect(record).toEqual({
+    environment: "production",
+    world: { id: "acme.harbour", packVersion: "2.4.1" },
+    clockgroveCommit: head,
+    commit: head,
+    buildDigest,
+    status: "held",
+    phases: [],
+  });
+  await expect(validateEvidence({ ...manifest, deployments: [record] })).resolves.toBeDefined();
+  await expect(
+    validateEvidence({
+      ...manifest,
+      deployments: [{ ...record, clockgroveCommit: "c".repeat(40) }],
+    }),
+  ).rejects.toThrow("deployment Clockgrove commit mismatch");
+  const { world: _world, ...unnamed } = record;
+  await expect(validateEvidence({ ...manifest, deployments: [unnamed] })).rejects.toThrow(
+    "incomplete evidence manifest",
+  );
+}, 60_000);
