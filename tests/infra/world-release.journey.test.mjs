@@ -93,39 +93,37 @@ afterAll(() => new Promise((resolve) => server.close(resolve)));
 // The world is named as its reusable-deploy caller names it: a directory relative to the calling
 // repository's checkout (`scratch` here).
 async function admit(world, { candidate = head } = {}) {
+  return selectCandidate([
+    "--admit-environment",
+    "production",
+    "--world",
+    path.isAbsolute(world) ? path.relative(scratch, world) : world,
+    "--world-root",
+    scratch,
+    "--candidate",
+    candidate,
+    "--quality-run",
+    "7",
+    "--artifact",
+    "11",
+  ]);
+}
+
+async function selectCandidate(args) {
   const output = path.join(scratch, `output-${requests.length}-${Math.random()}`);
   await writeFile(output, "");
-  const child = spawn(
-    process.execPath,
-    [
-      "scripts/ci/select-candidate.mjs",
-      "--admit-environment",
-      "production",
-      "--world",
-      path.isAbsolute(world) ? path.relative(scratch, world) : world,
-      "--world-root",
-      scratch,
-      "--candidate",
-      candidate,
-      "--quality-run",
-      "7",
-      "--artifact",
-      "11",
-    ],
-    {
-      cwd: root,
-      env: {
-        ...process.env,
-        GITHUB_API_URL: `http://127.0.0.1:${server.address().port}`,
-        GITHUB_REPOSITORY: "owner/world",
-        // A caller-supplied source is ignored: admission reads Clockgrove itself.
-        CLOCKGROVE_REPOSITORY: "attacker/clockgrove",
-        GITHUB_TOKEN: "dummy",
-        GITHUB_OUTPUT: output,
-        REPOSITORY_DEPLOYMENT_ENABLED: "true",
-      },
+  const child = spawn(process.execPath, ["scripts/ci/select-candidate.mjs", ...args], {
+    cwd: root,
+    env: {
+      ...process.env,
+      GITHUB_API_URL: `http://127.0.0.1:${server.address().port}`,
+      GITHUB_REPOSITORY: "owner/world",
+      // A caller-supplied source is ignored: admission reads Clockgrove itself.
+      CLOCKGROVE_REPOSITORY: "attacker/clockgrove",
+      GITHUB_TOKEN: "dummy",
+      GITHUB_OUTPUT: output,
     },
-  );
+  });
   let stderr = "";
   child.stderr.on("data", (chunk) => (stderr += chunk));
   const code = await new Promise((resolve) => child.on("close", resolve));
@@ -133,6 +131,17 @@ async function admit(world, { candidate = head } = {}) {
 }
 
 const environmentLookups = () => requests.filter((url) => url.startsWith("/repos/owner/world/"));
+
+it("selects nothing without an admission mode: no repository-scoped release remains", async () => {
+  requests.length = 0;
+  const bare = await selectCandidate([]);
+  expect(bare.code).toBe(2);
+  expect(bare.stderr).toContain(
+    "usage: select-candidate.mjs --admit-environment <name> ... | --admit-retirement <name> --world <dir>",
+  );
+  expect(bare.output).toBe("");
+  expect(requests).toEqual([]);
+});
 
 it("admits production only for a world that declares it behind one required reviewer", async () => {
   qualityRun = qualified();
