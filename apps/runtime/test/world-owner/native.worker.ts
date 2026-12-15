@@ -1609,8 +1609,14 @@ export default {
         worker.queue(batch, env),
         worker.queue(
           {
-            ...batch,
-            messages: duplicates.map((message) => ({ ...message, ack: () => undefined })),
+            queue: batch.queue,
+            messages: duplicates.map(({ id, body, attempts }) => ({
+              id,
+              body,
+              attempts,
+              ack: () => undefined,
+              retry: () => undefined,
+            })),
           },
           env,
         ),
