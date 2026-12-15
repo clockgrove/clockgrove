@@ -206,11 +206,17 @@ it("admits a world only by its one spelling inside the calling repository's chec
     const refused = await admit(spelling);
     expect(refused.stderr).toContain('must be "." or a normalized relative directory');
   }
-  // Clockgrove's own fixture world, reached through the caller's checkout, is outside it.
-  const linked = await admit("linked");
-  expect(linked.code).not.toBe(0);
-  expect(linked.stderr).toContain("deployment admission: world linked lies outside its repository");
-  expect(linked.output).toBe("");
+  // A symbolic link is refused, whether it leads to Clockgrove's own fixture world outside the
+  // caller's checkout or aliases the caller's own world inside it; only the real path is admitted.
+  await symlink(path.join(scratch, "spelled"), path.join(scratch, "alias"));
+  for (const spelling of ["linked", "alias"]) {
+    const linked = await admit(spelling);
+    expect(linked.code, spelling).not.toBe(0);
+    expect(linked.stderr).toContain(
+      `deployment admission: world ${spelling} passes through a symbolic link`,
+    );
+    expect(linked.output, spelling).toBe("");
+  }
   expect(await admit("spelled")).toMatchObject({ code: 0 });
 });
 

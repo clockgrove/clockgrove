@@ -213,8 +213,9 @@ export async function worldEnvironments(world) {
 // inside that checkout, so a caller never reaches Clockgrove's checkout and its in-repository pin.
 const worldInput = /^(?:\.|[A-Za-z0-9_-][A-Za-z0-9._-]*(?:\/[A-Za-z0-9_-][A-Za-z0-9._-]*)*)$/u;
 
-// Returns the admitted directory as `checkout`/`input`; refuses any other spelling, and a directory
-// that resolves, symbolic links followed, outside `checkout`.
+// Returns the admitted directory as `checkout`/`input`; refuses any other spelling, and a path any
+// of whose components is a symbolic link: its real path must be the literal one, so every admitted
+// spelling names the world's one real directory, inside `checkout`.
 export async function admittedWorldDirectory(input, checkout) {
   if (typeof input !== "string" || !worldInput.test(input))
     throw new Error(
@@ -229,8 +230,7 @@ export async function admittedWorldDirectory(input, checkout) {
     if (absent(error)) throw new Error(`deployment admission: world ${input} not found`);
     throw error;
   }
-  const relative = path.relative(base, resolved);
-  if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative))
-    throw new Error(`deployment admission: world ${input} lies outside its repository`);
+  if (resolved !== (input === "." ? base : path.join(base, input)))
+    throw new Error(`deployment admission: world ${input} passes through a symbolic link`);
   return directory;
 }
