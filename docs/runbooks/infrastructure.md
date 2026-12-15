@@ -89,11 +89,11 @@ The `<environment>.secrets.json` beside each manifest declares names and consume
 
 ## Setting up a hosted environment
 
-Do these in order for a new hosted environment; the first deploy fails by name on a skipped step.
+Follow these steps in order.
 
 1. **GitHub billing.** Keep a valid payment method on the organization. A billing lock refuses every Actions job. Leave `QUALITY_RUNNER` at `ubuntu-26.04` unless you choose a paid runner.
 2. **Cloudflare account and zone.** Put the IDs in `safeIds`, the plan in `cloudflareZonePlan`, and the domains, in the world's `deploy/environments/<environment>.json`. Use a zone no other application uses.
-3. **Cloudflare Zero Trust.** Open Zero Trust in the dashboard once and choose a team name and plan (Free is enough).
+3. **Cloudflare Zero Trust.** Choose a team name and plan in the dashboard (Free suffices).
 3a. **workers.dev subdomain.** Register the account's `*.workers.dev` subdomain once (`https://dash.cloudflare.com/<account ID>/workers/onboarding`). Wrangler in CI will not publish a Worker with Workflows without one.
 3b. **Runtime host.** Use a first-level name, such as `staging.example.org`. Free Universal SSL skips deeper names.
 4. **Cloudflare API token** (`CLOUDFLARE_API_TOKEN`), with exactly these permissions:
@@ -111,6 +111,8 @@ Do these in order for a new hosted environment; the first deploy fails by name o
    | Zone (the environment's zone) | DNS: Edit | The DNS record |
    | Zone | Workers Routes: Edit | Routing the zone to the Worker |
    | Zone | Zone WAF: Edit | The rate-limit and firewall rules |
+
+   Wave 3 staging measurements additionally require [Account Analytics Read](https://developers.cloudflare.com/analytics/graphql-api/getting-started/authentication/api-token-auth/), pending owner approval.
 
 5. **OpenTofu state bucket.** Create an R2 bucket in the same account and an R2 API token with Object Read & Write on that bucket only. Its key ID and secret become `INFRA_STATE_ACCESS_KEY_ID` and `INFRA_STATE_SECRET_ACCESS_KEY`.
 6. **Neon.** Create an organization API key (`NEON_API_KEY`). On Neon Free, keep retention at the Free maximum and compute within 2 CU. The config sets no suspend timeout; Free refuses one.

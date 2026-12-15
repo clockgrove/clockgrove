@@ -18,6 +18,7 @@ import {
   RECEIPTS,
   validateWave3Manifest,
 } from "../../scripts/ci/qualify-wave3-manifest.mjs";
+import { platformMeasurement } from "../../scripts/ci/qualify-wave3-platform.mjs";
 import checklist from "../../scripts/ci/wave3-exit-checklist.json" with { type: "json" };
 import { worldPackDirectories } from "../../scripts/ci/world-packs.mjs";
 
@@ -162,6 +163,37 @@ it("passes local items from receipts, defers and reviews by the plan, and keeps 
     [(m) => (m.faults.digest = digest("forged")), "fault matrix"],
   ];
   for (const [change, message] of forgeries) await refuses(manifest, change, message);
+});
+
+it("accepts only complete unsampled fetch counters for the deployed Worker", () => {
+  const row = {
+    dimensions: { scriptVersion: "new", eventType: "fetch" },
+    avg: { sampleInterval: 1 },
+    max: { cpuTime: 1250, memoryUsageBytes: 65536, wallTime: 8125 },
+    sum: { requests: 32, errors: 0, subrequests: 33 },
+  };
+  const read = (change, version = "new") =>
+    platformMeasurement(
+      {
+        data: { viewer: { accounts: [{ workersInvocationsAdaptive: [{ ...row, ...change }] }] } },
+      },
+      version,
+      32,
+      1024,
+    );
+  expect(read({})).toEqual({
+    cpuMs: 1.25,
+    memoryBytes: 65536,
+    wallMs: 8.125,
+    subrequests: 33,
+    bundleBytes: 1024,
+  });
+  expect(read({ sum: { ...row.sum, requests: 31 } })).toBeUndefined();
+  expect(() => read({}, "old")).toThrow("unexpected Worker version");
+  expect(() => read({ avg: { sampleInterval: 2 } })).toThrow("sampled");
+  expect(() => read({ sum: { ...row.sum, errors: 1 } })).toThrow("failed");
+  expect(() => read({ sum: { ...row.sum, requests: 33 } })).toThrow("traffic");
+  expect(() => read({ max: { ...row.max, memoryUsageBytes: null } })).toThrow("counters");
 });
 
 function stagingFixture() {
