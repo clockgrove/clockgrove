@@ -40,7 +40,7 @@ Branch IDs are opaque. Actor, object and space IDs persist across timelines. Act
 
 ## The barrier
 
-The barrier locks live partition heads in `begin_command` order and existing perception cursors. Commands and cursor updates wait. One statement captures the cut. The locks, the cut and each partition's cognition, schedules and clock policy run in one database call, `clockgrove.fork_barrier`; each partition's state row is one more statement. The hold costs three round trips plus two per partition, wherever the caller runs. Snapshot and manifest writes follow lock release.
+The barrier locks live partition heads in `begin_command` order and existing perception cursors. Commands and cursor updates wait. One statement captures the cut. Snapshot and manifest writes follow lock release.
 
 - **Cut.** The manifest includes live events and cognitive events visible to the snapshot. A
   cognitive head's causing event is at or before its partition head. First perceptions and episode
