@@ -9,6 +9,8 @@ export class HyperdrivePostgreSqlClient implements PostgreSqlClient {
   private closed = false;
   private connection: Promise<Client> | undefined;
   private connectionFailed = false;
+  /** Set while a clean session ends: its work is acknowledged and nothing is left to read. */
+  private releasing = false;
   /** The SQLSTATE of the fatal error that ended the session, when the server sent one. */
   private fatalCode: string | undefined;
 
@@ -31,8 +33,11 @@ export class HyperdrivePostgreSqlClient implements PostgreSqlClient {
     } else {
       this.client = new Client({ connectionString });
     }
-    // Keep ownership through end, including errors between awaited queries.
+    // Keep ownership through end, including errors between awaited queries. Ending a clean session
+    // is not part of its operation: the Workers socket's close can fail the pending read or the
+    // close itself with an error pg forwards (it ignores only Node's ECONNRESET and EPIPE).
     this.client.on("error", (error: unknown) => {
+      if (this.releasing) return;
       this.connectionFailed = true;
       this.fatalCode ??= sqlState(error);
     });
@@ -132,17 +137,24 @@ export class HyperdrivePostgreSqlClient implements PostgreSqlClient {
     }
   }
 
+  /**
+   * Releases the connection. A session that failed, or that the operation left inside a
+   * transaction, still fails here. A clean one's end does not: every result was read before release,
+   * and a termination the operation has not read is `confirm`'s to catch, which no transport's end
+   * can do (the Workers socket's close drops unread data).
+   */
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
     try {
       await this.connection;
+      this.releasing = !this.connectionFailed && !this.transactionOpen;
       if (this.transactionOpen) await this.client.query("ROLLBACK").catch(() => undefined);
     } finally {
       try {
         await this.client.end();
       } catch {
-        this.connectionFailed = true;
+        if (!this.releasing) this.connectionFailed = true;
       }
       this.assertConnectionHealthy();
     }

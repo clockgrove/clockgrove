@@ -5,6 +5,7 @@ import {
   PostgreSqlManagementReaders,
   PostgreSqlWorldAuthorizationReader,
 } from "@clockgrove/persistence";
+import { Client } from "pg";
 import { describe, expect, it, vi } from "vitest";
 // @ts-expect-error -- shared repository-local catalog query has no declarations.
 import { databaseIsolationQuery } from "../../../scripts/database/isolation.mjs";
@@ -219,6 +220,41 @@ describe("Hyperdrive PostgreSQL adapter", () => {
         code: environment.PGPASSWORD === undefined ? "08006" : "57P01",
       });
       expect(terminated).toBe("t\n");
+      // A Workers socket can error as pg ends it (#1320): the close fails the pending read with an
+      // error that has no Node code, which pg forwards. A clean session's work stands, confirmed or
+      // not; a session left in a transaction, or one that failed before release, still fails.
+      const end = Client.prototype.end;
+      const failingEnd = vi.spyOn(Client.prototype, "end").mockImplementation(function (
+        this: Client,
+      ) {
+        const { stream } = (this as unknown as { connection: { stream: NodeJS.EventEmitter } })
+          .connection;
+        const ended = (end as () => Promise<void>).call(this);
+        stream.emit("error", new Error("Network connection lost."));
+        return ended;
+      });
+      const read = (client: { query(text: string): Promise<{ rows: readonly unknown[] }> }) =>
+        client.query("SELECT 1 AS one").then(({ rows }) => rows);
+      for (const confirm of [false, true])
+        expect(
+          await withHyperdrivePostgreSqlClient(connection("clockgrove_world_reader"), read, {
+            confirm,
+          }),
+        ).toEqual([{ one: 1 }]);
+      await expect(
+        withHyperdrivePostgreSqlClient(connection("clockgrove_world_reader"), async (client) => {
+          await client.query("BEGIN");
+          return read(client);
+        }),
+      ).rejects.toThrow("PostgreSQL connection failed");
+      failingEnd.mockRestore();
+      await expect(
+        withHyperdrivePostgreSqlClient(connection("clockgrove_world_reader"), async (client) => {
+          const rows = await read(client);
+          (client as unknown as { client: Client }).client.emit("error", new Error("lost"));
+          return rows;
+        }),
+      ).rejects.toThrow("PostgreSQL connection failed");
       const principal = decodeOpaqueId("principal-runtime", "PrincipalId");
       const scope = {
         tenantId: authority.tenantId,
