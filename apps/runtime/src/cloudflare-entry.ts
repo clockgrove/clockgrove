@@ -188,7 +188,13 @@ import {
 import { PostgreSqlPreviewComparison } from "./preview-comparison.js";
 import { preparePreviewExperiment } from "./preview-experiment.js";
 import { fastForwardPreviewPair } from "./preview-fast-forward.js";
-import { qualificationOwner, qualifyArtifactSpill, qualifyRoutes } from "./qualification.js";
+import {
+  type ProbeBinding,
+  qualificationOwner,
+  qualifyArtifactSpill,
+  qualifyDeployment,
+  qualifyRoutes,
+} from "./qualification.js";
 import {
   cognitiveEmbeddingConsumer,
   ingestionIndexConsumer,
@@ -1551,7 +1557,7 @@ export interface RuntimeEnvironment {
   readonly CONSOLIDATION_WORKFLOW?: ConsolidationWorkflowBinding;
   readonly AUTHORING_WORKFLOW: WorkflowBinding;
   readonly AGENT_JOB_WORKFLOW: WorkflowBinding;
-  readonly TRANSFER_RECOVERY_WORKFLOW: WorkflowBinding;
+  readonly TRANSFER_RECOVERY_WORKFLOW: WorkflowBinding & ProbeBinding;
   readonly WORLD_REACTIONS_QUEUE_NAME: string;
   readonly COGNITIVE_INDEXING_QUEUE_NAME: string;
   readonly EXTERNAL_EFFECTS_QUEUE_NAME: string;
@@ -2283,9 +2289,14 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
   }
   const dependencies = composeRuntime(env);
   const pathname = new URL(request.url).pathname;
-  const startRoutes = pathname === "/v1/runtime/qualification/wave3/routes/start";
+  const startDeployment = pathname === "/v1/runtime/qualification/wave3/deployment/start";
+  const deployment =
+    startDeployment || pathname === "/v1/runtime/qualification/wave3/deployment/finish";
+  const startRoutes =
+    startDeployment || pathname === "/v1/runtime/qualification/wave3/routes/start";
   if (
     pathname === "/v1/runtime/qualification/wave2" ||
+    deployment ||
     startRoutes ||
     pathname === "/v1/runtime/qualification/wave3/routes/finish"
   ) {
@@ -2311,7 +2322,13 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           (name) => durableObject(env, env.SPACE_DO, name),
         );
         return Response.json(
-          { ...routes, locationHint: env.DURABLE_OBJECT_LOCATION_HINT },
+          deployment
+            ? await qualifyDeployment(
+                env.TRANSFER_RECOVERY_WORKFLOW,
+                routes.current,
+                startDeployment,
+              )
+            : { ...routes, locationHint: env.DURABLE_OBJECT_LOCATION_HINT },
           { headers: { "cache-control": "no-store" } },
         );
       }

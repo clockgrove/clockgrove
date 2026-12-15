@@ -282,6 +282,8 @@ export class WorldCatchUpWorkflow extends ProductionWorldCatchUpWorkflow {
   }
 }
 
+export { TransferRecoveryWorkflow } from "../../src/cloudflare-adapters.js";
+
 export class WorldReadinessWorkflow extends ProductionWorldReadinessWorkflow {
   protected override stepConfig() {
     return nativeBirthStepConfig(super.stepConfig());
