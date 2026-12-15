@@ -38,26 +38,74 @@ const reviewers = {
 };
 let rules = [];
 const requests = [];
+// Clockgrove's repository (clockgrove/clockgrove) holds the cut candidate's Quality run 7 and its
+// evidence artifact 11; the world's repository (owner/world) holds its GitHub environments.
+let qualityRun;
+const qualified = () => ({
+  path: ".github/workflows/quality.yml",
+  event: "workflow_dispatch",
+  head_branch: "main",
+  head_repository: { full_name: "clockgrove/clockgrove" },
+  conclusion: "success",
+  status: "completed",
+  head_sha: head,
+});
+const api = {
+  "/repos/clockgrove/clockgrove/actions/runs/7": () => qualityRun,
+  "/repos/clockgrove/clockgrove/branches/main": () => ({ commit: { sha: head } }),
+  [`/repos/clockgrove/clockgrove/compare/${head}...${head}`]: () => ({
+    status: "identical",
+    merge_base_commit: { sha: head },
+  }),
+  "/repos/clockgrove/clockgrove/actions/runs/7/jobs": () => ({
+    jobs: [{ name: "quality", conclusion: "success" }],
+  }),
+  "/repos/clockgrove/clockgrove/actions/runs/7/artifacts": () => ({
+    artifacts: [
+      { id: 11, name: "quality-evidence", expired: false, workflow_run: { head_sha: head } },
+    ],
+  }),
+  "/repos/owner/world/environments/production": () => ({
+    id: 1,
+    name: "production",
+    protection_rules: rules,
+  }),
+};
 const server = createServer((request, response) => {
   requests.push(request.url);
+  const answer = api[request.url];
+  response.statusCode = answer ? 200 : 404;
   response.setHeader("content-type", "application/json");
-  response.end(JSON.stringify({ id: 1, name: "production", protection_rules: rules }));
+  response.end(JSON.stringify(answer ? answer() : {}));
 });
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 afterAll(() => new Promise((resolve) => server.close(resolve)));
 
-async function admit(world) {
+async function admit(world, { candidate = head } = {}) {
   const output = path.join(scratch, `output-${requests.length}-${Math.random()}`);
   await writeFile(output, "");
   const child = spawn(
     process.execPath,
-    ["scripts/ci/select-candidate.mjs", "--admit-environment", "production", "--world", world],
+    [
+      "scripts/ci/select-candidate.mjs",
+      "--admit-environment",
+      "production",
+      "--world",
+      world,
+      "--candidate",
+      candidate,
+      "--quality-run",
+      "7",
+      "--artifact",
+      "11",
+    ],
     {
       cwd: root,
       env: {
         ...process.env,
         GITHUB_API_URL: `http://127.0.0.1:${server.address().port}`,
         GITHUB_REPOSITORY: "owner/world",
+        CLOCKGROVE_REPOSITORY: "clockgrove/clockgrove",
         GITHUB_TOKEN: "dummy",
         GITHUB_OUTPUT: output,
         REPOSITORY_DEPLOYMENT_ENABLED: "true",
@@ -70,11 +118,14 @@ async function admit(world) {
   return { code, stderr, output: await readFile(output, "utf8") };
 }
 
+const environmentLookups = () => requests.filter((url) => url.startsWith("/repos/owner/world/"));
+
 it("admits production only for a world that declares it behind one required reviewer", async () => {
+  qualityRun = qualified();
   const declaring = await worldRepository("declaring", ["production"]);
   rules = [reviewers];
   expect(await admit(declaring)).toMatchObject({ code: 0, output: "environment=production\n" });
-  expect(requests).toEqual(["/repos/owner/world/environments/production"]);
+  expect(environmentLookups()).toEqual(["/repos/owner/world/environments/production"]);
   rules = [];
   const unapproved = await admit(declaring);
   expect(unapproved.code).not.toBe(0);
@@ -84,7 +135,26 @@ it("admits production only for a world that declares it behind one required revi
   requests.length = 0;
   const refused = await admit(await worldRepository("undeclared", ["staging"]));
   expect(refused.stderr).toContain("deployment admission: acme.harbour does not enable production");
-  expect(requests).toEqual([]);
+  expect(environmentLookups()).toEqual([]);
+});
+
+it("admits only the qualified candidate of Clockgrove's Quality run, before any environment lookup", async () => {
+  rules = [reviewers];
+  const declaring = await worldRepository("qualified", ["production"]);
+  requests.length = 0;
+  // A Quality run that did not pass, read from Clockgrove's repository rather than trusted from
+  // the caller's inputs.
+  qualityRun = { ...qualified(), conclusion: "failure" };
+  const failed = await admit(declaring);
+  expect(failed.code).not.toBe(0);
+  expect(failed.stderr).toContain("candidate Quality run did not pass");
+  expect(requests).toContain("/repos/clockgrove/clockgrove/actions/runs/7");
+  // A candidate other than the run's commit.
+  qualityRun = qualified();
+  const other = await admit(declaring, { candidate: "c".repeat(40) });
+  expect(other.code).not.toBe(0);
+  expect(other.stderr).toContain("admission requires the exact qualified candidate");
+  expect(environmentLookups()).toEqual([]);
 });
 
 it("releases only a qualified candidate", () => {

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { appendFile, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
 import { shownValue } from "../check-secrets.mjs";
 import { readWorld, readWorldEnvironment, worldEnvironments } from "../world/repository.mjs";
 import { assertCommitOnMain } from "./candidate-on-main.mjs";
@@ -89,14 +90,95 @@ const admitEnvironment = async (world, target) => {
     `${label} required approval protection missing or ambiguous`,
   );
 };
-// The reusable workflow also checks admission in a job with no environment declaration.
-if (process.argv[2] === "--admit-environment") {
+// `api(repository)(suffix)` reads `repos/<repository>/<suffix>` with the workflow's token.
+const api = (repository) => async (suffix) => {
+  const response = await fetch(`${environment.GITHUB_API_URL}/repos/${repository}/${suffix}`, {
+    headers: {
+      authorization: `Bearer ${environment.GITHUB_TOKEN}`,
+      accept: "application/vnd.github+json",
+    },
+  });
+  assert(response.ok, "candidate selection: authenticated CI metadata unavailable");
+  return response.json();
+};
+// A qualified candidate, read from Clockgrove's repository through the API: a successful dispatched
+// Quality run on main (a cut release candidate) whose commit is on main, its quality job passed, and
+// its one unexpired quality-evidence artifact. Returns the run and that artifact.
+const qualifiedRun = async (repository, runId) => {
+  assert(/^\d+$/u.test(runId ?? ""), "missing qualified Quality run ID");
+  const read = api(repository);
+  const run = await read(`actions/runs/${runId}`);
+  assert.equal(run.path, ".github/workflows/quality.yml", "candidate must come from Quality");
+  // A release candidate is cut by dispatching Quality on main; only that run builds the receipts,
+  // the evidence manifest and the immutable candidate (issue 725). Pushes and pull requests build none.
+  assert.equal(
+    run.event,
+    "workflow_dispatch",
+    "candidate requires a cut release candidate: a dispatched Quality run on main",
+  );
+  assert.equal(run.head_branch, "main", "candidate requires main qualification");
+  assert.equal(run.head_repository?.full_name, repository, "candidate repository mismatch");
+  assert.equal(run.conclusion, "success", "candidate Quality run did not pass");
+  assert.equal(run.status, "completed", "candidate Quality run incomplete");
+  assert(/^[a-f0-9]{40}$/u.test(run.head_sha), "invalid candidate commit");
+  await assertCommitOnMain(read, run.head_sha);
+  const jobs = await read(`actions/runs/${runId}/jobs`);
+  assert(
+    jobs.jobs.some((job) => job.name === "quality" && job.conclusion === "success"),
+    "required quality job did not pass",
+  );
+  const artifacts = await read(`actions/runs/${runId}/artifacts`);
+  const matches = artifacts.artifacts.filter(
+    (artifact) => artifact.name === "quality-evidence" && !artifact.expired,
+  );
+  assert.equal(matches.length, 1, "qualified candidate evidence artifact missing or ambiguous");
+  assert.equal(matches[0].workflow_run.head_sha, run.head_sha, "artifact candidate mismatch");
+  return { run, artifact: matches[0] };
+};
+// Retiring a deployment releases no candidate: retire.yml admits only the environment, which the
+// world must declare behind one required reviewer.
+if (process.argv[2] === "--admit-retirement") {
   const target = process.argv[3];
-  if (process.argv[4] !== "--world" || !process.argv[5]) {
-    console.error("usage: select-candidate.mjs --admit-environment <name> --world <dir>");
+  if (!target || process.argv[4] !== "--world" || !process.argv[5] || process.argv.length > 6) {
+    console.error("usage: select-candidate.mjs --admit-retirement <name> --world <dir>");
     process.exit(2);
   }
   await admitEnvironment(await readWorld(process.argv[5]), target);
+  await appendFile(environment.GITHUB_OUTPUT, `environment=${target}\n`);
+  process.exit(0);
+}
+// The reusable workflow's admission job, run from Clockgrove's main branch (trusted tooling, not
+// the candidate's own): the candidate the caller supplies must be the qualified candidate of that
+// Quality run and artifact in Clockgrove's repository and the commit the world pins, and the
+// world must declare the environment behind one required reviewer of the calling repository.
+if (process.argv[2] === "--admit-environment") {
+  let values;
+  try {
+    ({ values } = parseArgs({
+      args: process.argv.slice(3),
+      allowPositionals: true,
+      options: {
+        world: { type: "string" },
+        candidate: { type: "string" },
+        "quality-run": { type: "string" },
+        artifact: { type: "string" },
+      },
+    }));
+  } catch {
+    values = {};
+  }
+  const target = process.argv[3];
+  if (!target || !values.world || !values.candidate || !values["quality-run"] || !values.artifact) {
+    console.error(
+      "usage: select-candidate.mjs --admit-environment <name> --world <dir> --candidate <commit> --quality-run <id> --artifact <id>",
+    );
+    process.exit(2);
+  }
+  const clockgrove = environment.CLOCKGROVE_REPOSITORY?.trim() || environment.GITHUB_REPOSITORY;
+  const { run, artifact } = await qualifiedRun(clockgrove, values["quality-run"]);
+  assert.equal(values.candidate, run.head_sha, "admission requires the exact qualified candidate");
+  assert.equal(String(artifact.id), values.artifact, "admission requires the qualified artifact");
+  await admitEnvironment(await readWorld(values.world, { commit: run.head_sha }), target);
   await appendFile(environment.GITHUB_OUTPUT, `environment=${target}\n`);
   process.exit(0);
 }
@@ -116,59 +198,16 @@ if (automatic) {
   }
 }
 const runId = automatic ? String(event.workflow_run.id) : event.inputs.quality_run_id;
-assert(/^\d+$/u.test(runId), "missing qualified Quality run ID");
-const api = async (suffix) => {
-  const response = await fetch(
-    `${environment.GITHUB_API_URL}/repos/${environment.GITHUB_REPOSITORY}/${suffix}`,
-    {
-      headers: {
-        authorization: `Bearer ${environment.GITHUB_TOKEN}`,
-        accept: "application/vnd.github+json",
-      },
-    },
-  );
-  assert(response.ok, "candidate selection: authenticated CI metadata unavailable");
-  return response.json();
-};
-const run = await api(`actions/runs/${runId}`);
-assert.equal(run.path, ".github/workflows/quality.yml", "candidate must come from Quality");
-// A release candidate is cut by dispatching Quality on main; only that run builds the receipts, the
-// evidence manifest and the immutable candidate (issue 725). Pushes and pull requests build none.
-assert.equal(
-  run.event,
-  "workflow_dispatch",
-  "candidate requires a cut release candidate: a dispatched Quality run on main",
-);
-assert.equal(run.head_branch, "main", "candidate requires main qualification");
-assert.equal(
-  run.head_repository.full_name,
-  environment.GITHUB_REPOSITORY,
-  "candidate repository mismatch",
-);
-assert.equal(run.conclusion, "success", "candidate Quality run did not pass");
-assert.equal(run.status, "completed", "candidate Quality run incomplete");
-assert(/^[a-f0-9]{40}$/u.test(run.head_sha), "invalid candidate commit");
-await assertCommitOnMain(api, run.head_sha);
+const { run, artifact } = await qualifiedRun(environment.GITHUB_REPOSITORY, runId);
 if (!automatic)
   assert.equal(
     event.inputs.candidate,
     run.head_sha,
     "protected staging approval requires exact candidate",
   );
-const jobs = await api(`actions/runs/${runId}/jobs`);
-assert(
-  jobs.jobs.some((job) => job.name === "quality" && job.conclusion === "success"),
-  "required quality job did not pass",
-);
-const artifacts = await api(`actions/runs/${runId}/artifacts`);
-const matches = artifacts.artifacts.filter(
-  (artifact) => artifact.name === "quality-evidence" && !artifact.expired,
-);
-assert.equal(matches.length, 1, "qualified candidate evidence artifact missing or ambiguous");
-assert.equal(matches[0].workflow_run.head_sha, run.head_sha, "artifact candidate mismatch");
 const target = automatic ? "development" : "staging";
 await admitEnvironment(fixture, target);
 await appendFile(
   environment.GITHUB_OUTPUT,
-  `candidate=${run.head_sha}\nrun_id=${runId}\nartifact_id=${matches[0].id}\nartifact_digest=${matches[0].digest}\nenvironment=${target}\n`,
+  `candidate=${run.head_sha}\nrun_id=${runId}\nartifact_id=${artifact.id}\nartifact_digest=${artifact.digest}\nenvironment=${target}\n`,
 );

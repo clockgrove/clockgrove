@@ -202,3 +202,60 @@ test("without a test owner the deploy provisions the world alone", async () => {
     },
   );
 });
+
+const migratorUrl = (fixture: DatabaseFixture, port: number) => {
+  const url = new URL(`postgres://clockgrove_admin@127.0.0.1:${port}/${fixture.database}`);
+  if (fixture.environment.PGPASSWORD !== undefined) url.password = fixture.environment.PGPASSWORD;
+  url.searchParams.set("sslmode", "disable");
+  url.searchParams.set("options", "-c role=clockgrove_migrator");
+  return url.toString();
+};
+
+test("a redeploy that drops the test owner is refused while the test owner keeps its memberships", async () => {
+  await withDisposableDatabase(
+    async (
+      fixture: DatabaseFixture & {
+        withLoopbackTransport<T>(operation: (port: number) => Promise<T>): Promise<T>;
+      },
+    ) => {
+      await applyMigrations(fixture.tools, fixture.environment);
+      await fixture.withLoopbackTransport(async (port) => {
+        const url = migratorUrl(fixture, port);
+        expect(await provisionHostedWorld(pack, url, testOwner)).toBe("provisioned");
+        await expect(provisionHostedWorld(pack, url)).rejects.toThrow(
+          "the environment declares no test owner, but the test owner principal still holds memberships in this world",
+        );
+      });
+    },
+  );
+});
+
+test("a world born from other content under the same pack id and version is not reported present", async () => {
+  const { birth } = await localWorldBirth(await localWorldSource(pack));
+  await withDisposableDatabase(
+    async (
+      fixture: DatabaseFixture & {
+        withLoopbackTransport<T>(operation: (port: number) => Promise<T>): Promise<T>;
+      },
+    ) => {
+      await applyMigrations(fixture.tools, fixture.environment);
+      await fixture.withLoopbackTransport(async (port) => {
+        const url = migratorUrl(fixture, port);
+        expect(await provisionHostedWorld(pack, url)).toBe("provisioned");
+        // The stored case now records another artifact of the same id and version (written past the
+        // guard that keeps a case's identity immutable).
+        await psqlQuery(
+          fixture.tools,
+          fixture.environment,
+          `SET session_replication_role = replica;
+           UPDATE clockgrove_birth.provisioning_cases
+              SET content_hash = repeat('0', 64), request_hash = repeat('1', 64)
+            WHERE case_id = 'case-${birth.world.worldId}'`,
+        );
+        await expect(provisionHostedWorld(pack, url)).rejects.toThrow(
+          "was already used for a different request",
+        );
+      });
+    },
+  );
+});

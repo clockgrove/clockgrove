@@ -546,6 +546,19 @@ export function worldFailureReason(error) {
 // publication or the migrations; `mayChangeState`) with an open effect
 // decides it (a provision apply that a later attempt passed does not), else `failed` once the
 // workspace exists, else `held`.
+// The world's pack loads, builds, seeds and declares a space the deploy can provision: checked
+// before any account changes, so a pack the provisioning step would refuse never gets that far.
+export async function assertProvisionableWorld(directory) {
+  try {
+    await import("../../packages/simulator/cli/typescript-hooks.mjs");
+    const { worldScope } = await import("../../apps/runtime/local/hosted-fixture.ts");
+    await worldScope(directory);
+  } catch (error) {
+    throw new assert.AssertionError({
+      message: `world pack cannot be provisioned; ${worldFailureReason(error)}; other sensitive details withheld`,
+    });
+  }
+}
 export function failedDeploymentStatus(phases, started) {
   return outstandingPhases(phases).some((phase) => phase.status === "unknown")
     ? "unknown"
@@ -633,6 +646,7 @@ export async function runDeployment() {
         env.RUNTIME_SIGNING_SECRET.trim() === env.RUNTIME_SIGNING_SECRET,
       "invalid RUNTIME_SIGNING_SECRET",
     );
+    await assertProvisionableWorld(world.directory);
     const keyring = artifactKeyring(env.ARTIFACT_KEYRING);
     const issuerKeys = trustedIssuerKeys(
       config.authentication.trustedIssuers,

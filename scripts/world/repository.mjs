@@ -107,7 +107,9 @@ export function parseJsonFile(text, file) {
   }
 }
 
-export async function readWorld(directory) {
+// `commit`, when given, is the Clockgrove commit being deployed (a trusted admission step reads the
+// world from a checkout at another commit); by default it is this checkout's HEAD.
+export async function readWorld(directory, { commit: deployed } = {}) {
   const absolute = path.resolve(directory);
   const manifestFile = path.join(absolute, "manifest.json");
   const manifest = parseJsonFile(await readFile(manifestFile, "utf8"), manifestFile);
@@ -123,17 +125,22 @@ export async function readWorld(directory) {
     const relative = path.relative(root, absolute);
     if (relative.startsWith("..") || path.isAbsolute(relative))
       throw new Error(`${absolute}: no CLOCKGROVE_COMMIT pin`);
-    pin = head();
+    pin = deployed ?? head();
   }
   if (!commit.test(pin))
     throw new Error(
       `${absolute}: CLOCKGROVE_COMMIT must hold one 40-character lowercase hex commit`,
     );
-  const checkout = head();
-  if (pin !== checkout)
-    throw new Error(
-      `${manifest.id} pins Clockgrove ${pin} but the checkout is ${checkout}; check Clockgrove out at the pinned commit`,
-    );
+  if (deployed !== undefined) {
+    if (pin !== deployed)
+      throw new Error(`${manifest.id} pins Clockgrove ${pin} but the candidate is ${deployed}`);
+  } else {
+    const checkout = head();
+    if (pin !== checkout)
+      throw new Error(
+        `${manifest.id} pins Clockgrove ${pin} but the checkout is ${checkout}; check Clockgrove out at the pinned commit`,
+      );
+  }
   return {
     directory: absolute,
     id: manifest.id,

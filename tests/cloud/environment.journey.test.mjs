@@ -149,7 +149,8 @@ describe.runIf(!zeroResource(target))(`deployed ${target} runtime`, () => {
   const asOwner = async (lifetimeSeconds) => {
     const { issuer, keys } = ownerIssuer();
     const { token } = await mintTestOwnerToken(issuer, testOwner.subject, keys, lifetimeSeconds);
-    const world = { birth: await birth };
+    // The born world `advanceCommand` takes, apart from the repository `world` names.
+    const born = { birth: await birth };
     return {
       request: async (pathname, body) => {
         const response = await fetch(new URL(pathname, origin), {
@@ -161,7 +162,7 @@ describe.runIf(!zeroResource(target))(`deployed ${target} runtime`, () => {
         return { status: response.status, body: await response.json() };
       },
       scope: await worldScope(world.directory),
-      advance: (id, through) => advanceCommand(world, id, through, null),
+      advance: (id, through) => advanceCommand(born, id, through, null),
     };
   };
 

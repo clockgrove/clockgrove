@@ -246,8 +246,26 @@ export async function provisionHostedWorld(
   client.on("error", () => {});
   await client.connect();
   try {
+    // An environment that no longer declares a test owner leaves none behind: the deploy refuses
+    // while the test owner principal still holds a membership in this world.
+    if (testOwner === undefined) {
+      const lingering = await client.query(
+        `SELECT 1 FROM clockgrove.world_memberships
+          WHERE tenant_id = $1 AND world_id = $2 AND principal_id = $3 LIMIT 1`,
+        [scope.tenantId, scope.worldId, TEST_OWNER_PRINCIPAL],
+      );
+      if (lingering.rows.length > 0)
+        throw new WorldRefusal(
+          "the environment declares no test owner, but the test owner principal still holds memberships in this world; remove them or declare the test owner",
+        );
+    }
     const existing = await client.query(
       `SELECT EXISTS (SELECT 1 FROM clockgrove.worlds WHERE tenant_id = $1 AND world_id = $2)
+          -- The world was born from this very artifact: the same id and version with other
+          -- content goes on to provisioning, whose request hash refuses it.
+          AND EXISTS (SELECT 1 FROM clockgrove_birth.provisioning_cases
+                       WHERE tenant_id = $1 AND case_id = $8 AND status = 'ready'
+                         AND pack_id = $9 AND pack_version = $10 AND content_hash = $11)
           AND ($3::text IS NULL OR (
             EXISTS (SELECT 1 FROM clockgrove_management.identity_links
                      WHERE issuer = $3 AND subject = $4 AND principal_id = $5)
@@ -265,6 +283,10 @@ export async function provisionHostedWorld(
         TEST_OWNER_PRINCIPAL,
         scope.timelineId,
         spaces,
+        `case-${scope.worldId}`,
+        artifact.packId,
+        artifact.version,
+        artifact.contentHash,
       ],
     );
     if (existing.rows[0]?.present === true) return "present";

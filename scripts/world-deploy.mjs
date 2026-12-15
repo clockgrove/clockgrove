@@ -12,7 +12,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { runDeployment } from "./ci/deploy.mjs";
+import { assertProvisionableWorld, runDeployment } from "./ci/deploy.mjs";
 import { digest, fileInventory, root } from "./ci/evidence.mjs";
 import { withEnvironmentPlans } from "./infra-plan.mjs";
 import { readWorld, readWorldEnvironment } from "./world/repository.mjs";
@@ -51,6 +51,8 @@ async function buildDigest() {
 export async function planWorldDeploy({ world: directory, environment }) {
   const world = await readWorld(directory);
   const { config } = await readWorldEnvironment(world, environment);
+  // The deploy would refuse this pack before touching an account; the plan says so too.
+  await assertProvisionableWorld(world.directory);
   const build = await buildDigest();
   const plan = await withEnvironmentPlans("ci", (next) => next());
   return {
