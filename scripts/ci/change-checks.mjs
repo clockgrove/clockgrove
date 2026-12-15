@@ -27,11 +27,13 @@ import { canonicalCommands } from "./canonical-commands.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 // The commands the infrastructure checks run; every repository file they import counts as
-// infrastructure, so the list follows the import graph instead of drifting from it.
+// infrastructure, so the list follows the import graph instead of drifting from it. The cloud
+// tests run world:deploy as a process, not an import, so it is named here.
 export const infrastructureScripts = [
   "scripts/infra-validate.mjs",
   "scripts/infra-plan.mjs",
   "scripts/test-cloud.mjs",
+  "scripts/world-deploy.mjs",
 ];
 const infrastructurePaths =
   /^(?:infra|tests\/infra|tests\/cloud|worlds\/[^/]+\/deploy)\/|^\.github\/workflows\/(?:deploy|release)\.yml$|^scripts\/ci\/toolchain\.sh$/u;
