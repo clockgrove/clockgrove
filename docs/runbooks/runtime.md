@@ -1108,12 +1108,17 @@ three labelled cases built with the native scorer, one of which disagrees with u
 ## Remote MCP installation readiness
 
 [Hosted MCP and research](../protocols/mcp.md#remote-mcp-installation) require fixture staging,
-strict public fetch and validated deployment bindings. Only `https://mcp-staging.clockgrove.dev`
-is eligible. Local fixtures grant no production loopback access.
+strict public fetch and validated bindings. Only `https://mcp-staging.clockgrove.dev` is eligible.
+Local fixtures grant no production loopback access.
 
-- Local composition keeps one installation owner across requests and OAuth callbacks, with a
-  dedicated secret-provider connection and a separate versioned credential keyring. Never build the
-  PostgreSQL secret adapter per request or over a reconnecting pool.
+[Dispatch](development.md#hosted-qualification) `qualify:wave5:mcp:staging` and approve staging.
+The runner supplies `--out <dir>`. Pass the downloaded artifact root to
+`pnpm qualify:wave5 --hosted-evidence <dir>` on the same candidate. Without the receipt,
+`hosted MCP egress` stays pending. Local runs report `hosted only`.
+
+- Keep one local installation owner across requests and OAuth callbacks, with a dedicated
+  secret-provider connection and separate versioned credential keyring. Never create per-request
+  adapters or use reconnecting pools.
 - Provider-session takeover fences old references; reconnect credentials after owner loss.
 - Prerequisites: [database runbook](database.md#mcp-secret-provider-prerequisite).
 - Actors and decision models cannot connect credentials, install, review or grant
