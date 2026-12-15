@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import {
   extractGraphProposals,
+  INGESTION_STEP_RETRIES,
   type IngestionPorts,
   type IngestionWorkflowEnvelope,
   ingestionRequestId,
@@ -37,7 +38,9 @@ import { expect, it } from "vitest";
 import { applyMigrations, withDisposableDatabase } from "../../../scripts/database/lib.mjs";
 import {
   type InstalledGraphExtractionPolicy,
+  recordSourceGraphRefusal,
   runSourceGraphExtraction,
+  UnrecordedGraphProviderRefusal,
 } from "../src/graph-extraction.js";
 import { ingestionPort } from "../src/ingestion.js";
 import { unpdfExtractor } from "../src/ingestion-pdf.js";
@@ -256,11 +259,75 @@ it("ingests text, gates attributed claims, journals contradictions and replays w
         }).stream(call);
       },
     };
+    // The submitting principal, not the world's system authority, names each call (issue 270).
+    const safetyIdentifier = (attribution: { readonly principalId?: string }) =>
+      attribution.principalId === undefined ? undefined : `sid:${attribution.principalId}`;
     const gateway = createModelGateway({
       aliases: [policy.alias],
       adapters: { "vercel-ai-gateway": provider },
       budget: new InMemoryModelBudget(() => 100000),
       accounting: { record: () => undefined },
+      safetyIdentifier,
+    });
+    const refusals: unknown[] = [];
+    const refusing = createModelGateway({
+      aliases: [policy.alias],
+      adapters: {
+        "vercel-ai-gateway": {
+          stream(call: import("@clockgrove/model-gateway").RouteCall) {
+            refusals.push(call);
+            return new ScriptedModelProvider({
+              "fixture-graph": [
+                {
+                  kind: "reply",
+                  chunks: [],
+                  inputTokens: 1,
+                  outputTokens: 0,
+                  finishReason: "content-filter",
+                },
+              ],
+            }).stream(call);
+          },
+        },
+      },
+      budget: new InMemoryModelBudget(() => 100000),
+      accounting: { record: () => undefined },
+      safetyIdentifier,
+    });
+    // Extraction answers, then the provider refuses the contradiction assessment (issue 270).
+    const contradictionCalls: unknown[] = [];
+    const extractionCalls: unknown[] = [];
+    const refusingContradictions = createModelGateway({
+      aliases: [policy.alias],
+      adapters: {
+        "vercel-ai-gateway": {
+          stream(call: import("@clockgrove/model-gateway").RouteCall) {
+            const extraction = call.system.startsWith("Extract attributed");
+            (extraction ? extractionCalls : contradictionCalls).push(call);
+            return new ScriptedModelProvider({
+              "fixture-graph": [
+                extraction
+                  ? {
+                      kind: "reply",
+                      chunks: [JSON.stringify(outputs)],
+                      inputTokens: 10,
+                      outputTokens: 10,
+                    }
+                  : {
+                      kind: "reply",
+                      chunks: [],
+                      inputTokens: 1,
+                      outputTokens: 0,
+                      finishReason: "content-filter",
+                    },
+              ],
+            }).stream(call);
+          },
+        },
+      },
+      budget: new InMemoryModelBudget(() => 100000),
+      accounting: { record: () => undefined },
+      safetyIdentifier,
     });
     let enabled = false;
     const disabled = createModelGateway({
@@ -309,11 +376,118 @@ it("ingests text, gates attributed claims, journals contradictions and replays w
       }
       expect((await store.read(auth, envelope))?.state).toBe("available");
       expect(await sql("SELECT count(*) FROM clockgrove.graph_proposals")).toBe("0");
+      // A provider refusing the extraction opens a `provider_block` case against the submitting
+      // principal and the source, records nothing and asks no other route (issue 270).
+      await runSourceGraphExtraction(
+        client,
+        (await store.read(auth, envelope))!,
+        [{ text }],
+        undefined,
+        refusing,
+      );
+      expect(refusals).toHaveLength(1);
+      // The refusal is durable: a restarted Workflow resuming the request asks no provider again.
+      await runSourceGraphExtraction(
+        client,
+        (await store.read(auth, envelope))!,
+        [{ text }],
+        undefined,
+        refusing,
+      );
+      expect(refusals).toHaveLength(1);
+      expect(await sql("SELECT count(*) FROM clockgrove.graph_provider_refusals")).toBe("1");
+      expect(await sql("SELECT count(*) FROM clockgrove.graph_proposals")).toBe("0");
+      expect(
+        await sql(
+          "SELECT string_agg(kind||' '||principal_id||' '||request_id||' '||(session_id IS NULL)::text||' '||evidence::text,',') FROM clockgrove.moderation_cases",
+        ),
+      ).toBe(
+        `provider_block ${auth.principalId} ${requestId} true {"categories": [], "confidenceBp": null, "probingCount": null, "policyVersion": "${policy.alias.policyVersion}"}`,
+      );
+      // The refusal's marker and case commit together. When the case cannot be written, neither
+      // stands and the model step ends with the unrecorded refusal; the Workflow's own recording
+      // step then writes both, and the provider is never asked again (issue 270).
+      await sql("DELETE FROM clockgrove.moderation_cases");
+      await sql("DELETE FROM clockgrove.graph_provider_refusals");
+      const failingCases = new Proxy(client, {
+        get(target, property, receiver) {
+          if (property !== "query") return Reflect.get(target, property, receiver);
+          return (text: string, values?: unknown[]) =>
+            text.includes("open_ingestion_provider_block_case")
+              ? Promise.reject(new Error("case write failed"))
+              : target.query(text, values);
+        },
+      });
+      const unrecorded = await runSourceGraphExtraction(
+        failingCases,
+        (await store.read(auth, envelope))!,
+        [{ text }],
+        undefined,
+        refusing,
+      ).catch((error: unknown) => error);
+      expect(unrecorded).toBeInstanceOf(UnrecordedGraphProviderRefusal);
+      expect(refusals).toHaveLength(2);
+      expect(await sql("SELECT count(*) FROM clockgrove.graph_provider_refusals")).toBe("0");
+      expect(await sql("SELECT count(*) FROM clockgrove.moderation_cases")).toBe("0");
+      await recordSourceGraphRefusal(
+        client,
+        (await store.read(auth, envelope))!,
+        (unrecorded as UnrecordedGraphProviderRefusal).policyVersion,
+      );
+      await runSourceGraphExtraction(
+        client,
+        (await store.read(auth, envelope))!,
+        [{ text }],
+        undefined,
+        refusing,
+      );
+      expect(refusals).toHaveLength(2);
+      expect(await sql("SELECT count(*) FROM clockgrove.graph_provider_refusals")).toBe("1");
+      expect(
+        await sql("SELECT string_agg(kind||' '||request_id,',') FROM clockgrove.moderation_cases"),
+      ).toBe(`provider_block ${requestId}`);
+      // A refused contradiction assessment is terminal: the extraction step ends without error, so
+      // the Workflow step's retries never ask the provider again, and the source keeps one case.
+      // The same source stands in for a fresh one: its refusal and case are cleared.
+      await sql("DELETE FROM clockgrove.moderation_cases");
+      await sql("DELETE FROM clockgrove.graph_provider_refusals");
+      for (let attempt = 0; attempt <= INGESTION_STEP_RETRIES; attempt += 1) {
+        try {
+          await runSourceGraphExtraction(
+            client,
+            (await store.read(auth, envelope))!,
+            [{ text }],
+            undefined,
+            refusingContradictions,
+          );
+          break;
+        } catch {
+          // A thrown step is retried by Workflows, up to the ingestion step's retry limit.
+        }
+      }
+      // A restarted Workflow resuming the refused request makes no further model request either.
+      await runSourceGraphExtraction(
+        client,
+        (await store.read(auth, envelope))!,
+        [{ text }],
+        undefined,
+        refusingContradictions,
+      );
+      expect(extractionCalls).toHaveLength(1);
+      expect(contradictionCalls).toHaveLength(1);
+      expect(await sql("SELECT count(*) FROM clockgrove.graph_proposals")).toBe("0");
+      expect(
+        await sql(
+          "SELECT string_agg(kind||' '||principal_id||' '||request_id,',') FROM clockgrove.moderation_cases",
+        ),
+      ).toBe(`provider_block ${auth.principalId} ${requestId}`);
       expect(
         await sql(
           `SELECT content FROM clockgrove.ingestion_chunks WHERE request_id='${requestId}'`,
         ),
       ).toBe(text);
+      // The answering journey below reuses the same source, so its refusal is cleared first.
+      await sql("DELETE FROM clockgrove.graph_provider_refusals");
       enabled = true;
       const repeat = ingestionPort({
         withStore: async (operation) => operation(store),
@@ -355,6 +529,10 @@ it("ingests text, gates attributed claims, journals contradictions and replays w
       expect(compared.filter((id) => id.startsWith("zz-graph-size-"))).toHaveLength(513);
       expect(new Set(compared).size).toBe(compared.length);
       expect(provider.calls.length).toBeGreaterThan(3);
+      for (const call of [...provider.calls, ...refusals])
+        expect((call as { safetyIdentifier?: string }).safetyIdentifier).toBe(
+          `sid:${auth.principalId}`,
+        );
       expect(await sql("SELECT count(*) FROM clockgrove.graph_proposals")).toBe("3");
       expect(await sql("SELECT statement FROM clockgrove.graph_claims")).toBe(
         "The snack dish is in the attic.",

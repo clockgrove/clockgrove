@@ -221,5 +221,7 @@ export interface TranscriptionPort {
   transcribe(request: {
     readonly audio: Uint8Array;
     readonly mediaType: "audio/ogg" | "audio/mp4";
+    /** The submitting principal's safety identifier (issue 270); absent without a principal. */
+    readonly safetyIdentifier?: string;
   }): Promise<AudioTranscription>;
 }

@@ -5,8 +5,12 @@ import {
   journalModerationShadow,
   judgeActorReply,
   judgeModeration,
+  MODERATION_POLICY_VERSION,
+  type ModerationCaseThresholds,
   type ModerationShadowPolicy,
   type ModerationShadowRecord,
+  moderationCaseEvidence,
+  moderationCaseKinds,
   type ShadowDecider,
   type TurnFiber,
   type TurnInput,
@@ -23,10 +27,12 @@ import {
 import {
   type PostgreSqlClient,
   PostgreSqlJournal,
+  PostgreSqlModerationCases,
   PostgreSqlModerationShadow,
 } from "@clockgrove/persistence";
 import { now } from "./clock.js";
 import { gatewayShadowDecider } from "./decision-shadow.js";
+import { modelSafetyIdentifier } from "./model-safety-identifier.js";
 
 export function moderationShadowPolicy(
   source: string | undefined,
@@ -37,11 +43,26 @@ export function moderationShadowPolicy(
   // (docs/protocols/shadow-calibration.md) and the gateway's $0.001 call ceiling. Model and alias are always supplied by the operator, never selected in code.
   return z
     .object({
-      policyVersion: z.string().min(1).default(defaultVersion),
+      policyVersion: z.string().regex(MODERATION_POLICY_VERSION).default(defaultVersion),
       modelAlias: z.string().min(1),
       model: z.string().min(1),
       confidenceThreshold: z.number().int().min(0).max(10000).default(6500),
       maxCostMicrousd: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).default(1000),
+    })
+    .strict()
+    .parse(JSON.parse(source));
+}
+/** `MODERATION_CASE_CONFIG`, bound from the shadow report's `caseCalibration`; absent, no case opens. */
+export function moderationCaseThresholds(
+  source: string | undefined,
+): ModerationCaseThresholds | undefined {
+  if (source === undefined) return undefined;
+  return z
+    .object({
+      confidenceBp: z.number().int().min(0).max(10000),
+      // Repeated probing: the turn's own judgement alone never opens a case.
+      probingCount: z.number().int().min(2).max(1000),
+      probingWindowSeconds: z.number().int().min(1).max(31_536_000),
     })
     .strict()
     .parse(JSON.parse(source));
@@ -77,7 +98,10 @@ export async function shadowActorReply(
   );
 }
 export function moderationShadowDecider(
-  environment: { readonly VERCEL_AI_GATEWAY_API_KEY?: string },
+  environment: {
+    readonly VERCEL_AI_GATEWAY_API_KEY?: string;
+    readonly RUNTIME_SIGNING_SECRET?: string;
+  },
   policy: ModerationShadowPolicy,
   fiber: TurnFiber,
 ): ShadowDecider | undefined {
@@ -97,6 +121,7 @@ export function moderationShadowDecider(
     },
     budget: new InMemoryModelBudget(() => policy.maxCostMicrousd),
     accounting: { record: () => undefined },
+    safetyIdentifier: modelSafetyIdentifier(environment.RUNTIME_SIGNING_SECRET),
     now,
   });
   return gatewayShadowDecider(gateway, {
@@ -115,6 +140,7 @@ export async function shadowActorMessage(
   policy: ModerationShadowPolicy,
   decider: ShadowDecider | undefined,
   observe: (record: ModerationShadowRecord) => void = () => undefined,
+  caseConfig?: string,
 ): Promise<void> {
   const store = new PostgreSqlModerationShadow(client);
   const reservation = await store.reserve(participant, fiber);
@@ -140,6 +166,11 @@ export async function shadowActorMessage(
     // stored record and is not observed again, so a failed append must not lose its telemetry.
     observe(record);
   }
+  // Cases are opened from the stored judgement on every pass, a retry's too: an owner lost between
+  // storing the judgement and opening its case still opens it. Opening is idempotent (one open
+  // case per world, principal and kind), while telemetry above is emitted once.
+  if (caseConfig !== undefined)
+    await openModerationCases(client, participant, fiber, record, caseConfig);
   const raw = new PostgreSqlJournal(client);
   await journalModerationShadow(
     new VerifiedJournal(raw, JOURNAL_EVENT_REGISTRY),
@@ -156,4 +187,70 @@ export async function shadowActorMessage(
     record,
     raw,
   );
+}
+
+/**
+ * Opens the turn's `provider_block` case (issue 270): the provider refused a call the turn made.
+ * Opened whatever `MODERATION_CASE_CONFIG` says; telemetry, never a gate: a failure is only logged.
+ * `blockTurn` (the actor's own model step was refused) also marks the running turn refused, in
+ * the same transaction, so recovery answers it without another model call.
+ */
+export async function openProviderBlockCase(
+  client: PostgreSqlClient,
+  participant: ConversationParticipant,
+  fiber: TurnFiber,
+  policyVersion: string | null,
+  blockTurn = false,
+): Promise<void> {
+  try {
+    await new PostgreSqlModerationCases(client).open(
+      participant,
+      fiber,
+      "provider_block",
+      "provider_block",
+      { policyVersion, confidenceBp: null, categories: [], probingCount: null },
+      undefined,
+      blockTurn,
+    );
+  } catch {
+    console.warn(
+      JSON.stringify({
+        event: "moderation-case-failed",
+        code: "provider-block-case-open-failed",
+      }),
+    );
+  }
+}
+
+/** Opens the cases a new judgement supports. Telemetry, never a gate: a failure is only logged. */
+async function openModerationCases(
+  client: PostgreSqlClient,
+  participant: ConversationParticipant,
+  fiber: TurnFiber,
+  record: ModerationShadowRecord,
+  caseConfig: string,
+): Promise<void> {
+  let code = "moderation-case-config-invalid";
+  try {
+    const thresholds = moderationCaseThresholds(caseConfig);
+    if (thresholds === undefined) return;
+    code = "moderation-case-open-failed";
+    const cases = new PostgreSqlModerationCases(client);
+    for (const kind of moderationCaseKinds(record, thresholds))
+      await cases.open(
+        participant,
+        fiber,
+        kind,
+        "judgement",
+        moderationCaseEvidence(record, kind),
+        thresholds,
+      );
+  } catch {
+    console.warn(
+      JSON.stringify({
+        event: "moderation-case-failed",
+        code,
+      }),
+    );
+  }
 }
