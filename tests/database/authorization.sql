@@ -2824,7 +2824,7 @@ BEGIN
       RAISE EXCEPTION 'a context without the operator role sanctions world-a';
     END IF;
     -- A principal without a sanction is never refused a turn.
-    IF clockgrove.principal_turn_sanction('tenant-a','world-a','session-a','message-a') IS NOT NULL THEN
+    IF clockgrove.principal_turn_sanction('tenant-a','world-a','session-a','message-a',true) IS NOT NULL THEN
       RAISE EXCEPTION 'an unsanctioned principal was refused a turn';
     END IF;
     FOREACH call IN ARRAY ARRAY[

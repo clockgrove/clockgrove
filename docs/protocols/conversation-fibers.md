@@ -155,12 +155,12 @@ cross-session concurrency; cancel; recovery after lost local storage; the capabi
 
 ## Sanctions
 
-A new turn first asks `principal_turn_sanction` for its principal's own status in the world (issue
-270) before the mute check, then again under the principal's sanction lock where its fiber is
-inserted; a turn already accepted keeps running. It answers `403 principal_suspended`; `409
-principal_warned` once after a warning, stamping it delivered; `429 principal_rate_limited` at 10
-turns in the last hour while rate limited or warned. A proactive wake (its activation pending or completed, not
-deferred, no-op or an `activation:` ID alone) never delivers the warning; suspended, it settles.
+A new turn asks `principal_turn_sanction` for its principal's status (issue 270) before the mute
+check, then under the principal's sanction lock where its fiber is inserted. It answers `403
+principal_suspended`; `409 principal_warned` on the first turn after a warning, stamped delivered,
+and on that turn's retries; `429 principal_rate_limited` at 10 turns an hour while rate limited or
+warned. A wake (its activation pending or completed with a turn, never deferred, no-op, refused or
+an `activation:` ID alone), a preview fixture and an effect retry never deliver the warning.
 
 Only the world's owner (a member in force admitting `operator_evidence`; a
 `runtime:moderation-review` holder only reviews) applies a sanction on an open case's principal
@@ -171,7 +171,7 @@ Any refusal is `CG063`. The ladder: an `injection_probing` case steps `rate_limi
 `suspended`, one rung at a time, suspending only after the warning was delivered.
 `real_world_threat`, `illegal_content` (a `provider_block` case) and `child_sexual_exploitation`
 only suspend, after a reviewer decrypted the flagged exchange (audited `reviewed`). The last sets
-the case's `legal_report_at` for the operator's legal report, even on a suspended principal. Self-harm cases admit none. Proved in
+the case's `legal_report_at` for the operator's legal report, even on a suspended principal, once per case. Self-harm cases admit none. Proved in
 `apps/runtime/test/decision-evidence/moderation-sanctions.postgres.test.ts`.
 
 ## Known gaps

@@ -1077,6 +1077,9 @@ export function composeResearch(configuration: ResearchConfiguration) {
         undefined,
         undefined,
         now,
+        // Its refusal reaches the operator as `effect_control_refused`: it never delivers a
+        // principal's warning (issue 270).
+        false,
       );
       const session = await store.open(participant, {
         scope,

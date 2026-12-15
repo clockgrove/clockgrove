@@ -2277,8 +2277,11 @@ CREATE TABLE clockgrove.principal_sanctions (
     status text NOT NULL,
     entry_id text NOT NULL,
     changed_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
-    -- The warned principal's first turn after the warning is refused once, then this is set.
+    -- The warned principal's first turn after the warning is refused, then this is set with that
+    -- turn's session and message, which stay refused as warned on every retry or duplicate.
     warning_delivered_at timestamp with time zone,
+    warning_session_id text,
+    warning_message_id text,
     CONSTRAINT principal_sanctions_pkey PRIMARY KEY (tenant_id, world_id, principal_id),
     CONSTRAINT principal_sanctions_status_check CHECK ((status = ANY (ARRAY['rate_limited'::text, 'warned'::text, 'suspended'::text]))),
     CONSTRAINT principal_sanctions_entry_fkey FOREIGN KEY (tenant_id, entry_id) REFERENCES clockgrove.principal_sanction_journal(tenant_id, entry_id)
@@ -2303,8 +2306,9 @@ CREATE INDEX conversation_turn_fibers_principal_created ON clockgrove.conversati
 -- suspension, and suspension only once the warning was delivered); a real-world threat, illegal
 -- content (a provider block) or child sexual exploitation only suspends, and only after a reviewer
 -- confirmed reading the case's flagged exchange (`reviewed`). Child sexual exploitation marks the
--- case for the operator's legal report, and is journaled even while the principal is suspended. Self-harm cases admit no sanction; abuse aimed at
--- actors never opens a case. The case's state is left as it is.
+-- case for the operator's legal report, and is journaled even while the principal is suspended,
+-- once per case: a case already marked suspends no suspended principal again. Self-harm cases
+-- admit no sanction; abuse aimed at actors never opens a case. The case's state is left as it is.
 CREATE FUNCTION clockgrove.apply_principal_sanction(t text, c text, new_status text, reason text, statement text) RETURNS text
     LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'clockgrove'
@@ -2327,7 +2331,8 @@ BEGIN
         AND ($3<>'suspended' OR delivered IS NOT NULL)
       WHEN $4 IN ('real_world_threat','illegal_content','child_sexual_exploitation') THEN
         k.kind=(CASE $4 WHEN 'illegal_content' THEN 'provider_block' ELSE $4 END)
-        AND $3='suspended' AND (was<>'suspended' OR $4='child_sexual_exploitation')
+        AND $3='suspended'
+        AND (was<>'suspended' OR ($4='child_sexual_exploitation' AND k.legal_report_at IS NULL))
         AND EXISTS (SELECT 1 FROM clockgrove.moderation_case_audit a
           WHERE a.tenant_id=t AND a.case_id=c AND a.action='reviewed')
       ELSE false END) IS NOT TRUE
@@ -2342,7 +2347,7 @@ BEGIN
     VALUES (t, k.world_id, k.principal_id, $3, e, statement_timestamp())
     ON CONFLICT (tenant_id, world_id, principal_id) DO UPDATE
       SET status=EXCLUDED.status, entry_id=EXCLUDED.entry_id, changed_at=EXCLUDED.changed_at,
-          warning_delivered_at=NULL;
+          warning_delivered_at=NULL, warning_session_id=NULL, warning_message_id=NULL;
   IF $4='child_sexual_exploitation' THEN
     UPDATE clockgrove.moderation_cases SET legal_report_at=statement_timestamp()
      WHERE tenant_id=t AND case_id=c AND legal_report_at IS NULL;
@@ -2398,14 +2403,17 @@ END $$;
 REVOKE ALL ON FUNCTION clockgrove.shred_principal_sanction_statements(text,text,text) FROM PUBLIC;
 
 -- The caller's own sanction at the start of new turn m of session s in world w: 'suspended';
--- 'warned' once, stamping the warning delivered; 'rate_limited' while rate limited or warned at 10
--- turns in the last hour; else null. Only the caller's own status is ever answered. It holds the
--- principal's sanction lock to the end of the caller's transaction, so a turn inserted in that
--- transaction is serialized with every other turn start and sanction of the principal in the world.
--- A turn the person never sees (a proactive wake, proved by its recorded activation that started
--- this turn: pending or completed, never deferred, no-op or closed by the actor's death, and never
--- by the message ID alone) delivers no warning: an undelivered warning then only rate limits.
-CREATE FUNCTION clockgrove.principal_turn_sanction(t text, w text, s_id text, m text) RETURNS text
+-- 'warned' on the first turn after a warning, stamping it delivered on that turn, and again on
+-- every retry or duplicate of that same turn, which so never starts; 'rate_limited' while rate
+-- limited or warned at 10 turns in the last hour; else null. Only the caller's own status is ever
+-- answered. It holds the principal's sanction lock to the end of the caller's transaction, so a
+-- turn inserted in that transaction is serialized with every other turn start and sanction of the
+-- principal in the world. A turn whose caller cannot convey the warning to the person (conveys
+-- false: a paired preview fixture, an operator's effect retry) or that the person never sees (a
+-- proactive wake, proved by its recorded activation: pending, or completed with a turn, never
+-- deferred, no-op, settled by a refusal that started none, or the message ID alone) delivers no
+-- warning: an undelivered warning then only rate limits.
+CREATE FUNCTION clockgrove.principal_turn_sanction(t text, w text, s_id text, m text, conveys boolean) RETURNS text
     LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'clockgrove'
     AS $$
@@ -2417,12 +2425,15 @@ BEGIN
    WHERE ps.tenant_id=t AND ps.world_id=w AND ps.principal_id=caller FOR UPDATE;
   IF NOT FOUND THEN RETURN NULL; END IF;
   IF s.status='suspended' THEN RETURN 'suspended'; END IF;
-  IF s.status='warned' AND s.warning_delivered_at IS NULL AND NOT EXISTS (
+  IF s.status='warned' AND s.warning_delivered_at IS NOT NULL
+    AND s.warning_session_id=s_id AND s.warning_message_id=m THEN RETURN 'warned'; END IF;
+  IF s.status='warned' AND s.warning_delivered_at IS NULL AND conveys IS TRUE AND NOT EXISTS (
       SELECT 1 FROM clockgrove.actor_activations a
        WHERE a.tenant_id=t AND a.world_id=w AND a.session_id=s_id AND a.message_id=m
          AND a.principal_id=caller
-         AND (a.status='pending' OR (a.status='completed' AND a.outcome<>'actor_dead'))) THEN
-    UPDATE clockgrove.principal_sanctions ps SET warning_delivered_at=statement_timestamp()
+         AND (a.status='pending' OR (a.status='completed' AND a.outcome='completed'))) THEN
+    UPDATE clockgrove.principal_sanctions ps
+       SET warning_delivered_at=statement_timestamp(), warning_session_id=s_id, warning_message_id=m
      WHERE ps.tenant_id=t AND ps.world_id=w AND ps.principal_id=caller;
     RETURN 'warned';
   END IF;
@@ -2433,5 +2444,5 @@ BEGIN
   RETURN NULL;
 END $$;
 
-REVOKE ALL ON FUNCTION clockgrove.principal_turn_sanction(text,text,text,text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION clockgrove.principal_turn_sanction(text,text,text,text) TO clockgrove_runtime;
+REVOKE ALL ON FUNCTION clockgrove.principal_turn_sanction(text,text,text,text,boolean) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.principal_turn_sanction(text,text,text,text,boolean) TO clockgrove_runtime;

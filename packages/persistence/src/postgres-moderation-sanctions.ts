@@ -15,22 +15,25 @@ function refusal(error: unknown): never {
 
 /**
  * The caller's own sanction as its new turn `messageId` of `sessionId` starts in the scope's world,
- * in the caller's open transaction: `suspended`, `warned` (once; the call stamps the warning
- * delivered, so the transaction must commit), `rate_limited` at the hour's turn limit, or null. It
- * holds the principal's sanction lock until that transaction ends, so a turn inserted in it is
- * serialized with the principal's other turn starts and sanctions in the world. A proactive wake,
- * known by its recorded activation and never by its message ID alone, delivers no warning: an
- * undelivered warning then only rate limits and stays undelivered.
+ * in the caller's open transaction: `suspended`, `warned` (on the first turn after the warning,
+ * which the call stamps delivered on that turn, so the transaction must commit; then again on every
+ * retry or duplicate of that same turn), `rate_limited` at the hour's turn limit, or null. It holds
+ * the principal's sanction lock until that transaction ends, so a turn inserted in it is serialized
+ * with the principal's other turn starts and sanctions in the world. A turn whose caller cannot
+ * convey the warning (`conveys` false) or a proactive wake, known by its recorded activation and
+ * never by its message ID alone, delivers no warning: an undelivered warning then only rate limits
+ * and stays undelivered.
  */
 export async function principalTurnSanction(
   client: PostgreSqlClient,
   scope: { readonly tenantId: string; readonly worldId: string },
   sessionId: string,
   messageId: string,
+  conveys: boolean,
 ): Promise<ModerationSanctionStatus | null> {
   const result = await client.query(
-    "SELECT clockgrove.principal_turn_sanction($1,$2,$3,$4) AS status",
-    [scope.tenantId, scope.worldId, sessionId, messageId],
+    "SELECT clockgrove.principal_turn_sanction($1,$2,$3,$4,$5) AS status",
+    [scope.tenantId, scope.worldId, sessionId, messageId, conveys],
   );
   return (result.rows[0] as { status: ModerationSanctionStatus | null }).status;
 }

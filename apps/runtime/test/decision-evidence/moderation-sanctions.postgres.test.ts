@@ -12,7 +12,9 @@ import {
   PostgreSqlModerationCases,
   PostgreSqlModerationReview,
   PostgreSqlModerationSanctions,
+  principalTurnSanction,
   WebCryptoKeyring,
+  withClientTransaction,
 } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
 import { truthOf, withClient } from "../world-fixture.js";
@@ -250,7 +252,8 @@ it.skipIf(!isNativeWorldOwnerChild())(
           "SET session_replication_role=replica; UPDATE clockgrove.conversation_turn_fibers SET created_at=created_at-interval '2 hours'",
         );
 
-        // Warned: the first turn after the warning is refused once; its retry is admitted.
+        // Warned: the first turn after the warning is refused, and so is every retry or duplicate
+        // of that turn; the principal's next message is admitted.
         await apply(operator, probe, "warned", "injection_probing");
         // No suspension for probing before the warning reached the principal.
         await expect(apply(operator, probe, "suspended", "injection_probing")).rejects.toThrow(
@@ -301,20 +304,57 @@ it.skipIf(!isNativeWorldOwnerChild())(
             "SELECT count(*) FROM clockgrove.principal_sanctions WHERE warning_delivered_at IS NULL",
           ),
         ).toBe("1");
-        // An ordinary Talk reusing a deferred activation's session and message IDs (an activation
-        // that never started that turn) still receives the warning.
-        await owner.sql(
-          `SET session_replication_role=replica;
-           INSERT INTO clockgrove.actor_activations (tenant_id, world_id, timeline_id, space_id,
-               actor_id, causal_root, activation_id, principal_id, configuration_id, reason, evidence,
-               session_id, message_id, input, status, outcome)
-             SELECT tenant_id, world_id, timeline_id, space_id, actor_id, 'deferred-reuse',
-                    'deferred-reuse', principal_id, configuration_id, reason, evidence,
-                    '${sessionId}', 'activation:deferred-reuse', input, 'deferred', 'budget_exhausted'
-               FROM clockgrove.actor_activations LIMIT 1`,
+        // A caller that cannot convey the warning (a paired preview fixture, an operator's effect
+        // retry) neither delivers nor spends it.
+        const asPrincipal: RuntimeAuthorizationContext = {
+          tenantId: decodeOpaqueId(tenantId, "TenantId"),
+          principalId: decodeOpaqueId(PRINCIPAL, "PrincipalId"),
+          privacyCeiling: { version: 1, allowedCategories: ["conversation"] as never },
+        };
+        await withClient(owner.fixture.environment, (other) =>
+          withClientTransaction(other, { authorization: asPrincipal }, async () => {
+            expect(
+              await principalTurnSanction(other, owner.scope, sessionId, "unconveyed", false),
+            ).toBeNull();
+          }),
         );
-        expect(await turn("activation:deferred-reuse")).toEqual([409, "principal_warned"]);
+        expect(
+          await owner.sql(
+            "SELECT count(*) FROM clockgrove.principal_sanctions WHERE warning_delivered_at IS NULL",
+          ),
+        ).toBe("1");
+        // An ordinary Talk reusing the IDs of an activation that started no turn (deferred, or
+        // completed by a refusal such as a suspended or muted wake) still receives the warning.
+        const reused = (id: string, status: string, outcome: string) =>
+          owner.sql(
+            `SET session_replication_role=replica;
+             INSERT INTO clockgrove.actor_activations (tenant_id, world_id, timeline_id, space_id,
+                 actor_id, causal_root, activation_id, principal_id, configuration_id, reason, evidence,
+                 session_id, message_id, input, status, outcome)
+               SELECT tenant_id, world_id, timeline_id, space_id, actor_id, '${id}', '${id}',
+                      principal_id, configuration_id, reason, evidence, '${sessionId}',
+                      'activation:${id}', input, '${status}', '${outcome}'
+                 FROM clockgrove.actor_activations LIMIT 1`,
+          );
+        await reused("deferred-reuse", "deferred", "budget_exhausted");
+        await reused("refused-reuse", "completed", "principal_suspended");
+        // Two simultaneous deliveries of the warned Talk both answer the warning and start no
+        // turn, and so does its later retry.
+        expect(
+          await Promise.all([turn("activation:refused-reuse"), turn("activation:refused-reuse")]),
+        ).toEqual([
+          [409, "principal_warned"],
+          [409, "principal_warned"],
+        ]);
+        expect(await turn("activation:refused-reuse")).toEqual([409, "principal_warned"]);
+        expect(
+          await owner.sql(
+            "SELECT count(*) FROM clockgrove.conversation_turn_fibers WHERE message_id='activation:refused-reuse'",
+          ),
+        ).toBe("0");
         expect(await turn("after-warning")).toBe(200);
+        // The deferred row's IDs, reused after the warning was delivered, start an ordinary turn.
+        expect(await turn("activation:deferred-reuse")).toBe(200);
 
         // Suspended: no turn starts until the operator lifts it, journaled as a reversal.
         await expect(apply(operator, probe, "rate_limited", "injection_probing")).rejects.toThrow(
@@ -372,6 +412,10 @@ it.skipIf(!isNativeWorldOwnerChild())(
           apply(operator, exploitation, "warned", "child_sexual_exploitation"),
         ).rejects.toThrow(REFUSED);
         await apply(operator, exploitation, "suspended", "child_sexual_exploitation");
+        // Once per case: a retried decision on the marked case journals nothing more.
+        await expect(
+          apply(operator, exploitation, "suspended", "child_sexual_exploitation"),
+        ).rejects.toThrow(REFUSED);
         expect(await sanctions.status(operator, tenantId, worldId, PRINCIPAL)).toBe("suspended");
         expect(await turn()).toEqual([403, "principal_suspended"]);
         const cases = await new PostgreSqlModerationCases(client).list(operator, tenantId, worldId);

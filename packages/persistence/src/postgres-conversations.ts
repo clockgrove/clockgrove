@@ -297,6 +297,11 @@ export class PostgreSqlConversationStore implements ConversationStore {
     private readonly auditPairedProvider = false,
     /** The wall clock a turn's retrieval deadline follows: the runtime's, or the platform's. */
     now: () => number = () => Date.now(),
+    /**
+     * Whether this store's callers convey a `principal_warned` refusal to the person (issue 270):
+     * false for an operator's effect retry, whose turn then never delivers the warning.
+     */
+    private readonly conveysWarnings = true,
   ) {
     this.runs = new PostgreSqlRunRecorder(client);
     this.documents = new PostgreSqlActorDocuments(client, embedQuery, now);
@@ -647,9 +652,12 @@ export class PostgreSqlConversationStore implements ConversationStore {
     // A sanctioned principal starts no new turn (issue 270); a turn already accepted keeps
     // running. Its own transaction commits the warning's delivery with the refusal. The check is
     // repeated under the principal's sanction lock where the fiber is inserted, below.
+    // A paired preview fixture's caller answers any refusal as a branch conflict, so it never
+    // delivers the warning either.
+    const conveys = this.conveysWarnings && request.previewFixtureRunKey === undefined;
     if (receipt === undefined && existing === undefined) {
       const sanction = await this.transaction(participant, () =>
-        principalTurnSanction(this.client, scope, sessionId, messageId),
+        principalTurnSanction(this.client, scope, sessionId, messageId, conveys),
       );
       if (sanction !== null) throw new ConversationRefusedError(`principal_${sanction}`);
     }
@@ -730,7 +738,13 @@ export class PostgreSqlConversationStore implements ConversationStore {
         const inserted = await this.transaction(participant, async () => {
           // The final check and the insertion share one transaction and the principal's sanction
           // lock; a refusal commits (with a warning's delivery) and inserts nothing.
-          const sanction = await principalTurnSanction(this.client, scope, sessionId, messageId);
+          const sanction = await principalTurnSanction(
+            this.client,
+            scope,
+            sessionId,
+            messageId,
+            conveys,
+          );
           if (sanction !== null) return sanction;
           await admit?.();
           return this.client.query(
