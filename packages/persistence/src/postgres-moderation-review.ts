@@ -1,12 +1,15 @@
 import {
   type ArtifactStore,
+  type KeyEncryptionKeys,
   type ModerationEvalLabel,
   type ModerationExchangeMessage,
   type ModerationReviewAuditEntry,
   ModerationReviewRefusedError,
   type RuntimeAuthorizationContext,
+  type WebCryptoKey,
 } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
+import { generateDataKey, openArtifact, sealArtifact } from "./artifact-crypto.js";
 import {
   joinsWorldCommandGroup,
   type PostgreSqlClient,
@@ -14,6 +17,37 @@ import {
 } from "./postgres-transaction.js";
 
 const decoder = new TextDecoder();
+const encoder = new TextEncoder();
+
+/** Length-prefixed UTF-8 fields, as artifact-crypto binds its AADs. */
+function aad(fields: readonly string[]): Uint8Array {
+  const encoded = fields.map((field) => encoder.encode(field));
+  const out = new Uint8Array(encoded.reduce((total, bytes) => total + 4 + bytes.length, 0));
+  const view = new DataView(out.buffer);
+  let offset = 0;
+  for (const bytes of encoded) {
+    view.setUint32(offset, bytes.length);
+    out.set(bytes, offset + 4);
+    offset += 4 + bytes.length;
+  }
+  return out;
+}
+
+/** Binds a case's wrapped data key to its tenant, world, case and KEK. */
+const caseKeyAad = (tenantId: string, worldId: string, caseId: string, kekId: string) =>
+  aad(["clockgrove.moderation-case-key.v1", tenantId, worldId, caseId, kekId]);
+
+/** Binds a sealed message to its case and position: moved to any other, it fails to open. */
+const evidenceAad = (tenantId: string, caseId: string, row: Record<string, unknown>) =>
+  aad([
+    "clockgrove.moderation-case-evidence.v1",
+    tenantId,
+    caseId,
+    String(row.sequence),
+    String(row.role),
+    String(row.message_id),
+    String(row.flagged === true),
+  ]);
 
 function refusal(error: unknown): never {
   if ((error as { code?: unknown } | null)?.code === "CG062")
@@ -31,6 +65,7 @@ export class PostgreSqlModerationReview {
   constructor(
     private readonly client: PostgreSqlClient,
     private readonly artifacts: ArtifactStore,
+    private readonly keyring: KeyEncryptionKeys,
   ) {}
 
   /** Opens the reviewer's hour-long grant on an open case and answers its ID. */
@@ -51,7 +86,10 @@ export class PostgreSqlModerationReview {
    * The read's audit commits before any text is answered, so the client must not be a world
    * command group's, whose later failure would roll that audit back. Once every text, the flagged
    * message's included, is decrypted, the review is confirmed and audited as `reviewed`, the
-   * human review a review-gated sanction rests on; a failed or empty read confirms nothing.
+   * human review a review-gated sanction rests on; a failed or empty read confirms nothing. The
+   * first read of each message seals it under the case's own data key (wrapped by `keyring`), and
+   * later reads open that sealed copy, which outlives the conversation's artifact until the case's
+   * evidence is shredded (moderation-retention.ts).
    */
   async readExchange(
     authorization: RuntimeAuthorizationContext,
@@ -63,22 +101,38 @@ export class PostgreSqlModerationReview {
     const rows = await withClientTransaction(this.client, { authorization }, async () => {
       const result = await this.client.query(
         `SELECT sequence, role, message_id, content_artifact_id, flagged,
-                world_id, timeline_id, partition_id, space_id
+                world_id, timeline_id, partition_id, space_id, sealed, kek_id, wrapped_key
            FROM clockgrove.read_moderation_case_exchange($1,$2)`,
         [tenantId, caseId],
       );
-      return result.rows as Record<string, string | number | boolean>[];
+      return result.rows as Record<string, unknown>[];
     }).catch(refusal);
+    const worldId = String(rows[0]?.world_id ?? "");
+    let key: WebCryptoKey | undefined;
+    const sealedRow = rows.find((row) => row.sealed instanceof Uint8Array);
+    if (sealedRow !== undefined)
+      key = await this.keyring.unwrap(
+        String(sealedRow.kek_id),
+        sealedRow.wrapped_key as Uint8Array,
+        caseKeyAad(tenantId, worldId, caseId, String(sealedRow.kek_id)),
+      );
     const messages: ModerationExchangeMessage[] = [];
+    const unsealed: { readonly row: Record<string, unknown>; readonly bytes: Uint8Array }[] = [];
     for (const row of rows) {
-      const { bytes } = await this.artifacts.get(authorization, {
-        tenantId: decodeOpaqueId(tenantId, "TenantId"),
-        worldId: decodeOpaqueId(String(row.world_id), "WorldId"),
-        timelineId: decodeOpaqueId(String(row.timeline_id), "TimelineId"),
-        partitionId: decodeOpaqueId(String(row.partition_id), "PartitionId"),
-        spaceId: decodeOpaqueId(String(row.space_id), "SpaceId"),
-        artifactId: decodeOpaqueId(String(row.content_artifact_id), "ArtifactId"),
-      });
+      let bytes: Uint8Array;
+      if (row.sealed instanceof Uint8Array && key !== undefined) {
+        bytes = await openArtifact(key, evidenceAad(tenantId, caseId, row), row.sealed);
+      } else {
+        ({ bytes } = await this.artifacts.get(authorization, {
+          tenantId: decodeOpaqueId(tenantId, "TenantId"),
+          worldId: decodeOpaqueId(String(row.world_id), "WorldId"),
+          timelineId: decodeOpaqueId(String(row.timeline_id), "TimelineId"),
+          partitionId: decodeOpaqueId(String(row.partition_id), "PartitionId"),
+          spaceId: decodeOpaqueId(String(row.space_id), "SpaceId"),
+          artifactId: decodeOpaqueId(String(row.content_artifact_id), "ArtifactId"),
+        }));
+        unsealed.push({ row, bytes });
+      }
       messages.push({
         sequence: Number(row.sequence),
         role: row.role as ModerationExchangeMessage["role"],
@@ -87,6 +141,8 @@ export class PostgreSqlModerationReview {
         flagged: row.flagged === true,
       });
     }
+    // Every message is sealed under the case's key before any text is answered.
+    if (unsealed.length > 0) await this.seal(authorization, tenantId, caseId, worldId, unsealed);
     if (messages.some((message) => message.flagged))
       await this.call(
         authorization,
@@ -94,6 +150,55 @@ export class PostgreSqlModerationReview {
         [tenantId, caseId],
       );
     return messages;
+  }
+
+  /**
+   * Seals the messages a read showed under the case's data key, creating that key (wrapped by the
+   * keyring's current KEK) when the case has none; a concurrent reader's stored key wins.
+   */
+  private async seal(
+    authorization: RuntimeAuthorizationContext,
+    tenantId: string,
+    caseId: string,
+    worldId: string,
+    unsealed: readonly { readonly row: Record<string, unknown>; readonly bytes: Uint8Array }[],
+  ): Promise<void> {
+    const kekId = this.keyring.currentKekId;
+    const wrapped = await this.keyring.wrap(
+      kekId,
+      await generateDataKey(),
+      caseKeyAad(tenantId, worldId, caseId, kekId),
+    );
+    await withClientTransaction(this.client, { authorization }, async () => {
+      const stored = (
+        await this.client.query(
+          "SELECT kek_id, wrapped_key FROM clockgrove.moderation_case_key($1,$2,$3,$4)",
+          [tenantId, caseId, kekId, wrapped],
+        )
+      ).rows[0] as { kek_id: string; wrapped_key: Uint8Array };
+      const key = await this.keyring.unwrap(
+        stored.kek_id,
+        stored.wrapped_key,
+        caseKeyAad(tenantId, worldId, caseId, stored.kek_id),
+      );
+      const envelopes = await Promise.all(
+        unsealed.map(({ row, bytes }) =>
+          sealArtifact(key, evidenceAad(tenantId, caseId, row), bytes),
+        ),
+      );
+      await this.client.query(
+        `SELECT clockgrove.seal_moderation_case_evidence($1,$2,$3::integer[],
+           ARRAY(SELECT decode(e.hex,'hex') FROM unnest($4::text[]) WITH ORDINALITY AS e(hex, n) ORDER BY e.n))`,
+        [
+          tenantId,
+          caseId,
+          unsealed.map(({ row }) => Number(row.sequence)),
+          envelopes.map((bytes) =>
+            Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join(""),
+          ),
+        ],
+      );
+    }).catch(refusal);
   }
 
   /** Asks to widen the reviewer's grant to `earlierMessages` (4 to 20); a second reviewer approves. */

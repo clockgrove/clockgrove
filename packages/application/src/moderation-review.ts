@@ -25,6 +25,10 @@ export const MODERATION_REVIEW_ACTIONS = [
   "widen_request",
   "widen_approve",
   "label",
+  // The operator's retention actions (moderation-retention.ts): dismissal and legal holds.
+  "dismiss",
+  "hold",
+  "release",
 ] as const;
 export type ModerationReviewAction = (typeof MODERATION_REVIEW_ACTIONS)[number];
 

@@ -304,6 +304,11 @@
     "seconds": 12,
     "claim": "Applies only the world operator's journaled, reversible sanctions on the ladder (probing steps up, suspension after review, legal report for child exploitation, none for self-harm) and refuses the principal's next turn"
   },
+  "test/decision-evidence/moderation-retention.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 12,
+    "claim": "Retains moderation records in four tiers: judgements end with the conversation, case evidence sealed under its own key is shredded at dismissal, a year after the sanction is lifted or two years after opening, the contentless record is retired two years after the principal's life in the world, and a legal hold stops both"
+  },
   "test/decision-evidence/moderation-vendor.postgres.test.ts": {
     "tier": 0,
     "seconds": 5.5,

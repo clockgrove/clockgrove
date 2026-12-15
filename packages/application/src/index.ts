@@ -52,6 +52,7 @@ export * from "./mcp-oauth-http.js";
 export * from "./metrics.js";
 export * from "./moderation-cases.js";
 export * from "./moderation-categories.js";
+export * from "./moderation-retention.js";
 export * from "./moderation-review.js";
 export * from "./moderation-sanctions.js";
 export * from "./moderation-shadow.js";

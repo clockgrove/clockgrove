@@ -90,6 +90,7 @@ import {
   PostgreSqlManagementReaders,
   PostgreSqlMcpReadAdmission,
   PostgreSqlMcpWriteAdmission,
+  PostgreSqlModerationRetention,
   PostgreSqlRuntimeStateReader,
   PostgreSqlSnapshotStore,
   PostgreSqlTimelineForks,
@@ -1118,6 +1119,17 @@ export async function deliverUsageWebhooks(env: RuntimeEnvironment) {
   const secret = () => env.USAGE_WEBHOOK_SECRET;
   return withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
     sweepUsageWebhooks(client, { secret, fetch, previewOnly: !("USAGE_WEBHOOK_SECRET" in env) }),
+  );
+}
+
+/**
+ * The moderation retention sweep (issue 270): shreds due case evidence and retires ended
+ * principals' records on the database clock, at most 100 of each a run; the next run takes the rest.
+ */
+export async function retireModerationRecords(env: RuntimeEnvironment) {
+  if (!env.HYPERDRIVE?.connectionString) return undefined;
+  return withHyperdrivePostgreSqlClient(env.HYPERDRIVE.connectionString, (client) =>
+    new PostgreSqlModerationRetention(client).sweep(),
   );
 }
 
@@ -2818,16 +2830,25 @@ export default {
     if (controller.cron === runtimeBindingManifest.crons.snapshots)
       return { snapshots: await sweepPartitionSnapshots(env) };
     // Independent recoveries: one failing does not stop the others.
-    const [reactions, provisioning, catchUp, research, usageWebhooks, ingestion, embeddings] =
-      await Promise.allSettled([
-        processWorldReactionDispatches(env),
-        reconcileOpenWorldProvisioning(env),
-        reconcileOpenWorldCatchUp(env),
-        composeRuntime(env).research?.sweep(),
-        deliverUsageWebhooks(env),
-        reconcileOpenIngestion(env),
-        reconcileCognitiveEmbeddings(env),
-      ]);
+    const [
+      reactions,
+      provisioning,
+      catchUp,
+      research,
+      usageWebhooks,
+      ingestion,
+      embeddings,
+      moderationRetention,
+    ] = await Promise.allSettled([
+      processWorldReactionDispatches(env),
+      reconcileOpenWorldProvisioning(env),
+      reconcileOpenWorldCatchUp(env),
+      composeRuntime(env).research?.sweep(),
+      deliverUsageWebhooks(env),
+      reconcileOpenIngestion(env),
+      reconcileCognitiveEmbeddings(env),
+      retireModerationRecords(env),
+    ]);
     if (reactions.status === "rejected") throw reactions.reason;
     if (provisioning.status === "rejected") throw provisioning.reason;
     if (catchUp.status === "rejected") throw catchUp.reason;
@@ -2835,6 +2856,7 @@ export default {
     if (usageWebhooks.status === "rejected") throw usageWebhooks.reason;
     if (ingestion.status === "rejected") throw ingestion.reason;
     if (embeddings.status === "rejected") throw embeddings.reason;
+    if (moderationRetention.status === "rejected") throw moderationRetention.reason;
     return {
       reactions: reactions.value,
       provisioning: provisioning.value,
@@ -2843,6 +2865,7 @@ export default {
       usageWebhooks: usageWebhooks.value,
       ingestion: ingestion.value,
       embeddings: embeddings.value,
+      moderationRetention: moderationRetention.value,
     };
   },
 };
