@@ -14,9 +14,9 @@
 // queues, recovery, the database and limits, the rate-limiting rule held to OpenTofu's own
 // evaluation: for each of its environments on `local` and `ci`, for the deployed one otherwise.
 //
-// Waits end on facts. Work that only waits on something else (the two OpenTofu plans, the owner's
-// token running out, the database's OpenTofu outputs) starts when the file starts and runs beside
-// the runtime checks; each test awaits its own.
+// Waits end on facts. Work that only waits on something else (the two OpenTofu plans, the world's
+// cloud check, the owner's token running out, the database's OpenTofu outputs) starts when the file
+// starts and runs beside the runtime checks; each test awaits its own.
 
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -70,11 +70,29 @@ const started = (operation) => {
 };
 
 let plans;
+let cloudChecked;
 beforeAll(() => {
   plans = started(() =>
     withEnvironmentPlans(target, async (plan) => [await plan(), await plan()], world),
   );
+  if (checkedWorld !== undefined) cloudChecked = started(cloudCheck);
 });
+
+// The world's cloud check of each environment checked, and OpenTofu's own evaluation of its
+// rate-limiting rule.
+async function cloudCheck() {
+  const environments = zeroResource(target) ? await worldEnvironments(checkedWorld) : [target];
+  const configs = await Promise.all(
+    environments.map(async (name) => ({
+      name,
+      config: (await readWorldEnvironment(checkedWorld, name)).config,
+    })),
+  );
+  const rules = await evaluatedRateLimitRules(configs);
+  const reports = [];
+  for (const { name } of configs) reports.push(await worldCloudCheck(checkedWorld, name));
+  return { environments, configs, rules, reports };
+}
 
 describe.runIf(!zeroResource(target))(`deployed ${target} runtime`, () => {
   // The runtime's own origin, as the deploy derives `RUNTIME_ORIGIN`.
@@ -210,14 +228,14 @@ describe.runIf(!zeroResource(target))(`deployed ${target} runtime`, () => {
     "a missed Queue delivery is reconciled by the operator's reconcile and leaves each effect exactly once",
     async () => {
       const owner = await asOwner(300);
-      const { sql } = await database;
       const commandId = `queue-missed-${Date.now()}`;
       await explained(owner, commandId, 300_000, () =>
         missedQueueDelivery({
           ...owner,
           commandId,
           deadlineMs: 120_000,
-          sql,
+          // The scenario reads the world's clock while the database's outputs are still read.
+          sql: async (text) => (await database).sql(text),
           reconcile: (messageId) => reconcilePublication(owner, messageId),
         }),
       );
@@ -259,20 +277,13 @@ const named = checkedWorld
   : "no world";
 describe.runIf(checkedWorld !== undefined)(named, () => {
   it("confirms queues, recovery, the database and limits for each environment checked", async () => {
-    const environments = zeroResource(target) ? await worldEnvironments(checkedWorld) : [target];
+    const { environments, configs, rules, reports } = await cloudChecked;
     expect(environments).not.toEqual([]);
-    const configs = await Promise.all(
-      environments.map(async (name) => ({
-        name,
-        config: (await readWorldEnvironment(checkedWorld, name)).config,
-      })),
-    );
     // The limits the report derives are held to OpenTofu's own evaluation of the world's
     // configuration, the rule the zone's ruleset applies; a hosted run's no-change plan shows the
     // applied environment is that configuration.
-    const rules = await evaluatedRateLimitRules(configs);
-    for (const { name: environment, config } of configs) {
-      const report = await worldCloudCheck(checkedWorld, environment);
+    for (const [index, { name: environment, config }] of configs.entries()) {
+      const report = reports[index];
       expect(report.world).toEqual({ id: checkedWorld.id, packVersion: checkedWorld.packVersion });
       expect(report.environment).toBe(environment);
       const declared = Object.values(config.resources.queues);

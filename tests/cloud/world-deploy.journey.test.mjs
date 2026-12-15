@@ -198,6 +198,7 @@ function scratchWrangler() {
         queue: name(base),
         dead_letter_queue: name(`${base}-dlq`),
         max_retries: 30,
+        max_batch_timeout: 0,
       })),
     },
     vars: {
