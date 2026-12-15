@@ -41,6 +41,7 @@ import {
 } from "./evidence.mjs";
 import { assertRoutingMetadata } from "./routing-metadata.mjs";
 import { assertUnlocked, backupState, describeLock, readLock } from "./state-store.mjs";
+import { assertQualifiedCandidate, deploymentRecord } from "./world-release.mjs";
 
 const env = process.env;
 // Every line the deploy prints goes through the one masked exit point (scripts/check-secrets.mjs).
@@ -529,11 +530,11 @@ export function provisionOptions(store, scope, readInventory) {
     },
   };
 }
-// Why fixture world provisioning failed, without secrets: the fixture module's own refusal
-// (`FixtureRefusal`, whose message names the pack's refusal code or the conflicting link), a
+// Why world provisioning failed, without secrets: the provisioning module's own refusal
+// (`WorldRefusal`, whose message names the pack's refusal code or the conflicting link), a
 // PostgreSQL error's SQLSTATE and constraint, or else the error's class name.
-export function fixtureFailureReason(error) {
-  if (error?.name === "FixtureRefusal") return error.message;
+export function worldFailureReason(error) {
+  if (error?.name === "WorldRefusal") return error.message;
   if (typeof error?.code === "string" && /^[0-9A-Z]{5}$/u.test(error.code))
     return `PostgreSQL SQLSTATE ${error.code}${
       typeof error.constraint === "string" && /^[a-z0-9_]+$/u.test(error.constraint)
@@ -548,6 +549,19 @@ export function fixtureFailureReason(error) {
 // publication or the migrations; `mayChangeState`) with an open effect
 // decides it (a provision apply that a later attempt passed does not), else `failed` once the
 // workspace exists, else `held`.
+// The world's pack loads, builds, seeds and declares a space the deploy can provision: checked
+// before any account changes, so a pack the provisioning step would refuse never gets that far.
+export async function assertProvisionableWorld(directory) {
+  try {
+    await import("../../packages/simulator/cli/typescript-hooks.mjs");
+    const { worldScope } = await import("../../apps/runtime/local/hosted-fixture.ts");
+    await worldScope(directory);
+  } catch (error) {
+    throw new assert.AssertionError({
+      message: `world pack cannot be provisioned; ${worldFailureReason(error)}; other sensitive details withheld`,
+    });
+  }
+}
 export function failedDeploymentStatus(phases, started) {
   return outstandingPhases(phases).some((phase) => phase.status === "unknown")
     ? "unknown"
@@ -555,7 +569,8 @@ export function failedDeploymentStatus(phases, started) {
       ? "failed"
       : "held";
 }
-async function runDeployment() {
+/** Deploys DEPLOY_WORLD's DEPLOY_ENVIRONMENT; returns the deployment record and the environment. */
+export async function runDeployment() {
   const target = required("DEPLOY_ENVIRONMENT");
   // The world repository whose environment this deploys (its directory).
   const world = await readWorld(required("DEPLOY_WORLD"));
@@ -572,48 +587,24 @@ async function runDeployment() {
     JSON.parse(await readFile(path.join(evidenceDirectory, "evidence-manifest.json"), "utf8")),
     evidenceDirectory,
   );
-  assert.equal(manifest.candidate.commit, candidate, "qualified artifact candidate mismatch");
-  assert.equal(
-    manifest.candidate.tree,
-    execFileSync("git", ["rev-parse", "HEAD^{tree}"], { cwd: root, encoding: "utf8" }).trim(),
-    "qualified artifact tree mismatch",
-  );
-  assert.equal(manifest.execution.runId, required("QUALITY_RUN_ID"), "qualified CI run mismatch");
-  // test:runtime runs only in Qualification (quality.yml's cut-candidate gate allows the same).
-  const missing = manifest.extensions.missingCommands.filter((name) => name !== "test:runtime");
-  assert(
-    manifest.commands.length > 0 &&
-      manifest.commands.every((command) => command.status === "passed") &&
-      missing.length === 0,
-    `required actual CI outcomes missing or failed${missing.length ? `: ${missing.join(", ")} missing` : ""}`,
-  );
-  assert.equal(
-    manifest.execution.provider,
-    "github-actions",
-    "qualified candidate requires authenticated CI evidence",
-  );
-  assert(
-    manifest.candidate.clean && manifest.candidate.buildDigest,
-    "qualified build evidence absent",
-  );
+  assertQualifiedCandidate(manifest, {
+    candidate,
+    tree: execFileSync("git", ["rev-parse", "HEAD^{tree}"], { cwd: root, encoding: "utf8" }).trim(),
+    runId: required("QUALITY_RUN_ID"),
+  });
   assert.equal(
     digest(JSON.stringify(await fileInventory(path.join(evidenceDirectory, "build")))),
     manifest.candidate.buildDigest,
     "qualified build digest mismatch",
   );
-  const result = {
-    environment: target,
-    commit: candidate,
-    buildDigest: manifest.candidate.buildDigest,
-    status: "held",
-    phases: [],
-  };
+  const result = deploymentRecord(world, target, manifest);
   manifest.deployments.push(result);
   let temporary;
   let work;
   let store;
   let providerIpc;
   let connections;
+  let config;
   const started = Date.now();
   const phase = (name, executable, args, options = {}) => {
     const tofu = executable === "tofu";
@@ -637,7 +628,9 @@ async function runDeployment() {
   try {
     assert.equal(required("OWNER_SETUP_READY"), "true", "owner setup issue 1 remains pending");
     for (const name of consumedSecrets) required(name);
-    const { config, secrets: declarations, wrangler } = await readWorldEnvironment(world, target);
+    const environment = await readWorldEnvironment(world, target);
+    config = environment.config;
+    const { secrets: declarations, wrangler } = environment;
     for (const name of consumedSecrets)
       assert(
         declarations.secrets.some((secret) => secret.name === name),
@@ -656,6 +649,7 @@ async function runDeployment() {
         env.RUNTIME_SIGNING_SECRET.trim() === env.RUNTIME_SIGNING_SECRET,
       "invalid RUNTIME_SIGNING_SECRET",
     );
+    await assertProvisionableWorld(world.directory);
     const keyring = artifactKeyring(env.ARTIFACT_KEYRING);
     const issuerKeys = trustedIssuerKeys(
       config.authentication.trustedIssuers,
@@ -807,26 +801,24 @@ async function runDeployment() {
         }
         assert(!failed, `${name} generated reader identity verification failed`);
       }
-      // The fixture world and its test owner's access, created with the engine's own provisioning
-      // code (apps/runtime/local/hosted-fixture.ts); a redeploy leaves them as they are.
-      if (config.authentication.testOwner) {
-        let outcome;
-        try {
-          await import("../../packages/simulator/cli/typescript-hooks.mjs");
-          const { provisionHostedFixtureWorld } = await import(
-            "../../apps/runtime/local/hosted-fixture.ts"
-          );
-          outcome = await provisionHostedFixtureWorld(
-            connections.MIGRATION_DATABASE_URL,
-            config.authentication.testOwner,
-          );
-        } catch (error) {
-          throw new assert.AssertionError({
-            message: `fixture world provisioning failed; ${fixtureFailureReason(error)}; other sensitive details withheld`,
-          });
-        }
-        output.log(`fixture world: ${outcome}`);
+      // The world, from its repository's pack, and its test owner's access when the environment
+      // declares one, created with the engine's own provisioning code
+      // (apps/runtime/local/hosted-fixture.ts); a redeploy leaves them as they are.
+      let outcome;
+      try {
+        await import("../../packages/simulator/cli/typescript-hooks.mjs");
+        const { provisionHostedWorld } = await import("../../apps/runtime/local/hosted-fixture.ts");
+        outcome = await provisionHostedWorld(
+          world.directory,
+          connections.MIGRATION_DATABASE_URL,
+          config.authentication.testOwner,
+        );
+      } catch (error) {
+        throw new assert.AssertionError({
+          message: `world provisioning failed; ${worldFailureReason(error)}; other sensitive details withheld`,
+        });
       }
+      output.log(`world: ${outcome}`);
       await apply("bindings");
       const hyperdrive = JSON.parse(
         await phase("Hyperdrive identity", "tofu", ["output", "-json", "hyperdrive_id"]),
@@ -877,6 +869,7 @@ async function runDeployment() {
     connections = undefined;
     if (temporary) await rm(temporary, { recursive: true, force: true });
   }
+  return { result, config };
 }
 if (process.argv[1] === fileURLToPath(import.meta.url))
   await runDeployment().catch((error) =>

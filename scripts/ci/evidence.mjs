@@ -253,6 +253,11 @@ export async function validateEvidence(manifest, evidenceDirectory, source = roo
     assertDeploymentOutcome(deployment);
     assert.equal(deployment.commit, manifest.candidate.commit, "deployment candidate mismatch");
     assert.equal(
+      deployment.clockgroveCommit,
+      manifest.candidate.commit,
+      "deployment Clockgrove commit mismatch",
+    );
+    assert.equal(
       deployment.buildDigest,
       manifest.candidate.buildDigest,
       "deployment build mismatch",

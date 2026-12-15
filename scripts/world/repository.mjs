@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { readdir, readFile } from "node:fs/promises";
+import { readdir, readFile, realpath } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { assertNoSecretValues, shownValue } from "../check-secrets.mjs";
@@ -107,7 +107,9 @@ export function parseJsonFile(text, file) {
   }
 }
 
-export async function readWorld(directory) {
+// `commit`, when given, is the Clockgrove commit being deployed (a trusted admission step reads the
+// world from a checkout at another commit); by default it is this checkout's HEAD.
+export async function readWorld(directory, { commit: deployed } = {}) {
   const absolute = path.resolve(directory);
   const manifestFile = path.join(absolute, "manifest.json");
   const manifest = parseJsonFile(await readFile(manifestFile, "utf8"), manifestFile);
@@ -123,17 +125,22 @@ export async function readWorld(directory) {
     const relative = path.relative(root, absolute);
     if (relative.startsWith("..") || path.isAbsolute(relative))
       throw new Error(`${absolute}: no CLOCKGROVE_COMMIT pin`);
-    pin = head();
+    pin = deployed ?? head();
   }
   if (!commit.test(pin))
     throw new Error(
       `${absolute}: CLOCKGROVE_COMMIT must hold one 40-character lowercase hex commit`,
     );
-  const checkout = head();
-  if (pin !== checkout)
-    throw new Error(
-      `${manifest.id} pins Clockgrove ${pin} but the checkout is ${checkout}; check Clockgrove out at the pinned commit`,
-    );
+  if (deployed !== undefined) {
+    if (pin !== deployed)
+      throw new Error(`${manifest.id} pins Clockgrove ${pin} but the candidate is ${deployed}`);
+  } else {
+    const checkout = head();
+    if (pin !== checkout)
+      throw new Error(
+        `${manifest.id} pins Clockgrove ${pin} but the checkout is ${checkout}; check Clockgrove out at the pinned commit`,
+      );
+  }
   return {
     directory: absolute,
     id: manifest.id,
@@ -198,4 +205,32 @@ export async function worldEnvironments(world) {
     .filter((entry) => entry.endsWith(".json") && !entry.endsWith(".secrets.json"))
     .map((entry) => entry.slice(0, -".json".length))
     .sort();
+}
+
+// A world directory a caller of the reusable deploy names, relative to its repository's checkout:
+// `.` or a normalized relative path (no `.` or `..` segment, no leading, doubled or trailing
+// slash). Each directory then has one spelling, which keys the deploy's concurrency group, and lies
+// inside that checkout, so a caller never reaches Clockgrove's checkout and its in-repository pin.
+const worldInput = /^(?:\.|[A-Za-z0-9_-][A-Za-z0-9._-]*(?:\/[A-Za-z0-9_-][A-Za-z0-9._-]*)*)$/u;
+
+// Returns the admitted directory as `checkout`/`input`; refuses any other spelling, and a path any
+// of whose components is a symbolic link: its real path must be the literal one, so every admitted
+// spelling names the world's one real directory, inside `checkout`.
+export async function admittedWorldDirectory(input, checkout) {
+  if (typeof input !== "string" || !worldInput.test(input))
+    throw new Error(
+      `deployment admission: world ${shownValue(input)} must be "." or a normalized relative directory`,
+    );
+  const directory = input === "." ? checkout : path.posix.join(checkout, input);
+  let base;
+  let resolved;
+  try {
+    [base, resolved] = await Promise.all([realpath(checkout), realpath(directory)]);
+  } catch (error) {
+    if (absent(error)) throw new Error(`deployment admission: world ${input} not found`);
+    throw error;
+  }
+  if (resolved !== (input === "." ? base : path.join(base, input)))
+    throw new Error(`deployment admission: world ${input} passes through a symbolic link`);
+  return directory;
 }

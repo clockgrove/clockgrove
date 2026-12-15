@@ -23,7 +23,6 @@ import { applyMigrations, psqlQuery, withDisposableDatabase } from "../../../scr
 import { ownedSubprocess } from "../../../scripts/lib/subprocess.mjs";
 import { HyperdrivePostgreSqlClient } from "../src/hyperdrive-postgres.js";
 import {
-  FIXTURE_TEST_OWNER_PRINCIPAL,
   isReferenceShowcase,
   literal,
   localWorldBirth,
@@ -32,6 +31,7 @@ import {
   OWNER_CEILING,
   OWNER_GRANTS,
   principalRows,
+  TEST_OWNER_PRINCIPAL,
 } from "./hosted-fixture.js";
 import { mcpFixtureEndpoints } from "./mcp-fixture.js";
 import { readScenario, runScenario } from "./scenario.js";
@@ -294,8 +294,8 @@ export async function runLocalWorld(
               ? []
               : [
                   principalRows(
-                    "fixture-test-owner",
-                    FIXTURE_TEST_OWNER_PRINCIPAL,
+                    "test-owner",
+                    TEST_OWNER_PRINCIPAL,
                     testOwner.issuer.issuer,
                     testOwner.subject,
                     scope,
