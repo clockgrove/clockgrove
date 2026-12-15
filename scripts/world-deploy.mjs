@@ -7,7 +7,8 @@
 // for that world and environment, with the evidence and secrets that deploy requires, and reports
 // where the world is served. Secret values and environment contents are never printed.
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -36,13 +37,13 @@ function parse(args) {
 async function buildDigest() {
   const temporary = await mkdtemp(path.join(os.tmpdir(), "clockgrove-world-build-"));
   try {
-    const result = spawnSync(
-      process.execPath,
-      [path.join(root, "scripts/ci/build.mjs"), temporary],
-      { cwd: root, stdio: ["ignore", process.stderr, process.stderr] },
-    );
-    if (result.error) throw result.error;
-    if (result.status !== 0) throw new Error(`candidate build failed (${result.status})`);
+    // Asynchronous, so the offline plan runs while the bundle builds.
+    const child = spawn(process.execPath, [path.join(root, "scripts/ci/build.mjs"), temporary], {
+      cwd: root,
+      stdio: ["ignore", process.stderr, process.stderr],
+    });
+    const [status] = await once(child, "exit");
+    if (status !== 0) throw new Error(`candidate build failed (${status})`);
     return digest(JSON.stringify(await fileInventory(temporary)));
   } finally {
     await rm(temporary, { recursive: true, force: true });
@@ -54,8 +55,11 @@ export async function planWorldDeploy({ world: directory, environment }) {
   const { config } = await readWorldEnvironment(world, environment);
   // The deploy would refuse this pack before touching an account; the plan says so too.
   await assertProvisionableWorld(world.directory);
-  const build = await buildDigest();
-  const plan = await withEnvironmentPlans("ci", (next) => next());
+  // Neither reads the other's output: build the candidate and plan the provision together.
+  const [build, plan] = await Promise.all([
+    buildDigest(),
+    withEnvironmentPlans("ci", (next) => next()),
+  ]);
   return {
     world: { id: world.id, packVersion: world.packVersion },
     clockgroveCommit: world.clockgroveCommit,
