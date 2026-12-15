@@ -69,6 +69,7 @@
     "qualify:wave1:long-runs": "node scripts/ci/qualify-wave1-long-runs.mjs",
     "qualify:wave2:staging": "node scripts/ci/qualify-wave2-staging.mjs",
     "qualify:wave2": "node scripts/ci/qualify-wave2.mjs",
+    "qualify:wave3:start:staging": "node scripts/ci/qualify-wave3-start-staging.mjs",
     "qualify:wave3": "node scripts/ci/qualify-wave3.mjs",
     "qualify:wave3:load-curves": "node scripts/ci/qualify-wave3-load-curves.mjs",
     "qualify:wave5": "node scripts/ci/qualify-wave5.mjs",

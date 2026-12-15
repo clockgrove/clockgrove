@@ -176,3 +176,75 @@ export async function qualifyRoutes(
     throw new Error("Unpaired SpaceDO checkpoints");
   return { current, superseded };
 }
+
+interface ProbeInstance {
+  status(): Promise<{ readonly status: string; readonly output?: unknown }>;
+  terminate(): Promise<void>;
+  sendEvent(event: { type: string; payload: string }): Promise<void>;
+}
+
+export interface ProbeBinding {
+  get?(id: string): Promise<ProbeInstance>;
+}
+
+// Two observation phases share the 30 s transport budget. Allow 10 s each
+// and reserve the last third for auth, route RPC, creation and event delivery.
+async function observeWorkflow(
+  instance: ProbeInstance,
+  expected: string,
+  localWait?: (status: object) => boolean,
+) {
+  for (let second = 0; second <= 10; second++) {
+    if (second) await new Promise<void>((resolve) => setTimeout(resolve, 1_000));
+    const result = await instance.status();
+    if (result.status === expected || (result.status === "running" && localWait?.(result)))
+      return result.output;
+    if (["errored", "terminated", "complete"].includes(result.status)) break;
+  }
+  throw new Error("Unexpected qualification Workflow status");
+}
+
+export async function qualifyDeployment(
+  binding: ProbeBinding & {
+    create(input: {
+      id: string;
+      params: import("./workflows.js").WorkflowShellInput;
+    }): Promise<unknown>;
+  },
+  current: Awaited<ReturnType<typeof qualifyRoutes>>["current"],
+  start: boolean,
+  localCheckpoint?: (status: object, expected: string) => boolean,
+) {
+  const { candidate, nonce, version: before } = current.checkpoint;
+  const { version } = current;
+  const open = async (purpose: string) => {
+    if (!binding.get) throw new Error("Missing Workflow binding");
+    const id = `wave3-${purpose}-${nonce}`;
+    if (start) {
+      const params = {
+        applicationRunId: decodeOpaqueId(id, "RunId"),
+        payload: null,
+        wave3: { candidate, nonce },
+      };
+      await binding.create({ id, params });
+    }
+    const instance = await binding.get(id);
+    await observeWorkflow(
+      instance,
+      "waiting",
+      localCheckpoint && ((status) => localCheckpoint(status, `${candidate}:${nonce}:${before}`)),
+    );
+    return instance;
+  };
+  const [resume, cancel] = await Promise.all([open("resume"), open("cancel")]);
+  if (start) return { candidate, nonce, version, workflow: "waiting" };
+  await cancel.terminate();
+  await resume.sendEvent({ type: "redeployed", payload: nonce });
+  const [result] = await Promise.all([
+    observeWorkflow(resume, "complete"),
+    observeWorkflow(cancel, "terminated"),
+  ]);
+  if (result !== `replayed:${candidate}:${nonce}:${before}:${nonce}`)
+    throw new Error("Workflow did not resume the saved step");
+  return { candidate, nonce, version, workflow: "replayed" };
+}

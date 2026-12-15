@@ -189,7 +189,13 @@ import {
 import { PostgreSqlPreviewComparison } from "./preview-comparison.js";
 import { preparePreviewExperiment } from "./preview-experiment.js";
 import { fastForwardPreviewPair } from "./preview-fast-forward.js";
-import { qualificationOwner, qualifyArtifactSpill, qualifyRoutes } from "./qualification.js";
+import {
+  type ProbeBinding,
+  qualificationOwner,
+  qualifyArtifactSpill,
+  qualifyDeployment,
+  qualifyRoutes,
+} from "./qualification.js";
 import {
   cognitiveEmbeddingConsumer,
   ingestionIndexConsumer,
@@ -338,6 +344,13 @@ export interface QueueBinding {
 interface BatchQueueBinding extends QueueBinding {
   sendBatch(messages: readonly { readonly body: unknown }[]): Promise<void>;
 }
+// Miniflare exposes the durable step output while an event waiter remains running.
+function localWorkflowCheckpoint(status: object, expected: string) {
+  if (!("__LOCAL_DEV_STEP_OUTPUTS" in status)) return false;
+  const outputs = status.__LOCAL_DEV_STEP_OUTPUTS;
+  return Array.isArray(outputs) && outputs.length === 1 && outputs[0] === expected;
+}
+
 export interface WorkflowBinding {
   create(input: { readonly id: string; readonly params: WorkflowShellInput }): Promise<unknown>;
 }
@@ -1582,7 +1595,7 @@ export interface RuntimeEnvironment {
   readonly CONSOLIDATION_WORKFLOW?: ConsolidationWorkflowBinding;
   readonly AUTHORING_WORKFLOW: AuthoringWorkflowBinding | WorkflowBinding;
   readonly AGENT_JOB_WORKFLOW: WorkflowBinding;
-  readonly TRANSFER_RECOVERY_WORKFLOW: WorkflowBinding;
+  readonly TRANSFER_RECOVERY_WORKFLOW: WorkflowBinding & ProbeBinding;
   readonly WORLD_REACTIONS_QUEUE_NAME: string;
   readonly COGNITIVE_INDEXING_QUEUE_NAME: string;
   readonly EXTERNAL_EFFECTS_QUEUE_NAME: string;
@@ -2314,9 +2327,14 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
   }
   const dependencies = composeRuntime(env);
   const pathname = new URL(request.url).pathname;
-  const startRoutes = pathname === "/v1/runtime/qualification/wave3/routes/start";
+  const startDeployment = pathname === "/v1/runtime/qualification/wave3/deployment/start";
+  const deployment =
+    startDeployment || pathname === "/v1/runtime/qualification/wave3/deployment/finish";
+  const startRoutes =
+    startDeployment || pathname === "/v1/runtime/qualification/wave3/routes/start";
   if (
     pathname === "/v1/runtime/qualification/wave2" ||
+    deployment ||
     startRoutes ||
     pathname === "/v1/runtime/qualification/wave3/routes/finish"
   ) {
@@ -2342,7 +2360,14 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           (name) => durableObject(env, env.SPACE_DO, name),
         );
         return Response.json(
-          { ...routes, locationHint: env.DURABLE_OBJECT_LOCATION_HINT },
+          deployment
+            ? await qualifyDeployment(
+                env.TRANSFER_RECOVERY_WORKFLOW,
+                routes.current,
+                startDeployment,
+                staging ? undefined : localWorkflowCheckpoint,
+              )
+            : { ...routes, locationHint: env.DURABLE_OBJECT_LOCATION_HINT },
           { headers: { "cache-control": "no-store" } },
         );
       }

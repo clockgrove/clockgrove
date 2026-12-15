@@ -14,10 +14,10 @@ it("restricts fixture probes, refuses a corrupted R2 spill before rollback and f
   }
   await withNativeWorldOwner(async (owner) => {
     const candidate = "a".repeat(40);
-    const routes = async (phase: "start" | "finish", sha = candidate) => {
+    const routes = async (phase: "start" | "finish", sha = candidate, probe = "routes") => {
       const response = await owner.fetch(
         new Request(
-          new URL(`/v1/runtime/qualification/wave3/routes/${phase}`, await owner.origin()),
+          new URL(`/v1/runtime/qualification/wave3/${probe}/${phase}`, await owner.origin()),
           {
             method: "POST",
             headers: {
@@ -35,6 +35,7 @@ it("restricts fixture probes, refuses a corrupted R2 spill before rollback and f
       status: 403,
       body: { error: "qualification_refused" },
     });
+    expect((await routes("start", candidate, "deployment")).status).toBe(403);
     const endpoint = "/v1/runtime/qualification/wave2";
     expect((await owner.request(endpoint, owner.scope)).status).toBe(403);
     await owner.sql(
@@ -87,5 +88,31 @@ it("restricts fixture probes, refuses a corrupted R2 spill before rollback and f
       },
     });
     expect(after.body).not.toMatchObject({ current: { instance: saved.current.instance } });
+
+    // SpaceDO eviction alone leaves Miniflare's original Workflow invocation alive.
+    expect((await routes("start", candidate, "deployment")).status).toBe(200);
+    await owner.hibernateSpace();
+    expect(await routes("finish", candidate, "deployment")).toEqual(failed);
+
+    const deployment = await routes("start", candidate, "deployment");
+    expect(deployment).toEqual({
+      status: 200,
+      body: { candidate, nonce: expect.any(String), version: "hosted only", workflow: "waiting" },
+    });
+    expect(await routes("finish", candidate, "deployment")).toEqual(failed);
+    await owner.hibernateSpace();
+    expect(await owner.request("/qualification/restart-wait", deployment.body)).toEqual({
+      status: 200,
+      body: { restarted: true },
+    });
+    expect(await routes("finish", candidate, "deployment")).toEqual({
+      status: 200,
+      body: {
+        candidate,
+        nonce: (deployment.body as { nonce: string }).nonce,
+        version: "hosted only",
+        workflow: "replayed",
+      },
+    });
   });
 });

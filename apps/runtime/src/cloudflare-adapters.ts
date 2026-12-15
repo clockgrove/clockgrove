@@ -4351,6 +4351,44 @@ export class AuthoringWorkflow extends WorkflowEntrypoint<
 export class AgentJobWorkflow extends WorkflowAdapter {
   protected readonly shell = new workflows.AgentJobWorkflow();
 }
-export class TransferRecoveryWorkflow extends WorkflowAdapter {
-  protected readonly shell = new workflows.TransferRecoveryWorkflow();
+type TransferInput = workflows.WorkflowShellInput & {
+  readonly wave3?: Pick<RouteCheckpoint, "candidate" | "nonce">;
+};
+export class TransferRecoveryWorkflow extends WorkflowEntrypoint<
+  RuntimeEnvironment,
+  TransferInput
+> {
+  override async run(
+    event: { readonly payload: TransferInput },
+    step: WorkflowStep & {
+      waitForEvent(
+        name: string,
+        options: { type: string; timeout: string },
+      ): Promise<{ payload: unknown }>;
+    },
+  ) {
+    const probe = event.payload.wave3;
+    if (!probe)
+      return step.do("portable-runtime-shell", () =>
+        new workflows.TransferRecoveryWorkflow().run(event.payload),
+      );
+    // A replay returns the stored value without executing this invocation's callback.
+    let wroteCheckpoint = false;
+    const saved = await step.do("deployment-checkpoint", async () => {
+      wroteCheckpoint = true;
+      const version =
+        this.env.PROVIDER_ENVIRONMENT === "local"
+          ? "hosted only"
+          : this.env.QUALIFICATION_VERSION?.id;
+      if (!version) throw new Error("Missing deployment version");
+      return `${probe.candidate}:${probe.nonce}:${version}`;
+    });
+    // Use the native 24-hour event window for the operator to redeploy.
+    const resumed = await step.waitForEvent("deployment", {
+      type: "redeployed",
+      timeout: "24 hours",
+    });
+    if (resumed.payload !== probe.nonce) throw new Error("Mismatched deployment event");
+    return wroteCheckpoint ? "continued" : `replayed:${saved}:${resumed.payload}`;
+  }
 }

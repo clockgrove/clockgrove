@@ -282,6 +282,8 @@ export class WorldCatchUpWorkflow extends ProductionWorldCatchUpWorkflow {
   }
 }
 
+export { TransferRecoveryWorkflow } from "../../src/cloudflare-adapters.js";
+
 export class WorldReadinessWorkflow extends ProductionWorldReadinessWorkflow {
   protected override stepConfig() {
     return nativeBirthStepConfig(super.stepConfig());
@@ -1991,6 +1993,14 @@ export default {
         if (error instanceof Error) return Response.json({ error: error.name }, { status: 409 });
         throw error;
       }
+    }
+    if (pathname === "/qualification/restart-wait") {
+      const { nonce } = (await request.json()) as { nonce: string };
+      const instance = await env.TRANSFER_RECOVERY_WORKFLOW.get?.(`wave3-resume-${nonce}`);
+      if (!instance || !("restart" in instance) || typeof instance.restart !== "function")
+        throw new Error("Native Workflow restart unavailable");
+      await instance.restart({ from: { name: "deployment", type: "waitForEvent" } });
+      return Response.json({ restarted: true });
     }
     if (pathname === "/provisioning/reconcile") {
       const envelope = (await request.json()) as LifecycleWorkflowEnvelope;

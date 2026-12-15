@@ -4,7 +4,7 @@ import { readWorld, readWorldEnvironment } from "../world/repository.mjs";
 import { root } from "./evidence.mjs";
 
 /** Use the deployed fixture's test owner, as in tests/cloud/environment.journey.test.mjs. */
-export async function stagingRuntime(pathname) {
+export async function stagingRuntime(pathname, candidate) {
   const env = process.env;
   assert.equal(env.CLOCKGROVE_CLOUD_ENVIRONMENT, "staging");
   const directory = path.resolve(env.CLOCKGROVE_CLOUD_WORLD);
@@ -31,7 +31,11 @@ export async function stagingRuntime(pathname) {
   const response = await fetch(url, {
     method: "POST",
     redirect: "error",
-    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    headers: {
+      authorization: `Bearer ${token}`,
+      "content-type": "application/json",
+      ...(candidate === undefined ? {} : { "x-qualification-candidate": candidate }),
+    },
     body: JSON.stringify(scope),
     signal: AbortSignal.timeout(timeout),
   });

@@ -940,6 +940,10 @@ export async function withNativeWorldOwner(
         PROVISIONING_ENTRY: { name: "world-owner", entrypoint: "WorldProvisioningEntrypoint" },
       },
       workflows: {
+        TRANSFER_RECOVERY_WORKFLOW: {
+          name: "native-transfer-recovery",
+          className: "TransferRecoveryWorkflow",
+        },
         AUTHORING_WORKFLOW: { name: "native-authoring", className: "AuthoringWorkflow" },
         INGESTION_WORKFLOW: { name: "native-ingestion", className: "IngestionWorkflow" },
         WORLD_CATCH_UP_WORKFLOW: {
