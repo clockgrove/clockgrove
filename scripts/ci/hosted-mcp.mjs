@@ -12,7 +12,9 @@ const configurationId = "wave5-mcp";
 
 class ActivationConflict extends Error {}
 
-async function research(post, cleanup, scope, capability, stage) {
+async function research(post, cleanup, scope, capability, stage, edgeLookup) {
+  const causalRoot = crypto.randomUUID();
+  const query = edgeLookup ? `edge-location:${causalRoot}` : "cedar";
   const action = (route, fields) => post(route, { version: 1, ...scope, ...fields });
   const activation = (route, fields) =>
     post(`activations/${route}`, { version: 1, scope, actorId, ...fields });
@@ -29,7 +31,7 @@ async function research(post, cleanup, scope, capability, stage) {
     kind: "heartbeat",
     nextWakeAt: null,
     intervalMs: null,
-    input: `fixture:use ${capability} {"query":"cedar"}`,
+    input: `fixture:use ${capability} ${JSON.stringify({ query })}`,
     priority: 1,
     enabled: true,
     compiledRoutine: "escalate",
@@ -46,7 +48,6 @@ async function research(post, cleanup, scope, capability, stage) {
       if (error instanceof ActivationConflict) restore = false;
       throw error;
     }
-    const causalRoot = crypto.randomUUID();
     const wake = await activation("wake", {
       wake: {
         configurationId,
@@ -88,6 +89,7 @@ async function research(post, cleanup, scope, capability, stage) {
     assert(call.toolEvidence.resultArtifactId);
     const { callId, grantId, resultArtifactId, queueLatencyMs } = call.toolEvidence;
     return {
+      ...(edgeLookup && { edgeLocation: edgeLookup(call.output, resultArtifactId, query) }),
       actorId,
       causalRoot,
       callId,
@@ -116,7 +118,7 @@ async function research(post, cleanup, scope, capability, stage) {
   }
 }
 
-async function probe({ origin, scope, token, url, hosted, stage, sampleClock }) {
+async function probe({ origin, scope, token, url, hosted, stage, edgeLookup }) {
   // Reserve the final minute of the Wave 5 owner session for cleanup.
   const deadline = AbortSignal.timeout(sessionMs - 60_000);
   // Three sequential cleanup requests get one MCP_HTTP_LIMITS request window each.
@@ -184,15 +186,16 @@ async function probe({ origin, scope, token, url, hosted, stage, sampleClock }) 
       assert.match(clock.simulationTime, /^\d+$/u);
       return { wallTime: new Date().toISOString(), simulationMs: clock.simulationTime };
     };
-    const before = sampleClock ? await clock() : undefined;
+    const before = edgeLookup ? await clock() : undefined;
     const lookup = await research(
       post,
       cleanup,
       scope,
       `mcp:${installationId}:lookup:${protocolVersion}:${tool.schemaHash}`,
       stage,
+      edgeLookup,
     );
-    const after = sampleClock ? await clock() : undefined;
+    const after = edgeLookup ? await clock() : undefined;
     return { source: url, pin, constraints, before, after, ...lookup };
   } finally {
     await cleanup("mcp/revoke", { ...scope, commandId: crypto.randomUUID(), installationId });
@@ -250,10 +253,10 @@ async function staging(options) {
   });
 }
 
-export async function governedLookup({ stage = () => {}, sampleClock = false } = {}) {
+export async function governedLookup({ stage = () => {}, edgeLookup } = {}) {
   const target = process.env.CLOCKGROVE_CLOUD_ENVIRONMENT;
   assert(target === undefined || target === "staging");
   await import("../../packages/simulator/cli/typescript-hooks.mjs");
   const run = target === undefined ? local : staging;
-  return run({ stage, sampleClock });
+  return run({ stage, edgeLookup });
 }

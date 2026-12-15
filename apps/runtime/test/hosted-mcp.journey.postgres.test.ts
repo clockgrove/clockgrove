@@ -36,7 +36,15 @@ it("bounds Wave 8 actor research by the reviewed read and records both clocks", 
       "--input-type=module",
       "--eval",
       `
-    import { wave8Mcp } from "./scripts/ci/wave8-mcp.mjs";
+    import assert from "node:assert/strict";
+    import { wave8Mcp, servingEdge } from "./scripts/ci/wave8-mcp.mjs";
+    const query = "edge-location:" + crypto.randomUUID();
+    const check = (text) => servingEdge({artifactId: "r", text: JSON.stringify({
+      trust: "untrusted_evidence", status: "ok", content: [{type:"text", text}],
+    })}, "r", query, true);
+    assert.equal(check(query + ":SEA"), "SEA");
+    assert.throws(() => check("fixture"));
+    assert.throws(() => check("edge-location:" + crypto.randomUUID() + ":SEA"));
     const summary = await wave8Mcp({candidate: "a".repeat(40), deploy: null});
     console.log(JSON.stringify(summary));
   `,
@@ -61,6 +69,7 @@ it("bounds Wave 8 actor research by the reviewed read and records both clocks", 
     deploy: null,
     status: "hosted only",
     actorId: "beacon.master",
+    edgeLocation: null,
     source: "https://mcp.fixture.clockgrove.test/anonymous",
     pin: { candidateId: "lookup", protocolVersion: "2025-11-25", schemaHash: expect.any(String) },
     constraints: { callsPerTurn: 1, effectClasses: ["read"], budgetMicrousd: 250000 },
@@ -73,3 +82,28 @@ it("bounds Wave 8 actor research by the reviewed read and records both clocks", 
     after: clock,
   });
 }, 60_000);
+
+it("binds the live Worker location to the actor query", async () => {
+  const { default: worker } = await import("../local/mcp-fixture-entry.js");
+  const query = `edge-location:${crypto.randomUUID()}`;
+  const request = new Request("https://mcp-staging.clockgrove.dev/anonymous", {
+    method: "POST",
+    headers: {
+      accept: "application/json, text/event-stream",
+      "content-type": "application/json",
+      "mcp-protocol-version": "2025-11-25",
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: "lookup", arguments: { query } },
+    }),
+  });
+  const response = await worker.fetch(Object.assign(request, { cf: { colo: "SEA" } }), {
+    MCP_FIXTURE_ORIGIN: new URL(request.url).origin,
+  });
+  expect(await response.json()).toMatchObject({
+    result: { content: [{ type: "text", text: `${query}:SEA` }] },
+  });
+}, 30_000);
