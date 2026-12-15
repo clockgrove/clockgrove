@@ -144,20 +144,26 @@ describe.runIf(!zeroResource(target))(`deployed ${target} runtime`, () => {
     return { issuer, keys };
   };
 
-  // The environment's canonical database, as its owner, on one connection for the file: OpenTofu's
-  // outputs are read once. Never prints the connection or its parameters.
+  // The environment's canonical database, as its owner: OpenTofu's outputs are read once, for the
+  // file's connection and the one the duplicate Queue delivery holds its transaction on. Never
+  // prints the connection or its parameters.
   const openDatabase = async () => {
     const connectionString = await withEnvironmentDatabase(target, async (url) => url, world);
-    const client = new Client({ connectionString });
-    client.on("error", () => {});
-    await client.connect();
-    const sql = async (text) => {
+    const clients = [new Client({ connectionString }), new Client({ connectionString })];
+    const sql = (client) => async (text) => {
       const results = await client.query(text);
       const last = Array.isArray(results) ? results.at(-1) : results;
       const row = last?.rows?.[0];
       return row === undefined ? "" : String(Object.values(row)[0]);
     };
-    return { client, sql };
+    for (const client of clients) client.on("error", () => {});
+    const connected = await Promise.allSettled(clients.map((client) => client.connect()));
+    const failed = connected.find(({ status }) => status === "rejected");
+    if (failed) {
+      await Promise.allSettled(clients.map((client) => client.end()));
+      throw failed.reason;
+    }
+    return { clients, sql: sql(clients[0]), session: sql(clients[1]) };
   };
 
   let database;
@@ -185,7 +191,7 @@ describe.runIf(!zeroResource(target))(`deployed ${target} runtime`, () => {
   });
   afterAll(async () => {
     const opened = await database?.catch(() => undefined);
-    await opened?.client.end().catch(() => {});
+    await Promise.allSettled(opened?.clients.map((client) => client.end()) ?? []);
   });
 
   const asOwner = async (lifetimeSeconds) => {
@@ -239,9 +245,9 @@ describe.runIf(!zeroResource(target))(`deployed ${target} runtime`, () => {
   const canonical = async (text) => (await database).sql(text);
 
   // The two Queue deliveries, started at once, each as its own owner, while the database's outputs
-  // are still read: they need the database only once a command is answered. `queueDeliveries`
-  // orders them where they share the dispatch table, so they share the file's one connection: the
-  // duplicate's transaction begins once the missed delivery has ended. Each test awaits its own.
+  // are still read: the duplicate needs the database only once its command is answered, and the
+  // missed delivery starts once that command's message is published. `queueDeliveries` orders them
+  // where they share the dispatch table. Each test awaits its own.
   let deliveries;
   beforeAll(() => {
     if (testOwner === undefined) return;
@@ -263,8 +269,8 @@ describe.runIf(!zeroResource(target))(`deployed ${target} runtime`, () => {
           commandId: duplicateId,
           deadlineMs: 120_000,
           sql: canonical,
-          // One connection already: a transaction spans its calls.
-          session: (operation) => operation(canonical),
+          // Its own connection, so a transaction spans its calls and nothing else runs in it.
+          session: async (operation) => operation((await database).session),
         },
       );
       return {
