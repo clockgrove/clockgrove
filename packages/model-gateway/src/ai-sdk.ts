@@ -125,10 +125,26 @@ export class AiSdkDecisionAdapter implements DecisionAdapter {
     const apiKey = route.credential === null ? undefined : this.credentials(route.credential);
     if (apiKey === undefined)
       throw new ProviderFailure("credential_missing", null, false, NOTHING_BILLED);
+    // The request's input bound is checked on the exact body the provider would receive, its
+    // `q` key, `criteria` and envelope included, before that body leaves the process.
+    let oversized = false;
+    const limit = call.maxInputBytes;
+    const send = this.fetch ?? globalThis.fetch;
+    const fetch: typeof globalThis.fetch | undefined =
+      limit === undefined
+        ? this.fetch
+        : async (url, init) => {
+            const body = init?.body;
+            if (typeof body !== "string" || new TextEncoder().encode(body).length > limit) {
+              oversized = true;
+              throw new ProviderFailure("input_too_large", null, false, NOTHING_BILLED);
+            }
+            return send(url, init);
+          };
     const provider = createGateway({
       apiKey,
       ...(route.baseURL === undefined ? {} : { baseURL: route.baseURL }),
-      ...(this.fetch === undefined ? {} : { fetch: this.fetch }),
+      ...(fetch === undefined ? {} : { fetch }),
     });
     const questions = Object.fromEntries(
       Object.entries({ ...call.questions, q: question }).map(([name, item]) => [
@@ -169,6 +185,7 @@ export class AiSdkDecisionAdapter implements DecisionAdapter {
       });
     } catch (error) {
       if (call.signal.aborted) throw error;
+      if (oversized) throw new ProviderFailure("input_too_large", null, false, NOTHING_BILLED);
       if (error instanceof Experimental_DecisionRefusalError)
         throw new ProviderFailure("refused", null, false, usage);
       throw classify(error, usage);

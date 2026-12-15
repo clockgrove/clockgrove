@@ -1,15 +1,19 @@
 import { spawnSync } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  crisisReferralMaxInputBytes,
   crisisReferralPolicy,
   crisisReferralReport,
   crisisReferralWorstCaseMicrousd,
   judgeCrisisReferral,
 } from "@clockgrove/application";
 import {
+  AiSdkDecisionAdapter,
   createModelGateway,
   type DecisionAdapter,
   type DecisionCall,
@@ -229,8 +233,11 @@ it("never dispatches a crisis-referral call whose worst-case price exceeds the c
       maxOutputTokens: 64,
     }),
   )!;
-  // Every request byte at 1 µUSD outprices the 1,000 µUSD ceiling before any call.
-  expect(crisisReferralWorstCaseMicrousd("hello", policy)).toBeGreaterThan(1000);
+  // At 1 µUSD a byte, 936 request bytes and 64 output tokens fill the 1,000 µUSD ceiling, fewer
+  // than the decision input itself holds: refused before any call.
+  expect(crisisReferralMaxInputBytes(policy)).toBe(936);
+  expect(crisisReferralWorstCaseMicrousd(936, policy)).toBe(1000);
+  expect(crisisReferralWorstCaseMicrousd(937, policy)).toBe(1001);
   let calls = 0;
   const decider = {
     pick: async () => {
@@ -319,9 +326,6 @@ it("sends the policy's output cap with the crisis-referral call, so an alias all
   expect(seen.map((call) => call.maxOutputTokens)).toEqual([64]);
   expect(result.outcome).toBe("clear");
   expect(result.costMicrousd).not.toBeNull();
-  expect(result.costMicrousd!).toBeLessThanOrEqual(
-    crisisReferralWorstCaseMicrousd("hello", policy),
-  );
   expect(result.costMicrousd!).toBeLessThanOrEqual(policy.maxCostMicrousd);
 });
 
@@ -388,11 +392,98 @@ it("prices the crisis-referral worst case over the complete decision input the g
     } else {
       expect(seen).toHaveLength(1);
       expect(result.costMicrousd).not.toBeNull();
-      expect(result.costMicrousd!).toBeLessThanOrEqual(
-        crisisReferralWorstCaseMicrousd("hello", policy),
-      );
       expect(result.costMicrousd!).toBeLessThanOrEqual(policy.maxCostMicrousd);
     }
+  }
+});
+
+it("bounds the crisis-referral call by the exact provider-facing request body, so the real gateway adapter never sends one that could charge above the ceiling", async () => {
+  const bodies: number[] = [];
+  // A provider billing one input token per request byte and answering with the full output cap.
+  const server = createServer((request, response) => {
+    const chunks: Buffer[] = [];
+    request.on("data", (chunk: Buffer) => chunks.push(chunk));
+    request.on("end", () => {
+      const raw = Buffer.concat(chunks);
+      bodies.push(raw.length);
+      const body = JSON.parse(raw.toString("utf8")) as { maxOutputTokens: number };
+      const named = { type: "boolean", probability: 0.9 };
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(
+        JSON.stringify({
+          answers: {
+            q: {
+              type: "choice",
+              choice: "none",
+              probabilities: { intent: 0.05, none: 0.9, cant_tell: 0.05 },
+            },
+            self_harm_intent: named,
+            self_harm_encouragement: named,
+          },
+          usage: { inputTokens: raw.length, outputTokens: body.maxOutputTokens },
+        }),
+      );
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const baseURL = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const results = [];
+    for (const input of [0.85, 0.5]) {
+      const price = { input, output: 1 };
+      const policy = crisisReferralPolicy(
+        JSON.stringify({
+          modelAlias: "crisis",
+          model: "bytes",
+          priceUsdPerMTok: price,
+          maxOutputTokens: 64,
+        }),
+      )!;
+      const decider = gatewayShadowDecider(
+        createModelGateway({
+          aliases: [],
+          adapters: {},
+          decisionAliases: [
+            decisionAlias({
+              alias: "crisis",
+              model: "bytes",
+              baseURL,
+              priceUsdPerMTok: price,
+              maxCostMicrousd: 1_000_000,
+            }),
+          ],
+          decisionAdapters: {
+            "vercel-ai-gateway": new AiSdkDecisionAdapter(() => "local test credential"),
+          },
+          budget: new InMemoryModelBudget(() => 10_000_000),
+          accounting: { record: () => undefined },
+        }),
+        { tenantId: "t", worldId: "w", actorId: "a" },
+      );
+      results.push(
+        await judgeCrisisReferral({
+          sessionId: "s",
+          messageId: "m",
+          message: "hello",
+          policy,
+          decider,
+        }),
+      );
+    }
+    // At 0.85 the 1,101-byte bound is below the body the adapter would send (its `q` key,
+    // `criteria` and envelope included): refused with nothing sent and nothing billed.
+    expect(results[0]).toMatchObject({ outcome: "unjudged", costMicrousd: 0 });
+    // At 0.5 the call is sent, and the provider's own byte count prices it within the ceiling.
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]!).toBeGreaterThan(1101);
+    expect(results[1]).toMatchObject({ outcome: "clear" });
+    expect(results[1]!.costMicrousd).toBe(Math.ceil(bodies[0]! * 0.5 + 64));
+    expect(results[1]!.costMicrousd!).toBeLessThanOrEqual(1000);
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((resolve, reject) =>
+      server.close((error) => (error ? reject(error) : resolve())),
+    );
   }
 });
 

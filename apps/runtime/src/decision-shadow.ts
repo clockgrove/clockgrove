@@ -37,6 +37,7 @@ export function gatewayShadowDecider(
         ...(request.maxOutputTokens === undefined
           ? {}
           : { maxOutputTokens: request.maxOutputTokens }),
+        ...(request.maxInputBytes === undefined ? {} : { maxInputBytes: request.maxInputBytes }),
       });
       const { record } = outcome;
       const accounting = {

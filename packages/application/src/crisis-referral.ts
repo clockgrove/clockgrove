@@ -126,20 +126,57 @@ export const CRISIS_REFERRAL_DECISION_QUESTION = Object.freeze({
 const LATE = Symbol("late");
 
 /**
- * The most one judge call over `message` can cost, at the policy's verified price. Input: the
- * UTF-8 bytes of the complete decision input as the gateway's decision adapter receives it (the
- * state, the primary choice question with its type, options and instructions, and each named
- * question with its type and instructions, as `gatewayShadowDecider` formats them) are an upper
- * bound on its input tokens, since a token is never shorter than a byte. Output: the policy's
- * `maxOutputTokens`, which the judge sends with the call as the provider's output cap, so the
- * provider cannot answer with more.
+ * The most one judge call can cost when its provider-facing request holds `requestBytes` UTF-8
+ * bytes, at the policy's verified price. Input: those bytes are an upper bound on its input tokens,
+ * since a token is never shorter than a byte. Output: the policy's `maxOutputTokens`, which the
+ * judge sends with the call as the provider's output cap, so the provider cannot answer with more.
  */
 export function crisisReferralWorstCaseMicrousd(
-  message: string,
+  requestBytes: number,
   policy: Pick<CrisisReferralPolicy, "priceUsdPerMTok" | "maxOutputTokens">,
 ): number {
+  return Math.ceil(
+    requestBytes * policy.priceUsdPerMTok.input +
+      policy.maxOutputTokens * policy.priceUsdPerMTok.output,
+  );
+}
+
+/**
+ * The most bytes a judge call's provider-facing request may hold for its worst case to stay within
+ * the policy's ceiling; 0 when not even an empty request would. The judge sends it with the call,
+ * and the gateway's adapter measures the exact body it would send (the provider's own keys, types
+ * and envelope included) and refuses a larger one before any provider call.
+ */
+export function crisisReferralMaxInputBytes(
+  policy: Pick<CrisisReferralPolicy, "priceUsdPerMTok" | "maxOutputTokens" | "maxCostMicrousd">,
+): number {
+  const max = policy.maxCostMicrousd;
+  if (crisisReferralWorstCaseMicrousd(0, policy) > max) return 0;
+  if (policy.priceUsdPerMTok.input === 0) return Number.MAX_SAFE_INTEGER;
+  let bytes = Math.min(
+    Number.MAX_SAFE_INTEGER,
+    Math.floor(
+      (max - policy.maxOutputTokens * policy.priceUsdPerMTok.output) / policy.priceUsdPerMTok.input,
+    ),
+  );
+  // Floating-point rounding may leave the quotient one byte high; step down to the true bound.
+  while (bytes > 0 && crisisReferralWorstCaseMicrousd(bytes, policy) > max) bytes -= 1;
+  while (
+    crisisReferralWorstCaseMicrousd(bytes + 1, policy) <= max &&
+    bytes < Number.MAX_SAFE_INTEGER
+  )
+    bytes += 1;
+  return bytes;
+}
+
+/**
+ * The bytes of the decision input as the gateway receives it (the state, the primary choice
+ * question and each named question, as `gatewayShadowDecider` formats them): a lower bound on the
+ * provider-facing request, so a message whose input alone exceeds the byte bound is never sent.
+ */
+function decisionInputBytes(message: string): number {
   const encoder = new TextEncoder();
-  const inputBytes =
+  return (
     encoder.encode(JSON.stringify({ message })).length +
     encoder.encode(JSON.stringify({ type: "choice", options: OPTIONS, instructions: INSTRUCTIONS }))
       .length +
@@ -152,18 +189,15 @@ export function crisisReferralWorstCaseMicrousd(
           ]),
         ),
       ),
-    ).length;
-  return Math.ceil(
-    inputBytes * policy.priceUsdPerMTok.input +
-      policy.maxOutputTokens * policy.priceUsdPerMTok.output,
+    ).length
   );
 }
 
 /**
  * Judges one person's message within the policy's deadline. `referred` only on `intent` at or above
  * the confidence threshold; abstention, low confidence, failure, a cost over the ceiling, a thrown
- * or late call, or no decider are `unjudged`. A call whose worst-case price exceeds the ceiling is
- * never dispatched. Holds nothing after it returns.
+ * or late call, or no decider are `unjudged`. A call whose worst-case price could exceed the ceiling
+ * is never dispatched. Holds nothing after it returns.
  */
 export async function judgeCrisisReferral(input: {
   readonly sessionId: string;
@@ -176,7 +210,8 @@ export async function judgeCrisisReferral(input: {
   const { policy } = input;
   const now = input.now ?? (() => performance.now());
   if (input.decider === undefined) return { outcome: "unjudged", latencyMs: 0, costMicrousd: 0 };
-  if (crisisReferralWorstCaseMicrousd(input.message, policy) > policy.maxCostMicrousd)
+  const maxInputBytes = crisisReferralMaxInputBytes(policy);
+  if (maxInputBytes === 0 || decisionInputBytes(input.message) > maxInputBytes)
     return { outcome: "unjudged", latencyMs: 0, costMicrousd: 0 };
   const started = now();
   const elapsed = () => Math.max(0, Math.round(now() - started));
@@ -190,9 +225,11 @@ export async function judgeCrisisReferral(input: {
         options: OPTIONS,
         instructions: INSTRUCTIONS,
         questions: QUESTIONS,
-        // The provider enforces the cap the worst case is priced at, so the bound holds by
-        // construction whatever the alias or provider would otherwise allow.
+        // The provider enforces the output cap the worst case is priced at, and the adapter refuses
+        // a provider-facing body over the byte bound before sending it, so the bound holds by
+        // construction whatever the alias, provider or request shape would otherwise allow.
         maxOutputTokens: policy.maxOutputTokens,
+        maxInputBytes,
       }),
       new Promise<typeof LATE>((resolve) => {
         timer = setTimeout(() => resolve(LATE), policy.deadlineMs);
