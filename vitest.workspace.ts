@@ -73,6 +73,7 @@ export default defineConfig({
             "tests/ci/test-tiers.test.mjs",
             "tests/ci/affected.test.mjs",
             "tests/ci/red-tier-report.test.mjs",
+            "tests/ci/workers-logs.test.mjs",
           ],
         },
       },
