@@ -3,12 +3,12 @@
 // worker and plan the no-account provision, reporting where each would be served with nothing
 // applied. A pin to another Clockgrove commit is refused before any build.
 
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it } from "vitest";
 import { durableObjectLocationHint } from "../../infra/check-configuration.mjs";
 import {
   checkSeedGenesis,
@@ -245,18 +245,51 @@ async function scratchWorld(pin, manifest = scratchManifest) {
   return dir;
 }
 
-// One OpenTofu plugin cache for this file's plans: the first plan installs the lock-file-pinned
-// providers into it, the second links them, lock-hash checked, instead of unpacking them again.
+// One OpenTofu plugin cache for this file's plans: OpenTofu installs each lock-file-pinned provider
+// into it once, under its own lock, and links it, lock-hash checked, into every plan's data directory.
 const pluginCache = await mkdtemp(path.join(os.tmpdir(), "clockgrove-world-deploy-providers-"));
 temporaries.push(pluginCache);
 
+// `pnpm world:deploy … --plan` as its own process; resolves with its exit status and output.
 const worldDeploy = (...args) =>
-  spawnSync(process.execPath, ["scripts/world-deploy.mjs", ...args, "--plan"], {
-    cwd: root,
-    encoding: "utf8",
-    env: { ...process.env, TF_PLUGIN_CACHE_DIR: pluginCache },
-    maxBuffer: 64 * 1024 * 1024,
+  new Promise((resolve) => {
+    const child = spawn(process.execPath, ["scripts/world-deploy.mjs", ...args, "--plan"], {
+      cwd: root,
+      env: { ...process.env, TF_PLUGIN_CACHE_DIR: pluginCache },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    const stdout = [];
+    const stderr = [];
+    child.stdout.on("data", (chunk) => stdout.push(chunk));
+    child.stderr.on("data", (chunk) => stderr.push(chunk));
+    child.once("error", (error) => resolve({ status: null, stdout: "", stderr: String(error) }));
+    child.once("close", (status) =>
+      resolve({
+        status,
+        stdout: Buffer.concat(stdout).toString("utf8"),
+        stderr: Buffer.concat(stderr).toString("utf8"),
+      }),
+    );
   });
+
+// Starts `operation` now; the returned promise is awaited by a test, which reports its failure.
+const started = (operation) => {
+  const promise = operation();
+  promise.catch(() => {});
+  return promise;
+};
+
+// The two plans share no directory: each builds into its own producer and build directories and
+// plans in its own OpenTofu workspace, so they run at once and each test awaits its own.
+let plans;
+beforeAll(() => {
+  plans = {
+    outside: started(async () =>
+      worldDeploy("--world", await scratchWorld(head), "--environment", "production"),
+    ),
+    fixture: started(() => worldDeploy("--world", "worlds/fixture", "--environment", "staging")),
+  };
+});
 
 function expectPlanned(result, expected) {
   expect(result.status, result.stderr).toBe(0);
@@ -273,8 +306,7 @@ it("starts from a scratch world pack the SDK validates, builds and seeds as reco
 }, 120_000);
 
 it("plans a world repository outside the checkout through the deploy path", async () => {
-  const result = worldDeploy("--world", await scratchWorld(head), "--environment", "production");
-  expectPlanned(result, {
+  expectPlanned(await plans.outside, {
     world: { id: "scratch.harbour", packVersion: "0.4.0" },
     environment: "production",
     servedAt: "https://harbour.example.net",
@@ -286,8 +318,7 @@ it("plans worlds/fixture's staging through the same path", async () => {
     await readFile(path.join(root, "worlds/fixture/manifest.json"), "utf8"),
   );
   expect(id).toBe("clockgrove.test-world");
-  const result = worldDeploy("--world", "worlds/fixture", "--environment", "staging");
-  expectPlanned(result, {
+  expectPlanned(await plans.fixture, {
     world: { id, packVersion: version },
     environment: "staging",
     servedAt: "https://staging.clockgrove.dev",
@@ -296,7 +327,7 @@ it("plans worlds/fixture's staging through the same path", async () => {
 
 it("refuses a pack the deploy cannot provision before building or reaching an account", async () => {
   const spaceless = await scratchWorld(head, { ...scratchManifest, spaces: [] });
-  const result = worldDeploy("--world", spaceless, "--environment", "production");
+  const result = await worldDeploy("--world", spaceless, "--environment", "production");
   expect(result.status).toBe(1);
   expect(result.stdout).toBe("");
   expect(result.stderr).toContain("world pack cannot be provisioned;");
@@ -305,7 +336,12 @@ it("refuses a pack the deploy cannot provision before building or reaching an ac
 
 it("refuses a world pinned to another Clockgrove commit before building", async () => {
   const pin = "0".repeat(40);
-  const result = worldDeploy("--world", await scratchWorld(pin), "--environment", "production");
+  const result = await worldDeploy(
+    "--world",
+    await scratchWorld(pin),
+    "--environment",
+    "production",
+  );
   expect(result.status).toBe(1);
   expect(result.stdout).toBe("");
   expect(result.stderr.trim()).toBe(

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { cp, mkdir, readdir, rm } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import path from "node:path";
 import { root, subprocessEvidence } from "./evidence.mjs";
 
@@ -8,11 +8,12 @@ const directory = process.argv[2];
 if (!directory || !path.isAbsolute(directory)) throw new Error("explicit build directory required");
 await mkdir(directory, { recursive: true });
 assert.deepEqual(await readdir(directory), [], "refuse overwriting prior build artifacts");
-const worker = path.join(root, "apps/runtime/.wrangler/clockgrove-release-build");
-await mkdir(path.dirname(worker), { recursive: true });
-// Fixed source-relative producer destination makes esbuild's sources deterministic too.
-// Refuse collisions rather than deleting an existing resource.
-await mkdir(worker);
+const producers = path.join(root, "apps/runtime/.wrangler");
+await mkdir(producers, { recursive: true });
+// A new producer destination at a fixed depth: esbuild's sources are relative to it, so the depth
+// keeps them deterministic, and no artifact names it. Its own name lets builds run at once (two
+// world:deploy plans) without sharing it, and nothing that exists is overwritten or deleted.
+const worker = await mkdtemp(path.join(producers, "clockgrove-release-build-"));
 
 // One Wrangler bundle into its own directory under `worker`, then copied to `directory`. Its result
 // has spawnSync's shape (status, signal, error) for subprocessEvidence.
