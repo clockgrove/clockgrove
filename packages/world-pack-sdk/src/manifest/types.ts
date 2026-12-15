@@ -64,6 +64,14 @@ export interface CrisisReferralPolicy {
   readonly resource: string;
   readonly steering: string;
 }
+export const AI_DISCLOSURE_POLICY_TYPE = "clockgrove.ai-disclosure-policy";
+/** The world operator's AI disclosure and minors warning wording; the engine carries none of its own. */
+export interface AiDisclosurePolicy {
+  readonly type: typeof AI_DISCLOSURE_POLICY_TYPE;
+  readonly version: string;
+  readonly text: string;
+  readonly minorsWarning: string;
+}
 export const PERCEPTION_POLICY_TYPE = "clockgrove.perception-policy";
 export const BELIEF_POLICY_TYPE = "clockgrove.belief-policy";
 export const RELATIONSHIP_POLICY_TYPE = "clockgrove.relationship-policy";

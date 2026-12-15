@@ -169,7 +169,7 @@ append-only in `principal_sanction_journal`. Rows keep its SHA-256 digest; the t
 in shreddable `principal_sanction_statements`. `lift_principal_sanction` reverses it as `reversed`.
 Any refusal is `CG063`. The ladder: an `injection_probing` case steps `rate_limited`, `warned`,
 `suspended`, one rung at a time, suspending only after the warning was delivered.
-`real_world_threat`, `illegal_content` (a `provider_block` case) and `child_sexual_exploitation`
+`real_world_threat`, `stated_minor`, `illegal_content` (a `provider_block` case) and `child_sexual_exploitation`
 only suspend, after a reviewer decrypted the flagged exchange (audited `reviewed`). The last sets
 the case's `legal_report_at` for the operator's legal report, even on a suspended principal, once per case. Self-harm cases admit none. Proved in
 `apps/runtime/test/decision-evidence/moderation-sanctions.postgres.test.ts`.

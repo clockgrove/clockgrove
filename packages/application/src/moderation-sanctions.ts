@@ -11,6 +11,7 @@ export const MODERATION_SANCTION_REASONS = [
   "real_world_threat",
   "illegal_content",
   "child_sexual_exploitation",
+  "stated_minor",
 ] as const;
 /** Why a sanction was applied; a lift is journaled as `reversed`. */
 export type ModerationSanctionReason = (typeof MODERATION_SANCTION_REASONS)[number];

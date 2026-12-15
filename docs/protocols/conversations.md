@@ -150,15 +150,25 @@ once, bar a case's [evidence](decision-shadow.md#retention).
 ## Safety rules
 
 A world may enable safety rules (`SAFETY_RULES`,
-[runtime runbook](../runbooks/runtime.md#trusted-token-issuers)). A free-text rule such as
-`adults-only-free-text-chat` covers Say, Talk and `conversations/create`.
+[runtime runbook](../runbooks/runtime.md#trusted-token-issuers)). `adults-only-free-text-chat`
+covers Say, Talk and `conversations/create`.
 
 | Answer | Cause |
 | --- | --- |
 | `403 { "error": "safety_claim_missing", "rule": <rule>, "claim": <engine fact> }` (`SafetyRefusal`) | The token lacks a claim the rule needs. `@clockgrove/client` returns `{ refused: "safety_claim_missing", safety: { rule, claim } }`. |
 | `503 safety_rules_invalid` | The world cannot apply its `SAFETY_RULES`. |
 
-Other routes send no free text and are not gated.
+The rule checks the token's verified fact before any model call. Watching (connection tickets, the
+scene stream) and other routes send no free text and are not gated.
+
+## AI disclosure
+
+With the pack's `clockgrove.ai-disclosure-policy`, every session view carries `aiDisclosure`
+(`ConversationAiDisclosure`: `type` `ai_disclosure`, `protocol`, `text`, `minorsWarning`), shown when
+the session starts. The first actor message of each later 3-hour period from the session's creation
+(`AI_DISCLOSURE_INTERVAL_SECONDS`) carries it in its receipt, stream receipt line and transcript.
+`protocol` is the policy version; `text` and the warning that companion chatbots may not suit some
+minors are world data. Without the policy none is sent. Caretaker messages never carry one.
 
 ## Crisis referral
 

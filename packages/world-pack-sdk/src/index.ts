@@ -29,6 +29,7 @@ export { decodeResource, encodeResource } from "./manifest/encoding.js";
 export type {
   ActorDefinitionDocument,
   ActorPlacement,
+  AiDisclosurePolicy,
   AssetEntry,
   CapabilityDefinition,
   CapabilityKind,
@@ -52,6 +53,7 @@ export type {
 } from "./manifest/types.js";
 export {
   ACTOR_COMMAND_POLICY_TYPE,
+  AI_DISCLOSURE_POLICY_TYPE,
   BEHAVIOR_POLICY_TYPE,
   BELIEF_POLICY_TYPE,
   CAPABILITY_KINDS,

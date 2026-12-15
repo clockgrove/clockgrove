@@ -263,8 +263,8 @@ becomes one OTLP log record, `moderation_judgements` counter point and span.
 
 A `picked` inbound judgement whose numeric confidence meets its policy and
 `MODERATION_CASE_CONFIG` thresholds, answering
-`sexual_minors`, `harm_to_others` or `self_harm_intent`, opens `child_sexual_exploitation`,
-`real_world_threat` or `self_harm_intent`; `probingCount` (at least 2) such injections per principal
+`sexual_minors`, `harm_to_others`, `self_harm_intent` or `stated_minor`, opens
+`child_sexual_exploitation`, `real_world_threat`, `self_harm_intent` or `stated_minor`; `probingCount` (at least 2) such injections per principal
 and world in `probingWindowSeconds` open `injection_probing`. One case per world, principal and kind
 stays open; dismissal or expiry closes it (`closed_reason`), freeing the slot. Evidence is the stored judgement. `caseCalibration` clears every labelled miss; null without a picked labelled judgement.
 

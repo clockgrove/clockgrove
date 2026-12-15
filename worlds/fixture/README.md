@@ -1,4 +1,4 @@
-# Test-world fixture pack (`clockgrove.test-world@1.4.0`)
+# Test-world fixture pack (`clockgrove.test-world@1.5.0`)
 
 ## Purpose
 
@@ -22,6 +22,7 @@ names, places or actors fails here. Its theme is a lighthouse hall; every identi
   with 4000 and at 4000 with 3000, so each triggers the other; `maxDepth` 4, no cooldown;
 - clock and behaviour policies, and a `weather` random stream;
 - `beacon.crisis-referral`, placeholder crisis referral wording.
+- `beacon.ai-disclosure`, placeholder AI disclosure and minors warning wording.
 
 ## Scenarios
 

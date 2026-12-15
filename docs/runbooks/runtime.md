@@ -7,9 +7,9 @@ is local. Hosted Cloudflare behavior is not qualified; tracked in issue 3.
 
 ## Trusted token issuers
 
-The engine authenticates; it signs no one up or in. A game's own app signs players in
-with any provider and hands the client a short-lived token. The runtime checks the token, maps
-(issuer, subject) to its principal and applies its own authorization.
+The engine authenticates; it signs no one up or in. The game's app signs players in
+with any provider and hands the client a short-lived token. The runtime checks it, maps
+(issuer, subject) to a principal and authorizes.
 
 **Configure issuers.** `TRUSTED_ISSUERS` is a JSON list of every issuer a world trusts. A world's
 environment declares it (`authentication.trustedIssuers`); deploy writes it to the Worker.
@@ -114,6 +114,7 @@ changes only the mapping.
 
 **Safety rules require claims.** `SAFETY_RULES` is a JSON list of rule names. Hosted environments
 declare it as `authentication.safetyRules`; `pnpm dev:world` takes `--safety-rule <name>` per rule.
+Rules check verified facts before any model call.
 
 - A covered request without every needed fact answers 403 `{ "error": "safety_claim_missing",
   "rule", "claim" }`.
@@ -122,7 +123,12 @@ declare it as `authentication.safetyRules`; `pnpm dev:world` takes `--safety-rul
 
 | Rule | Covers | Needs |
 | --- | --- | --- |
-| `adults-only-free-text-chat` | Say (`/v1/runtime/say`), Talk (`/v1/runtime/talk`) and `/v1/runtime/conversations/create`. A player without the fact keeps list, read, title, archive, delete, turn status and cancel. The interaction card's Talk is disabled (`conversation_not_permitted`). | `ageVerified` true |
+| `adults-only-free-text-chat` | Say (`/v1/runtime/say`), Talk (`/v1/runtime/talk`) and `/v1/runtime/conversations/create`. A player without the fact still watches (tickets, scene stream) and keeps list, read, title, archive, delete, turn status and cancel. The interaction card's Talk is disabled (`conversation_not_permitted`). | `ageVerified` true |
+
+Proved in `apps/runtime/test/adult-chat.journey.postgres.test.ts`. The operator owns, before launch,
+age assurance stronger than a typed birth date, deleting confirmed under-13 accounts' data, regional
+sign-up blocks and the privacy policy. See also the
+[AI disclosure](../protocols/conversations.md#ai-disclosure) and [stated minors](#moderation-cases).
 
 **Pass a token.** HTTP requests send `Authorization: Bearer <token>`. For the scene stream
 (`GET /v1/projection`), a client first posts the token to `POST /v1/connection-tickets` with body
@@ -1165,7 +1171,7 @@ Failures log `moderation-case-failed` with a code; the turn continues.
 
 The owner applies and lifts [sanctions](../protocols/conversation-fibers.md#sanctions) with
 `PostgreSqlModerationSanctions` under its own authorization: probing steps `rate_limited`,
-`warned`, `suspended`; reviewed threats, illegal content and child sexual exploitation only suspend,
+`warned`, `suspended`; reviewed threats, stated minors (`stated_minor` cases), illegal content and child sexual exploitation only suspend,
 the last setting `legal_report_at` for the operator's legal report. Turns answer
 `principal_suspended`, `principal_rate_limited` or `principal_warned`.
 

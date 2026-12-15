@@ -149,7 +149,8 @@ const SESSION_COLUMNS = `session_id, tenant_id, world_id, timeline_id, partition
                    ORDER BY participant.principal_id)
      FROM clockgrove.conversation_participants AS participant
     WHERE participant.tenant_id = conversation_sessions.tenant_id
-      AND participant.session_id = conversation_sessions.session_id) AS participants`;
+      AND participant.session_id = conversation_sessions.session_id) AS participants,
+  clockgrove.world_ai_disclosure(conversation_sessions.tenant_id, conversation_sessions.world_id) AS ai_disclosure`;
 const MESSAGE_COLUMNS = `session_id, sequence, message_id, role, author_id, voice_mode, grounding,
   content_artifact_id, ${timestamp("created_at")},
   (SELECT q.record FROM clockgrove.moderation_shadow q
@@ -167,7 +168,16 @@ const MESSAGE_COLUMNS = `session_id, sequence, message_id, role, author_id, voic
       AND f.research_artifact_id IS NOT NULL) AS tool_calls_recorded,
   (SELECT f.referral FROM clockgrove.conversation_turn_fibers f
     WHERE f.tenant_id=conversation_messages.tenant_id AND f.session_id=conversation_messages.session_id
-      AND f.message_id=conversation_messages.message_id AND conversation_messages.role='caretaker') AS referral`;
+      AND f.message_id=conversation_messages.message_id AND conversation_messages.role='caretaker') AS referral,
+  (SELECT clockgrove.world_ai_disclosure(s.tenant_id, s.world_id) FROM clockgrove.conversation_sessions s
+    WHERE s.tenant_id=conversation_messages.tenant_id AND s.session_id=conversation_messages.session_id
+      AND conversation_messages.role='actor'
+      AND conversation_messages.created_at >= s.created_at + interval '10800 seconds'
+      AND NOT EXISTS (SELECT 1 FROM clockgrove.conversation_messages e
+        WHERE e.tenant_id=s.tenant_id AND e.session_id=s.session_id AND e.role='actor'
+          AND e.sequence < conversation_messages.sequence
+          AND floor(extract(epoch FROM e.created_at - s.created_at) / 10800)
+            = floor(extract(epoch FROM conversation_messages.created_at - s.created_at) / 10800))) AS ai_disclosure`;
 const TURN_COLUMNS = `session_id, turn, input_sequence, output_sequence, model, state,
   ${timestamp("created_at")}`;
 /** Same scope filter for every session read; RLS admits only sessions the caller participates in. */
@@ -2779,6 +2789,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
       messageCount: Number(row.message_count),
       createdAt: row.created_at,
       updatedAt: row.updated_at,
+      ...(row.ai_disclosure == null ? {} : { aiDisclosure: row.ai_disclosure }),
     });
   }
 
@@ -2800,6 +2811,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
       ...(row.tool_calls_recorded === true ? { toolCallsRecorded: true } : {}),
       ...(row.service_outcome == null ? {} : { serviceOutcome: row.service_outcome }),
       ...(row.referral == null ? {} : { referral: row.referral }),
+      ...(row.ai_disclosure == null ? {} : { aiDisclosure: row.ai_disclosure }),
       ...(row.moderation_shadow == null
         ? {}
         : {
