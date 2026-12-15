@@ -86,11 +86,15 @@ it("restricts fixture probes, refuses a corrupted R2 spill before rollback, fenc
     const state = () =>
       owner.sql("SELECT revision::text || '|' || state_hash FROM clockgrove.partition_states");
     const original = await state();
-    for (const load of ["hotSpace", "catchUpStorm"]) {
+    // The seeded fixture needs two steps to drain due work through the two-minute target.
+    for (const [load, commands] of [
+      ["hotSpace", 1],
+      ["catchUpStorm", 2],
+    ] as const) {
       expect(await wave3(`load/${load}`, "invalid")).toEqual(failed);
       expect(await wave3(`load/${load}`)).toEqual({
         status: 200,
-        body: { candidate, version: "hosted only", load, commands: 1 },
+        body: { candidate, version: "hosted only", load, commands },
       });
       expect(await state()).toBe(original);
     }
