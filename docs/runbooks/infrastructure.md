@@ -36,53 +36,17 @@ Clockgrove has no deployment of its own. A world (a pack, a `CLOCKGROVE_COMMIT` 
 
 ## Deploying a world
 
-A world repository deploys its world (its pack and its pinned Clockgrove commit) into its own Cloudflare and Neon accounts with Clockgrove's tooling. Clockgrove holds none of its credentials. `scripts/world/repository.mjs` reads this layout:
+A world repository holds `manifest.json` (`id`, pack version), `CLOCKGROVE_COMMIT` (a qualified `main` commit) and per environment `deploy/environments/<name>.json`, `<name>.secrets.json` and `deploy/wrangler/<name>.json` (`scripts/world/repository.mjs`). Declaring an environment, `production` included, enables it; its GitHub environment's one required reviewer approves each hosted deploy. Clockgrove holds no world's credentials. Its hosted deploy calls the reusable workflow:
 
-| Path | Holds |
-| --- | --- |
-| `manifest.json` | The world's `id` and pack version. |
-| `CLOCKGROVE_COMMIT` | The Clockgrove commit the world is pinned to: a qualified `main` commit. |
-| `deploy/environments/<name>.json` | One declared environment ([manifest fields](#environments)). |
-| `deploy/environments/<name>.secrets.json` | Its secret names and consumers ([Secrets](#secrets)). |
-| `deploy/wrangler/<name>.json` | Its Wrangler configuration. |
+```yaml
+uses: clockgrove/clockgrove/.github/workflows/deploy.yml@<CLOCKGROVE_COMMIT>
+with: { world: ., environment: staging, candidate: <CLOCKGROVE_COMMIT>, quality_run_id: <Quality run>, artifact_id: <its quality-evidence> }
+secrets: inherit
+```
 
-Each world owns its environments, `production` included. Declaring an environment enables it. A hosted deploy also needs a GitHub environment of the same name in the world repository with exactly one required-reviewers rule; that reviewer approves each deploy.
+It deploys only a qualified candidate (`scripts/ci/world-release.mjs`) and uploads an evidence record naming the world `id`, pack version and Clockgrove commit. A direct `pnpm world:deploy` by a credential holder is the intended path; to require approval (`production` above all), keep the environment's cloud and state credentials only in its approval-guarded GitHub environment.
 
-- `pnpm world:deploy --world <dir> --environment <name> --plan` checks the world and prints the plan without an account.
-- `pnpm world:deploy --world <dir> --environment <name>` deploys with the caller's credentials. A direct run by a credential holder is the intended path.
-- The hosted path is the reusable workflow `.github/workflows/deploy.yml`. A world repository calls it from its own workflow:
-
-  ```yaml
-  jobs:
-    deploy:
-      uses: clockgrove/clockgrove/.github/workflows/deploy.yml@<CLOCKGROVE_COMMIT>
-      with:
-        world: .
-        environment: ${{ inputs.environment }}
-        candidate: <CLOCKGROVE_COMMIT>
-        quality_run_id: ${{ inputs.quality_run_id }}
-        artifact_id: ${{ inputs.artifact_id }}
-      secrets: inherit
-  ```
-
-  `candidate` is the world's pin, `quality_run_id` its successful dispatched Quality run on Clockgrove and `artifact_id` that run's `quality-evidence` artifact. The secrets are the world repository's GitHub environment secrets.
-
-Admission (`scripts/ci/select-candidate.mjs --admit-environment`) refuses an undeclared environment and one without its single required reviewer. The release guard (`scripts/ci/world-release.mjs`) then deploys only a qualified candidate after approval, and writes an evidence record naming the world `id`, its pack version and the Clockgrove commit. The run uploads it as `deployment-<environment>-<candidate>`.
-
-To require approval on an environment (`production` above all), keep its cloud and state credentials only as secrets of its approval-guarded GitHub environment. Then only the approved hosted run can reach them.
-
-Clockgrove's fixture world deploys through the same path. **Guarded release** (`.github/workflows/release.yml`) is dispatched by hand with `environment`, `candidate` (the commit `worlds/fixture` is pinned to), `quality_run_id` and `artifact_id`; its one job calls `deploy.yml` with `world: worlds/fixture` and `secrets: inherit`. Nothing deploys automatically when a candidate is cut. Clockgrove has no `production` deployment of its own.
-
-Each environment manifest (`infra/environments/` or a world's `deploy/environments/`) holds resource names, domains, `cloudflareZonePlan`, `safeIds` (Cloudflare account and zone IDs), retention, budgets, compatibility date, model aliases and `authentication`. Unknown fields are refused. Zero IDs and `example.org` domains are placeholders. A zone allows one entry-point ruleset per phase, so each hosted environment needs its own zone.
-
-`cloudflareZonePlan` (`free`, or `paid` for Pro and up) picks the rate-limit rule; Free allows only the Path field and 10-second periods ([Cloudflare rate limiting](https://developers.cloudflare.com/waf/rate-limiting-rules/#availability)):
-
-| Zone plan | Environments | Rule |
-| --- | --- | --- |
-| `free` | `staging` (zone `clockgrove.dev`), `development`, `local`, `ci` | `/v1/*` on every host of the zone; blocks a client IP for 10 s after `ceil(budgets.requestsPerMinute / 6)` requests in 10 s. |
-| `paid` | Optional zone plan | The runtime host; blocks a client IP for 60 s after `budgets.requestsPerMinute` requests in 60 s. |
-
-`retention.databaseSeconds` is Neon's `history_retention`. `staging` sets 21600, the Neon Free maximum ([Neon plans](https://neon.com/docs/introduction/plans)); `development` sets 604800.
+**Guarded release** (`release.yml`) is the fixture world's caller, dispatched by hand with `environment`, `candidate` (the fixture's pin), `quality_run_id` and `artifact_id`. Clockgrove has no `production` deployment.
 
 ## Secrets
 

@@ -4,7 +4,7 @@
 
 Receipts and immutable candidates are built for releases and nightly only.
 
-Cut one with **Actions → Quality → Run workflow** on `main`, which uploads `quality-evidence`. Cutting a candidate deploys nothing. **Guarded release** is dispatched by hand with `environment`, `candidate` (the commit `worlds/fixture` is pinned to), `quality_run_id` (its dispatched Quality run) and `artifact_id` (that run's `quality-evidence` artifact). It deploys the fixture world to a declared environment with one required reviewer (`scripts/ci/world-release.mjs`); see [Deploying a world](infrastructure.md#deploying-a-world).
+Cut one with **Actions → Quality → Run workflow** on `main`, which uploads `quality-evidence`. Cutting one deploys nothing; **Guarded release**, dispatched by hand, deploys the fixture world's pin ([Deploying a world](infrastructure.md#deploying-a-world)).
 
 ## The `@clockgrove/client` package
 
