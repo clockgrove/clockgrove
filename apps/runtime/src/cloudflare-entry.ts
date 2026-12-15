@@ -188,6 +188,7 @@ import {
 import { PostgreSqlPreviewComparison } from "./preview-comparison.js";
 import { preparePreviewExperiment } from "./preview-experiment.js";
 import { fastForwardPreviewPair } from "./preview-fast-forward.js";
+import { qualificationOwner, qualifyArtifactSpill } from "./qualification.js";
 import {
   cognitiveEmbeddingConsumer,
   ingestionIndexConsumer,
@@ -2272,6 +2273,38 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
     });
   }
   const dependencies = composeRuntime(env);
+  if (new URL(request.url).pathname === "/v1/runtime/qualification/wave2") {
+    const staging =
+      env.PROVIDER_ENVIRONMENT === "staging" &&
+      env.RUNTIME_ORIGIN === "https://staging.clockgrove.dev";
+    if (!staging && env.PROVIDER_ENVIRONMENT !== "local")
+      return new Response(null, { status: 404 });
+    if (request.method !== "POST") return new Response(null, { status: 405 });
+    const owner = await qualificationOwner(
+      request,
+      new TrustedRuntimeRequestAuthenticator(dependencies.authentication),
+      staging,
+    ).catch(() => undefined);
+    if (!owner) return Response.json({ error: "qualification_refused" }, { status: 403 });
+    const bucket = env.ARTIFACTS_BUCKET;
+    if (!bucket) return new Response(null, { status: 503 });
+    try {
+      const result = await withHyperdrivePostgreSqlClient(
+        env.HYPERDRIVE?.connectionString ?? "",
+        (client) =>
+          qualifyArtifactSpill(
+            client,
+            worldAuthorization(owner.context),
+            owner.scope,
+            bucket,
+            (transaction) => composeArtifactStore(env, transaction),
+          ),
+      );
+      return Response.json(result, { headers: { "cache-control": "no-store" } });
+    } catch {
+      return Response.json({ error: "qualification_failed" }, { status: 500 });
+    }
+  }
   if (isEffectRoute(new URL(request.url).pathname)) {
     const configuration = dependencies.researchConfiguration;
     const research = dependencies.research;

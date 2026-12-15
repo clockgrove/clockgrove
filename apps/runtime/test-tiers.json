@@ -845,6 +845,11 @@
     "claim": "A purchase reported by the developer's server is granted once, explained by Why, and refunds as a recorded removal",
     "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
   },
+  "test/qualification.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 10,
+    "claim": "The fixture owner alone can qualify the composed R2 spill, verified read and corruption refusal without leaving an artifact row."
+  },
   "test/queue-delivery-safety.postgres.test.ts": {
     "tier": 1,
     "seconds": 9.4,
