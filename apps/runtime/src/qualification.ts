@@ -15,7 +15,6 @@ import {
   withAtomicWorldCommands,
 } from "@clockgrove/persistence";
 
-import type { SpaceDO } from "./cloudflare-adapters.js";
 import { runtimeRouteName } from "./routing.js";
 import type { TrustedRuntimeRequestAuthenticator } from "./trusted-composition.js";
 
@@ -124,12 +123,29 @@ export interface RouteCheckpoint {
   readonly instance: string;
 }
 
+type QualificationOwner = Awaited<ReturnType<typeof qualificationOwner>>;
+
+interface RouteProbe {
+  qualificationRoute?(
+    scope: QualificationOwner["scope"],
+    context: QualificationOwner["context"],
+    candidate: string,
+    nonce: string | null,
+  ): Promise<{
+    readonly route: string | undefined;
+    readonly guard: "current" | "refused";
+    readonly checkpoint: RouteCheckpoint;
+    readonly instance: string;
+    readonly version: string;
+  }>;
+}
+
 export async function qualifyRoutes(
-  owner: Awaited<ReturnType<typeof qualificationOwner>>,
+  owner: QualificationOwner,
   candidate: string | null,
   start: boolean,
   version: string | undefined,
-  space: (name: string) => Partial<Pick<SpaceDO, "qualificationRoute">>,
+  space: (name: string) => RouteProbe,
 ) {
   if (!candidate || !/^[a-f0-9]{40}$/u.test(candidate) || !version)
     throw new Error("Missing qualification identity");
