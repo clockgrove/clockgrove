@@ -66,6 +66,48 @@ const fixtureSchema = worldEnvironmentSchema("clockgrove-test-world");
 const staging = { world: "clockgrove-test-world", environment: "staging" };
 const stagingKey = (key: string) => `clockgrove-test-world/staging/${key}`;
 
+it("derives a stable MCP credential key only for the fixture staging world Worker", async () => {
+  const directory = path.join(root, "worlds/fixture");
+  const url = (host: string) => `postgres://${host}.example.test/db`;
+  const bindings = async (world: string, target: string) => {
+    const fixture = await mcpFixtureWorker(world, target, root, "account");
+    return workerSecrets(
+      "s".repeat(32),
+      {
+        MANAGEMENT_DATABASE_URL: url("management"),
+        WORLD_AUTHORIZATION_DATABASE_URL: url("world"),
+      },
+      undefined,
+      undefined,
+      Boolean(fixture),
+    );
+  };
+  expect(await bindings(directory, "production")).not.toHaveProperty("MCP_CREDENTIAL_KEY");
+  expect(await bindings(root, "staging")).not.toHaveProperty("MCP_CREDENTIAL_KEY");
+  const utf8 = new TextEncoder();
+  const signingKey = await crypto.subtle.importKey(
+    "raw",
+    utf8.encode("s".repeat(32)),
+    "HKDF",
+    false,
+    ["deriveBits"],
+  );
+  const expected = await crypto.subtle.deriveBits(
+    {
+      name: "HKDF",
+      hash: "SHA-256",
+      salt: new Uint8Array(),
+      info: utf8.encode("clockgrove/fixture/staging/mcp-credential/v1"),
+    },
+    signingKey,
+    256,
+  );
+  expect(await bindings(directory, "staging")).toHaveProperty(
+    "MCP_CREDENTIAL_KEY",
+    Buffer.from(expected).toString("base64url"),
+  );
+});
+
 it("serves the standalone MCP Worker only for the fixture staging deployment", async () => {
   const directory = path.join(root, "worlds/fixture");
   const runtime = await readJson(root, "worlds/fixture/deploy/wrangler/staging.json");
@@ -318,6 +360,25 @@ describe("infrastructure validator", () => {
     const local = await readJson(root, localFile);
     const localManifest = await readJson(root, "infra/environments/local.json");
     expect(() => verifyWrangler(local, localManifest, surface, root, localFile)).not.toThrow();
+    const stagedFile = "worlds/fixture/deploy/wrangler/staging.json";
+    const staged = await readJson(root, stagedFile);
+    const stagedManifest = await readJson(root, hosted("staging"));
+    const checkStaged = () => verifyWrangler(staged, stagedManifest, surface, root, stagedFile);
+    expect(staged.compatibility_flags).toEqual(["nodejs_compat", "global_fetch_strictly_public"]);
+    expect(staged.durable_objects.bindings.at(-1)).toEqual({
+      name: "MCP_OPERATOR_DO",
+      class_name: "McpOperatorDO",
+    });
+    expect(staged.migrations.at(-1)).toEqual({ tag: "v2", new_sqlite_classes: ["McpOperatorDO"] });
+    expect(checkStaged).not.toThrow();
+    const migration = staged.migrations.pop();
+    expect(checkStaged).toThrow();
+    staged.migrations.push(migration);
+    staged.durable_objects.bindings.pop();
+    expect(checkStaged).toThrow();
+    staged.migrations.pop();
+    staged.compatibility_flags.pop();
+    expect(checkStaged).toThrow();
     const missingOwner = structuredClone(local);
     missingOwner.durable_objects.bindings = missingOwner.durable_objects.bindings.filter(
       ({ name }: { name: string }) => name !== "MCP_OPERATOR_DO",

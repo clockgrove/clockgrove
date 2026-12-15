@@ -1797,6 +1797,13 @@ export function composeResearchInternalRead(
   };
 }
 
+function mcpStrictlyPublic(): boolean {
+  const platform = globalThis as typeof globalThis & {
+    Cloudflare?: { compatibilityFlags?: { global_fetch_strictly_public?: boolean } };
+  };
+  return platform.Cloudflare?.compatibilityFlags?.global_fetch_strictly_public === true;
+}
+
 function composeGuardedResearch(
   env: RuntimeEnvironment,
   supplied: Pick<RuntimeComposition, "research" | "researchConfiguration" | "authentication">,
@@ -2331,6 +2338,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
     new TrustedRuntimeRequestAuthenticator(dependencies.authentication),
     {
       mcp: env.PROVIDER_ENVIRONMENT === "local" ? dependencies.mcp : undefined,
+      mcpStrictlyPublic,
       identityLinking: dependencies.identityLinking,
       connectionTickets: { secret: env.RUNTIME_SIGNING_SECRET ?? "" },
       safetyRules: rules,

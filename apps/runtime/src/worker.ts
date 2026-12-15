@@ -330,6 +330,7 @@ export interface RuntimeOwnerBindings {
     context: TrustedContext,
   ) => Promise<AuthoringWorkflowView>;
   readonly mcp?: McpRuntimePort | undefined;
+  readonly mcpStrictlyPublic?: () => boolean;
   readonly sceneConnection?: (
     scope: RuntimeScope,
     context: TrustedContext,
@@ -795,6 +796,14 @@ export class RuntimeWorker {
             input as Record<string, unknown>,
             context,
           ),
+          200,
+          action === "list"
+            ? {
+                "X-Clockgrove-MCP-Strictly-Public": String(
+                  this.bindings.mcpStrictlyPublic?.() === true,
+                ),
+              }
+            : {},
         );
       } catch (error) {
         if (error instanceof AuthenticationRefusedError)

@@ -73,7 +73,16 @@ export function verifyWrangler(config, manifest, surface, root, configPath) {
   );
   assert.equal(config.name, manifest.resources.worker);
   assert.equal(config.compatibility_date, manifest.compatibilityDate);
-  assert.deepEqual(config.compatibility_flags, ["nodejs_compat"]);
+  // The fixture requires this profile. A staged copy in another world can use the same
+  // bindings without owning the fixture host, while ordinary worlds keep the base profile.
+  const stagedMcp =
+    manifest.environment === "staging" &&
+    (path.resolve(root, configPath) === path.join(root, "worlds/fixture/deploy/wrangler/staging.json") ||
+      config.compatibility_flags?.includes("global_fetch_strictly_public"));
+  assert.deepEqual(
+    config.compatibility_flags,
+    stagedMcp ? ["nodejs_compat", "global_fetch_strictly_public"] : ["nodejs_compat"],
+  );
   // Decision: requests run beside the database, in the cloud region of its Neon region, not beside
   // the caller. An authenticated request makes many database round trips in sequence: on staging
   // they took 2.3 to 2.8 s from PDX, beside the database, and 8.7 to 10.5 s from IAD.
@@ -99,20 +108,21 @@ export function verifyWrangler(config, manifest, surface, root, configPath) {
         item.script_name === undefined,
         `${configPath}: ${kind} binding ${shownValue(item[key])} names another Worker through script_name; the runtime's own must be in its own Worker`,
       );
-  const localObjects = manifest.environment === "local" ? surface.manifest.localDurableObjects : {};
+  const ownerObjects =
+    manifest.environment === "local" || stagedMcp ? surface.manifest.localDurableObjects : {};
   assert.deepEqual(pairs(config.durable_objects.bindings, "name"), {
     ...surface.manifest.durableObjects,
-    ...localObjects,
+    ...ownerObjects,
   });
   assert.deepEqual(pairs(config.workflows, "binding"), surface.manifest.workflows);
   const classes = Object.values(surface.manifest.durableObjects);
   assert.deepEqual(config.migrations, [
     { tag: "v1", new_sqlite_classes: classes },
-    ...(Object.keys(localObjects).length > 0
-      ? [{ tag: "v2", new_sqlite_classes: Object.values(localObjects) }]
+    ...(Object.keys(ownerObjects).length > 0
+      ? [{ tag: "v2", new_sqlite_classes: Object.values(ownerObjects) }]
       : []),
   ]);
-  for (const name of [...classes, ...Object.values(localObjects), ...Object.values(surface.manifest.workflows)])
+  for (const name of [...classes, ...Object.values(ownerObjects), ...Object.values(surface.manifest.workflows)])
     assert(surface.exports.has(name), `${name} must be exported`);
   assert.equal(new Set(config.workflows.map(({ name }) => name)).size, config.workflows.length);
   assert.deepEqual(Object.keys(config.vars).sort(), [...surface.manifest.variables].sort());
