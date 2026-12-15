@@ -14,6 +14,7 @@ import {
   ENGINE_FACT_NAMES,
   type EngineFacts,
   type ExternalIdentityId,
+  type PrincipalId,
 } from "@clockgrove/contracts";
 import {
   base64url,
@@ -505,10 +506,7 @@ export class TrustedIssuers implements AuthProviderPort, TokenVerifierPort {
 
   constructor(
     issuers: readonly TrustedIssuerPort[],
-    private readonly resolveIdentity: (
-      issuer: string,
-      subject: string,
-    ) => Promise<ExternalIdentityId | undefined>,
+    private readonly resolveIdentity: IdentityLinkResolver,
   ) {
     this.byIssuer = new Map(issuers.map((issuer) => [issuer.issuer, issuer]));
   }
@@ -528,14 +526,15 @@ export class TrustedIssuers implements AuthProviderPort, TokenVerifierPort {
 
   async authenticate(credential: string): Promise<VerifiedExternalIdentity> {
     const { issuer, token } = await this.verified(credential);
-    let externalIdentityId: ExternalIdentityId | undefined;
+    let link: ExternalIdentityId | IdentityLink | undefined;
     try {
-      externalIdentityId = await this.resolveIdentity(token.issuer, token.subject);
+      link = await this.resolveIdentity(token.issuer, token.subject);
     } catch {
       throw new TokenRefusedError("issuer-unavailable");
     }
-    if (externalIdentityId === undefined) throw new TokenRefusedError("unmapped-identity");
-    return Object.freeze({
+    if (link === undefined) throw new TokenRefusedError("unmapped-identity");
+    const externalIdentityId = typeof link === "string" ? link : link.externalIdentityId;
+    const identity: VerifiedExternalIdentity = Object.freeze({
       externalIdentityId,
       authentication: Object.freeze({
         issuer: token.issuer,
@@ -545,14 +544,35 @@ export class TrustedIssuers implements AuthProviderPort, TokenVerifierPort {
       facts: engineFacts(token.claims, issuer.claims),
       ...(issuer.callerKind === "service" ? { callerKind: "service" as const } : {}),
     });
+    if (typeof link !== "string" && link.principalId !== undefined)
+      linkedPrincipals.set(identity, link.principalId);
+    return identity;
   }
+}
+
+/**
+ * The principal a token's own link read found, bound to the identity object that verification
+ * returned. Only that object finds it: an identity built any other way (a connection ticket's) is
+ * a different object and is mapped from Management afresh. Entries die with their object.
+ */
+const linkedPrincipals = new WeakMap<VerifiedExternalIdentity, PrincipalId>();
+
+/** The principal read with this verified identity's link, if its verification read one. */
+export function linkedPrincipal(identity: VerifiedExternalIdentity): PrincipalId | undefined {
+  return linkedPrincipals.get(identity);
+}
+
+/** A link with the principal the same read found under the same revocation checks. */
+export interface IdentityLink {
+  readonly externalIdentityId: ExternalIdentityId;
+  readonly principalId?: PrincipalId;
 }
 
 /** Maps a verified (issuer, subject) to its Management identity link, or to none. */
 export type IdentityLinkResolver = (
   issuer: string,
   subject: string,
-) => Promise<ExternalIdentityId | undefined>;
+) => Promise<ExternalIdentityId | IdentityLink | undefined>;
 
 /**
  * A token's signature, issuer, audience and expiry checked by the world's trusted issuers, with no

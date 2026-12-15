@@ -241,12 +241,14 @@ describe("Hyperdrive PostgreSQL adapter", () => {
             confirm,
           }),
         ).toEqual([{ one: 1 }]);
-      await expect(
-        withHyperdrivePostgreSqlClient(connection("clockgrove_world_reader"), async (client) => {
-          await client.query("BEGIN");
-          return read(client);
-        }),
-      ).rejects.toThrow("PostgreSQL connection failed");
+      // Every opening form counts: the authority reads open with BEGIN READ ONLY.
+      for (const begin of ["BEGIN", "BEGIN READ ONLY"])
+        await expect(
+          withHyperdrivePostgreSqlClient(connection("clockgrove_world_reader"), async (client) => {
+            await client.query(begin);
+            return read(client);
+          }),
+        ).rejects.toThrow("PostgreSQL connection failed");
       failingEnd.mockRestore();
       await expect(
         withHyperdrivePostgreSqlClient(connection("clockgrove_world_reader"), async (client) => {

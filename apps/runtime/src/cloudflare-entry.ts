@@ -52,7 +52,6 @@ import {
   type DocumentReadRequest,
   decodeOpaqueId,
   decodeQueueEnvelope,
-  type ExternalIdentityId,
   type PrincipalId,
   type QueueEnvelope,
 } from "@clockgrove/contracts";
@@ -227,6 +226,7 @@ import {
 import {
   composeTrustedIssuers,
   type IdentityLinkResolver,
+  linkedPrincipal,
   oidcIssuers,
   refusingAuthenticationProvider,
 } from "./trusted-issuers.js";
@@ -1985,17 +1985,14 @@ function defaultRuntimeComposition(
           ),
       ),
   });
-  // The runtime composes on every request, so this is one request's state, never the isolate's.
-  // A token's link read also reads its principal under the same checks; mapping that identity next
-  // takes that principal once instead of a second connection. Any other mapping (a connection
-  // ticket's identity, a second mapping) reads Management afresh.
-  const linkedPrincipals = new Map<ExternalIdentityId, PrincipalId>();
   const authentication: RuntimeAuthenticationDependencies = {
     provider: refusingAuthenticationProvider,
     mapping: {
+      // A token's link read also read its principal under the same revocation checks; only the
+      // identity object that verification returned carries it. Any other identity (a connection
+      // ticket's) is mapped from Management afresh.
       resolvePrincipal: (identity) => {
-        const linked = linkedPrincipals.get(identity.externalIdentityId);
-        linkedPrincipals.delete(identity.externalIdentityId);
+        const linked = linkedPrincipal(identity);
         return linked !== undefined
           ? Promise.resolve(linked)
           : management((reader) => reader.resolvePrincipal(identity));
@@ -2073,12 +2070,8 @@ function defaultRuntimeComposition(
         )
           throw new IdentityConfigurationError("invalid direct PostgreSQL transport");
     }
-    identityLinks = async (issuer, subject) => {
-      const link = await management((reader) => reader.resolveLink(issuer, subject));
-      if (link === undefined) return undefined;
-      linkedPrincipals.set(link.externalIdentityId, link.principalId);
-      return link.externalIdentityId;
-    };
+    identityLinks = (issuer, subject) =>
+      management((reader) => reader.resolveLink(issuer, subject));
     identityLinking = {
       linkIdentity: (issuer, subject, principalId, linkedBy) =>
         management((reader) => reader.linkIdentity(issuer, subject, principalId, linkedBy)),

@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { decodeOpaqueId } from "@clockgrove/contracts";
 import { expect, it, vi } from "vitest";
 import {
   applyMigrations,
@@ -104,26 +105,36 @@ it("attributes production membership authorization reads to the validated reques
         "correlation-operator",
         "correlation-operator",
       ]);
-      // The link read's principal serves only the mapping that follows it: an identity verified
-      // another way (a connection ticket's) is mapped from Management afresh, so a revoked
-      // principal is refused there, as a revoked link is at the token's own read.
-      const request = new Request("http://runtime.test", {
-        method: "POST",
-        headers: { authorization: `Bearer ${token}` },
-        body: JSON.stringify({
-          tenantId: "tenant-runtime",
-          worldId: "world-runtime",
-          timelineId: "timeline-runtime",
-          spaceId: "space-runtime",
-        }),
+      // The link read's principal is bound to the identity object that verification returned. One
+      // composition serves every request here, as the local world's entry composes once per
+      // isolate. Requests refused after the link read and before any mapping (an exchange refused
+      // before admission, a malformed body) leave nothing another identity can pick up: once the
+      // principal is revoked, a connection ticket's identity is mapped from Management and refused.
+      const request = (body: string) =>
+        new Request("http://runtime.test", {
+          method: "POST",
+          headers: { authorization: `Bearer ${token}` },
+          body,
+        });
+      const scopeBody = JSON.stringify({
+        tenantId: "tenant-runtime",
+        worldId: "world-runtime",
+        timelineId: "timeline-runtime",
+        spaceId: "space-runtime",
       });
-      const { identity, scope } = await authenticator.identify(request.clone());
+      const verified = await authentication.provider.authenticate(token);
+      await expect(authenticator.identify(request("not JSON"))).rejects.toThrow(SyntaxError);
       await truth("UPDATE clockgrove_management.principals SET revoked_at = now()");
-      await expect(authenticator.identifyVerified(request, identity, scope)).rejects.toMatchObject({
-        name: "TokenRefusedError",
-        reason: "unmapped-identity",
-      });
-      await expect(authenticator.identify(request.clone())).rejects.toMatchObject({
+      const ticketIdentity = { ...verified };
+      await expect(
+        authenticator.identifyVerified(request(scopeBody), ticketIdentity, {
+          tenantId: decodeOpaqueId("tenant-runtime", "TenantId"),
+          worldId: decodeOpaqueId("world-runtime", "WorldId"),
+          timelineId: decodeOpaqueId("timeline-runtime", "TimelineId"),
+          spaceId: decodeOpaqueId("space-runtime", "SpaceId"),
+        }),
+      ).rejects.toMatchObject({ name: "TokenRefusedError", reason: "unmapped-identity" });
+      await expect(authenticator.identify(request(scopeBody))).rejects.toMatchObject({
         name: "TokenRefusedError",
         reason: "unmapped-identity",
       });

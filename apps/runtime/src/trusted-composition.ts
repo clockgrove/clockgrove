@@ -89,6 +89,10 @@ export class TrustedRuntimeRequestAuthenticator implements RuntimeRequestAuthent
     readBody: () => Promise<unknown>,
   ): Promise<IdentifiedRuntimeRequest> {
     const identity = await this.verifiedIdentity(request);
+    // Mapped before the body, whose read lasts as long as the caller sends it. The link and its
+    // principal are checked at verification; a revocation during the body's read is seen by the
+    // next request. World membership is read after the body, at authorization.
+    const principal = await this.principalOf(request, identity);
     const body: unknown = await readBody();
     if (typeof body !== "object" || body === null)
       throw new AuthenticationRefusedError("scope required");
@@ -99,7 +103,7 @@ export class TrustedRuntimeRequestAuthenticator implements RuntimeRequestAuthent
       timelineId: decodeOpaqueId(input.timelineId, "TimelineId"),
       spaceId: decodeOpaqueId(input.spaceId, "SpaceId"),
     };
-    return { ...(await this.principalOf(request, identity)), scope, commandId: input.commandId };
+    return { ...principal, scope, commandId: input.commandId };
   }
 
   /**
