@@ -63,7 +63,6 @@ The `<environment>.secrets.json` beside each manifest declares names and consume
 | `SUPPORT_DATABASE_URL` | Read-only support connection. |
 | `BACKUP_DATABASE_URL` | Backup verification connection. |
 | `RUNTIME_SIGNING_SECRET` | Signs the runtime's connection tickets and internal scene join assertions; at least 32 characters. |
-| `MCP_CREDENTIAL_KEY` | Only the fixture staging world Worker receives this binding. The deploy derives 32 bytes with HKDF-SHA256 from the UTF-8 `RUNTIME_SIGNING_SECRET`, empty salt and info `clockgrove/fixture/staging/mcp-credential/v1`, encoded as unpadded base64url. No additional GitHub secret is needed. Rotating the signing secret changes this key. Re-encrypt stored MCP credentials during rotation or reinstall affected integrations. |
 | `MANAGEMENT_DATABASE_URL` | Generated direct PostgreSQL `clockgrove_management_reader` connection. |
 | `WORLD_AUTHORIZATION_DATABASE_URL` | Generated direct PostgreSQL `clockgrove_world_reader` connection. |
 | `MODEL_PROVIDER_API_KEY` | AI Gateway stored provider key; never an ordinary Worker variable. |
@@ -81,7 +80,7 @@ The `<environment>.secrets.json` beside each manifest declares names and consume
 
 ## Planning and cloud tests
 
-`pnpm infra:plan <environment> [--world <dir>]` makes a read-only plan and never applies. It prints only addresses, actions, the resource count and a change-set digest. It fails on a deletion or an undeclared resource.
+`pnpm infra:plan <environment> [--world <dir>]` reports only addresses, actions, resource count and change-set digest. This read-only plan rejects deletions and undeclared resources.
 
 - `local` and `ci` plan offline without credentials and must be empty.
 - `development` and `staging` need `CLOUDFLARE_API_TOKEN`, `NEON_API_KEY`, routing metadata and the [state settings](#opentofu-state).
@@ -244,18 +243,18 @@ A timeout here leaves the deployment `unknown`; the remote operation may have co
 - **`database migrations`:** check for a surviving session. Outside `staging`, if the `clockgrove` schema exists, recreate the database as above.
 - **`Wrangler Worker publication`:** check whether the version with the release's secret bindings was uploaded or activated. Routing has not run.
 
-A failed migration, apply or publication is also `unknown`. A failed migration leaves the schema it found; read the first error line.
+Migration, apply or publication failures yield `unknown`. Failed migrations preserve the schema. Read the first error.
 
 ### Database roles
 
-`clockgrove_migrator` is the only Neon API role (`neon_role.database["migrations"]`) and owns the database. Neon makes every API role a member of `neon_superuser`, irrevocably ([Neon roles](https://neon.com/docs/manage/roles)), so the other roles are created with SQL.
+Database owner `clockgrove_migrator` is the sole Neon API role (`neon_role.database["migrations"]`). [API roles](https://neon.com/docs/manage/roles) irrevocably inherit `neon_superuser`, so SQL creates restricted roles.
 
-After provisioning, the deploy waits up to 180 seconds for Neon operations, then runs [`deployment-grants.sql`](../../scripts/database/deployment-grants.sql) as `clockgrove_migrator` in one transaction. The SQL:
+After provisioning, deployment waits up to 180 seconds for Neon operations. As `clockgrove_migrator`, [`deployment-grants.sql`](../../scripts/database/deployment-grants.sql) runs in one transaction.
 
-1. refuses an existing restricted role that is a member of any role or not administered by `clockgrove_migrator`;
-2. creates any missing `clockgrove_runtime`, `clockgrove_support`, `clockgrove_backup`, `clockgrove_management_reader`, `clockgrove_world_reader` and `clockgrove_mcp_secrets`, with no elevated attributes;
-3. sets each login role's password from `random_password.database["<key>"]`; `clockgrove_mcp_secrets` is NOLOGIN;
-4. refuses any role left elevated, then revokes `CREATE` on schema `public` and the database from `PUBLIC`.
+1. It rejects restricted roles with memberships or outside `clockgrove_migrator` administration.
+2. It creates any missing `clockgrove_runtime`, `clockgrove_support`, `clockgrove_backup`, `clockgrove_management_reader`, `clockgrove_world_reader` and `clockgrove_mcp_secrets`, with no elevated attributes.
+3. It sets each login role's password from `random_password.database["<key>"]`. `clockgrove_mcp_secrets` is NOLOGIN.
+4. It refuses any role left elevated, then revokes `CREATE` on schema `public` and the database from `PUBLIC`.
 
 Passwords reach `psql` only on standard input ([`deployment-roles.mjs`](../../scripts/database/deployment-roles.mjs)) as bound parameters, never in statement text or logs; `pnpm run test:db` proves it. They still leak with `log_statement = all`, a low `log_min_duration_statement` or `pg_stat_statements.track = all`. None is Neon's default.
 
@@ -263,13 +262,14 @@ Before publishing, the deploy checks effective privileges through inherited memb
 
 **Rotating a generated password.** With the lock held and a backup taken, run `tofu state rm 'random_password.database["<key>"]'`, then deploy. Reader connections fail until secret publication. The runtime key cannot rotate this way, because Hyperdrive carries its password.
 
-**No restricted Neon API roles.** No `neon_role` is declared for restricted roles. The deploy refuses a state holding one, and `pnpm infra:state restore` refuses such a backup when that role's password exists elsewhere.
+**Restricted roles** have no `neon_role`. Deployment rejects state containing one. `pnpm infra:state restore` rejects such backups when a corresponding generated password exists elsewhere.
 
 ### Deploy phases
 
 Before provisioning, the deploy checks the five required secrets, routing metadata, both readiness variables, `RUNTIME_SIGNING_SECRET`, the workers.dev subdomain, the state lock and lost resources.
 
-- Database URLs are generated in memory from the `database_credentials` output. Reader URLs use `sslmode=verify-full`.
+- The deploy builds database URLs in memory from `database_credentials`. Reader URLs use `sslmode=verify-full`.
+- Only the fixture staging world Worker receives `MCP_CREDENTIAL_KEY`, derived via HKDF-SHA256 (UTF-8 `RUNTIME_SIGNING_SECRET`, empty salt, info `clockgrove/fixture/staging/mcp-credential/v1`, 32 bytes, unpadded base64url). Signing secret rotation requires re-encrypting MCP credentials or reinstalling integrations.
 - `RUNTIME_ORIGIN` is `https://` plus `domains.runtime`; `PROVIDER_ENVIRONMENT` is the manifest environment.
 
 Each OpenTofu stage (provision, bindings, routing) saves a plan, reviews it and applies exactly that plan. Review allows only declared resources and create, read, update and no-op actions. Routing runs only after role checks, migrations and Worker publication.
