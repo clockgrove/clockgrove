@@ -258,8 +258,15 @@ export async function authorizeRuntimePrincipal(
     ...identity.authentication,
   };
   const callerKind = identity.callerKind ?? "person";
-  const workspace = await ports.workspace.resolveWorkspace(principalId, scope.tenantId, metadata);
-  const world = await ports.world.resolveWorld(principalId, scope, metadata);
+  // Independent reads, run together; both settle before either's failure refuses, in this order.
+  const [workspaceRead, worldRead] = await Promise.allSettled([
+    ports.workspace.resolveWorkspace(principalId, scope.tenantId, metadata),
+    ports.world.resolveWorld(principalId, scope, metadata),
+  ]);
+  if (workspaceRead.status === "rejected") throw workspaceRead.reason;
+  if (worldRead.status === "rejected") throw worldRead.reason;
+  const workspace = workspaceRead.value;
+  const world = worldRead.value;
   if (
     (workspace !== undefined &&
       (workspace.principalId !== principalId || workspace.tenantId !== scope.tenantId)) ||

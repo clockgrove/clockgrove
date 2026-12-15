@@ -102,9 +102,9 @@ Every application database operation runs a short transaction that installs requ
 
 ```sql
 BEGIN;
-SELECT set_config('app.tenant_id', :tenant_id, true);
-SELECT set_config('app.principal_id', :principal_id, true);
-SELECT set_config('app.privacy_ceiling', :privacy_ceiling, true);
+SELECT set_config('app.tenant_id', :tenant_id, true),
+       set_config('app.principal_id', :principal_id, true),
+       set_config('app.privacy_ceiling', :privacy_ceiling, true);
 -- authorized statements
 COMMIT;
 ```

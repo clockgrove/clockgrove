@@ -44,9 +44,14 @@ it("attributes production membership authorization reads to the validated reques
     const token = await issuer.mint("local-subject");
     const query = HyperdrivePostgreSqlClient.prototype.query;
     const observed: string[] = [];
+    // Each request's authority connections and the statements sent on them, confirms included.
+    let connections = new Set<HyperdrivePostgreSqlClient>();
+    let statements = 0;
     const observer = vi
       .spyOn(HyperdrivePostgreSqlClient.prototype, "query")
       .mockImplementation(async function (this: HyperdrivePostgreSqlClient, sql, values) {
+        connections.add(this);
+        statements += 1;
         const result = await query.call(this, sql, values);
         if (
           sql.includes("FROM clockgrove_management.workspace_memberships") ||
@@ -70,6 +75,8 @@ it("attributes production membership authorization reads to the validated reques
         ["correlation-inspector", "runtime:world-inspect"],
         ["correlation-operator", "runtime:world-operate"],
       ] as const) {
+        connections = new Set();
+        statements = 0;
         const identified = await authenticator.identify(
           new Request("http://runtime.test", {
             method: "POST",
@@ -86,6 +93,10 @@ it("attributes production membership authorization reads to the validated reques
         expect((await authenticator.authorize(identified, undefined, grant)).correlationId).toBe(
           id,
         );
+        // One Management read maps the token to its link and principal, then the workspace and
+        // World reads run together: three connections of BEGIN READ ONLY, one set_config, the
+        // read, COMMIT and the confirming SELECT 1.
+        expect([connections.size, statements]).toEqual([3, 15]);
       }
       expect(observed).toEqual([
         "correlation-inspector",
@@ -93,6 +104,29 @@ it("attributes production membership authorization reads to the validated reques
         "correlation-operator",
         "correlation-operator",
       ]);
+      // The link read's principal serves only the mapping that follows it: an identity verified
+      // another way (a connection ticket's) is mapped from Management afresh, so a revoked
+      // principal is refused there, as a revoked link is at the token's own read.
+      const request = new Request("http://runtime.test", {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          tenantId: "tenant-runtime",
+          worldId: "world-runtime",
+          timelineId: "timeline-runtime",
+          spaceId: "space-runtime",
+        }),
+      });
+      const { identity, scope } = await authenticator.identify(request.clone());
+      await truth("UPDATE clockgrove_management.principals SET revoked_at = now()");
+      await expect(authenticator.identifyVerified(request, identity, scope)).rejects.toMatchObject({
+        name: "TokenRefusedError",
+        reason: "unmapped-identity",
+      });
+      await expect(authenticator.identify(request.clone())).rejects.toMatchObject({
+        name: "TokenRefusedError",
+        reason: "unmapped-identity",
+      });
     } finally {
       observer.mockRestore();
     }

@@ -50,19 +50,30 @@ export class PostgreSqlManagementReaders
 
   /** Identity is the pair (issuer, subject); a padded or empty half refuses. */
   async resolveIdentity(issuer: string, subject: string) {
+    return (await this.resolveLink(issuer, subject))?.externalIdentityId;
+  }
+
+  /**
+   * The pair's live link with its live principal, in one read: the same row and checks that
+   * `resolvePrincipal` applies to the link's identity (`external_identity_id` is unique).
+   */
+  async resolveLink(issuer: string, subject: string) {
     if (!issuer || !subject || issuer.trim() !== issuer || subject.trim() !== subject)
       return undefined;
     return read(this.client, { "lookup.issuer": issuer, "lookup.subject": subject }, async () => {
       const row = await one(
         this.client,
-        `SELECT link.external_identity_id FROM clockgrove_management.identity_links link
+        `SELECT link.external_identity_id, link.principal_id FROM clockgrove_management.identity_links link
         JOIN clockgrove_management.principals principal USING(principal_id)
         WHERE link.issuer = $1 AND link.subject = $2 AND link.revoked_at IS NULL AND principal.revoked_at IS NULL`,
         [issuer, subject],
       );
       return row === undefined
         ? undefined
-        : decodeOpaqueId(row.external_identity_id, "ExternalIdentityId");
+        : {
+            externalIdentityId: decodeOpaqueId(row.external_identity_id, "ExternalIdentityId"),
+            principalId: decodeOpaqueId(row.principal_id, "PrincipalId"),
+          };
     });
   }
 
@@ -297,16 +308,23 @@ async function one(client: PostgreSqlClient, sql: string, values: readonly unkno
   if (typeof row !== "object" || row === null) return undefined;
   return row as Record<string, unknown>;
 }
+/**
+ * A short read-only transaction with its settings installed transaction-locally, all in one
+ * statement: each round trip on a direct authority connection is on the request's path.
+ */
 async function read<T>(
   client: PostgreSqlClient,
   settings: Readonly<Record<string, string>>,
   operation: () => Promise<T>,
 ): Promise<T | undefined> {
   try {
-    return await withClientTransaction(client, {}, async () => {
-      await client.query("SET TRANSACTION READ ONLY");
-      for (const [key, value] of Object.entries(settings))
-        await client.query("SELECT set_config($1, $2, true)", [key, value]);
+    return await withClientTransaction(client, { begin: "BEGIN READ ONLY" }, async () => {
+      const entries = Object.entries(settings);
+      if (entries.length > 0)
+        await client.query(
+          `SELECT ${entries.map((_, index) => `set_config($${2 * index + 1}, $${2 * index + 2}, true)`).join(", ")}`,
+          entries.flat(),
+        );
       return operation();
     });
   } catch (error) {

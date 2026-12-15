@@ -61,7 +61,8 @@ export class HyperdrivePostgreSqlClient implements PostgreSqlClient {
       this.assertConnectionHealthy();
       // pg preserves serialized JSON strings and binary views without another serializer.
       const result = await this.client.query(text, [...values]);
-      if (text.trim() === "BEGIN") this.transactionOpen = true;
+      // Any opening form (`BEGIN READ ONLY`, an isolation level) opens the transaction too.
+      if (/^BEGIN\b/u.test(text.trim())) this.transactionOpen = true;
       if (/^(?:COMMIT|ROLLBACK)$/u.test(text.trim())) this.transactionOpen = false;
       this.assertConnectionHealthy();
       return { rows: result.rows };
