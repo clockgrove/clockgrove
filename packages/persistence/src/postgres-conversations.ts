@@ -645,10 +645,11 @@ export class PostgreSqlConversationStore implements ConversationStore {
         throw new ConversationRefusedError("conversation_full");
     }
     // A sanctioned principal starts no new turn (issue 270); a turn already accepted keeps
-    // running. Its own transaction commits the warning's delivery with the refusal.
+    // running. Its own transaction commits the warning's delivery with the refusal. The check is
+    // repeated under the principal's sanction lock where the fiber is inserted, below.
     if (receipt === undefined && existing === undefined) {
       const sanction = await this.transaction(participant, () =>
-        principalTurnSanction(this.client, scope, !messageId.startsWith("activation:")),
+        principalTurnSanction(this.client, scope, sessionId, messageId),
       );
       if (sanction !== null) throw new ConversationRefusedError(`principal_${sanction}`);
     }
@@ -727,6 +728,10 @@ export class PostgreSqlConversationStore implements ConversationStore {
       if (existing !== undefined) return { fiber: existing };
       try {
         const inserted = await this.transaction(participant, async () => {
+          // The final check and the insertion share one transaction and the principal's sanction
+          // lock; a refusal commits (with a warning's delivery) and inserts nothing.
+          const sanction = await principalTurnSanction(this.client, scope, sessionId, messageId);
+          if (sanction !== null) return sanction;
           await admit?.();
           return this.client.query(
             `INSERT INTO clockgrove.conversation_turn_fibers (
@@ -750,6 +755,8 @@ export class PostgreSqlConversationStore implements ConversationStore {
             ],
           );
         });
+        if (typeof inserted === "string")
+          throw new ConversationRefusedError(`principal_${inserted}`);
         const row = inserted.rows[0] as Row | undefined;
         if (row !== undefined) return { fiber: fiberOf(row, scope) };
       } catch (error) {

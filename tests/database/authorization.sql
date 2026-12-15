@@ -2755,6 +2755,7 @@ BEGIN
     FOREACH call IN ARRAY ARRAY[
       'SELECT clockgrove.open_moderation_case_grant(''tenant-a'',''case_unknown'')',
       'SELECT * FROM clockgrove.read_moderation_case_exchange(''tenant-a'',''case_unknown'')',
+      'SELECT clockgrove.confirm_moderation_case_review(''tenant-a'',''case_unknown'')',
       'SELECT clockgrove.request_moderation_case_widening(''tenant-a'',''case_unknown'',5)',
       'SELECT clockgrove.approve_moderation_case_widening(''tenant-a'',''widen_unknown'')',
       'SELECT clockgrove.set_moderation_eval_labels(''tenant-a'',''world-a'',true)',
@@ -2816,7 +2817,7 @@ BEGIN
       RAISE EXCEPTION 'a context without the operator role sanctions world-a';
     END IF;
     -- A principal without a sanction is never refused a turn.
-    IF clockgrove.principal_turn_sanction('tenant-a','world-a',true) IS NOT NULL THEN
+    IF clockgrove.principal_turn_sanction('tenant-a','world-a','session-a','message-a') IS NOT NULL THEN
       RAISE EXCEPTION 'an unsanctioned principal was refused a turn';
     END IF;
     FOREACH call IN ARRAY ARRAY[

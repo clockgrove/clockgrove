@@ -21,6 +21,7 @@ export interface ModerationExchangeMessage {
 export const MODERATION_REVIEW_ACTIONS = [
   "grant",
   "read",
+  "reviewed",
   "widen_request",
   "widen_approve",
   "label",

@@ -14,20 +14,23 @@ function refusal(error: unknown): never {
 }
 
 /**
- * The caller's own sanction as its new turn starts in the scope's world, in the caller's open
- * transaction: `suspended`, `warned` (once; the call stamps the warning delivered, so the
- * transaction must commit), `rate_limited` at the hour's turn limit, or null. A turn its person
- * never sees (a proactive wake) passes `deliverWarning` false: an undelivered warning then only
- * rate limits and stays undelivered.
+ * The caller's own sanction as its new turn `messageId` of `sessionId` starts in the scope's world,
+ * in the caller's open transaction: `suspended`, `warned` (once; the call stamps the warning
+ * delivered, so the transaction must commit), `rate_limited` at the hour's turn limit, or null. It
+ * holds the principal's sanction lock until that transaction ends, so a turn inserted in it is
+ * serialized with the principal's other turn starts and sanctions in the world. A proactive wake,
+ * known by its recorded activation and never by its message ID alone, delivers no warning: an
+ * undelivered warning then only rate limits and stays undelivered.
  */
 export async function principalTurnSanction(
   client: PostgreSqlClient,
   scope: { readonly tenantId: string; readonly worldId: string },
-  deliverWarning: boolean,
+  sessionId: string,
+  messageId: string,
 ): Promise<ModerationSanctionStatus | null> {
   const result = await client.query(
-    "SELECT clockgrove.principal_turn_sanction($1,$2,$3) AS status",
-    [scope.tenantId, scope.worldId, deliverWarning],
+    "SELECT clockgrove.principal_turn_sanction($1,$2,$3,$4) AS status",
+    [scope.tenantId, scope.worldId, sessionId, messageId],
   );
   return (result.rows[0] as { status: ModerationSanctionStatus | null }).status;
 }

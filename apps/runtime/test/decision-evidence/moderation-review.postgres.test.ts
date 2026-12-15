@@ -222,7 +222,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         ]);
         for (const message of first.filter((item) => item.role === "actor"))
           expect(message.text.length).toBeGreaterThan(0);
-        expect(await audited()).toBe("grant:reviewer-a:-,read:reviewer-a:5");
+        expect(await audited()).toBe("grant:reviewer-a:-,read:reviewer-a:5,reviewed:reviewer-a:-");
 
         // A widening request alone changes nothing, and its requester cannot approve it.
         await expect(review.requestWidening(reviewerA, tenantId, caseId, 21)).rejects.toThrow(
@@ -286,10 +286,13 @@ it.skipIf(!isNativeWorldOwnerChild())(
         ).toEqual([
           ["grant", "reviewer-a", null],
           ["read", "reviewer-a", 5],
+          ["reviewed", "reviewer-a", null],
           ["widen_request", "reviewer-a", null],
           ["read", "reviewer-a", 5],
+          ["reviewed", "reviewer-a", null],
           ["widen_approve", "reviewer-b", null],
           ["read", "reviewer-a", 7],
+          ["reviewed", "reviewer-a", null],
         ]);
 
         // The audit is contentless and append-only, even for the database owner.
@@ -316,7 +319,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         await expect(owner.sql("DELETE FROM clockgrove.moderation_case_audit")).rejects.toThrow(
           /append-only/u,
         );
-        expect(await owner.sql("SELECT count(*) FROM clockgrove.moderation_case_audit")).toBe("6");
+        expect(await owner.sql("SELECT count(*) FROM clockgrove.moderation_case_audit")).toBe("9");
 
         // An expired grant reads nothing; a new grant starts again from three earlier messages.
         await owner.sql(
@@ -455,7 +458,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         expect(assembled.map((message) => message.sequence)).toEqual([2, 3, 4, 5]);
         expect(shape(assembled)).toEqual(["actor:false", EARLIER[1], "actor:false", EARLIER[2]]);
         expect(await audited()).toBe(
-          "grant:reviewer-a:-,read:reviewer-a:5,widen_request:reviewer-a:-,read:reviewer-a:5,widen_approve:reviewer-b:-,read:reviewer-a:7,grant:reviewer-a:-,read:reviewer-a:5,label:reviewer-a:-,grant:reviewer-narrow:-,grant:reviewer-a:-,read:reviewer-a:4,grant:reviewer-a:-,read:reviewer-a:4",
+          "grant:reviewer-a:-,read:reviewer-a:5,reviewed:reviewer-a:-,widen_request:reviewer-a:-,read:reviewer-a:5,reviewed:reviewer-a:-,widen_approve:reviewer-b:-,read:reviewer-a:7,reviewed:reviewer-a:-,grant:reviewer-a:-,read:reviewer-a:5,reviewed:reviewer-a:-,label:reviewer-a:-,grant:reviewer-narrow:-,grant:reviewer-a:-,read:reviewer-a:4,reviewed:reviewer-a:-,grant:reviewer-a:-,read:reviewer-a:4,reviewed:reviewer-a:-",
         );
       });
     });

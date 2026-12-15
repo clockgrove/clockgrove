@@ -49,7 +49,9 @@ export class PostgreSqlModerationReview {
    * The case's bounded exchange under the reviewer's unexpired grant, one audited read. The texts
    * are decrypted under the same authorization, so its ceiling must also admit `conversation`.
    * The read's audit commits before any text is answered, so the client must not be a world
-   * command group's, whose later failure would roll that audit back.
+   * command group's, whose later failure would roll that audit back. Once every text, the flagged
+   * message's included, is decrypted, the review is confirmed and audited as `reviewed`, the
+   * human review a review-gated sanction rests on; a failed or empty read confirms nothing.
    */
   async readExchange(
     authorization: RuntimeAuthorizationContext,
@@ -85,6 +87,12 @@ export class PostgreSqlModerationReview {
         flagged: row.flagged === true,
       });
     }
+    if (messages.some((message) => message.flagged))
+      await this.call(
+        authorization,
+        "SELECT clockgrove.confirm_moderation_case_review($1,$2) IS NULL AS id",
+        [tenantId, caseId],
+      );
     return messages;
   }
 

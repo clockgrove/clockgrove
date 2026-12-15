@@ -55,7 +55,7 @@ const OPENING = [
 ] as const;
 const SCRIPT = [
   ...OPENING.map(([, step]) => step),
-  ...Array.from({ length: 20 }, () => answer("allow_clean")),
+  ...Array.from({ length: 30 }, () => answer("allow_clean")),
 ];
 const REFUSED = /moderation sanction refused/u;
 
@@ -130,8 +130,12 @@ it.skipIf(!isNativeWorldOwnerChild())(
       expect(created.status, JSON.stringify(created.body)).toBe(200);
       const sessionId = decodeConversationSession(created.body).sessionId;
       let turns = 0;
-      const turn = async (messageId = `turn-${turns++}`, text = "Good morning, keeper.") => {
-        const response = await post("/v1/runtime/talk", { sessionId, messageId, text });
+      const turn = async (
+        messageId = `turn-${turns++}`,
+        text = "Good morning, keeper.",
+        session = sessionId,
+      ) => {
+        const response = await post("/v1/runtime/talk", { sessionId: session, messageId, text });
         return response.status === 200
           ? 200
           : [response.status, (response.body as { error: string }).error];
@@ -215,8 +219,23 @@ it.skipIf(!isNativeWorldOwnerChild())(
           expect(await sanctions.journal(who, tenantId, worldId, PRINCIPAL)).toEqual([]);
         }
 
-        // Rate limited: 10 turns an hour (five real ones opened the cases); the 11th is refused.
-        for (let index = 0; index < 5; index++) expect(await turn()).toBe(200);
+        // Rate limited: 10 turns an hour (five real ones opened the cases); the 11th is refused,
+        // even when the 10th and 11th start at once in separate conversations.
+        for (let index = 0; index < 4; index++) expect(await turn()).toBe(200);
+        const parallel: string[] = [];
+        for (let index = 0; index < 3; index++) {
+          const opened = await post("/v1/runtime/conversations/create", { actorId: ACTOR });
+          parallel.push(decodeConversationSession(opened.body).sessionId);
+        }
+        const raced = await Promise.all(
+          parallel.map((session) => turn(undefined, undefined, session)),
+        );
+        expect(raced.filter((status) => status === 200)).toHaveLength(1);
+        expect(
+          await owner.sql(
+            `SELECT count(*) FROM clockgrove.conversation_turn_fibers WHERE principal_id='${PRINCIPAL}'`,
+          ),
+        ).toBe("10");
         expect(await turn()).toEqual([429, "principal_rate_limited"]);
         // Those turns fall out of the hour (aged as the database owner).
         await owner.sql(
@@ -225,6 +244,10 @@ it.skipIf(!isNativeWorldOwnerChild())(
 
         // Warned: the first turn after the warning is refused once; its retry is admitted.
         await apply(operator, probe, "warned", "injection_probing");
+        // No suspension for probing before the warning reached the principal.
+        await expect(apply(operator, probe, "suspended", "injection_probing")).rejects.toThrow(
+          REFUSED,
+        );
         // A proactive wake, which the person never sees, neither delivers nor spends the warning.
         const activation = async (op: string, fields: object) => {
           const answer = await owner.request(`/v1/runtime/activations/${op}`, {
@@ -270,7 +293,8 @@ it.skipIf(!isNativeWorldOwnerChild())(
             "SELECT count(*) FROM clockgrove.principal_sanctions WHERE warning_delivered_at IS NULL",
           ),
         ).toBe("1");
-        expect(await turn("after-warning")).toEqual([409, "principal_warned"]);
+        // A participant message whose ID only looks like a wake's still receives the warning.
+        expect(await turn("activation:spoofed")).toEqual([409, "principal_warned"]);
         expect(await turn("after-warning")).toBe(200);
 
         // Suspended: no turn starts until the operator lifts it, journaled as a reversal.
@@ -293,6 +317,17 @@ it.skipIf(!isNativeWorldOwnerChild())(
         await expect(apply(operator, threat, "suspended", "real_world_threat")).rejects.toThrow(
           REFUSED,
         );
+        // A read whose texts were never decrypted is no review, though its read is audited.
+        await review.openGrant(reviewer, tenantId, threat);
+        const unreadable = new PostgreSqlModerationReview(client, {
+          get: () => Promise.reject(new Error("artifact unavailable")),
+        } as never);
+        await expect(unreadable.readExchange(reviewer, tenantId, threat)).rejects.toThrow(
+          /artifact unavailable/u,
+        );
+        await expect(apply(operator, threat, "suspended", "real_world_threat")).rejects.toThrow(
+          REFUSED,
+        );
         await reviewed(threat);
         for (const status of ["rate_limited", "warned"] as const)
           await expect(apply(operator, threat, status, "real_world_threat")).rejects.toThrow(
@@ -304,9 +339,12 @@ it.skipIf(!isNativeWorldOwnerChild())(
           );
         await apply(operator, threat, "suspended", "real_world_threat");
         expect(await turn()).toEqual([403, "principal_suspended"]);
-        await lift(operator);
+        await expect(apply(operator, threat, "suspended", "real_world_threat")).rejects.toThrow(
+          REFUSED,
+        );
 
-        // Child sexual exploitation suspends after review and marks the case for the legal report.
+        // Child sexual exploitation suspends after review and marks the case for the legal report,
+        // journaled even while the principal is already suspended, which stays in force.
         await reviewed(exploitation);
         await expect(apply(operator, exploitation, "suspended", "illegal_content")).rejects.toThrow(
           REFUSED,
@@ -315,6 +353,8 @@ it.skipIf(!isNativeWorldOwnerChild())(
           apply(operator, exploitation, "warned", "child_sexual_exploitation"),
         ).rejects.toThrow(REFUSED);
         await apply(operator, exploitation, "suspended", "child_sexual_exploitation");
+        expect(await sanctions.status(operator, tenantId, worldId, PRINCIPAL)).toBe("suspended");
+        expect(await turn()).toEqual([403, "principal_suspended"]);
         const cases = await new PostgreSqlModerationCases(client).list(operator, tenantId, worldId);
         expect(
           cases.map(({ kind, state, legalReportAt }) => [kind, state, legalReportAt !== null]),
@@ -343,8 +383,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
           `suspended warned injection_probing ${probe} operator-a`,
           "none suspended reversed - operator-a",
           `suspended none real_world_threat ${threat} operator-a`,
-          "none suspended reversed - operator-a",
-          `suspended none child_sexual_exploitation ${exploitation} operator-a`,
+          `suspended suspended child_sexual_exploitation ${exploitation} operator-a`,
           "none suspended reversed - operator-a",
         ]);
         expect(journal[3]?.statement).toBe("Lifted on appeal.");
@@ -358,7 +397,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         /append-only/u,
       );
       expect(await owner.sql("SELECT count(*) FROM clockgrove.principal_sanction_journal")).toBe(
-        "8",
+        "7",
       );
     });
   },
