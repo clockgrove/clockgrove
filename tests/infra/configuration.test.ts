@@ -17,7 +17,6 @@ import {
   boundedDeploymentPhase,
   deploymentBounds,
   failedDeploymentStatus,
-  fixtureFailureReason,
   providerMessage,
   provisionOptions,
   publishWorker,
@@ -27,6 +26,7 @@ import {
   tofuLimits,
   trustedIssuerKeys,
   workerSecrets,
+  worldFailureReason,
 } from "../../scripts/ci/deploy.mjs";
 import {
   assertWorkersDevSubdomain,
@@ -737,28 +737,28 @@ describe("deploy diagnostics", () => {
     for (const secret of [long, short]) expect(said).not.toContain(secret);
   });
 
-  it("names why fixture world provisioning failed without its detail", () => {
+  it("names why world provisioning failed without its detail", () => {
     // Built at run time so the repository's secret scan never sees a credential-shaped literal.
     const url = ["postgres://u", ":p", "@h"].join("");
     const refusal = Object.assign(new Error("the pack does not build: pack_invalid"), {
-      name: "FixtureRefusal",
+      name: "WorldRefusal",
     });
-    expect(fixtureFailureReason(refusal)).toBe("the pack does not build: pack_invalid");
+    expect(worldFailureReason(refusal)).toBe("the pack does not build: pack_invalid");
     const unique = Object.assign(new Error("duplicate key value violates unique constraint"), {
       code: "23505",
       constraint: "identity_links_external_identity_id_key",
       detail: "Key (external_identity_id)=(identity-secret-subject) already exists.",
     });
-    expect(fixtureFailureReason(unique)).toBe(
+    expect(worldFailureReason(unique)).toBe(
       "PostgreSQL SQLSTATE 23505 (identity_links_external_identity_id_key)",
     );
     class ProvisioningCaseFailedError extends Error {
       override name = "ProvisioningCaseFailedError";
     }
-    expect(fixtureFailureReason(new ProvisioningCaseFailedError(`case-x: ${url}`))).toBe(
+    expect(worldFailureReason(new ProvisioningCaseFailedError(`case-x: ${url}`))).toBe(
       "ProvisioningCaseFailedError",
     );
-    expect(fixtureFailureReason(url)).toBe("unknown error");
+    expect(worldFailureReason(url)).toBe("unknown error");
   });
 });
 

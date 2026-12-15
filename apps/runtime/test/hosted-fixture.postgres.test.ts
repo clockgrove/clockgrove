@@ -1,23 +1,25 @@
-// The hosted deploy (scripts/ci/deploy.mjs) provisions the fixture world and its test owner's access
-// once, with the engine's own provisioning code, and leaves a database already holding them as it is.
+// The hosted deploy (scripts/ci/deploy.mjs) provisions a world repository's world and its test
+// owner's access once, with the engine's own provisioning code, and leaves a database already
+// holding them as it is.
+import path from "node:path";
 import { expect, test } from "vitest";
 // biome-ignore format: @ts-expect-error covers only the next line.
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import { applyMigrations, psqlQuery, withDisposableDatabase } from "../../../scripts/database/lib.mjs";
 import {
-  FIXTURE_PACK,
-  FIXTURE_TEST_OWNER_PRINCIPAL,
   localWorldBirth,
   localWorldSource,
   OWNER_GRANTS,
-  provisionHostedFixtureWorld,
+  provisionHostedWorld,
+  TEST_OWNER_PRINCIPAL,
 } from "../local/hosted-fixture.js";
 import type { DatabaseFixture } from "./world-fixture.js";
 
+const pack = path.resolve(import.meta.dirname, "../../../worlds/fixture");
 const testOwner = { issuer: "https://fixture-test-issuer.example", subject: "fixture-test-owner" };
 
-test("the deploy provisions the fixture world and links its test owner once", async () => {
-  const { birth } = await localWorldBirth(await localWorldSource(FIXTURE_PACK));
+test("the deploy provisions the world and links its test owner once", async () => {
+  const { birth } = await localWorldBirth(await localWorldSource(pack));
   const spaces = birth.spaces.map((space) => space.spaceId).sort();
   await withDisposableDatabase(
     async (
@@ -37,7 +39,7 @@ test("the deploy provisions the fixture world and links its test owner once", as
           ).trim(),
         );
       const world = birth.world.worldId;
-      const owner = FIXTURE_TEST_OWNER_PRINCIPAL;
+      const owner = TEST_OWNER_PRINCIPAL;
       // Read with plain SQL, not the provisioning code, so a redeploy that rewrites a row shows.
       const snapshot = async () => ({
         worlds: await rows(`SELECT * FROM clockgrove.worlds WHERE world_id = '${world}'`),
@@ -64,11 +66,11 @@ test("the deploy provisions the fixture world and links its test owner once", as
           url.password = fixture.environment.PGPASSWORD;
         url.searchParams.set("sslmode", "disable");
         url.searchParams.set("options", "-c role=clockgrove_migrator");
-        expect(await provisionHostedFixtureWorld(url.toString(), testOwner)).toBe("provisioned");
+        expect(await provisionHostedWorld(pack, url.toString(), testOwner)).toBe("provisioned");
         const provisioned = await snapshot();
         expect(provisioned.events).toEqual([{ count: expect.any(Number) }]);
         expect(provisioned.events[0].count).toBeGreaterThan(0);
-        expect(await provisionHostedFixtureWorld(url.toString(), testOwner)).toBe("present");
+        expect(await provisionHostedWorld(pack, url.toString(), testOwner)).toBe("present");
         expect(await snapshot()).toEqual(provisioned);
       });
       expect(
@@ -80,9 +82,9 @@ test("the deploy provisions the fixture world and links its test owner once", as
         await rows(
           `SELECT principal_id FROM clockgrove_management.identity_links WHERE issuer = '${testOwner.issuer}' AND subject = '${testOwner.subject}'`,
         ),
-      ).toEqual([{ principal_id: FIXTURE_TEST_OWNER_PRINCIPAL }]);
+      ).toEqual([{ principal_id: TEST_OWNER_PRINCIPAL }]);
       const memberships = await rows(
-        `SELECT world_id, space_id, grants, privacy_ceiling FROM clockgrove.world_memberships WHERE principal_id = '${FIXTURE_TEST_OWNER_PRINCIPAL}'`,
+        `SELECT world_id, space_id, grants, privacy_ceiling FROM clockgrove.world_memberships WHERE principal_id = '${TEST_OWNER_PRINCIPAL}'`,
       );
       memberships.sort((a: { space_id: string }, b: { space_id: string }) =>
         a.space_id < b.space_id ? -1 : 1,
@@ -103,9 +105,9 @@ test("the deploy provisions the fixture world and links its test owner once", as
 });
 
 test("a link an earlier pack version's deploy left does not pass for this world, and the deploy finishes it", async () => {
-  const { birth } = await localWorldBirth(await localWorldSource(FIXTURE_PACK));
+  const { birth } = await localWorldBirth(await localWorldSource(pack));
   const world = birth.world.worldId;
-  const owner = FIXTURE_TEST_OWNER_PRINCIPAL;
+  const owner = TEST_OWNER_PRINCIPAL;
   await withDisposableDatabase(
     async (
       fixture: DatabaseFixture & {
@@ -119,7 +121,7 @@ test("a link an earlier pack version's deploy left does not pass for this world,
       // What a deploy of an earlier pack version (another world id) leaves behind.
       await query(
         `INSERT INTO clockgrove_management.principals VALUES ('${owner}', NULL);
-         INSERT INTO clockgrove_management.identity_links VALUES ('${testOwner.issuer}', '${testOwner.subject}', 'identity-fixture-test-owner', '${owner}', NULL);`,
+         INSERT INTO clockgrove_management.identity_links VALUES ('${testOwner.issuer}', '${testOwner.subject}', 'identity-test-owner', '${owner}', NULL);`,
       );
       const state = async () => ({
         worlds: await rows(`SELECT world_id FROM clockgrove.worlds WHERE world_id = '${world}'`),
@@ -139,7 +141,7 @@ test("a link an earlier pack version's deploy left does not pass for this world,
           url.password = fixture.environment.PGPASSWORD;
         url.searchParams.set("sslmode", "disable");
         url.searchParams.set("options", "-c role=clockgrove_migrator");
-        expect(await provisionHostedFixtureWorld(url.toString(), testOwner)).toBe("provisioned");
+        expect(await provisionHostedWorld(pack, url.toString(), testOwner)).toBe("provisioned");
         const provisioned = await state();
         expect(provisioned).toEqual({
           worlds: [{ world_id: world }],
@@ -155,11 +157,48 @@ test("a link an earlier pack version's deploy left does not pass for this world,
           `DELETE FROM clockgrove.world_memberships WHERE world_id = '${world}' AND principal_id = '${owner}';
            UPDATE clockgrove.timeline_partitions SET routing_epoch = 0 WHERE world_id = '${world}';`,
         );
-        expect(await provisionHostedFixtureWorld(url.toString(), testOwner)).toBe("provisioned");
+        expect(await provisionHostedWorld(pack, url.toString(), testOwner)).toBe("provisioned");
         expect(await state()).toEqual(provisioned);
-        expect(await provisionHostedFixtureWorld(url.toString(), testOwner)).toBe("present");
+        expect(await provisionHostedWorld(pack, url.toString(), testOwner)).toBe("present");
         expect(await state()).toEqual(provisioned);
       });
+    },
+  );
+});
+
+test("without a test owner the deploy provisions the world alone", async () => {
+  const { birth } = await localWorldBirth(await localWorldSource(pack));
+  await withDisposableDatabase(
+    async (
+      fixture: DatabaseFixture & {
+        withLoopbackTransport<T>(operation: (port: number) => Promise<T>): Promise<T>;
+      },
+    ) => {
+      await applyMigrations(fixture.tools, fixture.environment);
+      const count = async (sql: string) =>
+        Number(
+          (
+            await psqlQuery(fixture.tools, fixture.environment, `SELECT count(*) FROM ${sql}`)
+          ).trim(),
+        );
+      await fixture.withLoopbackTransport(async (port) => {
+        const url = new URL(`postgres://clockgrove_admin@127.0.0.1:${port}/${fixture.database}`);
+        if (fixture.environment.PGPASSWORD !== undefined)
+          url.password = fixture.environment.PGPASSWORD;
+        url.searchParams.set("sslmode", "disable");
+        url.searchParams.set("options", "-c role=clockgrove_migrator");
+        expect(await provisionHostedWorld(pack, url.toString())).toBe("provisioned");
+        expect(await provisionHostedWorld(pack, url.toString())).toBe("present");
+      });
+      expect(await count(`clockgrove.worlds WHERE world_id = '${birth.world.worldId}'`)).toBe(1);
+      expect(
+        await count(`clockgrove.tenant_principals WHERE principal_id = '${TEST_OWNER_PRINCIPAL}'`),
+      ).toBe(0);
+      expect(
+        await count(
+          `clockgrove_management.principals WHERE principal_id = '${TEST_OWNER_PRINCIPAL}'`,
+        ),
+      ).toBe(0);
     },
   );
 });
