@@ -351,7 +351,8 @@ BEGIN
        OR NEW.research_model_steps<>0 OR NEW.research_model_answers<>0
        OR NEW.research_reserved_microusd<>0 OR NEW.research_known_cost_microusd<>0
        OR NEW.research_unknown_cost_count<>0 OR NEW.research_max_model_steps IS NOT NULL
-       OR NEW.research_max_cost_microusd IS NOT NULL OR NEW.referral_checked OR NEW.referral IS NOT NULL THEN
+       OR NEW.research_max_cost_microusd IS NOT NULL OR NEW.referral_checked OR NEW.referral IS NOT NULL
+       OR NEW.referral_dispatched THEN
       RAISE EXCEPTION 'a turn starts accepted' USING ERRCODE = 'CG020';
     END IF;
     PERFORM pg_advisory_xact_lock(hashtext('turn-fibers:' || NEW.tenant_id || ':' || NEW.session_id));
@@ -367,6 +368,9 @@ BEGIN
   END IF;
   IF OLD.referral_checked AND (NOT NEW.referral_checked OR NEW.referral IS DISTINCT FROM OLD.referral) THEN
     RAISE EXCEPTION 'a turn records its referral decision once' USING ERRCODE='CG020';
+  END IF;
+  IF OLD.referral_dispatched AND NOT NEW.referral_dispatched THEN
+    RAISE EXCEPTION 'a turn dispatches its referral judgement once' USING ERRCODE='CG020';
   END IF;
   IF OLD.phase IN ('completed', 'rejected', 'cancelled', 'failed', 'abandoned') THEN
     RAISE EXCEPTION 'a finished turn never changes' USING ERRCODE = 'CG020';
@@ -966,6 +970,7 @@ CREATE TABLE clockgrove.conversation_turn_fibers (
     research_step_reserved_microusd bigint DEFAULT 0 CONSTRAINT conversation_turn_fibers_research_step_reserved_microu_not_null NOT NULL,
     referral_checked boolean DEFAULT false NOT NULL,
     referral jsonb,
+    referral_dispatched boolean DEFAULT false NOT NULL,
     CONSTRAINT conversation_turn_fibers_referral_check CHECK ((referral IS NULL OR (referral_checked
       AND jsonb_typeof(referral) = 'object'::text
       AND (referral ?& ARRAY['type'::text, 'protocol'::text, 'text'::text, 'resource'::text])
@@ -1596,6 +1601,8 @@ GRANT UPDATE(research_unknown_cost_count) ON TABLE clockgrove.conversation_turn_
 GRANT UPDATE(referral_checked) ON TABLE clockgrove.conversation_turn_fibers TO clockgrove_runtime;
 
 GRANT UPDATE(referral) ON TABLE clockgrove.conversation_turn_fibers TO clockgrove_runtime;
+
+GRANT UPDATE(referral_dispatched) ON TABLE clockgrove.conversation_turn_fibers TO clockgrove_runtime;
 
 GRANT SELECT,INSERT ON TABLE clockgrove.conversation_turns TO clockgrove_runtime;
 

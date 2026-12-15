@@ -53,6 +53,8 @@ export type ConversationResponder = (
   prompt: string,
   /** The run the turn's attempt records, when it has one; its model calls' evidence names it. */
   turn?: { readonly runId: string },
+  /** The world's crisis-referral steering for this turn's reply (issue 268). */
+  steering?: string,
 ) => ConversationResponse | Promise<ConversationResponse>;
 
 /**
@@ -262,6 +264,13 @@ export interface ConversationStore {
     fiber: TurnFiber,
     referral: ConversationReferral | null,
   ): Promise<ConversationReferral | null | undefined>;
+  /**
+   * Reserves the turn's one crisis-referral judgement before its provider call: true only for the
+   * first holder to reserve it, fenced by the fiber's lease epoch and phase, while no decision is
+   * recorded. Any later holder records its decision without a judgement, so a turn's detection
+   * spend is one call however often its owner changes.
+   */
+  reserveTurnReferral(participant: ConversationParticipant, fiber: TurnFiber): Promise<boolean>;
   /** The turn's recorded referral decision; undefined while it has not been decided. */
   readTurnReferral(
     participant: ConversationParticipant,

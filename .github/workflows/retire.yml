@@ -24,9 +24,10 @@ permissions:
   contents: read
   actions: read
 
-# The deploy's group: no deploy starts while a retire runs.
+# The deploy's group for the fixture world (deploy.yml keys it by repository, world and
+# environment): no deploy of worlds/fixture starts while a retire of the same environment runs.
 concurrency:
-  group: deploy-${{ inputs.environment }}
+  group: deploy-${{ github.repository }}-worlds/fixture-${{ inputs.environment }}
   cancel-in-progress: false
 
 jobs:
@@ -49,7 +50,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           REPOSITORY_DEPLOYMENT_ENABLED: ${{ vars.REPOSITORY_DEPLOYMENT_ENABLED }}
           ADMISSION_ENVIRONMENT: ${{ inputs.environment }}
-        run: node scripts/ci/select-candidate.mjs --admit-environment "$ADMISSION_ENVIRONMENT"
+        run: node scripts/ci/select-candidate.mjs --admit-retirement "$ADMISSION_ENVIRONMENT" --world worlds/fixture
 
   retire:
     needs: admit

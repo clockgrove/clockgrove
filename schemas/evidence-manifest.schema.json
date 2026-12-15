@@ -685,6 +685,8 @@
         "type": "object",
         "required": [
           "environment",
+          "world",
+          "clockgroveCommit",
           "commit",
           "buildDigest",
           "status",
@@ -692,10 +694,34 @@
         ],
         "properties": {
           "environment": {
-            "enum": [
-              "development",
-              "staging"
-            ]
+            "type": "string",
+            "pattern": "^(?=.{1,31}$)[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+            "not": {
+              "enum": [
+                "local",
+                "ci"
+              ]
+            }
+          },
+          "world": {
+            "type": "object",
+            "required": [
+              "id",
+              "packVersion"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "packVersion": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          },
+          "clockgroveCommit": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{40}$"
           },
           "commit": {
             "type": "string",

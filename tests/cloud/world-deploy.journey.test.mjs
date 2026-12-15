@@ -100,6 +100,8 @@ const secrets = {
 // projection is the recorded one (the first test).
 const clockPolicy =
   '{"decisionIntervalMs":{"$bigint":"60000"},"epoch":{"$bigint":"0"},"simulationMillisecondsPerWallMillisecond":1,"type":"clockgrove.clock-policy","wallEpoch":"2026-06-01T00:00:00.000Z"}';
+const quaySpace =
+  '{"anchorGraph":null,"frame":{"axes":{"axes":[{"name":"x","positiveDirection":"east"},{"name":"y","positiveDirection":"north"}]},"dimensions":2,"frameId":"frame-quay","gravity":{"kind":"constant-vector","vector":[{"$bigint":"0"},{"$bigint":"0"}]},"origin":[{"$bigint":"0"},{"$bigint":"0"}],"unit":{"fractionalDigits":3,"name":"meter"},"version":1},"id":"harbour.quay","regions":[{"frameId":"frame-quay","frameVersion":1,"regionId":"quay","shape":{"kind":"rectangle","max":[{"$bigint":"3000"},{"$bigint":"500"}],"min":[{"$bigint":"0"},{"$bigint":"0"}]},"version":1}],"version":1}';
 const scratchManifest = {
   schemaVersion: 2,
   id: "scratch.harbour",
@@ -109,7 +111,15 @@ const scratchManifest = {
   components: [],
   archetypes: [],
   traits: [],
-  spaces: [],
+  // One space: the deploy provisions the world at its first space and refuses a pack with none.
+  spaces: [
+    {
+      id: "harbour.quay",
+      path: "spaces/quay.json",
+      sha256: createHash("sha256").update(quaySpace).digest("hex"),
+      version: 1,
+    },
+  ],
   actors: [],
   rules: [],
   capabilities: [],
@@ -135,7 +145,7 @@ const scratchManifest = {
   ],
   seedCommands: [],
   migrations: [],
-  expectedSeedProjectionHash: "6e72d96a971ec05700c4f1d64d6c4dc06328d69cd0a983eb474288204be133d8",
+  expectedSeedProjectionHash: "bb59816c9659e727ae4daccca375e7db63338cf08d988d0db0c67fd50abfd15d",
 };
 
 // The world's Wrangler file, written for this world alone (nothing from the checkout's worlds/):
@@ -212,7 +222,7 @@ function scratchWrangler() {
   };
 }
 
-async function scratchWorld(pin) {
+async function scratchWorld(pin, manifest = scratchManifest) {
   const dir = await mkdtemp(path.join(os.tmpdir(), "clockgrove-scratch-world-"));
   temporaries.push(dir);
   await mkdir(path.join(dir, "deploy/environments"), { recursive: true });
@@ -220,7 +230,9 @@ async function scratchWorld(pin) {
   const write = (file, value) => writeFile(path.join(dir, file), `${JSON.stringify(value)}\n`);
   await mkdir(path.join(dir, "resources/policies"), { recursive: true });
   await writeFile(path.join(dir, "resources/policies/clock.json"), clockPolicy);
-  await write("manifest.json", scratchManifest);
+  await mkdir(path.join(dir, "resources/spaces"), { recursive: true });
+  await writeFile(path.join(dir, "resources/spaces/quay.json"), quaySpace);
+  await write("manifest.json", manifest);
   await writeFile(path.join(dir, "CLOCKGROVE_COMMIT"), `${pin}\n`);
   await write("deploy/environments/production.json", production);
   await write("deploy/environments/production.secrets.json", secrets);
@@ -270,6 +282,15 @@ it("plans worlds/fixture's staging through the same path", async () => {
     servedAt: "https://staging.clockgrove.dev",
   });
 }, 600_000);
+
+it("refuses a pack the deploy cannot provision before building or reaching an account", async () => {
+  const spaceless = await scratchWorld(head, { ...scratchManifest, spaces: [] });
+  const result = worldDeploy("--world", spaceless, "--environment", "production");
+  expect(result.status).toBe(1);
+  expect(result.stdout).toBe("");
+  expect(result.stderr).toContain("world pack cannot be provisioned;");
+  expect(result.stderr).not.toContain("candidate build");
+}, 120_000);
 
 it("refuses a world pinned to another Clockgrove commit before building", async () => {
   const pin = "0".repeat(40);

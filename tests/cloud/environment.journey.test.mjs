@@ -5,7 +5,7 @@
 // and as that owner replays a consumed Queue message to show a duplicate delivery adds no effect,
 // counted in the environment's canonical database. A missed delivery is made in the environment's
 // canonical database, as its owner: the message's post-commit claim is refused until the test
-// owner, an operator of the fixture world, runs the cron's reconciliation through
+// owner, an operator of the deployed world, runs the cron's reconciliation through
 // `reconcile-publication`, and its effects are counted. The cron itself is covered locally.
 // When the runtime answers a Queue check's request with a server failure, the check's error also
 // carries that command's Workers Logs records, fixed-vocabulary fields only
@@ -20,11 +20,10 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
-  FIXTURE_PACK,
-  fixtureWorldScope,
   localWorldBirth,
   localWorldSource,
   mintTestOwnerToken,
+  worldScope,
 } from "../../apps/runtime/local/hosted-fixture.ts";
 import { ownerJourney } from "../../apps/runtime/test/owner-journey.ts";
 import {
@@ -130,7 +129,7 @@ describe.runIf(!zeroResource(target))(`deployed ${target} runtime`, () => {
     if (testOwner === undefined) return;
     database = started(openDatabase);
     birth = started(
-      async () => (await localWorldBirth(await localWorldSource(FIXTURE_PACK))).birth,
+      async () => (await localWorldBirth(await localWorldSource(world.directory))).birth,
     );
     // The journey waits out its token, so it runs beside the Queue checks.
     journey = started(async () => {
@@ -140,7 +139,7 @@ describe.runIf(!zeroResource(target))(`deployed ${target} runtime`, () => {
         issuer,
         subject: testOwner.subject,
         keys,
-        scope: await fixtureWorldScope(),
+        scope: await worldScope(world.directory),
         // Long enough for the first read to reach a cold database, and no longer.
         lifetimeSeconds: 10,
       });
@@ -154,7 +153,8 @@ describe.runIf(!zeroResource(target))(`deployed ${target} runtime`, () => {
   const asOwner = async (lifetimeSeconds) => {
     const { issuer, keys } = ownerIssuer();
     const { token } = await mintTestOwnerToken(issuer, testOwner.subject, keys, lifetimeSeconds);
-    const world = { birth: await birth };
+    // The born world `advanceCommand` takes, apart from the repository `world` names.
+    const born = { birth: await birth };
     const owner = {
       serverFailed: false,
       request: async (pathname, body) => {
@@ -167,8 +167,8 @@ describe.runIf(!zeroResource(target))(`deployed ${target} runtime`, () => {
         if (response.status >= 500) owner.serverFailed = true;
         return { status: response.status, body: await response.json() };
       },
-      scope: await fixtureWorldScope(),
-      advance: (id, through) => advanceCommand(world, id, through, null),
+      scope: await worldScope(world.directory),
+      advance: (id, through) => advanceCommand(born, id, through, null),
     };
     return owner;
   };

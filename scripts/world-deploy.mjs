@@ -1,20 +1,24 @@
-// `pnpm world:deploy --world <dir> --environment <name> --plan`: deploys a developer's world
+// `pnpm world:deploy --world <dir> --environment <name> [--plan]`: deploys a developer's world
 // repository (a world pack, its `deploy/` environments and a `CLOCKGROVE_COMMIT` pin) through
 // Clockgrove's deploy tooling. With `--plan` it resolves the pin against this checkout, reads the
 // world's environment, builds the candidate worker and plans Clockgrove's no-account provision
 // (`infra:plan ci`), then reports on stdout what would be served where; nothing is applied and no
-// account is needed. Secret values and environment contents are never printed.
+// account is needed. Without it, it runs the deploy (scripts/ci/deploy.mjs) of the pinned commit
+// for that world and environment, with the evidence and secrets that deploy requires, and reports
+// where the world is served. Secret values and environment contents are never printed.
+import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { maskedOutput } from "./check-secrets.mjs";
+import { assertProvisionableWorld, runDeployment } from "./ci/deploy.mjs";
 import { digest, fileInventory, root } from "./ci/evidence.mjs";
 import { withEnvironmentPlans } from "./infra-plan.mjs";
 import { readWorld, readWorldEnvironment } from "./world/repository.mjs";
 
-const usage = "usage: pnpm world:deploy --world <dir> --environment <name> --plan";
+const usage = "usage: pnpm world:deploy --world <dir> --environment <name> [--plan]";
 
 function parse(args) {
   const options = {};
@@ -26,10 +30,6 @@ function parse(args) {
     else throw new Error(usage);
   }
   if (!options.world || !options.environment) throw new Error(usage);
-  if (!options.plan)
-    throw new Error(
-      "deploying through this entry point lands in the next part of #402; pass --plan for now",
-    );
   return options;
 }
 
@@ -52,6 +52,8 @@ async function buildDigest() {
 export async function planWorldDeploy({ world: directory, environment }) {
   const world = await readWorld(directory);
   const { config } = await readWorldEnvironment(world, environment);
+  // The deploy would refuse this pack before touching an account; the plan says so too.
+  await assertProvisionableWorld(world.directory);
   const build = await buildDigest();
   const plan = await withEnvironmentPlans("ci", (next) => next());
   return {
@@ -65,14 +67,42 @@ export async function planWorldDeploy({ world: directory, environment }) {
   };
 }
 
+export async function deployWorld({ world: directory, environment }) {
+  const world = await readWorld(directory);
+  const candidate = process.env.DEPLOY_CANDIDATE?.trim() || world.clockgroveCommit;
+  if (candidate !== world.clockgroveCommit)
+    throw new Error("DEPLOY_CANDIDATE is not the world's pinned Clockgrove commit");
+  Object.assign(process.env, {
+    DEPLOY_WORLD: world.directory,
+    DEPLOY_ENVIRONMENT: environment,
+    DEPLOY_CANDIDATE: candidate,
+  });
+  // As the deploy's own entry: only its assertions are known to hold no secret.
+  const { result, config } = await runDeployment().catch((error) => {
+    throw error instanceof assert.AssertionError
+      ? error
+      : new Error("deployment held or failed: operation failed; sensitive details withheld");
+  });
+  return {
+    world: { id: world.id, packVersion: world.packVersion },
+    clockgroveCommit: world.clockgroveCommit,
+    environment,
+    servedAt: `https://${config.domains.runtime}`,
+    status: result.status,
+    applied: true,
+  };
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const output = maskedOutput();
   try {
     const options = parse(process.argv.slice(2));
-    const report = await planWorldDeploy(options);
+    const report = await (options.plan ? planWorldDeploy : deployWorld)(options);
     output.log(JSON.stringify(report, null, 2));
     output.error(
-      `${report.world.id}@${report.world.packVersion} (${report.environment}) would be served at ${report.servedAt}; nothing applied`,
+      report.applied
+        ? `${report.world.id}@${report.world.packVersion} (${report.environment}) is served at ${report.servedAt}`
+        : `${report.world.id}@${report.world.packVersion} (${report.environment}) would be served at ${report.servedAt}; nothing applied`,
     );
   } catch (error) {
     // A schema refusal names the offending fields' paths and unrecognized keys; keep it one line.

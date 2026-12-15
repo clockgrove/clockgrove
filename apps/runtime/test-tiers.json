@@ -59,6 +59,11 @@
     "seconds": 0,
     "claim": "Limits each activation to four attempts and admits horizon once under its captured policy"
   },
+  "test/crisis-referral-turn.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 1.3,
+    "claim": "Judges each human turn's crisis referral once, never commits one unjudged and keeps a recorded referral"
+  },
   "test/approval-waiting.postgres.test.ts": {
     "tier": 0,
     "seconds": 2.2,
@@ -320,6 +325,12 @@
     "seconds": 4.1,
     "claim": "Exports each moderation judgement as contentless OTLP logs, counters and GenAI spans with per-world pseudonyms",
     "reason": "A real-stack journey (native owner, PostgreSQL, OTLP receiver): runs after each merge to main."
+  },
+  "test/decision-evidence/crisis-referral.postgres.test.ts": {
+    "tier": 1,
+    "seconds": 4.2,
+    "claim": "Refers a stated self-harm intent in its turn, steers and checks the reply, shows nothing on a late judgement and counts without content",
+    "reason": "A real-stack journey (native owner, PostgreSQL): runs after each merge to main."
   },
   "test/decision-evidence/retention.postgres.test.ts": {
     "tier": 0,
