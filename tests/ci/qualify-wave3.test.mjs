@@ -129,7 +129,7 @@ it("passes local items from receipts, defers and reviews by the plan, and keeps 
   for (const [change, message] of forgeries) await refuses(manifest, change, message);
 });
 
-it("cites the final staging run for all eight items and both loads without replacing local evidence", async () => {
+function stagingFixture() {
   const command = "qualify:wave3:staging";
   const candidate = git("rev-parse", "HEAD");
   const deploy = { runId: "7", commit: candidate };
@@ -151,6 +151,11 @@ it("cites the final staging run for all eight items and both loads without repla
     return { dir, digest: await writeHostedEvidence(dir, record) };
   };
   const result = { items: checklist.hosted, measurements };
+  return { artifact, result, measurements, command, deploy };
+}
+
+it("cites the final staging run for all eight items and both loads without replacing local evidence", async () => {
+  const { artifact, result, measurements, command, deploy } = stagingFixture();
   const { dir, digest } = await artifact(result);
   const citation = { command, run: "8", digest };
   const manifest = await validateWave3Manifest(await build(dir), root, directory, dir);
@@ -178,6 +183,28 @@ it("cites the final staging run for all eight items and both loads without repla
     [{ ...result, measurements: { hotSpace: measurements.hotSpace } }, {}, "catchUpStorm cpuMs"],
   ]) {
     await expect(build((await artifact(payload, override)).dir)).rejects.toThrow(reason);
+  }
+});
+
+it("keeps deployment parity pending even with passing local scenarios and all hosted items", async () => {
+  const { artifact, result } = stagingFixture();
+  const { dir } = await artifact(result);
+  const command = RECEIPTS.find(([name]) => name === "test-long-run")[1];
+  try {
+    await writeReceipt("test-long-run", command, await nativeLog());
+    const manifest = await validateWave3Manifest(await build(dir), root, directory, dir);
+    const parity = manifest.exitChecklist[15];
+    expect(parity.hosted.local).toBe("passed");
+    expect(parity.disposition).toBe("pending");
+    expect(parity.pending.missing).toBe(
+      "hosted deployment semantic hashes matching headless execution",
+    );
+    parity.disposition = "passed";
+    await expect(validateWave3Manifest(manifest, root, directory, dir)).rejects.toThrow(
+      "without hosted evidence",
+    );
+  } finally {
+    await writeReceipt("test-long-run", command);
   }
 });
 

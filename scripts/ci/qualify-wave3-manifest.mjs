@@ -54,6 +54,10 @@ export const HOSTED = {
       "real Cloudflare staging qualification: plan §18.2 and the hosted rows of the §17 matrix",
     issues: [3],
   },
+  deploymentParity: {
+    scope: "hosted deployment semantic hashes matching headless execution",
+    issues: [],
+  },
   deployable: {
     scope: "a deploy of main to real staging and the authenticated staging path",
     issues: [2],
@@ -552,7 +556,7 @@ export function exitChecklist(manifest, items) {
       evidence: [...receipts("test-long-run"), "scenarios"],
       needs: ["test-long-run"],
       scenarios: true,
-      hosted: "cloudflare",
+      hosted: "deploymentParity",
       observed: manifest.distributedLongRun
         ? "Signed-rule runs match their authored goldens, the public food command matches its committed reference, and rules-off runs match the independent pure execution. The seven autonomous schedules agree with headless execution."
         : "Every native run ends on its committed hash for the declared command boundary, and live, frequent-alarm, sleep, catch-up, redelivery, restart and replacement runs match headless execution",
