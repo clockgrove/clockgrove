@@ -936,8 +936,8 @@ hibernation does not reset it).
 - An upgrade beyond `SCENE_SOCKET_BOUNDS` (256 per space, 4 per principal) answers 503
   `scene_connections_full`.
 
-Proof: `apps/runtime/test/scene-delivery.postgres.test.ts`. Hosted hibernation and redeploy are
-not qualified (issue 3).
+Proof: `apps/runtime/test/scene-delivery.postgres.test.ts`. Hosted hibernation and redeploy need
+[the Wave 5 staging receipt](development.md#wave-5-on-staging) (issue 1344).
 
 ## Proactive actor activation
 

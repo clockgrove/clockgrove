@@ -1,6 +1,11 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { expect, it } from "vitest";
+import { hostedRecord, writeHostedEvidence } from "../../scripts/ci/hosted-qualification.mjs";
+import { wave5HostedRows } from "../../scripts/ci/wave5-hosted.mjs";
 
 // Issue 169: qualify:wave5 is only as honest as its matrix. Every cited marker must still be in its
 // file, every cited file must be run by a suite of the run, each suite's files must be the ones its
@@ -110,4 +115,43 @@ it("maps every §17 suite and scenario, fiber phase, wake kind and security fixt
     "SEC-result-widens-grants",
     "SEC-secrets-canary",
   ]);
+});
+
+it("credits both hosted rows only to a passing Wave 5 finish on this candidate", async () => {
+  const candidate = { commit: "a".repeat(40), clean: true };
+  const deploy = { runId: "42", commit: candidate.commit, completedAt: "2026-12-15T00:00:00Z" };
+  const command = "qualify:wave5:staging";
+  const record = hostedRecord({
+    command,
+    candidate: candidate.commit,
+    deploy,
+    qualification: { runId: "43" },
+  });
+  const pending = await wave5HostedRows(undefined, candidate);
+  expect(
+    pending.map(({ item, status, ownerIssue, evidence }) => [item, status, ownerIssue, evidence]),
+  ).toEqual([
+    [command, "pending", 1344, null],
+    ["scene-socket hibernation", "pending", 1344, null],
+    ["real-provider staging tests", "pending", 3, null],
+    ["hosted MCP egress", "pending", 731, null],
+  ]);
+  const directory = await mkdtemp(path.join(tmpdir(), "wave5-evidence-"));
+  try {
+    const digest = await writeHostedEvidence(directory, record);
+    const evidence = { command, run: "43", digest, candidate: candidate.commit, deploy };
+    expect(await wave5HostedRows(directory, candidate)).toEqual([
+      { ...pending[0], status: "passed", evidence },
+      { ...pending[1], status: "passed", evidence },
+      ...pending.slice(2),
+    ]);
+    await expect(
+      wave5HostedRows(directory, { ...candidate, commit: "b".repeat(40) }),
+    ).rejects.toThrow("another candidate");
+    await rm(path.join(directory, "hosted-evidence.json"));
+    await writeHostedEvidence(directory, { ...record, outcome: "failed" });
+    await expect(wave5HostedRows(directory, candidate)).rejects.toThrow("did not pass");
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });

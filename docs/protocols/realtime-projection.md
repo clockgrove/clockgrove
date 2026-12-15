@@ -298,8 +298,12 @@ four-command `OWNER_ACTIVATION_BUDGET` window) and `stalledMs` 30 s.
 - A fanout failure never rolls back a command.
 - Ledgers, indexes, interest maps, projections and recent patches are memory only.
 
-Tests model hibernation by restarting workerd and restoring attachments; hosted hibernation,
-restart and redeploy are not exercised.
+Local tests model hibernation by restarting workerd and restoring attachments. The
+[staging qualification](../runbooks/development.md#wave-5-on-staging) (issue 1344) checks the
+live socket after idle. A warm repeat resume increments the connection version. Recovery after
+memory loss retains the stored version and reads PostgreSQL again. After a redeploy of the same
+commit, the next job opens a new socket and resumes from the verified revision. A passing finish
+receipt qualifies both steps for that candidate. Local tests alone leave hosted recovery pending.
 
 ### Server-decided audiences
 

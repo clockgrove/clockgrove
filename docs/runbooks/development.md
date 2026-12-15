@@ -94,12 +94,20 @@ Focused suites rerun files the canonical commands already run:
 | `pnpm run qualify:wave2 [--qualification <dir>] [--wave2 <dir>] [--out <dir>]` | `wave2-evidence-manifest.json`; exit items: `scripts/ci/wave2-exit-checklist.json`. `test:db` and `test:long-run` write its inputs only when `CLOCKGROVE_WAVE2_EVIDENCE` names a directory. |
 | `pnpm run qualify:wave3:load-curves [<dir>]` | `wave3-load-curves.json`: the §19 load fixture alone, with a 10-minute wall-time bound ([runtime.md](runtime.md#runtime-budgets-and-load-curves)). |
 | `pnpm run qualify:wave3 [--qualification <dir>] [--load-curves <dir>] [--out <dir>]` | `wave3-evidence-manifest.json`; exit items: `scripts/ci/wave3-exit-checklist.json`. |
-| `pnpm run qualify:wave5 [--out <dir>]` | `wave5-manifest.json`, default `.qualification/wave5-<ms>/`. Runs the suites in `scripts/ci/qualify-wave5-scenarios.json` and `test:db` on the fixture world with every live model switch and provider key cleared. |
+| `pnpm run qualify:wave5 [--out <dir>] [--hosted-evidence <dir>]` | `wave5-manifest.json`, default `.qualification/wave5-<ms>/`. Runs the suites in `scripts/ci/qualify-wave5-scenarios.json` and `test:db` on the fixture world with every live model switch and provider key cleared. |
 | `pnpm qualify:wave8:local [--out <dir>]` | Local equivalent of `pnpm qualify:wave8:staging`. Use clean HEAD and fresh output. Nightly archives `wave8-manifest.json` in `wave8-local-evidence`. Hosting pending (#951). |
 
 Downstream, `clockgrove/raccoon-world` owns `test:visual`, `test:e2e:demo` and `test:world-pack:green-lake`. Pin the manifest’s commit for demo qualification.
 
 Validation recomputes each exit disposition and rejects unsupported claims.
+
+### Wave 5 on staging
+
+1. Deploy main's head to staging. Dispatch Qualification on that head with `hosted` set to `qualify:wave5:start:staging` and approve the staging environment. Wait for success. Start checks a live scene socket after idle and saves its verified revision for the fixture world.
+2. Redeploy the **same commit** to staging as a new Worker version. Dispatch and approve `qualify:wave5:staging` after the deploy finishes. It checks scene recovery from the saved cursor and runs the Wave 5 fixture conversation. The jobs have separate connections. Neither job deploys.
+3. Download the finish job's hosted evidence outside the checkout. From the same clean commit, run `pnpm run qualify:wave5 --hosted-evidence <directory-containing-hosted-evidence.json>`. A passing finish records both rows with the candidate, staging deploy, Qualification run and record digest. A failed or mismatched artifact is refused. Without the artifact both rows stay pending.
+
+With `CLOCKGROVE_CLOUD_ENVIRONMENT` unset, run either package command locally with `--out <dir>`. Local checks report platform-dependent results as `hosted only`. Issue 1344 covers the two hosted rows. Real-provider runs and the human rubric pilot remain separate on issue 3.
 
 ### CI
 
@@ -194,7 +202,7 @@ Contract drift: `scripts/contracts.generated.json` holds one digest per contract
 - The world-reactions consumer verifies committed batches durably. Cognitive-indexing and external-effects consumers refuse.
 - The post-commit notifier and the scheduled handler run the dispatch sweep through `WORLD_REACTIONS_QUEUE`. The notifier also hints actors subscribed to the committed events ([proactive activation](../protocols/conversation-fibers.md#proactive-activation)).
 - The scheduled handler also runs the snapshot sweep (verification replay, then a snapshot) over the artifact store `composeArtifactStore` builds on `ARTIFACTS_BUCKET`, with no keyring.
-- Scene admission and bounded projection delivery work locally ([realtime projection](../protocols/realtime-projection.md#bounded-native-delivery-and-recovery)). Hosted hibernation and redeploy are not qualified; tracked in issue 3.
+- Scene admission and bounded projection delivery work locally ([realtime projection](../protocols/realtime-projection.md#bounded-native-delivery-and-recovery)). The [staging procedure](#wave-5-on-staging) records hosted hibernation and redeploy separately from local results (issue 1344).
 - Default metadata uses the decoded command ID as its logical request ID. Clients keep `x-correlation-id` when retrying the exact command bytes; otherwise each invocation gets a new one.
 - The gateway answers an authentication refusal with 401, an authorization refusal with 403 and other request conflicts with 409. Clients rely on the distinction.
 

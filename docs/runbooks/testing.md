@@ -130,7 +130,7 @@ For Wave 5:
 2. On a host with the PostgreSQL toolchain of [development.md](development.md#tools), run `pnpm run qualify:wave5 [--out <dir>]`. It runs the nine §17 suites and `test:db`.
 3. Read `<dir>/wave5-manifest.json` (default `<dir>` is `.qualification/wave5-<ms>/`). Suite logs, scripted eval reports and §18 samples are in `<dir>/evidence/`.
 
-A second run needs a new, empty directory. Hosted, real-provider and human-owned items stay `pending` with their owner; never edit a manifest to change them.
+A second run needs a new, empty directory. For the scene and Wave 5 hosted rows, follow [Wave 5 on staging](development.md#wave-5-on-staging) (issue 1344). Without checked evidence they stay `pending`. Real-provider and human-owned items remain pending on issue 3. Never edit the manifest to change a result.
 
 A manifest proves a claim only from evidence run on its candidate:
 
