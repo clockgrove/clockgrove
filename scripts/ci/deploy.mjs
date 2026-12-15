@@ -6,7 +6,11 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { maskedOutput } from "../check-secrets.mjs";
 import { deploymentRolesInput, roleCheckFailures } from "../database/deployment-roles.mjs";
-import { databaseIsolationQuery, runtimeRoleIsolationQuery } from "../database/isolation.mjs";
+import {
+  databaseIsolationQuery,
+  fixtureDatabaseIsolationQuery,
+  runtimeRoleIsolationQuery,
+} from "../database/isolation.mjs";
 import { stagingRecreatedNotice } from "../database/migrate.mjs";
 import { ownedSubprocess } from "../lib/subprocess.mjs";
 import { withProviderIpc } from "../provider-ipc.mjs";
@@ -58,13 +62,15 @@ const required = (name) => {
   assert(env[name]?.trim(), `missing ${name}`);
   return env[name];
 };
-export async function verifyDatabaseIsolation(connectionString) {
+export async function verifyDatabaseIsolation(connectionString, fixtureStaging = false) {
   const client = new Client({ connectionString });
   // Do not leak URLs, provider errors or parameters to release logs.
   client.on("error", () => {});
   try {
     await client.connect();
-    const result = await client.query(databaseIsolationQuery);
+    const result = await client.query(
+      fixtureStaging ? fixtureDatabaseIsolationQuery : databaseIsolationQuery,
+    );
     const row = result.rows[0];
     for (const [name, passed] of Object.entries(row))
       assert.equal(passed, true, `database role isolation failed: ${name}`);
@@ -187,7 +193,7 @@ export async function mcpFixtureWorker(directory, target, evidenceDirectory, acc
  * The secret bindings published with the Worker. The deploy passes only the input file's path to
  * Wrangler.
  * @param {string} signingSecret
- * @param {{ MANAGEMENT_DATABASE_URL: string, WORLD_AUTHORIZATION_DATABASE_URL: string }} connections
+ * @param {{ MANAGEMENT_DATABASE_URL: string, WORLD_AUTHORIZATION_DATABASE_URL: string, MCP_SECRETS_DATABASE_URL?: string }} connections
  * @param {string | undefined} issuerKeys from `trustedIssuerKeys`
  * @param {string | undefined} keyring from `artifactKeyring`
  * @param {boolean} [fixtureStaging] whether this deploy publishes the separate MCP fixture
@@ -199,6 +205,8 @@ export function workerSecrets(
   keyring,
   fixtureStaging = false,
 ) {
+  if (fixtureStaging)
+    assert(connections.MCP_SECRETS_DATABASE_URL, "missing MCP provider connection");
   // Match the local provider's 256-bit AES-GCM key (apps/runtime/local/world.ts).
   const mcpKey = fixtureStaging
     ? hkdfSync("sha256", signingSecret, "", "clockgrove/fixture/staging/mcp-credential/v1", 32)
@@ -207,7 +215,10 @@ export function workerSecrets(
     RUNTIME_SIGNING_SECRET: signingSecret,
     ...(mcpKey === undefined
       ? {}
-      : { MCP_CREDENTIAL_KEY: Buffer.from(mcpKey).toString("base64url") }),
+      : {
+          MCP_CREDENTIAL_KEY: Buffer.from(mcpKey).toString("base64url"),
+          MCP_SECRETS_DATABASE_URL: connections.MCP_SECRETS_DATABASE_URL,
+        }),
     MANAGEMENT_DATABASE_URL: connections.MANAGEMENT_DATABASE_URL,
     WORLD_AUTHORIZATION_DATABASE_URL: connections.WORLD_AUTHORIZATION_DATABASE_URL,
     // Only a world trusting a game backend's shared key has one.
@@ -669,6 +680,17 @@ export async function runDeployment() {
     for (const name of consumedSecrets) required(name);
     const environment = await readWorldEnvironment(world, target);
     config = environment.config;
+    const fixture = await mcpFixtureWorker(
+      world.directory,
+      target,
+      evidenceDirectory,
+      config.safeIds.cloudflareAccountId,
+    );
+    assert.equal(
+      Boolean(config.resources.database.roles.mcpSecrets),
+      Boolean(fixture),
+      "MCP provider login must be declared exactly for fixture staging",
+    );
     const { secrets: declarations, wrangler } = environment;
     for (const name of consumedSecrets)
       assert(
@@ -793,7 +815,7 @@ export async function runDeployment() {
       });
       // The one migration line shown: a fixed text, never output the script did not write.
       if (migrated.split("\n").includes(stagingRecreatedNotice)) output.log(stagingRecreatedNotice);
-      await verifyDatabaseIsolation(connections.MIGRATION_DATABASE_URL);
+      await verifyDatabaseIsolation(connections.MIGRATION_DATABASE_URL, Boolean(fixture));
       const runtime = new Client({ connectionString: connections.DATABASE_URL });
       runtime.on("error", () => {});
       try {
@@ -813,6 +835,7 @@ export async function runDeployment() {
       for (const [name, role] of [
         ["MANAGEMENT_DATABASE_URL", "clockgrove_management_reader"],
         ["WORLD_AUTHORIZATION_DATABASE_URL", "clockgrove_world_reader"],
+        ...(fixture ? [["MCP_SECRETS_DATABASE_URL", "clockgrove_mcp_secrets"]] : []),
       ]) {
         const reader = new Client({ connectionString: connections[name] });
         let failed = false;
@@ -869,12 +892,6 @@ export async function runDeployment() {
       const wranglerFile = path.join(work, "wrangler.json");
       await writeFile(wranglerFile, JSON.stringify(wrangler));
       const wranglerBin = path.join(root, "node_modules/.bin/wrangler");
-      const fixture = await mcpFixtureWorker(
-        world.directory,
-        target,
-        evidenceDirectory,
-        wrangler.account_id,
-      );
       if (fixture) {
         const file = path.join(work, "wrangler-mcp.json");
         await writeFile(file, JSON.stringify(fixture));

@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
-// The role keys deployment-grants.sql creates with SQL, each with a generated password: every
-// declared role but the migration role, which is the only Neon API role.
+// Restricted login roles common to every deploy. Fixture staging also supplies mcpSecrets.
 export const restrictedRoleKeys = [
   "runtime",
   "support",
@@ -15,7 +14,10 @@ export const restrictedRoleKeys = [
 // role, then the reviewed SQL. Only letters and digits are accepted, so a password can neither end
 // its quoted value nor start a psql meta-command, and it never needs escaping.
 export async function deploymentRolesInput(passwords) {
-  const lines = restrictedRoleKeys.map((key) => {
+  const keys = Object.hasOwn(passwords, "mcpSecrets")
+    ? [...restrictedRoleKeys, "mcpSecrets"]
+    : restrictedRoleKeys;
+  const lines = keys.map((key) => {
     const password = passwords[key];
     assert(
       typeof password === "string" && /^[A-Za-z0-9]{32,128}$/u.test(password),

@@ -92,16 +92,21 @@ SELECT pg_temp.set_password($1, $2) \bind 'clockgrove_support' :password_support
 SELECT pg_temp.set_password($1, $2) \bind 'clockgrove_backup' :password_backup \g
 SELECT pg_temp.set_password($1, $2) \bind 'clockgrove_management_reader' :password_management \g
 SELECT pg_temp.set_password($1, $2) \bind 'clockgrove_world_reader' :password_worldAuthorization \g
+\if :{?password_mcpSecrets}
+SELECT pg_temp.set_password($1, $2) \bind 'clockgrove_mcp_secrets' :password_mcpSecrets \g
+\else
 SELECT pg_temp.set_password('clockgrove_mcp_secrets', NULL);
+\endif
 
 -- Every restricted role ends with no role membership and no elevated or unexpected attribute.
-DO $postconditions$
+CREATE FUNCTION pg_temp.check_roles(provider_login boolean) RETURNS void
+LANGUAGE plpgsql AS $postconditions$
 DECLARE
   restricted record;
 BEGIN
   FOR restricted IN
     SELECT role.rolname,
-           role.rolcanlogin <> (role.rolname <> 'clockgrove_mcp_secrets') OR role.rolsuper
+           role.rolcanlogin <> (provider_login OR role.rolname <> 'clockgrove_mcp_secrets') OR role.rolsuper
              OR role.rolcreatedb OR role.rolcreaterole OR role.rolinherit OR role.rolreplication
              OR role.rolbypassrls AS elevated,
            (SELECT string_agg(parent.rolname, ', ' ORDER BY parent.rolname)
@@ -119,6 +124,7 @@ BEGIN
   END LOOP;
 END;
 $postconditions$;
+SELECT pg_temp.check_roles(:{?password_mcpSecrets});
 
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 DO $database$
