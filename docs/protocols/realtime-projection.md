@@ -297,9 +297,9 @@ four-command `OWNER_ACTIVATION_BUDGET` window) and `stalledMs` 30 s.
 - A fanout failure never rolls back a command.
 - Ledgers, indexes, interest maps, projections and recent patches are memory only.
 
-Local tests restart workerd and restore attachments. [Staging](../runbooks/development.md#wave-5-on-staging)
-(issue 1344) requires post-idle version retention and reconnecting from the verified revision
-after redeploy. Hosted recovery stays pending without a passing receipt.
+[Staging](../runbooks/development.md#wave-5-on-staging) (issue 1344) requires duplicate ack
+rejection after idle and version retention on hintless resume, before and after redeploy.
+Reconnect uses the verified cursor. Recovery stays pending without a passing receipt.
 
 ### Server-decided audiences
 

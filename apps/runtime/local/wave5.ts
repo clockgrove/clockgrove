@@ -27,7 +27,7 @@ async function recover(probe: Probe, signal: AbortSignal) {
   let idle: ReturnType<typeof setTimeout> | undefined;
   try {
     return await new Promise<string>((resolve, reject) => {
-      let state: "initial" | "idle" | "restored" | "warm" | "barrier" = "initial";
+      let state: "initial" | "idle" | "duplicate" | "restored" | "warm" | "barrier" = "initial";
       let revision = prior;
       const resume = (lastAppliedRevision: bigint | null) =>
         socket.send(
@@ -54,6 +54,13 @@ async function recover(probe: Probe, signal: AbortSignal) {
           const value = JSON.parse(data);
           if (value.type === "recovery" || value.type === "disconnect") {
             const control = decodeSceneServerControl(value);
+            if (state === "duplicate") {
+              if (control.type !== "recovery" || control.reason !== "revision_unavailable")
+                throw new Error("expected rejection of the stored acknowledgement");
+              state = "restored";
+              resume(null);
+              return;
+            }
             if (
               state === "warm" &&
               control.type === "recovery" &&
@@ -65,6 +72,7 @@ async function recover(probe: Probe, signal: AbortSignal) {
             if (control.type === "recovery" && control.reason === "snapshot_required") return;
             throw new Error("unexpected scene recovery");
           }
+          if (state === "duplicate") throw new Error("missing stored acknowledgement");
           const frame = decodeObserverSceneMessage(value);
           if (frame.type !== "snapshot" && frame.type !== "patch")
             throw new Error("expected projection");
@@ -84,13 +92,16 @@ async function recover(probe: Probe, signal: AbortSignal) {
           if (state === "barrier") return resolve(String(revision));
           revision = frame.projectionRevision;
           if (state === "initial") {
-            acknowledge(revision);
+            const cursor = revision;
+            acknowledge(cursor);
             state = "idle";
             // Allow 20 quiet seconds for staging to evict the SpaceDO. Elapsed time alone proves nothing.
             idle = setTimeout(
               () => {
-                state = "restored";
-                resume(null);
+                // Without a stored cursor, SceneDelivery accepts this as a new ack
+                // after eviction. Only a duplicate must get revision_unavailable.
+                state = "duplicate";
+                acknowledge(cursor);
               },
               probe.hosted ? 20_000 : 0,
             );
@@ -117,7 +128,7 @@ async function conversation(probe: Probe, signal: AbortSignal) {
     fetch: (url, init) => fetch(url, { ...init, signal }),
   });
   const access = { credential: async () => probe.token, scope: decodeBrowserScope(probe.scope) };
-  const actor = decodeOpaqueId("fixture.keeper", "ObjectId");
+  const actor = decodeOpaqueId("beacon.master", "ObjectId");
   const session = await client.createConversation(access, actor);
   if ("refused" in session) throw new Error("conversation admission refused");
   let cleaned = false;
