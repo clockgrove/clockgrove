@@ -1,36 +1,19 @@
 // A world in a hosted environment: scripts/ci/deploy.mjs provisions it from its world repository's
 // pack and, when the environment declares one, links its test owner (`authentication.testOwner`)
-// with the engine's own provisioning code, as ./world.ts does for a local world. The pack and
-// principal helpers live here so the deploy loads no Miniflare.
-import { realpath } from "node:fs/promises";
+// with the engine's own provisioning code, as ./world.ts does for a local world. The principal
+// helpers live here, and the pack helpers in ./world-pack.ts, so the deploy loads no Miniflare.
 import path from "node:path";
 import { provisionWorld } from "@clockgrove/application";
 import { decodeOpaqueId, decodePrivacyCeiling } from "@clockgrove/contracts";
-import { initializeNamedRandomStreams, sha256Hex } from "@clockgrove/kernel";
 import { PostgreSqlWorldProvisioningStore } from "@clockgrove/persistence";
-import { createSimulatorPackPorts, previewSeedProjection } from "@clockgrove/simulator";
-import { buildWorldPack, decodeResource } from "@clockgrove/world-pack-sdk";
+import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { SignJWT } from "jose";
 import { Client } from "pg";
-import { readPackDirectory, sdkSource } from "../../../packages/simulator/cli/pack-source.js";
 import { HyperdrivePostgreSqlClient } from "../src/hyperdrive-postgres.js";
-import { seedProvisioningBirth } from "../src/workflows.js";
-import { rewriteFixture, showcaseVariant } from "./showcase.js";
+import { FIXTURE_PACK, packWorld, WorldRefusal } from "./world-pack.js";
 
-/** The fixture world's pack. */
-export const FIXTURE_PACK = path.resolve(import.meta.dirname, "../../../worlds/fixture/reference");
 /** The principal a hosted environment's test owner acts as. */
 export const TEST_OWNER_PRINCIPAL = "principal-test-owner";
-
-/**
- * A refusal this module raises itself; its message names the cause and holds no secret, so the
- * deploy prints it.
- */
-export class WorldRefusal extends Error {
-  override readonly name = "WorldRefusal";
-}
-
-const hashPorts = { sha256: async (bytes: Uint8Array) => sha256Hex(bytes) };
 
 /**
  * The default owner grants include MCP installation, which world owners hold
@@ -47,67 +30,6 @@ export const OWNER_GRANTS = [
   "runtime:mcp-install",
 ];
 export const OWNER_CEILING = ["public_scene", "operator_evidence", "conversation"];
-
-interface PackSource {
-  readonly manifest: Record<string, unknown>;
-  readonly resources: Readonly<Record<string, Uint8Array>>;
-  readonly dependencyArtifacts: readonly unknown[];
-}
-
-interface RandomStreamDeclaration {
-  readonly name: string;
-  readonly seed: string;
-  readonly state: readonly number[];
-  readonly draws: number;
-}
-
-export async function isReferenceShowcase(pack: string, scenario?: string): Promise<boolean> {
-  return scenario === "showcase" && (await realpath(pack)) === (await realpath(FIXTURE_PACK));
-}
-
-/**
- * The pack's source, with every declared random stream reseeded from `seed` (the kernel's
- * installation seeding) and the seed projection hash that seeding gives, when a seed is given.
- */
-export async function localWorldSource(
-  pack: string,
-  seed?: string,
-  scenario?: string,
-): Promise<PackSource> {
-  const original = sdkSource(await readPackDirectory(pack));
-  const source: PackSource = (await isReferenceShowcase(pack, scenario))
-    ? rewriteFixture(original, showcaseVariant)
-    : (original as PackSource);
-  if (seed === undefined) return source;
-  if (seed.length === 0) throw new WorldRefusal("--seed must not be empty");
-  const streams = (source.manifest.randomStreams ?? []) as readonly RandomStreamDeclaration[];
-  const seeded = initializeNamedRandomStreams(
-    { version: 1, seed },
-    streams.map((stream) => stream.name),
-  );
-  const manifest = {
-    ...source.manifest,
-    randomStreams: streams.map((stream) => ({
-      ...stream,
-      seed,
-      state: (seeded[stream.name]?.state ?? []).map(Number),
-      draws: 0,
-    })),
-  };
-  const preview = await previewSeedProjection({ ...source, manifest }, hashPorts);
-  if (!preview.ok) throw new WorldRefusal(`the pack cannot be seeded: ${preview.error.code}`);
-  return { ...source, manifest: { ...manifest, expectedSeedProjectionHash: preview.value.actual } };
-}
-
-/** The world a pack source seeds: its built artifact and genesis birth. */
-export async function localWorldBirth(source: PackSource) {
-  const built = await buildWorldPack(source, createSimulatorPackPorts(hashPorts));
-  if (!built.ok) throw new WorldRefusal(`the pack does not build: ${built.error.code}`);
-  const { artifact } = built.value;
-  const seeded = await seedProvisioningBirth(artifact, source);
-  if (!seeded.ok) throw new WorldRefusal(`the pack cannot be seeded: ${seeded.refusal.code}`);
-  return { artifact, birth: seeded.birth };
-}
 
 export const literal = (value: string) => `'${value.replaceAll("'", "''")}'`;
 
@@ -201,28 +123,6 @@ export function localWorldPrincipalRows(
   }
   return rows.join("\n");
 }
-
-async function packWorld(pack: string) {
-  const source = await localWorldSource(pack);
-  const { artifact, birth } = await localWorldBirth(source);
-  const firstSpace = birth.spaces[0]?.spaceId;
-  if (firstSpace === undefined) throw new WorldRefusal("the pack declares no space");
-  return { source, artifact, birth, firstSpace };
-}
-
-/** The scope of the world `pack` seeds, at its first space. */
-export async function worldScope(pack: string): Promise<{
-  readonly tenantId: string;
-  readonly worldId: string;
-  readonly timelineId: string;
-  readonly spaceId: string;
-}> {
-  const { birth, firstSpace } = await packWorld(pack);
-  const { tenantId, worldId, timelineId } = birth.world;
-  return { tenantId, worldId, timelineId, spaceId: firstSpace };
-}
-
-export const fixtureWorldScope = () => worldScope(FIXTURE_PACK);
 
 /**
  * Provisions the world `pack` seeds through `connectionString` (a role that bypasses row security,

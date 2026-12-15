@@ -21,8 +21,8 @@ import {
 import { PostgreSqlFlashbackReader } from "../src/flashback.js";
 import { PostgreSqlFlashbackMarksReader } from "../src/flashback-marks.js";
 import { PostgreSqlCausalInspector } from "../src/inspector.js";
+import { seedProvisioningBirth } from "../src/provisioning-birth.js";
 import { RuntimeWorker } from "../src/worker.js";
-import { seedProvisioningBirth } from "../src/workflows.js";
 import { livingHallAuthentication } from "./living-hall-fixture.js";
 import {
   advanceCommand,
