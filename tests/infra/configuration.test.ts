@@ -80,9 +80,27 @@ it("derives a stable MCP credential key only for the fixture staging world Worke
   };
   expect(await bindings(directory, "production")).not.toHaveProperty("MCP_CREDENTIAL_KEY");
   expect(await bindings(root, "staging")).not.toHaveProperty("MCP_CREDENTIAL_KEY");
+  const utf8 = new TextEncoder();
+  const signingKey = await crypto.subtle.importKey(
+    "raw",
+    utf8.encode("s".repeat(32)),
+    "HKDF",
+    false,
+    ["deriveBits"],
+  );
+  const expected = await crypto.subtle.deriveBits(
+    {
+      name: "HKDF",
+      hash: "SHA-256",
+      salt: new Uint8Array(),
+      info: utf8.encode("clockgrove/fixture/staging/mcp-credential/v1"),
+    },
+    signingKey,
+    256,
+  );
   expect(await bindings(directory, "staging")).toHaveProperty(
     "MCP_CREDENTIAL_KEY",
-    "H5Vyz3rBn9xsKHZ6HvrXzAoxJUkBvlfVl7f8IfOIDC4",
+    Buffer.from(expected).toString("base64url"),
   );
 });
 
