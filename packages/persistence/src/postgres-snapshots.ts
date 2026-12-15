@@ -2,6 +2,7 @@ import type {
   ArtifactScope,
   CommittedPartitionState,
   EncodedPartitionCognition,
+  EncodedScheduleItem,
   PartitionSnapshotStore,
   RuntimeAuthorizationContext,
   SnapshotCompatibility,
@@ -93,6 +94,20 @@ export async function readCommittedPartition(
   client: PostgreSqlClient,
   scope: WorldPartitionScope,
 ): Promise<CommittedPartitionState | undefined> {
+  const rows = await readCommittedPartitionRows(client, scope);
+  if (rows.length === 0) return undefined;
+  return committedPartitionOf(
+    rows,
+    await readPartitionCognition(client, scope),
+    await readPendingSchedules(client, scope),
+  );
+}
+
+/** The partition's state rows with its route stream, for `committedPartitionOf`. */
+export async function readCommittedPartitionRows(
+  client: PostgreSqlClient,
+  scope: WorldPartitionScope,
+): Promise<readonly unknown[]> {
   const result = await client.query(
     `SELECT state.tenant_id, state.world_id, state.timeline_id, state.partition_id, state.space_id,
           stream.stream_id, state.covered_head_sequence::text AS covered_partition_sequence,
@@ -110,15 +125,25 @@ export async function readCommittedPartition(
     WHERE state.tenant_id = $1 AND state.world_id = $2 AND state.timeline_id = $3 AND state.partition_id = $4`,
     [scope.tenantId, scope.worldId, scope.timelineId, scope.partitionId],
   );
-  const row = result.rows[0] as Row | undefined;
-  if (row === undefined) return undefined;
-  if (result.rows.length !== 1) throw new TypeError("the partition has more than one route stream");
+  return result.rows;
+}
+
+/**
+ * A committed partition from its state rows (the route stream joined), its cognition record and its
+ * pending schedules, as `readCommittedPartition` and the fork barrier read them.
+ */
+export function committedPartitionOf(
+  rows: readonly unknown[],
+  cognition: EncodedPartitionCognition | undefined,
+  schedules: readonly EncodedScheduleItem[],
+): CommittedPartitionState {
+  if (rows.length !== 1) throw new TypeError("the partition has more than one route stream");
+  const row = rows[0] as Row;
   const document = row.document;
   const documentVersion = row.document_version;
   if (!Array.isArray(document) || typeof documentVersion !== "number") {
     throw new TypeError("PostgreSQL returned a malformed partition state");
   }
-  const cognition = await readPartitionCognition(client, scope);
   return {
     scope: decodeScope(row),
     streamId: decodeOpaqueId(text(row, "stream_id"), "StreamId"),
@@ -132,7 +157,7 @@ export async function readCommittedPartition(
       document,
       documentHash: text(row, "document_hash"),
       stateHash: text(row, "state_hash"),
-      schedules: await readPendingSchedules(client, scope),
+      schedules,
     },
     continuationOpen: row.continuation_open === true,
     // Row-level security leaves it out unless the reader's ceiling holds private_cognition.

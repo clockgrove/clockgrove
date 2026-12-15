@@ -23,6 +23,7 @@ import {
   forkPauseBoundMs,
   forkRequestBytes,
   isForkRefusalCode,
+  JournalRouteNotFoundError,
   MAX_BRANCHES_PER_WORLD,
   mintAuthorityDecisionId,
   previewPairForkRequestId,
@@ -49,10 +50,16 @@ import {
   type PreviewPairHandles,
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
-import { PostgreSqlSnapshotStore, readCommittedPartition } from "./postgres-snapshots.js";
+import { decodePartitionCognitionRow } from "./postgres-partition-cognition.js";
+import { decodePendingScheduleRow } from "./postgres-schedules.js";
+import {
+  committedPartitionOf,
+  PostgreSqlSnapshotStore,
+  readCommittedPartitionRows,
+} from "./postgres-snapshots.js";
 import type { PostgreSqlBranchTimelines } from "./postgres-timeline-branches.js";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
-import { readTimelineClockPolicy } from "./postgres-world-command.js";
+import { clockPolicyOf, readTimelineClockPolicy } from "./postgres-world-command.js";
 import { sha256Hex } from "./r2-bucket.js";
 
 /** Test-only fault points: after the barrier's locks, after the base snapshots, before the manifest. */
@@ -107,83 +114,18 @@ interface Barrier {
   readonly pauseMs: number;
 }
 
+/** One partition's rows as `clockgrove.fork_barrier` reads them under the barrier's locks. */
+interface PartitionRead {
+  readonly cognition: readonly unknown[];
+  readonly schedules: readonly unknown[];
+  readonly policy: readonly unknown[];
+}
+
 /** The barrier could not drain within the bound. */
 class BarrierTimeout extends Error {}
 
 const TIMEOUT_CODES: readonly unknown[] = ["57014", "55P03"];
 const codeOf = (error: unknown) => (error as { readonly code?: unknown } | null)?.code;
-
-// One statement, so one database snapshot: the snapshot it reports is the one it read. Heads are the
-// partitions holding state; a route-only partition (a head without a state row) has nothing to fork.
-const CUT = `SELECT jsonb_build_object(
-  'heads', (SELECT coalesce(jsonb_agg(jsonb_build_object('partitionId', head.partition_id,
-      'spaceId', head.space_id, 'headSequence', head.head_sequence::text,
-      'routingEpoch', head.routing_epoch::text, 'stateRevision', state.revision::text,
-      'simulationTime', state.simulation_time::text, 'stateHash', state.state_hash)
-      ORDER BY head.partition_id), '[]')
-     FROM clockgrove.timeline_partitions AS head
-     JOIN clockgrove.partition_states AS state USING (tenant_id, world_id, timeline_id, partition_id)
-    WHERE head.tenant_id = $1 AND head.world_id = $2 AND head.timeline_id = $3),
-  'cognitiveHeads', (SELECT coalesce(jsonb_agg(jsonb_build_object('actorId', actor_id,
-      'actorSequence', actor_sequence::text, 'eventId', event_id, 'commandId', command_id)), '[]')
-     FROM (SELECT DISTINCT ON (actor_id) actor_id, actor_sequence, event_id, command_id
-             FROM clockgrove.cognitive_events
-            WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3
-            ORDER BY actor_id, actor_sequence DESC) AS head),
-  'beliefs', (SELECT coalesce(jsonb_agg(jsonb_build_object('actorId', actor_id, 'beliefId', belief_id,
-      'revision', revision::text)), '[]')
-     FROM clockgrove.actor_beliefs WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3),
-  'documentHeads', (SELECT coalesce(jsonb_agg(jsonb_build_object(
-      'documentId', doc.document_id, 'version', doc.current_version)), '[]')
-     FROM clockgrove.actor_documents doc
-     JOIN clockgrove.actor_document_versions ver
-       ON (ver.tenant_id,ver.document_id,ver.version)=(doc.tenant_id,doc.document_id,doc.current_version)
-    WHERE doc.tenant_id=$1 AND doc.world_id=$2 AND doc.timeline_id=$3
-      AND doc.session_id IS NULL AND doc.kind <> 'field-guide'),
-  'policyAdoptions', (SELECT coalesce(jsonb_agg(jsonb_build_object(
-      'bindingId', binding.binding_id, 'retired', retirement.binding_id IS NOT NULL)), '[]')
-     FROM clockgrove.actor_policy_bindings binding
-     LEFT JOIN clockgrove.actor_policy_retirements retirement USING (tenant_id,binding_id)
-    WHERE binding.tenant_id=$1 AND binding.world_id=$2 AND binding.timeline_id=$3),
-  'cursors', (SELECT coalesce(jsonb_agg(jsonb_build_object('partitionId', partition_id,
-      'coveredSequence', covered_sequence::text)), '[]')
-     FROM clockgrove.perception_cursors WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3),
-  'ruleBaseline', jsonb_build_object(
-    'controls', (SELECT coalesce(jsonb_agg(jsonb_build_object('ruleId', setting.rule_id,
-          'enabled', setting.enabled) ORDER BY setting.rule_id), '[]')
-      FROM (SELECT DISTINCT ON (coalesce(payload->>'ruleId','')) payload->>'ruleId' AS rule_id,
-              (payload->>'enabled')::boolean AS enabled
-            FROM clockgrove.events WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3
-              AND event_type='RuleControlChanged'
-            ORDER BY coalesce(payload->>'ruleId',''), journal_position DESC) AS setting),
-    'incomplete', (SELECT coalesce(jsonb_agg(head.partition_id ORDER BY head.partition_id),'[]')
-      FROM clockgrove.timeline_partitions head
-      LEFT JOIN clockgrove.rule_pass_cursors cursor USING (tenant_id, world_id, timeline_id, partition_id)
-      WHERE head.tenant_id=$1 AND head.world_id=$2 AND head.timeline_id=$3 AND (
-        cursor.carry ? 'held' OR EXISTS (SELECT 1 FROM clockgrove.rule_firings firing
-          WHERE firing.tenant_id=$1 AND firing.world_id=$2 AND firing.timeline_id=$3
-            AND firing.partition_id=head.partition_id AND firing.disposition='pending')
-        OR (EXISTS (SELECT 1 FROM clockgrove_birth.pack_installations install
-            JOIN clockgrove_birth.pack_artifact_resources resource USING (tenant_id,pack_id,pack_version)
-            WHERE install.tenant_id=$1 AND install.world_id=$2 AND resource.resource_kind='rules')
-          AND EXISTS (SELECT 1 FROM clockgrove.events event
-            WHERE event.tenant_id=$1 AND event.world_id=$2 AND event.timeline_id=$3
-              AND event.partition_id=head.partition_id AND event.partition_sequence > coalesce(cursor.covered_sequence,0)
-              AND event.event_type=ANY($4::text[]))))),
-    'carry', (SELECT coalesce(jsonb_object_agg(partition_id,
-          jsonb_strip_nulls(jsonb_build_object('cooldowns', carry->'cooldowns','depth',carry->'depth'))), '{}')
-      FROM clockgrove.rule_pass_cursors WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3)),
-  'scheduleOrigins', (SELECT coalesce(jsonb_object_agg(origin.partition_id, origin.items), '{}')
-     FROM (SELECT partition_id, jsonb_agg(jsonb_build_object('scheduleId', schedule_id,
-                  'idempotencyKey', idempotency_key, 'commandId', scheduled_by_command_id)) AS items
-             FROM clockgrove.partition_schedules
-            WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND status = 'pending'
-            GROUP BY partition_id) AS origin),
-  'pack', (SELECT jsonb_build_object('packId', pack_id, 'packVersion', pack_version,
-      'contentHash', content_hash)
-     FROM clockgrove_birth.pack_installations WHERE tenant_id = $1 AND world_id = $2),
-  'physicalMembershipHash', clockgrove.fork_member_hash($1,$2,$3),
-  'snapshot', pg_current_snapshot()::text) AS cut`;
 
 /**
  * Forks a world's live timeline into a branch (docs/protocols/timelines.md): a short barrier reads
@@ -538,7 +480,9 @@ export class PostgreSqlTimelineForks {
    * Holds every live partition head, then every perception cursor, reads the cut and each partition's
    * committed state, and releases them. One deadline bounds the whole barrier: it runs from the head
    * lock request, and every statement gets only the time left (`statement_timeout`), so live is never
-   * held past the bound. The recorded pause runs from the head lock request to the commit.
+   * held past the bound. The recorded pause runs from the head lock request to the commit. The locks
+   * and most reads are one call (`clockgrove.fork_barrier`), so the hold costs three round trips plus
+   * two per partition, wherever the caller runs.
    */
   private async barrier(
     fork: Fork,
@@ -557,35 +501,43 @@ export class PostgreSqlTimelineForks {
     };
     const read = await this.transaction(fork, async () => {
       started = performance.now();
-      // The order begin_command locks heads in, so a fork and a command never deadlock.
-      await timed.query(
-        `SELECT partition_id FROM clockgrove.timeline_partitions
-          WHERE tenant_id = $1 AND timeline_id = $2
-          ORDER BY tenant_id, timeline_id, partition_id FOR UPDATE`,
-        [tenantId, timelineId],
-      );
-      await timed.query(
-        // Through the owner: 0091 lets only the world's system principal lock (or move) a cursor.
-        "SELECT clockgrove.lock_perception_cursors($1, $2)",
-        [tenantId, timelineId],
-      );
+      // One call locks the heads in begin_command's order, so a fork and a command never deadlock,
+      // then the cursors, and reads the cut and each partition's cognition, schedules and clock
+      // policy (db/schema/08_cognition.sql).
+      const { barrier } = (
+        await timed.query("SELECT clockgrove.fork_barrier($1, $2, $3, $4) AS barrier", [
+          tenantId,
+          worldId,
+          timelineId,
+          WORLD_KERNEL_EVENT_TYPES,
+        ])
+      ).rows[0] as { barrier: { cut: Cut; partitions: readonly PartitionRead[] } };
+      const { cut, partitions: reads } = barrier;
       if (failAt === "barrier") throw new Error("fork failed at its barrier");
-      const cut = (
-        (await timed.query(CUT, [tenantId, worldId, timelineId, WORLD_KERNEL_EVENT_TYPES]))
-          .rows[0] as { cut: Cut }
-      ).cut;
       const partitions = [];
-      for (const head of cut.heads) {
+      for (const [index, head] of cut.heads.entries()) {
         const scope = {
           tenantId,
           worldId,
           timelineId,
           partitionId: decodeOpaqueId(head.partitionId, "PartitionId"),
         };
-        const committed = await readCommittedPartition(timed, scope);
-        if (committed === undefined) throw new TypeError("a live partition has no state");
-        const policy = await readTimelineClockPolicy(timed, scope);
-        partitions.push({ head, scope, read: committed, policy });
+        const read = reads[index];
+        const rows = await readCommittedPartitionRows(timed, scope);
+        if (read === undefined || rows.length === 0)
+          throw new TypeError("a live partition has no state");
+        if (read.policy.length !== 1) throw new JournalRouteNotFoundError(scope.partitionId);
+        const cognition = read.cognition[0];
+        partitions.push({
+          head,
+          scope,
+          read: committedPartitionOf(
+            rows,
+            cognition === undefined ? undefined : decodePartitionCognitionRow(cognition),
+            read.schedules.map(decodePendingScheduleRow),
+          ),
+          policy: clockPolicyOf(read.policy[0] as Row),
+        });
       }
       return { cut, partitions };
     });
