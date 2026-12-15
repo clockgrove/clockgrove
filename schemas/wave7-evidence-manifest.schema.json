@@ -118,10 +118,139 @@
       ]
     },
     "hostedQualification": {
-      "const": {
-        "status": "pending",
-        "issue": 737
-      }
+      "oneOf": [
+        {
+          "const": {
+            "status": "pending"
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "status",
+            "start",
+            "finish"
+          ],
+          "properties": {
+            "status": {
+              "const": "passed"
+            },
+            "start": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/citation"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "command": {
+                      "const": "qualify:wave7:start:staging"
+                    },
+                    "result": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "status",
+                        "applicationRunId",
+                        "promotionReceipts",
+                        "state",
+                        "revision",
+                        "previewReceipts",
+                        "branchTimelineId"
+                      ],
+                      "properties": {
+                        "status": {
+                          "const": "passed"
+                        },
+                        "applicationRunId": {
+                          "type": "string",
+                          "pattern": "^\\S+$"
+                        },
+                        "promotionReceipts": {
+                          "const": []
+                        },
+                        "state": {
+                          "const": "preview_applying"
+                        },
+                        "revision": {
+                          "const": 4
+                        },
+                        "previewReceipts": {
+                          "const": []
+                        },
+                        "branchTimelineId": {
+                          "type": "string",
+                          "pattern": "^\\S+$"
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            },
+            "finish": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/citation"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "command": {
+                      "const": "qualify:wave7:staging"
+                    },
+                    "result": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "status",
+                        "applicationRunId",
+                        "promotionReceipts",
+                        "state",
+                        "revision",
+                        "previewReceipts",
+                        "branchTimelineId"
+                      ],
+                      "properties": {
+                        "status": {
+                          "const": "passed"
+                        },
+                        "applicationRunId": {
+                          "type": "string",
+                          "pattern": "^\\S+$"
+                        },
+                        "promotionReceipts": {
+                          "const": []
+                        },
+                        "state": {
+                          "const": "preview_ready"
+                        },
+                        "revision": {
+                          "const": 5
+                        },
+                        "previewReceipts": {
+                          "type": "array",
+                          "minItems": 1,
+                          "maxItems": 1,
+                          "items": {
+                            "type": "string",
+                            "pattern": "^\\S+$"
+                          }
+                        },
+                        "branchTimelineId": {
+                          "type": "string",
+                          "pattern": "^\\S+$"
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ]
     },
     "exitDecision": {
       "enum": [
@@ -254,6 +383,43 @@
         },
         "attacks": {
           "type": "array"
+        }
+      }
+    }
+  },
+  "definitions": {
+    "citation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "command",
+        "run",
+        "digest",
+        "candidate",
+        "deploy",
+        "result"
+      ],
+      "properties": {
+        "command": {
+          "type": "string"
+        },
+        "run": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$"
+        },
+        "digest": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "candidate": {
+          "$ref": "#/properties/candidate/properties/commit"
+        },
+        "deploy": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$"
+        },
+        "result": {
+          "type": "object"
         }
       }
     }

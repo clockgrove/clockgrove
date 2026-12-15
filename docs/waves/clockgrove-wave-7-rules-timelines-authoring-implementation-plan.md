@@ -449,10 +449,16 @@ pnpm test:authoring
 pnpm test:promotion
 pnpm test:world-pack:mirror-room
 pnpm eval:authoring
-pnpm qualify:wave7:staging
+pnpm qualify:wave7:local
 ```
 
-`pnpm qualify:wave7:staging` is pending on issue #737, which qualifies the hosted runtime; until it closes, Wave 7 qualifies locally against the native owner and PostgreSQL.
+Local qualification runs against the native owner and PostgreSQL. Without hosted evidence, the manifest records staging as pending.
+
+Before dispatch, the staging fixture test owner needs `runtime:world-author` in the fixture’s first space. An operator must grant this permission separately. Qualification and deployment leave grants unchanged.
+
+1. Dispatch Qualification with `hosted=qualify:wave7:start:staging` against the fixture world on staging. Save the unpacked `hosted-evidence` artifact in a start directory.
+2. Redeploy the same main commit to staging to create a new Worker version. Dispatch Qualification with `hosted=qualify:wave7:staging` and unpack its artifact in a separate finish directory.
+3. From a clean checkout of that commit, run `pnpm qualify:wave7:local --hosted-start-evidence <start-directory> --hosted-evidence <finish-directory>`. The manifest cites both runs and deploys. The same AuthoringWorkflow must progress on the same branch from `preview_applying` to `preview_ready` with one preview receipt and no promotion.
 
 Required scenarios:
 
@@ -522,9 +528,9 @@ Wave 7 does not implement:
 - [ ] Promotion submits fresh authorized commands and copies no synthetic history.
 - [ ] `mirror-room@1` proves four entity interaction modes without engine changes.
 - [ ] Local, eval, security, and replay qualifications pass.
-- [ ] Staging qualification passes (pending on issue #737).
+- [ ] Staging qualification passes.
 
-The manifest records commit, schema/rule/compiler/world-pack versions, fork/base hashes, scenario seeds, isolation attack results, authoring eval, preview costs, promotion proofs, staging qualification once issue #737 closes, and exit decision.
+The manifest records commit, schema/rule/compiler/world-pack versions, fork/base hashes, scenario seeds, isolation attack results, authoring eval, preview costs, promotion proofs, staging qualification, and exit decision.
 
 ---
 

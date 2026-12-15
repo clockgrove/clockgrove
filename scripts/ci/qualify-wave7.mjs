@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import Ajv from "ajv";
 import { ownedSubprocess } from "../lib/subprocess.mjs";
+import { readHostedEvidence } from "./hosted-qualification.mjs";
 
 export const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const json = async (file) => JSON.parse(await readFile(file, "utf8"));
@@ -133,10 +134,76 @@ export function nativeProvenance(reports, rows) {
   return { status: complete ? "passed" : "failed", samples, evals, attacks };
 }
 
+const schema = await json(path.join(root, "schemas/wave7-evidence-manifest.schema.json"));
+const ajv = new Ajv({ allErrors: true });
+const validate = ajv.compile(schema);
+
+async function hostedStep(directory, command, candidate) {
+  const { record, digest } = await readHostedEvidence(directory, { command, candidate });
+  assert.equal(record.environment, "staging");
+  assert.equal(record.world, "worlds/fixture");
+  assert.equal(record.outcome, "passed");
+  assert.equal(record.failure, undefined);
+  const deployedAt = Date.parse(record.deploy.completedAt);
+  const startedAt = Date.parse(record.startedAt);
+  const finishedAt = Date.parse(record.finishedAt);
+  assert.ok(deployedAt <= startedAt && startedAt <= finishedAt, "Invalid staging run chronology");
+  const citation = {
+    command,
+    run: record.qualification?.runId,
+    digest,
+    candidate,
+    deploy: record.deploy.runId,
+    result: await json(path.join(directory, "out/wave7.json")),
+  };
+  return { citation, deployedAt, finishedAt };
+}
+
+export async function hostedQualification(candidate, startDirectory, finishDirectory) {
+  if (startDirectory === undefined && finishDirectory === undefined) return { status: "pending" };
+  assert.ok(
+    startDirectory && finishDirectory,
+    "Supply both --hosted-start-evidence and --hosted-evidence",
+  );
+  const { citation: start, finishedAt } = await hostedStep(
+    startDirectory,
+    "qualify:wave7:start:staging",
+    candidate,
+  );
+  const { citation: finish, deployedAt } = await hostedStep(
+    finishDirectory,
+    "qualify:wave7:staging",
+    candidate,
+  );
+  const hosted = { status: "passed", start, finish };
+  const check = ajv.getSchema("#/properties/hostedQualification");
+  assert.ok(check(hosted), JSON.stringify(check.errors));
+  assert.equal(
+    start.result.branchTimelineId,
+    finish.result.branchTimelineId,
+    "Different preview branches",
+  );
+  assert.equal(
+    start.result.applicationRunId,
+    finish.result.applicationRunId,
+    "Different authoring runs",
+  );
+  assert.notEqual(start.run, finish.run, "Expected distinct qualification runs");
+  assert.ok(
+    start.deploy !== finish.deploy && finishedAt <= deployedAt,
+    "Expected a staging redeploy between the two qualification runs",
+  );
+  return hosted;
+}
+
 export async function run() {
   const { values } = parseArgs({
     args: process.argv.slice(2).filter((arg) => arg !== "--"),
-    options: { out: { type: "string" } },
+    options: {
+      out: { type: "string" },
+      "hosted-start-evidence": { type: "string" },
+      "hosted-evidence": { type: "string" },
+    },
   });
   assert.equal(
     git("status", "--porcelain"),
@@ -148,6 +215,11 @@ export async function run() {
     tree: git("rev-parse", "HEAD^{tree}"),
     clean: true,
   };
+  const hosted = await hostedQualification(
+    candidate.commit,
+    values["hosted-start-evidence"],
+    values["hosted-evidence"],
+  );
   const out = path.resolve(values.out ?? path.join(root, ".qualification", `wave7-${Date.now()}`));
   await mkdir(path.dirname(out), { recursive: true });
   await mkdir(out, { recursive: false });
@@ -284,7 +356,7 @@ export async function run() {
     commands,
     cases: rows,
     checklist,
-    hostedQualification: { status: "pending", issue: 737 },
+    hostedQualification: hosted,
     deviations: matrix.deviations,
     exitDecision:
       scenarioDecision === "passed" &&
@@ -293,9 +365,6 @@ export async function run() {
         ? "qualified-locally"
         : "not-qualified",
   };
-  const validate = new Ajv({ allErrors: true }).compile(
-    await json(path.join(root, "schemas/wave7-evidence-manifest.schema.json")),
-  );
   assert.ok(validate(manifest), JSON.stringify(validate.errors));
   assert.equal(
     git("rev-parse", "HEAD"),
