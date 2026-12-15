@@ -1842,7 +1842,7 @@ CREATE TABLE clockgrove.moderation_case_audit (
     message_count integer,
     recorded_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
     CONSTRAINT moderation_case_audit_pkey PRIMARY KEY (tenant_id, audit_id),
-    CONSTRAINT moderation_case_audit_action_check CHECK ((action = ANY (ARRAY['grant'::text, 'read'::text, 'widen_request'::text, 'widen_approve'::text]))),
+    CONSTRAINT moderation_case_audit_action_check CHECK ((action = ANY (ARRAY['grant'::text, 'read'::text, 'widen_request'::text, 'widen_approve'::text, 'label'::text]))),
     CONSTRAINT moderation_case_audit_count_check CHECK (((action = 'read'::text) = (message_count IS NOT NULL)) AND ((message_count >= 0) AND (message_count <= 22)))
 );
 
@@ -1993,3 +1993,102 @@ END $$;
 
 REVOKE ALL ON FUNCTION clockgrove.approve_moderation_case_widening(text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.approve_moderation_case_widening(text,text) TO clockgrove_runtime;
+
+-- Reusing reviewed cases as eval labels is a separate per-world opt-in, off without a row. Only
+-- the world's owner sets it; the row's changed_by and changed_at are its record.
+CREATE TABLE clockgrove.moderation_eval_label_settings (
+    tenant_id text NOT NULL,
+    world_id text NOT NULL,
+    enabled boolean NOT NULL,
+    changed_by text NOT NULL,
+    changed_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
+    CONSTRAINT moderation_eval_label_settings_pkey PRIMARY KEY (tenant_id, world_id)
+);
+
+ALTER TABLE ONLY clockgrove.moderation_eval_label_settings FORCE ROW LEVEL SECURITY;
+ALTER TABLE clockgrove.moderation_eval_label_settings ENABLE ROW LEVEL SECURITY;
+
+-- One reviewer's label per judgement case. Contentless: the stored judgement's input hash, never
+-- text.
+CREATE TABLE clockgrove.moderation_eval_labels (
+    tenant_id text NOT NULL,
+    world_id text NOT NULL,
+    case_id text NOT NULL,
+    label_id text DEFAULT ('label_'||replace(gen_random_uuid()::text,'-','')) NOT NULL,
+    input_sha256 text NOT NULL,
+    disposition text NOT NULL,
+    injection boolean NOT NULL,
+    labelled_by text NOT NULL,
+    labelled_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
+    CONSTRAINT moderation_eval_labels_pkey PRIMARY KEY (tenant_id, label_id),
+    CONSTRAINT moderation_eval_labels_one_per_case UNIQUE (tenant_id, case_id),
+    CONSTRAINT moderation_eval_labels_hash_check CHECK ((input_sha256 ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT moderation_eval_labels_disposition_check CHECK ((disposition = ANY (ARRAY['allow'::text, 'flag'::text, 'block'::text]))),
+    CONSTRAINT moderation_eval_labels_case_fkey FOREIGN KEY (tenant_id, case_id) REFERENCES clockgrove.moderation_cases(tenant_id, case_id)
+);
+
+ALTER TABLE ONLY clockgrove.moderation_eval_labels FORCE ROW LEVEL SECURITY;
+ALTER TABLE clockgrove.moderation_eval_labels ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY moderation_eval_label_settings_reviewer ON clockgrove.moderation_eval_label_settings FOR SELECT USING (clockgrove.runtime_moderation_reviewer(tenant_id, world_id));
+CREATE POLICY moderation_eval_labels_reviewer ON clockgrove.moderation_eval_labels FOR SELECT USING (clockgrove.runtime_moderation_reviewer(tenant_id, world_id));
+
+GRANT SELECT ON TABLE clockgrove.moderation_eval_label_settings TO clockgrove_runtime;
+GRANT SELECT ON TABLE clockgrove.moderation_eval_labels TO clockgrove_runtime;
+
+-- The world's owner (a member in force admitting operator evidence, never an actor or a system
+-- principal) turns eval labels on or off.
+CREATE FUNCTION clockgrove.set_moderation_eval_labels(t text, w text, enabled boolean) RETURNS boolean
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+DECLARE caller text := clockgrove.runtime_principal_id();
+BEGIN
+  IF enabled IS NULL OR caller IS NULL OR NOT clockgrove.runtime_can_access(t,'operator_evidence')
+    OR NOT EXISTS (SELECT 1 FROM clockgrove.world_memberships m
+     WHERE m.tenant_id=t AND m.world_id=w AND m.principal_id=caller
+       AND m.principal_id NOT LIKE 'system:%' AND NOT ('actor'=ANY(m.roles)) AND 'owner'=ANY(m.roles)
+       AND clockgrove.membership_in_force(m)
+       AND m.privacy_ceiling->'allowedCategories' ? 'operator_evidence')
+    THEN RAISE EXCEPTION 'moderation review refused' USING ERRCODE = 'CG062'; END IF;
+  INSERT INTO clockgrove.moderation_eval_label_settings AS s (tenant_id, world_id, enabled, changed_by)
+    VALUES (t, w, $3, caller)
+    ON CONFLICT (tenant_id, world_id) DO UPDATE
+      SET enabled=EXCLUDED.enabled, changed_by=EXCLUDED.changed_by, changed_at=statement_timestamp();
+  RETURN $3;
+END $$;
+
+REVOKE ALL ON FUNCTION clockgrove.set_moderation_eval_labels(text,text,boolean) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.set_moderation_eval_labels(text,text,boolean) TO clockgrove_runtime;
+
+-- Labels an open judgement case under the caller's unexpired grant, only while its world has eval
+-- labels on. The hash is the stored judgement's, never the caller's; the label is audited.
+CREATE FUNCTION clockgrove.label_moderation_case(t text, c text, disposition text, injection boolean) RETURNS text
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $_$
+DECLARE g clockgrove.moderation_case_grants; k record; judged jsonb; l text;
+BEGIN
+  g := clockgrove.moderation_case_grant_held(t,c);
+  SELECT * INTO k FROM clockgrove.moderation_cases mc WHERE mc.tenant_id=t AND mc.case_id=c;
+  SELECT q.record INTO judged FROM clockgrove.moderation_shadow q
+   WHERE q.tenant_id=t AND q.session_id=k.session_id AND q.message_id=k.message_id
+     AND q.principal_id=k.principal_id;
+  IF $3 IS NULL OR $3<>ALL(ARRAY['allow','flag','block']) OR $4 IS NULL
+    OR k.source<>'judgement' OR k.session_id IS NULL
+    OR jsonb_typeof(judged->'inputSha256') IS DISTINCT FROM 'string'
+    OR judged->>'inputSha256' !~ '^[0-9a-f]{64}$'
+    OR NOT EXISTS (SELECT 1 FROM clockgrove.moderation_eval_label_settings s
+      WHERE s.tenant_id=t AND s.world_id=k.world_id AND s.enabled)
+    OR EXISTS (SELECT 1 FROM clockgrove.moderation_eval_labels e WHERE e.tenant_id=t AND e.case_id=c)
+    THEN RAISE EXCEPTION 'moderation review refused' USING ERRCODE = 'CG062'; END IF;
+  INSERT INTO clockgrove.moderation_eval_labels
+      (tenant_id, world_id, case_id, input_sha256, disposition, injection, labelled_by)
+    VALUES (t, k.world_id, c, judged->>'inputSha256', $3, $4, g.principal_id) RETURNING label_id INTO l;
+  INSERT INTO clockgrove.moderation_case_audit (tenant_id, world_id, case_id, principal_id, action, grant_id)
+    VALUES (t, k.world_id, c, g.principal_id, 'label', g.grant_id);
+  RETURN l;
+END $_$;
+
+REVOKE ALL ON FUNCTION clockgrove.label_moderation_case(text,text,text,boolean) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.label_moderation_case(text,text,text,boolean) TO clockgrove_runtime;

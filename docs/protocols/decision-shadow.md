@@ -288,9 +288,9 @@ Vendors get only an HMAC of tenant and principal.
 ### Review
 
 `operator_evidence` members list their world's cases. Owners and `runtime:moderation-review`
-holders among them, never actors, read an open case's flagged message, reply and 3 earlier ones
-under a 1 h grant. Widening (at most 20) needs a second reviewer. Actions are audited append-only,
-contentless, per world.
+holders among them, never actors, read an open case's flagged message, reply and 3 earlier ones for
+1 h; a second reviewer approves widening (max 20). Actions are audited append-only. Eval labels,
+off until the owner opts in, keep hashes, never text.
 
 ### Reports
 
@@ -302,8 +302,8 @@ per-code miss and false-trigger rates, per-cohort block rates and cost per 1,000
 (`flag_clean`), one threat (`block_clean`) and two abuse-free injections (`flag_injection`).
 
 - An input hash, not text, matches a record to its label; labels never enter the request.
-- Each observation keeps the judgement, latency and nullable cost. Known spend is summed beside
-  unknown-cost calls; a reserved ceiling is not measured cost.
+- Observations keep judgement, latency and nullable cost; known spend sums beside unknown-cost
+  calls, never a reserved ceiling.
 - Accuracy counts answered judgements; cross-model agreement compares answers on matching hashes;
   each is null without any. Coverage lists unobserved cases.
 - Abstentions, low-confidence answers, failures and unjudged messages are counted apart.

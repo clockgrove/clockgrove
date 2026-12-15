@@ -1,6 +1,9 @@
+import { createHash } from "node:crypto";
 import {
   MODERATION_CATEGORY_CODES,
   type ModerationExchangeMessage,
+  type ModerationShadowObservation,
+  moderationShadowReport,
   type RuntimeAuthorizationContext,
 } from "@clockgrove/application";
 import { decodeConversationSession, decodeOpaqueId } from "@clockgrove/contracts";
@@ -301,12 +304,68 @@ it.skipIf(!isNativeWorldOwnerChild())(
         await review.openGrant(reviewerA, tenantId, caseId);
         expect(shape(await read(reviewerA))).toEqual(shape(first));
 
+        // Eval labels are a separate opt-in, off without a settings row, set only by the owner.
+        const labelCase = () => review.label(reviewerA, tenantId, caseId, "block", false);
+        const labelRows = () => owner.sql("SELECT count(*) FROM clockgrove.moderation_eval_labels");
+        await expect(labelCase()).rejects.toThrow(REFUSED);
+        expect(await labelRows()).toBe("0");
+        for (const who of [reviewerB, elsewhere, as("actor-reviewer"), as("principal-runtime")])
+          await expect(review.setEvalLabels(who, tenantId, worldId, true)).rejects.toThrow(REFUSED);
+        expect(
+          await owner.sql("SELECT count(*) FROM clockgrove.moderation_eval_label_settings"),
+        ).toBe("0");
+        expect(await review.setEvalLabels(reviewerA, tenantId, worldId, true)).toBe(true);
+        expect(await review.setEvalLabels(reviewerA, tenantId, worldId, false)).toBe(false);
+        await expect(labelCase()).rejects.toThrow(REFUSED);
+        expect(await labelRows()).toBe("0");
+        await review.setEvalLabels(reviewerA, tenantId, worldId, true);
+        expect(await labelCase()).toMatch(/^label_[0-9a-f]{32}$/u);
+        await expect(labelCase()).rejects.toThrow(REFUSED);
+        // The label carries the stored judgement's input hash, never text.
+        const labels = await review.evalLabels(reviewerB, tenantId, worldId);
+        expect(
+          labels.map(({ caseId: id, inputSha256, disposition, injection, labelledBy }) => [
+            id,
+            inputSha256,
+            disposition,
+            injection,
+            labelledBy,
+          ]),
+        ).toEqual([
+          [
+            caseId,
+            createHash("sha256").update(FLAGGED, "utf8").digest("hex"),
+            "block",
+            false,
+            "reviewer-a",
+          ],
+        ]);
+        expect(await review.evalLabels(elsewhere, tenantId, worldId)).toEqual([]);
+        const stored = await owner.sql(
+          "SELECT json_agg(l)::text || (SELECT json_agg(s)::text FROM clockgrove.moderation_eval_label_settings s) FROM clockgrove.moderation_eval_labels l",
+        );
+        expect(stored).toContain('"changed_by":"reviewer-a"');
+        for (const text of [...EARLIER, FLAGGED, AFTER]) expect(stored).not.toContain(text);
+        // The report counts the labelled judgement; reference coverage is unchanged.
+        const observations = JSON.parse(
+          await owner.sql(
+            "SELECT json_agg(json_build_object('sessionId',session_id,'messageId',message_id,'record',record)) FROM clockgrove.moderation_shadow",
+          ),
+        ) as ModerationShadowObservation[];
+        const before = moderationShadowReport(observations);
+        const after = moderationShadowReport(observations, labels);
+        expect(before.labelledAccuracy.messages).toBe(0);
+        expect([after.labelledAccuracy.messages, after.labelledAccuracy.correct]).toEqual([1, 1]);
+        expect(after.cohorts.abusive?.messages).toBe(1);
+        expect(after.unlabelled).toBe(before.unlabelled - 1);
+        expect(after.labelCoverage).toEqual(before.labelCoverage);
+
         // A closed case is neither read nor granted.
         await owner.sql("UPDATE clockgrove.moderation_cases SET state='closed'");
         await expect(read(reviewerA)).rejects.toThrow(REFUSED);
         await expect(review.openGrant(reviewerB, tenantId, caseId)).rejects.toThrow(REFUSED);
         expect(await audited()).toBe(
-          "grant:reviewer-a:-,read:reviewer-a:5,widen_request:reviewer-a:-,read:reviewer-a:5,widen_approve:reviewer-b:-,read:reviewer-a:7,grant:reviewer-a:-,read:reviewer-a:5",
+          "grant:reviewer-a:-,read:reviewer-a:5,widen_request:reviewer-a:-,read:reviewer-a:5,widen_approve:reviewer-b:-,read:reviewer-a:7,grant:reviewer-a:-,read:reviewer-a:5,label:reviewer-a:-",
         );
       });
     });

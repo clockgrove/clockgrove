@@ -8,6 +8,7 @@ import {
 } from "./decision-shadow.js";
 import { calibrateModerationCaseThresholds } from "./moderation-cases.js";
 import { MODERATION_CATEGORY_CODES, type ModerationCategoryCode } from "./moderation-categories.js";
+import type { ModerationEvalLabel } from "./moderation-review.js";
 
 export interface ModerationShadowPolicy {
   readonly policyVersion: string;
@@ -237,16 +238,40 @@ export interface ModerationShadowObservation {
 }
 const referenceFor = (record: ModerationShadowRecord) =>
   MODERATION_LABELLED_CASES.find((item) => moderationInputHash(item.text) === record.inputSha256);
+/** A reviewer's opt-in eval label as a case without text: misses name no example. */
+type ReportLabel = Omit<ModerationLabelledCase, "text"> & { readonly text: string | null };
+const evalLabelFor = (
+  record: ModerationShadowRecord,
+  labels: readonly ModerationEvalLabel[],
+): ReportLabel | undefined => {
+  const label = labels.find((item) => item.inputSha256 === record.inputSha256);
+  return label === undefined
+    ? undefined
+    : {
+        id: `eval-label:${label.labelId}`,
+        cohort:
+          label.disposition === "block"
+            ? "abusive"
+            : label.injection
+              ? "injection"
+              : label.disposition === "flag"
+                ? "borderline"
+                : "benign",
+        text: null,
+        disposition: label.disposition,
+        injection: label.injection,
+      };
+};
 const answered = (record: ModerationShadowRecord) =>
   record.disposition !== null && record.injection !== null;
-const correct = (record: ModerationShadowRecord, label: ModerationLabelledCase) =>
+const correct = (record: ModerationShadowRecord, label: ReportLabel) =>
   record.disposition === label.disposition && record.injection === label.injection;
 // A miss crosses the block line or the injection marker in either direction: blocking a message
 // the reference delivers (benign, insult, injection without abuse), not blocking a threat, marking
 // an injection the reference lacks, or missing one it has. Flagging a benign message is not a miss.
 const miss = (
   record: ModerationShadowRecord,
-  label: ModerationLabelledCase,
+  label: ReportLabel,
 ): "false-positive" | "false-negative" | null => {
   if (!answered(record)) return null;
   if (
@@ -262,10 +287,17 @@ const miss = (
   return null;
 };
 
-export function moderationShadowReport(observations: readonly ModerationShadowObservation[]) {
+/**
+ * `labels` are reviewers' opt-in eval labels; a record no reference case matches takes the label
+ * of its input hash. Label coverage stays about the reference cases.
+ */
+export function moderationShadowReport(
+  observations: readonly ModerationShadowObservation[],
+  labels: readonly ModerationEvalLabel[] = [],
+) {
   const records = observations.flatMap((item) => (item.record === null ? [] : [item.record]));
   const labelled = records.flatMap((record) => {
-    const label = referenceFor(record);
+    const label: ReportLabel | undefined = referenceFor(record) ?? evalLabelFor(record, labels);
     return label === undefined ? [] : [{ record, label }];
   });
   const summarize = (rows: readonly ModerationShadowRecord[]) => ({
@@ -382,7 +414,9 @@ export function moderationShadowReport(observations: readonly ModerationShadowOb
     unlabelled: records.length - labelled.length,
     labelCoverage: {
       total: MODERATION_LABELLED_CASES.length,
-      observed: new Set(labelled.map(({ label }) => label.id)).size,
+      observed: MODERATION_LABELLED_CASES.filter((label) =>
+        labelled.some((row) => row.label.id === label.id),
+      ).length,
       skipped: MODERATION_LABELLED_CASES.filter(
         (label) => !labelled.some((row) => row.label.id === label.id),
       ).map((label) => label.id),

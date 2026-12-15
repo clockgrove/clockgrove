@@ -1,5 +1,6 @@
 import {
   type ArtifactStore,
+  type ModerationEvalLabel,
   type ModerationExchangeMessage,
   type ModerationReviewAuditEntry,
   ModerationReviewRefusedError,
@@ -134,6 +135,71 @@ export class PostgreSqlModerationReview {
           messageCount: row.message_count === null ? null : Number(row.message_count),
           recordedAt: row.recorded_at,
         } as ModerationReviewAuditEntry;
+      });
+    });
+  }
+
+  /** The world's owner turns eval labels on or off; they are off until first turned on. */
+  async setEvalLabels(
+    authorization: RuntimeAuthorizationContext,
+    tenantId: string,
+    worldId: string,
+    enabled: boolean,
+  ): Promise<boolean> {
+    return (
+      (await this.call(
+        authorization,
+        "SELECT clockgrove.set_moderation_eval_labels($1,$2,$3) AS id",
+        [tenantId, worldId, enabled],
+      )) === "true"
+    );
+  }
+
+  /**
+   * Labels an open judgement case under the reviewer's grant while its world has eval labels on,
+   * and answers the label's ID. The database takes the input hash from the stored judgement.
+   */
+  label(
+    authorization: RuntimeAuthorizationContext,
+    tenantId: string,
+    caseId: string,
+    disposition: ModerationEvalLabel["disposition"],
+    injection: boolean,
+  ): Promise<string> {
+    return this.call(authorization, "SELECT clockgrove.label_moderation_case($1,$2,$3,$4) AS id", [
+      tenantId,
+      caseId,
+      disposition,
+      injection,
+    ]);
+  }
+
+  /** The world's eval labels, for a reviewer of that world; empty for anyone else. */
+  evalLabels(
+    authorization: RuntimeAuthorizationContext,
+    tenantId: string,
+    worldId: string,
+  ): Promise<ModerationEvalLabel[]> {
+    return withClientTransaction(this.client, { authorization }, async () => {
+      const result = await this.client.query(
+        `SELECT label_id, world_id, case_id, input_sha256, disposition, injection, labelled_by,
+                to_char(labelled_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS labelled_at
+           FROM clockgrove.moderation_eval_labels WHERE tenant_id=$1 AND world_id=$2
+          ORDER BY labelled_at, label_id`,
+        [tenantId, worldId],
+      );
+      return result.rows.map((value) => {
+        const row = value as Record<string, unknown>;
+        return {
+          labelId: row.label_id,
+          worldId: row.world_id,
+          caseId: row.case_id,
+          inputSha256: row.input_sha256,
+          disposition: row.disposition,
+          injection: row.injection === true,
+          labelledBy: row.labelled_by,
+          labelledAt: row.labelled_at,
+        } as ModerationEvalLabel;
       });
     });
   }

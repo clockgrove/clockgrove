@@ -23,6 +23,7 @@ export const MODERATION_REVIEW_ACTIONS = [
   "read",
   "widen_request",
   "widen_approve",
+  "label",
 ] as const;
 export type ModerationReviewAction = (typeof MODERATION_REVIEW_ACTIONS)[number];
 
@@ -45,4 +46,20 @@ export class ModerationReviewRefusedError extends Error {
   constructor() {
     super("moderation review refused");
   }
+}
+
+/**
+ * A reviewer's eval label on one judgement case, stored only where its world's owner opted in
+ * (`moderation_eval_label_settings`, off by default). Contentless: the stored judgement's input
+ * hash, never its text.
+ */
+export interface ModerationEvalLabel {
+  readonly labelId: string;
+  readonly worldId: string;
+  readonly caseId: string;
+  readonly inputSha256: string;
+  readonly disposition: "allow" | "flag" | "block";
+  readonly injection: boolean;
+  readonly labelledBy: string;
+  readonly labelledAt: string;
 }
