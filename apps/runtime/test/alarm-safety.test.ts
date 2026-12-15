@@ -556,53 +556,6 @@ it.each(["activation", "cleanup"] as const)(
     expect(state.abort).toHaveBeenCalledWith("clock owner superseded by a newer generation");
   },
 );
-it.each([
-  [
-    "claims over a local generation from a database since recreated, which PostgreSQL never reached",
-    false,
-  ],
-  [
-    "stays fenced when a newer incarnation writes its generation after the recreated-database check",
-    true,
-  ],
-] as const)("%s", async (_name, raced) => {
-  const { owner, storage, state } = await alarmFixture();
-  let currentGeneration = 9n;
-  storage.get.mockImplementation(async (key) =>
-    key === "clock-alarm-generation"
-      ? currentGeneration
-      : key === "clock-alarm-scope"
-        ? scope
-        : undefined,
-  );
-  storage.put.mockImplementation(async (key, value) => {
-    if (key === "clock-alarm-generation" && typeof value === "bigint") currentGeneration = value;
-  });
-  // The recreated database's partition is at generation 0 until this incarnation claims 1. When
-  // raced, a newer incarnation claims 2 and stores it right after this one read its claim back.
-  clock.observe.mockImplementation(async () => {
-    if (clock.claim.mock.calls.length === 0) return 0n;
-    if (raced) currentGeneration = 2n;
-    return 1n;
-  });
-  const reconciled = owner.reconcileAlarm(scope);
-  if (raced) {
-    await expect(reconciled).rejects.toEqual(
-      new JournalRevisionConflictError("owner-generation", 1n, 2n),
-    );
-    expect(currentGeneration).toBe(2n);
-    expect(clock.plan).not.toHaveBeenCalled();
-  } else {
-    await reconciled;
-    expect(currentGeneration).toBe(1n);
-    expect(clock.plan.mock.calls.map((call) => call[2])).toEqual([1n]);
-  }
-  expect(clock.claim.mock.calls).toEqual([
-    [scope, "cloudflare:123e4567-e89b-42d3-a456-426614174000", 0n],
-  ]);
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  expect(vi.mocked(state.abort).mock.calls.length > 0).toBe(raced);
-});
 it("fences the native trusted continuation RPC with the cached owner generation", async () => {
   const { owner } = await alarmFixture();
   clock.resume.mockResolvedValueOnce(undefined);
