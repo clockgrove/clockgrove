@@ -210,6 +210,8 @@ export interface TurnFiberHost {
     reply: string,
     prompt?: string,
   ): void;
+  /** The provider refused the turn's model call (issue 270); never fails the turn. */
+  providerBlocked?(participant: ConversationParticipant, fiber: TurnFiber): Promise<void>;
   /**
    * Called after every durable checkpoint, and inside `model_running` after the first streamed
    * delta, with the phase just reached. The owner records it for recovery; a local fault binding
@@ -631,7 +633,14 @@ export class TurnFibers {
             let response: ConversationResponse | undefined;
             let prepared: PreparedModelStep | undefined;
             const turn = current.runId === null ? undefined : { runId: current.runId };
-            if (this.host.research !== undefined) {
+            // A provider refused this step before (issue 270) and marked the turn with its case: it
+            // is answered without another model call, also after an owner was lost in between.
+            if (current.outcomeCode === "provider_blocked")
+              response = {
+                text: "Model unavailable. I could not finish this turn.",
+                ...(this.host.research === undefined ? {} : { outcomeCode: "model_unavailable" }),
+              };
+            if (response === undefined && this.host.research !== undefined) {
               const policy = this.host.research.policy;
               // A step that cannot be built falls back to `respond`, which fails the same way.
               prepared = await this.host
@@ -737,6 +746,11 @@ export class TurnFibers {
                   outcomeCode: "model_unavailable",
                 };
               }
+            }
+            if (response.providerBlocked) {
+              const { providerBlocked: _, ...rest } = response;
+              response = rest;
+              await this.host.providerBlocked?.(participant, current);
             }
             if (this.host.research !== undefined) {
               if (

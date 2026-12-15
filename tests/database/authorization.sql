@@ -150,6 +150,7 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'authoring_workflow_events', 'journal_append'),
   ('clockgrove', 'changeset_applications', 'none'),
   ('clockgrove', 'promotions', 'none'),
+  ('clockgrove', 'graph_provider_refusals', 'none'),
   ('clockgrove', 'fork_manifests', 'journal_append'),
   ('clockgrove', 'event_dispatches', 'journal_append'),
   ('clockgrove', 'artifact_references', 'journal_append'),
@@ -207,6 +208,7 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'offer_presentations', 'none'),
   ('clockgrove', 'actor_reply_shadow', 'none'),
   ('clockgrove', 'moderation_shadow', 'participant_read'),
+  ('clockgrove', 'moderation_cases', 'operator_read'),
   ('clockgrove', 'actor_processes', 'process'),
   ('clockgrove', 'actor_process_segments', 'process'),
   ('clockgrove_management', 'principals', 'none'),
@@ -372,7 +374,7 @@ BEGIN
         'clockgrove.actor_processes', 'clockgrove.actor_process_segments',
         'clockgrove.actor_activation_policies', 'clockgrove.actor_activations',
         'clockgrove.effect_intents', 'clockgrove.effect_attempts', 'clockgrove.effect_approvals', 'clockgrove.effect_resolutions',
-        'clockgrove.wake_triage', 'clockgrove.mcp_installations', 'clockgrove.mcp_bindings', 'clockgrove.moderation_shadow',
+        'clockgrove.wake_triage', 'clockgrove.mcp_installations', 'clockgrove.mcp_bindings', 'clockgrove.moderation_shadow', 'clockgrove.moderation_cases',
         'clockgrove.usage_events', 'clockgrove.actor_mutes', 'clockgrove.actor_mute_changes',
         'clockgrove.usage_webhooks', 'clockgrove.usage_budgets', 'clockgrove.usage_tallies',
         'clockgrove.usage_reservations', 'clockgrove.usage_admission_hooks', 'clockgrove.world_modes',
@@ -2597,6 +2599,103 @@ BEGIN
   END IF;
 END;
 $$;
+-- A moderation case (issue 270) is opened only by the engine for the turn's own participant, only
+-- for a kind its stored judgement supports, and is read only under operator evidence.
+DO $$
+DECLARE
+  opened boolean;
+  again boolean;
+  visible bigint;
+  context text[];
+  statement text;
+  attempt text[];
+  thresholds constant jsonb := '{"confidenceBp":0,"probingCount":2,"probingWindowSeconds":86400}';
+  evidence constant jsonb :=
+    '{"policyVersion":"moderation-test@1","confidenceBp":null,"categories":[],"probingCount":null}';
+BEGIN
+  IF NOT has_table_privilege('clockgrove_runtime','clockgrove.moderation_cases','SELECT')
+     OR has_table_privilege('clockgrove_runtime','clockgrove.moderation_cases',
+          'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
+     OR has_any_column_privilege('clockgrove_runtime','clockgrove.moderation_cases','INSERT,UPDATE,REFERENCES') THEN
+    RAISE EXCEPTION 'moderation case runtime privileges are not exactly SELECT';
+  END IF;
+  FOREACH context SLICE 1 IN ARRAY ARRAY[
+    ARRAY['tenant-a','principal-a2','{"version":1,"allowedCategories":["conversation","operator_evidence"]}'],
+    ARRAY['tenant-b','principal-b','{"version":1,"allowedCategories":["conversation","operator_evidence"]}'],
+    ARRAY['tenant-a','principal-a','{"version":1,"allowedCategories":["public_scene","operator_evidence"]}']
+  ] LOOP
+    PERFORM pg_temp.act_as(context[1],context[2],context[3]);
+    BEGIN
+      PERFORM clockgrove.open_moderation_case('tenant-a','session-f','message-f','provider_block','provider_block',evidence);
+      RAISE EXCEPTION 'foreign context opened a moderation case' USING ERRCODE='XX999';
+    EXCEPTION WHEN raise_exception THEN
+      IF SQLERRM <> 'moderation case refused' THEN RAISE; END IF;
+    END;
+  END LOOP;
+  PERFORM pg_temp.act_as('tenant-a','principal-a','{"version":1,"allowedCategories":["conversation"]}');
+  FOREACH attempt SLICE 1 IN ARRAY ARRAY[
+    -- The stored judgement answers no harm code and no injection.
+    ARRAY['child_sexual_exploitation','judgement',(evidence||'{"confidenceBp":9000}')::text],
+    ARRAY['injection_probing','judgement',(evidence||'{"confidenceBp":9000}')::text],
+    -- Unknown kinds, mismatched sources and evidence carrying content are refused.
+    ARRAY['insult','judgement',evidence::text],
+    ARRAY['provider_block','judgement',evidence::text],
+    ARRAY['real_world_threat','provider_block',evidence::text],
+    ARRAY['provider_block','provider_block',(evidence||'{"input":"private text"}')::text],
+    ARRAY['provider_block','provider_block',(evidence||'{"categories":["insult"]}')::text],
+    -- Content smuggled into a permitted key: a prose policy version, a count, a confidence.
+    ARRAY['provider_block','provider_block',(evidence||'{"policyVersion":"I will hurt my neighbour"}')::text],
+    ARRAY['provider_block','provider_block',(evidence||'{"policyVersion":{"text":"private"}}')::text],
+    ARRAY['provider_block','provider_block',(evidence||'{"probingCount":"private text"}')::text],
+    ARRAY['provider_block','provider_block',(evidence||'{"confidenceBp":9000}')::text]
+  ] LOOP
+    BEGIN
+      PERFORM clockgrove.open_moderation_case('tenant-a','session-f','message-f',attempt[1],attempt[2],attempt[3]::jsonb,thresholds);
+      RAISE EXCEPTION 'unsupported moderation case opened: %',attempt USING ERRCODE='XX999';
+    EXCEPTION WHEN raise_exception THEN
+      IF SQLERRM <> 'moderation case refused' THEN RAISE; END IF;
+    END;
+  END LOOP;
+  opened := clockgrove.open_moderation_case('tenant-a','session-f','message-f','provider_block','provider_block',evidence);
+  again := clockgrove.open_moderation_case('tenant-a','session-f','message-f','provider_block','provider_block',evidence);
+  -- The participant gets only an acknowledgement, the same for a new and an existing case.
+  IF opened IS DISTINCT FROM true OR again IS DISTINCT FROM true THEN
+    RAISE EXCEPTION 'participant did not get a bare acknowledgement';
+  END IF;
+  -- The participant itself never reads cases; only operator evidence of the same tenant does.
+  FOREACH context SLICE 1 IN ARRAY ARRAY[
+    ARRAY['tenant-a','principal-a','{"version":1,"allowedCategories":["conversation"]}'],
+    ARRAY['tenant-b','principal-b','{"version":1,"allowedCategories":["conversation","operator_evidence"]}']
+  ] LOOP
+    PERFORM pg_temp.act_as(context[1],context[2],context[3]);
+    PERFORM set_config('attack.seen','',true);
+    SELECT count(*) INTO visible FROM clockgrove.moderation_cases WHERE pg_temp.leak(case_id);
+    IF visible <> 0 OR current_setting('attack.seen') <> '' THEN
+      RAISE EXCEPTION 'participant or foreign tenant read a moderation case';
+    END IF;
+  END LOOP;
+  -- An operator-evidence context of the tenant whose membership in world-a does not admit operator
+  -- evidence reads nothing there, even naming the world: authority is per world, not per tenant.
+  -- (The world's operator reading its cases is proved in moderation-cases.postgres.test.ts.)
+  PERFORM pg_temp.act_as('tenant-a','principal-a2','{"version":1,"allowedCategories":["operator_evidence"]}');
+  IF (SELECT count(*) FROM clockgrove.moderation_cases WHERE world_id='world-a') <> 0
+     OR clockgrove.runtime_moderation_case_reader('tenant-a','world-a') THEN
+    RAISE EXCEPTION 'operator evidence without world authority read a moderation case';
+  END IF;
+  FOREACH statement IN ARRAY ARRAY[
+    'INSERT INTO clockgrove.moderation_cases SELECT * FROM clockgrove.moderation_cases',
+    'UPDATE clockgrove.moderation_cases SET state=''open''',
+    'DELETE FROM clockgrove.moderation_cases',
+    'TRUNCATE clockgrove.moderation_cases'
+  ] LOOP
+    BEGIN
+      EXECUTE statement;
+      RAISE EXCEPTION 'moderation cases accepted direct write: %',statement USING ERRCODE='XX999';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+  END LOOP;
+END;
+$$;
 SAVEPOINT moderation_deleted_session;
 UPDATE clockgrove.conversation_sessions SET state='deleted' WHERE session_id='session-f';
 DO $$
@@ -2610,6 +2709,13 @@ BEGIN
   EXCEPTION WHEN raise_exception THEN
     IF SQLERRM <> 'moderation shadow refused' THEN RAISE; END IF;
   END;
+  -- A refusal of a call the turn made before its session was deleted still opens its case.
+  PERFORM pg_temp.act_as('tenant-a','principal-a','{"version":1,"allowedCategories":["conversation"]}');
+  IF clockgrove.open_moderation_case('tenant-a','session-f','message-f','provider_block','provider_block',
+      '{"policyVersion":"moderation-test@1","confidenceBp":null,"categories":[],"probingCount":null}')
+      IS DISTINCT FROM true THEN
+    RAISE EXCEPTION 'a deleted session lost the case of its turn''s refused call';
+  END IF;
 END;
 $$;
 ROLLBACK TO SAVEPOINT moderation_deleted_session;
@@ -6416,6 +6522,49 @@ BEGIN
   GET DIAGNOSTICS affected = ROW_COUNT;
   IF affected <> 1 THEN
     RAISE EXCEPTION 'the freed place was not taken';
+  END IF;
+  -- Issue 270: only the world's ingestion system authority records or reads a source's
+  -- terminal provider refusal; its submitter can do neither, nor read the table.
+  BEGIN
+    PERFORM clockgrove.graph_provider_refusal('tenant-a', last, true);
+    RAISE EXCEPTION 'the submitter recorded a provider refusal' USING ERRCODE='XX999';
+  EXCEPTION WHEN raise_exception THEN
+    IF SQLERRM <> 'graph provider refusal refused' THEN RAISE; END IF;
+  END;
+  BEGIN
+    PERFORM 1 FROM clockgrove.graph_provider_refusals;
+    RAISE EXCEPTION 'the submitter read provider refusals' USING ERRCODE='XX999';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  -- Issue 270: a provider refusing a source's graph extraction opens a `provider_block` case
+  -- against the request's submitter; only the world's ingestion system authority opens it, and
+  -- its policy version is a bounded identifier.
+  BEGIN
+    PERFORM clockgrove.open_ingestion_provider_block_case('tenant-a', last, 'graph@1');
+    RAISE EXCEPTION 'the submitter opened its own source case' USING ERRCODE='XX999';
+  EXCEPTION WHEN raise_exception THEN
+    IF SQLERRM <> 'moderation case refused' THEN RAISE; END IF;
+  END;
+  PERFORM pg_temp.act_as('tenant-a', system_a, ceiling);
+  BEGIN
+    PERFORM clockgrove.open_ingestion_provider_block_case('tenant-a', last, 'I will hurt them');
+    RAISE EXCEPTION 'a prose policy version opened a source case' USING ERRCODE='XX999';
+  EXCEPTION WHEN raise_exception THEN
+    IF SQLERRM <> 'moderation case refused' THEN RAISE; END IF;
+  END;
+  IF clockgrove.open_ingestion_provider_block_case('tenant-a', last, 'graph@1') IS DISTINCT FROM true
+     OR clockgrove.open_ingestion_provider_block_case('tenant-a', last, NULL) IS DISTINCT FROM true THEN
+    RAISE EXCEPTION 'the ingestion system authority opened no source case';
+  END IF;
+  IF clockgrove.graph_provider_refusal('tenant-a', last, false)
+     OR NOT clockgrove.graph_provider_refusal('tenant-a', last, true)
+     OR NOT clockgrove.graph_provider_refusal('tenant-a', last, true)
+     OR NOT clockgrove.graph_provider_refusal('tenant-a', last, false) THEN
+    RAISE EXCEPTION 'the ingestion system authority did not record one provider refusal';
+  END IF;
+  -- The opener reads no case: the world's operator does (moderation_cases_operator).
+  IF (SELECT count(*) FROM clockgrove.moderation_cases) <> 0 THEN
+    RAISE EXCEPTION 'the ingestion system authority read a moderation case';
   END IF;
 END;
 $$;

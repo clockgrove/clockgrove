@@ -50,6 +50,7 @@ export * from "./mcp-installations.js";
 export * from "./mcp-network.js";
 export * from "./mcp-oauth-http.js";
 export * from "./metrics.js";
+export * from "./moderation-cases.js";
 export * from "./moderation-categories.js";
 export * from "./moderation-shadow.js";
 export * from "./moderation-telemetry.js";

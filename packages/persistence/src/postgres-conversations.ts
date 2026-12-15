@@ -2088,6 +2088,8 @@ export class PostgreSqlConversationStore implements ConversationStore {
             .filter(({ rule }) => rule === null)
             .map(({ memory }) => memory),
         disclosure,
+        undefined,
+        participant.principalId,
       );
       return retrieval === "unavailable"
         ? { inputs: { ...inputs, retrieved: retrieval }, messages, texts, memories: new Map() }

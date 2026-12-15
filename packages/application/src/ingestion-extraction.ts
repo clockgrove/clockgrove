@@ -16,6 +16,8 @@ export interface IngestionTranscriptionPort {
     readonly audio: Uint8Array;
     readonly mediaType: "audio/ogg" | "audio/mp4";
     readonly durationMs: number;
+    /** The submitting principal (issue 270); the runtime derives its vendor safety identifier. */
+    readonly principal?: { readonly tenantId: string; readonly principalId: string };
   }): Promise<{
     readonly model: string;
     readonly version: string;
@@ -91,12 +93,18 @@ export async function extractIngestionSource(
   pdf: IngestionPdfExtractor,
   transcription?: IngestionTranscriptionPort,
   durationMs?: number,
+  principal?: { readonly tenantId: string; readonly principalId: string },
 ): Promise<IngestionExtraction> {
   if (mediaType === "audio/ogg" || mediaType === "audio/mp4") {
     if (transcription === undefined) throw new Error("transcription_unavailable");
     if (durationMs === undefined || !Number.isFinite(durationMs) || durationMs <= 0)
       throw new Error("invalid audio duration");
-    const result = await transcription.transcribe({ audio: bytes, mediaType, durationMs });
+    const result = await transcription.transcribe({
+      audio: bytes,
+      mediaType,
+      durationMs,
+      ...(principal === undefined ? {} : { principal }),
+    });
     const transcript = decodeIngestionTranscript(result.words);
     if (transcript.some((word) => word.endMs > durationMs))
       throw new Error("invalid transcription timestamp");

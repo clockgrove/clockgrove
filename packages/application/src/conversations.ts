@@ -72,6 +72,8 @@ export interface ConversationResponse {
   readonly usage?: ModelUsage;
   /** Why admission refused the call (`outcomeCode` is `usage_refused`); named in the run's step. */
   readonly refusalCause?: string;
+  /** The provider refused the model call (issue 270): the turn opens a `provider_block` case. */
+  readonly providerBlocked?: true;
 }
 
 /** The answer of the budgets and the admission hook's registration, before the hook is asked. */

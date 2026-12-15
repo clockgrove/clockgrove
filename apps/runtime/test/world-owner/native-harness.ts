@@ -756,6 +756,8 @@ export async function withNativeWorldOwner(
     independentFixture = undefined as WorldOfTest | undefined,
     /** A synthetic gateway credential and a fully intercepted transport for an offline native turn. */
     embeddingGateway = undefined as ((request: { url: string }) => Response) | undefined,
+    /** Synthetic provider keys and a fully intercepted transport for the real actor model route. */
+    modelTransport = undefined as ((request: Request) => Promise<Response>) | undefined,
     /** Disable provider transport for every route through the real gateway. */
     modelRoutes = true,
     /** Route fixture turns through the real prepared gateway with the scripted breaker adapter. */
@@ -863,6 +865,7 @@ export async function withNativeWorldOwner(
       rootPath: fixture.owner,
       modulesRoot: fixture.output,
       ...(embeddingGateway ? { outboundService: embeddingGateway } : {}),
+      ...(modelTransport ? { outboundService: modelTransport } : {}),
       modules: true,
       scriptPath: path.join(fixture.output, fixture.entry),
       compatibilityDate: "2026-10-01",
@@ -970,6 +973,7 @@ export async function withNativeWorldOwner(
         ...Object.fromEntries(
           [
             "ACTOR_REPLY_SHADOW_CONFIG",
+            "MODERATION_CASE_CONFIG",
             "NATIVE_ACTOR_REPLY_SHADOW_SCRIPT",
             "TELEMETRY_OTLP_ENDPOINT",
             "TELEMETRY_OTLP_TOKEN",
@@ -996,6 +1000,9 @@ export async function withNativeWorldOwner(
           : { VERCEL_AI_GATEWAY_API_KEY: process.env.VERCEL_AI_GATEWAY_API_KEY }),
         ...(embeddingGateway
           ? { VERCEL_AI_GATEWAY_API_KEY: randomUUID(), NATIVE_EMBEDDING_GATEWAY: "1" }
+          : {}),
+        ...(modelTransport
+          ? { VERCEL_AI_GATEWAY_API_KEY: randomUUID(), ANTHROPIC_API_KEY: randomUUID() }
           : {}),
         ...(process.env.NATIVE_RESEARCH_ORIGIN
           ? {

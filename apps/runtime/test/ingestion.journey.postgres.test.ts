@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
 import {
   ArtifactTombstonedError,
@@ -60,6 +60,7 @@ import {
   voiceMemoDuration,
 } from "../src/ingestion-audio.js";
 import { unpdfExtractor } from "../src/ingestion-pdf.js";
+import { principalTranscription } from "../src/model-safety-identifier.js";
 import { ingestionIndexConsumer } from "../src/queues.js";
 import { ingestionWorkflowInstanceId } from "../src/routing.js";
 import { RuntimeWorker } from "../src/worker.js";
@@ -524,32 +525,39 @@ it("records one scripted transcript, resumes chunking from it, and retrieves tes
 it("uses the official gateway transcription SDK for AAC with word timing and the decision credential", async () => {
   const audio = fixture("memo.m4a");
   let calls = 0;
-  const transcriber = new AiSdkTranscriptionAdapter(
-    (reference) => (reference === "VERCEL_AI_GATEWAY_API_KEY" ? "test-gateway-key" : undefined),
-    async (url, options) => {
-      calls += 1;
-      expect(String(url)).toBe("https://ai-gateway.vercel.sh/v4/ai/transcription-model");
-      const headers = new Headers(options?.headers);
-      expect(headers.get("authorization")).toBe("Bearer test-gateway-key");
-      expect(headers.get("ai-model-id")).toBe("elevenlabs/scribe-v2");
-      const payload = JSON.parse(String(options?.body));
-      expect(payload.mediaType).toBe("audio/mp4");
-      expect(payload.audio).toBe(audio.toString("base64"));
-      expect(payload.providerOptions.elevenlabs).toEqual({
-        timestampsGranularity: "word",
-        diarize: false,
-        tagAudioEvents: false,
-      });
-      return Response.json({
-        text: "the mayor is dead",
-        words: [
-          { text: "the", startSecond: 0.1, endSecond: 0.2 },
-          { text: "mayor", startSecond: 0.2, endSecond: 0.6 },
-          { text: "is", startSecond: 0.6, endSecond: 0.8 },
-          { text: "dead", startSecond: 0.8, endSecond: 1.5 },
-        ],
-      });
-    },
+  let user: unknown;
+  const signing = "transcription-verification".repeat(2);
+  // The runtime's composition: the submitting principal's safety identifier rides each request.
+  const transcriber = principalTranscription(
+    new AiSdkTranscriptionAdapter(
+      (reference) => (reference === "VERCEL_AI_GATEWAY_API_KEY" ? "test-gateway-key" : undefined),
+      async (url, options) => {
+        calls += 1;
+        expect(String(url)).toBe("https://ai-gateway.vercel.sh/v4/ai/transcription-model");
+        const headers = new Headers(options?.headers);
+        expect(headers.get("authorization")).toBe("Bearer test-gateway-key");
+        expect(headers.get("ai-model-id")).toBe("elevenlabs/scribe-v2");
+        const payload = JSON.parse(String(options?.body));
+        expect(payload.mediaType).toBe("audio/mp4");
+        expect(payload.audio).toBe(audio.toString("base64"));
+        expect(payload.providerOptions.elevenlabs).toEqual({
+          timestampsGranularity: "word",
+          diarize: false,
+          tagAudioEvents: false,
+        });
+        user = payload.providerOptions.gateway?.user;
+        return Response.json({
+          text: "the mayor is dead",
+          words: [
+            { text: "the", startSecond: 0.1, endSecond: 0.2 },
+            { text: "mayor", startSecond: 0.2, endSecond: 0.6 },
+            { text: "is", startSecond: 0.6, endSecond: 0.8 },
+            { text: "dead", startSecond: 0.8, endSecond: 1.5 },
+          ],
+        });
+      },
+    ),
+    signing,
   );
   try {
     starter = (envelope) => run(envelope, (ports) => ({ ...ports, transcription: transcriber }));
@@ -577,6 +585,17 @@ it("uses the official gateway transcription SDK for AAC with word timing and the
       ),
     ).toBe("100:1500");
     expect(calls).toBe(1);
+    const [tenantId, principalId] = (
+      await truth(
+        `SELECT tenant_id||' '||principal_id FROM clockgrove.ingestion_requests WHERE request_id='${id}'`,
+      )
+    ).split(" ");
+    expect(user).toBe(
+      createHmac("sha256", signing)
+        .update(JSON.stringify(["clockgrove/model-safety-identifier/v1", tenantId, principalId]))
+        .digest("hex")
+        .slice(0, 32),
+    );
     expect((await remove(id)).status).toBe(202);
     expect(
       await truth(
