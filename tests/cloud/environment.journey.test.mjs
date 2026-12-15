@@ -1,4 +1,4 @@
-// The cloud suite, run by `pnpm test:cloud [environment]`. Every environment plans reproducibly
+// The cloud suite, run by `pnpm test:cloud [environment] [--world <dir>]`. Every environment plans reproducibly
 // with no pending change; `local` and `ci` own nothing. A hosted environment is also probed through
 // its deployed HTTPS origin. One with a test owner (`authentication.testOwner`) is reached through
 // the client SDK with a short-lived token of its test issuer, which `TRUSTED_ISSUER_KEYS` signs,
@@ -36,13 +36,18 @@ import {
   withEnvironmentPlans,
   zeroResource,
 } from "../../scripts/infra-plan.mjs";
+import { readWorld, readWorldEnvironment } from "../../scripts/world/repository.mjs";
 
 const { Client } = createRequire(path.join(root, "apps/runtime/package.json"))("pg");
 const target = process.env.CLOCKGROVE_CLOUD_ENVIRONMENT;
 if (!target) throw new Error("run the cloud suite with pnpm test:cloud [environment]");
-const config = JSON.parse(
-  await readFile(path.join(root, `infra/environments/${target}.json`), "utf8"),
-);
+// A hosted environment is a world's; `local` and `ci` are Clockgrove's own.
+const world = zeroResource(target)
+  ? undefined
+  : await readWorld(process.env.CLOCKGROVE_CLOUD_WORLD ?? "");
+const config = world
+  ? (await readWorldEnvironment(world, target)).config
+  : JSON.parse(await readFile(path.join(root, `infra/environments/${target}.json`), "utf8"));
 
 // Starts `operation` now; the returned promise is awaited by a test, which reports its failure.
 const started = (operation) => {
@@ -53,7 +58,9 @@ const started = (operation) => {
 
 let plans;
 beforeAll(() => {
-  plans = started(() => withEnvironmentPlans(target, async (plan) => [await plan(), await plan()]));
+  plans = started(() =>
+    withEnvironmentPlans(target, async (plan) => [await plan(), await plan()], world),
+  );
 });
 
 describe.runIf(!zeroResource(target))(`deployed ${target} runtime`, () => {
@@ -99,7 +106,7 @@ describe.runIf(!zeroResource(target))(`deployed ${target} runtime`, () => {
   // The environment's canonical database, as its owner, on one connection for the file: OpenTofu's
   // outputs are read once. Never prints the connection or its parameters.
   const openDatabase = async () => {
-    const connectionString = await withEnvironmentDatabase(target, async (url) => url);
+    const connectionString = await withEnvironmentDatabase(target, async (url) => url, world);
     const client = new Client({ connectionString });
     client.on("error", () => {});
     await client.connect();

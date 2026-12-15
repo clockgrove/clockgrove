@@ -1,21 +1,24 @@
-// `pnpm infra:plan <environment>`: a read-only OpenTofu plan of one canonical environment. It never
-// applies. `local` and `ci` own no cloud resources: their plan runs offline in a new temporary
-// directory with no credentials or backend, and must stay empty. `development` and `staging` plan the
-// full configuration a completed deploy owns against the environment's R2 state, with the same checks
+// `pnpm infra:plan <environment> [--world <dir>]`: a read-only OpenTofu plan of one environment. It
+// never applies. `local` and `ci` own no cloud resources: their plan runs offline in a new temporary
+// directory with no credentials or backend, and must stay empty. Any other environment is a world's
+// (`--world`): it plans the full configuration a completed deploy owns against the environment's R2
+// state, with the same checks
 // the deploy makes first: no held state lock and no owned resource that state lost track of. Only
 // resource addresses, actions and a digest of the change set are printed; saved plans hold sensitive
 // values and are removed with their temporary directory.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { cp, mkdtemp, readFile, rm } from "node:fs/promises";
+import { cp, mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   assertNoUnrecordedDuplicates,
+  deployScope,
   hostedTofuEnv,
   ownedInventory,
   roleConnections,
+  scopeVars,
   stateStoreFor,
   stateWorkspace,
   verifyPlan,
@@ -25,9 +28,17 @@ import { assertRoutingMetadata } from "./ci/routing-metadata.mjs";
 import { assertUnlocked } from "./ci/state-store.mjs";
 import { isolatedTofu, offline } from "./lib/opentofu.mjs";
 import { withProviderIpc } from "./provider-ipc.mjs";
+import { readWorld, readWorldEnvironment, reservedEnvironments } from "./world/repository.mjs";
 
-export const zeroResource = (target) => ["local", "ci"].includes(target);
-const planned = ["local", "ci", "development", "staging"];
+export const zeroResource = (target) => reservedEnvironments.includes(target);
+const usage =
+  "usage: pnpm infra:plan <environment> [--world <dir>]; any environment but local and ci needs --world";
+
+// A hosted environment's configuration, read from the world that declares it.
+async function hostedConfig(target, world) {
+  assert(world, `${target} is a world's environment; ${usage}`);
+  return (await readWorldEnvironment(world, target)).config;
+}
 
 // Hosted runs withhold OpenTofu's output, as the deploy does.
 // Asynchronous, so a caller's other work (the cloud suite's runtime checks) runs while it waits.
@@ -79,16 +90,11 @@ export function summarizePlan(target, proposed) {
 
 // Prepares one OpenTofu working directory for the target, then hands `operation` a `plan()` that
 // makes one more saved plan in it and returns its summary.
-export async function withEnvironmentPlans(target, operation) {
-  assert(
-    planned.includes(target),
-    `infra:plan: unknown environment; expected ${planned.join(", ")}`,
-  );
-  const config = JSON.parse(
-    await readFile(path.join(root, `infra/environments/${target}.json`), "utf8"),
-  );
+export async function withEnvironmentPlans(target, operation, world) {
+  assert(typeof target === "string", usage);
   if (zeroResource(target)) return zeroResourcePlans(target, operation);
-  return hostedPlans(target, config, operation);
+  const config = await hostedConfig(target, world);
+  return hostedPlans(deployScope(world, target), config, operation);
 }
 
 async function zeroResourcePlans(target, operation) {
@@ -142,13 +148,14 @@ async function zeroResourcePlans(target, operation) {
   }
 }
 
-async function hostedPlans(target, config, operation) {
+async function hostedPlans(scope, config, operation) {
+  const target = scope.environment;
   const env = process.env;
   for (const name of ["CLOUDFLARE_API_TOKEN", "NEON_API_KEY"])
     assert(env[name]?.trim(), `missing ${name}`);
   assertRoutingMetadata(config, target);
-  await assertUnlocked(stateStoreFor(target, config, env), target);
-  const { temporary, work } = await stateWorkspace(target, config, env);
+  await assertUnlocked(stateStoreFor(scope, config, env), scope);
+  const { temporary, work } = await stateWorkspace(scope, config, env);
   try {
     return await withProviderIpc(work, async (ipc) => {
       const options = { cwd: work, env: hostedTofuEnv(env, ipc, work) };
@@ -165,7 +172,7 @@ async function hostedPlans(target, config, operation) {
             "plan",
             "-input=false",
             "-no-color",
-            `-var=environment=${target}`,
+            ...scopeVars(scope),
             "-var=activation_stage=routing",
             "-var=preserve_bindings=true",
             "-var=preserve_public_activation=true",
@@ -191,20 +198,16 @@ async function hostedPlans(target, config, operation) {
  * @template T
  * @param {string} target
  * @param {(connectionString: string) => Promise<T>} operation
+ * @param {Awaited<ReturnType<typeof import("./world/repository.mjs").readWorld>>} world
  * @returns {Promise<T>}
  */
-export async function withEnvironmentDatabase(target, operation) {
-  assert(
-    planned.includes(target) && !zeroResource(target),
-    `no owned database in environment ${target}`,
-  );
-  const config = JSON.parse(
-    await readFile(path.join(root, `infra/environments/${target}.json`), "utf8"),
-  );
+export async function withEnvironmentDatabase(target, operation, world) {
+  assert(!zeroResource(target), `no owned database in environment ${target}`);
+  const config = await hostedConfig(target, world);
   const env = process.env;
   for (const name of ["CLOUDFLARE_API_TOKEN", "NEON_API_KEY"])
     assert(env[name]?.trim(), `missing ${name}`);
-  const { temporary, work } = await stateWorkspace(target, config, env);
+  const { temporary, work } = await stateWorkspace(deployScope(world, target), config, env);
   try {
     return await withProviderIpc(work, async (ipc) => {
       const options = { cwd: work, env: hostedTofuEnv(env, ipc, work) };
@@ -220,9 +223,14 @@ export async function withEnvironmentDatabase(target, operation) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const target = process.argv[2];
+  const [target, ...rest] = process.argv.slice(2);
   try {
-    const summary = await withEnvironmentPlans(target, (plan) => plan());
+    let world;
+    if (rest.length > 0) {
+      assert(rest.length === 2 && rest[0] === "--world" && rest[1], usage);
+      world = await readWorld(rest[1]);
+    }
+    const summary = await withEnvironmentPlans(target, (plan) => plan(), world);
     console.log(JSON.stringify(summary, null, 2));
     console.log(
       `${target}: ${summary.resources} planned resources, ${summary.pending.length} pending changes; nothing applied`,

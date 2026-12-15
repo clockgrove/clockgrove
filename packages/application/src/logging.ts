@@ -65,8 +65,11 @@ export type RuntimeLogEvent =
 
 export type RuntimeLogLevel = "info" | "warn" | "error";
 
-/** The canonical environments (`PROVIDER_ENVIRONMENT`); anything else is `unconfigured`. */
-export type RuntimeLogEnvironment = "local" | "ci" | "development" | "staging" | "unconfigured";
+/**
+ * The runtime's environment (`PROVIDER_ENVIRONMENT`): Clockgrove's `local` or `ci`, or a world's own
+ * environment name; a missing or malformed name is `unconfigured`.
+ */
+export type RuntimeLogEnvironment = string;
 
 /** How a request's authorization ended. `not_evaluated`: answered before authorization. */
 export type RuntimeAuthorizationResult =
@@ -296,7 +299,7 @@ export class InMemoryRuntimeLogger implements RuntimeLogger {
   }
 }
 
-const RUNTIME_ENVIRONMENTS: readonly string[] = ["local", "ci", "development", "staging"];
+const RUNTIME_ENVIRONMENT = /^[a-z][a-z0-9-]{0,30}$/u;
 
 /**
  * Stamps every record with the release and environment the runtime is composed with. Composition
@@ -306,9 +309,9 @@ export function releaseRuntimeLogger(
   sink: RuntimeLogger,
   release: { readonly codeVersion: string; readonly environment: string | undefined },
 ): RuntimeLogger {
-  const environment = (
-    RUNTIME_ENVIRONMENTS.includes(release.environment ?? "") ? release.environment : "unconfigured"
-  ) as RuntimeLogEnvironment;
+  const environment: RuntimeLogEnvironment = RUNTIME_ENVIRONMENT.test(release.environment ?? "")
+    ? (release.environment as string)
+    : "unconfigured";
   const codeVersion = release.codeVersion;
   return Object.freeze({
     log(record: RuntimeLogRecord) {
