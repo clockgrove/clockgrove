@@ -179,6 +179,20 @@ it("credits both hosted rows only to a passing Wave 5 finish on this candidate",
     await rm(path.join(directory, "hosted-evidence.json"));
     await writeHostedEvidence(directory, { ...record, outcome: "failed" });
     await expect(wave5HostedQualification(candidate, [directory])).rejects.toThrow("did not pass");
+    for (const invalid of [
+      { deploy: { ...deploy, runId: " " } },
+      { deploy: { ...deploy, runId: 42 } },
+      { qualification: { runId: "0" } },
+      { qualification: { runId: " " } },
+      { deploy: { ...deploy, completedAt: " " } },
+      { deploy: { ...deploy, completedAt: "2026-02-30T00:00:00Z" } },
+    ]) {
+      await rm(path.join(directory, "hosted-evidence.json"));
+      await writeHostedEvidence(directory, { ...record, ...invalid });
+      await expect(wave5HostedQualification(candidate, [directory])).rejects.toThrow(
+        "invalid staging deploy or qualification run",
+      );
+    }
   } finally {
     await rm(directory, { recursive: true, force: true });
     await rm(mcpDirectory, { recursive: true, force: true });

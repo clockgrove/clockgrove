@@ -8,14 +8,28 @@ const MCP = "qualify:wave5:mcp:staging";
 /** The real-provider runs stay manual (issue 3), blocked on staging and deploy. */
 export const REAL_PROVIDER = { ownerIssue: 3, blockedOn: [1, 2] };
 
+function validRunId(value) {
+  return typeof value === "string" && /^[1-9]\d*$/u.test(value);
+}
+
+// GitHub supplies UTC job timestamps. Round-trip to reject dates Date.parse normalizes.
+function validCompletion(value) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/u.test(value))
+    return false;
+  const time = Date.parse(value);
+  return Number.isFinite(time) && new Date(time).toISOString().slice(0, 19) === value.slice(0, 19);
+}
+
 /** A downloaded artifact of `command` on `commit`, checked: { command, run, digest, candidate, deploy }. */
 async function checkedEvidence(directory, command, commit) {
   const { record, digest } = await readHostedEvidence(directory, { command, candidate: commit });
   assert.equal(record.environment, "staging", "expected staging evidence");
   assert.equal(record.world, "worlds/fixture", "expected fixture world evidence");
   assert(
-    record.deploy.runId && record.deploy.completedAt && record.qualification?.runId,
-    "missing staging deploy or qualification run",
+    validRunId(record.deploy.runId) &&
+      validRunId(record.qualification?.runId) &&
+      validCompletion(record.deploy.completedAt),
+    "invalid staging deploy or qualification run",
   );
   assert.equal(record.outcome, "passed", `hosted ${command} did not pass`);
   return {
