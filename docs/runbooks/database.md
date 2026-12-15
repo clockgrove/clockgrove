@@ -348,6 +348,8 @@ CREATE ROLE clockgrove_mcp_secrets
   NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
 ```
 
+Only the fixture staging deployment enables LOGIN for this role with its own generated password. The deploy verifies the role can select, insert and update `clockgrove_mcp.credentials` and cannot delete credentials or access canonical tables. Other deployments enforce NOLOGIN and clear the password.
+
 The local migrator stays `NOCREATEROLE`. Never grant this role to `clockgrove_runtime`, support, backup, authentication readers or actors. It reads sealed envelopes in its own schema, never plaintext or the credential keyring. Forced RLS checks the full installation and owner scope, and the provider holds an exclusive session lock.
 
 Opening a successor provider fences all earlier scoped references, including pending OAuth connections. Reconnect after session loss or restart. Do not use transaction pooling, transparent reconnect or a per-request adapter. Revocation tombstones are kept for the installation's lifetime.
