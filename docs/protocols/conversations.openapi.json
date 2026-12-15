@@ -1673,6 +1673,10 @@
             "minLength": 1,
             "maxLength": 1024,
             "description": "Opaque ID, at most 1024 UTF-8 octets; no leading or trailing whitespace."
+          },
+          "aiDisclosure": {
+            "$ref": "#/components/schemas/ConversationAiDisclosure",
+            "description": "The AI disclosure shown when the session starts; present whenever the world's pack has an AI disclosure policy."
           }
         }
       },
@@ -1757,6 +1761,10 @@
           "referral": {
             "$ref": "#/components/schemas/ConversationReferral",
             "description": "On a Caretaker message only: the crisis referral raised in the turn the engine judged as self-harm intent."
+          },
+          "aiDisclosure": {
+            "$ref": "#/components/schemas/ConversationAiDisclosure",
+            "description": "On an actor message only: the AI disclosure repeated on the first actor message of each 3-hour period after the session starts."
           }
         },
         "oneOf": [
@@ -1768,7 +1776,8 @@
               "voiceMode": {
                 "type": "null"
               },
-              "grounding": false
+              "grounding": false,
+              "aiDisclosure": false
             }
           },
           {
@@ -1851,6 +1860,36 @@
             "minLength": 1
           },
           "resource": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "ConversationAiDisclosure": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "type",
+          "protocol",
+          "text",
+          "minorsWarning"
+        ],
+        "description": "The AI disclosure and the warning that companion chatbots may not be suitable for some minors, carried at the start of a session and every 3 hours after. The wording is the world's configured policy data, rendered by the client.",
+        "properties": {
+          "type": {
+            "const": "ai_disclosure"
+          },
+          "protocol": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024,
+            "description": "The world's AI disclosure policy version."
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minorsWarning": {
             "type": "string",
             "minLength": 1
           }

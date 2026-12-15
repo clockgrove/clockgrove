@@ -72,7 +72,27 @@ export interface ConversationSession {
   readonly messageCount: number;
   readonly createdAt: string;
   readonly updatedAt: string;
+  /** The AI disclosure shown when the session starts; present whenever the world's pack has the policy. */
+  readonly aiDisclosure?: ConversationAiDisclosure;
 }
+
+/**
+ * The world's AI disclosure and its warning that companion chatbots may not be suitable for some
+ * minors. Its wording is world data, from the pack's `clockgrove.ai-disclosure-policy` resource.
+ */
+export interface ConversationAiDisclosure {
+  readonly type: "ai_disclosure";
+  /** The world's AI disclosure policy version. */
+  readonly protocol: string;
+  readonly text: string;
+  readonly minorsWarning: string;
+}
+
+/**
+ * Issue 269's acceptance, the companion-chatbot laws' 3-hour cadence: the disclosure is repeated on
+ * the first actor message of each such period after the session's start.
+ */
+export const AI_DISCLOSURE_INTERVAL_SECONDS = 10_800;
 
 export interface ModerationShadowJudgement {
   readonly mode: "shadow";
@@ -204,6 +224,8 @@ export interface ConversationMessage {
     | "usage_refused";
   /** On a Caretaker message only: the crisis referral raised in that turn. */
   readonly referral?: ConversationReferral;
+  /** On an actor message only: the AI disclosure repeated on the first actor message of each 3-hour period after the start. */
+  readonly aiDisclosure?: ConversationAiDisclosure;
 }
 
 /** One input message and its answer. The scripted fixture completes a turn in its request. */
@@ -448,7 +470,7 @@ export function decodeConversationSession(
       "createdAt",
       "updatedAt",
     ],
-    ["threadId"],
+    ["threadId", "aiDisclosure"],
     path,
   );
   const participants = array(v.participants, `${path}.participants`, (item, itemPath) => {
@@ -489,6 +511,9 @@ export function decodeConversationSession(
     messageCount: nonNegativeInteger(v.messageCount, `${path}.messageCount`),
     createdAt: utcTimestamp(v.createdAt, `${path}.createdAt`),
     updatedAt: utcTimestamp(v.updatedAt, `${path}.updatedAt`),
+    ...(v.aiDisclosure === undefined
+      ? {}
+      : { aiDisclosure: decodeConversationAiDisclosure(v.aiDisclosure, `${path}.aiDisclosure`) }),
   });
 }
 
@@ -505,7 +530,15 @@ export function decodeConversationMessage(
   exactKeys(
     v,
     ["sessionId", "sequence", "messageId", "role", "authorId", "voiceMode", "text", "createdAt"],
-    ["command", "moderationShadow", "serviceOutcome", "toolCallsRecorded", "grounding", "referral"],
+    [
+      "command",
+      "moderationShadow",
+      "serviceOutcome",
+      "toolCallsRecorded",
+      "grounding",
+      "referral",
+      "aiDisclosure",
+    ],
     path,
   );
   const role = literal(v.role, ["caretaker", "actor"], `${path}.role`);
@@ -519,6 +552,11 @@ export function decodeConversationMessage(
     throw new ContractDecodeError(
       `${path}.referral`,
       "only a Caretaker message carries a referral",
+    );
+  if (role === "caretaker" && v.aiDisclosure !== undefined)
+    throw new ContractDecodeError(
+      `${path}.aiDisclosure`,
+      "only an actor message carries an AI disclosure",
     );
   if (role === "actor" && v.grounding === undefined)
     throw new ContractDecodeError(`${path}.grounding`, "answer grounding is required");
@@ -580,6 +618,9 @@ export function decodeConversationMessage(
     ...(v.referral === undefined
       ? {}
       : { referral: decodeConversationReferral(v.referral, `${path}.referral`) }),
+    ...(v.aiDisclosure === undefined
+      ? {}
+      : { aiDisclosure: decodeConversationAiDisclosure(v.aiDisclosure, `${path}.aiDisclosure`) }),
   });
 }
 
@@ -689,6 +730,17 @@ function decodeConversationReferral(value: unknown, path: string): ConversationR
     protocol: boundedId(v.protocol, `${path}.protocol`),
     text: string(v.text, `${path}.text`),
     resource: string(v.resource, `${path}.resource`),
+  });
+}
+
+function decodeConversationAiDisclosure(value: unknown, path: string): ConversationAiDisclosure {
+  const v = record(value, path);
+  exactKeys(v, ["type", "protocol", "text", "minorsWarning"], [], path);
+  return Object.freeze({
+    type: literal(v.type, ["ai_disclosure"], `${path}.type`),
+    protocol: boundedId(v.protocol, `${path}.protocol`),
+    text: string(v.text, `${path}.text`),
+    minorsWarning: string(v.minorsWarning, `${path}.minorsWarning`),
   });
 }
 
