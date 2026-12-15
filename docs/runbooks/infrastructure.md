@@ -143,8 +143,6 @@ Resources are named `clockgrove-<world>--<environment>--<resource>`, `<world>` b
 
 The hand-dispatched **Retire a deployment** workflow (`.github/workflows/retire.yml`) does steps 1 to 5. Give it `environment`, the last-deployed `commit` and `dry_run`; after its reviewer, it runs `pnpm infra:retire <environment> <commit> --world worlds/fixture [--delete]`. It refuses a commit naming anything outside the pair's prefix.
 
-Before these names (#402), it reads the commit's `infra/environments/`, `infra/wrangler/` and state `<environment>/terraform.tfstate`, refusing names with `--`.
-
 1. **Hold deploys.** It refuses a live Guarded release run or held lock.
 2. **Back up.** It prints the newest state backup key.
 3. **Delete the old Worker** and its Workflows, after detaching it from its Queues (code 10064 otherwise).

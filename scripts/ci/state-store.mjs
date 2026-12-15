@@ -171,33 +171,9 @@ export const stateKeys = (world, environment) => {
     backups: `${base}backups/`,
   };
 };
-// A deployment Clockgrove made of its own `development` or `staging` before the (world,
-// environment) scope (#402): its state is under `<environment>/`, and its names carry
-// `clockgrove-<environment>-`. Only infra:retire takes this scope, to retire such a deployment. No
-// world slug is one of those two words (a slug holds a `-`), so these keys are no pair's.
-export const preWorldEnvironments = ["development", "staging"];
-export const preWorldScope = (environment) => {
-  assert(
-    preWorldEnvironments.includes(environment),
-    `no environment deployed before the world scope: ${shownValue(environment)}`,
-  );
-  return { world: undefined, environment, preWorld: true };
-};
-
-// A deploy's scope, `{ world, environment }`: the world's slug and the environment's name, or a
-// preWorldScope.
-export const scopeKeys = (scope) =>
-  scope?.preWorld === true
-    ? {
-        state: `${preWorldScope(scope.environment).environment}/terraform.tfstate`,
-        lock: `${scope.environment}/terraform.tfstate.tflock`,
-        backups: `${scope.environment}/backups/`,
-      }
-    : stateKeys(scope?.world, scope?.environment);
-export const scopeName = (scope) =>
-  scope.preWorld === true
-    ? `${scope.environment} (before the world scope)`
-    : `${scope.world}/${scope.environment}`;
+// A deploy's scope, `{ world, environment }`: the world's slug and the environment's name.
+export const scopeKeys = (scope) => stateKeys(scope?.world, scope?.environment);
+export const scopeName = (scope) => `${scope.world}/${scope.environment}`;
 
 // A backup key: one plain file name directly under the environment's backups prefix, so no `..`,
 // `%2e`, `/` or `\` can lead outside it.
