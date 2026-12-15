@@ -55,36 +55,37 @@ const qualified = () => ({
   status: "completed",
   head_sha: head,
 });
+// Plain response bodies, so no value from a request selects a function to call.
 const api = new Map(
   Object.entries({
-    "/repos/clockgrove/clockgrove/actions/runs/7": () => qualityRun,
-    "/repos/clockgrove/clockgrove/branches/main": () => ({ commit: { sha: head } }),
-    [`/repos/clockgrove/clockgrove/compare/${head}...${head}`]: () => ({
+    "/repos/clockgrove/clockgrove/branches/main": { commit: { sha: head } },
+    [`/repos/clockgrove/clockgrove/compare/${head}...${head}`]: {
       status: "identical",
       merge_base_commit: { sha: head },
-    }),
-    "/repos/clockgrove/clockgrove/actions/runs/7/jobs": () => ({
+    },
+    "/repos/clockgrove/clockgrove/actions/runs/7/jobs": {
       jobs: [{ name: "quality", conclusion: "success" }],
-    }),
-    "/repos/clockgrove/clockgrove/actions/runs/7/artifacts": () => ({
+    },
+    "/repos/clockgrove/clockgrove/actions/runs/7/artifacts": {
       artifacts: [
         { id: 11, name: "quality-evidence", expired: false, workflow_run: { head_sha: head } },
       ],
-    }),
-    "/repos/owner/world/environments/production": () => ({
-      id: 1,
-      name: "production",
-      protection_rules: rules,
-    }),
+    },
   }),
 );
+const environmentPath = "/repos/owner/world/environments/production";
+const qualityRunPath = "/repos/clockgrove/clockgrove/actions/runs/7";
 const server = createServer((request, response) => {
   requests.push(request.url);
-  // A Map, so a request path never reaches an inherited property.
-  const answer = api.get(request.url);
-  response.statusCode = answer ? 200 : 404;
+  // The environment's protection rules and the Quality run change between tests, so their bodies
+  // are built here under exact paths; every other answer is a fixed body from the Map.
+  let body = api.get(request.url);
+  if (request.url === environmentPath)
+    body = { id: 1, name: "production", protection_rules: rules };
+  if (request.url === qualityRunPath) body = qualityRun;
+  response.statusCode = body ? 200 : 404;
   response.setHeader("content-type", "application/json");
-  response.end(JSON.stringify(answer ? answer() : {}));
+  response.end(JSON.stringify(body ?? {}));
 });
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 afterAll(() => new Promise((resolve) => server.close(resolve)));
