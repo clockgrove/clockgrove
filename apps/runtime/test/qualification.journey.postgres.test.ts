@@ -60,7 +60,7 @@ it("restricts fixture probes, refuses a corrupted R2 spill before rollback, fenc
     "TELEMETRY_OTLP_ENDPOINT",
     `http://127.0.0.1:${(collector.address() as AddressInfo).port}`,
   );
-  vi.stubEnv("TELEMETRY_OTLP_TOKEN", undefined);
+  vi.stubEnv("TELEMETRY_OTLP_HEADERS", undefined);
   await withNativeWorldOwner(async (owner) => {
     const candidate = "a".repeat(40);
     const probe = async (path: string, sha = candidate) => {

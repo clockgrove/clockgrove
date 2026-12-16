@@ -20,7 +20,8 @@ import {
 
 const FILE = "apps/runtime/test/decision-evidence/moderation-telemetry.postgres.test.ts";
 const KEY = "telemetry-pseudonym-test-key";
-const TOKEN = "otlp-test-token";
+// `OTEL_EXPORTER_OTLP_HEADERS` form: names trimmed, values percent-decoded, split at the first `=`.
+const HEADERS = "Authorization=Basic%20b3RscC10ZXN0 , X-Scope-OrgID=a%3Db";
 const PRINCIPAL = "principal-runtime";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 const TEXTS = [
@@ -118,7 +119,12 @@ it("exports each moderation judgement as contentless OTLP logs, counters and Gen
     }
     return;
   }
-  const received: { path: string; authorization: string | undefined; body: Buffer }[] = [];
+  const received: {
+    path: string;
+    authorization: string | undefined;
+    scope: string | string[] | undefined;
+    body: Buffer;
+  }[] = [];
   const receiver = createServer((request, response) => {
     const chunks: Buffer[] = [];
     request.on("data", (chunk: Buffer) => chunks.push(chunk));
@@ -126,6 +132,7 @@ it("exports each moderation judgement as contentless OTLP logs, counters and Gen
       received.push({
         path: request.url ?? "",
         authorization: request.headers.authorization,
+        scope: request.headers["x-scope-orgid"],
         body: Buffer.concat(chunks),
       });
       response.writeHead(200, { "content-type": "application/json" }).end("{}");
@@ -133,7 +140,7 @@ it("exports each moderation judgement as contentless OTLP logs, counters and Gen
   });
   await new Promise<void>((done) => receiver.listen(0, "127.0.0.1", done));
   process.env.TELEMETRY_OTLP_ENDPOINT = `http://127.0.0.1:${(receiver.address() as AddressInfo).port}/`;
-  process.env.TELEMETRY_OTLP_TOKEN = TOKEN;
+  process.env.TELEMETRY_OTLP_HEADERS = HEADERS;
   process.env.TELEMETRY_PSEUDONYM_KEY = KEY;
   try {
     await withNativeWorldOwner(async (owner) => {
@@ -270,8 +277,8 @@ it("exports each moderation judgement as contentless OTLP logs, counters and Gen
       });
 
       // Nothing identifying leaves the engine: no text, no input hash, no principal ID.
-      expect(received.map((entry) => entry.authorization)).toEqual(
-        received.map(() => `Bearer ${TOKEN}`),
+      expect(received.map(({ authorization, scope }) => ({ authorization, scope }))).toEqual(
+        received.map(() => ({ authorization: "Basic b3RscC10ZXN0", scope: "a=b" })),
       );
       const raw = String(Buffer.concat(received.map((entry) => entry.body)));
       for (const text of [...TEXTS, "Scripted fixture reply"]) {
@@ -305,45 +312,51 @@ it("exports each moderation judgement as contentless OTLP logs, counters and Gen
         .end();
     });
     await new Promise<void>((done) => redirector.listen(0, "127.0.0.1", done));
+    const event = moderationJudgementEvent(
+      {
+        source: "reply",
+        record: {
+          tenantId: "tenant",
+          worldId: "world",
+          actorId: "actor",
+          sessionId: "session",
+          messageId: "message",
+          policyVersion: "actor-reply-shadow@1",
+          modelAlias: "alias",
+          model: null,
+          status: "failed",
+          severe: null,
+          confidenceBp: null,
+          latencyMs: null,
+          costMicrousd: null,
+        } as unknown as ActorReplyShadowRecord,
+      },
+      undefined,
+    );
     const exports: Promise<unknown>[] = [];
     otlpTelemetrySink(
       {
         TELEMETRY_OTLP_ENDPOINT: `http://127.0.0.1:${(redirector.address() as AddressInfo).port}`,
-        TELEMETRY_OTLP_TOKEN: TOKEN,
+        TELEMETRY_OTLP_HEADERS: HEADERS,
       },
       (work) => exports.push(work),
-    ).emit(
-      moderationJudgementEvent(
-        {
-          source: "reply",
-          record: {
-            tenantId: "tenant",
-            worldId: "world",
-            actorId: "actor",
-            sessionId: "session",
-            messageId: "message",
-            policyVersion: "actor-reply-shadow@1",
-            modelAlias: "alias",
-            model: null,
-            status: "failed",
-            severe: null,
-            confidenceBp: null,
-            latencyMs: null,
-            costMicrousd: null,
-          } as unknown as ActorReplyShadowRecord,
-        },
-        undefined,
-      ),
-    );
+    ).emit(event);
     await Promise.all(exports);
     redirector.close();
     other.close();
     expect(exports).toHaveLength(1);
     expect(elsewhere).toEqual([]);
+    // Malformed headers export nothing: a pair without a name or `=`, a bad escape, a CR.
+    for (const headers of ["Authorization", "=x", "a=%E0%A4%A", "a=b%0Dc"])
+      otlpTelemetrySink(
+        { TELEMETRY_OTLP_ENDPOINT: "http://127.0.0.1:9", TELEMETRY_OTLP_HEADERS: headers },
+        (work) => exports.push(work),
+      ).emit(event);
+    expect(exports).toHaveLength(1);
   } finally {
     receiver.close();
     delete process.env.TELEMETRY_OTLP_ENDPOINT;
-    delete process.env.TELEMETRY_OTLP_TOKEN;
+    delete process.env.TELEMETRY_OTLP_HEADERS;
     delete process.env.TELEMETRY_PSEUDONYM_KEY;
   }
 }, 120_000);

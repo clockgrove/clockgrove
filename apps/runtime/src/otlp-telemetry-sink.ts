@@ -9,7 +9,11 @@ import { now } from "./clock.js";
 export interface OtlpTelemetryEnvironment {
   /** OTLP/HTTP base URL; `/v1/logs`, `/v1/metrics` and `/v1/traces` are appended. */
   readonly TELEMETRY_OTLP_ENDPOINT?: string;
-  readonly TELEMETRY_OTLP_TOKEN?: string;
+  /**
+   * Headers sent with every export, in `OTEL_EXPORTER_OTLP_HEADERS` form: comma-separated
+   * `name=value` pairs, values percent-decoded, e.g. `Authorization=Basic%20<base64>`.
+   */
+  readonly TELEMETRY_OTLP_HEADERS?: string;
 }
 
 /** The OTLP exporter default, `OTEL_EXPORTER_OTLP_TIMEOUT` = 10 s (OpenTelemetry SDK environment variables). */
@@ -179,6 +183,24 @@ function otlpModerationBodies(event: ModerationJudgementEvent, nowMs: number) {
   };
 }
 
+/** Parses `OTEL_EXPORTER_OTLP_HEADERS` form; throws on a pair without a name or a bad value. */
+function otlpHeaders(value: string | undefined): Headers {
+  const headers = new Headers({ "content-type": "application/json" });
+  if (value === undefined || value.trim() === "") return headers;
+  try {
+    for (const pair of value.split(",")) {
+      const at = pair.indexOf("=");
+      const name = pair.slice(0, at).trim();
+      if (at === -1 || name === "") throw new Error("Invalid OTLP headers");
+      // Headers refuses a name or value that is not a valid field, CR and LF included.
+      headers.set(name, decodeURIComponent(pair.slice(at + 1).trim()));
+    }
+  } catch {
+    throw new Error("Invalid OTLP headers");
+  }
+  return headers;
+}
+
 function otlpExporter(environment: OtlpTelemetryEnvironment) {
   const base = environment.TELEMETRY_OTLP_ENDPOINT;
   if (!base) return undefined;
@@ -186,12 +208,7 @@ function otlpExporter(environment: OtlpTelemetryEnvironment) {
   while (end > 0 && base[end - 1] === "/") end--;
   if (end === 0) return undefined;
   const endpoint = base.slice(0, end);
-  const headers: Record<string, string> = {
-    "content-type": "application/json",
-    ...(environment.TELEMETRY_OTLP_TOKEN
-      ? { authorization: `Bearer ${environment.TELEMETRY_OTLP_TOKEN}` }
-      : {}),
-  };
+  const headers = otlpHeaders(environment.TELEMETRY_OTLP_HEADERS);
   return (path: string, body: unknown) =>
     fetch(`${endpoint}${path}`, {
       method: "POST",
@@ -244,13 +261,18 @@ export async function exportConsumerSpan(
 /**
  * Exports each event to one OTLP/HTTP JSON backend behind `background`, so a turn never awaits it.
  * No retries: a failed or timed-out export is dropped, since telemetry is not canonical. Unbound,
- * nothing is exported.
+ * nothing is exported; with malformed headers, nothing is either.
  */
 export function otlpTelemetrySink(
   environment: OtlpTelemetryEnvironment,
   background: (work: Promise<unknown>) => void,
 ): TelemetrySink {
-  const post = otlpExporter(environment);
+  let post: ReturnType<typeof otlpExporter>;
+  try {
+    post = otlpExporter(environment);
+  } catch {
+    return NO_TELEMETRY;
+  }
   if (!post) return NO_TELEMETRY;
   return {
     emit(event) {

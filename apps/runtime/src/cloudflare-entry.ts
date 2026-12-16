@@ -1518,8 +1518,8 @@ export interface RuntimeEnvironment {
   readonly ACTOR_REPLY_SHADOW_CONFIG?: string;
   /** OTLP/HTTP base URL for contentless moderation telemetry (issue 270); absent, nothing is exported. */
   readonly TELEMETRY_OTLP_ENDPOINT?: string;
-  /** Bearer token sent to the OTLP endpoint, when it needs one. */
-  readonly TELEMETRY_OTLP_TOKEN?: string;
+  /** Headers sent to the OTLP endpoint, `OTEL_EXPORTER_OTLP_HEADERS` form (`Authorization=Basic%20…`). */
+  readonly TELEMETRY_OTLP_HEADERS?: string;
   /** Keys principals' per-world telemetry pseudonyms; absent, telemetry carries no principal. */
   readonly TELEMETRY_PSEUDONYM_KEY?: string;
   /** Signs scene join assertions and connection tickets; at least 32 characters. */

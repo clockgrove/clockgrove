@@ -1252,17 +1252,17 @@ deadline and cost per turn against the ceiling; `--live` needs `crisisPriceUsdPe
 
 Every inbound and reply judgement goes to one OTLP backend as contentless telemetry
 ([fields](../protocols/decision-shadow.md#telemetry)). All three are optional Worker secrets, not
-`vars`:
+`vars`. The deploy publishes the GitHub environment's `TELEMETRY_OTLP_ENDPOINT` (https) and
+`TELEMETRY_OTLP_HEADERS`, which the services qualification needs. Put the key by hand:
 
 ```sh
-pnpm exec wrangler secret put TELEMETRY_OTLP_ENDPOINT --config infra/wrangler/<environment>.json
-pnpm exec wrangler secret put TELEMETRY_OTLP_TOKEN --config infra/wrangler/<environment>.json
 pnpm exec wrangler secret put TELEMETRY_PSEUDONYM_KEY --config infra/wrangler/<environment>.json
 ```
 
-Unawaited OTLP/HTTP JSON goes to `<endpoint>/v1/logs`, `/v1/metrics` and `/v1/traces`, the token
-as bearer when bound; 10 s timeout, no retry, failures and redirects dropped. Each judgement gives a
-log record, counter points and a span, with a per-world principal pseudonym when the key is bound.
+Headers use the `OTEL_EXPORTER_OTLP_HEADERS` form (Grafana Cloud:
+`Authorization=Basic%20<base64 instance:token>`); malformed, nothing exports. OTLP/HTTP JSON goes
+unawaited to `<endpoint>/v1/logs`, `/v1/metrics`, `/v1/traces`; 10 s timeout, no retry, failures
+and redirects dropped. Each judgement gives a log record, counter points and a span, with a per-world principal pseudonym when the key is bound.
 The counters also reach `METRICS` per tenant and world. A world's block rate is its
 `moderation_judgements` `inbound_block` points over all `inbound_*` points; its injection rate is
 `moderation_injections` `detected` over all its points. `*_unanswered` counts low-confidence,
