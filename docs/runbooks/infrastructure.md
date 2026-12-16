@@ -272,6 +272,7 @@ Before provisioning, the deploy checks the five required secrets, routing metada
 
 - The deploy builds database URLs in memory from `database_credentials`. Reader URLs use `sslmode=verify-full`.
 - Only the fixture staging world Worker receives `MCP_CREDENTIAL_KEY`, derived via HKDF-SHA256 (UTF-8 `RUNTIME_SIGNING_SECRET`, empty salt, info `clockgrove/fixture/staging/mcp-credential/v1`, 32 bytes, unpadded base64url). Signing secret rotation requires re-encrypting MCP credentials or reinstalling integrations.
+- Only on fixture staging, the deploy publishes a nonblank `VERCEL_AI_GATEWAY_API_KEY` as `QUALIFICATION_DEMO_GATEWAY_KEY` for Wave 8 and `RUBRIC_PILOT_GATEWAY_KEY` for the conversation pilot. It binds neither `VERCEL_AI_GATEWAY_API_KEY` nor `ANTHROPIC_API_KEY` on the Worker so the scripted probes keep their default route.
 - `RUNTIME_ORIGIN` is `https://` plus `domains.runtime`; `PROVIDER_ENVIRONMENT` is the manifest environment.
 
 Each OpenTofu stage (provision, bindings, routing) saves a plan, reviews it and applies exactly that plan. Review allows only declared resources and create, read, update and no-op actions. Routing runs only after role checks, migrations and Worker publication.
