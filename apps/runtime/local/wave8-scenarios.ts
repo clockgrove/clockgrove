@@ -1,0 +1,137 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { readPackDirectory } from "../../../packages/simulator/cli/pack-source.js";
+import { parseReference } from "../../../packages/simulator/cli/reference.js";
+import type { LocalWorldReady } from "./world.js";
+import { FIXTURE_PACK } from "./world-pack.js";
+
+type Owner = Pick<LocalWorldReady, "origin" | "scope"> & { token: string };
+// Cloud journey request deadline, also the local world's session bound.
+const timeout = 120_000;
+const root = path.resolve(import.meta.dirname, "../../..");
+const decoder = new TextDecoder("utf-8", { fatal: true });
+
+async function plans() {
+  const { scenarios } = JSON.parse(
+    await readFile(path.join(root, "tests/ci/wave8-entry.json"), "utf8"),
+  ) as {
+    scenarios: { id: string; scenario?: string; golden?: string; packs?: string[] }[];
+  };
+  const ids = scenarios.map(({ id }) => id);
+  assert.equal(new Set(ids).size, 10);
+  assert.equal(ids.length, 10);
+  const neutral = scenarios.at(-1);
+  assert(typeof neutral?.id === "string" && neutral.id.trim().length > 0);
+  const packs = neutral?.packs;
+  const names = ["neutral-conformance", "mirror-room-traces", "weathered-rock"];
+  assert(Array.isArray(packs) && packs.length === names.length);
+  assert.equal(new Set(packs).size, names.length);
+  const conformance = packs.map((pack, index) => {
+    assert.match(pack, /^worlds\/[a-z0-9]+(?:-[a-z0-9]+)*$/u);
+    const scenario = names[index];
+    assert(scenario);
+    return { pack, scenario };
+  });
+  const primary = scenarios.slice(0, -1).map(({ id, scenario, golden }) => {
+    const pack = "worlds/fixture/reference";
+    assert.equal(scenario, `${pack}/scenarios/${id}.json`);
+    assert.equal(golden, `${pack}/goldens/${id}.json`);
+    return { pack, scenario: id };
+  });
+  return {
+    ids,
+    runs: [...primary, ...conformance],
+  };
+}
+
+async function load(pack: string, scenario: string) {
+  const files = await readPackDirectory(path.join(root, pack));
+  const document = files.scenarios.find((file) => file.name === scenario);
+  const golden = files.goldens.find((file) => file.name === scenario);
+  assert(document && golden);
+  const reference = parseReference(golden.bytes);
+  assert(reference);
+  const text = decoder.decode(document.bytes);
+  const input = JSON.stringify({
+    manifest: decoder.decode(files.manifest),
+    resources: Object.fromEntries(
+      Object.keys(files.resources)
+        .sort()
+        .map((key) => [key, decoder.decode(files.resources[key])]),
+    ),
+    scenario: text,
+  });
+  return {
+    input,
+    expected: {
+      scenario,
+      assertions: (JSON.parse(text) as { assertions: unknown[] }).assertions.length,
+      bundleHash: reference.bundleHash,
+      sha256: reference.sha256,
+    },
+  };
+}
+
+async function replays(candidate: string, owner: () => Promise<Owner>, staging: boolean) {
+  const { ids, runs } = await plans();
+  const results = [];
+  let version: string | undefined;
+  for (const { pack, scenario } of runs) {
+    const { input, expected } = await load(pack, scenario);
+    // Mint a fresh short-lived owner token for each request on staging.
+    const { origin, scope, token } = await owner();
+    if (staging) assert.equal(origin, "https://staging.clockgrove.dev");
+    const response = await fetch(new URL("/v1/runtime/qualification/wave8/scenarios", origin), {
+      method: "POST",
+      redirect: "error",
+      signal: AbortSignal.timeout(timeout),
+      headers: {
+        authorization: `Bearer ${token}`,
+        "x-qualification-candidate": candidate,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ ...scope, input }),
+    });
+    assert.equal(response.status, 200, `Qualification failed for ${scenario}`);
+    const result = (await response.json()) as Record<string, unknown>;
+    assert(typeof result.version === "string");
+    if (staging) assert(/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/iu.test(result.version));
+    else assert.equal(result.version, "hosted only");
+    version ??= result.version;
+    assert.deepEqual(result, { candidate, version, ...expected });
+    results.push({ pack, ...expected });
+  }
+  // The entry counts only neutral-conformance toward the tenth scenario's assertions.
+  const primary = results.slice(0, ids.length);
+  const assertions = primary.reduce((total, result) => total + result.assertions, 0);
+  assert.equal(assertions, 195);
+  return { version, ids, assertions, primary, additional: results.slice(ids.length) };
+}
+
+export function hostedScenarioReplays(candidate: string, owner: () => Promise<Owner>) {
+  return replays(candidate, owner, true);
+}
+
+export async function localScenarioReplays(candidate: string) {
+  const { runLocalWorld } = await import("./world.js");
+  const ready = Promise.withResolvers<LocalWorldReady>();
+  const stop = Promise.withResolvers<void>();
+  const running = runLocalWorld(
+    { pack: FIXTURE_PACK, port: 0, sessionMs: timeout, onRuntimeLog: () => {} },
+    ready.resolve,
+    stop.promise,
+  );
+  try {
+    const world = await Promise.race([ready.promise, running]);
+    assert(world);
+    return await replays(
+      candidate,
+      async () => ({ origin: world.origin, scope: world.scope, token: world.owner.credential }),
+      false,
+    );
+  } finally {
+    stop.resolve();
+    await running;
+  }
+}
