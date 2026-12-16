@@ -113,6 +113,7 @@ import {
   PostgreSqlRunRecorder,
   PostgreSqlWakeTriage,
   PostgreSqlWorldProvisioningStore,
+  reservePilotModelCall,
   TOOL_EVIDENCE_HEADING,
   withClientTransaction,
 } from "@clockgrove/persistence";
@@ -145,6 +146,8 @@ import {
   actorWorldCommand,
   type PerceptionFocus,
   type PreparedResponder,
+  RUBRIC_PILOT_MODEL,
+  rubricPilotGateway,
   standingOf,
 } from "./actor-model.js";
 import { now as clockNow, fromPlatform, nowDate, toPlatform } from "./clock.js";
@@ -2029,6 +2032,14 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
   private readonly recoveredFor = new Set<string>();
   #fibers: TurnFibers | undefined;
   #fixtureFibers: TurnFibers | undefined;
+  #activationFibers: TurnFibers | undefined;
+  #pilotActorId: string | undefined;
+
+  private pilotKey(): string | undefined {
+    return this.environment.PROVIDER_ENVIRONMENT === "staging"
+      ? this.environment.RUBRIC_PILOT_GATEWAY_KEY?.trim() || undefined
+      : undefined;
+  }
   // A named actor owner serves one immutable timeline. Recovery also establishes its kind
   // from PostgreSQL before composing any model-backed responder.
   #providerTimeline: (Omit<RuntimeScope, "spaceId"> & { kind: "branch" | "live" }) | undefined;
@@ -2042,6 +2053,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     authorization: RuntimeAuthorizationContext,
   ) {
     if (
+      !this.pilotKey() &&
       !("VERCEL_AI_GATEWAY_API_KEY" in this.environment || "ANTHROPIC_API_KEY" in this.environment)
     )
       return;
@@ -2066,6 +2078,12 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     );
     if (kind !== "live" && kind !== "branch")
       throw new AuthorizationRefusedError("actor model timeline unavailable");
+    if (kind === "live" && this.pilotKey()) {
+      const policy = await withActorCapabilityClient(this.environment, (client) =>
+        readActorCommandPolicy(client, authorization, scope),
+      );
+      this.#pilotActorId = policy?.actorId;
+    }
     this.#providerTimeline = {
       tenantId: scope.tenantId,
       worldId: scope.worldId,
@@ -2381,7 +2399,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
   ): Promise<ActorActivation> {
     try {
       await this.selectModelBindings(address.scope, address.participant);
-      const result = await this.fibers(address.scope, address.actorId)
+      const result = await this.fibers(address.scope, address.actorId, false, true)
         .talk(
           address.participant,
           {
@@ -2864,7 +2882,12 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
             (candidate.phase === "tool_waiting" || candidate.phase === "approval_waiting"),
         );
         if (fiber === undefined) return;
-        await this.fibers(scope, target.actorId).activate(participant, fiber);
+        await this.fibers(
+          scope,
+          target.actorId,
+          false,
+          fiber.messageId.startsWith("activation:"),
+        ).activate(participant, fiber);
       }
     };
     // TurnFibers records failed attempts; background failure remains resumable from canonical state.
@@ -2998,6 +3021,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
       snapshot.participant,
       snapshot.scope,
       snapshot.actorId,
+      this.#activationFibers,
     );
   }
 
@@ -3050,7 +3074,12 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     const key = `${participant.tenantId}:${participant.principalId}`;
     if (this.recoveredFor.has(key)) return;
     this.recoveredFor.add(key);
-    const recovered = await this.fibers(scope, actorId).recover(participant, scope, actorId);
+    const recovered = await this.fibers(scope, actorId).recover(
+      participant,
+      scope,
+      actorId,
+      this.#activationFibers,
+    );
     if (recovered > 0) {
       const recovery = await this.loadRecovery();
       await this.saveRecovery({ ...recovery, recoveredTurns: recovery.recoveredTurns + recovered });
@@ -3075,10 +3104,12 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     await this.objectState.storage.put(RECOVERY_KEY, recovery);
   }
 
-  private stores(fixtureOnly = false): ConversationStores {
+  private stores(fixtureOnly = false, pilot = false): ConversationStores {
     // The world's context settings apply on the scripted path too; only a route lowers the budget.
-    const routed = !fixtureOnly && actorGateway(this.modelBindings()) !== undefined;
-    const configuration = actorModelConfiguration(this.environment.WORLD_MODEL_CONFIG);
+    const routed = pilot || (!fixtureOnly && actorGateway(this.modelBindings()) !== undefined);
+    const configuration = pilot
+      ? RUBRIC_PILOT_MODEL
+      : actorModelConfiguration(this.environment.WORLD_MODEL_CONFIG);
     const context = actorContextSettings(configuration, routed);
     const stores = composeConversations(
       this.environment,
@@ -4003,7 +4034,12 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     );
   }
 
-  private fibers(scope: RuntimeScope, actorId: string, fixtureOnly = false): TurnFibers {
+  private fibers(
+    scope: RuntimeScope,
+    actorId: string,
+    fixtureOnly = false,
+    activation = false,
+  ): TurnFibers {
     const create = (host: TurnFiberHost) =>
       new TurnFibers(host, this.#fibers ?? this.#fixtureFibers);
     const durable: TurnFiberHost["durable"] = (fiber, participant, run) =>
@@ -4032,7 +4068,9 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
       });
       return this.#fixtureFibers;
     }
-    this.#fibers ??= create({
+    if (this.#fibers)
+      return activation && this.#activationFibers ? this.#activationFibers : this.#fibers;
+    const host: TurnFiberHost = {
       holder: this.instanceId,
       actorId,
       stores: this.stores(),
@@ -4154,8 +4192,25 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
         return autonomous;
       },
       durable,
+    };
+    const key = actorId === this.#pilotActorId ? this.pilotKey() : undefined;
+    if (!key) return (this.#fibers = create(host));
+
+    // A wake shares the actor's lanes but never inherits the member Talk credential.
+    const gateway = rubricPilotGateway(key, this.environment.RUNTIME_SIGNING_SECRET);
+    const deps = this.actorModelDeps(gateway);
+    if (!deps) throw new Error("pilot responder unavailable");
+    this.#fibers = create({
+      ...host,
+      stores: this.stores(false, true),
+      prepare: actorPreparedResponder({ ...deps, configuration: RUBRIC_PILOT_MODEL }),
+      reservePilotCall: (participant, fiber, ceiling) =>
+        withActorCapabilityClient(this.environment, (client) =>
+          reservePilotModelCall(client, participant, fiber, ceiling),
+        ),
     });
-    return this.#fibers;
+    this.#activationFibers = create(host);
+    return activation ? this.#activationFibers : this.#fibers;
   }
 }
 

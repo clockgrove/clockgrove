@@ -297,6 +297,17 @@ Talk allows one command per turn (`callsPerTurn` 1) from the birth pack's
 ([capabilities](../protocols/capabilities.md#grants-budgets-and-revocation)).
 `clockgrove.fixture-hall@1.3.0` proposes nothing. `1.4.0` may propose `resource.offer`.
 
+Fixture staging binds `RUBRIC_PILOT_GATEWAY_KEY` separately from the Worker-wide
+model keys. Only a live member Talk turn with the actor named by the installed
+command policy uses this key. The actor uses the production `actor.pilot` route
+through Vercel AI Gateway alone. Wakes, preview branches and other actors never
+receive this route. The pilot uses two previous exchanges and a 512-token context
+budget to leave room for scene and schema. Under rubric #19, PostgreSQL reserves
+the full measured ceiling before each call, up to $0.05 per turn and $5 across
+the world. A reservation survives crashes and cheaper replies. Insufficient room
+returns `cost_budget_exhausted` without sending the request. Run evidence records
+actual usage separately.
+
 ### World graph traversal
 
 `POST /v1/runtime/graph/traverse` walks a world's graph under the inspector's grant, rate
