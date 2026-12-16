@@ -2,6 +2,7 @@ import type { McpNetworkPort, McpOAuthClient } from "@clockgrove/application";
 import type { McpSecretPostgreSqlClient } from "@clockgrove/persistence";
 import { isHostedMcpNetwork } from "./hosted-mcp.js";
 import {
+  type McpAnonymousInstallations,
   type McpRuntimeConfiguration,
   McpRuntimeOperator,
   openPostgreSqlMcpProvider,
@@ -23,6 +24,7 @@ export interface McpCompositionConfiguration {
   readonly oauthClient: (url: string) => McpOAuthClient;
   readonly maxInstallations: number;
   readonly changed: McpRuntimeConfiguration["changed"];
+  readonly anonymousInstallations?: McpAnonymousInstallations;
 }
 
 export function composeMcpOperator(configuration: McpCompositionConfiguration): McpRuntimeOperator {
@@ -50,5 +52,8 @@ export function composeMcpOperator(configuration: McpCompositionConfiguration): 
     oauthClient: configuration.oauthClient,
     maxInstallations: configuration.maxInstallations,
     changed: configuration.changed,
+    ...(configuration.anonymousInstallations
+      ? { anonymousInstallations: configuration.anonymousInstallations }
+      : {}),
   });
 }

@@ -51,6 +51,17 @@ export interface McpRuntimeConfiguration {
     authorization: RuntimeAuthorizationContext,
     scope: McpInstallationScope,
   ) => Promise<void>;
+  /**
+   * The owner's durable storage for anonymous installations. A hosted owner is a Durable Object
+   * that Cloudflare evicts after a few idle seconds, losing memory. Absent: they last as long as
+   * this operator.
+   */
+  readonly anonymousInstallations?: McpAnonymousInstallations;
+}
+
+export interface McpAnonymousInstallations {
+  read(): Promise<readonly string[] | undefined>;
+  replace(keys: readonly string[]): Promise<void>;
 }
 
 export interface McpRuntimePort {
@@ -95,6 +106,7 @@ function text(value: unknown): string {
 /**
  * Local trusted owner, retained across requests and OAuth callbacks. Restart loses handles and
  * requires reconnect: the PostgreSQL provider fences old credentials when its successor opens.
+ * Anonymous installations hold no secret, so the owner's storage carries them across a restart.
  * No secret or opaque credential reference is returned to the browser.
  */
 export class McpRuntimeOperator implements McpRuntimePort {
@@ -108,6 +120,7 @@ export class McpRuntimeOperator implements McpRuntimePort {
     }
   >();
   private readonly anonymous = new Set<string>();
+  private restored: Promise<void> | undefined;
   private tail: Promise<void> = Promise.resolve();
   private closed = false;
 
@@ -153,6 +166,34 @@ export class McpRuntimeOperator implements McpRuntimePort {
     if (unavailable) throw new Error("MCP shutdown unavailable");
   }
 
+  /** Loads the anonymous installations an evicted predecessor recorded; retried after a failure. */
+  private restore(): Promise<void> {
+    this.restored ??= (async () => {
+      for (const key of (await this.configuration.anonymousInstallations?.read()) ?? [])
+        this.anonymous.add(key);
+    })().catch((error: unknown) => {
+      this.restored = undefined;
+      throw error;
+    });
+    return this.restored;
+  }
+
+  /** Every space's and principal's key for one installation: any member with authority revokes. */
+  private forgetAnonymous(revoked: string): boolean {
+    const target = JSON.parse(revoked) as string[];
+    let forgotten = false;
+    for (const key of this.anonymous) {
+      const identity = JSON.parse(key) as string[];
+      if ([0, 1, 2, 5].every((field) => identity[field] === target[field]))
+        forgotten = this.anonymous.delete(key) || forgotten;
+    }
+    return forgotten;
+  }
+
+  private async recordAnonymous(): Promise<void> {
+    await this.configuration.anonymousInstallations?.replace([...this.anonymous]);
+  }
+
   private async executeCall(
     scope: {
       tenantId: string;
@@ -164,6 +205,11 @@ export class McpRuntimeOperator implements McpRuntimePort {
     request: AdmittedMcpExecution,
   ): Promise<McpReadEvidence> {
     if (this.closed) throw new McpReadFailure("credential_unavailable", "not_sent");
+    try {
+      await this.restore();
+    } catch {
+      throw new McpReadFailure("credential_unavailable", "not_sent");
+    }
     for (const [key, owner] of this.owned) {
       if (
         owner.authorization.tenantId === scope.tenantId &&
@@ -242,6 +288,7 @@ export class McpRuntimeOperator implements McpRuntimePort {
     context: TrustedExecutionContext,
   ): Promise<unknown> {
     if (this.closed) throw new McpRefusal("installation_unavailable");
+    await this.restore();
     const authorization: RuntimeAuthorizationContext = {
       tenantId: context.tenantId,
       principalId: context.principalId,
@@ -313,7 +360,11 @@ export class McpRuntimeOperator implements McpRuntimePort {
           issuedAt,
         );
         await this.configuration.changed(authorization, scope);
+        // Revocation skips the lifecycle queue; one that finished meanwhile must not be recorded.
+        const installed = await governance.read(authorization, scope, installationId);
+        if (installed?.status !== "active") throw new McpRefusal("installation_unavailable");
         this.anonymous.add(key);
+        await this.recordAnonymous();
         return { ok: true };
       }
       if (action === "connect-static" || action === "oauth-begin") {
@@ -454,10 +505,13 @@ export class McpRuntimeOperator implements McpRuntimePort {
           await existing?.close();
           this.handles.delete(key);
           this.owned.delete(key);
-          this.anonymous.delete(key);
         }
-        // Failed refresh also disables reviews. Notify even when an operation's outcome is uncertain.
-        await this.configuration.changed(authorization, scope);
+        try {
+          if (action === "revoke" && this.forgetAnonymous(key)) await this.recordAnonymous();
+        } finally {
+          // Failed refresh also disables reviews. Notify even when an outcome is uncertain.
+          await this.configuration.changed(authorization, scope);
+        }
       }
     });
   }

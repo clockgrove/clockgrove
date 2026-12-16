@@ -26,7 +26,11 @@ import {
   withDisposableDatabase,
   // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 } from "../../../scripts/database/lib.mjs";
-import { McpRuntimeOperator, openPostgreSqlMcpProvider } from "../src/mcp.js";
+import {
+  type McpRuntimeConfiguration,
+  McpRuntimeOperator,
+  openPostgreSqlMcpProvider,
+} from "../src/mcp.js";
 import { composeResearch } from "../src/research.js";
 import { testPlayerCaller } from "./trusted-context.js";
 import { connect, type DatabaseFixture } from "./world-fixture.js";
@@ -54,7 +58,7 @@ it("governs encrypted queued research against malicious HTTP fixtures and reconc
     if (rpc.method === "tools/call") {
       calls.push(q);
       expect(req.headers.authorization).toBe(
-        q === "anonymous-other-space" ? undefined : `Bearer ${canary}`,
+        q.startsWith("anonymous-") ? undefined : `Bearer ${canary}`,
       );
       if (q === "slow" || q === "racing") await slowGate;
       if (q === "redirect") {
@@ -184,10 +188,18 @@ it("governs encrypted queued research against malicious HTTP fixtures and reconc
       await sql(
         `UPDATE clockgrove.world_memberships SET roles=ARRAY['owner'],grants=ARRAY['runtime:mcp-install','runtime:world-observe'],privacy_ceiling='${JSON.stringify(participant.privacyCeiling)}' WHERE tenant_id='tenant-a'`,
       );
-      const operator = new McpRuntimeOperator({
+      // The owner's durable storage, which outlives an evicted operator.
+      let remembered: readonly string[] | undefined;
+      const configuration: McpRuntimeConfiguration = {
         withClient: withAdmin,
         network,
         maxInstallations: 2,
+        anonymousInstallations: {
+          read: async () => remembered,
+          replace: async (keys) => {
+            remembered = keys;
+          },
+        },
         changed: async () => {},
         oauthClient: () => {
           throw new Error("not used");
@@ -202,7 +214,8 @@ it("governs encrypted queued research against malicious HTTP fixtures and reconc
             network,
           );
         },
-      });
+      };
+      const operator = new McpRuntimeOperator(configuration);
       const trusted = constructTrustedExecutionContext({
         version: 1,
         ...scope,
@@ -858,6 +871,30 @@ it("governs encrypted queued research against malicious HTTP fixtures and reconc
           "SELECT grants::text FROM clockgrove.world_memberships WHERE tenant_id='tenant-a'",
         ),
       ).not.toContain("admin");
+      // An evicted owner's successor still reaches the anonymous installation; the owned one needs
+      // its secret-provider session, which only a reconnect reopens.
+      const successor = new McpRuntimeOperator(configuration);
+      const restarted = (installationId: string) =>
+        successor.executeRead(
+          { ...scope, installationId },
+          {
+            admittedReadOnly: true,
+            endpoint: "https://fixture.example/mcp",
+            toolName: "lookup",
+            arguments: { q: `${installationId}-restarted` },
+          },
+        );
+      await expect(restarted("anonymous")).resolves.toBeDefined();
+      await expect(restarted("fixture")).rejects.toMatchObject({ code: "credential_unavailable" });
+      expect(calls.filter((call) => call.endsWith("-restarted"))).toEqual(["anonymous-restarted"]);
+      // A revoked installation leaves the owner's storage, so no later successor restores it.
+      await successor.execute(
+        "revoke",
+        { installationId: "anonymous", commandId: "anonymous-revoke" },
+        trusted,
+      );
+      expect(remembered).toEqual([]);
+      await successor.close();
       await operator.close();
     });
   } finally {
