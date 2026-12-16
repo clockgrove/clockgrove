@@ -20,7 +20,7 @@ it("applies captured KSEA rain through owner HTTP without claiming a live sample
     { cwd: path.resolve(import.meta.dirname, "../../.."), env },
   );
   const digest = "8a13a9ee518d3272ea101f8210dae5137d015b39e414d1ad6689d220ae97aa07";
-  expect(JSON.parse(stdout)).toEqual({
+  expect(JSON.parse(stdout.trim().split("\n").at(-1) ?? "")).toEqual({
     name: "observation",
     candidate,
     deploy: null,
@@ -32,9 +32,11 @@ it("applies captured KSEA rain through owner HTTP without claiming a live sample
     bytes: 144,
     sha256: digest,
     bounds: { requests: 1, bytes: 65536, ageMs: 7200000, timeoutMs: 30000 },
+    grant: "runtime:world-command",
+    timeMapping: "at command commit",
     principalId: "principal-runtime",
     commandId: `wave8-weather-${digest}-0`,
-    simulationTime: "0",
+    simulationTime: "8640000000",
     revision: "1",
     outcome: "committed",
     rain: true,

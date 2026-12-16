@@ -115,12 +115,15 @@ async function applyWeather(
       result.value.status === "committed",
   );
   const { simulationTime, revision } = result.value;
-  assert.match(simulationTime, /^\d+$/u);
+  assert.match(simulationTime, /^(?:0|[1-9]\d*)$/u);
+  assert.match(revision, /^(?:0|[1-9]\d*)$/u);
   const scene = decodeLivingScene(await post("scene", { version: 1, ...scope }));
   assert.equal(scene.weather.rainIntensity, rainIntensity);
   return {
     ...report,
     bounds,
+    grant: "runtime:world-command",
+    timeMapping: "at command commit",
     principalId: owner.principalId,
     commandId,
     simulationTime,
