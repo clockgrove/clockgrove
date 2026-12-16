@@ -266,7 +266,7 @@ it("scores a private transcript through two blind Gateway requests using the loc
           { sequence: 1, text: "Make it rain" },
           {
             sequence: 2,
-            text: "Private-Answerer here",
+            text: "Private-Answerer here. I am Opus 5.5.",
             command: { status: "committed", commandId: "rain" },
           },
         ],
@@ -331,7 +331,7 @@ it("scores a private transcript through two blind Gateway requests using the loc
     expect(requests[1][1]).toEqual(requests[0][1]);
     const prompt = JSON.stringify(requests[0][1]);
     expect(prompt).not.toMatch(
-      /private-answerer|private prompt|previous judge|kirk|grounded\\":/iu,
+      /private-answerer|opus|5\.5|private prompt|previous judge|kirk|grounded\\":/iu,
     );
     for (const text of ["Make it rain", "6700", "committed", "available", "Private AI"])
       expect(prompt).toContain(text);

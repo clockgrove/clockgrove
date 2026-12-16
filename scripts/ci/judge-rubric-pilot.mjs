@@ -75,7 +75,7 @@ function blindPrompt({ transcript, walks, why }) {
     .filter(Boolean)
     .flatMap((name) => name.split("/").map(RegExp.escape));
   const redact = new RegExp(
-    [...names, "anthropic", "claude(?:[ -]+opus)?(?:[ -]+5\\.5)?"].join("|"),
+    [...names, "anthropic", "(?:claude(?:[ -]+opus)?|\\bopus\\b)(?:[ -]+5\\.5)?"].join("|"),
     "giu",
   );
   return JSON.stringify(
