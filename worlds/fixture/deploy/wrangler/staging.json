@@ -8,6 +8,7 @@
   "placement": {
     "region": "aws:us-west-2"
   },
+  "limits": { "cpu_ms": 300000 },
   "workers_dev": false,
   "preview_urls": false,
   "durable_objects": {
