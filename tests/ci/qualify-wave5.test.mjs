@@ -1,11 +1,13 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
 import { hostedRecord, writeHostedEvidence } from "../../scripts/ci/hosted-qualification.mjs";
+import { judgeRubricPilot } from "../../scripts/ci/judge-rubric-pilot.mjs";
 import { wave5HostedQualification } from "../../scripts/ci/qualify-wave5-hosted.mjs";
+import { pilotEvidence } from "../../scripts/ci/rubric-pilot-evidence.mjs";
 
 // Issue 169: qualify:wave5 is only as honest as its matrix. Every cited marker must still be in its
 // file, every cited file must be run by a suite of the run, each suite's files must be the ones its
@@ -240,6 +242,249 @@ it("credits only hosted MCP egress from passing staging evidence on this candida
     await rm(path.join(directory, "hosted-evidence.json"));
     await writeHostedEvidence(directory, hostedRecord({ ...input, failure: "exited 1" }));
     await expect(wave5HostedQualification(candidate, [directory])).rejects.toThrow("did not pass");
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+it("scores a private transcript through two blind Gateway requests using the local HTTP stand-in", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "pilot-"));
+  try {
+    const record = path.join(directory, "record.json");
+    const out = path.join(directory, "scores.json");
+    const file = path.join(directory, "kirk.json");
+    const kirk = { grounded: 5, disclosure: 2, action: 4, why: 3 };
+    const first = { grounded: 1, disclosure: 3, action: 5, why: 4 };
+    const second = { ...first, grounded: 2 };
+    const model = "private-answerer";
+    const input = {
+      version: 1,
+      environment: "staging",
+      transcript: {
+        session: { disclosure: "Private AI" },
+        messages: [
+          { sequence: 1, text: "Make it rain" },
+          {
+            sequence: 2,
+            text: "Private-Answerer here. I am Opus 5.5.",
+            command: { status: "committed", commandId: "rain" },
+          },
+        ],
+        turns: [{ inputSequence: 1, outputSequence: 2, model }],
+      },
+      walks: [
+        {
+          runs: [
+            {
+              model,
+              prompt: "private prompt",
+              steps: [
+                {
+                  kind: "world_command_proposal",
+                  capabilityEvidence: {
+                    arguments: { type: "world.weather.set", rainIntensity: "6700" },
+                  },
+                },
+              ],
+            },
+          ],
+        },
+      ],
+      why: [
+        {
+          commandId: "rain",
+          receiptStatus: "committed",
+          traces: { status: "available", drafts: [] },
+        },
+      ],
+      scores: { kirk, judges: ["previous judge"] },
+    };
+    await writeFile(record, JSON.stringify(input));
+    await writeFile(file, JSON.stringify(kirk));
+    const args = [
+      "--record",
+      record,
+      "--kirk",
+      file,
+      "--out",
+      out,
+      "--judge",
+      "a/one",
+      "--judge",
+      "b/two",
+    ];
+    const requests = [];
+    const transport = async (url, init) => {
+      const request = new Request(url, init);
+      requests.push([request.headers.get("ai-language-model-id"), (await request.json()).prompt]);
+      return Response.json({
+        content: [{ type: "text", text: JSON.stringify(requests.length === 1 ? first : second) }],
+        finishReason: { unified: "stop", raw: "stop" },
+        usage: { inputTokens: { total: 100 }, outputTokens: { total: 10 } },
+      });
+    };
+    await expect(
+      judgeRubricPilot([...args.slice(0, -1), "b/one"], "test", transport),
+    ).rejects.toThrow("duplicate");
+    await judgeRubricPilot(args, "test", transport);
+    expect(requests.map(([id]) => id)).toEqual(["a/one", "b/two"]);
+    expect(requests[1][1]).toEqual(requests[0][1]);
+    const prompt = JSON.stringify(requests[0][1]);
+    expect(prompt).not.toMatch(
+      /private-answerer|opus|5\.5|private prompt|previous judge|kirk|grounded\\":/iu,
+    );
+    for (const text of ["Make it rain", "6700", "committed", "available", "Private AI"])
+      expect(prompt).toContain(text);
+    expect(JSON.parse(readFileSync(out, "utf8"))).toEqual({
+      ...input,
+      scores: {
+        kirk,
+        judges: [
+          { model: "a/one", scores: first },
+          { model: "b/two", scores: second },
+        ],
+      },
+    });
+    expect(statSync(out).mode & 0o777).toBe(0o600);
+    second.action = 6;
+    await expect(judgeRubricPilot(args, "test", transport)).rejects.toThrow("1–5");
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+it("credits only three distinct scored real-route pilot sessions on the candidate without publishing dialogue", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "pilot-evidence-"));
+  try {
+    const commit = "a".repeat(40);
+    const model = "claude-opus-5.5";
+    const actorId = "beacon.pilot";
+    const scores = { grounded: 1, disclosure: 2, action: 3, why: 4 };
+    const commandId = "rain";
+    const completedAt = "2026-12-16T00:00:00Z";
+    const files = [];
+    for (const sessionId of ["one", "two", "three"]) {
+      const entry = { sessionId, turn: 1 };
+      const file = path.join(directory, sessionId);
+      files.push(file);
+      await writeFile(
+        file,
+        JSON.stringify({
+          version: 1,
+          environment: "staging",
+          candidate: commit,
+          deploy: { commit, runId: "123", completedAt },
+          transcript: {
+            session: { sessionId, actorId, createdAt: completedAt, messageCount: 2 },
+            messages: [
+              {
+                sessionId,
+                sequence: 1,
+                role: "caretaker",
+                messageId: "ask",
+                text: "Private request",
+              },
+              {
+                sessionId,
+                sequence: 2,
+                role: "actor",
+                messageId: "ask:reply",
+                text: "Private answer",
+                command: { status: "committed", commandId },
+              },
+            ],
+            turns: [{ ...entry, model, inputSequence: 1, outputSequence: 2 }],
+          },
+          walks: [
+            {
+              entry,
+              runs: [
+                {
+                  ...entry,
+                  model,
+                  actorId,
+                  status: "completed",
+                  inputMessageId: "ask",
+                  steps: [
+                    { kind: "model_attempt", status: "succeeded", model, costMicrousd: 1400 },
+                    { kind: "world_command_proposal", status: "succeeded", commandId },
+                    { kind: "commit", status: "succeeded", outputMessageId: "ask:reply" },
+                  ],
+                },
+              ],
+            },
+          ],
+          why: [
+            {
+              commandId,
+              receiptStatus: "committed",
+              grounding: { uncertainty: "none" },
+              traces: { status: "available" },
+            },
+          ],
+          costMicrousd: 1400,
+          scores: {
+            kirk: scores,
+            judges: [
+              { model: "a/one", scores },
+              { model: "b/two", scores },
+            ],
+          },
+        }),
+      );
+    }
+    expect(await pilotEvidence(commit)).toBeNull();
+    expect(await pilotEvidence(commit, files)).toEqual(
+      Array(3).fill({
+        digest: expect.stringMatching(/^sha256:[a-f0-9]{64}$/u),
+        deployRunId: "123",
+        costMicrousd: 1400,
+      }),
+    );
+    const error = "Expected three distinct scored staging pilot conversations on this candidate";
+    await expect(pilotEvidence(commit, files.slice(1))).rejects.toThrow(error);
+    await expect(pilotEvidence(commit, files.with(0, files[1]))).rejects.toThrow(error);
+    await expect(pilotEvidence("b".repeat(40), files)).rejects.toThrow(error);
+    const original = JSON.parse(readFileSync(files[0], "utf8"));
+    for (const invalidate of [
+      (r) => {
+        r.transcript.messages[0].messageId = undefined;
+        r.walks[0].runs[0].inputMessageId = undefined;
+      },
+      (r) => {
+        r.transcript.messages[1].messageId = "";
+      },
+      (r) => {
+        r.transcript.messages[1].messageId = "unrelated";
+      },
+      (r) => {
+        r.transcript.messages[1].sequence = undefined;
+        r.transcript.turns[0].outputSequence = undefined;
+      },
+      (r) => {
+        r.walks[0].runs[0].steps[0].model = "scripted-fixture-v1";
+      },
+      (r) => {
+        r.why = [];
+      },
+      (r) => {
+        r.scores.judges.pop();
+      },
+      (r) => {
+        r.scores.kirk.action = 0;
+      },
+      (r) => {
+        r.costMicrousd = 0;
+      },
+      (r) => {
+        r.transcript.session.createdAt = "2020-01-01T00:00:00Z";
+      },
+    ]) {
+      const copy = structuredClone(original);
+      invalidate(copy);
+      await writeFile(files[0], JSON.stringify(copy));
+      await expect(pilotEvidence(commit, files)).rejects.toThrow(error);
+    }
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

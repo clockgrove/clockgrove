@@ -1,3 +1,6 @@
+import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { decodeCanonicalNode } from "@clockgrove/application";
 import {
   decodeConversationSession,
@@ -6,6 +9,10 @@ import {
   decodeTalkReceipt,
 } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
+// @ts-expect-error -- repository-local evidence helper has no declarations.
+import { recordPilot } from "../../../scripts/ci/record-rubric-pilot.mjs";
+// @ts-expect-error -- repository-local evidence helper has no declarations.
+import { checkConversation } from "../../../scripts/ci/rubric-pilot-evidence.mjs";
 import { runNativeWorldOwnerJourney } from "./world-owner/native-harness.js";
 
 it("routes only pilot Talk, journals rain, refuses an ungranted command and stops before overspend", async () => {
@@ -148,6 +155,40 @@ it("routes only pilot Talk, journals rain, refuses an ungranted command and stop
       expect(refusal.runs).toMatchObject([{ outcomeCode: "cost_budget_exhausted" }]);
       expect(exhausted.command).toBeUndefined();
       expect(requests).toEqual([endpoint, endpoint]);
+
+      const directory = await mkdtemp(path.join(tmpdir(), "pilot-"));
+      try {
+        const out = path.join(directory, "conversation.json");
+        const deploy = {
+          commit: "a".repeat(40),
+          runId: "123",
+          completedAt: "2020-01-01T00:00:00Z",
+        };
+        await recordPilot({ post, sessionId: pilot, deploy, out });
+        expect((await stat(out)).mode & 0o777).toBe(0o600);
+        const record = JSON.parse(await readFile(out, "utf8"));
+        expect(checkConversation(record)).toBe(pilot);
+        expect(record).toMatchObject({
+          candidate: deploy.commit,
+          deploy,
+          transcript: {
+            session: { sessionId: pilot },
+            messages: [
+              { text },
+              { command: { status: "committed", commandId } },
+              { text: "Move some water into the larder." },
+              { command: { status: "refused", code: "not_granted" } },
+              { text: "Set rain intensity to 1000." },
+              { text: exhausted.reply.text },
+            ],
+          },
+          walks: [walk, { entry: { sessionId: pilot, turn: 2 } }, refusal],
+          why: [{ commandId, receiptStatus: "committed" }],
+          costMicrousd: 2800,
+        });
+      } finally {
+        await rm(directory, { recursive: true, force: true });
+      }
     },
     { pilotTransport },
   );
