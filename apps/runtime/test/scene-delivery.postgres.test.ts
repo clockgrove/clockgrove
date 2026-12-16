@@ -26,7 +26,17 @@ import {
 } from "./world-owner/native-harness.js";
 
 /** One ordered inbox observes control notices and RW-0401 envelopes on the real socket. */
-function inbox(socket: NativeSocket) {
+function inbox(socket: NativeSocket, committedEvents: ReadonlySet<string>) {
+  const automaticCue = (wire: string) => {
+    const frame = JSON.parse(wire);
+    if (frame.lane !== "transient") return false;
+    const message = decodeObserverSceneMessage(frame);
+    return (
+      message.type === "cue" &&
+      message.payload.sourceEventId !== undefined &&
+      committedEvents.has(message.payload.sourceEventId)
+    );
+  };
   const frames: string[] = [];
   let pending: ((wire: string) => void) | undefined;
   socket.addEventListener("message", ({ data }) => {
@@ -38,18 +48,26 @@ function inbox(socket: NativeSocket) {
       resolve(data);
     }
   });
-  const next = () => {
+  const read = () => {
     const wire = frames.shift();
     if (wire !== undefined) return Promise.resolve(wire);
     return new Promise<string>((resolve) => {
       pending = resolve;
     });
   };
+  // Socket delivery can precede the successful submit response that identifies the events.
+  const next = async () => {
+    let wire = await read();
+    while (automaticCue(wire)) wire = await read();
+    return wire;
+  };
   const recovery = async (reason: SceneRecoveryReason) => {
     expect(await next()).toBe(JSON.stringify({ protocolVersion: 1, type: "recovery", reason }));
   };
   return {
-    frames,
+    get frames() {
+      return frames.filter((wire) => !automaticCue(wire));
+    },
     next,
     recovery,
     closed: () =>
@@ -285,18 +303,23 @@ describe("native recoverable bounded scene delivery", () => {
           BigInt(await owner.sql("SELECT revision::text FROM clockgrove.partition_states"));
         const time = async () =>
           BigInt(await owner.sql("SELECT simulation_time::text FROM clockgrove.partition_states"));
+        const committedEvents = new Set<string>();
         const commit = async (id: string) => {
           expect(
             (await owner.submit(advanceCommand(owner.world, id, (await time()) + 120_000n, null)))
               .status,
           ).toBe(200);
+          const ids = await owner.sql(
+            `SELECT event_id FROM clockgrove.events WHERE command_id='${id}' AND privacy_class='public_scene'`,
+          );
+          for (const eventId of ids.split("\n")) committedEvents.add(eventId);
         };
-        const connect = async () => {
+        const connect = async (events = committedEvents) => {
           const upgraded = await owner.upgrade(route, await carrier());
           expect(upgraded.status).toBe(101);
           const socket = upgraded.webSocket;
           if (socket === null) throw new Error("native scene socket missing");
-          const received = inbox(socket);
+          const received = inbox(socket, events);
           socket.accept();
           return { socket, received };
         };
@@ -309,7 +332,7 @@ describe("native recoverable bounded scene delivery", () => {
           "UPDATE clockgrove.world_memberships SET grants=ARRAY['runtime:world-observe','runtime:world-command']",
         );
         let first = await connect();
-        const other = await connect();
+        const other = await connect(new Set());
         const expectedAudience = createHash("sha256")
           .update(
             canonicalBytes({
@@ -593,7 +616,7 @@ describe("native recoverable bounded scene delivery", () => {
         ).toEqual({ status: 200, body: { emitted: true } });
         expect(first.received.frames).toEqual([]);
 
-        const narrowed = await connect();
+        const narrowed = await connect(new Set());
         await owner.sql(
           'UPDATE clockgrove.world_memberships SET privacy_ceiling=\'{"version":1,"allowedCategories":["operator_evidence"]}\'',
         );
@@ -608,7 +631,7 @@ describe("native recoverable bounded scene delivery", () => {
 
         // Both an obsolete completion and its error lose ownership before a new resume.
         for (const fail of [false, true]) {
-          const fenced = await connect();
+          const fenced = await connect(new Set());
           let closed = false;
           fenced.socket.addEventListener("close", () => {
             closed = true;
@@ -646,7 +669,7 @@ describe("native recoverable bounded scene delivery", () => {
         const redeployHead = await revision();
         const redeployTime = await time();
         await owner.replace();
-        first = await connect();
+        first = await connect(new Set());
         expect(await owner.request(`/scene/restore?${query}`, savedAttachment)).toEqual({
           status: 200,
           body: savedAttachment,
@@ -920,7 +943,7 @@ describe("native recoverable bounded scene delivery", () => {
           expect(upgraded.status).toBe(101);
           const socket = upgraded.webSocket;
           if (socket === null) throw new Error("native scene socket missing");
-          const received = inbox(socket);
+          const received = inbox(socket, committedEvents);
           socket.accept();
           resume(socket, null);
           return { socket, received };
