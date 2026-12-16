@@ -1442,7 +1442,13 @@ export class SpaceDO extends OwnerAdapter {
   /** Each hint only schedules its work; one failing never skips the other. */
   private committed(input?: WorldCommandInput): JournalPostCommitNotifier {
     return {
-      notify: async (result, eventlessContinuation, timelineKind, newlyCommitted) => {
+      notify: async (
+        result,
+        eventlessContinuation,
+        timelineKind,
+        newlyCommitted,
+        startingEntities,
+      ) => {
         const waitUntil = (work: Promise<unknown>) => this.state.waitUntil(work);
         await Promise.allSettled([
           worldReactionNotifier(this.environment, waitUntil).notify(result),
@@ -1456,7 +1462,13 @@ export class SpaceDO extends OwnerAdapter {
               ]),
         ]);
         if (newlyCommitted && result.outcome !== "rejected" && this.state.getWebSockets?.().length)
-          collectSceneCues(this.pendingCues, SCENE_SOCKET_BOUNDS.perSpace, result.events, input);
+          collectSceneCues(
+            this.pendingCues,
+            SCENE_SOCKET_BOUNDS.perSpace,
+            result.events,
+            input,
+            startingEntities,
+          );
       },
     };
   }

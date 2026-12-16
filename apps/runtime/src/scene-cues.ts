@@ -7,7 +7,7 @@ import type {
   SceneTransientCue,
 } from "@clockgrove/contracts";
 import { decodeOpaqueId } from "@clockgrove/contracts";
-import { type MovementRecord, positionAt } from "@clockgrove/domain";
+import { type MovementRecord, positionAt, type WorldState } from "@clockgrove/domain";
 import type { WorldSemanticEvent } from "@clockgrove/kernel";
 import { now } from "./clock.js";
 import type { WorldCommandInput } from "./world-commands.js";
@@ -31,14 +31,24 @@ function movementKind(type: string): SceneCueKind | undefined {
   }
 }
 
+function subjectOf({ payload }: WorldSemanticEvent): ObjectId | undefined {
+  // A portal crossing names both the mover and the portal. The mover owns the step.
+  if ("objectId" in payload) return decodeOpaqueId(payload.objectId, "ObjectId");
+  if ("portalId" in payload) return payload.portalId;
+  if ("object" in payload) return payload.object.objectId;
+  return undefined;
+}
+
 export function collectSceneCues(
   pending: SceneCueHint[],
   limit: number,
   events: JournalExecuteResult["events"],
   input?: WorldCommandInput,
+  startingEntities: WorldState["entities"] = [],
 ): void {
   const expiresAt = new Date(now() + 2_000).toISOString();
   const paths = new Map<string, MovementRecord>();
+  let indexed = false;
   let effect = input?.effect;
   for (const event of events) {
     if (pending.length >= limit) break;
@@ -65,12 +75,19 @@ export function collectSceneCues(
     }
     const envelope = event.payload;
     if (!envelope || typeof envelope !== "object" || !("kernelEvent" in envelope)) continue;
-    const { payload } = decodeCanonicalNode(envelope.kernelEvent) as WorldSemanticEvent;
-    if (!("objectId" in payload)) continue;
-    const objectId = decodeOpaqueId(payload.objectId, "ObjectId");
+    const semantic = decodeCanonicalNode(envelope.kernelEvent) as WorldSemanticEvent;
+    const objectId = subjectOf(semantic);
+    if (!objectId) continue;
+    const { payload } = semantic;
     let pose: LivingPose | undefined;
     // A single commit can cross several regions and arrive before the next projection.
     if (automatic) {
+      if (!indexed) {
+        for (const { movement } of startingEntities) {
+          if (movement?.status === "active") paths.set(movement.movementId, movement);
+        }
+        indexed = true;
+      }
       const movement =
         "movement" in payload
           ? payload.movement
