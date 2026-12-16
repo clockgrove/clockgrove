@@ -63,9 +63,10 @@ const browser = await browserStart;
 try {
   for (const outcome of ["win", "lose"]) {
     const context = await browser.newContext();
+    // Every page waits at most 15 s, so a stuck step fails inside the test's 30 s and names its locator.
+    context.setDefaultTimeout(15_000);
     try {
       const page = await context.newPage();
-      page.setDefaultTimeout(30_000);
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
       await page.goto(`http://127.0.0.1:${server.address().port}/`);
@@ -172,6 +173,7 @@ try {
   }
   dist = sideOnWeb;
   const context = await browser.newContext();
+  context.setDefaultTimeout(15_000);
   try {
     const page = await context.newPage();
     await page.goto(`http://127.0.0.1:${server.address().port}/`);
