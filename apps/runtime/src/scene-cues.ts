@@ -1,0 +1,112 @@
+import { decodeCanonicalNode, type JournalExecuteResult } from "@clockgrove/application";
+import type {
+  LivingPose,
+  ObjectId,
+  SceneCueKind,
+  SceneProjection,
+  SceneTransientCue,
+} from "@clockgrove/contracts";
+import { type MovementRecord, positionAt } from "@clockgrove/domain";
+import type { WorldSemanticEvent } from "@clockgrove/kernel";
+import { now } from "./clock.js";
+import type { WorldCommandInput } from "./world-commands.js";
+
+export type SceneCueHint = Omit<SceneTransientCue, "objectId"> & {
+  readonly objectId?: ObjectId;
+};
+
+function movementKind(type: string): SceneCueKind | undefined {
+  switch (type) {
+    case "movement.started":
+    case "movement.replanned":
+    case "movement.portal-crossed":
+    case "movement.region-entered":
+    case "movement.region-exited":
+      return "footstep";
+    case "movement.completed":
+      return "animation_transition";
+    default:
+      return undefined;
+  }
+}
+
+export function collectSceneCues(
+  pending: SceneCueHint[],
+  limit: number,
+  events: JournalExecuteResult["events"],
+  input?: WorldCommandInput,
+): void {
+  const expiresAt = new Date(now() + 2_000).toISOString();
+  const paths = new Map<string, MovementRecord>();
+  let effect = input?.effect;
+  for (const event of events) {
+    if (pending.length >= limit) break;
+    if (event.privacyClass !== "public_scene") continue;
+    const declared = event.commandId === input?.command.commandId ? effect : undefined;
+    const weather = event.type === "weather.changed" || event.type === "weather.transitioned";
+    const automatic = weather ? "particle" : movementKind(event.type);
+    if (!automatic && !declared) continue;
+    const add = (kind: SceneCueKind, objectId?: ObjectId, pose?: LivingPose) => {
+      if (pending.length >= limit) return;
+      pending.push({
+        kind,
+        ...(objectId === undefined ? {} : { objectId }),
+        ...(pose === undefined ? {} : { pose }),
+        sourceEventId: event.eventId,
+        reference: event.type,
+        dedupeKey: `${event.eventId}:${kind}`,
+        expiresAt,
+      });
+    };
+    if (weather) {
+      add("particle");
+      continue;
+    }
+    const envelope = event.payload;
+    if (!envelope || typeof envelope !== "object" || !("kernelEvent" in envelope)) continue;
+    const { payload } = decodeCanonicalNode(envelope.kernelEvent) as WorldSemanticEvent;
+    if (!("objectId" in payload)) continue;
+    const { objectId } = payload;
+    let pose: LivingPose | undefined;
+    // A single commit can cross several regions and arrive before the next projection.
+    if (automatic) {
+      const movement =
+        "movement" in payload
+          ? payload.movement
+          : "movementId" in payload
+            ? paths.get(payload.movementId)
+            : undefined;
+      if (movement) {
+        paths.set(movement.movementId, movement);
+        pose = {
+          frameId: movement.frameId,
+          frameVersion: movement.frameVersion,
+          coordinates: positionAt(movement.segment, event.simulationTime).map(String),
+        };
+      }
+      add(automatic, objectId, pose);
+    }
+    if (declared) {
+      if (declared !== automatic) add(declared, objectId, pose);
+      effect = undefined;
+    }
+  }
+}
+
+export function positionedCues(
+  hints: readonly SceneCueHint[],
+  projection: SceneProjection,
+): SceneTransientCue[] {
+  const visible = new Map(projection.entities.map((entity) => [entity.objectId, entity]));
+  const cues: SceneTransientCue[] = [];
+  for (const hint of hints) {
+    const entity =
+      hint.objectId === undefined ? projection.entities[0] : visible.get(hint.objectId);
+    if (!entity) continue;
+    const pose = hint.pose ?? entity.pose;
+    if (pose.frameId !== entity.pose.frameId || pose.frameVersion !== entity.pose.frameVersion)
+      continue;
+    cues.push({ ...hint, objectId: entity.objectId, pose });
+  }
+  return cues;
+}

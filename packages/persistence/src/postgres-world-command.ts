@@ -803,6 +803,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               result,
               eventlessContinuation,
               physicalBranch ? "branch" : "live",
+              written !== undefined,
             );
           } catch {
             // Dispatch intent is already canonical; reconciliation owns recovery.

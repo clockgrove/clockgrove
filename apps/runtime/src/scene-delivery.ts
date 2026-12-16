@@ -24,6 +24,7 @@ import {
 import { now as clockNow, nowDate } from "./clock.js";
 import { OwnerMailboxError } from "./mailbox.js";
 import type { SceneAudienceDecision } from "./scene-audience.js";
+import { positionedCues, type SceneCueHint } from "./scene-cues.js";
 
 /** Engineering budgets.
  * `unacknowledged` is one existing four-command owner activation's worth of outstanding frames
@@ -70,6 +71,8 @@ export interface SceneAuthority {
  * decided-audience key and cursor, and one encoding per distinct audience frame.
  */
 export interface SceneReads {
+  readonly cues: readonly SceneCueHint[];
+  readonly cueFrames: Map<SceneProjection, readonly { expiresAt: number; wire: string }[]>;
   readonly authorities: Map<string, Promise<SceneAuthority>>;
   readonly reads: Map<string, Promise<SceneReadResult>>;
   readonly frames: Map<string, string>;
@@ -80,8 +83,10 @@ export interface SceneReads {
   currentRevision: bigint | undefined;
   scope: { readonly tenantId: string; readonly worldId: string } | undefined;
 }
-export function sceneReads(): SceneReads {
+export function sceneReads(cues: readonly SceneCueHint[] = []): SceneReads {
   return {
+    cues,
+    cueFrames: new Map(),
     authorities: new Map(),
     reads: new Map(),
     frames: new Map(),
@@ -580,7 +585,10 @@ export class SceneDelivery<A extends SceneAuthority = SceneAuthority> {
       }
       if (reads !== undefined)
         intent.operator = result.decision.descriptor.interest.operator ? reads : undefined;
-      if (projection.revision === intent.lastSent && !changed) return;
+      if (projection.revision === intent.lastSent && !changed) {
+        this.sendCues(socket, accounting, projection);
+        return;
+      }
       const previous = intent.projection;
       if (
         patch === null &&
@@ -649,6 +657,8 @@ export class SceneDelivery<A extends SceneAuthority = SceneAuthority> {
       intent.projection = projection;
       intent.delivered.push(projection.revision);
       intent.audiences.set(projection.revision, projection.audienceHash);
+      if (intent.debt + intent.delivered.length < SCENE_DELIVERY_BOUNDS.unacknowledged)
+        this.sendCues(socket, accounting, projection);
     } catch (error) {
       if (!this.current(socket, intent)) {
         this.obsoleteError(error);
@@ -667,6 +677,37 @@ export class SceneDelivery<A extends SceneAuthority = SceneAuthority> {
         intent.pending = false;
         await this.flush(socket, intent);
       }
+    }
+  }
+
+  private cueWire(projection: SceneProjection, cue: SceneTransientCue, now: number): string {
+    return encodeObserverSceneMessage({
+      protocolVersion: 1,
+      messageId: crypto.randomUUID(),
+      sentAt: new Date(now).toISOString(),
+      tenantId: projection.tenantId,
+      worldId: projection.worldId,
+      timelineId: projection.timelineId,
+      spaceId: projection.spaceId,
+      lane: "transient",
+      type: "cue",
+      payload: cue,
+    });
+  }
+
+  private sendCues(socket: SceneSocket, reads: SceneReads, projection: SceneProjection): void {
+    if (!reads.cues.length) return;
+    let frames = reads.cueFrames.get(projection);
+    if (!frames) {
+      const now = clockNow();
+      frames = positionedCues(reads.cues, projection).map((cue) => ({
+        expiresAt: Date.parse(cue.expiresAt),
+        wire: this.cueWire(projection, cue, now),
+      }));
+      reads.cueFrames.set(projection, frames);
+    }
+    for (const frame of frames) {
+      if (frame.expiresAt > clockNow()) socket.send(frame.wire);
     }
   }
 
@@ -692,20 +733,7 @@ export class SceneDelivery<A extends SceneAuthority = SceneAuthority> {
         !projection.entities.some((entity) => entity.objectId === cue.objectId)
       )
         return;
-      socket.send(
-        encodeObserverSceneMessage({
-          protocolVersion: 1,
-          messageId: crypto.randomUUID(),
-          sentAt: new Date(now).toISOString(),
-          tenantId: projection.tenantId,
-          worldId: projection.worldId,
-          timelineId: projection.timelineId,
-          spaceId: projection.spaceId,
-          lane: "transient",
-          type: "cue",
-          payload: cue,
-        }),
-      );
+      socket.send(this.cueWire(projection, cue, now));
     } catch (error) {
       if (!this.current(socket, intent)) {
         this.obsoleteError(error);

@@ -67,6 +67,7 @@ import {
   decodeCommandEnvelope,
   decodeOpaqueId,
   isAuthoringCommandType,
+  type SceneCueKind,
   type WorldModeState,
   type WorldPersonaId,
 } from "@clockgrove/contracts";
@@ -123,6 +124,7 @@ export interface WorldCommandInput {
   readonly previewStep?: import("@clockgrove/application").PreviewRunFence;
   /** Set by the captured observation workflow; the public transport decoder excludes it. */
   readonly capturedWeather?: true;
+  readonly effect?: SceneCueKind;
   /** Verified credential client; set only by the trusted MCP composition, never the HTTP decoder. */
   readonly mcpClientId?: string;
   readonly clockCommand?: ClockCommand;
@@ -136,7 +138,20 @@ export function decodeWorldCommandInput(value: unknown): WorldCommandInput {
   if (typeof value !== "object" || value === null || Array.isArray(value))
     throw new ContractDecodeError("request", "object required");
   const input = value as Record<string, unknown>;
+  const kinds: readonly SceneCueKind[] = [
+    "footstep",
+    "splash",
+    "particle",
+    "sound",
+    "emote",
+    "hover_hint",
+    "animation_transition",
+  ];
+  const effect = kinds.find((kind) => input.effect === kind);
+  if ("effect" in input && effect === undefined)
+    throw new ContractDecodeError("effect", "unknown scene cue kind");
   const keys = [
+    ...(effect === undefined ? [] : ["effect"]),
     "schemaVersion",
     "tenantId",
     "worldId",
@@ -214,6 +229,7 @@ export function decodeWorldCommandInput(value: unknown): WorldCommandInput {
       authorityEpoch: BigInt(input.authorityEpoch),
     },
     command,
+    ...(effect === undefined ? {} : { effect }),
     ...(isClockCommand(command.type)
       ? { clockCommand: decodeClockCommand(command.type, command.payload) }
       : {}),
@@ -306,6 +322,7 @@ export function worldCommandBytes(input: WorldCommandInput, principalId: string)
     scope: input.scope,
     epochs: input.epochs,
     command: input.command,
+    ...(input.effect === undefined ? {} : { effect: input.effect }),
     principalId,
     ...(input.mcpClientId === undefined ? {} : { mcpClientId: input.mcpClientId }),
     ...(input.capturedWeather === true ? { capturedWeather: true } : {}),

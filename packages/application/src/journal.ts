@@ -137,6 +137,8 @@ export interface JournalPostCommitNotifier {
     result: JournalExecuteResult,
     eventlessContinuation?: EventlessContinuationCommit,
     timelineKind?: "live" | "branch",
+    /** True only for a fresh append. Stored outcomes can also send reconciliation hints. */
+    newlyCommitted?: boolean,
   ): Promise<void>;
 }
 

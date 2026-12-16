@@ -262,6 +262,7 @@ import { runtimeRouteName } from "./routing.js";
 import type { RulePassState, RulePassTarget } from "./rule-firings.js";
 import { type SceneAuthorityFacts, sceneAuthorityFacts } from "./scene-audience.js";
 import { SCENE_JOIN_HEADER, verifySceneJoin } from "./scene-connections.js";
+import { collectSceneCues, type SceneCueHint } from "./scene-cues.js";
 import { SCENE_SOCKET_BOUNDS, SceneDelivery, sceneReads } from "./scene-delivery.js";
 import type {
   RuntimeEpochs,
@@ -785,6 +786,7 @@ export class SpaceDO extends OwnerAdapter {
   }
   private sceneFanout: Promise<void> | undefined;
   private sceneDirty = false;
+  private pendingCues: SceneCueHint[] = [];
   private notifyScene(): void {
     this.sceneDirty = true;
     if (this.sceneFanout !== undefined) return;
@@ -806,7 +808,8 @@ export class SpaceDO extends OwnerAdapter {
   }
   private async fanoutScene(): Promise<void> {
     // One authority lookup per principal; one PostgreSQL read and encoding per decided audience.
-    const reads = sceneReads();
+    const reads = sceneReads(this.pendingCues);
+    this.pendingCues = [];
     const sockets = this.state.getWebSockets?.() ?? [];
     for (const socket of sockets) {
       try {
@@ -1426,33 +1429,37 @@ export class SpaceDO extends OwnerAdapter {
    */
   private withOwner<T>(
     operation: (owner: PostgreSqlCommandOwner) => Promise<T>,
-    journal = false,
+    journal: boolean | WorldCommandInput = false,
   ): Promise<T> {
     return withCommandOwner(
       this.environment.HYPERDRIVE?.connectionString ?? "",
       operation,
       journal ? (this.activation ?? this.metrics) : undefined,
-      journal ? this.committed : undefined,
+      journal ? this.committed(typeof journal === "boolean" ? undefined : journal) : undefined,
       this.activation,
     );
   }
   /** Each hint only schedules its work; one failing never skips the other. */
-  private readonly committed: JournalPostCommitNotifier = {
-    notify: async (result, eventlessContinuation, timelineKind) => {
-      const waitUntil = (work: Promise<unknown>) => this.state.waitUntil(work);
-      await Promise.allSettled([
-        worldReactionNotifier(this.environment, waitUntil).notify(result),
-        this.scheduleRulePass(result, eventlessContinuation),
-        ...(timelineKind === "branch"
-          ? [this.schedulePerceptionPass(result, true)]
-          : [
-              activationHintNotifier(this.environment, waitUntil).notify(result),
-              this.schedulePerceptionPass(result),
-              this.scheduleConsolidationPass(result),
-            ]),
-      ]);
-    },
-  };
+  private committed(input?: WorldCommandInput): JournalPostCommitNotifier {
+    return {
+      notify: async (result, eventlessContinuation, timelineKind, newlyCommitted) => {
+        const waitUntil = (work: Promise<unknown>) => this.state.waitUntil(work);
+        await Promise.allSettled([
+          worldReactionNotifier(this.environment, waitUntil).notify(result),
+          this.scheduleRulePass(result, eventlessContinuation),
+          ...(timelineKind === "branch"
+            ? [this.schedulePerceptionPass(result, true)]
+            : [
+                activationHintNotifier(this.environment, waitUntil).notify(result),
+                this.schedulePerceptionPass(result),
+                this.scheduleConsolidationPass(result),
+              ]),
+        ]);
+        if (newlyCommitted && result.outcome !== "rejected" && this.state.getWebSockets?.().length)
+          collectSceneCues(this.pendingCues, SCENE_SOCKET_BOUNDS.perSpace, result.events, input);
+      },
+    };
+  }
 
   #consolidating: Promise<void> | undefined;
   #nextConsolidation:
@@ -1762,7 +1769,7 @@ export class SpaceDO extends OwnerAdapter {
               )
             : await owner.submit(input, context, () => this.now(), generation);
           return [result, await owner.clockAlarmPlan(input.scope, this.now(), generation)] as const;
-        }, true);
+        }, input);
         this.hydrated([result]);
         await this.reconcile(input.scope, generation, plan);
         return result;
@@ -1894,7 +1901,8 @@ export class SpaceDO extends OwnerAdapter {
   /** The inspector's hydration revision (`OwnerRuntimeState.hydration`): memory only, never canonical. */
   private hydration: { readonly revision: bigint; readonly at: number } | undefined;
   private hydrated(results: readonly (WorldCommandResult | undefined)[]): void {
-    if (results.some((result) => result?.value.status === "committed")) this.notifyScene();
+    if (this.pendingCues.length || results.some((result) => result?.value.status === "committed"))
+      this.notifyScene();
     for (const result of results) {
       if (result?.value.status !== "committed") continue;
       const revision = BigInt(result.value.revision);
