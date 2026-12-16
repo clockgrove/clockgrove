@@ -117,12 +117,14 @@ The SDK checks it but omits it from the validated pack.
 - Other keys, a wrong `schemaVersion` or a bad field are `INVALID_POLICY` at
   `manifest.policies[i].<field>`.
 
-The runtime builds a proposal as `{ schemaVersion: 1, quantity: 1 }` plus one to four fields the actor
-names. A field name is lower camel case, at most 64 characters, not `schemaVersion` or `quantity`.
-Each value matches `[A-Za-z0-9][A-Za-z0-9._:-]{0,255}`. Declare only commands that shape can satisfy,
-such as `resource.offer` or `resource.transfer`. The SDK cannot see payload schemas, so it accepts
-any declared command. One needing free text, another number, no `quantity` or more fields is always
-refused by the world's validator. `boundary.exchange` needs five fields and is out of reach.
+For `world.weather.set` v2, propose only `rainIntensity` as a canonical decimal integer string
+(0–10000 basis points). The runtime sends a number and omits `quantity`.
+
+Other commands use `{ schemaVersion: 1, quantity: 1 }` plus one to four actor-supplied fields.
+Names use lower camel case (64 characters maximum), excluding `schemaVersion` and `quantity`.
+Values match `[A-Za-z0-9][A-Za-z0-9._:-]{0,255}`. The SDK accepts any declared command.
+The world validates payloads. `resource.offer` and `resource.transfer` fit this shape.
+`boundary.exchange` requires five fields.
 
 ## Memory disclosure policy
 
