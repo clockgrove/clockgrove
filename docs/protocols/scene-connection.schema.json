@@ -893,55 +893,6 @@
             "startedAt": {
               "$ref": "#/$defs/__schema15"
             },
-            "status": {
-              "type": "string",
-              "const": "active"
-            }
-          },
-          "required": [
-            "objectId",
-            "startedAt",
-            "status"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "objectId": {
-              "$ref": "#/$defs/__schema20"
-            },
-            "startedAt": {
-              "$ref": "#/$defs/__schema15"
-            },
-            "status": {
-              "type": "string",
-              "enum": [
-                "completed",
-                "interrupted"
-              ]
-            },
-            "endedAt": {
-              "$ref": "#/$defs/__schema15"
-            }
-          },
-          "required": [
-            "objectId",
-            "startedAt",
-            "status",
-            "endedAt"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "objectId": {
-              "$ref": "#/$defs/__schema20"
-            },
-            "startedAt": {
-              "$ref": "#/$defs/__schema15"
-            },
             "waypoints": {
               "$ref": "#/$defs/__schema42"
             },
