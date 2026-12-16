@@ -3075,3 +3075,64 @@ END;
 $$;
 REVOKE ALL ON FUNCTION clockgrove.fork_barrier(text,text,text,text[]) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.fork_barrier(text,text,text,text[]) TO clockgrove_runtime;
+
+-- Issue 1411, rubric 19: USD 5 across the pilot and USD 0.05 per Talk turn.
+-- Charge the entire ceiling even when the Worker loses the provider result.
+CREATE TABLE clockgrove.pilot_world_budgets (
+    tenant_id text NOT NULL,
+    world_id text NOT NULL,
+    reserved_microusd integer NOT NULL CHECK (reserved_microusd BETWEEN 0 AND 5000000),
+    PRIMARY KEY (tenant_id, world_id),
+    FOREIGN KEY (tenant_id, world_id) REFERENCES clockgrove.worlds (tenant_id, world_id)
+);
+ALTER TABLE clockgrove.pilot_world_budgets ENABLE ROW LEVEL SECURITY;
+ALTER TABLE clockgrove.pilot_world_budgets FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE clockgrove.pilot_turn_budgets (
+    tenant_id text NOT NULL,
+    session_id text NOT NULL,
+    message_id text NOT NULL,
+    reserved_microusd integer NOT NULL CHECK (reserved_microusd BETWEEN 1 AND 50000),
+    PRIMARY KEY (tenant_id, session_id, message_id)
+);
+ALTER TABLE clockgrove.pilot_turn_budgets ENABLE ROW LEVEL SECURITY;
+ALTER TABLE clockgrove.pilot_turn_budgets FORCE ROW LEVEL SECURITY;
+
+CREATE FUNCTION clockgrove.reserve_pilot_model_call(
+    t text, w text, tl text, s text, m text, actor text, persona text, run text, epoch bigint, ceiling integer
+) RETURNS boolean
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+DECLARE spent integer;
+BEGIN
+  IF ceiling IS NULL OR ceiling NOT BETWEEN 1 AND 50000
+     OR clockgrove.runtime_can_access(t, 'conversation') IS NOT TRUE
+     OR NOT clockgrove.runtime_conversation_participant(t,s) THEN RETURN false; END IF;
+
+  PERFORM 1 FROM clockgrove.conversation_turn_fibers f
+   WHERE (f.tenant_id,f.session_id,f.message_id)=(t,s,m)
+     AND (f.world_id,f.timeline_id,f.actor_id,f.persona_id)=(w,tl,actor,persona)
+     AND f.principal_id=clockgrove.runtime_principal_id()
+     AND f.phase='model_running' AND f.run_id=run AND f.lease_epoch=epoch
+   FOR UPDATE;
+  IF NOT FOUND THEN RETURN false; END IF;
+
+  INSERT INTO clockgrove.pilot_world_budgets VALUES (t,w,0) ON CONFLICT DO NOTHING;
+  SELECT reserved_microusd INTO STRICT spent FROM clockgrove.pilot_world_budgets
+    WHERE tenant_id=t AND world_id=w FOR UPDATE;
+  IF spent + ceiling > 5000000 THEN RETURN false; END IF;
+
+  INSERT INTO clockgrove.pilot_turn_budgets AS turn VALUES (t,s,m,ceiling)
+    ON CONFLICT (tenant_id,session_id,message_id) DO UPDATE
+    SET reserved_microusd=turn.reserved_microusd+ceiling
+    WHERE turn.reserved_microusd+ceiling <= 50000;
+  IF NOT FOUND THEN RETURN false; END IF;
+
+  UPDATE clockgrove.pilot_world_budgets SET reserved_microusd=spent+ceiling
+    WHERE tenant_id=t AND world_id=w;
+  RETURN true;
+END;
+$$;
+REVOKE ALL ON FUNCTION clockgrove.reserve_pilot_model_call(text,text,text,text,text,text,text,text,bigint,integer) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.reserve_pilot_model_call(text,text,text,text,text,text,text,text,bigint,integer) TO clockgrove_runtime;

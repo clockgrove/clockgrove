@@ -26,6 +26,8 @@ BEGIN
       VALUES (hostile, 'principal-a');
     INSERT INTO clockgrove.worlds (tenant_id, world_id, lifecycle_status)
       VALUES (hostile, hostile, 'ready');
+    INSERT INTO clockgrove.pilot_world_budgets VALUES (hostile, hostile, 1);
+    INSERT INTO clockgrove.pilot_turn_budgets VALUES (hostile, 'session', 'message', 1);
     INSERT INTO clockgrove.timelines (tenant_id, world_id, timeline_id)
       VALUES (hostile, hostile, hostile);
     INSERT INTO clockgrove.preview_installation_denials (
