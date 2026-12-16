@@ -125,7 +125,12 @@ whose `toRevision` differs. Server controls have no `lane`; tell them apart by `
 - `tenantId`, `worldId`, `timelineId`, `spaceId`: the scope. `privacyClass`: `public_scene`.
 - `compatibility`: `{projectionVersion, clientVersion}`.
 - `revision` (revision) and `simulationTime`: the world clock at this revision.
-- `weather`: `{rainIntensity}`, basis points.
+- `weather`: `{rainIntensity, environment?}`. Rain is the current intensity in basis points.
+  Worlds with a [pack environment](../../packages/kernel/docs/environment.md) also send
+  `environment` with the current phase name (`phase`), its `lightBand`, the weather segment's
+  `temperatureBand`, and two unsigned decimal millisecond strings. `dayLengthMs` is the pack's
+  positive day length and `timeOfDayMs` is `simulationTime` modulo that length. The same fields
+  travel together in each `set_weather` replacement, even when only the clock or bands change.
 - `hierarchy`, `frames`, `entities`, `interactions`: arrays, below.
 - `feedCursor`: opaque material-feed position.
 - `audienceHash`: opaque identity of the audience decision; grants nothing.
