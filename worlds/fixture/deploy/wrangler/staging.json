@@ -143,7 +143,7 @@
     "RUNTIME_ORIGIN": "https://staging.clockgrove.dev",
     "PROVIDER_ENVIRONMENT": "staging",
     "TRUSTED_ISSUERS": "[{\"kind\":\"shared-key\",\"issuer\":\"https://staging.clockgrove.dev/fixture-test-issuer\",\"audience\":\"clockgrove-staging-fixture\"}]",
-    "CLIENT_ORIGINS": "[]",
+    "CLIENT_ORIGINS": "[\"http://localhost:5173\"]",
     "SAFETY_RULES": "[]",
     "DURABLE_OBJECT_LOCATION_HINT": "wnam"
   },
