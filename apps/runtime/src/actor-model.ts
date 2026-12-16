@@ -257,6 +257,8 @@ const OUTPUT = z.object({
  * to fill it.
  */
 function commandFieldHint(type: string): string {
+  if (type === "world.weather.set")
+    return '"rainIntensity":"<decimal integer from 0 to 10000 without leading zeros>"';
   if (type === "social.follow")
     return '"guideId":<guide actor>,"invitationId":<witnessed guide command id>';
   if (type === "social.refuse")
@@ -704,26 +706,29 @@ export function actorWorldCommand(
     issuedAt,
     context: { version: 1, ...ids },
     attribution: { effectiveActorId: actorId, causalRootActionId: `action-${id}` },
-    payload: {
-      schemaVersion: 1,
-      ...call.fields,
-      ...(call.type === "social.promise"
-        ? { deadline: BigInt(call.fields.deadline as string) }
-        : {}),
-      ...(call.type === "social.tell" ||
-      call.type === "social.teach" ||
-      call.type === "social.lead" ||
-      call.type === "social.invite" ||
-      call.type === "social.follow" ||
-      call.type === "social.promise" ||
-      call.type === "social.promise-keep" ||
-      call.type === "social.promise-break" ||
-      call.type === "social.wait" ||
-      call.type === "social.refuse" ||
-      call.type === "social.demonstrate"
-        ? {}
-        : { quantity: 1 }),
-    },
+    payload:
+      call.type === "world.weather.set"
+        ? { schemaVersion: 2, rainIntensity: Number(call.fields.rainIntensity) }
+        : {
+            schemaVersion: 1,
+            ...call.fields,
+            ...(call.type === "social.promise"
+              ? { deadline: BigInt(call.fields.deadline as string) }
+              : {}),
+            ...(call.type === "social.tell" ||
+            call.type === "social.teach" ||
+            call.type === "social.lead" ||
+            call.type === "social.invite" ||
+            call.type === "social.follow" ||
+            call.type === "social.promise" ||
+            call.type === "social.promise-keep" ||
+            call.type === "social.promise-break" ||
+            call.type === "social.wait" ||
+            call.type === "social.refuse" ||
+            call.type === "social.demonstrate"
+              ? {}
+              : { quantity: 1 }),
+          },
   } as unknown as CommandEnvelope<string, unknown>;
   return { scope, epochs, command };
 }

@@ -233,18 +233,22 @@ function parseRandomStreams(manifest: Rec): RandomStreamEntry[] {
 function checkActorCommandPolicy(
   value: unknown,
   capabilities: readonly CapabilityDefinition[],
+  actorIds: ReadonlySet<string>,
   loc: string,
 ): void {
   const record = exact(
     value,
     ["type", "schemaVersion", "callsPerTurn", "commands"],
-    [],
+    ["actorId"],
     loc,
     "INVALID_POLICY",
   );
   const bad = (field: string, message: string) =>
     fail("INVALID_POLICY", `${loc}.${field}`, message);
   if (record.schemaVersion !== 1) bad("schemaVersion", "expected schema version 1");
+  const actorId = record.actorId;
+  if (actorId !== undefined && (typeof actorId !== "string" || !actorIds.has(actorId)))
+    bad("actorId", "expected an actor declared by the pack");
   const calls = record.callsPerTurn;
   // A turn carries one command, so 1 is the only budget the runtime can honour today.
   if (calls !== 1) bad("callsPerTurn", "expected 1: a turn carries one command");
@@ -826,7 +830,7 @@ export async function validateWorldPackSource(
       if (actorCommandPolicySeen)
         fail("DUPLICATE_POLICY", policy.loc, "at most one actor command policy");
       actorCommandPolicySeen = true;
-      checkActorCommandPolicy(decoded, capabilities, policy.loc);
+      checkActorCommandPolicy(decoded, capabilities, actorIds, policy.loc);
       return;
     }
     if (isRecord(decoded) && decoded.type === CRISIS_REFERRAL_POLICY_TYPE) {

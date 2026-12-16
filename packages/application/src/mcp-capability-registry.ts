@@ -430,7 +430,10 @@ export function resolveMcpCapabilityRegistry(
     registry,
     grants: new CapabilityGrants(
       registry,
-      [...registry.grantsFor(context.runtimeGrants, context.actorCommands).grants, ...remote],
+      [
+        ...registry.grantsFor(context.runtimeGrants, context.actorCommands, context.actorId).grants,
+        ...remote,
+      ],
       new Set(),
     ),
   };

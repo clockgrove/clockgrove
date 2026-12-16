@@ -15,6 +15,7 @@ import {
   decodeConversationSession,
   decodeOpaqueId,
   decodePrivacyCeiling,
+  decodeRecordedWhy,
   decodeTalkReceipt,
 } from "@clockgrove/contracts";
 import {
@@ -39,7 +40,7 @@ const POLICY = "policies/actor-commands.json";
 const TRANSFER = `fixture:use world.command {"type":"resource.transfer","fromObjectId":"fixture.household-water","toObjectId":"fixture.water-bowl","kind":"water"}`;
 
 /** A second test world: the fixture-hall pack with its own actor-command declaration, or none. */
-async function world(root: string, name: string, commands?: readonly string[]) {
+async function world(root: string, name: string, commands?: readonly string[], actorId?: string) {
   const pack = path.join(root, name);
   await cp(path.resolve("worlds/fixture/reference"), pack, { recursive: true });
   const manifest = JSON.parse(await readFile(path.join(pack, "manifest.json"), "utf8"));
@@ -51,6 +52,7 @@ async function world(root: string, name: string, commands?: readonly string[]) {
   }
   const file = path.join(pack, "resources", POLICY);
   const bytes = JSON.stringify({
+    actorId,
     callsPerTurn: 1,
     commands,
     schemaVersion: 1,
@@ -148,6 +150,7 @@ it.skipIf(isNativeWorldOwnerChild())(
           "social.promise-break",
         ]),
         await world(root, "lead-reduced", ["social.lead"]),
+        await world(root, "weather", ["world.weather.set"], "fixture.keeper"),
         await world(root, "undeclared"),
       ])
         await runNativeWorldOwnerProcess(FILE, pack, {
@@ -472,6 +475,38 @@ it.skipIf(!isNativeWorldOwnerChild())(
             "SELECT count(*) FROM clockgrove.events WHERE event_type='social.lead-followed'",
           ),
         ).toBe("1");
+        return;
+      }
+      if (path.basename(owner.packName) === "weather") {
+        const rain =
+          'fixture:use world.command {"type":"world.weather.set","rainIntensity":"6700"}';
+        const changed = await say("rain", rain);
+        expect(changed).toMatchObject({ capability: "world.command", status: "committed" });
+        const commandId = changed?.commandId;
+        const event = JSON.parse(
+          await owner.sql(
+            `SELECT payload->'kernelEvent' FROM clockgrove.events WHERE command_id='${commandId}' AND event_type='weather.changed'`,
+          ),
+        );
+        expect(decodeCanonicalNode(event)).toMatchObject({
+          attribution: { effectiveActorId: "fixture.keeper" },
+          payload: { rainIntensity: 6700 },
+        });
+        const why = await post("/v1/runtime/why", { commandId });
+        expect(why.status, JSON.stringify(why.body)).toBe(200);
+        expect(decodeRecordedWhy(why.body)).toMatchObject({
+          commandId,
+          receiptStatus: "committed",
+        });
+
+        const companion = decodeConversationSession(
+          (await post("/v1/runtime/conversations/create", { actorId: "fixture.companion" })).body,
+        );
+        const refused = { status: "refused", code: "not_granted", commandId: null };
+        const receipts = await owner.sql("SELECT count(*) FROM clockgrove.command_receipts");
+        expect(await say("transfer", TRANSFER)).toMatchObject(refused);
+        expect(await say("other-rain", rain, companion.sessionId)).toMatchObject(refused);
+        expect(await owner.sql("SELECT count(*) FROM clockgrove.command_receipts")).toBe(receipts);
         return;
       }
       if (path.basename(owner.packName) === "transfer") {

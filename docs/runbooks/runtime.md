@@ -292,11 +292,10 @@ bound audit inputs. Oversize returns unaudited 413 `invalid_inspection_request`.
 | `/v1/runtime/actor-mute` | `runtime:actor-govern`, `private_cognition` | Mutes an actor or one conversation; recorded in `actor_mute_changes`; 300 changes an hour; refusals audited `actor-mute` ([context assembly](../protocols/context-assembly.md)). |
 | `POST /v1/runtime/ingestion/requests`, `/ingestion/deletions` | `runtime:world-ingest` | Refusals audited with subject `ingestion` ([context ingestion](../protocols/context-ingestion.md)). |
 
-A Talk turn's actor may propose only world commands its pack declares in a
-`clockgrove.actor-command-policy`: one per turn (`callsPerTurn` 1), one to four identifier fields and
-one unit ([capabilities](../protocols/capabilities.md#grants-budgets-and-revocation)). A world keeps its
-birth pack version: `clockgrove.fixture-hall@1.3.0` proposes nothing; `1.4.0` may propose
-`resource.offer`.
+Talk allows one command per turn (`callsPerTurn` 1) from the birth pack's
+`clockgrove.actor-command-policy`. Optional `actorId` limits proposals to that actor
+([capabilities](../protocols/capabilities.md#grants-budgets-and-revocation)).
+`clockgrove.fixture-hall@1.3.0` proposes nothing. `1.4.0` may propose `resource.offer`.
 
 ### World graph traversal
 

@@ -50,6 +50,7 @@ export interface CapabilityGrant {
   readonly capability: string;
   readonly callsPerTurn: number;
   readonly commandTypes?: readonly string[];
+  readonly commandActorId?: string;
   /** Trusted composition supplies this additional narrowing check for remote grants. */
   readonly check?: (
     input: CapabilityValue,
@@ -87,21 +88,26 @@ export class CapabilityRegistry {
    * The grants a member's runtime grants allow an actor: one per registered capability whose
    * required grant the member holds, with the default budget. Nothing is granted by name alone.
    * `world.command` is granted only for the world's own declaration (issue 359): its commands and
-   * per-turn budget. Without one, an actor may propose no world command.
+   * per-turn budget. A scoped declaration requires the matching trusted actor identity.
    */
   grantsFor(
     runtimeGrants: readonly string[],
     actorCommands?: ActorCommandPolicy,
+    actorId?: string,
   ): CapabilityGrants {
     const held = new Set(runtimeGrants);
     const declared: CapabilityGrant[] =
-      actorCommands === undefined
+      actorCommands === undefined ||
+      (actorCommands.actorId !== undefined && actorCommands.actorId !== actorId)
         ? []
         : [
             {
               capability: "world.command",
               callsPerTurn: actorCommands.callsPerTurn,
               commandTypes: [...actorCommands.commands],
+              ...(actorCommands.actorId === undefined
+                ? {}
+                : { commandActorId: actorCommands.actorId }),
             },
           ];
     return new CapabilityGrants(
@@ -120,6 +126,7 @@ export class CapabilityRegistry {
  * the pack's `clockgrove.actor-command-policy` (issue 359).
  */
 export interface ActorCommandPolicy {
+  readonly actorId?: string;
   readonly commands: readonly string[];
   readonly callsPerTurn: number;
 }
@@ -139,18 +146,25 @@ export function actorCommandPolicyOf(policies: readonly unknown[]): ActorCommand
       typeof value === "object" &&
       value !== null &&
       (value as { type?: unknown }).type === ACTOR_COMMAND_POLICY_TYPE,
-  ) as { commands?: unknown; callsPerTurn?: unknown }[];
+  ) as { actorId?: unknown; commands?: unknown; callsPerTurn?: unknown }[];
   if (found.length === 0) return undefined;
   const [policy] = found;
-  const { commands, callsPerTurn } = policy ?? {};
+  const { actorId, commands, callsPerTurn } = policy ?? {};
   if (
     found.length > 1 ||
+    (actorId !== undefined &&
+      (typeof actorId !== "string" ||
+        !/^[a-z][a-z0-9-]*(?:\.[a-z0-9][a-z0-9-]*)+$/u.test(actorId))) ||
     !Array.isArray(commands) ||
     !commands.every((command) => typeof command === "string") ||
     callsPerTurn !== 1
   )
     throw new Error("installed actor command policy malformed");
-  return { commands: commands as string[], callsPerTurn: 1 };
+  return {
+    ...(actorId === undefined ? {} : { actorId }),
+    commands: commands as string[],
+    callsPerTurn: 1,
+  };
 }
 
 /** One grant per capability and one call each. `world.command` comes only from the world. */
@@ -243,7 +257,10 @@ export class CapabilityGrants {
       definition.effect === "world_command" &&
       !(grant.commandTypes ?? []).includes((input as { type: string }).type)
     )
-      return { accepted: false, code: "command_type_not_granted" };
+      return {
+        accepted: false,
+        code: grant.commandActorId === undefined ? "command_type_not_granted" : "not_granted",
+      };
     const refusal = grant.check?.(input, context);
     if (refusal !== undefined) return { accepted: false, code: refusal };
     return { accepted: true, definition, input };
@@ -411,6 +428,14 @@ export const INTERNAL_CAPABILITIES: readonly CapabilityDefinition[] = [
       if (typeof input !== "object" || input === null || Array.isArray(input))
         throw new CapabilityInputError("input shape refused");
       const { type, ...fields } = input as Record<string, unknown>;
+      if (type === "world.weather.set") {
+        record(input, ["type", "rainIntensity"]);
+        const rainIntensity = identifier(fields.rainIntensity);
+        // Weather v2 takes basis points, encoded as canonical decimal text in actor proposals.
+        if (!/^(0|[1-9][0-9]*)$/u.test(rainIntensity) || Number(rainIntensity) > 10_000)
+          throw new CapabilityInputError("rain intensity refused");
+        return { type, rainIntensity };
+      }
       if (type === "social.promise-keep" || type === "social.promise-break") {
         record(input, ["type", "promiseId"]);
         return { type, promiseId: identifier(fields.promiseId) };

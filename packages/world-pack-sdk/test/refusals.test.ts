@@ -559,6 +559,11 @@ const cases: Case[] = [
   ],
   [
     "INVALID_POLICY",
+    "manifest.policies[2].actorId",
+    (c) => addActorCommandPolicy(c, { actorId: "unit.absent" }),
+  ],
+  [
+    "INVALID_POLICY",
     "manifest.policies[2].commands[0]",
     (c) => addActorCommandPolicy(c, { commands: ["resource.offer"] }),
   ],
@@ -749,6 +754,7 @@ describe("world pack refusals", () => {
 
   it("accepts an actor command policy in a valid pack", async () => {
     await built((c) => addActorCommandPolicy(c, {}));
+    await built((c) => addActorCommandPolicy(c, { actorId: "unit.actor" }));
   });
 
   it("accepts a declared actor's memory disclosure policy", async () => {

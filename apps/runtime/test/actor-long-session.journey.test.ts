@@ -1,4 +1,5 @@
 import {
+  actorCommandPolicyOf,
   assembleContext,
   CAPABILITY_REGISTRY,
   type CapabilityGrants,
@@ -908,6 +909,23 @@ it("names structured Teach fields in actor instructions", () => {
   expect(system).toContain(
     '"topic":<instruction topic>,"learningGoal":<learning goal>,"evidence":[<source event id>]',
   );
+});
+
+it("grants a command only to the full 257-character actor identity from the pack", () => {
+  const actorId = `fixture.${"a".repeat(249)}`;
+  const policy = actorCommandPolicyOf([
+    {
+      type: "clockgrove.actor-command-policy",
+      schemaVersion: 1,
+      actorId,
+      commands: ["world.weather.set"],
+      callsPerTurn: 1,
+    },
+  ]);
+  const grants = (id: string) =>
+    CAPABILITY_REGISTRY.grantsFor(["runtime:world-command"], policy, id).available();
+  expect(grants(actorId)).toContain("world.command");
+  expect(grants(actorId.slice(0, -1))).not.toContain("world.command");
 });
 
 it("exposes a one-unit demonstration through the installed actor command grant", () => {

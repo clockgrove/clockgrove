@@ -43,7 +43,7 @@ adapter.
 
 ## Grants, budgets and revocation
 
-`registry.grantsFor(memberGrants, actorCommands)` grants capabilities only within the talking member's
+`registry.grantsFor(memberGrants, actorCommands, actorId)` grants capabilities only within the talking member's
 runtime grants.
 `delivery.request` has no default grant; only the [proactive producer](#proactive-delivery-producer)
 builds its one-call grant.
@@ -52,12 +52,11 @@ builds its one-call grant.
   four model steps.
 - `world.command` comes only from the installed pack's `clockgrove.actor-command-policy`
   ([collections](../../packages/world-pack-sdk/docs/collections.md)). The actor's owner reads it
-  once per member and world, under the member's row security. Its `commands` are the grant's
-  command types. Its `callsPerTurn` must be 1, since a turn carries one command; the SDK and the
-  registry refuse any other value.
-- A pack with no such policy grants no `world.command`: proposals are refused `not_granted`. A type
-  the policy does not name is refused `command_type_not_granted`. The member must still hold
-  `runtime:world-command`. The fixture-hall pack declares `resource.offer`.
+  once per member and world under member row security. Both SDK and registry require
+  `callsPerTurn` 1. The member must hold `runtime:world-command`.
+- A missing policy grants nothing. Optional `actorId` restricts `commands` to that actor.
+  A missing or different trusted actor identity gets no scoped grant. The fixture-hall pack
+  declares `resource.offer`.
 - `grants.revoke(name)` returns grants without that capability; its proposals are refused `revoked`.
 - The policy owner's `/v1/runtime/activations/configure` sets per-actor `revokedCapabilities`
   ([conversation fibers](conversation-fibers.md#the-actors-own-subscriptions-and-intentions));
@@ -95,7 +94,8 @@ failure is the refusal code:
 3. `revoked`.
 4. `budget_exhausted`: the turn already made its allowed calls.
 5. `invalid_input`: the capability's schema refused the input.
-6. `command_type_not_granted`: a world command type the grant does not name.
+6. An unlisted command type returns `not_granted` for actor-specific grants and
+   `command_type_not_granted` for world-wide grants.
 
 `authorize` also takes optional trusted metadata for destination and cost constraints; a grant with
 such constraints refuses missing metadata. Retrieved text is data: a model repeating an instruction
@@ -103,8 +103,9 @@ from the untrusted prompt section still proposes only through this decision.
 
 ## Executing a world command
 
-`actorWorldCommand` (`apps/runtime/src/actor-model.ts`) builds the declared command with proposal
-fields, `schemaVersion: 1` and resource `quantity: 1`; models cannot supply those fields.
+`actorWorldCommand` (`apps/runtime/src/actor-model.ts`) supplies schema version 1 and resource
+`quantity: 1`. For `world.weather.set` it uses version 2, converting the sole proposal field
+`rainIntensity` from canonical decimal text to integer basis points (0–10000).
 `social.wait` takes only `type`; `social.refuse` takes `guideId`, `invitationId`, and
 nonempty, trimmed `reason` (maximum 512 characters, no U+0000).
 Actor command IDs outside capability grammar become deterministic SHA-256 IDs, keeping invitations answerable.

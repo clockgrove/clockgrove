@@ -78,11 +78,12 @@ export async function resolveActorCapabilities(
   loadCanonical: () => ReturnType<typeof readActorMcpCapabilities>,
   /** The world's actor-command declaration (issue 359); without one, no `world.command` grant. */
   actorCommands?: ActorCommandPolicy,
+  actorId?: string,
 ): ReturnType<typeof readActorMcpCapabilities> {
   if (providerEnvironment !== "local")
     return {
       registry: CAPABILITY_REGISTRY,
-      grants: CAPABILITY_REGISTRY.grantsFor(runtimeGrants, actorCommands),
+      grants: CAPABILITY_REGISTRY.grantsFor(runtimeGrants, actorCommands, actorId),
       revision: 0,
     };
   return loadCanonical();
@@ -113,6 +114,7 @@ export async function scopedActorCapabilities(
         ...(actorCommands ? { actorCommands } : {}),
       }),
     actorCommands,
+    actorId,
   );
   await reconcile?.(admitted.revision);
   const revoked = await new PostgreSqlActivations(client).revokedCapabilities(address);
