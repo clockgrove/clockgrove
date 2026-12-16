@@ -17,7 +17,7 @@ and scoped authorization. No read grants command authority. The diagnostic socke
 `simulationTime`, `weather`, `frames` and `entities`.
 
 - Revision, simulation time and coordinates are canonical decimal strings.
-- `weather` exposes only `rainIntensity`, in basis points.
+- `weather` includes `rainIntensity` in basis points and optional pack `environment`, as in the [scene snapshot](scene-protocol.md#snapshot).
 - Each entity has `objectId`, `archetypeId`, a pose (frame, frame version, coordinates) and a
   placeholder presentation (`kind: "placeholder"`, `label`).
 - A frame holds dimensions, unit, ordered axes, origin, gravity and an optional parent transform.

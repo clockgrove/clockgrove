@@ -321,15 +321,16 @@ function parseProjectionMessage(value: unknown): ProjectionMessage {
 export interface ObservationRequest extends BrowserScope {
   readonly version: 1;
 }
+export interface LivingEnvironment {
+  readonly phase: string;
+  readonly lightBand: string;
+  readonly temperatureBand: string;
+  readonly dayLengthMs: string;
+  readonly timeOfDayMs: string;
+}
 export interface LivingWeather {
   readonly rainIntensity: number;
-  readonly environment?: {
-    readonly phase: string;
-    readonly lightBand: string;
-    readonly temperatureBand: string;
-    readonly dayLengthMs: string;
-    readonly timeOfDayMs: string;
-  };
+  readonly environment?: LivingEnvironment;
 }
 export interface LivingUnit {
   readonly name: string;

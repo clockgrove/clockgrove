@@ -33,20 +33,18 @@ Clients should too.
 ## Versions and compatibility
 
 - **Protocol** `1`: `protocolVersion` of every envelope and control.
-- **Projection** `2`, the one version: decoders accept no other. A client learns it from every
-  snapshot's `compatibility.projectionVersion` and from a patch's `set_compatibility`, and checks it
-  before applying the frame.
+- **Projection** `2` only. Before applying frames, clients check each snapshot's
+  `compatibility.projectionVersion` or patch's `set_compatibility`.
 - **Client** `1`: `compatibility.clientVersion`.
 
-Optional fields and operations may be added within a projection version; an older client sees a
-decode error. Decoders check a present version before shape, so a peer changing both still gets a
-stable code; an absent version is a missing field. The codes:
+Adding optional fields and operations within a projection version causes older clients to report
+decode errors. Decoders check versions before shape for stable errors. Absent versions count as missing fields.
 
 - `unsupported_protocol_version`: `protocolVersion` is not 1.
 - `unsupported_projection_version`: `projectionVersion` is not 2.
 - `unsupported_client_version`: `clientVersion` is not 1.
 
-What a client does is in [Reconnect and recovery](#reconnect-and-recovery).
+See [Reconnect and recovery](#reconnect-and-recovery).
 
 ## Connecting
 
@@ -125,12 +123,10 @@ whose `toRevision` differs. Server controls have no `lane`; tell them apart by `
 - `tenantId`, `worldId`, `timelineId`, `spaceId`: the scope. `privacyClass`: `public_scene`.
 - `compatibility`: `{projectionVersion, clientVersion}`.
 - `revision` (revision) and `simulationTime`: the world clock at this revision.
-- `weather`: `{rainIntensity, environment?}`. Rain is the current intensity in basis points.
-  Worlds with a [pack environment](../../packages/kernel/docs/environment.md) also send
-  `environment` with the current phase name (`phase`), its `lightBand`, the weather segment's
-  `temperatureBand`, and two unsigned decimal millisecond strings. `dayLengthMs` is the pack's
-  positive day length and `timeOfDayMs` is `simulationTime` modulo that length. The same fields
-  travel together in each `set_weather` replacement, even when only the clock or bands change.
+- `weather` (also in `set_weather`): `rainIntensity` in basis points. Worlds with a
+  [pack environment](../../packages/kernel/docs/environment.md) include `environment` containing
+  current `phase`, `lightBand`, `temperatureBand` and unsigned decimal millisecond strings
+  `dayLengthMs` (positive) and `timeOfDayMs` (`simulationTime` modulo `dayLengthMs`).
 - `hierarchy`, `frames`, `entities`, `interactions`: arrays, below.
 - `feedCursor`: opaque material-feed position.
 - `audienceHash`: opaque identity of the audience decision; grants nothing.
