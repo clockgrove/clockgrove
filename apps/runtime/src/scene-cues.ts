@@ -6,6 +6,7 @@ import type {
   SceneProjection,
   SceneTransientCue,
 } from "@clockgrove/contracts";
+import { decodeOpaqueId } from "@clockgrove/contracts";
 import { type MovementRecord, positionAt } from "@clockgrove/domain";
 import type { WorldSemanticEvent } from "@clockgrove/kernel";
 import { now } from "./clock.js";
@@ -66,7 +67,7 @@ export function collectSceneCues(
     if (!envelope || typeof envelope !== "object" || !("kernelEvent" in envelope)) continue;
     const { payload } = decodeCanonicalNode(envelope.kernelEvent) as WorldSemanticEvent;
     if (!("objectId" in payload)) continue;
-    const { objectId } = payload;
+    const objectId = decodeOpaqueId(payload.objectId, "ObjectId");
     let pose: LivingPose | undefined;
     // A single commit can cross several regions and arrive before the next projection.
     if (automatic) {

@@ -700,10 +700,12 @@ export class SceneDelivery<A extends SceneAuthority = SceneAuthority> {
     let frames = reads.cueFrames.get(projection);
     if (!frames) {
       const now = clockNow();
-      frames = positionedCues(reads.cues, projection).map((cue) => ({
-        expiresAt: Date.parse(cue.expiresAt),
-        wire: this.cueWire(projection, cue, now),
-      }));
+      frames = positionedCues(reads.cues, projection)
+        .filter((cue) => Date.parse(cue.expiresAt) > now)
+        .map((cue) => ({
+          expiresAt: Date.parse(cue.expiresAt),
+          wire: this.cueWire(projection, cue, now),
+        }));
       reads.cueFrames.set(projection, frames);
     }
     for (const frame of frames) {
