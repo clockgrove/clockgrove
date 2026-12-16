@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { root } from "./evidence.mjs";
 import { observedPlacement, qualifyPlatform } from "./qualify-wave3-platform.mjs";
@@ -53,7 +54,15 @@ async function qualify() {
     assert.notEqual(route.checkpoint.instance, route.instance);
   }
   stage = "deployment";
-  assert.deepEqual(await probe("deployment/finish"), {
+  // The route answers `resident` until Cloudflare parks the waiting Workflow instance; only a parked
+  // instance replays its saved step on the redeployed code. Ask again until it is parked.
+  let deployment = await probe("deployment/finish");
+  const parkedBy = Date.now() + 20 * 60_000;
+  while (deployment.workflow === "resident" && Date.now() < parkedBy) {
+    await delay(30_000);
+    deployment = await probe("deployment/finish");
+  }
+  assert.deepEqual(deployment, {
     candidate,
     nonce,
     version,

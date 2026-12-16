@@ -258,6 +258,12 @@ export async function qualifyDeployment(
   };
   const [resume, cancel] = await Promise.all([open("resume"), open("cancel")]);
   if (start) return { candidate, nonce, version, workflow: "waiting" };
+  // Only a parked instance replays its saved step on the next deployment's code: one still resident
+  // when the event arrives continues in memory and proves no replay (staging returned `continued`
+  // twice when the finish came five minutes after the start). Hosted Workflows report `waiting` once
+  // the instance is parked, so the caller retries until then.
+  if (!localCheckpoint && (await resume.status()).status !== "waiting")
+    return { candidate, nonce, version, workflow: "resident" };
   await cancel.terminate();
   await resume.sendEvent({ type: "redeployed", payload: nonce });
   const [result] = await Promise.all([
