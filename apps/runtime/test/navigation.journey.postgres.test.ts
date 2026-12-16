@@ -1,0 +1,178 @@
+import { createHash } from "node:crypto";
+import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { decodeCanonicalNode } from "@clockgrove/application";
+import { previewSeedProjection } from "@clockgrove/simulator";
+import { encodeResource } from "@clockgrove/world-pack-sdk";
+import { expect, it } from "vitest";
+import {
+  decodeBrowserScope,
+  type SceneProjection,
+  SceneProjectionClient,
+  sceneSocket,
+} from "../../../packages/client/src/index.js";
+import { readPackDirectory, sdkSource } from "../../../packages/simulator/cli/pack-source.js";
+import { ports } from "../../../packages/simulator/cli/ports.js";
+import { advanceCommand } from "./world-fixture.js";
+import {
+  canonicalResponse,
+  isNativeWorldOwnerChild,
+  runNativeWorldOwnerProcess,
+  withNativeWorldOwner,
+} from "./world-owner/native-harness.js";
+
+const FILE = "apps/runtime/test/navigation.journey.postgres.test.ts";
+const objectId = "fixture.keeper";
+
+it.skipIf(isNativeWorldOwnerChild())(
+  "runs the reference world with a blocking herb",
+  async () => {
+    const pack = await mkdtemp(join(tmpdir(), "navigation-"));
+    try {
+      await cp("worlds/fixture/reference", pack, { recursive: true });
+      const file = "archetypes/herb.json";
+      const herb = join(pack, "resources", file);
+      const archetype = JSON.parse(await readFile(herb, "utf8"));
+      const obstacle = { type: "clockgrove.obstacle", version: 1 };
+      archetype.components[obstacle.type] = { ...obstacle, state: { blockingRadius: 500n } };
+      const bytes = encodeResource(archetype);
+      await writeFile(herb, bytes);
+      const path = join(pack, "manifest.json");
+      const manifest = JSON.parse(await readFile(path, "utf8"));
+      manifest.components.push(obstacle);
+      manifest.archetypes.find((entry: { path: string }) => entry.path === file).sha256 =
+        createHash("sha256").update(bytes).digest("hex");
+      const preview = await previewSeedProjection(
+        { ...sdkSource(await readPackDirectory(pack)), manifest },
+        ports,
+      );
+      if (!preview.ok) throw new Error(preview.error.message);
+      manifest.expectedSeedProjectionHash = preview.value.actual;
+      await writeFile(path, encodeResource(manifest));
+      await runNativeWorldOwnerProcess(FILE, pack);
+    } finally {
+      await rm(pack, { recursive: true, force: true });
+    }
+  },
+  60_000,
+);
+
+it.skipIf(!isNativeWorldOwnerChild())(
+  "streams the anchor walk, replacement, stop and detour, then refuses a blocked goal",
+  async () => {
+    await withNativeWorldOwner(async (owner) => {
+      await owner.sql(
+        "UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-observe')",
+      );
+      const scope = decodeBrowserScope(owner.scope);
+      let scene: SceneProjection | undefined;
+      const client = new SceneProjectionClient(
+        scope,
+        async () => sceneSocket(scope, () => owner.token(), await owner.origin()),
+        (status, _living, projection) => {
+          if (status === "ready") scene = projection;
+        },
+      );
+      const submit = async (key: string, type: string, payload: object) =>
+        owner.submit({
+          ...advanceCommand(
+            owner.world,
+            key,
+            0n,
+            BigInt(await owner.sql("SELECT revision::text FROM clockgrove.partition_states")),
+          ),
+          type,
+          payload: { schemaVersion: 1, objectId, ...payload },
+        });
+      const movement = () => scene?.movements?.find((entry) => entry.objectId === objectId);
+      const pose = (x: bigint) => ({
+        kind: "pose",
+        pose: { frameId: "frame-grove", frameVersion: 1, coordinates: [x, 8000n] },
+      });
+      const started = await submit("walk", "movement.start", {
+        destination: { kind: "anchor", graphVersion: 1, anchorId: "tree-base" },
+        unitsPerSecond: 1000n,
+        observeUntil: 0n,
+      });
+      expect(started.status).toBe(200);
+      try {
+        await client.connect();
+        await expect.poll(movement).toEqual({
+          objectId,
+          status: "active",
+          startedAt: 0n,
+          unitsPerSecond: "1000",
+          waypoints: [
+            ["15000", "8000"],
+            ["22000", "8000"],
+            ["22000", "20000"],
+          ],
+          destination: ["22000", "20000"],
+        });
+        const changed = await submit("turn", "movement.replan", {
+          at: 5000n,
+          destination: pose(22000n),
+          unitsPerSecond: 2000n,
+          observeUntil: 5000n,
+        });
+        expect(changed.status).toBe(200);
+        const replacement = {
+          objectId,
+          status: "active",
+          startedAt: 5000n,
+          unitsPerSecond: "2000",
+          waypoints: [
+            ["20000", "8000"],
+            ["22000", "8000"],
+          ],
+          destination: ["22000", "8000"],
+        };
+        await expect.poll(movement).toEqual(replacement);
+        expect((await submit("stop", "movement.interrupt", { at: 5500n })).status).toBe(200);
+        await expect
+          .poll(movement)
+          .toEqual({ ...replacement, status: "interrupted", endedAt: 5500n });
+        const around = await submit("around", "movement.start", {
+          destination: pose(25000n),
+          unitsPerSecond: 1000n,
+        });
+        expect(around.status).toBe(200);
+        await expect.poll(movement).toEqual({
+          objectId,
+          status: "completed",
+          startedAt: 5500n,
+          endedAt: 9662n,
+          unitsPerSecond: "1000",
+          waypoints: [
+            ["21000", "8000"],
+            ["22499", "7499"],
+            ["23501", "7499"],
+            ["25000", "8000"],
+          ],
+          destination: ["25000", "8000"],
+        });
+        const blocked = await submit("blocked", "movement.start", {
+          destination: pose(23000n),
+          unitsPerSecond: 1000n,
+        });
+        expect(blocked.status).toBe(409);
+        expect(decodeCanonicalNode(canonicalResponse(blocked.body))).toMatchObject({
+          outcome: "rejected",
+          value: {
+            status: "refused",
+            refusal: {
+              code: "precondition-failed",
+              path: "payload.destination",
+              check: "movement.route@1",
+            },
+          },
+          events: [],
+        });
+      } finally {
+        client.disconnect();
+      }
+    });
+  },
+  60_000,
+);
