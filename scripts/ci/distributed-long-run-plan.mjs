@@ -10,6 +10,7 @@ const autonomous = "autonomous-parity.long-run.test.ts";
 const journal = "journal-parity.long-run.test.ts";
 const year = "journal-parity-one-year.long-run.test.ts";
 const clientBranch = "scenario-client-branch.long-run.test.ts";
+const wave8Products = "wave8-products.long-run.test.ts";
 const clientBranchScenarios = freeze.scenarios.filter(({ scenario }) => scenario);
 const clientBranchOther = [
   ["fixture", "neutral-conformance"],
@@ -61,6 +62,14 @@ export const parents = {
       clientBranch,
       `native ${pack}/${id}: SDK convergence and independent replayable branch`,
     ]),
+  ],
+  // Local Wave 8 product checks: no native parity transcript, only their two Vitest parents.
+  "wave8-products": [
+    [wave8Products, "checks Worker and Journal goldens together without certifying a local run"],
+    [
+      wave8Products,
+      "resumes the preview and records all four Wave 8 probes without awarding local staging credit",
+    ],
   ],
   portable: [],
 };
