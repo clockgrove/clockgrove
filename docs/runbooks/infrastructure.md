@@ -268,16 +268,16 @@ After fixture staging migration, the migrator applies [research grants](../../sc
 
 ### Deploy phases
 
-Before provisioning, the deploy checks the five required secrets, routing metadata, both readiness variables, `RUNTIME_SIGNING_SECRET`, the workers.dev subdomain, the state lock and lost resources.
+Preflight checks five required secrets, routing metadata, both readiness variables, `RUNTIME_SIGNING_SECRET`, workers.dev subdomain, state lock and lost resources.
 
-- The deploy builds database URLs in memory from `database_credentials`. Reader URLs use `sslmode=verify-full`.
-- Only the fixture staging world Worker receives `MCP_CREDENTIAL_KEY`, derived via HKDF-SHA256 (UTF-8 `RUNTIME_SIGNING_SECRET`, empty salt, info `clockgrove/fixture/staging/mcp-credential/v1`, 32 bytes, unpadded base64url). Signing secret rotation requires re-encrypting MCP credentials or reinstalling integrations.
-- Only on fixture staging, the deploy publishes a nonblank `VERCEL_AI_GATEWAY_API_KEY` as `QUALIFICATION_DEMO_GATEWAY_KEY` for Wave 8 and `RUBRIC_PILOT_GATEWAY_KEY` for the conversation pilot. It binds neither `VERCEL_AI_GATEWAY_API_KEY` nor `ANTHROPIC_API_KEY` on the Worker so the scripted probes keep their default route.
-- `RUNTIME_ORIGIN` is `https://` plus `domains.runtime`; `PROVIDER_ENVIRONMENT` is the manifest environment.
+- Build database URLs in memory from `database_credentials`. Readers use `sslmode=verify-full`.
+- Only the fixture staging Worker receives `MCP_CREDENTIAL_KEY` derived via HKDF-SHA256 (UTF-8 `RUNTIME_SIGNING_SECRET`, empty salt, info `clockgrove/fixture/staging/mcp-credential/v1`, 32 bytes, unpadded base64url). After signing-secret rotation, re-encrypt MCP credentials or reinstall integrations.
+- Fixture staging alone publishes nonblank `VERCEL_AI_GATEWAY_API_KEY` as `QUALIFICATION_DEMO_GATEWAY_KEY` (Wave 8) and `RUBRIC_PILOT_GATEWAY_KEY` (conversation pilot). To preserve scripted probes, omit Worker-wide `VERCEL_AI_GATEWAY_API_KEY` and `ANTHROPIC_API_KEY` bindings.
+- `RUNTIME_ORIGIN` is `https://` plus `domains.runtime`. `PROVIDER_ENVIRONMENT` matches the manifest environment.
 
-Each OpenTofu stage (provision, bindings, routing) saves a plan, reviews it and applies exactly that plan. Review allows only declared resources and create, read, update and no-op actions. Routing runs only after role checks, migrations and Worker publication.
+Each OpenTofu stage (provision, bindings, routing) applies its saved, reviewed plan unchanged. Review permits only declared resources and create/read/update/no-op actions. Routing requires role checks, migrations and Worker publication.
 
-Provision applies with `-parallelism=1`, because Neon refuses concurrent operations with HTTP 423. A provision apply failing only at Neon resources is retried, up to four runs, 15, 30 and 60 seconds apart (`provisionRetry` in `scripts/ci/evidence.mjs`). A failed Neon project create is never retried.
+Provision uses `-parallelism=1` because Neon rejects concurrency (HTTP 423). Retry Neon-only apply failures after 15, 30 and 60 seconds (four runs maximum, `provisionRetry` in `scripts/ci/evidence.mjs`). Never retry failed Neon project creation.
 
 | Limit (`tofuLimits` in `scripts/ci/deploy.mjs`) | Value |
 | --- | --- |
@@ -286,8 +286,8 @@ Provision applies with `-parallelism=1`, because Neon refuses concurrent operati
 | Other OpenTofu calls, psql, migrations, Wrangler publications | 5 minutes; start only with 1 minute left |
 | Grace between SIGINT and SIGKILL | 2 minutes |
 
-A call the budget refuses is `failed` with reason `budget`. A timed-out call is `unknown` with reason `timeout`. The Neon provider 0.1.15 ignores OpenTofu's stop, so a stuck Neon operation ends in SIGKILL with the lock held.
+Budget refusals report `failed` (reason `budget`), timeouts `unknown` (reason `timeout`). The Neon provider 0.1.15 ignores OpenTofu's stop, so a stuck Neon operation ends in SIGKILL with the lock held.
 
-A phase that may change state (`mayChangeState` in `scripts/ci/evidence.mjs`) is `unknown` when it exits non-zero, and so is the deployment.
+Nonzero exit marks both a state-changing phase (`mayChangeState` in `scripts/ci/evidence.mjs`) and deployment `unknown`.
 
 Support, backup, model, Turnstile, Access and observability secrets are declared but not yet consumed.
