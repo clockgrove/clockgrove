@@ -86,9 +86,10 @@ export async function journalScenario(
   // can publish its provisioning, receipts, dispatches or events to another session.
   const client: PostgreSqlClient = {
     query(text, values = []) {
-      if (/^BEGIN\b/u.test(text)) return db.query("SAVEPOINT command");
-      if (text === "COMMIT") return db.query("RELEASE SAVEPOINT command");
-      if (text === "ROLLBACK") return db.query("ROLLBACK TO SAVEPOINT command");
+      // Birth checks the decision's xmin against the top-level transaction ID.
+      // Savepoints assign subtransaction IDs, so join the plan transaction directly.
+      if (/^BEGIN\b/u.test(text) || text === "COMMIT" || text === "ROLLBACK")
+        return Promise.resolve({ rows: [] });
       return db.query(text, values);
     },
   };
