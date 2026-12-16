@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { governedLookup } from "./hosted-mcp.mjs";
+import { governedLookup, LookupMismatch } from "./hosted-mcp.mjs";
 
 let stage = "setup";
 try {
@@ -29,8 +29,10 @@ try {
   await writeFile(path.join(out, "wave5-mcp.json"), `${JSON.stringify(receipt)}\n`, { flag: "wx" });
   console.log(`Hosted MCP egress: ${boundary}`);
   if (target === undefined) process.exitCode = 1;
-} catch {
-  // Never print runtime payloads or connection details.
-  console.error(`Wave 5 MCP qualification failed during ${stage}.`);
+} catch (error) {
+  // Never print runtime payloads or connection details: a lookup mismatch names only step kinds,
+  // statuses and outcome codes.
+  const detail = error instanceof LookupMismatch ? ` ${error.message}` : "";
+  console.error(`Wave 5 MCP qualification failed during ${stage}.${detail}`);
   process.exitCode = 1;
 }

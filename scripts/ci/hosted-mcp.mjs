@@ -11,6 +11,8 @@ const actorId = "beacon.master";
 const configurationId = "wave5-mcp";
 
 class ActivationConflict extends Error {}
+/** A recorded lookup that differs from one succeeded read; its message names only kinds, statuses and codes. */
+export class LookupMismatch extends Error {}
 
 async function research(post, cleanup, scope, capability, stage, edgeLookup) {
   const causalRoot = crypto.randomUUID();
@@ -80,13 +82,26 @@ async function research(post, cleanup, scope, capability, stage, edgeLookup) {
       )
       .flatMap((run) => run.steps);
     const calls = steps.filter((step) => step.kind === "tool_execution");
-    assert.equal(calls.length, 1);
     const [call] = calls;
-    assert.equal(call.tool, capability);
-    assert.equal(call.status, "succeeded");
-    assert.equal(call.outcomeCode, "ok");
-    assert.equal(call.toolEvidence.status, "succeeded");
-    assert(call.toolEvidence.resultArtifactId);
+    if (
+      calls.length !== 1 ||
+      call.tool !== capability ||
+      call.status !== "succeeded" ||
+      call.outcomeCode !== "ok" ||
+      call.toolEvidence?.status !== "succeeded" ||
+      !call.toolEvidence.resultArtifactId
+    )
+      throw new LookupMismatch(
+        JSON.stringify({
+          runs: runs.length,
+          steps: steps.map(({ kind, status, outcomeCode }) => ({ kind, status, outcomeCode })),
+          ...(call && {
+            pinnedTool: call.tool === capability,
+            evidence: call.toolEvidence?.status ?? null,
+            resultArtifact: Boolean(call.toolEvidence?.resultArtifactId),
+          }),
+        }),
+      );
     const { callId, grantId, resultArtifactId, queueLatencyMs } = call.toolEvidence;
     return {
       ...(edgeLookup && { edgeLocation: edgeLookup(call.output, resultArtifactId, query) }),
