@@ -9,6 +9,7 @@ import {
   decodeOpaqueId,
   EXTERNAL_OBSERVATION_POLICY_TYPE,
   MAX_DOCUMENT_OCTETS,
+  type SimTimeMs,
 } from "@clockgrove/contracts";
 import {
   type ArchetypeDefinition,
@@ -1182,11 +1183,35 @@ export async function validateWorldPackSource(
         );
     });
 
+  const tenantId = decodeOpaqueId("pack-validation", "TenantId");
+  const worldId = decodeOpaqueId("pack-validation-world", "WorldId");
+  const timelineId = decodeOpaqueId("pack-validation-timeline", "TimelineId");
+  const validationContext = {
+    tenantId,
+    worldId,
+    timelineId,
+    simulationTime: MAX_SIM_TIME as SimTimeMs,
+    spatialFrames: [],
+  };
   const registry = createDefinitionRegistry();
   for (const item of traitDefinitions)
-    relocate(item.located.loc, () =>
-      registry.registerTrait(item.record as unknown as TraitDefinition),
-    );
+    relocate(item.located.loc, () => {
+      const trait = item.record as unknown as TraitDefinition;
+      registry.registerTrait(trait);
+      // Composition probes only reach traits referenced by an archetype or actor.
+      const physics = trait.components["clockgrove.physics"];
+      if (physics)
+        componentRegistry.validate(
+          physics,
+          {
+            ...validationContext,
+            objectId: decodeOpaqueId("pack-validation-object", "ObjectId"),
+            expectedArchetype: { id: "pack-validation-archetype", version: 1 },
+            expectedTraits: [{ id: trait.id, version: trait.version }],
+          },
+          'components["clockgrove.physics"]',
+        );
+    });
   for (const item of archetypeDefinitions)
     relocate(item.located.loc, () =>
       registry.registerArchetype(item.record as unknown as ArchetypeDefinition),
@@ -1217,9 +1242,6 @@ export async function validateWorldPackSource(
     } catch {
       return fail("INVALID_IDENTITY", loc, "identity cannot be used as an object id");
     }
-    const tenantId = decodeOpaqueId("pack-validation", "TenantId");
-    const worldId = decodeOpaqueId("pack-validation-world", "WorldId");
-    const timelineId = decodeOpaqueId("pack-validation-timeline", "TimelineId");
     const spaceId = decodeOpaqueId("pack-validation-space", "SpaceId");
     const roots = [
       ...(archetypeTraits.get(JSON.stringify([archetype.id, archetype.version])) ?? []),
@@ -1247,12 +1269,8 @@ export async function validateWorldPackSource(
           revision: 0n,
         },
         context: {
-          tenantId,
-          worldId,
-          timelineId,
+          ...validationContext,
           objectId,
-          simulationTime: MAX_SIM_TIME,
-          spatialFrames: [],
           expectedArchetype: archetype,
           expectedTraits: closure(roots, traitEdges),
         },

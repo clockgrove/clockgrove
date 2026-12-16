@@ -118,3 +118,27 @@ it("preserves optional physics and refuses malformed fields and unknown types", 
     },
   });
 });
+
+it("validates physics even on unreferenced traits", async () => {
+  async function withTrait(mass: number) {
+    const pack = await source({ ...authored, mass });
+    const { archetypes, ...manifest } = pack.manifest;
+    return validateWorldPack(
+      { ...pack, manifest: { ...manifest, archetypes: [], traits: archetypes } },
+      ports,
+    );
+  }
+
+  const valid = await withTrait(authored.mass);
+  expect(valid.ok && valid.value.definitions.traits[0]?.components).toEqual({
+    "clockgrove.physics": { type: "clockgrove.physics", version: 1, state: authored },
+  });
+  expect(await withTrait(0)).toEqual({
+    ok: false,
+    error: {
+      code: "INVALID_STATE",
+      path: 'manifest.traits[0]#components["clockgrove.physics"].state.mass',
+      message: expect.any(String),
+    },
+  });
+});
