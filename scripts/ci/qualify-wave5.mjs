@@ -511,7 +511,7 @@ const humanItems = [
     rubric: "the rubric approved by Kirk on 2026-11-07, issue 19",
     status: "pending",
     owner: "Kirk",
-    ownerIssue: 19,
+    ownerIssue: 3,
     evidence: null,
   },
 ];
