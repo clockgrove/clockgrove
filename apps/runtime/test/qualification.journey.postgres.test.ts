@@ -11,7 +11,8 @@ import {
 } from "./world-owner/native-harness.js";
 
 it("counts the server's idle-transaction termination, as Hyperdrive reports it, as the interruption", async () => {
-  // Hyperdrive relays FATAL 25P03 as the next query's error rather than closing the client socket.
+  // Hyperdrive reports the ended session as the next query's error (25P03, or 08006 on staging)
+  // rather than closing the client socket.
   const probe = (code: string) =>
     qualifyHyperdrive(
       async (operation) =>
@@ -27,6 +28,7 @@ it("counts the server's idle-transaction termination, as Hyperdrive reports it, 
       false,
     );
   await expect(probe("25P03")).resolves.toMatchObject({ interrupted: true });
+  await expect(probe("08006")).resolves.toMatchObject({ interrupted: true });
   await expect(probe("42P01")).rejects.toThrow("PostgreSQL query failed");
 });
 
