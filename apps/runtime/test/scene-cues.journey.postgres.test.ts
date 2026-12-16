@@ -41,7 +41,6 @@ it("sends positioned steps, declared effects, arrivals and weather once per comm
     const frames: string[] = [];
     socket.addEventListener("close", ({ code, reason }) => frames.push(`closed ${code} ${reason}`));
     const cues: SceneTransientCue[] = [];
-    let anchor: { objectId: string; pose: SceneTransientCue["pose"] } | undefined;
     socket.addEventListener("message", ({ data }) => {
       const wire = JSON.parse(String(data));
       frames.push(wire.type === "cue" ? wire.payload.dedupeKey : wire.type);
@@ -52,10 +51,6 @@ it("sends positioned steps, declared effects, arrivals and weather once per comm
         return;
       }
       if (frame.projectionRevision === undefined) throw new Error("missing projection revision");
-      if (frame.type === "snapshot") {
-        const first = frame.payload.entities[0];
-        if (first) anchor = { objectId: first.objectId, pose: first.pose };
-      }
       socket.send(
         encodeSceneConnectionControl({
           protocolVersion: 1,
@@ -75,7 +70,7 @@ it("sends positioned steps, declared effects, arrivals and weather once per comm
       );
     });
     try {
-      await expect.poll(() => ({ frames, ready: !!anchor })).toMatchObject({ ready: true });
+      await expect.poll(() => frames).toContain("snapshot");
       const walk = {
         ...advanceCommand(owner.world, "cue-walk", 0n, await revision()),
         type: "movement.start",
@@ -130,7 +125,7 @@ it("sends positioned steps, declared effects, arrivals and weather once per comm
         expect(expiry).toBeLessThanOrEqual((cue.kind === "particle" ? received : after) + 2000);
         return cue;
       });
-      expect(delivered, JSON.stringify(delivered)).toHaveLength(4);
+      expect(delivered, JSON.stringify(delivered)).toHaveLength(6);
       expect(delivered).toEqual(
         expect.arrayContaining([
           ...["footstep", "splash"].map((kind) => ({
@@ -140,6 +135,13 @@ it("sends positioned steps, declared effects, arrivals and weather once per comm
             sourceEventId: start,
             dedupeKey: `${start}:${kind}`,
           })),
+          ...["cue-walk:event:2", "cue-walk:event:3"].map((sourceEventId) => ({
+            ...keeper("15100"),
+            kind: "footstep",
+            reference: "movement.region-exited",
+            sourceEventId,
+            dedupeKey: `${sourceEventId}:footstep`,
+          })),
           {
             ...keeper("15100"),
             kind: "animation_transition",
@@ -148,7 +150,8 @@ it("sends positioned steps, declared effects, arrivals and weather once per comm
             dedupeKey: `${arrival}:animation_transition`,
           },
           {
-            ...anchor,
+            objectId: "fixture.cedar",
+            pose: { frameId: "frame-grove", frameVersion: 1, coordinates: ["22000", "20000"] },
             kind: "particle",
             reference: "weather.changed",
             sourceEventId: weather,
