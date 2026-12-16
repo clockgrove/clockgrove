@@ -1342,6 +1342,11 @@
     "seconds": 1,
     "claim": "Pack-weighted deterministic feed owner preserves every grouped event citation and literal ranking"
   },
+  "test/rubric-pilot.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 10,
+    "claim": "Only pilot Talk reaches the gateway, grants decide yard commands and exhausted spend prevents dispatch."
+  },
   "test/pilot-budget.postgres.test.ts": {
     "tier": 0,
     "seconds": 1,

@@ -506,6 +506,10 @@ export class ActorAgentDO extends ProductionActorAgentDO {
     bootClock(args[1]);
     const crisisScript = (args[1] as { NATIVE_CRISIS_REFERRAL_SCRIPT?: string })
       .NATIVE_CRISIS_REFERRAL_SCRIPT;
+    if (args[1].RUBRIC_PILOT_GATEWAY_KEY) {
+      // The HTTP entry still needs local test-issuer authentication.
+      args[1] = { ...args[1], PROVIDER_ENVIRONMENT: "staging" };
+    }
     // A crisis-referral run records the owner's metric points for `/snapshots/metrics`.
     if (crisisScript !== undefined) args[1] = { ...args[1], METRICS: recordedMetrics } as never;
     super(...args);

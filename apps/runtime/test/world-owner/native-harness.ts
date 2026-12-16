@@ -782,6 +782,7 @@ export async function withNativeWorldOwner(
     embeddingGateway = undefined as ((request: { url: string }) => Response) | undefined,
     /** Synthetic provider keys and a fully intercepted transport for the real actor model route. */
     modelTransport = undefined as ((request: Request) => Promise<Response>) | undefined,
+    pilotTransport = undefined as ((request: Request) => Promise<Response>) | undefined,
     /** Disable provider transport for every route through the real gateway. */
     modelRoutes = true,
     /** Route fixture turns through the real prepared gateway with the scripted breaker adapter. */
@@ -890,6 +891,7 @@ export async function withNativeWorldOwner(
       modulesRoot: fixture.output,
       ...(embeddingGateway ? { outboundService: embeddingGateway } : {}),
       ...(modelTransport ? { outboundService: modelTransport } : {}),
+      ...(pilotTransport ? { outboundService: pilotTransport } : {}),
       modules: true,
       scriptPath: path.join(fixture.output, fixture.entry),
       compatibilityDate: "2026-10-01",
@@ -1032,6 +1034,7 @@ export async function withNativeWorldOwner(
         ...(embeddingGateway
           ? { VERCEL_AI_GATEWAY_API_KEY: randomUUID(), NATIVE_EMBEDDING_GATEWAY: "1" }
           : {}),
+        ...(pilotTransport ? { RUBRIC_PILOT_GATEWAY_KEY: randomUUID() } : {}),
         ...(modelTransport
           ? { VERCEL_AI_GATEWAY_API_KEY: randomUUID(), ANTHROPIC_API_KEY: randomUUID() }
           : {}),
