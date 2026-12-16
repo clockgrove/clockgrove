@@ -1333,6 +1333,12 @@
         "objectId": {
           "$ref": "#/$defs/__schema20"
         },
+        "pose": {
+          "$ref": "#/$defs/__schema32"
+        },
+        "sourceEventId": {
+          "$ref": "#/$defs/__schema20"
+        },
         "reference": {
           "$ref": "#/$defs/__schema12"
         },
