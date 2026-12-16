@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Builds the Wave 5 qualification manifest (Wave 5 §20, RW-0510) on one frozen candidate.
-// Usage: pnpm run qualify:wave5 [--out <dir>] [--hosted-evidence <dir>]...
+// Usage: pnpm run qualify:wave5 [--out <dir>] [--hosted-evidence <dir>]... [--pilot-evidence <file>]...
 // Records the declared comparison domains first, then runs the §17 local suites and the database
 // attack suite on this checkout with CLOCKGROVE_WAVE5_EVIDENCE set, so the native world-owner
 // journeys write their §18 samples beside the manifest, and runs the scripted evals. It maps every
@@ -19,6 +19,8 @@ import { parseArgs } from "node:util";
 import { ownedSubprocess } from "../lib/subprocess.mjs";
 import { digest, root } from "./evidence.mjs";
 import { REAL_PROVIDER, wave5HostedQualification } from "./qualify-wave5-hosted.mjs";
+
+import { pilotEvidence } from "./rubric-pilot-evidence.mjs";
 
 const MANIFEST_FILE = "wave5-manifest.json";
 const MATRIX = "scripts/ci/qualify-wave5-scenarios.json";
@@ -43,7 +45,11 @@ const EVALS = [
 
 const { values } = parseArgs({
   args: process.argv.slice(2).filter((argument) => argument !== "--"),
-  options: { out: { type: "string" }, "hosted-evidence": { type: "string", multiple: true } },
+  options: {
+    out: { type: "string" },
+    "hosted-evidence": { type: "string", multiple: true },
+    "pilot-evidence": { type: "string", multiple: true },
+  },
 });
 const out = path.resolve(values.out ?? path.join(root, ".qualification", `wave5-${Date.now()}`));
 // The run owns its directory: an existing one, even an aborted run's without a manifest, is refused,
@@ -107,6 +113,7 @@ const comparisonDomains = {
 const candidate = { commit: git("rev-parse", "HEAD"), clean: git("status", "--porcelain") === "" };
 
 const hostedQualification = await wave5HostedQualification(candidate, values["hosted-evidence"]);
+const pilot = await pilotEvidence(candidate.commit, values["pilot-evidence"]);
 const pendingHosted = hostedQualification.filter(({ status }) => status === "pending");
 
 // Schema, policy, model and tool versions, read from their sources of truth.
@@ -507,12 +514,12 @@ const observabilityStatus =
 
 const humanItems = [
   {
-    item: "conversation-usefulness rubric pilot (Kirk plus two testers, three recorded real-route conversations)",
+    item: "conversation-usefulness rubric pilot (Kirk’s three recorded real-route conversations with two blind model judges, scored against #19)",
     rubric: "the rubric approved by Kirk on 2026-11-07, issue 19",
-    status: "pending",
+    status: pilot ? "passed" : "pending",
     owner: "Kirk",
     ownerIssue: 3,
-    evidence: null,
+    evidence: pilot,
   },
 ];
 
@@ -609,7 +616,9 @@ const blockers = [
   ...(observabilityStatus === "missing" ? ["§18 observability samples missing or failed"] : []),
   ...deviations.map(({ id, reason }) => `${id}: ${reason}`),
   ...pendingHosted.map(({ item, ownerIssue }) => `${item}: pending on issue ${ownerIssue}`),
-  ...humanItems.map(({ item, owner }) => `${item}: pending on ${owner}`),
+  ...humanItems
+    .filter(({ status }) => status === "pending")
+    .map(({ item, owner }) => `${item}: pending on ${owner}`),
   ...section20
     .filter(({ status }) => status !== "passed")
     .map(({ item, status }) => `§20 ${item} ${status}`),
