@@ -1,26 +1,33 @@
-import { execFile } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
-import { promisify } from "node:util";
-import { expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it } from "vitest";
+
+let out: string;
+let candidate: string;
+const read = async (file: string) => JSON.parse(await readFile(path.join(out, file), "utf8"));
+
+// Run the months-fast-forward Journal replay once within the product journey's 20-minute budget.
+beforeAll(async () => {
+  const cwd = path.resolve(import.meta.dirname, "../../..");
+  const { CLOCKGROVE_CLOUD_ENVIRONMENT: _target, ...env } = process.env;
+  const options = { cwd, env, encoding: "utf8" } as const;
+  candidate = execFileSync("git", ["rev-parse", "HEAD"], options).trim();
+  out = await mkdtemp(path.join(tmpdir(), "wave8-finish-"));
+  const child = spawnSync("pnpm", ["qualify:wave8:staging", "--out", out], options);
+  expect(child.status).toBe(1);
+  expect(child.stdout, child.stderr).toContain("Wave 8 finish: hosted only");
+}, 20 * 60_000);
+
+afterAll(async () => {
+  if (out) await rm(out, { recursive: true, force: true });
+});
 
 it(
   "checks Worker and Journal goldens together without certifying a local run",
   async () => {
-    const { CLOCKGROVE_CLOUD_ENVIRONMENT: _target, ...env } = process.env;
-    const candidate = "a".repeat(40);
-    const { stdout } = await promisify(execFile)(
-      process.execPath,
-      [
-        "--input-type=module",
-        "-e",
-        `
-    import { wave8Products } from "./scripts/ci/wave8-products.mjs";
-    console.log(JSON.stringify(await wave8Products({ candidate: "${candidate}", deploy: null })));
-  `,
-      ],
-      { cwd: path.resolve(import.meta.dirname, "../../.."), env },
-    );
-    const result = JSON.parse(stdout.trim().split("\n").at(-1) ?? "");
+    const result = await read("scenarios.json");
     expect(result).toMatchObject({
       name: "scenarios",
       candidate,
@@ -51,6 +58,55 @@ it(
       ["mirror-room-traces", 9],
       ["weathered-rock", 4],
     ]);
+  },
+  20 * 60_000,
+);
+
+it(
+  "resumes the preview and records all four Wave 8 probes without awarding local staging credit",
+  async () => {
+    expect((await readdir(out)).sort()).toEqual([
+      "demo.json",
+      "mcp.json",
+      "observation.json",
+      "scenarios.json",
+      "wave8.json",
+    ]);
+    const status = "hosted only";
+    const identity = { candidate, deploy: null, status };
+    const ids = [
+      "favorite-snack-house",
+      "rain-shelter-comfort",
+      "food-decay-and-conservation",
+      "cedar-growth",
+      "birth-and-parentage",
+      "social-learning",
+      "death-and-successor",
+      "months-fast-forward",
+      "differential-perception",
+      "non-raccoon-conformance",
+    ];
+    const marker = `wave8-${candidate}-local`;
+    const summary = await read("wave8.json");
+    expect(summary).toMatchObject({
+      ...identity,
+      marker,
+      preview: { applicationRunId: marker, revision: 5, state: "preview_ready" },
+    });
+    expect(summary.items).toEqual({
+      scenarios: { status, evidence: "scenarios.json", ids },
+      demo: { status, evidence: "demo.json" },
+      observation: { status, evidence: "observation.json" },
+      mcp: { status, evidence: "mcp.json" },
+    });
+    for (const [name, outcome] of Object.entries({
+      scenarios: { ids, assertions: 195, journal: expect.any(Array) },
+      demo: { calls: 0 },
+      observation: { requests: 0, rainIntensity: 5000 },
+      mcp: { calls: 1, edgeLocation: null },
+    })) {
+      expect(await read(`${name}.json`)).toMatchObject({ ...identity, name, ...outcome });
+    }
   },
   20 * 60_000,
 );
