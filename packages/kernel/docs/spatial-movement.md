@@ -31,10 +31,10 @@ Three commands at version 1, owner `clockgrove.movement`, `expectedRevision: req
 - Routing is A* over the anchor graph joined with open portals: fixed-point costs, ties by ascending
   anchor id (see [Portals](#portals-graph-3)). An unreachable goal is refused.
 - Start and replan use active objects with a [blocking radius](../../domain/docs/spatial.md)
-  in the mover's space and frame, excluding the mover. Poses are sampled at planning time.
-  A* excludes blocked anchors and prefers routes with no walking segment touching a blocker.
+  in the mover's space and frame, excluding the mover. Sample active movements with `positionAt` at planning time.
+  A* excludes blocked anchors and portal legs and prefers clear walks. Direct portal use also checks the full leg.
   If none exists, it searches again over the authored edges between clear anchors, allowing
-  walking detours along those edges. A portal hop itself skips the intervening terrain.
+  walking detours along those edges. Clearance covers linear and floored positions conservatively.
 - For a blocked free walk (including the approach to or departure from an anchor), Dijkstra
   searches visible corners of each blocker's axis-aligned box expanded by one fixed-point tick.
   Costs are floor distances, with the goal first and then lexicographic coordinates on ties.

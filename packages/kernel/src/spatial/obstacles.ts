@@ -1,6 +1,7 @@
 import {
   distanceFloor,
   MAX_WAYPOINTS,
+  positionAt,
   type WorldEntity,
   type WorldState,
 } from "@clockgrove/domain";
@@ -13,7 +14,7 @@ export interface Obstacle {
 }
 
 /** Fixed at plan time, even when another object has movement of its own. */
-export function obstaclesFor(state: WorldState, mover: WorldEntity): Obstacle[] {
+export function obstaclesFor(state: WorldState, mover: WorldEntity, at: bigint): Obstacle[] {
   return state.entities.flatMap((object) =>
     object.blockingRadius !== undefined &&
     object.objectId !== mover.objectId &&
@@ -21,27 +22,47 @@ export function obstaclesFor(state: WorldState, mover: WorldEntity): Obstacle[] 
     object.pose.frameId === mover.pose.frameId &&
     object.pose.frameVersion === mover.pose.frameVersion &&
     (object.lifecycle === undefined || object.lifecycle.status === "active")
-      ? [{ center: object.pose.coordinates, radius: object.blockingRadius }]
+      ? [
+          {
+            center:
+              object.movement?.status === "active"
+                ? positionAt(object.movement.segment, at)
+                : object.pose.coordinates,
+            radius: object.blockingRadius,
+          },
+        ]
       : [],
   );
 }
 
-/** Compare the squared distance to the closest point without rounding the projection. */
+/** Separate the obstacle from both the continuous segment and its floored positions. */
 export function clearSegment(from: Point, to: Point, obstacles: readonly Obstacle[]): boolean {
   return obstacles.every(({ center, radius }) => {
     let lengthSquared = 0n;
     let projection = 0n;
-    let separation = -radius * radius;
+
     for (const [axis, value] of from.entries()) {
       const delta = to[axis]! - value;
       const offset = center[axis]! - value;
       lengthSquared += delta * delta;
       projection += delta * offset;
-      separation += offset * offset;
     }
-    if (projection <= 0n) return separation > 0n;
-    if (projection >= lengthSquared) return separation + lengthSquared > 2n * projection;
-    return separation * lengthSquared > projection * projection;
+    // Scale the closest point's outward normal by the projection denominator.
+    const scale = lengthSquared || 1n;
+    const t = projection < 0n ? 0n : projection > scale ? scale : projection;
+    let normSquared = 0n;
+    let loss = 0n;
+    for (const [axis, value] of from.entries()) {
+      const delta = to[axis]! - value;
+      const normal = (value - center[axis]!) * scale + t * delta;
+      normSquared += normal * normal;
+      // Flooring can lower the dot product only on varying axes with positive normal.
+      if (delta !== 0n && normal > 0n) loss += normal;
+    }
+    const gap = normSquared / scale - loss;
+    // The loss on each such axis is strictly less than one tick times its normal.
+    const boundary = radius * radius * normSquared;
+    return gap >= 0n && (loss > 0n ? gap * gap >= boundary : gap * gap > boundary);
   });
 }
 

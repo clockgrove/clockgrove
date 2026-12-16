@@ -141,7 +141,7 @@ export function planMovement(
   commandId: string,
   lineage: Lineage,
 ): Plan {
-  const obstacles = obstaclesFor(state, entity);
+  const obstacles = obstaclesFor(state, entity, startTime);
   let anchorPath: string[] = [];
   let waypoints: (readonly bigint[])[];
   let via: readonly (string | null)[] = [];
@@ -260,7 +260,7 @@ export function buildRecord(
   commandId: string,
   lineage: Lineage,
   anchorOffset = 0,
-  obstacles = obstaclesFor(state, entity),
+  obstacles = obstaclesFor(state, entity, startTime),
 ): Plan {
   const collapsed: (readonly bigint[])[] = [];
   const at: number[] = [];
@@ -271,7 +271,8 @@ export function buildRecord(
       continue;
     }
     if (prior === undefined || typeof via[index - anchorOffset - 1] === "string") {
-      if (!clearSegment(point, point, obstacles)) return { ok: false, path: "payload.destination" };
+      if (!clearSegment(prior ?? point, point, obstacles))
+        return { ok: false, path: "payload.destination" };
       collapsed.push(point);
     } else {
       const path = walkingPath(prior, point, obstacles);

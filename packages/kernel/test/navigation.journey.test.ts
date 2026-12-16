@@ -9,6 +9,7 @@ import {
   spatialFixture,
   startPayload,
   toAnchor,
+  toPose,
 } from "./spatial.scenario.js";
 
 it("takes the other anchor path when a walking edge touches a blocking object", async () => {
@@ -57,4 +58,101 @@ it("detours between the endpoints of the only authored walking edge", async () =
     [2501n, -501n],
     [4000n, 0n],
   ]);
+});
+
+it("routes around an obstructed open portal and refuses direct traversal", async () => {
+  const base = await spatialFixture([
+    mover("mover", [0n, 0n]),
+    mover("rock", [4000n, 3000n], { blockingRadius: fixedPoint(500n) }),
+    mover("gate", [0n, 0n], {
+      portal: {
+        status: "open",
+        endpoints: [
+          { kind: "anchor", anchorId: "den-mouth" },
+          { kind: "anchor", anchorId: "garden-edge" },
+        ],
+      },
+    }),
+  ]);
+  const route = executeWorldKernel(
+    movementInput(base, "movement.start", startPayload("mover", toAnchor("garden-edge"))),
+    { mode: "test" },
+  );
+  if (!route.ok) throw new Error(JSON.stringify(route.error));
+  expect(movementOf(route.result.state, "mover")?.anchorPath).toEqual([
+    "den-mouth",
+    "porch-step",
+    "trash-front",
+    "garden-edge",
+  ]);
+  const direct = executeWorldKernel(
+    movementInput(base, "portal.use", {
+      schemaVersion: 1,
+      objectId: "mover",
+      portalId: "gate",
+      unitsPerSecond: fixedPoint(2000n),
+    }),
+    { mode: "test" },
+  );
+  expect(direct).toMatchObject({
+    ok: false,
+    error: { path: "payload.portalId", check: "portal.reachable@1" },
+  });
+});
+
+it.each([
+  [2000n, 500n],
+  [2n, 0n],
+])("avoids a floored boundary at x=%s", async (x, radius) => {
+  const base = await spatialFixture([
+    mover("mover", [0n, 0n]),
+    mover("rock", [x, -radius], { blockingRadius: fixedPoint(radius) }),
+  ]);
+  const route = executeWorldKernel(
+    movementInput(
+      base,
+      "movement.start",
+      startPayload("mover", toPose(2n * x, 1n), {
+        unitsPerSecond: fixedPoint(radius ? 2000n : 4n),
+      }),
+    ),
+    { mode: "test" },
+  );
+  if (!route.ok) throw new Error(JSON.stringify(route.error));
+  expect(movementOf(route.result.state, "mover")?.segment.waypoints).toEqual([
+    [0n, 0n],
+    [x - radius - 1n, 1n],
+    [2n * x, 1n],
+  ]);
+});
+
+it("samples a moving blocker at the replan time", async () => {
+  let base = await spatialFixture([
+    mover("mover", [0n, 0n]),
+    mover("rock", [2000n, -2000n], { blockingRadius: fixedPoint(0n) }),
+  ]);
+  const now = base.simulationTime;
+  for (const [id, goal] of [
+    ["rock", toPose(2000n, 2000n)],
+    ["mover", toPose(0n, 6000n)],
+  ] as const) {
+    const start = executeWorldKernel(
+      movementInput(base, "movement.start", startPayload(id, goal, { observeUntil: now }), id),
+      { mode: "test" },
+    );
+    if (!start.ok) throw new Error(JSON.stringify(start.error));
+    const { state } = start.result;
+    base = { ...base, partition: { ...base.partition, state, revision: state.revision } };
+  }
+  const replan = executeWorldKernel(
+    movementInput(base, "movement.replan", {
+      ...startPayload("mover", toPose(2000n, 0n)),
+      at: now + 1000n,
+    }),
+    { mode: "test" },
+  );
+  expect(replan).toMatchObject({
+    ok: false,
+    error: { path: "payload.destination", check: "movement.route@1" },
+  });
 });

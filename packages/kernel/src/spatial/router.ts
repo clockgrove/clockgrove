@@ -68,7 +68,9 @@ export function routeAnchors(
     else detours.push(edge);
   }
   for (const portal of portals) {
-    if (!coordinates.has(portal.from) || !coordinates.has(portal.to)) continue;
+    const from = coordinates.get(portal.from);
+    const to = coordinates.get(portal.to);
+    if (from === undefined || to === undefined || !clearSegment(from, to, obstacles)) continue;
     neighbors
       .get(portal.from)!
       .push({ id: portal.to, cost: portal.cost, portalId: portal.portalId });
