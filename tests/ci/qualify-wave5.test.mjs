@@ -1,10 +1,11 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
 import { hostedRecord, writeHostedEvidence } from "../../scripts/ci/hosted-qualification.mjs";
+import { judgeRubricPilot } from "../../scripts/ci/judge-rubric-pilot.mjs";
 import { wave5HostedQualification } from "../../scripts/ci/qualify-wave5-hosted.mjs";
 
 // Issue 169: qualify:wave5 is only as honest as its matrix. Every cited marker must still be in its
@@ -240,6 +241,112 @@ it("credits only hosted MCP egress from passing staging evidence on this candida
     await rm(path.join(directory, "hosted-evidence.json"));
     await writeHostedEvidence(directory, hostedRecord({ ...input, failure: "exited 1" }));
     await expect(wave5HostedQualification(candidate, [directory])).rejects.toThrow("did not pass");
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+it("scores a private transcript through two blind Gateway requests using the local HTTP stand-in", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "pilot-"));
+  try {
+    const record = path.join(directory, "record.json");
+    const out = path.join(directory, "scores.json");
+    const file = path.join(directory, "kirk.json");
+    const kirk = { grounded: 5, disclosure: 2, action: 4, why: 3 };
+    const first = { grounded: 1, disclosure: 3, action: 5, why: 4 };
+    const second = { ...first, grounded: 2 };
+    const model = "private-answerer";
+    const input = {
+      version: 1,
+      environment: "staging",
+      transcript: {
+        session: { disclosure: "Private AI" },
+        messages: [
+          { sequence: 1, text: "Make it rain" },
+          {
+            sequence: 2,
+            text: "Private-Answerer here",
+            command: { status: "committed", commandId: "rain" },
+          },
+        ],
+        turns: [{ inputSequence: 1, outputSequence: 2, model }],
+      },
+      walks: [
+        {
+          runs: [
+            {
+              model,
+              prompt: "private prompt",
+              steps: [
+                {
+                  kind: "world_command_proposal",
+                  capabilityEvidence: {
+                    arguments: { type: "world.weather.set", rainIntensity: "6700" },
+                  },
+                },
+              ],
+            },
+          ],
+        },
+      ],
+      why: [
+        {
+          commandId: "rain",
+          receiptStatus: "committed",
+          traces: { status: "available", drafts: [] },
+        },
+      ],
+      scores: { kirk, judges: ["previous judge"] },
+    };
+    await writeFile(record, JSON.stringify(input));
+    await writeFile(file, JSON.stringify(kirk));
+    const args = [
+      "--record",
+      record,
+      "--kirk",
+      file,
+      "--out",
+      out,
+      "--judge",
+      "a/one",
+      "--judge",
+      "b/two",
+    ];
+    const requests = [];
+    const transport = async (url, init) => {
+      const request = new Request(url, init);
+      requests.push([request.headers.get("ai-language-model-id"), (await request.json()).prompt]);
+      return Response.json({
+        content: [{ type: "text", text: JSON.stringify(requests.length === 1 ? first : second) }],
+        finishReason: { unified: "stop", raw: "stop" },
+        usage: { inputTokens: { total: 100 }, outputTokens: { total: 10 } },
+      });
+    };
+    await expect(
+      judgeRubricPilot([...args.slice(0, -1), "b/one"], "test", transport),
+    ).rejects.toThrow("duplicate");
+    await judgeRubricPilot(args, "test", transport);
+    expect(requests.map(([id]) => id)).toEqual(["a/one", "b/two"]);
+    expect(requests[1][1]).toEqual(requests[0][1]);
+    const prompt = JSON.stringify(requests[0][1]);
+    expect(prompt).not.toMatch(
+      /private-answerer|private prompt|previous judge|kirk|grounded\\":/iu,
+    );
+    for (const text of ["Make it rain", "6700", "committed", "available", "Private AI"])
+      expect(prompt).toContain(text);
+    expect(JSON.parse(readFileSync(out, "utf8"))).toEqual({
+      ...input,
+      scores: {
+        kirk,
+        judges: [
+          { model: "a/one", scores: first },
+          { model: "b/two", scores: second },
+        ],
+      },
+    });
+    expect(statSync(out).mode & 0o777).toBe(0o600);
+    second.action = 6;
+    await expect(judgeRubricPilot(args, "test", transport)).rejects.toThrow("1–5");
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
