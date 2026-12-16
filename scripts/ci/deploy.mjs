@@ -197,6 +197,7 @@ export async function mcpFixtureWorker(directory, target, evidenceDirectory, acc
  * @param {string | undefined} issuerKeys from `trustedIssuerKeys`
  * @param {string | undefined} keyring from `artifactKeyring`
  * @param {boolean} [fixtureStaging] whether this deploy publishes the separate MCP fixture
+ * @param {string} [gatewayKey] optional deploy input for the demo and rubric pilot
  */
 export function workerSecrets(
   signingSecret,
@@ -204,6 +205,7 @@ export function workerSecrets(
   issuerKeys,
   keyring,
   fixtureStaging = false,
+  gatewayKey,
 ) {
   if (fixtureStaging) {
     assert(connections.MCP_SECRETS_DATABASE_URL, "missing MCP provider connection");
@@ -215,6 +217,10 @@ export function workerSecrets(
     : undefined;
   return {
     RUNTIME_SIGNING_SECRET: signingSecret,
+    // A Worker-wide provider binding would route the scripted probe actors to the model too.
+    ...(fixtureStaging && gatewayKey?.trim()
+      ? { QUALIFICATION_DEMO_GATEWAY_KEY: gatewayKey, RUBRIC_PILOT_GATEWAY_KEY: gatewayKey }
+      : {}),
     ...(mcpKey === undefined
       ? {}
       : {
@@ -957,13 +963,9 @@ export async function runDeployment() {
           issuerKeys,
           keyring,
           Boolean(fixture),
+          env.VERCEL_AI_GATEWAY_API_KEY,
         ),
         ...telemetry,
-        // Fixture staging's Wave 8 demo key, under its own name: VERCEL_AI_GATEWAY_API_KEY would
-        // route every live actor to the model and end the scripted staging probes.
-        ...(fixture && env.VERCEL_AI_GATEWAY_API_KEY?.trim()
-          ? { QUALIFICATION_DEMO_GATEWAY_KEY: env.VERCEL_AI_GATEWAY_API_KEY }
-          : {}),
       });
       await apply("routing");
       result.status = "passed";

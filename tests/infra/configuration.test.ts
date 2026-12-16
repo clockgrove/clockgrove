@@ -82,24 +82,45 @@ it("publishes the OTLP telemetry secrets only with an https endpoint", () => {
   expect(() => telemetrySecrets("otlp.example.test", undefined)).toThrow(/https URL/u);
 });
 
-it("derives a stable MCP credential key only for the fixture staging world Worker", async () => {
-  const directory = path.join(root, "worlds/fixture");
+async function bindings(world: string, target: string, gatewayKey?: string) {
   const url = (host: string) => `postgres://${host}.example.test/db`;
-  const bindings = async (world: string, target: string) => {
-    const fixture = await mcpFixtureWorker(world, target, root, "account");
-    return workerSecrets(
-      "s".repeat(32),
-      {
-        MANAGEMENT_DATABASE_URL: url("management"),
-        MCP_SECRETS_DATABASE_URL: url("mcp"),
-        RESEARCH_EXECUTOR_DATABASE_URL: url("research"),
-        WORLD_AUTHORIZATION_DATABASE_URL: url("world"),
-      },
-      undefined,
-      undefined,
-      Boolean(fixture),
+  const fixture = await mcpFixtureWorker(world, target, root, "account");
+  return workerSecrets(
+    "s".repeat(32),
+    {
+      MANAGEMENT_DATABASE_URL: url("management"),
+      MCP_SECRETS_DATABASE_URL: url("mcp"),
+      RESEARCH_EXECUTOR_DATABASE_URL: url("research"),
+      WORLD_AUTHORIZATION_DATABASE_URL: url("world"),
+    },
+    undefined,
+    undefined,
+    Boolean(fixture),
+    gatewayKey,
+  );
+}
+
+it("publishes only the demo and pilot gateway bindings and only on fixture staging", async () => {
+  const directory = path.join(root, "worlds/fixture");
+  const key = "test-gateway";
+  const gateway = async (world: string, target: string, input?: string) => {
+    const secrets = await bindings(world, target, input);
+    return Object.fromEntries(
+      Object.entries(secrets).filter(([name]) => /GATEWAY|ANTHROPIC/.test(name)),
     );
   };
+  expect(await gateway(directory, "staging", key)).toEqual({
+    QUALIFICATION_DEMO_GATEWAY_KEY: key,
+    RUBRIC_PILOT_GATEWAY_KEY: key,
+  });
+  expect(await gateway(directory, "production", key)).toEqual({});
+  expect(await gateway(root, "staging", key)).toEqual({});
+  expect(await gateway(directory, "staging")).toEqual({});
+  expect(await gateway(directory, "staging", "  ")).toEqual({});
+});
+
+it("derives a stable MCP credential key only for the fixture staging world Worker", async () => {
+  const directory = path.join(root, "worlds/fixture");
   expect(await bindings(directory, "production")).not.toHaveProperty("MCP_CREDENTIAL_KEY");
   expect(await bindings(root, "staging")).not.toHaveProperty("MCP_CREDENTIAL_KEY");
   expect(await bindings(root, "staging")).not.toHaveProperty("MCP_SECRETS_DATABASE_URL");
