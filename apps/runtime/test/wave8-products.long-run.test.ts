@@ -29,6 +29,11 @@ it(
       assertions: 195,
     });
     expect(
+      result.journal.flatMap((entry: { plans: { receipts: number }[] }) =>
+        entry.plans.map(({ receipts }) => receipts),
+      ),
+    ).toEqual([17, 12, 10, 37, 171, 133, 76, 76, 22, 139, 334, 334, 7, 9, 4]);
+    expect(
       result.journal.map((entry: { scenario: string; plans: { kernelCalls: number }[] }) => [
         entry.scenario,
         ...entry.plans.map((plan) => plan.kernelCalls),
