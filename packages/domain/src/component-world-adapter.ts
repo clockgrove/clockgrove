@@ -10,6 +10,7 @@ import {
   identitySchema,
   lifecycleSchema,
   needsSchema,
+  obstacleSchema,
   personalitySchema,
   portalSchema,
   resourceSchema,
@@ -62,6 +63,7 @@ export function createInitialComponentRegistry(): ComponentRegistry {
     conversationMode,
     shelter,
     personality,
+    obstacle,
   ] = createInitialComponentCatalog();
   components.register(registration(identity));
   components.register(registration(archetype));
@@ -75,6 +77,7 @@ export function createInitialComponentRegistry(): ComponentRegistry {
   components.register(registration(conversationMode));
   components.register(registration(shelter));
   components.register(registration(personality));
+  components.register(registration(obstacle));
   return components;
 }
 
@@ -185,6 +188,7 @@ export function projectEffectiveWorldEntities(
     const needs = snapshots["clockgrove.needs"];
     const weather = snapshots["clockgrove.weather-exposure"];
     const shelter = snapshots["clockgrove.shelter"];
+    const obstacle = snapshots["clockgrove.obstacle"];
     const portal = snapshots["clockgrove.portal"];
     const conversation = snapshots["clockgrove.conversation-mode"];
     const talk =
@@ -207,6 +211,7 @@ export function projectEffectiveWorldEntities(
         : { personality: personalitySchema.parse(snapshots["clockgrove.personality"].state) }),
       ...(needs === undefined ? {} : { needs: needsSchema.parse(needs.state) }),
       ...(shelter === undefined ? {} : { shelter: shelterOf(shelterSchema.parse(shelter.state)) }),
+      ...(obstacle === undefined ? {} : obstacleSchema.parse(obstacle.state)),
       ...(weather === undefined
         ? {}
         : { weatherProtection: weatherExposureSchema.parse(weather.state) }),

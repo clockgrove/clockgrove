@@ -22,6 +22,8 @@ export {
   materialQuantitySchema,
   type NeedsState,
   needsSchema,
+  type ObstacleState,
+  obstacleSchema,
   type PersonalityState,
   PORTAL_STATUSES,
   type PortalEndpoint,
