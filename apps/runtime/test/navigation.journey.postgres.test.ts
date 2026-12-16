@@ -27,23 +27,42 @@ const birth = 8_640_000_000n;
 const objectId = "fixture.keeper";
 
 it.skipIf(isNativeWorldOwnerChild())(
-  "runs the reference world with a blocking herb",
+  "runs a manual walk in the reference world with a blocking herb",
   async () => {
     const pack = await mkdtemp(join(tmpdir(), "navigation-"));
     try {
       await cp("worlds/fixture/reference", pack, { recursive: true });
-      const file = "archetypes/herb.json";
-      const herb = join(pack, "resources", file);
-      const archetype = JSON.parse(await readFile(herb, "utf8"));
-      const obstacle = { type: "clockgrove.obstacle", version: 1 };
-      archetype.components[obstacle.type] = { ...obstacle, state: { blockingRadius: 500n } };
-      const bytes = encodeResource(archetype);
-      await writeFile(herb, bytes);
       const path = join(pack, "manifest.json");
       const manifest = JSON.parse(await readFile(path, "utf8"));
+      const updateResource = async (entry: { path: string; sha256: string }, value: unknown) => {
+        const bytes = encodeResource(value);
+        await writeFile(join(pack, "resources", entry.path), bytes);
+        entry.sha256 = createHash("sha256").update(bytes).digest("hex");
+      };
+      const herb = manifest.archetypes.find(
+        (entry: { path: string }) => entry.path === "archetypes/herb.json",
+      );
+      const archetype = JSON.parse(await readFile(join(pack, "resources", herb.path), "utf8"));
+      const obstacle = { type: "clockgrove.obstacle", version: 1 };
+      archetype.components[obstacle.type] = { ...obstacle, state: { blockingRadius: 500n } };
       manifest.components.push(obstacle);
-      manifest.archetypes.find((entry: { path: string }) => entry.path === file).sha256 =
-        createHash("sha256").update(bytes).digest("hex");
+      await updateResource(herb, archetype);
+
+      const behavior = manifest.policies.find(
+        (entry: { path: string }) => entry.path === "policies/behavior.json",
+      );
+      const behaviorResource = JSON.parse(
+        await readFile(join(pack, "resources", behavior.path), "utf8"),
+      );
+      delete behaviorResource.policy.utility;
+      await updateResource(behavior, behaviorResource);
+      const choiceRule = "rules/on-choice.json";
+      manifest.rules = manifest.rules.filter(
+        (entry: { path: string }) => entry.path !== choiceRule,
+      );
+      await rm(join(pack, "resources", choiceRule));
+      for (const seed of manifest.cognitiveSeeds) await rm(join(pack, "resources", seed.path));
+      manifest.cognitiveSeeds = [];
       const preview = await previewSeedProjection(
         { ...sdkSource(await readPackDirectory(pack)), manifest },
         ports,

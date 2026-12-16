@@ -696,7 +696,7 @@
   "test/navigation.journey.postgres.test.ts": {
     "tier": 1,
     "seconds": 11.5,
-    "claim": "A scene client follows an anchor walk, replan, interruption and detour while the owner refuses a blocked destination",
+    "claim": "A scene client follows a manual anchor walk, replan, interruption and detour while the owner refuses a blocked destination",
     "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
   },
   "test/preview-next-material.journey.postgres.test.ts": {
