@@ -34,11 +34,12 @@ export async function wave8Products({ candidate, deploy }) {
   const runs = [...worker.primary.slice(0, -1), ...worker.additional];
   const run = (config) => journalReplays(config, runs);
   let journal;
-  if (process.env.CLOCKGROVE_CLOUD_ENVIRONMENT === undefined) {
+  const env = process.env;
+  if (env.CLOCKGROVE_CLOUD_ENVIRONMENT === undefined) {
     journal = await localJournal(run);
   } else {
-    assert.equal(process.env.CLOCKGROVE_CLOUD_ENVIRONMENT, "staging");
-    const directory = path.resolve(process.env.CLOCKGROVE_CLOUD_WORLD);
+    assert.equal(env.CLOCKGROVE_CLOUD_ENVIRONMENT, "staging");
+    const directory = path.resolve(env.CLOCKGROVE_CLOUD_WORLD);
     assert.equal(directory, path.join(root, "worlds/fixture"));
     journal = await withEnvironmentDatabase(
       "staging",

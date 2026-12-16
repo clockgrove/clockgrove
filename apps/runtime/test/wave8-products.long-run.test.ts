@@ -28,18 +28,23 @@ it(
       status: "hosted only",
       assertions: 195,
     });
-    expect(result.journal.map((entry: { scenario: string }) => entry.scenario)).toEqual([
-      "favorite-snack-house",
-      "rain-shelter-comfort",
-      "food-decay-and-conservation",
-      "cedar-growth",
-      "birth-and-parentage",
-      "social-learning",
-      "death-and-successor",
-      "months-fast-forward",
-      "differential-perception",
-      "mirror-room-traces",
-      "weathered-rock",
+    expect(
+      result.journal.map((entry: { scenario: string; plans: { kernelCalls: number }[] }) => [
+        entry.scenario,
+        ...entry.plans.map((plan) => plan.kernelCalls),
+      ]),
+    ).toEqual([
+      ["favorite-snack-house", 17],
+      ["rain-shelter-comfort", 12, 10],
+      ["food-decay-and-conservation", 36],
+      ["cedar-growth", 171, 133],
+      ["birth-and-parentage", 76, 76],
+      ["social-learning", 22],
+      ["death-and-successor", 139],
+      ["months-fast-forward", 334, 334],
+      ["differential-perception", 7],
+      ["mirror-room-traces", 9],
+      ["weathered-rock", 4],
     ]);
   },
   20 * 60_000,

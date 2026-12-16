@@ -1519,7 +1519,7 @@
   },
   "test/wave8-products.long-run.test.ts": {
     "tier": 2,
-    "seconds": 60,
+    "seconds": 120.7,
     "claim": "The Wave 8 deployed replay and Journal command paths agree with the committed scenario goldens without awarding local staging credit",
     "reason": "The months-fast-forward scenario and variants run against PostgreSQL."
   },

@@ -29,7 +29,11 @@ import {
 } from "@clockgrove/simulator";
 import { decodeResource, validateWorldPack } from "@clockgrove/world-pack-sdk";
 import { Client, type ClientConfig } from "pg";
-import { parseReference, scenarioReference } from "../../../packages/simulator/cli/reference.js";
+import {
+  parseReference,
+  scenarioReference,
+  valueHash,
+} from "../../../packages/simulator/cli/reference.js";
 import { behaviorPackOf } from "../../../packages/simulator/src/genesis.js";
 import type { hostedScenarioReplays } from "./wave8-scenarios.js";
 import { packWorld } from "./world-pack.js";
@@ -50,6 +54,7 @@ async function journalScenario(db: Client, replay: Replay) {
   assert(validated.ok);
   const behavior = behaviorPackOf(validated.value, artifact);
   assert(behavior);
+  const installed = { behaviorFor: async () => behavior };
   const reference = parseReference(
     await readFile(path.join(directory, "goldens", `${replay.scenario}.json`)),
   );
@@ -57,7 +62,7 @@ async function journalScenario(db: Client, replay: Replay) {
   assert.equal(reference.bundleHash, replay.bundleHash);
   assert.equal(reference.sha256, replay.sha256);
   const scenario = decodeResource(
-    await readFile(path.join(directory, "scenarios", replay.scenario + ".json")),
+    await readFile(path.join(directory, "scenarios", `${replay.scenario}.json`)),
     "scenario",
   );
   const authorization = {
@@ -70,11 +75,11 @@ async function journalScenario(db: Client, replay: Replay) {
     worldId: decodeOpaqueId(birth.world.worldId, "WorldId"),
     timelineId: decodeOpaqueId(birth.world.timelineId, "TimelineId"),
   };
-  const partition = birth.world.partitionId + ":" + firstSpace;
+  const partition = `${birth.world.partitionId}:${firstSpace}`;
   const route = {
     partitionId: decodeOpaqueId(partition, "PartitionId"),
     spaceId: decodeOpaqueId(firstSpace, "SpaceId"),
-    streamId: decodeOpaqueId(partition + ":stream", "StreamId"),
+    streamId: decodeOpaqueId(`${partition}:stream`, "StreamId"),
   };
 
   // Adapter transactions are nested inside a rollback-only plan transaction. No command
@@ -92,7 +97,7 @@ async function journalScenario(db: Client, replay: Replay) {
     if (active) await db.query("ROLLBACK");
     await db.query("BEGIN");
     active = true;
-    await db.query("SET LOCAL lock_timeout = '3s'");
+    await db.query("SELECT set_config('lock_timeout', $1, true)", [String(timeouts.lockTimeoutMs)]);
     await db.query(
       "INSERT INTO clockgrove.tenants (tenant_id, display_name) VALUES ($1, 'qualification')",
       [target.tenantId],
@@ -125,7 +130,7 @@ async function journalScenario(db: Client, replay: Replay) {
         let captured: WorldKernelOutcome | undefined;
         const ports: DueWorkPorts = {
           journal: new PostgreSqlWorldCommandJournal(client, undefined, undefined, timeouts),
-          behavior: { behaviorFor: async () => behavior },
+          behavior: installed,
           dueWork: new PostgreSqlDueWorkReader(client),
           kernel(locked) {
             // The simulator settles cognition between steps outside the physical journal.
@@ -175,17 +180,37 @@ async function journalScenario(db: Client, replay: Replay) {
     assert(plans.length > 0 && plans.every((plan) => plan.kernelCalls > 0));
     const actual = scenarioReference(result.value.bytes);
     assert.deepEqual(
-      actual.runs.map(({ name, finalStateHash, parity }) => ({ name, finalStateHash, parity })),
-      reference.runs.map(({ name, finalStateHash, parity }) => ({ name, finalStateHash, parity })),
+      actual.runs.map(({ name }) => name),
+      reference.runs.map(({ name }) => name),
     );
-    console.log(replay.scenario, JSON.stringify(plans));
+    for (const [index, expected] of reference.runs.entries()) {
+      const run = actual.runs[index];
+      assert(expected.parity && run);
+      assert.equal(run.finalStateHash, expected.finalStateHash);
+      // An exact retry is a revision conflict in the pure simulator. The Journal
+      // must answer from the receipt without another kernel call or event.
+      const steps = expected.parity.steps.map((step) =>
+        step.retryConflict === true
+          ? {
+              identity: step.identity,
+              retryConflict: false,
+              outcome: valueHash({ status: "stored", calls: 0, events: 0 }),
+            }
+          : step,
+      );
+      assert.deepEqual(run.parity, { ...expected.parity, steps });
+    }
     return { ...replay, plans };
   } finally {
     if (active) await db.query("ROLLBACK");
+    const remaining = await db.query("SELECT 1 FROM clockgrove.tenants WHERE tenant_id = $1", [
+      target.tenantId,
+    ]);
+    assert.equal(remaining.rowCount, 0);
   }
 }
 
-/** Reproduce the Worker-verified golden hashes through application commands on PostgreSQL. */
+/** Verify each golden’s Journal parity hashes through application commands on PostgreSQL. */
 export async function journalReplays(config: ClientConfig, replays: Replay[]) {
   const db = new Client({
     ...config,
