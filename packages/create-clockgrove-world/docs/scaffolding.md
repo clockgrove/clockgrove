@@ -157,6 +157,16 @@ Discovery layouts follow the official [Claude plugin reference](https://code.cla
 There is no new runtime or provider API adapter. JSON serialization and process entry points use
 Node built-ins; Assetgrove and the world toolchain retain their existing bundled implementations.
 
+The assistant reads the [runtime catalogue](../plugin/skills/make-a-world/references/capabilities.json)
+and interprets the entire brief before scaffolding or changing play. From the skill directory,
+`node scripts/capabilities.mjs plan [id ...]` resolves its selections. With no IDs both result
+lists are empty. The assistant applies `declarations` to editable pack source, checks the
+pack and explains `unsupported` items to the person. Neither list grants permission to spend
+or publish. The working plan names both client implementations. Only engine-neutral
+components belong in the pack. For unavailable entries these components and libraries are
+proposals. Mark an entry supported only when the SDK accepts the declaration and both clients
+implement it. Run `node scripts/capabilities.mjs check` in the skill directory to validate the data.
+
 The shared skill reads `.clockgrove/make-a-world.json` at every session start. Its bundled
 `scripts/session.mjs` owns the offer transitions; the record is Git-tracked and never stores keys
 or spending fields. The shared skill prescribes spending order and the required consents.
