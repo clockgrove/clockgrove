@@ -130,7 +130,7 @@ it("sends positioned steps, declared effects, arrivals and weather once per comm
         expect(expiry).toBeLessThanOrEqual((cue.kind === "particle" ? received : after) + 2000);
         return cue;
       });
-      expect(delivered).toHaveLength(4);
+      expect(delivered, JSON.stringify(delivered)).toHaveLength(4);
       expect(delivered).toEqual(
         expect.arrayContaining([
           ...["footstep", "splash"].map((kind) => ({
