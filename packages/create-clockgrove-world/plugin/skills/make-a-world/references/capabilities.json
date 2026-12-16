@@ -1,0 +1,134 @@
+[
+  {
+    "id": "live-physics",
+    "name": "Live physics",
+    "description": "Bodies respond to forces and collisions during play, so the result depends on what the player does.",
+    "component": "RigidBody",
+    "clients": {
+      "three.js": {
+        "library": "cannon-es",
+        "licence": "MIT",
+        "handling": "Step rigid bodies locally and interpolate mesh transforms."
+      },
+      "Godot": {
+        "library": "Godot Physics",
+        "licence": "MIT",
+        "handling": "Drive RigidBody3D nodes with forces and resolve contacts locally."
+      }
+    },
+    "requirements": [
+      "Collider shapes and body masses",
+      "World scale and gravity",
+      "Rules for consequential contacts"
+    ],
+    "status": "known, not yet supported"
+  },
+  {
+    "id": "weather",
+    "name": "Weather",
+    "description": "Changing atmospheric conditions affect what players see as they move through the world.",
+    "component": "Weather",
+    "clients": {
+      "three.js": {
+        "library": "three.js",
+        "licence": "MIT",
+        "handling": "Blend fog and animate precipitation particles from local conditions."
+      },
+      "Godot": {
+        "library": "Godot",
+        "licence": "MIT",
+        "handling": "Vary Environment fog and GPUParticles3D precipitation with local conditions."
+      }
+    },
+    "requirements": ["Weather regions", "Condition intensities and transition times"],
+    "status": "known, not yet supported"
+  },
+  {
+    "id": "time-of-day",
+    "name": "Time of day",
+    "description": "Daylight and shadows shift as world time advances.",
+    "component": "DaylightCycle",
+    "clients": {
+      "three.js": {
+        "library": "three.js",
+        "licence": "MIT",
+        "handling": "Interpolate sun direction and sky colour against world time."
+      },
+      "Godot": {
+        "library": "Godot",
+        "licence": "MIT",
+        "handling": "Rotate DirectionalLight3D and blend Sky settings against world time."
+      }
+    },
+    "requirements": ["World clock", "Day length and lighting keyframes"],
+    "status": "known, not yet supported"
+  },
+  {
+    "id": "navigation",
+    "name": "Navigation",
+    "description": "Moving characters find traversable routes around obstacles to a destination.",
+    "component": "NavigationAgent",
+    "clients": {
+      "three.js": {
+        "library": "three-pathfinding",
+        "licence": "MIT",
+        "handling": "Query a navigation mesh and steer along the resulting waypoints."
+      },
+      "Godot": {
+        "library": "Godot",
+        "licence": "MIT",
+        "handling": "Follow NavigationAgent3D paths on a NavigationRegion3D."
+      }
+    },
+    "requirements": [
+      "Walkable geometry and obstacles",
+      "Agent radius and destination",
+      "World movement permissions"
+    ],
+    "status": "known, not yet supported"
+  },
+  {
+    "id": "effects",
+    "name": "Visual effects",
+    "description": "Gameplay events trigger transient visual feedback such as sparks or a trail.",
+    "component": "VisualEffect",
+    "clients": {
+      "three.js": {
+        "library": "three.js",
+        "licence": "MIT",
+        "handling": "Animate a local burst of Points at the event position."
+      },
+      "Godot": {
+        "library": "Godot",
+        "licence": "MIT",
+        "handling": "Trigger a one-shot GPUParticles3D emitter at the event position."
+      }
+    },
+    "requirements": ["Event binding and origin", "Particle appearance and lifetime"],
+    "status": "known, not yet supported"
+  },
+  {
+    "id": "spatial-audio",
+    "name": "Spatial audio",
+    "description": "Players locate sound sources by ear as the listener or source moves.",
+    "component": "SpatialAudioSource",
+    "clients": {
+      "three.js": {
+        "library": "three.js",
+        "licence": "MIT",
+        "handling": "Attach PositionalAudio to the source and an AudioListener to the camera."
+      },
+      "Godot": {
+        "library": "Godot",
+        "licence": "MIT",
+        "handling": "Position AudioStreamPlayer3D nodes and apply distance attenuation relative to the listener."
+      }
+    },
+    "requirements": [
+      "Cleared sound asset",
+      "Source and listener positions",
+      "Attenuation range and playback trigger"
+    ],
+    "status": "known, not yet supported"
+  }
+]
