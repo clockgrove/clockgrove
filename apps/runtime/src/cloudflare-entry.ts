@@ -358,8 +358,16 @@ export interface QueueBinding {
 interface BatchQueueBinding extends QueueBinding {
   sendBatch(messages: readonly { readonly body: unknown }[]): Promise<void>;
 }
-// The fixed messages qualification probes throw (qualification.ts and SpaceDO.qualificationRoute).
+// The fixed messages qualification probes and their database client throw.
 const QUALIFICATION_ERRORS = new Set([
+  "Database interruption recovery unverified",
+  "Database pool reuse unobserved",
+  "Expected an interrupted database session",
+  "Missing service probe",
+  "Missing transaction identity",
+  "Service probe incomplete",
+  "PostgreSQL connection failed",
+  "PostgreSQL query failed",
   "Missing qualification identity",
   "Missing route probe",
   "Unexpected SpaceDO route or deployment",
@@ -2581,6 +2589,11 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
             : error instanceof Error
               ? error.name
               : "unknown",
+          // A SQLSTATE is a fixed five-character class, never query text or a value.
+          ...(typeof (error as { code?: unknown } | null)?.code === "string" &&
+          /^[0-9A-Z]{5}$/u.test((error as { code: string }).code)
+            ? { code: (error as { code: string }).code }
+            : {}),
         }),
       );
       return Response.json({ error: "qualification_failed" }, { status: 500 });
