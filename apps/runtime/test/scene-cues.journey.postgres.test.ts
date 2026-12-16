@@ -195,6 +195,7 @@ it("sends positioned steps, declared effects, arrivals and weather once per comm
         type: "movement.start",
         payload: {
           ...walk.payload,
+          objectId: "fixture.acorn",
           destination: {
             kind: "pose",
             pose: { frameId: "frame-grove", frameVersion: 1, coordinates: [22000n, 8000n] },
@@ -203,11 +204,11 @@ it("sends positioned steps, declared effects, arrivals and weather once per comm
         },
       });
       expect(route.status, JSON.stringify(route.body)).toBe(200);
-      // Enter the garden at x=20000, then stop at x=21100 in the same later commit.
+      // Enter the garden at x=20000, then stop at x=21000 in the same later commit.
       const stop = await owner.submit({
         ...advanceCommand(owner.world, "cue-stop", 0n, await revision()),
         type: "movement.interrupt",
-        payload: { schemaVersion: 1, objectId: "fixture.keeper", at: at + 6000n },
+        payload: { schemaVersion: 1, objectId: "fixture.acorn", at: at + 6000n },
       });
       expect(stop.status, JSON.stringify(stop.body)).toBe(200);
       const crossing = await eventId("cue-stop", "movement.region-entered");
@@ -225,8 +226,18 @@ it("sends positioned steps, declared effects, arrivals and weather once per comm
           sourceEventId: await eventId("cue-create", "object.created"),
           pose: { coordinates: ["15000", "8000"] },
         },
-        { ...keeper("15100"), kind: "footstep", reference: "movement.started" },
-        { ...keeper("20000"), kind: "footstep", sourceEventId: crossing },
+        {
+          objectId: "fixture.acorn",
+          pose: { coordinates: ["15000", "8000"] },
+          kind: "footstep",
+          reference: "movement.started",
+        },
+        {
+          objectId: "fixture.acorn",
+          pose: { coordinates: ["20000", "8000"] },
+          kind: "footstep",
+          sourceEventId: crossing,
+        },
       ]);
     } finally {
       socket.close(1000, "finished");
