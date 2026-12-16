@@ -118,7 +118,7 @@
   },
 
   "sceneSpecification": {
-    "document": "30ab2c83ce9976b2466824dccd22c2a0f3978f8baf9ac6836df0fc86f1de5a80",
+    "document": "ac3ea540d30da3cf7fc68837274e6f3203ffbeb70c5b88cdb1e69583d00e7b5d",
 
     "sources": {
       "packages/contracts/schema/scene-connection.mjs": "54c8b8e39e30b2103a79b2bc797251474b38d16d7db58aced453bf1cba7e4d2f",
