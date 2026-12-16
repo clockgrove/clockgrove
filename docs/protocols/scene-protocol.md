@@ -167,7 +167,7 @@ decimal per dimension.
 
 Entities carry `{objectId, archetypeId, pose, presentation}`. Archetypes name kinds. `{kind: "placeholder", label}` supplies fallback text.
 
-Clients render entities, movement and activity through their own `pack` assets. The engine defines no asset contract. Feeds omit presentation bindings and sound cues.
+Clients render entities, movement and activity with pack assets. Snapshots and patches omit presentation bindings.
 
 ### Interactions
 
@@ -280,16 +280,21 @@ applied patch.
 
 - `kind`: `footstep`, `splash`, `particle`, `sound`, `emote`, `hover_hint` or
   `animation_transition`.
-- `objectId` identifies the entity. `reference` names the presentation (asset, animation).
+- `objectId` identifies the visible entity. Runtime cues use the public event type as `reference`.
 - Optional `pose` records the event location in entity pose format (`frameId`, `frameVersion`,
   decimal-string `coordinates`).
 - Optional `sourceEventId` identifies the originating public event.
 - `expiresAt` must follow `sentAt`. Never compare it with local time.
-- `dedupeKey` suppresses duplicates.
+- Runtime cues supply both optional fields, use `<sourceEventId>:<kind>` as `dedupeKey`
+  and expire two seconds after commit.
 
 From arrival, display for at most `expiresAt` minus `sentAt` on the client clock, regardless of skew.
 For that full lifetime, ignore matching keys without extending it. Keep keys across reconnects.
-Clear them on scene discard (final status or client disconnect). Accept cues before runtime emission ships.
+Clear them on scene discard (final status or client disconnect).
+
+The pack's [asset manifest](../../packages/world-pack-sdk/docs/source-and-compatibility.md) maps
+`kind` through `cueBindings` to an effect asset, a sound asset or both. Clients handle rendering
+and positioned playback.
 
 ## Operator lane
 
