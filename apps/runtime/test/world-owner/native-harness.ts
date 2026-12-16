@@ -1005,7 +1005,7 @@ export async function withNativeWorldOwner(
             "MODERATION_CASE_CONFIG",
             "NATIVE_ACTOR_REPLY_SHADOW_SCRIPT",
             "TELEMETRY_OTLP_ENDPOINT",
-            "TELEMETRY_OTLP_TOKEN",
+            "TELEMETRY_OTLP_HEADERS",
             "TELEMETRY_PSEUDONYM_KEY",
             "BELIEF_CHECK_SHADOW_CONFIG",
             "NATIVE_BELIEF_CHECK_SHADOW_SCRIPT",

@@ -232,6 +232,28 @@ export function workerSecrets(
 }
 
 /**
+ * The optional OTLP telemetry secrets a deployment publishes: the backend's base URL and its
+ * headers in `OTEL_EXPORTER_OTLP_HEADERS` form. An unset GitHub secret arrives empty, so empty is
+ * absent. Without them the runtime exports no telemetry and the services qualification fails.
+ * @param {string | undefined} endpoint `TELEMETRY_OTLP_ENDPOINT`
+ * @param {string | undefined} headers `TELEMETRY_OTLP_HEADERS`
+ */
+export function telemetrySecrets(endpoint, headers) {
+  if (!endpoint?.trim()) {
+    assert(!headers?.trim(), "TELEMETRY_OTLP_HEADERS needs TELEMETRY_OTLP_ENDPOINT");
+    return {};
+  }
+  assert(
+    URL.canParse(endpoint) && new URL(endpoint).protocol === "https:",
+    "TELEMETRY_OTLP_ENDPOINT must be an https URL",
+  );
+  return {
+    TELEMETRY_OTLP_ENDPOINT: endpoint,
+    ...(headers?.trim() ? { TELEMETRY_OTLP_HEADERS: headers } : {}),
+  };
+}
+
+/**
  * The plain variables published with the Worker: the Wrangler file's own, with the runtime origin
  * and authentication settings taken from the environment configuration.
  * @param {{ domains: { runtime: string }, authentication: { providerEnvironment: string, trustedIssuers: unknown, clientOrigins: unknown, safetyRules: unknown } }} config
@@ -711,6 +733,7 @@ export async function runDeployment() {
     );
     await assertProvisionableWorld(world.directory);
     const keyring = artifactKeyring(env.ARTIFACT_KEYRING);
+    const telemetry = telemetrySecrets(env.TELEMETRY_OTLP_ENDPOINT, env.TELEMETRY_OTLP_HEADERS);
     const issuerKeys = trustedIssuerKeys(
       config.authentication.trustedIssuers,
       env.TRUSTED_ISSUER_KEYS,
@@ -927,18 +950,16 @@ export async function runDeployment() {
           },
         );
       }
-      await publishWorker(
-        phase,
-        wranglerBin,
-        wranglerFile,
-        workerSecrets(
+      await publishWorker(phase, wranglerBin, wranglerFile, {
+        ...workerSecrets(
           env.RUNTIME_SIGNING_SECRET,
           connections,
           issuerKeys,
           keyring,
           Boolean(fixture),
         ),
-      );
+        ...telemetry,
+      });
       await apply("routing");
       result.status = "passed";
     });

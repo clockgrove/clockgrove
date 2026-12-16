@@ -22,6 +22,7 @@ import {
   provisionOptions,
   publishWorker,
   recordDeploymentPhase,
+  telemetrySecrets,
   tofuBounds,
   tofuDiagnostics,
   tofuLimits,
@@ -66,6 +67,20 @@ const fixture = () => readJson(root, hosted("development"));
 const fixtureSchema = worldEnvironmentSchema("clockgrove-test-world");
 const staging = { world: "clockgrove-test-world", environment: "staging" };
 const stagingKey = (key: string) => `clockgrove-test-world/staging/${key}`;
+
+it("publishes the OTLP telemetry secrets only with an https endpoint", () => {
+  const endpoint = "https://otlp.example.test/otlp";
+  expect(telemetrySecrets(undefined, undefined)).toEqual({});
+  expect(telemetrySecrets("", "")).toEqual({});
+  expect(telemetrySecrets(endpoint, "")).toEqual({ TELEMETRY_OTLP_ENDPOINT: endpoint });
+  expect(telemetrySecrets(endpoint, "Authorization=Basic%20eA")).toEqual({
+    TELEMETRY_OTLP_ENDPOINT: endpoint,
+    TELEMETRY_OTLP_HEADERS: "Authorization=Basic%20eA",
+  });
+  expect(() => telemetrySecrets("", "Authorization=x")).toThrow(/needs TELEMETRY_OTLP_ENDPOINT/u);
+  expect(() => telemetrySecrets("http://otlp.example.test", undefined)).toThrow(/https URL/u);
+  expect(() => telemetrySecrets("otlp.example.test", undefined)).toThrow(/https URL/u);
+});
 
 it("derives a stable MCP credential key only for the fixture staging world Worker", async () => {
   const directory = path.join(root, "worlds/fixture");

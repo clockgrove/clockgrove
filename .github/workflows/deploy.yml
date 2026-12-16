@@ -41,6 +41,10 @@ on:
         required: false
       ARTIFACT_KEYRING:
         required: false
+      TELEMETRY_OTLP_ENDPOINT:
+        required: false
+      TELEMETRY_OTLP_HEADERS:
+        required: false
       INFRA_STATE_ACCESS_KEY_ID:
         required: false
       INFRA_STATE_SECRET_ACCESS_KEY:
@@ -194,6 +198,10 @@ jobs:
           # Optional: the artifact encryption keyring private conversations need (issue 736); the
           # deploy publishes it with the other Worker secrets and stops on one the runtime refuses.
           ARTIFACT_KEYRING: ${{ secrets.ARTIFACT_KEYRING }}
+          # Optional: the OTLP backend telemetry and the services qualification export to; the deploy
+          # publishes both with the other Worker secrets and refuses headers without an https endpoint.
+          TELEMETRY_OTLP_ENDPOINT: ${{ secrets.TELEMETRY_OTLP_ENDPOINT }}
+          TELEMETRY_OTLP_HEADERS: ${{ secrets.TELEMETRY_OTLP_HEADERS }}
           INFRA_STATE_ACCESS_KEY_ID: ${{ secrets.INFRA_STATE_ACCESS_KEY_ID }}
           INFRA_STATE_SECRET_ACCESS_KEY: ${{ secrets.INFRA_STATE_SECRET_ACCESS_KEY }}
         run: pnpm world:deploy --world "$WORLD_DIR" --environment "$DEPLOY_ENVIRONMENT"
