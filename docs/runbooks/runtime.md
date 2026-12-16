@@ -997,7 +997,7 @@ these defaults:
 {
   "policyVersion": "wake-triage@1",
   "modelAlias": "wake.triage",
-  "model": "perplexity/pplx-decider-v1.2",
+  "model": "perplexity/pplx-decider-v1.3",
   "confidenceThreshold": 6500,
   "dailyBudgetMicrousd": 100000,
   "maxCostMicrousd": 1000
@@ -1139,7 +1139,7 @@ Bind `MODERATION_SHADOW_CONFIG`; supply `VERCEL_AI_GATEWAY_API_KEY` separately:
 {
   "policyVersion": "moderation-shadow@3",
   "modelAlias": "operator.moderation",
-  "model": "<operator-selected-decision-model>",
+  "model": "perplexity/pplx-decider-v1.3",
   "confidenceThreshold": 6500,
   "maxCostMicrousd": 1000
 }

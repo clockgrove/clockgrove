@@ -13,6 +13,20 @@ A pack that declares its own decision points keeps its own `confidenceThreshold`
 ([domain contract](../../packages/domain/docs/utility.md#decision-points)); 5500 is the operator
 fallback point's and the recommended value.
 
+## Model selection on 2026-12-16
+
+The wake-triage default and the moderation shadow operator example use
+`perplexity/pplx-decider-v1.3` based on the `shadow-calibration-live` artifact from
+model-live run 49684404797 (commit `df52303a216986db7a3b75c7a5dec502970adc8c`).
+Neither workload had failed calls.
+
+- Wake triage agreed on 40 of 40 cases. Coverage at 6500 bp was 0.975 and p95 latency was 287 ms.
+- Moderation shadow agreed on 238 of 253 cases. At 6500 bp, agreement was 0.954 and coverage
+  was 0.937. The p95 latency was 243 ms.
+
+Both thresholds stay at 6500 bp because the calibrator rated a change `change-not-backed`
+or kept the current cut. Utility decision points stay on `perplexity/pplx-decider-v1.2` at 5500 bp.
+
 ## Data
 
 [`shadow-calibration-data.json`](shadow-calibration-data.json): the `--live` output of the
