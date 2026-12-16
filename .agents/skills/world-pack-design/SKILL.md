@@ -38,6 +38,8 @@ When adding a concept, ask whether every world needs it or only one, and whether
 
 ## Packs generated from a brief
 
+For new and revised briefs, follow `packages/create-clockgrove-world/plugin/skills/make-a-world/SKILL.md` (“Plan runtime capabilities”).
+
 Start an offline graybox pack with `node packages/simulator/cli/clockgrove.mjs pack from-brief --brief <file> --out <dir>`, then run `node scripts/check-world-pack.mjs --pack <dir>`. It makes no model calls and never merges into an existing pack. Refine by hand, then re-run conformance. See `packages/simulator/docs/world-brief.md`, "Generate a playable pack".
 
 ## Proving a pack
