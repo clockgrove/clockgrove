@@ -110,7 +110,9 @@ it("routes only pilot Talk, journals rain, refuses an ungranted command and stop
 
       await owner.sql("UPDATE clockgrove.pilot_world_budgets SET reserved_microusd=5000000");
       const exhausted = await say(pilot, "over", "Set rain intensity to 1000.");
-      expect(exhausted.reply.text).toContain("cost_budget_exhausted");
+      expect(exhausted.reply.text).toBe("Model cost budget exhausted. No model was called.");
+      const refusal = decodeRunWalk(await post("runs/inspect", { sessionId: pilot, turn: 3 }));
+      expect(refusal.runs).toMatchObject([{ outcomeCode: "cost_budget_exhausted" }]);
       expect(exhausted.command).toBeUndefined();
       expect(requests).toEqual([endpoint, endpoint]);
     },
