@@ -77,7 +77,7 @@
         "audience": "clockgrove-staging-fixture"
       }
     ],
-    "clientOrigins": [],
+    "clientOrigins": ["http://localhost:5173"],
     "safetyRules": [],
     "testOwner": {
       "issuer": "https://staging.clockgrove.dev/fixture-test-issuer",
