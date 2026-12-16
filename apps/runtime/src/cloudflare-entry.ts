@@ -358,6 +358,20 @@ export interface QueueBinding {
 interface BatchQueueBinding extends QueueBinding {
   sendBatch(messages: readonly { readonly body: unknown }[]): Promise<void>;
 }
+// The fixed messages qualification probes throw (qualification.ts and SpaceDO.qualificationRoute).
+const QUALIFICATION_ERRORS = new Set([
+  "Missing qualification identity",
+  "Missing route probe",
+  "Unexpected SpaceDO route or deployment",
+  "Unpaired SpaceDO checkpoints",
+  "Route qualification unavailable",
+  "Missing checkpoint or unchanged SpaceDO",
+  "Placement observation failed",
+  "Missing placement observation",
+  "Missing Workflow binding",
+  "Unexpected qualification Workflow status",
+  "Workflow did not resume the saved step",
+]);
 // Miniflare exposes the durable step output while an event waiter remains running.
 function localWorkflowCheckpoint(status: object, expected: string) {
   if (!("__LOCAL_DEV_STEP_OUTPUTS" in status)) return false;
@@ -2547,7 +2561,20 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           ),
       );
       return Response.json(result, { headers: { "cache-control": "no-store" } });
-    } catch {
+    } catch (error) {
+      // Only the probes' own fixed messages are logged; anything else is named by its class.
+      const message = error instanceof Error ? error.message : "";
+      console.error(
+        JSON.stringify({
+          event: "qualification_failed",
+          route: pathname.replace("/v1/runtime/qualification/", ""),
+          error: QUALIFICATION_ERRORS.has(message)
+            ? message
+            : error instanceof Error
+              ? error.name
+              : "unknown",
+        }),
+      );
       return Response.json({ error: "qualification_failed" }, { status: 500 });
     }
   }
