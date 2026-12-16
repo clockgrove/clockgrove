@@ -15,7 +15,6 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { digest } from "./canonical-commands.mjs";
 import { assertJudgeModels, assertScore } from "./judge-rubric-pilot.mjs";
-
 import { measureTurn } from "./record-rubric-pilot.mjs";
 
 export function checkConversation({ transcript, walks, why, costMicrousd }) {
@@ -49,6 +48,11 @@ export function checkConversation({ transcript, walks, why, costMicrousd }) {
     assert.deepEqual(walk.entry, { sessionId, turn: turn.turn });
     const measured = measureTurn(walk, turn, request, reply);
     const { answering } = measured;
+    const commits = answering.steps.filter(
+      (step) => step.kind === "commit" && step.status === "succeeded",
+    );
+    assert.equal(commits.length, 1);
+    assert.equal(commits[0].outputMessageId, reply.messageId);
     hasAnswer ||= measured.called;
     cost += measured.cost;
     const proposals = answering.steps.filter((step) => step.kind === "world_command_proposal");

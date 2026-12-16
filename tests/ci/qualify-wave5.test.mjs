@@ -408,6 +408,7 @@ it("credits only three distinct scored real-route pilot sessions on the candidat
                   steps: [
                     { kind: "model_attempt", status: "succeeded", model, costMicrousd: 1400 },
                     { kind: "world_command_proposal", status: "succeeded", commandId },
+                    { kind: "commit", status: "succeeded", outputMessageId: "ask:reply" },
                   ],
                 },
               ],
@@ -452,6 +453,9 @@ it("credits only three distinct scored real-route pilot sessions on the candidat
       },
       (r) => {
         r.transcript.messages[1].messageId = "";
+      },
+      (r) => {
+        r.transcript.messages[1].messageId = "unrelated";
       },
       (r) => {
         r.transcript.messages[1].sequence = undefined;
