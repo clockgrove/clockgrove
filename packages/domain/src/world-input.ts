@@ -7,6 +7,7 @@ import {
   conversationModeSchema,
   lifecycleSchema,
   personalitySchema,
+  physicsSchema,
   resourceSchema,
 } from "./components/catalog/index.js";
 import {
@@ -1162,6 +1163,7 @@ function entity(input: unknown, path: string): WorldEntity {
     "shelter",
     "weatherProtection",
     "personality",
+    "physics",
     "conversationMode",
     "scriptedConversationLines",
     "locationId",
@@ -1206,6 +1208,7 @@ function entity(input: unknown, path: string): WorldEntity {
     ...(raw.personality === undefined
       ? {}
       : { personality: personalitySchema.parse(raw.personality) }),
+    ...(raw.physics === undefined ? {} : { physics: physicsSchema.parse(raw.physics) }),
     ...(raw.lifecycle === undefined ? {} : { lifecycle: lifecycleSchema.parse(raw.lifecycle) }),
     ...(raw.needs === undefined ? {} : { needs: needs(raw.needs, `${path}.needs`) }),
     ...(raw.shelter === undefined ? {} : { shelter: shelter(raw.shelter, `${path}.shelter`) }),
