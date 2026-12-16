@@ -12,6 +12,9 @@ names, places or actors fails here. Its theme is a lighthouse hall; every identi
 - space `beacon.hall` (one rectangular region);
 - `beacon.master`, a placed mobile subject with needs (archetype `beacon.keeper-kind`, trait
   `beacon.needs`); its archetype declares the `cognitive` Conversation mode, so Talk addresses it;
+- `beacon.pilot`, a second cognitive actor with no autonomous needs. Its actor-command policy
+  allows one `world.weather.set` v2 proposal per turn. On fixture staging the rubric pilot
+  gateway key routes only its Talk turns to the model, leaving `beacon.master` scripted;
 - `beacon.lamp`, a stationary conversational object and rain shelter, bound to the `beacon.speak`
   embodied-dialogue capability;
 - resource holders `beacon.larder` (food) and `beacon.cistern` (water);
