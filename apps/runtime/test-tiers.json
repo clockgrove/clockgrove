@@ -1514,7 +1514,8 @@
   "test/wave8-live.journey.postgres.test.ts": {
     "tier": 1,
     "seconds": 10,
-    "claim": "A captured weather observation reaches the fixture scene through owner HTTP with no live credit."
+    "claim": "A captured weather observation reaches the fixture scene through owner HTTP with no live credit.",
+    "reason": "A real-stack journey through the local Worker, PostgreSQL command history and scene projection."
   },
   "test/wave8-staging.postgres.test.ts": {
     "tier": 0,
