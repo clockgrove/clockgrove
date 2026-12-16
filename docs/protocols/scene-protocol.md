@@ -281,6 +281,9 @@ applied patch.
 - `kind`: `footstep`, `splash`, `particle`, `sound`, `emote`, `hover_hint` or
   `animation_transition`.
 - `objectId`: the entity. `reference`: what to play or show, such as an asset or animation name.
+- Optional `pose` gives the location at the time of the event, even if the entity has since moved.
+  It uses the entity pose format (frame id, frame version and decimal-string coordinates).
+- Optional `sourceEventId` identifies the public event that produced the cue.
 - `expiresAt`: later than `sentAt`. It only sets the lifetime; never compare it with a local clock.
 - `dedupeKey`: at most one cue shown per key while the key counts.
 

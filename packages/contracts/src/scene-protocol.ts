@@ -557,6 +557,8 @@ export type SceneCueKind =
 export interface SceneTransientCue {
   readonly kind: SceneCueKind;
   readonly objectId: ObjectId;
+  readonly pose?: LivingPose;
+  readonly sourceEventId?: EventId;
   readonly reference: string;
   readonly expiresAt: string;
   readonly dedupeKey: string;
@@ -570,6 +572,10 @@ function decodeSceneTransientCueValue(value: unknown, path = "cue"): SceneTransi
       `${path}.kind`,
     ),
     objectId: decodeOpaqueId(v.objectId, "ObjectId", `${path}.objectId`),
+    ...(v.pose === undefined ? {} : { pose: decodeLivingPose(v.pose, `${path}.pose`) }),
+    ...(v.sourceEventId === undefined
+      ? {}
+      : { sourceEventId: decodeOpaqueId(v.sourceEventId, "EventId", `${path}.sourceEventId`) }),
     reference: string(v.reference, `${path}.reference`),
     expiresAt: utcTimestamp(v.expiresAt, `${path}.expiresAt`),
     dedupeKey: string(v.dedupeKey, `${path}.dedupeKey`),

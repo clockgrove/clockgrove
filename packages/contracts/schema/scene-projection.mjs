@@ -144,6 +144,8 @@ const cue = z.strictObject({
     "animation_transition",
   ]),
   objectId: id,
+  pose: browserSchemas.LivingPose.optional(),
+  sourceEventId: id.optional(),
   reference: text,
   expiresAt: timestamp,
   dedupeKey: text,
