@@ -128,7 +128,8 @@ export type QualificationOwner = Awaited<ReturnType<typeof qualificationOwner>>;
 // Only the egress colo is evidence. Never retain or forward the rest of the trace.
 export async function observePlacement() {
   const response = await fetch("https://www.cloudflare.com/cdn-cgi/trace", {
-    redirect: "error",
+    // Workers reject redirect: "error" without the fetch_redirect_error flag; a 3xx is not ok here.
+    redirect: "manual",
     signal: AbortSignal.timeout(5_000), // Leave most of the staging transport deadline for route checks.
   });
   if (!response.ok) throw new Error("Placement observation failed");
