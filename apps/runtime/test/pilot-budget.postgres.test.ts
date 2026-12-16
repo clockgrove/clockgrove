@@ -5,6 +5,7 @@ import {
   PostgreSqlConversationStore,
   reservePilotModelCall,
   WebCryptoKeyring,
+  withAtomicWorldCommands,
 } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
 import {
@@ -72,6 +73,13 @@ it("reserves pilot ceilings atomically across concurrent calls and sessions", as
     const reserve = (fiber: TurnFiber, cost: number, who = participant) =>
       withClient(environment, (client) => reservePilotModelCall(client, who, fiber, cost));
     const first = await turn("first");
+    await withClient(environment, async (client) => {
+      await expect(
+        withAtomicWorldCommands(client, participant, (scoped) =>
+          reservePilotModelCall(scoped, participant, first, 50_000),
+        ),
+      ).rejects.toThrow("a pilot model reservation must commit on its own client");
+    });
     expect(
       await reserve(first, 1, {
         ...participant,

@@ -1,5 +1,9 @@
 import type { ConversationParticipant, TurnFiber } from "@clockgrove/application";
-import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
+import {
+  joinsWorldCommandGroup,
+  type PostgreSqlClient,
+  withClientTransaction,
+} from "./postgres-transaction.js";
 
 /** Commit the measured route ceiling before dispatch, including before each fallback. */
 export async function reservePilotModelCall(
@@ -10,6 +14,8 @@ export async function reservePilotModelCall(
 ): Promise<boolean> {
   if (!Number.isSafeInteger(ceilingMicrousd) || ceilingMicrousd <= 0 || ceilingMicrousd > 50_000)
     return false;
+  if (joinsWorldCommandGroup(client))
+    throw new Error("a pilot model reservation must commit on its own client");
   return withClientTransaction(client, { authorization: participant }, async () => {
     const { tenantId, worldId, timelineId } = fiber.scope;
     const result = await client.query(
