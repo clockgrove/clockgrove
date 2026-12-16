@@ -19,8 +19,14 @@ async function interrupt(withClient: WithClient): Promise<string> {
       await client.query("SELECT 1");
     });
   } catch (error) {
-    // The socket can close before the server's 25P03 reaches the client.
-    if (xid && error instanceof Error && error.message === "PostgreSQL connection failed")
+    // Through Hyperdrive the server's FATAL 25P03 fails the next query; a direct socket can
+    // close before that error reaches the client.
+    if (
+      xid &&
+      error instanceof Error &&
+      (error.message === "PostgreSQL connection failed" ||
+        (error as { code?: unknown }).code === "25P03")
+    )
       return xid;
     throw error;
   }

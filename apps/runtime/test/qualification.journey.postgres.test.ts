@@ -2,12 +2,33 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { probeHibernation } from "../local/wave5.js";
+import { qualifyHyperdrive } from "../src/qualification-hyperdrive.js";
 import {
   isNativeWorldOwnerChild,
   runNativeWorldOwnerProcess,
   untilFact,
   withNativeWorldOwner,
 } from "./world-owner/native-harness.js";
+
+it("counts the server's idle-transaction termination, as Hyperdrive reports it, as the interruption", async () => {
+  // Hyperdrive relays FATAL 25P03 as the next query's error rather than closing the client socket.
+  const probe = (code: string) =>
+    qualifyHyperdrive(
+      async (operation) =>
+        operation({
+          query: async (text: string) => {
+            if (text.includes("pg_current_xact_id")) return { rows: [{ xid: "7" }] };
+            if (text === "SELECT 1")
+              throw Object.assign(new Error("PostgreSQL query failed"), { code });
+            if (text.includes("pg_backend_pid")) return { rows: [{ pid: 11, status: "aborted" }] };
+            return { rows: [] };
+          },
+        } as never),
+      false,
+    );
+  await expect(probe("25P03")).resolves.toMatchObject({ interrupted: true });
+  await expect(probe("42P01")).rejects.toThrow("PostgreSQL query failed");
+});
 
 it("restricts fixture probes, refuses a corrupted R2 spill before rollback, fences the superseded route after eviction and observes native service delivery", async () => {
   if (!isNativeWorldOwnerChild()) {
