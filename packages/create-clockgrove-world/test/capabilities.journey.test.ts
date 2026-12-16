@@ -15,12 +15,15 @@ function plan(directory: string, ...ids: string[]) {
   );
 }
 
-it("plans only selected capabilities and discloses all six pending client integrations", () => {
+it("declares scene cue bindings and lists the four pending capabilities separately", () => {
   expect(plan(skill)).toEqual({ declarations: [], unsupported: [] });
-  const ids = ["live-physics", "weather", "time-of-day", "navigation", "effects", "spatial-audio"];
-  const { declarations, unsupported } = plan(skill, ...ids);
-  expect(declarations).toEqual([]);
-  expect(unsupported.map((entry: { id: string }) => entry.id)).toEqual(ids);
+  const pending = ["live-physics", "weather", "time-of-day", "navigation"];
+  const { declarations, unsupported } = plan(skill, ...pending, "effects", "spatial-audio");
+  expect(declarations).toMatchObject([
+    { id: "effects", component: "manifest.cueBindings[].effect", status: "supported" },
+    { id: "spatial-audio", component: "manifest.cueBindings[].sound", status: "supported" },
+  ]);
+  expect(unsupported.map((entry: { id: string }) => entry.id)).toEqual(pending);
   expect(unsupported[0]).toMatchObject({
     component: "RigidBody",
     status: "known, not yet supported",
