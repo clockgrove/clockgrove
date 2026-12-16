@@ -3134,5 +3134,5 @@ BEGIN
   RETURN true;
 END;
 $$;
-REVOKE ALL ON FUNCTION clockgrove.reserve_pilot_model_call FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION clockgrove.reserve_pilot_model_call TO clockgrove_runtime;
+REVOKE ALL ON FUNCTION clockgrove.reserve_pilot_model_call(text,text,text,text,text,text,text,text,bigint,integer) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.reserve_pilot_model_call(text,text,text,text,text,text,text,text,bigint,integer) TO clockgrove_runtime;
