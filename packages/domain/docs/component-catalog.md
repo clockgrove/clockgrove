@@ -1,7 +1,7 @@
 # Bounded component catalog
 
 `src/components/catalog/index.ts` exports `createInitialComponentCatalog()` and the production state
-schemas and types. The factory returns an immutable tuple of twelve descriptors, in table order.
+schemas and types. The factory returns an immutable tuple of thirteen descriptors, in table order.
 Each descriptor has `type`, `version`, `schema`, `canonicalCodec`, `validateState` and `redact`, and imports no registry or resolver. Registry and composition are in
 [components](components.md) and [component composition](component-composition.md).
 
@@ -19,6 +19,7 @@ Each descriptor has `type`, `version`, `schema`, `canonicalCodec`, `validateStat
 | `clockgrove.conversation-mode` | 1 | `mode: "cognitive" \| "interpreted" \| "canonical"` ([Conversation mode](#conversation-mode-component-rw-0501)) |
 | `clockgrove.shelter` | 1 | `rainProtection: number` (basis points), optional `coverRadius: bigint` (fixed point, nonnegative). Declares the object a shelter. Without `coverRadius` it covers only its own coordinates; with it, every position in its space and frame within that Euclidean distance (inclusive) |
 | `clockgrove.personality` | 1 | `traits: readonly string[]`, `preferences: readonly ObjectId[]`, `aversions: readonly ObjectId[]`, `communicationStyle: string` ([Personality](#personality-component-rw-0803)) |
+| `clockgrove.physics` | 1 | `movable: boolean`, `mass: number` (grams), `material: string`, `shape: "box" \| "sphere" \| "capsule"`, `breakable: boolean` |
 
 An object is a shelter only when its pack declares `clockgrove.shelter`. No component carries
 presentation; a world's look belongs to the client that draws it
@@ -43,6 +44,10 @@ presentation; a world's look belongs to the client that draws it
   `(2^63 - 1) * 100,000,000`.
 - Containment `capacity` is 1 to 9,007,199,254,740,991. Resource `quantity` is 0 to the same
   bound. Resource kinds are only `food` and `water`.
+- Physics requires a positive safe integer mass in grams, including for immovable objects.
+  Material is a nonempty name with no outer whitespace, limited to 512 UTF-16 code units like a
+  display name. Shape identifies a collision primitive. Breakability describes the object and
+  does not itself cause damage. Objects without this component have no physical defaults.
 - Descriptors do not check cross-object references, containment, movement or shelter existence.
   The kernel does.
 

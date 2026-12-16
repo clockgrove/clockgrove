@@ -7,7 +7,7 @@ schemas and state types, and the registry and definition types. Field and codec 
 
 ## Initial registry
 
-`createInitialComponentRegistry()` registers all twelve catalog descriptors at version 1. It keeps
+`createInitialComponentRegistry()` registers all thirteen catalog descriptors at version 1. It keeps
 their schemas and codecs, and maps the catalog's `{ privacyCeiling }` argument to the registry's
 `AccessPolicy` (`PrivacyCeiling`). Redaction checks `public_scene`; canonical serialization is not a
 redacted observation. Schemas validate without changing state, so supply aliases and trait pins
@@ -44,6 +44,7 @@ identities and shelter references, with `DomainValidationError` diagnostics.
 | Portal | optional `entity.portal` ([portal component](component-catalog.md#portal-component-rw-0104)) |
 | ConversationMode | optional `conversationMode` |
 | Personality | optional `personality`, validated with the catalog schema |
+| Physics | optional `physics`, validated with the catalog schema |
 
 Absent optional components add no field and materialize no default. Definition, traits, ownership,
 capabilities, lifecycle and revision stay in the effective object even where the projection has no
