@@ -178,6 +178,18 @@ export class McpRuntimeOperator implements McpRuntimePort {
     return this.restored;
   }
 
+  /** Every space's and principal's key for one installation: any member with authority revokes. */
+  private forgetAnonymous(revoked: string): boolean {
+    const target = JSON.parse(revoked) as string[];
+    let forgotten = false;
+    for (const key of this.anonymous) {
+      const identity = JSON.parse(key) as string[];
+      if ([0, 1, 2, 5].every((field) => identity[field] === target[field]))
+        forgotten = this.anonymous.delete(key) || forgotten;
+    }
+    return forgotten;
+  }
+
   private async recordAnonymous(): Promise<void> {
     await this.configuration.anonymousInstallations?.replace([...this.anonymous]);
   }
@@ -348,6 +360,9 @@ export class McpRuntimeOperator implements McpRuntimePort {
           issuedAt,
         );
         await this.configuration.changed(authorization, scope);
+        // Revocation skips the lifecycle queue; one that finished meanwhile must not be recorded.
+        const installed = await governance.read(authorization, scope, installationId);
+        if (installed?.status !== "active") throw new McpRefusal("installation_unavailable");
         this.anonymous.add(key);
         await this.recordAnonymous();
         return { ok: true };
@@ -490,10 +505,13 @@ export class McpRuntimeOperator implements McpRuntimePort {
           await existing?.close();
           this.handles.delete(key);
           this.owned.delete(key);
-          if (this.anonymous.delete(key)) await this.recordAnonymous();
         }
-        // Failed refresh also disables reviews. Notify even when an operation's outcome is uncertain.
-        await this.configuration.changed(authorization, scope);
+        try {
+          if (action === "revoke" && this.forgetAnonymous(key)) await this.recordAnonymous();
+        } finally {
+          // Failed refresh also disables reviews. Notify even when an outcome is uncertain.
+          await this.configuration.changed(authorization, scope);
+        }
       }
     });
   }

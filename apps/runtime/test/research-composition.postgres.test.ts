@@ -887,6 +887,13 @@ it("governs encrypted queued research against malicious HTTP fixtures and reconc
       await expect(restarted("anonymous")).resolves.toBeDefined();
       await expect(restarted("fixture")).rejects.toMatchObject({ code: "credential_unavailable" });
       expect(calls.filter((call) => call.endsWith("-restarted"))).toEqual(["anonymous-restarted"]);
+      // A revoked installation leaves the owner's storage, so no later successor restores it.
+      await successor.execute(
+        "revoke",
+        { installationId: "anonymous", commandId: "anonymous-revoke" },
+        trusted,
+      );
+      expect(remembered).toEqual([]);
       await successor.close();
       await operator.close();
     });
