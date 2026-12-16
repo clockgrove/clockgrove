@@ -182,6 +182,8 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'conversation_turn_fibers', 'participant'),
   ('clockgrove', 'actor_activation_policies', 'participant'),
   ('clockgrove', 'actor_activations', 'participant'),
+  ('clockgrove', 'pilot_world_budgets', 'none'),
+  ('clockgrove', 'pilot_turn_budgets', 'none'),
   ('clockgrove', 'wake_triage', 'operator_read'),
   ('clockgrove', 'mcp_installations', 'operator_read'),
   ('clockgrove', 'preview_installation_denials', 'operator_read'),

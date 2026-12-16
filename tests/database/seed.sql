@@ -7,6 +7,9 @@ VALUES ('tenant-a', 'principal-a'), ('tenant-b', 'principal-b'), ('tenant-a', 'p
 INSERT INTO clockgrove.worlds (tenant_id, world_id, lifecycle_status)
 VALUES ('tenant-a', 'world-a', 'ready'), ('tenant-b', 'world-b', 'ready');
 
+INSERT INTO clockgrove.pilot_world_budgets VALUES ('tenant-b', 'world-b', 1);
+INSERT INTO clockgrove.pilot_turn_budgets VALUES ('tenant-b', 'session-b', 'message-b', 1);
+
 INSERT INTO clockgrove.timelines (tenant_id, world_id, timeline_id)
 VALUES
   ('tenant-a', 'world-a', 'timeline-a'),
