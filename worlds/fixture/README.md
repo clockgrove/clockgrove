@@ -2,19 +2,17 @@
 
 ## Purpose
 
-A tiny pack that is deliberately not the reference world. The shared conformance suite runs it next
-to the [reference fixture](reference/README.md), so engine code that depends on reference-world
-names, places or actors fails here. Its theme is a lighthouse hall; every identity uses the
-`beacon.` prefix.
+Conformance runs this lighthouse hall alongside the [reference fixture](reference/README.md).
+Its `beacon.` identities expose engine assumptions about reference names, places and actors.
 
 ## Contents
 
 - space `beacon.hall` (one rectangular region);
-- `beacon.master`, a placed mobile subject with needs (archetype `beacon.keeper-kind`, trait
-  `beacon.needs`); its archetype declares the `cognitive` Conversation mode, so Talk addresses it;
-- `beacon.pilot`, a second cognitive actor with no autonomous needs. Its actor-command policy
-  allows one `world.weather.set` v2 proposal per turn. On fixture staging the rubric pilot
-  gateway key routes only its Talk turns to the model, leaving `beacon.master` scripted;
+- `beacon.master`, a mobile subject with `beacon.needs`. Its `beacon.keeper-kind` archetype
+  enables cognitive Talk.
+- `beacon.pilot`, a cognitive actor without autonomous needs. Its policy permits one
+  `world.weather.set` v2 proposal per turn. The fixture staging pilot key routes only its
+  Talk turns to the model. `beacon.master` stays scripted.
 - `beacon.lamp`, a stationary conversational object and rain shelter, bound to the `beacon.speak`
   embodied-dialogue capability;
 - resource holders `beacon.larder` (food) and `beacon.cistern` (water);
@@ -29,9 +27,8 @@ names, places or actors fails here. Its theme is a lighthouse hall; every identi
 
 ## Scenarios
 
-`scenarios/neutral-conformance.json` (golden `goldens/neutral-conformance.json`) submits one weather
-command through the lamp's `beacon.speak` binding and two commands that binding refuses, then
-advances 70 seconds. It asserts:
+`scenarios/neutral-conformance.json` (golden `goldens/neutral-conformance.json`) tests three commands
+and advances 70 seconds. It verifies the following outcomes.
 
 - the weather command is accepted through `beacon.speak@1`, with events attributed to the lamp and
   initiated by the scenario;
@@ -56,7 +53,6 @@ packed. Only the qualification workflow runs them
 
 ## Deploy inputs
 
-`deploy/` holds this world's `development` and `staging` environments, read by Clockgrove's deploy
-tooling as any world repository's are; pass `--world worlds/fixture`
-([infrastructure runbook](../../docs/runbooks/infrastructure.md)). Inside this checkout it is pinned
-to the checkout itself.
+Pass `--world worlds/fixture` to deploy the `development` or `staging` environment from
+`deploy/` ([infrastructure runbook](../../docs/runbooks/infrastructure.md)). This world is pinned
+to the current checkout.
