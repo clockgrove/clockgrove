@@ -109,11 +109,14 @@ try {
     error.message ===
       "Worker analytics query failed. Check Account Analytics Read on the staging token."
       ? error.message
-      : // The stage, and a numeric check's actual value (an HTTP status), name the failure.
+      : // The stage, and a numeric check's actual value (an HTTP status) or a probe's own
+        // assertion message (first line, never compared values), name the failure.
         `Wave 3 staging qualification failed during ${stage}${
           error?.code === "ERR_ASSERTION" && typeof error.actual === "number"
             ? ` (${error.operator}: ${error.actual})`
-            : ""
+            : error?.code === "ERR_ASSERTION" && !error.generatedMessage
+              ? `: ${error.message.split("\n")[0]}`
+              : ""
         }`,
   );
   process.exitCode = 1;

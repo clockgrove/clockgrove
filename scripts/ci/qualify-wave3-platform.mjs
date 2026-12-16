@@ -33,6 +33,10 @@ export function observedPlacement(current) {
 }
 
 const invocationType = (type) => (type === "jsrpc" ? "rpc" : type);
+// The Worker's own cron triggers fire every two or three minutes, so one lands in most probe
+// windows; they are no probe's traffic. Worker analytics names them `cron` (observed on staging),
+// Workers Logs `scheduled`.
+const cronTrigger = (type) => type === "cron" || type === "scheduled";
 
 export function platformMeasurement(response, version, expected, bundleBytes) {
   assert(!response.errors?.length, analyticsFailure);
@@ -46,6 +50,7 @@ export function platformMeasurement(response, version, expected, bundleBytes) {
   let wallMs = 0;
   let subrequests = 0;
   for (const { dimensions, avg, max, sum } of rows) {
+    if (cronTrigger(dimensions.eventType)) continue;
     const type = invocationType(dimensions.eventType);
     const requests = pending.get(type);
     assert(dimensions.scriptVersion === version, "unexpected Worker version");
@@ -89,6 +94,7 @@ export function verifyProbeWindow(response, version, urls, objectId, load) {
   for (const event of events) {
     if (event.$metadata?.type !== "cf-worker-event") continue;
     const worker = event.$workers;
+    if (cronTrigger(worker?.eventType)) continue;
     const type = invocationType(worker?.eventType);
     const count = remaining.get(type);
     assert(
