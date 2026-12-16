@@ -1,4 +1,9 @@
 {
+  "test/capabilities.journey.test.ts": {
+    "tier": 0,
+    "claim": "Runtime catalogue CLI filters declarations and rejects incomplete client metadata",
+    "seconds": 1
+  },
   "test/scaffold.journey.test.ts": {
     "tier": 0,
     "claim": "Packed CLI scaffolds a checked Git/LFS world through real Assetgrove and browser replay",
