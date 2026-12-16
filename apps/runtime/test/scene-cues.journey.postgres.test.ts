@@ -159,6 +159,75 @@ it("sends positioned steps, declared effects, arrivals and weather once per comm
           },
         ]),
       );
+
+      const closed = await owner.submit(
+        {
+          ...advanceCommand(owner.world, "cue-close", 0n, await revision()),
+          type: "portal.close",
+          payload: { schemaVersion: 1, portalId: "fixture.fence-gate" },
+        },
+        { effect: "sound" },
+      );
+      expect(closed.status, JSON.stringify(closed.body)).toBe(200);
+      const created = await owner.submit(
+        {
+          ...advanceCommand(owner.world, "cue-create", 0n, await revision()),
+          type: "object.create",
+          payload: {
+            schemaVersion: 1,
+            object: {
+              objectId: "fixture.acorn",
+              archetypeId: "fixture.food-source-kind@1",
+              spatial: {
+                spaceId: "fixture.neighborhood",
+                pose: { frameId: "frame-grove", frameVersion: 1, coordinates: [15000n, 8000n] },
+              },
+            },
+          },
+        },
+        effect,
+      );
+      expect(created.status, JSON.stringify(created.body)).toBe(200);
+
+      const at = BigInt(await owner.sql("SELECT simulation_time FROM clockgrove.partition_states"));
+      const route = await owner.submit({
+        ...advanceCommand(owner.world, "cue-route", 0n, await revision()),
+        type: "movement.start",
+        payload: {
+          ...walk.payload,
+          destination: {
+            kind: "pose",
+            pose: { frameId: "frame-grove", frameVersion: 1, coordinates: [22000n, 8000n] },
+          },
+          observeUntil: at,
+        },
+      });
+      expect(route.status, JSON.stringify(route.body)).toBe(200);
+      // Enter the garden at x=20000, then stop at x=21100 in the same later commit.
+      const stop = await owner.submit({
+        ...advanceCommand(owner.world, "cue-stop", 0n, await revision()),
+        type: "movement.interrupt",
+        payload: { schemaVersion: 1, objectId: "fixture.keeper", at: at + 6000n },
+      });
+      expect(stop.status, JSON.stringify(stop.body)).toBe(200);
+      const crossing = await eventId("cue-stop", "movement.region-entered");
+      await expect.poll(() => cues.at(-1)?.sourceEventId).toBe(crossing);
+      expect(cues.slice(6)).toMatchObject([
+        {
+          kind: "sound",
+          objectId: "fixture.fence-gate",
+          sourceEventId: await eventId("cue-close", "portal.closed"),
+          pose: { coordinates: ["27000", "15000"] },
+        },
+        {
+          kind: "splash",
+          objectId: "fixture.acorn",
+          sourceEventId: await eventId("cue-create", "object.created"),
+          pose: { coordinates: ["15000", "8000"] },
+        },
+        { ...keeper("15100"), kind: "footstep", reference: "movement.started" },
+        { ...keeper("20000"), kind: "footstep", sourceEventId: crossing },
+      ]);
     } finally {
       socket.close(1000, "finished");
     }
