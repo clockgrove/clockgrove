@@ -334,7 +334,7 @@ Every value carries an evidence class (`INSPECTOR_EVIDENCE_CLASSES`,
 
 - **Scene connections.** `connections` lists `principalId`, `acknowledgedRevision` and
   `connectionVersion` only, per live socket, bypassing the mailbox.
-  Upgrades require `runtime:world-observe` and `public_scene` and shares the mailbox bound
+  Upgrades require `runtime:world-observe` and `public_scene` and share the mailbox bound
   ([scene transport](../protocols/realtime-projection.md#authorized-scene-connection-transport)).
 - **No mailbox.** `SpaceDO.runtimeState` uses memory and local storage even during mailbox stalls.
 - **Hydration.** A `hydration.revision` below `placement.projectionRevision` means the partition moved
