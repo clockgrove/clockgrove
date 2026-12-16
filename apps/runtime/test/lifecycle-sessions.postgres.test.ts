@@ -304,6 +304,9 @@ it("a committed death locks its sessions atomically with consumption and duplica
           await raced;
           committedOutcome = committed.outcome;
           expect(await sql(`SELECT pg_terminate_backend(${ownerPid})`)).toBe("t");
+          // The termination reaches this client asynchronously: closing before it arrives would
+          // end the session cleanly, so the next statement surfaces it (#1412).
+          await client.query("SELECT 1");
           return committed;
         }),
       ).rejects.toMatchObject({ code: "57P01" });
