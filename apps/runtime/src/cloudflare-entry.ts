@@ -129,7 +129,7 @@ import {
   PostgreSqlCanonicalRuntimeStateSource,
 } from "./canonical-state.js";
 import { now, nowDate } from "./clock.js";
-import type { ActorAgentDO, SpaceDO, WorldDO } from "./cloudflare-adapters.js";
+import type { ActorAgentDO, DurableObjectState, SpaceDO, WorldDO } from "./cloudflare-adapters.js";
 import {
   consoleRuntimeLogger,
   logActivationHintFailure,
@@ -2028,11 +2028,19 @@ class McpOperatorDO extends DurableObject<RuntimeEnvironment> {
         ? suppliedComposition(env).mcpConfiguration
         : await hostedMcp(env)?.operator();
     if (!configuration) throw new Error("MCP unavailable");
-    return composeOwnedMcpOperator(env, configuration);
+    const storage = this.state.storage;
+    return composeOwnedMcpOperator(env, {
+      ...configuration,
+      // Eviction after a few idle seconds discards memory; anonymous installations need no secret.
+      anonymousInstallations: {
+        read: () => storage.get<readonly string[]>("mcp-anonymous-installations"),
+        replace: (keys) => storage.put("mcp-anonymous-installations", keys),
+      },
+    });
   }
 
   constructor(
-    state: unknown,
+    private readonly state: DurableObjectState,
     private readonly environment: RuntimeEnvironment,
   ) {
     super(state, environment);
