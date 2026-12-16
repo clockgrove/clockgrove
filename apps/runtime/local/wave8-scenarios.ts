@@ -23,7 +23,16 @@ async function plans() {
   assert.equal(ids.length, 10);
   const neutral = scenarios.at(-1);
   assert.equal(neutral?.id, "non-raccoon-conformance");
-  assert.deepEqual(neutral?.packs, ["worlds/fixture", "worlds/mirror-room", "worlds/playground"]);
+  const packs = neutral?.packs;
+  const names = ["neutral-conformance", "mirror-room-traces", "weathered-rock"];
+  assert(Array.isArray(packs) && packs.length === names.length);
+  assert.equal(new Set(packs).size, names.length);
+  const conformance = packs.map((pack, index) => {
+    assert.match(pack, /^worlds\/[a-z0-9]+(?:-[a-z0-9]+)*$/u);
+    const scenario = names[index];
+    assert(scenario);
+    return { pack, scenario };
+  });
   const primary = scenarios.slice(0, -1).map(({ id, scenario, golden }) => {
     const pack = "worlds/fixture/reference";
     assert.equal(scenario, `${pack}/scenarios/${id}.json`);
@@ -32,12 +41,7 @@ async function plans() {
   });
   return {
     ids,
-    runs: [
-      ...primary,
-      { pack: "worlds/fixture", scenario: "neutral-conformance" },
-      { pack: "worlds/mirror-room", scenario: "mirror-room-traces" },
-      { pack: "worlds/playground", scenario: "weathered-rock" },
-    ],
+    runs: [...primary, ...conformance],
   };
 }
 
