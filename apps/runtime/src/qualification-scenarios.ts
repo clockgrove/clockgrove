@@ -1,8 +1,7 @@
+import type { PostgreSqlClient } from "@clockgrove/persistence";
 import { sha256Hex } from "@clockgrove/persistence";
 import { createSimulatorPackPorts, runScenario } from "@clockgrove/simulator";
 import { buildWorldPack, decodeResource } from "@clockgrove/world-pack-sdk";
-
-import { withHyperdrivePostgreSqlClient } from "./hyperdrive-postgres.js";
 import { journalScenario } from "./qualification-products.js";
 
 // Pin the complete input before decoding it. The runner supplies the exact UTF-8 manifest,
@@ -36,7 +35,7 @@ const inputs = new Set([
 
 export async function qualifyScenario(
   request: Request,
-  connectionString: string,
+  client: PostgreSqlClient,
   liveTenant: string,
 ) {
   const { input, journal } = (await request.json()) as { input?: unknown; journal?: unknown };
@@ -72,9 +71,7 @@ export async function qualifyScenario(
   return {
     ...(journal === true
       ? {
-          plans: await withHyperdrivePostgreSqlClient(connectionString, (client) =>
-            journalScenario(client, plan, liveTenant),
-          ),
+          plans: await journalScenario(client, plan, liveTenant),
         }
       : {}),
     scenario: bundle.scenario.name,

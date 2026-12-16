@@ -2485,10 +2485,9 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           );
           if (!live) return Response.json({ error: "qualification_refused" }, { status: 403 });
           const result = scenario
-            ? await qualifyScenario(
-                request,
+            ? await withHyperdrivePostgreSqlClient(
                 env.HYPERDRIVE?.connectionString ?? "",
-                owner.scope.tenantId,
+                (client) => qualifyScenario(request, client, owner.scope.tenantId),
               )
             : await qualifyDemo(owner, staging ? env : undefined);
           return Response.json(
