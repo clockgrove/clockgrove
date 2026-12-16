@@ -15,12 +15,20 @@ function plan(directory: string, ...ids: string[]) {
   );
 }
 
-it("plans only selected capabilities and discloses all six pending client integrations", () => {
+it("declares selected navigation and discloses the five pending client integrations", () => {
   expect(plan(skill)).toEqual({ declarations: [], unsupported: [] });
   const ids = ["live-physics", "weather", "time-of-day", "navigation", "effects", "spatial-audio"];
   const { declarations, unsupported } = plan(skill, ...ids);
-  expect(declarations).toEqual([]);
-  expect(unsupported.map((entry: { id: string }) => entry.id)).toEqual(ids);
+  expect(declarations).toMatchObject([
+    { id: "navigation", component: "clockgrove.obstacle", status: "supported" },
+  ]);
+  expect(unsupported.map((entry: { id: string }) => entry.id)).toEqual([
+    "live-physics",
+    "weather",
+    "time-of-day",
+    "effects",
+    "spatial-audio",
+  ]);
   expect(unsupported[0]).toMatchObject({
     component: "RigidBody",
     status: "known, not yet supported",

@@ -66,26 +66,27 @@
   {
     "id": "navigation",
     "name": "Navigation",
-    "description": "Moving characters find traversable routes around obstacles to a destination.",
-    "component": "NavigationAgent",
+    "description": "The world plans a walking route around declared blockers or refuses an unreachable destination. Clients follow the committed waypoints.",
+    "component": "clockgrove.obstacle",
     "clients": {
       "three.js": {
-        "library": "three-pathfinding",
+        "library": "three.js",
         "licence": "MIT",
-        "handling": "Query a navigation mesh and steer along the resulting waypoints."
+        "handling": "Interpolate Object3D positions along committed waypoints at unitsPerSecond. Replace the route on replan and stop on interruption."
       },
       "Godot": {
         "library": "Godot",
         "licence": "MIT",
-        "handling": "Follow NavigationAgent3D paths on a NavigationRegion3D."
+        "handling": "Move Node3D along committed waypoints at unitsPerSecond. Replace the route on replan and stop on interruption."
       }
     },
     "requirements": [
-      "Walkable geometry and obstacles",
-      "Agent radius and destination",
+      "A starting pose and a destination coordinate or anchor",
+      "A walking speed in unitsPerSecond",
+      "Declare clockgrove.obstacle with blockingRadius on objects that obstruct walking",
       "World movement permissions"
     ],
-    "status": "known, not yet supported"
+    "status": "supported"
   },
   {
     "id": "effects",
