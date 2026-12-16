@@ -10,6 +10,7 @@ import checklist from "./wave3-exit-checklist.json" with { type: "json" };
 
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/u;
 
+let stage = "setup";
 async function qualify() {
   if (process.env.CLOCKGROVE_CLOUD_ENVIRONMENT === undefined) {
     execFileSync(
@@ -28,6 +29,7 @@ async function qualify() {
   assert.equal(commit, candidate);
   assert.match(runId, /^[1-9]\d*$/u);
   const probe = (name) => stagingRuntime(`/v1/runtime/qualification/wave3/${name}`, candidate);
+  stage = "routes";
   const { current, superseded, locationHint } = await probe("routes/finish");
   const { version } = current;
   const { nonce, version: before } = current.checkpoint;
@@ -50,12 +52,14 @@ async function qualify() {
     assert.equal(route.checkpoint.version, before);
     assert.notEqual(route.checkpoint.instance, route.instance);
   }
+  stage = "deployment";
   assert.deepEqual(await probe("deployment/finish"), {
     candidate,
     nonce,
     version,
     workflow: "replayed",
   });
+  stage = "services";
   const services = await probe("services");
   const { latencyMs } = services.hyperdrive;
   assert(Number.isFinite(latencyMs) && latencyMs >= 0);
@@ -67,8 +71,10 @@ async function qualify() {
     queue: { attempts: 2, delayed: true, dlq: "sent" },
     trace: "exported",
   });
+  stage = "hibernation";
   const { probeHibernation } = await import("../../apps/runtime/local/wave5.ts");
   const revision = await probeHibernation(await stagingOwner(), { version });
+  stage = "platform";
   const measurements = await qualifyPlatform(candidate, version);
   return {
     candidate,
@@ -103,7 +109,12 @@ try {
     error.message ===
       "Worker analytics query failed. Check Account Analytics Read on the staging token."
       ? error.message
-      : "Wave 3 staging qualification failed",
+      : // The stage, and a numeric check's actual value (an HTTP status), name the failure.
+        `Wave 3 staging qualification failed during ${stage}${
+          error?.code === "ERR_ASSERTION" && typeof error.actual === "number"
+            ? ` (${error.operator}: ${error.actual})`
+            : ""
+        }`,
   );
   process.exitCode = 1;
 }
