@@ -50,7 +50,7 @@ describe("rule firings in the scenario engine", () => {
     );
     expect(rise).toEqual({
       call: 0,
-      firingId: "rule-firing:ae78128f1fe88bf99768debcfe2693bab88c92231476bc2ce868a7dce6d22719",
+      firingId: "rule-firing:c49878186c44881c0db32ff986c4eb92002055100407f8267ea2638dfbae30cd",
       ruleId: "beacon.rain-rise",
       ruleVersion: 1,
       depth: 1,
@@ -61,7 +61,7 @@ describe("rule firings in the scenario engine", () => {
         commandVersion: 2,
         payload: { rainIntensity: 4000n },
       },
-      commandId: "commandid_9b2c5233f6460019",
+      commandId: "commandid_4ce66ed7ee1ef3ba",
       disposition: "committed",
       calls: 1,
       events: 1,
