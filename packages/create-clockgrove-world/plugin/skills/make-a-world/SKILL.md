@@ -44,6 +44,31 @@ For example: “I suggest Lantern Cove: it fits the sheltered seaside place you 
 Do not stop for choices whose answer follows from their idea; use that suggestion and let
 them change it. Do not infer permission to publish, change developer settings, or spend.
 
+## Plan runtime capabilities
+
+Before writing a brief or revising play, read the [runtime catalogue](references/capabilities.json).
+Judge the whole idea, including what the player can change, without keyword matching or asking
+for library names. For example, knocking over a stack whose pieces roll differently with each
+push implies live physics. A painted stack or a baked clip of its fall does not. Select every
+implied ID, even when unavailable. Run `node <skill>/scripts/capabilities.mjs plan [id ...]`
+with those IDs only. With none, run `plan` without arguments and add nothing.
+
+For each result, name its component, requirements and what three.js and Godot each do with
+which library in your working plan. Check licences. Keep the explanation to the person in
+play terms. For each `unsupported` entry, say immediately that the behaviour is known but
+not yet supported. Describe both client roles as proposed. Never declare it, imitate it with
+a scripted substitute or claim it works. Follow the request contract for explicit asks once
+the world exists. An inference alone creates no request. These IDs are separate from session
+offers and never authorize spending.
+
+For each `declarations` entry, after scaffolding and before sharing the URL, or when editing
+an existing world, satisfy its requirements and author its component in `pack/` using the
+pinned SDK. Reuse existing declarations. Keep libraries out of pack data. Clients simulate and
+draw each frame. Only consequential outcomes with their causes go through typed world actions.
+If a requirement or component is unavailable, report the gap and leave that feature out.
+Check the resulting declarations against the plan, run `npm run check` in the world after
+changes and commit the verified edits before claiming success.
+
 ## Reach version 0
 
 1. From the idea or picture, suggest a world name, a small playable premise and a look with
