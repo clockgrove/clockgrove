@@ -192,6 +192,7 @@ import { preparePreviewExperiment } from "./preview-experiment.js";
 import { fastForwardPreviewPair } from "./preview-fast-forward.js";
 import {
   type ProbeBinding,
+  qualificationFailure,
   qualificationOwner,
   qualifyArtifactSpill,
   qualifyDeployment,
@@ -358,28 +359,6 @@ export interface QueueBinding {
 interface BatchQueueBinding extends QueueBinding {
   sendBatch(messages: readonly { readonly body: unknown }[]): Promise<void>;
 }
-// The fixed messages qualification probes and their database client throw.
-const QUALIFICATION_ERRORS = new Set([
-  "Database interruption recovery unverified",
-  "Database pool reuse unobserved",
-  "Expected an interrupted database session",
-  "Missing service probe",
-  "Missing transaction identity",
-  "Service probe incomplete",
-  "PostgreSQL connection failed",
-  "PostgreSQL query failed",
-  "Missing qualification identity",
-  "Missing route probe",
-  "Unexpected SpaceDO route or deployment",
-  "Unpaired SpaceDO checkpoints",
-  "Route qualification unavailable",
-  "Missing checkpoint or unchanged SpaceDO",
-  "Placement observation failed",
-  "Missing placement observation",
-  "Missing Workflow binding",
-  "Unexpected qualification Workflow status",
-  "Workflow did not resume the saved step",
-]);
 // Miniflare exposes the durable step output while an event waiter remains running.
 function localWorkflowCheckpoint(status: object, expected: string) {
   if (!("__LOCAL_DEV_STEP_OUTPUTS" in status)) return false;
@@ -2580,23 +2559,8 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
       );
       return Response.json(result, { headers: { "cache-control": "no-store" } });
     } catch (error) {
-      // Only the probes' own fixed messages are logged; anything else is named by its class.
-      const message = error instanceof Error ? error.message : "";
       console.error(
-        JSON.stringify({
-          event: "qualification_failed",
-          route: pathname.replace("/v1/runtime/qualification/", ""),
-          error: QUALIFICATION_ERRORS.has(message)
-            ? message
-            : error instanceof Error
-              ? error.name
-              : "unknown",
-          // A SQLSTATE is a fixed five-character class, never query text or a value.
-          ...(typeof (error as { code?: unknown } | null)?.code === "string" &&
-          /^[0-9A-Z]{5}$/u.test((error as { code: string }).code)
-            ? { code: (error as { code: string }).code }
-            : {}),
-        }),
+        qualificationFailure(pathname.replace("/v1/runtime/qualification/", ""), error),
       );
       return Response.json({ error: "qualification_failed" }, { status: 500 });
     }
