@@ -1,7 +1,5 @@
 # Scene protocol specification
 
-World/client protocol: scene socket messages, controls, HTTP commands and refusals.
-
 - Server design: [realtime projection](realtime-projection.md).
 - TypeScript client: [`@clockgrove/client`](../../packages/client/README.md), with the contracts'
   client entry (`packages/contracts/src/client.ts`) built in.
@@ -33,24 +31,22 @@ Clients should too.
 ## Versions and compatibility
 
 - **Protocol** `1`: `protocolVersion` of every envelope and control.
-- **Projection** `2`, the one version: decoders accept no other. A client learns it from every
-  snapshot's `compatibility.projectionVersion` and from a patch's `set_compatibility`, and checks it
-  before applying the frame.
+- **Projection** `2` only. Before applying frames, check snapshot `compatibility.projectionVersion`
+  and patch `set_compatibility`.
 - **Client** `1`: `compatibility.clientVersion`.
 
-Optional fields and operations may be added within a projection version; an older client sees a
-decode error. Decoders check a present version before shape, so a peer changing both still gets a
-stable code; an absent version is a missing field. The codes:
+Adding optional fields or operations within a projection version can cause older clients to fail
+decoding. Decoders check versions before shape for stable errors. Missing versions count as missing fields.
 
 - `unsupported_protocol_version`: `protocolVersion` is not 1.
 - `unsupported_projection_version`: `projectionVersion` is not 2.
 - `unsupported_client_version`: `clientVersion` is not 1.
 
-What a client does is in [Reconnect and recovery](#reconnect-and-recovery).
+See [Reconnect and recovery](#reconnect-and-recovery).
 
 ## Connecting
 
-Every client first exchanges its token for a ticket, since a browser cannot set WebSocket headers:
+Every client first exchanges its token for a ticket. Browsers cannot set WebSocket headers.
 
 ```
 POST /v1/connection-tickets
@@ -132,16 +128,15 @@ whose `toRevision` differs. Server controls have no `lane`; tell them apart by `
 - `privateCognition` (optional): only for an audience allowed `private_cognition`.
 - Optional: `pack`, `routes`, `movements`, `activities`, `surfaces`.
 
-A snapshot is consistent. Frame and entity IDs are distinct. Each pose names a supplied frame at
+Frame and entity IDs are distinct. Each pose names a supplied frame at
 its version, with one coordinate per dimension. Interactions, movements, activities, private
 cognition actors, object surface hosts and named mark actors refer to projected entities only.
 Interactions, movements and activities each name distinct entities.
 
 ### Hierarchy
 
-Each visible space is `{spaceId, label, parentSpaceId?}`, `label` being display text. Spaces are
-distinct, include the projected `spaceId`, and every parent chain reaches a root without a cycle. A
-nested space is a region of its parent
+Visible spaces `{spaceId, label, parentSpaceId?}` have distinct IDs. Labels supply display text. Include the
+projected `spaceId`. Parent chains reach roots without cycles. Each nested space is a region of its parent
 ([viewed spaces](realtime-projection.md#viewed-spaces-and-follow-decisions)).
 
 ### Frames and poses
@@ -167,11 +162,10 @@ decimal per dimension.
 
 Entities carry `{objectId, archetypeId, pose, presentation}`. Archetypes name kinds. `{kind: "placeholder", label}` supplies fallback text.
 
-When a visible entity has the pack's `clockgrove.physics` component, its snapshot, `upsert_entity` and
-selection also carry `physics`. The object contains `movable` and `breakable` booleans, `mass` in
-grams (a positive safe integer), a nonempty trimmed `material` name (at most 512 UTF-16 code units),
-and `shape` (`box`, `sphere` or `capsule`). Omit `physics` when absent. Clients can simulate motion
-locally. The projected pose remains authoritative.
+Snapshots, `upsert_entity` and selections include `physics` exactly when `clockgrove.physics` exists.
+It carries booleans `movable` and `breakable`, positive safe integer `mass` (grams), trimmed `material`
+(1–512 UTF-16 code units) and `shape` (`box`, `sphere` or `capsule`). Clients can simulate motion locally.
+Projected poses remain authoritative.
 
 Clients render entities, movement and activity through their own `pack` assets. The engine defines no asset contract. Feeds omit presentation bindings and sound cues.
 
