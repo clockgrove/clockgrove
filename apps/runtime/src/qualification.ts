@@ -18,6 +18,55 @@ import {
 import { runtimeRouteName } from "./routing.js";
 import type { TrustedRuntimeRequestAuthenticator } from "./trusted-composition.js";
 
+// The fixed messages qualification probes and their database client throw.
+const QUALIFICATION_ERRORS = new Set([
+  "Database interruption recovery unverified",
+  "Database pool reuse unobserved",
+  "Expected an interrupted database session",
+  "Missing service probe",
+  "Missing transaction identity",
+  "Service probe incomplete",
+  "PostgreSQL connection failed",
+  "PostgreSQL query failed",
+  "Missing qualification identity",
+  "Missing route probe",
+  "Unexpected SpaceDO route or deployment",
+  "Unpaired SpaceDO checkpoints",
+  "Route qualification unavailable",
+  "Missing checkpoint or unchanged SpaceDO",
+  "Placement observation failed",
+  "Missing placement observation",
+  "Missing Workflow binding",
+  "Unexpected qualification Workflow status",
+  "Workflow did not resume the saved step",
+  "Load qualification unavailable",
+  "Storm already armed",
+  "Storm alarm failed",
+  "Storm alarm missed",
+  "No overdue clock work",
+  "Storm command refused",
+  "Incomplete catch-up",
+  "Qualification command refused",
+  "Empty qualification load",
+]);
+
+// One log line for a failed probe: only the probes' own fixed messages are logged, anything else is
+// named by its class, and a SQLSTATE is a fixed five-character class, never query text or a value.
+export function qualificationFailure(route: string, error: unknown) {
+  const message = error instanceof Error ? error.message : "";
+  const code = (error as { code?: unknown } | null)?.code;
+  return JSON.stringify({
+    event: "qualification_failed",
+    route,
+    error: QUALIFICATION_ERRORS.has(message)
+      ? message
+      : error instanceof Error
+        ? error.name
+        : "unknown",
+    ...(typeof code === "string" && /^[0-9A-Z]{5}$/u.test(code) ? { code } : {}),
+  });
+}
+
 export async function qualificationOwner(
   request: Request,
   auth: TrustedRuntimeRequestAuthenticator,

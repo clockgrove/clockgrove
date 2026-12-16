@@ -244,6 +244,7 @@ import { seedProvisioningBirth } from "./provisioning-birth.js";
 import {
   observePlacement,
   type QualificationOwner,
+  qualificationFailure,
   type RouteCheckpoint,
 } from "./qualification.js";
 import { LOAD_PROBE, type QualificationLoad, qualifyLoad } from "./qualification-load.js";
@@ -1179,8 +1180,12 @@ export class SpaceDO extends OwnerAdapter {
     if (this.state.id.name === LOAD_PROBE) {
       const wake = this.loadWake;
       if (wake && wake.commands === undefined && clockNow() >= wake.due) {
-        // A failed bounded probe must fail its dispatch, never reschedule itself.
-        wake.commands = await this.runLoad(wake.owner, "catchUpStorm").catch(() => 0);
+        // A failed bounded probe must fail its dispatch, never reschedule itself. The waiting RPC
+        // can only say the alarm failed, so the alarm logs its own cause.
+        wake.commands = await this.runLoad(wake.owner, "catchUpStorm").catch((error) => {
+          console.error(qualificationFailure("wave3/load/catchUpStorm/alarm", error));
+          return 0;
+        });
       }
       return;
     }
