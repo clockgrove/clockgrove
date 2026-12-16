@@ -120,7 +120,7 @@ The SDK checks it but omits it from the validated pack.
 For `world.weather.set` v2, propose only `rainIntensity` as a canonical decimal integer string
 (0–10000 basis points). The runtime sends a number and omits `quantity`.
 
-Other commands use `{ schemaVersion: 1, quantity: 1 }` plus one to four actor-supplied fields.
+Generic resource proposals use `{ schemaVersion: 1, quantity: 1 }` plus one to four actor-supplied fields.
 Names use lower camel case (64 characters maximum), excluding `schemaVersion` and `quantity`.
 Values match `[A-Za-z0-9][A-Za-z0-9._:-]{0,255}`. The SDK accepts any declared command.
 The world validates payloads. `resource.offer` and `resource.transfer` fit this shape.
