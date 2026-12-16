@@ -104,7 +104,7 @@ run with, so it needs no kernel run of its own:
 
 | Directory under `worlds/` | Pack |
 | --- | --- |
-| `fixture` | `clockgrove.test-world@1.5.0` |
+| `fixture` | `clockgrove.test-world@1.6.0` |
 | `fixture/personality` | `clockgrove.personality-hall@1.0.0` |
 | `fixture/reference` | `clockgrove.fixture-hall@1.8.0` |
 | `mirror-room` | `clockgrove.mirror-room@1.0.0` |
