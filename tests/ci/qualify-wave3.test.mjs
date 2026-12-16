@@ -186,7 +186,16 @@ it("accepts only complete unsampled fetch counters for the deployed Worker", () 
   const read = (change, version = "new") =>
     platformMeasurement(
       {
-        data: { viewer: { accounts: [{ workersInvocationsAdaptive: [{ ...row, ...change }] }] } },
+        data: {
+          viewer: {
+            accounts: [
+              {
+                workersInvocationsAdaptive: [{ ...row, ...change }],
+                durableObjectsInvocationsAdaptiveGroups: [],
+              },
+            ],
+          },
+        },
       },
       version,
       { fetch: 32 },
@@ -238,32 +247,45 @@ it("requires the exact probe invocations even when unrelated traffic matches the
   expect(() => window(objectId, ["jsrpc"], url)).toThrow("missing probe");
   expect(() => window("c".repeat(64), ["jsrpc", "alarm"], url)).toThrow("traffic");
 
-  const read = (...types) => {
-    const workersInvocationsAdaptive = types.map((eventType) => ({
+  // The Worker's own invocations, and the SpaceDO's in the Durable Object dataset.
+  const read = (workerTypes, objectTypes) => {
+    const workersInvocationsAdaptive = workerTypes.map((eventType) => ({
       dimensions: { scriptVersion: "new", eventType },
       avg: { sampleInterval: 1 },
-      max: {
-        cpuTime: eventType === "alarm" ? 3300 : 1000,
-        memoryUsageBytes: eventType === "rpc" ? 128 : 64,
-        wallTime: eventType === "fetch" ? 12345 : 2000,
-      },
+      max: { cpuTime: 1000, memoryUsageBytes: 64, wallTime: 12345 },
       sum: { requests: 1, errors: 0, subrequests: 2 },
     }));
+    const durableObjectsInvocationsAdaptiveGroups = objectTypes.map((type) => ({
+      dimensions: { scriptVersion: "new", type },
+      avg: { sampleInterval: 1 },
+      max: { wallTime: 2000 },
+      sum: { requests: 1, errors: 0 },
+      quantiles: { cpuTimeP999: type === "alarm" ? 3300 : 1000 },
+    }));
     return platformMeasurement(
-      { data: { viewer: { accounts: [{ workersInvocationsAdaptive }] } } },
+      {
+        data: {
+          viewer: {
+            accounts: [{ workersInvocationsAdaptive, durableObjectsInvocationsAdaptiveGroups }],
+          },
+        },
+      },
       "new",
       expected,
       1024,
     );
   };
-  expect(read("fetch", "rpc")).toBeUndefined();
-  expect(read("fetch", "rpc", "alarm")).toEqual(read("fetch", "cron", "rpc", "alarm"));
-  expect(() => read("fetch", "rpc", "alarm", "queue")).toThrow("traffic");
-  expect(read("fetch", "rpc", "alarm")).toEqual({
+  expect(read(["fetch"], ["jsrpc"])).toBeUndefined();
+  expect(read(["fetch"], ["jsrpc", "alarm"])).toEqual(read(["fetch", "cron"], ["jsrpc", "alarm"]));
+  expect(() => read(["fetch", "queue"], ["jsrpc", "alarm"])).toThrow("traffic");
+  // An RPC belongs to the Durable Object dataset, a fetch to the Worker's.
+  expect(() => read(["fetch", "jsrpc"], ["jsrpc", "alarm"])).toThrow("traffic");
+  expect(() => read(["fetch"], ["jsrpc", "alarm", "fetch"])).toThrow("traffic");
+  expect(read(["fetch"], ["jsrpc", "alarm"])).toEqual({
     cpuMs: 3.3,
-    memoryBytes: 128,
+    memoryBytes: 64,
     wallMs: 12.345,
-    subrequests: 6,
+    subrequests: 2,
     bundleBytes: 1024,
   });
 });

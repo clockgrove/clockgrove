@@ -8,8 +8,10 @@ import { stagingRuntime } from "./staging-runtime.mjs";
 import { compressedBytes } from "./wave3-bundle.mjs";
 import { workersLogsRefusal } from "./workers-logs.mjs";
 
-// One group per version and invocation type. Include the SpaceDO RPCs and alarm.
-const query = `query Wave3($account: string!, $script: string!, $from: Time!, $to: Time!) {
+// One group per version and invocation type: the Worker's own invocations (fetch, its crons), and
+// the SpaceDO's RPCs and alarm, which Cloudflare reports only in the Durable Object dataset
+// (observed on staging: 32 hot-space RPCs there, none in workersInvocationsAdaptive).
+const query = `query Wave3($account: string!, $script: string!, $object: string!, $from: Time!, $to: Time!) {
   viewer {
     accounts(filter: { accountTag: $account }) {
       workersInvocationsAdaptive(limit: 100, filter: {
@@ -19,6 +21,15 @@ const query = `query Wave3($account: string!, $script: string!, $from: Time!, $t
         avg { sampleInterval }
         max { cpuTime memoryUsageBytes wallTime }
         sum { requests errors subrequests }
+      }
+      durableObjectsInvocationsAdaptiveGroups(limit: 100, filter: {
+        scriptName: $script, objectId: $object, datetime_geq: $from, datetime_lt: $to
+      }) {
+        dimensions { type scriptVersion }
+        avg { sampleInterval }
+        max { wallTime }
+        sum { requests errors }
+        quantiles { cpuTimeP999 }
       }
     }
   }
@@ -42,24 +53,37 @@ export function platformMeasurement(response, version, expected, bundleBytes) {
   assert(!response.errors?.length, analyticsFailure);
   const accounts = response.data?.viewer?.accounts;
   assert(accounts?.length === 1, "missing staging account");
-  const rows = accounts[0].workersInvocationsAdaptive;
-  assert(Array.isArray(rows) && rows.length < 100, "missing or truncated Worker analytics");
+  const workerRows = accounts[0].workersInvocationsAdaptive;
+  const objectRows = accounts[0].durableObjectsInvocationsAdaptiveGroups;
+  assert(
+    [workerRows, objectRows].every((rows) => Array.isArray(rows) && rows.length < 100),
+    "missing or truncated Worker analytics",
+  );
   const pending = new Map(Object.entries(expected));
+  // Counts one group of expected invocations; false while they are still being ingested.
+  const count = (type, scriptVersion, sampleInterval, requests, errors) => {
+    const wanted = pending.get(type);
+    assert(scriptVersion === version, "unexpected Worker version");
+    assert(sampleInterval === 1 && errors === 0, "sampled or failed Worker requests");
+    assert(
+      Number.isSafeInteger(requests) && requests >= 0 && requests <= wanted,
+      "unexpected Worker traffic",
+    );
+    if (requests < wanted) return false;
+    pending.delete(type);
+    return true;
+  };
   let cpuMs = 0;
   let memoryBytes = 0;
   let wallMs = 0;
   let subrequests = 0;
-  for (const { dimensions, avg, max, sum } of rows) {
+  for (const { dimensions, avg, max, sum } of workerRows) {
     if (cronTrigger(dimensions.eventType)) continue;
+    // The SpaceDO's invocations belong to the Durable Object dataset only.
     const type = invocationType(dimensions.eventType);
-    const requests = pending.get(type);
-    assert(dimensions.scriptVersion === version, "unexpected Worker version");
-    assert(avg.sampleInterval === 1 && sum.errors === 0, "sampled or failed Worker requests");
-    assert(
-      Number.isSafeInteger(sum.requests) && sum.requests >= 0 && sum.requests <= requests,
-      "unexpected Worker traffic",
-    );
-    if (sum.requests < requests) return undefined;
+    assert(type === "fetch", "unexpected Worker traffic");
+    if (!count(type, dimensions.scriptVersion, avg.sampleInterval, sum.requests, sum.errors))
+      return undefined;
     // Workers Analytics reports both peak durations in microseconds.
     assert(
       [max.cpuTime, max.wallTime, max.memoryUsageBytes, sum.subrequests].every(
@@ -67,11 +91,24 @@ export function platformMeasurement(response, version, expected, bundleBytes) {
       ) && max.memoryUsageBytes > 0,
       "missing Worker counters",
     );
-    pending.delete(type);
     cpuMs = Math.max(cpuMs, max.cpuTime / 1000);
     wallMs = Math.max(wallMs, max.wallTime / 1000);
     memoryBytes = Math.max(memoryBytes, max.memoryUsageBytes);
     subrequests += sum.subrequests;
+  }
+  for (const { dimensions, avg, max, sum, quantiles } of objectRows) {
+    const type = invocationType(dimensions.type);
+    assert(type === "rpc" || type === "alarm", "unexpected Worker traffic");
+    if (!count(type, dimensions.scriptVersion, avg.sampleInterval, sum.requests, sum.errors))
+      return undefined;
+    // The Durable Object dataset has no peak CPU or memory: its 99.9th CPU percentile (microseconds)
+    // stands in for the peak, and its peak wall time is reported in microseconds too.
+    assert(
+      [quantiles.cpuTimeP999, max.wallTime].every((n) => Number.isFinite(n) && n >= 0),
+      "missing Worker counters",
+    );
+    cpuMs = Math.max(cpuMs, quantiles.cpuTimeP999 / 1000);
+    wallMs = Math.max(wallMs, max.wallTime / 1000);
   }
   if (pending.size) return undefined;
   return { cpuMs, memoryBytes, subrequests, wallMs, bundleBytes };
@@ -145,7 +182,7 @@ async function observe(variables, version, urls, objectId, load, bundleBytes) {
   });
   if (!logs.ok) throw new Error(await workersLogsRefusal(logs));
   const expected = verifyProbeWindow(await logs.json(), version, urls, objectId, load);
-  const response = await post("graphql", { query, variables });
+  const response = await post("graphql", { query, variables: { ...variables, object: objectId } });
   assert(response.ok, analyticsFailure);
   const result = platformMeasurement(await response.json(), version, expected, bundleBytes);
   assert(result, "incomplete Worker analytics");
