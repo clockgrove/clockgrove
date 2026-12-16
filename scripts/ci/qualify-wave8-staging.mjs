@@ -8,6 +8,7 @@ import { wave8Mcp } from "./wave8-mcp.mjs";
 import { wave8Observation } from "./wave8-observation.mjs";
 import { wave8Products } from "./wave8-products.mjs";
 
+let stage = "resume";
 try {
   const {
     values: { out },
@@ -29,6 +30,7 @@ try {
   };
   let version;
   for (const [name, probe] of Object.entries(probes)) {
+    stage = name;
     const result = await probe({ candidate, deploy });
     assert.equal(result.name, name);
     assert.equal(result.status, status);
@@ -43,7 +45,15 @@ try {
   await write("wave8.json", { ...resume, items });
   console.log(`Wave 8 finish: ${status}`);
   if (status !== "passed") process.exitCode = 1;
-} catch {
-  console.error("Wave 8 finish failed");
+} catch (error) {
+  // Only the first line of a probe's own assertion message is printed, never the compared values;
+  // anything else is named by its class.
+  const detail =
+    error instanceof assert.AssertionError && !error.generatedMessage
+      ? error.message.split("\n")[0]
+      : error instanceof Error
+        ? error.name
+        : "unknown";
+  console.error(`Wave 8 finish failed during ${stage}: ${detail}`);
   process.exitCode = 1;
 }
