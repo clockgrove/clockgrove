@@ -210,10 +210,18 @@ Each route is `{frameId, frameVersion, from, to}`: one anchor-graph edge in a pr
 
 ### Movements
 
-Each record is `{objectId, status, startedAt, endedAt?}`. `status` is `active`, `completed` or
-`interrupted`. `startedAt` is the simulation time the current route segment started; `endedAt`,
-when it ended, is present exactly when not `active`. Draw a pose change as a walk when the movement
-is active or changed between two projections, else as a cut.
+Each movement names an `objectId` and gives the current segment's `startedAt` simulation time.
+Its `status` is `active`, `completed` or `interrupted`. The last two include `endedAt`.
+
+Snapshots and `set_movements` carry the committed path. `waypoints` lists 1 to 66 points from
+the segment's start through its `destination`, which repeats the final point. Each point has
+one signed decimal per axis in the mover's frame. `unitsPerSecond` is a positive decimal string
+in that frame's fixed-point units. Older records omit all three fields together.
+
+Walk each leg linearly for `ceil(floor(Euclidean distance) × 1000 / unitsPerSecond)` simulated
+milliseconds. A replan replaces the path starting at the new `startedAt`. Stop at `endedAt`
+even if an interruption left the destination unreached. For older records draw a pose change
+as a walk when the movement is active or changed between projections, else as a cut.
 
 ### Activities
 

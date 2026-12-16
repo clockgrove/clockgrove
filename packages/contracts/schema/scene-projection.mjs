@@ -23,14 +23,22 @@ const interaction = interactionSchemas.InteractionSummary;
 const pack = z.strictObject({ id: text, version: text });
 const route = z.strictObject({ frameId: id, frameVersion: positive, from: vector, to: vector });
 const movementBase = { objectId: id, startedAt: revision };
-const movement = z.union([
-  z.strictObject({ ...movementBase, status: z.literal("active") }),
-  z.strictObject({
-    ...movementBase,
-    status: z.enum(["completed", "interrupted"]),
-    endedAt: revision,
-  }),
-]);
+const point = vector.min(2).max(3);
+const movementPath = {
+  waypoints: z.array(point).min(1).max(66),
+  unitsPerSecond: z.string().regex(/^[1-9][0-9]*$/u),
+  destination: point,
+};
+const movement = z.union(
+  [movementBase, { ...movementBase, ...movementPath }].flatMap((base) => [
+    z.strictObject({ ...base, status: z.literal("active") }),
+    z.strictObject({
+      ...base,
+      status: z.enum(["completed", "interrupted"]),
+      endedAt: revision,
+    }),
+  ]),
+);
 const activity = z.strictObject({
   objectId: id,
   action: text,
