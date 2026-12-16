@@ -205,13 +205,12 @@ export interface ProbeBinding {
 async function observeWorkflow(
   instance: ProbeInstance,
   expected: string,
-  localWait?: (status: object) => boolean,
+  accept?: (status: { status: string }) => boolean,
 ) {
   for (let second = 0; second <= 10; second++) {
     if (second) await new Promise<void>((resolve) => setTimeout(resolve, 1_000));
     const result = await instance.status();
-    if (result.status === expected || (result.status === "running" && localWait?.(result)))
-      return result.output;
+    if (result.status === expected || accept?.(result)) return result.output;
     if (["errored", "terminated", "complete"].includes(result.status)) break;
   }
   throw new Error("Unexpected qualification Workflow status");
@@ -245,7 +244,14 @@ export async function qualifyDeployment(
     await observeWorkflow(
       instance,
       "waiting",
-      localCheckpoint && ((status) => localCheckpoint(status, `${candidate}:${nonce}:${before}`)),
+      localCheckpoint
+        ? (status) =>
+            status.status === "running" &&
+            localCheckpoint(status, `${candidate}:${nonce}:${before}`)
+        : // Hosted Workflows report a parked instance as queued or running for minutes before
+          // `waiting` (as for Wave 7's authoring run). The finish's `replayed:` result, which carries
+          // the checkpoint's own deployment version, proves the checkpoint ran before the redeploy.
+          ({ status }) => status === "queued" || status === "running",
     );
     return instance;
   };
