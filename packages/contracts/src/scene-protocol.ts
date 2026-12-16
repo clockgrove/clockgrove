@@ -185,10 +185,10 @@ export interface SceneMovement {
   readonly objectId: ObjectId;
   readonly status: "active" | "completed" | "interrupted";
   readonly startedAt: bigint;
-  /** Older projections omit all three path fields. Coordinates use the mover's frame. */
-  readonly waypoints?: readonly (readonly string[])[];
-  readonly unitsPerSecond?: string;
-  readonly destination?: readonly string[];
+  /** Coordinates use the mover's frame. */
+  readonly waypoints: readonly (readonly string[])[];
+  readonly unitsPerSecond: string;
+  readonly destination: readonly string[];
   /** Present exactly when the movement is not active. */
   readonly endedAt?: bigint;
 }
@@ -203,7 +203,6 @@ function decodeSceneMovementValue(value: unknown, path = "movement"): SceneMovem
     startedAt: unsignedDecimal(v.startedAt, `${path}.startedAt`),
     ...(v.endedAt === undefined ? {} : { endedAt: unsignedDecimal(v.endedAt, `${path}.endedAt`) }),
   };
-  if (v.waypoints === undefined) return movement;
   const destination = array(v.destination, `${path}.destination`, string);
   const waypoints = array(v.waypoints, `${path}.waypoints`, (point, pointPath) => {
     const coordinates = array(point, pointPath, string);

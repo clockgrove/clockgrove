@@ -185,7 +185,16 @@ it("refuses invalid timestamps, traceparents and snapshots whose collections dis
   const sent = { ...envelope, lane: "transient", type: "cue", payload: cue };
   const projection = snapshot.payload;
   const [activity] = projection.activities;
-  const movement = { objectId: "keeper", status: "completed", startedAt: "1", endedAt: "2" };
+  const timing = { objectId: "keeper", status: "active", startedAt: "1" };
+  const movement = {
+    ...timing,
+    waypoints: [
+      ["0", "0"],
+      ["1", "0"],
+    ],
+    unitsPerSecond: "1000",
+    destination: ["1", "0"],
+  };
   const [interaction] = projection.interactions;
   // Expiry is compared at the timestamps' full precision, not Date.parse milliseconds.
   const brief = { ...cue, expiresAt: "2026-10-30T22:00:00.0002Z" };
@@ -215,8 +224,9 @@ it("refuses invalid timestamps, traceparents and snapshots whose collections dis
       },
       "projection.activities[0]: entity is not projected",
     ],
+    [{ ...snapshot, payload: { ...projection, movements: [timing] } }, "projection.movements[0]."],
     [
-      { ...snapshot, payload: { ...projection, movements: [{ ...movement, status: "active" }] } },
+      { ...snapshot, payload: { ...projection, movements: [{ ...movement, endedAt: "2" }] } },
       "projection.movements[0].endedAt: expected exactly when not active",
     ],
     [
@@ -224,7 +234,7 @@ it("refuses invalid timestamps, traceparents and snapshots whose collections dis
         ...snapshot,
         payload: {
           ...projection,
-          movements: [{ objectId: "keeper", status: "interrupted", startedAt: "1" }],
+          movements: [{ ...movement, status: "interrupted" }],
         },
       },
       "projection.movements[0].endedAt: expected exactly when not active",

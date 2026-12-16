@@ -208,17 +208,16 @@ as decimal strings. Routes follow graph then edge order. Clients may mark midpoi
 
 ### Movements
 
-Movements carry `{objectId, status, startedAt, endedAt?}`. Only `completed` and `interrupted`
+Movements carry `objectId`, `status` and `startedAt`. Only `completed` and `interrupted`
 require `endedAt`. Omit it for `active`.
 
-Snapshots and `set_movements` include `waypoints` (1–66 points from start to finish),
+Every movement in a snapshot or `set_movements` requires `waypoints` (1–66 points from start to finish),
 `destination` (the final point) and `unitsPerSecond` (positive decimal string in fixed-point
 units). Points use one signed decimal per axis in the mover's frame.
 
 Start or replace the path at simulation time `startedAt`. Interpolate each leg linearly for
 `ceil(floor(Euclidean distance) × 1000 / unitsPerSecond)` simulated milliseconds. Stop at
-`endedAt` even mid-leg. Legacy records omit all three path fields. For these, animate pose
-changes when movement is active or changed between projections, otherwise cut.
+`endedAt` even mid-leg.
 
 ### Activities
 
