@@ -292,15 +292,20 @@ bound audit inputs. Oversize returns unaudited 413 `invalid_inspection_request`.
 | `/v1/runtime/actor-mute` | `runtime:actor-govern`, `private_cognition` | Mutes an actor or one conversation; recorded in `actor_mute_changes`; 300 changes an hour; refusals audited `actor-mute` ([context assembly](../protocols/context-assembly.md)). |
 | `POST /v1/runtime/ingestion/requests`, `/ingestion/deletions` | `runtime:world-ingest` | Refusals audited with subject `ingestion` ([context ingestion](../protocols/context-ingestion.md)). |
 
-Talk allows one command per turn (`callsPerTurn` 1) from the birth pack's
-`clockgrove.actor-command-policy`. Optional `actorId` limits proposals to that actor
-([capabilities](../protocols/capabilities.md#grants-budgets-and-revocation)).
+Talk permits one command/turn (`callsPerTurn` 1) per birth-pack
+[`clockgrove.actor-command-policy`](../protocols/capabilities.md#grants-budgets-and-revocation).
+Optional `actorId` restricts proposals to that actor.
 `clockgrove.fixture-hall@1.3.0` proposes nothing. `1.4.0` may propose `resource.offer`.
+
+Only that named actor’s live member Talk uses fixture staging’s `RUBRIC_PILOT_GATEWAY_KEY`
+(`actor.pilot`, Vercel AI Gateway only). PostgreSQL permanently reserves measured ceilings
+before dispatch ($0.05/turn, $5/world, #19). Excess returns `cost_budget_exhausted`.
+Runs record actual usage.
 
 ### World graph traversal
 
-`POST /v1/runtime/graph/traverse` walks a world's graph under the inspector's grant, rate
-limit and audit (subject `world-graph`), under the caller's ceiling. Refusals: 422
+`POST /v1/runtime/graph/traverse` walks the world graph under the inspector's grant,
+rate limit, audit (`world-graph`) and caller ceiling. Refusals: 422
 `graph_depth_exceeded`, `graph_node_cap_exceeded`, `graph_edge_type_unknown`; 503
 `graph_deadline_exceeded`; 404 `graph_node_not_found`. See the
 [world graph protocol](../protocols/world-graph.md).
@@ -308,10 +313,10 @@ limit and audit (subject `world-graph`), under the caller's ceiling. Refusals: 4
 ### Runtime-state inspector
 
 `POST /v1/runtime/runtime-state` takes `{ schemaVersion: 1, tenantId, worldId, timelineId, spaceId }`
-and returns what one scope's runtime is doing (`RuntimeStateView`, `apps/runtime/src/inspector.ts`).
+and returns `RuntimeStateView` (`apps/runtime/src/inspector.ts`).
 It reuses the causal inspector's grant (`runtime:world-inspect`), `operator_evidence` ceiling, rate
 limit, codes (adding 429 `inspection_rate_limited`) and audit row, with `subject = 'runtime-state'`.
-A scope with no partition answers 404 `space_not_found`.
+Missing partition returns 404 `space_not_found`.
 
 Every value carries an evidence class (`INSPECTOR_EVIDENCE_CLASSES`,
 `packages/contracts/src/browser-protocol.ts`). `canonical` values are one REPEATABLE READ;
@@ -328,15 +333,14 @@ Every value carries an evidence class (`INSPECTOR_EVIDENCE_CLASSES`,
 | `catchUpWorkflow` | operational | the open operation's native instance and provider status, or `unavailable`; null when none |
 
 - **Scene connections.** `connections` lists `principalId`, `acknowledgedRevision` and
-  `connectionVersion` per live socket, nothing else. Listing never enters the mailbox. The scene
-  upgrade needs `runtime:world-observe` and `public_scene` and shares the mailbox bound
+  `connectionVersion` only, per live socket, bypassing the mailbox.
+  Upgrades require `runtime:world-observe` and `public_scene` and share the mailbox bound
   ([scene transport](../protocols/realtime-projection.md#authorized-scene-connection-transport)).
-- **No mailbox.** `SpaceDO.runtimeState` reads only memory and local storage, so a stuck mailbox
-  stays inspectable.
+- **No mailbox.** `SpaceDO.runtimeState` uses memory and local storage even during mailbox stalls.
 - **Hydration.** A `hydration.revision` below `placement.projectionRevision` means the partition moved
   since; commands always hydrate from PostgreSQL.
 - **Redaction.** Without `public_scene`, `worldReactions` is `redacted: true`, `unconsumed: null`.
-- **Cost.** The unconsumed list reads the partial index `event_dispatches_unconsumed_world_reactions`:
+- **Cost.** Unconsumed listings use partial index `event_dispatches_unconsumed_world_reactions`:
   no growth with history.
 
 ### Runtime operator actions

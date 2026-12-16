@@ -146,6 +146,11 @@ export interface TurnFiberHost {
    * measured worst case instead of the policy's fixed reserve (issue 349).
    */
   readonly prepare?: PreparedResponder | undefined;
+  reservePilotCall?(
+    participant: ConversationParticipant,
+    fiber: TurnFiber,
+    ceilingMicrousd: number,
+  ): Promise<boolean>;
   readonly research?: TurnResearchHost | undefined;
   capabilityRevision(): number;
   /**
@@ -497,11 +502,15 @@ export class TurnFibers {
     participant: ConversationParticipant,
     scope: TurnFiber["scope"],
     actorId: string,
+    ownerFor: (fiber: TurnFiber) => Promise<TurnFibers>,
   ): Promise<number> {
     const open = (await this.store((store) => store.openTurns(participant, scope, actorId))).filter(
       (fiber) => fiber.previewFixtureRunKey === undefined,
     );
-    for (const fiber of open) void this.activate(participant, fiber).catch(() => undefined);
+    for (const fiber of open) {
+      const owner = await ownerFor(fiber);
+      void owner.activate(participant, fiber).catch(() => undefined);
+    }
     return open.length;
   }
 
@@ -706,7 +715,11 @@ export class TurnFibers {
             }
             if (response === undefined) {
               try {
-                if (reservePreviewRoute && prepared === undefined && this.host.prepare) {
+                if (
+                  (reservePreviewRoute || this.host.reservePilotCall) &&
+                  prepared === undefined &&
+                  this.host.prepare
+                ) {
                   prepared = await this.host.prepare(
                     session,
                     caretakerMessages,
@@ -717,37 +730,51 @@ export class TurnFibers {
                   );
                 }
                 let previewRefusal: string | undefined;
-                response =
-                  prepared === undefined
-                    ? await this.host.respond(
-                        session,
-                        caretakerMessages,
-                        input,
-                        prompt,
-                        turn,
-                        steering,
-                      )
-                    : await prepared.send(async (reserveMicrousd) => {
-                        // A fallback route reserves its own worst case against what is left of
-                        // the turn's cap before it is tried (issue 349).
-                        const policy = this.host.research?.policy;
-                        if (policy !== undefined) {
-                          const decision = await this.store((store) =>
-                            store.reserveModelRoute!(participant, current, {
-                              maxCostMicrousd: policy.maxCostMicrousd,
-                              reserveMicrousd,
-                            }),
-                          );
-                          if (decision === "cost_budget_exhausted") return false;
-                          // A fenced turn is not a spent budget: the step fails as unavailable and
-                          // the fenced answer is refused where it commits.
-                          if (decision !== "reserved") throw new Error(`model_route_${decision}`);
-                        }
-                        if (!reservePreviewRoute) return true;
-                        const admission = await reservePreviewRoute();
-                        if (!admission.admitted) previewRefusal = admission.cause;
-                        return admission.admitted;
-                      });
+                if (
+                  this.host.reservePilotCall &&
+                  (prepared === undefined ||
+                    !(await this.host.reservePilotCall(
+                      participant,
+                      current,
+                      prepared.reserveMicrousd,
+                    )))
+                ) {
+                  response = {
+                    text: "Model cost budget exhausted. No model was called.",
+                    outcomeCode: "cost_budget_exhausted",
+                  };
+                } else
+                  response =
+                    prepared === undefined
+                      ? await this.host.respond(
+                          session,
+                          caretakerMessages,
+                          input,
+                          prompt,
+                          turn,
+                          steering,
+                        )
+                      : await prepared.send(async (reserveMicrousd) => {
+                          // A fallback route reserves its own worst case against what is left of
+                          // the turn's cap before it is tried (issue 349).
+                          const policy = this.host.research?.policy;
+                          if (policy !== undefined) {
+                            const decision = await this.store((store) =>
+                              store.reserveModelRoute!(participant, current, {
+                                maxCostMicrousd: policy.maxCostMicrousd,
+                                reserveMicrousd,
+                              }),
+                            );
+                            if (decision === "cost_budget_exhausted") return false;
+                            // A fenced turn is not a spent budget: the step fails as unavailable and
+                            // the fenced answer is refused where it commits.
+                            if (decision !== "reserved") throw new Error(`model_route_${decision}`);
+                          }
+                          if (!reservePreviewRoute) return true;
+                          const admission = await reservePreviewRoute();
+                          if (!admission.admitted) previewRefusal = admission.cause;
+                          return admission.admitted;
+                        });
                 if (previewRefusal !== undefined) {
                   response = {
                     ...response,

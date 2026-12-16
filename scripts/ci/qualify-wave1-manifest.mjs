@@ -86,8 +86,8 @@ async function goldens(root) {
 export const REQUIRED_LONG_RUNS = [
   "clockgrove.fixture-hall@1.8.0:30",
   "clockgrove.fixture-hall@1.8.0:365",
-  "clockgrove.test-world@1.5.0:30",
-  "clockgrove.test-world@1.5.0:365",
+  "clockgrove.test-world@1.6.0:30",
+  "clockgrove.test-world@1.6.0:365",
 ];
 const DAY_MS = 86_400_000n;
 

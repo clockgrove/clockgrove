@@ -47,14 +47,20 @@ describe("world graph traversal", () => {
         await sql(
           "UPDATE clockgrove.world_memberships SET grants = array_append(grants, 'runtime:world-inspect')",
         );
-        // The fixture world's birth places its four entities in the hall: a star one edge deep, each
+        // The fixture world's birth places its five entities in the hall: a star one edge deep, each
         // edge's evidence path its birth event and the command that committed it.
         const [eventId, commandId, recordedAt] = (
           await sql(
             `SELECT concat_ws('|', event_id, command_id, to_char(recorded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')) FROM clockgrove.events WHERE event_type = 'WorldGenesisCreated'`,
           )
         ).split("|");
-        const placed = ["beacon.cistern", "beacon.lamp", "beacon.larder", "beacon.master"];
+        const placed = [
+          "beacon.cistern",
+          "beacon.lamp",
+          "beacon.larder",
+          "beacon.master",
+          "beacon.pilot",
+        ];
         const edge = (from: string, ordinal: number, accessClass = "public_scene") => ({
           edgeId: `${eventId}#${ordinal}`,
           type: "located-in",

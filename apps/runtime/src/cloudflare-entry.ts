@@ -1549,6 +1549,8 @@ export interface RuntimeEnvironment {
   /** The production model route's keys (the actor); without either, the actor answers from the scripted fixture. */
   readonly ANTHROPIC_API_KEY?: string;
   readonly VERCEL_AI_GATEWAY_API_KEY?: string;
+  /** Fixture staging only, for member Talk with the installed command policy's named actor. */
+  readonly RUBRIC_PILOT_GATEWAY_KEY?: string;
   /** Fixture staging only: the Wave 8 demo's AI Gateway key, never an actor's. */
   readonly QUALIFICATION_DEMO_GATEWAY_KEY?: string;
   readonly CONSOLIDATION_MODEL?: string;

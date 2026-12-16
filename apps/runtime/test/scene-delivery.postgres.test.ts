@@ -168,6 +168,18 @@ function expectedOperations(canonical: HydratedWorldOwner): ScenePatchOperation[
         ],
       },
     },
+    {
+      op: "upsert_interaction",
+      interaction: {
+        entityId: decodeOpaqueId("beacon.pilot", "ObjectId"),
+        mode: "cognitive",
+        actions: [
+          { kind: "inspect", availability: "enabled" },
+          { kind: "history", availability: "enabled" },
+          { kind: "talk", availability: "disabled", reason: "conversation_not_permitted" },
+        ],
+      },
+    },
     { op: "set_clock", simulationTime: state.simulationTime },
     { op: "set_weather", weather: state.weather },
     {
