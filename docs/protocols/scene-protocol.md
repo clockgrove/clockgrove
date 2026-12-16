@@ -280,18 +280,16 @@ applied patch.
 
 - `kind`: `footstep`, `splash`, `particle`, `sound`, `emote`, `hover_hint` or
   `animation_transition`.
-- `objectId`: the entity. `reference`: what to play or show, such as an asset or animation name.
-- Optional `pose` gives the location at the time of the event, even if the entity has since moved.
-  It uses the entity pose format (frame id, frame version and decimal-string coordinates).
-- Optional `sourceEventId` identifies the public event that produced the cue.
-- `expiresAt`: later than `sentAt`. It only sets the lifetime; never compare it with a local clock.
-- `dedupeKey`: at most one cue shown per key while the key counts.
+- `objectId` identifies the entity. `reference` names the presentation (asset, animation).
+- Optional `pose` records the event location in entity pose format (`frameId`, `frameVersion`,
+  decimal-string `coordinates`).
+- Optional `sourceEventId` identifies the originating public event.
+- `expiresAt` must follow `sentAt`. Never compare it with local time.
+- `dedupeKey` suppresses duplicates.
 
-A cue's lifetime is `expiresAt` minus `sentAt`, counted on the client's clock from arrival, so
-clock skew changes nothing. A key counts for the lifetime of the cue shown with it. A cue arriving
-while its key counts is not shown and extends nothing. Show a cue at most for its lifetime, even if
-`expiresAt` already passed locally. Forget all keys when the scene is discarded (a final status or
-client disconnect); a reconnect keeps them. No runtime source emits cues yet; accept them anyway.
+From arrival, display for at most `expiresAt` minus `sentAt` on the client clock, regardless of skew.
+For that full lifetime, ignore matching keys without extending it. Keep keys across reconnects.
+Clear them on scene discard (final status or client disconnect). Accept cues before runtime emission ships.
 
 ## Operator lane
 

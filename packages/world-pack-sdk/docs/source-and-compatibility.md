@@ -6,9 +6,8 @@
 
 - `manifest` uses `id`; only the built artifact has `packId`.
 - `resources` maps normalized relative paths (no `..`, no leading `/`, at most 256 characters) to
-  `Uint8Array` bytes, within the [size limits](#size-limits). Exactly one manifest entry must
-  reference each resource, and the bytes must match its `sha256`.
-- `dependencyArtifacts` are the only dependency candidates; nothing is looked up.
+  `Uint8Array` bytes, within the [size limits](#size-limits). Each resource must match its sole manifest entry’s `sha256`.
+- `dependencyArtifacts` alone supply dependencies.
 
 Food and water come only from declared causes; the ecology `sources` field is refused
 ([closed-world authoring](collections.md#closed-world-authoring)).
@@ -28,16 +27,14 @@ non-integer numbers and malformed `$bigint` text are `MALFORMED_RESOURCE` (`enco
   the range is `ENGINE_INCOMPATIBLE`.
 - Pack versions are explicit `A.B.C`. Docs name a pack by id and major version
   (`fixture-hall@1`).
-- Any content change to a committed pack raises its minor version (`1.0.0` to `1.1.0`); the major
-  version and its `@1` pin stay. The version feeds the seed projection and every derived identity.
-  So the same change re-records `expectedSeedProjectionHash`, updates `pack.version` in the pack's
-  scenario and long-run documents, and regenerates its scenario references
+- Changing committed content increments the minor version (`1.0.0` to `1.1.0`, keeping `@1`),
+  affecting seed projection and derived identities. Re-record `expectedSeedProjectionHash`, update
+  scenario and long-run `pack.version`, and regenerate scenario references
   ([pack conformance](../../simulator/docs/conformance.md#reviewing-a-changed-reference)).
 - Dependencies resolve from the supplied artifacts. None for the id is `MISSING_DEPENDENCY`; none
   in range is `INCOMPATIBLE_DEPENDENCY`; several in range is `AMBIGUOUS_DEPENDENCY`; a pack naming
   itself is `DEPENDENCY_CYCLE`. The chosen version and content hash are pinned.
-- Declared components must exist at their version in the domain registry. Every component a trait,
-  archetype or actor override uses must be declared.
+- Declare every trait, archetype and actor override component at a registered domain version.
 - The domain resolver resolves every archetype and actor at build time, catching missing
   definitions, cycles and invalid overrides.
 - Exactly one clock policy and at least one named random stream are required. Streams use
@@ -47,14 +44,12 @@ non-integer numbers and malformed `$bigint` text are `MALFORMED_RESOURCE` (`enco
 - Schema 2 adds spaces, rules, capabilities and seed commands ([collections](collections.md)) and
   [migrations](migrations.md). A schema-1 manifest with any of these nonempty is
   `UNSUPPORTED_CAPABILITY`.
-- An `assets` entry is exactly `{ "id": "<identity>" }`; it claims no resource bytes. Any other
-  field is `UNKNOWN_FIELD`; a repeated id is `DUPLICATE_IDENTITY`. An asset's files, style, licence
-  and review belong to the client that draws it.
+- Each `assets` entry is exactly `{"id":"<identity>"}`, without resource bytes. Extra fields cause
+  `UNKNOWN_FIELD`, repeated ids `DUPLICATE_IDENTITY`. Clients own files, style, licensing and review.
 - Optional `cueBindings` maps each [scene cue kind](../../../docs/protocols/scene-protocol.md#transient-cue)
-  at most once to an effect, a sound, or both. For example,
-  `[{"cue":"splash","effect":"water.spray","sound":"water.slosh"}]` requires both `water.spray` and `water.slosh`
-  in `assets`. Only `cue`, `effect` and `sound` are accepted. Clients resolve these identities
-  from the built asset manifest when they receive a matching cue.
+  once at most to an effect, sound or both.
+  `[{"cue":"splash","effect":"water.spray","sound":"water.slosh"}]` requires both ids in `assets`.
+  Clients resolve matching cues through the built asset manifest. No extra fields are allowed.
 
 ### Policy resources
 

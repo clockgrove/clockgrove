@@ -15,7 +15,7 @@
 `PARENT_CYCLE`, plus the domain composition codes (`MISSING_DEFINITION`, `DEFINITION_CYCLE`,
 `INVALID_OVERRIDE`, ...).
 
-Paths locate the cause, for example `manifest.actors[0].archetype` or
+Example paths include `manifest.actors[0].archetype` or
 `manifest.archetypes[0]#traits[["routine.ghost",1]]`. `HASH_MISMATCH` messages state both values:
 `declared hash differs from the supplied bytes: expected <sha256>, actual <sha256>`.
 
@@ -27,19 +27,19 @@ Paths locate the cause, for example `manifest.actors[0].archetype` or
 
 | Code | Path | Cause |
 | --- | --- | --- |
-| `DUPLICATE_IDENTITY` | the entry | two `assets` entries with one id or two bindings for one cue |
-| `UNKNOWN_CUE` | `manifest.cueBindings[i].cue` | unknown scene cue kind |
-| `UNKNOWN_ASSET` | the binding's `effect` or `sound` | undeclared asset id |
+| `DUPLICATE_IDENTITY` | entry | repeated asset id or cue |
+| `UNKNOWN_CUE` | `manifest.cueBindings[i].cue` | unknown kind |
+| `UNKNOWN_ASSET` | binding `effect` or `sound` | undeclared asset id |
 | `MISSING_FIELD` | `manifest.cueBindings[i]` | neither effect nor sound |
-| `MALFORMED_SOURCE` | `ports.limits.<name>` | a size limit below its default ([size limits](source-and-compatibility.md#size-limits)) |
+| `MALFORMED_SOURCE` | `ports.limits.<name>` | below [default](source-and-compatibility.md#size-limits) |
 | `MISSING_RANDOM_STREAM` | `manifest.randomStreams` | no named stream |
-| `UNSUPPORTED_RANDOM_ALGORITHM` | `manifest.randomStreams[i].algorithm` or `.algorithmVersion` | an algorithm or version the kernel does not support |
-| `UNKNOWN_PARENT`, `PARENT_CYCLE` | the space or region | a bad semantic place hierarchy ([collections](collections.md)) |
-| `INVALID_POLICY` | `manifest.policies[i]#policy.ecology.sources` | any ecology `sources` field, even an empty list |
-| `INVALID_RULE` | `manifest.rules[i]#rule.intents[j].commandType` | a rule that offers unbacked inventory (domain reason `rule.closed-world`) |
-| `INVALID_SEED_COMMAND` | `manifest.seedCommands[i].payload` | a seed command that offers unbacked material or creates an object with positive inventory; declare initial inventory in actor resource components |
-| `SURFACE_BUDGET_EXCEEDED` | `manifest.policies[i]#policy.surfaces.zones` or `...zones[j].markCapacity` | more zones than `budgets.zones`, or a `markCapacity` above `budgets.marksPerZone` (domain check `surface.budget@1`, [surfaces](../../domain/docs/surfaces.md)); nothing is dropped |
-| `INVALID_POLICY` | the surface path | a malformed surface declaration |
+| `UNSUPPORTED_RANDOM_ALGORITHM` | `manifest.randomStreams[i].algorithm` or `.algorithmVersion` | unsupported kernel algorithm/version |
+| `UNKNOWN_PARENT`, `PARENT_CYCLE` | space or region | invalid place hierarchy ([collections](collections.md)) |
+| `INVALID_POLICY` | `manifest.policies[i]#policy.ecology.sources` | ecology `sources`, even empty |
+| `INVALID_RULE` | `manifest.rules[i]#rule.intents[j].commandType` | unbacked inventory offer (`rule.closed-world`) |
+| `INVALID_SEED_COMMAND` | `manifest.seedCommands[i].payload` | unbacked offer or creation with positive inventory. Initialize inventory in actor resource components |
+| `SURFACE_BUDGET_EXCEEDED` | `manifest.policies[i]#policy.surfaces.zones` or `...zones[j].markCapacity` | exceeds `budgets.zones` or `budgets.marksPerZone` ([`surface.budget@1`](../../domain/docs/surfaces.md)). No truncation |
+| `INVALID_POLICY` | surface path | malformed declaration |
 | `INVALID_POLICY` | `manifest.policies[i]#policy.utility.ambiguity.schemaVersion` or `#policy.lifecycle.schemaVersion` | any version but 2 ([utility](../../domain/docs/utility.md), [lifecycle](../../domain/docs/lifecycle.md)) |
 | `INVALID_POLICY` | the consolidation policy member | an invalid bound, version, or opt-out actor ([consolidation](../../../docs/protocols/consolidation.md#policy)) |
 | `INVALID_POLICY` | disclosure field | malformed declaration or reference |
