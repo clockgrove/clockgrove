@@ -23,6 +23,7 @@ import {
 } from "./world-owner/native-harness.js";
 
 const FILE = "apps/runtime/test/navigation.journey.postgres.test.ts";
+const birth = 8_640_000_000n;
 const objectId = "fixture.keeper";
 
 it.skipIf(isNativeWorldOwnerChild())(
@@ -93,15 +94,15 @@ it.skipIf(!isNativeWorldOwnerChild())(
       const started = await submit("walk", "movement.start", {
         destination: { kind: "anchor", graphVersion: 1, anchorId: "tree-base" },
         unitsPerSecond: 1000n,
-        observeUntil: 0n,
+        observeUntil: birth,
       });
-      expect(started.status).toBe(200);
+      expect(started.status, JSON.stringify(started.body)).toBe(200);
       try {
         await client.connect();
         await expect.poll(movement).toEqual({
           objectId,
           status: "active",
-          startedAt: 0n,
+          startedAt: birth,
           unitsPerSecond: "1000",
           waypoints: [
             ["15000", "8000"],
@@ -111,16 +112,16 @@ it.skipIf(!isNativeWorldOwnerChild())(
           destination: ["22000", "20000"],
         });
         const changed = await submit("turn", "movement.replan", {
-          at: 5000n,
+          at: birth + 5000n,
           destination: pose(22000n),
           unitsPerSecond: 2000n,
-          observeUntil: 5000n,
+          observeUntil: birth + 5000n,
         });
-        expect(changed.status).toBe(200);
+        expect(changed.status, JSON.stringify(changed.body)).toBe(200);
         const replacement = {
           objectId,
           status: "active",
-          startedAt: 5000n,
+          startedAt: birth + 5000n,
           unitsPerSecond: "2000",
           waypoints: [
             ["20000", "8000"],
@@ -129,20 +130,21 @@ it.skipIf(!isNativeWorldOwnerChild())(
           destination: ["22000", "8000"],
         };
         await expect.poll(movement).toEqual(replacement);
-        expect((await submit("stop", "movement.interrupt", { at: 5500n })).status).toBe(200);
+        const stopped = await submit("stop", "movement.interrupt", { at: birth + 5500n });
+        expect(stopped.status, JSON.stringify(stopped.body)).toBe(200);
         await expect
           .poll(movement)
-          .toEqual({ ...replacement, status: "interrupted", endedAt: 5500n });
+          .toEqual({ ...replacement, status: "interrupted", endedAt: birth + 5500n });
         const around = await submit("around", "movement.start", {
           destination: pose(25000n),
           unitsPerSecond: 1000n,
         });
-        expect(around.status).toBe(200);
+        expect(around.status, JSON.stringify(around.body)).toBe(200);
         await expect.poll(movement).toEqual({
           objectId,
           status: "completed",
-          startedAt: 5500n,
-          endedAt: 9662n,
+          startedAt: birth + 5500n,
+          endedAt: birth + 9662n,
           unitsPerSecond: "1000",
           waypoints: [
             ["21000", "8000"],
@@ -156,7 +158,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
           destination: pose(23000n),
           unitsPerSecond: 1000n,
         });
-        expect(blocked.status).toBe(409);
+        expect(blocked.status, JSON.stringify(blocked.body)).toBe(409);
         expect(decodeCanonicalNode(canonicalResponse(blocked.body))).toMatchObject({
           outcome: "rejected",
           value: {
