@@ -16,7 +16,7 @@ import { readFile } from "node:fs/promises";
 import { digest } from "./canonical-commands.mjs";
 import { assertJudgeModels, assertScore } from "./judge-rubric-pilot.mjs";
 
-function checkConversation({ transcript, walks, why, costMicrousd }) {
+export function checkConversation({ transcript, walks, why, costMicrousd }) {
   const { session, messages, turns } = transcript;
   const { sessionId, actorId } = session;
   assert(typeof sessionId === "string" && sessionId.trim() && actorId === "beacon.pilot");
@@ -33,10 +33,13 @@ function checkConversation({ transcript, walks, why, costMicrousd }) {
     const reply = messages[index * 2 + 1];
     assert.equal(request.role, "caretaker");
     assert.equal(reply.role, "actor");
+    assert.equal(turn.inputSequence, index * 2 + 1);
+    assert.equal(turn.outputSequence, index * 2 + 2);
     assert.equal(request.sequence, turn.inputSequence);
     assert.equal(reply.sequence, turn.outputSequence);
     for (const message of [request, reply]) {
       assert.equal(message.sessionId, sessionId);
+      assert(typeof message.messageId === "string" && message.messageId.trim());
       assert(typeof message.text === "string" && message.text.trim());
     }
     const walk = walks[index];

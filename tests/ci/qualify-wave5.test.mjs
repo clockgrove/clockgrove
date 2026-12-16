@@ -388,6 +388,7 @@ it("credits only three distinct scored real-route pilot sessions on the candidat
                 sessionId,
                 sequence: 2,
                 role: "actor",
+                messageId: "ask:reply",
                 text: "Private answer",
                 command: { status: "committed", commandId },
               },
@@ -445,6 +446,17 @@ it("credits only three distinct scored real-route pilot sessions on the candidat
     await expect(pilotEvidence("b".repeat(40), files)).rejects.toThrow(error);
     const original = JSON.parse(readFileSync(files[0], "utf8"));
     for (const invalidate of [
+      (r) => {
+        r.transcript.messages[0].messageId = undefined;
+        r.walks[0].runs[0].inputMessageId = undefined;
+      },
+      (r) => {
+        r.transcript.messages[1].messageId = "";
+      },
+      (r) => {
+        r.transcript.messages[1].sequence = undefined;
+        r.transcript.turns[0].outputSequence = undefined;
+      },
       (r) => {
         r.walks[0].runs[0].steps[0].model = "scripted-fixture-v1";
       },

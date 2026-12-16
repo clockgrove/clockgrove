@@ -11,6 +11,8 @@ import {
 import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local evidence helper has no declarations.
 import { recordPilot } from "../../../scripts/ci/record-rubric-pilot.mjs";
+// @ts-expect-error -- repository-local evidence helper has no declarations.
+import { checkConversation } from "../../../scripts/ci/rubric-pilot-evidence.mjs";
 import { runNativeWorldOwnerJourney } from "./world-owner/native-harness.js";
 
 it("routes only pilot Talk, journals rain, refuses an ungranted command and stops before overspend", async () => {
@@ -156,7 +158,9 @@ it("routes only pilot Talk, journals rain, refuses an ungranted command and stop
         };
         await recordPilot({ post, sessionId: pilot, deploy, out });
         expect((await stat(out)).mode & 0o777).toBe(0o600);
-        expect(JSON.parse(await readFile(out, "utf8"))).toMatchObject({
+        const record = JSON.parse(await readFile(out, "utf8"));
+        expect(checkConversation(record)).toBe(pilot);
+        expect(record).toMatchObject({
           candidate: deploy.commit,
           deploy,
           transcript: {
