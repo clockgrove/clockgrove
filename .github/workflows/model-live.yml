@@ -55,7 +55,8 @@ jobs:
         env:
           CLOCKGROVE_MODEL_LIVE: "1"
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          VERCEL_AI_GATEWAY_API_KEY: ${{ secrets.VERCEL_AI_GATEWAY_API_KEY }}
+          # The organization secret keeps its name; the code reads VERCEL_AI_GATEWAY_API_KEY (#1046).
+          VERCEL_AI_GATEWAY_API_KEY: ${{ secrets.AI_GATEWAY_API_KEY }}
         run: pnpm --filter @clockgrove/model-gateway test:live
 
   # Collects the logged shadow data the decision-model confidence cuts are set from (#732): the
@@ -93,7 +94,7 @@ jobs:
 
       - name: Collect live shadow records
         env:
-          VERCEL_AI_GATEWAY_API_KEY: ${{ secrets.VERCEL_AI_GATEWAY_API_KEY }}
+          VERCEL_AI_GATEWAY_API_KEY: ${{ secrets.AI_GATEWAY_API_KEY }}
         run: node scripts/shadow-calibration.mjs --live --output "$RUNNER_TEMP/shadow-calibration-live.json"
 
       - name: Keep the records
@@ -127,7 +128,7 @@ jobs:
 
       - name: Run the labelled evaluations live
         env:
-          VERCEL_AI_GATEWAY_API_KEY: ${{ secrets.VERCEL_AI_GATEWAY_API_KEY }}
+          VERCEL_AI_GATEWAY_API_KEY: ${{ secrets.AI_GATEWAY_API_KEY }}
           WAKE_TRIAGE_MODELS: ${{ toJSON(fromJSON(inputs.policies).wakeTriage) }}
           MODERATION_SHADOW_MODELS: ${{ toJSON(fromJSON(inputs.policies).moderation) }}
         run: |
