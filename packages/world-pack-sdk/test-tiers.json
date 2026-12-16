@@ -1,4 +1,9 @@
 {
+  "test/cue-bindings.journey.contract.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Pack builds bind scene cues to declared assets and refuse unknown references"
+  },
   "test/migrations.test.ts": {
     "tier": 0,
     "seconds": 0,

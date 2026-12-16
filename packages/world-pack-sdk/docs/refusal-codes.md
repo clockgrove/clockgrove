@@ -3,7 +3,7 @@
 `MALFORMED_SOURCE`, `UNKNOWN_FIELD`, `MISSING_FIELD`, `UNSUPPORTED_SCHEMA_VERSION`,
 `INVALID_IDENTITY`, `INVALID_VERSION`, `INVALID_VERSION_RANGE`, `ENGINE_INCOMPATIBLE`,
 `MISSING_DEPENDENCY`, `INCOMPATIBLE_DEPENDENCY`, `AMBIGUOUS_DEPENDENCY`, `DEPENDENCY_CYCLE`,
-`DUPLICATE_IDENTITY`, `UNKNOWN_COMPONENT_VERSION`, `UNDECLARED_COMPONENT`,
+`UNKNOWN_CUE`, `UNKNOWN_ASSET`, `DUPLICATE_IDENTITY`, `UNKNOWN_COMPONENT_VERSION`, `UNDECLARED_COMPONENT`,
 `UNSUPPORTED_CAPABILITY`, `INVALID_RESOURCE_PATH`, `MISSING_RESOURCE`, `UNREFERENCED_RESOURCE`,
 `HASH_MISMATCH`, `MALFORMED_RESOURCE`, `RESOURCE_IDENTITY_MISMATCH`, `MISSING_CLOCK_POLICY`,
 `DUPLICATE_CLOCK_POLICY`, `INVALID_CLOCK_POLICY`, `MISSING_RANDOM_STREAM`,
@@ -27,7 +27,10 @@ Paths locate the cause, for example `manifest.actors[0].archetype` or
 
 | Code | Path | Cause |
 | --- | --- | --- |
-| `DUPLICATE_IDENTITY` | the entry | two `assets` entries with one id |
+| `DUPLICATE_IDENTITY` | the entry | two `assets` entries with one id or two bindings for one cue |
+| `UNKNOWN_CUE` | `manifest.cueBindings[i].cue` | unknown scene cue kind |
+| `UNKNOWN_ASSET` | the binding's `effect` or `sound` | undeclared asset id |
+| `MISSING_FIELD` | `manifest.cueBindings[i]` | neither effect nor sound |
 | `MALFORMED_SOURCE` | `ports.limits.<name>` | a size limit below its default ([size limits](source-and-compatibility.md#size-limits)) |
 | `MISSING_RANDOM_STREAM` | `manifest.randomStreams` | no named stream |
 | `UNSUPPORTED_RANDOM_ALGORITHM` | `manifest.randomStreams[i].algorithm` or `.algorithmVersion` | an algorithm or version the kernel does not support |

@@ -77,6 +77,7 @@ async function assemble(pack: ValidatedWorldPack, ports: WorldPackPorts): Promis
     kind: "clockgrove.world-pack.asset-manifest",
     version: 1,
     assets: pack.assets,
+    ...(pack.cueBindings ? { cueBindings: pack.cueBindings } : {}),
   });
   const migrationSet = await hashed({
     kind: "clockgrove.world-pack.migration-set",

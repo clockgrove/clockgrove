@@ -191,6 +191,12 @@ export interface AssetEntry {
   readonly id: string;
 }
 
+export interface CueBinding {
+  readonly cue: import("@clockgrove/contracts").SceneCueKind;
+  readonly effect?: string;
+  readonly sound?: string;
+}
+
 export interface RandomStreamEntry {
   readonly name: string;
   readonly algorithm: string;
@@ -229,6 +235,7 @@ export interface ValidatedWorldPack {
   readonly policies: readonly ResourceEntry[];
   readonly cognitiveSeeds: readonly ResourceEntry[];
   readonly assets: readonly AssetEntry[];
+  readonly cueBindings?: readonly CueBinding[];
   readonly randomStreams: readonly RandomStreamEntry[];
   readonly expectedSeedProjectionHash: string;
   readonly clockPolicy: ClockPolicy;

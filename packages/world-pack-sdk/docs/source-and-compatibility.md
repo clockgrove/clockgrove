@@ -50,6 +50,11 @@ non-integer numbers and malformed `$bigint` text are `MALFORMED_RESOURCE` (`enco
 - An `assets` entry is exactly `{ "id": "<identity>" }`; it claims no resource bytes. Any other
   field is `UNKNOWN_FIELD`; a repeated id is `DUPLICATE_IDENTITY`. An asset's files, style, licence
   and review belong to the client that draws it.
+- Optional `cueBindings` maps each [scene cue kind](../../../docs/protocols/scene-protocol.md#transient-cue)
+  at most once to an effect, a sound, or both. For example,
+  `[{"cue":"splash","effect":"spray","sound":"slosh"}]` requires both `spray` and `slosh`
+  in `assets`. Only `cue`, `effect` and `sound` are accepted. Clients resolve these identities
+  from the built asset manifest when they receive a matching cue.
 
 ### Policy resources
 
