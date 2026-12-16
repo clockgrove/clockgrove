@@ -91,9 +91,14 @@ export async function liveStagingDeploy(get) {
         `the latest staging deploy (${run.html_url}) ended ${job.conclusion}, so staging's state is unknown; deploy main's head to staging with release.yml, then dispatch again`,
       );
     const { artifacts } = await get(`actions/runs/${run.id}/artifacts?per_page=100`);
-    const commits = artifacts.flatMap(
-      ({ name }) => /^deployment-staging-([0-9a-f]{40})$/u.exec(name)?.slice(1) ?? [],
-    );
+    // A re-run's failed attempt and its successful one each upload the same commit's artifact.
+    const commits = [
+      ...new Set(
+        artifacts.flatMap(
+          ({ name }) => /^deployment-staging-([0-9a-f]{40})$/u.exec(name)?.slice(1) ?? [],
+        ),
+      ),
+    ];
     assert.equal(commits.length, 1, `${run.html_url} names no single deployed staging commit`);
     return {
       runId: String(run.id),
