@@ -2325,6 +2325,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     const grants: InternalGrantView[] = CAPABILITY_REGISTRY.grantsFor(
       memberGrants,
       actorCommands,
+      actorId,
     ).grants.map((grant) => ({
       capability: grant.capability,
       effect: CAPABILITY_REGISTRY.get(grant.capability)?.effect ?? "read",
