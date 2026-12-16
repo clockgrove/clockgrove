@@ -4,17 +4,23 @@ name: Model live check
 # with the real Anthropic and AI Gateway keys. Dispatch only; never a pull-request or scheduled check,
 # so CI never spends on a provider by default. The keys are organisation secrets selected for this
 # repository and reach only the one step of each job that calls a provider. The shadow-calibration
-# task runs one named commit of this repository; only people who can write here can dispatch it.
+# task runs one named commit of this repository; only people who can write here can dispatch it. The
+# evaluations task runs the labelled wake-triage and moderation evaluations live (#3) on the
+# dispatched ref, with the policies given at dispatch; each script caps its own spend.
 on:
   workflow_dispatch:
     inputs:
       task:
         description: live-check proves the model route; shadow-calibration collects live shadow records (#732)
         type: choice
-        options: [live-check, shadow-calibration]
+        options: [live-check, shadow-calibration, evaluations]
         default: live-check
       commit:
         description: For shadow-calibration, the 40-character commit of this repository to run
+        type: string
+        default: ""
+      policies:
+        description: 'For evaluations, JSON {"wakeTriage": [...], "moderation": [...]}, one to three policies each'
         type: string
         default: ""
 
@@ -27,7 +33,7 @@ permissions:
 
 jobs:
   live:
-    if: ${{ inputs.task != 'shadow-calibration' }}
+    if: ${{ inputs.task == 'live-check' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
@@ -96,4 +102,43 @@ jobs:
         with:
           name: shadow-calibration-live
           path: ${{ runner.temp }}/shadow-calibration-live.json
+          if-no-files-found: error
+
+  # The labelled evaluations (docs/runbooks/runtime.md): 40 wakes and the moderation cases, live.
+  # Their own caps bound spend ($1 and $2) and time (thirty minutes each). Policies reach the scripts
+  # through the environment, never through the shell text.
+  evaluations:
+    if: ${{ inputs.task == 'evaluations' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 65
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up repository Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.21.0
+          package-manager-cache: false
+
+      - name: Install the locked dependencies
+        run: corepack enable && pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Run the labelled evaluations live
+        env:
+          VERCEL_AI_GATEWAY_API_KEY: ${{ secrets.AI_GATEWAY_API_KEY }}
+          WAKE_TRIAGE_MODELS: ${{ toJSON(fromJSON(inputs.policies).wakeTriage) }}
+          MODERATION_SHADOW_MODELS: ${{ toJSON(fromJSON(inputs.policies).moderation) }}
+        run: |
+          mkdir "$RUNNER_TEMP/evaluations"
+          node scripts/wake-triage-eval.mjs --live --output "$RUNNER_TEMP/evaluations/wake-triage-eval.json"
+          node scripts/moderation-eval.mjs --live --output "$RUNNER_TEMP/evaluations/moderation-eval.json"
+
+      - name: Keep the reports
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: live-evaluations
+          path: ${{ runner.temp }}/evaluations/
           if-no-files-found: error
