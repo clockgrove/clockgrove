@@ -66,7 +66,40 @@ it("routes only pilot Talk, journals rain, refuses an ungranted command and stop
       const say = async (sessionId: string, messageId: string, text: string) =>
         decodeTalkReceipt(await post("talk", { sessionId, messageId, text }));
       const pilot = await session("beacon.pilot");
-      const rain = await say(pilot, "rain", "Set rain intensity to 6700.");
+      const member = "local-reader-session";
+      const fault = (phase: string | null) =>
+        owner.request(
+          "/actor-agent",
+          {
+            version: 1,
+            ...owner.scope,
+            scope: owner.scope,
+            actorId: "beacon.pilot",
+            op: "fault",
+            phase,
+          },
+          member,
+        );
+      expect((await fault("accepted")).status).toBe(200);
+      const messageId = "activation:person";
+      const text = "Set rain intensity to 6700.";
+      expect(
+        await owner.request(
+          "/v1/runtime/talk",
+          { version: 1, ...owner.scope, sessionId: pilot, messageId, text },
+          member,
+        ),
+      ).toEqual({ status: 503, body: { error: "turn_interrupted" } });
+      expect((await fault(null)).status).toBe(200);
+      await post("turns/status", { sessionId: pilot, messageId });
+      await expect
+        .poll(() =>
+          owner.sql(
+            `SELECT phase FROM clockgrove.conversation_turn_fibers WHERE session_id='${pilot}' AND message_id='${messageId}'`,
+          ),
+        )
+        .toBe("completed");
+      const rain = await say(pilot, messageId, text);
       const endpoint = "https://ai-gateway.vercel.sh/v4/ai/language-model";
       expect(requests).toEqual([endpoint]);
       const walk = decodeRunWalk(await post("runs/inspect", { sessionId: pilot, turn: 1 }));

@@ -502,13 +502,13 @@ export class TurnFibers {
     participant: ConversationParticipant,
     scope: TurnFiber["scope"],
     actorId: string,
-    activations: TurnFibers = this,
+    ownerFor: (fiber: TurnFiber) => Promise<TurnFibers>,
   ): Promise<number> {
     const open = (await this.store((store) => store.openTurns(participant, scope, actorId))).filter(
       (fiber) => fiber.previewFixtureRunKey === undefined,
     );
     for (const fiber of open) {
-      const owner = fiber.messageId.startsWith("activation:") ? activations : this;
+      const owner = await ownerFor(fiber);
       void owner.activate(participant, fiber).catch(() => undefined);
     }
     return open.length;

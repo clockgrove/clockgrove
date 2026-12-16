@@ -2882,12 +2882,8 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
             (candidate.phase === "tool_waiting" || candidate.phase === "approval_waiting"),
         );
         if (fiber === undefined) return;
-        await this.fibers(
-          scope,
-          target.actorId,
-          false,
-          fiber.messageId.startsWith("activation:"),
-        ).activate(participant, fiber);
+        const owner = await this.resumeOwner(scope, participant, fiber);
+        await owner.activate(participant, fiber);
       }
     };
     // TurnFibers records failed attempts; background failure remains resumable from canonical state.
@@ -3021,7 +3017,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
       snapshot.participant,
       snapshot.scope,
       snapshot.actorId,
-      this.#activationFibers,
+      (fiber) => this.resumeOwner(snapshot.scope, snapshot.participant, fiber),
     );
   }
 
@@ -3078,7 +3074,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
       participant,
       scope,
       actorId,
-      this.#activationFibers,
+      (fiber) => this.resumeOwner(scope, participant, fiber),
     );
     if (recovered > 0) {
       const recovery = await this.loadRecovery();
@@ -3182,11 +3178,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
       return undefined;
     }
     // Only a durable activation makes a turn an autonomous wake: a person may name a message so.
-    if (
-      fiber.messageId.startsWith("activation:") &&
-      (await this.activationWake(participant, fiber))
-    )
-      return undefined;
+    if (await this.activationWake(participant, fiber)) return undefined;
     // A recovered turn without the member's context is left open for an attempt that has it.
     const context = this.#talkContext(participant);
     if (context === undefined) throw new Error("crisis referral context unavailable");
@@ -3760,8 +3752,20 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     return policyShadowDecider(this.modelBindings(), fiber);
   }
 
+  private async resumeOwner(
+    scope: RuntimeScope,
+    participant: ConversationParticipant,
+    fiber: TurnFiber,
+  ): Promise<TurnFibers> {
+    const talk = this.fibers(scope, fiber.actorId);
+    if (this.#activationFibers && (await this.activationWake(participant, fiber)))
+      return this.#activationFibers;
+    return talk;
+  }
+
   /** The durable activation that woke this turn and its configuration; undefined for a person's turn. */
   private async activationWake(participant: ConversationParticipant, fiber: TurnFiber) {
+    if (!fiber.messageId.startsWith("activation:")) return undefined;
     const inspection = await withActivations(this.environment, (store) =>
       store.inspect({
         scope: fiber.scope as ActivationAddress["scope"],
@@ -3783,7 +3787,6 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     participant: ConversationParticipant,
     fiber: TurnFiber,
   ): Promise<{ readonly evaluationId: string; readonly text: string } | undefined> {
-    if (!fiber.messageId.startsWith("activation:")) return undefined;
     const scope = fiber.scope as RuntimeScope;
     const found = await this.activationWake(participant, fiber);
     if (found === undefined) return undefined;
