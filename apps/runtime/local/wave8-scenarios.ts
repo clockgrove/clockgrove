@@ -10,6 +10,9 @@ import { FIXTURE_PACK } from "./world-pack.js";
 type Owner = Pick<LocalWorldReady, "origin" | "scope"> & { token: string };
 // Cloud journey request deadline, also the local world's session bound.
 const timeout = 120_000;
+// A staging replay may use the fixture staging Worker's 5-minute CPU limit; months-fast-forward took
+// 185 s of wall time there for 87 s of CPU.
+const stagingTimeout = 300_000;
 const root = path.resolve(import.meta.dirname, "../../..");
 const decoder = new TextDecoder("utf-8", { fatal: true });
 
@@ -94,7 +97,7 @@ async function replays(
     const response = await fetch(new URL("/v1/runtime/qualification/wave8/scenarios", origin), {
       method: "POST",
       redirect: "error",
-      signal: AbortSignal.timeout(timeout),
+      signal: AbortSignal.timeout(staging ? stagingTimeout : timeout),
       headers: {
         authorization: `Bearer ${token}`,
         "x-qualification-candidate": candidate,

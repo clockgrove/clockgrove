@@ -19,13 +19,14 @@ async function interrupt(withClient: WithClient): Promise<string> {
       await client.query("SELECT 1");
     });
   } catch (error) {
-    // Through Hyperdrive the server's FATAL 25P03 fails the next query; a direct socket can
-    // close before that error reaches the client.
+    // A direct socket can close before the server's FATAL 25P03 reaches the client. Through
+    // Hyperdrive the next query fails instead, with 25P03 or, on staging, 08006 (connection
+    // failure). Either way the pool check below proves the server aborted the transaction.
+    const code = (error as { code?: unknown }).code;
     if (
       xid &&
       error instanceof Error &&
-      (error.message === "PostgreSQL connection failed" ||
-        (error as { code?: unknown }).code === "25P03")
+      (error.message === "PostgreSQL connection failed" || code === "25P03" || code === "08006")
     )
       return xid;
     throw error;
