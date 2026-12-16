@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { stagingOwner } from "./staging-runtime.mjs";
 
 // Deployed simulator replays are one prerequisite of scenario qualification.
-export async function wave8ScenarioReplays({ candidate, deploy }) {
+export async function wave8ScenarioReplays({ candidate, deploy }, products = false) {
   assert.match(candidate, /^[a-f0-9]{40}$/u);
-  const identity = { name: "scenario-replays", candidate, deploy };
+  const identity = { name: products ? "scenarios" : "scenario-replays", candidate, deploy };
   const env = process.env;
   await import("../../packages/simulator/cli/typescript-hooks.mjs");
   const { localScenarioReplays, hostedScenarioReplays } = await import(
@@ -12,7 +12,11 @@ export async function wave8ScenarioReplays({ candidate, deploy }) {
   );
   if (env.CLOCKGROVE_CLOUD_ENVIRONMENT === undefined) {
     assert.equal(deploy, null);
-    return { ...identity, status: "hosted only", ...(await localScenarioReplays(candidate)) };
+    return {
+      ...identity,
+      status: "hosted only",
+      ...(await localScenarioReplays(candidate, products)),
+    };
   }
   assert.equal(env.CLOCKGROVE_CLOUD_ENVIRONMENT, "staging");
   assert.equal(deploy.commit, candidate);
@@ -20,6 +24,6 @@ export async function wave8ScenarioReplays({ candidate, deploy }) {
   return {
     ...identity,
     status: "passed",
-    ...(await hostedScenarioReplays(candidate, stagingOwner)),
+    ...(await hostedScenarioReplays(candidate, stagingOwner, products)),
   };
 }

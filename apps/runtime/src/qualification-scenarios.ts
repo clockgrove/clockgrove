@@ -1,6 +1,8 @@
+import type { PostgreSqlClient } from "@clockgrove/persistence";
 import { sha256Hex } from "@clockgrove/persistence";
 import { createSimulatorPackPorts, runScenario } from "@clockgrove/simulator";
 import { buildWorldPack, decodeResource } from "@clockgrove/world-pack-sdk";
+import { journalScenario } from "./qualification-products.js";
 
 // Pin the complete input before decoding it. The runner supplies the exact UTF-8 manifest,
 // path-sorted resources and scenario from this revision, keeping them out of the Worker bundle.
@@ -31,8 +33,12 @@ const inputs = new Set([
   "b34060b67f165fee784eca75e53e4683c9d576d2896d76d3db381a740b24e374",
 ]);
 
-export async function qualifyScenario(request: Request) {
-  const { input } = (await request.json()) as { input?: unknown };
+export async function qualifyScenario(
+  request: Request,
+  client: PostgreSqlClient,
+  liveTenant: string,
+) {
+  const { input, journal } = (await request.json()) as { input?: unknown; journal?: unknown };
   const encoder = new TextEncoder();
   if (typeof input !== "string" || !inputs.has(await sha256Hex(encoder.encode(input)))) {
     throw new Error("Unrecognized qualification scenario");
@@ -52,19 +58,22 @@ export async function qualifyScenario(request: Request) {
   const ports = { sha256: sha256Hex };
   const built = await buildWorldPack(source, createSimulatorPackPorts(ports));
   if (!built.ok) throw new Error("Invalid qualification pack");
-  const replay = await runScenario(
-    {
-      source,
-      artifact: built.value.artifact,
-      scenario: decodeResource(encoder.encode(scenario), "scenario.json"),
-    },
-    ports,
-  );
+  const plan = {
+    source,
+    artifact: built.value.artifact,
+    scenario: decodeResource(encoder.encode(scenario), "scenario.json"),
+  };
+  const replay = await runScenario(plan, ports);
   if (!replay.ok) throw new Error("Scenario refused");
   const { bundle, bytes } = replay.value;
   if (!bundle.replayVerified || !bundle.assertions.every(({ passed }) => passed))
     throw new Error("Scenario mismatch");
   return {
+    ...(journal === true
+      ? {
+          plans: await journalScenario(client, plan, liveTenant),
+        }
+      : {}),
     scenario: bundle.scenario.name,
     assertions: bundle.assertions.length,
     bundleHash: bundle.bundleHash,

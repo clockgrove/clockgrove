@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { readPackDirectory } from "../../../packages/simulator/cli/pack-source.js";
 import { parseReference } from "../../../packages/simulator/cli/reference.js";
+import { journalEvidence, qualificationTenants } from "./wave8-products.js";
 import type { LocalWorldReady } from "./world.js";
 import { FIXTURE_PACK } from "./world-pack.js";
 
@@ -64,6 +65,7 @@ async function load(pack: string, scenario: string) {
   });
   return {
     input,
+    reference,
     expected: {
       scenario,
       assertions: (JSON.parse(text) as { assertions: unknown[] }).assertions.length,
@@ -73,12 +75,19 @@ async function load(pack: string, scenario: string) {
   };
 }
 
-async function replays(candidate: string, owner: () => Promise<Owner>, staging: boolean) {
+async function replays(
+  candidate: string,
+  owner: () => Promise<Owner>,
+  staging: boolean,
+  products: boolean,
+) {
   const { ids, runs } = await plans();
   const results = [];
+  const journal = [];
   let version: string | undefined;
   for (const { pack, scenario } of runs) {
-    const { input, expected } = await load(pack, scenario);
+    const product = products && scenario !== "neutral-conformance";
+    const { input, expected, reference } = await load(pack, scenario);
     // Mint a fresh short-lived owner token for each request on staging.
     const { origin, scope, token } = await owner();
     if (staging) assert.equal(origin, "https://staging.clockgrove.dev");
@@ -91,10 +100,12 @@ async function replays(candidate: string, owner: () => Promise<Owner>, staging: 
         "x-qualification-candidate": candidate,
         "content-type": "application/json",
       },
-      body: JSON.stringify({ ...scope, input }),
+      body: JSON.stringify({ ...scope, input, journal: product }),
     });
     assert.equal(response.status, 200, `Qualification failed for ${scenario}`);
-    const result = (await response.json()) as Record<string, unknown>;
+    const { plans: actual, ...result } = (await response.json()) as Record<string, unknown>;
+    if (product) journal.push({ pack, ...expected, plans: journalEvidence(reference, actual) });
+    else assert.equal(actual, undefined);
     assert(typeof result.version === "string");
     if (staging) assert(/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/iu.test(result.version));
     else assert.equal(result.version, "hosted only");
@@ -106,19 +117,42 @@ async function replays(candidate: string, owner: () => Promise<Owner>, staging: 
   const primary = results.slice(0, ids.length);
   const assertions = primary.reduce((total, result) => total + result.assertions, 0);
   assert.equal(assertions, 195);
-  return { version, ids, assertions, primary, additional: results.slice(ids.length) };
+  if (products) assert.equal(journal.length, 11);
+  return {
+    version,
+    ids,
+    assertions,
+    primary,
+    additional: results.slice(ids.length),
+    ...(products ? { journal } : {}),
+  };
 }
 
-export function hostedScenarioReplays(candidate: string, owner: () => Promise<Owner>) {
-  return replays(candidate, owner, true);
+export function hostedScenarioReplays(
+  candidate: string,
+  owner: () => Promise<Owner>,
+  products = false,
+) {
+  return replays(candidate, owner, true, products);
 }
 
-export async function localScenarioReplays(candidate: string) {
+export async function localScenarioReplays(candidate: string, products = false) {
   const { runLocalWorld } = await import("./world.js");
   const ready = Promise.withResolvers<LocalWorldReady>();
   const stop = Promise.withResolvers<void>();
   const running = runLocalWorld(
-    { pack: FIXTURE_PACK, port: 0, sessionMs: timeout, onRuntimeLog: () => {} },
+    {
+      // Product runs need the reference tenant free and the Journal long-run session bound.
+      ...(products
+        ? {
+            pack: path.dirname(FIXTURE_PACK),
+            qualificationTenants: await qualificationTenants(),
+            sessionMs: 15 * 60_000,
+          }
+        : { pack: FIXTURE_PACK, sessionMs: timeout }),
+      port: 0,
+      onRuntimeLog: () => {},
+    },
     ready.resolve,
     stop.promise,
   );
@@ -129,6 +163,7 @@ export async function localScenarioReplays(candidate: string) {
       candidate,
       async () => ({ origin: world.origin, scope: world.scope, token: world.owner.credential }),
       false,
+      products,
     );
   } finally {
     stop.resolve();

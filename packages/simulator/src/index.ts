@@ -8,7 +8,12 @@ export type {
   SeedResult,
   SimulatorPorts,
 } from "./genesis.js";
-export { createSimulatorPackPorts, previewSeedProjection, seedGenesis } from "./genesis.js";
+export {
+  behaviorPackOf,
+  createSimulatorPackPorts,
+  previewSeedProjection,
+  seedGenesis,
+} from "./genesis.js";
 export {
   createInMemoryWorldHost,
   type InMemoryWorldHost,

@@ -79,6 +79,8 @@ export interface LocalWorldOptions {
         readonly key: string;
       }
     | undefined;
+  /** Empty scopes for rollback-only Wave 8 command qualification. */
+  readonly qualificationTenants?: readonly string[];
   /** Receives each line the Worker logs, instead of the console. */
   readonly onRuntimeLog?: ((message: string) => void) | undefined;
 }
@@ -266,6 +268,10 @@ export async function runLocalWorld(
           `INSERT INTO clockgrove.tenants (tenant_id, display_name) VALUES (${literal(scope.tenantId)}, 'local');
            INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id) VALUES (${literal(scope.tenantId)}, 'principal-runtime')`,
         );
+        for (const tenant of options.qualificationTenants ?? []) {
+          await sql(`INSERT INTO clockgrove.tenants (tenant_id, display_name) VALUES (${literal(tenant)}, 'wave8-qualification');
+            INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id) VALUES (${literal(tenant)}, 'principal-wave8-qualification')`);
+        }
         const authorization = {
           tenantId: decodeOpaqueId(scope.tenantId, "TenantId"),
           principalId: decodeOpaqueId("principal-runtime", "PrincipalId"),
