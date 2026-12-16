@@ -76,6 +76,14 @@ export function verifyWrangler(config, manifest, surface, root, configPath) {
   const fixtureStaging =
     path.resolve(root, configPath) === path.join(root, "worlds/fixture/deploy/wrangler/staging.json");
   if (fixtureStaging) assert.deepEqual(config.version_metadata, { binding: "QUALIFICATION_VERSION" });
+  // Decision: the fixture's validation deployment replays committed scenarios inside one request
+  // (Wave 8). On staging, cedar-growth used 32.5 s of CPU, past the 30 s default, and
+  // months-fast-forward replays about twice as long. HTTP requests may take up to 5 minutes of CPU
+  // (developers.cloudflare.com/workers/platform/limits/). A staged copy in another world may carry
+  // the same limit; every other deployment keeps the default.
+  if (fixtureStaging || (manifest.environment === "staging" && config.limits !== undefined))
+    assert.deepEqual(config.limits, { cpu_ms: 300_000 });
+  else assert.equal(config.limits, undefined);
   // The fixture requires this profile. A staged copy in another world can use the same
   // bindings without owning the fixture host, while ordinary worlds keep the base profile.
   const stagedMcp =
