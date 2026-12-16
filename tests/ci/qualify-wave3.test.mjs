@@ -228,6 +228,9 @@ it("requires the exact probe invocations even when unrelated traffic matches the
   };
   const verify = (...urls) => window(objectId, ["jsrpc", "alarm"], ...urls);
   const expected = verify(url);
+  // A cron trigger inside the window is the Worker's own schedule, not probe traffic.
+  expect(window(objectId, ["jsrpc", "alarm", "scheduled"], url)).toEqual(expected);
+  expect(() => window(objectId, ["jsrpc", "alarm", "queue"], url)).toThrow("traffic");
   expect(() => verify()).toThrow("missing probe");
   expect(() => verify(url.replace("abc", "xyz"))).toThrow("traffic");
   expect(() => verify(url, url)).toThrow("traffic");
@@ -254,6 +257,8 @@ it("requires the exact probe invocations even when unrelated traffic matches the
     );
   };
   expect(read("fetch", "rpc")).toBeUndefined();
+  expect(read("fetch", "rpc", "alarm")).toEqual(read("fetch", "cron", "rpc", "alarm"));
+  expect(() => read("fetch", "rpc", "alarm", "queue")).toThrow("traffic");
   expect(read("fetch", "rpc", "alarm")).toEqual({
     cpuMs: 3.3,
     memoryBytes: 128,
