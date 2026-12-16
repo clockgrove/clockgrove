@@ -204,7 +204,7 @@ jobs:
           # publishes both with the other Worker secrets and refuses headers without an https endpoint.
           TELEMETRY_OTLP_ENDPOINT: ${{ secrets.TELEMETRY_OTLP_ENDPOINT }}
           TELEMETRY_OTLP_HEADERS: ${{ secrets.TELEMETRY_OTLP_HEADERS }}
-          # Optional: the organization's AI Gateway key, published as the model routes' Worker secret.
+          # Optional: the organization's AI Gateway key, published only to fixture staging's Wave 8 demo.
           VERCEL_AI_GATEWAY_API_KEY: ${{ secrets.AI_GATEWAY_API_KEY }}
           INFRA_STATE_ACCESS_KEY_ID: ${{ secrets.INFRA_STATE_ACCESS_KEY_ID }}
           INFRA_STATE_SECRET_ACCESS_KEY: ${{ secrets.INFRA_STATE_SECRET_ACCESS_KEY }}
