@@ -109,6 +109,7 @@ import type { RandomDrawMetadata } from "./random.js";
 import { type AnchorGraph, parseAnchorGraph } from "./spatial/anchors.js";
 import { validateSemanticHierarchy } from "./spatial/hierarchy.js";
 import type { MovementRecord } from "./spatial/movement.js";
+import { fixed } from "./spatial/parse.js";
 import { reducePortalEvent, validatePortals } from "./spatial/portal.js";
 import {
   reduceMovementEvent,
@@ -118,6 +119,7 @@ import {
 } from "./spatial/reduce.js";
 import { parseSpatialRegion, type SpatialRegion } from "./spatial/region.js";
 import {
+  type FixedPoint,
   type SemanticPose,
   type SpatialFrame,
   validateSpatialBinding,
@@ -221,6 +223,8 @@ export interface WorldEntity {
   /** Includes the pinned archetype version, such as reference.actor@1. */
   readonly archetypeId: string;
   readonly pose: SemanticPose;
+  /** Inclusive walking exclusion distance around this active object's pose. */
+  readonly blockingRadius?: FixedPoint;
   readonly containment?: ContainmentState;
   readonly resource?: ResourceState;
   readonly lifecycle?: LifecycleComponentState;
@@ -785,6 +789,8 @@ export function validateWorldState(state: WorldState): void {
       throw new DomainValidationError("entity.pose.frameId", "does not reference a declared frame");
     }
     validateSpatialBinding(frame, { identity: { objectId: entity.objectId }, pose: entity.pose });
+    if (entity.blockingRadius !== undefined)
+      fixed(entity.blockingRadius, "entity.blockingRadius", 0n);
     if (entity.pose.coordinates.some((coordinate) => typeof coordinate !== "bigint")) {
       throw new DomainValidationError("entity.pose.coordinates", "must use bigint fixed point");
     }

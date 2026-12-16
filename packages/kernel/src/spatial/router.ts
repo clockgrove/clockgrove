@@ -1,5 +1,7 @@
 import { type AnchorGraph, distanceFloor, type PortalEdge } from "@clockgrove/domain";
 
+import { clearSegment, type Obstacle } from "./obstacles.js";
+
 export interface AnchorRoute {
   /** Anchor ids from start to goal, inclusive. */
   readonly anchors: readonly string[];
@@ -35,23 +37,35 @@ function compareLinks(left: Link, right: Link): number {
  * is then walked forward from the start, choosing at each step, among the links that stay optimal,
  * the neighbor with the smallest anchor id, then an anchor edge over a portal, then the smallest
  * portal id, so ties between equal-cost routes always resolve canonically. A closed portal is not
- * in `portals` and is never traversed. Returns undefined when unreachable.
+ * in `portals` and is never traversed. Prefer any clear route to a route needing walking detours.
+ * Returns undefined when unreachable.
  */
 export function routeAnchors(
   graph: AnchorGraph,
   startId: string,
   goalId: string,
   portals: readonly PortalEdge[] = [],
+  obstacles: readonly Obstacle[] = [],
 ): AnchorRoute | undefined {
   const coordinates = new Map(graph.anchors.map((anchor) => [anchor.anchorId, anchor.coordinates]));
+  for (const [id, point] of coordinates) {
+    if (!clearSegment(point, point, obstacles)) coordinates.delete(id);
+  }
   const start = coordinates.get(startId);
-  const goal = coordinates.get(goalId);
-  if (start === undefined || goal === undefined) return undefined;
+  if (start === undefined || !coordinates.has(goalId)) return undefined;
   const neighbors = new Map<string, Link[]>();
-  for (const anchor of graph.anchors) neighbors.set(anchor.anchorId, []);
-  for (const edge of graph.edges) {
+  for (const id of coordinates.keys()) neighbors.set(id, []);
+  const detours = [];
+  function connect(edge: AnchorGraph["edges"][number]) {
     neighbors.get(edge.from)!.push({ id: edge.to, cost: edge.cost, portalId: null });
     neighbors.get(edge.to)!.push({ id: edge.from, cost: edge.cost, portalId: null });
+  }
+  for (const edge of graph.edges) {
+    const from = coordinates.get(edge.from);
+    const to = coordinates.get(edge.to);
+    if (from === undefined || to === undefined) continue;
+    if (clearSegment(from, to, obstacles)) connect(edge);
+    else detours.push(edge);
   }
   for (const portal of portals) {
     if (!coordinates.has(portal.from) || !coordinates.has(portal.to)) continue;
@@ -63,6 +77,18 @@ export function routeAnchors(
       .push({ id: portal.from, cost: portal.cost, portalId: portal.portalId });
   }
   const heuristic = (id: string) => distanceFloor(coordinates.get(id)!, start);
+  const clear = search(startId, goalId, neighbors, heuristic);
+  if (clear !== undefined || detours.length === 0) return clear;
+  for (const edge of detours) connect(edge);
+  return search(startId, goalId, neighbors, heuristic);
+}
+
+function search(
+  startId: string,
+  goalId: string,
+  neighbors: ReadonlyMap<string, readonly Link[]>,
+  heuristic: (id: string) => bigint,
+): AnchorRoute | undefined {
   const distance = new Map<string, bigint>([[goalId, 0n]]);
   const open = new Set<string>([goalId]);
   const estimate = (id: string) => distance.get(id)! + heuristic(id);

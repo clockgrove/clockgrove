@@ -30,6 +30,18 @@ Three commands at version 1, owner `clockgrove.movement`, `expectedRevision: req
   replan never repeats an entry or exit.
 - Routing is A* over the anchor graph joined with open portals: fixed-point costs, ties by ascending
   anchor id (see [Portals](#portals-graph-3)). An unreachable goal is refused.
+- Start and replan use active objects with a [blocking radius](../../domain/docs/spatial.md)
+  in the mover's space and frame, excluding the mover. Poses are sampled at planning time.
+  A* excludes blocked anchors and prefers routes with no walking segment touching a blocker.
+  If none exists, it searches again over the authored edges between clear anchors, allowing
+  walking detours along those edges. A portal hop itself skips the intervening terrain.
+- For a blocked free walk (including the approach to or departure from an anchor), Dijkstra
+  searches visible corners of each blocker's axis-aligned box expanded by one fixed-point tick.
+  Costs are floor distances, with the goal first and then lexicographic coordinates on ties.
+  This finite search may miss narrow gaps. Blocked endpoints, exhausted searches and routes
+  beyond the waypoint limit fail `movement.route@1` at `payload.destination`.
+  Committed waypoints govern crossings, arrival and replay. Later object changes do not reroute
+  an active movement.
 - Movement narrows region candidates by binding each region at its bounds' centre and querying the
   route bounds widened by the largest region half-extent.
 - Domain reducers validate against every region. A throwing index is `handler-failed`; an index
@@ -274,5 +286,5 @@ The reference fixture's scenarios (`worlds/fixture/reference/scenarios/`) exerci
 
 Not supported: rule triggers on portals or dwells; crossing between partitions or spaces (each
 partition is one authority and `partitionId` is a scope field only); the mobility verbs (`pickup`,
-`drop`, `give`, `place`, `remove`, `move_within_space`, `cross_space`); collision and obstacle
-avoidance; dynamic edge costs; index persistence; and cross-frame region transforms.
+`drop`, `give`, `place`, `remove`, `move_within_space`, `cross_space`); dynamic collisions;
+dynamic edge costs; index persistence; and cross-frame region transforms.
