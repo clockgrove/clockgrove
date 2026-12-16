@@ -22,7 +22,7 @@ it("builds sorted cue bindings and refuses unknown cues and assets at their sour
     simulationMillisecondsPerWallMillisecond: 1,
     decisionIntervalMs: 60000n,
   });
-  const assets = [{ id: "slosh" }, { id: "spray" }];
+  const assets = [{ id: "water.slosh" }, { id: "water.spray" }];
   const manifest = {
     schemaVersion: 2,
     id: "unit.cues",
@@ -65,9 +65,9 @@ it("builds sorted cue bindings and refuses unknown cues and assets at their sour
       ports,
     );
   const cueBindings = [
-    { cue: "footstep", sound: "slosh" },
-    { cue: "particle", effect: "spray" },
-    { cue: "splash", sound: "slosh", effect: "spray" },
+    { cue: "footstep", sound: "water.slosh" },
+    { cue: "particle", effect: "water.spray" },
+    { cue: "splash", sound: "water.slosh", effect: "water.spray" },
   ];
   const built = await build([...cueBindings].reverse());
   if (!built.ok) throw new Error(built.error.message);
@@ -78,9 +78,9 @@ it("builds sorted cue bindings and refuses unknown cues and assets at their sour
     cueBindings,
   });
   for (const [binding, code, path] of [
-    [{ cue: "mist", effect: "spray" }, "UNKNOWN_CUE", ".cue"],
-    [{ cue: "particle", effect: "mist" }, "UNKNOWN_ASSET", ".effect"],
-    [{ cue: "splash", effect: "spray", sound: "mist" }, "UNKNOWN_ASSET", ".sound"],
+    [{ cue: "mist", effect: "water.spray" }, "UNKNOWN_CUE", ".cue"],
+    [{ cue: "particle", effect: "water.mist" }, "UNKNOWN_ASSET", ".effect"],
+    [{ cue: "splash", effect: "water.spray", sound: "water.mist" }, "UNKNOWN_ASSET", ".sound"],
     [{ cue: "footstep" }, "MISSING_FIELD", ""],
   ] as const) {
     expect(await build([binding])).toMatchObject({

@@ -52,7 +52,7 @@ non-integer numbers and malformed `$bigint` text are `MALFORMED_RESOURCE` (`enco
   and review belong to the client that draws it.
 - Optional `cueBindings` maps each [scene cue kind](../../../docs/protocols/scene-protocol.md#transient-cue)
   at most once to an effect, a sound, or both. For example,
-  `[{"cue":"splash","effect":"spray","sound":"slosh"}]` requires both `spray` and `slosh`
+  `[{"cue":"splash","effect":"water.spray","sound":"water.slosh"}]` requires both `water.spray` and `water.slosh`
   in `assets`. Only `cue`, `effect` and `sound` are accepted. Clients resolve these identities
   from the built asset manifest when they receive a matching cue.
 
