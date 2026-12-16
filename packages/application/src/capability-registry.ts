@@ -152,13 +152,16 @@ export function actorCommandPolicyOf(policies: readonly unknown[]): ActorCommand
   const { actorId, commands, callsPerTurn } = policy ?? {};
   if (
     found.length > 1 ||
+    (actorId !== undefined &&
+      (typeof actorId !== "string" ||
+        !/^[a-z][a-z0-9-]*(?:\.[a-z0-9][a-z0-9-]*)+$/u.test(actorId))) ||
     !Array.isArray(commands) ||
     !commands.every((command) => typeof command === "string") ||
     callsPerTurn !== 1
   )
     throw new Error("installed actor command policy malformed");
   return {
-    ...(actorId === undefined ? {} : { actorId: identifier(actorId) }),
+    ...(actorId === undefined ? {} : { actorId }),
     commands: commands as string[],
     callsPerTurn: 1,
   };
