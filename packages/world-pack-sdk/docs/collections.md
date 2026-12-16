@@ -106,10 +106,11 @@ not authorize the submitter. The scenario runner uses it for `via` steps.
 
 ## Actor command policy
 
-A policy resource `{ type: "clockgrove.actor-command-policy", schemaVersion: 1, callsPerTurn,
-commands }` lists the world commands actors may propose on their own. Without it actors propose
-none. It is checked only and is not part of the validated pack.
+`{ type: "clockgrove.actor-command-policy", schemaVersion: 1, callsPerTurn, commands, actorId? }`
+lists commands actors may propose autonomously. Without this policy actors propose none.
+The SDK checks it but omits it from the validated pack.
 
+- `actorId` selects one declared actor. Omit it for all actors.
 - `callsPerTurn` must be `1`: a turn carries one command.
 - `commands` is a list of unique command types, possibly empty. Each must appear in some pack
   capability's `commands` (any version).
