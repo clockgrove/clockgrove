@@ -115,8 +115,8 @@ Projection, transient and operator messages are envelopes:
 - `traceparent` (optional): W3C `traceparent`, lowercase hex, version not `ff`, non-zero IDs.
 - `payload` (object): below.
 
-A snapshot whose payload scope or `revision` differs from the envelope is malformed, as is a patch
-whose `toRevision` differs. Server controls have no `lane`; tell them apart by `type`.
+The snapshot's scope and `revision`, or the patch's `toRevision`, must match the envelope. Identify server
+controls by `type`. They lack `lane`.
 
 ## Snapshot
 
@@ -132,17 +132,15 @@ whose `toRevision` differs. Server controls have no `lane`; tell them apart by `
 - `privateCognition` (optional): only for an audience allowed `private_cognition`.
 - Optional: `pack`, `routes`, `movements`, `activities`, `surfaces`.
 
-A snapshot is consistent. Frame and entity IDs are distinct. Each pose names a supplied frame at
-its version, with one coordinate per dimension. Interactions, movements, activities, private
-cognition actors, object surface hosts and named mark actors refer to projected entities only.
-Interactions, movements and activities each name distinct entities.
+Frame and entity IDs are distinct. Poses reference supplied frame versions, with one coordinate per dimension. Only projected
+entities may appear in interactions, movements, activities, private cognition actors, object
+surface hosts and named mark actors. The first three lists each require distinct entities.
 
 ### Hierarchy
 
-Each visible space is `{spaceId, label, parentSpaceId?}`, `label` being display text. Spaces are
-distinct, include the projected `spaceId`, and every parent chain reaches a root without a cycle. A
-nested space is a region of its parent
-([viewed spaces](realtime-projection.md#viewed-spaces-and-follow-decisions)).
+Visible spaces `{spaceId, label, parentSpaceId?}` have display labels, use distinct IDs and
+include the projected space. Every parent chain reaches a root without cycles.
+[Nested spaces](realtime-projection.md#viewed-spaces-and-follow-decisions) are regions within their parents.
 
 ### Frames and poses
 
@@ -205,23 +203,22 @@ Installed `pack` is `{id, version}`. Clients choose art, effects, lighting and m
 
 ### Routes
 
-Each route is `{frameId, frameVersion, from, to}`: one anchor-graph edge in a projected frame,
-`from` and `to` its anchors' coordinates (decimal strings). Routes use graph then edge order. Clients may mark their midpoints.
+Each projected graph edge `{frameId, frameVersion, from, to}` gives both anchors' coordinates
+as decimal strings. Routes follow graph then edge order. Clients may mark midpoints.
 
 ### Movements
 
-Each movement names an `objectId` and gives the current segment's `startedAt` simulation time.
-Its `status` is `active`, `completed` or `interrupted`. The last two include `endedAt`.
+Movements carry `{objectId, status, startedAt, endedAt?}`. Only `completed` and `interrupted`
+require `endedAt`. Omit it for `active`.
 
-Snapshots and `set_movements` carry the committed path. `waypoints` lists 1 to 66 points from
-the segment's start through its `destination`, which repeats the final point. Each point has
-one signed decimal per axis in the mover's frame. `unitsPerSecond` is a positive decimal string
-in that frame's fixed-point units. Older records omit all three fields together.
+Snapshots and `set_movements` include `waypoints` (1–66 points from start to finish),
+`destination` (the final point) and `unitsPerSecond` (positive decimal string in fixed-point
+units). Points use one signed decimal per axis in the mover's frame.
 
-Walk each leg linearly for `ceil(floor(Euclidean distance) × 1000 / unitsPerSecond)` simulated
-milliseconds. A replan replaces the path starting at the new `startedAt`. Stop at `endedAt`
-even if an interruption left the destination unreached. For older records draw a pose change
-as a walk when the movement is active or changed between projections, else as a cut.
+Start or replace the path at simulation time `startedAt`. Interpolate each leg linearly for
+`ceil(floor(Euclidean distance) × 1000 / unitsPerSecond)` simulated milliseconds. Stop at
+`endedAt` even mid-leg. Legacy records omit all three path fields. For these, animate pose
+changes when movement is active or changed between projections, otherwise cut.
 
 ### Activities
 
@@ -229,9 +226,8 @@ Activities are `{objectId, action, atTarget?}`. Selected kinds: `stay`, `seek-fo
 `seek-shelter`, `rest`, `groom`, `play`, `investigate`, `leave-den`, `return-den`. Inspector selected
 actions use the same vocabulary. `atTarget: true` means standing on the target pose; targets remain unnamed.
 
-A world sends `routes`, `movements` and `activities` absent, not empty. A client treats an empty
-array as absent, not an error. `set_routes`, `set_movements` or `set_activities` with an empty list
-removes the field.
+Worlds omit empty `routes`, `movements` and `activities`. Clients treat empty arrays as absent.
+Empty `set_routes`, `set_movements` or `set_activities` lists remove those fields.
 
 ### Surfaces
 
@@ -276,11 +272,10 @@ An operation has `op` and exactly its listed field:
 
 Another `op` is a decode error. Every `set_compatibility` is checked before the patch's shape.
 
-Apply a patch to a copy, never in place. Set `revision` to `toRevision`, then for entities no
-longer projected: drop their private cognition, movements and activities (dropping an emptied
-`movements` or `activities`), drop zones they host, and null them as mark actors. Validate the copy
-as a whole snapshot; if invalid, discard it and treat the stream as broken. Never show a partly
-applied patch.
+Patch a copy. Set `revision` to `toRevision`. For removed entities, drop private cognition,
+movements, activities and hosted zones. Null their mark actor references and omit emptied
+movement and activity lists. Validate the complete snapshot before display. Discard invalid
+copies and treat the stream as broken.
 
 ## Transient cue
 
