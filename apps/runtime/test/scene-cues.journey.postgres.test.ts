@@ -9,10 +9,21 @@ import {
 } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import { advanceCommand } from "./world-fixture.js";
-import { runNativeWorldOwnerJourney } from "./world-owner/native-harness.js";
+import {
+  isNativeWorldOwnerChild,
+  runNativeWorldOwnerProcess,
+  withNativeWorldOwner,
+} from "./world-owner/native-harness.js";
 
 it("sends positioned steps, declared effects, arrivals and weather once per committed source", async () => {
-  await runNativeWorldOwnerJourney("fixture/reference", async (owner) => {
+  if (!isNativeWorldOwnerChild()) {
+    await runNativeWorldOwnerProcess(
+      "apps/runtime/test/scene-cues.journey.postgres.test.ts",
+      "fixture/reference",
+    );
+    return;
+  }
+  await withNativeWorldOwner(async (owner) => {
     await owner.sql(
       "UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-observe')",
     );
@@ -24,15 +35,16 @@ it("sends positioned steps, declared effects, arrivals and weather once per comm
       );
     const exchanged = await owner.request(CONNECTION_TICKET_ROUTE, owner.scope);
     const { ticket } = decodeConnectionTicket(exchanged.body);
-    const { webSocket: socket } = await owner.upgrade(
-      `/v1/projection?${new URLSearchParams(owner.scope)}`,
-      { "sec-websocket-protocol": `${SCENE_PROTOCOL}, ${SCENE_TICKET_PREFIX}${ticket}` },
-    );
-    if (!socket) throw new Error("missing native scene socket");
+    const url = new URL("/v1/projection", (await owner.origin()).replace(/^http/u, "ws"));
+    url.search = new URLSearchParams(owner.scope).toString();
+    const socket = new WebSocket(url, [SCENE_PROTOCOL, `${SCENE_TICKET_PREFIX}${ticket}`]);
+    const frames: string[] = [];
+    socket.addEventListener("close", ({ code, reason }) => frames.push(`closed ${code} ${reason}`));
     const cues: SceneTransientCue[] = [];
     let anchor: { objectId: string; pose: SceneTransientCue["pose"] } | undefined;
     socket.addEventListener("message", ({ data }) => {
       const wire = JSON.parse(String(data));
+      frames.push(wire.type === "cue" ? wire.payload.dedupeKey : wire.type);
       if (wire.type === "recovery") return;
       const frame = decodeObserverSceneMessage(wire);
       if (frame.type === "cue") {
@@ -53,8 +65,7 @@ it("sends positioned steps, declared effects, arrivals and weather once per comm
         }),
       );
     });
-    socket.accept();
-    try {
+    socket.addEventListener("open", () => {
       socket.send(
         encodeSceneConnectionControl({
           protocolVersion: 1,
@@ -62,7 +73,9 @@ it("sends positioned steps, declared effects, arrivals and weather once per comm
           lastAppliedRevision: null,
         }),
       );
-      await expect.poll(() => anchor).toBeDefined();
+    });
+    try {
+      await expect.poll(() => ({ frames, ready: !!anchor })).toMatchObject({ ready: true });
       const walk = {
         ...advanceCommand(owner.world, "cue-walk", 0n, await revision()),
         type: "movement.start",
@@ -80,7 +93,15 @@ it("sends positioned steps, declared effects, arrivals and weather once per comm
       const before = owner.clock.now();
       const moved = await owner.submit(walk, effect);
       expect(moved.status, JSON.stringify(moved.body)).toBe(200);
-      await expect.poll(() => cues.length).toBe(3);
+      await expect
+        .poll(() => ({ frames, cues }))
+        .toMatchObject({
+          cues: expect.arrayContaining([
+            expect.objectContaining({ kind: "animation_transition" }),
+            expect.objectContaining({ kind: "footstep" }),
+            expect.objectContaining({ kind: "splash" }),
+          ]),
+        });
       const after = owner.clock.now();
       const replay = await owner.submit(walk, effect);
       expect(replay.status, JSON.stringify(replay.body)).toBe(200);
@@ -92,7 +113,9 @@ it("sends positioned steps, declared effects, arrivals and weather once per comm
         payload: { schemaVersion: 2, rainIntensity: 7000 },
       });
       expect(rain.status, JSON.stringify(rain.body)).toBe(200);
-      await expect.poll(() => cues.at(-1)?.kind).toBe("particle");
+      await expect
+        .poll(() => ({ frames, last: cues.at(-1)?.kind }))
+        .toMatchObject({ last: "particle" });
       const received = owner.clock.now();
       const start = await eventId("cue-walk", "movement.started");
       const arrival = await eventId("cue-walk", "movement.completed");
