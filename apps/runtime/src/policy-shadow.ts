@@ -37,9 +37,9 @@ import type { RuntimeScope } from "./types.js";
 import { wakeTriagePolicy } from "./wake-triage.js";
 import { PostgreSqlCommandOwner } from "./world-commands.js";
 
-export const POLICY_SHADOW_MODEL = wakeTriagePolicy("{}")!.model;
+export const POLICY_SHADOW_MODEL = "perplexity/pplx-decider-v1.2";
 
-/** Shares the existing small decision-route defaults; a missing credential disables calls. */
+/** Shares the wake-triage cost limit; a missing credential disables calls. */
 export function policyShadowDecider(
   environment: {
     readonly VERCEL_AI_GATEWAY_API_KEY?: string;

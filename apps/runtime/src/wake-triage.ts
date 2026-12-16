@@ -56,7 +56,7 @@ export function wakeTriagePolicy(source: string | undefined): WakeTriagePolicy |
     .object({
       policyVersion: z.string().regex(MODERATION_POLICY_VERSION).default("wake-triage@1"),
       modelAlias: z.string().min(1).default("wake.triage"),
-      model: z.string().min(1).default("perplexity/pplx-decider-v1.2"),
+      model: z.string().min(1).default("perplexity/pplx-decider-v1.3"),
       confidenceThreshold: z.number().int().min(0).max(10000).default(6500),
       dailyBudgetMicrousd: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).default(100000),
       dailyBudgetZone: z
