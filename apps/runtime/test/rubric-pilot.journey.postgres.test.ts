@@ -1,3 +1,6 @@
+import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { decodeCanonicalNode } from "@clockgrove/application";
 import {
   decodeConversationSession,
@@ -6,6 +9,8 @@ import {
   decodeTalkReceipt,
 } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
+// @ts-expect-error -- repository-local evidence helper has no declarations.
+import { recordPilot } from "../../../scripts/ci/record-rubric-pilot.mjs";
 import { runNativeWorldOwnerJourney } from "./world-owner/native-harness.js";
 
 it("routes only pilot Talk, journals rain, refuses an ungranted command and stops before overspend", async () => {
@@ -140,6 +145,36 @@ it("routes only pilot Talk, journals rain, refuses an ungranted command and stop
         (await say(pilot, "transfer", "Move some water into the larder.")).command,
       ).toMatchObject({ status: "refused", code: "not_granted", commandId: null });
       expect(requests).toEqual([endpoint, endpoint]);
+
+      const directory = await mkdtemp(path.join(tmpdir(), "pilot-"));
+      try {
+        const out = path.join(directory, "conversation.json");
+        const deploy = {
+          commit: "a".repeat(40),
+          runId: "123",
+          completedAt: "2020-01-01T00:00:00Z",
+        };
+        await recordPilot({ post, sessionId: pilot, deploy, out });
+        expect((await stat(out)).mode & 0o777).toBe(0o600);
+        expect(JSON.parse(await readFile(out, "utf8"))).toMatchObject({
+          candidate: deploy.commit,
+          deploy,
+          transcript: {
+            session: { sessionId: pilot },
+            messages: [
+              { text },
+              { command: { status: "committed", commandId } },
+              { text: "Move some water into the larder." },
+              { command: { status: "refused", code: "not_granted" } },
+            ],
+          },
+          walks: [walk, { entry: { sessionId: pilot, turn: 2 } }],
+          why: [{ commandId, receiptStatus: "committed" }],
+          costMicrousd: 2800,
+        });
+      } finally {
+        await rm(directory, { recursive: true, force: true });
+      }
 
       await owner.sql("UPDATE clockgrove.pilot_world_budgets SET reserved_microusd=5000000");
       const exhausted = await say(pilot, "over", "Set rain intensity to 1000.");
