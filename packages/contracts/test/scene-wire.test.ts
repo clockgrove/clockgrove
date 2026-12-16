@@ -171,6 +171,39 @@ it("serializes every droppable cue family with exact expiry and dedupe identity,
   }
 });
 
+it("requires each path field when set_movements interrupts a walk", async () => {
+  const patch = JSON.parse(
+    await readFile(
+      new URL("./fixtures/realtime-projection/patch.golden.json", import.meta.url),
+      "utf8",
+    ),
+  );
+  const movement = {
+    objectId: "keeper",
+    status: "interrupted",
+    startedAt: "1",
+    endedAt: "2",
+    waypoints: [
+      ["0", "0"],
+      ["3", "4"],
+    ],
+    unitsPerSecond: "1000",
+    destination: ["3", "4"],
+  };
+  const decode = (record: object) =>
+    decodeObserverSceneMessage({
+      ...patch,
+      payload: { ...patch.payload, operations: [{ op: "set_movements", movements: [record] }] },
+    });
+  expect(decode(movement).payload).toMatchObject({
+    operations: [{ op: "set_movements", movements: [{ ...movement, startedAt: 1n, endedAt: 2n }] }],
+  });
+  for (const field of ["waypoints", "unitsPerSecond", "destination"] as const) {
+    const { [field]: _missing, ...incomplete } = movement;
+    expect(() => decode(incomplete), field).toThrow(ContractDecodeError);
+  }
+});
+
 it("refuses invalid timestamps, traceparents and snapshots whose collections disagree", async () => {
   const snapshot = JSON.parse(
     await readFile(
