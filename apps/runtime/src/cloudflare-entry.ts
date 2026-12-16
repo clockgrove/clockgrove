@@ -2101,11 +2101,11 @@ class McpOperatorDO extends DurableObject<RuntimeEnvironment> {
             ),
       };
     } catch (error) {
-      return {
-        ok: false,
-        code: error instanceof McpReadFailure ? error.code : "read_unavailable",
-        disposition: error instanceof McpReadFailure ? error.disposition : "not_sent",
-      };
+      const code = error instanceof McpReadFailure ? error.code : "read_unavailable";
+      const disposition = error instanceof McpReadFailure ? error.disposition : "not_sent";
+      // The effect record keeps only the disposition; the code names which guard refused.
+      console.error(JSON.stringify({ event: "mcp_operator_read_failed", code, disposition }));
+      return { ok: false, code, disposition };
     }
   }
 
