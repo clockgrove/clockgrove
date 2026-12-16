@@ -1517,6 +1517,12 @@
     "claim": "A captured weather observation reaches the fixture scene through owner HTTP with no live credit.",
     "reason": "A real-stack journey through the local Worker, PostgreSQL command history and scene projection."
   },
+  "test/wave8-products.long-run.test.ts": {
+    "tier": 2,
+    "seconds": 60,
+    "claim": "The Wave 8 deployed replay and Journal command paths agree with the committed scenario goldens without awarding local staging credit",
+    "reason": "The months-fast-forward scenario and variants run against PostgreSQL."
+  },
   "test/wave8-scenarios.journey.postgres.test.ts": {
     "tier": 1,
     "seconds": 50,
