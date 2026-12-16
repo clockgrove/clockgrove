@@ -224,7 +224,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         [
           "wake_triage",
           "model_call",
-          "perplexity/pplx-decider-v1.2",
+          "perplexity/pplx-decider-v1.3",
           "principal-runtime",
           "persona-runtime",
           "fixture.keeper",
