@@ -32,7 +32,10 @@ const budget = new InMemoryModelBudget(() => 5_000_000);
 export async function qualifyDemo(
   { scope, context }: QualificationOwner,
   bindings:
-    | { readonly VERCEL_AI_GATEWAY_API_KEY?: string; readonly RUNTIME_SIGNING_SECRET?: string }
+    | {
+        readonly QUALIFICATION_DEMO_GATEWAY_KEY?: string;
+        readonly RUNTIME_SIGNING_SECRET?: string;
+      }
     | undefined,
 ) {
   const [alias] = productionAliases("keeper.conversation", "keeper.pilot");
@@ -41,7 +44,9 @@ export async function qualifyDemo(
     throw new Error("Missing demo route");
   const route = { alias: alias.alias, gateway: primary.provider, model: primary.model };
   if (!bindings) return { status: "hosted only", ...route, calls: 0 };
-  const key = bindings.VERCEL_AI_GATEWAY_API_KEY;
+  // Its own binding: a bound VERCEL_AI_GATEWAY_API_KEY would route every live actor to the model and
+  // end the scripted staging probes.
+  const key = bindings.QUALIFICATION_DEMO_GATEWAY_KEY;
   if (!key || !bindings.RUNTIME_SIGNING_SECRET) throw new Error("Missing demo bindings");
   const gateway = createModelGateway({
     aliases: [{ ...alias, routes: [primary] }],

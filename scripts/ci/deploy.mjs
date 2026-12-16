@@ -959,9 +959,10 @@ export async function runDeployment() {
           Boolean(fixture),
         ),
         ...telemetry,
-        // The model routes' key (actor pilot, Wave 8 demo); without it no model call is made.
-        ...(env.VERCEL_AI_GATEWAY_API_KEY?.trim()
-          ? { VERCEL_AI_GATEWAY_API_KEY: env.VERCEL_AI_GATEWAY_API_KEY }
+        // Fixture staging's Wave 8 demo key, under its own name: VERCEL_AI_GATEWAY_API_KEY would
+        // route every live actor to the model and end the scripted staging probes.
+        ...(fixture && env.VERCEL_AI_GATEWAY_API_KEY?.trim()
+          ? { QUALIFICATION_DEMO_GATEWAY_KEY: env.VERCEL_AI_GATEWAY_API_KEY }
           : {}),
       });
       await apply("routing");
