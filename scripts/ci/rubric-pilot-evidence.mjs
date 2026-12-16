@@ -16,6 +16,8 @@ import { readFile } from "node:fs/promises";
 import { digest } from "./canonical-commands.mjs";
 import { assertJudgeModels, assertScore } from "./judge-rubric-pilot.mjs";
 
+import { measureTurn } from "./record-rubric-pilot.mjs";
+
 export function checkConversation({ transcript, walks, why, costMicrousd }) {
   const { session, messages, turns } = transcript;
   const { sessionId, actorId } = session;
@@ -24,6 +26,7 @@ export function checkConversation({ transcript, walks, why, costMicrousd }) {
   assert(turns.length > 0 && messages.length === turns.length * 2);
   assert.equal(walks.length, turns.length);
   let cost = 0;
+  let hasAnswer = false;
   let committed = 0;
   for (const [index, turn] of turns.entries()) {
     assert.equal(turn.sessionId, sessionId);
@@ -44,21 +47,10 @@ export function checkConversation({ transcript, walks, why, costMicrousd }) {
     }
     const walk = walks[index];
     assert.deepEqual(walk.entry, { sessionId, turn: turn.turn });
-    const answering = walk.runs.find((run) => run.turn === turn.turn && run.status === "completed");
-    assert(answering && answering.sessionId === sessionId && answering.actorId === actorId);
-    assert.equal(answering.inputMessageId, request.messageId);
-    assert.equal(answering.model, turn.model);
-    assert(
-      answering.steps.some(
-        (step) =>
-          step.kind === "model_attempt" && step.status === "succeeded" && step.model === turn.model,
-      ),
-    );
-    for (const step of walk.runs.flatMap((run) => run.steps)) {
-      if (step.kind !== "model_attempt") continue;
-      assert(Number.isSafeInteger(step.costMicrousd) && step.costMicrousd >= 0);
-      cost += step.costMicrousd;
-    }
+    const measured = measureTurn(walk, turn, request, reply);
+    const { answering } = measured;
+    hasAnswer ||= measured.called;
+    cost += measured.cost;
     const proposals = answering.steps.filter((step) => step.kind === "world_command_proposal");
     const { command } = reply;
     assert.equal(proposals.length, command ? 1 : 0);
@@ -76,6 +68,7 @@ export function checkConversation({ transcript, walks, why, costMicrousd }) {
     assert.equal(explanation.receiptStatus, "committed");
     assert(explanation.grounding && explanation.traces);
   }
+  assert(hasAnswer);
   assert.equal(why.length, committed);
   assert.equal(costMicrousd, cost);
   return sessionId;

@@ -29,6 +29,51 @@ async function readTranscript(post, sessionId) {
   return { session, messages, turns };
 }
 
+export function measureTurn(walk, turn, request, reply) {
+  const attempts = walk.runs.flatMap((run) =>
+    run.steps.filter((step) => step.kind === "model_attempt"),
+  );
+  const called = attempts.some((step) => step.status === "succeeded");
+  // A pre-call budget refusal commits a reply, but the failed run has no turn number.
+  const answering = walk.runs.find(
+    (run) =>
+      run.inputMessageId === request.messageId &&
+      (called
+        ? run.turn === turn.turn && run.status === "completed"
+        : run.turn === null &&
+          run.status === "failed" &&
+          run.outcomeCode === "cost_budget_exhausted"),
+  );
+  assert(
+    answering && answering.sessionId === turn.sessionId && answering.actorId === "beacon.pilot",
+  );
+  assert.equal(answering.model, turn.model);
+  if (!called) {
+    assert.equal(reply.command, undefined);
+    assert.equal(attempts.length, 1);
+    const [refusal] = attempts;
+    assert(answering.steps.includes(refusal));
+    assert.equal(refusal.status, "failed");
+    assert.equal(refusal.outcomeCode, "cost_budget_exhausted");
+    assert.equal(refusal.inputTokens, null);
+    assert.equal(refusal.outputTokens, null);
+    assert.equal(refusal.costMicrousd, null);
+    return { answering, cost: 0, called };
+  }
+  assert(
+    answering.steps.some(
+      (step) =>
+        step.kind === "model_attempt" && step.status === "succeeded" && step.model === turn.model,
+    ),
+  );
+  let cost = 0;
+  for (const attempt of attempts) {
+    assert(Number.isSafeInteger(attempt.costMicrousd) && attempt.costMicrousd >= 0);
+    cost += attempt.costMicrousd;
+  }
+  return { answering, cost, called };
+}
+
 export async function recordPilot({ post, sessionId, deploy, out }) {
   const { completedAt } = deploy;
   assert(typeof completedAt === "string");
@@ -52,14 +97,11 @@ export async function recordPilot({ post, sessionId, deploy, out }) {
     const walk = await post("runs/inspect", entry);
     assert.deepEqual(walk.entry, entry);
     const steps = walk.runs.flatMap((run) => run.steps);
-    const attempts = steps.filter((step) => step.kind === "model_attempt");
-    assert(attempts.some((step) => step.status === "succeeded" && step.model));
-    for (const attempt of attempts) {
-      assert(Number.isSafeInteger(attempt.costMicrousd) && attempt.costMicrousd >= 0);
-      costMicrousd += attempt.costMicrousd;
-    }
+    const request = transcript.messages[turn.inputSequence - 1];
+    const reply = transcript.messages[turn.outputSequence - 1];
+    costMicrousd += measureTurn(walk, turn, request, reply).cost;
     walks.push(walk);
-    const command = transcript.messages[turn.outputSequence - 1].command;
+    const { command } = reply;
     const commits = steps.filter(
       (step) => step.kind === "world_command_proposal" && step.status === "succeeded",
     );

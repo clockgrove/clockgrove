@@ -148,6 +148,14 @@ it("routes only pilot Talk, journals rain, refuses an ungranted command and stop
       ).toMatchObject({ status: "refused", code: "not_granted", commandId: null });
       expect(requests).toEqual([endpoint, endpoint]);
 
+      await owner.sql("UPDATE clockgrove.pilot_world_budgets SET reserved_microusd=5000000");
+      const exhausted = await say(pilot, "over", "Set rain intensity to 1000.");
+      expect(exhausted.reply.text).toBe("Model cost budget exhausted. No model was called.");
+      const refusal = decodeRunWalk(await post("runs/inspect", { sessionId: pilot, turn: 3 }));
+      expect(refusal.runs).toMatchObject([{ outcomeCode: "cost_budget_exhausted" }]);
+      expect(exhausted.command).toBeUndefined();
+      expect(requests).toEqual([endpoint, endpoint]);
+
       const directory = await mkdtemp(path.join(tmpdir(), "pilot-"));
       try {
         const out = path.join(directory, "conversation.json");
@@ -170,23 +178,17 @@ it("routes only pilot Talk, journals rain, refuses an ungranted command and stop
               { command: { status: "committed", commandId } },
               { text: "Move some water into the larder." },
               { command: { status: "refused", code: "not_granted" } },
+              { text: "Set rain intensity to 1000." },
+              { text: exhausted.reply.text },
             ],
           },
-          walks: [walk, { entry: { sessionId: pilot, turn: 2 } }],
+          walks: [walk, { entry: { sessionId: pilot, turn: 2 } }, refusal],
           why: [{ commandId, receiptStatus: "committed" }],
           costMicrousd: 2800,
         });
       } finally {
         await rm(directory, { recursive: true, force: true });
       }
-
-      await owner.sql("UPDATE clockgrove.pilot_world_budgets SET reserved_microusd=5000000");
-      const exhausted = await say(pilot, "over", "Set rain intensity to 1000.");
-      expect(exhausted.reply.text).toBe("Model cost budget exhausted. No model was called.");
-      const refusal = decodeRunWalk(await post("runs/inspect", { sessionId: pilot, turn: 3 }));
-      expect(refusal.runs).toMatchObject([{ outcomeCode: "cost_budget_exhausted" }]);
-      expect(exhausted.command).toBeUndefined();
-      expect(requests).toEqual([endpoint, endpoint]);
     },
     { pilotTransport },
   );
