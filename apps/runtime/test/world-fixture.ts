@@ -411,6 +411,33 @@ const soakPack = {
 } satisfies PackVariant;
 
 const PACK_VARIANTS: Readonly<Record<string, PackVariant>> = {
+  "fixture+short-day": {
+    expectedSeedProjectionHash: "c3a5c7fedf3ccb5b0d453d37cd26f134a43b8dcbd16542a5be2a9577f86d7912",
+    base: "fixture",
+    rewrites: {
+      "policies/behavior.json": (resource) => {
+        const behavior = resource as { policy: { environment: object } };
+        return {
+          ...behavior,
+          policy: {
+            ...behavior.policy,
+            environment: {
+              ...behavior.policy.environment,
+              dayLengthMs: 20000n,
+              phases: [
+                { name: "first-light", startMs: 0n, lightBand: "rose" },
+                { name: "afterglow", startMs: 9000n, lightBand: "dim" },
+              ],
+              weatherSegments: [
+                { durationMs: 12000n, rainIntensity: 0, temperatureBand: "warm" },
+                { durationMs: 13000n, rainIntensity: 4500, temperatureBand: "cold" },
+              ],
+            },
+          },
+        };
+      },
+    },
+  },
   "fixture/reference+soak": soakPack,
   "fixture/reference+soak-learning-off": {
     ...soakPack,

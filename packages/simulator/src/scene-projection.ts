@@ -39,7 +39,12 @@ export interface InMemorySceneSource {
   observe(scope: BrowserScope, observer: InMemorySceneObserver): () => void;
 }
 
-function livingSceneOf(scope: BrowserScope, state: WorldState): LivingScene {
+function livingSceneOf(
+  scope: BrowserScope,
+  state: WorldState,
+  policy: WorldBehaviorPolicy | undefined,
+): LivingScene {
+  const dayLength = policy?.environment?.dayLengthMs;
   const entities = state.entities.filter((entity) => entity.spaceId === scope.spaceId);
   // Include only referenced frames and their ancestors. Iteration is bounded by this snapshot.
   const needed = new Set(entities.map((entity) => entity.pose.frameId));
@@ -83,7 +88,20 @@ function livingSceneOf(scope: BrowserScope, state: WorldState): LivingScene {
     spaceId: scope.spaceId,
     revision: state.revision.toString(),
     simulationTime: state.simulationTime.toString(),
-    weather: { rainIntensity: state.weather.rainIntensity },
+    weather: {
+      rainIntensity: state.weather.rainIntensity,
+      ...(state.environment && dayLength !== undefined
+        ? {
+            environment: {
+              phase: state.environment.phase,
+              lightBand: state.environment.lightBand,
+              temperatureBand: state.environment.temperatureBand,
+              dayLengthMs: dayLength.toString(),
+              timeOfDayMs: (state.simulationTime % dayLength).toString(),
+            },
+          }
+        : {}),
+    },
     frames,
     entities: entities.map((entity) => ({
       objectId: entity.objectId,
@@ -336,7 +354,7 @@ export function inMemorySceneProjection(
     scope.timelineId !== state.timelineId
   )
     throw new Error("scene scope is not hosted by this world");
-  const scene = livingSceneOf(scope, state);
+  const scene = livingSceneOf(scope, state, policy);
   const projected = new Set(scene.entities.map((entity) => entity.objectId));
   const movements = state.entities.flatMap(({ objectId, movement }) =>
     movement === undefined || !projected.has(objectId)

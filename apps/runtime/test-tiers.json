@@ -481,6 +481,12 @@
     "claim": "Observes canonical entity state and earned values without writes and pages recorded public actions",
     "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
   },
+  "test/environment-scene.journey.postgres.test.ts": {
+    "tier": 1,
+    "seconds": 4,
+    "claim": "Delivers the pack's short day, light bands and independent weather cycle through scene snapshots, patches and HTTP.",
+    "reason": "Exercises the native owner, PostgreSQL and a live scene socket."
+  },
   "test/external-effects.postgres.test.ts": {
     "tier": 0,
     "seconds": 1,
