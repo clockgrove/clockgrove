@@ -522,6 +522,9 @@ interface SceneReadAuthority {
 }
 type LoadWake = { owner: QualificationOwner; due: number; commands?: number };
 
+// The most bounded activations the Wave 3 catch-up storm probe runs before it fails.
+const STORM_STEPS = 20;
+
 export class SpaceDO extends OwnerAdapter {
   // The waiting RPC owns the wake. Eviction loses the request, never a durable authorization.
   private loadWake: LoadWake | undefined;
@@ -538,29 +541,31 @@ export class SpaceDO extends OwnerAdapter {
             const before = await clock.reader.clockOwner(scope, ownerGeneration);
             if (!before || !(await clock.catchUpPending(scope, wallTime, ownerGeneration)))
               throw new Error("No overdue clock work");
-            const activation = {
-              id: crypto.randomUUID(),
-              policyVersion: before.policy.version,
-              ownerGeneration,
-            };
+            const run = crypto.randomUUID();
             let commands = 0;
-            const stopped = await this.activateClock(
-              clock,
-              scope,
-              activation,
-              wallTime,
-              performance.now(),
-              (results) => {
-                if (results.some((result) => result.outcome !== "committed"))
-                  throw new Error("Storm command refused");
-                commands += results.length;
-              },
-            );
-            if (
-              stopped === "refused" ||
-              (await clock.catchUpPending(scope, wallTime, ownerGeneration))
-            )
-              throw new Error("Incomplete catch-up");
+            let pending = true;
+            // One bounded activation per step, as the alarm and then its durable catch-up run them:
+            // a slow database can end an activation before its due work is done (staging's did,
+            // run 49762410766), and production carries the rest in catch-up steps. The probe rolls
+            // back, so it cannot hand off and runs those steps here. Each step starts at least one
+            // attempt; the waiting RPC gives up after 20 s, so this bound is only a backstop.
+            for (let step = 0; pending && step < STORM_STEPS; step++) {
+              const stopped = await this.activateClock(
+                clock,
+                scope,
+                { id: `${run}:${step}`, policyVersion: before.policy.version, ownerGeneration },
+                wallTime,
+                performance.now(),
+                (results) => {
+                  if (results.some((result) => result.outcome !== "committed"))
+                    throw new Error("Storm command refused");
+                  commands += results.length;
+                },
+              );
+              if (stopped === "refused") break;
+              pending = await clock.catchUpPending(scope, wallTime, ownerGeneration);
+            }
+            if (pending) throw new Error("Incomplete catch-up");
             return commands;
           }),
         ),
