@@ -368,6 +368,13 @@ export interface LivingEntity {
   readonly objectId: ObjectId;
   readonly archetypeId: string;
   readonly pose: LivingPose;
+  readonly physics?: {
+    readonly movable: boolean;
+    readonly mass: number;
+    readonly material: string;
+    readonly shape: "box" | "sphere" | "capsule";
+    readonly breakable: boolean;
+  };
   readonly presentation: PlaceholderPresentation;
 }
 export interface LivingScene extends BrowserScope {
@@ -513,9 +520,28 @@ function parseLivingPose(value: unknown, path: string): LivingPose {
     coordinates: observationVector(pose.coordinates, `${path}.coordinates`),
   };
 }
+function parsePhysics(value: unknown, path: string): NonNullable<LivingEntity["physics"]> {
+  const v = record(value, path);
+  exactKeys(v, ["movable", "mass", "material", "shape", "breakable"], [], path);
+  if (typeof v.movable !== "boolean")
+    throw new ContractDecodeError(`${path}.movable`, "expected a boolean");
+  if (typeof v.breakable !== "boolean")
+    throw new ContractDecodeError(`${path}.breakable`, "expected a boolean");
+  const material = string(v.material, `${path}.material`);
+  // The component catalogue bounds names in UTF-16 code units, JSON Schema counts code points.
+  if (material.length > 512 || material.trim() !== material)
+    throw new ContractDecodeError(`${path}.material`, "invalid material name");
+  return {
+    movable: v.movable,
+    mass: observationPositive(v.mass, `${path}.mass`),
+    material,
+    shape: literal(v.shape, ["box", "sphere", "capsule"], `${path}.shape`),
+    breakable: v.breakable,
+  };
+}
 function parseLivingEntity(value: unknown, path: string): LivingEntity {
   const v = record(value, path);
-  exactKeys(v, ["objectId", "archetypeId", "pose", "presentation"], [], path);
+  exactKeys(v, ["objectId", "archetypeId", "pose", "presentation"], ["physics"], path);
   const pose = decodeLivingPose(v.pose, `${path}.pose`);
   const presentation = record(v.presentation, `${path}.presentation`);
   exactKeys(presentation, ["kind", "label"], [], `${path}.presentation`);
@@ -525,6 +551,7 @@ function parseLivingEntity(value: unknown, path: string): LivingEntity {
     objectId: decodeOpaqueId(v.objectId, "ObjectId"),
     archetypeId: string(v.archetypeId, `${path}.archetypeId`),
     pose,
+    ...(v.physics === undefined ? {} : { physics: parsePhysics(v.physics, `${path}.physics`) }),
     presentation: {
       kind: "placeholder",
       label: string(presentation.label, `${path}.presentation.label`),

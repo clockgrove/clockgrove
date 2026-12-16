@@ -167,6 +167,12 @@ decimal per dimension.
 
 Entities carry `{objectId, archetypeId, pose, presentation}`. Archetypes name kinds. `{kind: "placeholder", label}` supplies fallback text.
 
+When a visible entity has the pack's `clockgrove.physics` component, its snapshot, `upsert_entity` and
+selection also carry `physics`. The object contains `movable` and `breakable` booleans, `mass` in
+grams (a positive safe integer), a nonempty trimmed `material` name (at most 512 UTF-16 code units),
+and `shape` (`box`, `sphere` or `capsule`). Omit `physics` when absent. Clients can simulate motion
+locally. The projected pose remains authoritative.
+
 Clients render entities, movement and activity through their own `pack` assets. The engine defines no asset contract. Feeds omit presentation bindings and sound cues.
 
 ### Interactions

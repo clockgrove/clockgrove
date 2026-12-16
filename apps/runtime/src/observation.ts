@@ -805,6 +805,7 @@ export function livingSceneOf(scope: BrowserScope, state: WorldState): LivingSce
         frameVersion: entity.pose.frameVersion,
         coordinates: entity.pose.coordinates.map(String),
       },
+      ...(entity.physics === undefined ? {} : { physics: entity.physics }),
       presentation: { kind: "placeholder", label: entity.objectId },
     })),
   };
@@ -1324,6 +1325,7 @@ export class PostgreSqlEntitySelectionReader {
           frameVersion: entity.pose.frameVersion,
           coordinates: entity.pose.coordinates.map(String),
         },
+        ...(entity.physics === undefined ? {} : { physics: entity.physics }),
         presentation: { kind: "placeholder", label: entity.objectId },
       },
       physical: {
