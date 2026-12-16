@@ -1511,6 +1511,12 @@
     "seconds": 20,
     "claim": "In the fixture world, free-text chat needs a trusted issuer's adult-assurance claim only while the safety rule is on, watching needs none, and conversations carry the world's AI disclosure at the start and every 3 hours"
   },
+  "test/wave8-finish.long-run.test.ts": {
+    "tier": 2,
+    "seconds": 180,
+    "claim": "The Wave 8 finish command resumes a preview and records four candidate-bound local probes without awarding staging credit.",
+    "reason": "The command includes the full months-fast-forward Journal replay and four native fixture journeys."
+  },
   "test/wave8-live.journey.postgres.test.ts": {
     "tier": 1,
     "seconds": 10,
