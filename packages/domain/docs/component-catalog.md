@@ -19,11 +19,10 @@ Each descriptor has `type`, `version`, `schema`, `canonicalCodec`, `validateStat
 | `clockgrove.conversation-mode` | 1 | `mode: "cognitive" \| "interpreted" \| "canonical"` ([Conversation mode](#conversation-mode-component-rw-0501)) |
 | `clockgrove.shelter` | 1 | `rainProtection: number` (basis points), optional `coverRadius: bigint` (fixed point, nonnegative). Declares the object a shelter. Without `coverRadius` it covers only its own coordinates; with it, every position in its space and frame within that Euclidean distance (inclusive) |
 | `clockgrove.personality` | 1 | `traits: readonly string[]`, `preferences: readonly ObjectId[]`, `aversions: readonly ObjectId[]`, `communicationStyle: string` ([Personality](#personality-component-rw-0803)) |
+| `clockgrove.physics` | 1 | `movable: boolean`, `mass: number` (grams), `material: string`, `shape: "box" \| "sphere" \| "capsule"`, `breakable: boolean` |
 | `clockgrove.obstacle` | 1 | `blockingRadius: FixedPoint` (nonnegative bigint). Blocks [walking](spatial.md) through the boundary and interior. |
 
-An object is a shelter only when its pack declares `clockgrove.shelter`. No component carries
-presentation; a world's look belongs to the client that draws it
-([world inputs](../../../docs/protocols/world-presentation.md)).
+Only `clockgrove.shelter` declares shelter. Clients own [presentation](../../../docs/protocols/world-presentation.md).
 
 ## State rules
 
@@ -42,19 +41,20 @@ presentation; a world's look belongs to the client that draws it
 - `integratedAt` is a `SimTimeMs` from 0 to `2^63 - 1`, no later than the context's simulation
   time. The hunger remainder is below `2^63 - 1`; the wetness remainder is below
   `(2^63 - 1) * 100,000,000`.
-- Containment `capacity` is 1 to 9,007,199,254,740,991. Resource `quantity` is 0 to the same
-  bound. Resource kinds are only `food` and `water`.
-- Descriptors do not check cross-object references, containment, movement or shelter existence.
-  The kernel does.
+- Containment `capacity` ranges from 1 through 9,007,199,254,740,991. Resource `quantity` starts at
+  0 with the same maximum. Only `food` and `water` qualify.
+- Physics has no defaults. Mass in grams must be a positive safe integer, even for immovable objects.
+  Material requires 1–512 UTF-16 code units without outer whitespace. Shape specifies a collision
+  primitive. Breakability alone causes no damage.
+- The kernel checks references, containment, movement and shelter existence.
 
 ## Canonical codec
 
-`CanonicalCodec<T>` has `encode(value: T): string` and `decode(canonical: string): T`. It emits
-compact JSON with keys `type`, `version`, `state`, in that order. State keys follow the table order;
-pose keys are `frameId`, `frameVersion`, `coordinates`; reference keys are `id`, `version`. Absent
-optional fields are omitted. Bigints are decimal strings (`0`, or digits with no leading zero and an
-optional minus). Quantities and versions are JSON integers. Decoding re-encodes and compares the
-whole string, so any other spelling refuses.
+`CanonicalCodec<T>` has `encode(value: T): string` and `decode(canonical: string): T`. Compact JSON
+orders keys as `type`, `version`, `state`, state fields as tabulated, pose fields as
+`frameId`, `frameVersion`, `coordinates`, and references as `id`, `version`. Omit absent fields.
+Bigints use decimal strings (`0` or optionally negative digits without leading zeros).
+Quantities and versions use JSON integers. Decoding requires byte-identical re-encoding.
 
 ```json
 {"type":"clockgrove.needs","version":1,"state":{"hunger":10000,"wetness":0,"integratedAt":"99","hungerRemainder":"1","wetnessRemainder":"2"}}
@@ -69,11 +69,11 @@ whole string, so any other spelling refuses.
 
 `ComponentValidationContext` carries tenant, world, timeline and object IDs, simulation time,
 spatial frames, an optional `partitionId`, and optional `expectedArchetype` and `expectedTraits`
-pins. Identity must equal the context object ID. With expected pins, Archetype must match them
-exactly (trait order does not matter). Components carry no scope fields; the caller establishes
-scope. Descriptors never resolve references.
+pins. Identity must match the context object ID. Archetype must match supplied pins, ignoring trait
+order. Callers establish scope. Components omit scope fields. Descriptors leave references
+unresolved.
 
-Failures are `{code, path, message}` issues:
+Failures carry `{code, path, message}`.
 
 | Code | Path | Cause |
 | --- | --- | --- |
@@ -83,10 +83,9 @@ Failures are `{code, path, message}` issues:
 | `identity-mismatch` | `state...` | object ID or expected pin differs |
 | `scope-mismatch` | `state.pose` | undeclared frame ID or version |
 
-Codec and schema parse failures throw. Every descriptor declares `privacyClass: public_scene`.
-`redact` returns a frozen copy when the access policy's `allowedCategories` includes `public_scene`,
-otherwise `null`; there is no field-level redaction. Each component has exactly one version, with no conversion from
-another.
+Codec and schema parsing throw on failure. All descriptors declare `privacyClass: public_scene`.
+`redact` returns a frozen copy if `allowedCategories` includes `public_scene`, otherwise `null`.
+Each component supports one version without conversion.
 
 ## Containment and lifecycle
 

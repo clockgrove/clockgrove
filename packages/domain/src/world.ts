@@ -50,8 +50,10 @@ import {
   type LifecycleState as LifecycleComponentState,
   lifecycleSchema,
   type PersonalityState,
+  type PhysicsState,
   type PortalState,
   personalitySchema,
+  physicsSchema,
   type ResourceState,
   resourceSchema,
 } from "./components/catalog/index.js";
@@ -230,6 +232,7 @@ export interface WorldEntity {
   readonly lifecycle?: LifecycleComponentState;
   readonly needs?: WorldNeeds;
   readonly personality?: PersonalityState;
+  readonly physics?: PhysicsState;
   /** This object is a shelter; `coverRadius` (fixed point) extends it from its own coordinates to everything within that distance. */
   readonly shelter?: Readonly<{ rainProtection: number; coverRadius?: bigint }>;
   /** Protection this object carries itself (a coat); it never makes the object a shelter. */
@@ -796,6 +799,7 @@ export function validateWorldState(state: WorldState): void {
     }
     if (entity.personality !== undefined)
       validateOwnedPart(entity.personality, personalitySchema.parse);
+    if (entity.physics !== undefined) validateOwnedPart(entity.physics, physicsSchema.parse);
     if (entity.scriptedConversationLines !== undefined)
       conversationModeSchema.parse({
         mode: entity.conversationMode,

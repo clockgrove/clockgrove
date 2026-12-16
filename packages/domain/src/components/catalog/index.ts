@@ -254,6 +254,19 @@ export const materialQuantitySchema = z
   .min(0)
   .max(Number.MAX_SAFE_INTEGER)
   .refine((value) => !Object.is(value, -0));
+export const physicsSchema = dataSchema(
+  z
+    .strictObject({
+      movable: z.boolean(),
+      mass: materialQuantitySchema.refine((grams) => grams > 0),
+      material: name,
+      shape: z.enum(["box", "sphere", "capsule"]),
+      breakable: z.boolean(),
+    })
+    .readonly(),
+);
+export type PhysicsState = z.infer<typeof physicsSchema>;
+
 export const RESOURCE_KINDS = Object.freeze(["food", "water"] as const);
 export const containmentSchema = dataSchema(
   z
@@ -588,6 +601,7 @@ export function createInitialComponentCatalog() {
     dataSchema(obstacleShape(decimal.pipe(nonnegativeRadius))),
     () => [],
   );
+  const physics = registration("clockgrove.physics", physicsSchema, physicsSchema, () => []);
   return Object.freeze([
     identity,
     archetype,
@@ -602,5 +616,6 @@ export function createInitialComponentCatalog() {
     shelter,
     personality,
     obstacle,
+    physics,
   ] as const);
 }
