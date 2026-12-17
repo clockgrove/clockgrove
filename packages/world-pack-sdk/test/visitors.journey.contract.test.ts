@@ -143,6 +143,19 @@ it("validates public event phrasing and describes only the permitted detail", as
   expect(describePerception(installed, { ...event, type: "object.created" })).toBe(
     "object.created: Ari, a coin.",
   );
+  const oversized = parseVisitorPolicy({
+    ...policy,
+    entities: [
+      ...installed.entities,
+      { id: "large", name: "x".repeat(4096), description: "Large." },
+    ],
+  });
+  expect(describePerception(oversized, { ...event, targetId: "large" })).toBe(
+    "containment.removed: Ari, something.",
+  );
+  expect(describePerception(oversized, { ...event, actorId: "large" })).toBe(
+    "containment.removed: Someone, a coin.",
+  );
   const repeated = parseVisitorPolicy({
     ...installed,
     eventPhrasing: [{ type, text: "{targetDescription}".repeat(200) }],

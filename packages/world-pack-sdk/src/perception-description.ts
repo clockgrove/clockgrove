@@ -59,14 +59,20 @@ export function describePerception(
     if (size + phrase.text.length - end <= MAX_DESCRIPTION)
       return phrase.text.replace(token, (_, key: string) => fields[key]!);
   }
-  const participants = [event.actorId && fields.actor, event.targetId && fields.target].filter(
-    Boolean,
-  );
   const type = event.type.length < MAX_DESCRIPTION ? event.type.trim() || "An event" : "An event";
-  if (
-    participants.reduce((size, name) => size + (name?.length ?? 0) + 2, type.length + 1) >
-    MAX_DESCRIPTION
-  )
-    return `${type}.`;
-  return participants.length ? `${type}: ${participants.join(", ")}.` : `${type}.`;
+  const actorName = event.actorId ? fields.actor! : "";
+  const targetName = event.targetId ? fields.target! : "";
+  const neutralActor = event.actorId ? "Someone" : "";
+  const neutralTarget = event.targetId ? "something" : "";
+  for (const pair of [
+    [actorName, targetName],
+    [actorName, neutralTarget],
+    [neutralActor, targetName],
+    [neutralActor, neutralTarget],
+  ]) {
+    const names = pair.filter(Boolean);
+    const length = names.reduce((size, name) => size + name.length + 2, type.length + 1);
+    if (names.length && length <= MAX_DESCRIPTION) return `${type}: ${names.join(", ")}.`;
+  }
+  return `${type}.`;
 }

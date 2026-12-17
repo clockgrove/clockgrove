@@ -28,4 +28,6 @@ Pass the final detail level after privacy checks to `describePerception(policy, 
 Reduced descriptions depend only on the modality. At full detail, missing public names
 use neutral words. Without a matching phrase the description gives the event type and
 participants. To bound repeated substitutions, a caption longer than 4096 UTF-16 code
-units falls back to that generic description, then the type alone, then “An event.”
+units falls back to that generic description. If both names cannot fit, keep the
+actor’s name if possible, otherwise the target’s, using neutral words for oversized
+names. If even neutral words cannot fit, use the type alone, then “An event.”
