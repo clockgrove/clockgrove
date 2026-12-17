@@ -606,7 +606,7 @@ it("keeps inherited inventory, containment and visitor anchors local to the fork
         const result = await applyBranchChangeset(
           client,
           branches,
-          author,
+          constructTrustedExecutionContext({ ...author, requestId: operation.opId }),
           targetBranch,
           {
             changesetId: operation.opId,
