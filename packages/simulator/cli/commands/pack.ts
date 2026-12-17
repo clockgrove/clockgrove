@@ -8,6 +8,7 @@ import { isFileSystemError, pathExists, readCanonicalFile } from "../input.js";
 import { readableSdkSource, readPackDirectory } from "../pack-source.js";
 import { packPorts } from "../ports.js";
 import { readingOption } from "../reading.js";
+import { winnability } from "./winnability.js";
 
 const validate: CommandSpec = {
   options: ["--pack"],
@@ -61,6 +62,7 @@ const test: CommandSpec = {
 export const PACK_COMMANDS: ReadonlyMap<string, CommandSpec> = new Map([
   ["pack from-brief", fromBrief],
   ["pack validate", validate],
+  ["pack winnability", winnability],
   ["pack build", build],
   ["pack test", test],
 ]);
