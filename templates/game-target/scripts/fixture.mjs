@@ -5,16 +5,26 @@ import { promisify } from "node:util";
 
 const run = promisify(execFile);
 export const root = path.resolve(import.meta.dirname, "../../..");
-/** Builds the fixture pack without blocking the event loop, so a caller can overlap it with other work. */
-export async function fixture(directory, sideOn = false) {
+function files(directory) {
+  return { pack: path.join(directory, "pack"), artifact: path.join(directory, "artifact.json") };
+}
+
+async function buildFixture({ pack, artifact }, ...args) {
   const builder = path.join(import.meta.dirname, "build-fixture.mjs");
-  const pack = path.join(directory, "pack");
-  const artifact = path.join(directory, "artifact.json");
-  await run(process.execPath, [builder, pack, artifact, ...(sideOn ? ["--side-on"] : [])], {
-    cwd: root,
-    timeout: 30_000,
-  });
-  return { pack, artifact };
+  await run(process.execPath, [builder, pack, artifact, ...args], { cwd: root, timeout: 30_000 });
+}
+
+export async function fixture(directory, sideOn = false) {
+  const view = files(directory);
+  await buildFixture(view, ...(sideOn ? ["--side-on"] : []));
+  return view;
+}
+
+export async function fixturePair(directory, sideDirectory) {
+  const overhead = files(directory);
+  const side = files(sideDirectory);
+  await buildFixture(overhead, "--both", side.pack, side.artifact);
+  return [overhead, side];
 }
 
 export async function fixtureCues(pack) {
