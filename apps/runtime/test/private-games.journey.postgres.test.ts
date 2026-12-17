@@ -6,11 +6,19 @@ import { writeLighthouseGame } from "../../../packages/simulator/test/fixtures/w
 import { TEST_ISSUER } from "../local/test-issuer.js";
 import { type LocalWorldReady, runLocalWorld } from "../local/world.js";
 
+const browser = "https://play.example";
+
 async function serve<T>(pack: string, play: (line: LocalWorldReady) => Promise<T>) {
   const stop = Promise.withResolvers<void>();
   const ready = Promise.withResolvers<LocalWorldReady>();
   const running = runLocalWorld(
-    { pack, privateGameDirectory: join(pack, "state"), port: 0, sessionMs: 5 * 60_000 },
+    {
+      pack,
+      clientOrigins: [browser],
+      privateGameDirectory: join(pack, "state"),
+      port: 0,
+      sessionMs: 5 * 60_000,
+    },
     ready.resolve,
     stop.promise,
   );
@@ -56,13 +64,29 @@ it("isolates guest and visitor games, explains refusals and resumes a scored gam
     const visitor = await call(origin, "", player.credential, {});
     expect(visitor.identity).toEqual({ issuer: TEST_ISSUER, subject: "local-player" });
     expect(visitor).not.toHaveProperty("token");
-    const guest = await call(origin, "", undefined, {});
+    const games = `${origin}/v1/private-games`;
+    const start = await fetch(games, { method: "POST", headers: { origin: browser }, body: "{}" });
+    expect(start.status).toBe(200);
+    expect(start.headers.get("access-control-allow-origin")).toBe(browser);
+    const guest = JSON.parse(await start.text());
     expect(guest.identity).toEqual({
       issuer: "urn:clockgrove:private-games",
       subject: expect.any(String),
     });
     expect(guest.answer).toMatchObject({ turn: 0, score: 0, outcome: "playing", inventory: [] });
     const id = `/${guest.answer.gameId}`;
+    const preflight = await fetch(`${games}${id}/act`, {
+      method: "OPTIONS",
+      headers: {
+        origin: browser,
+        "access-control-request-method": "POST",
+        "access-control-request-headers": "authorization, content-type",
+      },
+    });
+    expect(preflight.status).toBe(204);
+    expect(preflight.headers.get("access-control-allow-origin")).toBe(browser);
+    expect(preflight.headers.get("access-control-allow-methods")).toContain("POST");
+    expect(preflight.headers.get("access-control-allow-headers")).toContain("authorization");
     await call(origin, id, player.credential, undefined, 404);
     const act = (action: object) => call(origin, `${id}/act`, guest.token, action);
     const refusal = { code: "no-exit", reason: "There is no such exit here." };
@@ -120,5 +144,30 @@ it("isolates guest and visitor games, explains refusals and resumes a scored gam
     expect(await post("undo")).toEqual(answer);
     expect(await post("act", north)).toMatchObject({ turn: 1, outcome: "won" });
     expect(await post("restart")).toEqual(answer);
+  });
+}, 240_000);
+
+it("retains the journal and controls after a win fills 1024 events", async ({ onTestFinished }) => {
+  const pack = await mkdtemp(join(tmpdir(), "private-world-"));
+  onTestFinished(() => rm(pack, { recursive: true, force: true }));
+  const when = { kind: "moved", spaceId: "beacon.gallery" };
+  const points = Array.from({ length: 1022 }, (_, i) => ({ id: `award-${i}`, when }));
+  await writeLighthouseGame(pack, { points, win: when }, "cyclic");
+  await serve(pack, async ({ origin }) => {
+    const { answer, token } = await call(origin, "", undefined, {});
+    const post = (op: string, body = {}) => call(origin, `/${answer.gameId}/${op}`, token, body);
+    const north = { kind: "move", exit: "north" };
+    expect(await post("act", north)).toMatchObject({ turn: 1, score: 1022, outcome: "won" });
+    for (const op of ["undo", "start-over", "restart"]) expect(await post(op)).toEqual(answer);
+    expect(await call(origin, `/${answer.gameId}/journal`, token)).toEqual({
+      journal: [
+        { kind: "started", gameId: answer.gameId, guestId: answer.guestId },
+        { kind: "action", action: north },
+        ...points.map(({ id }) => ({ kind: "point", id, cause: 2 })),
+        { kind: "undo", action: 2 },
+        { kind: "start-over" },
+        { kind: "start-over" },
+      ],
+    });
   });
 }, 240_000);

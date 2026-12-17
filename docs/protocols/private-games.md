@@ -72,10 +72,14 @@ nor the journal. The complete set of codes is as follows.
 ## Storage and limits
 
 Malformed bodies return 400 and bodies over 8 KiB return 413. The simulator allows 256
-active turns. Local storage allows 1,024 games per world and 1,024 journal entries per
-game, including controls and awards. A write exceeding either limit returns 409
-(`world-full` or `game-full`) without saving a partial change. A competing update may
-return 409 `game-changed`. Read the game again before deciding what to do next.
+active turns. Local storage allows 1,024 games per world. Starting another game at
+capacity returns 409 `world-full`. A competing update may return 409 `game-changed`.
+Read the game again before deciding what to do next.
+
+The server keeps the complete journal from turn 0 until the operator retires the
+world's private games. A single turn can award many points, so the server imposes
+no event count limit that could prevent undo, start over or restart. Disk usage
+and replay time grow with the number of actions, awards and controls.
 
 Each world has a directory under `$XDG_STATE_HOME/clockgrove/private-games`
 (default `~/.local/state/clockgrove/private-games`). The directory name hashes the

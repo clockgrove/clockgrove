@@ -4,9 +4,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { GameAnswer, GameEvent } from "@clockgrove/simulator";
 
-// Local play: four times the active turn limit for controls and awards. Bound abandoned
-// guest sessions too, since the local world issues credentials without an account.
-const MAX_EVENTS = 1024;
+// Local policy limits abandoned games because guests can start them without an account.
 const MAX_GAMES = 1024;
 
 interface RecordState {
@@ -49,7 +47,6 @@ export function openGameStore(directory: string) {
       return {
         ...state,
         save(journal: GameEvent[], refusal: GameAnswer["refusal"]) {
-          if (journal.length > MAX_EVENTS) return "game-full";
           // Also guard against a second server process playing the same game.
           const next = JSON.stringify({ journal, refusal: refusal ?? null });
           return change.run(next, id, owner, prior).changes === 1 ? undefined : "game-changed";
