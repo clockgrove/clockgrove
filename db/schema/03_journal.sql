@@ -11,6 +11,8 @@ DECLARE
   v_tenant text := clockgrove.runtime_tenant_id();
   v_open jsonb := nullif(current_setting('app.journal_command', true), '')::jsonb;
   v_command_id text := p_request->>'commandId';
+  v_visitor_decision jsonb := nullif(v_open->'visitorDecision', 'null'::jsonb);
+  v_denial text := p_request->>'visitorDenial';
   v_outcome text := p_request->>'outcome';
   v_world text;
   v_timeline text;
@@ -74,8 +76,23 @@ BEGIN
     RAISE EXCEPTION 'no journal command is open for this request' USING ERRCODE = '22023';
   END IF;
 
+  IF v_denial IS NOT NULL AND (
+      v_visitor_decision IS NULL OR v_outcome <> 'rejected' OR v_denial <> 'entry-denied'
+  ) THEN
+    RAISE EXCEPTION 'invalid visitor denial' USING ERRCODE = '22023';
+  END IF;
+  IF v_visitor_decision IS NOT NULL THEN
+    INSERT INTO clockgrove.authority_decisions (
+      tenant_id, authority_decision_id, command_id, outcome, world_id, timeline_id, action_id,
+      attribution, inputs, reason_code
+    ) VALUES (
+      v_tenant, v_decision_id, v_command_id, CASE WHEN v_denial IS NULL THEN 'allow' ELSE 'deny' END,
+      v_world, v_timeline, v_visitor_decision->>'actionId', v_visitor_decision->'attribution',
+      v_visitor_decision->'inputs', v_denial
+    );
+  END IF;
+
   IF v_outcome = 'rejected' THEN
-    -- A domain refusal under the allow decision: no events, dispatches, heads or state change.
     committed_result := jsonb_build_object(
       'receiptVersion', 2, 'value', p_request->'stableResult', 'events', '[]'::jsonb,
       'projectionDelta', p_request->'projectionDelta', 'outcome', 'rejected'
@@ -420,6 +437,7 @@ DECLARE
   v_decision_id text := p_request#>>'{authorityDecision,authorityDecisionId}';
   v_outcome text := p_request#>>'{authorityDecision,outcome}';
   v_aggregate boolean := coalesce((p_request->>'aggregate')::boolean, false);
+  v_visitor boolean := v_aggregate AND p_request @> '{"visitor": true}'::jsonb;
   v_timeline_kind text;
   v_timeline_world text;
   v_branch_state text;
@@ -538,14 +556,17 @@ BEGIN
     RAISE EXCEPTION 'injected failure after receipt';
   END IF;
 
-  INSERT INTO clockgrove.authority_decisions (
-    tenant_id, authority_decision_id, command_id, outcome, world_id, timeline_id, action_id,
-    attribution, inputs, reason_code
-  ) VALUES (
-    v_tenant, v_decision_id, v_command_id, v_outcome, v_world, v_timeline,
-    v_attribution->>'causalRootActionId', v_attribution, v_decision->'inputs',
-    v_decision->>'reasonCode'
-  );
+  -- The destination policy depends on the visitor anchor read under the partition lock.
+  IF NOT v_visitor OR v_outcome = 'deny' THEN
+    INSERT INTO clockgrove.authority_decisions (
+      tenant_id, authority_decision_id, command_id, outcome, world_id, timeline_id, action_id,
+      attribution, inputs, reason_code
+    ) VALUES (
+      v_tenant, v_decision_id, v_command_id, v_outcome, v_world, v_timeline,
+      v_attribution->>'causalRootActionId', v_attribution, v_decision->'inputs',
+      v_decision->>'reasonCode'
+    );
+  END IF;
 
   IF v_outcome = 'deny' THEN
     -- A denial appends no events or dispatches and changes no heads or state.
@@ -664,6 +685,7 @@ BEGIN
   PERFORM set_config('app.journal_command', jsonb_build_object(
     'tenantId', v_tenant, 'commandId', v_command_id, 'worldId', v_world,
     'timelineId', v_timeline, 'authorityDecisionId', v_decision_id,
+    'visitorDecision', CASE WHEN v_visitor THEN v_decision END,
     'route', p_request->'route', 'partitions', v_partitions, 'streams', v_streams,
     'basisRevision', CASE WHEN v_aggregate THEN to_jsonb(stored_state.revision::text) ELSE NULL END
   )::text, true);

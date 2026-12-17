@@ -215,6 +215,7 @@ function encodeAppend(request: JournalExecuteRequest, append: WorldCommandAppend
   return encodeSchedules({
     commandId: request.command.commandId,
     outcome: append.outcome,
+    visitorDenial: append.visitorDenial,
     events: append.events,
     dispatches: append.dispatches ?? [],
     stableResult: append.stableResult,
@@ -299,7 +300,14 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
         const lockStarted = Date.now();
         const begun = await this.client.query(
           `SELECT clockgrove.begin_command($1::bytea, $2::jsonb, $3::text) AS begun`,
-          [request.commandBytes, encodeRequest(request, { aggregate: true }), beginStage],
+          [
+            request.commandBytes,
+            encodeRequest(request, {
+              aggregate: true,
+              visitor: isVisitorCommand(request.command.type),
+            }),
+            beginStage,
+          ],
         );
         lockWaitMs = Date.now() - lockStarted;
         const opened = record(record(begun.rows[0], "begin row").begun, "begin result");

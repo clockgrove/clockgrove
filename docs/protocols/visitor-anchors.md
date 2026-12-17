@@ -8,8 +8,30 @@ a partition migration or a change to the kernel revision.
 
 After receipt lookup the journal checks the live membership and persona under lock, then reads
 the most recent `VisitorTransition` for that principal, membership and persona in the partition.
+An open continuation blocks visitor actions, including on a paused clock. On a running clock
+the client command probes for pending boundaries before stamping the transition and receipt
+at earned time. This control event leaves the physical state and its replay hash unchanged.
+The journal finalizes the authority decision after evaluating entry under the anchor lock.
+A policy refusal records a denial with reason code `entry-denied` and retains the authored
+explanation on the receipt. A missing exit is an action error under an allow decision.
 Each accepted change records the kernel's join or move fact with the command's attribution
 and authority decision. Resuming commits an eventless receipt. An unknown exit or a policy
 denial records a rejected receipt with a reason and leaves the anchor untouched.
 `replayVisitorAnchor` folds that same scoped history through an inclusive partition sequence.
 It checks payload hashes and continuity without consulting today's exit map.
+
+## Native requests
+
+Use [world commands](runtime-world-commands.md) for join and move. Keep the live partition's
+space and epochs in the envelope even after moving. The owner attributes the command to
+the authenticated membership's persona. Successful receipts include `value.visitorSpaceId`.
+A denied receipt includes `value.reason`. A refused exit includes `value.refusal.reason`.
+
+Send `POST /v1/runtime/visitors/look` with the same bearer credential and the observation
+request `{version: 1, tenantId, worldId, timelineId, spaceId}`. Like movement this requires
+an active person with `runtime:world-command` and `public_scene`. The response is JSON.
+On success (200) it contains `ok: true`, `spaceId`, `name`, `description`, `exits` with
+`name`, `to` and `destination`, and local `entities` with `id`, `name` and `description`.
+The anchor is read through the sequence covered by the loaded partition state.
+A missing or inaccessible location (409) returns `ok: false`, `code` and `reason`.
+An authorization refusal (403) returns `error` and `reason`.

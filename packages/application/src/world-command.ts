@@ -200,6 +200,7 @@ export interface StoredLearnedCognition {
 export interface WorldCommandAppend {
   readonly clockPolicy?: TimelineClockPolicy;
   readonly outcome: "committed" | "rejected";
+  readonly visitorDenial?: "entry-denied";
   readonly events: readonly JournalEventDraft[];
   /** Outbox intent written with the events; absent means none. A rejected outcome carries none. */
   readonly dispatches?: readonly JournalDispatchIntent[];
@@ -605,8 +606,7 @@ async function runWorldCommand(
   const behavior =
     authorityDecision.outcome === "allow" &&
     request.clockCommand === undefined &&
-    ruleControl === undefined &&
-    visit === undefined
+    ruleControl === undefined
       ? await ports.behavior.behaviorFor({
           tenantId: command.target.tenantId,
           worldId: command.target.worldId,
@@ -619,7 +619,7 @@ async function runWorldCommand(
     timelineId: command.target.timelineId,
   };
   const perception =
-    behavior !== undefined && ports.perception !== undefined
+    visit === undefined && behavior !== undefined && ports.perception !== undefined
       ? await ports.perception.policyFor(worldScope)
       : undefined;
   const beliefs =
@@ -680,30 +680,12 @@ async function runWorldCommand(
         throw new TrustedCommandIdRefusedError(command.commandId);
       if (request.previewStep && (!locked.physicalBranch || locked.clockPolicy?.running !== false))
         throw new BranchRefusedError("branch_clock_running");
+      const anchor = locked.visitorAnchor;
       if (visit) {
-        if (locked.physicalBranch || locked.visitorAnchor === undefined || !ports.visitors)
+        if (locked.physicalBranch || anchor === undefined || !ports.visitors)
           throw new TypeError("visitor action requires a live authorized anchor");
         if (locked.packContentHash !== ports.visitors.contentHash)
           throw new WorldBehaviorMismatchError(locked.packContentHash, ports.visitors.contentHash);
-        const result = visit(locked.visitorAnchor);
-        if (!result.ok)
-          return {
-            outcome: "rejected",
-            events: [],
-            projectionDelta: null,
-            stableResult: {
-              status: "refused",
-              refusal: { code: result.code, path: "payload", reason: result.reason },
-            },
-          };
-        return appendControl(
-          journalRequest,
-          locked,
-          VISITOR_TRANSITION,
-          result.transition,
-          undefined,
-          result.spaceId,
-        );
       }
       if (request.clockCommand !== undefined) {
         if (request.trustedWallTime === undefined)
@@ -738,6 +720,7 @@ async function runWorldCommand(
         request.previewPrefix,
         request.previewStartRevision,
         request.previewRoots,
+        visit && anchor !== undefined ? () => visit(anchor) : undefined,
       );
       if (request.previewStep && append.continuation) {
         return {
@@ -841,6 +824,7 @@ function appendControl(
   payload: object | null,
   clockPolicy?: TimelineClockPolicy,
   visitorSpaceId?: SpaceId,
+  simulationTime = locked.document.state.simulationTime,
 ): WorldCommandAppend {
   const route = request.route;
   if (route === undefined) throw new TypeError("control command route required");
@@ -853,7 +837,7 @@ function appendControl(
             eventId: decodeOpaqueId(`${request.command.commandId}:event:0`, "EventId"),
             type,
             ...route,
-            simulationTime: locked.document.state.simulationTime,
+            simulationTime,
             correlationId: request.command.context.correlationId,
             attribution: {
               ...request.command.attribution,
@@ -884,7 +868,7 @@ function appendControl(
     stableResult: {
       status: "committed",
       revision: state.revision.toString(),
-      simulationTime: state.simulationTime.toString(),
+      simulationTime: simulationTime.toString(),
       complete: locked.continuation === undefined,
       eventCount: events.length,
       ...(visitorSpaceId === undefined ? {} : { visitorSpaceId }),
@@ -929,6 +913,7 @@ function runKernel(
   previewPrefix: readonly unknown[] = [],
   previewStartRevision?: string,
   previewRoots?: readonly CommandId[],
+  visit?: () => ReturnType<ReturnType<typeof visitorAction>>,
 ): WorldCommandAppend {
   if (locked.packContentHash !== behavior.contentHash) {
     throw new WorldBehaviorMismatchError(locked.packContentHash, behavior.contentHash);
@@ -942,7 +927,7 @@ function runKernel(
   // A chunk resumes the origin call: the kernel binds the continuation to that call's command,
   // attribution, ID seed and kept random state, so the chunk passes exactly those.
   const open = locked.continuation;
-  if (open !== undefined && open.commandId !== command.commandId) {
+  if (open !== undefined && (visit || open.commandId !== command.commandId)) {
     throw new WorldContinuationPendingError(command.commandId, open.commandId);
   }
   if (open === undefined && isContinuationCommand(command)) {
@@ -1033,6 +1018,29 @@ function runKernel(
       throw new WorldTimeWorkPendingError(runAt);
     state = createWorldState({ ...state, simulationTime: runAt as SimTimeMs });
     moved = true;
+  }
+  if (visit) {
+    const result = visit();
+    if (!result.ok)
+      return {
+        outcome: "rejected",
+        ...(result.code === "entry-denied" ? { visitorDenial: result.code } : {}),
+        events: [],
+        projectionDelta: null,
+        stableResult: {
+          status: "refused",
+          refusal: { code: result.code, path: "payload", reason: result.reason },
+        },
+      };
+    return appendControl(
+      request,
+      locked,
+      VISITOR_TRANSITION,
+      result.transition,
+      undefined,
+      result.spaceId,
+      state.simulationTime,
+    );
   }
   const input = inputOf(kernelCommand, state);
   // The lazy time probe above never commits its drafts. Only the real command retains inputs.

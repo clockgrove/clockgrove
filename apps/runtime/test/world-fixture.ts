@@ -773,7 +773,7 @@ export { northStarMinimumChoices } from "../local/showcase.js";
 
 /** The directory under `worlds/` that pack `name` reads: a variant's base, otherwise the name itself. */
 export function packDirectory(name: string): string {
-  return PACK_VARIANTS[name]?.base ?? name;
+  return name === "fixture+visitors" ? "fixture" : (PACK_VARIANTS[name]?.base ?? name);
 }
 
 async function variantSource(variant: PackVariant): Promise<PackSource> {
@@ -899,11 +899,15 @@ async function variantSource(variant: PackVariant): Promise<PackSource> {
 export async function testWorld(name = "fixture") {
   const variant = PACK_VARIANTS[name];
   const world = await packWorld(
-    name === "lamp-hall"
-      ? await lampSource()
-      : variant !== undefined
-        ? await variantSource(variant)
-        : (sdkSource(await readPackDirectory(resolve(REPO_ROOT, "worlds", name))) as PackSource),
+    name === "fixture+visitors"
+      ? await (
+          await import("../../../packages/simulator/test/fixtures/visitor-world.js")
+        ).buildVisitorWorldSource()
+      : name === "lamp-hall"
+        ? await lampSource()
+        : variant !== undefined
+          ? await variantSource(variant)
+          : (sdkSource(await readPackDirectory(resolve(REPO_ROOT, "worlds", name))) as PackSource),
   );
   if (world.behavior === null) throw new Error(`worlds/${name} has no behavior policy`);
   return { ...world, behavior: world.behavior };
