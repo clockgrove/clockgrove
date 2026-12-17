@@ -34,6 +34,7 @@ import {
   decodeWorldContinuation,
   encodeCanonicalNode,
   encodePartitionCognition,
+  isVisitorCommand,
   JournalRevisionConflictError,
   JournalRouteNotFoundError,
   JournalTimeoutError,
@@ -48,6 +49,7 @@ import {
   decodeBeliefRevised,
   decodeEpisodeRecorded,
   isAuthoringCommandType,
+  type SpaceId,
 } from "@clockgrove/contracts";
 import { PostgreSqlChangesetApplications } from "./postgres-changeset-applications.js";
 import { COGNITIVE_OVERLAY_CTE } from "./postgres-cognitive-overlay.js";
@@ -67,6 +69,7 @@ import {
   installAuthorization,
   withClientTransaction,
 } from "./postgres-transaction.js";
+import { lockedVisitorAnchor } from "./postgres-visitors.js";
 import { writeWorldGraphInTransaction } from "./postgres-world-graph.js";
 import { sha256Hex } from "./r2-bucket.js";
 
@@ -410,6 +413,19 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           timelineId: request.command.target.timelineId,
           partitionId: route.partitionId,
         };
+        let visitorAnchor: SpaceId | null | undefined;
+        if (isVisitorCommand(request.command.type)) {
+          const { worldMembershipId, personaId } = request.command.attribution;
+          if (!worldMembershipId || !personaId || physicalBranch)
+            throw new AuthorizationRefusedError("You do not have permission to visit this world.");
+          visitorAnchor = await lockedVisitorAnchor(this.client, {
+            ...key,
+            worldId: request.command.target.worldId,
+            spaceId: route.spaceId,
+            worldMembershipId,
+            personaId,
+          });
+        }
         const schedules = await readPendingSchedules(this.client, key);
         const continuation = await readContinuation(this.client, key);
         const clockPolicy = await readTimelineClockPolicy(this.client, key);
@@ -603,6 +619,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           const stepStarted = Date.now();
           const stepped = step({
             ...locked,
+            ...(visitorAnchor !== undefined ? { visitorAnchor } : {}),
             ...(physicalBranch ? { physicalBranch: true } : {}),
             ...(changesetId !== undefined
               ? { branchAuthoringAuthorized: true, branchPriorRule }

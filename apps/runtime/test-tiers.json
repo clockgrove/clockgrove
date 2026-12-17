@@ -1035,6 +1035,11 @@
     "claim": "Every ended model step becomes one usage event a developer can query by player and window",
     "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
   },
+  "test/visitor-journal.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 2,
+    "claim": "Journal authorized lighthouse visitor transitions and reconstruct an anchor by persona and partition sequence"
+  },
   "test/viewed-space.journey.postgres.test.ts": {
     "tier": 1,
     "seconds": 1.3,

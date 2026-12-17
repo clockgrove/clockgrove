@@ -64,6 +64,7 @@ import {
   CLOCK_POLICY_CHANGED,
   JOURNAL_EVENT_REGISTRY,
   RULE_CONTROL_CHANGED,
+  VISITOR_TRANSITION,
 } from "./event-registry.js";
 import type {
   JournalAuthorityDecision,
@@ -97,6 +98,7 @@ import {
   isClockCommand,
   transitionTimelineClockPolicy,
 } from "./timeline-clock.js";
+import { type InstalledVisitorPolicy, isVisitorCommand, visitorAction } from "./visitor-command.js";
 import type { EncodedWorldContinuation, WorldContinuationRecord } from "./world-continuation.js";
 import { continuationCommandId, encodeWorldContinuation } from "./world-continuation.js";
 import {
@@ -137,6 +139,7 @@ export const TRUSTED_COMMAND_ISSUED_AT = "1970-01-01T00:00:00.000Z";
 
 /** The partition state `begin` locked for this command, decoded and verified. */
 export interface LockedPartitionState {
+  readonly visitorAnchor?: SpaceId | null;
   /** A preview branch keeps cognition in timeline-local rows rather than the physical document. */
   readonly physicalBranch?: true;
   /** The journal verified the registered authoring operation in this transaction. */
@@ -334,6 +337,7 @@ export interface WorldPerceptionSource {
 }
 
 export interface WorldCommandPorts {
+  readonly visitors?: InstalledVisitorPolicy;
   readonly branchAuthoringDefinitions?: WorldKernelInput["branchAuthoringDefinitions"];
   readonly journal: WorldCommandJournal;
   readonly behavior: WorldBehaviorSource;
@@ -411,11 +415,12 @@ export type WorldCommandValue =
       complete: boolean;
       eventCount: number;
       stateHash: string;
+      visitorSpaceId?: SpaceId;
       clockPolicy?: TimelineClockPolicy;
     }>
   | Readonly<{
       status: "refused";
-      refusal: Readonly<{ code: string; path: string; check?: string }>;
+      refusal: Readonly<{ code: string; path: string; check?: string; reason?: string }>;
     }>
   | Readonly<{ status: "denied"; reasonCode: string }>;
 
@@ -592,11 +597,16 @@ async function runWorldCommand(
   changesetId?: string,
 ): Promise<WorldCommandResult> {
   const { authorization, command, commandBytes, route, authorityDecision } = request;
+  const visit =
+    authorityDecision.outcome === "allow" && isVisitorCommand(command.type)
+      ? visitorAction(request, ports.visitors)
+      : undefined;
   const kernel = ports.kernel ?? executeWorldKernel;
   const behavior =
     authorityDecision.outcome === "allow" &&
     request.clockCommand === undefined &&
-    ruleControl === undefined
+    ruleControl === undefined &&
+    visit === undefined
       ? await ports.behavior.behaviorFor({
           tenantId: command.target.tenantId,
           worldId: command.target.worldId,
@@ -670,6 +680,31 @@ async function runWorldCommand(
         throw new TrustedCommandIdRefusedError(command.commandId);
       if (request.previewStep && (!locked.physicalBranch || locked.clockPolicy?.running !== false))
         throw new BranchRefusedError("branch_clock_running");
+      if (visit) {
+        if (locked.physicalBranch || locked.visitorAnchor === undefined || !ports.visitors)
+          throw new TypeError("visitor action requires a live authorized anchor");
+        if (locked.packContentHash !== ports.visitors.contentHash)
+          throw new WorldBehaviorMismatchError(locked.packContentHash, ports.visitors.contentHash);
+        const result = visit(locked.visitorAnchor);
+        if (!result.ok)
+          return {
+            outcome: "rejected",
+            events: [],
+            projectionDelta: null,
+            stableResult: {
+              status: "refused",
+              refusal: { code: result.code, path: "payload", reason: result.reason },
+            },
+          };
+        return appendControl(
+          journalRequest,
+          locked,
+          VISITOR_TRANSITION,
+          result.transition,
+          undefined,
+          result.spaceId,
+        );
+      }
       if (request.clockCommand !== undefined) {
         if (request.trustedWallTime === undefined)
           throw new TypeError("trusted clock wall time required");
@@ -802,36 +837,43 @@ function runClock(
 function appendControl(
   request: JournalExecuteRequest,
   locked: LockedPartitionState,
-  type: typeof CLOCK_POLICY_CHANGED | typeof RULE_CONTROL_CHANGED,
-  payload: object,
+  type: typeof CLOCK_POLICY_CHANGED | typeof RULE_CONTROL_CHANGED | typeof VISITOR_TRANSITION,
+  payload: object | null,
   clockPolicy?: TimelineClockPolicy,
+  visitorSpaceId?: SpaceId,
 ): WorldCommandAppend {
   const route = request.route;
   if (route === undefined) throw new TypeError("control command route required");
-  const event: JournalEventDraft = {
-    schemaVersion: 2,
-    eventId: decodeOpaqueId(`${request.command.commandId}:event:0`, "EventId"),
-    type,
-    ...route,
-    simulationTime: locked.document.state.simulationTime,
-    correlationId: request.command.context.correlationId,
-    attribution: {
-      ...request.command.attribution,
-      authorityDecisionId: request.authorityDecision.authorityDecisionId,
-    },
-    ...(request.command.attribution.principalId === undefined
-      ? {}
-      : { principalId: request.command.attribution.principalId }),
-    policyVersions: clockPolicy === undefined ? {} : { clock: clockPolicy.version.toString() },
-    privacyClass: KERNEL_EVENT_PRIVACY_CLASS,
-    payloadHash: computePayloadHash(payload),
-    payload,
-  };
-  verifyJournalRequest({ ...request, events: [event] }, JOURNAL_EVENT_REGISTRY);
+  const events: JournalEventDraft[] =
+    payload === null
+      ? []
+      : [
+          {
+            schemaVersion: 2,
+            eventId: decodeOpaqueId(`${request.command.commandId}:event:0`, "EventId"),
+            type,
+            ...route,
+            simulationTime: locked.document.state.simulationTime,
+            correlationId: request.command.context.correlationId,
+            attribution: {
+              ...request.command.attribution,
+              authorityDecisionId: request.authorityDecision.authorityDecisionId,
+            },
+            ...(request.command.attribution.principalId === undefined
+              ? {}
+              : { principalId: request.command.attribution.principalId }),
+            policyVersions:
+              clockPolicy === undefined ? {} : { clock: clockPolicy.version.toString() },
+            privacyClass: KERNEL_EVENT_PRIVACY_CLASS,
+            payloadHash: computePayloadHash(payload),
+            payload,
+          },
+        ];
+  verifyJournalRequest({ ...request, events }, JOURNAL_EVENT_REGISTRY);
   const state = encodePartitionState(locked.document);
   return {
     outcome: "committed",
-    events: [event],
+    events,
     ...(clockPolicy === undefined ? {} : { clockPolicy }),
     state,
     schedules: { done: [], put: [] },
@@ -844,7 +886,8 @@ function appendControl(
       revision: state.revision.toString(),
       simulationTime: state.simulationTime.toString(),
       complete: locked.continuation === undefined,
-      eventCount: 1,
+      eventCount: events.length,
+      ...(visitorSpaceId === undefined ? {} : { visitorSpaceId }),
       stateHash: state.stateHash,
       ...(clockPolicy === undefined ? {} : { clockPolicy: encodeCanonicalNode(clockPolicy) }),
     },
