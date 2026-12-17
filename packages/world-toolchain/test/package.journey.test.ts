@@ -1,8 +1,18 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
+import { writeLighthouseGame } from "../../simulator/test/fixtures/winnability.js";
 
 it("packed toolchain builds the real fixture and standalone web target outside the workspace", async () => {
   const scratch = await mkdtemp(path.join(process.env.TMPDIR ?? tmpdir(), "toolchain-consumer-"));
@@ -32,7 +42,8 @@ it("packed toolchain builds the real fixture and standalone web target outside t
     ]);
     const installed = path.join(scratch, "node_modules/@clockgrove/world-toolchain");
     const manifest = JSON.parse(await readFile(path.join(installed, "package.json"), "utf8"));
-    expect(manifest.version).toBe("0.1.0");
+    expect(manifest.version).toBe("0.2.0");
+    expect(manifest.clockgroveProtocolVersion).toBe(1);
     expect(manifest.private).toBeUndefined();
     expect(manifest.dependencies).toBeUndefined();
     const notices = await readFile(path.join(installed, "THIRD_PARTY_NOTICES.txt"), "utf8");
@@ -40,9 +51,19 @@ it("packed toolchain builds the real fixture and standalone web target outside t
     expect(notices).toContain("Copyright (c) 2018, Oleg Mazko");
     expect(notices).toContain("PostgreSQL Global Development Group");
     expect(manifest.clockgroveRevision).toMatch(/^[a-f0-9]{40}$/u);
+    const executable = path.join(scratch, "node_modules/.bin/clockgrove");
     const cli = (args: string[]) =>
-      JSON.parse(run(process.execPath, [path.join(installed, "bin/clockgrove.mjs"), ...args]));
-    const brief = path.join(root, "worlds/fixture/world-brief.yaml");
+      JSON.parse(
+        run(process.execPath, [
+          "--permission",
+          `--allow-fs-read=${scratch}`,
+          `--allow-fs-write=${scratch}`,
+          executable,
+          ...args,
+        ]),
+      );
+    const brief = path.join(scratch, "world-brief.yaml");
+    await copyFile(path.join(root, "worlds/fixture/world-brief.yaml"), brief);
     expect(cli(["brief", "check", "--brief", brief]).result.brief.name).toBe(
       "Fixture lighthouse hall",
     );
@@ -50,6 +71,18 @@ it("packed toolchain builds the real fixture and standalone web target outside t
     expect(cli(["pack", "from-brief", "--brief", brief, "--out", pack]).status).toBe("ok");
     const artifact = path.join(scratch, "artifact.json");
     expect(cli(["pack", "build", "--pack", pack, "--out", artifact]).status).toBe("ok");
+    const game = path.join(scratch, "game");
+    await writeLighthouseGame(game, { win: { kind: "moved", spaceId: "beacon.tower" } }, "forward");
+    expect(cli(["pack", "winnability", "--pack", game])).toMatchObject({
+      command: "pack winnability",
+      status: "ok",
+      result: {
+        walkthrough: [
+          { kind: "move", exit: "north" },
+          { kind: "move", exit: "up" },
+        ],
+      },
+    });
     const combined = path.join(scratch, "combined.json");
     expect(
       cli(["world", "check", "--brief", brief, "--pack", pack, "--out", combined]),

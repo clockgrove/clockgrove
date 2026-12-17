@@ -419,7 +419,14 @@ try {
   delete source.scripts;
   delete source.dependencies["@octokit/rest"];
   delete source.dependencies["playwright-core"];
-  source.dependencies["@clockgrove/world-toolchain"] = "0.1.0";
+  const bundledToolchain = JSON.parse(
+    await readFile(
+      path.join(stage, "node_modules/@clockgrove/world-toolchain/package.json"),
+      "utf8",
+    ),
+  );
+  source.dependencies["@clockgrove/world-toolchain"] = bundledToolchain.version;
+  source.clockgroveProtocolVersion = bundledToolchain.clockgroveProtocolVersion;
   source.bundledDependencies = Object.keys(source.dependencies);
   source.bin = {
     "create-clockgrove-world": "bin/cli.mjs",

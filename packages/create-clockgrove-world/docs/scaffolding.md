@@ -1,5 +1,9 @@
 # Scaffolding
 
+The 0.2.0 scaffolder pins the version of the [toolchain](../../world-toolchain/docs/distribution.md)
+it bundles, 0.2.0. Both staged manifests declare `clockgroveProtocolVersion` 1 for the engine's
+scene protocol.
+
 The CLI validates the brief through the bundled Clockgrove toolchain before creating a destination.
 It rejects nonempty destinations and missing Git LFS without generated files. Git initializes `main`
 and installs repository-local LFS hooks before any authored file is written. Assetgrove init writes
