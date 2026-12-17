@@ -1,6 +1,8 @@
+import { decodeAttributionEnvelope } from "@clockgrove/contracts";
 import { replayWorldEvents, type WorldEvent } from "@clockgrove/domain";
 import { expect, it } from "vitest";
 import { composeComponentFixture } from "./component-fixtures/index.js";
+import { containmentInput } from "./containment.scenario.js";
 import {
   DEFAULT_UTILITY,
   food,
@@ -63,17 +65,83 @@ const rainy = (located: boolean) =>
     }),
   );
 
-it("integrates occupants under old protection when a shelter leaves and locates them when it returns, with live/aggregate/replay parity", async () => {
-  const world = await rainy(true);
-  const lazy = applyCommand(
-    world,
-    commandInput(world, "world.advance", "lazy", {
-      targetTime: 1500n,
+const lazyAdvance = (w: EnvironmentWorld, targetTime: bigint, id: string) =>
+  applyCommand(
+    w,
+    commandInput(w, "world.advance", id, {
+      targetTime,
       maxInputs: 1024,
       maxEvents: 4096,
       lazy: true,
     }),
-  ).world;
+  );
+
+it("settles the mover and a returning shelter under the cover effective at each instant", async () => {
+  const base = await rainy(true);
+  const physics = {
+    movable: true,
+    mass: 320,
+    material: "wood",
+    shape: "box",
+    breakable: false,
+  } as const;
+  const world = {
+    ...base,
+    state: {
+      ...base.state,
+      entities: base.state.entities.map((entity) => ({ ...entity, physics })),
+    },
+  };
+  const settle = (w: EnvironmentWorld, objectId: string, x: string, id: string) => {
+    const entity = w.state.entities.find((e) => e.objectId === objectId)!;
+    const input = advanceInput(w, id, w.state.simulationTime);
+    const attribution = decodeAttributionEnvelope({
+      ...input.attribution,
+      principalId: input.attribution.effectiveActorId,
+    });
+    const { authorityDecisionId: _decision, ...intent } = attribution;
+    const command = containmentInput(
+      { ...input, authorizedSpaceId: entity.spaceId, attribution },
+      "object.move_within_space",
+      { schemaVersion: 1, objectId, pose: { ...entity.pose, coordinates: [x, "0"] } },
+      id,
+    );
+    if (command.input.kind !== "command") throw new Error("command required");
+    return applyCommand(w, {
+      ...command,
+      input: { ...command.input, command: { ...command.input.command, attribution: intent } },
+    } as never);
+  };
+  const same = settle(world, actor, "0", "same");
+  expect(same.events.map((event) => event.type)).toEqual(["object.settled"]);
+  const sheltered = lazyAdvance(same.world, 1500n, "sheltered");
+  const left = settle(sheltered.world, actor, "500", "leave");
+  const wet = (w: EnvironmentWorld) =>
+    w.state.entities.find((e) => e.objectId === actor)!.needs!.wetness;
+  expect(changes(left.events)).toEqual([[1500n, actor, null]]);
+  expect(wet(left.world)).toBe(850);
+  const outside = lazyAdvance(left.world, 2500n, "outside");
+  const covered = settle(outside.world, "den", "500", "cover");
+  expect(covered.events.map((event) => event.type)).toEqual([
+    "needs.changed",
+    "wellbeing.integrated",
+    "object.settled",
+    "location.changed",
+  ]);
+  expect(changes(covered.events)).toEqual([[2500n, actor, "den"]]);
+  expect(wet(covered.world)).toBe(1000);
+  expect(wet(runChain(covered.world, "after", 3500n).world)).toBe(900);
+  expect(
+    replayWorldEvents(
+      world.state,
+      [same, sheltered, left, outside, covered].flatMap((run) => run.events),
+    ),
+  ).toEqual(covered.world.state);
+});
+
+it("integrates occupants under old protection when a shelter leaves and locates them when it returns, with live/aggregate/replay parity", async () => {
+  const world = await rainy(true);
+  const lazy = lazyAdvance(world, 1500n, "lazy").world;
   const eager = runLiveSteps(world, "eager", 1500n, [700, 300]).world;
   const runs = [lazy, eager].map((settled) => move(settled, "den", 500n, "leave"));
   for (const run of runs) {
@@ -113,15 +181,7 @@ it("creates a shelter at an occupant's pose after integrating its previous expos
     ...base,
     state: { ...base.state, entities: base.state.entities.filter((entity) => entity !== den) },
   };
-  const settled = applyCommand(
-    world,
-    commandInput(world, "world.advance", "lazy-create", {
-      targetTime: 1500n,
-      maxInputs: 1024,
-      maxEvents: 4096,
-      lazy: true,
-    }),
-  ).world;
+  const settled = lazyAdvance(world, 1500n, "lazy-create").world;
   const created = execute(
     settled,
     "object.create",

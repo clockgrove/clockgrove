@@ -3,6 +3,8 @@ import { DomainValidationError } from "../actor-process.js";
 import { type ContainmentPayload, settlementSchema } from "../commands/containment-commands.js";
 import { fixedPoint, type SemanticPose } from "../spatial.js";
 import type { WorldEntity, WorldState } from "../world.js";
+import { portalSides } from "./portal.js";
+import { sameCoordinates } from "./reduce.js";
 import { regionContains } from "./region.js";
 
 type Settlement = Omit<ContainmentPayload<"object.move_within_space">, "schemaVersion">;
@@ -46,7 +48,22 @@ export function planSettlement(
   );
   if (regions?.length && !regions.some((region) => regionContains(region, coordinates)))
     return { ok: false, path: "payload.pose" };
-  const { movement: _movement, locationId: _location, ...object } = entity;
+  if (sameCoordinates(entity.pose.coordinates, coordinates)) return { ok: true, entity };
+  for (const graph of state.anchorGraphs ?? []) {
+    if (
+      graph.frameId !== pose.frameId ||
+      graph.frameVersion !== pose.frameVersion ||
+      graph.anchors[0]?.coordinates.length !== coordinates.length
+    )
+      continue;
+    const sides = portalSides(state, graph);
+    if (!sides) continue;
+    const from = sides.side(sides.attach(entity.pose.coordinates).anchorId);
+    const to = sides.side(sides.attach(coordinates).anchorId);
+    if (from !== to && (sides.guarded.has(from) || sides.guarded.has(to)))
+      return { ok: false, path: "payload.pose" };
+  }
+  const { movement: _movement, ...object } = entity;
   return { ok: true, entity: { ...object, pose: { ...entity.pose, coordinates } } };
 }
 

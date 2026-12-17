@@ -6251,14 +6251,14 @@ function shelterOccupancyChanges(
   after: WorldState,
   shelterId: string,
   followsWalkers: boolean,
-  created = false,
+  placed = false,
 ) {
   const shelter = after.entities.find((entity) => entity.objectId === shelterId);
   // A walker the world time follows (a needs actor under a utility policy) is placed by the
   // cover rule at this millisecond, so a cover created over it locates it; any walker in a
   // retired shelter leaves it (`walkLocationAt`).
   const followed = (entity: WorldEntity): boolean => followsWalkers && entity.needs !== undefined;
-  return (created ? after.entities : state.entities)
+  return (placed ? after.entities : state.entities)
     .filter(
       (entity) =>
         active(entity) &&
@@ -6360,13 +6360,13 @@ function runContainmentCommand(
   const { state, input } = context;
   const find = (id: string) => state.entities.find((entity) => entity.objectId === id)!;
   const emit = physicalEmitter(context);
-  const reconcile = (after: WorldState, shelterId: string, created = false): void => {
+  const reconcile = (after: WorldState, shelterId: string, placed = false): void => {
     const changes = shelterOccupancyChanges(
       state,
       after,
       shelterId,
       input.pack.pack.policy.utility !== undefined,
-      created,
+      placed,
     );
     const continuous = worldContinuousAt(state, input.pack.pack.policy, state.simulationTime);
     for (const { occupant, locationId } of changes) {
@@ -6375,9 +6375,32 @@ function runContainmentCommand(
     }
   };
   switch (type) {
-    case "object.move_within_space":
-      emit({ type: "object.settled", payload: withoutVersion(payload) });
+    case "object.move_within_space": {
+      const move = payload as ContainmentPayload<"object.move_within_space">;
+      const plan = planSettlement(state, move, input.attribution);
+      if (!plan.ok) throw new RangeError("settlement was not validated");
+      const after = {
+        ...state,
+        entities: state.entities.map((entity) =>
+          entity.objectId === move.objectId ? plan.entity : entity,
+        ),
+      };
+      const changes = shelterOccupancyChanges(
+        state,
+        after,
+        move.objectId,
+        plan.entity.shelter !== undefined && input.pack.pack.policy.utility !== undefined,
+        true,
+      );
+      if (changes.length) {
+        const continuous = worldContinuousAt(state, input.pack.pack.policy, state.simulationTime);
+        for (const { occupant } of changes) settleOccupant(state, continuous, emit, occupant);
+      }
+      emit({ type: "object.settled", payload: withoutVersion(move) });
+      for (const { occupant, locationId } of changes)
+        emitOccupantLocation(context, emit, occupant.objectId, locationId);
       break;
+    }
     case "object.create": {
       const value = (payload as ContainmentPayload<"object.create">).object;
       const { spatial, ...rest } = value;
@@ -6497,7 +6520,6 @@ function runContainmentCommand(
     }
   }
   const final = context.workingState();
-  // Retirement and settlement both end the previous route’s dwell lineage.
   let schedules = createScheduleQueue(input.schedules);
   const mutations =
     type === "object.retire" || type === "object.move_within_space"
@@ -7304,7 +7326,13 @@ function registerContainmentChecks(
     "boundary.exchange": ["boundary.departed", "resource.boundary-exchanged", "boundary.returned"],
     "surface.interact": ["surface.interacted"],
     "surface.repair": ["surface.repaired"],
-    "object.move_within_space": ["object.settled"],
+    "object.move_within_space": [
+      "object.settled",
+      "needs.changed",
+      "wellbeing.integrated",
+      "growth.integrated",
+      "location.changed",
+    ],
     "purchase.grant": ["resource.purchase-granted"],
     "purchase.refund": ["resource.purchase-refunded"],
     "object.create": [
