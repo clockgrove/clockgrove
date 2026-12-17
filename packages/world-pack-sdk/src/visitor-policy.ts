@@ -2,7 +2,7 @@ import { fail } from "./errors.js";
 import { parseVisitorMobility, type VisitorMobility } from "./mobility-policy.js";
 import { validatePhrase } from "./perception-description.js";
 import { deepFreeze } from "./validation/collections.js";
-import { exact, type Rec, text } from "./validation/shape.js";
+import { exact, nonNegativeInteger, type Rec, text } from "./validation/shape.js";
 
 export const VISITOR_POLICY_TYPE = "clockgrove.visitor-policy";
 
@@ -16,9 +16,29 @@ const uses = ["strike", "open", "pry", "consume"] as const;
 type ObjectUse = (typeof uses)[number];
 
 interface VisitorEntity extends Description {
+  readonly light?: boolean;
+  readonly discoverBy?: "listen" | "touch";
+  readonly group?: string;
   readonly toolUses?: readonly ObjectUse[];
   readonly targetUses?: readonly ObjectUse[];
   readonly visitorUses?: readonly ObjectUse[];
+}
+
+interface VisitorExit {
+  readonly name: string;
+  readonly to: string;
+  readonly lit?: boolean;
+  readonly reverse?: string;
+}
+
+interface StandingSound {
+  readonly id: string;
+  readonly spaceId: string;
+  readonly radius: number;
+  readonly silentWhenBurningIn: readonly string[];
+  readonly description: string;
+  readonly stopped: string;
+  readonly returned: string;
 }
 
 export interface VisitorPolicy {
@@ -26,9 +46,12 @@ export interface VisitorPolicy {
   readonly schemaVersion: 1;
   readonly entrySpaceId: string;
   readonly spaces: readonly (Description & {
-    readonly exits: readonly { readonly name: string; readonly to: string }[];
+    readonly exits: readonly VisitorExit[];
+    readonly dark?: boolean;
+    readonly lights?: readonly string[];
     readonly denyEntry?: string;
   })[];
+  readonly standingSounds?: readonly StandingSound[];
   readonly mobility?: VisitorMobility;
   readonly entities: readonly VisitorEntity[];
   readonly eventPhrasing?: readonly { readonly type: string; readonly text: string }[];
@@ -67,12 +90,85 @@ function description(record: Rec, path: string, ids: Set<string>): Description {
   };
 }
 
+function flag(value: unknown, path: string) {
+  if (typeof value !== "boolean") fail("INVALID_POLICY", path, "expected a boolean");
+  return value;
+}
+
+function discovery(value: unknown, path: string): "listen" | "touch" {
+  if (value !== "listen" && value !== "touch")
+    fail("INVALID_POLICY", path, "expected listen or touch");
+  return value;
+}
+
+function roomList(value: unknown, path: string, rooms: ReadonlySet<string>) {
+  const seen = new Set<string>();
+  return list(value, path).map((item, i) => {
+    const at = `${path}[${i}]`;
+    const id = unique(item, at, seen);
+    if (!rooms.has(id)) fail("INVALID_POLICY", at, "expected an eligible visitor space");
+    return id;
+  });
+}
+
+function sounds(value: unknown, path: string, rooms: ReadonlySet<string>): StandingSound[] {
+  const ids = new Set<string>();
+  return list(value, path).map((item, i) => {
+    const at = `${path}[${i}]`;
+    const sound = exact(
+      item,
+      ["id", "spaceId", "radius", "silentWhenBurningIn", "description", "stopped", "returned"],
+      [],
+      at,
+      "INVALID_POLICY",
+    );
+    const spaceId = text(sound.spaceId, `${at}.spaceId`, "INVALID_POLICY");
+    if (!rooms.has(spaceId))
+      fail("INVALID_POLICY", `${at}.spaceId`, "expected a listed visitor space");
+    return {
+      id: unique(sound.id, `${at}.id`, ids),
+      spaceId,
+      radius: nonNegativeInteger(sound.radius, `${at}.radius`, "INVALID_POLICY"),
+      silentWhenBurningIn: roomList(sound.silentWhenBurningIn, `${at}.silentWhenBurningIn`, rooms),
+      description: text(sound.description, `${at}.description`, "INVALID_POLICY"),
+      stopped: text(sound.stopped, `${at}.stopped`, "INVALID_POLICY"),
+      returned: text(sound.returned, `${at}.returned`, "INVALID_POLICY"),
+    };
+  });
+}
+
+function checkPassages(spaces: VisitorPolicy["spaces"], path: string) {
+  const routes = new Map(
+    spaces.map((room) => [room.id, new Map(room.exits.map((exit) => [exit.name, exit]))]),
+  );
+  const pairs = new Map<VisitorExit, VisitorExit>();
+  spaces.forEach((space, i) => {
+    space.exits.forEach((exit, j) => {
+      const at = `${path}.spaces[${i}].exits[${j}]`;
+      const destination = routes.get(exit.to);
+      if (!destination)
+        fail("INVALID_POLICY", `${at}.to`, "exit must lead to a listed visitor space");
+      if (exit.reverse === undefined) return;
+      const back = destination.get(exit.reverse);
+      if (
+        !back ||
+        back.to !== space.id ||
+        (back.reverse !== undefined && back.reverse !== exit.name) ||
+        (pairs.has(back) && pairs.get(back) !== exit)
+      )
+        fail("INVALID_POLICY", `${at}.reverse`, "expected an unambiguous return exit");
+      pairs.set(exit, back);
+      pairs.set(back, exit);
+    });
+  });
+}
+
 /** Parse installed policy bytes after decodeResource. Pack validation checks manifest references. */
 export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): VisitorPolicy {
   const policy = exact(
     value,
     ["type", "schemaVersion", "entrySpaceId", "spaces", "entities"],
-    ["mobility", "eventPhrasing"],
+    ["mobility", "eventPhrasing", "standingSounds"],
     path,
     "INVALID_POLICY",
   );
@@ -85,42 +181,54 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
   const spaceIds = new Set<string>();
   const spaces = list(policy.spaces, `${path}.spaces`).map((raw, i) => {
     const at = `${path}.spaces[${i}]`;
-    const space = exact(raw, [...fields, "exits"], ["denyEntry"], at, "INVALID_POLICY");
+    const space = exact(
+      raw,
+      [...fields, "exits"],
+      ["denyEntry", "dark", "lights"],
+      at,
+      "INVALID_POLICY",
+    );
     const names = new Set<string>();
+    const exits = list(space.exits, `${at}.exits`).map((item, j) => {
+      const loc = `${at}.exits[${j}]`;
+      const exit = exact(item, ["name", "to"], ["lit", "reverse"], loc, "INVALID_POLICY");
+      return {
+        ...(Object.hasOwn(exit, "lit") ? { lit: flag(exit.lit, `${loc}.lit`) } : {}),
+        ...(Object.hasOwn(exit, "reverse")
+          ? { reverse: text(exit.reverse, `${loc}.reverse`, "INVALID_POLICY") }
+          : {}),
+        name: unique(exit.name, `${loc}.name`, names),
+        to: text(exit.to, `${loc}.to`, "INVALID_POLICY"),
+      };
+    });
     return {
       ...description(space, at, spaceIds),
       ...(Object.hasOwn(space, "denyEntry")
         ? { denyEntry: text(space.denyEntry, `${at}.denyEntry`, "INVALID_POLICY") }
         : {}),
-      exits: list(space.exits, `${at}.exits`).map((item, j) => {
-        const loc = `${at}.exits[${j}]`;
-        const exit = exact(item, ["name", "to"], [], loc, "INVALID_POLICY");
-        return {
-          name: unique(exit.name, `${loc}.name`, names),
-          to: text(exit.to, `${loc}.to`, "INVALID_POLICY"),
-        };
-      }),
+      exits,
+      ...(Object.hasOwn(space, "dark") ? { dark: flag(space.dark, `${at}.dark`) } : {}),
+      ...(Object.hasOwn(space, "lights")
+        ? {
+            lights: roomList(
+              space.lights,
+              `${at}.lights`,
+              new Set(exits.map((exit) => exit.to).filter((id) => id !== space.id)),
+            ),
+          }
+        : {}),
     };
   });
   if (!spaces.some((space) => space.id === entrySpaceId && space.denyEntry === undefined))
     fail("INVALID_POLICY", `${path}.entrySpaceId`, "entry must name an open visitor space");
-  spaces.forEach((space, i) => {
-    space.exits.forEach((exit, j) => {
-      if (!spaceIds.has(exit.to))
-        fail(
-          "INVALID_POLICY",
-          `${path}.spaces[${i}].exits[${j}].to`,
-          "exit must lead to a listed visitor space",
-        );
-    });
-  });
+  checkPassages(spaces, path);
   const entityIds = new Set<string>();
   const entities = list(policy.entities, `${path}.entities`).map((raw, i) => {
     const at = `${path}.entities[${i}]`;
     const entity = exact(
       raw,
       fields,
-      ["toolUses", "targetUses", "visitorUses"],
+      ["toolUses", "targetUses", "visitorUses", "light", "discoverBy", "group"],
       at,
       "INVALID_POLICY",
     );
@@ -129,6 +237,13 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
       : undefined;
     return {
       ...description(entity, at, entityIds),
+      ...(Object.hasOwn(entity, "light") ? { light: flag(entity.light, `${at}.light`) } : {}),
+      ...(Object.hasOwn(entity, "discoverBy")
+        ? { discoverBy: discovery(entity.discoverBy, `${at}.discoverBy`) }
+        : {}),
+      ...(Object.hasOwn(entity, "group")
+        ? { group: text(entity.group, `${at}.group`, "INVALID_POLICY") }
+        : {}),
       ...(Object.hasOwn(entity, "toolUses")
         ? { toolUses: useList(entity.toolUses, `${at}.toolUses`) }
         : {}),
@@ -138,6 +253,15 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
         : {}),
     };
   });
+  if (entities.some((entity) => entity.discoverBy || entity.group)) {
+    entities.forEach((entity, i) => {
+      for (const key of ["id", "name", "group"] as const) {
+        const value = entity[key];
+        if (value?.startsWith("visitor-object-") || value?.startsWith("visitor-group-"))
+          fail("INVALID_POLICY", `${path}.entities[${i}].${key}`, "reserved visitor handle prefix");
+      }
+    });
+  }
   const types = new Set<string>();
   const eventPhrasing = Object.hasOwn(policy, "eventPhrasing")
     ? list(policy.eventPhrasing, `${path}.eventPhrasing`).map((raw, i) => {
@@ -155,6 +279,9 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
     entrySpaceId,
     spaces,
     entities,
+    ...(Object.hasOwn(policy, "standingSounds")
+      ? { standingSounds: sounds(policy.standingSounds, `${path}.standingSounds`, spaceIds) }
+      : {}),
     ...(Object.hasOwn(policy, "mobility")
       ? { mobility: parseVisitorMobility(policy.mobility, `${path}.mobility`, spaceIds, entityIds) }
       : {}),
