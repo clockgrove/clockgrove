@@ -1416,6 +1416,8 @@ CREATE INDEX events_birth_receipt_lookup ON clockgrove.events USING btree (tenan
 
 CREATE INDEX events_causation_idx ON clockgrove.events USING btree (tenant_id, causation_id) WHERE (causation_id IS NOT NULL);
 
+CREATE INDEX events_visitor_idx ON clockgrove.events USING btree (tenant_id, timeline_id, partition_id, principal_id, partition_sequence) WHERE (event_type = 'VisitorTransition'::text);
+
 CREATE INDEX events_clock_policy_idx ON clockgrove.events USING btree (tenant_id, timeline_id, partition_id, partition_sequence) WHERE (event_type = 'ClockPolicyChanged'::text);
 
 CREATE INDEX events_command_idx ON clockgrove.events USING btree (tenant_id, command_id);
@@ -1628,6 +1630,36 @@ GRANT SELECT,INSERT,UPDATE ON TABLE clockgrove.rule_firings TO clockgrove_runtim
 GRANT SELECT,INSERT,UPDATE ON TABLE clockgrove.rule_pass_cursors TO clockgrove_runtime;
 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE clockgrove.streams TO clockgrove_runtime;
+
+-- Only the calling principal's live membership, held through the visitor action.
+CREATE FUNCTION clockgrove.visitor_authorized(t text,w text,tl text,p text,s text,membership text,persona text)
+RETURNS boolean LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  WITH eligible AS MATERIALIZED (
+    SELECT m.privacy_ceiling FROM clockgrove.world_memberships m
+    JOIN clockgrove.timeline_partitions h USING (tenant_id,world_id,timeline_id,space_id)
+    JOIN clockgrove.timelines l USING (tenant_id,world_id,timeline_id)
+    WHERE t=clockgrove.runtime_tenant_id() AND m.tenant_id=t AND m.world_id=w AND m.timeline_id=tl
+      AND h.partition_id=p AND m.space_id=s AND l.kind='live' AND l.state='active'
+      AND m.principal_id=clockgrove.runtime_principal_id() AND m.principal_id NOT LIKE 'system:%'
+      AND m.membership_id=membership AND m.persona_id=persona AND clockgrove.membership_in_force(m)
+      AND NOT ('actor'=ANY(m.roles)) AND 'runtime:world-command'=ANY(m.grants)
+      AND clockgrove.world_is_ready(t,w)
+    FOR SHARE OF m
+  )
+  SELECT EXISTS (
+    SELECT 1 FROM eligible
+    WHERE privacy_ceiling = jsonb_build_object(
+        'version', 1, 'allowedCategories', privacy_ceiling->'allowedCategories')
+      AND CASE WHEN jsonb_typeof(privacy_ceiling->'allowedCategories') = 'array' THEN (
+        SELECT count(*) = count(DISTINCT value) FILTER (WHERE value IN (
+          'public_scene', 'private_cognition', 'conversation', 'credential', 'operator_evidence'))
+        FROM jsonb_array_elements_text(privacy_ceiling->'allowedCategories')
+      ) ELSE false END
+      AND privacy_ceiling->'allowedCategories' ? 'public_scene'
+  )
+$$;
+REVOKE ALL ON FUNCTION clockgrove.visitor_authorized(text,text,text,text,text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.visitor_authorized(text,text,text,text,text,text,text) TO clockgrove_runtime;
 
 -- The author acts from a current live membership. Preview membership grants no lifecycle authority.
 CREATE FUNCTION clockgrove.archive_physical_branch(p_tenant text, p_world text, p_live_timeline text, p_branch text, p_space text, p_membership text)
