@@ -12,6 +12,8 @@ export const WORLD_SEED_COMMAND_APPLIED = "WorldSeedCommandApplied";
 export const WORLD_PROJECTION_VERIFIED = "WorldProjectionVerified";
 export const WORLD_READY = "WorldReady";
 export const CLOCK_POLICY_CHANGED = "ClockPolicyChanged";
+export const VISITOR_HEARING = "VisitorHearing";
+export const VISITOR_SENSE = "VisitorSense";
 export const VISITOR_MOBILITY = "visitor.mobility";
 export const VISITOR_SPEECH = "VisitorSpeech";
 export const VISITOR_TRANSITION = "VisitorTransition";
@@ -47,6 +49,8 @@ export const JOURNAL_EVENT_REGISTRY = createEventTypeRegistry([
     "ModerationShadowRecorded",
     CLOCK_POLICY_CHANGED,
     RULE_CONTROL_CHANGED,
+    VISITOR_HEARING,
+    VISITOR_SENSE,
     VISITOR_MOBILITY,
     VISITOR_SPEECH,
     VISITOR_TRANSITION,

@@ -4,6 +4,7 @@ import {
   decodeVisitorTransition,
   foldVisitorTransition,
   type RuntimeAuthorizationContext,
+  replayVisitorSenses,
   type VisitorHoldings,
   visitorPossession,
   type WorldPartitionScope,
@@ -126,6 +127,7 @@ export async function lockedVisitorAnchor(
   scope: VisitorScope,
   roles: readonly string[],
   payload: unknown,
+  sensory?: { sounds: boolean },
 ) {
   const { values, cut } = await authorize(client, scope, roles);
   const { rows } = await client.query(
@@ -165,6 +167,8 @@ export async function lockedVisitorAnchor(
     visitorAnchor,
     holdings: {
       possessions,
+      ...(sensory ? { senses: (await readSenses(client, scope, cut)).senses } : {}),
+      ...(sensory?.sounds ? { listeners: await listenersAt(client, values, roles) } : {}),
       presentPersonas: presentRecipient ? [presentRecipient.recipientPersonaId] : [],
       ...(presentRecipient ? { presentRecipient } : {}),
     },
@@ -196,17 +200,77 @@ export async function currentVisitorAnchor(
   return (await currentVisitorTransition(client, authorization, scope, through))?.spaceId ?? null;
 }
 
+async function listenersAt(
+  client: PostgreSqlClient,
+  values: ReturnType<typeof historyValues>,
+  roles: readonly string[],
+) {
+  const { rows } = await client.query(
+    `SELECT payload,payload_hash AS "payloadHash",attribution->>'personaId' AS persona FROM (
+        SELECT DISTINCT ON (attribution->>'personaId') event_id,payload,payload_hash,attribution ${lineage}
+        AND event_type='VisitorTransition'
+        ORDER BY attribution->>'personaId', partition_sequence DESC
+      ) latest WHERE clockgrove.visitor_authorized($1,$2,$3,$4,$5,$8,$9,$10,event_id)`,
+    [...values, roles],
+  );
+  const listeners = new Map<WorldPersonaId, SpaceId>();
+  for (const row of rows)
+    listeners.set(
+      decodeOpaqueId((row as { persona: unknown }).persona, "WorldPersonaId"),
+      decodeVisitorTransition(row).spaceId,
+    );
+  return listeners;
+}
+
+async function readSenses(
+  client: PostgreSqlClient,
+  scope: VisitorScope,
+  cut?: Cut,
+  through?: bigint,
+) {
+  const { rows } = await client.query(
+    `SELECT event_type AS type,payload,payload_hash AS "payloadHash" ${lineage}
+      AND ($10::bigint IS NULL OR partition_sequence<=$10)
+      AND ((event_type='VisitorSense' AND (payload->>'kind' IN ('light','extinguish') OR attribution->>'personaId'=$9))
+       OR (event_type='VisitorTransition' AND payload->>'kind'='moved'
+        AND principal_id=clockgrove.runtime_principal_id()
+        AND attribution->>'worldMembershipId'=$8 AND attribution->>'personaId'=$9)
+       OR ($10::bigint IS NOT NULL AND event_type='VisitorHearing' AND payload->>'personaId'=$9))
+      ORDER BY partition_sequence`,
+    [...historyValues(scope, cut), through?.toString() ?? null],
+  );
+  return replayVisitorSenses(rows as Parameters<typeof replayVisitorSenses>[0], scope.personaId);
+}
+
+export function sceneVisitorSenses(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: VisitorScope,
+  through: bigint,
+) {
+  return withClientTransaction(
+    client,
+    { authorization },
+    async () =>
+      (await readSenses(client, scope, await parentCut(client, scope, false), through)).senses,
+  );
+}
+
 export function currentVisitorView(
   client: PostgreSqlClient,
   authorization: RuntimeAuthorizationContext,
   scope: VisitorScope,
   through: bigint,
+  includeSenses = false,
 ) {
   return withClientTransaction(client, { authorization }, async () => {
     const { values, cut } = await authorizeReader(client, authorization, scope);
     const visit = await latestTransition(client, values, through);
     return {
       anchor: visit?.spaceId ?? null,
+      ...(includeSenses && visit
+        ? await readSenses(client, scope, cut, through)
+        : replayVisitorSenses([], scope.personaId)),
       possessions: visit ? await readPossessions(client, scope, cut, through) : [],
     };
   });

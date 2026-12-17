@@ -10,15 +10,21 @@ import {
 import { createWorldState, type WorldState } from "@clockgrove/domain";
 import {
   decideVisitorMobility,
+  emptyVisitorSenses,
   type MobilityAction,
   type Possession,
+  resolveVisitorTarget,
+  type VisitorSenses,
   visitorInventory,
 } from "@clockgrove/kernel";
 import { computePayloadHash } from "./journal-verification.js";
 import { PartitionStateIntegrityError } from "./partition-state.js";
 import type { InstalledVisitorPolicy } from "./visitor-command.js";
+import { publicVisitorInventory } from "./visitor-senses.js";
 
 export interface VisitorHoldings {
+  readonly senses?: VisitorSenses;
+  readonly listeners?: ReadonlyMap<WorldPersonaId, SpaceId>;
   readonly possessions: readonly Possession[];
   readonly presentPersonas: readonly WorldPersonaId[];
   readonly presentRecipient?: {
@@ -116,11 +122,44 @@ export function movePossessions(
           ),
         }
       : action;
+  const senses = holdings.senses ?? emptyVisitorSenses;
+  const visitor = {
+    spaceId,
+    personaId,
+    roles: inputs.roles,
+    presentPersonas: holdings.presentPersonas,
+    senses,
+  };
+  const current = { state, possessions: holdings.possessions };
+  let canonical = resolved;
+  if (
+    resolved.kind !== "crossSpace" &&
+    installed.policy.entities.some((item) => item.discoverBy || item.group)
+  ) {
+    const resolve = (target: string) =>
+      resolveVisitorTarget(installed.policy, current, visitor, target);
+    const object = resolve(resolved.objectId);
+    if (!object.ok) return object;
+    const objectId = object.objectId;
+    if ("containerId" in resolved) {
+      const container = resolve(resolved.containerId);
+      if (!container.ok) return container;
+      canonical = { ...resolved, objectId, containerId: container.objectId };
+    } else if (resolved.kind === "give" && resolved.recipient.kind === "character") {
+      const recipient = resolve(resolved.recipient.objectId);
+      if (!recipient.ok) return recipient;
+      canonical = {
+        ...resolved,
+        objectId,
+        recipient: { kind: "character", objectId: recipient.objectId },
+      };
+    } else canonical = { ...resolved, objectId };
+  }
   const result = decideVisitorMobility(
     { ...installed.policy, spaceDefinitions: definitions },
-    { state, possessions: holdings.possessions },
-    { spaceId, personaId, roles: inputs.roles, presentPersonas: holdings.presentPersonas },
-    resolved,
+    current,
+    visitor,
+    canonical,
   );
   const evidence = { kind: resolved.kind, objectIds: result.objectIds, versions: result.versions };
   if (!result.ok) return { ...result, evidence };
@@ -129,9 +168,14 @@ export function movePossessions(
     ok: true as const,
     evidence,
     next,
-    inventory: visitorInventory(result.possessions, personaId),
+    inventory: publicVisitorInventory(
+      installed.policy,
+      next,
+      { ...visitor, spaceId: canonical.kind === "crossSpace" ? canonical.spaceId : spaceId },
+      visitorInventory(result.possessions, personaId),
+    ),
     payload: {
-      action: resolved,
+      action: canonical,
       witnesses:
         resolved.kind === "crossSpace"
           ? []

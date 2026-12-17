@@ -8,7 +8,12 @@ import {
 
 import type { ArtifactScope } from "./artifacts.js";
 import { CanonicalNodeError, decodeCanonicalNode } from "./canonical-node.js";
-import { JOURNAL_EVENT_REGISTRY, VISITOR_SPEECH } from "./event-registry.js";
+import {
+  JOURNAL_EVENT_REGISTRY,
+  VISITOR_HEARING,
+  VISITOR_SENSE,
+  VISITOR_SPEECH,
+} from "./event-registry.js";
 import type { JournalRangeSource, SequenceRange } from "./journal-reader.js";
 import { JournalRangeReader } from "./journal-reader.js";
 import { replayBirth, replayPartition, replayReached } from "./partition-replay.js";
@@ -171,8 +176,12 @@ function privacyClasses(events: readonly string[]): PrivacyClass[] {
         privacyClass: PrivacyClass;
         payload?: { kind?: string };
       };
-      // The scene journal also carries recipient-only words. V1 cannot omit a sequence.
-      if (event.type === VISITOR_SPEECH && event.payload?.kind === "whisper")
+      // The scene journal also carries private speech, discoveries and listener identities.
+      if (
+        event.type === VISITOR_HEARING ||
+        event.type === VISITOR_SENSE ||
+        (event.type === VISITOR_SPEECH && event.payload?.kind === "whisper")
+      )
         throw new ReplayBundleIntegrityError("privacy");
       return event.privacyClass;
     }),

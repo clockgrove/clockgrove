@@ -9,9 +9,11 @@ import {
 import type { WorldState } from "@clockgrove/domain";
 import {
   decideVisitorAction,
+  type decideVisitorSense,
   replayVisitorTransition,
   resolveVisitorSpeechAudience,
   type VisitorMap,
+  type VisitorObserver,
   type VisitorTransition,
   type WorldPerceptionPolicy,
 } from "@clockgrove/kernel";
@@ -21,6 +23,8 @@ import { computePayloadHash } from "./journal-verification.js";
 import { PartitionStateIntegrityError } from "./partition-state.js";
 import { decodeLocalAction } from "./visitor-mobility.js";
 import type { WorldCommandRequest } from "./world-command.js";
+
+export * from "./visitor-senses.js";
 
 export interface InstalledVisitorPolicy {
   readonly contentHash: string;
@@ -69,8 +73,24 @@ function speechRecipient(value: unknown) {
   return decodeOpaqueId(value.personaId, "WorldPersonaId");
 }
 
+function senseKind(type: string) {
+  switch (type) {
+    case "visitor.light":
+      return "light";
+    case "visitor.extinguish":
+      return "extinguish";
+    case "visitor.listen":
+      return "listen";
+    case "visitor.touch":
+      return "touch";
+    default:
+      return undefined;
+  }
+}
+
 export function isVisitorCommand(type: string) {
   return (
+    senseKind(type) !== undefined ||
     speechKind(type) !== undefined ||
     type === "visitor.mobility" ||
     type === "visitor.join" ||
@@ -82,9 +102,13 @@ export function isVisitorCommand(type: string) {
 export function visitorAction(
   request: WorldCommandRequest,
   installed?: InstalledVisitorPolicy,
-): (anchor: SpaceId | null) => ReturnType<typeof decideVisitorAction> & {
+): (
+  anchor: SpaceId | null,
+  observer?: VisitorObserver & { state: WorldState },
+) => ReturnType<typeof decideVisitorAction> & {
   readonly action?: ReturnType<typeof decodeLocalAction>;
   readonly speech?: Speech;
+  readonly sense?: Parameters<typeof decideVisitorSense>[3];
 } {
   const {
     command,
@@ -120,6 +144,27 @@ export function visitorAction(
     "schemaVersion" in payload &&
     payload.schemaVersion === 1
   ) {
+    const sensory = senseKind(command.type);
+    if (sensory) {
+      let sense: Parameters<typeof decideVisitorSense>[3];
+      if (sensory === "listen" || sensory === "touch") {
+        if (Object.keys(payload).length !== 1)
+          throw new ContractDecodeError("command.payload", "unexpected sensory operand");
+        sense = { kind: sensory };
+      } else {
+        if (
+          !("target" in payload) ||
+          typeof payload.target !== "string" ||
+          Object.keys(payload).length !== 2
+        )
+          throw new ContractDecodeError("command.payload.target", "expected a target");
+        sense = { kind: sensory, target: payload.target };
+      }
+      return (anchor) =>
+        anchor === null
+          ? { ok: false, code: "not-joined", reason: "Join as a visitor first." }
+          : { ok: true, spaceId: anchor, transition: null, sense };
+    }
     const kind = speechKind(command.type);
     if (
       kind &&
@@ -165,8 +210,8 @@ export function visitorAction(
       typeof payload.exit === "string"
     ) {
       const exit = payload.exit;
-      return (anchor: SpaceId | null) =>
-        decideVisitorAction(installed.policy, anchor, { kind: "move", exit });
+      return (anchor, observer) =>
+        decideVisitorAction(installed.policy, anchor, { kind: "move", exit }, observer);
     }
   }
   throw new ContractDecodeError("command.payload", "expected a visitor action");

@@ -22,8 +22,14 @@ import {
   decodeCanonicalNode,
   encodeCanonicalNode,
 } from "./canonical-node.js";
-import { VISITOR_SPEECH } from "./event-registry.js";
+import {
+  VISITOR_HEARING,
+  VISITOR_MOBILITY,
+  VISITOR_SENSE,
+  VISITOR_SPEECH,
+} from "./event-registry.js";
 import type { JournalRangeReader, StoredEvent } from "./journal-reader.js";
+import { computePayloadHash } from "./journal-verification.js";
 import { type PartitionReplayPorts, replayReached, replayToSequence } from "./partition-replay.js";
 import type {
   InspectedDispatch,
@@ -32,8 +38,21 @@ import type {
   RuntimeAuthorizationContext,
 } from "./persistence.js";
 import type { PartitionSnapshotPorts } from "./snapshots.js";
-import { speechReceipt } from "./visitor-command.js";
+import { decodeVisitorHearing, decodeVisitorSense, speechReceipt } from "./visitor-command.js";
 import type { WorldPartitionScope } from "./world-command.js";
+
+function inspectedEvent(event: StoredEvent): StoredEvent {
+  if (event.type === VISITOR_SPEECH) return speechReceipt(event);
+  let payload: object;
+  if (event.type === VISITOR_SENSE) payload = { kind: decodeVisitorSense(event).kind };
+  else if (event.type === VISITOR_HEARING) {
+    const { kind, soundId, text, commandId } = decodeVisitorHearing(event);
+    payload = { kind, soundId, text, commandId };
+  } else if (event.type === VISITOR_MOBILITY)
+    payload = { kind: (event.payload as { kind: string }).kind };
+  else return event;
+  return { ...event, policyVersions: {}, payload, payloadHash: computePayloadHash(payload) };
+}
 
 /** The receipt without its event IDs; `result` only when the ceiling admits `public_scene`. */
 export type CommandReceiptView = Omit<CommandReceipt, "committedEventIds">;
@@ -321,12 +340,18 @@ export async function inspectCommand(
         };
   const { committedEventIds: _eventIds, result, ...identity } = receipt;
   // The stored result embeds a second copy of every committed event.
-  const speech = events.some((event) => event.type === VISITOR_SPEECH);
+  const visible = events.map(inspectedEvent);
+  const redacted = visible.some((event, index) => event !== events[index]);
+  let publicDecision = decision;
+  if (decision?.inputs.mobility) {
+    const { mobility: _mobility, ...inputs } = decision.inputs;
+    publicDecision = { ...decision, inputs };
+  }
   return {
     evidence: COMMAND_VIEW_EVIDENCE,
-    receipt: scene && !speech && result !== undefined ? { ...identity, result } : identity,
-    ...(decision === undefined ? {} : { decision }),
-    events: events.map((event) => (event.type === VISITOR_SPEECH ? speechReceipt(event) : event)),
+    receipt: scene && !redacted && result !== undefined ? { ...identity, result } : identity,
+    ...(publicDecision === undefined ? {} : { decision: publicDecision }),
+    events: visible,
     ...(scene ? { decisionTraces: retainedTraces(commandId, receipt.result) } : {}),
     schedules,
     dispatches: links.dispatches,

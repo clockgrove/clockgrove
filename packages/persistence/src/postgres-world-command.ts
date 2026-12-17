@@ -260,6 +260,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
     learning?: WorldLearningRead,
     changesetId?: string,
     previewStep?: import("@clockgrove/application").PreviewRunFence,
+    sensory?: { sounds: boolean },
   ): Promise<JournalExecuteResult> {
     const stage = this.testHooks.failureStage;
     const appendStage = stage === undefined || stage === "after-kernel" ? null : stage;
@@ -437,6 +438,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             },
             request.authorityDecision.inputs.roles,
             request.command.payload,
+            sensory,
           );
         }
         const schedules = await readPendingSchedules(this.client, key);

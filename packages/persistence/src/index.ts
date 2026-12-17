@@ -87,6 +87,7 @@ export {
   replayVisitorRoute,
   scenePossessions,
   sceneVisitorAnchor,
+  sceneVisitorSenses,
 } from "./postgres-visitors.js";
 export * from "./postgres-wake-triage.js";
 export * from "./postgres-world-command.js";

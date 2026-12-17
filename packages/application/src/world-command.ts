@@ -36,15 +36,21 @@ import type {
   WorldSemanticEvent,
 } from "@clockgrove/kernel";
 import {
+  burningSpaces,
   canonicalBytes,
   createDeterministicIdSource,
+  decideVisitorSense,
+  emptyVisitorSenses,
   executeWorldKernel,
   learningOn,
   perceptionIdOf,
   RULE_FIRING_ID_PREFIX,
+  replayVisitorSense,
   restoreNamedRandomState,
+  type SoundHearing,
   serializeNamedRandomState,
   sha256Hex,
+  standingSoundChanges,
   visitorInventory,
   worldLearnedCognition,
 } from "@clockgrove/kernel";
@@ -66,7 +72,9 @@ import {
   CLOCK_POLICY_CHANGED,
   JOURNAL_EVENT_REGISTRY,
   RULE_CONTROL_CHANGED,
+  VISITOR_HEARING,
   VISITOR_MOBILITY,
+  VISITOR_SENSE,
   VISITOR_SPEECH,
   VISITOR_TRANSITION,
 } from "./event-registry.js";
@@ -105,6 +113,7 @@ import {
 import {
   type InstalledVisitorPolicy,
   isVisitorCommand,
+  usesVisitorSenses,
   visitorAction,
   witnessedSpeech,
   witnessedVisit,
@@ -270,6 +279,7 @@ export interface WorldCommandJournal {
     learning?: WorldLearningRead,
     changesetId?: string,
     previewStep?: PreviewRunFence,
+    sensory?: { sounds: boolean },
   ): Promise<JournalExecuteResult>;
 }
 
@@ -433,6 +443,8 @@ export type WorldCommandValue =
       stateHash: string;
       visitorSpaceId?: SpaceId;
       inventory?: readonly string[];
+      found?: readonly { id: string; name: string }[];
+      hearings?: readonly SoundHearing[];
       clockPolicy?: TimelineClockPolicy;
     }>
   | Readonly<{
@@ -745,7 +757,16 @@ async function runWorldCommand(
         request.previewStartRevision,
         request.previewRoots,
         visit && anchor !== undefined && ports.visitors
-          ? { run: () => visit(anchor), installed: ports.visitors, speechPolicy }
+          ? {
+              run: () =>
+                visit(anchor, {
+                  state: locked.document.state,
+                  personaId: authorityDecision.inputs.personaId!,
+                  senses: locked.holdings?.senses ?? emptyVisitorSenses,
+                }),
+              installed: ports.visitors,
+              speechPolicy,
+            }
           : undefined,
         placementPolicy,
       );
@@ -770,6 +791,9 @@ async function runWorldCommand(
     learning,
     changesetId,
     request.previewStep,
+    visit && ports.visitors && usesVisitorSenses(ports.visitors.policy)
+      ? { sounds: !!ports.visitors.policy.standingSounds?.length }
+      : undefined,
   );
   return {
     commandId: command.commandId,
@@ -850,6 +874,7 @@ function appendControl(
   type:
     | typeof CLOCK_POLICY_CHANGED
     | typeof RULE_CONTROL_CHANGED
+    | typeof VISITOR_SENSE
     | typeof VISITOR_TRANSITION
     | typeof VISITOR_SPEECH,
   payload: object | null,
@@ -857,56 +882,45 @@ function appendControl(
   visitorSpaceId?: SpaceId,
   simulationTime = locked.document.state.simulationTime,
   movement?: Extract<ReturnType<typeof movePossessions>, { ok: true }>,
+  hearings?: readonly SoundHearing[],
+  found?: readonly { id: string; name: string }[],
 ): WorldCommandAppend {
   const route = request.route;
   if (route === undefined) throw new TypeError("control command route required");
-  const events: JournalEventDraft[] =
-    payload === null
-      ? []
-      : [
-          {
-            schemaVersion: 2,
-            eventId: decodeOpaqueId(`${request.command.commandId}:event:0`, "EventId"),
-            type,
-            ...route,
-            simulationTime,
-            correlationId: request.command.context.correlationId,
-            attribution: {
-              ...request.command.attribution,
-              authorityDecisionId: request.authorityDecision.authorityDecisionId,
-            },
-            ...(request.command.attribution.principalId === undefined
-              ? {}
-              : { principalId: request.command.attribution.principalId }),
-            policyVersions:
-              clockPolicy === undefined ? {} : { clock: clockPolicy.version.toString() },
-            privacyClass: KERNEL_EVENT_PRIVACY_CLASS,
-            payloadHash: computePayloadHash(payload),
-            payload,
-          },
-        ];
-  if (movement) {
-    const payload = movement.payload;
+  const events: JournalEventDraft[] = [];
+  function record(
+    type: string,
+    payload: object,
+    policyVersions: Readonly<Record<string, string>> = {},
+  ) {
     events.push({
       schemaVersion: 2,
       eventId: decodeOpaqueId(`${request.command.commandId}:event:${events.length}`, "EventId"),
-      type: VISITOR_MOBILITY,
-      ...route,
+      type,
+      ...route!,
       simulationTime,
       correlationId: request.command.context.correlationId,
       attribution: {
         ...request.command.attribution,
         authorityDecisionId: request.authorityDecision.authorityDecisionId,
       },
-      principalId: request.authorization.principalId,
-      policyVersions: Object.fromEntries(
-        payload.versions.map((v) => [v.policyId, v.policyVersion]),
-      ),
+      ...(request.command.attribution.principalId === undefined
+        ? {}
+        : { principalId: request.command.attribution.principalId }),
+      policyVersions,
       privacyClass: KERNEL_EVENT_PRIVACY_CLASS,
       payloadHash: computePayloadHash(payload),
       payload,
     });
   }
+  if (payload) record(type, payload, clockPolicy ? { clock: clockPolicy.version.toString() } : {});
+  if (movement)
+    record(
+      VISITOR_MOBILITY,
+      movement.payload,
+      Object.fromEntries(movement.payload.versions.map((v) => [v.policyId, v.policyVersion])),
+    );
+  for (const hearing of hearings ?? []) record(VISITOR_HEARING, hearing);
   verifyJournalRequest({ ...request, events }, JOURNAL_EVENT_REGISTRY);
   const state = encodePartitionState(
     movement ? { ...locked.document, state: movement.next } : locked.document,
@@ -929,6 +943,12 @@ function appendControl(
       eventCount: events.length,
       ...(visitorSpaceId === undefined ? {} : { visitorSpaceId }),
       ...(movement ? { inventory: movement.inventory } : {}),
+      ...(found ? { found } : {}),
+      ...(hearings
+        ? {
+            hearings: hearings.filter((h) => h.personaId === request.command.attribution.personaId),
+          }
+        : {}),
       stateHash: state.stateHash,
       ...(clockPolicy === undefined ? {} : { clockPolicy: encodeCanonicalNode(clockPolicy) }),
     },
@@ -1205,6 +1225,52 @@ function runKernel(
         state.simulationTime,
       );
     }
+    const policy = visit.installed.policy;
+    const personaId = authorityDecision.inputs.personaId!;
+    const senses = holdings?.senses ?? emptyVisitorSenses;
+    const hearingChanges = (after: WorldState, next = senses) => {
+      if (!policy.standingSounds?.length) return undefined;
+      const listeners = new Map(holdings?.listeners);
+      listeners.set(personaId, result.spaceId);
+      return standingSoundChanges(
+        policy,
+        command.commandId,
+        listeners,
+        new Set(burningSpaces(state, senses)),
+        new Set(burningSpaces(after, next)),
+      );
+    };
+    if (result.sense) {
+      if (!holdings) throw new TypeError("visitor inventory unavailable");
+      const decision = decideVisitorSense(
+        policy,
+        { state, possessions: holdings.possessions },
+        { personaId, spaceId: result.spaceId, senses },
+        result.sense,
+      );
+      if (!decision.ok)
+        return {
+          outcome: "rejected",
+          events: [],
+          projectionDelta: null,
+          stableResult: {
+            status: "refused",
+            refusal: { code: decision.code, path: "payload", reason: decision.reason },
+          },
+        };
+      return appendControl(
+        request,
+        locked,
+        VISITOR_SENSE,
+        { kind: result.sense.kind, facts: decision.facts },
+        undefined,
+        result.spaceId,
+        state.simulationTime,
+        undefined,
+        hearingChanges(state, decision.facts.reduce(replayVisitorSense, senses)),
+        decision.found,
+      );
+    }
     const carry =
       result.transition?.kind === "moved" &&
       holdings &&
@@ -1236,8 +1302,9 @@ function runKernel(
     if (movement && !movement.ok)
       return {
         outcome: "rejected",
-        visitorDenial: movement.code,
-        mobility: movement.evidence,
+        ...("evidence" in movement && movement.code !== "group"
+          ? { visitorDenial: movement.code, mobility: movement.evidence }
+          : {}),
         events: [],
         projectionDelta: null,
         stableResult: {
@@ -1254,6 +1321,7 @@ function runKernel(
       result.spaceId,
       state.simulationTime,
       movement,
+      hearingChanges(movement?.next ?? state),
     );
   }
   const input = inputOf(kernelCommand, state);
