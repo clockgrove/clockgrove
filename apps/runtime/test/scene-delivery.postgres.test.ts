@@ -308,8 +308,11 @@ describe("native recoverable bounded scene delivery", () => {
           if (!Array.isArray(rows)) throw new Error("expected native attachment list");
           return rows
             .map((row: unknown) => decodeSceneConnectionAttachment(row))
-            .sort((left, right) =>
-              String(left.acknowledgedRevision).localeCompare(String(right.acknowledgedRevision)),
+            .sort(
+              (left, right) =>
+                String(left.acknowledgedRevision).localeCompare(
+                  String(right.acknowledgedRevision),
+                ) || Number(!!right.presence) - Number(!!left.presence),
             )
             .map(({ acknowledgedAudienceHash: _audience, ...attachment }) => ({
               ...attachment,
@@ -398,7 +401,7 @@ describe("native recoverable bounded scene delivery", () => {
           snapshot.payload.revision,
           snapshot.payload.simulationTime,
         ]).toEqual(["public_scene", base, await time()]);
-        const initialAttachment = {
+        const admitted = {
           principalId: "principal-runtime",
           audience: {
             ...owner.scope,
@@ -416,29 +419,28 @@ describe("native recoverable bounded scene delivery", () => {
             expiresAt: expect.any(Number),
           },
         };
-        expect(await attachments()).toEqual([
-          initialAttachment,
-          { ...initialAttachment, connectionVersion: 1 },
-        ]);
+        const resumed = {
+          ...admitted,
+          presence: {
+            id: "persona-runtime",
+            spaceId: "beacon.hall",
+            lastAction: expect.any(Number),
+            status: "active",
+            subscription: "none",
+          },
+        };
+        expect(await attachments()).toEqual([resumed, admitted]);
         ack(first.socket, base + 1n, 1);
         await first.received.recovery("revision_unavailable");
-        expect(await attachments()).toEqual([
-          initialAttachment,
-          { ...initialAttachment, connectionVersion: 1 },
-        ]);
+        expect(await attachments()).toEqual([resumed, admitted]);
         ack(first.socket, base, 1);
-        const acknowledged = { ...initialAttachment, acknowledgedRevision: base.toString() };
-        await expect
-          .poll(attachments)
-          .toEqual([acknowledged, { ...initialAttachment, connectionVersion: 1 }]);
+        const acknowledged = { ...resumed, acknowledgedRevision: base.toString() };
+        await expect.poll(attachments).toEqual([acknowledged, admitted]);
         ack(first.socket, base, 1);
         ack(first.socket, base, 0);
         await first.received.recovery("revision_unavailable");
         await first.received.recovery("revision_unavailable");
-        expect(await attachments()).toEqual([
-          acknowledged,
-          { ...initialAttachment, connectionVersion: 1 },
-        ]);
+        expect(await attachments()).toEqual([acknowledged, admitted]);
 
         await owner.sql(`UPDATE clockgrove.world_memberships SET grants='${originalGrants}'`);
         await commit("scene-committed");
@@ -852,7 +854,7 @@ describe("native recoverable bounded scene delivery", () => {
           );
           ack(live.socket, baseline.payload.revision, version);
           const expectedCursor = {
-            ...initialAttachment,
+            ...resumed,
             acknowledgedRevision: liveRevision.toString(),
             connectionVersion: version,
           };
@@ -876,7 +878,7 @@ describe("native recoverable bounded scene delivery", () => {
         ]);
         await expect
           .poll(attachments)
-          .toEqual([{ ...initialAttachment, acknowledgedRevision: unacknowledged.toString() }]);
+          .toEqual([{ ...resumed, acknowledgedRevision: unacknowledged.toString() }]);
 
         // Sockets with one audience and cursor share a commit's read; a fifth is refused.
         const peers = [restored, await connect(), await connect()];
@@ -886,7 +888,7 @@ describe("native recoverable bounded scene delivery", () => {
           expect((await peer.received.snapshot()).projectionRevision).toBe(shared);
         }
         for (const peer of peers) ack(peer.socket, shared, 1);
-        const sharedCursor = { ...initialAttachment, acknowledgedRevision: shared.toString() };
+        const sharedCursor = { ...resumed, acknowledgedRevision: shared.toString() };
         await expect.poll(attachments).toEqual([sharedCursor, sharedCursor, sharedCursor]);
         const reads = async () => {
           const { body } = await owner.request(`/scene/reads?${query}`, null);

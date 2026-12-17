@@ -26,8 +26,8 @@ import { now as clockNow, nowDate } from "./clock.js";
 import { OwnerMailboxError } from "./mailbox.js";
 import type { SceneAudienceDecision } from "./scene-audience.js";
 import { positionedCues, type SceneCueHint } from "./scene-cues.js";
-
 import { SceneFeed, type SceneFeedReader } from "./scene-feed.js";
+import { ScenePresenceFeed } from "./scene-presence.js";
 
 /** Engineering budgets.
  * `unacknowledged` is one existing four-command owner activation's worth of outstanding frames
@@ -69,6 +69,7 @@ export interface SceneReadResult {
 }
 /** A principal's current authority; equal keys decide equal audiences whoever the principal is. */
 export interface SceneAuthority {
+  readonly personaId?: string;
   readonly key: string;
 }
 /**
@@ -235,7 +236,29 @@ export class SceneDelivery<A extends SceneAuthority = SceneAuthority> {
     private readonly metrics: () => RuntimeMetrics = () => NO_METRICS,
     private readonly now: () => number = clockNow,
     private readonly readFeed?: SceneFeedReader<A>,
-  ) {}
+    background: (work: Promise<void>) => void = (work) => void work.catch(obsoleteError),
+    residents: () => readonly SceneSocket[] = () => [],
+  ) {
+    this.presence = new ScenePresenceFeed(
+      now,
+      () => {
+        const reads = sceneReads();
+        return async (socket, inhabitants, through) =>
+          (await this.describe(socket, reads, inhabitants, through))?.room;
+      },
+      background,
+      (socket, error) => {
+        this.forget(socket);
+        this.obsoleteError(error);
+      },
+      residents,
+      (socket) =>
+        this.expired(socket, decodeSceneConnectionAttachment(socket.deserializeAttachment())),
+      (socket) => this.backpressure(socket),
+    );
+  }
+
+  readonly presence: ScenePresenceFeed;
 
   /** Admission times of sockets that have not yet been sent their first projection frame. */
   private admissions = new WeakMap<SceneSocket, number>();
@@ -297,6 +320,7 @@ export class SceneDelivery<A extends SceneAuthority = SceneAuthority> {
    * native test worker calls it to model that memory loss against still-resident sockets.
    */
   reset(): void {
+    this.presence.reset();
     this.intents = new WeakMap();
     this.fresh = new WeakSet();
     this.retired = new WeakSet();
@@ -431,21 +455,57 @@ export class SceneDelivery<A extends SceneAuthority = SceneAuthority> {
     this.intents.get(socket)?.feed.acknowledge(cursor);
   }
 
+  async whoIsHere(socket: SceneSocket, residents: readonly SceneSocket[]): Promise<void> {
+    if (this.fresh.has(socket) || this.retired.has(socket)) return;
+    // After hibernation use publication's normal resume and authority checks. Never
+    // synthesize visitors for upgrades that have yet to acknowledge a frame.
+    const intents = this.intents;
+    const reads = sceneReads();
+    for (const resident of residents) {
+      if (this.intents !== intents) return;
+      if (intents.has(resident) || this.fresh.has(resident) || this.retired.has(resident)) continue;
+      const attachment = decodeSceneConnectionAttachment(resident.deserializeAttachment());
+      if (attachment.callerKind !== "person") continue;
+      if (attachment.acknowledgedRevision === null && resident !== socket) continue;
+      try {
+        await this.publish(resident, reads);
+      } catch (error) {
+        this.obsoleteError(error);
+      }
+    }
+    if (this.intents === intents) await this.presence.request(socket);
+  }
+
   async describeSpace(socket: SceneSocket): Promise<void> {
+    await this.describe(socket);
+  }
+
+  private async describe(
+    socket: SceneSocket,
+    reads?: SceneReads,
+    inhabitants?: boolean,
+    presenceThrough?: bigint,
+  ) {
     if (!this.readFeed || this.fresh.has(socket) || this.retired.has(socket)) return;
     const intent = this.intents.get(socket);
     const attachment = decodeSceneConnectionAttachment(socket.deserializeAttachment());
     if (this.expired(socket, attachment)) return;
     try {
-      const { authority, result } = await this.readFor(attachment, null, undefined);
+      const { authority, result } = await this.readFor(attachment, null, reads);
       if (
         this.intents.get(socket) !== intent ||
         this.retired.has(socket) ||
         this.stale(socket, result)
       )
         return;
+      if (reads && !this.presence.matches(socket, authority.personaId)) {
+        this.disconnect(socket, "unauthorized");
+        return;
+      }
       const description = await this.readFeed(attachment, authority, {
         describe: true,
+        ...(inhabitants === undefined ? {} : { presence: inhabitants }),
+        ...(presenceThrough === undefined ? {} : { presenceThrough }),
         cues: [],
         ...(result.stored === undefined ? {} : { stored: result.stored }),
       });
@@ -455,12 +515,21 @@ export class SceneDelivery<A extends SceneAuthority = SceneAuthority> {
         this.expired(socket, attachment)
       )
         return;
+      if (reads) return description;
       for (const frame of description.frames)
         if (frame.type === "space_description") socket.send(encodeSceneConnectionControl(frame));
+      return undefined;
     } catch (error) {
       if (this.intents.get(socket) !== intent || this.retired.has(socket)) return;
-      if (error instanceof OwnerMailboxError) return this.backpressure(socket);
+      if (error instanceof OwnerMailboxError) {
+        this.backpressure(socket);
+        return;
+      }
       this.disconnect(socket, refusal(error));
+      if (reads) {
+        this.obsoleteError(error);
+        return;
+      }
       throw error;
     }
   }
@@ -657,7 +726,9 @@ export class SceneDelivery<A extends SceneAuthority = SceneAuthority> {
       if (!this.current(socket, intent) || this.expired(socket, intent.attachment)) return;
       if (batch?.disabled) this.withoutFeed.add(result);
       const sendFeed = () => {
-        if (batch && !intent.feed.send(socket, batch)) this.backpressure(socket);
+        if (batch && !intent.feed.send(socket, batch)) return this.backpressure(socket);
+        if (authority.personaId && intent.attachment.callerKind === "person")
+          this.presence.join(socket, authority.personaId);
       };
       if (reads !== undefined)
         intent.operator = result.decision.descriptor.interest.operator ? reads : undefined;
@@ -862,6 +933,7 @@ export class SceneDelivery<A extends SceneAuthority = SceneAuthority> {
     socket.close(reason === "internal_error" ? 1011 : 1008, reason);
   }
   forget(socket: SceneSocket): void {
+    this.presence.leave(socket);
     this.intents.delete(socket);
     this.retired.add(socket);
   }

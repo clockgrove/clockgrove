@@ -10,7 +10,7 @@
 
     "away-summary.ts": "5dd8a788eb47f422a1db571a13d051f3e3bbd7ede2f1c06d415e97dc95ac1774",
 
-    "browser-protocol.ts": "1d419775e6f01e6fed49da352600803ae9ae0b6ddceff58a27545b8d68f0de4e",
+    "browser-protocol.ts": "6e6fb9e4d84221c27a0c99c4a05d0f7d9fcf144342ba20d461f7b7cb9cffe9ce",
 
     "caller.ts": "9c1ab4b5680beb89a70e5253db6a08c952daaab41dd6f1293ea3892dc78cb8ed",
 
@@ -18,7 +18,7 @@
 
     "channels.ts": "8606814b06b231f896a88935b3070a0d5abf2bb4b713dacb2bfb06f630e1a9d6",
 
-    "client.ts": "fb9a696d3299a4f624c2ce6eb34f489a893d0232afa745c9ad0bac7cf8d399ac",
+    "client.ts": "20ef8d0c785ec47ceff717654f3ec8c6822f2a84f0b2d47ddfbd19c657acce87",
 
     "cognition.ts": "bffb3e9e03cc1c1a6c507957d23ce915039574e7fbb3ed6abb9b52e49eae0410",
 
@@ -82,7 +82,7 @@
 
     "scene-arrival.ts": "91247fceab25e548f1deafd98edbae90e91415671056ea8ea42b97a1ab0d64de",
 
-    "scene-connection.ts": "16d44917abdcf3f0bddc9b761e64f709475b5d073cd9d688acde11590ebf48cb",
+    "scene-connection.ts": "46799ffb71e906613d00193905815eb2abc641745e1e875b4a78888070a301d8",
 
     "scene-interactions.ts": "1ba4a549fa6905cdfdac48681253b26cef424932ff1adfe60f83fe232df5e1a3",
 
@@ -92,7 +92,7 @@
 
     "scene-versions.ts": "fd6c5696dacc3f2f3057d21d94212fa3f5aadecb87831e722dfdbb6d86808db6",
 
-    "scene-wire.generated.ts": "b54fefcbf46d86e3cc7a0decdd56eef38b84113efa69f24d857805a6c357f74c",
+    "scene-wire.generated.ts": "931d4f70ffb784e70f53635c1e44b6e25fbc46d38c7e8678ca9d0cfa8fc16531",
 
     "scene-wire.ts": "f812a9900e4dadd3d991a07de8a10085b355600edb14361d441cd45a40d2e80f",
 
@@ -114,14 +114,16 @@
 
     "validation.ts": "e1a0ddae74907f86e54e766c329f4ce114487d7d49e684177c0b148cf8cef25d",
 
+    "visitor-map.ts": "5677e0924461442f4415972cce3fe4ad5d63ee6066ceb9427a75ba915db0ce13",
+
     "world-modes.ts": "fcbad81c6934ac4eaa928264a40858f5906a649b39de08171f2d26a2f21b2e17"
   },
 
   "sceneSpecification": {
-    "document": "9b33a7be536848fd21a8feec066c4eb9708188789d3a3c397695548564cc2ca5",
+    "document": "ed8d5f93899e570c56d4a651c63fdf5ea054bf62467725b551c7937d644be586",
 
     "sources": {
-      "packages/contracts/schema/scene-connection.mjs": "6dcac45142b69fa5d42071236d79b899a90292b637f9df35542e3317f268472e",
+      "packages/contracts/schema/scene-connection.mjs": "21f9bc15fd07649f1fec98d0773aec5b5dd460084aff508a83f6b852cd6a4d1f",
 
       "packages/contracts/schema/scene-arrival.mjs": "b0923b043ca3271960ebc842eac28b0bb10aa29a123555c5f6ee7f9f757b0efa",
 
@@ -133,7 +135,7 @@
 
       "packages/contracts/src/scene-protocol.ts": "5048ade606e95313a2316d571a8229a90fc9dc8432d3d512fcb67ca2e041c015",
 
-      "packages/contracts/src/scene-connection.ts": "16d44917abdcf3f0bddc9b761e64f709475b5d073cd9d688acde11590ebf48cb",
+      "packages/contracts/src/scene-connection.ts": "46799ffb71e906613d00193905815eb2abc641745e1e875b4a78888070a301d8",
 
       "packages/contracts/src/scene-interactions.ts": "1ba4a549fa6905cdfdac48681253b26cef424932ff1adfe60f83fe232df5e1a3",
 
@@ -145,15 +147,15 @@
 
       "packages/contracts/src/scene-wire.ts": "f812a9900e4dadd3d991a07de8a10085b355600edb14361d441cd45a40d2e80f",
 
-      "packages/contracts/src/browser-protocol.ts": "1d419775e6f01e6fed49da352600803ae9ae0b6ddceff58a27545b8d68f0de4e",
+      "packages/contracts/src/browser-protocol.ts": "6e6fb9e4d84221c27a0c99c4a05d0f7d9fcf144342ba20d461f7b7cb9cffe9ce",
 
       "packages/contracts/src/spatial-units.ts": "09b7b35d8f9524b55be43f301d23500b3107dfe21bd0b76321b0e4bef2016248",
 
-      "packages/client/src/scene-stream.ts": "75cce2498b641449c2c5d31543aa8b4965b6f304e82afd5ee3a49166e78c11ad",
+      "packages/client/src/scene-stream.ts": "098092c995203b229660685f5510de039003dbbb9451b935b2944553bc7c505d",
 
-      "packages/client/src/world-client.ts": "9138cba2101aec7f5fd470b719b1c2b61779c2e02c41ee498a27f530e512d331"
+      "packages/client/src/world-client.ts": "7690c11a50417079d1cd0d469965ce9db5fa4a51d65452b7c1baed731d9a15ef"
     }
   },
 
-  "successorVocabulary": "e8b794081aab76cbe8a3b17f384171e08b0eab4edcfe7b2a3b585dc99db56feb"
+  "successorVocabulary": "9d8ffef4ac1f93d57c6022fb2be8fd31a54474ad7c9b690a43970915e406f692"
 }

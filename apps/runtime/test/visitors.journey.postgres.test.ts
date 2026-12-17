@@ -1,6 +1,7 @@
 import { decodeCanonicalNode } from "@clockgrove/application";
 import { decodeConversationSession } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
+import { decodeBrowserScope, WorldClient } from "../../../packages/client/src/index.js";
 import { advanceCommand, commandCounts } from "./world-fixture.js";
 import { configureAutonomousOwner } from "./world-owner/autonomous-parity.js";
 import { forkFixtureWorld } from "./world-owner/fork.js";
@@ -28,6 +29,11 @@ it("visits the lighthouse through authenticated commands and looks after reconne
     });
   };
   const journey = async (owner: NativeWorldOwner) => {
+    const client = new WorldClient("http://local.test", {
+      fetch: (input, init) => owner.fetch(new Request(input, init)),
+    });
+    const scope = decodeBrowserScope(owner.scope);
+    const map = () => client.readVisitorMap(owner.token, scope, new AbortController().signal);
     const look = (timelineId = owner.scope.timelineId) =>
       owner.request("/v1/runtime/visitors/look", { version: 1, ...owner.scope, timelineId });
     const submit = (key: string, exit?: string) =>
@@ -45,7 +51,18 @@ it("visits the lighthouse through authenticated commands and looks after reconne
       status: 409,
       body: { code: "not-joined", reason: "Join as a visitor first." },
     });
+    expect(await map()).toEqual({ version: 1, ...scope, places: [] });
     expect(await visit("join", 200)).toMatchObject({ value: { visitorSpaceId: "beacon.hall" } });
+    expect((await map()).places).toEqual([
+      {
+        spaceId: "beacon.hall",
+        name: "Lighthouse hall",
+        exits: [
+          { name: "north", taken: false },
+          { name: "east", taken: false },
+        ],
+      },
+    ]);
     const objectId = "beacon.hammer";
     const containerId = "beacon.chest";
     const desk = await owner.submit({
@@ -257,6 +274,29 @@ it("visits the lighthouse through authenticated commands and looks after reconne
       status: 200,
       body: { spaceId: "beacon.tower", entities: [{ name: "Lamp" }] },
     });
+    expect((await map()).places).toEqual([
+      {
+        spaceId: "beacon.hall",
+        name: "Lighthouse hall",
+        exits: [
+          { name: "north", taken: true, to: "beacon.gallery" },
+          { name: "east", taken: false },
+        ],
+      },
+      {
+        spaceId: "beacon.gallery",
+        name: "Chart gallery",
+        exits: [
+          { name: "south", taken: true, to: "beacon.hall" },
+          { name: "up", taken: true, to: "beacon.tower" },
+        ],
+      },
+      {
+        spaceId: "beacon.tower",
+        name: "Lantern room",
+        exits: [{ name: "down", taken: false, to: "beacon.gallery" }],
+      },
+    ]);
     const gone = await askPilot("after-climb");
     expect(gone).toContain("You saw the visitor speaking to you leave.");
     expect(gone).not.toContain("The visitor speaking to you is here with you.");
@@ -277,6 +317,7 @@ it("visits the lighthouse through authenticated commands and looks after reconne
     const reason = "You do not have permission to visit this world.";
     expect(await visit("denied", 403)).toMatchObject({ value: { status: "denied", reason } });
     expect(await look()).toMatchObject({ status: 403, body: { reason } });
+    await expect(map()).rejects.toMatchObject({ status: 403, reason });
   };
   await runNativeWorldOwnerJourney("fixture+visitors", journey, { pilotTransport });
 });

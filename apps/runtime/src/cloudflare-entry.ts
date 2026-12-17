@@ -3062,6 +3062,13 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
             owner.look(scope, context),
           );
         },
+        visitorMap: async (scope, context) => {
+          if (scope.timelineId.startsWith("branch:"))
+            await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
+          return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
+            owner.visitorMap(scope, context),
+          );
+        },
         prepare: (input, principalId) =>
           withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", async (owner) => {
             const authorization = {

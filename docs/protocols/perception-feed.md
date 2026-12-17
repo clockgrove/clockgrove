@@ -20,3 +20,27 @@ is truncated. This bound allows twice the projection patch window while keeping 
 A `perception_ack` clears delivered records through that cursor. At most one recovery window
 of 128 unacknowledged records can be outstanding before backpressure forces a reconnect.
 Transient cues apply only to live delivery and retain their expiration.
+
+## Live presence
+
+After resume, send `who_is_here` with no parameters for a fresh roster and live updates on this connection.
+The owner counts each connected persona once across sockets and excludes the reader.
+Visitors share a room when their current anchors coincide. Roster entries and live
+events require full sight under the installed perception policy. Visitors occupy
+the room origin. AI inhabitants include living actors with needs, conversational
+actors and actors named by the perception policy. The result uses public identifiers and names.
+
+- `who_is_here_result`: an `actors` array of visible others in the current room. Each has
+  `id`, `name` and `kind`. An AI has kind `inhabitant`. A person has kind `visitor`, a
+  `status` of `active` or `away`, and nonnegative integer `idleMs` since the last action.
+- `presence`: `kind` of `visitor`, `id`, `name` and `event` of `arrived`, `left`, `away` or `back`.
+
+The seventh argument to `SceneProjectionClient` receives `SceneWhoIsHereResult` and
+`ScenePresence` synchronously. Neither advances the perception cursor. Call `whoIsHere()`
+again after reconnect. It reports whether it sent the request.
+
+A visitor starts active on arrival. Five minutes without a successful visitor action
+makes them away, allowing brief pauses to read and type. The next action brings them
+back. Reading the roster and acknowledging frames leave the idle clock alone.
+Presence changes are ephemeral. They carry no cursor, require no acknowledgement and
+are never replayed. Request a fresh roster after reconnecting.
