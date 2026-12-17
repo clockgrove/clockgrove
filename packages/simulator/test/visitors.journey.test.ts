@@ -135,6 +135,7 @@ it("walks the seeded lighthouse route, refuses the private store and resumes at 
       { id: "beacon.chair", name: "Chair", description: "A high-backed oak chair." },
       { id: "beacon.chest", name: "Chest", description: "A sea chest with a hinged lid." },
       { id: "beacon.axe-01", name: "Axe", description: "A sharp axe with a red head." },
+      { id: "beacon.glass", name: "Glass", description: "A clear drinking glass." },
     ],
   });
   expect(decideVisitorAction(policy, anchor, { kind: "move", exit: "east" })).toEqual({
@@ -301,7 +302,7 @@ it("moves only accessible lighthouse objects under inherited limits and characte
     source.manifest.spaces.push({ id, version, path, sha256: await sha256Hex(landing) });
   }
   source.manifest.expectedSeedProjectionHash =
-    "e17c9ed94b54194b2e627def9772d597262c73e2eb44bbafc83b61a92e5a0910";
+    "ca59def012d6cc279460de6e04a503dcf537e7d7509899156cbbcbca16d9ecdf";
   const restricted = encodeResource({
     ...original,
     mobility: {
@@ -384,6 +385,7 @@ it("moves only accessible lighthouse objects under inherited limits and characte
     "beacon.chair",
     "beacon.chest",
     "beacon.axe-01",
+    "beacon.glass",
   ]);
   expect(decide({ kind: "pickup", objectId: hammer })).toMatchObject({
     ok: false,
@@ -489,7 +491,7 @@ it("settles reachable and carried tools from physics and replays the recorded co
   const personaId = decodeOpaqueId("bob", "WorldPersonaId");
   const toolId = decodeOpaqueId("beacon.hammer", "ObjectId");
   const targetId = decodeOpaqueId("beacon.desk", "ObjectId");
-  const glass = decodeOpaqueId("beacon.chair", "ObjectId");
+  const glass = decodeOpaqueId("beacon.glass", "ObjectId");
   const verbs = ["strike", "pry", "open", "consume"] as const;
   const installed = {
     ...policy,
@@ -500,21 +502,7 @@ it("settles reachable and carried tools from physics and replays the recorded co
       return entity;
     }),
   };
-  const state = {
-    ...seeded.bundle.state,
-    entities: seeded.bundle.state.entities.map((entity) => {
-      const id = entity.objectId;
-      if (![toolId, targetId, glass].includes(id)) return entity;
-      const physics = {
-        shape: "box" as const,
-        movable: id !== targetId,
-        mass: id === toolId ? 500 : 1000,
-        material: id === toolId ? "steel" : id === glass ? "glass" : "wood",
-        breakable: id === glass,
-      };
-      return { ...entity, physics };
-    }),
-  };
+  const state = seeded.bundle.state;
   const current: MobilityState = { state, possessions: [] };
   const visitor = { personaId, spaceId };
   function use(verb: string, world = current, target = targetId) {
