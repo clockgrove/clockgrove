@@ -20,6 +20,23 @@ denial records a rejected receipt with a reason and leaves the anchor untouched.
 `replayVisitorAnchor` folds that same scoped history through an inclusive partition sequence.
 It checks payload hashes and continuity without consulting today's exit map.
 
+## Room speech
+
+After joining, send `visitor.say` or `visitor.emote` with `{schemaVersion: 1, text: string}`.
+For `visitor.whisper`, add `recipient: {kind: "persona", personaId: string}`.
+Text must be well-formed Unicode, nonblank, free of NUL and at most 512 UTF-16 code units.
+The journal checks the speaker's anchor and the recipient's current membership and
+latest transition under the same lock as a gift. A self-addressed whisper, missing
+recipient persona in the room or revoked recipient returns `absent` without an event.
+
+Each accepted command records one `VisitorSpeech` at the locked anchor without changing
+the physical revision. Event attribution supplies the authenticated speaker. The payload
+contains `kind` (`say`, `emote` or `whisper`), `spaceId`, `text` and the sorted object IDs
+of active local conversation characters in `witnesses`. Whispers carry `recipientPersonaId`
+and an empty witness list. Only the recipient's perception feed delivers the whisper,
+including on replay. The command response and causal inspector expose only `kind`
+in the event payload.
+
 ## Character witnesses
 
 Each transition records sorted object IDs of active characters with a conversation mode

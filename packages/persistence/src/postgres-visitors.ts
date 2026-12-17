@@ -133,9 +133,9 @@ export async function lockedVisitorAnchor(
   const visitorAnchor = rows.length === 0 ? null : decodeVisitorTransition(rows[0]).spaceId;
   const possessions = await readPossessions(client, scope, cut);
   const presentPersonas: WorldPersonaId[] = [];
-  const action = (payload as { action?: { recipient?: { kind: string; personaId: string } } })
-    ?.action;
-  const recipient = action?.recipient;
+  type Targeted = { recipient?: { kind: string; personaId: string } };
+  const input = payload as (Targeted & { action?: Targeted }) | null;
+  const recipient = input?.action?.recipient ?? input?.recipient;
   if (recipient?.kind === "persona") {
     const presence = await client.query(
       `SELECT payload,payload_hash AS "payloadHash" FROM (

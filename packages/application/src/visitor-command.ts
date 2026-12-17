@@ -1,4 +1,9 @@
-import { ContractDecodeError, decodeOpaqueId, type SpaceId } from "@clockgrove/contracts";
+import {
+  ContractDecodeError,
+  decodeOpaqueId,
+  type SpaceId,
+  type WorldPersonaId,
+} from "@clockgrove/contracts";
 import type { WorldState } from "@clockgrove/domain";
 import {
   decideVisitorAction,
@@ -7,6 +12,7 @@ import {
   type VisitorTransition,
 } from "@clockgrove/kernel";
 import { AuthorizationRefusedError } from "./authentication.js";
+import type { StoredEvent } from "./journal-reader.js";
 import { computePayloadHash } from "./journal-verification.js";
 import { PartitionStateIntegrityError } from "./partition-state.js";
 import { decodeLocalAction } from "./visitor-mobility.js";
@@ -23,16 +29,58 @@ export interface InstalledVisitorPolicy {
   }[];
 }
 
-export function isVisitorCommand(type: string) {
-  return type === "visitor.mobility" || type === "visitor.join" || type === "visitor.move";
+function speechKind(type: string) {
+  if (type === "visitor.say") return "say";
+  if (type === "visitor.emote") return "emote";
+  if (type === "visitor.whisper") return "whisper";
+  return undefined;
 }
 
-/** Only the authenticated persona may move. The journal also checks current membership under lock. */
+interface Speech {
+  readonly kind: "say" | "emote" | "whisper";
+  readonly text: string;
+  readonly recipientPersonaId?: WorldPersonaId;
+}
+
+function validSpeechText(text: unknown): text is string {
+  return (
+    typeof text === "string" &&
+    text.length <= 512 &&
+    text.trim() !== "" &&
+    !text.includes("\u0000") &&
+    text.isWellFormed()
+  );
+}
+
+function speechRecipient(value: unknown) {
+  if (
+    !value ||
+    typeof value !== "object" ||
+    Object.keys(value).length !== 2 ||
+    !("kind" in value) ||
+    value.kind !== "persona" ||
+    !("personaId" in value)
+  )
+    throw new ContractDecodeError("command.payload.recipient", "expected a visitor persona");
+  return decodeOpaqueId(value.personaId, "WorldPersonaId");
+}
+
+export function isVisitorCommand(type: string) {
+  return (
+    speechKind(type) !== undefined ||
+    type === "visitor.mobility" ||
+    type === "visitor.join" ||
+    type === "visitor.move"
+  );
+}
+
+/** Only the authenticated persona may act. The journal also checks current membership under lock. */
 export function visitorAction(
   request: WorldCommandRequest,
   installed?: InstalledVisitorPolicy,
 ): (anchor: SpaceId | null) => ReturnType<typeof decideVisitorAction> & {
   readonly action?: ReturnType<typeof decodeLocalAction>;
+  readonly speech?: Speech;
 } {
   const {
     command,
@@ -68,6 +116,29 @@ export function visitorAction(
     "schemaVersion" in payload &&
     payload.schemaVersion === 1
   ) {
+    const kind = speechKind(command.type);
+    if (
+      kind &&
+      "text" in payload &&
+      validSpeechText(payload.text) &&
+      Object.keys(payload).length === (kind === "whisper" ? 3 : 2)
+    ) {
+      const speech: Speech = {
+        kind,
+        text: payload.text,
+        ...(kind === "whisper"
+          ? {
+              recipientPersonaId: speechRecipient(
+                "recipient" in payload ? payload.recipient : undefined,
+              ),
+            }
+          : {}),
+      };
+      return (anchor) =>
+        anchor === null
+          ? { ok: false, code: "not-joined", reason: "Join as a visitor first." }
+          : { ok: true, spaceId: anchor, transition: null, speech };
+    }
     if (
       command.type === "visitor.mobility" &&
       installed.spaceDefinitions &&
@@ -103,16 +174,82 @@ type WitnessedVisit = VisitorTransition & {
 };
 
 export function witnessedVisit(transition: VisitorTransition, state: WorldState): WitnessedVisit {
+  return {
+    ...transition,
+    ...visitorWitnesses(
+      state,
+      transition.spaceId,
+      transition.kind === "moved" ? transition.fromSpaceId : undefined,
+    ),
+  };
+}
+
+function visitorWitnesses(state: WorldState, spaceId: SpaceId, fromSpaceId?: SpaceId) {
   const arrivals: string[] = [];
   const departures: string[] = [];
   for (const actor of state.entities) {
     if (!actor.conversationMode || (actor.lifecycle && actor.lifecycle.status !== "active"))
       continue;
-    if (actor.spaceId === transition.spaceId) arrivals.push(actor.objectId);
-    if (transition.kind === "moved" && actor.spaceId === transition.fromSpaceId)
-      departures.push(actor.objectId);
+    if (actor.spaceId === spaceId) arrivals.push(actor.objectId);
+    if (fromSpaceId && actor.spaceId === fromSpaceId) departures.push(actor.objectId);
   }
-  return { ...transition, arrivals: arrivals.sort(), departures: departures.sort() };
+  return { arrivals: arrivals.sort(), departures: departures.sort() };
+}
+
+interface VisitorSpeech extends Speech {
+  readonly spaceId: SpaceId;
+  readonly witnesses: readonly string[];
+}
+
+export function witnessedSpeech(
+  speech: Speech,
+  spaceId: SpaceId,
+  state: WorldState,
+): VisitorSpeech {
+  const witnesses = speech.kind === "whisper" ? [] : visitorWitnesses(state, spaceId).arrivals;
+  return { ...speech, spaceId, witnesses };
+}
+
+export function decodeVisitorSpeech(event: unknown): VisitorSpeech {
+  if (!event || typeof event !== "object" || !("payload" in event) || !("payloadHash" in event))
+    throw new PartitionStateIntegrityError("malformed-document");
+  const { payload, payloadHash } = event;
+  if (
+    !payload ||
+    typeof payload !== "object" ||
+    !("kind" in payload) ||
+    !("text" in payload) ||
+    !validSpeechText(payload.text) ||
+    !("spaceId" in payload) ||
+    !("witnesses" in payload) ||
+    computePayloadHash(payload) !== payloadHash
+  )
+    throw new PartitionStateIntegrityError("malformed-document");
+  const spaceId = decodeOpaqueId(payload.spaceId, "SpaceId");
+  const witnesses = witnessIds(payload.witnesses);
+  const { kind, text } = payload;
+  if ((kind === "say" || kind === "emote") && Object.keys(payload).length === 4)
+    return { kind, text, spaceId, witnesses };
+  if (
+    kind === "whisper" &&
+    witnesses.length === 0 &&
+    "recipientPersonaId" in payload &&
+    Object.keys(payload).length === 5
+  )
+    return {
+      kind,
+      text,
+      spaceId,
+      witnesses,
+      recipientPersonaId: decodeOpaqueId(payload.recipientPersonaId, "WorldPersonaId"),
+    };
+  throw new PartitionStateIntegrityError("malformed-document");
+}
+
+/** Command and inspection surfaces never carry the words, recipient or witnesses. */
+export function speechReceipt(event: StoredEvent): StoredEvent {
+  const payload = { kind: decodeVisitorSpeech(event).kind };
+  return { ...event, payload, payloadHash: computePayloadHash(payload) };
 }
 
 function witnessIds(value: unknown): string[] {

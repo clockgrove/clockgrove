@@ -67,6 +67,7 @@ import {
   JOURNAL_EVENT_REGISTRY,
   RULE_CONTROL_CHANGED,
   VISITOR_MOBILITY,
+  VISITOR_SPEECH,
   VISITOR_TRANSITION,
 } from "./event-registry.js";
 import type {
@@ -105,6 +106,7 @@ import {
   type InstalledVisitorPolicy,
   isVisitorCommand,
   visitorAction,
+  witnessedSpeech,
   witnessedVisit,
 } from "./visitor-command.js";
 import { movePossessions, type VisitorHoldings } from "./visitor-mobility.js";
@@ -841,7 +843,11 @@ function runClock(
 function appendControl(
   request: JournalExecuteRequest,
   locked: LockedPartitionState,
-  type: typeof CLOCK_POLICY_CHANGED | typeof RULE_CONTROL_CHANGED | typeof VISITOR_TRANSITION,
+  type:
+    | typeof CLOCK_POLICY_CHANGED
+    | typeof RULE_CONTROL_CHANGED
+    | typeof VISITOR_TRANSITION
+    | typeof VISITOR_SPEECH,
   payload: object | null,
   clockPolicy?: TimelineClockPolicy,
   visitorSpaceId?: SpaceId,
@@ -1154,6 +1160,37 @@ function runKernel(
         },
       };
     const holdings = locked.holdings;
+    if (result.speech) {
+      const recipient = result.speech.recipientPersonaId;
+      if (
+        recipient !== undefined &&
+        (recipient === authorityDecision.inputs.personaId ||
+          !holdings?.presentPersonas.includes(recipient))
+      )
+        return {
+          outcome: "rejected",
+          visitorDenial: "absent",
+          events: [],
+          projectionDelta: null,
+          stableResult: {
+            status: "refused",
+            refusal: {
+              code: "absent",
+              path: "payload.recipient",
+              reason: "Recipient unavailable.",
+            },
+          },
+        };
+      return appendControl(
+        request,
+        locked,
+        VISITOR_SPEECH,
+        witnessedSpeech(result.speech, result.spaceId, state),
+        undefined,
+        result.spaceId,
+        state.simulationTime,
+      );
+    }
     const carry =
       result.transition?.kind === "moved" &&
       holdings &&
