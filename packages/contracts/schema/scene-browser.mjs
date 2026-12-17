@@ -26,7 +26,19 @@ const livingEntity = z.strictObject({
   pose,
   presentation: z.strictObject({ kind: z.literal("placeholder"), label: text }),
 });
-const weather = z.strictObject({ rainIntensity: integer.max(10000) });
+// Pack names follow the kernel environment policy.
+const environmentName = id.max(512);
+const environment = z.strictObject({
+  phase: environmentName,
+  lightBand: environmentName,
+  temperatureBand: environmentName,
+  dayLengthMs: z.string().regex(/^[1-9][0-9]*$/u),
+  timeOfDayMs: revision,
+});
+const weather = z.strictObject({
+  rainIntensity: integer.max(10000),
+  environment: environment.optional(),
+});
 const frame = z.strictObject({
   frameId: id,
   version: positive,

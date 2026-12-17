@@ -86,6 +86,20 @@ function inbox(socket: NativeSocket, committedEvents: ReadonlySet<string>) {
   };
 }
 
+// Both checked revisions fall within the fixture's first hour of day one.
+function expectedWeather({ document: { state } }: HydratedWorldOwner) {
+  return {
+    ...state.weather,
+    environment: {
+      phase: "day",
+      lightBand: "bright",
+      temperatureBand: "mild",
+      dayLengthMs: "86400000",
+      timeOfDayMs: state.simulationTime.toString(),
+    },
+  };
+}
+
 /** Independent oracle: raw PostgreSQL state, not either production projection builder. */
 function expectedOperations(canonical: HydratedWorldOwner): ScenePatchOperation[] {
   const state = canonical.document.state;
@@ -199,7 +213,7 @@ function expectedOperations(canonical: HydratedWorldOwner): ScenePatchOperation[
       },
     },
     { op: "set_clock", simulationTime: state.simulationTime },
-    { op: "set_weather", weather: state.weather },
+    { op: "set_weather", weather: expectedWeather(canonical) },
     {
       op: "set_pack",
       pack: { id: canonical.packId as string, version: canonical.packVersion as string },
@@ -567,7 +581,7 @@ describe("native recoverable bounded scene delivery", () => {
           operations.flatMap((operation) =>
             operation.op === "upsert_frame" ? [operation.frame] : [],
           ),
-          canonical.document.state.weather,
+          expectedWeather(canonical),
           canonical.coveredHeadSequence.toString(),
         ]);
         expect(

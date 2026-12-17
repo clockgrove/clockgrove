@@ -1,6 +1,7 @@
 import {
   AuthorizationRefusedError,
   decodeCanonicalNode,
+  installedWorldBehaviorPack,
   JOURNAL_EVENT_REGISTRY,
   JournalRangeReader,
   JournalReadIntegrityError,
@@ -88,12 +89,49 @@ import {
 } from "./scene-navigation.js";
 import { sceneSurfaces } from "./scene-surfaces.js";
 import { assertWorldCommandContext, PostgreSqlCommandOwner } from "./world-commands.js";
+
+async function scenePolicy(
+  reader: PostgreSqlWorldOwnerReader,
+  authorization: RuntimeAuthorizationContext,
+  scope: BrowserScope,
+): Promise<WorldBehaviorPolicy> {
+  const installed = await reader.installedResources(authorization, scope, [
+    "policies",
+    "archetypes",
+  ]);
+  const policies = installed.resources
+    .filter(({ kind }) => kind === "policies")
+    .map(({ content, path }) => decodeResource(content, path));
+  return installedWorldBehaviorPack(installed, policies).policy;
+}
+
+function sceneWeather(state: WorldState, policy?: WorldBehaviorPolicy): LivingScene["weather"] {
+  const { rainIntensity } = state.weather;
+  const dayLength = policy?.environment?.dayLengthMs;
+  if (!state.environment || dayLength === undefined) return { rainIntensity };
+  const { phase, lightBand, temperatureBand } = state.environment;
+  return {
+    rainIntensity,
+    environment: {
+      phase,
+      lightBand,
+      temperatureBand,
+      dayLengthMs: dayLength.toString(),
+      timeOfDayMs: (state.simulationTime % dayLength).toString(),
+    },
+  };
+}
+
 /** Request-owned current-state reads. This projection never copies a world document to the wire. */
 export class PostgreSqlLivingSceneReader {
   constructor(private readonly reader: PostgreSqlWorldOwnerReader) {}
 
   async observe(scope: BrowserScope, context: TrustedExecutionContext): Promise<LivingScene> {
-    return (await this.observeCanonical(scope, context)).scene;
+    const { scene, stored, authorization } = await this.observeCanonical(scope, context);
+    const state = stored.document.state;
+    if (!state.environment) return scene;
+    const policy = await scenePolicy(this.reader, authorization, scope);
+    return { ...scene, weather: sceneWeather(state, policy) };
   }
 
   async structuralRelationships(scope: BrowserScope, context: TrustedExecutionContext) {
@@ -924,7 +962,7 @@ export function sceneProjectionOf(
   scene: LivingScene,
   decision: SceneAudienceDecision,
   feedCursor: bigint,
-  /** The installed behaviour policy; needed only when the state holds surfaces, to project them. */
+  /** The installed behaviour policy; needed for surface settlement and the pack clock. */
   policy?: WorldBehaviorPolicy,
 ): SceneProjection {
   const projected = new Set(scene.entities.map((entity) => entity.objectId));
@@ -957,7 +995,7 @@ export function sceneProjectionOf(
     },
     revision: BigInt(scene.revision),
     simulationTime: BigInt(scene.simulationTime),
-    weather: scene.weather,
+    weather: sceneWeather(state, policy),
     hierarchy: sceneHierarchyOf(scene.spaceId, state),
     frames: scene.frames,
     entities: scene.entities,
@@ -1020,17 +1058,9 @@ export class PostgreSqlSceneStreamReader {
           ),
         )
       : stored.document.state;
-    // Only a world holding surfaces needs its installed policy to settle them.
     const policy =
-      stored.document.state.surfaces !== undefined
-        ? (
-            await new PostgreSqlCommandOwner(
-              this.client,
-              undefined,
-              undefined,
-              this.reader,
-            ).behavior(authorization, attachment.audience)
-          ).policy
+      state.surfaces !== undefined || state.environment !== undefined
+        ? await scenePolicy(this.reader, authorization, attachment.audience)
         : undefined;
     const projection = sceneProjectionOf(
       stored,
