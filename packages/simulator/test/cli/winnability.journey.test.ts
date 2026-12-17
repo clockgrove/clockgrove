@@ -2,7 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { decodeResource, encodeResource, parseVisitorPolicy } from "@clockgrove/world-pack-sdk";
 import { expect, it, onTestFinished } from "vitest";
-import { previewSeedProjection } from "../../src/index.js";
+import { previewSeedProjection, SCENARIO_LIMITS } from "../../src/index.js";
 import { type Json, sha256Hex } from "../fixtures/lamp-hall.js";
 import { buildVisitorWorldSource } from "../fixtures/visitor-world.js";
 import { readEnvelope, runExecutable, stableBytes, temporaryDirectory } from "./helpers.js";
@@ -11,7 +11,7 @@ const pickup = { kind: "pickup", objectId: "beacon.hammer" };
 const north = { kind: "move", exit: "north" };
 const up = { kind: "move", exit: "up" };
 
-async function lighthouse(game: unknown, oneWay = false) {
+async function lighthouse(game: unknown, layout: "cyclic" | "trap" | "forward" = "cyclic") {
   const { path, dispose } = await temporaryDirectory();
   onTestFinished(dispose);
   const source = await buildVisitorWorldSource();
@@ -23,12 +23,14 @@ async function lighthouse(game: unknown, oneWay = false) {
     mobility: {
       ...policy.mobility,
       archetypes: policy.mobility!.archetypes.map((a) =>
-        a.id === "beacon.hammer-kind" ? a : { ...a, mobility: "anchored" },
+        layout !== "forward" && a.id === "beacon.hammer-kind" ? a : { ...a, mobility: "anchored" },
       ),
     },
-    spaces: policy.spaces.map((s) =>
-      oneWay && s.id === "beacon.gallery" ? { ...s, exits: [] } : s,
-    ),
+    spaces: policy.spaces.map((s) => {
+      if (layout === "forward")
+        return { ...s, exits: s.exits.filter(({ name }) => name === "north" || name === "up") };
+      return layout === "trap" && s.id === "beacon.gallery" ? { ...s, exits: [] } : s;
+    }),
   });
   manifest.policies.find((p: Json) => p.path === policyPath).sha256 = await sha256Hex(
     resources[policyPath],
@@ -53,6 +55,23 @@ async function lighthouse(game: unknown, oneWay = false) {
 }
 
 it("prints a repeatable shortest walkthrough for all required points", async () => {
+  const check = await lighthouse(
+    {
+      points: [
+        { id: "charts", when: { kind: "moved", spaceId: "beacon.gallery" } },
+        { id: "light", when: { kind: "moved", spaceId: "beacon.tower" } },
+      ],
+      win: { points: ["charts", "light"] },
+    },
+    "forward",
+  );
+  const first = await check();
+  expect(first.exitCode).toBe(0);
+  expect(first.result).toEqual({ walkthrough: [north, up] });
+  expect(stableBytes(await check())).toEqual(stableBytes(first));
+});
+
+it("reports the first late arrival with too few turns left to win", async () => {
   const check = await lighthouse({
     points: [
       { id: "tool", when: pickup },
@@ -60,10 +79,18 @@ it("prints a repeatable shortest walkthrough for all required points", async () 
     ],
     win: { points: ["tool", "light"] },
   });
-  const first = await check();
-  expect(first.exitCode).toBe(0);
-  expect(first.result).toEqual({ walkthrough: [pickup, north, up] });
-  expect(stableBytes(await check())).toEqual(stableBytes(first));
+  const failure = await check();
+  // From the gallery, south, pickup, north and up require four turns.
+  const south = { kind: "move", exit: "south" };
+  const loops = (SCENARIO_LIMITS.steps - 4) / 2;
+  expect(failure.exitCode).toBe(1);
+  expect(failure.refusal?.code).toBe("TRAPPED");
+  expect(failure.result).toEqual({
+    spaceId: "beacon.gallery",
+    step: north,
+    route: [...Array(loops).fill([north, south]).flat(), north],
+    goals: [],
+  });
 });
 
 it("identifies an unreachable store goal even with a winning route", async () => {
@@ -81,7 +108,7 @@ it("identifies an unreachable store goal even with a winning route", async () =>
 });
 
 it("reports the one-way step that strands the player away from the hammer", async () => {
-  const check = await lighthouse({ win: pickup }, true);
+  const check = await lighthouse({ win: pickup }, "trap");
   const failure = await check();
   expect(failure.exitCode).toBe(1);
   expect(failure.refusal?.code).toBe("TRAPPED");
