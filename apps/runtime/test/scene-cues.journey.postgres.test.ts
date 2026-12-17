@@ -305,14 +305,18 @@ it("sends positioned steps, declared effects, arrivals and weather once per comm
       });
       expect(route.status, JSON.stringify(route.body)).toBe(200);
       // Enter the garden at x=20000, then stop at x=21000 in the same later commit.
-      const stop = await owner.submit({
-        ...advanceCommand(owner.world, "cue-stop", 0n, await revision()),
-        type: "movement.interrupt",
-        payload: { schemaVersion: 1, objectId: "fixture.acorn", at: at + 6000n },
-      });
+      const stop = await owner.submit(
+        {
+          ...advanceCommand(owner.world, "cue-stop", 0n, await revision()),
+          type: "movement.interrupt",
+          payload: { schemaVersion: 1, objectId: "fixture.acorn", at: at + 6000n },
+        },
+        { effect: "particle" },
+      );
       expect(stop.status, JSON.stringify(stop.body)).toBe(200);
       const crossing = await eventId("cue-stop", "movement.region-entered");
       await expect.poll(() => cues.at(-1)?.sourceEventId).toBe(crossing);
+      await expect.poll(() => cues.at(-1)?.kind).toBe("particle");
       expect(cues.slice(delivered.length)).toMatchObject([
         {
           kind: "sound",
@@ -338,7 +342,22 @@ it("sends positioned steps, declared effects, arrivals and weather once per comm
           kind: "footstep",
           sourceEventId: crossing,
         },
+        {
+          objectId: "fixture.acorn",
+          pose: { coordinates: ["20000", "8000"] },
+          kind: "particle",
+          sourceEventId: crossing,
+        },
       ]);
+      // The origin is inside sight range (20000), but the particle at (20000, 8000) is outside.
+      await expect
+        .poll(() => perceptions)
+        .toContainEqual(
+          expect.objectContaining({
+            actorId: "fixture.acorn",
+            description: "movement.region-entered: Someone.",
+          }),
+        );
       // Recollect the committed creation after the move. Even before projection, its
       // hint must carry the original coordinates regardless of socket scheduling.
       const hints: SceneCueHint[] = [];
