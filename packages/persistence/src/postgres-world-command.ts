@@ -428,7 +428,6 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             throw new AuthorizationRefusedError("You do not have permission to visit this world.");
           visitor = await lockedVisitorAnchor(
             this.client,
-            request.authorization,
             {
               ...key,
               worldId: request.command.target.worldId,

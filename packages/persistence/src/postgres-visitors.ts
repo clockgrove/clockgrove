@@ -12,7 +12,6 @@ import {
   type WorldMembershipId,
   type WorldPersonaId,
 } from "@clockgrove/contracts";
-import { asWorldOwner } from "./postgres-partition-cognition.js";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
 
 interface VisitorScope extends WorldPartitionScope {
@@ -24,14 +23,11 @@ interface VisitorScope extends WorldPartitionScope {
 type Route = WorldPartitionScope & { readonly spaceId: SpaceId };
 type Cut = { parent: string; sequence: string };
 
-// The manifest is private. Only its physical partition boundary leaves the owner step.
 async function parentCut(client: PostgreSqlClient, scope: Route) {
   const { rows } = await client.query(
-    `SELECT parent_timeline_id AS parent, head->>'headSequence' AS sequence
-       FROM clockgrove.fork_manifests, jsonb_array_elements(manifest->'partitionHeads') head
-       WHERE tenant_id=$1 AND world_id=$2 AND branch_timeline_id=$3
-       AND head->>'partitionId'=$4 AND head->>'spaceId'=$5`,
-    [scope.tenantId, scope.worldId, scope.timelineId, scope.partitionId, scope.spaceId],
+    `SELECT parent_timeline_id AS parent, head_sequence::text AS sequence
+       FROM clockgrove.public_graph_fork_cut($1,$2,$3) WHERE partition_id=$4`,
+    [scope.tenantId, scope.worldId, scope.timelineId, scope.partitionId],
   );
   const cut = rows[0] as Cut | undefined;
   if (!cut?.parent || !cut.sequence || rows.length !== 1)
@@ -47,12 +43,7 @@ const history = `SELECT partition_sequence::text AS sequence, payload, payload_h
       AND attribution->>'worldMembershipId'=$8 AND attribution->>'personaId'=$9
       AND event_type='VisitorTransition'`;
 
-async function authorize(
-  client: PostgreSqlClient,
-  authorization: RuntimeAuthorizationContext,
-  scope: VisitorScope,
-  roles?: readonly string[],
-) {
+async function authorize(client: PostgreSqlClient, scope: VisitorScope, roles?: readonly string[]) {
   const values = [
     scope.tenantId,
     scope.worldId,
@@ -70,7 +61,7 @@ async function authorize(
     throw new AuthorizationRefusedError("You do not have permission to visit this world.");
   const cut =
     (result.rows[0] as { kind: string }).kind === "branch"
-      ? await asWorldOwner(client, authorization, scope, () => parentCut(client, scope))
+      ? await parentCut(client, scope)
       : undefined;
   return {
     values: [...values.slice(0, 5), cut?.parent ?? null, cut?.sequence ?? null, ...values.slice(5)],
@@ -120,12 +111,11 @@ async function readPossessions(
 /** Called before the owner switch, while begin_command holds the route lock. */
 export async function lockedVisitorAnchor(
   client: PostgreSqlClient,
-  authorization: RuntimeAuthorizationContext,
   scope: VisitorScope,
   roles: readonly string[],
   payload: unknown,
 ) {
-  const { values, cut } = await authorize(client, authorization, scope, roles);
+  const { values, cut } = await authorize(client, scope, roles);
   const { rows } = await client.query(
     `${history} ORDER BY partition_sequence DESC LIMIT 1`,
     values,
@@ -163,7 +153,7 @@ function authorizeReader(
     !authorization.privacyCeiling.allowedCategories.some((category) => category === "public_scene")
   )
     throw new AuthorizationRefusedError("You do not have permission to visit this world.");
-  return authorize(client, authorization, scope);
+  return authorize(client, scope);
 }
 
 /** Pair the anchor with the owner's hydrated state at the same journal cut. */

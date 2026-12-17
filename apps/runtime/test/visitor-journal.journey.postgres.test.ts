@@ -535,6 +535,17 @@ it("keeps inherited inventory, containment and visitor anchors local to the fork
     };
     const branch = await withClient(fixture.environment, async (client) => {
       const artifacts = new PostgreSqlArtifactStore(client);
+      const owner = { submit: () => Promise.reject(new Error("unexpected rule command")) };
+      for (let remaining = cut; remaining > 0n; remaining--) {
+        const pass = await recordCommittedRuleFirings(
+          client,
+          artifacts,
+          { scope: { ...target, ...route }, partitionSequence: cut },
+          owner,
+          false,
+        );
+        if (!pass.continue) break;
+      }
       const { branchTimelineId } = await new PostgreSqlTimelineForks(client, { artifacts }).fork(
         constructTrustedExecutionContext({
           ...member,
