@@ -3,6 +3,12 @@
 The local world serves [private games](../../packages/simulator/docs/private-game.md) from its
 visitor pack at `/v1/private-games`. Each game begins at genesis. No action changes the shared world.
 
+Run `pnpm dev:world --pack <directory>` with a pack that declares a visitor policy.
+The service uses its first visitor policy and starts from the seeded pack. Add an optional
+`game.json` beside `manifest.json` with the same points and winning condition as the
+simulator's winnability command. Without it, play is open-ended. Packs without a visitor
+policy serve only the existing shared routes.
+
 ## Start and resume
 
 Send `POST /v1/private-games` with no body. The response contains `answer`, `identity`
@@ -70,6 +76,11 @@ active turns. Local storage allows 1,024 games per world and 1,024 journal entri
 game, including controls and awards. A write exceeding either limit returns 409
 (`world-full` or `game-full`) without saving a partial change. A competing update may
 return 409 `game-changed`. Read the game again before deciding what to do next.
+
+Each world has a directory under `$XDG_STATE_HOME/clockgrove/private-games`
+(default `~/.local/state/clockgrove/private-games`). The directory name hashes the
+resolved pack path, content hash, seed option and game rules. Restart with the same
+pack, rules and seed to resume. The shared world's temporary database is independent.
 
 Keep the world's private `games.sqlite` directory secure. It contains the guest signing key
 and the journals used to resume play after the server stops. To retire all games and their

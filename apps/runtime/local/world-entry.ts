@@ -19,6 +19,7 @@ import { mcpFixtureNetwork, mcpFixtureOAuthClient } from "./mcp-fixture.js";
 export * from "../src/cloudflare-entry.js";
 
 type LocalEnvironment = RuntimeEnvironment & {
+  readonly PRIVATE_GAMES?: { fetch(request: Request): Promise<Response> };
   /** A direct connection under the `clockgrove_mcp_secrets` role; never the runtime's Hyperdrive. */
   readonly MCP_SECRET_DATABASE_URL: string;
   /** The per-run AES-256 credential key, base64url. */
@@ -84,6 +85,8 @@ export class McpOperatorDO extends ProductionMcpOperatorDO {
 export default {
   ...worker,
   async fetch(request: Request, env: LocalEnvironment): Promise<Response> {
+    if (env.PRIVATE_GAMES && /^\/v1\/private-games(?:\/|$)/u.test(new URL(request.url).pathname))
+      return env.PRIVATE_GAMES.fetch(request);
     await compose(env);
     return worker.fetch(request, env);
   },

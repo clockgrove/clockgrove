@@ -7,21 +7,31 @@
 // owner moves it forward on command through the local-only advance route (issue 679), which runs the
 // alarm's own due work, so a client sees the scene patches. scripts/dev-world.mjs is the
 // launcher: it parses the options, prints the ready line and turns a signal into `stop`.
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { access, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { provisionWorld } from "@clockgrove/application";
 import { decodeOpaqueId, decodePrivacyCeiling } from "@clockgrove/contracts";
+import { sha256Hex } from "@clockgrove/kernel";
 import { PostgreSqlWorldProvisioningStore } from "@clockgrove/persistence";
-import { decodeResource } from "@clockgrove/world-pack-sdk";
+import { createSimulatorPackPorts } from "@clockgrove/simulator";
+import {
+  decodeResource,
+  parseVisitorPolicy,
+  VISITOR_POLICY_TYPE,
+  validateWorldPack,
+} from "@clockgrove/world-pack-sdk";
+import { readRules } from "../../../packages/simulator/cli/commands/winnability.js";
+import { pathExists } from "../../../packages/simulator/cli/input.js";
 // biome-ignore format: @ts-expect-error covers only the next line.
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import { applyMigrations, psqlQuery, withDisposableDatabase } from "../../../scripts/database/lib.mjs";
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import { ownedSubprocess } from "../../../scripts/lib/subprocess.mjs";
 import { HyperdrivePostgreSqlClient } from "../src/hyperdrive-postgres.js";
+import type { TrustedIssuerSetting } from "../src/trusted-issuers.js";
 import {
   literal,
   localWorldPrincipalRows,
@@ -31,6 +41,7 @@ import {
   TEST_OWNER_PRINCIPAL,
 } from "./hosted-fixture.js";
 import { mcpFixtureEndpoints } from "./mcp-fixture.js";
+import type { openPrivateGames } from "./private-games.js";
 import { readScenario, runScenario } from "./scenario.js";
 import { createTestIssuer } from "./test-issuer.js";
 import {
@@ -61,6 +72,8 @@ const EXTERNAL_EFFECTS_RETRIES = 30;
 export interface LocalWorldOptions {
   /** The pack directory. */
   readonly pack: string;
+  /** Persistent root for private games, independent of the disposable shared database. */
+  readonly privateGameDirectory?: string;
   /** Reseeds every random stream the pack declares; the pack's own seeds when absent. */
   readonly seed?: string | undefined;
   /** The pack's local scenario (`local-scenarios/<name>.json`) run before the world is ready. */
@@ -229,6 +242,7 @@ export async function runLocalWorld(
   stop: Promise<void>,
 ): Promise<void> {
   const testOwner = options.testOwner;
+  let games: ReturnType<typeof openPrivateGames> | undefined;
   const owner = await mkdtemp(path.join(tmpdir(), "clockgrove-world-"));
   const output = standalone ? import.meta.dirname : path.join(owner, "bundle");
   // The Worker bundles while the cluster starts; a failed bundle is reported where it is awaited.
@@ -247,6 +261,56 @@ export async function runLocalWorld(
       options.scenario === undefined ? undefined : await readScenario(pack, options.scenario);
     // The world trusts a test issuer of its own; each principal's token lasts as long as the world.
     const issuer = await createTestIssuer();
+    const issuers: TrustedIssuerSetting[] = [
+      { ...issuer.setting, claims: { ageVerified: "age_verified" } },
+    ];
+    const keys: Record<string, string> = {};
+    if (testOwner) {
+      issuers.push({ kind: "shared-key", ...testOwner.issuer });
+      keys[testOwner.issuer.issuer] = testOwner.key;
+    }
+    for (const resource of birth.resources) {
+      if (resource.kind !== "policies") continue;
+      const policy = decodeResource(resource.bytes, resource.path);
+      if (
+        !policy ||
+        typeof policy !== "object" ||
+        !("type" in policy) ||
+        policy.type !== VISITOR_POLICY_TYPE
+      )
+        continue;
+      const validated = await validateWorldPack(
+        source,
+        createSimulatorPackPorts({
+          sha256: async (bytes) => sha256Hex(bytes),
+        }),
+      );
+      if (!validated.ok) throw new Error(validated.error.code);
+      const rules = (await pathExists(path.join(pack, "game.json"))) ? await readRules(pack) : {};
+      if (rules === null) throw new Error("Invalid game.json");
+      const root =
+        options.privateGameDirectory ??
+        path.join(
+          process.env.XDG_STATE_HOME || path.join(homedir(), ".local", "state"),
+          "clockgrove",
+          "private-games",
+        );
+      const scopeKey = createHash("sha256")
+        .update(JSON.stringify([pack, artifact.contentHash, options.seed, rules]))
+        .digest("hex");
+      const { openPrivateGames } = await import("./private-games.js");
+      games = openPrivateGames({
+        definition: {
+          ...rules,
+          state: birth.state,
+          policy: { ...parseVisitorPolicy(policy), spaceDefinitions: validated.value.spaces },
+        },
+        directory: path.join(root, scopeKey),
+        issuers,
+        keys,
+      });
+      break;
+    }
     const lifetime = { expiresIn: Math.ceil(options.sessionMs / 1000) };
     // The owner's token carries a verified age and the player's does not, so a world started with
     // `--safety-rule adults-only-free-text-chat` shows both sides of the rule.
@@ -344,6 +408,7 @@ export async function runLocalWorld(
                 ACTOR_AGENT_DO: { className: "ActorAgentDO", useSQLite: true },
               },
               serviceBindings: {
+                ...(games ? { PRIVATE_GAMES: games.fetch } : {}),
                 PROVISIONING_ENTRY: {
                   name: "clockgrove-world",
                   entrypoint: "WorldProvisioningEntrypoint",
@@ -428,17 +493,10 @@ export async function runLocalWorld(
                   "clockgrove_world_reader",
                 ),
                 MCP_SECRET_DATABASE_URL: mcpSecretConnection(fixture.environment, port),
-                TRUSTED_ISSUERS: JSON.stringify([
-                  { ...issuer.setting, claims: { ageVerified: "age_verified" } },
-                  ...(testOwner === undefined ? [] : [{ kind: "shared-key", ...testOwner.issuer }]),
-                ]),
-                ...(testOwner === undefined
-                  ? {}
-                  : {
-                      TRUSTED_ISSUER_KEYS: JSON.stringify({
-                        [testOwner.issuer.issuer]: testOwner.key,
-                      }),
-                    }),
+                TRUSTED_ISSUERS: JSON.stringify(games?.issuers ?? issuers),
+                ...(games || testOwner
+                  ? { TRUSTED_ISSUER_KEYS: JSON.stringify(games?.keys ?? keys) }
+                  : {}),
                 CLIENT_ORIGINS: JSON.stringify(options.clientOrigins ?? []),
                 SAFETY_RULES: JSON.stringify(options.safetyRules ?? []),
                 RESEARCH_DATABASE_URL: connection(fixture.environment, port, "clockgrove_admin"),
@@ -546,6 +604,7 @@ export async function runLocalWorld(
       { deadlineMs: options.sessionMs + 5 * 60_000 },
     );
   } finally {
+    games?.close();
     // wrangler writes into the directory until it exits.
     await bundling.catch(() => undefined);
     await rm(owner, { recursive: true, force: true });
