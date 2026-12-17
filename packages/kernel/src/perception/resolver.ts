@@ -70,6 +70,7 @@ export function perceptionStateAtEvent(state: WorldState, type: string): unknown
     type !== "social.told" &&
     type !== "social.taught" &&
     type !== "social.demonstrated" &&
+    type !== "visitor.speech" &&
     type !== "social.lead-offered"
   )
     return state;
@@ -536,12 +537,11 @@ function deepFreeze<T>(value: T): T {
 }
 
 function resolve(
-  eventValue: unknown,
+  event: EventInput,
   stateValue: unknown,
   policyValue: unknown,
   options: ResolveAudienceOptions,
 ): AudienceResolution {
-  const event = parseEvent(eventValue);
   const state = parseState(stateValue);
   const policy = parsePolicy(policyValue);
   if (event.sourceRevision !== state.revision)
@@ -572,6 +572,7 @@ function resolve(
   };
   if (
     anchor !== undefined &&
+    event.type !== "visitor.speech" &&
     (anchor.observerId === event.actorId || anchor.observerId === event.targetId)
   )
     return stop("invalid-input", "anchor.observerId");
@@ -602,9 +603,9 @@ function resolve(
     sources.set(id, (sources.get(id) ?? new Set()).add(source));
   };
   // A listener perceives a statement through its modality, even though it is addressed to them.
-  const demonstration = event.type === "social.demonstrated";
-  // The target is the resource being demonstrated. Naming it does not grant anyone a view.
-  if (!telling && !demonstration && event.targetId !== null) add(event.targetId, "direct-target");
+  // Neither demonstrations nor visitor speech grant subscribers remote or distance-free access.
+  const localStatement = event.type === "social.demonstrated" || event.type === "visitor.speech";
+  if (!telling && !localStatement && event.targetId !== null) add(event.targetId, "direct-target");
   if (event.actorId !== null) add(event.actorId, "event-actor");
   const subject = byId.get(event.actorId ?? event.targetId ?? "")!;
   if (subject.containerId !== undefined) add(subject.containerId, "containing-space");
@@ -656,7 +657,7 @@ function resolve(
   const audible =
     neighbors !== undefined &&
     !telling &&
-    !demonstration &&
+    !localStatement &&
     event.type !== "confrontation.resolved" &&
     (event.modality === "sound" ||
       (event.modality === "sight" && event.type === "containment.removed"));
@@ -749,7 +750,7 @@ function resolve(
     const remote =
       neighbors !== undefined &&
       !telling &&
-      !demonstration &&
+      !localStatement &&
       event.type !== "confrontation.resolved" &&
       !distanceFree &&
       observer.spaceId !== event.spaceId;
@@ -781,8 +782,8 @@ function resolve(
       if (
         remote
           ? !audible || !neighbors.has(observer.spaceId) || effectiveRange < 1
-          : (demonstration && observer.spaceId !== event.spaceId) ||
-            ((telling || demonstration || !distanceFree) &&
+          : (localStatement && observer.spaceId !== event.spaceId) ||
+            ((telling || localStatement || !distanceFree) &&
               !withinRange(subject.pose, observer.pose, effectiveRange))
       ) {
         exclude("modality-range");
@@ -888,6 +889,40 @@ function resolve(
   };
 }
 
+/** Visitor anchors speak from the same room origin used when they listen. */
+export function resolveVisitorSpeechAudience(
+  state: WorldState,
+  spaceId: string,
+  speakerPersonaId: string,
+  modality: "sound" | "sight",
+  policy: Readonly<Record<string, unknown>>,
+): ReadonlySet<string> {
+  const actorId = `scene:${speakerPersonaId}`;
+  const event = {
+    type: "visitor.speech",
+    eventId: "visitor.speech",
+    sourceRevision: state.revision,
+    actorId,
+    targetId: null,
+    spaceId,
+    modality,
+    regionIds: [],
+  };
+  try {
+    const audience = resolve(event, perceptionStateAtEvent(state, event.type), policy, {
+      anchor: { observerId: actorId, spaceId },
+    });
+    return new Set(
+      audience.perceptions
+        .filter((item) => item.observerId !== actorId && item.detailLevel === "full")
+        .map((item) => item.observerId),
+    );
+  } catch (error) {
+    if (isRefusalSignal(error)) return new Set();
+    throw error;
+  }
+}
+
 /**
  * Pure, synchronous and total: a committed semantic event plus the state at its source revision becomes
  * private actor perceptions, client-interest inputs and one reason per candidate observer. Failures are
@@ -902,7 +937,7 @@ export function resolveAudience(
   try {
     return Object.freeze({
       ok: true,
-      value: deepFreeze(resolve(event, sourceState, policy, options)),
+      value: deepFreeze(resolve(parseEvent(event), sourceState, policy, options)),
     });
   } catch (error) {
     try {

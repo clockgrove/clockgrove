@@ -319,8 +319,9 @@ their current room and caretakers their authorized view. These controls have no 
 
 - `perception`: opaque `cursor`, `resolverVersion`, inclusion `reasonCode`, `modality`,
   `detailLevel`, observer’s `spaceId`, `simulationTime` (SDK bigint), nonblank English
-  `description` (4096 UTF-16 units maximum). Only `full` permits `actorId`, `targetId`.
-  The SDK counts each supplementary character as two UTF-16 units. `reduced` describes modality alone.
+  `description` (4096 UTF-16 units maximum). Only `full` permits `actorId`, `targetId` or
+  [`speech`](perception-feed.md). `reduced` describes modality alone.
+  Supplementary characters count as two UTF-16 units.
 - `perception_gap` signals truncation before ordered replay from the latest 128 journal events.
 - `space_description`: `spaceId`, `name`, `description`, `exits` (`name`, destination `to`)
   and visible `entities` (`id`, `name`, `description`, a list of public `visibleState` strings).

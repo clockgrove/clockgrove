@@ -5,6 +5,8 @@ import {
   type WorldPerceptionPolicy,
   worldPerceptionInput,
 } from "../cognition/perceptions.js";
+import { type VisitorObserver, visitorDark, visitorItem } from "../visitor-senses.js";
+import type { VisitorMap } from "../visitors.js";
 import {
   type DetailLevel,
   perceptionStateAtEvent,
@@ -23,6 +25,7 @@ export function resolveAnchoredPerception(
   source: PerceptionSourceEvent,
   policy: WorldPerceptionPolicy,
   anchor: PerceptionAnchor,
+  visitor?: VisitorObserver & { readonly policy: VisitorMap },
 ) {
   if (anchor.ceiling === "none") return;
   const input = worldPerceptionInput(state, source, policy);
@@ -39,6 +42,15 @@ export function resolveAnchoredPerception(
   const sensed = outcome.value.perceptions.find((item) => item.observerId === anchor.observerId);
   if (!sensed || reason?.outcome !== "included") return;
   const detailLevel = anchor.ceiling === "reduced" ? "reduced" : sensed.detailLevel;
+  const dark = visitor && visitorDark(visitor.policy, anchor.spaceId, state, visitor.senses);
+  if (dark && sensed.modality === "sight") return;
+  function publicId(id: string | null) {
+    if (!visitor || !id) return id;
+    const item = visitor.policy.entities.find((e) => e.id === id);
+    return item ? visitorItem(visitor.policy, visitor, item, !dark)?.id : id;
+  }
+  const actorId = publicId(event.actorId);
+  const targetId = publicId(event.targetId);
   return {
     resolverVersion: outcome.value.resolverVersion,
     reasonCode: reason.code,
@@ -46,7 +58,7 @@ export function resolveAnchoredPerception(
     detailLevel,
     simulationTime: source.kernelEvent.simulationTime,
     spaceId: anchor.spaceId,
-    ...(detailLevel === "full" && event.actorId !== null ? { actorId: event.actorId } : {}),
-    ...(detailLevel === "full" && event.targetId !== null ? { targetId: event.targetId } : {}),
+    ...(detailLevel === "full" && actorId ? { actorId } : {}),
+    ...(detailLevel === "full" && targetId ? { targetId } : {}),
   };
 }

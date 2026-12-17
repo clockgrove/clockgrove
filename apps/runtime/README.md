@@ -9,6 +9,8 @@
 - `@clockgrove/runtime/cloudflare` (`src/cloudflare-entry.ts`) exports the default Worker handler, the
   `WorldDO`, `SpaceDO` and `ActorAgentDO` Durable Objects and nine Workflow adapter classes. Keeping it
   separate keeps the `cloudflare:workers` dependency out of portable consumers.
+- For account-free local play, connect a fresh [text game MCP server](../../docs/protocols/text-game-mcp.md)
+  from `local/text-game-mcp.ts` to each visitor's transport.
 
 ## World commands
 

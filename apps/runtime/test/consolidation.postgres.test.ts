@@ -239,6 +239,25 @@ describe("consolidation jobs over PostgreSQL", () => {
         request.events[0]!.simulationTime = String(20_000 + index);
         await run(new PostgreSqlJournal(client), request);
       }
+      const whisper = {
+        kind: "whisper",
+        spaceId: "space-j-a",
+        text: "Private words.",
+        witnesses: [],
+        recipientPersonaId: "persona-shared",
+        recipientPrincipalId: "principal-j-a",
+        recipientWorldMembershipId: "member-shared",
+      };
+      const speech = journalRequest("a", "whisper", "public_scene", ["public_scene"], {
+        eventId: "shared-whisper",
+        payload: whisper,
+      });
+      Object.assign(speech.events[0]!, {
+        type: "VisitorSpeech",
+        payloadHash: hash(whisper),
+        simulationTime: "20500",
+      });
+      await run(new PostgreSqlJournal(client), speech);
       const secret = {
         actor: KEEPER,
         relationship: "Private distrust must never reach a shared model",
@@ -724,6 +743,7 @@ describe("consolidation jobs over PostgreSQL", () => {
         [1, "episode-event-1", episode(1, 1000)],
         [2, "relationship-private", secret],
         [3, "relationship-cognition", privateRelationship],
+        [4, "shared-whisper", whisper],
       ] as const) {
         const opened = await openConsolidation(shared, {
           scope: scopes[0]!,
@@ -748,7 +768,11 @@ describe("consolidation jobs over PostgreSQL", () => {
               payloadHash: hash({ actor: KEEPER, fact: "The keeper is a parent." }),
               simulationTime: 20_000,
             },
-            { eventId, payloadHash: hash(payload), simulationTime: 1000 },
+            {
+              eventId,
+              payloadHash: hash(payload),
+              simulationTime: eventId === "shared-whisper" ? 20_500 : 1000,
+            },
           ],
         };
         await store.manifest(opened.job, frozen, hash(frozen));

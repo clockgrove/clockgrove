@@ -140,7 +140,10 @@ export async function* sceneHistory(
       ) as WorldEvent;
       state = reduceWorldEvent(state, kernelEvent);
       if (through > after) yield { state, event, kernelEvent };
-    } else if (through > after && event.type === "VisitorTransition") {
+    } else if (
+      through > after &&
+      (event.type === "VisitorTransition" || event.type === "VisitorSpeech")
+    ) {
       yield { state, event, kernelEvent: undefined };
     }
   }

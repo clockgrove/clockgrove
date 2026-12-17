@@ -7,6 +7,7 @@ import {
   type WorldState,
 } from "@clockgrove/domain";
 import type { MobilityState } from "./mobility.js";
+import { type VisitorSenses, visitorTargetDenial } from "./visitor-senses.js";
 import type { VisitorMap } from "./visitors.js";
 
 export type ObjectUse = "strike" | "pry" | "open" | "consume";
@@ -78,12 +79,16 @@ export function replayVisitorUse(
 export function decideVisitorUse(
   policy: VisitorMap,
   current: MobilityState,
-  visitor: { readonly personaId: WorldPersonaId; readonly spaceId: SpaceId | null },
+  visitor: {
+    readonly personaId: WorldPersonaId;
+    readonly spaceId: SpaceId | null;
+    readonly senses?: VisitorSenses;
+  },
   action: { readonly toolId: ObjectId; readonly targetId: ObjectId; readonly use: string },
   eventId?: EventId,
 ) {
   const { state, possessions } = current;
-  const { personaId, spaceId } = visitor;
+  const { personaId, spaceId, senses } = visitor;
   const { toolId, targetId, use } = action;
   const refuse = <C extends string>(code: C, reason: string) =>
     ({ ok: false, code, reason }) as const;
@@ -91,6 +96,10 @@ export function decideVisitorUse(
   const space = policy.spaces.find(({ id }) => id === spaceId);
   if (!space || space.denyEntry !== undefined)
     return refuse("entry-denied", space?.denyEntry ?? "This space is unavailable to visitors.");
+  for (const id of [toolId, targetId]) {
+    const denial = visitorTargetDenial(policy, state, spaceId, id, senses && { personaId, senses });
+    if (denial) return denial;
+  }
   if (use !== "strike" && use !== "pry" && use !== "open" && use !== "consume")
     return refuse("unknown-use", "That use is not supported.");
   if (toolId === targetId) return refuse("same-object", "Choose a different target.");

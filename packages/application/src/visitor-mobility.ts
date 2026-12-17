@@ -2,7 +2,9 @@ import {
   type AuthorityDecisionInputs,
   ContractDecodeError,
   decodeOpaqueId,
+  type PrincipalId,
   type SpaceId,
+  type WorldMembershipId,
   type WorldPersonaId,
 } from "@clockgrove/contracts";
 import { createWorldState, type WorldState } from "@clockgrove/domain";
@@ -19,6 +21,11 @@ import type { InstalledVisitorPolicy } from "./visitor-command.js";
 export interface VisitorHoldings {
   readonly possessions: readonly Possession[];
   readonly presentPersonas: readonly WorldPersonaId[];
+  readonly presentRecipient?: {
+    readonly recipientPersonaId: WorldPersonaId;
+    readonly recipientPrincipalId: PrincipalId;
+    readonly recipientWorldMembershipId: WorldMembershipId;
+  };
 }
 
 type LocalAction = Exclude<MobilityAction, { kind: "crossSpace" }>;

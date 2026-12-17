@@ -37,6 +37,7 @@ import {
   type InternalGrantView,
   ingestionStepFor,
   ingestionSystemAuthorization,
+  isVisitorCommand,
   JOURNAL_EVENT_TYPES,
   type JournalExecuteResult,
   type JournalPostCommitNotifier,
@@ -1475,7 +1476,14 @@ export class SpaceDO extends OwnerAdapter {
         newlyCommitted,
         startingEntities,
       ) => {
-        if (newlyCommitted && result.outcome !== "rejected" && input) {
+        // Only a visitor action ends an idle interval. A clock advance or other command a
+        // person's principal submits is not the persona acting in the room.
+        if (
+          newlyCommitted &&
+          result.outcome !== "rejected" &&
+          input &&
+          isVisitorCommand(input.command.type)
+        ) {
           const source = result.events.find((event) => event.commandId === input.command.commandId);
           if (source?.attribution.personaId)
             this.sceneDelivery.presence.acted(

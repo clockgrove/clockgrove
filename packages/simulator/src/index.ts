@@ -19,6 +19,14 @@ export {
   type InMemoryWorldHost,
   type InMemoryWorldSnapshot,
 } from "./host.js";
+export {
+  createPrivateGameWorld,
+  type GameAction,
+  type GameEvent,
+  type GameFact,
+  type GameIssuer,
+  type PrivateGameDefinition,
+} from "./private-game.js";
 export type {
   RunScenarioValue,
   ScenarioBundle,

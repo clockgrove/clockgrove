@@ -69,6 +69,7 @@ import {
   JOURNAL_EVENT_REGISTRY,
   RULE_CONTROL_CHANGED,
   VISITOR_MOBILITY,
+  VISITOR_SPEECH,
   VISITOR_TRANSITION,
   VISITOR_USE,
 } from "./event-registry.js";
@@ -108,6 +109,7 @@ import {
   type InstalledVisitorPolicy,
   isVisitorCommand,
   visitorAction,
+  witnessedSpeech,
   witnessedVisit,
 } from "./visitor-command.js";
 import { movePossessions, type VisitorHoldings } from "./visitor-mobility.js";
@@ -636,6 +638,10 @@ async function runWorldCommand(
     worldId: command.target.worldId,
     timelineId: command.target.timelineId,
   };
+  const speechPolicy =
+    visit && (command.type === "visitor.say" || command.type === "visitor.emote")
+      ? await ports.perception?.policyFor(worldScope)
+      : undefined;
   const placementPolicy =
     visit === undefined && behavior !== undefined
       ? (ports.visitors?.policy ?? (await ports.behavior.visitorPolicyFor?.()))
@@ -745,7 +751,7 @@ async function runWorldCommand(
         request.previewStartRevision,
         request.previewRoots,
         visit && anchor !== undefined && ports.visitors
-          ? { run: () => visit(anchor), installed: ports.visitors }
+          ? { run: () => visit(anchor), installed: ports.visitors, speechPolicy }
           : undefined,
         placementPolicy,
       );
@@ -855,7 +861,8 @@ function appendControl(
     | typeof CLOCK_POLICY_CHANGED
     | typeof RULE_CONTROL_CHANGED
     | typeof VISITOR_TRANSITION
-    | typeof VISITOR_USE,
+    | typeof VISITOR_USE
+    | typeof VISITOR_SPEECH,
   payload: object | null,
   clockPolicy?: TimelineClockPolicy,
   visitorSpaceId?: SpaceId,
@@ -1045,6 +1052,7 @@ function runKernel(
   visit?: {
     run: () => ReturnType<ReturnType<typeof visitorAction>>;
     installed: InstalledVisitorPolicy;
+    speechPolicy: WorldPerceptionPolicy | undefined;
   },
   placementPolicy?: InstalledVisitorPolicy["policy"],
 ): WorldCommandAppend {
@@ -1171,6 +1179,46 @@ function runKernel(
         },
       };
     const holdings = locked.holdings;
+    if (result.speech) {
+      const recipient = result.speech.recipientPersonaId;
+      if (
+        recipient !== undefined &&
+        (recipient === authorityDecision.inputs.personaId ||
+          holdings?.presentRecipient?.recipientPersonaId !== recipient)
+      )
+        return {
+          outcome: "rejected",
+          visitorDenial: "absent",
+          events: [],
+          projectionDelta: null,
+          stableResult: {
+            status: "refused",
+            refusal: {
+              code: "absent",
+              path: "payload.recipient",
+              reason: "Recipient unavailable.",
+            },
+          },
+        };
+      return appendControl(
+        request,
+        locked,
+        VISITOR_SPEECH,
+        {
+          ...witnessedSpeech(
+            result.speech,
+            result.spaceId,
+            state,
+            authorityDecision.inputs.personaId!,
+            visit.speechPolicy,
+          ),
+          ...(recipient !== undefined ? holdings?.presentRecipient : {}),
+        },
+        undefined,
+        result.spaceId,
+        state.simulationTime,
+      );
+    }
     const carry =
       result.transition?.kind === "moved" &&
       holdings &&

@@ -8,7 +8,7 @@ import {
 
 import type { ArtifactScope } from "./artifacts.js";
 import { CanonicalNodeError, decodeCanonicalNode } from "./canonical-node.js";
-import { JOURNAL_EVENT_REGISTRY } from "./event-registry.js";
+import { JOURNAL_EVENT_REGISTRY, VISITOR_SPEECH } from "./event-registry.js";
 import type { JournalRangeSource, SequenceRange } from "./journal-reader.js";
 import { JournalRangeReader } from "./journal-reader.js";
 import { replayBirth, replayPartition, replayReached } from "./partition-replay.js";
@@ -165,7 +165,17 @@ export async function exportReplayBundle(
 /** The distinct privacy classes of event texts, sorted. */
 function privacyClasses(events: readonly string[]): PrivacyClass[] {
   const classes = new Set(
-    events.map((event) => (JSON.parse(event) as { privacyClass: PrivacyClass }).privacyClass),
+    events.map((text) => {
+      const event = JSON.parse(text) as {
+        type: string;
+        privacyClass: PrivacyClass;
+        payload?: { kind?: string };
+      };
+      // The scene journal also carries recipient-only words. V1 cannot omit a sequence.
+      if (event.type === VISITOR_SPEECH && event.payload?.kind === "whisper")
+        throw new ReplayBundleIntegrityError("privacy");
+      return event.privacyClass;
+    }),
   );
   return [...classes].sort((left, right) => (left < right ? -1 : left > right ? 1 : 0));
 }
@@ -267,6 +277,11 @@ export async function verifyReplayBundle(
   );
   if (field !== undefined) throw new ReplayBundleIncompatibleError(field);
 
+  if (
+    canonicalSerialize(privacyClasses(events)) !== canonicalSerialize(manifest.privacy.included) ||
+    manifest.privacy.omitted.length > 0
+  )
+    throw new ReplayBundleIntegrityError("privacy");
   const head = manifest.head.partitionSequence;
   const encoder = new TextEncoder();
   const rows = async (_scope: unknown, range: SequenceRange) => {
@@ -298,11 +313,6 @@ export async function verifyReplayBundle(
   const replayed = await replayPartition(scope, start, head, ports);
   if (!replayReached(replayed, manifest.expected.finalStateHash))
     throw new ReplayBundleIntegrityError("final-state");
-  if (
-    canonicalSerialize(privacyClasses(events)) !== canonicalSerialize(manifest.privacy.included) ||
-    manifest.privacy.omitted.length > 0
-  )
-    throw new ReplayBundleIntegrityError("privacy");
   return {
     bundleId: replayBundleId(manifest),
     finalStateHash: manifest.expected.finalStateHash,

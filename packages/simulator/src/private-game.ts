@@ -1,0 +1,278 @@
+import { decodeOpaqueId, type ObjectId, type SpaceId } from "@clockgrove/contracts";
+import type { WorldState } from "@clockgrove/domain";
+import {
+  canonicalBytes,
+  decideVisitorAction,
+  decideVisitorMobility,
+  decideVisitorUse,
+  lookAsVisitor,
+  type MobilityState,
+  type ObjectUse,
+  type VisitorMap,
+  visitorInventory,
+} from "@clockgrove/kernel";
+import { bytesEqual } from "./canonical-decode.js";
+import { SCENARIO_LIMITS } from "./scenario/document.js";
+import { clonePlain } from "./scenario/support.js";
+
+export type GameAction =
+  | { readonly kind: "move"; readonly exit: string }
+  | { readonly kind: "pickup" | "drop"; readonly objectId: ObjectId }
+  | {
+      readonly kind: "use";
+      readonly toolId: ObjectId;
+      readonly targetId: ObjectId;
+      readonly use: ObjectUse;
+    };
+
+export type GameFact =
+  | { readonly kind: "moved"; readonly spaceId: string }
+  | { readonly kind: "pickup" | "drop"; readonly objectId: string }
+  | { readonly kind: "use"; readonly use: ObjectUse; readonly targetId: string };
+
+type Space = Parameters<typeof decideVisitorMobility>[0]["spaceDefinitions"][number];
+export interface PrivateGameDefinition {
+  readonly state: WorldState;
+  readonly policy: VisitorMap & {
+    readonly spaceDefinitions: readonly (Space & {
+      readonly frame: { readonly frameId: string };
+    })[];
+  };
+  readonly points?: readonly { readonly id: string; readonly when: GameFact }[];
+  readonly win?: GameFact | { readonly points: readonly string[] };
+}
+
+interface Guest {
+  readonly gameId: string;
+  readonly guestId: string;
+}
+
+export interface GameIssuer {
+  issue(): Guest;
+}
+
+export type GameEvent =
+  | ({ readonly kind: "started" } & Guest)
+  | { readonly kind: "action"; readonly action: GameAction; readonly event: GameFact }
+  | { readonly kind: "point"; readonly id: string; readonly cause: number }
+  | { readonly kind: "undo"; readonly action: number | null }
+  | { readonly kind: "start-over" };
+
+interface Turn extends MobilityState {
+  readonly spaceId: SpaceId;
+  readonly earned: readonly {
+    readonly id: string;
+    readonly cause: number;
+    readonly event: GameFact;
+  }[];
+  readonly outcome: "playing" | "won";
+  readonly action: number;
+}
+
+type Refusal = { readonly code: string; readonly reason: string };
+
+interface GameAnswer extends Guest {
+  readonly turn: number;
+  readonly score: number;
+  readonly outcome: Turn["outcome"];
+  readonly look: ReturnType<typeof lookAsVisitor>;
+  readonly inventory: readonly ObjectId[];
+  readonly refusal?: Refusal;
+}
+
+interface GameSnapshot extends GameAnswer, MobilityState {
+  readonly spaceId: SpaceId;
+  readonly earned: Turn["earned"];
+  readonly journal: GameEvent[];
+}
+
+function matches(pattern: GameFact, event: GameFact) {
+  switch (pattern.kind) {
+    case "moved":
+      return event.kind === "moved" && pattern.spaceId === event.spaceId;
+    case "use":
+      return (
+        event.kind === "use" && pattern.targetId === event.targetId && pattern.use === event.use
+      );
+    default:
+      return pattern.kind === event.kind && pattern.objectId === event.objectId;
+  }
+}
+
+/** Bind a validated pack and its seeded state once. Only the embedding game holds the issuer. */
+export function createPrivateGameWorld(
+  definition: PrivateGameDefinition,
+  trustedIssuer: GameIssuer,
+) {
+  const { policy, state, points = [], win } = clonePlain(definition);
+  const ids = new Set(points.map((point) => point.id));
+  if (
+    ids.size !== points.length ||
+    ids.has("") ||
+    (win && "points" in win && (!win.points.length || win.points.some((id) => !ids.has(id))))
+  )
+    throw new Error("Invalid game points");
+  const join = decideVisitorAction(policy, null, { kind: "join" });
+  if (!join.ok) throw new Error(join.reason);
+  const origin: Turn = {
+    spaceId: join.spaceId,
+    state,
+    possessions: [],
+    earned: [],
+    outcome: "playing",
+    action: 0,
+  };
+
+  function session({ gameId, guestId }: Guest) {
+    const personaId = decodeOpaqueId(guestId, "WorldPersonaId");
+    decodeOpaqueId(gameId, "GameId");
+    const journal: GameEvent[] = [{ kind: "started", gameId, guestId }];
+    // Kernel transitions replace state, so prior turns can share unchanged entities.
+    const turns = [origin];
+    const current = () => turns[turns.length - 1]!;
+    function read(refusal?: Refusal): GameAnswer {
+      const { spaceId, state, possessions, outcome, earned } = current();
+      return clonePlain({
+        gameId,
+        guestId,
+        turn: turns.length - 1,
+        score: earned.length,
+        outcome,
+        look: lookAsVisitor(policy, spaceId, state, possessions),
+        inventory: visitorInventory(possessions, personaId),
+        ...(refusal ? { refusal: { code: refusal.code, reason: refusal.reason } } : {}),
+      });
+    }
+    function act(input: GameAction) {
+      const before = current();
+      if (before.outcome === "won")
+        return read({ code: "won", reason: "Undo or start over to play again." });
+      if (turns.length > SCENARIO_LIMITS.steps)
+        return read({ code: "turn-limit", reason: "Undo or start over to continue." });
+      const { kind } = input;
+      let action: GameAction;
+      const visitor = {
+        personaId,
+        spaceId: before.spaceId,
+        roles: ["visitor"],
+        presentPersonas: [],
+      };
+      let { spaceId, state, possessions } = before;
+      let event: GameFact;
+      switch (kind) {
+        case "move": {
+          action = { kind, exit: input.exit };
+          const route = decideVisitorAction(policy, spaceId, action);
+          if (!route.ok) return read(route);
+          spaceId = route.spaceId;
+          if (visitorInventory(possessions, personaId).length) {
+            const space = policy.spaceDefinitions.find((space) => space.id === spaceId);
+            if (!space) throw new Error("Missing destination frame");
+            const crossing = decideVisitorMobility(policy, before, visitor, {
+              kind: "crossSpace",
+              spaceId,
+              frameId: decodeOpaqueId(space.frame.frameId, "SpatialFrameId"),
+            });
+            if (!crossing.ok) return read(crossing);
+            ({ state, possessions } = crossing);
+          }
+          event = { kind: "moved", spaceId };
+          break;
+        }
+        case "pickup":
+        case "drop": {
+          action = { kind, objectId: input.objectId };
+          const result = decideVisitorMobility(policy, before, visitor, action);
+          if (!result.ok) return read(result);
+          ({ state, possessions } = result);
+          event = { kind: action.kind, objectId: action.objectId };
+          break;
+        }
+        case "use": {
+          action = { kind, toolId: input.toolId, targetId: input.targetId, use: input.use };
+          const result = decideVisitorUse(policy, before, visitor, action);
+          if (!result.ok) return read(result);
+          state = result.state;
+          event = { kind: "use", targetId: action.targetId, use: action.use };
+          break;
+        }
+        default:
+          throw new Error("Unknown game action");
+      }
+      const cause = journal.push({ kind: "action", action, event });
+      const earned = [...before.earned];
+      for (const { id, when } of points) {
+        if (matches(when, event) && !earned.some((point) => point.id === id)) {
+          journal.push({ kind: "point", id, cause });
+          earned.push({ id, cause, event });
+        }
+      }
+      const won =
+        win &&
+        ("points" in win
+          ? win.points.every((id) => earned.some((point) => point.id === id))
+          : matches(win, event));
+      turns.push({
+        action: cause,
+        state,
+        possessions,
+        spaceId,
+        earned,
+        outcome: won ? "won" : "playing",
+      });
+      return read();
+    }
+    function undo() {
+      const removed = turns.length > 1 ? turns.pop() : undefined;
+      journal.push({ kind: "undo", action: removed?.action ?? null });
+      return read();
+    }
+    function startOver() {
+      turns.length = 1;
+      journal.push({ kind: "start-over" });
+      return read();
+    }
+    function snapshot(): GameSnapshot {
+      const { state, possessions, spaceId, earned } = current();
+      return clonePlain({ ...read(), state, possessions, spaceId, earned, journal });
+    }
+    return {
+      read: () => read(),
+      act,
+      undo,
+      startOver,
+      why: () => clonePlain(current().earned),
+      snapshot,
+    };
+  }
+
+  return {
+    start(issuer: GameIssuer) {
+      if (issuer !== trustedIssuer) throw new Error("Untrusted game issuer");
+      return session(issuer.issue());
+    },
+    replay(history: readonly GameEvent[]) {
+      const start = history[0];
+      if (start?.kind !== "started") throw new Error("Missing game start");
+      const game = session(start);
+      for (const entry of history) {
+        switch (entry.kind) {
+          case "action":
+            game.act(entry.action);
+            break;
+          case "undo":
+            game.undo();
+            break;
+          case "start-over":
+            game.startOver();
+            break;
+        }
+      }
+      // Recompute awards and control targets; a missing or altered fact invalidates the history.
+      const snapshot = game.snapshot();
+      if (!bytesEqual(canonicalBytes(history), canonicalBytes(snapshot.journal)))
+        throw new Error("Inconsistent game journal");
+      return snapshot;
+    },
+  };
+}

@@ -1,4 +1,9 @@
 {
+  "test/private-game.journey.test.ts": {
+    "tier": 0,
+    "seconds": 1,
+    "claim": "Private lighthouse guests play, earn points, win, undo, start over and replay the entire journal"
+  },
   "test/visitors.journey.test.ts": {
     "tier": 0,
     "seconds": 0,

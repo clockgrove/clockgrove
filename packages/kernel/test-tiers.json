@@ -39,6 +39,11 @@
     "seconds": 0,
     "claim": "A consolidation job's proposals follow byte-stably from its frozen manifest and recorded decisions; an uncited source is refused"
   },
+  "test/darkness.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.1,
+    "claim": "Visitors navigate darkness, discover objects and hear attributed sound changes with replayable sensory state"
+  },
   "test/deterministic-seams.test.ts": {
     "tier": 0,
     "seconds": 0,
