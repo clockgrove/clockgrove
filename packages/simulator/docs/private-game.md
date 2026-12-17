@@ -92,12 +92,13 @@ event win. For example, to require both lighthouse visits, use this file.
 The check seeds the pack and explores accepted moves, pickups, drops and uses from visitor
 entry without calling a model. A win ends play. Every declared point must be attainable on
 some play before or at victory, including optional points. Every reachable position must
-allow a win within the [turn limit](#turns-and-history) when reached by a
-shortest route. A position includes the space, world state, possessions, earned points and
-outcome. Repeating a cycle to exhaust turns, undoing and starting over are outside the check.
+allow a win within the [turn limit](#turns-and-history) on every arrival. A detour or
+repeated cycle can leave too few turns to win even when the space, world state, possessions,
+earned points and outcome are unchanged. Undo and restart are outside the check.
 
-On success (exit 0), pass each action in `result.walkthrough` to `act` in order. For the
-lighthouse route a shortest solution looks like this.
+On success (exit 0), pass each action in `result.walkthrough` to `act` in order. If the
+only available actions are to go north to the gallery and then up to the tower, the
+command returns this shortest solution.
 
 ```json
 { "walkthrough": [{ "kind": "move", "exit": "north" }, { "kind": "move", "exit": "up" }] }

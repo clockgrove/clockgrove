@@ -36,7 +36,13 @@ interface Position {
   spaceId: string;
   route: GameAction[];
   previous: Position[];
+  moves: { action: GameAction; target: Position }[];
   remaining: number;
+}
+
+interface Trail {
+  action: GameAction;
+  prior: Trail | undefined;
 }
 
 export function checkWinnability(
@@ -65,6 +71,7 @@ export function checkWinnability(
       spaceId,
       route,
       previous: [],
+      moves: [],
       remaining: outcome === "won" ? 0 : Infinity,
     };
     positions.set(key, position);
@@ -80,7 +87,9 @@ export function checkWinnability(
     for (const action of position.route) game.act(action);
     for (const action of actions(definition.policy, game.snapshot())) {
       if (game.act(action).refusal) continue;
-      visit(game.snapshot(), [...position.route, action]).previous.push(position);
+      const target = visit(game.snapshot(), [...position.route, action]);
+      target.previous.push(position);
+      position.moves.push({ action, target });
       game.undo();
     }
   }
@@ -110,17 +119,28 @@ export function checkWinnability(
       winning.push(previous);
     }
   }
-  for (const { spaceId, route, remaining } of positions.values()) {
-    if (route.length + remaining > SCENARIO_LIMITS.steps) {
-      return failed(
-        {
-          code: "TRAPPED",
-          path: "game.json",
-          message: "No winning continuation from this position.",
-        },
-        { spaceId, route, step: route.at(-1), goals: [] },
-      );
+  // Transitions repeat across turns, but a later arrival may leave too few turns to win.
+  let arrivals = new Map<Position, Trail | undefined>([[start, undefined]]);
+  for (let turn = 1; arrivals.size && turn <= SCENARIO_LIMITS.steps; turn++) {
+    const next = new Map<Position, Trail>();
+    for (const [position, prior] of arrivals) {
+      for (const { action, target } of position.moves) {
+        if (turn + target.remaining > SCENARIO_LIMITS.steps) {
+          const route = [action];
+          for (let trail = prior; trail; trail = trail.prior) route.push(trail.action);
+          return failed(
+            {
+              code: "TRAPPED",
+              path: "game.json",
+              message: "No winning continuation from this position.",
+            },
+            { spaceId: target.spaceId, route: route.reverse(), step: action, goals: [] },
+          );
+        }
+        if (!next.has(target)) next.set(target, { action, prior });
+      }
     }
+    arrivals = next;
   }
   return succeed({ walkthrough: first.route });
 }
