@@ -15,6 +15,7 @@ import {
   learningOn,
   type PerceivedCognition,
   type PerceptionSourceEvent,
+  perceiveVisitorUse,
   perceiveWorldCognition,
   type RecordedPerception,
   type RelationshipHistoryRevision,
@@ -34,13 +35,14 @@ import {
   observedBelief,
 } from "./belief-check-shadow.js";
 import { decodeCanonicalNode } from "./canonical-node.js";
-import { VISITOR_MOBILITY, WORLD_KERNEL_EVENT_TYPES } from "./event-registry.js";
+import { VISITOR_MOBILITY, VISITOR_USE, WORLD_KERNEL_EVENT_TYPES } from "./event-registry.js";
 import type { PartitionReplayPorts } from "./partition-replay.js";
 import { replayToSequence } from "./partition-replay.js";
 import { plainValue } from "./partition-state.js";
 import type { RuntimeAuthorizationContext } from "./persistence.js";
 import type { PartitionSnapshotPorts } from "./snapshots.js";
 import { replayMobility } from "./visitor-mobility.js";
+import { replayRecordedUse, type VisitorUsePayload } from "./visitor-use.js";
 import type { WorldPartitionScope } from "./world-command.js";
 
 export {
@@ -581,7 +583,10 @@ export async function rebuildActorCognition(
   return { drafts, cognitionHash: cognitionHash(drafts) };
 }
 
-type PhysicalSource = PerceptionSourceEvent | { readonly mobility: unknown };
+type PhysicalSource =
+  | PerceptionSourceEvent
+  | { readonly mobility: unknown }
+  | { readonly use: VisitorUsePayload; readonly eventId: string; readonly commandId: string };
 
 export function physicalSources(
   page: readonly {
@@ -594,6 +599,12 @@ export function physicalSources(
   const sources: PhysicalSource[] = [];
   for (const event of page) {
     if (event.type === VISITOR_MOBILITY) sources.push({ mobility: event.payload });
+    else if (event.type === VISITOR_USE)
+      sources.push({
+        use: event.payload as VisitorUsePayload,
+        eventId: event.eventId,
+        commandId: event.commandId,
+      });
     else if (KERNEL_EVENT_TYPES.has(event.type))
       sources.push({
         eventId: event.eventId,
@@ -613,7 +624,7 @@ function perceivePage(
   options: { seekingFood: boolean },
 ) {
   let state = initial;
-  let last: PerceptionSourceEvent | undefined;
+  let last: { readonly commandId: string } | undefined;
   const perceptions: PerceivedCognition[] = [];
   const ownerDeaths = new Map<string, RelationshipOwnerDeath>();
   const pending: PerceptionSourceEvent[] = [];
@@ -629,6 +640,22 @@ function perceivePage(
     if ("mobility" in source) {
       flush();
       state = replayMobility(state, source.mobility);
+    } else if ("use" in source) {
+      flush();
+      state = replayRecordedUse(state, source.use);
+      perceptions.push(
+        ...perceiveVisitorUse(
+          state,
+          {
+            commandId: source.commandId,
+            eventId: source.eventId,
+            targetId: source.use.targetId,
+            spaceId: source.use.spaceId,
+          },
+          policy,
+        ),
+      );
+      last = source;
     } else {
       pending.push(source);
       last = source;

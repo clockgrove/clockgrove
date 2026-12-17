@@ -1,5 +1,6 @@
 import { ContractDecodeError, decodeOpaqueId, type SpaceId } from "@clockgrove/contracts";
 import type { WorldState } from "@clockgrove/domain";
+import type { decideVisitorUse } from "@clockgrove/kernel";
 import {
   decideVisitorAction,
   replayVisitorTransition,
@@ -7,6 +8,7 @@ import {
   type VisitorTransition,
 } from "@clockgrove/kernel";
 import { AuthorizationRefusedError } from "./authentication.js";
+import { VISITOR_USE } from "./event-registry.js";
 import { computePayloadHash } from "./journal-verification.js";
 import { PartitionStateIntegrityError } from "./partition-state.js";
 import { decodeLocalAction } from "./visitor-mobility.js";
@@ -24,7 +26,12 @@ export interface InstalledVisitorPolicy {
 }
 
 export function isVisitorCommand(type: string) {
-  return type === "visitor.mobility" || type === "visitor.join" || type === "visitor.move";
+  return (
+    type === VISITOR_USE ||
+    type === "visitor.mobility" ||
+    type === "visitor.join" ||
+    type === "visitor.move"
+  );
 }
 
 /** Only the authenticated persona may move. The journal also checks current membership under lock. */
@@ -32,6 +39,7 @@ export function visitorAction(
   request: WorldCommandRequest,
   installed?: InstalledVisitorPolicy,
 ): (anchor: SpaceId | null) => ReturnType<typeof decideVisitorAction> & {
+  readonly objectUse?: Parameters<typeof decideVisitorUse>[3];
   readonly action?: ReturnType<typeof decodeLocalAction>;
 } {
   const {
@@ -68,6 +76,24 @@ export function visitorAction(
     "schemaVersion" in payload &&
     payload.schemaVersion === 1
   ) {
+    if (
+      command.type === VISITOR_USE &&
+      Object.keys(payload).length === 4 &&
+      "toolId" in payload &&
+      "targetId" in payload &&
+      "use" in payload &&
+      typeof payload.use === "string"
+    ) {
+      const objectUse = {
+        toolId: decodeOpaqueId(payload.toolId, "ObjectId"),
+        targetId: decodeOpaqueId(payload.targetId, "ObjectId"),
+        use: payload.use,
+      };
+      return (anchor) =>
+        anchor === null
+          ? { ok: false as const, code: "not-joined" as const, reason: "Join as a visitor first." }
+          : { ok: true as const, spaceId: anchor, transition: null, objectUse };
+    }
     if (
       command.type === "visitor.mobility" &&
       installed.spaceDefinitions &&

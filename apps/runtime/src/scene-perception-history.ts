@@ -11,9 +11,11 @@ import {
   type RuntimeAuthorizationContext,
   replayBirth,
   replayMobility,
+  replayRecordedUse,
   type StoredEvent,
   snapshotCompatibility,
   VISITOR_MOBILITY,
+  VISITOR_USE,
   WORLD_KERNEL_EVENT_TYPES,
   type WorldPartitionScope,
 } from "@clockgrove/application";
@@ -127,7 +129,9 @@ export async function* sceneHistory(
     if (computePayloadHash(event.payload) !== event.payloadHash)
       throw new JournalReadIntegrityError("payload-hash-mismatch", event.eventId);
     through = event.partitionSequence;
-    if (event.type === VISITOR_MOBILITY) {
+    if (event.type === VISITOR_USE) {
+      state = replayRecordedUse(state, event.payload);
+    } else if (event.type === VISITOR_MOBILITY) {
       state = replayMobility(state, event.payload);
     } else if (physical.has(event.type)) {
       const kernelEvent = plainValue(

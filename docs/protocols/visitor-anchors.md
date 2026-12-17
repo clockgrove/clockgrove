@@ -101,6 +101,23 @@ the branch. A later live pickup, drop or move cannot change this history.
 
 ## Visitor use and physical condition
 
+Send `visitor.use` with `expected.partitionRevision` and a payload containing
+`schemaVersion: 1`, `toolId`, `targetId` and `use`. The authenticated visitor must
+have joined. The tool must be carried directly or loose in the same space as the
+visitor. The distinct target must be loose there. The tool's `toolUses`, the
+target's `targetUses` and its independent `visitorUses` must all include the verb.
+Mobility permissions grant no right to use an object. A refused action returns
+409 with a plain-language `value.refusal.reason`.
+
+A successful action advances the partition revision and emits one public
+`visitor.use` event. Its payload records the two object IDs, use, space, resulting
+condition, revision and simulation time. The envelope identifies the persona.
+Why for that event or command includes `visitorUse` with `eventId`, `use`,
+`toolId` and `targetId`. The transient sound cue originates at the target.
+Declared listeners hear according to the world's sound range and acoustics.
+Like a resolved confrontation, a full-detail use meets the episode threshold
+under `clockgrove-visitor-use-salience@1`.
+
 An entity's optional `useCondition` records its strongest mark (1 light, 2 moderate,
 3 deep) and any `opened`, `broken` or `consumed` flags set to true. It survives
 retyping independently of authored physics. Opening and consuming record outcomes

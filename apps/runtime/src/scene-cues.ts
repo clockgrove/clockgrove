@@ -1,4 +1,9 @@
-import { decodeCanonicalNode, type JournalExecuteResult } from "@clockgrove/application";
+import {
+  decodeCanonicalNode,
+  type JournalExecuteResult,
+  VISITOR_USE,
+  type VisitorUsePayload,
+} from "@clockgrove/application";
 import type {
   LivingPose,
   ObjectId,
@@ -62,7 +67,8 @@ export function collectSceneCues(
         ? effect
         : undefined;
     const weather = event.type === "weather.changed" || event.type === "weather.transitioned";
-    const automatic = weather ? "particle" : movementKind(event.type);
+    const automatic =
+      event.type === VISITOR_USE ? "sound" : weather ? "particle" : movementKind(event.type);
     if (!automatic && !declared) continue;
     const add = (kind: SceneCueKind, objectId?: ObjectId, pose?: LivingPose) => {
       if (pending.length >= limit) return;
@@ -76,6 +82,10 @@ export function collectSceneCues(
         expiresAt,
       });
     };
+    if (event.type === VISITOR_USE) {
+      add("sound", (event.payload as VisitorUsePayload).targetId);
+      continue;
+    }
     if (weather) {
       add("particle");
       if (declared) {

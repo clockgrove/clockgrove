@@ -55,7 +55,10 @@ export function describeUseCondition(condition?: UseCondition): string {
 }
 
 /** Replay the recorded condition without consulting current policy or recomputing force. */
-export function replayVisitorUse(state: WorldState, transition: VisitorUseTransition): WorldState {
+export function replayVisitorUse(
+  state: WorldState,
+  transition: Omit<VisitorUseTransition, "personaId">,
+): WorldState {
   const index = state.entities.findIndex(({ objectId }) => objectId === transition.targetId);
   const target = state.entities[index];
   if (!target || target.spaceId !== transition.spaceId)
