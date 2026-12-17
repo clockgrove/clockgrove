@@ -75,12 +75,16 @@ it("shows a keeper's drop, carries only its sound through the exit and resumes i
       credential?: string,
       sound = false,
     ) => {
-      const command = advanceCommand(owner.world, key, 0n, null);
+      const physical = type.startsWith("containment.");
+      const revision = physical
+        ? BigInt(await owner.sql("SELECT revision FROM clockgrove.partition_states"))
+        : null;
+      const command = advanceCommand(owner.world, key, 0n, revision);
       const result = await owner.submit(
         {
           ...command,
           type,
-          ...(type.startsWith("containment.")
+          ...(physical
             ? { attribution: { ...command.attribution, effectiveActorId: "beacon.master" } }
             : {}),
           payload: { schemaVersion: 1, ...fields },
