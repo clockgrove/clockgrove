@@ -105,7 +105,8 @@ it("replays a winning crossing and its undo without erasing the award or moving 
   const game = world.start(issuer);
   game.act(pickup);
   game.act(north);
-  game.act(up);
+  const winningMove = { ...up, toolId: undefined };
+  game.act(winningMove);
   const won = game.snapshot();
   expect(game.undo()).toMatchObject({
     turn: 2,
@@ -119,6 +120,11 @@ it("replays a winning crossing and its undo without erasing the award or moving 
   );
   expect(undone.journal).toEqual([...won.journal, { kind: "undo", action: 5 }]);
   expect(world.replay(undone.journal)).toStrictEqual(undone);
+  expect(undone.journal[4]).toStrictEqual({
+    kind: "action",
+    action: { kind: "move", exit: "up" },
+    event: { kind: "moved", spaceId: "beacon.tower" },
+  });
   expect(() => world.replay(undone.journal.filter((entry) => entry.kind !== "point"))).toThrow(
     "Inconsistent game journal",
   );

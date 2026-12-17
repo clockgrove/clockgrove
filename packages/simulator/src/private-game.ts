@@ -149,7 +149,8 @@ export function createPrivateGameWorld(
         return read({ code: "won", reason: "Undo or start over to play again." });
       if (turns.length > SCENARIO_LIMITS.steps)
         return read({ code: "turn-limit", reason: "Undo or start over to continue." });
-      const action = clonePlain(input);
+      const { kind } = input;
+      let action: GameAction;
       const visitor = {
         personaId,
         spaceId: before.spaceId,
@@ -158,8 +159,9 @@ export function createPrivateGameWorld(
       };
       let { spaceId, state, possessions } = before;
       let event: GameFact;
-      switch (action.kind) {
+      switch (kind) {
         case "move": {
+          action = { kind, exit: input.exit };
           const route = decideVisitorAction(policy, spaceId, action);
           if (!route.ok) return read(route);
           spaceId = route.spaceId;
@@ -179,6 +181,7 @@ export function createPrivateGameWorld(
         }
         case "pickup":
         case "drop": {
+          action = { kind, objectId: input.objectId };
           const result = decideVisitorMobility(policy, before, visitor, action);
           if (!result.ok) return read(result);
           ({ state, possessions } = result);
@@ -186,6 +189,7 @@ export function createPrivateGameWorld(
           break;
         }
         case "use": {
+          action = { kind, toolId: input.toolId, targetId: input.targetId, use: input.use };
           const result = decideVisitorUse(policy, before, visitor, action);
           if (!result.ok) return read(result);
           state = result.state;
