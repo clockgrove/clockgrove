@@ -941,24 +941,32 @@ function totalRandomDraws(state: WorldKernelInput["randomState"]): string {
 // Kernel parents stop at an inventory root. Only visitor commands may change that subtree.
 function changesPossessions(before: WorldState, after: WorldState, holdings: VisitorHoldings) {
   const held = new Set(holdings.possessions.map(({ objectId }) => objectId));
-  const parents = new Map(before.entities.map((e) => [e.objectId, e.containment?.containerId]));
+  const previous = new Map(before.entities.map((e) => [e.objectId, e]));
   const next = new Map(
-    after.entities
-      .filter((e) => e.lifecycle?.status !== "retired")
-      .map((e) => [e.objectId, e.containment?.containerId]),
+    after.entities.filter((e) => e.lifecycle?.status !== "retired").map((e) => [e.objectId, e]),
   );
   function possessed(id: WorldState["entities"][number]["objectId"] | undefined) {
     while (id !== undefined) {
       if (held.has(id)) return true;
-      id = parents.get(id);
+      id = previous.get(id)?.containment?.containerId;
     }
     return false;
   }
-  for (const [id, parent] of parents) {
-    if ((!next.has(id) || parent !== next.get(id)) && possessed(id)) return true;
+  for (const [id, entity] of previous) {
+    const updated = next.get(id);
+    if (
+      (!updated ||
+        updated.spaceId !== entity.spaceId ||
+        updated.containment?.kind !== entity.containment?.kind ||
+        updated.containment?.containerId !== entity.containment?.containerId ||
+        (!entity.conversationMode && updated.conversationMode)) &&
+      possessed(id)
+    )
+      return true;
   }
-  for (const [id, parent] of next) {
-    if (parent !== parents.get(id) && possessed(parent)) return true;
+  for (const [id, entity] of next) {
+    const parent = entity.containment?.containerId;
+    if (parent !== previous.get(id)?.containment?.containerId && possessed(parent)) return true;
   }
   return false;
 }

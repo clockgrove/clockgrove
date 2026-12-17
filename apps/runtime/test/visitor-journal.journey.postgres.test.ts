@@ -20,6 +20,7 @@ import {
   PostgreSqlSnapshotStore,
   PostgreSqlTimelineForks,
   PostgreSqlWorldCommandJournal,
+  PostgreSqlWorldOwnerReader,
   PostgreSqlWorldProvisioningStore,
   replayVisitorAnchor,
 } from "@clockgrove/persistence";
@@ -30,6 +31,8 @@ import { sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.j
 import { buildVisitorWorldSource } from "../../../packages/simulator/test/fixtures/visitor-world.js";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { applyMigrations, withDisposableDatabase } from "../../../scripts/database/lib.mjs";
+import { installedChangesetCatalog } from "../src/authoring-catalog.js";
+import { applyBranchChangeset } from "../src/branch-changesets.js";
 import { type RulePassState, recordCommittedRuleFirings } from "../src/rule-firings.js";
 import { testPlayerCaller } from "./trusted-context.js";
 import {
@@ -546,12 +549,13 @@ it("keeps inherited inventory, containment and visitor anchors local to the fork
         );
         if (!pass.continue) break;
       }
+      const author = constructTrustedExecutionContext({
+        ...member,
+        timelineId,
+        privacyCeiling: { version: 1, allowedCategories: ["public_scene", "private_cognition"] },
+      });
       const { branchTimelineId } = await new PostgreSqlTimelineForks(client, { artifacts }).fork(
-        constructTrustedExecutionContext({
-          ...member,
-          timelineId,
-          privacyCeiling: { version: 1, allowedCategories: ["public_scene", "private_cognition"] },
-        }),
+        author,
         decodeForkRequest({
           version: 1,
           tenantId,
@@ -566,7 +570,8 @@ it("keeps inherited inventory, containment and visitor anchors local to the fork
         timelineId: decodeOpaqueId(branchTimelineId, "TimelineId"),
         partitionId,
       };
-      await new PostgreSqlBranchTimelines(client, { artifacts, decodeResource }).materialize(
+      const branches = new PostgreSqlBranchTimelines(client, { artifacts, decodeResource });
+      await branches.materialize(
         constructTrustedExecutionContext({
           ...member,
           timelineId: scope.timelineId,
@@ -574,6 +579,62 @@ it("keeps inherited inventory, containment and visitor anchors local to the fork
         }),
         scope,
       );
+      const targetBranch = { ...scope, spaceId };
+      const catalog = installedChangesetCatalog(
+        await new PostgreSqlWorldOwnerReader(client).installedAuthoringResources(
+          author,
+          targetBranch,
+        ),
+        { commands: [], commandEffects: [] },
+      );
+      for (const operation of [
+        {
+          opId: "relocate",
+          action: "move",
+          entityId: { id: objectId },
+          toSpaceId: { id: "beacon.gallery" },
+          toLocationId: null,
+          occupancy: null,
+        },
+        {
+          opId: "strip",
+          action: "remove",
+          target: "component",
+          id: { id: `${objectId}/clockgrove.containment@1` },
+        },
+      ]) {
+        const result = await applyBranchChangeset(
+          client,
+          branches,
+          author,
+          targetBranch,
+          {
+            changesetId: operation.opId,
+            source: { kind: "hand-authored", authorRef: author.principalId },
+            base: { timelineId, heads: [{ partitionId, revision: 1n }] },
+            intentSummary: operation.opId,
+            requiredGrants: [{ grant: "world.author.entities" }],
+            assumptions: [],
+            questions: [],
+            expectedEffects: [],
+            risks: [],
+            compiler: { name: "hand", version: "1" },
+            operations: [operation],
+          },
+          catalog,
+        );
+        expect(result).toMatchObject({
+          status: "apply_failed",
+          commands: [
+            {
+              receipt: {
+                status: "rejected",
+                result: { value: { refusal: { check: "containment.possession" } } },
+              },
+            },
+          ],
+        });
+      }
       return scope.timelineId;
     });
     const preview = (key: string, input: object, revision: bigint, ordinary?: string) =>

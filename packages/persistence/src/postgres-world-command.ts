@@ -633,6 +633,8 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             request.command.type.startsWith("containment.") ||
             request.command.type === "object.retire" ||
             request.command.type === "object.create" ||
+            request.command.type === "world.space.move" ||
+            request.command.type.startsWith("world.component.") ||
             request.command.type.startsWith("world.entity.")
           ) {
             visitor = {
