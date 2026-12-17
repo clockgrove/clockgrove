@@ -39,5 +39,7 @@ export async function buildVisitorWorldSource(): Promise<FixtureSource> {
     entry.sha256 = (await write(path, resource)).sha256;
   }
   manifest.id = "clockgrove.visitor-world";
+  manifest.expectedSeedProjectionHash =
+    "7df82551882f2ef9fae7f51756db786690de4dd33d335bc8d9c784496cc56435";
   return source;
 }
