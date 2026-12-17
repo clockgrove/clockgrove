@@ -293,9 +293,15 @@ it("answers for the group when removing a member from an open container in light
     ok: true,
     objectId: "red",
   });
+  expect(
+    decideVisitorSense(policy, placed, visitor(), { kind: "light", target: "red" }),
+  ).toMatchObject({ ok: false, code: "unknown-target" });
   const light = decideVisitorSense(policy, placed, visitor(), { kind: "light", target: "lamp" });
   if (!light.ok) throw new Error(light.reason);
   light.facts.forEach(record);
+  expect(
+    decideVisitorSense(policy, placed, visitor(), { kind: "extinguish", target: "red" }),
+  ).toMatchObject({ ok: false, code: "group" });
   expect(resolveVisitorTarget(policy, placed, visitor(), "red")).toEqual({
     ok: false,
     code: "group",

@@ -214,17 +214,7 @@ export function resolveVisitorTarget(
   visitor: Here,
   target: string,
 ) {
-  return resolveTarget(policy, current, visitor, target, true);
-}
-
-function resolveTarget(
-  policy: VisitorMap,
-  current: MobilityState,
-  visitor: Here,
-  target: string,
-  includeContents: boolean,
-) {
-  const local = reachable(policy, current, visitor, includeContents);
+  const local = reachable(policy, current, visitor, true);
   if (!local) return unknown;
   const lit = !visitorDark(policy, visitor.spaceId, current.state, visitor.senses);
   const matches = new Set<ObjectId>();
@@ -261,9 +251,14 @@ export function decideVisitorSense(
   const facts: VisitorSenseFact[] = [];
   const found: { id: ObjectId; name: string }[] = [];
   if ("target" in action) {
-    const resolved = resolveTarget(policy, current, visitor, action.target, false);
+    const resolved = resolveVisitorTarget(policy, current, visitor, action.target);
     if (!resolved.ok) return resolved;
     const { objectId } = resolved;
+    if (
+      current.state.entities.find((entity) => entity.objectId === objectId)?.containment
+        ?.containerId
+    )
+      return unknown;
     if (!policy.entities.find((item) => item.id === objectId)?.light)
       return { ok: false, code: "not-light", reason: "That is not a light source." } as const;
     const burning = action.kind === "light";
