@@ -34,6 +34,7 @@ import {
   decodeCounterfactualWhy,
   decodeOpaqueId,
   decodePublicRoutineDraft,
+  decodePublicVisitorUse,
   type EventId,
   type PrincipalId,
   type PublicCausalEntry,
@@ -842,6 +843,18 @@ export async function publicRecordedWhy(
   includeResourceCauses = false,
 ): Promise<RecordedWhy> {
   const traces = recordedWhyTraces(input.commandId, view.decisionTraces);
+  const useEvent = view.events.find(
+    (event) => event.type === "visitor.use" && event.privacyClass === "public_scene",
+  );
+  const payload = useEvent?.payload as Record<string, unknown> | undefined;
+  const visitorUse =
+    useEvent &&
+    decodePublicVisitorUse({
+      eventId: useEvent.eventId,
+      use: payload?.use,
+      toolId: payload?.toolId,
+      targetId: payload?.targetId,
+    });
   const links: {
     parents: RecordedWhy["links"]["parents"];
     children: RecordedWhy["links"]["children"];
@@ -911,6 +924,7 @@ export async function publicRecordedWhy(
     receiptStatus: view.receipt.status,
     ...(channel === undefined ? {} : { channel }),
     traces,
+    ...(visitorUse && { visitorUse }),
     ...(includeResourceCauses ? { resourceCauses: publicResourceCauses(view) } : {}),
     schedules,
     links,

@@ -1555,6 +1555,25 @@ export function decodeCounterfactualWhy(value: unknown): RecordedCounterfactualW
     hypothetical: side("hypothetical"),
   };
 }
+export interface PublicVisitorUse {
+  readonly eventId: EventId;
+  readonly use: "strike" | "open" | "pry" | "consume";
+  readonly toolId: ObjectId;
+  readonly targetId: ObjectId;
+}
+
+export function decodePublicVisitorUse(value: unknown): PublicVisitorUse {
+  const path = "why.visitorUse";
+  const v = record(value, path);
+  exactKeys(v, ["eventId", "use", "toolId", "targetId"], [], path);
+  return {
+    eventId: decodeOpaqueId(v.eventId, "EventId", `${path}.eventId`),
+    use: literal(v.use, ["strike", "open", "pry", "consume"], `${path}.use`),
+    toolId: decodeOpaqueId(v.toolId, "ObjectId", `${path}.toolId`),
+    targetId: decodeOpaqueId(v.targetId, "ObjectId", `${path}.targetId`),
+  };
+}
+
 interface RecordedWhyBase extends BrowserScope {
   readonly grounding: AnswerGrounding;
   readonly version: 1;
@@ -1566,6 +1585,7 @@ interface RecordedWhyBase extends BrowserScope {
   readonly receiptStatus: "pending" | "committed" | "rejected" | "failed";
   readonly traces: PublicDecisionEvidence;
   readonly resourceCauses?: readonly PublicResourceCause[];
+  readonly visitorUse?: PublicVisitorUse;
   readonly schedules: readonly PublicScheduledAction[];
   readonly links: PublicCausalLinks;
 }
@@ -1805,7 +1825,7 @@ export function decodeRecordedWhy(value: unknown): RecordedWhy {
       "schedules",
       "links",
     ],
-    ["resourceCauses", "channel", "counterfactual"],
+    ["resourceCauses", "visitorUse", "channel", "counterfactual"],
     "why",
   );
   const evidence = decodeEvidenceLabels(v.evidence, RECORDED_WHY_EVIDENCE, "why.evidence");
@@ -1849,11 +1869,24 @@ export function decodeRecordedWhy(value: unknown): RecordedWhy {
     throw new ContractDecodeError("why.traces.drafts", "unavailable evidence cannot carry drafts");
   const links = record(v.links, "why.links");
   exactKeys(links, ["parents", "children"], [], "why.links");
+  const grounding = groundedRead(v.grounding, request, ["canonical"]);
+  const visitorUse = v.visitorUse === undefined ? undefined : decodePublicVisitorUse(v.visitorUse);
+  if (
+    visitorUse &&
+    !grounding.citations.some(
+      (citation) =>
+        citation.kind === "journal_event" &&
+        citation.privacyClass === "public_scene" &&
+        citation.eventId === visitorUse.eventId,
+    )
+  )
+    throw new ContractDecodeError("why.visitorUse", "missing public event citation");
   return {
     ...request,
     ...disclosure,
     evidence,
-    grounding: groundedRead(v.grounding, request, ["canonical"]),
+    grounding,
+    ...(visitorUse && { visitorUse }),
     entry,
     commandId: decodeOpaqueId(v.commandId, "CommandId"),
     schedules,

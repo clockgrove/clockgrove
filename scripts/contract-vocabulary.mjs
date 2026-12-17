@@ -266,6 +266,12 @@ export function assertProjectionContracts(sources, pinnedVocabularyDigest) {
       hypothetical:
         '{ readonly label: "hypothetical"; readonly outcome: PolicyWhyOutcome; readonly resultHash: string; }',
     },
+    PublicVisitorUse: {
+      eventId: "EventId",
+      use: '"strike" | "open" | "pry" | "consume"',
+      toolId: "ObjectId",
+      targetId: "ObjectId",
+    },
     RecordedWhyBase: {
       grounding: "AnswerGrounding",
       version: "1",
@@ -277,6 +283,7 @@ export function assertProjectionContracts(sources, pinnedVocabularyDigest) {
       receiptStatus: '"pending" | "committed" | "rejected" | "failed"',
       traces: "PublicDecisionEvidence",
       "resourceCauses?": "readonly PublicResourceCause[]",
+      "visitorUse?": "PublicVisitorUse",
       schedules: "readonly PublicScheduledAction[]",
       links: "PublicCausalLinks",
     },
