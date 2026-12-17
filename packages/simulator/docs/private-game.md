@@ -70,3 +70,21 @@ Replaying it against the same world reproduces the full snapshot, including supe
 In the example, the journal starts with the guest at position 1. The two moves at positions
 2 and 4 cause point entries at 3 and 5. After undo at 6, `why()` returns just the charts
 point with `cause: 2` and `event: { kind: "moved", spaceId: "beacon.gallery" }`.
+
+## Play by sound and touch
+
+Use the pack's [visitor senses](../../kernel/docs/visitor-senses.md) with the same game session.
+Send `{ kind: "listen" }` or `{ kind: "touch" }` to discover local objects. The answer's
+`found` list gives each new name and public handle. Use those handles in inventory actions.
+To light a carried or loose lamp, send `{ kind: "light", target: "Lamp" }`. Use
+`extinguish` with the same target to put it out. Successful sense actions take a turn.
+Keep canonical object ids in host rules and snapshots private.
+
+With standing sounds, `sounds` lists the descriptions audible now. A turn that stops
+or restores a sound includes `changes`. Call `whySounds()` for all active changes.
+Each identifies the causing act by kind and journal position (`cause`) and the guest's
+hearing by its own `position`. A point with
+`when: { kind: "sound-stopped", soundId: "hum" }` cites that hearing in `why()`.
+Use `sound-returned` for its return. A point can also match a sense action such as
+`{ kind: "sensed", sense: "listen" }`. Undo restores the previous turn's light,
+discoveries, passage memory and explanations.
