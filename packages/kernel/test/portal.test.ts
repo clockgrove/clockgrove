@@ -4,6 +4,7 @@ import {
   createWorldState,
   fixedPoint,
   parseAnchorGraph,
+  planSettlement,
   type WorldEntity,
   type WorldState,
 } from "@clockgrove/domain";
@@ -265,6 +266,33 @@ describe("portal navigation (graph 3)", () => {
     const pose = stopped.state.entities.find((entity) => entity.objectId === "mover")!.pose;
     // Stopped at (3200, 2400): off every anchor, outside every region, nearest to porch-step.
     expect(pose.coordinates).toEqual([fixedPoint(3200n), fixedPoint(2400n)]);
+    const physical = createWorldState({
+      ...stopped.state,
+      entities: stopped.state.entities.map((entity) =>
+        entity.objectId === "mover"
+          ? {
+              ...entity,
+              physics: {
+                movable: true,
+                mass: 320,
+                material: "wood",
+                shape: "box" as const,
+                breakable: false,
+              },
+            }
+          : entity,
+      ),
+    });
+    expect(
+      planSettlement(
+        physical,
+        {
+          objectId: "mover",
+          pose: { frameId: "ground-frame", frameVersion: 1, coordinates: ["8000", "6000"] },
+        },
+        decodeAttributionEnvelope({ ...base.attribution, principalId: "local-scenario" }),
+      ).ok,
+    ).toBe(true);
     const back = run(
       withState(base, stopped.state),
       "movement.start",

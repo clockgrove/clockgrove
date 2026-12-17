@@ -3,6 +3,7 @@ import { DomainValidationError } from "../actor-process.js";
 import { type ContainmentPayload, settlementSchema } from "../commands/containment-commands.js";
 import { fixedPoint, type SemanticPose } from "../spatial.js";
 import type { WorldEntity, WorldState } from "../world.js";
+import { separated, walkingOrigin } from "./origin.js";
 import { portalSides } from "./portal.js";
 import { sameCoordinates } from "./reduce.js";
 import { regionContains } from "./region.js";
@@ -58,9 +59,14 @@ export function planSettlement(
       continue;
     const sides = portalSides(state, graph);
     if (!sides) continue;
-    const from = sides.side(sides.attach(entity.pose.coordinates).anchorId);
-    const to = sides.side(sides.attach(coordinates).anchorId);
-    if (from !== to && (sides.guarded.has(from) || sides.guarded.has(to)))
+    const from = walkingOrigin(
+      graph,
+      sides,
+      entity.pose.coordinates,
+      entity.movement,
+      state.simulationTime,
+    );
+    if (separated(sides, from, sides.attach(coordinates)))
       return { ok: false, path: "payload.pose" };
   }
   const { movement, settledDwells, ...object } = entity;
