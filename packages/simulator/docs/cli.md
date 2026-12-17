@@ -105,6 +105,7 @@ byte-exact. `goldens/*.actual.json` review copies are ignored.
   scripted quest scenario and its conformance reference. It uses the same brief validation and
   field paths as `brief check`. An existing output directory exits 2 and is left unchanged.
   It generates no image, audio or voice asset and makes no paid calls.
+- [`pack winnability --pack <dir>`](private-game.md#check-winnability)
 - `pack validate --pack <dir>`: runs `validateWorldPack` and `lintWorldPack`. `result` is
   `{ packId, version, findings }`; lint `findings` are advisory and never change the exit code. An SDK
   refusal (for example `HASH_MISMATCH` with its manifest path) exits 1. A directory without a readable
@@ -127,49 +128,6 @@ byte-exact. `goldens/*.actual.json` review copies are ignored.
 Checks run in that order, the last two per scenario in name order. If the embedded source cannot be
 rebuilt, every later check is `skipped`. A scenario that is not SDK resource JSON, or that `runScenario`
 refuses, fails `scenario-assertions` and skips `golden-match`.
-
-### Check winnability
-
-Run `clockgrove pack winnability --pack <dir>` on a source pack with a
-[visitor policy](../../world-pack-sdk/docs/visitors.md). Place `game.json` beside
-`manifest.json` with the [private game](private-game.md) rules. Supply `win` as an event or
-a list of required point IDs under `points`. The top-level `points` array is optional for an
-event win. For example, to require both lighthouse visits, use this file.
-
-```json
-{
-  "points": [
-    { "id": "charts", "when": { "kind": "moved", "spaceId": "beacon.gallery" } },
-    { "id": "light", "when": { "kind": "moved", "spaceId": "beacon.tower" } }
-  ],
-  "win": { "points": ["charts", "light"] }
-}
-```
-
-The check seeds the pack and explores accepted moves, pickups, drops and uses from visitor
-entry without calling a model. A win ends play. Every declared point must be attainable on
-some play before or at victory, including optional points. Every reachable position must
-allow a win within the [turn limit](private-game.md#turns-and-history) when reached by a
-shortest route. A position includes the space, world state, possessions, earned points and
-outcome. Repeating a cycle to exhaust turns, undoing and starting over are outside the check.
-
-On success (exit 0), pass each action in `result.walkthrough` to `act` in order. For the
-lighthouse route a shortest solution looks like this.
-
-```json
-{ "walkthrough": [{ "kind": "move", "exit": "north" }, { "kind": "move", "exit": "up" }] }
-```
-
-A failed proof exits 1. Use `refusal.code` to interpret the evidence.
-
-- `UNREACHABLE_GOAL` identifies the entry in `result.spaceId`, with `step: "start"` and
-  `route: []`. Each missing goal in `goals` gives its `id` and `when` event. A direct
-  winning event has ID `win`. If required points are individually reachable but cannot be
-  combined, the list contains the whole required set.
-- `TRAPPED` gives the `spaceId` of a position where victory has become impossible, the
-  `step` that led there and the `route` of actions from entry. The `goals` array is empty.
-- `INVALID_GAME` indicates invalid game rules.
-- `MISSING_VISITOR_POLICY` indicates that the pack has no visitor policy.
 
 ## Simulation state file
 
