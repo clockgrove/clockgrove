@@ -18,6 +18,8 @@ const id = { type: "string", minLength: 1, pattern: "^\\S(?:[\\s\\S]*\\S)?$" } a
 const action = {
   oneOf: [
     fields({ kind: { const: "move" }, exit: { type: "string", minLength: 1 } }),
+    fields({ kind: { enum: ["listen", "touch"] } }),
+    fields({ kind: { enum: ["light", "extinguish"] }, target: id }),
     fields({ kind: { enum: ["pickup", "drop"] }, objectId: id }),
     fields({
       kind: { const: "use" },
@@ -74,12 +76,15 @@ export function createTextGameMcpServer(definition: PrivateGameDefinition) {
     game.read(),
   );
   register("why_score", "Explain each active point and its cause.", (game) => game.why());
+  register("why_sounds", "Explain each active sound change and the act that caused it.", (game) =>
+    game.whySounds(),
+  );
   register("undo", "Undo the last action, even after winning.", (game) => game.undo());
   register("start_over", "Return this game to its initial turn.", (game) => game.startOver());
   server.registerTool(
     "act",
     {
-      description: "Move, pick up, drop or use an object in this game.",
+      description: "Move, listen, touch, pick up, drop, use, light or extinguish an object.",
       inputSchema: fromJsonSchema<{ gameId: string; action: GameAction }>(
         fields({ gameId: id, action }),
       ),
