@@ -150,7 +150,7 @@ it("lists only visible actors and reports visitor arrival, idle, return and depa
       const returned = [...reunited, "away", "back"];
       await expect.poll(() => local.events).toEqual(returned.map(event));
       expect(await expectVisitor("active")).toBeLessThan(300_000);
-      await owner.request(`/scene/hold?${query}`, null);
+      await owner.request(`/scene/hold?${query}&authorization`, null);
       const pending = local.read();
       try {
         await expect
