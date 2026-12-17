@@ -3,5 +3,10 @@
     "tier": 0,
     "seconds": 10,
     "claim": "Packed toolchain installs offline outside workspace and runs real brief/pack commands and standalone web output"
+  },
+  "test/conformance.journey.test.ts": {
+    "tier": 0,
+    "seconds": 10,
+    "claim": "Installed pack check verifies fixture Node and workerd parity and detects golden drift"
   }
 }

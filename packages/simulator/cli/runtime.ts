@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
-import { REPO_ROOT } from "./repo.js";
+import { REPO_ROOT, standalone } from "./repo.js";
 import { runWire, type WireRequest, type WireResponse } from "./wire.js";
 
 /** Runtime observations. They are measured by the host and never enter a bundle. */
@@ -165,19 +165,31 @@ export class WorkersSession {
 
   private async boot(): Promise<void> {
     const require = createRequire(import.meta.url);
-    const wranglerPackage = require.resolve("wrangler/package.json");
-    const wranglerVersion = (require(wranglerPackage) as { version: string }).version;
+
     const rootManifest = JSON.parse(await readFile(join(REPO_ROOT, "package.json"), "utf8")) as {
       devDependencies?: Record<string, string>;
+      peerDependencies?: Record<string, string>;
     };
-    const pinned = rootManifest.devDependencies?.wrangler;
+    const pinned = (standalone ? rootManifest.peerDependencies : rootManifest.devDependencies)
+      ?.wrangler;
+    let wranglerPackage: string;
+    try {
+      wranglerPackage = require.resolve("wrangler/package.json");
+    } catch {
+      throw new WorkersUnavailable(`install wrangler@${pinned} to run conformance`);
+    }
+    const wranglerVersion = (require(wranglerPackage) as { version: string }).version;
     if (pinned !== wranglerVersion)
       throw new WorkersUnavailable(
         `resolved wrangler ${wranglerVersion} is not the pinned root wrangler ${String(pinned)}`,
       );
     const { Miniflare, convertV4MiniflareOptions } = createRequire(wranglerPackage)("miniflare");
 
-    workerScript ??= compileWorker(wranglerPackage, this.directory).catch((error) => {
+    workerScript ??= (
+      standalone
+        ? readFile(join(import.meta.dirname, "worker.mjs"), "utf8")
+        : compileWorker(wranglerPackage, this.directory)
+    ).catch((error) => {
       workerScript = undefined;
       throw error;
     });

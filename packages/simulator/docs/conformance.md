@@ -15,9 +15,23 @@ All other checks cover every pack per PR. `pnpm run qualify:wave1:long-runs` ver
 
 Frozen-source processes share compiled JavaScript. Sessions retain isolated workerd instances and directories. Failed compilation remains retryable.
 
+## Installed conformance
+
+Install the [world toolchain](../../world-toolchain/README.md) in the world repository.
+On a workerd-compatible runner, add its pinned Wrangler peer and run the check from that repository.
+
+```sh
+npm install --save-dev --save-exact wrangler@4.171.0
+npx --no-install clockgrove pack check --pack worlds/sample
+```
+
+This runs the same checks and golden comparisons described below without a Clockgrove checkout.
+Use the toolchain's CLI envelope and fail CI on a nonzero exit. The exit table below describes
+the checkout script.
+
 ## External worlds from a pinned checkout
 
-External worlds use a separate Clockgrove checkout (no npm release). Pin its full 40-character
+For a source build, use a separate Clockgrove checkout. Pin its full 40-character
 commit as `CLOCKGROVE_COMMIT` in CI. Use the Node and pnpm versions from `mise.toml` and
 `package.json` on a workerd-compatible runner. Run from the world repository.
 
