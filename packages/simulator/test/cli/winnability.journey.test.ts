@@ -41,7 +41,11 @@ async function lighthouse(
 ) {
   const { path, dispose } = await temporaryDirectory();
   onTestFinished(dispose);
-  await writeLighthouseGame(path, game, layout === "forward-with-desk-strikes" ? "forward" : layout);
+  await writeLighthouseGame(
+    path,
+    game,
+    layout === "forward-with-desk-strikes" ? "forward" : layout,
+  );
   if (layout === "forward") await disableDeskStrikes(path);
   return async () => {
     const run = await runExecutable(["pack", "winnability", "--pack", path]);
