@@ -55,18 +55,18 @@ Authorization: Bearer <token>
 { "tenantId": "<id>", "worldId": "<id>", "timelineId": "<id>", "spaceId": "<id>" }
 ```
 
-The body has exactly these keys and needs `runtime:world-observe` in that scope. The answer is 200
+Exact keys above. Requires scoped `runtime:world-observe`. Response 200,
 `{ "ticket", "expiresAt": <epoch ms>, "expiresInMs", "authenticationExpiresInMs" }`,
-`cache-control: no-store`. A ticket lasts 30 s, never past the token's expiry, opens only its scope
-and is not stored: exchange for each connection. `expiresInMs` is its life at issue; measure what
-is left from sending the exchange on a monotonic clock, never against `expiresAt` on a device
-clock. `authenticationExpiresInMs` is the token's remaining life; then the server ends the stream
-with `disconnect/authentication_expired`. Refusals are in [Refusals and errors](#refusals-and-errors).
+`cache-control: no-store`. Exchange per connection. Tickets are scope-bound, unstored and
+valid for 30 s or until token expiry, whichever comes first. Subtract monotonic elapsed
+time since exchange initiation from `expiresInMs`, never compare `expiresAt` with device time.
+After `authenticationExpiresInMs` the token expires and the server sends
+`disconnect/authentication_expired`. See [Refusals and errors](#refusals-and-errors).
 
-The TypeScript SDK takes a credential provider (`() => Promise<string>`) and calls it for every
-exchange: each connect and reconnect, and again for a ticket with 5 s or less left. It reconnects
-with a fresh token and ticket 5 s before `authenticationExpiresInMs` ends, and at once on
-`disconnect/authentication_expired`, resuming from its last revision.
+The SDK calls its credential provider (`() => Promise<string>`) each exchange, including
+reconnects and replacements for tickets with ≤5 s remaining. Resume from the latest revision
+with fresh credentials and ticket 5 s before token expiry or immediately upon
+`disconnect/authentication_expired`.
 
 Then open the WebSocket (`wss` for an `https` origin):
 
@@ -80,21 +80,19 @@ Sec-WebSocket-Protocol: clockgrove.scene.v1, clockgrove.ticket.<ticket>
 - `conversation=true`: optional, conversation-category detail.
 - `operator=true`: optional, the operator lane.
 
-Another parameter or value, or a repeat, is refused. To change interest, open a new socket.
+Reject unknown or repeated parameters and invalid values. Changing interest requires reconnection.
 
-`Sec-WebSocket-Protocol` lists exactly `clockgrove.scene.v1` and one `clockgrove.ticket.<ticket>`.
-The ticket never goes in the URL; a token, `Authorization` header or cookie does not open the
-route. If the server selects anything but `clockgrove.scene.v1`, close and treat the world as
-unavailable. The upgrade needs `runtime:world-observe` in the exact scope and `public_scene`. The
-server sends nothing until the client sends `resume`.
+`Sec-WebSocket-Protocol` requires exactly `clockgrove.scene.v1` and one `clockgrove.ticket.<ticket>`.
+Never put tickets in URLs. Tokens, `Authorization` and cookies cannot authorize upgrades.
+Unless the server selects `clockgrove.scene.v1`, close as unavailable. Require exact-scope
+`runtime:world-observe` and `public_scene`. Server waits for `resume` before sending.
 
 ### A socket that fails before it opens
 
-- **Cannot be created** (the constructor throws or connect errors, say for a bad URL): final.
-  Report `unavailable`; do not reconnect.
-- **Errors or closes before opening** (say, TCP refused): a loss. Reconnect with backoff.
-- **Not open 30000 ms after the connect started** (`SCENE_OPEN_TIMEOUT_MS`, ticket exchange
-  included): close it. It is a loss and counts toward reconnect attempts. Opening ends the timeout.
+- **Creation failure** (constructor throws or connect errors, e.g. bad URL): final `unavailable`.
+- **Pre-open error or close** (e.g. TCP refused): loss. Reconnect with backoff.
+- **Opening timeout** (`SCENE_OPEN_TIMEOUT_MS`, 30000 ms from connect including ticket exchange):
+  close and count a loss toward retries. Opening cancels timeout.
 
 ## Envelope
 
@@ -312,78 +310,66 @@ client may treat it as malformed.
 
 ### Perceptions and space descriptions
 
-These controls use `protocolVersion: 1` and have no projection revision. The server determines
-the persona and anchor from the authenticated connection. A visitor observes its current room
-and a caretaker observes its authorized view.
+The server derives each persona and anchor from the authenticated connection. Visitors observe
+their current room and caretakers their authorized view. These controls have no projection revision.
 
-- `perception` carries an opaque `cursor`, `resolverVersion`, inclusion `reasonCode`, `modality`,
-  `detailLevel`, the observer's `spaceId`, unsigned decimal string `simulationTime` and a nonblank
-  English `description`. The SDK decodes simulation time as a bigint. Only `full` detail can
-  include `actorId` and `targetId`. A `reduced` description uses only the modality. The visitor
-  policy caps captions at 4096 UTF-16 units.
-- `perception_gap` precedes replay when records were lost beyond the reconnect bound.
-  Replay delivers at most the latest 128 missed records in order, bounding the reconnect burst.
-- `space_description` answers `describe_space` with `spaceId`, `name`, `description`,
-  `exits` (each with `name` and destination `to`) and visible `entities` (each with `id`,
-  `name`, `description` and a list of public `visibleState` strings).
+- `perception`: opaque `cursor`, `resolverVersion`, inclusion `reasonCode`, `modality`,
+  `detailLevel`, observer’s `spaceId`, `simulationTime` (SDK bigint), nonblank English
+  `description` (4096 UTF-16 units maximum). Only `full` permits `actorId`, `targetId`.
+  `reduced` describes modality alone.
+- `perception_gap` signals truncation before ordered replay of the latest 128 missed records.
+- `space_description`: `spaceId`, `name`, `description`, `exits` (`name`, destination `to`)
+  and visible `entities` (`id`, `name`, `description`, a list of public `visibleState` strings).
 
-The sixth argument to `SceneProjectionClient` receives these decoded controls synchronously.
-The client acknowledges a perception after normal return. Its `describeSpace()` method returns
-whether it sent the request. Native delivery follows in the next part of the perception feed.
-Loopback has no persona and does not serve this read.
+The sixth argument to `SceneProjectionClient` receives decoded controls synchronously. Normal
+return acknowledges a perception. If the callback throws, reconnect resumes after the previous
+acknowledgement. `describeSpace()` reports whether it sent the request.
+Native delivery is pending. Loopback lacks personas.
 
 ### Recovery and disconnect
 
-A recovery or disconnect control is flat: `protocolVersion` (`1`), `type` (`recovery` or `disconnect`), `reason`.
+`{protocolVersion:1, type, reason}`. For `recovery` reconnect with backoff except for
+`snapshot_required`.
 
-`recovery` reasons:
+- `snapshot_required`: await first or new-audience snapshot. Keep socket and scene.
+- `revision_unavailable`: cursor unavailable. Resume from last applied revision.
+- `backpressure`: 30 s without `ack` or mailbox read refused. Close 1013.
+- `runtime_restarted`: delivery history lost.
 
-- `snapshot_required`: a snapshot follows (first delivery, or a new audience). Keep the socket and
-  scene; wait.
-- `revision_unavailable`: the server cannot continue from its cursor. Reconnect with backoff,
-  resuming from the last applied revision.
-- `backpressure`: no `ack` for 30 s, or the server's mailbox refused a read; the socket closes with
-  1013. Reconnect with backoff.
-- `runtime_restarted`: the server forgot what it sent. Reconnect with backoff.
+`disconnect` precedes close 1008 unless indicated.
 
-A `disconnect` precedes a close, code 1008 unless stated:
-
-- `malformed_control`: a client control did not decode. Stop; client bug.
-- `unsupported_protocol`: a client control has another protocol version. Stop; update.
-- `unauthorized`: the observe grant or `public_scene` was lost. Stop; authorization lost.
-- `stale_authority_epoch`: the space moved owner. Reconnect with backoff.
-- `authentication_expired`: the token expired. Reconnect at once with a fresh token and ticket.
-- `internal_error` (1011): server failure. Stop; offer a manual retry.
+- `malformed_control`: a client control did not decode. Stop.
+- `unsupported_protocol`: incorrect protocol version on a client control. Stop and update.
+- `unauthorized`: lost observe grant or `public_scene`. Stop.
+- `stale_authority_epoch`: ownership changed. Reconnect with backoff.
+- `authentication_expired`: immediately reconnect with fresh token and ticket.
+- `internal_error` (1011): server failure. Stop and offer manual retry.
 
 ## Client controls
 
 All carry `protocolVersion: 1`.
 
-- `describe_space` takes no parameters. It reads the current anchor.
-- `perception_ack` carries the accepted perception's `cursor`. It never advances the projection.
-  On the first `resume` of a new socket the client may send `lastPerceptionCursor` to continue
-  after that record. The server must check the cursor against the authorized persona and view.
-  The SDK forgets the cursor on audience change or explicit disconnect.
+- `describe_space`: request the anchor’s `space_description`. No parameters.
+- `perception_ack`: accepted `cursor`, independent of projection. First `resume` per socket
+  may include `lastPerceptionCursor` to resume after that record. Validate against authorized
+  persona and view. SDK clears the cursor on audience change, lost authority, incompatibility or explicit disconnect.
+- `resume` `{type, lastAppliedRevision}`: start or restart delivery from this revision (`null` requests
+  snapshot). Server may substitute its stored cursor or a snapshot.
 
-- `resume` `{type, lastAppliedRevision}`: start or restart delivery. `lastAppliedRevision` is the
-  last applied revision, or `null` for a snapshot. A hint: the server may answer with patches from
-  its stored cursor or a snapshot.
 - `ack` `{type, revision, connectionVersion}`: `revision` was committed and was the
   `projectionRevision` of a frame delivered in that connection version.
 
-The **connection version** is 0 on a new socket; increment it before each `resume` (the first opens
-version 1) and forget the previous version's deliveries. The **ledger** is the last four delivered
-`projectionRevision` values of the current version. After every projection message, whether
-applied, buffered, stale or duplicate, add its revision to the ledger. If the committed revision is
-in the ledger and unacknowledged, `ack` it and forget entries up to it.
+Start **connection version** at 0 per socket. Before every `resume`, increment it and clear
+the **ledger**. Append each delivered `projectionRevision`, including buffered, stale and
+duplicate frames, retaining the last four. If the committed revision appears unacknowledged,
+`ack` only that revision and remove entries through it.
 
-- Acknowledge only the committed revision. A stale re-delivery of the patch ending there is what
-  acknowledges it: after a backfill delivers 0→25 while buffered 25→39 is applied, then 25→39
-  again, send `ack` 39, never 25 (conformance scenario `gap-wait-then-backfill-resume`).
-- An ack belongs to its audience: a new-audience snapshot at an already acknowledged revision is
-  acknowledged again (`new-audience-snapshot-replaces-the-scene`).
-- Sending a frame never acknowledges it. The server keeps at most four unacknowledged frames per
-  socket; full for 30 s without an `ack`, it sends `recovery/backpressure` and closes.
+- Backfill 0→25 applies buffered 25→39. When 25→39 arrives again, acknowledge 39, never 25
+  (`gap-wait-then-backfill-resume`).
+- Acknowledge new-audience snapshots again even at previously acknowledged revisions
+  (`new-audience-snapshot-replaces-the-scene`).
+- Sending never acknowledges. After 30 s with four outstanding frames (the per-socket maximum)
+  and no `ack`, send `recovery/backpressure` and close.
 
 ## Ordering and convergence
 
