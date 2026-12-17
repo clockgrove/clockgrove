@@ -851,10 +851,9 @@
     "claim": "Private cognition stays out of public state and snapshots, and replay still reaches the live hash"
   },
   "test/private-games.journey.postgres.test.ts": {
-    "tier": 1,
-    "seconds": 18,
-    "claim": "An authenticated visitor and a guest play isolated private games over HTTP across a local server restart.",
-    "reason": "The journey starts the complete local world twice to prove persistent play."
+    "tier": 0,
+    "seconds": 9,
+    "claim": "An authenticated visitor and a guest play isolated private games over HTTP across a local server restart."
   },
   "test/proactive-delivery.journey.postgres.test.ts": {
     "tier": 1,
