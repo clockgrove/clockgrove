@@ -60,6 +60,8 @@ export * from "./random.js";
 export * from "./rules/index.js";
 export * from "./sha256.js";
 export * from "./spatial/index.js";
+export * from "./spatial/origin.js";
+export * from "./spatial/settlement.js";
 export * from "./spatial.js";
 export * from "./surface.js";
 export * from "./utility/index.js";

@@ -1,14 +1,17 @@
+import { decodeAttributionEnvelope } from "@clockgrove/contracts";
 import {
   CompositionError,
   createWorldState,
   fixedPoint,
   parseAnchorGraph,
+  planSettlement,
   type WorldEntity,
   type WorldState,
 } from "@clockgrove/domain";
 import { describe, expect, it } from "vitest";
 import { routeAnchors } from "../src/index.js";
 import { checkWorldInvariants, executeWorldKernel, type WorldKernelInput } from "../src/world.js";
+import { containmentInput } from "./containment.scenario.js";
 import {
   anchorGraph,
   movementInput,
@@ -82,6 +85,43 @@ const UNREACHABLE = {
 };
 
 describe("portal navigation (graph 3)", () => {
+  it("refuses settlement across a guarded side even through an open gate", async () => {
+    const base = await separated("open", [0n, 0n]);
+    const item = mover("crate", [0n, 0n], {
+      physics: { movable: true, mass: 320, material: "wood", shape: "box", breakable: false },
+    });
+    const state = createWorldState({
+      ...base.partition.state,
+      entities: [...base.partition.state.entities, item],
+    });
+    const attribution = decodeAttributionEnvelope({
+      ...base.attribution,
+      principalId: "local-scenario",
+    });
+    const { authorityDecisionId: _decision, ...intent } = attribution;
+    const payload = {
+      objectId: "crate",
+      pose: { frameId: "ground-frame", frameVersion: 1, coordinates: ["8000", "6000"] },
+    };
+    const input = containmentInput(
+      { ...withState(base, state), attribution, authorizedSpaceId: item.spaceId },
+      "object.move_within_space",
+      { schemaVersion: 1, ...payload },
+    );
+    if (input.input.kind !== "command") throw new Error("command required");
+    const outcome = executeWorldKernel(
+      {
+        ...input,
+        input: { ...input.input, command: { ...input.input.command, attribution: intent } },
+      },
+      { mode: "test" },
+    );
+    expect(outcome).toMatchObject({
+      ok: false,
+      error: { code: "precondition-failed", check: "physics.settlement@1", path: "payload.pose" },
+    });
+  });
+
   it("routes through an open portal, crossing it on leaving the near anchor, and reroutes once it is closed", async () => {
     const base = await spatialFixture([gate(), mover("mover", [0n, 0n])]);
     const open = run(base, "movement.start", startPayload("mover", toAnchor("garden-edge")), "m1");
@@ -226,6 +266,33 @@ describe("portal navigation (graph 3)", () => {
     const pose = stopped.state.entities.find((entity) => entity.objectId === "mover")!.pose;
     // Stopped at (3200, 2400): off every anchor, outside every region, nearest to porch-step.
     expect(pose.coordinates).toEqual([fixedPoint(3200n), fixedPoint(2400n)]);
+    const physical = createWorldState({
+      ...stopped.state,
+      entities: stopped.state.entities.map((entity) =>
+        entity.objectId === "mover"
+          ? {
+              ...entity,
+              physics: {
+                movable: true,
+                mass: 320,
+                material: "wood",
+                shape: "box" as const,
+                breakable: false,
+              },
+            }
+          : entity,
+      ),
+    });
+    expect(
+      planSettlement(
+        physical,
+        {
+          objectId: "mover",
+          pose: { frameId: "ground-frame", frameVersion: 1, coordinates: ["8000", "6000"] },
+        },
+        decodeAttributionEnvelope({ ...base.attribution, principalId: "local-scenario" }),
+      ).ok,
+    ).toBe(true);
     const back = run(
       withState(base, stopped.state),
       "movement.start",

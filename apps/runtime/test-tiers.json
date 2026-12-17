@@ -968,6 +968,12 @@
     "claim": "Fans one committed change out to every scene socket and measures it per turn",
     "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
   },
+  "test/physics.journey.postgres.test.ts": {
+    "tier": 1,
+    "seconds": 3.9,
+    "claim": "Settles a movable object under a participant grant, cites the mover's event in Why and replays exactly",
+    "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
+  },
   "test/surface-remembers.journey.postgres.test.ts": {
     "tier": 1,
     "seconds": 3.9,

@@ -533,9 +533,10 @@ export class PostgreSqlCommandOwner {
     const command: CommandEnvelope<string, unknown> = {
       ...input.command,
       attribution: {
-        effectiveActorId: isVisitorCommand(input.command.type)
-          ? (denial.inputs.personaId ?? principalId)
-          : input.command.attribution.effectiveActorId,
+        effectiveActorId:
+          isVisitorCommand(input.command.type) || input.command.type === "object.move_within_space"
+            ? (denial.inputs.personaId ?? principalId)
+            : input.command.attribution.effectiveActorId,
         causalRootActionId: input.command.attribution.causalRootActionId,
         principalId,
         ...(input.mcpClientId === undefined
@@ -1077,9 +1078,10 @@ export class PostgreSqlCommandOwner {
       ...input.command,
       ...(previewHead ? { expected: { partitionRevision: previewHead.revision } } : {}),
       attribution: {
-        effectiveActorId: isVisitorCommand(input.command.type)
-          ? (context.personaId ?? context.principalId)
-          : input.command.attribution.effectiveActorId,
+        effectiveActorId:
+          isVisitorCommand(input.command.type) || input.command.type === "object.move_within_space"
+            ? (context.personaId ?? context.principalId)
+            : input.command.attribution.effectiveActorId,
         causalRootActionId: input.command.attribution.causalRootActionId,
         principalId: context.principalId,
         ...(previewPrefix && !input.previewStep && input.command.attribution.immediateCauseId
@@ -1774,6 +1776,7 @@ export function worldCommandGrant(input: WorldCommandInput): string {
   if (isClockCommand(input.command.type)) return "runtime:world-clock";
   if (isRuleControlCommand(input.command.type)) return "runtime:world-operate";
   if (PURCHASE_COMMAND_TYPES.includes(input.command.type)) return PURCHASE_GRANT;
+  if (input.command.type === "object.move_within_space") return "runtime:world-move-object";
   return input.command.type === "surface.repair" ? "runtime:world-repair" : "runtime:world-command";
 }
 

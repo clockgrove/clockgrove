@@ -98,7 +98,7 @@ export function applyAuthoredMove(state: WorldState, move: AuthoredMove): readon
       return fail("payload.entityId", "only active entities can be relocated");
     const { locationId, ...unlocated } = entity;
     if (!moved.has(entity.objectId)) return unlocated;
-    const { movement: _priorRoute, ...physical } = unlocated;
+    const { movement: _priorRoute, settledDwells: _settledDwells, ...physical } = unlocated;
     const isRoot = entity.objectId === root.objectId;
     const nextLocation = isRoot ? move.toLocationId : locationId;
     return {

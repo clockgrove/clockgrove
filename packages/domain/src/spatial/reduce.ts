@@ -86,7 +86,12 @@ export function remainsInside(
   at: bigint,
 ): boolean {
   const movement = entity.movement;
-  if (movement === undefined) return false;
+  if (movement === undefined) {
+    const entry = entity.settledDwells?.find((candidate) => candidate.regionId === regionId);
+    return (
+      entry !== undefined && (entry.inherited ? enteredAt <= entry.time : enteredAt === entry.time)
+    );
+  }
   const regions = state.spatialRegions ?? [];
   const active = movement.status === "active";
   const crossings = active
@@ -166,6 +171,35 @@ export function validateSpatialCollections(
 /** Validates the movement record of an entity against the state's frames, regions and pose. */
 export function validateEntityMovement(state: WorldState, entity: WorldEntity, path: string): void {
   const movement = entity.movement;
+  if (entity.settledDwells !== undefined) {
+    const key = `${path}.settledDwells`;
+    if (
+      movement ||
+      !entity.physics?.movable ||
+      !Array.isArray(entity.settledDwells) ||
+      !entity.settledDwells.length ||
+      entity.settledDwells.length > (state.spatialRegions?.length ?? 0)
+    )
+      fail(key, "expected bounded dwell evidence for a settled object");
+    const inside = new Set(
+      regionsContaining(
+        (state.spatialRegions ?? []).filter((region) => region.dwell),
+        entity.pose.frameId,
+        entity.pose.frameVersion,
+        entity.pose.coordinates,
+      ),
+    );
+    for (const entry of entity.settledDwells)
+      if (
+        !entry ||
+        !inside.delete(entry.regionId) ||
+        typeof entry.inherited !== "boolean" ||
+        typeof entry.time !== "bigint" ||
+        entry.time < 0n ||
+        entry.time > state.simulationTime
+      )
+        fail(key, "invalid entry evidence for a dwell region");
+  }
   if (movement === undefined) return;
   const frame = state.spatialFrames.find((candidate) => candidate.frameId === entity.pose.frameId);
   if (frame === undefined) fail(`${path}.pose.frameId`, "does not reference a declared frame");
@@ -309,7 +343,8 @@ export function reduceMovementEvent(
       );
       if (!sameList(inside, record.initialInside))
         fail("event.movement.initialInside", "must list the regions containing the start");
-      return replace(state, { ...entity, movement: record });
+      const { settledDwells: _settledDwells, ...moving } = entity;
+      return replace(state, { ...moving, movement: record });
     }
     case "movement.region-entered":
     case "movement.region-exited": {
@@ -332,8 +367,6 @@ export function reduceMovementEvent(
       });
     }
     case "movement.region-remained": {
-      // Changes nothing but revision and time: the object has stayed inside the region a whole
-      // dwell since the entry its movement lineage last made (`remainsInside`).
       const entity = requireEntity(state, event.payload.objectId);
       const { regionId, regionVersion, enteredAt } = event.payload;
       const region = regions.find((candidate) => candidate.regionId === regionId);
@@ -343,7 +376,10 @@ export function reduceMovementEvent(
         fail("event.enteredAt", "must lie one dwell before the event time");
       if (!remainsInside(state, entity, regionId, enteredAt, at))
         fail("event.objectId", "has not stayed inside the region since it last entered it");
-      return state.entities;
+      const { settledDwells, ...object } = entity;
+      if (!settledDwells) return state.entities;
+      const remaining = settledDwells.filter((entry) => entry.regionId !== regionId);
+      return replace(state, remaining.length ? { ...object, settledDwells: remaining } : object);
     }
     case "movement.portal-crossed": {
       const entity = requireEntity(state, event.payload.objectId);

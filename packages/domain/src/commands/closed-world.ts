@@ -19,6 +19,7 @@ const CREATES_RESOURCE: Readonly<Record<ContainmentCommandType, Refusal | null>>
       ? undefined
       : "payload.object.resource.quantity";
   },
+  "object.move_within_space": null,
   "object.retire": null,
   "containment.put": null,
   "containment.remove": null,

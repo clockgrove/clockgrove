@@ -19,6 +19,15 @@ function isActive(entity: WorldEntity): boolean {
   return entity.lifecycle === undefined || entity.lifecycle.status === "active";
 }
 
+function canUsePortal(actor: WorldEntity | undefined): actor is WorldEntity {
+  return (
+    actor !== undefined &&
+    actor.physics === undefined &&
+    isActive(actor) &&
+    actor.movement?.status !== "active"
+  );
+}
+
 function compareText(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
 }
@@ -113,7 +122,7 @@ export type PortalCheck = (typeof PORTAL_CHECKS)[number];
  * check is total: one that does not apply, or whose subject another check refuses, passes.
  * - `known`: no object with a Portal component is named (`payload.portalId`).
  * - `active-object`: the portal object is retired or dead (`payload.portalId`); for `use`, the
- *   actor is unknown, retired, dead or already moving (`payload.objectId`).
+ *   actor is unknown, physical, retired, dead or already moving (`payload.objectId`).
  * - `state`: `open` of an open portal, `close` of a closed one (`payload.portalId`).
  * - `transit`: `close` while an active movement still has to cross the portal (`payload.portalId`).
  * - `reachable`: `use` of a closed portal, or from a place it does not lead away from
@@ -138,9 +147,7 @@ export function portalPreconditionPath(
       if (known && !isActive(portal!)) return "payload.portalId";
       if (!use) return undefined;
       const actor = find(state, p.objectId);
-      return actor === undefined || !isActive(actor) || actor.movement?.status === "active"
-        ? "payload.objectId"
-        : undefined;
+      return canUsePortal(actor) ? undefined : "payload.objectId";
     }
     case "state": {
       if (!known || use) return undefined;
@@ -156,8 +163,7 @@ export function portalPreconditionPath(
     case "reachable": {
       if (!use || !known || !isActive(portal!)) return undefined;
       const actor = find(state, p.objectId);
-      if (actor === undefined || !isActive(actor) || actor.movement?.status === "active")
-        return undefined;
+      if (!canUsePortal(actor)) return undefined;
       return planPortalUse(state, actor, p.portalId, p.unitsPerSecond, commandId).ok
         ? undefined
         : "payload.portalId";

@@ -955,6 +955,7 @@ function runKernel(
     state: WorldState,
   ): WorldKernelInput =>
     ({
+      ...(request.route === undefined ? {} : { authorizedSpaceId: request.route.spaceId }),
       partition: {
         schemaVersion: 1,
         partitionId: state.partitionId,

@@ -1,6 +1,7 @@
 import type { ObjectId, ScheduleId, SimTimeMs } from "@clockgrove/contracts";
 import {
   isArrivalExit,
+  regionsContaining,
   remainsInside,
   type WorldEntity,
   type WorldState,
@@ -87,7 +88,7 @@ interface EventLike {
 /**
  * The dwell schedule changes one emitted event implies: an entry into a dwell region upserts the
  * object's keyed schedule (a re-entry supersedes the pending one), and an exit, a remain-in-region
- * event, a death or a retirement cancels it. `state` is the state the event was applied to.
+ * event, a death or a retirement cancels it. Settlement cancels only dwells outside the new pose.
  */
 export function dwellChanges<T>(
   schedules: ScheduleQueue<T>,
@@ -130,13 +131,29 @@ export function dwellChanges<T>(
     case "movement.region-remained":
       return cancel(pending(payload.regionId!));
     case "lifecycle.died":
-    case "object.retired":
+    case "object.settled":
+    case "object.retired": {
+      const pose =
+        event.type === "object.settled"
+          ? state.entities.find((entity) => entity.objectId === objectId)?.pose
+          : undefined;
+      const inside = new Set(
+        pose &&
+          regionsContaining(
+            state.spatialRegions ?? [],
+            pose.frameId,
+            pose.frameVersion,
+            pose.coordinates,
+          ),
+      );
       return schedules
-        .filter(
-          (item) =>
-            isDwellItem(item) && (item.payload as unknown as DwellPayload).objectId === objectId,
-        )
+        .filter((item) => {
+          if (!isDwellItem(item)) return false;
+          const dwell = item.payload as unknown as DwellPayload;
+          return dwell.objectId === objectId && !inside.has(dwell.regionId);
+        })
         .flatMap((item) => cancel(item));
+    }
     default:
       return [];
   }

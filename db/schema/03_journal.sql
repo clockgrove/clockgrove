@@ -1853,6 +1853,7 @@ BEGIN
         'needs.threshold-crossed',
         'object.created',
         'object.retired',
+        'object.settled',
         'policy.successor-referenced',
         'policy.successor-unreferenced',
         'portal.authored',

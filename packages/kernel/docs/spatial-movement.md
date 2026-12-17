@@ -173,15 +173,14 @@ item per object inside it:
 | payload | `{schemaVersion: 1, objectId, regionId, regionVersion, enteredAt}` |
 | due | `enteredAt + durationMs` |
 
-The kernel keeps these items current in every command and in `world.advance`, as schedule
-mutations:
+Commands update dwell schedules as follows.
 
 - `movement.region-entered` upserts the item. A re-entry supersedes the pending item.
 - `movement.region-exited` cancels it, except an arrival exit (`isArrivalExit`) for a region the
   last waypoint lies inside.
 - `movement.region-remained`, `lifecycle.died` and `object.retired` cancel it.
 
-An item falls due after every other event at its time. If the object stayed inside since
+Dwells fire last at each timestamp. If the object stayed inside since
 `enteredAt` (`remainsInside`, read from the movement record's route; `observeUntil` does not
 matter), the kernel emits `movement.region-remained {objectId, regionId, regionVersion, enteredAt}`.
 Otherwise it only cancels the item. `world.advance` drains to the earliest dwell, fires it and
@@ -236,18 +235,18 @@ Leaving and stopping apply to every active mover; crossing a cover applies to fo
   to the active shelter covering that point (current first, else lowest object id) or null, unless
   already there.
 
-A walker caught mid-walk by shelter creation, departure or retirement is placed at that millisecond
-by the crossing rule. A located mover that leaves and stops where it began journals two changes. A
-located mover's zero-length move changes nothing; an unlocated mover's zero-length move under a
-shelter enters it. A command movement observed only up to `observeUntil` is finished by a later
-`world.advance` under a `utility` policy; its arrival events name the movement id.
+Shelter creation, departure or retirement mid-walk applies the crossing rule immediately.
+Leaving and returning journals two changes. Zero-length moves preserve location except
+when an unlocated mover enters cover. Under `utility`, later `world.advance` completes
+moves observed through `observeUntil`. Arrival events identify the movement.
 
-**Authority and scope.** Each moving command's authority (`movement.event-authority.<command>@3`,
-`portal.event-authority.portal.use@3`) allows its own events and the events `world.advance` emits
-for the passed time, except `time.advanced`. The mover's movement events belong to the command:
-`movement.start` and `portal.use` own `started` and `completed`; `movement.interrupt` owns
-`interrupted`; `movement.replan` owns `replanned` and `completed`. The death path's
-`movement.interrupted` is accepted only when `lifecycle.died` follows at the same time.
+**Authority and scope.** `movement.event-authority.<command>@3` and
+`portal.event-authority.portal.use@3` allow command events plus elapsed-time
+`world.advance` events except `time.advanced`. For the mover, `movement.start` and
+`portal.use` own `started` and `completed`, `movement.interrupt` owns `interrupted`,
+and `movement.replan` owns `replanned` and `completed`. Death interruptions require
+`lifecycle.died` immediately afterwards at the same time.
+
 `movement.events-ordered-and-unique@3` requires time order and no repeated event (same type, time
 and payload), except `resource.consumed`. `movement.scope@5` refuses:
 
@@ -272,18 +271,30 @@ and payload), except `resource.consumed`. `movement.scope@5` refuses:
 
 **Bound.** `movement.passed-time@2` (`precondition-failed`):
 
-- `payload.at`: an interrupt or replan `at` more than the policy's `decisionIntervalMs` after world
-  time, checked before the move runs.
-- `state.simulationTime`: a move that would end more than `decisionIntervalMs` after it began.
-- `events`: more events or decisions than one `world.advance` may take (4096 and 1024).
+- `payload.at` rejects interrupts or replans beyond world time plus `decisionIntervalMs` before execution.
+- `state.simulationTime` limits move duration to `decisionIntervalMs`.
+- `events` enforces `world.advance` limits (4096 events, 1024 decisions).
 
-The reference fixture's scenarios (`worlds/fixture/reference/scenarios/`) exercise these rules:
-`boundary-walk`, `walk-crossings`, `walk-out-of-den`, `fence-gap-portal` and `street-dwell`.
+See `worlds/fixture/reference/scenarios/` for `boundary-walk`, `walk-crossings`,
+`walk-out-of-den`, `fence-gap-portal` and `street-dwell`.
 
-Not supported: rule triggers on portals or dwells; crossing between partitions or spaces (each
-partition is one authority and `partitionId` is a scope field only); the mobility verbs (`pickup`,
-`drop`, `give`, `place`, `remove`, `move_within_space`, `cross_space`); dynamic collisions;
-dynamic edge costs; index persistence; and cross-frame region transforms.
+### Settled objects
+
+Only `object.move_within_space` moves physical objects. Supply `runtime:world-move-object`,
+expected partition revision and `{ schemaVersion: 1, objectId, pose }`. Active movable targets
+must lack containers, occupants and active routes. Match frame ID, version and dimensions.
+Use canonical decimal safe-integer coordinates. Stay inside a region (boundary included)
+if defined, preserving guarded sides even at open gates.
+
+One winner records participant-attributed `object.settled` with object ID and pose. Replay
+revalidates placement. Settlement preserves space, integrates exposure under prior cover,
+reconciles locations and retains entry evidence and deadlines only for pending dwells still
+inside. It starts no dwell.
+
+Unsupported features include portal triggers, cross-partition or cross-space moves,
+`pickup`, `drop`, `give`, `place`, `remove`, `cross_space`, dynamic collisions or edge costs,
+index persistence and cross-frame region transforms. Each partition has one authority.
+`partitionId` scopes only.
 
 ## Visitor anchors
 

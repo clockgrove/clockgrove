@@ -14,6 +14,7 @@ import {
   type ObjectId,
   type ScheduleId,
   type SimTimeMs,
+  type SpaceId,
 } from "@clockgrove/contracts";
 import {
   type AuthoredAssetBinding,
@@ -91,6 +92,7 @@ import {
   parsePortalPayload,
   pendingPortalSteps,
   planConfrontation,
+  planSettlement,
   planSurfaceCrossing,
   planSurfaceInteraction,
   planSurfaceNotices,
@@ -294,6 +296,8 @@ export interface WorldKernelInput
     WorldBehaviorPolicy,
     WorldBehaviorPack
   > {
+  /** The participant’s authorized space, supplied by the command owner for settlement. */
+  readonly authorizedSpaceId?: SpaceId;
   /** Set by the authoring application only for a locked child timeline. */
   readonly branchAuthoringAuthorized?: true;
   /** Set only after the ordinary journal validates a fresh live weather promotion. */
@@ -6247,14 +6251,14 @@ function shelterOccupancyChanges(
   after: WorldState,
   shelterId: string,
   followsWalkers: boolean,
-  created = false,
+  placed = false,
 ) {
   const shelter = after.entities.find((entity) => entity.objectId === shelterId);
   // A walker the world time follows (a needs actor under a utility policy) is placed by the
   // cover rule at this millisecond, so a cover created over it locates it; any walker in a
   // retired shelter leaves it (`walkLocationAt`).
   const followed = (entity: WorldEntity): boolean => followsWalkers && entity.needs !== undefined;
-  return (created ? after.entities : state.entities)
+  return (placed ? after.entities : state.entities)
     .filter(
       (entity) =>
         active(entity) &&
@@ -6356,13 +6360,13 @@ function runContainmentCommand(
   const { state, input } = context;
   const find = (id: string) => state.entities.find((entity) => entity.objectId === id)!;
   const emit = physicalEmitter(context);
-  const reconcile = (after: WorldState, shelterId: string, created = false): void => {
+  const reconcile = (after: WorldState, shelterId: string, placed = false): void => {
     const changes = shelterOccupancyChanges(
       state,
       after,
       shelterId,
       input.pack.pack.policy.utility !== undefined,
-      created,
+      placed,
     );
     const continuous = worldContinuousAt(state, input.pack.pack.policy, state.simulationTime);
     for (const { occupant, locationId } of changes) {
@@ -6371,6 +6375,32 @@ function runContainmentCommand(
     }
   };
   switch (type) {
+    case "object.move_within_space": {
+      const move = payload as ContainmentPayload<"object.move_within_space">;
+      const plan = planSettlement(state, move, input.attribution);
+      if (!plan.ok) throw new RangeError("settlement was not validated");
+      const after = {
+        ...state,
+        entities: state.entities.map((entity) =>
+          entity.objectId === move.objectId ? plan.entity : entity,
+        ),
+      };
+      const changes = shelterOccupancyChanges(
+        state,
+        after,
+        move.objectId,
+        plan.entity.shelter !== undefined && input.pack.pack.policy.utility !== undefined,
+        true,
+      );
+      if (changes.length) {
+        const continuous = worldContinuousAt(state, input.pack.pack.policy, state.simulationTime);
+        for (const { occupant } of changes) settleOccupant(state, continuous, emit, occupant);
+      }
+      emit({ type: "object.settled", payload: withoutVersion(move) });
+      for (const { occupant, locationId } of changes)
+        emitOccupantLocation(context, emit, occupant.objectId, locationId);
+      break;
+    }
     case "object.create": {
       const value = (payload as ContainmentPayload<"object.create">).object;
       const { spatial, ...rest } = value;
@@ -6490,12 +6520,11 @@ function runContainmentCommand(
     }
   }
   const final = context.workingState();
-  // A retired object leaves no keyed dwell behind.
   let schedules = createScheduleQueue(input.schedules);
   const mutations =
-    type === "object.retire"
+    type === "object.retire" || type === "object.move_within_space"
       ? dwellChanges(schedules, final, {
-          type: "object.retired",
+          type: type === "object.retire" ? "object.retired" : "object.settled",
           simulationTime: state.simulationTime,
           payload: payload,
         })
@@ -7297,6 +7326,13 @@ function registerContainmentChecks(
     "boundary.exchange": ["boundary.departed", "resource.boundary-exchanged", "boundary.returned"],
     "surface.interact": ["surface.interacted"],
     "surface.repair": ["surface.repaired"],
+    "object.move_within_space": [
+      "object.settled",
+      "needs.changed",
+      "wellbeing.integrated",
+      "growth.integrated",
+      "location.changed",
+    ],
     "purchase.grant": ["resource.purchase-granted"],
     "purchase.refund": ["resource.purchase-refunded"],
     "object.create": [
@@ -7369,6 +7405,20 @@ function registerContainmentChecks(
         return refused?.check === `${name}@1` ? refused.path : undefined;
       }),
     ),
+    registerPre("physics.settlement", ({ state, payload, input, command }) => {
+      if (command.type !== "object.move_within_space") return undefined;
+      const move = payload as ContainmentPayload<"object.move_within_space">;
+      if (
+        !input.authorizedSpaceId ||
+        !state.entities.some(
+          (entity) =>
+            entity.objectId === move.objectId && entity.spaceId === input.authorizedSpaceId,
+        )
+      )
+        return "payload.objectId";
+      const plan = planSettlement(state, move, input.attribution);
+      return plan.ok ? undefined : plan.path;
+    }),
     registerPre("boundary.exchange", ({ state, payload, input, command }) =>
       command.type === "boundary.exchange"
         ? boundaryExchangeRefusal(

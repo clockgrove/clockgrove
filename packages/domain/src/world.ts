@@ -120,6 +120,7 @@ import {
   validateSpatialCollections,
 } from "./spatial/reduce.js";
 import { parseSpatialRegion, type SpatialRegion } from "./spatial/region.js";
+import { reduceSettlement, type SettlementEventData } from "./spatial/settlement.js";
 import {
   type FixedPoint,
   type SemanticPose,
@@ -240,8 +241,14 @@ export interface WorldEntity {
   /** Current physical location; choosing a target never changes this field or the pose. */
   readonly locationId?: ObjectId;
   readonly selectedAction?: RoutineAction;
-  /** Canonical movement lineage of the object; absent for objects that never moved. */
+  /** Current route and crossings, cleared when settlement changes the pose. */
   readonly movement?: MovementRecord;
+  /** A prior route may establish only that entry occurred by its start, not the exact time. */
+  readonly settledDwells?: readonly Readonly<{
+    regionId: string;
+    time: bigint;
+    inherited: boolean;
+  }>[];
   /** Present only on an object carrying the Portal component. */
   readonly portal?: PortalState;
   /**
@@ -423,6 +430,7 @@ export type WorldEvent = WorldEventScope &
           | BoundaryExchangeEventData
           | PurchaseEventData
           | ProcessCommandEventData
+          | SettlementEventData
           | SurfaceEventData
           | ContainmentEventData
           | MovementEventData
@@ -1279,6 +1287,8 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
                   }),
             }),
       });
+    case "object.settled":
+      return createWorldState({ ...advanced, entities: reduceSettlement(state, event) });
     case "object.retired": {
       const entity = requireEntity(state, event.payload.objectId);
       if (

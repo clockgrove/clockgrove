@@ -185,6 +185,11 @@
     "seconds": 0,
     "claim": "Routing finds the cheapest anchor route with ascending-id tie breaks, and the spatial index agrees"
   },
+  "test/physics.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Only movable objects settle inside their frame and replay to the same pose"
+  },
   "test/surface.journey.test.ts": {
     "tier": 0,
     "seconds": 1.4,

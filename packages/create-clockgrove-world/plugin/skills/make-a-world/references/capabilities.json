@@ -3,7 +3,7 @@
     "id": "live-physics",
     "name": "Live physics",
     "description": "Bodies respond to forces and collisions during play, so the result depends on what the player does.",
-    "component": "RigidBody",
+    "component": "clockgrove.physics",
     "clients": {
       "three.js": {
         "library": "cannon-es",
@@ -17,11 +17,10 @@
       }
     },
     "requirements": [
-      "Collider shapes and body masses",
-      "World scale and gravity",
-      "Rules for consequential contacts"
+      "Set movable and breakable to booleans, mass to a positive safe integer in grams, material to a nonblank name and shape to box, sphere or capsule.",
+      "Simulate collisions on the client. A participant with runtime:world-move-object can submit a movable object’s settled pose in its current space with object.move_within_space."
     ],
-    "status": "known, not yet supported"
+    "status": "supported"
   },
   {
     "id": "weather-and-time-of-day",
