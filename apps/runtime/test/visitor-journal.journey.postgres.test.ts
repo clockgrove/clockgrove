@@ -3,9 +3,9 @@ import {
   executeWorldCommand,
   JOURNAL_EVENT_REGISTRY,
   JournalRangeReader,
-  replayToSequence,
   rebuildActorCognition,
   recordWorldPerceptions,
+  replayToSequence,
   verifyPartitionReplay,
 } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
