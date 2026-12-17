@@ -6,8 +6,10 @@ import {
   type PhysicalReplayEvent,
   plainValue,
   type RuleFiringCommand,
+  replayMobility,
   replayToSequence,
   ruleCommandId,
+  VISITOR_MOBILITY,
   WORLD_KERNEL_EVENT_TYPES,
   type WorldCommandResult,
   type WorldPartitionScope,
@@ -253,6 +255,15 @@ export async function recordCommittedRuleFirings(
   if (commandId === undefined) {
     if (through === covered) return { continue: false };
     const moved = await store.record(authorization, scope, cursor, through, carry, []);
+    return { continue: moved === "recorded" && through < to };
+  }
+  // A visitor command has one physical effect and no kernel rule triggers.
+  if (head?.type === VISITOR_MOBILITY) {
+    const cached = owner.reached?.state;
+    const kept = reached(covered, cached?.packHash);
+    const after = kept && replayMobility(kept.state, head.payload);
+    const moved = await store.record(authorization, scope, cursor, through, carry, []);
+    if (moved === "recorded" && kept && after) reach(through, kept.packHash, after);
     return { continue: moved === "recorded" && through < to };
   }
   if (held !== undefined && commandId !== held.nextCommandId) {

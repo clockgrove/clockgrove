@@ -3,6 +3,7 @@ import {
   executeWorldCommand,
   JOURNAL_EVENT_REGISTRY,
   JournalRangeReader,
+  replayToSequence,
   verifyPartitionReplay,
 } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
@@ -22,6 +23,7 @@ import { sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.j
 import { buildVisitorWorldSource } from "../../../packages/simulator/test/fixtures/visitor-world.js";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { applyMigrations, withDisposableDatabase } from "../../../scripts/database/lib.mjs";
+import { type RulePassState, recordCommittedRuleFirings } from "../src/rule-firings.js";
 import {
   advanceCommand,
   commandRequest,
@@ -308,9 +310,8 @@ it("journals pickup, carrying and drop under the installed policies and replays 
     const picked = await submit("pick", pickup(objectId), 5n);
     expect(await submit("pick", pickup(objectId), 5n)).toEqual(picked);
     const containerId = "beacon.chest";
-    expect(
-      (await submit("put", { kind: "placeInContainer", objectId, containerId }, 6n)).value,
-    ).toMatchObject({ inventory: [] });
+    const placed = await submit("put", { kind: "placeInContainer", objectId, containerId }, 6n);
+    expect(placed.value).toMatchObject({ inventory: [] });
     expect(
       (await submit("take", { kind: "removeFromContainer", objectId, containerId }, 7n)).value,
     ).toMatchObject({ inventory: [objectId] });
@@ -365,7 +366,7 @@ it("journals pickup, carrying and drop under the installed policies and replays 
           dropped.events[0]!.partitionSequence,
         ),
       ).toEqual([]);
-      const replay = await verifyPartitionReplay(authorization, scope, "exact", {
+      const ports = {
         snapshots: new PostgreSqlSnapshotStore(client),
         artifacts: new PostgreSqlArtifactStore(client),
         events: new JournalRangeReader(
@@ -374,8 +375,39 @@ it("journals pickup, carrying and drop under the installed policies and replays 
         ),
         birth: new PostgreSqlWorldProvisioningStore(client),
         decodeResource,
-      });
+      };
+      const replay = await verifyPartitionReplay(authorization, scope, "exact", ports);
       expect(replay.mismatches).toEqual([]);
+
+      const reached: { state?: RulePassState } = {};
+      const owner = { reached, submit: () => Promise.reject(new Error("unexpected rule command")) };
+      const pass = (partitionSequence: bigint) =>
+        recordCommittedRuleFirings(
+          client,
+          ports.artifacts,
+          { scope, partitionSequence },
+          owner,
+          false,
+        );
+      const coveredSequence = picked.events[0]!.partitionSequence;
+      while ((await pass(coveredSequence)).continue);
+      const packHash = await sql("SELECT content_hash FROM clockgrove_birth.pack_installations");
+      const { state } = await replayToSequence(
+        authorization,
+        scope,
+        coveredSequence,
+        packHash,
+        ports,
+      );
+      reached.state = { scope, packHash, coveredSequence, state };
+      const through = placed.events[0]!.partitionSequence;
+      expect(await pass(through)).toEqual({ continue: false });
+      expect(reached.state.coveredSequence).toBe(through);
+      expect(reached.state.state.revision).toBe(state.revision + 1n);
+      expect(
+        reached.state.state.entities.find((entity) => entity.objectId === objectId)?.containment
+          ?.containerId,
+      ).toBe(containerId);
     });
   });
 });
