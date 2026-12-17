@@ -62,7 +62,7 @@ async function physicalWorld() {
   );
   pack.manifest.components = [...(pack.manifest.components as unknown[]), component];
   const projection = await previewSeedProjection(pack, { sha256: sha256Hex });
-  if (!projection.ok) throw new Error(projection.refusal.message);
+  if (!projection.ok) throw new Error(projection.error.message);
   pack.manifest.expectedSeedProjectionHash = projection.value.actual;
   const world = await packWorld(pack);
   if (!world.behavior) throw new Error("missing fixture behavior");
