@@ -1440,7 +1440,7 @@ export class RuntimeWorker {
         identified,
         metadata,
         "runtime:world-command",
-        "read",
+        "command",
       );
       note.authorization = "authorized";
       const look = this.bindings.worldCommands?.look;

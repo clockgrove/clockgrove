@@ -306,6 +306,8 @@ export function installedWorldBehaviorPack(
 }
 
 export interface WorldBehaviorSource {
+  /** Read from the same installed resources as behaviorFor. */
+  visitorPolicyFor?(): Promise<InstalledVisitorPolicy["policy"] | undefined>;
   behaviorFor(scope: {
     readonly tenantId: TenantId;
     readonly worldId: WorldId;
@@ -630,6 +632,10 @@ async function runWorldCommand(
     worldId: command.target.worldId,
     timelineId: command.target.timelineId,
   };
+  const placementPolicy =
+    visit === undefined && behavior !== undefined
+      ? (ports.visitors?.policy ?? (await ports.behavior.visitorPolicyFor?.()))
+      : undefined;
   const perception =
     visit === undefined && behavior !== undefined && ports.perception !== undefined
       ? await ports.perception.policyFor(worldScope)
@@ -735,6 +741,7 @@ async function runWorldCommand(
         visit && anchor !== undefined && ports.visitors
           ? { run: () => visit(anchor), installed: ports.visitors }
           : undefined,
+        placementPolicy,
       );
       if (request.previewStep && append.continuation) {
         return {
@@ -938,6 +945,37 @@ function totalRandomDraws(state: WorldKernelInput["randomState"]): string {
     .toString();
 }
 
+function exceedsMobilityCeiling(
+  before: WorldState,
+  after: WorldState,
+  policy: InstalledVisitorPolicy["policy"],
+) {
+  if (!policy.mobility) return false;
+  const managed = new Set(policy.entities.map(({ id }) => id));
+  const ceilings = new Map(policy.mobility.archetypes.map(({ id, mobility }) => [id, mobility]));
+  const next = new Map(after.entities.map((entity) => [entity.objectId, entity]));
+  return before.entities.some((entity) => {
+    if (!managed.has(entity.objectId)) return false;
+    const updated = next.get(entity.objectId);
+    if (!updated) return false;
+    const profile = ceilings.get(entity.archetypeId.split("@")[0]!);
+    if (!profile && entity.containment?.kind !== "object" && updated.containment?.kind !== "object")
+      return false;
+    if (updated.containment?.kind !== entity.containment?.kind) return true;
+    const ceiling = profile ?? "anchored";
+    if (entity.spaceId !== updated.spaceId) return ceiling !== "world";
+    return (
+      ceiling === "anchored" &&
+      (updated.containment?.containerId !== entity.containment?.containerId ||
+        updated.pose.frameId !== entity.pose.frameId ||
+        updated.pose.frameVersion !== entity.pose.frameVersion ||
+        entity.pose.coordinates.some(
+          (coordinate, index) => updated.pose.coordinates[index] !== coordinate,
+        ))
+    );
+  });
+}
+
 // Kernel parents stop at an inventory root. Only visitor commands may change that subtree.
 function changesPossessions(before: WorldState, after: WorldState, holdings: VisitorHoldings) {
   const held = new Set(holdings.possessions.map(({ objectId }) => objectId));
@@ -993,6 +1031,7 @@ function runKernel(
     run: () => ReturnType<ReturnType<typeof visitorAction>>;
     installed: InstalledVisitorPolicy;
   },
+  placementPolicy?: InstalledVisitorPolicy["policy"],
 ): WorldCommandAppend {
   if (locked.packContentHash !== behavior.contentHash) {
     throw new WorldBehaviorMismatchError(locked.packContentHash, behavior.contentHash);
@@ -1189,9 +1228,11 @@ function runKernel(
     };
   }
   const result = outcome.result;
+  const possessionChange =
+    locked.holdings?.possessions.length && changesPossessions(state, result.state, locked.holdings);
   if (
-    locked.holdings?.possessions.length &&
-    changesPossessions(state, result.state, locked.holdings)
+    possessionChange ||
+    (placementPolicy?.mobility && exceedsMobilityCeiling(state, result.state, placementPolicy))
   )
     return {
       outcome: "rejected",
@@ -1199,7 +1240,11 @@ function runKernel(
       projectionDelta: null,
       stableResult: {
         status: "refused",
-        refusal: { code: "precondition-failed", path: "payload", check: "containment.possession" },
+        refusal: {
+          code: "precondition-failed",
+          path: "payload",
+          check: possessionChange ? "containment.possession" : "containment.mobility",
+        },
       },
     };
   // Receipt-owned evidence is committed atomically with this chunk, never rebuilt on inspection.

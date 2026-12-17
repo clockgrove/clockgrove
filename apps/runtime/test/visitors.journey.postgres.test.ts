@@ -3,6 +3,7 @@ import { decodeConversationSession } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import { advanceCommand, commandCounts } from "./world-fixture.js";
 import { configureAutonomousOwner } from "./world-owner/autonomous-parity.js";
+import { forkFixtureWorld } from "./world-owner/fork.js";
 import { type NativeWorldOwner, runNativeWorldOwnerJourney } from "./world-owner/native-harness.js";
 
 it("visits the lighthouse through authenticated commands and looks after reconnecting", async () => {
@@ -27,7 +28,8 @@ it("visits the lighthouse through authenticated commands and looks after reconne
     });
   };
   const journey = async (owner: NativeWorldOwner) => {
-    const look = () => owner.request("/v1/runtime/visitors/look", { version: 1, ...owner.scope });
+    const look = (timelineId = owner.scope.timelineId) =>
+      owner.request("/v1/runtime/visitors/look", { version: 1, ...owner.scope, timelineId });
     const submit = (key: string, exit?: string) =>
       owner.submit({
         ...advanceCommand(owner.world, key, 0n, null),
@@ -44,6 +46,33 @@ it("visits the lighthouse through authenticated commands and looks after reconne
       body: { code: "not-joined", reason: "Join as a visitor first." },
     });
     expect(await visit("join", 200)).toMatchObject({ value: { visitorSpaceId: "beacon.hall" } });
+    const objectId = "beacon.hammer";
+    const containerId = "beacon.chest";
+    const desk = await owner.submit({
+      ...advanceCommand(owner.world, "stash-desk", 0n, 0n),
+      type: "containment.put",
+      payload: { schemaVersion: 1, objectId: "beacon.desk", containerId },
+    });
+    expect(decodeCanonicalNode(desk.body)).toMatchObject({
+      value: { refusal: { code: "precondition-failed", check: "containment.mobility" } },
+    });
+    await owner.sql(`UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-author')
+      WHERE principal_id='principal-runtime' AND NOT ('runtime:world-author'=ANY(grants))`);
+    const { branchTimelineId: timelineId } = await forkFixtureWorld(owner, "visitor-preview");
+    expect((await look(timelineId)).body).toMatchObject({ ok: true, inventory: [] });
+    const command = advanceCommand(owner.world, "preview-pickup", 0n, 0n);
+    const preview = await owner.submit(
+      {
+        ...command,
+        target: { ...command.target, timelineId },
+        type: "visitor.mobility",
+        payload: { schemaVersion: 1, action: { kind: "pickup", objectId } },
+      },
+      { timelineId },
+    );
+    expect(preview.status, JSON.stringify(preview.body)).toBe(200);
+    expect((await look(timelineId)).body).toMatchObject({ inventory: [objectId] });
+    expect((await look()).body).toMatchObject({ inventory: [] });
     expect(await visit("missing", 409, "up")).toMatchObject({
       value: { refusal: { reason: "There is no such exit here." } },
     });
@@ -133,7 +162,6 @@ it("visits the lighthouse through authenticated commands and looks after reconne
     expect(here).toContain("The visitor speaking to you is here with you.");
     expect(here).not.toContain("You saw the visitor speaking to you leave.");
     await visit("hall", 200, "south");
-    const objectId = "beacon.hammer";
     const transfer = async (key: string, revision: bigint, action: object, status = 200) => {
       const result = await owner.submit({
         ...advanceCommand(owner.world, key, 0n, revision),
@@ -164,7 +192,6 @@ it("visits the lighthouse through authenticated commands and looks after reconne
     expect(pickup).toMatchObject({ value: { inventory: [objectId] } });
     expect(pickup).toHaveProperty("events.0.payload", { kind: "pickup" });
     await expectStowed([objectId]);
-    const containerId = "beacon.chest";
     await transfer("put", 1n, { kind: "placeInContainer", containerId });
     await expectStowed([]);
     await transfer("remove", 2n, { kind: "removeFromContainer", containerId });

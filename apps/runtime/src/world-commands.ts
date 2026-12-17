@@ -126,7 +126,7 @@ import {
   RuntimeRouteNotFoundError,
   type RuntimeScope,
 } from "./types.js";
-import { installedVisitors, VISITOR_DENIED } from "./visitors.js";
+import { installedVisitors, VISITOR_DENIED, visitorPolicyOf } from "./visitors.js";
 
 export interface WorldCommandInput {
   /** Set only by the paired preview runner, never accepted by the public command decoder. */
@@ -1687,6 +1687,7 @@ export class PostgreSqlCommandOwner {
     let installed:
       | Promise<{
           pack: WorldBehaviorPack;
+          visitorPolicy: ReturnType<typeof visitorPolicyOf>;
           perception: WorldPerceptionPolicy | undefined;
           beliefs: BeliefPolicy | undefined;
           relationships: RelationshipPolicy | undefined;
@@ -1697,7 +1698,10 @@ export class PostgreSqlCommandOwner {
       return installed;
     };
     return {
-      behavior: { behaviorFor: async () => (await read()).pack },
+      behavior: {
+        behaviorFor: async () => (await read()).pack,
+        visitorPolicyFor: async () => (await read()).visitorPolicy,
+      },
       perception: {
         policyFor: async () => (await read()).perception,
         beliefPolicyFor: async () => (await read()).beliefs,
@@ -1726,6 +1730,7 @@ export class PostgreSqlCommandOwner {
     const perception = perceptionPolicyOf(resources);
     return {
       pack,
+      visitorPolicy: visitorPolicyOf(policies),
       perception,
       beliefs: worldBeliefPolicy(perception, resources),
       relationships: worldRelationshipPolicy(perception, resources),
@@ -1770,7 +1775,12 @@ const branchPhysicalCommands: ReadonlySet<string> = new Set([
 ]);
 
 export function isBranchPhysicalCommand(type: string): boolean {
-  return branchPhysicalCommands.has(type) || isClockCommand(type) || isRuleControlCommand(type);
+  return (
+    isVisitorCommand(type) ||
+    branchPhysicalCommands.has(type) ||
+    isClockCommand(type) ||
+    isRuleControlCommand(type)
+  );
 }
 
 /**
