@@ -8,6 +8,7 @@ import {
   type SceneTransientCue,
 } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
+import { collectSceneCues, type SceneCueHint } from "../src/scene-cues.js";
 import { advanceCommand } from "./world-fixture.js";
 import {
   isNativeWorldOwnerChild,
@@ -169,24 +170,23 @@ it("sends positioned steps, declared effects, arrivals and weather once per comm
         { effect: "sound" },
       );
       expect(closed.status, JSON.stringify(closed.body)).toBe(200);
-      const created = await owner.submit(
-        {
-          ...advanceCommand(owner.world, "cue-create", 0n, await revision()),
-          type: "object.create",
-          payload: {
-            schemaVersion: 1,
-            object: {
-              objectId: "fixture.acorn",
-              archetypeId: "fixture.food-source-kind@1",
-              spatial: {
-                spaceId: "fixture.neighborhood",
-                pose: { frameId: "frame-grove", frameVersion: 1, coordinates: [15000n, 8000n] },
-              },
+      const create = {
+        ...advanceCommand(owner.world, "cue-create", 0n, await revision()),
+        type: "object.create",
+        payload: {
+          schemaVersion: 1,
+          object: {
+            objectId: "fixture.acorn",
+            archetypeId: "fixture.food-source-kind@1",
+            resource: { kind: "food", quantity: 1 },
+            spatial: {
+              spaceId: "fixture.neighborhood",
+              pose: { frameId: "frame-grove", frameVersion: 1, coordinates: [15000n, 8000n] },
             },
           },
         },
-        effect,
-      );
+      };
+      const created = await owner.submit(create, effect);
       expect(created.status, JSON.stringify(created.body)).toBe(200);
 
       const at = BigInt(await owner.sql("SELECT simulation_time FROM clockgrove.partition_states"));
@@ -239,6 +239,49 @@ it("sends positioned steps, declared effects, arrivals and weather once per comm
           sourceEventId: crossing,
         },
       ]);
+      // Recollect the committed creation after the move. Even before projection, its
+      // hint must carry the original coordinates regardless of socket scheduling.
+      const hints: SceneCueHint[] = [];
+      const creation = JSON.parse(
+        await owner.sql(
+          `SELECT json_build_object('eventId', event_id, 'commandId', command_id,
+          'privacyClass', privacy_class, 'type', event_type, 'payload', payload)
+          FROM clockgrove.events WHERE command_id='cue-create' AND event_type='object.created'`,
+        ),
+      );
+      collectSceneCues(hints, 1, [creation], { command: create, effect: "splash" });
+      expect(hints[0]?.pose).toEqual({
+        frameId: "frame-grove",
+        frameVersion: 1,
+        coordinates: ["15000", "8000"],
+      });
+
+      const transfer = await owner.submit(
+        {
+          ...advanceCommand(owner.world, "cue-transfer", 0n, await revision()),
+          type: "resource.transfer",
+          payload: {
+            schemaVersion: 1,
+            fromObjectId: "fixture.acorn",
+            toObjectId: "fixture.snack-dish",
+            kind: "food",
+            quantity: 1,
+          },
+        },
+        { effect: "sound" },
+      );
+      expect(transfer.status, JSON.stringify(transfer.body)).toBe(200);
+      const sourceEventId = await eventId("cue-transfer", "resource.transferred");
+      await expect
+        .poll(() => cues.at(-1))
+        .toMatchObject({
+          kind: "sound",
+          objectId: "fixture.acorn",
+          reference: "resource.transferred",
+          sourceEventId,
+          dedupeKey: `${sourceEventId}:sound`,
+          pose: { frameId: "frame-grove", frameVersion: 1, coordinates: ["21000", "8000"] },
+        });
     } finally {
       socket.close(1000, "finished");
     }

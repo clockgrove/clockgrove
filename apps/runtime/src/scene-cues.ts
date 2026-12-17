@@ -34,6 +34,7 @@ function movementKind(type: string): SceneCueKind | undefined {
 function subjectOf({ payload }: WorldSemanticEvent): ObjectId | undefined {
   // A portal crossing names both the mover and the portal. The mover owns the step.
   if ("objectId" in payload) return decodeOpaqueId(payload.objectId, "ObjectId");
+  if ("fromObjectId" in payload) return payload.fromObjectId;
   if ("portalId" in payload) return payload.portalId;
   if ("object" in payload) return payload.object.objectId;
   return undefined;
@@ -43,7 +44,7 @@ export function collectSceneCues(
   pending: SceneCueHint[],
   limit: number,
   events: JournalExecuteResult["events"],
-  input?: WorldCommandInput,
+  input?: Pick<WorldCommandInput, "command" | "effect">,
   startingEntities: WorldState["entities"] = [],
 ): void {
   const expiresAt = new Date(now() + 2_000).toISOString();
@@ -105,6 +106,27 @@ export function collectSceneCues(
       add(automatic, objectId, pose);
     }
     if (declared) {
+      if (!pose) {
+        // The next command can move this object before the projection read.
+        const entity =
+          "object" in payload
+            ? payload.object
+            : startingEntities.find((candidate) => candidate.objectId === objectId);
+        if (entity) {
+          const { movement, pose: origin } = entity;
+          const coordinates =
+            semantic.type === "movement.interrupted"
+              ? semantic.payload.position
+              : movement?.status === "active"
+                ? positionAt(movement.segment, event.simulationTime)
+                : origin.coordinates;
+          pose = {
+            frameId: origin.frameId,
+            frameVersion: origin.frameVersion,
+            coordinates: coordinates.map(String),
+          };
+        }
+      }
       if (declared !== automatic) add(declared, objectId, pose);
       effect = undefined;
     }
