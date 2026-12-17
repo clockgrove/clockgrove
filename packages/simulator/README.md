@@ -16,6 +16,7 @@ scenarios and check committed packs, headlessly through the `clockgrove` CLI.
 
 ## Subsystem contracts
 
+- [Private games](docs/private-game.md) via `createPrivateGameWorld`.
 - [In-page host](docs/in-page-host.md): bounded command submission, detached snapshots, loopback scene setup and single-player limits.
 - [Genesis](docs/genesis.md): genesis bundles, seeding and seed projection.
 - [Verification](docs/verification.md): verifying a genesis bundle.
