@@ -125,6 +125,18 @@ export function movePossessions(
     inventory: visitorInventory(result.possessions, personaId),
     payload: {
       action: resolved,
+      witnesses:
+        resolved.kind === "crossSpace"
+          ? []
+          : state.entities
+              .filter(
+                (actor) =>
+                  actor.spaceId === spaceId &&
+                  (actor.needs || actor.conversationMode) &&
+                  (!actor.lifecycle || actor.lifecycle.status === "active"),
+              )
+              .map((actor) => actor.objectId)
+              .sort(),
       spaceId,
       personaId,
       revision: next.revision.toString(),

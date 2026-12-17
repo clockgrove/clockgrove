@@ -219,6 +219,7 @@ export function describeScene(
     readonly spaceId: string;
     readonly arrivals: readonly string[];
     readonly departures: readonly string[];
+    readonly witnessed?: "pickup" | "drop" | "give";
   } | null,
 ): ActorScene {
   const resources = new Map(state.entities.map((entity) => [entity.objectId, entity.resource]));
@@ -231,6 +232,12 @@ export function describeScene(
         digest += "\nYou saw the visitor speaking to you leave.";
       if (visit.arrivals.includes(actor.objectId))
         digest += "\nYou saw the visitor speaking to you arrive.";
+      if (visit.witnessed === "pickup")
+        digest += "\nYou saw the visitor speaking to you pick up an object.";
+      if (visit.witnessed === "drop")
+        digest += "\nYou saw the visitor speaking to you drop an object.";
+      if (visit.witnessed === "give")
+        digest += "\nYou saw the visitor speaking to you give an object.";
       if (actor.spaceId === visit.spaceId)
         digest += "\nThe visitor speaking to you is here with you.";
     }

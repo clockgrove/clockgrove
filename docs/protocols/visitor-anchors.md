@@ -34,6 +34,11 @@ presence only when the active character and the visitor now share a space. The l
 membership, world-command grant and public-scene ceiling still apply. These fixed
 statements reveal neither other visitors nor room names, exits or account identifiers.
 
+A local mobility event also records the active characters in the room at the time
+of the action. The focused character can recall the latest pickup, drop or gift
+it witnessed from this speaker at the observed cut. The scene names only the
+action, omitting object, recipient and witness identities.
+
 ## Native requests
 
 Use [world commands](runtime-world-commands.md) for join and move. Keep the live partition's
@@ -72,6 +77,15 @@ revision once. Replay applies the recorded parent change or destination frame
 without consulting new policy. The latest non-crossing event for an object at a
 partition sequence determines its inventory holder. `currentVisitorInventory`
 lists only the authorized persona's directly held objects at that cut.
+
+## Visitor inventory
+
+With mobility enabled, a successful look includes `inventory`, the sorted IDs
+held directly by the authenticated persona on this timeline. Room listings omit
+held objects and container contents. Successful transfers return `value.inventory`
+and a mobility event whose public payload contains only `kind`. Witnesses and
+mobility policy versions remain in the journal. A policy refusal returns 409
+with `value.refusal.reason` naming the restricting policy and version.
 
 ## Preview partitions
 

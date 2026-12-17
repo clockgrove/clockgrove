@@ -86,11 +86,12 @@ import {
   executeWorldKernel,
   lookAsVisitor,
   sha256Hex,
+  visitorInventory,
   worldContinuousAt,
 } from "@clockgrove/kernel";
 import {
   type ClockOwnerState,
-  currentVisitorAnchor,
+  currentVisitorView,
   databaseFailureClass,
   type PostgreSqlArtifactStore,
   PostgreSqlBranchTimelines,
@@ -125,7 +126,7 @@ import {
   RuntimeRouteNotFoundError,
   type RuntimeScope,
 } from "./types.js";
-import { installedVisitors, VISITOR_DENIED } from "./visitors.js";
+import { installedVisitors, VISITOR_DENIED, visitorPolicyOf } from "./visitors.js";
 
 export interface WorldCommandInput {
   /** Set only by the paired preview runner, never accepted by the public command decoder. */
@@ -384,13 +385,13 @@ export class PostgreSqlCommandOwner {
   async look(
     scope: RuntimeScope,
     context: TrustedExecutionContext,
-  ): Promise<ReturnType<typeof lookAsVisitor>> {
+  ): Promise<ReturnType<typeof lookAsVisitor> & { readonly inventory?: readonly string[] }> {
     assertWorldCommandContext(context, scope);
     const { worldMembershipId, personaId } = context;
     if (!worldMembershipId || !personaId) throw new AuthorizationRefusedError(VISITOR_DENIED);
     const authorization = worldAuthorization(context);
     const state = await this.reader.hydrate(authorization, scope);
-    const anchor = await currentVisitorAnchor(
+    const { anchor, possessions } = await currentVisitorView(
       this.client,
       authorization,
       { ...scope, partitionId: state.partitionId, worldMembershipId, personaId },
@@ -401,7 +402,10 @@ export class PostgreSqlCommandOwner {
     );
     if (installed.contentHash !== state.packContentHash)
       throw new AuthorizationRefusedError(VISITOR_DENIED);
-    return lookAsVisitor(installed.policy, anchor, state.document.state);
+    const view = lookAsVisitor(installed.policy, anchor, state.document.state, possessions);
+    return view.ok && installed.policy.mobility
+      ? { ...view, inventory: visitorInventory(possessions, personaId) }
+      : view;
   }
 
   async stored(input: WorldCommandInput, principalId: import("@clockgrove/contracts").PrincipalId) {
@@ -1158,7 +1162,10 @@ export class PostgreSqlCommandOwner {
         ...(isVisitorCommand(command.type)
           ? {
               visitors: installedVisitors(
-                await this.reader.installedResources(authorization, input.scope, "policies"),
+                await this.reader.installedResources(authorization, input.scope, [
+                  "policies",
+                  "spaces",
+                ]),
               ),
             }
           : {}),
@@ -1680,6 +1687,7 @@ export class PostgreSqlCommandOwner {
     let installed:
       | Promise<{
           pack: WorldBehaviorPack;
+          visitorPolicy: ReturnType<typeof visitorPolicyOf>;
           perception: WorldPerceptionPolicy | undefined;
           beliefs: BeliefPolicy | undefined;
           relationships: RelationshipPolicy | undefined;
@@ -1690,7 +1698,10 @@ export class PostgreSqlCommandOwner {
       return installed;
     };
     return {
-      behavior: { behaviorFor: async () => (await read()).pack },
+      behavior: {
+        behaviorFor: async () => (await read()).pack,
+        visitorPolicyFor: async () => (await read()).visitorPolicy,
+      },
       perception: {
         policyFor: async () => (await read()).perception,
         beliefPolicyFor: async () => (await read()).beliefs,
@@ -1719,6 +1730,7 @@ export class PostgreSqlCommandOwner {
     const perception = perceptionPolicyOf(resources);
     return {
       pack,
+      visitorPolicy: visitorPolicyOf(policies),
       perception,
       beliefs: worldBeliefPolicy(perception, resources),
       relationships: worldRelationshipPolicy(perception, resources),
@@ -1763,7 +1775,12 @@ const branchPhysicalCommands: ReadonlySet<string> = new Set([
 ]);
 
 export function isBranchPhysicalCommand(type: string): boolean {
-  return branchPhysicalCommands.has(type) || isClockCommand(type) || isRuleControlCommand(type);
+  return (
+    isVisitorCommand(type) ||
+    branchPhysicalCommands.has(type) ||
+    isClockCommand(type) ||
+    isRuleControlCommand(type)
+  );
 }
 
 /**

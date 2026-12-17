@@ -38,10 +38,10 @@ async function parentCut(client: PostgreSqlClient, scope: Route) {
 const lineage = `FROM clockgrove.events WHERE tenant_id=$1 AND world_id=$2 AND partition_id=$4
       AND space_id=$5 AND (timeline_id=$3 OR (timeline_id=$6 AND partition_sequence<=$7))`;
 
-const history = `SELECT partition_sequence::text AS sequence, payload, payload_hash AS "payloadHash" ${lineage}
+const speakerHistory = `SELECT partition_sequence::text AS sequence, payload, payload_hash AS "payloadHash" ${lineage}
       AND principal_id=clockgrove.runtime_principal_id()
-      AND attribution->>'worldMembershipId'=$8 AND attribution->>'personaId'=$9
-      AND event_type='VisitorTransition'`;
+      AND attribution->>'worldMembershipId'=$8 AND attribution->>'personaId'=$9`;
+const history = `${speakerHistory} AND event_type='VisitorTransition'`;
 
 async function authorize(client: PostgreSqlClient, scope: VisitorScope, roles?: readonly string[]) {
   const values = [
@@ -166,19 +166,57 @@ export async function currentVisitorAnchor(
   return (await currentVisitorTransition(client, authorization, scope, through))?.spaceId ?? null;
 }
 
-export function currentVisitorTransition(
+export function currentVisitorView(
   client: PostgreSqlClient,
   authorization: RuntimeAuthorizationContext,
   scope: VisitorScope,
   through: bigint,
 ) {
   return withClientTransaction(client, { authorization }, async () => {
+    const { values, cut } = await authorizeReader(client, authorization, scope);
+    const visit = await latestTransition(client, values, through);
+    return {
+      anchor: visit?.spaceId ?? null,
+      possessions: visit ? await readPossessions(client, scope, cut, through) : [],
+    };
+  });
+}
+
+async function latestTransition(
+  client: PostgreSqlClient,
+  values: Awaited<ReturnType<typeof authorize>>["values"],
+  through: bigint,
+) {
+  const { rows } = await client.query(
+    `${history} AND partition_sequence<=$10 ORDER BY partition_sequence DESC LIMIT 1`,
+    [...values, through.toString()],
+  );
+  return rows.length === 0 ? null : decodeVisitorTransition(rows[0]);
+}
+
+export function currentVisitorTransition(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: VisitorScope,
+  through: bigint,
+  actorId?: string,
+) {
+  return withClientTransaction(client, { authorization }, async () => {
     const { values } = await authorizeReader(client, authorization, scope);
+    const visit = await latestTransition(client, values, through);
+    if (!visit || !actorId) return visit;
     const { rows } = await client.query(
-      `${history} AND partition_sequence<=$10 ORDER BY partition_sequence DESC LIMIT 1`,
-      [...values, through.toString()],
+      `${speakerHistory} AND partition_sequence<=$10 AND event_type='visitor.mobility'
+        AND payload->'witnesses' ? $11 AND payload->>'kind' IN ('pickup','drop','give')
+        ORDER BY partition_sequence DESC LIMIT 1`,
+      [...values, through.toString(), actorId],
     );
-    return rows.length === 0 ? null : decodeVisitorTransition(rows[0]);
+    const event = rows[0] as
+      | { payload: { kind: "pickup" | "drop" | "give" }; payloadHash: string }
+      | undefined;
+    if (!event) return visit;
+    visitorPossession(event);
+    return { ...visit, witnessed: event.payload.kind };
   });
 }
 
