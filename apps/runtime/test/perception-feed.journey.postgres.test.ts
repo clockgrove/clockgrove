@@ -24,7 +24,7 @@ it("shows a keeper's drop, carries only its sound through the exit and resumes i
         SELECT tenant_id,world_id,timeline_id,space_id,'principal-outsider','membership-outsider','persona-outsider',
           roles,grants,privacy_ceiling,now() FROM clockgrove.world_memberships WHERE principal_id='principal-runtime'`);
     const nextDoor = "outsider-session-token";
-    const sockets: WebSocket[] = [];
+    const sockets: { close(): void }[] = [];
     const open = async (credential?: string, lastPerceptionCursor?: string) => {
       const exchanged = await owner.request(CONNECTION_TICKET_ROUTE, owner.scope, credential);
       const { ticket } = decodeConnectionTicket(exchanged.body);
@@ -93,7 +93,30 @@ it("shows a keeper's drop, carries only its sound through the exit and resumes i
     const contents = { objectId: "beacon.hammer", containerId: "beacon.master" };
     try {
       const caretaker = await open();
-      expect(caretaker.room).toMatchObject({
+      const gallery = {
+        spaceId: "beacon.gallery",
+        name: "Chart gallery",
+        description: "A brass rail holds old charts flat against the sea breeze.",
+        exits: [
+          { name: "south", to: "beacon.hall" },
+          { name: "up", to: "beacon.tower" },
+        ],
+        entities: [
+          {
+            id: "beacon.pilot",
+            name: "Pilot",
+            description: "A harbor pilot with a folded tide table.",
+            visibleState: [],
+          },
+        ],
+      };
+      expect(caretaker.room).toMatchObject(gallery);
+      caretaker.socket.close();
+      await submit("local", "visitor.join", {});
+      await submit("other", "visitor.join", {}, nextDoor);
+      await submit("north", "visitor.move", { exit: "north" }, nextDoor);
+      const local = await open();
+      expect(local.room).toMatchObject({
         spaceId: "beacon.hall",
         name: "Lighthouse hall",
         description: "Wet coats hang beside the iron stairs. A blue door opens onto the gallery.",
@@ -112,26 +135,10 @@ it("shows a keeper's drop, carries only its sound through the exit and resumes i
       });
       await submit("take", "containment.put", contents);
       await expect
-        .poll(() => caretaker.perceptions.map((p) => p.description))
+        .poll(() => local.perceptions.map((p) => p.description))
         .toEqual(["containment.put: Hammer, Keeper."]);
-      caretaker.socket.close();
-      await submit("local", "visitor.join", {});
-      await submit("other", "visitor.join", {}, nextDoor);
-      await submit("north", "visitor.move", { exit: "north" }, nextDoor);
-      const local = await open();
       const adjacent = await open(nextDoor);
-      expect(adjacent.room).toMatchObject({
-        spaceId: "beacon.gallery",
-        name: "Chart gallery",
-        entities: [
-          {
-            id: "beacon.pilot",
-            name: "Pilot",
-            description: "A harbor pilot with a folded tide table.",
-            visibleState: [],
-          },
-        ],
-      });
+      expect(adjacent.room).toMatchObject(gallery);
       await submit("drop", "containment.remove", contents, undefined, true);
       const common = {
         protocolVersion: 1,
@@ -142,7 +149,7 @@ it("shows a keeper's drop, carries only its sound through the exit and resumes i
       };
       const drop = "Keeper drops Hammer. A claw hammer with a worn ash handle.";
       await expect
-        .poll(() => local.perceptions)
+        .poll(() => local.perceptions.slice(1))
         .toEqual([
           {
             ...common,
@@ -170,7 +177,7 @@ it("shows a keeper's drop, carries only its sound through the exit and resumes i
       local.socket.close();
       await submit("take-again", "containment.put", contents);
       await submit("drop-again", "containment.remove", contents);
-      const resumed = await open(undefined, local.perceptions[0]!.cursor);
+      const resumed = await open(undefined, local.perceptions[1]!.cursor);
       await expect
         .poll(() => resumed.perceptions.map((p) => p.description))
         .toEqual(["containment.put: Hammer, Keeper.", drop]);

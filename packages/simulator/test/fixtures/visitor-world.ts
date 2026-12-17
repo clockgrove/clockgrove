@@ -37,7 +37,7 @@ export async function buildVisitorWorldSource(perceptions = false): Promise<Fixt
         version: 3,
         modalities: [
           { modality: "sight", range: 20000 },
-          { modality: "sound", range: 1 },
+          { modality: "sound", range: 20000 },
         ],
         viewers: [],
         subscribers: [],
