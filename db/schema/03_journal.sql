@@ -78,7 +78,7 @@ BEGIN
 
   IF v_denial IS NOT NULL AND (
       v_visitor_decision IS NULL OR v_outcome <> 'rejected' OR v_denial NOT IN ('entry-denied','not-joined','policy-denied','unavailable','anchored','space-only',
-      'invalid-crossing','wrong-placement','not-held','inaccessible','full','gift-refused','absent')
+      'invalid-input','invalid-crossing','wrong-placement','not-held','inaccessible','full','gift-refused','absent')
   ) THEN
     RAISE EXCEPTION 'invalid visitor denial' USING ERRCODE = '22023';
   END IF;
@@ -1674,9 +1674,21 @@ RETURNS boolean LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO pg_cat
       AND NOT ('actor'=ANY(m.roles)) AND 'runtime:world-command'=ANY(m.grants)
       AND clockgrove.world_is_ready(t,w)
     FOR SHARE OF m
-  )
-  SELECT EXISTS (
-    SELECT 1 FROM eligible
+  ), recipient AS MATERIALIZED (
+    SELECT r.privacy_ceiling FROM clockgrove.events e
+    JOIN clockgrove.world_memberships r USING (tenant_id,world_id,timeline_id,space_id,principal_id)
+    WHERE EXISTS (SELECT 1 FROM eligible) AND e.tenant_id=t AND e.world_id=w AND e.timeline_id=tl AND e.partition_id=p AND e.space_id=s
+      AND e.event_id=recipient_event AND e.event_type='VisitorTransition' AND e.privacy_class='public_scene'
+      AND r.membership_id=e.attribution->>'worldMembershipId' AND r.persona_id=e.attribution->>'personaId'
+      AND clockgrove.membership_in_force(r) AND NOT ('actor'=ANY(r.roles))
+      AND 'runtime:world-command'=ANY(r.grants)
+    FOR SHARE OF r
+  ), valid AS (
+    SELECT is_sender FROM (
+      SELECT true AS is_sender,privacy_ceiling FROM eligible
+      UNION ALL
+      SELECT false,privacy_ceiling FROM recipient
+    ) candidates
     WHERE privacy_ceiling = jsonb_build_object(
         'version', 1, 'allowedCategories', privacy_ceiling->'allowedCategories')
       AND CASE WHEN jsonb_typeof(privacy_ceiling->'allowedCategories') = 'array' THEN (
@@ -1685,16 +1697,9 @@ RETURNS boolean LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO pg_cat
         FROM jsonb_array_elements_text(privacy_ceiling->'allowedCategories')
       ) ELSE false END
       AND privacy_ceiling->'allowedCategories' ? 'public_scene'
-  ) AND (recipient_event IS NULL OR EXISTS (
-    SELECT 1 FROM clockgrove.events e
-    JOIN clockgrove.world_memberships r USING (tenant_id,world_id,timeline_id,space_id,principal_id)
-    WHERE e.tenant_id=t AND e.world_id=w AND e.timeline_id=tl AND e.partition_id=p AND e.space_id=s
-      AND e.event_id=recipient_event AND e.event_type='VisitorTransition' AND e.privacy_class='public_scene'
-      AND r.membership_id=e.attribution->>'worldMembershipId' AND r.persona_id=e.attribution->>'personaId'
-      AND clockgrove.membership_in_force(r) AND NOT ('actor'=ANY(r.roles))
-      AND 'runtime:world-command'=ANY(r.grants) AND r.privacy_ceiling->'allowedCategories' ? 'public_scene'
-    FOR SHARE OF r
-  ))
+  )
+  SELECT EXISTS (SELECT 1 FROM valid WHERE is_sender)
+    AND (recipient_event IS NULL OR EXISTS (SELECT 1 FROM valid WHERE NOT is_sender))
 $$;
 REVOKE ALL ON FUNCTION clockgrove.visitor_authorized(text,text,text,text,text,text,text,text[],text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.visitor_authorized(text,text,text,text,text,text,text,text[],text) TO clockgrove_runtime;

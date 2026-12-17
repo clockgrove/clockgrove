@@ -45,7 +45,11 @@ async function authorize(client: PostgreSqlClient, scope: VisitorScope, roles?: 
   return values;
 }
 
-async function possessionsAt(client: PostgreSqlClient, scope: VisitorScope, through?: bigint) {
+export async function possessionsAt(
+  client: PostgreSqlClient,
+  scope: WorldPartitionScope & { readonly spaceId: SpaceId },
+  through?: bigint,
+) {
   const { rows } = await client.query(
     `SELECT DISTINCT ON (payload#>>'{action,objectId}') payload,payload_hash AS "payloadHash"
  FROM clockgrove.events WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND partition_id=$4

@@ -938,6 +938,31 @@ function totalRandomDraws(state: WorldKernelInput["randomState"]): string {
     .toString();
 }
 
+// Kernel parents stop at an inventory root. Only visitor commands may change that subtree.
+function changesPossessions(before: WorldState, after: WorldState, holdings: VisitorHoldings) {
+  const held = new Set(holdings.possessions.map(({ objectId }) => objectId));
+  const parents = new Map(before.entities.map((e) => [e.objectId, e.containment?.containerId]));
+  const next = new Map(
+    after.entities
+      .filter((e) => e.lifecycle?.status !== "retired")
+      .map((e) => [e.objectId, e.containment?.containerId]),
+  );
+  function possessed(id: WorldState["entities"][number]["objectId"] | undefined) {
+    while (id !== undefined) {
+      if (held.has(id)) return true;
+      id = parents.get(id);
+    }
+    return false;
+  }
+  for (const [id, parent] of parents) {
+    if ((!next.has(id) || parent !== next.get(id)) && possessed(id)) return true;
+  }
+  for (const [id, parent] of next) {
+    if (parent !== parents.get(id) && possessed(parent)) return true;
+  }
+  return false;
+}
+
 function runKernel(
   request: JournalExecuteRequest,
   behavior: WorldBehaviorPack,
@@ -1089,6 +1114,17 @@ function runKernel(
     const action = result.action ?? (carry ? result.spaceId : undefined);
     if (action && (!holdings || !locked.visitorAnchor))
       throw new TypeError("visitor inventory unavailable");
+    if (action && command.expected.partitionRevision === undefined)
+      return {
+        outcome: "rejected",
+        visitorDenial: "invalid-input",
+        events: [],
+        projectionDelta: null,
+        stableResult: {
+          status: "refused",
+          refusal: { code: "invalid-input", path: "command.expected.partitionRevision" },
+        },
+      };
     const movement = action
       ? movePossessions(
           visit.installed,
@@ -1145,6 +1181,19 @@ function runKernel(
     };
   }
   const result = outcome.result;
+  if (
+    locked.holdings?.possessions.length &&
+    changesPossessions(state, result.state, locked.holdings)
+  )
+    return {
+      outcome: "rejected",
+      events: [],
+      projectionDelta: null,
+      stableResult: {
+        status: "refused",
+        refusal: { code: "precondition-failed", path: "payload", check: "containment.possession" },
+      },
+    };
   // Receipt-owned evidence is committed atomically with this chunk, never rebuilt on inspection.
   const drafts = result.decisionDrafts.filter((draft) => draft.kind === "routine");
   const events = result.events.map((event, index) =>

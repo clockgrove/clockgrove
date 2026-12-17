@@ -68,7 +68,7 @@ import {
   installAuthorization,
   withClientTransaction,
 } from "./postgres-transaction.js";
-import { lockedVisitorAnchor } from "./postgres-visitors.js";
+import { lockedVisitorAnchor, possessionsAt } from "./postgres-visitors.js";
 import { writeWorldGraphInTransaction } from "./postgres-world-graph.js";
 import { sha256Hex } from "./r2-bucket.js";
 
@@ -628,6 +628,23 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                 LockedPartitionState["branchPriorRule"]
               >;
             }
+          }
+          if (
+            request.command.type.startsWith("containment.") ||
+            request.command.type === "object.retire" ||
+            request.command.type === "object.create" ||
+            request.command.type.startsWith("world.entity.")
+          ) {
+            visitor = {
+              holdings: {
+                possessions: await possessionsAt(this.client, {
+                  ...key,
+                  worldId: owner.worldId,
+                  spaceId: route.spaceId,
+                }),
+                presentPersonas: [],
+              },
+            };
           }
           const stepStarted = Date.now();
           const stepped = step({

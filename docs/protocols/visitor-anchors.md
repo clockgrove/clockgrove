@@ -59,6 +59,11 @@ for `placeInContainer` or `removeFromContainer`, or add a `recipient` for `give`
 (`kind: persona` with `personaId` or `kind: character` with `objectId`).
 Only `visitor.move` can initiate a crossing. It checks all carried objects
 before appending the anchor change and physical effects together.
+Supply `expected.partitionRevision` for every `visitor.mobility` and for
+`visitor.move` when carrying anything. Anchor-only moves may omit it.
+Ordinary containment and retirement commands cannot alter held objects
+or their contents. Gift recipients must pass the same privacy ceiling
+validation as the sender under the membership lock.
 
 The journal checks membership roles under lock. A mobility decision records
 the affected objects, action and ordered policy bindings in its inputs, including

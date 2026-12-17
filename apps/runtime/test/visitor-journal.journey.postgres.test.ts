@@ -73,6 +73,7 @@ async function visitorFixture(fixture: DatabaseFixture) {
     input?: string | object,
     expected: bigint | null = null,
     actor = identity,
+    ordinary?: string,
   ) => {
     const exit = typeof input === "string" ? input : undefined;
     const base = advanceCommand(world, key, 0n, expected);
@@ -85,13 +86,15 @@ async function visitorFixture(fixture: DatabaseFixture) {
       ...base,
       attribution,
       type:
-        typeof input === "object"
+        ordinary ??
+        (typeof input === "object"
           ? "visitor.mobility"
           : exit === undefined
             ? "visitor.join"
-            : "visitor.move",
-      payload:
-        typeof input === "object"
+            : "visitor.move"),
+      payload: ordinary
+        ? { schemaVersion: 1, ...(input as object) }
+        : typeof input === "object"
           ? { schemaVersion: 1, action: input }
           : { schemaVersion: 1, ...(exit === undefined ? {} : { exit }) },
     };
@@ -233,7 +236,7 @@ it("journals pickup, carrying and drop under the installed policies and replays 
     const { sql, submit, authorization, target, route, identity } = await visitorFixture(fixture);
     await submit("join");
     const pickup = (objectId: string) => ({ kind: "pickup", objectId });
-    expect((await submit("desk", pickup("beacon.desk"))).value).toMatchObject({
+    expect((await submit("desk", pickup("beacon.desk"), 0n)).value).toMatchObject({
       refusal: { code: "anchored" },
     });
     const alice = {
@@ -244,56 +247,89 @@ it("journals pickup, carrying and drop under the installed policies and replays 
     await sql(`INSERT INTO clockgrove.tenant_principals(tenant_id,principal_id) VALUES ('${target.tenantId}','alice');
     INSERT INTO clockgrove.world_memberships(tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
     SELECT tenant_id,world_id,timeline_id,space_id,'alice','alice-member','alice-persona',roles,grants,privacy_ceiling,now() FROM clockgrove.world_memberships WHERE principal_id='reader'`);
-    await submit("hammer", pickup("beacon.hammer"));
+    const missing = {
+      refusal: { code: "invalid-input", path: "command.expected.partitionRevision" },
+    };
+    expect((await submit("missing", pickup("beacon.hammer"))).value).toMatchObject(missing);
+    await submit("hammer", pickup("beacon.hammer"), 0n);
+    expect((await submit("missing-carry", "north")).value).toMatchObject(missing);
+    const object = { objectId: "beacon.hammer" };
+    const held = { refusal: { code: "precondition-failed", check: "containment.possession" } };
+    expect(
+      (
+        await submit(
+          "stash",
+          { ...object, containerId: "beacon.chest" },
+          1n,
+          identity,
+          "containment.put",
+        )
+      ).value,
+    ).toMatchObject(held);
+    expect(
+      (await submit("retire", { ...object, disposition: "discard" }, 1n, identity, "object.retire"))
+        .value,
+    ).toMatchObject(held);
     const gift = {
       kind: "give",
       objectId: "beacon.hammer",
       recipient: { kind: "persona", personaId: alice.personaId },
     };
-    expect((await submit("absent", gift)).value).toMatchObject({ refusal: { code: "absent" } });
+    expect((await submit("absent", gift, 1n)).value).toMatchObject({ refusal: { code: "absent" } });
     await submit("alice-join", undefined, null, alice);
-    expect((await submit("present", gift)).value).toMatchObject({ inventory: [] });
+    await sql(
+      `UPDATE clockgrove.world_memberships SET privacy_ceiling='{"version":1,"allowedCategories":{"public_scene":false}}' WHERE principal_id='alice'`,
+    );
+    expect((await submit("malformed", gift, 1n)).value).toMatchObject({
+      refusal: { code: "absent" },
+    });
+    await sql(
+      `UPDATE clockgrove.world_memberships SET privacy_ceiling='${JSON.stringify(authorization.privacyCeiling)}' WHERE principal_id='alice'`,
+    );
+    expect((await submit("present", gift, 1n)).value).toMatchObject({ inventory: [] });
     expect(
       (
         await submit(
           "keeper",
           { ...gift, recipient: { kind: "character", objectId: "beacon.master" } },
-          null,
+          2n,
           alice,
         )
       ).value,
     ).toMatchObject({ inventory: [] });
     await submit("alice-walk", "north", null, alice);
-    const chair = await submit("chair", pickup("beacon.chair"));
+    const chair = await submit("chair", pickup("beacon.chair"), 3n);
     expect(chair.value).toMatchObject({ inventory: ["beacon.chair"] });
-    expect((await submit("blocked", "north")).value).toMatchObject({
+    expect((await submit("blocked", "north", 4n)).value).toMatchObject({
       refusal: { code: "space-only" },
     });
-    await submit("drop-chair", { kind: "drop", objectId: "beacon.chair" });
+    await submit("drop-chair", { kind: "drop", objectId: "beacon.chair" }, 4n);
     const objectId = "beacon.axe-01";
-    const picked = await submit("pick", pickup(objectId));
-    expect(await submit("pick", pickup(objectId))).toEqual(picked);
+    const picked = await submit("pick", pickup(objectId), 5n);
+    expect(await submit("pick", pickup(objectId), 5n)).toEqual(picked);
     const containerId = "beacon.chest";
     expect(
-      (await submit("put", { kind: "placeInContainer", objectId, containerId })).value,
+      (await submit("put", { kind: "placeInContainer", objectId, containerId }, 6n)).value,
     ).toMatchObject({ inventory: [] });
     expect(
-      (await submit("take", { kind: "removeFromContainer", objectId, containerId })).value,
+      (await submit("take", { kind: "removeFromContainer", objectId, containerId }, 7n)).value,
     ).toMatchObject({ inventory: [objectId] });
-    const crossed = await submit("carry", "north");
+    const crossed = await submit("carry", "north", 8n);
     expect(crossed.events[1]).toMatchObject({
       type: "visitor.mobility",
       payload: { kind: "crossSpace", objectIds: [objectId], action: { spaceId: "beacon.gallery" } },
     });
-    const dropped = await submit("drop", { kind: "drop", objectId });
+    const dropped = await submit("drop", { kind: "drop", objectId }, 9n);
     expect(dropped.value).toMatchObject({ inventory: [] });
     const revision = BigInt((dropped.value as { revision: string }).revision);
     await expect(submit("stale", pickup(objectId), revision - 1n, alice)).rejects.toThrow();
     expect((await submit("reclaim", pickup(objectId), revision, alice)).value).toMatchObject({
       inventory: [objectId],
     });
-    await submit("climb", "up", null, alice);
-    expect((await submit("private", { kind: "drop", objectId }, null, alice)).value).toMatchObject({
+    await submit("climb", "up", revision + 1n, alice);
+    expect(
+      (await submit("private", { kind: "drop", objectId }, revision + 2n, alice)).value,
+    ).toMatchObject({
       refusal: {
         code: "policy-denied",
         reason: "Visitors cannot drop carried objects here under private-lantern-room@3.",
