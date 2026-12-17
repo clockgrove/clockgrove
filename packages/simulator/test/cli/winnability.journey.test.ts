@@ -1,10 +1,5 @@
-import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
-import { decodeResource, encodeResource, parseVisitorPolicy } from "@clockgrove/world-pack-sdk";
 import { expect, it, onTestFinished } from "vitest";
-import { readPackDirectory, sdkSource } from "../../cli/pack-source.js";
-import { previewSeedProjection, SCENARIO_LIMITS } from "../../src/index.js";
-import { type Json, sha256Hex } from "../fixtures/lamp-hall.js";
+import { SCENARIO_LIMITS } from "../../src/index.js";
 import { writeLighthouseGame } from "../fixtures/winnability.js";
 import { readEnvelope, runExecutable, stableBytes, temporaryDirectory } from "./helpers.js";
 
@@ -12,41 +7,13 @@ const pickup = { kind: "pickup", objectId: "beacon.hammer" };
 const north = { kind: "move", exit: "north" };
 const up = { kind: "move", exit: "up" };
 
-// The anchored hammer can still strike the desk forever. Keep the one-shot glass strike.
-async function disableDeskStrikes(path: string) {
-  const source = sdkSource(await readPackDirectory(path));
-  const manifest = source.manifest as Json;
-  const policyPath = "policies/visitors.json";
-  const policy = parseVisitorPolicy(decodeResource(source.resources[policyPath]!, policyPath));
-  const bytes = encodeResource({
-    ...policy,
-    entities: policy.entities.map((item) => {
-      if (item.id !== "beacon.desk") return item;
-      const { visitorUses: _visitorUses, ...desk } = item;
-      return desk;
-    }),
-  });
-  manifest.policies.find((p: Json) => p.path === policyPath).sha256 = await sha256Hex(bytes);
-  const resources = { ...source.resources, [policyPath]: bytes };
-  const seed = await previewSeedProjection({ ...source, resources }, { sha256: sha256Hex });
-  if (!seed.ok) throw new Error(JSON.stringify(seed.error));
-  manifest.expectedSeedProjectionHash = seed.value.actual;
-  await writeFile(join(path, "resources", policyPath), bytes);
-  await writeFile(join(path, "manifest.json"), encodeResource(manifest));
-}
-
 async function lighthouse(
   game: unknown,
   layout: "cyclic" | "trap" | "forward" | "forward-with-desk-strikes" = "cyclic",
 ) {
   const { path, dispose } = await temporaryDirectory();
   onTestFinished(dispose);
-  await writeLighthouseGame(
-    path,
-    game,
-    layout === "forward-with-desk-strikes" ? "forward" : layout,
-  );
-  if (layout === "forward") await disableDeskStrikes(path);
+  await writeLighthouseGame(path, game, layout);
   return async () => {
     const run = await runExecutable(["pack", "winnability", "--pack", path]);
     expect(run.stderr).toBe("");
