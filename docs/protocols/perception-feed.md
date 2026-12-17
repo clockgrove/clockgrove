@@ -25,8 +25,10 @@ Transient cues apply only to live delivery and retain their expiration.
 
 After resume, send `who_is_here` with no parameters for a fresh roster and live updates on this connection.
 The owner counts each connected persona once across sockets and excludes the reader.
-Visitors share a room when their current anchors coincide. AI inhabitants must be
-visible under the room's perception rules. The result uses public identifiers and names.
+Visitors share a room when their current anchors coincide. Roster entries and live
+events require full sight under the installed perception policy. Visitors occupy
+the room origin. AI inhabitants include living actors with needs, conversational
+actors and actors named by the perception policy. The result uses public identifiers and names.
 
 - `who_is_here_result`: an `actors` array of visible others in the current room. Each has
   `id`, `name` and `kind`. An AI has kind `inhabitant`. A person has kind `visitor`, a

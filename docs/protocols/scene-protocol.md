@@ -350,7 +350,7 @@ Native delivery uses the [persona feed](perception-feed.md). Loopback lacks pers
 
 All carry `protocolVersion: 1`.
 
-- `who_is_here`: request the roster and subscribe to presence.
+- `who_is_here`: request roster and subscribe through hibernation.
 - `describe_space`: request the anchor’s `space_description`. No parameters.
 - `perception_ack`: accepted `cursor`, independent of projection. First `resume` per socket
   may include `lastPerceptionCursor` to resume after that record. Validate against authorized
