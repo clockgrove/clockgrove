@@ -22,18 +22,35 @@ import {
   withClient,
 } from "./world-fixture.js";
 
-export async function visitorFixture(fixture: DatabaseFixture, modality?: "sight" | "sound") {
+export async function visitorFixture(
+  fixture: DatabaseFixture,
+  variant?: "sight" | "sound" | "sensory-targets",
+) {
   await applyMigrations(fixture.tools, fixture.environment);
-  const source = await buildVisitorWorldSource(modality !== undefined);
-  if (modality) {
+  const source = await buildVisitorWorldSource(variant === "sight" || variant === "sound");
+  if (variant === "sensory-targets") {
+    const path = "policies/visitors.json";
+    const visitors = parseVisitorPolicy(decodeResource(source.resources[path]!, path));
+    const bytes = encodeResource({
+      ...visitors,
+      entities: visitors.entities.map((item) => {
+        if (item.id === "beacon.glass") return { ...item, group: "glasses" };
+        if (item.id === "beacon.desk") return { ...item, discoverBy: "touch" };
+        return item;
+      }),
+    });
+    source.resources[path] = bytes;
+    source.manifest.policies.find((entry: { path: string }) => entry.path === path).sha256 =
+      await sha256Hex(bytes);
+  } else if (variant) {
     const path = "policies/perception.json";
     const perception = decodeResource(source.resources[path]!, path) as {
       modality: string;
       policy: { modalities: { modality: string }[] };
     };
-    perception.modality = modality;
+    perception.modality = variant;
     perception.policy.modalities = perception.policy.modalities.filter(
-      (m) => m.modality === modality,
+      (m) => m.modality === variant,
     );
     const bytes = encodeResource(perception);
     source.resources[path] = bytes;

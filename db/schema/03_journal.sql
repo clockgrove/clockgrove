@@ -78,7 +78,7 @@ BEGIN
 
   IF v_denial IS NOT NULL AND (
       v_visitor_decision IS NULL OR v_outcome <> 'rejected' OR v_denial NOT IN ('entry-denied','not-joined','policy-denied','unavailable','anchored','space-only',
-      'invalid-input','invalid-crossing','wrong-placement','not-held','inaccessible','full','gift-refused','absent',
+      'invalid-input','invalid-crossing','wrong-placement','not-held','inaccessible','full','gift-refused','absent','group','unknown-target',
       'unknown-use','same-object','tool-unreachable','target-unreachable','tool-unsupported','target-unsupported',
       'missing-physics','unusable','already-opened')
   ) THEN
