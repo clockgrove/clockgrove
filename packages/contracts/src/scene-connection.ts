@@ -147,6 +147,8 @@ export interface SceneConnectionAttachment extends SceneConnectionMetadata {
    * memory loss it alone tells a restored cursor's audience from the current one.
    */
   readonly acknowledgedAudienceHash?: string;
+  /** Last scanned position on this socket, retained while the owner hibernates. */
+  readonly perceptionCursor?: string;
   /**
    * Epoch milliseconds since a publication turn first found this connection's frame ledger full
    * without an acknowledgement since. Kept here so a stall outlives the owner's memory loss.
@@ -190,12 +192,20 @@ export function decodeSceneConnectionAttachment(
   exactKeys(
     v,
     ["principalId", "audience", "acknowledgedRevision", "connectionVersion"],
-    ["acknowledgedAudienceHash", "stalledSince", "callerKind", "authentication", "talkRefused"],
+    [
+      "acknowledgedAudienceHash",
+      "perceptionCursor",
+      "stalledSince",
+      "callerKind",
+      "authentication",
+      "talkRefused",
+    ],
     path,
   );
   const {
     audience,
     acknowledgedAudienceHash,
+    perceptionCursor,
     stalledSince,
     callerKind,
     authentication,
@@ -220,6 +230,9 @@ export function decodeSceneConnectionAttachment(
             `${path}.acknowledgedAudienceHash`,
           ),
         }),
+    ...(perceptionCursor === undefined
+      ? {}
+      : { perceptionCursor: string(perceptionCursor, `${path}.perceptionCursor`) }),
     ...(stalledSince === undefined ? {} : { stalledSince }),
     ...(callerKind === undefined
       ? {}

@@ -153,6 +153,7 @@ import {
 import { now as clockNow, fromPlatform, nowDate, toPlatform } from "./clock.js";
 import {
   activationHintNotifier,
+  composeArtifactStore,
   composeConversations,
   composePrivateArtifactStore,
   composeRuntime,
@@ -265,6 +266,7 @@ import { type SceneAuthorityFacts, sceneAuthorityFacts } from "./scene-audience.
 import { SCENE_JOIN_HEADER, verifySceneJoin } from "./scene-connections.js";
 import { collectSceneCues, type SceneCueHint } from "./scene-cues.js";
 import { SCENE_SOCKET_BOUNDS, SceneDelivery, sceneReads } from "./scene-delivery.js";
+import { readScenePerceptions } from "./scene-perceptions.js";
 import type {
   RuntimeEpochs,
   RuntimeInitializationDisposition,
@@ -713,6 +715,19 @@ export class SpaceDO extends OwnerAdapter {
         runtimeLogRecord("error", "world_owner_failed", { failureClass: "internal" }, error),
       ),
     () => this.metrics,
+    clockNow,
+    (attachment, authority, request) =>
+      this.admit({ kind: "inspect", scope: authority.scope }, authority.scope, () =>
+        withLifecycleWorkflowClient(this.environment, (client) =>
+          readScenePerceptions(
+            client,
+            composeWorldOwnerReader(this.environment, client),
+            authority.context,
+            attachment,
+            { ...request, artifacts: composeArtifactStore(this.environment, client) },
+          ),
+        ),
+      ),
   );
   /** One membership lookup: the current grants and ceiling, never an attachment's stale copy. */
   protected async authorizeScene(
@@ -1032,6 +1047,9 @@ export class SpaceDO extends OwnerAdapter {
     try {
       if (control.type === "resume") await this.sceneDelivery.resume(socket, control);
       else if (control.type === "ack") await this.sceneDelivery.acknowledge(socket, control);
+      else if (control.type === "perception_ack")
+        this.sceneDelivery.acknowledgePerception(socket, control.cursor);
+      else if (control.type === "describe_space") await this.sceneDelivery.describeSpace(socket);
       else this.sceneDelivery.disconnect(socket, "malformed_control");
     } catch (error) {
       this.logger.log(

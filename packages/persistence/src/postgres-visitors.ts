@@ -20,8 +20,8 @@ const history = `SELECT partition_sequence::text AS sequence, payload, payload_h
       AND attribution->>'worldMembershipId'=$6 AND attribution->>'personaId'=$7
       AND event_type='VisitorTransition'`;
 
-async function authorize(client: PostgreSqlClient, scope: VisitorScope) {
-  const values = [
+function visitorValues(scope: VisitorScope) {
+  return [
     scope.tenantId,
     scope.worldId,
     scope.timelineId,
@@ -30,6 +30,10 @@ async function authorize(client: PostgreSqlClient, scope: VisitorScope) {
     scope.worldMembershipId,
     scope.personaId,
   ];
+}
+
+async function authorize(client: PostgreSqlClient, scope: VisitorScope) {
+  const values = visitorValues(scope);
   const result = await client.query(
     `SELECT 1 WHERE clockgrove.visitor_authorized($1,$2,$3,$4,$5,$6,$7)`,
     values,
@@ -117,5 +121,21 @@ export function replayVisitorAnchor(
       if (rows.length < REPLAY_PAGE) break;
     }
     return anchor;
+  });
+}
+
+/** An observe-only scene can follow its own public transitions without exercising a command grant. */
+export function sceneVisitorAnchor(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: VisitorScope,
+  through: bigint,
+) {
+  return withClientTransaction(client, { authorization }, async () => {
+    const { rows } = await client.query(
+      `${history} AND partition_sequence<=$8 ORDER BY partition_sequence DESC LIMIT 1`,
+      [...visitorValues(scope), through.toString()],
+    );
+    return rows.length === 0 ? null : decodeVisitorTransition(rows[0]).spaceId;
   });
 }

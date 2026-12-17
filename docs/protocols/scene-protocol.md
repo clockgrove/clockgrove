@@ -317,14 +317,14 @@ their current room and caretakers their authorized view. These controls have no 
   `detailLevel`, observer’s `spaceId`, `simulationTime` (SDK bigint), nonblank English
   `description` (4096 UTF-16 units maximum). Only `full` permits `actorId`, `targetId`.
   The SDK counts each supplementary character as two UTF-16 units. `reduced` describes modality alone.
-- `perception_gap` signals truncation before ordered replay of the latest 128 missed records.
+- `perception_gap` signals truncation before ordered replay from the latest 128 journal events.
 - `space_description`: `spaceId`, `name`, `description`, `exits` (`name`, destination `to`)
   and visible `entities` (`id`, `name`, `description`, a list of public `visibleState` strings).
 
 The sixth argument to `SceneProjectionClient` receives decoded controls synchronously. Normal
 return acknowledges a perception. If the callback throws, even a `SceneCompatibilityError`,
 reconnect resumes after the previous acknowledgement. `describeSpace()` reports whether it sent the request.
-Native delivery is pending. Loopback lacks personas.
+Native delivery uses the [scene connection](realtime-projection.md#persona-feed). Loopback lacks personas.
 
 ### Recovery and disconnect
 
