@@ -2350,7 +2350,9 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove
        WHERE event.tenant_id=t AND event.world_id=w AND event.timeline_id=tl AND event.event_id=e
          AND event.privacy_class='public_scene' AND clockgrove.runtime_can_access(t,'public_scene')))
    AND (EXISTS (SELECT 1 FROM cognition c WHERE c.event_id=e AND c.payload_hash=h)
-     OR EXISTS (SELECT 1 FROM clockgrove.events c WHERE c.tenant_id=t AND c.world_id=w AND c.timeline_id=tl AND c.event_id=e AND c.payload_hash=h))
+     OR EXISTS (SELECT 1 FROM clockgrove.events c
+       WHERE c.tenant_id=t AND c.world_id=w AND c.timeline_id=tl AND c.event_id=e AND c.payload_hash=h
+         AND (c.event_type<>'VisitorSpeech' OR c.payload->>'kind' IN ('say','emote'))))
    AND (SELECT count(*)<=512 FROM bounded)
    AND NOT EXISTS (SELECT 1 FROM bounded a JOIN clockgrove.events event
      ON event.tenant_id=t AND event.world_id=w AND event.event_id=a.id

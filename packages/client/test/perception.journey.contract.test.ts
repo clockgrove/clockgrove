@@ -96,7 +96,14 @@ it("decodes perceptions and a room, resuming only accepted records independently
     gap,
     { ...reduced, simulationTime: 9007199254740994n },
   ]);
+  const speech = { kind: "whisper", speakerPersonaId: "river", text: "Meet me at dusk." };
   for (const invalid of [
+    { ...reduced, speech },
+    { ...full, speech: { ...speech, recipientPersonaId: "ash" } },
+    { ...full, speech: { ...speech, speakerPersonaId: "" } },
+    { ...full, speech: { ...speech, kind: "shout" } },
+    { ...full, speech: { ...speech, text: "  " } },
+    { ...full, speech: { ...speech, text: "🌙".repeat(257) } },
     { ...reduced, actorId: "coin" },
     { ...reduced, targetId: "porter" },
     { ...full, description: " " },
@@ -134,6 +141,27 @@ it("decodes perceptions and a room, resuming only accepted records independently
   await client.connect();
   wire.socket.onopen?.();
   expect(wire.messages).toEqual([resumeMessage(snapshot.payload.revision.toString())]);
+  wire.deliver(
+    JSON.stringify({
+      ...reduced,
+      cursor: "three",
+      detailLevel: "full",
+      reasonCode: "direct-target",
+      resolverVersion: "visitor-speech@1",
+      description: "A visitor whispers to you.",
+      speech,
+    }),
+  );
+  expect(records.at(-1)).toMatchObject({
+    cursor: "three",
+    description: "A visitor whispers to you.",
+    speech: { kind: "whisper", speakerPersonaId: "river", text: "Meet me at dusk." },
+  });
+  expect(wire.messages.at(-1)).toEqual({
+    protocolVersion: 1,
+    type: "perception_ack",
+    cursor: "three",
+  });
   await client.disconnect();
 });
 

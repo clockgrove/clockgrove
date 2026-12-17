@@ -22,6 +22,7 @@ import {
   decodeCanonicalNode,
   encodeCanonicalNode,
 } from "./canonical-node.js";
+import { VISITOR_SPEECH } from "./event-registry.js";
 import type { JournalRangeReader, StoredEvent } from "./journal-reader.js";
 import { type PartitionReplayPorts, replayReached, replayToSequence } from "./partition-replay.js";
 import type {
@@ -31,6 +32,7 @@ import type {
   RuntimeAuthorizationContext,
 } from "./persistence.js";
 import type { PartitionSnapshotPorts } from "./snapshots.js";
+import { speechReceipt } from "./visitor-command.js";
 import type { WorldPartitionScope } from "./world-command.js";
 
 /** The receipt without its event IDs; `result` only when the ceiling admits `public_scene`. */
@@ -318,11 +320,13 @@ export async function inspectCommand(
               }),
         };
   const { committedEventIds: _eventIds, result, ...identity } = receipt;
+  // The stored result embeds a second copy of every committed event.
+  const speech = events.some((event) => event.type === VISITOR_SPEECH);
   return {
     evidence: COMMAND_VIEW_EVIDENCE,
-    receipt: scene && result !== undefined ? { ...identity, result } : identity,
+    receipt: scene && !speech && result !== undefined ? { ...identity, result } : identity,
     ...(decision === undefined ? {} : { decision }),
-    events,
+    events: events.map((event) => (event.type === VISITOR_SPEECH ? speechReceipt(event) : event)),
     ...(scene ? { decisionTraces: retainedTraces(commandId, receipt.result) } : {}),
     schedules,
     dispatches: links.dispatches,

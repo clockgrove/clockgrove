@@ -2053,6 +2053,32 @@
             },
             "targetId": {
               "$ref": "#/$defs/__schema1"
+            },
+            "speech": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "say",
+                    "emote",
+                    "whisper"
+                  ]
+                },
+                "speakerPersonaId": {
+                  "$ref": "#/$defs/__schema1"
+                },
+                "text": {
+                  "maxLength": 512,
+                  "$ref": "#/$defs/__schema6"
+                }
+              },
+              "required": [
+                "kind",
+                "speakerPersonaId",
+                "text"
+              ],
+              "additionalProperties": false
             }
           },
           "required": [
