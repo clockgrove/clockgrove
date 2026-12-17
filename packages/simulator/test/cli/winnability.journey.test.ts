@@ -1,15 +1,39 @@
-import { mkdir, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { decodeResource, encodeResource, parseVisitorPolicy } from "@clockgrove/world-pack-sdk";
 import { expect, it, onTestFinished } from "vitest";
+import { readPackDirectory, sdkSource } from "../../cli/pack-source.js";
 import { previewSeedProjection, SCENARIO_LIMITS } from "../../src/index.js";
 import { type Json, sha256Hex } from "../fixtures/lamp-hall.js";
-import { buildVisitorWorldSource } from "../fixtures/visitor-world.js";
+import { writeLighthouseGame } from "../fixtures/winnability.js";
 import { readEnvelope, runExecutable, stableBytes, temporaryDirectory } from "./helpers.js";
 
 const pickup = { kind: "pickup", objectId: "beacon.hammer" };
 const north = { kind: "move", exit: "north" };
 const up = { kind: "move", exit: "up" };
+
+// The anchored hammer can still strike the desk forever. Keep the one-shot glass strike.
+async function disableDeskStrikes(path: string) {
+  const source = sdkSource(await readPackDirectory(path));
+  const manifest = source.manifest as Json;
+  const policyPath = "policies/visitors.json";
+  const policy = parseVisitorPolicy(decodeResource(source.resources[policyPath]!, policyPath));
+  const bytes = encodeResource({
+    ...policy,
+    entities: policy.entities.map((item) => {
+      if (item.id !== "beacon.desk") return item;
+      const { visitorUses: _visitorUses, ...desk } = item;
+      return desk;
+    }),
+  });
+  manifest.policies.find((p: Json) => p.path === policyPath).sha256 = await sha256Hex(bytes);
+  const resources = { ...source.resources, [policyPath]: bytes };
+  const seed = await previewSeedProjection({ ...source, resources }, { sha256: sha256Hex });
+  if (!seed.ok) throw new Error(JSON.stringify(seed.error));
+  manifest.expectedSeedProjectionHash = seed.value.actual;
+  await writeFile(join(path, "resources", policyPath), bytes);
+  await writeFile(join(path, "manifest.json"), encodeResource(manifest));
+}
 
 async function lighthouse(
   game: unknown,
@@ -17,45 +41,8 @@ async function lighthouse(
 ) {
   const { path, dispose } = await temporaryDirectory();
   onTestFinished(dispose);
-  const source = await buildVisitorWorldSource();
-  const { manifest, resources } = source;
-  const policyPath = "policies/visitors.json";
-  const policy = parseVisitorPolicy(decodeResource(resources[policyPath]!, policyPath));
-  const forward = layout === "forward" || layout === "forward-with-desk-strikes";
-  resources[policyPath] = encodeResource({
-    ...policy,
-    // Anchoring the hammer prevents pickup, but it can still strike a reachable desk forever.
-    // Keep the one-shot glass strike available on both forward routes.
-    entities: policy.entities.map((item) => {
-      if (layout !== "forward" || item.id !== "beacon.desk") return item;
-      const { visitorUses: _visitorUses, ...desk } = item;
-      return desk;
-    }),
-    mobility: {
-      ...policy.mobility,
-      archetypes: policy.mobility!.archetypes.map((a) =>
-        !forward && a.id === "beacon.hammer-kind" ? a : { ...a, mobility: "anchored" },
-      ),
-    },
-    spaces: policy.spaces.map((s) => {
-      if (forward)
-        return { ...s, exits: s.exits.filter(({ name }) => name === "north" || name === "up") };
-      return layout === "trap" && s.id === "beacon.gallery" ? { ...s, exits: [] } : s;
-    }),
-  });
-  manifest.policies.find((p: Json) => p.path === policyPath).sha256 = await sha256Hex(
-    resources[policyPath],
-  );
-  const seed = await previewSeedProjection(source, { sha256: sha256Hex });
-  if (!seed.ok) throw new Error(JSON.stringify(seed.error));
-  manifest.expectedSeedProjectionHash = seed.value.actual;
-  for (const [name, bytes] of Object.entries(resources)) {
-    const file = join(path, "resources", name);
-    await mkdir(dirname(file), { recursive: true });
-    await writeFile(file, bytes);
-  }
-  await writeFile(join(path, "manifest.json"), encodeResource(manifest));
-  await writeFile(join(path, "game.json"), encodeResource(game));
+  await writeLighthouseGame(path, game, layout === "forward-with-desk-strikes" ? "forward" : layout);
+  if (layout === "forward") await disableDeskStrikes(path);
   return async () => {
     const run = await runExecutable(["pack", "winnability", "--pack", path]);
     expect(run.stderr).toBe("");
