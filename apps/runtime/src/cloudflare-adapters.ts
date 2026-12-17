@@ -1031,7 +1031,8 @@ export class SpaceDO extends OwnerAdapter {
     }
     try {
       if (control.type === "resume") await this.sceneDelivery.resume(socket, control);
-      else await this.sceneDelivery.acknowledge(socket, control);
+      else if (control.type === "ack") await this.sceneDelivery.acknowledge(socket, control);
+      else this.sceneDelivery.disconnect(socket, "malformed_control");
     } catch (error) {
       this.logger.log(
         runtimeLogRecord(

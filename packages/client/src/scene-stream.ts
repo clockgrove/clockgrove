@@ -10,7 +10,10 @@ import {
   SCENE_PROTOCOL_VERSION,
   type SceneCompatibilityCode,
   SceneCompatibilityError,
+  type ScenePerception,
+  type ScenePerceptionGap,
   type SceneProjection,
+  type SceneSpaceDescription,
   type SceneTransientCue,
 } from "@clockgrove/contracts/client";
 import {
@@ -91,6 +94,8 @@ export const SCENE_OLDER_SERVER_MAX_DELAY_MS = SCENE_RECONNECT.firstDelayMs * 2 
 /** One current transport, with a retained successfully applied recovery cursor. */
 export class SceneProjectionClient {
   private socket: ProjectionSocket | undefined;
+  private resumed = false;
+  private lastPerceptionCursor: string | undefined;
   private convergence;
   private gapTimer: ReturnType<typeof setTimeout> | undefined;
   private reducedAt = 0;
@@ -120,8 +125,27 @@ export class SceneProjectionClient {
     private readonly telemetry?: ClientTelemetry,
     // Each transient cue to show: at most one per dedupe key while that key counts.
     private readonly cue?: (cue: SceneTransientCue) => void,
+    /** Synchronous delivery. Returning normally accepts the record for acknowledgement. */
+    private readonly observe?: (
+      record: ScenePerception | ScenePerceptionGap | SceneSpaceDescription,
+    ) => void,
   ) {
     this.convergence = initialConvergence(scope);
+  }
+  /** Requests the current anchor description. Returns false while the socket is unavailable. */
+  describeSpace(): boolean {
+    if (!this.resumed || !this.socket) return false;
+    try {
+      this.socket.send(
+        encodeSceneConnectionControl({
+          protocolVersion: SCENE_PROTOCOL_VERSION,
+          type: "describe_space",
+        }),
+      );
+      return true;
+    } catch {
+      return false;
+    }
   }
   connect(): Promise<void> {
     return this.start(false);
@@ -205,6 +229,9 @@ export class SceneProjectionClient {
           protocolVersion: SCENE_PROTOCOL_VERSION,
           type: "resume",
           lastAppliedRevision: revision,
+          ...(connectionVersion === 1 && this.lastPerceptionCursor !== undefined
+            ? { lastPerceptionCursor: this.lastPerceptionCursor }
+            : {}),
         }),
       );
     };
@@ -253,15 +280,19 @@ export class SceneProjectionClient {
       );
     };
     const commit = (reduction: ProjectionReduction, snapshotRevision?: bigint) => {
-      const previous = this.convergence.projection;
+      const { projection: previous, audienceHash } = this.convergence;
       this.convergence = reduction.state;
       clearTimeout(this.gapTimer);
       const next = this.convergence.projection;
-      // A new audience's snapshot replaces the scene directly, but the old scene is reported
-      // discarded first, so nothing a consumer derived from the old audience survives.
-      if (previous && next && previous.audienceHash !== next.audienceHash) {
-        // An acknowledgement belongs to its audience: the new one's revision is not yet acknowledged.
+      // A patch can change the audience before its replacement snapshot arrives.
+      const audienceChanged =
+        audienceHash !== null && audienceHash !== this.convergence.audienceHash;
+      if (audienceChanged) {
         acknowledged = null;
+        this.lastPerceptionCursor = undefined;
+      }
+      // For direct replacements, report the discard before publishing the new scene.
+      if (audienceChanged && previous && next) {
         this.changed(reachedReady ? "recovering" : "connecting", undefined);
         if (generation !== this.generation) return;
       }
@@ -327,6 +358,7 @@ export class SceneProjectionClient {
         this.fail(code);
         return;
       }
+      this.lastPerceptionCursor = undefined;
       this.olderServer = true;
       this.convergence = initialConvergence(this.scope);
       this.recover();
@@ -336,6 +368,7 @@ export class SceneProjectionClient {
       clearTimeout(this.openTimer);
       try {
         if (socket.protocol !== undefined && socket.protocol !== SCENE_PROTOCOL) {
+          this.lastPerceptionCursor = undefined;
           this.fail("unavailable");
           return;
         }
@@ -344,6 +377,8 @@ export class SceneProjectionClient {
             ? null
             : (this.convergence.projection?.revision ?? null),
         );
+        if (generation !== this.generation) return;
+        this.resumed = true;
         resumedAt = performance.now();
         // A token already within the margin is not renewed ahead (a provider handing out such tokens
         // would renew on every open); the server's `authentication_expired` reconnects it instead.
@@ -364,14 +399,43 @@ export class SceneProjectionClient {
           typeof value === "object" &&
           value !== null &&
           "type" in value &&
-          (value.type === "recovery" || value.type === "disconnect")
+          (value.type === "recovery" ||
+            value.type === "disconnect" ||
+            value.type === "perception" ||
+            value.type === "perception_gap" ||
+            value.type === "space_description")
         ) {
           const control = decodeSceneServerControl(value);
+          if (
+            control.type === "perception" ||
+            control.type === "perception_gap" ||
+            control.type === "space_description"
+          ) {
+            const cursor = control.type === "perception" ? control.cursor : undefined;
+            try {
+              this.observe?.(control);
+            } catch {
+              // A listener's own decoding errors say nothing about this socket's compatibility.
+              if (generation === this.generation) this.fail("unavailable");
+              return;
+            }
+            if (cursor === undefined || generation !== this.generation) return;
+            socket.send(
+              encodeSceneConnectionControl({
+                protocolVersion: SCENE_PROTOCOL_VERSION,
+                type: "perception_ack",
+                cursor,
+              }),
+            );
+            if (generation === this.generation) this.lastPerceptionCursor = cursor;
+            return;
+          }
           if (control.type === "disconnect" && control.reason === "unauthorized") {
             this.fail("authorization_lost");
           } else if (control.type === "disconnect" && control.reason === "authentication_expired") {
             this.renew();
           } else if (control.type === "disconnect" && control.reason !== "stale_authority_epoch") {
+            if (control.reason === "unsupported_protocol") this.lastPerceptionCursor = undefined;
             this.fail("unavailable");
           } else if (control.reason !== "snapshot_required") {
             // Pressure, a lost server ledger or a rejoin: only a fresh connection restarts at
@@ -489,13 +553,17 @@ export class SceneProjectionClient {
     });
   }
   private fail(status: "unavailable" | "authorization_lost" | SceneCompatibilityCode): void {
-    void this.disconnect();
+    void this.reset(status === "unavailable");
     this.changed(status, undefined);
   }
   disconnect(): Promise<void> {
+    return this.reset(false);
+  }
+  private reset(keepPerceptionCursor: boolean): Promise<void> {
     this.convergence = initialConvergence(this.scope);
     this.attempts = 0;
     this.olderServer = false;
+    if (!keepPerceptionCursor) this.lastPerceptionCursor = undefined;
     this.cueKeys.clear();
     return this.retire();
   }
@@ -509,6 +577,7 @@ export class SceneProjectionClient {
     this.generation++;
     const generation = this.generation;
     const socket = this.socket;
+    this.resumed = false;
     this.socket = undefined;
     if (socket) {
       // Detach callbacks before close, which may synchronously notify the old transport.

@@ -13,6 +13,7 @@ import {
 } from "./caller.js";
 import { decodeOpaqueId, type ObjectId } from "./ids.js";
 import { PRIVACY_CATEGORIES, type PrivacyCategory } from "./privacy.js";
+import type { AudienceInclusionReason } from "./scene-interactions.js";
 import {
   decodeSceneConnectionMetadata,
   SCENE_PROTOCOL_VERSION,
@@ -23,9 +24,14 @@ import {
   type DisconnectReason,
   type RecoveryReason,
   validateAck,
+  validateDescribeSpace,
   validateDisconnect,
+  validatePerception,
+  validatePerceptionAck,
+  validatePerceptionGap,
   validateRecovery,
   validateResume,
+  validateSpaceDescription,
   validateTicketRequest,
   validateTicketResponse,
 } from "./scene-wire.generated.js";
@@ -231,6 +237,7 @@ export interface SceneResumeControl {
   readonly protocolVersion: typeof SCENE_PROTOCOL_VERSION;
   readonly type: "resume";
   readonly lastAppliedRevision: bigint | null;
+  readonly lastPerceptionCursor?: string;
 }
 
 export interface SceneAcknowledgementControl {
@@ -255,8 +262,65 @@ export interface SceneDisconnectControl {
   readonly reason: SceneDisconnectReason;
 }
 
-export type SceneClientControl = SceneResumeControl | SceneAcknowledgementControl;
-export type SceneServerControl = SceneRecoveryControl | SceneDisconnectControl;
+export interface ScenePerceptionAck {
+  readonly protocolVersion: typeof SCENE_PROTOCOL_VERSION;
+  readonly type: "perception_ack";
+  readonly cursor: string;
+}
+
+export interface SceneDescribeSpace {
+  readonly protocolVersion: typeof SCENE_PROTOCOL_VERSION;
+  readonly type: "describe_space";
+}
+
+type PerceptionFrame<Time> = {
+  readonly protocolVersion: typeof SCENE_PROTOCOL_VERSION;
+  readonly type: "perception";
+  readonly cursor: string;
+  readonly resolverVersion: string;
+  readonly reasonCode: AudienceInclusionReason;
+  readonly modality: "sight" | "sound" | "smell" | "touch" | "social" | "system" | "interpreted";
+  readonly simulationTime: Time;
+  readonly spaceId: string;
+  readonly description: string;
+} & (
+  | { readonly detailLevel: "full"; readonly actorId?: string; readonly targetId?: string }
+  | { readonly detailLevel: "reduced" }
+);
+
+export type ScenePerception = PerceptionFrame<bigint>;
+
+export interface ScenePerceptionGap {
+  readonly protocolVersion: typeof SCENE_PROTOCOL_VERSION;
+  readonly type: "perception_gap";
+}
+
+export interface SceneSpaceDescription {
+  readonly protocolVersion: typeof SCENE_PROTOCOL_VERSION;
+  readonly type: "space_description";
+  readonly spaceId: string;
+  readonly name: string;
+  readonly description: string;
+  readonly exits: readonly { readonly name: string; readonly to: string }[];
+  readonly entities: readonly {
+    readonly id: string;
+    readonly name: string;
+    readonly description: string;
+    readonly visibleState: readonly string[];
+  }[];
+}
+
+export type SceneClientControl =
+  | SceneResumeControl
+  | SceneAcknowledgementControl
+  | ScenePerceptionAck
+  | SceneDescribeSpace;
+export type SceneServerControl =
+  | SceneRecoveryControl
+  | SceneDisconnectControl
+  | ScenePerception
+  | ScenePerceptionGap
+  | SceneSpaceDescription;
 export type SceneConnectionControl = SceneClientControl | SceneServerControl;
 
 export function decodeSceneConnectionControl(
@@ -280,15 +344,15 @@ export function decodeSceneConnectionControl(
         typeof v.lastAppliedRevision === "bigint"
           ? { ...v, lastAppliedRevision: v.lastAppliedRevision.toString() }
           : v;
-      const { lastAppliedRevision } = decodeSceneWire<{ lastAppliedRevision: string | null }>(
-        validateResume,
-        wire,
-        path,
-      );
+      const { lastAppliedRevision, lastPerceptionCursor } = decodeSceneWire<{
+        lastAppliedRevision: string | null;
+        lastPerceptionCursor?: string;
+      }>(validateResume, wire, path);
       return {
         protocolVersion,
         type: v.type,
         lastAppliedRevision: lastAppliedRevision === null ? null : BigInt(lastAppliedRevision),
+        ...(lastPerceptionCursor === undefined ? {} : { lastPerceptionCursor }),
       };
     }
     case "ack": {
@@ -298,6 +362,25 @@ export function decodeSceneConnectionControl(
         connectionVersion: number;
       }>(validateAck, wire, path);
       return { protocolVersion, type: v.type, revision: BigInt(revision), connectionVersion };
+    }
+    case "perception_ack":
+      return decodeSceneWire<ScenePerceptionAck>(validatePerceptionAck, v, path);
+    case "describe_space":
+      return decodeSceneWire<SceneDescribeSpace>(validateDescribeSpace, v, path);
+    case "perception_gap":
+      return decodeSceneWire<ScenePerceptionGap>(validatePerceptionGap, v, path);
+    case "space_description":
+      return decodeSceneWire<SceneSpaceDescription>(validateSpaceDescription, v, path);
+    case "perception": {
+      const wire =
+        typeof v.simulationTime === "bigint"
+          ? { ...v, simulationTime: v.simulationTime.toString() }
+          : v;
+      const frame = decodeSceneWire<PerceptionFrame<string>>(validatePerception, wire, path);
+      // JSON Schema counts code points. The scene protocol caps captions in UTF-16 units.
+      if (frame.description.length > 4096)
+        throw new ContractDecodeError(`${path}.description`, "expected at most 4096 UTF-16 units");
+      return { ...frame, simulationTime: BigInt(frame.simulationTime) };
     }
     case "recovery": {
       const { reason } = decodeSceneWire<SceneRecoveryControl>(validateRecovery, v, path);
@@ -314,13 +397,26 @@ export function decodeSceneConnectionControl(
 
 export function decodeSceneClientControl(value: unknown): SceneClientControl {
   const control = decodeSceneConnectionControl(value);
-  if (control.type === "resume" || control.type === "ack") return control;
+  if (
+    control.type === "resume" ||
+    control.type === "ack" ||
+    control.type === "describe_space" ||
+    control.type === "perception_ack"
+  )
+    return control;
   throw new ContractDecodeError("control.type", "expected a client control");
 }
 
 export function decodeSceneServerControl(value: unknown): SceneServerControl {
   const control = decodeSceneConnectionControl(value);
-  if (control.type === "recovery" || control.type === "disconnect") return control;
+  if (
+    control.type === "recovery" ||
+    control.type === "disconnect" ||
+    control.type === "perception" ||
+    control.type === "space_description" ||
+    control.type === "perception_gap"
+  )
+    return control;
   throw new ContractDecodeError("control.type", "expected a server control");
 }
 

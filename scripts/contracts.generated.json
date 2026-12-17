@@ -82,7 +82,7 @@
 
     "scene-arrival.ts": "91247fceab25e548f1deafd98edbae90e91415671056ea8ea42b97a1ab0d64de",
 
-    "scene-connection.ts": "fa2a38ce544dce91f52260bfba045219570f77b40b34612a0bdd48aa151de70c",
+    "scene-connection.ts": "d457cc9a5d986f03ccc468ee6bab3004414fa8fe8243a6cd148aa89adc6fbd02",
 
     "scene-interactions.ts": "1ba4a549fa6905cdfdac48681253b26cef424932ff1adfe60f83fe232df5e1a3",
 
@@ -92,7 +92,7 @@
 
     "scene-versions.ts": "fd6c5696dacc3f2f3057d21d94212fa3f5aadecb87831e722dfdbb6d86808db6",
 
-    "scene-wire.generated.ts": "4566071b1285b9e102c723f0a96375ca8ef8513f0ddb999a15bea0d048a3a56b",
+    "scene-wire.generated.ts": "b54fefcbf46d86e3cc7a0decdd56eef38b84113efa69f24d857805a6c357f74c",
 
     "scene-wire.ts": "f812a9900e4dadd3d991a07de8a10085b355600edb14361d441cd45a40d2e80f",
 
@@ -118,10 +118,10 @@
   },
 
   "sceneSpecification": {
-    "document": "8787cd15dfffdf5af4ac88dda88519306b4ff9a723a85092ad03dceb0bb9e761",
+    "document": "6662011c55755c091f595de169dcd66da6f8201ba1c99c911de6e2c2f97fdf3b",
 
     "sources": {
-      "packages/contracts/schema/scene-connection.mjs": "54c8b8e39e30b2103a79b2bc797251474b38d16d7db58aced453bf1cba7e4d2f",
+      "packages/contracts/schema/scene-connection.mjs": "6dcac45142b69fa5d42071236d79b899a90292b637f9df35542e3317f268472e",
 
       "packages/contracts/schema/scene-arrival.mjs": "b0923b043ca3271960ebc842eac28b0bb10aa29a123555c5f6ee7f9f757b0efa",
 
@@ -133,7 +133,7 @@
 
       "packages/contracts/src/scene-protocol.ts": "5048ade606e95313a2316d571a8229a90fc9dc8432d3d512fcb67ca2e041c015",
 
-      "packages/contracts/src/scene-connection.ts": "fa2a38ce544dce91f52260bfba045219570f77b40b34612a0bdd48aa151de70c",
+      "packages/contracts/src/scene-connection.ts": "d457cc9a5d986f03ccc468ee6bab3004414fa8fe8243a6cd148aa89adc6fbd02",
 
       "packages/contracts/src/scene-interactions.ts": "1ba4a549fa6905cdfdac48681253b26cef424932ff1adfe60f83fe232df5e1a3",
 
@@ -149,11 +149,11 @@
 
       "packages/contracts/src/spatial-units.ts": "09b7b35d8f9524b55be43f301d23500b3107dfe21bd0b76321b0e4bef2016248",
 
-      "packages/client/src/scene-stream.ts": "130d4e0fe7d4985f45ec12e7028c8e6b17b6b25e15eaafbb3998f8288792e01b",
+      "packages/client/src/scene-stream.ts": "75cce2498b641449c2c5d31543aa8b4965b6f304e82afd5ee3a49166e78c11ad",
 
       "packages/client/src/world-client.ts": "9138cba2101aec7f5fd470b719b1c2b61779c2e02c41ee498a27f530e512d331"
     }
   },
 
-  "successorVocabulary": "84b4879f571b5715424fce5a7fbd3ba703762640550d0fe4672a48e26646d56c"
+  "successorVocabulary": "0ef9eff4ad2db5fb4a869205adcf0453c896abd056cec6a21f1766480a1d5a10"
 }

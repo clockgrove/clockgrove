@@ -10,6 +10,28 @@ const opaqueId = z.string().regex(/^\S(?:[\s\S]*\S)?$/u);
 const nonNegativeInteger = z.number().int().min(0);
 const revision = z.string().regex(/^(?:0|[1-9][0-9]*)$/u);
 
+const text = z.string().regex(/\S/u);
+const perception = {
+  protocolVersion,
+  type: z.literal("perception"),
+  cursor: opaqueId,
+  resolverVersion: opaqueId,
+  reasonCode: z.enum([
+    "direct-target",
+    "event-actor",
+    "containing-space",
+    "space-contents",
+    "nearby-peer",
+    "ancestor-space",
+    "explicit-subscriber",
+  ]),
+  modality: z.enum(["sight", "sound", "smell", "touch", "social", "system", "interpreted"]),
+  simulationTime: revision,
+  spaceId: opaqueId,
+  // Visitor-policy caption limit. The renderer counts UTF-16 units, a stricter bound.
+  description: text.max(4096),
+};
+
 /** The connection wire contracts, distinct from the SDK's decoded bigint values. */
 export const connectionSchemas = {
   TicketRequest: z.strictObject({
@@ -32,6 +54,45 @@ export const connectionSchemas = {
     protocolVersion,
     type: z.literal("resume"),
     lastAppliedRevision: revision.nullable(),
+    lastPerceptionCursor: opaqueId.optional(),
+  }),
+  PerceptionAck: z.strictObject({
+    protocolVersion,
+    type: z.literal("perception_ack"),
+    cursor: opaqueId,
+  }),
+  DescribeSpace: z.strictObject({
+    protocolVersion,
+    type: z.literal("describe_space"),
+  }),
+  Perception: z.discriminatedUnion("detailLevel", [
+    z.strictObject({
+      ...perception,
+      detailLevel: z.literal("full"),
+      actorId: opaqueId.optional(),
+      targetId: opaqueId.optional(),
+    }),
+    z.strictObject({ ...perception, detailLevel: z.literal("reduced") }),
+  ]),
+  PerceptionGap: z.strictObject({
+    protocolVersion,
+    type: z.literal("perception_gap"),
+  }),
+  SpaceDescription: z.strictObject({
+    protocolVersion,
+    type: z.literal("space_description"),
+    spaceId: opaqueId,
+    name: text,
+    description: text,
+    exits: z.array(z.strictObject({ name: text, to: opaqueId })),
+    entities: z.array(
+      z.strictObject({
+        id: opaqueId,
+        name: text,
+        description: text,
+        visibleState: z.array(text),
+      }),
+    ),
   }),
   Ack: z.strictObject({
     protocolVersion,

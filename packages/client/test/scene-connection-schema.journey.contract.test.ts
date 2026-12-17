@@ -68,6 +68,25 @@ it("validates recorded and conformance connection wires in JSON Schema and the S
   }
 });
 
+it("limits perception descriptions to 4096 UTF-16 units", () => {
+  const frame = {
+    protocolVersion: 1,
+    type: "perception",
+    cursor: "one",
+    resolverVersion: "v1",
+    reasonCode: "containing-space",
+    modality: "sight",
+    simulationTime: "1",
+    spaceId: "zone",
+    detailLevel: "full",
+    description: "🌳".repeat(2048),
+  };
+  expect(decodeSceneServerControl(frame)).toEqual({ ...frame, simulationTime: 1n });
+  expect(() =>
+    decodeSceneServerControl({ ...frame, description: frame.description + "🌳" }),
+  ).toThrow(ContractDecodeError);
+});
+
 it("refuses the same invalid connection fields in JSON Schema and TypeScript", () => {
   const ack = {
     protocolVersion: 1,

@@ -24,6 +24,11 @@
     "seconds": 2.2,
     "claim": "Packs a tarball that installs and runs a client outside the workspace"
   },
+  "test/perception.journey.contract.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Decodes perception and space controls and resumes from accepted records"
+  },
   "test/recorded-scene.journey.contract.test.ts": {
     "tier": 0,
     "seconds": 0,

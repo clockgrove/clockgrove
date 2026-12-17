@@ -39,8 +39,23 @@ function sceneConnectionFiles() {
     description: "Generated from the scene connection wire contracts.",
     $defs: {
       ...definitions,
-      ClientControl: { oneOf: [reference("Resume"), reference("Ack")] },
-      ServerControl: { oneOf: [reference("Recovery"), reference("Disconnect")] },
+      ClientControl: {
+        oneOf: [
+          reference("Resume"),
+          reference("Ack"),
+          reference("PerceptionAck"),
+          reference("DescribeSpace"),
+        ],
+      },
+      ServerControl: {
+        oneOf: [
+          reference("Recovery"),
+          reference("Disconnect"),
+          reference("Perception"),
+          reference("PerceptionGap"),
+          reference("SpaceDescription"),
+        ],
+      },
     },
     anyOf: [
       "ClientControl",
