@@ -39,12 +39,18 @@ export interface VisitorObserver {
 }
 type Here = VisitorObserver & { readonly spaceId: SpaceId };
 
-export function remembersPassage(visitor: VisitorObserver, from: SpaceId, to: string) {
+export function remembersPassage(
+  visitor: VisitorObserver,
+  from: SpaceId,
+  to: string,
+  exit: string,
+  reverse?: string,
+) {
   return visitor.senses.crossings.some(
     (c) =>
       c.personaId === visitor.personaId &&
-      ((c.fromSpaceId === from && c.spaceId === to) ||
-        (c.fromSpaceId === to && c.spaceId === from)),
+      ((c.fromSpaceId === from && c.spaceId === to && c.exit === exit) ||
+        (c.fromSpaceId === to && c.spaceId === from && c.exit === reverse)),
   );
 }
 
@@ -58,7 +64,7 @@ export function replayVisitorSense(senses: VisitorSenses, fact: VisitorSenseFact
   const visitor = { senses, personaId: fact.personaId };
   switch (fact.kind) {
     case "moved":
-      return remembersPassage(visitor, fact.fromSpaceId, fact.spaceId)
+      return remembersPassage(visitor, fact.fromSpaceId, fact.spaceId, fact.exit)
         ? senses
         : { ...senses, crossings: [...senses.crossings, fact] };
     case "discovered":
@@ -139,22 +145,44 @@ export function visitorItem(
   };
 }
 
-function reachable(policy: VisitorMap, current: MobilityState, visitor: Here) {
+function reachable(
+  policy: VisitorMap,
+  current: MobilityState,
+  visitor: Here,
+  includeContents = false,
+) {
   const room = policy.spaces.find((space) => space.id === visitor.spaceId);
   if (!room || room.denyEntry !== undefined) return;
   const held = new Map(current.possessions.map((p) => [p.objectId, p.holder]));
-  return new Map<string, WorldEntity>(
-    current.state.entities
-      .filter((entity) => {
-        const holder = held.get(entity.objectId);
-        return (
-          entity.spaceId === visitor.spaceId &&
-          exposed(entity) &&
-          (!holder || (holder.kind === "persona" && holder.personaId === visitor.personaId))
-        );
-      })
-      .map((entity) => [entity.objectId, entity]),
+  const local = new Map<string, WorldEntity>();
+  const contents = new Map<ObjectId, WorldEntity[]>();
+  for (const entity of current.state.entities) {
+    if (
+      entity.spaceId !== visitor.spaceId ||
+      (entity.lifecycle && entity.lifecycle.status !== "active")
+    )
+      continue;
+    const holder = held.get(entity.objectId);
+    if (holder && (holder.kind !== "persona" || holder.personaId !== visitor.personaId)) continue;
+    const parent = entity.containment?.containerId;
+    if (!parent) local.set(entity.objectId, entity);
+    else if (includeContents && !holder) {
+      const children = contents.get(parent) ?? [];
+      children.push(entity);
+      contents.set(parent, children);
+    }
+  }
+  if (!contents.size) return local;
+  const open = new Set(
+    policy.mobility?.archetypes.filter((a) => a.container?.open).map((a) => a.id),
   );
+  const installed = new Set(policy.entities.map((item) => item.id));
+  // Map iteration also visits newly reached open containers. A cycle has no reachable root.
+  for (const entity of local.values()) {
+    if (!installed.has(entity.objectId) || !open.has(entity.archetypeId.split("@")[0]!)) continue;
+    for (const child of contents.get(entity.objectId) ?? []) local.set(child.objectId, child);
+  }
+  return local;
 }
 
 const unknown = {
@@ -186,7 +214,17 @@ export function resolveVisitorTarget(
   visitor: Here,
   target: string,
 ) {
-  const local = reachable(policy, current, visitor);
+  return resolveTarget(policy, current, visitor, target, true);
+}
+
+function resolveTarget(
+  policy: VisitorMap,
+  current: MobilityState,
+  visitor: Here,
+  target: string,
+  includeContents: boolean,
+) {
+  const local = reachable(policy, current, visitor, includeContents);
   if (!local) return unknown;
   const lit = !visitorDark(policy, visitor.spaceId, current.state, visitor.senses);
   const matches = new Set<ObjectId>();
@@ -196,7 +234,12 @@ export function resolveVisitorTarget(
     const view = visitorItem(policy, visitor, item, lit);
     if (!view) continue;
     if (item.group && lit) {
-      if ([item.name, item.id, handle(policy, item), view.name, view.id].includes(target))
+      const known = !item.discoverBy || discovered(visitor, item.id);
+      if (
+        target === view.name ||
+        target === view.id ||
+        (known && [item.name, item.id, handle(policy, item)].includes(target))
+      )
         return { ok: false, code: "group", reason: view.description } as const;
     } else if (target === view.id || target === view.name) matches.add(entity.objectId);
   }
@@ -218,7 +261,7 @@ export function decideVisitorSense(
   const facts: VisitorSenseFact[] = [];
   const found: { id: ObjectId; name: string }[] = [];
   if ("target" in action) {
-    const resolved = resolveVisitorTarget(policy, current, visitor, action.target);
+    const resolved = resolveTarget(policy, current, visitor, action.target, false);
     if (!resolved.ok) return resolved;
     const { objectId } = resolved;
     if (!policy.entities.find((item) => item.id === objectId)?.light)

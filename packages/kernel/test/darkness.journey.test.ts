@@ -63,11 +63,17 @@ const policy = {
         policyVersion: "1",
         scopeType: "world",
         scopeId: "fixture",
-        rules: { moveWithinSpace: "allow", pickup: "allow", drop: "allow" },
+        rules: {
+          moveWithinSpace: "allow",
+          pickup: "allow",
+          drop: "allow",
+          placeInContainer: "allow",
+          removeFromContainer: "allow",
+        },
       },
     ],
     acceptsGifts: [],
-    archetypes: [{ id: "fixture.object", mobility: "world" }],
+    archetypes: [{ id: "fixture.object", mobility: "world", container: { open: true } }],
   },
   standingSounds: [
     {
@@ -214,6 +220,102 @@ it("remembers both directions per visitor and permits lit exits", async () => {
   expect(go(hall, "west")).toMatchObject({ ok: true, spaceId: zone });
   expect(go(zone, "east")).toMatchObject({ ok: true, spaceId: hall });
   expect(go(hall, "west", ben)).toMatchObject({ ok: false, code: "too-dark" });
+});
+
+it("remembers the bridge and its return without learning a parallel tunnel", async () => {
+  const { state, visitor, record } = await visit();
+  const routes = {
+    ...policy,
+    spaces: [
+      {
+        ...label(zone),
+        dark: true,
+        exits: [
+          { name: "bridge", to: hall, lit: true, reverse: "back" },
+          { name: "tunnel", to: hall },
+        ],
+      },
+      {
+        ...label(hall),
+        dark: true,
+        exits: [
+          { name: "back", to: zone },
+          { name: "crawl", to: zone },
+        ],
+      },
+    ],
+  };
+  function go(room: SpaceId, exit: string) {
+    const result = decideVisitorAction(
+      routes,
+      room,
+      { kind: "move", exit },
+      { ...visitor(), state },
+    );
+    if (result.ok && result.transition?.kind === "moved")
+      record({ ...result.transition, personaId: ada });
+    return result;
+  }
+  expect(go(zone, "bridge").ok).toBe(true);
+  expect(go(hall, "crawl")).toMatchObject({ code: "too-dark" });
+  expect(go(hall, "back").ok).toBe(true);
+  expect(go(zone, "tunnel")).toMatchObject({ code: "too-dark" });
+  record({ kind: "moved", fromSpaceId: zone, spaceId: hall, personaId: ada, exit: "tunnel" });
+  expect(go(zone, "tunnel").ok).toBe(true);
+});
+
+it("keeps undiscovered member aliases private while answering collective names", async () => {
+  const { act, visitor, physical } = await visit();
+  const hidden = {
+    ...policy,
+    entities: policy.entities.map((item) =>
+      item.id === "blue" ? { ...item, name: "sapphire", discoverBy: "touch" as const } : item,
+    ),
+  };
+  const resolve = (name: string) => resolveVisitorTarget(hidden, physical(), visitor(), name);
+  act({ kind: "light", target: "lamp" });
+  for (const guess of ["blue", "sapphire", "visitor-object-4", "missing"])
+    expect(resolve(guess)).toMatchObject({ ok: false, code: "unknown-target" });
+  for (const collective of ["stones", "visitor-group-3"])
+    expect(resolve(collective)).toMatchObject({ ok: false, code: "group" });
+});
+
+it("answers for the group when removing a member from an open container in light", async () => {
+  const { record, visitor, physical, move } = await visit();
+  expect(move("pickup", "red").ok).toBe(true);
+  const ids = { objectId: "red" as ObjectId, containerId: "lamp" as ObjectId };
+  const placed = decideVisitorMobility(policy, physical(), visitor(), {
+    kind: "placeInContainer",
+    ...ids,
+  });
+  if (!placed.ok) throw new Error(placed.reason);
+  expect(resolveVisitorTarget(policy, placed, visitor(), "red")).toEqual({
+    ok: true,
+    objectId: "red",
+  });
+  const light = decideVisitorSense(policy, placed, visitor(), { kind: "light", target: "lamp" });
+  if (!light.ok) throw new Error(light.reason);
+  light.facts.forEach(record);
+  expect(resolveVisitorTarget(policy, placed, visitor(), "red")).toEqual({
+    ok: false,
+    code: "group",
+    reason: "You cannot tell the stones apart in the light.",
+  });
+  expect(
+    decideVisitorMobility(policy, placed, visitor(), { kind: "removeFromContainer", ...ids }),
+  ).toMatchObject({ ok: false, code: "group" });
+  const closed = {
+    ...policy,
+    mobility: {
+      ...policy.mobility,
+      archetypes: [
+        { id: "fixture.object", mobility: "world" as const, container: { open: false } },
+      ],
+    },
+  };
+  expect(resolveVisitorTarget(closed, placed, visitor(), "red")).toMatchObject({
+    code: "unknown-target",
+  });
 });
 
 it("keeps discoveries personal and answers individual lit requests collectively", async () => {

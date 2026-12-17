@@ -25,6 +25,7 @@ export interface VisitorMap {
     readonly exits: readonly {
       readonly name: string;
       readonly lit?: boolean;
+      readonly reverse?: string;
       readonly to: string;
     }[];
     readonly dark?: boolean;
@@ -73,6 +74,23 @@ function entryDenial(reason: string): VisitorRefusal {
   return { ok: false, code: "entry-denied", reason };
 }
 
+type Room = VisitorMap["spaces"][number];
+
+function reverseExit(policy: VisitorMap, room: Room, exit: Room["exits"][number]) {
+  const returns =
+    policy.spaces.find((s) => s.id === exit.to)?.exits.filter((e) => e.to === room.id) ?? [];
+  if (exit.reverse !== undefined) return exit.reverse;
+  const named = returns.filter((e) => e.reverse === exit.name);
+  if (named.length === 1) return named[0]?.name;
+  if (
+    returns.length === 1 &&
+    returns[0]?.reverse === undefined &&
+    room.exits.filter((e) => e.to === exit.to).length === 1
+  )
+    return returns[0]?.name;
+  return;
+}
+
 /** Resolve an authorized action against the latest anchor. Resuming emits no transition. */
 export function decideVisitorAction(
   policy: VisitorMap,
@@ -101,7 +119,11 @@ export function decideVisitorAction(
   if (
     visitorDark(policy, anchor, visitor?.state, visitor?.senses) &&
     !exit?.lit &&
-    !(visitor && exit && remembersPassage(visitor, anchor, exit.to))
+    !(
+      visitor &&
+      exit &&
+      remembersPassage(visitor, anchor, exit.to, exit.name, reverseExit(policy, current, exit))
+    )
   )
     return { ok: false, code: "too-dark", reason: "It is too dark to find that way." };
   if (!exit) return { ok: false, code: "no-exit", reason: "There is no such exit here." };
