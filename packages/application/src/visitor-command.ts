@@ -31,9 +31,7 @@ export function isVisitorCommand(type: string) {
 export function visitorAction(
   request: WorldCommandRequest,
   installed?: InstalledVisitorPolicy,
-): (
-  anchor: SpaceId | null,
-) => ReturnType<typeof decideVisitorAction> & {
+): (anchor: SpaceId | null) => ReturnType<typeof decideVisitorAction> & {
   readonly action?: ReturnType<typeof decodeLocalAction>;
 } {
   const {
