@@ -1,7 +1,10 @@
 import {
+  type AttributionEnvelope,
   decodeOpaqueId,
   type ObjectId,
+  type PrincipalId,
   type SpaceId,
+  type WorldMembershipId,
   type WorldPersonaId,
 } from "@clockgrove/contracts";
 import type { WorldState } from "@clockgrove/domain";
@@ -61,7 +64,21 @@ function verified(event: FactEvent) {
   return payload;
 }
 
-export function decodeVisitorHearing(event: FactEvent): SoundHearing {
+export type ListenerHearing = SoundHearing & {
+  principalId: PrincipalId;
+  worldMembershipId: WorldMembershipId;
+};
+
+export function personalHearing(hearing: ListenerHearing, actor: AttributionEnvelope) {
+  const { principalId, worldMembershipId, ...sound } = hearing;
+  return principalId === actor.principalId &&
+    worldMembershipId === actor.worldMembershipId &&
+    sound.personaId === actor.personaId
+    ? sound
+    : undefined;
+}
+
+export function decodeVisitorHearing(event: FactEvent): ListenerHearing {
   const payload = verified(event);
   if (
     (payload.kind !== "sound-stopped" && payload.kind !== "sound-returned") ||
@@ -72,12 +89,16 @@ export function decodeVisitorHearing(event: FactEvent): SoundHearing {
     !("personaId" in payload) ||
     !("spaceId" in payload) ||
     !("commandId" in payload) ||
-    Object.keys(payload).length !== 6
+    !("principalId" in payload) ||
+    !("worldMembershipId" in payload) ||
+    Object.keys(payload).length !== 8
   )
     return malformed();
   return {
     kind: payload.kind,
     soundId: payload.soundId,
+    principalId: decodeOpaqueId(payload.principalId, "PrincipalId"),
+    worldMembershipId: decodeOpaqueId(payload.worldMembershipId, "WorldMembershipId"),
     text: payload.text,
     personaId: decodeOpaqueId(payload.personaId, "WorldPersonaId"),
     spaceId: decodeOpaqueId(payload.spaceId, "SpaceId"),
@@ -130,7 +151,11 @@ export function replayVisitorSenses(
   const hearings: SoundHearing[] = [];
   for (const row of rows) {
     if (row.type === "VisitorHearing") {
-      const hearing = decodeVisitorHearing(row);
+      const {
+        principalId: _principal,
+        worldMembershipId: _membership,
+        ...hearing
+      } = decodeVisitorHearing(row);
       if (hearing.personaId === personaId) hearings.push(hearing);
     } else if (row.type === "VisitorSense") {
       for (const fact of decodeVisitorSense(row).facts)

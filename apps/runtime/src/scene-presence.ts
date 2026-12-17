@@ -21,6 +21,7 @@ interface Connection {
   readonly id: string;
   lastAction: number;
   requested: boolean;
+  hidden?: boolean;
   visible?: Map<string, Visitor["status"]>;
   returns: number;
 }
@@ -68,7 +69,10 @@ export class ScenePresenceFeed {
       };
       this.connected.set(socket, entry);
       if (hint.status === "active") due = Math.min(due, hint.lastAction + awayAfterMs);
-      if (hint.subscription !== "none") entry.visible = new Map();
+      if (hint.subscription !== "none") {
+        entry.visible = new Map();
+        entry.hidden = hint.subscription === "hidden";
+      }
       if (hint.subscription === "visible") subscriptions.set(entry, hint.spaceId);
     }
     for (const [entry, spaceId] of subscriptions) {
@@ -150,7 +154,7 @@ export class ScenePresenceFeed {
     this.restore();
   }
 
-  acted(id: string, movementThrough: bigint | undefined) {
+  acted(id: string | undefined, movementThrough: bigint | undefined) {
     const at = this.now();
     let present = false;
     for (const [socket, entry] of this.connected) {
@@ -218,7 +222,11 @@ export class ScenePresenceFeed {
       const rooms = new Map<SceneSocket, PresenceRoom>();
       for (const [socket, entry] of this.connected) {
         if (through === undefined && this.dirty) break;
-        const room = await read(socket, through === undefined && entry.requested, through);
+        const room = await read(
+          socket,
+          (through === undefined && entry.requested) || !!entry.hidden,
+          through,
+        );
         if (room && this.connected.get(socket) === entry) rooms.set(socket, room);
       }
       if (through === undefined ? this.dirty : through !== this.moves[0]) continue;
@@ -307,7 +315,8 @@ export class ScenePresenceFeed {
           event,
         }),
       );
-    if (entry.visible && room.canSeeVisitors) {
+    const reset = entry.hidden !== undefined && entry.hidden === room.canSeeVisitors;
+    if (entry.visible && room.canSeeVisitors && !reset) {
       for (const id of entry.visible.keys()) if (!visible.has(id)) event(id, "left");
       for (const [id, visitor] of visible) {
         let before = entry.visible.get(id);
@@ -324,15 +333,16 @@ export class ScenePresenceFeed {
       }
     }
     entry.visible = new Map([...visible].map(([id, visitor]) => [id, visitor.status]));
-    if (roster) {
+    entry.hidden = !room.canSeeVisitors;
+    if (roster || reset) {
       socket.send(
         encodeSceneConnectionControl({
           protocolVersion: 1,
           type: "who_is_here_result",
-          actors: [...room.inhabitants, ...visible.values()],
+          actors: room.canSeeVisitors ? [...room.inhabitants, ...visible.values()] : [],
         }),
       );
-      entry.requested = false;
+      if (roster) entry.requested = false;
     }
   }
 }

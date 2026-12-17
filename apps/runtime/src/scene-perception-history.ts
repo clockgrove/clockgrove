@@ -44,7 +44,32 @@ export interface SceneFeedStart {
   readonly spaceId: SpaceId;
 }
 
-export async function* sceneHistory(
+export async function* sceneHistory(...args: Parameters<typeof replayScene>) {
+  yield* replayScene(...args);
+}
+
+export async function sceneStateAt(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: WorldPartitionScope & { readonly spaceId: SpaceId },
+  pack: string | undefined,
+  through: bigint,
+  request: SceneFeedRequest,
+) {
+  // Replay to the comparison cut without requesting any subsequent perceptions.
+  const result = await replayScene(
+    client,
+    authorization,
+    scope,
+    pack,
+    through,
+    through,
+    request,
+  ).next();
+  return result.done ? result.value : undefined;
+}
+
+async function* replayScene(
   client: PostgreSqlClient,
   authorization: RuntimeAuthorizationContext,
   scope: WorldPartitionScope & { readonly spaceId: SpaceId },
@@ -111,7 +136,7 @@ export async function* sceneHistory(
   }
   // Row-level security hides private entries. Their positions are holes in a public read,
   // so verify each visible envelope without requiring consecutive sequence numbers.
-  if (through >= head) return;
+  if (through >= head) return state;
   const rows = await source.readPartitionRows(scope, { from: through + 1n, to: head });
   for (const bytes of rows.eventBytes) {
     const event: StoredEvent = decodeEventBytes(bytes, actorDecodeOptions(bytes));
@@ -147,4 +172,5 @@ export async function* sceneHistory(
       yield { state, event, kernelEvent: undefined };
     }
   }
+  return state;
 }

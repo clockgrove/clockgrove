@@ -489,6 +489,32 @@ export class PostgreSqlWorldProvisioningStore implements WorldProvisioningStore 
           bytes: bytes(stored, "content"),
         };
       });
+      if (input.publicReplayPackHash !== undefined) {
+        const policy = await this.client.query(
+          `SELECT EXISTS (
+             SELECT 1 FROM clockgrove_birth.pack_artifact_resources AS resource
+             CROSS JOIN LATERAL (SELECT convert_from(resource.content, 'UTF8')::jsonb AS policy) AS decoded
+             CROSS JOIN LATERAL jsonb_array_elements(
+               CASE WHEN decoded.policy->>'type'='clockgrove.visitor-policy'
+                    THEN decoded.policy->'entities' END
+             ) AS item
+             WHERE resource.tenant_id=installation.tenant_id
+               AND resource.pack_id=installation.pack_id AND resource.pack_version=installation.pack_version
+               AND resource.resource_kind='policies' AND (item ? 'discoverBy' OR item ? 'group')
+               AND item->>'id'=ANY($4::text[])
+           ) AS protected
+           FROM clockgrove_birth.pack_installations AS installation
+           WHERE tenant_id=$1 AND world_id=$2 AND content_hash=$3`,
+          [
+            authorization.tenantId,
+            worldId,
+            input.publicReplayPackHash,
+            birth.spaceState.filter(({ kind }) => kind === "entity").map(({ key }) => key),
+          ],
+        );
+        if (policy.rows.length !== 1 || row(policy.rows[0]).protected !== false)
+          return { birth, seedResources, protectedBirthObjects: true };
+      }
       return { birth, seedResources };
     });
   }

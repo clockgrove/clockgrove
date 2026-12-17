@@ -138,7 +138,9 @@ export async function exportReplayBundle(
     authorization,
     worldId: scope.worldId,
     timelineId: scope.timelineId,
+    publicReplayPackHash: committed.packContentHash,
   });
+  if (stored.protectedBirthObjects) throw new ReplayBundleIntegrityError("privacy");
   const text = new TextDecoder("utf-8", { fatal: true });
   const events: string[] = [];
   for (let from = 1n; from <= head; from += EXPORT_PAGE) {

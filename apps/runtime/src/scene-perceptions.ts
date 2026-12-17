@@ -32,6 +32,7 @@ import {
   replayVisitorSense,
   resolveAnchoredPerception,
   resolveAudience,
+  type SoundHearing,
   sha256Hex,
   type VisitorMap,
   type VisitorObserver,
@@ -43,6 +44,7 @@ import {
   type PostgreSqlWorldOwnerReader,
   scenePossessions,
   sceneVisitorAnchor,
+  sceneVisitorHearings,
   sceneVisitorSenses,
 } from "@clockgrove/persistence";
 import {
@@ -56,7 +58,7 @@ import { now } from "./clock.js";
 import { OBSERVE_GRANT } from "./inspector.js";
 import type { SceneCueHint } from "./scene-cues.js";
 import type { SceneFeedRequest, SceneFeedResult } from "./scene-feed.js";
-import { sceneHistory } from "./scene-perception-history.js";
+import { sceneHistory, sceneStateAt } from "./scene-perception-history.js";
 import { sceneSurfaces } from "./scene-surfaces.js";
 import { assertWorldCommandContext } from "./world-commands.js";
 
@@ -345,6 +347,18 @@ export async function readScenePerceptions(
   if (request.presence !== undefined) {
     const through = request.presenceThrough ?? head;
     const spaceId = await anchorAt(through);
+    const state =
+      through === head || !visitors || !usesVisitorSenses(visitors)
+        ? stored.document.state
+        : await sceneStateAt(
+            client,
+            authorization,
+            scope,
+            stored.packContentHash,
+            through,
+            request,
+          );
+    if (!state) return { frames: [], room: { spaceId, canSeeVisitors: false, inhabitants: [] } };
     const map = visitors ?? sceneLabels(state, spaceId);
     const place = map.spaces.find((entry) => entry.id === spaceId);
     if (!place || place.denyEntry !== undefined) return { frames: [] };
@@ -367,7 +381,9 @@ export async function readScenePerceptions(
     const canSeeVisitors = visible();
     if (!request.presence)
       return { frames: [], room: { spaceId, canSeeVisitors, inhabitants: [] } };
-    const possessions = visitors ? await scenePossessions(client, authorization, scope, head) : [];
+    const possessions = visitors
+      ? await scenePossessions(client, authorization, scope, through)
+      : [];
     const room = lookAsVisitor(map, spaceId, state, possessions, { personaId, senses });
     if (!room.ok) return { frames: [] };
     const actors = new Map(
@@ -428,9 +444,34 @@ export async function readScenePerceptions(
     frames.push(gap);
     return finish(await anchorAt(head));
   }
+  const appendHearing = (
+    hearing: SoundHearing,
+    sequence: bigint,
+    simulationTime: ScenePerception["simulationTime"],
+  ) => {
+    frames.push({
+      protocolVersion: 1,
+      type: "perception",
+      cursor: position(sequence),
+      resolverVersion: "visitor-hearing@1",
+      reasonCode: "direct-target",
+      modality: "sound",
+      simulationTime,
+      spaceId: hearing.spaceId,
+      detailLevel: "full",
+      description: caption(hearing.text),
+    });
+  };
+  const personalChanges = async (from: bigint, to: bigint) => {
+    if (!visitors?.standingSounds?.length) return;
+    for (const change of await sceneVisitorHearings(client, authorization, visitorScope, from, to))
+      appendHearing(change.hearing, change.partitionSequence, change.simulationTime);
+  };
   let after = previous;
   if (after < floor) {
     frames.push(gap);
+    // A single act may write more listener rows than the public replay window.
+    await personalChanges(after, floor);
     after = floor;
   }
   let spaceId =
@@ -450,28 +491,28 @@ export async function readScenePerceptions(
   )) {
     if (!entry) {
       if (!frames.length) frames.push(gap);
+      await personalChanges(after, head);
       return finish(await anchorAt(head));
     }
     const { event, kernelEvent, state: at } = entry;
+    const own =
+      event.principalId === principalId &&
+      event.attribution.personaId === personaId &&
+      event.attribution.worldMembershipId === worldMembershipId;
     if (event.type === VISITOR_SENSE) {
-      senses = decodeVisitorSense(event).facts.reduce(replayVisitorSense, senses);
+      for (const fact of decodeVisitorSense(event).facts)
+        if (fact.kind === "light-changed" || (own && fact.personaId === personaId))
+          senses = replayVisitorSense(senses, fact);
       continue;
     }
     if (event.type === VISITOR_HEARING) {
       const hearing = decodeVisitorHearing(event);
-      if (hearing.personaId !== personaId) continue;
-      frames.push({
-        protocolVersion: 1,
-        type: "perception",
-        cursor: position(event.partitionSequence),
-        resolverVersion: "visitor-hearing@1",
-        reasonCode: "direct-target",
-        modality: "sound",
-        simulationTime: event.simulationTime,
-        spaceId: hearing.spaceId,
-        detailLevel: "full",
-        description: caption(hearing.text),
-      });
+      if (
+        hearing.personaId === personaId &&
+        hearing.principalId === principalId &&
+        hearing.worldMembershipId === worldMembershipId
+      )
+        appendHearing(hearing, event.partitionSequence, event.simulationTime);
       continue;
     }
     const dark = visitors && visitorDark(visitors, spaceId, at, senses);
@@ -511,12 +552,7 @@ export async function readScenePerceptions(
       continue;
     }
     if (!kernelEvent) {
-      if (
-        event.principalId === principalId &&
-        event.attribution.personaId === personaId &&
-        event.attribution.worldMembershipId === worldMembershipId
-      )
-        spaceId = decodeVisitorTransition(event).spaceId;
+      if (own) spaceId = decodeVisitorTransition(event).spaceId;
       continue;
     }
     if (!policy) continue;

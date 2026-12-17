@@ -52,6 +52,7 @@ import {
   sha256Hex,
   standingSoundChanges,
   visitorInventory,
+  visitorTargetDenial,
   worldLearnedCognition,
 } from "@clockgrove/kernel";
 import {
@@ -113,6 +114,8 @@ import {
 import {
   type InstalledVisitorPolicy,
   isVisitorCommand,
+  type ListenerHearing,
+  personalHearing,
   usesVisitorSenses,
   visitorAction,
   witnessedSpeech,
@@ -654,6 +657,7 @@ async function runWorldCommand(
     visit === undefined && behavior !== undefined
       ? (ports.visitors?.policy ?? (await ports.behavior.visitorPolicyFor?.()))
       : undefined;
+  const sensoryPolicy = visit ? ports.visitors?.policy : placementPolicy;
   const perception =
     visit === undefined && behavior !== undefined && ports.perception !== undefined
       ? await ports.perception.policyFor(worldScope)
@@ -791,8 +795,8 @@ async function runWorldCommand(
     learning,
     changesetId,
     request.previewStep,
-    visit && ports.visitors && usesVisitorSenses(ports.visitors.policy)
-      ? { sounds: !!ports.visitors.policy.standingSounds?.length }
+    sensoryPolicy && usesVisitorSenses(sensoryPolicy)
+      ? { sounds: !!sensoryPolicy.standingSounds?.length }
       : undefined,
   );
   return {
@@ -868,6 +872,37 @@ function runClock(
   );
 }
 
+function recordControl(
+  events: JournalEventDraft[],
+  request: JournalExecuteRequest,
+  simulationTime: SimTimeMs,
+
+  type: string,
+  payload: object,
+  policyVersions: Readonly<Record<string, string>> = {},
+) {
+  const route = request.route;
+  if (!route) throw new TypeError("control command route required");
+  events.push({
+    schemaVersion: 2,
+    eventId: decodeOpaqueId(`${request.command.commandId}:event:${events.length}`, "EventId"),
+    type,
+    ...route,
+    simulationTime,
+    correlationId: request.command.context.correlationId,
+    attribution: {
+      ...request.command.attribution,
+      authorityDecisionId: request.authorityDecision.authorityDecisionId,
+    },
+    ...(request.command.attribution.principalId === undefined
+      ? {}
+      : { principalId: request.command.attribution.principalId }),
+    policyVersions,
+    privacyClass: KERNEL_EVENT_PRIVACY_CLASS,
+    payloadHash: computePayloadHash(payload),
+    payload,
+  });
+}
 function appendControl(
   request: JournalExecuteRequest,
   locked: LockedPartitionState,
@@ -882,45 +917,30 @@ function appendControl(
   visitorSpaceId?: SpaceId,
   simulationTime = locked.document.state.simulationTime,
   movement?: Extract<ReturnType<typeof movePossessions>, { ok: true }>,
-  hearings?: readonly SoundHearing[],
+  hearings?: readonly ListenerHearing[],
   found?: readonly { id: string; name: string }[],
 ): WorldCommandAppend {
-  const route = request.route;
-  if (route === undefined) throw new TypeError("control command route required");
   const events: JournalEventDraft[] = [];
-  function record(
-    type: string,
-    payload: object,
-    policyVersions: Readonly<Record<string, string>> = {},
-  ) {
-    events.push({
-      schemaVersion: 2,
-      eventId: decodeOpaqueId(`${request.command.commandId}:event:${events.length}`, "EventId"),
-      type,
-      ...route!,
+  if (payload)
+    recordControl(
+      events,
+      request,
       simulationTime,
-      correlationId: request.command.context.correlationId,
-      attribution: {
-        ...request.command.attribution,
-        authorityDecisionId: request.authorityDecision.authorityDecisionId,
-      },
-      ...(request.command.attribution.principalId === undefined
-        ? {}
-        : { principalId: request.command.attribution.principalId }),
-      policyVersions,
-      privacyClass: KERNEL_EVENT_PRIVACY_CLASS,
-      payloadHash: computePayloadHash(payload),
+      type,
       payload,
-    });
-  }
-  if (payload) record(type, payload, clockPolicy ? { clock: clockPolicy.version.toString() } : {});
+      clockPolicy ? { clock: clockPolicy.version.toString() } : {},
+    );
   if (movement)
-    record(
+    recordControl(
+      events,
+      request,
+      simulationTime,
       VISITOR_MOBILITY,
       movement.payload,
       Object.fromEntries(movement.payload.versions.map((v) => [v.policyId, v.policyVersion])),
     );
-  for (const hearing of hearings ?? []) record(VISITOR_HEARING, hearing);
+  for (const hearing of hearings ?? [])
+    recordControl(events, request, simulationTime, VISITOR_HEARING, hearing);
   verifyJournalRequest({ ...request, events }, JOURNAL_EVENT_REGISTRY);
   const state = encodePartitionState(
     movement ? { ...locked.document, state: movement.next } : locked.document,
@@ -946,7 +966,9 @@ function appendControl(
       ...(found ? { found } : {}),
       ...(hearings
         ? {
-            hearings: hearings.filter((h) => h.personaId === request.command.attribution.personaId),
+            hearings: hearings.flatMap(
+              (h) => personalHearing(h, request.command.attribution) ?? [],
+            ),
           }
         : {}),
       stateHash: state.stateHash,
@@ -1037,6 +1059,18 @@ function changesPossessions(before: WorldState, after: WorldState, holdings: Vis
     if (parent !== previous.get(id)?.containment?.containerId && possessed(parent)) return true;
   }
   return false;
+}
+
+function collectOperands(payload: unknown, ids: Set<string>) {
+  if (!payload || typeof payload !== "object") return;
+  for (const [key, value] of Object.entries(payload)) {
+    if (typeof value === "object") collectOperands(value, ids);
+    else if (
+      typeof value === "string" &&
+      /^(?:(?:from|to)?[Oo]bject|(?:from|to)?[Cc]ontainer|actor|target|tool|entity)Id$/u.test(key)
+    )
+      ids.add(value);
+  }
 }
 
 function runKernel(
@@ -1169,6 +1203,28 @@ function runKernel(
     state = createWorldState({ ...state, simulationTime: runAt as SimTimeMs });
     moved = true;
   }
+  const senses = locked.holdings?.senses ?? emptyVisitorSenses;
+  const policy = visit?.installed.policy ?? placementPolicy;
+  const hearingChanges = (after: WorldState, next = senses, actorSpace?: SpaceId) => {
+    if (!policy?.standingSounds?.length) return undefined;
+    const beforeRooms = new Set(burningSpaces(state, senses));
+    const afterRooms = new Set(burningSpaces(after, next));
+    return (locked.holdings?.listeners ?? []).flatMap(
+      ({ principalId, worldMembershipId, personaId, spaceId }) => {
+        const actor =
+          principalId === attribution.principalId &&
+          worldMembershipId === attribution.worldMembershipId &&
+          personaId === attribution.personaId;
+        return standingSoundChanges(
+          policy,
+          command.commandId,
+          new Map([[personaId, actor && actorSpace ? actorSpace : spaceId]]),
+          beforeRooms,
+          afterRooms,
+        ).map((change) => ({ ...change, principalId, worldMembershipId }));
+      },
+    );
+  };
   if (visit) {
     const result = visit.run();
     if (!result.ok)
@@ -1227,19 +1283,6 @@ function runKernel(
     }
     const policy = visit.installed.policy;
     const personaId = authorityDecision.inputs.personaId!;
-    const senses = holdings?.senses ?? emptyVisitorSenses;
-    const hearingChanges = (after: WorldState, next = senses) => {
-      if (!policy.standingSounds?.length) return undefined;
-      const listeners = new Map(holdings?.listeners);
-      listeners.set(personaId, result.spaceId);
-      return standingSoundChanges(
-        policy,
-        command.commandId,
-        listeners,
-        new Set(burningSpaces(state, senses)),
-        new Set(burningSpaces(after, next)),
-      );
-    };
     if (result.sense) {
       if (!holdings) throw new TypeError("visitor inventory unavailable");
       const decision = decideVisitorSense(
@@ -1321,8 +1364,33 @@ function runKernel(
       result.spaceId,
       state.simulationTime,
       movement,
-      hearingChanges(movement?.next ?? state),
+      hearingChanges(movement?.next ?? state, senses, result.spaceId),
     );
+  }
+  if (placementPolicy?.entities.some((item) => item.group || item.discoverBy)) {
+    const personaId = authorityDecision.inputs.personaId;
+    const operands = new Set<string>();
+    collectOperands(command.payload, operands);
+    for (const entity of state.entities) {
+      if (!operands.has(entity.objectId)) continue;
+      const refusal = visitorTargetDenial(
+        placementPolicy,
+        state,
+        entity.spaceId,
+        entity.objectId,
+        personaId ? { personaId, senses } : undefined,
+      );
+      if (refusal)
+        return {
+          outcome: "rejected",
+          events: [],
+          projectionDelta: null,
+          stableResult: {
+            status: "refused",
+            refusal: { code: refusal.code, path: "payload", reason: refusal.reason },
+          },
+        };
+    }
   }
   const input = inputOf(kernelCommand, state);
   // The lazy time probe above never commits its drafts. Only the real command retains inputs.
@@ -1372,6 +1440,9 @@ function runKernel(
     draftOf(request, attribution, event, index, result.events, ruleFiringId),
   );
   const dispatches = worldReactionDispatches(request, events);
+  const hearings = hearingChanges(result.state);
+  for (const hearing of hearings ?? [])
+    recordControl(events, request, result.state.simulationTime, VISITOR_HEARING, hearing);
   const prefixes = previewPrefix as readonly {
     fromRevision: string;
     decisionTraces: { drafts: unknown };
@@ -1426,6 +1497,9 @@ function runKernel(
       complete: result.complete,
       eventCount: events.length,
       stateHash: next.stateHash,
+      ...(hearings?.length
+        ? { hearings: hearings.flatMap((h) => personalHearing(h, attribution) ?? []) }
+        : {}),
     },
     projectionDelta: {
       fromRevision: locked.revision.toString(),

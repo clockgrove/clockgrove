@@ -118,9 +118,10 @@ or a passage the persona has crossed in either direction. Other exits in darknes
 return the `too-dark` refusal. A loose lamp can still be taken.
 
 Send `visitor.listen` or `visitor.touch` with `{schemaVersion: 1}`. Discoveries
-in `value.found` belong to this persona. Use the returned opaque IDs for later
+in `value.found` belong to the authenticated principal, world membership and persona. Use the returned opaque IDs for later
 actions. In light, indistinguishable objects share a collective name and ID.
 An action naming a member answers for the group without changing that member.
+Ordinary physical commands also enforce discovery and group restrictions on explicit operands.
 
 With standing sounds, look includes `sounds` (currently audible descriptions)
 and `hearings` (this listener's stops and returns through the same journal cut).
@@ -128,7 +129,9 @@ The causing command reports the actor's changes in `value.hearings`. During
 the same command's scene update, each connected listener receives their own
 stop or return as a sound perception. The feed uses the recorded listener
 and room on replay, with the usual scene caption limit. Each
-listener's `VisitorHearing` names the causing `commandId` for Why. The visitor
+listener's `VisitorHearing` names the causing `commandId` for Why. This includes
+physical commands that conceal or expose a burning light. The journal identifies
+each listener by principal, membership and persona. The command
 receipt omits other listeners' events and exposes only `kind` for `VisitorSense`.
 
 ## Visitor map

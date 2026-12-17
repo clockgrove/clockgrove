@@ -54,6 +54,7 @@ import {
   type WorldState,
   worldEventFeedCategory,
 } from "@clockgrove/domain";
+import { canonicalBytes, sha256Hex, visitorDark } from "@clockgrove/kernel";
 import {
   type HydratedWorldOwner,
   type PostgreSqlBranchTimelines,
@@ -88,13 +89,16 @@ import {
   sceneHierarchyOf,
 } from "./scene-navigation.js";
 import { sceneSurfaces } from "./scene-surfaces.js";
+import { visitorPolicyOf } from "./visitors.js";
 import { assertWorldCommandContext, PostgreSqlCommandOwner } from "./world-commands.js";
 
-async function scenePolicy(
+async function sceneVisibility(
   reader: PostgreSqlWorldOwnerReader,
   authorization: RuntimeAuthorizationContext,
   scope: BrowserScope,
-): Promise<WorldBehaviorPolicy> {
+  stored: HydratedWorldOwner,
+  context: TrustedExecutionContext,
+) {
   const installed = await reader.installedResources(authorization, scope, [
     "policies",
     "archetypes",
@@ -102,7 +106,32 @@ async function scenePolicy(
   const policies = installed.resources
     .filter(({ kind }) => kind === "policies")
     .map(({ content, path }) => decodeResource(content, path));
-  return installedWorldBehaviorPack(installed, policies).policy;
+  const visitors = visitorPolicyOf(policies);
+  const state = stored.document.state;
+  const behavior = () => installedWorldBehaviorPack(installed, policies).policy;
+  if (!visitors) return { state, behavior, dark: false };
+  if (stored.packContentHash !== installed.contentHash)
+    throw new AuthorizationRefusedError("scene pack changed");
+  const { worldMembershipId, personaId } = context;
+  const senses =
+    worldMembershipId &&
+    personaId &&
+    visitors.spaces.some((room) => room.id === scope.spaceId && room.dark)
+      ? await reader.sceneSenses(
+          authorization,
+          { ...scope, partitionId: stored.partitionId, worldMembershipId, personaId },
+          stored.coveredHeadSequence,
+        )
+      : undefined;
+  const dark = visitorDark(visitors, scope.spaceId, state, senses);
+  // Shared frames cannot carry a personal discovery or a collective member's canonical identity.
+  const hidden = new Set(
+    visitors.entities.filter((item) => item.discoverBy || item.group).map((item) => item.id),
+  );
+  const entities = state.entities.filter(
+    (entity) => !hidden.has(entity.objectId) && !(dark && entity.spaceId === scope.spaceId),
+  );
+  return { state: { ...state, entities }, behavior, dark };
 }
 
 function sceneWeather(state: WorldState, policy?: WorldBehaviorPolicy): LivingScene["weather"] {
@@ -127,10 +156,10 @@ export class PostgreSqlLivingSceneReader {
   constructor(private readonly reader: PostgreSqlWorldOwnerReader) {}
 
   async observe(scope: BrowserScope, context: TrustedExecutionContext): Promise<LivingScene> {
-    const { scene, stored, authorization } = await this.observeCanonical(scope, context);
+    const { scene, stored, visibility } = await this.observeCanonical(scope, context);
     const state = stored.document.state;
     if (!state.environment) return scene;
-    const policy = await scenePolicy(this.reader, authorization, scope);
+    const policy = visibility.behavior();
     return { ...scene, weather: sceneWeather(state, policy) };
   }
 
@@ -149,9 +178,9 @@ export class PostgreSqlLivingSceneReader {
     scope: BrowserScope,
     context: TrustedExecutionContext,
   ): Promise<EcologyObservation> {
-    const { stored, authorization } = await this.hydrateObserved(scope, context);
+    const { scene, stored, authorization } = await this.observeCanonical(scope, context);
     const state = stored.document.state;
-    const visible = new Set(livingSceneOf(scope, state).entities.map((entity) => entity.objectId));
+    const visible = new Set(scene.entities.map((entity) => entity.objectId));
     const installed = await this.reader.installedResources(authorization, scope, "policies");
     const configured = installed.resources.some((resource) => {
       const value = decodeResource(resource.content, resource.path);
@@ -205,11 +234,13 @@ export class PostgreSqlLivingSceneReader {
     context: TrustedExecutionContext,
   ): Promise<{
     scene: LivingScene;
+    visibility: Awaited<ReturnType<typeof sceneVisibility>>;
     stored: HydratedWorldOwner;
     authorization: RuntimeAuthorizationContext;
   }> {
     const { stored, authorization } = await this.hydrateObserved(scope, context);
-    return { scene: livingSceneOf(scope, stored.document.state), stored, authorization };
+    const visibility = await sceneVisibility(this.reader, authorization, scope, stored, context);
+    return { scene: livingSceneOf(scope, visibility.state), stored, authorization, visibility };
   }
 
   /** The scene's authority: the observe grant for `scope` and a public-scene privacy ceiling. */
@@ -1000,7 +1031,10 @@ export function sceneProjectionOf(
     revision: BigInt(scene.revision),
     simulationTime: BigInt(scene.simulationTime),
     weather: sceneWeather(state, policy),
-    hierarchy: sceneHierarchyOf(scene.spaceId, state),
+    hierarchy: sceneHierarchyOf(scene.spaceId, {
+      ...state,
+      entities: state.entities.filter((entity) => projected.has(entity.objectId)),
+    }),
     frames: scene.frames,
     entities: scene.entities,
     interactions: interactionsOf(
@@ -1036,11 +1070,15 @@ export class PostgreSqlSceneStreamReader {
   ): Promise<SceneReadResult> {
     if (attachment.principalId !== context.principalId)
       throw new AuthorizationRefusedError("scene principal refused");
-    const { scene, stored, authorization } = await new PostgreSqlLivingSceneReader(
+    const { scene, stored, authorization, visibility } = await new PostgreSqlLivingSceneReader(
       this.reader,
     ).observeCanonical(attachment.audience, context);
     // Decided before serialization: the projection holds only what this audience allows.
-    const decision = decideSceneAudience(stored.document.state, attachment.audience, facts);
+    const audience = decideSceneAudience(visibility.state, attachment.audience, facts);
+    // Lighting can change without a physical revision. A changed audience replaces the prior snapshot.
+    const decision = visibility.dark
+      ? { ...audience, hash: sha256Hex(canonicalBytes({ ...audience.descriptor, dark: true })) }
+      : audience;
     const audienceHash = decision.hash;
     // The state was read under the scene's public ceiling (the trusted context's). An audience
     // allowed private cognition gets the partition's private record, read under the categories the
@@ -1064,7 +1102,7 @@ export class PostgreSqlSceneStreamReader {
       : stored.document.state;
     const policy =
       state.surfaces !== undefined || state.environment !== undefined
-        ? await scenePolicy(this.reader, authorization, attachment.audience)
+        ? visibility.behavior()
         : undefined;
     const projection = sceneProjectionOf(
       stored,
@@ -1162,8 +1200,8 @@ export class PostgreSqlViewedSpaceReader {
       return followDispositionOf({
         request,
         scope,
-        state: target.stored.document.state,
-        ...(nested ? {} : { currentState: current.stored.document.state }),
+        state: target.visibility.state,
+        ...(nested ? {} : { currentState: current.visibility.state }),
         categories: PRIVACY_CATEGORIES.filter((category) =>
           context.privacyCeiling.allowedCategories.includes(category),
         ),
@@ -1204,7 +1242,7 @@ export class PostgreSqlEntitySelectionReader {
     if (!(await owner.reader.isReady(authorization, input)))
       throw new EntitySelectionUnavailableError();
     const stored = await owner.inspect(authorization, input, wallTime);
-    const state = stored.document.state;
+    const { state } = await sceneVisibility(owner.reader, authorization, input, stored, context);
     const entity = state.entities.find(
       (candidate) => candidate.objectId === input.objectId && candidate.spaceId === input.spaceId,
     );

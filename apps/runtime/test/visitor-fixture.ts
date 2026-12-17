@@ -149,7 +149,7 @@ export async function writeDarkVisitorWorld(directory: string) {
   const policy = parseVisitorPolicy(decodeResource(source.resources[path]!, path));
   const bytes = encodeResource({
     ...policy,
-    spaces: policy.spaces.map((room) => ({
+    spaces: policy.spaces.map(({ denyEntry: _staffOnly, ...room }) => ({
       ...room,
       dark: true,
       ...(room.id === "beacon.hall" ? { lights: ["beacon.gallery"] } : {}),
@@ -174,6 +174,16 @@ export async function writeDarkVisitorWorld(directory: string) {
         stopped: "Silence.",
         returned: "The hum returns.",
       },
+      // Two visitors hear 65 distinct changes in one act, past the 128-event replay window.
+      ...Array.from({ length: 65 }, (_, i) => ({
+        id: `can-${i}`,
+        spaceId: "beacon.store",
+        radius: 0,
+        silentWhenBurningIn: ["beacon.store"],
+        description: `Can ${i} rattles.`,
+        stopped: `Can ${i} falls silent.`,
+        returned: `Can ${i} rattles again.`,
+      })),
     ],
   });
   source.resources[path] = bytes;

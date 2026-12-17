@@ -1,5 +1,6 @@
 import {
   AuthorizationRefusedError,
+  decodeVisitorHearing,
   decodeVisitorSpeech,
   decodeVisitorTransition,
   foldVisitorTransition,
@@ -11,6 +12,7 @@ import {
 } from "@clockgrove/application";
 import {
   decodeOpaqueId,
+  type SimTimeMs,
   type SpaceId,
   type WorldMembershipId,
   type WorldPersonaId,
@@ -205,21 +207,76 @@ async function listenersAt(
   values: ReturnType<typeof historyValues>,
   roles: readonly string[],
 ) {
+  const identity = "attribution->>'personaId',principal_id,attribution->>'worldMembershipId'";
   const { rows } = await client.query(
-    `SELECT payload,payload_hash AS "payloadHash",attribution->>'personaId' AS persona FROM (
-        SELECT DISTINCT ON (attribution->>'personaId') event_id,payload,payload_hash,attribution ${lineage}
+    `SELECT payload,payload_hash AS "payloadHash",principal_id,attribution->>'worldMembershipId' AS membership,attribution->>'personaId' AS persona FROM (
+        SELECT DISTINCT ON (${identity}) event_id,payload,payload_hash,principal_id,attribution ${lineage}
         AND event_type='VisitorTransition'
-        ORDER BY attribution->>'personaId', partition_sequence DESC
-      ) latest WHERE clockgrove.visitor_authorized($1,$2,$3,$4,$5,$8,$9,$10,event_id)`,
+        ORDER BY ${identity}, partition_sequence DESC
+      ) latest WHERE clockgrove.visitor_authorized($1,$2,$3,$4,$5,$8,$9,$10,event_id)
+        ORDER BY ${identity}`,
     [...values, roles],
   );
-  const listeners = new Map<WorldPersonaId, SpaceId>();
-  for (const row of rows)
-    listeners.set(
-      decodeOpaqueId((row as { persona: unknown }).persona, "WorldPersonaId"),
-      decodeVisitorTransition(row).spaceId,
+  return rows.map((row) => {
+    const identity = row as { principal_id: unknown; membership: unknown; persona: unknown };
+    return {
+      principalId: decodeOpaqueId(identity.principal_id, "PrincipalId"),
+      worldMembershipId: decodeOpaqueId(identity.membership, "WorldMembershipId"),
+      personaId: decodeOpaqueId(identity.persona, "WorldPersonaId"),
+      spaceId: decodeVisitorTransition(row).spaceId,
+    };
+  });
+}
+
+export async function physicalSenses(
+  client: PostgreSqlClient,
+  scope: VisitorScope,
+  physicalBranch: boolean,
+  roles: readonly string[],
+  sounds: boolean,
+) {
+  const cut = physicalBranch ? await parentCut(client, scope) : undefined;
+  return {
+    senses: (await readSenses(client, scope, cut)).senses,
+    ...(sounds ? { listeners: await listenersAt(client, historyValues(scope, cut), roles) } : {}),
+  };
+}
+
+const personalHearing = `event_type='VisitorHearing' AND payload->>'personaId'=$9
+  AND payload->>'principalId'=clockgrove.runtime_principal_id()
+  AND payload->>'worldMembershipId'=$8`;
+
+export function sceneVisitorHearings(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: VisitorScope,
+  after: bigint,
+  through: bigint,
+) {
+  return withClientTransaction(client, { authorization }, async () => {
+    const { rows } = await client.query(
+      `SELECT payload,payload_hash AS "payloadHash",partition_sequence::text AS sequence,simulation_time::text AS time ${lineage}
+ AND ${personalHearing} AND partition_sequence>$10 AND partition_sequence<=$11 ORDER BY partition_sequence`,
+      [
+        ...historyValues(scope, await parentCut(client, scope, false)),
+        after.toString(),
+        through.toString(),
+      ],
     );
-  return listeners;
+    return rows.map((row) => {
+      const event = row as {
+        sequence: string;
+        time: string;
+        payload: unknown;
+        payloadHash: string;
+      };
+      return {
+        partitionSequence: BigInt(event.sequence),
+        simulationTime: BigInt(event.time) as SimTimeMs,
+        hearing: decodeVisitorHearing(event),
+      };
+    });
+  });
 }
 
 async function readSenses(
@@ -231,11 +288,12 @@ async function readSenses(
   const { rows } = await client.query(
     `SELECT event_type AS type,payload,payload_hash AS "payloadHash" ${lineage}
       AND ($10::bigint IS NULL OR partition_sequence<=$10)
-      AND ((event_type='VisitorSense' AND (payload->>'kind' IN ('light','extinguish') OR attribution->>'personaId'=$9))
+      AND ((event_type='VisitorSense' AND (payload->>'kind' IN ('light','extinguish') OR
+        (principal_id=clockgrove.runtime_principal_id() AND attribution->>'worldMembershipId'=$8 AND attribution->>'personaId'=$9)))
        OR (event_type='VisitorTransition' AND payload->>'kind'='moved'
         AND principal_id=clockgrove.runtime_principal_id()
         AND attribution->>'worldMembershipId'=$8 AND attribution->>'personaId'=$9)
-       OR ($10::bigint IS NOT NULL AND event_type='VisitorHearing' AND payload->>'personaId'=$9))
+       OR ($10::bigint IS NOT NULL AND ${personalHearing}))
       ORDER BY partition_sequence`,
     [...historyValues(scope, cut), through?.toString() ?? null],
   );

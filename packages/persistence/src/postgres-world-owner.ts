@@ -17,6 +17,7 @@ import { DUE_ORDER, readContinuation, readPendingSchedules } from "./postgres-sc
 import type { PostgreSqlBranchTimelines } from "./postgres-timeline-branches.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { installAuthorization, withClientTransaction } from "./postgres-transaction.js";
+import { sceneVisitorSenses } from "./postgres-visitors.js";
 import {
   clockPolicyOf,
   decodeLockedPartitionState,
@@ -385,6 +386,14 @@ export class PostgreSqlWorldOwnerReader {
       };
     });
     return { ...installed, ...metadata };
+  }
+
+  sceneSenses(
+    authorization: RuntimeAuthorizationContext,
+    scope: Parameters<typeof sceneVisitorSenses>[2],
+    through: bigint,
+  ): ReturnType<typeof sceneVisitorSenses> {
+    return sceneVisitorSenses(this.client, authorization, scope, through);
   }
 
   /** The installed pack's resources, or only those of one kind (`policies`, say). */

@@ -157,12 +157,15 @@ export interface LiveHandoff {
 }
 
 export interface BirthScope {
+  /** Check the installed visitor policy for an unredacted public export. */
+  readonly publicReplayPackHash?: string;
   readonly authorization: RuntimeAuthorizationContext;
   readonly worldId: string;
   readonly timelineId: string;
 }
 
 export interface StoredBirth {
+  readonly protectedBirthObjects?: true;
   readonly birth: BirthState;
   readonly seedResources: readonly BirthSeedResource[];
 }

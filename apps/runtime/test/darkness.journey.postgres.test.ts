@@ -2,13 +2,25 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { decodeCanonicalNode, encodeCanonicalNode } from "@clockgrove/application";
-import { decodeBrowserScope, decodeRecordedWhy } from "@clockgrove/contracts";
+import {
+  CONNECTION_TICKET_ROUTE,
+  decodeBrowserScope,
+  decodeConnectionTicket,
+  decodeRecordedWhy,
+  decodeSceneServerControl,
+  encodeSceneConnectionControl,
+  SCENE_PROTOCOL,
+  SCENE_TICKET_PREFIX,
+  type SceneWhoIsHereResult,
+} from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import { PostgreSqlWorldOwnerReader } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
 import { readScenePerceptions } from "../src/scene-perceptions.js";
+import { fixtureIssuer } from "./living-hall-fixture.js";
 import { testPlayerCaller } from "./trusted-context.js";
 import { writeDarkVisitorWorld } from "./visitor-fixture.js";
+import { expectProtectedProjection } from "./visitor-projection.js";
 import { advanceCommand } from "./world-fixture.js";
 import { expectHistoryReplayInert } from "./world-owner/history-replay.js";
 import { runNativeWorldOwnerJourney } from "./world-owner/native-harness.js";
@@ -25,6 +37,7 @@ it("replays two visitors finding their way, their belongings and the cause of th
           (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
           SELECT tenant_id,world_id,timeline_id,space_id,'principal-outsider','membership-outsider','persona-outsider',
             roles,grants,privacy_ceiling,now() FROM clockgrove.world_memberships WHERE principal_id='principal-runtime'`);
+      await expectProtectedProjection(owner);
       const guest = "outsider-session-token";
       const scope = { version: 1, ...owner.scope };
       const look = async (credential?: string) =>
@@ -59,7 +72,7 @@ it("replays two visitors finding their way, their belongings and the cause of th
       const walk = (exit: string) => act(`guest-${exit}`, "move", { exit }, 200, guest);
       await act("join", "join");
       await act("guest", "join", {}, 200, guest);
-      const scene = (actor: string, cursor?: string) => {
+      const scene = (actor: string, cursor?: string, presenceThrough?: bigint) => {
         const context = constructTrustedExecutionContext({
           ...scope,
           ...testPlayerCaller,
@@ -89,7 +102,12 @@ it("replays two visitors finding their way, their belongings and the cause of th
                 interest: { selection: null, conversation: false, operator: false },
               },
             },
-            { describe: false, cues: [], ...(cursor ? { cursor } : {}) },
+            {
+              describe: false,
+              cues: [],
+              ...(cursor ? { cursor } : {}),
+              ...(presenceThrough === undefined ? {} : { presence: false, presenceThrough }),
+            },
           ),
         );
       };
@@ -116,6 +134,12 @@ it("replays two visitors finding their way, their belongings and the cause of th
           refusal: { code: "unknown-target", reason: "Try listening or feeling around here." },
         },
       };
+      const hidden = await owner.submit({
+        ...advanceCommand(owner.world, "hidden", 0n, 0n),
+        type: "containment.put",
+        payload: { schemaVersion: 1, objectId: "beacon.chair", containerId: "beacon.master" },
+      });
+      expect(decodeCanonicalNode(hidden.body)).toMatchObject(hint);
       expect(await take("guess", "beacon.axe-01", 409)).toMatchObject(hint);
       expect(await take("feel", "Lantern")).toMatchObject({
         value: { inventory: ["beacon.hammer"] },
@@ -144,6 +168,7 @@ it("replays two visitors finding their way, their belongings and the cause of th
       });
       expect(ignition).toHaveProperty("events.0.payload", { kind: "light" });
       expect(JSON.stringify(encodeCanonicalNode(ignition))).not.toContain("persona-outsider");
+      await expectProtectedProjection(owner, true);
       const lit = await look();
       expect(lit).toMatchObject({ name: "Lighthouse hall", sounds: [], hearings: [stop] });
       expect(JSON.stringify(lit)).not.toMatch(/axe|chair|desk|chest/i);
@@ -152,9 +177,45 @@ it("replays two visitors finding their way, their belongings and the cause of th
           refusal: { code: "group", reason: "You cannot tell the shapes apart in the light." },
         },
       });
-      expect(await act("snuff", "extinguish", target)).toMatchObject({
-        value: { hearings: [back] },
-      });
+      const rosters: SceneWhoIsHereResult[] = [];
+      const subscribe = async (credential?: string) => {
+        const { ticket } = decodeConnectionTicket(
+          (await owner.request(CONNECTION_TICKET_ROUTE, owner.scope, credential)).body,
+        );
+        const url = new URL("/v1/projection", (await owner.origin()).replace(/^http/u, "ws"));
+        url.search = new URLSearchParams(owner.scope).toString();
+        const socket = new WebSocket(url, [SCENE_PROTOCOL, `${SCENE_TICKET_PREFIX}${ticket}`]);
+        socket.addEventListener("open", () => {
+          socket.send(
+            encodeSceneConnectionControl({
+              protocolVersion: 1,
+              type: "resume",
+              lastAppliedRevision: null,
+            }),
+          );
+          socket.send(encodeSceneConnectionControl({ protocolVersion: 1, type: "who_is_here" }));
+        });
+        socket.addEventListener("message", ({ data }) => {
+          const wire = JSON.parse(String(data));
+          if (wire.lane) return;
+          const frame = decodeSceneServerControl(wire);
+          if (frame.type === "who_is_here_result") rosters.push(frame);
+        });
+        return socket;
+      };
+      const other = await subscribe(guest);
+      await expect.poll(() => rosters.length).toBe(1);
+      const observer = await subscribe();
+      try {
+        await expect.poll(() => rosters[1]?.actors.map((a) => a.id)).toContain("persona-outsider");
+        expect(await act("snuff", "extinguish", target)).toMatchObject({
+          value: { hearings: [back] },
+        });
+        await expect.poll(() => rosters.slice(2).map((r) => r.actors)).toEqual([[], []]);
+      } finally {
+        other.close();
+        observer.close();
+      }
       await drop("drop", "beacon.hammer");
       expect(await take("recover", "Lantern")).toMatchObject({
         value: { inventory: ["beacon.hammer"] },
@@ -208,16 +269,21 @@ it("replays two visitors finding their way, their belongings and the cause of th
         await owner.sql(`SELECT jsonb_agg(jsonb_build_object('eventId',event_id,'payload',payload) ORDER BY partition_sequence)
         FROM clockgrove.events WHERE event_type='VisitorHearing'`),
       );
-      expect(rows.map((row) => row.payload)).toEqual([
-        heard[0],
-        stop,
-        heard[1],
-        back,
-        heard[2],
-        relit,
-        heard[3],
-        again,
-      ]);
+      expect(
+        rows.map((row) => {
+          const payload = row.payload as typeof stop & {
+            principalId: string;
+            worldMembershipId: string;
+          };
+          const actor = payload.personaId.slice("persona-".length);
+          const { principalId, worldMembershipId, ...sound } = payload;
+          expect([principalId, worldMembershipId]).toEqual([
+            `principal-${actor}`,
+            `membership-${actor}`,
+          ]);
+          return sound;
+        }),
+      ).toEqual([heard[0], stop, heard[1], back, heard[2], relit, heard[3], again]);
       for (const [index, commandId] of ["ignite", "snuff", "floor", "dark"].entries()) {
         const eventId = rows[index * 2]!.eventId;
         const why = await owner.request("/v1/runtime/why", { ...scope, eventId });
@@ -228,6 +294,54 @@ it("replays two visitors finding their way, their belongings and the cause of th
           receiptStatus: "committed",
         });
       }
+      const issuer = await fixtureIssuer();
+      const twin = await issuer.mint("twin-subject", { expiresIn: 3600 });
+      await owner.sql(`INSERT INTO clockgrove_management.principals VALUES ('principal-twin', NULL);
+      INSERT INTO clockgrove_management.identity_links VALUES ('${issuer.issuer}', 'twin-subject', 'identity-twin', 'principal-twin', NULL);
+      INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id) SELECT tenant_id,'principal-twin' FROM clockgrove.tenants;
+      INSERT INTO clockgrove.world_memberships
+        (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
+        SELECT tenant_id,world_id,timeline_id,space_id,'principal-twin','membership-twin',persona_id,
+          roles,grants,privacy_ceiling,now() FROM clockgrove.world_memberships WHERE principal_id='principal-runtime'`);
+      await act("twin-join", "join", {}, 200, twin);
+      expect(await take("twin-chair", "Chair", 409, twin)).toMatchObject(hint);
+      expect(await look(twin)).toMatchObject({ hearings: [] });
+      const physical = async (key: string, type: string, objectId: string, containerId: string) => {
+        const revision = BigInt(
+          await owner.sql("SELECT revision FROM clockgrove.partition_states"),
+        );
+        const response = await owner.submit({
+          ...advanceCommand(owner.world, key, 0n, revision),
+          type,
+          payload: { schemaVersion: 1, objectId, containerId },
+        });
+        return decodeCanonicalNode(response.body);
+      };
+
+      await act("burn", "light", target);
+      expect(
+        await physical("group", "containment.put", "beacon.hammer", "beacon.chest"),
+      ).toMatchObject({
+        value: {
+          refusal: { code: "group", reason: "You cannot tell the shapes apart in the light." },
+        },
+      });
+      const concealed = { ...back, commandId: "conceal" };
+      const exposed = { ...stop, commandId: "expose" };
+      expect(
+        await physical("conceal", "containment.put", "beacon.hammer", "beacon.master"),
+      ).toMatchObject({
+        value: { hearings: [concealed] },
+      });
+      expect(
+        await physical("expose", "containment.remove", "beacon.hammer", "beacon.master"),
+      ).toMatchObject({
+        value: { hearings: [exposed] },
+      });
+      expect(await look(twin)).toMatchObject({
+        hearings: [{ ...stop, commandId: "burn" }, concealed, exposed],
+      });
+      await act("put-out", "extinguish", target);
       await take("carry", "Lantern");
       expect(await act("torch", "light", target)).toMatchObject({
         value: { hearings: [{ ...stop, commandId: "torch" }] },
@@ -254,8 +368,31 @@ it("replays two visitors finding their way, their belongings and the cause of th
           "The hum returns.",
           "Silence.",
           "The hum returns.",
+          "Silence.",
+          "The hum returns.",
+          "Silence.",
+          "The hum returns.",
         ]);
       }
+      const beforeReturn = BigInt(
+        await owner.sql("SELECT max(partition_sequence) FROM clockgrove.events"),
+      );
+      await act("descend", "move", { exit: "down" });
+      expect((await scene("outsider", undefined, beforeReturn)).room).toEqual({
+        spaceId: "beacon.gallery",
+        canSeeVisitors: false,
+        inhabitants: [],
+      });
+      await act("below", "move", { exit: "south" });
+      await act("follow", "move", { exit: "south" }, 200, guest);
+      await walk("east");
+      await act("store", "move", { exit: "east" });
+      const beforeRattle = (await scene("outsider")).cursor;
+      await act("rattle", "extinguish", target);
+      const changes = (await scene("outsider", beforeRattle)).frames;
+      expect(
+        changes.flatMap((frame) => (frame.type === "perception" ? [frame.description] : [])),
+      ).toEqual(Array.from({ length: 65 }, (_, i) => `Can ${i} rattles again.`));
       const live = [await look(), await look(guest)];
       await expectHistoryReplayInert(owner);
       await owner.hibernateSpace();

@@ -68,7 +68,7 @@ import {
   installAuthorization,
   withClientTransaction,
 } from "./postgres-transaction.js";
-import { lockedVisitorAnchor, possessionsAt } from "./postgres-visitors.js";
+import { lockedVisitorAnchor, physicalSenses, possessionsAt } from "./postgres-visitors.js";
 import { writeWorldGraphInTransaction } from "./postgres-world-graph.js";
 import { sha256Hex } from "./r2-bucket.js";
 
@@ -441,6 +441,23 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             sensory,
           );
         }
+        const { worldMembershipId, personaId } = request.command.attribution;
+        const physical =
+          sensory && !visitor && worldMembershipId && personaId
+            ? await physicalSenses(
+                this.client,
+                {
+                  ...key,
+                  worldId: request.command.target.worldId,
+                  spaceId: route.spaceId,
+                  worldMembershipId,
+                  personaId,
+                },
+                physicalBranch,
+                request.authorityDecision.inputs.roles,
+                sensory.sounds,
+              )
+            : undefined;
         const schedules = await readPendingSchedules(this.client, key);
         const continuation = await readContinuation(this.client, key);
         const clockPolicy = await readTimelineClockPolicy(this.client, key);
@@ -632,6 +649,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             }
           }
           if (
+            physical ||
             request.command.type.startsWith("containment.") ||
             request.command.type === "object.retire" ||
             request.command.type === "object.create" ||
@@ -641,6 +659,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           ) {
             visitor = {
               holdings: {
+                ...physical,
                 possessions: await possessionsAt(
                   this.client,
                   {

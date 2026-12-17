@@ -1492,9 +1492,16 @@ export class SpaceDO extends OwnerAdapter {
                 input.command.type === "visitor.join" ||
                 input.command.type === "visitor.light" ||
                 input.command.type === "visitor.extinguish"
-                ? source.partitionSequence
+                ? result.events.at(-1)?.partitionSequence
                 : undefined,
             );
+        } else if (
+          newlyCommitted &&
+          result.outcome !== "rejected" &&
+          (input?.command.type === "containment.put" ||
+            input?.command.type === "containment.remove")
+        ) {
+          this.sceneDelivery.presence.acted(undefined, result.events.at(-1)?.partitionSequence);
         }
         const waitUntil = (work: Promise<unknown>) => this.state.waitUntil(work);
         await Promise.allSettled([

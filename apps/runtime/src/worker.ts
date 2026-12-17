@@ -32,6 +32,7 @@ import {
   PAIRED_FIXTURE_INPUT,
   PartitionStateIntegrityError,
   PreviewCredentialDenied,
+  personalHearing,
   RuntimeActionRateLimitedError,
   type RuntimeAuthorizationDenial,
   type RuntimeAuthorizationResult,
@@ -3553,34 +3554,38 @@ function worldResult(
 ): Response {
   note.outcome = replayed ?? result.outcome;
   if (result.value.status === "committed") note.revision = result.value.revision;
-  const receipt = visitor ? visitorReceipt(result) : result;
+  const filtered = result.events.some((e) => e.type === VISITOR_HEARING)
+    ? {
+        ...result,
+        events: result.events.flatMap((event) => {
+          if (event.type !== VISITOR_HEARING) return [event];
+          const payload = personalHearing(decodeVisitorHearing(event), event.attribution);
+          return payload ? [{ ...event, payload, payloadHash: computePayloadHash(payload) }] : [];
+        }),
+      }
+    : result;
+  const receipt = visitor ? visitorReceipt(filtered) : filtered;
   return jsonResponse(encodeCanonicalNode(receipt), worldResultStatus(result));
 }
 
 function visitorReceipt(result: WorldCommandResult) {
   if (result.value.status === "denied")
     return { ...result, value: { ...result.value, reason: VISITOR_DENIED } };
-  const events = result.events
-    .filter(
-      (event) =>
-        event.type !== VISITOR_HEARING ||
-        decodeVisitorHearing(event).personaId === event.attribution.personaId,
-    )
-    .map((event) => {
-      if (event.type === VISITOR_SPEECH) return speechReceipt(event);
-      if (event.type === VISITOR_MOBILITY || event.type === VISITOR_SENSE) {
-        // Witnesses, nested contents and policy scopes belong to the journal.
-        const payload = { kind: (event.payload as { kind: string }).kind };
-        return { ...event, policyVersions: {}, payload, payloadHash: computePayloadHash(payload) };
-      }
-      if (event.type !== VISITOR_TRANSITION) return event;
-      const {
-        arrivals: _arrivals,
-        departures: _departures,
-        ...payload
-      } = decodeVisitorTransition(event);
-      return { ...event, payload, payloadHash: computePayloadHash(payload) };
-    });
+  const events = result.events.map((event) => {
+    if (event.type === VISITOR_SPEECH) return speechReceipt(event);
+    if (event.type === VISITOR_MOBILITY || event.type === VISITOR_SENSE) {
+      // Witnesses, nested contents and policy scopes belong to the journal.
+      const payload = { kind: (event.payload as { kind: string }).kind };
+      return { ...event, policyVersions: {}, payload, payloadHash: computePayloadHash(payload) };
+    }
+    if (event.type !== VISITOR_TRANSITION) return event;
+    const {
+      arrivals: _arrivals,
+      departures: _departures,
+      ...payload
+    } = decodeVisitorTransition(event);
+    return { ...event, payload, payloadHash: computePayloadHash(payload) };
+  });
   return { ...result, events };
 }
 

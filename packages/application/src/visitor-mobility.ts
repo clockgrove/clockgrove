@@ -24,7 +24,12 @@ import { publicVisitorInventory } from "./visitor-senses.js";
 
 export interface VisitorHoldings {
   readonly senses?: VisitorSenses;
-  readonly listeners?: ReadonlyMap<WorldPersonaId, SpaceId>;
+  readonly listeners?: readonly {
+    readonly principalId: PrincipalId;
+    readonly worldMembershipId: WorldMembershipId;
+    readonly personaId: WorldPersonaId;
+    readonly spaceId: SpaceId;
+  }[];
   readonly possessions: readonly Possession[];
   readonly presentPersonas: readonly WorldPersonaId[];
   readonly presentRecipient?: {
