@@ -2,69 +2,57 @@
 
 The pure `resolveAudience(event, sourceState, policy, options?)` uses
 `clockgrove-audience-resolver@3`. It returns `{ok: true, value}` or `{ok: false, error}`.
-A mismatched event `sourceRevision` yields `revision-conflict`. An injected
-`spatialIndexFactory` is excluded from hashing.
+A mismatched event `sourceRevision` yields `revision-conflict`. Hashes exclude injected `spatialIndexFactory`.
 
 ## Inputs
 
 | Input | Exact keys |
-| --- | --- |
-| `event` | `version` (1), `type` (a perceivable movement, containment, object or resource event), `eventId`, `modality`, `sourceRevision` (bigint), `spaceId`, `actorId`, `targetId` (at least one of the two set), `regionIds` |
+|---|---|
+| `event` | `version` (1), `type` (a perceivable movement, containment, object or resource event), `eventId`, `modality`, `sourceRevision` (bigint), `spaceId`, `actorId`, `targetId` (actor or target required), `regionIds` |
 | `policy` | `version` (3), `modalities` (declared integer ranges), `occlusions`, `attention`, `access` (`deny` or `reduce` per observer), `subscribers`, `viewers` |
 
-Modalities: `sight`, `sound`, `smell`, `touch`, `social`, `system`, `interpreted`. A version-2
-policy, without `attention`, is also accepted.
+Modalities: `sight`, `sound`, `smell`, `touch`, `social`, `system`, `interpreted`. Policy version 2, without `attention`, is also accepted.
 
 ## Output
 
-- `perceptions`: one per included world observer, each with a SHA-256 `hash` of the canonical
-  resolver version, event identity, observer, modality, detail level and reason.
-- `reasons`: one per candidate: outcome, one reason code, every naming source, detail level and
-  reduction.
-- `clientInterest`: inputs for subscribed viewers, plus a hash.
+Deep-frozen deterministic lists sorted by observer id:
 
-Lists are sorted by observer id. The value is deep-frozen and canonically identical for identical
-input.
+- `perceptions` per included world observer, with SHA-256 `hash` over canonical resolver
+  version, event identity, observer, modality, detail and reason.
+- `reasons` per candidate supply outcome, code, all sources, detail and reduction.
+- `clientInterest` contains subscribed viewer inputs and hash.
 
 ## Candidates
 
-Each source is also the inclusion reason code:
+Sources double as inclusion codes. Dead and retired entities never qualify.
 
 | Source | Who |
-| --- | --- |
-| `direct-target` | The event's target |
-| `event-actor` | The event's actor |
-| `containing-space` | The container of the actor, else of the target |
-| `space-contents` | Active entities in the event space |
-| `nearby-peer` | Entities inside the event's regions (exact membership via the spatial index) |
-| `ancestor-space` | Entities standing in an ancestor place of the subject's place |
+|---|---|
+| `direct-target` | Target |
+| `event-actor` | Actor |
+| `containing-space` | Subject's container |
+| `space-contents` | Event-space occupants |
+| `nearby-peer` | Exact event-region members (spatial index) |
+| `ancestor-space` | Occupants of ancestor places |
 | `explicit-subscriber` | Declared subscribers |
 
-Dead or retired entities are never candidates.
-
-**Ancestor places.** The state's regions declare a semantic hierarchy through `parent` references
-([spatial contracts](../../domain/docs/spatial.md#semantic-hierarchy-and-dwell)). The subject (actor,
-else target) stands in `placeOf` its pose; its ancestor places are that place's `regionAncestors`.
-An unknown parent or a cycle is `invalid-input` at `sourceState.spatialRegions[i].parent...`.
+The subject (actor, otherwise target) occupies `placeOf` its pose. `regionAncestors` follows
+[region parents](../../domain/docs/spatial.md#semantic-hierarchy-and-dwell).
+Unknown parents and cycles yield `invalid-input` at `sourceState.spatialRegions[i].parent...`.
 
 ## Exclusions
 
-Exclusions apply in this order; the first that applies is recorded.
+Record the first match:
 
-| Code | Rule |
-| --- | --- |
-| `modality-range` | Outside the declared range, or no range declared. Applies only to observers named solely by `space-contents`, `nearby-peer` or `ancestor-space`. |
-| `declared-occlusion` | An occlusion names the observer and modality. |
-| `inattentive` | An `attention` entry `{observerId, modality}` names the observer; detail level `none`. |
-| `privacy-excluded` | Access `deny`. |
-| `viewer-unsubscribed` | An unsubscribed viewer. |
+1. `modality-range` for missing or exceeded range when named solely by `space-contents`, `nearby-peer` or `ancestor-space`.
+2. `declared-occlusion` for matching observer and modality.
+3. `inattentive` (detail `none`) for matching `attention`, unique per `{observerId, modality}`. Participants (`direct-target` and `event-actor`) are exempt.
+4. `privacy-excluded` for access `deny`.
+5. `viewer-unsubscribed` for unsubscribed viewers.
 
-- Access `reduce` keeps the observer at detail level `reduced`, with reduction `privacy-reduced`.
-- Attention never excludes a participant (`direct-target` or `event-actor`).
-- Attention entries are unique per observer and modality.
-- Viewers produce only client-interest inputs, never perceptions. The scene stream decides each
-  socket's audience through the viewer path (see
-  [server-decided audiences](../../../docs/protocols/realtime-projection.md#server-decided-audiences)).
+Access `reduce` retains `reduced` detail with `privacy-reduced`.
+Viewers never receive perceptions. Their client-interest inputs determine
+[per-socket audiences](../../../docs/protocols/realtime-projection.md#server-decided-audiences).
 
 ## Rain and declared ranges
 
@@ -72,16 +60,16 @@ Optional `weatherRanges` entries are `{modality, rainIntensity, range}`, one per
 sound or smell. Thresholds are integer basis points (1–10000). Ranges are nonnegative
 safe integers capped by the declared base range.
 
-For matching entries, the resolver requires canonical `WorldState`. It applies the
-shorter range when either endpoint meets the rain threshold after its covering
-`locationId` shelter's protection. Ordinary range exceptions still apply.
+Matches require canonical `WorldState`. Range shortens if either endpoint meets the
+threshold after protection. Characters use their covering `locationId` shelter.
+Anchors use the strongest cover at their pose. Ordinary exceptions apply.
 
 ## Refusals
 
 Frozen `{code, path, check?}`, never thrown.
 
 | Code | Path | Check |
-| --- | --- | --- |
+|---|---|
 | `invalid-input` | `event`, `sourceState`, `policy` or the offending field | none |
 | `unsupported-input` | `event.type`, `event.modality`, `policy.modalities[i].modality`, `policy.occlusions[i].modality`, `policy.attention[i].modality` | none |
 | `unknown-event-version` | `event.version`, `policy.version` | none |
@@ -91,7 +79,20 @@ Frozen `{code, path, check?}`, never thrown.
 | `precondition-failed` | `event.regionIds[i]` | `perception.region@1` |
 | `handler-failed` | `resolver` (any non-refusal exception) | `perception.resolver@1` |
 
-The `perception` section of the [evidence reports](evidence.md#evidence-report-files) uses the
-named stream `perception` (seed `perception-audience-v1`).
+The `perception` section of [evidence reports](evidence.md#evidence-report-files) uses stream `perception` (seed `perception-audience-v1`).
 
 Local [confrontation outcomes](../../simulator/docs/in-page-host.md#local-confrontations) form resident-only episodes.
+
+## Anchored observers and sound through exits
+
+`resolveAnchoredPerception(state, source, policy, anchor)` uses post-event state, authorized
+space, non-entity observer id and combined source/reader ceiling. `none` suppresses perception,
+`reduced` omits participants. Bystanders cannot receive directed events. An anchor may supply its own pose. Otherwise it stands at
+the origin in the first occupant's frame, using the subject's frame for empty rooms. Anchors share character
+resolution without writing drafts.
+
+`perceptionPolicyOf` derives `soundNeighbors` from visitor rooms. Physical sound and sight-based
+`containment.removed` impacts travel one outgoing exit between open rooms. Room frames may differ, so the exit itself costs
+one range unit. The effective sound range must be declared and positive after weather adjustments. Occlusion, attention and access apply.
+Remote listeners hear only reduced sound with reason `nearby-peer`. `heardIn` identifies their room even when
+inattentive. Local modality and worlds without visitor policies remain unchanged.

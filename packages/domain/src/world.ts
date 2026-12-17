@@ -2080,7 +2080,15 @@ function requireEntity(state: WorldState, objectId: ObjectId): WorldEntity {
  * or anywhere within `coverRadius` (squared Euclidean distance) when the shelter declares one.
  */
 export function shelterMatches(
-  entity: WorldEntity,
+  entity: {
+    readonly objectId: string;
+    readonly spaceId: string;
+    readonly pose: {
+      readonly frameId: string;
+      readonly frameVersion: number;
+      readonly coordinates: readonly bigint[];
+    };
+  },
   shelter: WorldEntity,
   position: readonly bigint[] = entity.pose.coordinates,
 ): boolean {

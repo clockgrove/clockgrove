@@ -27,6 +27,7 @@ export * from "./execute/refusal.js";
 export * from "./execute/registry.js";
 export * from "./lifecycle/index.js";
 export * from "./mobility.js";
+export * from "./perception/anchors.js";
 export * from "./perception/resolver.js";
 export { sha256Hex } from "./perception/sha256.js";
 export * from "./random.js";
