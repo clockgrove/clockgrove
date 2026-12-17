@@ -26,7 +26,15 @@ Use the returned `gameId` in subsequent tool arguments. For example, to move nor
 with `{"gameId":"<id>","action":{"kind":"move","exit":"north"}}`. The other tools take only
 `{"gameId":"<id>"}`. Tool results carry JSON as text.
 
-- `read_game` shows the current answer without advancing time.
+In a dark room, try `{"kind":"listen"}` or `{"kind":"touch"}` as the action. Neither takes a
+target. Use the public ids in `found` to refer to discoveries. For a light source you carry or
+one lying nearby, pass `{"kind":"light","target":"lantern"}` or
+`{"kind":"extinguish","target":"lantern"}`, substituting its public name or id.
+The answer includes any sound stops or returns in `changes`.
+
+- `read_game` shows the current answer, including audible sounds, without advancing time.
+- `why_sounds` lists active sound changes with the causing act, its journal position (`cause`)
+  and the position of the hearing itself (`position`). Undo removes the reversed act's changes.
 - `why_score` explains each active point with the event that earned it and its journal position.
 - `undo` reverses the last active action, even after a win.
 - `start_over` returns the same guest to turn zero in the same game.
