@@ -1436,11 +1436,12 @@ function runKernel(
     };
   // Receipt-owned evidence is committed atomically with this chunk, never rebuilt on inspection.
   const drafts = result.decisionDrafts.filter((draft) => draft.kind === "routine");
-  const events = result.events.map((event, index) =>
+  const kernelDrafts = result.events.map((event, index) =>
     draftOf(request, attribution, event, index, result.events, ruleFiringId),
   );
-  const dispatches = worldReactionDispatches(request, events);
+  const dispatches = worldReactionDispatches(request, kernelDrafts);
   const hearings = hearingChanges(result.state);
+  const events = hearings?.length ? [...kernelDrafts] : kernelDrafts;
   for (const hearing of hearings ?? [])
     recordControl(events, request, result.state.simulationTime, VISITOR_HEARING, hearing);
   const prefixes = previewPrefix as readonly {
@@ -1529,7 +1530,7 @@ function runKernel(
     continuation,
     // The kernel keeps one routine draft per dispatched input, the quantity `maxInputs` bounds.
     inputs: drafts.length,
-    ...graphOf(events, result.events, state),
+    ...graphOf(kernelDrafts, result.events, state),
     cognitionReads: routineCognitionReads(
       drafts.map((draft) => draft.decision),
       locked.document.state.scriptedCognition,
@@ -1545,7 +1546,7 @@ function runKernel(
             perception,
             locked.document.state,
             result.state,
-            events,
+            kernelDrafts,
             command.commandId,
           ),
         }),

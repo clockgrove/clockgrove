@@ -69,7 +69,10 @@ export type ListenerHearing = SoundHearing & {
   worldMembershipId: WorldMembershipId;
 };
 
-export function personalHearing(hearing: ListenerHearing, actor: AttributionEnvelope) {
+export function personalHearing(
+  hearing: ListenerHearing,
+  actor: Pick<AttributionEnvelope, "principalId" | "worldMembershipId" | "personaId">,
+) {
   const { principalId, worldMembershipId, ...sound } = hearing;
   return principalId === actor.principalId &&
     worldMembershipId === actor.worldMembershipId &&

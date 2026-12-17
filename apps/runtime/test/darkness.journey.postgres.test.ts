@@ -329,12 +329,12 @@ it("replays two visitors finding their way, their belongings and the cause of th
       const concealed = { ...back, commandId: "conceal" };
       const exposed = { ...stop, commandId: "expose" };
       expect(
-        await physical("conceal", "containment.put", "beacon.hammer", "beacon.master"),
+        await physical("conceal", "containment.put", "beacon.hammer", "beacon.chair"),
       ).toMatchObject({
         value: { hearings: [concealed] },
       });
       expect(
-        await physical("expose", "containment.remove", "beacon.hammer", "beacon.master"),
+        await physical("expose", "containment.remove", "beacon.hammer", "beacon.chair"),
       ).toMatchObject({
         value: { hearings: [exposed] },
       });

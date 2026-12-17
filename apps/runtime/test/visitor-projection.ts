@@ -45,7 +45,7 @@ export async function expectProtectedProjection(owner: NativeWorldOwner, lit = f
   if (!lit) expect(scene).toMatchObject({ entities: [], frames: [] });
   else {
     const ids = scene.entities.map((entity) => entity.objectId);
-    expect(ids).toContain("beacon.hammer");
+    expect(ids).toContain("beacon.pilot");
     expect(
       ids.filter((id) =>
         ["beacon.axe-01", "beacon.chair", "beacon.chest", "beacon.desk"].includes(id),
