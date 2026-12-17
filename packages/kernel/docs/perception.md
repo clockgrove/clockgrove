@@ -60,9 +60,9 @@ Optional `weatherRanges` entries are `{modality, rainIntensity, range}`, one per
 sound or smell. Thresholds are integer basis points (1–10000). Ranges are nonnegative
 safe integers capped by the declared base range.
 
-For matching entries, the resolver requires canonical `WorldState`. It applies the
-shorter range when either endpoint meets the rain threshold after its covering
-`locationId` shelter's protection. Ordinary range exceptions still apply.
+Matches require canonical `WorldState`. Range shortens if either endpoint meets the
+threshold after protection. Characters use their covering `locationId` shelter.
+Anchors use the strongest cover at their pose. Ordinary exceptions apply.
 
 ## Refusals
 

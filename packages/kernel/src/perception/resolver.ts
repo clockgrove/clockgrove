@@ -694,8 +694,12 @@ function resolve(
     if (anchor !== undefined) {
       const observer = byId.get(anchor.observerId)!;
       const location = { ...observer, objectId: observer.id };
-      const cover = weatherState.entities.find((entity) => shelterMatches(location, entity));
-      rainById.set(observer.id, effectiveRain(cover?.shelter?.rainProtection));
+      let protection = 0;
+      for (const entity of weatherState.entities) {
+        if (shelterMatches(location, entity))
+          protection = Math.max(protection, entity.shelter!.rainProtection);
+      }
+      rainById.set(observer.id, effectiveRain(protection));
     }
     const entities = new Map(weatherState.entities.map((entity) => [entity.objectId, entity]));
     for (const entity of weatherState.entities) {
