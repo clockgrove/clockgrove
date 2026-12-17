@@ -607,6 +607,22 @@ const PACK_VARIANTS: Readonly<Record<string, PackVariant>> = {
       }),
     },
   },
+  "fixture/reference+footsteps": {
+    base: "fixture/reference",
+    rewrites: {
+      "policies/perception.json": (resource) => {
+        const perception = resource as { policy: { modalities: object[] } };
+        const { policy } = perception;
+        return {
+          ...perception,
+          policy: {
+            ...policy,
+            modalities: [...policy.modalities, { modality: "sound", range: 20000 }],
+          },
+        };
+      },
+    },
+  },
   "fixture/reference+differential-perception": {
     base: "fixture/reference",
     rewrites: {

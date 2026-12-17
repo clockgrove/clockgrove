@@ -24,7 +24,7 @@ it("sends positioned steps, declared effects, arrivals and weather once per comm
   if (!isNativeWorldOwnerChild()) {
     await runNativeWorldOwnerProcess(
       "apps/runtime/test/scene-cues.journey.postgres.test.ts",
-      "fixture/reference",
+      "fixture/reference+footsteps",
     );
     return;
   }
@@ -290,6 +290,7 @@ it("sends positioned steps, declared effects, arrivals and weather once per comm
         );
 
       const at = BigInt(await owner.sql("SELECT simulation_time FROM clockgrove.partition_states"));
+      const beforeRoute = perceptions.length;
       const route = await owner.submit({
         ...advanceCommand(owner.world, "cue-route", 0n, await revision()),
         type: "movement.start",
@@ -305,29 +306,14 @@ it("sends positioned steps, declared effects, arrivals and weather once per comm
       });
       expect(route.status, JSON.stringify(route.body)).toBe(200);
       // Enter the garden at x=20000, then stop at x=21000 in the same later commit.
-      const stop = await owner.submit(
-        {
-          ...advanceCommand(owner.world, "cue-stop", 0n, await revision()),
-          type: "movement.interrupt",
-          payload: { schemaVersion: 1, objectId: "fixture.acorn", at: at + 6000n },
-        },
-        { effect: "particle" },
-      );
+      const stop = await owner.submit({
+        ...advanceCommand(owner.world, "cue-stop", 0n, await revision()),
+        type: "movement.interrupt",
+        payload: { schemaVersion: 1, objectId: "fixture.acorn", at: at + 6000n },
+      });
       expect(stop.status, JSON.stringify(stop.body)).toBe(200);
       const crossing = await eventId("cue-stop", "movement.region-entered");
       await expect.poll(() => cues.at(-1)?.sourceEventId).toBe(crossing);
-      socket.send(encodeSceneConnectionControl({ protocolVersion: 1, type: "describe_space" }));
-      await expect.poll(() => room).toBeDefined();
-      // The description fences the crossing batch. Its particle at (20000, 8000)
-      // is outside sight range, unlike the movement origin at (15000, 8000).
-      expect(
-        perceptions.filter(
-          ({ description }) =>
-            description.startsWith("movement.region-entered") &&
-            description.includes("You see a burst of particles."),
-        ),
-      ).toEqual([]);
-      room = undefined;
       expect(cues.slice(delivered.length)).toMatchObject([
         {
           kind: "sound",
@@ -351,12 +337,6 @@ it("sends positioned steps, declared effects, arrivals and weather once per comm
           objectId: "fixture.acorn",
           pose: { coordinates: ["20000", "8000"] },
           kind: "footstep",
-          sourceEventId: crossing,
-        },
-        {
-          objectId: "fixture.acorn",
-          pose: { coordinates: ["20000", "8000"] },
-          kind: "particle",
           sourceEventId: crossing,
         },
       ]);
@@ -424,6 +404,14 @@ it("sends positioned steps, declared effects, arrivals and weather once per comm
           exits: [],
           entities: expect.arrayContaining([expect.objectContaining({ id: "fixture.keeper" })]),
         });
+      // The start (15000, 8000) is audible. At the garden crossing (20000, 8000)
+      // the footstep is past the 20000-unit sound range despite the retained origin.
+      expect(
+        perceptions
+          .slice(beforeRoute)
+          .filter((record) => record.description.includes("You hear footsteps."))
+          .map((record) => record.description),
+      ).toEqual(["movement.started: Someone. You hear footsteps."]);
     } finally {
       socket.close(1000, "finished");
     }
