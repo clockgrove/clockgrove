@@ -131,6 +131,7 @@ export async function* sceneHistory(
     through = event.partitionSequence;
     if (event.type === VISITOR_USE) {
       state = replayRecordedUse(state, event.payload);
+      if (through > after) yield { state, event, kernelEvent: undefined };
     } else if (event.type === VISITOR_MOBILITY) {
       state = replayMobility(state, event.payload);
     } else if (physical.has(event.type)) {

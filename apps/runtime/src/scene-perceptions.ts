@@ -2,6 +2,8 @@ import {
   AuthorizationRefusedError,
   decodeVisitorTransition,
   installedWorldBehaviorPack,
+  VISITOR_USE,
+  type VisitorUsePayload,
 } from "@clockgrove/application";
 import type {
   SceneConnectionAttachment,
@@ -115,13 +117,12 @@ const perceivable = new Set<string>(PERCEIVABLE_EVENT_TYPES);
 
 function senseCue(
   state: WorldState,
-  source: PerceptionSourceEvent,
+  source: PerceptionSourceEvent | undefined,
   policy: WorldPerceptionPolicy,
   anchor: PerceptionAnchor,
   cue: SceneCueHint,
   modality: "sound" | "sight",
 ): ReturnType<typeof resolveAnchoredPerception> {
-  const { kernelEvent, eventId } = source;
   // A crossing leaves the mover at the segment origin until settlement.
   if (cue.pose && cue.objectId) {
     const { frameId, frameVersion, coordinates } = cue.pose;
@@ -146,13 +147,13 @@ function senseCue(
     };
   }
   // A directed or excluded event must never acquire a second, public route via its cue.
-  if (perceivable.has(kernelEvent.type))
+  if (source && perceivable.has(source.kernelEvent.type))
     return resolveAnchoredPerception(
       state,
       source,
       {
         ...policy,
-        modalities: { ...policy.modalities, [kernelEvent.type]: modality },
+        modalities: { ...policy.modalities, [source.kernelEvent.type]: modality },
       },
       anchor,
     );
@@ -168,8 +169,8 @@ function senseCue(
   const result = resolveAudience(
     {
       version: PERCEPTION_EVENT_VERSION,
-      type: "object.created",
-      eventId,
+      type: source ? "object.created" : VISITOR_USE,
+      eventId: cue.sourceEventId,
       modality,
       sourceRevision: state.revision,
       spaceId: subject.spaceId,
@@ -204,7 +205,7 @@ function senseCue(
     detailLevel: anchor.ceiling === "reduced" ? "reduced" : sensed.detailLevel,
     modality: sensed.modality,
     spaceId: anchor.spaceId,
-    simulationTime: kernelEvent.simulationTime,
+    simulationTime: source?.kernelEvent.simulationTime ?? state.simulationTime,
   };
 }
 
@@ -328,7 +329,7 @@ export async function readScenePerceptions(
       return finish(await anchorAt(head));
     }
     const { event, kernelEvent, state: at } = entry;
-    if (!kernelEvent) {
+    if (!kernelEvent && event.type !== VISITOR_USE) {
       if (
         event.principalId === principalId &&
         event.attribution.personaId === personaId &&
@@ -337,12 +338,21 @@ export async function readScenePerceptions(
         spaceId = decodeVisitorTransition(event).spaceId;
       continue;
     }
-    const source = { eventId: event.eventId, commandId: event.commandId, kernelEvent };
+    const source = kernelEvent
+      ? { eventId: event.eventId, commandId: event.commandId, kernelEvent }
+      : undefined;
     const anchor = { observerId, spaceId, ceiling: "full" } as const;
-    let sensed = resolveAnchoredPerception(at, source, policy, anchor);
+    let sensed = source && resolveAnchoredPerception(at, source, policy, anchor);
     const effects: string[] = [];
     for (const cue of request.cues) {
       if (cue.sourceEventId !== event.eventId || Date.parse(cue.expiresAt) <= now()) continue;
+      if (
+        !source &&
+        (cue.kind !== "sound" ||
+          cue.reference !== VISITOR_USE ||
+          cue.objectId !== (event.payload as VisitorUsePayload).targetId)
+      )
+        continue;
       const modality = ["sound", "footstep", "splash"].includes(cue.kind) ? "sound" : "sight";
       const heard = senseCue(at, source, policy, anchor, cue, modality);
       if (!heard || heard.modality !== modality) continue;
@@ -363,12 +373,15 @@ export async function readScenePerceptions(
       resolverVersion,
       reasonCode: inclusion,
     } as const;
-    let description = describePerception(visitors, { ...sensed, type: kernelEvent.type });
+    let description =
+      !kernelEvent && sensed.detailLevel === "full"
+        ? captions.sound
+        : describePerception(visitors, { ...sensed, type: kernelEvent?.type ?? VISITOR_USE });
     if (sensed.detailLevel === "reduced") {
       frames.push({ ...common, detailLevel: "reduced", description });
       continue;
     }
-    if (effects.length) {
+    if (kernelEvent && effects.length) {
       const suffix = ` ${effects.join(" ")}`;
       const available = 4096 - suffix.length;
       if (description.length > available)
