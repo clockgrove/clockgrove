@@ -1,5 +1,6 @@
 import type {
   AttributionEnvelope,
+  AuthorityDecisionInputs,
   BeliefRevisedPayload,
   CommandEnvelope,
   CommandId,
@@ -44,6 +45,7 @@ import {
   restoreNamedRandomState,
   serializeNamedRandomState,
   sha256Hex,
+  visitorInventory,
   worldLearnedCognition,
 } from "@clockgrove/kernel";
 import {
@@ -64,6 +66,7 @@ import {
   CLOCK_POLICY_CHANGED,
   JOURNAL_EVENT_REGISTRY,
   RULE_CONTROL_CHANGED,
+  VISITOR_MOBILITY,
   VISITOR_TRANSITION,
 } from "./event-registry.js";
 import type {
@@ -104,6 +107,7 @@ import {
   visitorAction,
   witnessedVisit,
 } from "./visitor-command.js";
+import { movePossessions, type VisitorHoldings } from "./visitor-mobility.js";
 import type { EncodedWorldContinuation, WorldContinuationRecord } from "./world-continuation.js";
 import { continuationCommandId, encodeWorldContinuation } from "./world-continuation.js";
 import {
@@ -144,6 +148,7 @@ export const TRUSTED_COMMAND_ISSUED_AT = "1970-01-01T00:00:00.000Z";
 
 /** The partition state `begin` locked for this command, decoded and verified. */
 export interface LockedPartitionState {
+  readonly holdings?: VisitorHoldings;
   readonly visitorAnchor?: SpaceId | null;
   /** A preview branch keeps cognition in timeline-local rows rather than the physical document. */
   readonly physicalBranch?: true;
@@ -205,7 +210,8 @@ export interface StoredLearnedCognition {
 export interface WorldCommandAppend {
   readonly clockPolicy?: TimelineClockPolicy;
   readonly outcome: "committed" | "rejected";
-  readonly visitorDenial?: "entry-denied";
+  readonly visitorDenial?: string;
+  readonly mobility?: AuthorityDecisionInputs["mobility"];
   readonly events: readonly JournalEventDraft[];
   /** Outbox intent written with the events; absent means none. A rejected outcome carries none. */
   readonly dispatches?: readonly JournalDispatchIntent[];
@@ -422,6 +428,7 @@ export type WorldCommandValue =
       eventCount: number;
       stateHash: string;
       visitorSpaceId?: SpaceId;
+      inventory?: readonly string[];
       clockPolicy?: TimelineClockPolicy;
     }>
   | Readonly<{
@@ -725,7 +732,9 @@ async function runWorldCommand(
         request.previewPrefix,
         request.previewStartRevision,
         request.previewRoots,
-        visit && anchor !== undefined ? () => visit(anchor) : undefined,
+        visit && anchor !== undefined && ports.visitors
+          ? { run: () => visit(anchor), installed: ports.visitors }
+          : undefined,
       );
       if (request.previewStep && append.continuation) {
         return {
@@ -830,6 +839,7 @@ function appendControl(
   clockPolicy?: TimelineClockPolicy,
   visitorSpaceId?: SpaceId,
   simulationTime = locked.document.state.simulationTime,
+  movement?: Extract<ReturnType<typeof movePossessions>, { ok: true }>,
 ): WorldCommandAppend {
   const route = request.route;
   if (route === undefined) throw new TypeError("control command route required");
@@ -858,8 +868,32 @@ function appendControl(
             payload,
           },
         ];
+  if (movement) {
+    const payload = movement.payload;
+    events.push({
+      schemaVersion: 2,
+      eventId: decodeOpaqueId(`${request.command.commandId}:event:${events.length}`, "EventId"),
+      type: VISITOR_MOBILITY,
+      ...route,
+      simulationTime,
+      correlationId: request.command.context.correlationId,
+      attribution: {
+        ...request.command.attribution,
+        authorityDecisionId: request.authorityDecision.authorityDecisionId,
+      },
+      principalId: request.authorization.principalId,
+      policyVersions: Object.fromEntries(
+        payload.versions.map((v) => [v.policyId, v.policyVersion]),
+      ),
+      privacyClass: KERNEL_EVENT_PRIVACY_CLASS,
+      payloadHash: computePayloadHash(payload),
+      payload,
+    });
+  }
   verifyJournalRequest({ ...request, events }, JOURNAL_EVENT_REGISTRY);
-  const state = encodePartitionState(locked.document);
+  const state = encodePartitionState(
+    movement ? { ...locked.document, state: movement.next } : locked.document,
+  );
   return {
     outcome: "committed",
     events,
@@ -877,10 +911,14 @@ function appendControl(
       complete: locked.continuation === undefined,
       eventCount: events.length,
       ...(visitorSpaceId === undefined ? {} : { visitorSpaceId }),
+      ...(movement ? { inventory: movement.inventory } : {}),
       stateHash: state.stateHash,
       ...(clockPolicy === undefined ? {} : { clockPolicy: encodeCanonicalNode(clockPolicy) }),
     },
-    projectionDelta: null,
+    ...(movement ? { mobility: movement.evidence } : {}),
+    projectionDelta: movement
+      ? { fromRevision: locked.revision.toString(), toRevision: state.revision.toString() }
+      : null,
   };
 }
 
@@ -918,7 +956,10 @@ function runKernel(
   previewPrefix: readonly unknown[] = [],
   previewStartRevision?: string,
   previewRoots?: readonly CommandId[],
-  visit?: () => ReturnType<ReturnType<typeof visitorAction>>,
+  visit?: {
+    run: () => ReturnType<ReturnType<typeof visitorAction>>;
+    installed: InstalledVisitorPolicy;
+  },
 ): WorldCommandAppend {
   if (locked.packContentHash !== behavior.contentHash) {
     throw new WorldBehaviorMismatchError(locked.packContentHash, behavior.contentHash);
@@ -1026,16 +1067,48 @@ function runKernel(
     moved = true;
   }
   if (visit) {
-    const result = visit();
+    const result = visit.run();
     if (!result.ok)
       return {
         outcome: "rejected",
-        ...(result.code === "entry-denied" ? { visitorDenial: result.code } : {}),
+        ...(result.code === "entry-denied" || command.type === VISITOR_MOBILITY
+          ? { visitorDenial: result.code }
+          : {}),
         events: [],
         projectionDelta: null,
         stableResult: {
           status: "refused",
           refusal: { code: result.code, path: "payload", reason: result.reason },
+        },
+      };
+    const holdings = locked.holdings;
+    const carry =
+      result.transition?.kind === "moved" &&
+      holdings &&
+      visitorInventory(holdings.possessions, authorityDecision.inputs.personaId!).length > 0;
+    const action = "action" in result ? result.action : carry ? result.spaceId : undefined;
+    if (action && (!holdings || !locked.visitorAnchor))
+      throw new TypeError("visitor inventory unavailable");
+    const movement = action
+      ? movePossessions(
+          visit.installed,
+          state,
+          holdings!,
+          authorityDecision.inputs,
+          locked.visitorAnchor!,
+          action,
+        )
+      : undefined;
+    if (movement && !movement.ok)
+      return {
+        outcome: "rejected",
+        visitorDenial: movement.code,
+        mobility: movement.evidence,
+        events: [],
+        projectionDelta: null,
+        stableResult: {
+          status: "refused",
+          refusal: { code: movement.code, path: "payload", reason: movement.reason },
         },
       };
     return appendControl(
@@ -1046,6 +1119,7 @@ function runKernel(
       undefined,
       result.spaceId,
       state.simulationTime,
+      movement,
     );
   }
   const input = inputOf(kernelCommand, state);

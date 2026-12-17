@@ -49,7 +49,6 @@ import {
   decodeBeliefRevised,
   decodeEpisodeRecorded,
   isAuthoringCommandType,
-  type SpaceId,
 } from "@clockgrove/contracts";
 import { PostgreSqlChangesetApplications } from "./postgres-changeset-applications.js";
 import { COGNITIVE_OVERLAY_CTE } from "./postgres-cognitive-overlay.js";
@@ -216,6 +215,7 @@ function encodeAppend(request: JournalExecuteRequest, append: WorldCommandAppend
     commandId: request.command.commandId,
     outcome: append.outcome,
     visitorDenial: append.visitorDenial,
+    mobility: append.mobility,
     events: append.events,
     dispatches: append.dispatches ?? [],
     stableResult: append.stableResult,
@@ -421,18 +421,22 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           timelineId: request.command.target.timelineId,
           partitionId: route.partitionId,
         };
-        let visitorAnchor: SpaceId | null | undefined;
+        let visitor: Pick<LockedPartitionState, "holdings" | "visitorAnchor"> | undefined;
         if (isVisitorCommand(request.command.type)) {
           const { worldMembershipId, personaId } = request.command.attribution;
           if (!worldMembershipId || !personaId || physicalBranch)
             throw new AuthorizationRefusedError("You do not have permission to visit this world.");
-          visitorAnchor = await lockedVisitorAnchor(this.client, {
-            ...key,
-            worldId: request.command.target.worldId,
-            spaceId: route.spaceId,
-            worldMembershipId,
-            personaId,
-          });
+          visitor = await lockedVisitorAnchor(
+            this.client,
+            {
+              ...key,
+              worldId: request.command.target.worldId,
+              spaceId: route.spaceId,
+              worldMembershipId,
+              personaId,
+            },
+            request.authorityDecision.inputs.roles,
+          );
         }
         const schedules = await readPendingSchedules(this.client, key);
         const continuation = await readContinuation(this.client, key);
@@ -627,7 +631,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           const stepStarted = Date.now();
           const stepped = step({
             ...locked,
-            ...(visitorAnchor !== undefined ? { visitorAnchor } : {}),
+            ...visitor,
             ...(physicalBranch ? { physicalBranch: true } : {}),
             ...(changesetId !== undefined
               ? { branchAuthoringAuthorized: true, branchPriorRule }

@@ -49,3 +49,21 @@ On success (200) it contains `ok: true`, `spaceId`, `name`, `description`, `exit
 The anchor is read through the sequence covered by the loaded partition state.
 A missing or inaccessible location (409) returns `ok: false`, `code` and `reason`.
 An authorization refusal (403) returns `error` and `reason`.
+
+## Live object mobility
+
+Trusted composition supplies the matching installed space definitions alongside
+the visitor policy for `visitor.mobility`. Its payload has `schemaVersion: 1` and
+an `action` with `kind` and `objectId`. Use `pickup` or `drop`, add `containerId`
+for `placeInContainer` or `removeFromContainer`, or add a `recipient` for `give`
+(`kind: persona` with `personaId` or `kind: character` with `objectId`).
+Only `visitor.move` can initiate a crossing. It checks all carried objects
+before appending the anchor change and physical effects together.
+
+The journal checks membership roles under lock. A mobility decision records
+the affected objects, action and ordered policy bindings in its inputs, including
+policy refusals. A committed `visitor.mobility` event advances the physical
+revision once. Replay applies the recorded parent change or destination frame
+without consulting new policy. The latest non-crossing event for an object at a
+partition sequence determines its inventory holder. `currentVisitorInventory`
+lists only the authorized persona's directly held objects at that cut.

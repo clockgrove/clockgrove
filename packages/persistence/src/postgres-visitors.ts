@@ -3,9 +3,15 @@ import {
   decodeVisitorTransition,
   foldVisitorTransition,
   type RuntimeAuthorizationContext,
+  visitorPossession,
   type WorldPartitionScope,
 } from "@clockgrove/application";
-import { type SpaceId, type WorldMembershipId, type WorldPersonaId } from "@clockgrove/contracts";
+import {
+  decodeOpaqueId,
+  type SpaceId,
+  type WorldMembershipId,
+  type WorldPersonaId,
+} from "@clockgrove/contracts";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
 
 interface VisitorScope extends WorldPartitionScope {
@@ -20,7 +26,7 @@ const history = `SELECT partition_sequence::text AS sequence, payload, payload_h
       AND attribution->>'worldMembershipId'=$6 AND attribution->>'personaId'=$7
       AND event_type='VisitorTransition'`;
 
-async function authorize(client: PostgreSqlClient, scope: VisitorScope) {
+async function authorize(client: PostgreSqlClient, scope: VisitorScope, roles?: readonly string[]) {
   const values = [
     scope.tenantId,
     scope.worldId,
@@ -31,8 +37,8 @@ async function authorize(client: PostgreSqlClient, scope: VisitorScope) {
     scope.personaId,
   ];
   const result = await client.query(
-    `SELECT 1 WHERE clockgrove.visitor_authorized($1,$2,$3,$4,$5,$6,$7)`,
-    values,
+    `SELECT 1 WHERE clockgrove.visitor_authorized($1,$2,$3,$4,$5,$6,$7,$8)`,
+    [...values, roles ?? null],
   );
   if (result.rows.length !== 1)
     throw new AuthorizationRefusedError("You do not have permission to visit this world.");
@@ -40,13 +46,49 @@ async function authorize(client: PostgreSqlClient, scope: VisitorScope) {
 }
 
 /** Called before the owner switch, while begin_command holds the route lock. */
-export async function lockedVisitorAnchor(client: PostgreSqlClient, scope: VisitorScope) {
-  const values = await authorize(client, scope);
+async function possessionsAt(client: PostgreSqlClient, scope: VisitorScope, through?: bigint) {
+  const { rows } = await client.query(
+    `SELECT DISTINCT ON (payload#>>'{action,objectId}') payload,payload_hash AS "payloadHash"
+ FROM clockgrove.events WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND partition_id=$4
+ AND space_id=$5 AND event_type='visitor.mobility' AND payload->>'kind'<>'crossSpace'
+ AND ($6::bigint IS NULL OR partition_sequence<=$6)
+ ORDER BY payload#>>'{action,objectId}',partition_sequence DESC`,
+    [
+      scope.tenantId,
+      scope.worldId,
+      scope.timelineId,
+      scope.partitionId,
+      scope.spaceId,
+      through?.toString() ?? null,
+    ],
+  );
+  return (rows as { payload: unknown; payloadHash: string }[])
+    .map(visitorPossession)
+    .filter((p) => p !== null);
+}
+
+export async function lockedVisitorAnchor(
+  client: PostgreSqlClient,
+  scope: VisitorScope,
+  roles: readonly string[],
+) {
+  const values = await authorize(client, scope, roles);
   const { rows } = await client.query(
     `${history} ORDER BY partition_sequence DESC LIMIT 1`,
     values,
   );
-  return rows.length === 0 ? null : decodeVisitorTransition(rows[0]).spaceId;
+  const visitorAnchor = rows.length === 0 ? null : decodeVisitorTransition(rows[0]).spaceId;
+  const possessions = await possessionsAt(client, scope);
+  const presence = await client.query(
+    `SELECT DISTINCT ON (attribution->>'personaId') attribution->>'personaId' AS persona,payload,payload_hash AS "payloadHash"
+ FROM clockgrove.events WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND partition_id=$4 AND space_id=$5
+ AND event_type='VisitorTransition' ORDER BY attribution->>'personaId',partition_sequence DESC`,
+    values.slice(0, 5),
+  );
+  const presentPersonas = (presence.rows as { persona: string }[])
+    .filter((row) => decodeVisitorTransition(row).spaceId === visitorAnchor)
+    .map((row) => decodeOpaqueId(row.persona, "WorldPersonaId"));
+  return { visitorAnchor, holdings: { possessions, presentPersonas } };
 }
 
 function authorizeReader(
@@ -117,5 +159,21 @@ export function replayVisitorAnchor(
       if (rows.length < REPLAY_PAGE) break;
     }
     return anchor;
+  });
+}
+
+export function currentVisitorInventory(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: VisitorScope,
+  through: bigint,
+) {
+  return withClientTransaction(client, { authorization }, async () => {
+    await authorizeReader(client, authorization, scope);
+    return (await possessionsAt(client, scope, through))
+      .flatMap(({ holder, objectId }) =>
+        holder.kind === "persona" && holder.personaId === scope.personaId ? [objectId] : [],
+      )
+      .sort();
   });
 }
