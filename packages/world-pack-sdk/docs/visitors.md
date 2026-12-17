@@ -30,4 +30,5 @@ use neutral words. Without a matching phrase the description gives the event typ
 participants. To bound repeated substitutions, a caption longer than 4096 UTF-16 code
 units falls back to that generic description. If both names cannot fit, keep the
 actor’s name if possible, otherwise the target’s, using neutral words for oversized
-names. If even neutral words cannot fit, use the type alone, then “An event.”
+names. If the type leaves too little room for even neutral words, replace it with
+“An event” and apply the same name choices again.

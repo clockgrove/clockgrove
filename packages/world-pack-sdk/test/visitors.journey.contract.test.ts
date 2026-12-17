@@ -150,6 +150,11 @@ it("validates public event phrasing and describes only the permitted detail", as
       { id: "large", name: "x".repeat(4096), description: "Large." },
     ],
   });
+  const drop = { ...event, actorId: "coin", targetId: "large" };
+  expect(describePerception(oversized, drop)).toBe("containment.removed: a coin, something.");
+  expect(describePerception(oversized, { ...drop, type: "x".repeat(4095) })).toBe(
+    "An event: a coin, something.",
+  );
   expect(describePerception(oversized, { ...event, targetId: "large" })).toBe(
     "containment.removed: Ari, something.",
   );

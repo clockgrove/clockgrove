@@ -64,15 +64,19 @@ export function describePerception(
   const targetName = event.targetId ? fields.target! : "";
   const neutralActor = event.actorId ? "Someone" : "";
   const neutralTarget = event.targetId ? "something" : "";
-  for (const pair of [
+  if (!actorName && !targetName) return `${type}.`;
+  const choices = [
     [actorName, targetName],
     [actorName, neutralTarget],
     [neutralActor, targetName],
     [neutralActor, neutralTarget],
-  ]) {
-    const names = pair.filter(Boolean);
-    const length = names.reduce((size, name) => size + name.length + 2, type.length + 1);
-    if (names.length && length <= MAX_DESCRIPTION) return `${type}: ${names.join(", ")}.`;
+  ];
+  for (const label of [type, "An event"]) {
+    for (const pair of choices) {
+      const names = pair.filter(Boolean);
+      const length = names.reduce((size, name) => size + name.length + 2, label.length + 1);
+      if (length <= MAX_DESCRIPTION) return `${label}: ${names.join(", ")}.`;
+    }
   }
-  return `${type}.`;
+  return "An event.";
 }
