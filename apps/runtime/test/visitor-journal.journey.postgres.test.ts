@@ -27,6 +27,7 @@ import { buildVisitorWorldSource } from "../../../packages/simulator/test/fixtur
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { applyMigrations, withDisposableDatabase } from "../../../scripts/database/lib.mjs";
 import { type RulePassState, recordCommittedRuleFirings } from "../src/rule-firings.js";
+import { sceneHistory } from "../src/scene-perception-history.js";
 import {
   advanceCommand,
   commandRequest,
@@ -330,7 +331,7 @@ it("journals pickup, carrying and drop under the installed policies and replays 
     expect((await submit("reclaim", pickup(objectId), revision, alice)).value).toMatchObject({
       inventory: [objectId],
     });
-    await submit("climb", "up", revision + 1n, alice);
+    const climb = await submit("climb", "up", revision + 1n, alice);
     expect(
       (await submit("private", { kind: "drop", objectId }, revision + 2n, alice)).value,
     ).toMatchObject({
@@ -353,6 +354,24 @@ it("journals pickup, carrying and drop under the installed policies and replays 
     );
     await withClient(fixture.environment, async (client) => {
       const scope = { ...target, ...route, ...identity };
+      const history = sceneHistory(
+        client,
+        authorization,
+        scope,
+        undefined,
+        dropped.events[0]!.partitionSequence,
+        climb.events[0]!.partitionSequence,
+        { describe: false, cues: [] },
+      );
+      expect((await history.next()).value).toMatchObject({
+        event: { commandId: "climb" },
+        state: {
+          revision: revision + 1n,
+          entities: expect.arrayContaining([
+            expect.objectContaining({ objectId, spaceId: "beacon.gallery" }),
+          ]),
+        },
+      });
       expect(
         await currentVisitorInventory(
           client,

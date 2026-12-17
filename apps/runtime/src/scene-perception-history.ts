@@ -10,8 +10,10 @@ import {
   plainValue,
   type RuntimeAuthorizationContext,
   replayBirth,
+  replayMobility,
   type StoredEvent,
   snapshotCompatibility,
+  VISITOR_MOBILITY,
   WORLD_KERNEL_EVENT_TYPES,
   type WorldPartitionScope,
 } from "@clockgrove/application";
@@ -23,6 +25,7 @@ import {
 } from "@clockgrove/contracts";
 import { reduceWorldEvent, type WorldEvent, type WorldState } from "@clockgrove/domain";
 import {
+  PostgreSqlBranchTimelines,
   type PostgreSqlClient,
   PostgreSqlJournalRangeSource,
   PostgreSqlSnapshotStore,
@@ -42,7 +45,7 @@ export interface SceneFeedStart {
 export async function* sceneHistory(
   client: PostgreSqlClient,
   authorization: RuntimeAuthorizationContext,
-  scope: WorldPartitionScope,
+  scope: WorldPartitionScope & { readonly spaceId: SpaceId },
   pack: string | undefined,
   after: bigint,
   head: bigint,
@@ -75,6 +78,19 @@ export async function* sceneHistory(
       state = (await loadPartitionSnapshot(authorization, latest, pack, { snapshots, artifacts }))
         .document.state;
       through = latest.coveredPartitionSequence;
+    } else if (scope.timelineId.startsWith("branch:")) {
+      const fork =
+        artifacts &&
+        (await new PostgreSqlBranchTimelines(client, {
+          artifacts,
+          decodeResource,
+        }).readHistoryStart(authorization, scope));
+      if (!fork || fork.coveredPartitionSequence < since || fork.coveredPartitionSequence > after) {
+        yield null;
+        return;
+      }
+      state = fork.state;
+      through = fork.coveredPartitionSequence;
     } else {
       if (since > 0n) {
         yield null;
@@ -111,7 +127,9 @@ export async function* sceneHistory(
     if (computePayloadHash(event.payload) !== event.payloadHash)
       throw new JournalReadIntegrityError("payload-hash-mismatch", event.eventId);
     through = event.partitionSequence;
-    if (physical.has(event.type)) {
+    if (event.type === VISITOR_MOBILITY) {
+      state = replayMobility(state, event.payload);
+    } else if (physical.has(event.type)) {
       const kernelEvent = plainValue(
         decodeCanonicalNode((event.payload as { kernelEvent: never }).kernelEvent),
       ) as WorldEvent;
