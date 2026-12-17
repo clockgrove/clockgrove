@@ -86,11 +86,12 @@ import {
   executeWorldKernel,
   lookAsVisitor,
   sha256Hex,
+  visitorInventory,
   worldContinuousAt,
 } from "@clockgrove/kernel";
 import {
   type ClockOwnerState,
-  currentVisitorAnchor,
+  currentVisitorView,
   databaseFailureClass,
   type PostgreSqlArtifactStore,
   PostgreSqlBranchTimelines,
@@ -381,16 +382,13 @@ export class PostgreSqlCommandOwner {
     private readonly notifier?: JournalPostCommitNotifier,
     readonly reader = new PostgreSqlWorldOwnerReader(client),
   ) {}
-  async look(
-    scope: RuntimeScope,
-    context: TrustedExecutionContext,
-  ): Promise<ReturnType<typeof lookAsVisitor>> {
+  async look(scope: RuntimeScope, context: TrustedExecutionContext) {
     assertWorldCommandContext(context, scope);
     const { worldMembershipId, personaId } = context;
     if (!worldMembershipId || !personaId) throw new AuthorizationRefusedError(VISITOR_DENIED);
     const authorization = worldAuthorization(context);
     const state = await this.reader.hydrate(authorization, scope);
-    const anchor = await currentVisitorAnchor(
+    const { anchor, possessions } = await currentVisitorView(
       this.client,
       authorization,
       { ...scope, partitionId: state.partitionId, worldMembershipId, personaId },
@@ -401,7 +399,10 @@ export class PostgreSqlCommandOwner {
     );
     if (installed.contentHash !== state.packContentHash)
       throw new AuthorizationRefusedError(VISITOR_DENIED);
-    return lookAsVisitor(installed.policy, anchor, state.document.state);
+    const view = lookAsVisitor(installed.policy, anchor, state.document.state, possessions);
+    return view.ok && installed.policy.mobility
+      ? { ...view, inventory: visitorInventory(possessions, personaId) }
+      : view;
   }
 
   async stored(input: WorldCommandInput, principalId: import("@clockgrove/contracts").PrincipalId) {
@@ -1158,7 +1159,10 @@ export class PostgreSqlCommandOwner {
         ...(isVisitorCommand(command.type)
           ? {
               visitors: installedVisitors(
-                await this.reader.installedResources(authorization, input.scope, "policies"),
+                await this.reader.installedResources(authorization, input.scope, [
+                  "policies",
+                  "spaces",
+                ]),
               ),
             }
           : {}),

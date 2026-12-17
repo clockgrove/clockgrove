@@ -3,6 +3,7 @@ import type { InstalledWorldResources } from "@clockgrove/persistence";
 import {
   decodeResource,
   parseVisitorPolicy,
+  type SpaceEntry,
   VISITOR_POLICY_TYPE,
 } from "@clockgrove/world-pack-sdk";
 
@@ -18,7 +19,20 @@ export function installedVisitors(installed: InstalledWorldResources): Installed
       "type" in policy &&
       policy.type === VISITOR_POLICY_TYPE
     )
-      return { contentHash: installed.contentHash, policy: parseVisitorPolicy(policy) };
+      return {
+        contentHash: installed.contentHash,
+        policy: parseVisitorPolicy(policy),
+        spaceDefinitions: installed.resources
+          .filter(({ kind }) => kind === "spaces")
+          .map(({ content, path, id, version }) => {
+            // Installed resources have passed pack validation. A root omits parent on disk.
+            const { frame, parent } = decodeResource(content, path) as Pick<
+              SpaceEntry,
+              "frame" | "parent"
+            >;
+            return { id, version, frame, parent: parent ?? null };
+          }),
+      };
   }
   throw new AuthorizationRefusedError(VISITOR_DENIED);
 }

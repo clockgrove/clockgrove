@@ -20,6 +20,18 @@ Caller attribution and context confer no authority. Only authorized proposals ca
 as the conversation's actor via `social.tell`, `social.teach`, `social.demonstrate`, `social.lead`, `social.invite`, `social.follow`, `social.wait`, `social.refuse`, `social.promise`, `social.promise-keep`, and `social.promise-break`. Raw envelopes are refused.
 [Tell command and evidence](../../packages/kernel/docs/tell.md)
 
+## Visitor inventory
+
+In worlds with [mobility rules](visitor-anchors.md#live-object-mobility), a successful
+`POST /v1/runtime/visitors/look` includes `inventory`, the sorted IDs of objects held
+directly by the authenticated persona on this timeline. Loose room listings omit
+held objects and container contents. Send `visitor.mobility` or a carrying
+`visitor.move` with the expected partition revision. A successful transfer includes
+`value.inventory` and a mobility event whose public payload contains only `kind`.
+The receipt omits mobility policy versions and witness lists. The journal retains
+the complete evidence. A policy refusal returns 409 with `value.refusal.reason`
+naming the restricting policy and version.
+
 ## Route names and epochs
 
 Undecided commands require `routingEpoch` and `authorityEpoch` to match the partition's durable

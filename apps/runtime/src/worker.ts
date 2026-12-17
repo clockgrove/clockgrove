@@ -45,6 +45,7 @@ import {
   type SafetyRuleName,
   safeMcpNetworkRefusal,
   TokenRefusedError,
+  VISITOR_MOBILITY,
   VISITOR_TRANSITION,
   WORLD_INGEST_GRANT,
   type WorldCommandResult,
@@ -3534,6 +3535,11 @@ function visitorReceipt(result: WorldCommandResult) {
   if (result.value.status === "denied")
     return { ...result, value: { ...result.value, reason: VISITOR_DENIED } };
   const events = result.events.map((event) => {
+    if (event.type === VISITOR_MOBILITY) {
+      // Witnesses, nested contents and policy scopes belong to the journal.
+      const payload = { kind: (event.payload as { kind: string }).kind };
+      return { ...event, policyVersions: {}, payload, payloadHash: computePayloadHash(payload) };
+    }
     if (event.type !== VISITOR_TRANSITION) return event;
     const {
       arrivals: _arrivals,
