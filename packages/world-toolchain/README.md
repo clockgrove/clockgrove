@@ -1,21 +1,37 @@
 # World toolchain
 
-A versioned, self-contained distribution of Clockgrove's brief validator, pack builder and web
-graybox template for downstream world repositories. Engine workspaces stay private.
-The source workspace is private too; its release command stages the publishable package.
+`@clockgrove/world-toolchain` 0.2.0 targets Clockgrove scene protocol 1. Its packed
+`package.json` records this as `"clockgroveProtocolVersion": 1`.
+
+From a world repository with a `world-brief.yaml`, install the staged tarball and run the
+local commands. Choose fresh output paths for the source pack and compiled artifact.
 
 ```sh
-pnpm --filter @clockgrove/world-toolchain release:pack -- /path/to/output
-npm install /path/to/output/clockgrove-world-toolchain-0.1.0.tgz
-node node_modules/@clockgrove/world-toolchain/bin/clockgrove.mjs brief check --brief world-brief.yaml
-node node_modules/@clockgrove/world-toolchain/bin/clockgrove.mjs pack from-brief --brief world-brief.yaml --out pack
-node node_modules/@clockgrove/world-toolchain/bin/clockgrove.mjs pack build --pack pack --out artifact.json
-node node_modules/@clockgrove/world-toolchain/bin/web.mjs --pack pack --artifact artifact.json --out web --test
+npm install /path/to/output/clockgrove-world-toolchain-0.2.0.tgz
+npx --no-install clockgrove brief check --brief world-brief.yaml
+npx --no-install clockgrove pack from-brief --brief world-brief.yaml --out pack
+npx --no-install clockgrove pack build --pack pack --out artifact.json
+npx --no-install clockgrove-web --pack pack --artifact artifact.json --out web --test
 ```
+
+For a private game, use a source pack with a visitor policy. Put `game.json` beside
+`manifest.json` with the game's win condition. For example, to win by entering a space
+named `beacon.gallery`, use `{"win":{"kind":"moved","spaceId":"beacon.gallery"}}`.
+Substitute a space ID from your pack.
+
+```sh
+npx --no-install clockgrove pack winnability --pack pack
+```
+
+A successful check returns the shortest winning action sequence in `result.walkthrough`.
+On failure, inspect `refusal.code` in the JSON output.
 
 The packed package requires Node.js 24.21.0 or newer and has no runtime npm dependencies.
 Serve browser output with a static server. `--test` includes the template's quest and feedback
 harness; omit it for normal output. No browser is downloaded or launched by this package.
+
+To stage the tarball from the engine workspace, run
+`pnpm --filter @clockgrove/world-toolchain release:pack -- /path/to/output`.
 
 ## Subsystem contracts
 
