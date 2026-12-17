@@ -27,7 +27,12 @@ import {
   sceneVisitorAnchor,
 } from "@clockgrove/persistence";
 import { createSimulatorPackPorts } from "@clockgrove/simulator";
-import { decodeResource, parseVisitorPolicy, validateWorldPack } from "@clockgrove/world-pack-sdk";
+import {
+  decodeResource,
+  encodeResource,
+  parseVisitorPolicy,
+  validateWorldPack,
+} from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 import { sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
 import { buildVisitorWorldSource } from "../../../packages/simulator/test/fixtures/visitor-world.js";
@@ -37,7 +42,7 @@ import { installedChangesetCatalog } from "../src/authoring-catalog.js";
 import { applyBranchChangeset } from "../src/branch-changesets.js";
 import { type RulePassState, recordCommittedRuleFirings } from "../src/rule-firings.js";
 import { sceneHistory } from "../src/scene-perception-history.js";
-import { describeRoom } from "../src/scene-perceptions.js";
+import { describeRoom, readScenePerceptions } from "../src/scene-perceptions.js";
 import { testPlayerCaller } from "./trusted-context.js";
 import {
   advanceCommand,
@@ -49,9 +54,24 @@ import {
   withClient,
 } from "./world-fixture.js";
 
-async function visitorFixture(fixture: DatabaseFixture) {
+async function visitorFixture(fixture: DatabaseFixture, modality?: "sight" | "sound") {
   await applyMigrations(fixture.tools, fixture.environment);
-  const source = await buildVisitorWorldSource();
+  const source = await buildVisitorWorldSource(modality !== undefined);
+  if (modality) {
+    const path = "policies/perception.json";
+    const perception = decodeResource(source.resources[path]!, path) as {
+      modality: string;
+      policy: { modalities: { modality: string }[] };
+    };
+    perception.modality = modality;
+    perception.policy.modalities = perception.policy.modalities.filter(
+      (m) => m.modality === modality,
+    );
+    const bytes = encodeResource(perception);
+    source.resources[path] = bytes;
+    source.manifest.policies.find((entry: { path: string }) => entry.path === path).sha256 =
+      await sha256Hex(bytes);
+  }
   const packed = await packWorld(source);
   if (!packed.behavior) throw new Error("missing fixture behavior");
   const world = { ...packed, behavior: packed.behavior };
@@ -151,6 +171,62 @@ async function visitorFixture(fixture: DatabaseFixture) {
   };
   return { sql, submit, authorization, target, route, identity, provisioned, policy };
 }
+
+it.each([
+  ["sight", "emote"],
+  ["sound", "say"],
+] as const)("delivers only %s speech to an anchored listener on replay", async (modality, kind) => {
+  await withDisposableDatabase(async (fixture: DatabaseFixture) => {
+    const { submit, authorization, target, route, identity, sql } = await visitorFixture(
+      fixture,
+      modality,
+    );
+    await submit("join");
+    await sql(
+      "UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-observe') WHERE principal_id='reader'",
+    );
+    const { tenantId, worldId, timelineId } = target;
+    const scope = { tenantId, worldId, timelineId, spaceId: route.spaceId };
+    const context = constructTrustedExecutionContext({
+      version: 1,
+      ...scope,
+      ...identity,
+      ...testPlayerCaller,
+      roles: ["member"],
+      grants: ["runtime:world-command", "runtime:world-observe"],
+      privacyCeiling: authorization.privacyCeiling,
+      correlationId: "speech",
+      requestId: "speech",
+      codeVersion: "test",
+      protocolVersion: 1,
+    });
+    const read = (cursor?: string) =>
+      withClient(fixture.environment, (client) =>
+        readScenePerceptions(
+          client,
+          new PostgreSqlWorldOwnerReader(client),
+          context,
+          {
+            principalId: identity.principalId,
+            acknowledgedRevision: null,
+            connectionVersion: 1,
+            audience: {
+              ...scope,
+              privacyClass: "public_scene",
+              interest: { selection: null, conversation: false, operator: false },
+            },
+          },
+          { describe: false, cues: [], ...(cursor ? { cursor } : {}) },
+        ),
+      );
+    const { cursor } = await read();
+    await submit("say", { text: "Hello" }, null, identity, "visitor.say");
+    await submit("emote", { text: "waves" }, null, identity, "visitor.emote");
+    expect((await read(cursor)).frames).toMatchObject([
+      { modality, detailLevel: "full", speech: { kind, text: kind === "say" ? "Hello" : "waves" } },
+    ]);
+  });
+});
 
 it("records only authorized visitor transitions and resumes the replayed lighthouse anchor", async () => {
   await withDisposableDatabase(async (fixture: DatabaseFixture) => {

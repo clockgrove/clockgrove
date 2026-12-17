@@ -120,7 +120,7 @@ const captions: Record<SceneCueKind, string> = {
 
 const perceivable = new Set<string>(PERCEIVABLE_EVENT_TYPES);
 
-// The same sight check gates public cues and actor identities in the roster.
+// Resolve public cues, roster entries and visitor speech at the observer’s anchor.
 function senseSubject(
   state: WorldState,
   policy: WorldPerceptionPolicy,
@@ -160,8 +160,17 @@ function senseSubject(
   );
 }
 
+function hasFullDetail(result: ReturnType<typeof senseSubject>, observerId: string) {
+  return (
+    result.ok &&
+    result.value.perceptions.some(
+      (item) => item.observerId === observerId && item.detailLevel === "full",
+    )
+  );
+}
+
 // Visitors share the reader's room origin. Give the resolver a read-only target
-// there, so even a room without physical entities uses the installed sight rules.
+// there, so even a room without physical entities uses the installed sensory rules.
 function visitorAtOrigin(state: WorldState, anchor: PerceptionAnchor) {
   const reference = state.entities.find((entity) => entity.spaceId === anchor.spaceId)?.pose;
   return {
@@ -318,12 +327,7 @@ export async function readScenePerceptions(
         `presence:${subject?.objectId ?? "visitor"}:${state.revision}`,
         "sight",
       );
-      return (
-        result.ok &&
-        result.value.perceptions.some(
-          (item) => item.observerId === anchor.observerId && item.detailLevel === "full",
-        )
-      );
+      return hasFullDetail(result, anchor.observerId);
     };
     const canSeeVisitors = visible();
     if (!request.presence)
@@ -410,6 +414,7 @@ export async function readScenePerceptions(
       return finish(await anchorAt(head));
     }
     const { event, kernelEvent, state: at } = entry;
+    const anchor = { observerId, spaceId, ceiling: "full" } as const;
     if (event.type === "VisitorSpeech") {
       const speech = decodeVisitorSpeech(event);
       const { kind, spaceId: room, text } = speech;
@@ -423,13 +428,18 @@ export async function readScenePerceptions(
             speech.recipientWorldMembershipId !== worldMembershipId))
       )
         continue;
+      const modality = kind === "emote" ? "sight" : "sound";
+      if (kind !== "whisper" && policy) {
+        const result = senseSubject(at, policy, anchor, undefined, event.eventId, modality);
+        if (!hasFullDetail(result, observerId)) continue;
+      }
       frames.push({
         protocolVersion: 1,
         type: "perception",
         cursor: position(event.partitionSequence),
         resolverVersion: "visitor-speech@1",
         reasonCode: kind === "whisper" ? "direct-target" : "space-contents",
-        modality: kind === "emote" ? "sight" : "sound",
+        modality,
         simulationTime: event.simulationTime,
         spaceId,
         detailLevel: "full",
@@ -449,7 +459,6 @@ export async function readScenePerceptions(
     }
     if (!policy) continue;
     const source = { eventId: event.eventId, commandId: event.commandId, kernelEvent };
-    const anchor = { observerId, spaceId, ceiling: "full" } as const;
     let sensed = resolveAnchoredPerception(at, source, policy, anchor);
     const effects: string[] = [];
     for (const cue of request.cues) {
