@@ -1,3 +1,4 @@
+import { decodeCanonicalNode } from "@clockgrove/application";
 import {
   CONNECTION_TICKET_ROUTE,
   decodeConnectionTicket,
@@ -11,18 +12,23 @@ import {
   type SceneSpaceDescription,
 } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
+import { fixtureIssuer } from "./living-hall-fixture.js";
 import { advanceCommand } from "./world-fixture.js";
 import { runNativeWorldOwnerJourney } from "./world-owner/native-harness.js";
 
-it("shows a keeper's drop, carries only its sound through the exit and resumes in order", async () => {
+it("delivers room speech and private whispers, carries only a drop sound next door and resumes in order", async () => {
   await runNativeWorldOwnerJourney("fixture+perceptions", async (owner) => {
+    const issuer = await fixtureIssuer();
+    const guest = await issuer.mint("guest-subject", { expiresIn: 3600 });
     await owner.sql(`UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-observe');
+      INSERT INTO clockgrove_management.principals VALUES ('principal-guest', NULL);
+      INSERT INTO clockgrove_management.identity_links VALUES ('${issuer.issuer}', 'guest-subject', 'identity-guest', 'principal-guest', NULL);
       INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id)
-        SELECT tenant_id,'principal-outsider' FROM clockgrove.tenants;
+        SELECT tenant_id,'principal-'||visitor FROM clockgrove.tenants, unnest(ARRAY['outsider','guest']) visitor;
       INSERT INTO clockgrove.world_memberships
         (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
-        SELECT tenant_id,world_id,timeline_id,space_id,'principal-outsider','membership-outsider','persona-outsider',
-          roles,grants,privacy_ceiling,now() FROM clockgrove.world_memberships WHERE principal_id='principal-runtime'`);
+        SELECT tenant_id,world_id,timeline_id,space_id,'principal-'||visitor,'membership-'||visitor,'persona-'||visitor,
+          roles,grants,privacy_ceiling,now() FROM clockgrove.world_memberships, unnest(ARRAY['outsider','guest']) visitor WHERE principal_id='principal-runtime'`);
     const nextDoor = "outsider-session-token";
     const sockets: { close(): void }[] = [];
     const open = async (credential?: string, lastPerceptionCursor?: string) => {
@@ -93,6 +99,8 @@ it("shows a keeper's drop, carries only its sound through the exit and resumes i
         credential,
       );
       expect(result.status, JSON.stringify(result.body)).toBe(200);
+      if ("text" in fields) expect(JSON.stringify(result.body)).not.toContain(fields.text);
+      return decodeCanonicalNode(result.body);
     };
     const contents = { objectId: "beacon.hammer", containerId: "beacon.master" };
     try {
@@ -117,6 +125,7 @@ it("shows a keeper's drop, carries only its sound through the exit and resumes i
       expect(caretaker.room).toMatchObject(gallery);
       caretaker.socket.close();
       await submit("local", "visitor.join", {});
+      await submit("guest", "visitor.join", {}, guest);
       await submit("other", "visitor.join", {}, nextDoor);
       await submit("north", "visitor.move", { exit: "north" }, nextDoor);
       const local = await open();
@@ -137,12 +146,43 @@ it("shows a keeper's drop, carries only its sound through the exit and resumes i
           },
         ]),
       });
+      const listener = await open(guest);
       await submit("take", "containment.put", contents);
       await expect
         .poll(() => local.perceptions.map((p) => p.description))
         .toEqual(["containment.put: Hammer, Keeper."]);
       const adjacent = await open(nextDoor);
       expect(adjacent.room).toMatchObject(gallery);
+      const say = { kind: "say", speakerPersonaId: "persona-runtime", text: "“West” <&>  east?" };
+      const emote = {
+        kind: "emote",
+        speakerPersonaId: "persona-guest",
+        text: "points to the stairs",
+      };
+      const whisper = {
+        kind: "whisper",
+        speakerPersonaId: "persona-runtime",
+        text: "Only you know.",
+      };
+      await submit("say", "visitor.say", { text: say.text });
+      await submit("emote", "visitor.emote", { text: emote.text }, guest);
+      const receipt = await submit("whisper", "visitor.whisper", {
+        text: whisper.text,
+        recipient: { kind: "persona", personaId: "persona-guest" },
+      });
+      expect(receipt).toHaveProperty("events.0.payload", { kind: "whisper" });
+
+      const journal = await owner.sql(`SELECT jsonb_agg(jsonb_build_array(
+        principal_id, attribution->>'worldMembershipId', attribution->>'personaId',
+        payload->>'kind', payload->>'spaceId', payload->>'text', payload->'witnesses', payload->>'recipientPersonaId'
+        ) ORDER BY partition_sequence) FROM clockgrove.events WHERE event_type='VisitorSpeech'`);
+      const readerIdentity = ["principal-runtime", "membership-runtime", "persona-runtime"];
+      const guestIdentity = ["principal-guest", "membership-guest", "persona-guest"];
+      expect(JSON.parse(journal)).toEqual([
+        [...readerIdentity, "say", "beacon.hall", say.text, ["beacon.master"], null],
+        [...guestIdentity, "emote", "beacon.hall", emote.text, ["beacon.master"], null],
+        [...readerIdentity, "whisper", "beacon.hall", whisper.text, [], "persona-guest"],
+      ]);
       await submit("drop", "containment.remove", contents, undefined, true);
       const common = {
         protocolVersion: 1,
@@ -152,8 +192,14 @@ it("shows a keeper's drop, carries only its sound through the exit and resumes i
         cursor: expect.any(String),
       };
       const drop = "Keeper drops Hammer. A claw hammer with a worn ash handle.";
+      const spoken = { detailLevel: "full", spaceId: "beacon.hall", modality: "sound" };
+      const publicFrames = [
+        { ...spoken, speech: say, description: "A visitor speaks." },
+        { ...spoken, modality: "sight", speech: emote, description: "A visitor gestures." },
+      ];
+      await expect.poll(() => local.perceptions.slice(1, 3)).toMatchObject(publicFrames);
       await expect
-        .poll(() => local.perceptions.slice(1))
+        .poll(() => local.perceptions.slice(3))
         .toEqual([
           {
             ...common,
@@ -178,10 +224,27 @@ it("shows a keeper's drop, carries only its sound through the exit and resumes i
             description: "You hear an indistinct noise.",
           },
         ]);
-      local.socket.close();
+      await expect
+        .poll(() => listener.perceptions)
+        .toMatchObject([
+          { description: "containment.put: Hammer, Keeper." },
+          ...publicFrames,
+          { ...spoken, speech: whisper, description: "A visitor whispers to you." },
+          { description: `${drop} You hear a sound.` },
+        ]);
+      for (const [live, credential] of [
+        [listener, guest],
+        [local, undefined],
+      ] as const) {
+        live.socket.close();
+        const replay = await open(credential, live.perceptions[0]!.cursor);
+        await expect.poll(() => replay.perceptions.at(-1)?.description).toBe(drop);
+        expect(replay.perceptions.slice(0, -1)).toEqual(live.perceptions.slice(1, -1));
+        replay.socket.close();
+      }
       await submit("take-again", "containment.put", contents);
       await submit("drop-again", "containment.remove", contents);
-      const resumed = await open(undefined, local.perceptions[1]!.cursor);
+      const resumed = await open(undefined, local.perceptions[3]!.cursor);
       await expect
         .poll(() => resumed.perceptions.map((p) => p.description))
         .toEqual(["containment.put: Hammer, Keeper.", drop]);
