@@ -1067,6 +1067,11 @@
     "seconds": 2,
     "claim": "Journal authorized lighthouse visitor transitions and reconstruct an anchor by persona and partition sequence"
   },
+  "test/visitor-moderation.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 2,
+    "claim": "Review labelled visitor speech and enforce only a human owner's journaled actions"
+  },
   "test/visitors.journey.postgres.test.ts": {
     "tier": 0,
     "seconds": 5,

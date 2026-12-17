@@ -42,6 +42,30 @@ The feed checks all three on live delivery and replay. The command response and 
 inspector expose only `kind` in the event payload. Public replay bundle v1 requires
 contiguous history, so export refuses any range containing a whisper.
 
+## Shared visitor moderation
+
+Moderation starts off. A human world owner can call
+`PostgreSqlVisitorModeration.configure(authorization, worldId, [])` to let
+speech through and send every accepted say, emote and whisper for manual review.
+Supply up to 32 literal phrases instead to also flag case-insensitive substring
+matches. No model or external call is needed. Pass `null` to stop collecting
+new entries. Flagging itself never sanctions a visitor.
+
+Human reviewers poll `queue(authorization, worldId, afterId)` with the world's
+owner role or `runtime:moderation-review` grant and both `conversation` and
+`operator_evidence` clearance. This includes flagged and unflagged text, the
+speaker and target principal IDs, and up to three preceding public lines in
+the room. A whisper targets its bound recipient. Public speech targets the other
+visitors anchored in the room. Each visitor polls `notices(authorization,
+worldId, afterId)` for flags aimed at them and actions addressed to them.
+Start each feed at `"0"` and advance its own cursor to the last returned
+`id` after handling each page of at most 50 entries.
+
+Only a human owner can call `act(authorization, worldId, id, action)` on a
+flag. The journal records that person's principal and one action per flag.
+A `warn` sends a notice, a `mute` refuses further speech and a `remove`
+revokes world membership. Read the queue again to see the action and moderator.
+
 ## Character witnesses
 
 Each transition records sorted object IDs of active characters with a conversation mode
