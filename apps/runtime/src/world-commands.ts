@@ -382,7 +382,10 @@ export class PostgreSqlCommandOwner {
     private readonly notifier?: JournalPostCommitNotifier,
     readonly reader = new PostgreSqlWorldOwnerReader(client),
   ) {}
-  async look(scope: RuntimeScope, context: TrustedExecutionContext) {
+  async look(
+    scope: RuntimeScope,
+    context: TrustedExecutionContext,
+  ): Promise<ReturnType<typeof lookAsVisitor> & { readonly inventory?: readonly string[] }> {
     assertWorldCommandContext(context, scope);
     const { worldMembershipId, personaId } = context;
     if (!worldMembershipId || !personaId) throw new AuthorizationRefusedError(VISITOR_DENIED);

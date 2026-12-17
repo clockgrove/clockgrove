@@ -106,18 +106,16 @@ it("visits the lighthouse through authenticated commands and looks after reconne
       SET grants=array_append(grants,'runtime:world-observe'),
           privacy_ceiling='{"version":1,"allowedCategories":["public_scene","conversation","operator_evidence"]}'
       WHERE principal_id='principal-runtime'`);
-    const conversation = async (actorId: string) =>
-      decodeConversationSession(
-        (
-          await owner.request("/v1/runtime/conversations/create", {
-            version: 1,
-            ...owner.scope,
-            actorId,
-          })
-        ).body,
-      );
-    const pilot = await conversation("beacon.pilot");
-    const askCharacter = async (messageId: string, session = pilot) => {
+    const session = decodeConversationSession(
+      (
+        await owner.request("/v1/runtime/conversations/create", {
+          version: 1,
+          ...owner.scope,
+          actorId: "beacon.pilot",
+        })
+      ).body,
+    );
+    const askPilot = async (messageId: string) => {
       prompts.length = 0;
       const reply = await owner.request("/v1/runtime/talk", {
         version: 1,
@@ -130,12 +128,11 @@ it("visits the lighthouse through authenticated commands and looks after reconne
       expect(prompts).toHaveLength(1);
       return prompts[0];
     };
-    const here = await askCharacter("together");
+    const here = await askPilot("together");
     expect(here).toContain("You saw the visitor speaking to you arrive.");
     expect(here).toContain("The visitor speaking to you is here with you.");
     expect(here).not.toContain("You saw the visitor speaking to you leave.");
     await visit("hall", 200, "south");
-    const keeper = await conversation("beacon.master");
     const objectId = "beacon.hammer";
     const transfer = async (key: string, revision: bigint, action: object, status = 200) => {
       const result = await owner.submit({
@@ -167,9 +164,6 @@ it("visits the lighthouse through authenticated commands and looks after reconne
     expect(pickup).toMatchObject({ value: { inventory: [objectId] } });
     expect(pickup).toHaveProperty("events.0.payload", { kind: "pickup" });
     await expectStowed([objectId]);
-    expect(await askCharacter("pickup", keeper)).toContain(
-      "You saw the visitor speaking to you pick up an object.",
-    );
     const containerId = "beacon.chest";
     await transfer("put", 1n, { kind: "placeInContainer", containerId });
     await expectStowed([]);
@@ -187,16 +181,21 @@ it("visits the lighthouse through authenticated commands and looks after reconne
       inventory: [],
       entities: expect.arrayContaining([expect.objectContaining({ id: objectId })]),
     });
-    expect(await askCharacter("dropped")).toContain(
+    expect(await askPilot("dropped")).toContain(
       "You saw the visitor speaking to you drop an object.",
     );
     await transfer("retake", 5n, take);
+    expect(await askPilot("pickup")).toContain(
+      "You saw the visitor speaking to you pick up an object.",
+    );
     await carry("carry-south", "south", 6n);
     await transfer("gift", 7n, give("beacon.master"));
     await expectStowed([]);
-    expect(await askCharacter("given", keeper)).toContain(
-      "You saw the visitor speaking to you give an object.",
-    );
+    expect(
+      await owner.sql(
+        "SELECT payload->>'kind',payload->>'witnesses' FROM clockgrove.events WHERE command_id='gift' AND event_type='visitor.mobility'",
+      ),
+    ).toBe('give|["beacon.master"]');
     await visit("gallery", 200, "north");
     const clock = (type: "PauseWorld" | "ResumeWorld") =>
       owner.submit({
@@ -231,10 +230,11 @@ it("visits the lighthouse through authenticated commands and looks after reconne
       status: 200,
       body: { spaceId: "beacon.tower", entities: [{ name: "Lamp" }] },
     });
-    const gone = await askCharacter("after-climb");
+    const gone = await askPilot("after-climb");
     expect(gone).toContain("You saw the visitor speaking to you leave.");
     expect(gone).not.toContain("The visitor speaking to you is here with you.");
     expect(gone).not.toContain("beacon.tower");
+    expect(gone).not.toContain("You saw the visitor speaking to you give an object.");
     const partial = await owner.submit(
       advanceCommand(owner.world, "chunk", 4_800_000n, null, { maxInputs: 1, maxEvents: 256 }),
     );

@@ -78,6 +78,15 @@ without consulting new policy. The latest non-crossing event for an object at a
 partition sequence determines its inventory holder. `currentVisitorInventory`
 lists only the authorized persona's directly held objects at that cut.
 
+## Visitor inventory
+
+With mobility enabled, a successful look includes `inventory`, the sorted IDs
+held directly by the authenticated persona on this timeline. Room listings omit
+held objects and container contents. Successful transfers return `value.inventory`
+and a mobility event whose public payload contains only `kind`. Witnesses and
+mobility policy versions remain in the journal. A policy refusal returns 409
+with `value.refusal.reason` naming the restricting policy and version.
+
 ## Preview partitions
 
 After physical branch materialization, the journal uses the fork's captured visitor membership
