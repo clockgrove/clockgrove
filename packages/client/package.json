@@ -1,6 +1,6 @@
 {
   "name": "@clockgrove/client",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Connect to a Clockgrove world: the scene feed, commands, conversations and the owner APIs, with their protocol types and decoders.",
   "keywords": [
     "clockgrove",
