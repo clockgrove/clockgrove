@@ -37,6 +37,7 @@ import type {
 } from "@clockgrove/kernel";
 import {
   canonicalBytes,
+  cognitionTime,
   createDeterministicIdSource,
   decideVisitorUse,
   executeWorldKernel,
@@ -1273,24 +1274,32 @@ function runKernel(
         result.spaceId,
       );
       if (!perception) return append;
-      return {
-        ...append,
-        perceptions: {
-          ...perception,
-          perceptions: perceiveVisitorUse(
-            next,
-            {
-              eventId: append.events[0]!.eventId,
+      try {
+        return {
+          ...append,
+          perceptions: {
+            ...perception,
+            perceptions: perceiveVisitorUse(
+              next,
+              {
+                eventId: append.events[0]!.eventId,
+                commandId: command.commandId,
+                targetId: payload.targetId,
+                spaceId: payload.spaceId,
+              },
+              perception.policy,
+              { seekingFood: perception.relationships?.relationships === true },
+            ),
+            end: {
               commandId: command.commandId,
-              targetId: payload.targetId,
-              spaceId: payload.spaceId,
+              simulationTime: cognitionTime(next.simulationTime),
             },
-            perception.policy,
-            { seekingFood: perception.relationships?.relationships === true },
-          ),
-          end: { commandId: command.commandId, simulationTime: Number(next.simulationTime) },
-        },
-      };
+          },
+        };
+      } catch {
+        // Leave drafts absent for recovery, as for kernel commands.
+        return { ...append, perceptions: perception };
+      }
     }
     const movement = action
       ? movePossessions(
@@ -1516,7 +1525,7 @@ function commandPerceptions(
       ...declared,
       perceptions: folded.perceptions,
       end: {
-        simulationTime: Number(after.simulationTime),
+        simulationTime: cognitionTime(after.simulationTime),
         commandId,
         ownerDeaths: folded.ownerDeaths,
       },

@@ -1,8 +1,9 @@
-import type { ObjectId, SpaceId } from "@clockgrove/contracts";
+import type { ObjectId, SimTimeMs, SpaceId } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import {
   foldWorldPerceptions,
   type PerceptionSourceEvent,
+  perceiveVisitorUse,
   perceptionPolicyOf,
   resolveAnchoredPerception,
   resolveVisitorSpeechAudience,
@@ -76,6 +77,26 @@ it("shares a dropped object's local sight and one-exit reduced sound with charac
     },
   ])!;
   const folded = foldWorldPerceptions(state, [source], policy);
+  const simulationTime = 9_007_199_254_740_993n as SimTimeMs;
+  const heard = perceiveVisitorUse(
+    { ...folded.state, simulationTime },
+    { eventId: "strike", commandId: "use", targetId: "coin", spaceId: "zone" },
+    policy,
+  );
+  expect(
+    heard.filter(({ draft }) => draft.actorId === "witness").map(({ draft }) => draft),
+  ).toMatchObject([
+    {
+      type: "PerceptionRecorded",
+      simulationTime,
+      payload: { perceived: { simulationTime: Number.MAX_SAFE_INTEGER } },
+    },
+    {
+      type: "EpisodeRecorded",
+      simulationTime,
+      payload: { simulationTime: Number.MAX_SAFE_INTEGER },
+    },
+  ]);
   const read = (
     spaceId: string,
     ceiling: "full" | "reduced" | "none" = "full",

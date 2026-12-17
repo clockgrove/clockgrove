@@ -27,6 +27,7 @@ import {
   reviseBelief,
 } from "./beliefs.js";
 import {
+  cognitionTime,
   type PerceptionSourceEvent,
   perceiveWorldEvent,
   type RecordedPerception,
@@ -180,7 +181,7 @@ function perceive(
     state = replayWorldEvents(state, [source.kernelEvent]);
     if (source.kernelEvent.type === "lifecycle.died")
       ownerDeaths.set(source.kernelEvent.payload.objectId, {
-        simulationTime: Number(source.kernelEvent.simulationTime),
+        simulationTime: cognitionTime(source.kernelEvent.simulationTime),
         sourceEventId: source.eventId,
         sourceRevision: Number(state.revision),
         commandId: source.commandId,

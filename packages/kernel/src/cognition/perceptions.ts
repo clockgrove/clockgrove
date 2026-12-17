@@ -371,6 +371,11 @@ export function perceptionIdOf(sourceEventId: string, observerId: string): strin
   return `perception:${sha256Hex(canonicalBytes([sourceEventId, observerId]))}`;
 }
 
+/** Numeric cognition fields stop at the safe integer boundary. Draft envelopes retain exact time. */
+export function cognitionTime(time: bigint): number {
+  return time > Number.MAX_SAFE_INTEGER ? Number.MAX_SAFE_INTEGER : Number(time);
+}
+
 function perceptionDraft(input: {
   readonly source: {
     readonly eventId: string;
@@ -397,7 +402,7 @@ function perceptionDraft(input: {
     reason.detailLevel === "none"
       ? undefined
       : {
-          simulationTime: Number(source.simulationTime),
+          simulationTime: cognitionTime(source.simulationTime),
           spaceId: perceived.spaceId,
           regionIds: perceived.regionIds,
           ...(reason.detailLevel === "full" && perceived.actorId !== null

@@ -11,6 +11,7 @@ import {
   type BeliefPolicy,
   beliefIdOf,
   cognitionHash,
+  cognitionTime,
   episodeEvidence,
   learningOn,
   type PerceivedCognition,
@@ -349,7 +350,7 @@ function relationshipInputs(
         "trust",
       );
       touched.set(relationshipId, { actorId: draft.actorId, relationshipId });
-      from = Math.min(from, Number(draft.simulationTime));
+      from = Math.min(from, cognitionTime(draft.simulationTime));
     }
     if (draft.type !== "PerceptionRecorded" || seekingFood === undefined) continue;
     const evidence = relationshipEvidence(decodePerceptionRecorded(draft.payload), seekingFood);
@@ -480,7 +481,7 @@ export async function rebuildActorCognition(
       scope: foldScope,
       history: relationshipHistory,
       ownerDeaths: inheritedDeaths,
-      decayUntil: Number(state.simulationTime),
+      decayUntil: cognitionTime(state.simulationTime),
       decayCommandId: inheritedDeaths.values().next().value!.commandId,
     });
     relationshipHistory.push(...relationshipDraftHistory(frozen, scope.timelineId));
@@ -519,12 +520,12 @@ export async function rebuildActorCognition(
       ).touched.filter((key) => key.actorId !== actorId && !readBeliefs.has(key.beliefId));
       const edges =
         relating === undefined
-          ? { touched: [], from: Number(state.simulationTime) }
+          ? { touched: [], from: cognitionTime(state.simulationTime) }
           : relationshipInputs(
               scope,
               perceived.perceptions,
               relating,
-              Number(state.simulationTime),
+              cognitionTime(state.simulationTime),
             );
       const neededEdges = edges.touched.filter(
         (key) => key.actorId !== actorId && !readRelationships.has(key.relationshipId),
@@ -545,7 +546,7 @@ export async function rebuildActorCognition(
             scope: foldScope,
             history: relationshipHistory,
             ownerDeaths: perceived.ownerDeaths,
-            decayUntil: Number(state.simulationTime),
+            decayUntil: cognitionTime(state.simulationTime),
             decayCommandId: last.commandId,
           });
     relationshipHistory.push(...relationshipDraftHistory(related, scope.timelineId));
@@ -822,7 +823,7 @@ export async function recordWorldPerceptions(
         (baseline !== undefined && target < baseline.coveredPartitionSequence))
       ? undefined
       : {
-          simulationTime: Number(perceived.state.simulationTime),
+          simulationTime: cognitionTime(perceived.state.simulationTime),
           commandId: last?.commandId ?? inheritedDeath!.commandId,
           ownerDeaths,
         },
