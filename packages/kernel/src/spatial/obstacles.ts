@@ -38,15 +38,23 @@ export function obstaclesFor(state: WorldState, mover: WorldEntity, at: bigint):
 /** Separate the obstacle from both the continuous segment and its floored positions. */
 export function clearSegment(from: Point, to: Point, obstacles: readonly Obstacle[]): boolean {
   return obstacles.every(({ center, radius }) => {
+    let boxDistanceSquared = 0n;
     let lengthSquared = 0n;
     let projection = 0n;
 
     for (const [axis, value] of from.entries()) {
       const delta = to[axis]! - value;
       const offset = center[axis]! - value;
+      // Integral endpoints bound each coordinate even after flooring.
+      const endOffset = center[axis]! - to[axis]!;
+      if (offset * endOffset > 0n) {
+        const nearest = offset * offset < endOffset * endOffset ? offset : endOffset;
+        boxDistanceSquared += nearest * nearest;
+      }
       lengthSquared += delta * delta;
       projection += delta * offset;
     }
+    if (boxDistanceSquared > radius * radius) return true;
     // Scale the closest point's outward normal by the projection denominator.
     const scale = lengthSquared || 1n;
     const t = projection < 0n ? 0n : projection > scale ? scale : projection;

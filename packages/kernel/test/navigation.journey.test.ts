@@ -156,3 +156,21 @@ it("samples a moving blocker at the replan time", async () => {
     error: { path: "payload.destination", check: "movement.route@1" },
   });
 });
+
+it("reaches a goal just outside a disk on a monotone final leg", async () => {
+  const base = await spatialFixture([
+    mover("mover", [-1000n, -1000n]),
+    mover("rock", [0n, 0n], { blockingRadius: fixedPoint(500n) }),
+  ]);
+  const outcome = executeWorldKernel(
+    movementInput(base, "movement.start", startPayload("mover", toPose(354n, 354n))),
+    { mode: "test" },
+  );
+  if (!outcome.ok) throw new Error(JSON.stringify(outcome.error));
+  expect(movementOf(outcome.result.state, "mover")?.segment.waypoints).toEqual([
+    [-1000n, -1000n],
+    [-501n, 501n],
+    [501n, 501n],
+    [354n, 354n],
+  ]);
+});
