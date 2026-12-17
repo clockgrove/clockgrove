@@ -22,7 +22,10 @@ export async function buildVisitorWorldSource(perceptions = false): Promise<Fixt
     id: "beacon.visitors",
     ...(await write("policies/visitors.json", perceptions ? {
       ...policy,
-      eventPhrasing: [{ type: "containment.removed", text: "{target} drops {actor}. {actorDescription}" }],
+      eventPhrasing: [
+        { type: "containment.removed", text: "{target} drops {actor}. {actorDescription}" },
+        { type: "containment.transferred", text: "A".repeat(4096) },
+      ],
     } : policy)),
   });
   if (perceptions) manifest.policies.push({

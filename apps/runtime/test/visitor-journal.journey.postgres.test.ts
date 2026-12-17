@@ -18,6 +18,7 @@ import {
   PostgreSqlWorldCommandJournal,
   PostgreSqlWorldProvisioningStore,
   replayVisitorAnchor,
+  scenePossessions,
 } from "@clockgrove/persistence";
 import { createSimulatorPackPorts } from "@clockgrove/simulator";
 import { decodeResource, parseVisitorPolicy, validateWorldPack } from "@clockgrove/world-pack-sdk";
@@ -28,6 +29,7 @@ import { buildVisitorWorldSource } from "../../../packages/simulator/test/fixtur
 import { applyMigrations, withDisposableDatabase } from "../../../scripts/database/lib.mjs";
 import { type RulePassState, recordCommittedRuleFirings } from "../src/rule-firings.js";
 import { sceneHistory } from "../src/scene-perception-history.js";
+import { describeRoom } from "../src/scene-perceptions.js";
 import {
   advanceCommand,
   commandRequest,
@@ -135,7 +137,7 @@ async function visitorFixture(fixture: DatabaseFixture) {
       ),
     );
   };
-  return { sql, submit, authorization, target, route, identity, provisioned };
+  return { sql, submit, authorization, target, route, identity, provisioned, policy };
 }
 
 it("records only authorized visitor transitions and resumes the replayed lighthouse anchor", async () => {
@@ -239,7 +241,8 @@ it("records only authorized visitor transitions and resumes the replayed lightho
 
 it("journals pickup, carrying and drop under the installed policies and replays the physical cut", async () => {
   await withDisposableDatabase(async (fixture: DatabaseFixture) => {
-    const { sql, submit, authorization, target, route, identity } = await visitorFixture(fixture);
+    const { sql, submit, authorization, target, route, identity, policy } =
+      await visitorFixture(fixture);
     await submit("join");
     const pickup = (objectId: string) => ({ kind: "pickup", objectId });
     expect((await submit("desk", pickup("beacon.desk"), 0n)).value).toMatchObject({
@@ -363,7 +366,8 @@ it("journals pickup, carrying and drop under the installed policies and replays 
         climb.events[0]!.partitionSequence,
         { describe: false, cues: [] },
       );
-      expect((await history.next()).value).toMatchObject({
+      const entry = (await history.next()).value;
+      expect(entry).toMatchObject({
         event: { commandId: "climb" },
         state: {
           revision: revision + 1n,
@@ -372,6 +376,14 @@ it("journals pickup, carrying and drop under the installed policies and replays 
           ]),
         },
       });
+      if (!entry) throw new Error("missing climb");
+      const room = describeRoom(
+        entry.state,
+        decodeOpaqueId("beacon.gallery", "SpaceId"),
+        policy,
+        await scenePossessions(client, authorization, scope, entry.event.partitionSequence),
+      );
+      expect(room?.entities.map((entity) => entity.id)).toEqual(["beacon.pilot"]);
       expect(
         await currentVisitorInventory(
           client,

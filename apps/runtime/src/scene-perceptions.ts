@@ -69,7 +69,7 @@ function sceneLabels(state: WorldState, spaceId: SpaceId): VisitorMap {
   };
 }
 
-function describeRoom(
+export function describeRoom(
   state: WorldState,
   spaceId: SpaceId,
   policy: VisitorPolicy | undefined,
