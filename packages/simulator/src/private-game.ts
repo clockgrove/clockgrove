@@ -14,8 +14,12 @@ import {
   type ObjectUse,
   replayVisitorSense,
   resolveVisitorTarget,
+  type SoundHearing,
+  standingSoundChanges,
   type VisitorMap,
+  type VisitorSenseFact,
   type VisitorSenses,
+  visitorDark,
   visitorInventory,
   visitorItem,
 } from "@clockgrove/kernel";
@@ -37,9 +41,13 @@ export type GameAction =
       readonly use: ObjectUse;
     };
 
+type HearingFact = Pick<SoundHearing, "kind" | "soundId">;
+
 export type GameFact =
   | SenseAction
   | { readonly kind: "put"; readonly objectId: string; readonly containerId: string }
+  | HearingFact
+  | { readonly kind: "sensed"; readonly sense: SenseAction["kind"] }
   | { readonly kind: "moved"; readonly spaceId: string }
   | { readonly kind: "pickup" | "drop"; readonly objectId: string }
   | { readonly kind: "use"; readonly use: ObjectUse; readonly targetId: string };
@@ -67,14 +75,29 @@ export interface GameIssuer {
 
 export type GameEvent =
   | ({ readonly kind: "started" } & Guest)
-  | { readonly kind: "action"; readonly action: GameAction; readonly event: GameFact }
+  | {
+      readonly kind: "action";
+      readonly action: GameAction;
+      readonly event: GameFact;
+      readonly facts?: readonly VisitorSenseFact[];
+    }
+  | { readonly kind: "hearing"; readonly cause: number; readonly hearing: SoundHearing }
   | { readonly kind: "point"; readonly id: string; readonly cause: number }
   | { readonly kind: "undo"; readonly action: number | null }
   | { readonly kind: "start-over" };
 
+interface SoundExplanation {
+  readonly kind: SoundHearing["kind"];
+  readonly text: string;
+  readonly cause: number;
+  readonly act: GameAction["kind"];
+  readonly position: number;
+}
+
 interface Turn extends MobilityState {
   readonly senses: VisitorSenses;
   readonly found: readonly { readonly id: ObjectId; readonly name: string }[];
+  readonly changes: readonly SoundExplanation[];
   readonly spaceId: SpaceId;
   readonly earned: readonly {
     readonly id: string;
@@ -96,9 +119,11 @@ export interface GameAnswer extends Guest {
   readonly look: ReturnType<typeof lookAsVisitor>;
   readonly inventory: readonly ObjectId[];
   readonly refusal?: Refusal;
+  readonly changes?: readonly SoundExplanation[];
 }
 
 interface GameSnapshot extends GameAnswer, MobilityState {
+  readonly senses: VisitorSenses;
   readonly spaceId: SpaceId;
   readonly earned: Turn["earned"];
   readonly journal: GameEvent[];
@@ -124,6 +149,11 @@ function matches(pattern: GameFact, event: GameFact) {
       return (
         event.kind === "use" && pattern.targetId === event.targetId && pattern.use === event.use
       );
+    case "sensed":
+      return event.kind === "sensed" && pattern.sense === event.sense;
+    case "sound-stopped":
+    case "sound-returned":
+      return event.kind === pattern.kind && pattern.soundId === event.soundId;
     default:
       return pattern.kind === event.kind && pattern.objectId === event.objectId;
   }
@@ -135,6 +165,8 @@ export function createPrivateGameWorld(
   trustedIssuer: GameIssuer,
 ) {
   const { policy, state, points = [], win } = clonePlain(definition);
+  const protectedItems = policy.entities.some((item) => item.discoverBy || item.group);
+  const hasSounds = !!policy.standingSounds?.length;
   const ids = new Set(points.map((point) => point.id));
   if (
     ids.size !== points.length ||
@@ -153,6 +185,7 @@ export function createPrivateGameWorld(
     earned: [],
     outcome: "playing",
     action: 0,
+    changes: [],
   };
 
   function session({ gameId, guestId }: Guest) {
@@ -162,22 +195,46 @@ export function createPrivateGameWorld(
     // Kernel transitions replace state, so prior turns can share unchanged entities.
     const turns = [origin];
     const current = () => turns[turns.length - 1]!;
-    function read(refusal?: Refusal): GameAnswer {
+    function publicId(id: string) {
+      const { spaceId, state, senses } = current();
+      const item = policy.entities.find((item) => item.id === id);
+      if (!item?.discoverBy && !item?.group) return decodeOpaqueId(id, "ObjectId");
+      // Only a discovered individual can have been held or scored.
+      return visitorItem(
+        policy,
+        { personaId, senses },
+        item,
+        !visitorDark(policy, spaceId, state, senses),
+      )!.id;
+    }
+    function why() {
+      return clonePlain(
+        current().earned.map((point) => {
+          const { event } = point;
+          if (event.kind === "put") return point;
+          if ("objectId" in event)
+            return { ...point, event: { ...event, objectId: publicId(event.objectId) } };
+          if ("targetId" in event)
+            return { ...point, event: { ...event, targetId: publicId(event.targetId) } };
+          return point;
+        }),
+      );
+    }
+    function read(refusal?: Refusal, changes?: Turn["changes"]): GameAnswer {
       const { spaceId, state, possessions, outcome, earned, senses, found } = current();
-      const observer = { personaId, senses };
       return clonePlain({
         gameId,
         guestId,
         turn: turns.length - 1,
         score: earned.length,
         outcome,
-        look: lookAsVisitor(policy, spaceId, state, possessions, observer),
+        look: lookAsVisitor(policy, spaceId, state, possessions, { personaId, senses }),
+        inventory: [...new Set(visitorInventory(possessions, personaId).map(publicId))],
         found,
-        sounds: audibleStandingSounds(policy, spaceId, new Set(burningSpaces(state, senses))),
-        inventory: visitorInventory(possessions, personaId).map((id) => {
-          const item = policy.entities.find((entity) => entity.id === id);
-          return visitorItem(policy, observer, item!, false)!.id;
-        }),
+        sounds: hasSounds
+          ? audibleStandingSounds(policy, spaceId, new Set(burningSpaces(state, senses)))
+          : [],
+        ...(changes?.length ? { changes } : {}),
         ...(refusal ? { refusal: { code: refusal.code, reason: refusal.reason } } : {}),
       });
     }
@@ -196,10 +253,16 @@ export function createPrivateGameWorld(
         roles: ["visitor"],
         presentPersonas: [],
       };
-      const resolve = (target: string) => resolveVisitorTarget(policy, before, visitor, target);
-      let { spaceId, state, possessions, senses } = before;
-      let found: Turn["found"] = [];
+      let { spaceId, state, possessions } = before;
+      const resolve = (objectId: ObjectId) =>
+        protectedItems
+          ? resolveVisitorTarget(policy, before, visitor, objectId)
+          : { ok: true as const, objectId };
       let event: GameFact;
+      let senses = before.senses;
+      let scoringFact: GameFact | undefined;
+      let facts: readonly VisitorSenseFact[] = [];
+      let found: Turn["found"] = [];
       switch (kind) {
         case "move": {
           action = { kind, exit: input.exit };
@@ -230,9 +293,11 @@ export function createPrivateGameWorld(
             kind === "light" || kind === "extinguish" ? { kind, target: input.target } : { kind };
           const result = decideVisitorSense(policy, before, visitor, action);
           if (!result.ok) return read(result);
+          facts = result.facts;
           for (const fact of result.facts) senses = replayVisitorSense(senses, fact);
           found = result.found;
           event = action;
+          scoringFact = { kind: "sensed", sense: kind };
           break;
         }
         case "put":
@@ -258,12 +323,15 @@ export function createPrivateGameWorld(
           if (!result.ok) return read(result);
           ({ state, possessions } = result);
           event = action;
+          if (kind !== "put" && object.objectId !== input.objectId)
+            scoringFact = { kind, objectId: object.objectId };
           break;
         }
         case "use": {
           const tool = resolve(input.toolId);
-          if (!tool.ok) return read(tool);
           const target = resolve(input.targetId);
+          if (!target.ok && target.code === "group") return read(target);
+          if (!tool.ok) return read(tool);
           if (!target.ok) return read(target);
           action = { kind, toolId: input.toolId, targetId: input.targetId, use: input.use };
           const result = decideVisitorUse(policy, before, visitor, {
@@ -274,35 +342,62 @@ export function createPrivateGameWorld(
           if (!result.ok) return read(result);
           state = result.state;
           event = { kind: "use", targetId: action.targetId, use: action.use };
+          if (target.objectId !== action.targetId)
+            scoringFact = { ...event, targetId: target.objectId };
           break;
         }
         default:
           throw new Error("Unknown game action");
       }
-      const cause = journal.push({ kind: "action", action, event });
+      const cause = journal.push({
+        kind: "action",
+        action,
+        event,
+        ...(facts.length ? { facts } : {}),
+      });
+      const causes: { cause: number; event: GameFact }[] = [{ cause, event }];
+      // Rules may match the public action, a resolved object ID or the sense alone.
+      if (scoringFact) causes.push({ cause, event: scoringFact });
+      const changes: SoundExplanation[] = [];
+      if (hasSounds) {
+        const hearings = standingSoundChanges(
+          policy,
+          decodeOpaqueId(String(cause), "CommandId"),
+          new Map([[personaId, spaceId]]),
+          new Set(burningSpaces(before.state, before.senses)),
+          new Set(burningSpaces(state, senses)),
+        );
+        for (const hearing of hearings) {
+          const position = journal.push({ kind: "hearing", cause, hearing });
+          changes.push({ kind: hearing.kind, text: hearing.text, cause, act: kind, position });
+          causes.push({ cause: position, event: { kind: hearing.kind, soundId: hearing.soundId } });
+        }
+      }
       const earned = [...before.earned];
       for (const { id, when } of points) {
-        if (matches(when, event) && !earned.some((point) => point.id === id)) {
-          journal.push({ kind: "point", id, cause });
-          earned.push({ id, cause, event });
+        const match = causes.find(({ event }) => matches(when, event));
+        if (match && !earned.some((point) => point.id === id)) {
+          journal.push({ kind: "point", id, cause: match.cause });
+          earned.push({ id, ...match });
         }
       }
       const won =
         win &&
         ("points" in win
           ? win.points.every((id) => earned.some((point) => point.id === id))
-          : matches(win, event));
+          : causes.some(({ event }) => matches(win, event)));
       turns.push({
         action: cause,
         senses,
         found,
+        changes,
         state,
         possessions,
         spaceId,
         earned,
         outcome: won ? "won" : "playing",
       });
-      return read();
+      return read(undefined, changes);
     }
     function undo() {
       const removed = turns.length > 1 ? turns.pop() : undefined;
@@ -315,15 +410,16 @@ export function createPrivateGameWorld(
       return read();
     }
     function snapshot(): GameSnapshot {
-      const { state, possessions, spaceId, earned } = current();
-      return clonePlain({ ...read(), state, possessions, spaceId, earned, journal });
+      const { state, possessions, spaceId, earned, senses } = current();
+      return clonePlain({ ...read(), state, possessions, spaceId, earned, senses, journal });
     }
     return {
       read: () => read(),
       act,
       undo,
       startOver,
-      why: () => clonePlain(current().earned),
+      why,
+      whySounds: () => clonePlain(turns.flatMap((turn) => turn.changes)),
       snapshot,
     };
   }

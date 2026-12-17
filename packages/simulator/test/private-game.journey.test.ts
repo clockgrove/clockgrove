@@ -214,3 +214,120 @@ it("restores a discovered light, remembers crossed exits and undoes placement in
   expect(continued.startOver()).toEqual(initial);
   expect(continued.act({ kind: "pickup", objectId }).refusal?.code).toBe("unknown-target");
 });
+
+it("replays discoveries, remembered passages and a score caused by hearing the hum stop", async () => {
+  const { issuer, definition } = await lighthouse();
+  const policy = definition.policy;
+  const stopped = { kind: "sound-stopped", soundId: "hum" } as const;
+  const world = createPrivateGameWorld(
+    {
+      state: definition.state,
+      policy: {
+        ...policy,
+        spaces: policy.spaces.map((room) => ({
+          ...room,
+          dark: true,
+          ...(room.id === "beacon.hall" ? { lights: ["beacon.gallery"] } : {}),
+          exits: room.exits.map((exit) => ({ ...exit, lit: exit.name === "up" })),
+        })),
+        entities: policy.entities.map((item) => ({
+          ...item,
+          ...(item.id === hammer ? { light: true } : {}),
+          ...(item.id === "beacon.axe-01" ? { discoverBy: "listen" as const } : {}),
+          ...(["beacon.desk", "beacon.chair"].includes(item.id) ? { group: "shapes" } : {}),
+        })),
+        standingSounds: [
+          {
+            id: "hum",
+            spaceId: "beacon.tower",
+            radius: 2,
+            silentWhenBurningIn: ["beacon.hall", "beacon.gallery"],
+            description: "A low hum.",
+            stopped: "Silence.",
+            returned: "The hum returns.",
+          },
+        ],
+      },
+      points: [
+        { id: "quiet", when: stopped },
+        { id: "found", when: { kind: "pickup", objectId: "beacon.axe-01" } },
+      ],
+    },
+    issuer,
+  );
+  const game = world.start(issuer);
+  const initial = game.read();
+  expect(initial).toMatchObject({
+    sounds: ["A low hum."],
+    look: { description: "It is too dark to see.", entities: [], exits: [] },
+  });
+  expect(game.act(north).refusal).toEqual({
+    code: "too-dark",
+    reason: "It is too dark to find that way.",
+  });
+  const takeAxe = { kind: "pickup", objectId: decodeOpaqueId("Axe", "ObjectId") } as const;
+  expect(game.act(takeAxe).refusal).toEqual({
+    code: "unknown-target",
+    reason: "Try listening or feeling around here.",
+  });
+  game.act(pickup);
+  const light = { kind: "light", target: hammer } as const;
+  const extinguish = { kind: "extinguish", target: hammer } as const;
+  const silence = { kind: "sound-stopped", text: "Silence.", cause: 3, act: "light", position: 4 };
+  const lit = game.act(light);
+  expect(lit).toMatchObject({
+    look: { name: "Lighthouse hall" },
+    changes: [silence],
+    sounds: [],
+    score: 1,
+  });
+  expect(JSON.stringify(lit)).not.toMatch(/axe|chair|desk/i);
+  expect(game.snapshot().journal.slice(3)).toEqual([
+    {
+      kind: "hearing",
+      cause: 3,
+      hearing: {
+        ...stopped,
+        personaId: "guest-1",
+        spaceId: "beacon.hall",
+        commandId: "3",
+        text: "Silence.",
+      },
+    },
+    { kind: "point", id: "quiet", cause: 4 },
+  ]);
+  expect(game.why()).toEqual([{ id: "quiet", cause: 4, event: stopped }]);
+  expect(game.act({ kind: "pickup", objectId: decodeOpaqueId("Chair", "ObjectId") })).toMatchObject(
+    {
+      turn: 2,
+      refusal: { code: "group", reason: "You cannot tell the shapes apart in the light." },
+    },
+  );
+  const returns = {
+    kind: "sound-returned",
+    text: "The hum returns.",
+    cause: 6,
+    act: "extinguish",
+    position: 7,
+  };
+  expect(game.act(extinguish).changes).toEqual([returns]);
+  expect(game.whySounds()).toEqual([silence, returns]);
+  expect(game.act({ kind: "listen" }).found).toEqual([{ id: "visitor-object-9", name: "Axe" }]);
+  expect(game.act(takeAxe).inventory).toContain("visitor-object-9");
+  expect(game.why()[1]?.event).toEqual({ kind: "pickup", objectId: "visitor-object-9" });
+  game.act({ kind: "drop", objectId: hammer });
+  expect(game.act(pickup).inventory).toContain(hammer);
+  game.act({ kind: "drop", objectId: hammer });
+  expect(game.act(light).look).toMatchObject({ name: "Lighthouse hall" });
+  expect(game.act(north).look).toMatchObject({ name: "Chart gallery" });
+  expect(game.act(up).look).toMatchObject({ name: "Darkness" });
+  expect(game.act({ kind: "move", exit: "down" }).look).toMatchObject({ name: "Chart gallery" });
+  const live = game.snapshot();
+  expect(world.replay(live.journal)).toStrictEqual(live);
+  game.undo();
+  expect(world.replay(game.snapshot().journal)).toStrictEqual(game.snapshot());
+  expect(game.startOver()).toStrictEqual(initial);
+  expect(game.whySounds()).toEqual([]);
+  expect(game.act(takeAxe).refusal?.code).toBe("unknown-target");
+  expect(world.replay(game.snapshot().journal)).toStrictEqual(game.snapshot());
+});

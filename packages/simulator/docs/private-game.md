@@ -71,6 +71,68 @@ In the example, the journal starts with the guest at position 1. The two moves a
 2 and 4 cause point entries at 3 and 5. After undo at 6, `why()` returns just the charts
 point with `cause: 2` and `event: { kind: "moved", spaceId: "beacon.gallery" }`.
 
+## Check winnability
+
+Run `clockgrove pack winnability --pack <dir>` on a source pack with a
+[visitor policy](../../world-pack-sdk/docs/visitors.md). Place `game.json` beside
+`manifest.json` with the private game rules. Supply `win` as an event or
+a list of required point IDs under `points`. The top-level `points` array is optional for an
+event win. For example, to require both lighthouse visits, use this file.
+
+```json
+{
+  "points": [
+    { "id": "charts", "when": { "kind": "moved", "spaceId": "beacon.gallery" } },
+    { "id": "light", "when": { "kind": "moved", "spaceId": "beacon.tower" } }
+  ],
+  "win": { "points": ["charts", "light"] }
+}
+```
+
+The check seeds the pack and explores accepted moves, pickups, drops and uses from visitor
+entry without calling a model. A win ends play. Every declared point must be attainable on
+some play before or at victory, including optional points. Every reachable position must
+allow a win within the [turn limit](#turns-and-history) on every arrival. A detour or
+repeated cycle can leave too few turns to win even when the space, world state, possessions,
+earned points and outcome are unchanged. Undo and restart are outside the check.
+
+On success (exit 0), pass each action in `result.walkthrough` to `act` in order. If the
+only available actions are to go north to the gallery and then up to the tower, the
+command returns this shortest solution.
+
+```json
+{ "walkthrough": [{ "kind": "move", "exit": "north" }, { "kind": "move", "exit": "up" }] }
+```
+
+A failed proof exits 1. Use `refusal.code` to interpret the evidence.
+
+- `UNREACHABLE_GOAL` identifies the entry in `result.spaceId`, with `step: "start"` and
+  `route: []`. Each missing goal in `goals` gives its `id` and `when` event. A direct
+  winning event has ID `win`. If required points are individually reachable but cannot be
+  combined, the list contains the whole required set.
+- `TRAPPED` gives the `spaceId` of a position where victory has become impossible, the
+  `step` that led there and the `route` of actions from entry. The `goals` array is empty.
+- `INVALID_GAME` indicates invalid game rules.
+- `MISSING_VISITOR_POLICY` indicates that the pack has no visitor policy.
+
+## Play by sound and touch
+
+Use the pack's [visitor senses](../../kernel/docs/visitor-senses.md) with the same game session.
+Send `{ kind: "listen" }` or `{ kind: "touch" }` to discover local objects. The answer's
+`found` list gives each new name and public handle. Use those handles in inventory actions.
+To light a carried or loose lamp, send `{ kind: "light", target: "Lamp" }`. Use
+`extinguish` with the same target to put it out. Successful sense actions take a turn.
+Keep canonical object ids in host rules and snapshots private.
+
+With standing sounds, `sounds` lists the descriptions audible now. A turn that stops
+or restores a sound includes `changes`. Call `whySounds()` for all active changes.
+Each identifies the causing act by kind and journal position (`cause`) and the guest's
+hearing by its own `position`. A point with
+`when: { kind: "sound-stopped", soundId: "hum" }` cites that hearing in `why()`.
+Use `sound-returned` for its return. A point can also match a sense action such as
+`{ kind: "sensed", sense: "listen" }`. Undo restores the previous turn's light,
+discoveries, passage memory and explanations.
+
 ## Private actions and senses
 
 Use the public object handles from `look.entities`, `found` or `inventory`. The game
