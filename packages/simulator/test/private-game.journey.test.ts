@@ -1,0 +1,158 @@
+import { decodeOpaqueId } from "@clockgrove/contracts";
+import {
+  buildWorldPack,
+  decodeResource,
+  parseVisitorPolicy,
+  validateWorldPack,
+} from "@clockgrove/world-pack-sdk";
+import { expect, it } from "vitest";
+import { createPrivateGameWorld, createSimulatorPackPorts, seedGenesis } from "../src/index.js";
+import { sha256Hex } from "./fixtures/lamp-hall.js";
+import { buildVisitorWorldSource } from "./fixtures/visitor-world.js";
+
+async function lighthouse() {
+  const source = await buildVisitorWorldSource();
+  const ports = { sha256: sha256Hex };
+  const packPorts = createSimulatorPackPorts(ports);
+  const built = await buildWorldPack(source, packPorts);
+  if (!built.ok) throw new Error(JSON.stringify(built.error));
+  const seeded = await seedGenesis({ artifact: built.value.artifact, source }, ports);
+  if (!seeded.ok) throw new Error(JSON.stringify(seeded.error));
+  const path = "policies/visitors.json";
+  const policy = parseVisitorPolicy(decodeResource(source.resources[path]!, path));
+  const validated = await validateWorldPack(source, packPorts);
+  if (!validated.ok) throw new Error(JSON.stringify(validated.error));
+  let serial = 0;
+  const issuer = { issue: () => ({ gameId: `game-${++serial}`, guestId: `guest-${serial}` }) };
+  const definition = {
+    state: seeded.value.bundle.state,
+    policy: { ...policy, spaceDefinitions: validated.value.spaces },
+    points: [
+      { id: "charts", when: { kind: "moved", spaceId: "beacon.gallery" } },
+      { id: "lens", when: { kind: "moved", spaceId: "beacon.tower" } },
+    ],
+    win: { points: ["charts", "lens"] },
+  } as const;
+  return { issuer, world: createPrivateGameWorld(definition, issuer), definition };
+}
+
+const north = { kind: "move", exit: "north" } as const;
+const up = { kind: "move", exit: "up" } as const;
+const hammer = decodeOpaqueId("beacon.hammer", "ObjectId");
+const pickup = { kind: "pickup", objectId: hammer } as const;
+
+it("isolates two trusted guests carrying the same hammer through independent wins", async () => {
+  const { issuer, world } = await lighthouse();
+  expect(() => world.start({ ...issuer })).toThrow("Untrusted game issuer");
+  const first = world.start(issuer);
+  const second = world.start(issuer);
+  expect(first.act(pickup)).toMatchObject({
+    gameId: "game-1",
+    guestId: "guest-1",
+    inventory: [hammer],
+  });
+  first.act(north);
+  expect(second.read()).toMatchObject({
+    gameId: "game-2",
+    guestId: "guest-2",
+    turn: 0,
+    score: 0,
+    inventory: [],
+    look: { spaceId: "beacon.hall" },
+  });
+  expect(second.act(pickup).inventory).toEqual([hammer]);
+  expect(first.act(up)).toMatchObject({
+    outcome: "won",
+    turn: 3,
+    score: 2,
+    look: { spaceId: "beacon.tower" },
+  });
+  expect(second.act(north)).toMatchObject({ outcome: "playing", turn: 2, score: 1 });
+  expect(second.act(up).outcome).toBe("won");
+  expect(first.snapshot().possessions).toEqual([
+    { objectId: hammer, holder: { kind: "persona", personaId: "guest-1" } },
+  ]);
+});
+
+it("counts only successful actions and explains each active point once by journal position", async () => {
+  const { issuer, world } = await lighthouse();
+  const game = world.start(issuer);
+  expect(game.act(up)).toMatchObject({ turn: 0, refusal: { code: "no-exit" } });
+  game.act(north);
+  game.act({ kind: "move", exit: "south" });
+  game.act(north);
+  expect(game.read()).toMatchObject({ turn: 3, score: 1 });
+  expect(game.why()).toEqual([
+    { id: "charts", cause: 2, event: { kind: "moved", spaceId: "beacon.gallery" } },
+  ]);
+  expect(game.act(up)).toMatchObject({ turn: 4, outcome: "won", score: 2 });
+  expect(game.why()).toEqual([
+    { id: "charts", cause: 2, event: { kind: "moved", spaceId: "beacon.gallery" } },
+    { id: "lens", cause: 6, event: { kind: "moved", spaceId: "beacon.tower" } },
+  ]);
+  expect(game.act({ kind: "move", exit: "down" })).toMatchObject({
+    refusal: { code: "won" },
+    turn: 4,
+  });
+  expect(game.snapshot().journal.filter((entry) => entry.kind === "point")).toEqual([
+    { kind: "point", id: "charts", cause: 2 },
+    { kind: "point", id: "lens", cause: 6 },
+  ]);
+});
+
+it("replays a winning crossing and its undo without erasing the award or moving the carried hammer", async () => {
+  const { issuer, world } = await lighthouse();
+  const game = world.start(issuer);
+  game.act(pickup);
+  game.act(north);
+  const winningMove = { ...up, toolId: undefined };
+  game.act(winningMove);
+  const won = game.snapshot();
+  expect(game.undo()).toMatchObject({
+    turn: 2,
+    score: 1,
+    outcome: "playing",
+    look: { spaceId: "beacon.gallery" },
+  });
+  const undone = game.snapshot();
+  expect(undone.state.entities.find((entity) => entity.objectId === hammer)?.spaceId).toBe(
+    "beacon.gallery",
+  );
+  expect(undone.journal).toEqual([...won.journal, { kind: "undo", action: 5 }]);
+  expect(world.replay(undone.journal)).toStrictEqual(undone);
+  expect(undone.journal[4]).toStrictEqual({
+    kind: "action",
+    action: { kind: "move", exit: "up" },
+    event: { kind: "moved", spaceId: "beacon.tower" },
+  });
+  expect(() => world.replay(undone.journal.filter((entry) => entry.kind !== "point"))).toThrow(
+    "Inconsistent game journal",
+  );
+  expect(game.act(up).outcome).toBe("won");
+  expect(game.why().at(-1)).toEqual({
+    id: "lens",
+    cause: 8,
+    event: { kind: "moved", spaceId: "beacon.tower" },
+  });
+});
+
+it("starts over after an event win and keeps previous turns outside the new undo history", async () => {
+  const { issuer, definition } = await lighthouse();
+  const world = createPrivateGameWorld(
+    { ...definition, win: { kind: "pickup", objectId: hammer } },
+    issuer,
+  );
+  const game = world.start(issuer);
+  const initial = game.read();
+  expect(game.act(pickup).outcome).toBe("won");
+  expect(game.startOver()).toEqual(initial);
+  expect(game.undo()).toEqual(initial);
+  const restarted = game.snapshot();
+  expect(restarted.journal.slice(-2)).toEqual([
+    { kind: "start-over" },
+    { kind: "undo", action: null },
+  ]);
+  expect(world.replay(restarted.journal)).toStrictEqual(restarted);
+  restarted.journal.length = 0;
+  expect(game.snapshot().journal).toHaveLength(4);
+});
