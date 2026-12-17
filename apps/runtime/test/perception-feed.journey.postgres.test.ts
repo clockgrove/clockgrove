@@ -154,6 +154,10 @@ it("delivers room speech and private whispers, carries only a drop sound next do
       await expect
         .poll(() => local.perceptions.map((p) => p.description))
         .toEqual(["containment.put: Hammer, Keeper."]);
+      await expect
+        .poll(() => samePersona.perceptions[0]?.description)
+        .toBe("containment.put: Hammer, Keeper.");
+      samePersona.socket.close();
       const adjacent = await open(nextDoor);
       expect(adjacent.room).toMatchObject(gallery);
       const say = { kind: "say", speakerPersonaId: "persona-runtime", text: "“West” <&>  east?" };
@@ -236,12 +240,7 @@ it("delivers room speech and private whispers, carries only a drop sound next do
           { ...spoken, speech: whisper, description: "A visitor whispers to you." },
           { description: `${drop} You hear a sound.` },
         ]);
-      await expect
-        .poll(() => samePersona.perceptions.at(-1)?.description)
-        .toBe(`${drop} You hear a sound.`);
-      expect(samePersona.perceptions.slice(1, -1)).toMatchObject(publicFrames);
       for (const [live, credential] of [
-        [samePersona, twin],
         [listener, guest],
         [local, undefined],
       ] as const) {
@@ -251,6 +250,10 @@ it("delivers room speech and private whispers, carries only a drop sound next do
         expect(replay.perceptions.slice(0, -1)).toEqual(live.perceptions.slice(1, -1));
         replay.socket.close();
       }
+      const twinReplay = await open(twin, samePersona.perceptions[0]!.cursor);
+      await expect.poll(() => twinReplay.perceptions.at(-1)?.description).toBe(drop);
+      expect(twinReplay.perceptions.slice(0, -1)).toMatchObject(publicFrames);
+      twinReplay.socket.close();
       await submit("take-again", "containment.put", contents);
       await submit("drop-again", "containment.remove", contents);
       const resumed = await open(undefined, local.perceptions[3]!.cursor);
