@@ -52,16 +52,22 @@ matches. No model or external call is needed. Pass `null` to stop collecting
 new entries. Flagging itself never sanctions a visitor.
 
 Human reviewers poll `queue(authorization, worldId, afterId)` with the world's
-owner role or `runtime:moderation-review` grant and both `conversation` and
-`operator_evidence` clearance. This includes flagged and unflagged text, the
-speaker and target principal IDs, and up to three preceding public lines in
-the room. A whisper targets its bound recipient. Public speech targets the other
-visitors anchored in the room. Each visitor polls `notices(authorization,
-worldId, afterId)` for flags aimed at them and actions addressed to them.
+owner role or `runtime:moderation-review` grant. The reviewing membership and
+transaction must both allow `public_scene`, `conversation` and `operator_evidence`.
+Each entry includes the text, flag status, speaker and target principal IDs and
+up to three preceding public lines in the room. Branch context includes parent
+speech through the partition's fork cut.
+
+A whisper targets its bound recipient. For public speech, a whole principal or
+persona ID in the text names a target, ignoring case. Only other visitors
+anchored in the room with current command or observation access qualify.
+If no such ID matches, the line addresses all those visitors. This affects
+notices only, leaving public delivery unchanged. Current world members poll
+`notices(authorization, worldId, afterId)` for their own flags and actions.
 Start each feed at `"0"` and advance its own cursor to the last returned
 `id` after handling each page of at most 50 entries.
 
-Only a human owner can call `act(authorization, worldId, id, action)` on a
+Only an issuer-authenticated human owner can call `act(authorization, worldId, id, action)` on a
 flag. The journal records that person's principal and one action per flag.
 A `warn` sends a notice, a `mute` refuses further speech and a `remove`
 revokes world membership. Read the queue again to see the action and moderator.

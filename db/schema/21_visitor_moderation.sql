@@ -76,16 +76,16 @@ CREATE FUNCTION clockgrove.review_visitor_speech() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
 DECLARE
   opts clockgrove.visitor_moderation_settings;
-  audience text[];
+  targets text[];
   flagged boolean;
 BEGIN
   SELECT * INTO opts FROM clockgrove.visitor_moderation_settings
     WHERE tenant_id=NEW.tenant_id AND world_id=NEW.world_id;
   IF NOT FOUND THEN RETURN NEW; END IF;
   IF opts.terms IS NULL THEN
-    audience := NULL;
+    targets := NULL;
   ELSIF NEW.payload->>'kind'='whisper' THEN
-    audience := ARRAY[NEW.payload->>'recipientPrincipalId'];
+    targets := ARRAY[NEW.payload->>'recipientPrincipalId'];
   ELSE
     -- Match the locked visitor anchor, including inherited branch presence.
     WITH cut AS (
@@ -93,20 +93,48 @@ BEGIN
         WHERE partition_id=NEW.partition_id
     ), latest AS (
       SELECT DISTINCT ON (e.principal_id,e.attribution->>'worldMembershipId',e.attribution->>'personaId')
-        e.principal_id,e.event_id,e.payload
+        e.principal_id,e.attribution->>'worldMembershipId' AS membership_id,
+        e.attribution->>'personaId' AS persona_id,e.payload
       FROM clockgrove.events e
       WHERE e.tenant_id=NEW.tenant_id AND e.world_id=NEW.world_id AND e.partition_id=NEW.partition_id
-        AND e.space_id=NEW.space_id AND e.event_type='VisitorTransition'
+        AND e.space_id=NEW.space_id AND e.event_type='VisitorTransition' AND e.privacy_class='public_scene'
         AND e.principal_id<>NEW.principal_id AND e.partition_sequence<NEW.partition_sequence
         AND (e.timeline_id=NEW.timeline_id OR EXISTS (SELECT FROM cut
           WHERE e.timeline_id=cut.parent_timeline_id AND e.partition_sequence<=cut.head_sequence))
       ORDER BY e.principal_id,e.attribution->>'worldMembershipId',e.attribution->>'personaId',e.partition_sequence DESC
+    ), listeners AS MATERIALIZED (
+      SELECT m.principal_id,m.persona_id
+      FROM latest l JOIN clockgrove.world_memberships m USING (principal_id,membership_id,persona_id)
+      LEFT JOIN cut ON true
+      LEFT JOIN clockgrove.fork_manifests f ON f.tenant_id=NEW.tenant_id AND f.world_id=NEW.world_id
+        AND f.branch_timeline_id=NEW.timeline_id
+      CROSS JOIN LATERAL (SELECT f.physical_members->NEW.space_id->m.principal_id AS facts,
+        clockgrove.branch_membership_revoked(NEW.tenant_id,NEW.world_id,NEW.timeline_id,
+          NEW.space_id,m.principal_id) AS revoked) pinned
+      WHERE l.payload->>'spaceId'=NEW.payload->>'spaceId'
+        AND m.tenant_id=NEW.tenant_id AND m.world_id=NEW.world_id AND m.space_id=NEW.space_id
+        AND m.timeline_id=coalesce(cut.parent_timeline_id,NEW.timeline_id)
+        AND clockgrove.membership_in_force(m) AND m.principal_id NOT LIKE 'system:%'
+        AND NOT ('actor'=ANY(m.roles)) AND m.privacy_ceiling->'allowedCategories' ? 'public_scene'
+        AND m.grants && ARRAY['runtime:world-observe','runtime:world-command']
+        AND (cut.parent_timeline_id IS NULL OR (
+          facts->>'membership'=m.membership_id AND facts->>'persona'=m.persona_id
+          AND facts->'categories' ? 'public_scene' AND NOT pinned.revoked
+          AND (('runtime:world-observe'=ANY(m.grants) AND facts->'grants' ? 'runtime:world-observe')
+            OR ('runtime:world-command'=ANY(m.grants) AND facts->'grants' ? 'runtime:world-command'))))
+      FOR SHARE OF m
+    ), named AS (
+      SELECT principal_id FROM listeners
+      WHERE EXISTS (
+        SELECT FROM unnest(ARRAY[principal_id,persona_id]) AS name
+        -- Opaque IDs can contain regular expression punctuation.
+        WHERE length(name) BETWEEN 1 AND length(NEW.payload->>'text')
+          AND (NEW.payload->>'text') ~ ('(?i)(^|[^[:alnum:]_])' ||
+            regexp_replace(name,'([\\.^$|?*+(){}\[\]])','\\\1','g') || '($|[^[:alnum:]_])'))
     )
-    SELECT ARRAY(SELECT DISTINCT principal_id FROM latest
-      WHERE payload->>'spaceId'=NEW.payload->>'spaceId'
-        AND clockgrove.visitor_authorized(NEW.tenant_id,NEW.world_id,NEW.timeline_id,NEW.partition_id,
-          NEW.space_id,NEW.attribution->>'worldMembershipId',NEW.attribution->>'personaId',NULL,event_id)
-      ORDER BY principal_id) INTO audience;
+    SELECT ARRAY(SELECT principal_id FROM named
+      UNION SELECT principal_id FROM listeners WHERE NOT EXISTS (SELECT FROM named)
+      ORDER BY principal_id) INTO targets;
   END IF;
 
   -- Take the counter lock after recipient membership locks, in the same
@@ -123,7 +151,7 @@ BEGIN
     -- PostgreSQL's q option quotes the entire remaining pattern, i folds case.
     WHERE (NEW.payload->>'text') ~ ('(?iq)' || term)) INTO flagged;
   INSERT INTO clockgrove.visitor_reviews
-    VALUES(NEW.tenant_id, NEW.world_id, opts.last_id, NEW.event_id, NEW.principal_id, audience, flagged);
+    VALUES(NEW.tenant_id, NEW.world_id, opts.last_id, NEW.event_id, NEW.principal_id, targets, flagged);
   RETURN NEW;
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.review_visitor_speech() FROM PUBLIC;
@@ -138,7 +166,11 @@ RETURNS SETOF jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_c
     'context',ARRAY(SELECT prior.line FROM (
       SELECT c.payload->>'text' AS line,c.partition_sequence
       FROM clockgrove.events c
-      WHERE c.tenant_id=t AND c.world_id=w AND c.timeline_id=e.timeline_id AND c.partition_id=e.partition_id
+      WHERE c.tenant_id=t AND c.world_id=w AND c.partition_id=e.partition_id
+        AND (c.timeline_id=e.timeline_id OR EXISTS (
+          SELECT FROM clockgrove.public_graph_fork_cut(t,w,e.timeline_id) cut
+          WHERE cut.partition_id=e.partition_id AND c.timeline_id=cut.parent_timeline_id
+            AND c.partition_sequence<=cut.head_sequence))
         AND c.space_id=e.space_id AND c.payload->>'spaceId'=e.payload->>'spaceId'
         AND c.partition_sequence<e.partition_sequence
         AND c.event_type='VisitorSpeech' AND c.payload->>'kind' IN ('say','emote')
@@ -148,7 +180,15 @@ RETURNS SETOF jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_c
   LEFT JOIN clockgrove.visitor_moderator_actions a ON
     (a.tenant_id,a.world_id,a.review_id)=(r.tenant_id,r.world_id,r.review_id)
   WHERE r.tenant_id=t AND r.world_id=w AND r.review_id>after_id
-    AND clockgrove.runtime_moderation_content_reviewer(t,w)
+    AND clockgrove.runtime_can_access(t,'public_scene')
+    AND clockgrove.runtime_can_access(t,'conversation')
+    AND clockgrove.runtime_can_access(t,'operator_evidence')
+    AND EXISTS (
+      SELECT FROM clockgrove.world_memberships m
+      WHERE m.tenant_id=t AND m.world_id=w AND m.principal_id=clockgrove.runtime_principal_id()
+        AND clockgrove.membership_in_force(m) AND m.principal_id NOT LIKE 'system:%'
+        AND NOT ('actor'=ANY(m.roles)) AND ('owner'=ANY(m.roles) OR 'runtime:moderation-review'=ANY(m.grants))
+        AND m.privacy_ceiling->'allowedCategories' ?& ARRAY['public_scene','conversation','operator_evidence'])
   ORDER BY r.review_id LIMIT 50
 $$;
 REVOKE ALL ON FUNCTION clockgrove.visitor_moderation_queue(text,text,bigint) FROM PUBLIC;
@@ -167,6 +207,10 @@ RETURNS SETOF jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_c
       WHERE a.tenant_id=t AND a.world_id=w AND a.action_id>after_id
         AND a.speaker=clockgrove.runtime_principal_id()
   ) n WHERE clockgrove.runtime_can_access(t,'public_scene')
+    AND EXISTS (
+      SELECT FROM clockgrove.world_memberships m
+      WHERE m.tenant_id=t AND m.world_id=w AND m.principal_id=clockgrove.runtime_principal_id()
+        AND clockgrove.membership_in_force(m) AND m.privacy_ceiling->'allowedCategories' ? 'public_scene')
   ORDER BY n.id LIMIT 50
 $$;
 REVOKE ALL ON FUNCTION clockgrove.visitor_moderation_notices(text,text,bigint) FROM PUBLIC;
@@ -178,7 +222,9 @@ DECLARE
   subject text;
   next_id bigint;
 BEGIN
-  IF clockgrove.runtime_moderation_operator(t,w) IS NOT TRUE
+  IF current_setting('app.caller_kind',true) IS DISTINCT FROM 'person'
+     OR current_setting('app.authentication_method',true) IS DISTINCT FROM 'issuer-token'
+     OR clockgrove.runtime_moderation_operator(t,w) IS NOT TRUE
      OR clockgrove.runtime_moderation_content_reviewer(t,w) IS NOT TRUE
      OR action IS NULL OR action NOT IN ('warn','mute','remove') THEN
     RAISE EXCEPTION 'visitor action refused' USING ERRCODE='42501';
