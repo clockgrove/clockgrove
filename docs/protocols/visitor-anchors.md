@@ -20,6 +20,14 @@ denial records a rejected receipt with a reason and leaves the anchor untouched.
 `replayVisitorAnchor` folds that same scoped history through an inclusive partition sequence.
 It checks payload hashes and continuity without consulting today's exit map.
 
+## Character witnesses
+
+Each transition records sorted object IDs of active characters with a conversation mode
+in the destination (`arrivals`) and origin (`departures`). Join has no departures.
+The command takes these lists from the locked state so later character movement cannot
+rewrite who witnessed the event. [Talk](conversations.md#talk-and-say) uses the latest
+transition of the authenticated speaker at the observed journal sequence.
+
 ## Native requests
 
 Use [world commands](runtime-world-commands.md) for join and move. Keep the live partition's

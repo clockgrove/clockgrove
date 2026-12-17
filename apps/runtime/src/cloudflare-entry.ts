@@ -70,6 +70,7 @@ import {
   type CognitiveEmbeddingRoute,
   controlPreviewRun,
   conversationMessageLimit,
+  currentVisitorTransition,
   type EffectIntentMetadata,
   ingestionArtifactStore,
   PostgreSqlActivations,
@@ -752,7 +753,23 @@ export function perceiveScene(
     const { scene, stored } = await new PostgreSqlLivingSceneReader(
       new PostgreSqlWorldOwnerReader(client),
     ).observeCanonical(scope, context);
-    return describeScene(scene, stored.document.state, focus);
+    const { worldMembershipId, personaId } = context;
+    const visit =
+      focus?.actorId &&
+      worldMembershipId &&
+      personaId &&
+      context.grants.includes(decodeOpaqueId("runtime:world-command", "GrantRef"))
+        ? await currentVisitorTransition(
+            client,
+            worldAuthorization(context),
+            { ...scope, partitionId: stored.partitionId, worldMembershipId, personaId },
+            stored.coveredHeadSequence,
+          ).catch((error: unknown) => {
+            if (error instanceof AuthorizationRefusedError) return null;
+            throw error;
+          })
+        : null;
+    return describeScene(scene, stored.document.state, focus, visit);
   });
 }
 

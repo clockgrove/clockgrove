@@ -98,7 +98,12 @@ import {
   isClockCommand,
   transitionTimelineClockPolicy,
 } from "./timeline-clock.js";
-import { type InstalledVisitorPolicy, isVisitorCommand, visitorAction } from "./visitor-command.js";
+import {
+  type InstalledVisitorPolicy,
+  isVisitorCommand,
+  visitorAction,
+  witnessedVisit,
+} from "./visitor-command.js";
 import type { EncodedWorldContinuation, WorldContinuationRecord } from "./world-continuation.js";
 import { continuationCommandId, encodeWorldContinuation } from "./world-continuation.js";
 import {
@@ -1036,7 +1041,7 @@ function runKernel(
       request,
       locked,
       VISITOR_TRANSITION,
-      result.transition,
+      result.transition && witnessedVisit(result.transition, state),
       undefined,
       result.spaceId,
       state.simulationTime,

@@ -104,7 +104,11 @@ it("records only authorized visitor transitions and resumes the replayed lightho
       await expect(submit(key)).rejects.toThrow("You do not have permission to visit this world.");
     }
     await setCeiling(authorization.privacyCeiling);
-    expect((await submit("join")).value).toMatchObject({
+    const joined = await submit("join");
+    expect(joined.events).toMatchObject([
+      { payload: { arrivals: ["beacon.master"], departures: [] } },
+    ]);
+    expect(joined.value).toMatchObject({
       visitorSpaceId: "beacon.hall",
       eventCount: 1,
     });
@@ -132,6 +136,8 @@ it("records only authorized visitor transitions and resumes the replayed lightho
         },
         payload: {
           kind: "moved",
+          departures: ["beacon.master"],
+          arrivals: ["beacon.pilot"],
           fromSpaceId: "beacon.hall",
           exit: "north",
           spaceId: "beacon.gallery",

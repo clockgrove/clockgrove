@@ -215,10 +215,26 @@ export function describeScene(
   scene: LivingScene,
   state: WorldState,
   focus: PerceptionFocus = {},
+  visit?: {
+    readonly spaceId: string;
+    readonly arrivals: readonly string[];
+    readonly departures: readonly string[];
+  } | null,
 ): ActorScene {
   const resources = new Map(state.entities.map((entity) => [entity.objectId, entity.resource]));
   const perceived = perceivedEntities(scene, state, focus);
   let digest = `Scene revision ${scene.revision}, rain intensity ${scene.weather.rainIntensity}:`;
+  if (visit && focus.actorId) {
+    const actor = state.entities.find((entity) => entity.objectId === focus.actorId);
+    if (actor?.conversationMode && (!actor.lifecycle || actor.lifecycle.status === "active")) {
+      if (visit.departures.includes(actor.objectId))
+        digest += "\nYou saw the visitor speaking to you leave.";
+      if (visit.arrivals.includes(actor.objectId))
+        digest += "\nYou saw the visitor speaking to you arrive.";
+      if (actor.spaceId === visit.spaceId)
+        digest += "\nThe visitor speaking to you is here with you.";
+    }
+  }
   let listed = 0;
   // Decision (issue 354): the omission note is at most 64 bytes, kept inside the digest bound.
   const room = SCENE_DIGEST_OCTETS - 64;
