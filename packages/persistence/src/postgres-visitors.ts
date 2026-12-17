@@ -74,7 +74,7 @@ export function currentVisitorAnchor(
   return withClientTransaction(client, { authorization }, async () => {
     const values = await authorizeReader(client, authorization, scope);
     const { rows } = await client.query(
-      history + " AND partition_sequence<=$8 ORDER BY partition_sequence DESC LIMIT 1",
+      `${history} AND partition_sequence<=$8 ORDER BY partition_sequence DESC LIMIT 1`,
       [...values, through.toString()],
     );
     return rows.length === 0 ? null : decodeVisitorTransition(rows[0]).spaceId;
