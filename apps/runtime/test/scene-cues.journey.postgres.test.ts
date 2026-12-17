@@ -2,9 +2,11 @@ import {
   CONNECTION_TICKET_ROUTE,
   decodeConnectionTicket,
   decodeObserverSceneMessage,
+  decodeSceneServerControl,
   encodeSceneConnectionControl,
   SCENE_PROTOCOL,
   SCENE_TICKET_PREFIX,
+  type ScenePerception,
   type SceneTransientCue,
 } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
@@ -42,10 +44,24 @@ it("sends positioned steps, declared effects, arrivals and weather once per comm
     const frames: string[] = [];
     socket.addEventListener("close", ({ code, reason }) => frames.push(`closed ${code} ${reason}`));
     const cues: SceneTransientCue[] = [];
+    const perceptions: ScenePerception[] = [];
     socket.addEventListener("message", ({ data }) => {
       const wire = JSON.parse(String(data));
       frames.push(wire.type === "cue" ? wire.payload.dedupeKey : wire.type);
       if (wire.type === "recovery") return;
+      if (wire.type === "perception") {
+        const record = decodeSceneServerControl(wire);
+        if (record.type !== "perception") throw new Error("expected a perception");
+        perceptions.push(record);
+        socket.send(
+          encodeSceneConnectionControl({
+            protocolVersion: 1,
+            type: "perception_ack",
+            cursor: record.cursor,
+          }),
+        );
+        return;
+      }
       const frame = decodeObserverSceneMessage(wire);
       if (frame.type === "cue") {
         cues.push(frame.payload);
@@ -146,6 +162,16 @@ it("sends positioned steps, declared effects, arrivals and weather once per comm
       const dry = await setRain("cue-dry", 0, "particle");
       await expect.poll(() => cues.at(-1)?.sourceEventId).toBe(dry);
       const received = owner.clock.now();
+      await expect
+        .poll(() => perceptions)
+        .toContainEqual(
+          expect.objectContaining({
+            modality: "sight",
+            detailLevel: "full",
+            reasonCode: "space-contents",
+            description: "weather.changed. You see a burst of particles.",
+          }),
+        );
       const start = await eventId("cue-walk", "movement.started");
       const arrival = await eventId("cue-walk", "movement.completed");
       const keeper = (x: string) => ({

@@ -16,9 +16,15 @@ import type { WorldBehaviorPolicy, WorldState } from "@clockgrove/domain";
 import {
   CANDIDATE_SOURCES,
   lookAsVisitor,
+  PERCEIVABLE_EVENT_TYPES,
+  PERCEPTION_EVENT_VERSION,
+  type PerceptionAnchor,
+  type PerceptionSourceEvent,
   perceptionPolicyOf,
   resolveAnchoredPerception,
+  resolveAudience,
   sha256Hex,
+  type WorldPerceptionPolicy,
 } from "@clockgrove/kernel";
 import {
   type PostgreSqlClient,
@@ -34,6 +40,7 @@ import {
 } from "@clockgrove/world-pack-sdk";
 import { now } from "./clock.js";
 import { OBSERVE_GRANT } from "./inspector.js";
+import type { SceneCueHint } from "./scene-cues.js";
 import type { SceneFeedRequest, SceneFeedResult } from "./scene-feed.js";
 import { sceneHistory } from "./scene-perception-history.js";
 import { sceneSurfaces } from "./scene-surfaces.js";
@@ -84,6 +91,80 @@ const captions: Record<SceneCueKind, string> = {
   hover_hint: "You notice a hint.",
   animation_transition: "You see movement.",
 };
+
+const perceivable = new Set<string>(PERCEIVABLE_EVENT_TYPES);
+
+function senseCue(
+  state: WorldState,
+  source: PerceptionSourceEvent,
+  policy: WorldPerceptionPolicy,
+  anchor: PerceptionAnchor,
+  cue: SceneCueHint,
+  modality: "sound" | "sight",
+): ReturnType<typeof resolveAnchoredPerception> {
+  const { kernelEvent, eventId } = source;
+  // A directed or excluded event must never acquire a second, public route via its cue.
+  if (perceivable.has(kernelEvent.type))
+    return resolveAnchoredPerception(
+      state,
+      source,
+      {
+        ...policy,
+        modalities: { ...policy.modalities, [kernelEvent.type]: modality },
+      },
+      anchor,
+    );
+  if (anchor.ceiling === "none") return;
+  const subject = state.entities.find((entity) =>
+    cue.objectId === undefined
+      ? entity.spaceId === anchor.spaceId
+      : entity.objectId === cue.objectId,
+  );
+  if (!subject) return;
+  // A public cue appears at its subject, or the room's first entity for weather,
+  // just as positionedCues places it. The positioning reference isn't a participant.
+  const result = resolveAudience(
+    {
+      version: PERCEPTION_EVENT_VERSION,
+      type: "object.created",
+      eventId,
+      modality,
+      sourceRevision: state.revision,
+      spaceId: subject.spaceId,
+      actorId: null,
+      targetId: subject.objectId,
+      regionIds: [],
+    },
+    state,
+    policy.policy,
+    {
+      anchor,
+      ...(policy.soundExits === undefined
+        ? {}
+        : {
+            soundNeighbors: new Set(
+              Object.hasOwn(policy.soundExits, subject.spaceId)
+                ? policy.soundExits[subject.spaceId]
+                : [],
+            ),
+          }),
+    },
+  );
+  if (!result.ok) return;
+  const sensed = result.value.perceptions.find((p) => p.observerId === anchor.observerId);
+  const reason = result.value.reasons.find(
+    (r) => r.observerId === anchor.observerId && r.observerKind === "actor",
+  );
+  if (!sensed || reason?.outcome !== "included") return;
+  return {
+    reasonCode: reason.code,
+    resolverVersion: result.value.resolverVersion,
+    detailLevel: anchor.ceiling === "reduced" ? "reduced" : sensed.detailLevel,
+    modality: sensed.modality,
+    spaceId: anchor.spaceId,
+    simulationTime: kernelEvent.simulationTime,
+  };
+}
 
 export async function readScenePerceptions(
   client: PostgreSqlClient,
@@ -221,15 +302,7 @@ export async function readScenePerceptions(
     for (const cue of request.cues) {
       if (cue.sourceEventId !== event.eventId || Date.parse(cue.expiresAt) <= now()) continue;
       const modality = ["sound", "footstep", "splash"].includes(cue.kind) ? "sound" : "sight";
-      const heard = resolveAnchoredPerception(
-        at,
-        source,
-        {
-          ...policy,
-          modalities: { ...policy.modalities, [event.type]: modality },
-        },
-        anchor,
-      );
+      const heard = senseCue(at, source, policy, anchor, cue, modality);
       if (!heard || heard.modality !== modality) continue;
       sensed ??= heard;
       if (heard.detailLevel === "full") effects.push(captions[cue.kind]);
