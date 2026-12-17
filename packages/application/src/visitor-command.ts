@@ -1,6 +1,13 @@
-import { ContractDecodeError, type SpaceId } from "@clockgrove/contracts";
-import { decideVisitorAction, type VisitorMap } from "@clockgrove/kernel";
+import { ContractDecodeError, decodeOpaqueId, type SpaceId } from "@clockgrove/contracts";
+import {
+  decideVisitorAction,
+  replayVisitorTransition,
+  type VisitorMap,
+  type VisitorTransition,
+} from "@clockgrove/kernel";
 import { AuthorizationRefusedError } from "./authentication.js";
+import { computePayloadHash } from "./journal-verification.js";
+import { PartitionStateIntegrityError } from "./partition-state.js";
 import type { WorldCommandRequest } from "./world-command.js";
 
 export interface InstalledVisitorPolicy {
@@ -63,4 +70,39 @@ export function visitorAction(request: WorldCommandRequest, installed?: Installe
     }
   }
   throw new ContractDecodeError("command.payload", "expected a visitor action");
+}
+
+export function decodeVisitorTransition(event: unknown): VisitorTransition {
+  if (typeof event !== "object" || !event || !("payload" in event) || !("payloadHash" in event))
+    throw new PartitionStateIntegrityError("malformed-document");
+  const { payload, payloadHash } = event;
+  if (
+    typeof payload !== "object" ||
+    !payload ||
+    !("kind" in payload) ||
+    !("spaceId" in payload) ||
+    computePayloadHash(payload) !== payloadHash
+  )
+    throw new PartitionStateIntegrityError("malformed-document");
+  const spaceId = decodeOpaqueId(payload.spaceId, "SpaceId");
+  if (payload.kind === "joined") return { kind: "joined", spaceId };
+  if (
+    payload.kind === "moved" &&
+    "exit" in payload &&
+    typeof payload.exit === "string" &&
+    "fromSpaceId" in payload
+  )
+    return {
+      kind: "moved",
+      spaceId,
+      exit: payload.exit,
+      fromSpaceId: decodeOpaqueId(payload.fromSpaceId, "SpaceId"),
+    };
+  throw new PartitionStateIntegrityError("malformed-document");
+}
+
+export function foldVisitorTransition(anchor: SpaceId | null, event: unknown): SpaceId {
+  const next = replayVisitorTransition(anchor, decodeVisitorTransition(event));
+  if (!next.ok) throw new PartitionStateIntegrityError("malformed-document");
+  return next.spaceId;
 }
