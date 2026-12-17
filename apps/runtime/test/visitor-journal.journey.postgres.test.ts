@@ -88,6 +88,22 @@ it("records only authorized visitor transitions and resumes the replayed lightho
         ),
       );
     };
+    const setCeiling = (ceiling: unknown) =>
+      sql(
+        `UPDATE clockgrove.world_memberships SET privacy_ceiling='${JSON.stringify(ceiling)}' WHERE principal_id='reader'`,
+      );
+    const publicOnly = { version: 1, allowedCategories: ["public_scene"] };
+    for (const [key, ceiling] of Object.entries({
+      object: { version: 1, allowedCategories: { public_scene: false } },
+      unknown: { version: 1, allowedCategories: ["public_scene", "unknown"] },
+      duplicate: { version: 1, allowedCategories: ["public_scene", "public_scene"] },
+      version: { ...publicOnly, version: 2 },
+      extra: { ...publicOnly, extra: true },
+    })) {
+      await setCeiling(ceiling);
+      await expect(submit(key)).rejects.toThrow("You do not have permission to visit this world.");
+    }
+    await setCeiling(authorization.privacyCeiling);
     expect((await submit("join")).value).toMatchObject({
       visitorSpaceId: "beacon.hall",
       eventCount: 1,
@@ -144,6 +160,16 @@ it("records only authorized visitor transitions and resumes the replayed lightho
       "UPDATE clockgrove.world_memberships SET grants=ARRAY['runtime:world-observe'] WHERE principal_id='reader'",
     );
     await expect(submit("forbidden")).rejects.toThrow(
+      "You do not have permission to visit this world.",
+    );
+    await sql(
+      "UPDATE clockgrove.world_memberships SET grants=ARRAY['runtime:world-command'] WHERE principal_id='reader'",
+    );
+    expect(await replay(tower.events[0]!.partitionSequence)).toBe("beacon.tower");
+    await sql(
+      `UPDATE clockgrove.worlds SET lifecycle_status='archived' WHERE tenant_id='${target.tenantId}' AND world_id='${target.worldId}'`,
+    );
+    await expect(replay(tower.events[0]!.partitionSequence)).rejects.toThrow(
       "You do not have permission to visit this world.",
     );
     expect(

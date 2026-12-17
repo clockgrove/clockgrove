@@ -1643,6 +1643,14 @@ RETURNS boolean LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO pg_cat
       AND m.principal_id=clockgrove.runtime_principal_id() AND m.principal_id NOT LIKE 'system:%'
       AND m.membership_id=membership AND m.persona_id=persona AND clockgrove.membership_in_force(m)
       AND NOT ('actor'=ANY(m.roles)) AND 'runtime:world-command'=ANY(m.grants)
+      AND clockgrove.world_is_ready(t,w)
+      AND m.privacy_ceiling = jsonb_build_object(
+        'version', 1, 'allowedCategories', m.privacy_ceiling->'allowedCategories')
+      AND CASE WHEN jsonb_typeof(m.privacy_ceiling->'allowedCategories') = 'array' THEN (
+        SELECT count(*) = count(DISTINCT value) FILTER (WHERE value IN (
+          'public_scene', 'private_cognition', 'conversation', 'credential', 'operator_evidence'))
+        FROM jsonb_array_elements_text(m.privacy_ceiling->'allowedCategories')
+      ) ELSE false END
       AND m.privacy_ceiling->'allowedCategories' ? 'public_scene'
     FOR SHARE OF m
   )
