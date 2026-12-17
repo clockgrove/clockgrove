@@ -32,10 +32,15 @@ recipient persona in the room or revoked recipient returns `absent` without an e
 Each accepted command records one `VisitorSpeech` at the locked anchor without changing
 the physical revision. Event attribution supplies the authenticated speaker. The payload
 contains `kind` (`say`, `emote` or `whisper`), `spaceId`, `text` and the sorted object IDs
-of active local conversation characters in `witnesses`. Whispers carry `recipientPersonaId`
-and an empty witness list. Only the recipient's perception feed delivers the whisper,
-including on replay. The command response and causal inspector expose only `kind`
-in the event payload.
+of active local conversation characters in `witnesses`. With a perception policy, only
+declared actors who perceive the sound of a say or the sight of an emote at full detail
+qualify. Without one, all active local conversation characters qualify.
+
+Whispers have no witnesses. The journal binds `recipientPrincipalId`,
+`recipientWorldMembershipId` and `recipientPersonaId` to the authorized transition.
+The feed checks all three on live delivery and replay. The command response and causal
+inspector expose only `kind` in the event payload. Public replay bundle v1 requires
+contiguous history, so export refuses any range containing a whisper.
 
 ## Character witnesses
 

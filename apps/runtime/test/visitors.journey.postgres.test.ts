@@ -228,7 +228,7 @@ it("visits the lighthouse through authenticated commands and looks after reconne
       await expect.poll(() => ready).toBe(true);
       await send("say", "visitor.say", { text: "When does the tide turn?" });
       await expect
-        .poll(() => feed.map((frame) => frame.speech))
+        .poll(() => feed.map((frame) => ("speech" in frame ? frame.speech : undefined)))
         .toEqual([
           { kind: "say", speakerPersonaId: "persona-runtime", text: "When does the tide turn?" },
         ]);
