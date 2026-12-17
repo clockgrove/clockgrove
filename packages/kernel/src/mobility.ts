@@ -1,5 +1,5 @@
 import type { ObjectId, SpaceId, SpatialFrameId, WorldPersonaId } from "@clockgrove/contracts";
-import type { WorldEntity, WorldState } from "@clockgrove/domain";
+import { validateWorldState, type WorldEntity, type WorldState } from "@clockgrove/domain";
 import type { VisitorMap } from "./visitors.js";
 
 type Holder =
@@ -50,6 +50,13 @@ export interface MobilityState {
   readonly possessions: readonly Possession[];
 }
 
+type InstalledMap = VisitorMap & {
+  readonly spaceDefinitions: readonly {
+    readonly id: string;
+    readonly parent: { readonly id: string } | null;
+  }[];
+};
+
 interface Visitor {
   readonly spaceId: SpaceId;
   readonly personaId: WorldPersonaId;
@@ -81,20 +88,34 @@ export function visitorInventory(possessions: readonly Possession[], personaId: 
 }
 
 function resolve(
-  policy: VisitorMobility | undefined,
+  policy: InstalledMap,
   visitor: Visitor,
   action: MobilityAction,
   objects: readonly WorldEntity[],
 ) {
-  const bindings = policy?.bindings ?? [];
-  const rooms = [visitor.spaceId];
-  if (action.kind === "crossSpace" && action.spaceId !== visitor.spaceId)
-    rooms.push(action.spaceId);
+  const bindings = policy.mobility?.bindings ?? [];
+  const parents = new Map(policy.spaceDefinitions.map(({ id, parent }) => [id, parent]));
+  const rooms = new Set<string>();
+  function includeAncestry(id: string): boolean {
+    const path = new Set<string>();
+    while (!rooms.has(id)) {
+      const parent = parents.get(id);
+      if (path.has(id) || parent === undefined) return false;
+      path.add(id);
+      if (!parent) break;
+      id = parent.id;
+    }
+    for (const room of path) rooms.add(room);
+    return true;
+  }
+  const known =
+    includeAncestry(visitor.spaceId) &&
+    (action.kind !== "crossSpace" || includeAncestry(action.spaceId));
   const matching = (type: Binding["scopeType"], ids: readonly string[]) =>
     bindings.filter((b) => b.scopeType === type && ids.includes(b.scopeId));
   const chain = [
     ...bindings.filter((b) => b.scopeType === "world"),
-    ...matching("space", rooms),
+    ...matching("space", [...rooms]),
     ...matching("role", visitor.roles),
     ...matching("persona", [visitor.personaId]),
     ...matching("archetype", objects.map(archetype)),
@@ -109,6 +130,7 @@ function resolve(
     scopeType,
     scopeId,
   }));
+  if (!known) return { versions, denial: "The room hierarchy is unavailable." };
   const rules: Rule[] = [action.kind];
   if (action.kind !== "crossSpace") rules.push("moveWithinSpace");
   for (const binding of chain) {
@@ -132,7 +154,7 @@ function resolve(
 
 /** Decide against one locked projection. Only a complete success returns a replacement. */
 export function decideVisitorMobility(
-  policy: VisitorMap,
+  policy: InstalledMap,
   current: MobilityState,
   visitor: Visitor,
   action: MobilityAction,
@@ -161,7 +183,13 @@ export function decideVisitorMobility(
   }
   const objects = state.entities.filter((entity) => moving.has(entity.objectId));
   const mobility = policy.mobility;
-  const { versions, denial } = resolve(mobility, visitor, action, objects);
+  const container = "containerId" in action ? entities.get(action.containerId) : undefined;
+  const { versions, denial } = resolve(
+    policy,
+    visitor,
+    action,
+    container ? [...objects, container] : objects,
+  );
   const evidence = { versions, objectIds: [...moving] };
   const refuse = <C extends string>(code: C, reason: string) =>
     ({ ok: false, code, reason, ...evidence }) as const;
@@ -197,17 +225,28 @@ export function decideVisitorMobility(
   }
   if (action.kind === "crossSpace") {
     const frame = state.spatialFrames.find((frame) => frame.frameId === action.frameId);
-    if (!frame || inventory.some((id) => entities.get(id)?.containment?.containerId))
+    if (
+      !frame ||
+      objects.some((entity) => entity.movement?.status === "active") ||
+      inventory.some((id) => entities.get(id)?.containment?.containerId)
+    )
       return refuse("invalid-crossing", "The carried objects cannot enter this room.");
     const pose = { frameId: frame.frameId, frameVersion: frame.version, coordinates: frame.origin };
-    return accept(
+    const result = accept(
       state.entities.map((entity) => {
         if (!moving.has(entity.objectId)) return entity;
-        const { locationId: _location, ...item } = entity;
+        const { locationId: _location, movement: _route, ...item } = entity;
         return { ...item, spaceId: action.spaceId, pose };
       }),
       possessions,
     );
+    // Actors left behind may still occupy a carried shelter or target a departing object.
+    try {
+      validateWorldState(result.state);
+    } catch {
+      return refuse("invalid-crossing", "The carried objects cannot enter this room.");
+    }
+    return result;
   }
 
   const object = entities.get(action.objectId)!;
@@ -223,7 +262,6 @@ export function decideVisitorMobility(
   }
 
   if (action.kind === "placeInContainer" || action.kind === "removeFromContainer") {
-    const container = entities.get(action.containerId);
     let ancestor = container;
     const seen = new Set<ObjectId>();
     while (ancestor) {
