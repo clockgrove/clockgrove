@@ -4,6 +4,8 @@ import {
   JOURNAL_EVENT_REGISTRY,
   JournalRangeReader,
   replayToSequence,
+  rebuildActorCognition,
+  recordWorldPerceptions,
   verifyPartitionReplay,
 } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
@@ -11,6 +13,7 @@ import {
   currentVisitorInventory,
   PostgreSqlArtifactStore,
   PostgreSqlJournalRangeSource,
+  PostgreSqlPerceptionStore,
   PostgreSqlSnapshotStore,
   PostgreSqlWorldCommandJournal,
   PostgreSqlWorldProvisioningStore,
@@ -131,7 +134,7 @@ async function visitorFixture(fixture: DatabaseFixture) {
       ),
     );
   };
-  return { sql, submit, authorization, target, route, identity };
+  return { sql, submit, authorization, target, route, identity, provisioned };
 }
 
 it("records only authorized visitor transitions and resumes the replayed lighthouse anchor", async () => {
@@ -410,6 +413,83 @@ it("journals pickup, carrying and drop under the installed policies and replays 
         reached.state.state.entities.find((entity) => entity.objectId === objectId)?.containment
           ?.containerId,
       ).toBe(containerId);
+    });
+  });
+});
+
+it("preserves perception citations across a pickup in cognition rebuild and gap recovery", async () => {
+  await withDisposableDatabase(async (fixture: DatabaseFixture) => {
+    const { sql, submit, provisioned, target, route } = await visitorFixture(fixture);
+    const { world, authorization } = provisioned;
+    const scope = { ...target, ...route };
+    await submit("join");
+    await submit("pick", { kind: "pickup", objectId: "beacon.hammer" }, 0n);
+    const actor = "beacon.master";
+    const policy = {
+      policyVersion: "beacon.sight@1",
+      actors: [actor],
+      modality: "sight",
+      modalities: {},
+      policy: {
+        version: 3,
+        access: [],
+        attention: [],
+        viewers: [],
+        subscribers: [],
+        occlusions: [],
+        modalities: [{ modality: "sight", range: 20000 }],
+      },
+    };
+    await withClient(fixture.environment, async (client) => {
+      const live = await executeWorldCommand(
+        commandRequest(provisioned, {
+          ...advanceCommand(world, "walk", 0n, 1n),
+          type: "movement.start",
+          payload: {
+            schemaVersion: 1,
+            objectId: actor,
+            unitsPerSecond: 1000n,
+            destination: {
+              kind: "pose",
+              pose: { frameId: "frame-hall", frameVersion: 1, coordinates: [20n, 30n] },
+            },
+          },
+        }),
+        {
+          journal: new PostgreSqlWorldCommandJournal(client),
+          behavior: provisioned.behavior,
+        },
+      );
+      const ports = {
+        store: new PostgreSqlPerceptionStore(client),
+        snapshots: new PostgreSqlSnapshotStore(client),
+        artifacts: new PostgreSqlArtifactStore(client),
+        events: new JournalRangeReader(
+          new PostgreSqlJournalRangeSource(client, authorization),
+          JOURNAL_EVENT_REGISTRY,
+        ),
+        birth: new PostgreSqlWorldProvisioningStore(client),
+        decodeResource,
+      };
+      const through = live.events.at(-1)!.partitionSequence;
+      const rebuilt = await rebuildActorCognition(
+        authorization,
+        scope,
+        policy,
+        actor,
+        through,
+        ports,
+      );
+      expect(rebuilt.drafts[0]).toMatchObject({
+        type: "PerceptionRecorded",
+        payload: { sourceEventId: live.events[0]!.eventId, sourceRevision: 2 },
+      });
+      await recordWorldPerceptions(authorization, scope, policy, undefined, ports);
+      expect(
+        await sql(
+          "SELECT payload->>'sourceRevision' FROM clockgrove.cognitive_events WHERE event_type='PerceptionRecorded' ORDER BY actor_sequence LIMIT 1",
+        ),
+      ).toBe("2");
     });
   });
 });
