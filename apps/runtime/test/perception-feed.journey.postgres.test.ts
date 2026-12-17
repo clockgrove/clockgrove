@@ -2,6 +2,7 @@ import { decodeCanonicalNode } from "@clockgrove/application";
 import {
   CONNECTION_TICKET_ROUTE,
   decodeConnectionTicket,
+  decodeEntitySelection,
   decodeObserverSceneMessage,
   decodeRecordedWhy,
   decodeSceneServerControl,
@@ -278,7 +279,21 @@ async function strikeWithHammer(
           description: "You hear an indistinct noise.",
         },
       ]);
-    const why = await owner.request("/v1/runtime/why", { version: 1, ...owner.scope, eventId });
+    const target = await owner.request("/v1/runtime/entity", {
+      version: 1,
+      ...owner.scope,
+      objectId: targetId,
+    });
+    expect(target.status, JSON.stringify(target.body)).toBe(200);
+    const uses = decodeEntitySelection(target.body).history.actions.filter(
+      (action) => action.type === "visitor.use",
+    );
+    expect(uses.map((action) => action.eventId)).toEqual([eventId]);
+    const why = await owner.request("/v1/runtime/why", {
+      version: 1,
+      ...owner.scope,
+      eventId: uses[0]?.eventId,
+    });
     expect(why.status, JSON.stringify(why.body)).toBe(200);
     expect(decodeRecordedWhy(why.body).visitorUse).toEqual({ eventId, ...fields });
   };
