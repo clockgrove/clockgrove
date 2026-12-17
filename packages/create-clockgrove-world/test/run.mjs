@@ -21,6 +21,7 @@ try {
       },
     },
   ).trim();
+  const env = { ...process.env, NODE_COMPILE_CACHE: path.join(scratch, "node-compile-cache") };
   const npmCache = path.join(scratch, "npm-cache");
   execFileSync(
     "npm",
@@ -37,13 +38,13 @@ try {
       "create-clockgrove-world",
       "--help",
     ],
-    { cwd: scratch, stdio: "inherit" },
+    { cwd: scratch, stdio: "inherit", env },
   );
   const args = process.argv.slice(2);
   if (args[0] === "--") args.shift();
   execFileSync("vitest", ["run", "--config", "vitest.config.ts", ...args], {
     stdio: "inherit",
-    env: { ...process.env, SCAFFOLD_TEST_TARBALL: tarball, SCAFFOLD_TEST_NPM_CACHE: npmCache },
+    env: { ...env, SCAFFOLD_TEST_TARBALL: tarball, SCAFFOLD_TEST_NPM_CACHE: npmCache },
   });
 } finally {
   await rm(scratch, { recursive: true, force: true });
