@@ -9,19 +9,31 @@ import {
 import { AuthorizationRefusedError } from "./authentication.js";
 import { computePayloadHash } from "./journal-verification.js";
 import { PartitionStateIntegrityError } from "./partition-state.js";
+import { decodeLocalAction } from "./visitor-mobility.js";
 import type { WorldCommandRequest } from "./world-command.js";
 
 export interface InstalledVisitorPolicy {
   readonly contentHash: string;
   readonly policy: VisitorMap;
+  readonly spaceDefinitions?: readonly {
+    id: string;
+    version: number;
+    parent: { id: string; version: number } | null;
+    frame: { frameId: string };
+  }[];
 }
 
 export function isVisitorCommand(type: string) {
-  return type === "visitor.join" || type === "visitor.move";
+  return type === "visitor.mobility" || type === "visitor.join" || type === "visitor.move";
 }
 
 /** Only the authenticated persona may move. The journal also checks current membership under lock. */
-export function visitorAction(request: WorldCommandRequest, installed?: InstalledVisitorPolicy) {
+export function visitorAction(
+  request: WorldCommandRequest,
+  installed?: InstalledVisitorPolicy,
+): (anchor: SpaceId | null) => ReturnType<typeof decideVisitorAction> & {
+  readonly action?: ReturnType<typeof decodeLocalAction>;
+} {
   const {
     command,
     authorization,
@@ -56,6 +68,18 @@ export function visitorAction(request: WorldCommandRequest, installed?: Installe
     "schemaVersion" in payload &&
     payload.schemaVersion === 1
   ) {
+    if (
+      command.type === "visitor.mobility" &&
+      installed.spaceDefinitions &&
+      "action" in payload &&
+      Object.keys(payload).length === 2
+    ) {
+      const action = decodeLocalAction(payload.action);
+      return (anchor: SpaceId | null) =>
+        anchor === null
+          ? { ok: false as const, code: "not-joined" as const, reason: "Join as a visitor first." }
+          : { ok: true as const, spaceId: anchor, transition: null, action };
+    }
     if (command.type === "visitor.join" && Object.keys(payload).length === 1)
       return (anchor: SpaceId | null) =>
         decideVisitorAction(installed.policy, anchor, { kind: "join" });

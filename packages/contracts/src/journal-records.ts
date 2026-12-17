@@ -83,7 +83,27 @@ function withDefined<T extends object>(fields: T): WithoutUndefined<T> {
   ) as WithoutUndefined<T>;
 }
 
+function decodeMobility(value: unknown, path: string) {
+  const input = record(value, path);
+  exactKeys(input, ["kind", "objectIds", "versions"], [], path);
+  return freeze({
+    kind: string(input.kind, path + ".kind"),
+    objectIds: uniqueIds(input.objectIds, "ObjectId", path + ".objectIds"),
+    versions: array(input.versions, path + ".versions", (item, key) => {
+      const binding = record(item, key);
+      exactKeys(binding, ["policyId", "policyVersion", "scopeType", "scopeId"], [], key);
+      return freeze({
+        policyId: string(binding.policyId, key + ".policyId"),
+        policyVersion: string(binding.policyVersion, key + ".policyVersion"),
+        scopeType: string(binding.scopeType, key + ".scopeType"),
+        scopeId: string(binding.scopeId, key + ".scopeId"),
+      });
+    }),
+  });
+}
+
 export interface AuthorityDecisionInputs {
+  readonly mobility?: ReturnType<typeof decodeMobility>;
   readonly principalId?: PrincipalId;
   readonly worldMembershipId?: WorldMembershipId;
   readonly personaId?: WorldPersonaId;
@@ -205,6 +225,7 @@ function decodeDecisionInputs(value: unknown, path: string): AuthorityDecisionIn
       "authentication",
       "changeset",
       "promotion",
+      "mobility",
     ],
     path,
   );
@@ -213,6 +234,7 @@ function decodeDecisionInputs(value: unknown, path: string): AuthorityDecisionIn
       principalId: optionalId(input, "principalId", "PrincipalId", path),
       worldMembershipId: optionalId(input, "worldMembershipId", "WorldMembershipId", path),
       personaId: optionalId(input, "personaId", "WorldPersonaId", path),
+      mobility: optional(input, "mobility", decodeMobility, path),
       promotion: optional(input, "promotion", decodePromotionAdmission, path),
       changeset: optional(input, "changeset", decodeChangesetAdmission, path),
       roles: uniqueIds(input.roles, "RoleId", `${path}.roles`),

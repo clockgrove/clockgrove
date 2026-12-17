@@ -1,7 +1,7 @@
 import { DomainValidationError, replayWorldEvents, type WorldState } from "@clockgrove/domain";
 
 import { decodeCanonicalNode } from "./canonical-node.js";
-import { WORLD_KERNEL_EVENT_TYPES } from "./event-registry.js";
+import { VISITOR_MOBILITY, WORLD_KERNEL_EVENT_TYPES } from "./event-registry.js";
 import type {
   JournalRangeReader,
   PartitionScope,
@@ -13,6 +13,7 @@ import { plainValue, worldStateHash, worldStateHashMatches } from "./partition-s
 import type { RuntimeAuthorizationContext } from "./persistence.js";
 import type { CommittedPartitionState, PartitionSnapshotPorts, SnapshotRef } from "./snapshots.js";
 import { isSnapshotCompatible, loadPartitionSnapshot, snapshotCompatibility } from "./snapshots.js";
+import { replayMobility } from "./visitor-mobility.js";
 import type { DecodeResource } from "./world-birth.js";
 import { reconstructBirthState, reconstructSeedProjectionHash } from "./world-birth.js";
 import type { WorldPartitionScope } from "./world-command.js";
@@ -128,22 +129,33 @@ export async function replayPartition(
   while (covered < to) {
     const last = covered + REPLAY_PAGE < to ? covered + REPLAY_PAGE : to;
     const page = await ports.events.readPartition(partition, { from: covered + 1n, to: last });
-    const kernelEvents = page
-      .filter((event) => event.payload !== undefined && KERNEL_EVENT_TYPES.has(event.type))
-      .map((event) =>
-        plainValue(decodeCanonicalNode((event.payload as { kernelEvent: never }).kernelEvent)),
-      );
-    if (kernelEvents.length > 0) {
-      try {
-        state = replayWorldEvents(state, kernelEvents as never);
-      } catch (error) {
-        if (error instanceof DomainValidationError)
-          throw new ReplayIntegrityError("replay-threw", { cause: error });
-        throw error;
+    let first = 0;
+    for (let cursor = 0; cursor <= page.length; cursor++) {
+      const mobility = page[cursor];
+      if (mobility && mobility.type !== VISITOR_MOBILITY) continue;
+      const kernelEvents = page
+        .slice(first, cursor)
+        .filter((event) => event.payload !== undefined && KERNEL_EVENT_TYPES.has(event.type))
+        .map((event) =>
+          plainValue(decodeCanonicalNode((event.payload as { kernelEvent: never }).kernelEvent)),
+        );
+      if (kernelEvents.length > 0) {
+        try {
+          state = replayWorldEvents(state, kernelEvents as never);
+        } catch (error) {
+          if (error instanceof DomainValidationError)
+            throw new ReplayIntegrityError("replay-threw", { cause: error });
+          throw error;
+        }
       }
+      eventsApplied += kernelEvents.length;
+      if (mobility) {
+        state = replayMobility(state, mobility.payload);
+        eventsApplied++;
+      }
+      first = cursor + 1;
     }
     covered += BigInt(page.length);
-    eventsApplied += kernelEvents.length;
     if (covered < last) break;
   }
   if (covered < to) throw new ReplayIntegrityError("truncated");

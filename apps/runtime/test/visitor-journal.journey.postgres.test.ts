@@ -1,11 +1,32 @@
-import { allowDecision, executeWorldCommand } from "@clockgrove/application";
+import {
+  allowDecision,
+  executeWorldCommand,
+  JOURNAL_EVENT_REGISTRY,
+  JournalRangeReader,
+  rebuildActorCognition,
+  recordWorldPerceptions,
+  replayToSequence,
+  verifyPartitionReplay,
+} from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
-import { PostgreSqlWorldCommandJournal, replayVisitorAnchor } from "@clockgrove/persistence";
-import { decodeResource, parseVisitorPolicy } from "@clockgrove/world-pack-sdk";
+import {
+  currentVisitorInventory,
+  PostgreSqlArtifactStore,
+  PostgreSqlJournalRangeSource,
+  PostgreSqlPerceptionStore,
+  PostgreSqlSnapshotStore,
+  PostgreSqlWorldCommandJournal,
+  PostgreSqlWorldProvisioningStore,
+  replayVisitorAnchor,
+} from "@clockgrove/persistence";
+import { createSimulatorPackPorts } from "@clockgrove/simulator";
+import { decodeResource, parseVisitorPolicy, validateWorldPack } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
+import { sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
 import { buildVisitorWorldSource } from "../../../packages/simulator/test/fixtures/visitor-world.js";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { applyMigrations, withDisposableDatabase } from "../../../scripts/database/lib.mjs";
+import { type RulePassState, recordCommittedRuleFirings } from "../src/rule-firings.js";
 import {
   advanceCommand,
   commandRequest,
@@ -16,78 +37,109 @@ import {
   withClient,
 } from "./world-fixture.js";
 
+async function visitorFixture(fixture: DatabaseFixture) {
+  await applyMigrations(fixture.tools, fixture.environment);
+  const source = await buildVisitorWorldSource();
+  const packed = await packWorld(source);
+  if (!packed.behavior) throw new Error("missing fixture behavior");
+  const world = { ...packed, behavior: packed.behavior };
+  const provisioned = await provisionTestWorld(fixture, world, "reader");
+  const {
+    partition: { target, route },
+  } = provisioned;
+  const sql = truthOf(fixture);
+  const policy = parseVisitorPolicy(
+    decodeResource(source.resources["policies/visitors.json"]!, "visitors.json"),
+  );
+  const authorization = {
+    ...provisioned.authorization,
+    callerKind: "person" as const,
+    authentication: {
+      method: "issuer-token" as const,
+      issuer: "fixture",
+      authenticatedAt: 0,
+      expiresAt: 1000,
+    },
+  };
+  const identity = {
+    principalId: authorization.principalId,
+    worldMembershipId: decodeOpaqueId("reader-member", "WorldMembershipId"),
+    personaId: decodeOpaqueId("reader-persona", "WorldPersonaId"),
+  };
+  await sql(`INSERT INTO clockgrove.world_memberships (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
+    VALUES ('${target.tenantId}','${target.worldId}','${target.timelineId}','${route.spaceId}','reader','reader-member','reader-persona',ARRAY['member'],ARRAY['runtime:world-command'],'${JSON.stringify(authorization.privacyCeiling)}',now())`);
+  const validated = await validateWorldPack(
+    source,
+    createSimulatorPackPorts({ sha256: sha256Hex }),
+  );
+  if (!validated.ok) throw new Error("invalid fixture");
+  const submit = (
+    key: string,
+    input?: string | object,
+    expected: bigint | null = null,
+    actor = identity,
+    ordinary?: string,
+  ) => {
+    const exit = typeof input === "string" ? input : undefined;
+    const base = advanceCommand(world, key, 0n, expected);
+    const attribution = {
+      ...base.attribution,
+      ...actor,
+      effectiveActorId: actor.personaId,
+    };
+    const command = {
+      ...base,
+      attribution,
+      type:
+        ordinary ??
+        (typeof input === "object"
+          ? "visitor.mobility"
+          : exit === undefined
+            ? "visitor.join"
+            : "visitor.move"),
+      payload: ordinary
+        ? { schemaVersion: 1, ...(input as object) }
+        : typeof input === "object"
+          ? { schemaVersion: 1, action: input }
+          : { schemaVersion: 1, ...(exit === undefined ? {} : { exit }) },
+    };
+    return withClient(fixture.environment, (client) =>
+      executeWorldCommand(
+        {
+          ...commandRequest(provisioned, command),
+          authorization: { ...authorization, principalId: actor.principalId },
+          authorityDecision: allowDecision({
+            ...target,
+            commandId: command.commandId,
+            attribution,
+            inputs: {
+              ...actor,
+              callerKind: authorization.callerKind,
+              authentication: authorization.authentication,
+              privacyCeiling: authorization.privacyCeiling,
+              roles: [decodeOpaqueId("member", "RoleId")],
+              grants: [decodeOpaqueId("runtime:world-command", "GrantRef")],
+            },
+          }),
+        },
+        {
+          journal: new PostgreSqlWorldCommandJournal(client),
+          behavior: provisioned.behavior,
+          visitors: {
+            policy,
+            spaceDefinitions: validated.value.spaces,
+            contentHash: world.behavior.contentHash,
+          },
+        },
+      ),
+    );
+  };
+  return { sql, submit, authorization, target, route, identity, provisioned };
+}
+
 it("records only authorized visitor transitions and resumes the replayed lighthouse anchor", async () => {
   await withDisposableDatabase(async (fixture: DatabaseFixture) => {
-    await applyMigrations(fixture.tools, fixture.environment);
-    const source = await buildVisitorWorldSource();
-    const packed = await packWorld(source);
-    if (!packed.behavior) throw new Error("missing fixture behavior");
-    const world = { ...packed, behavior: packed.behavior };
-    const provisioned = await provisionTestWorld(fixture, world, "reader");
-    const {
-      partition: { target, route },
-    } = provisioned;
-    const sql = truthOf(fixture);
-    const policy = parseVisitorPolicy(
-      decodeResource(source.resources["policies/visitors.json"]!, "visitors.json"),
-    );
-    const authorization = {
-      ...provisioned.authorization,
-      callerKind: "person" as const,
-      authentication: {
-        method: "issuer-token" as const,
-        issuer: "fixture",
-        authenticatedAt: 0,
-        expiresAt: 1000,
-      },
-    };
-    const identity = {
-      principalId: authorization.principalId,
-      worldMembershipId: decodeOpaqueId("reader-member", "WorldMembershipId"),
-      personaId: decodeOpaqueId("reader-persona", "WorldPersonaId"),
-    };
-    await sql(`INSERT INTO clockgrove.world_memberships (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
-    VALUES ('${target.tenantId}','${target.worldId}','${target.timelineId}','${route.spaceId}','reader','reader-member','reader-persona',ARRAY['member'],ARRAY['runtime:world-command'],'${JSON.stringify(authorization.privacyCeiling)}',now())`);
-    const submit = (key: string, exit?: string) => {
-      const base = advanceCommand(world, key, 0n, null);
-      const attribution = {
-        ...base.attribution,
-        ...identity,
-        effectiveActorId: identity.personaId,
-      };
-      const command = {
-        ...base,
-        attribution,
-        type: exit === undefined ? "visitor.join" : "visitor.move",
-        payload: { schemaVersion: 1, ...(exit === undefined ? {} : { exit }) },
-      };
-      return withClient(fixture.environment, (client) =>
-        executeWorldCommand(
-          {
-            ...commandRequest(provisioned, command),
-            authorization,
-            authorityDecision: allowDecision({
-              ...target,
-              commandId: command.commandId,
-              attribution,
-              inputs: {
-                ...identity,
-                callerKind: authorization.callerKind,
-                authentication: authorization.authentication,
-                privacyCeiling: authorization.privacyCeiling,
-                roles: [decodeOpaqueId("member", "RoleId")],
-                grants: [decodeOpaqueId("runtime:world-command", "GrantRef")],
-              },
-            }),
-          },
-          {
-            journal: new PostgreSqlWorldCommandJournal(client),
-            behavior: provisioned.behavior,
-            visitors: { policy, contentHash: world.behavior.contentHash },
-          },
-        ),
-      );
-    };
+    const { sql, submit, authorization, target, route, identity } = await visitorFixture(fixture);
     const setCeiling = (ceiling: unknown) =>
       sql(
         `UPDATE clockgrove.world_memberships SET privacy_ceiling='${JSON.stringify(ceiling)}' WHERE principal_id='reader'`,
@@ -181,5 +233,268 @@ it("records only authorized visitor transitions and resumes the replayed lightho
     expect(
       await sql("SELECT count(*) FROM clockgrove.events WHERE event_type='VisitorTransition'"),
     ).toBe("3");
+  });
+});
+
+it("journals pickup, carrying and drop under the installed policies and replays the physical cut", async () => {
+  await withDisposableDatabase(async (fixture: DatabaseFixture) => {
+    const { sql, submit, authorization, target, route, identity } = await visitorFixture(fixture);
+    await submit("join");
+    const pickup = (objectId: string) => ({ kind: "pickup", objectId });
+    expect((await submit("desk", pickup("beacon.desk"), 0n)).value).toMatchObject({
+      refusal: { code: "anchored" },
+    });
+    const alice = {
+      principalId: decodeOpaqueId("alice", "PrincipalId"),
+      worldMembershipId: decodeOpaqueId("alice-member", "WorldMembershipId"),
+      personaId: decodeOpaqueId("alice-persona", "WorldPersonaId"),
+    };
+    await sql(`INSERT INTO clockgrove.tenant_principals(tenant_id,principal_id) VALUES ('${target.tenantId}','alice');
+    INSERT INTO clockgrove.world_memberships(tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
+    SELECT tenant_id,world_id,timeline_id,space_id,'alice','alice-member','alice-persona',roles,grants,privacy_ceiling,now() FROM clockgrove.world_memberships WHERE principal_id='reader'`);
+    const missing = {
+      refusal: { code: "invalid-input", path: "command.expected.partitionRevision" },
+    };
+    expect((await submit("missing", pickup("beacon.hammer"))).value).toMatchObject(missing);
+    await submit("hammer", pickup("beacon.hammer"), 0n);
+    expect((await submit("missing-carry", "north")).value).toMatchObject(missing);
+    const object = { objectId: "beacon.hammer" };
+    const held = { refusal: { code: "precondition-failed", check: "containment.possession" } };
+    expect(
+      (
+        await submit(
+          "stash",
+          { ...object, containerId: "beacon.chest" },
+          1n,
+          identity,
+          "containment.put",
+        )
+      ).value,
+    ).toMatchObject(held);
+    expect(
+      (await submit("retire", { ...object, disposition: "discard" }, 1n, identity, "object.retire"))
+        .value,
+    ).toMatchObject(held);
+    const gift = {
+      kind: "give",
+      objectId: "beacon.hammer",
+      recipient: { kind: "persona", personaId: alice.personaId },
+    };
+    expect((await submit("absent", gift, 1n)).value).toMatchObject({ refusal: { code: "absent" } });
+    await submit("alice-join", undefined, null, alice);
+    await sql(
+      `UPDATE clockgrove.world_memberships SET privacy_ceiling='{"version":1,"allowedCategories":{"public_scene":false}}' WHERE principal_id='alice'`,
+    );
+    expect((await submit("malformed", gift, 1n)).value).toMatchObject({
+      refusal: { code: "absent" },
+    });
+    await sql(
+      `UPDATE clockgrove.world_memberships SET privacy_ceiling='${JSON.stringify(authorization.privacyCeiling)}' WHERE principal_id='alice'`,
+    );
+    expect((await submit("present", gift, 1n)).value).toMatchObject({ inventory: [] });
+    expect(
+      (
+        await submit(
+          "keeper",
+          { ...gift, recipient: { kind: "character", objectId: "beacon.master" } },
+          2n,
+          alice,
+        )
+      ).value,
+    ).toMatchObject({ inventory: [] });
+    await submit("alice-walk", "north", null, alice);
+    const chair = await submit("chair", pickup("beacon.chair"), 3n);
+    expect(chair.value).toMatchObject({ inventory: ["beacon.chair"] });
+    expect((await submit("blocked", "north", 4n)).value).toMatchObject({
+      refusal: { code: "space-only" },
+    });
+    await submit("drop-chair", { kind: "drop", objectId: "beacon.chair" }, 4n);
+    const objectId = "beacon.axe-01";
+    const picked = await submit("pick", pickup(objectId), 5n);
+    expect(await submit("pick", pickup(objectId), 5n)).toEqual(picked);
+    const containerId = "beacon.chest";
+    const placed = await submit("put", { kind: "placeInContainer", objectId, containerId }, 6n);
+    expect(placed.value).toMatchObject({ inventory: [] });
+    expect(
+      (await submit("take", { kind: "removeFromContainer", objectId, containerId }, 7n)).value,
+    ).toMatchObject({ inventory: [objectId] });
+    const crossed = await submit("carry", "north", 8n);
+    expect(crossed.events[1]).toMatchObject({
+      type: "visitor.mobility",
+      payload: { kind: "crossSpace", objectIds: [objectId], action: { spaceId: "beacon.gallery" } },
+    });
+    const dropped = await submit("drop", { kind: "drop", objectId }, 9n);
+    expect(dropped.value).toMatchObject({ inventory: [] });
+    const revision = BigInt((dropped.value as { revision: string }).revision);
+    await expect(submit("stale", pickup(objectId), revision - 1n, alice)).rejects.toThrow();
+    expect((await submit("reclaim", pickup(objectId), revision, alice)).value).toMatchObject({
+      inventory: [objectId],
+    });
+    await submit("climb", "up", revision + 1n, alice);
+    expect(
+      (await submit("private", { kind: "drop", objectId }, revision + 2n, alice)).value,
+    ).toMatchObject({
+      refusal: {
+        code: "policy-denied",
+        reason: "Visitors cannot drop carried objects here under private-lantern-room@3.",
+      },
+    });
+    expect(
+      await sql(
+        `SELECT command_id,attribution->>'personaId',outcome,inputs#>>'{mobility,kind}',inputs#>>'{mobility,objectIds,0}',inputs#>>'{mobility,versions,-1,policyId}',inputs#>>'{mobility,versions,-1,policyVersion}' FROM clockgrove.authority_decisions WHERE command_id IN ('pick','carry','drop','private') ORDER BY command_id`,
+      ),
+    ).toBe(
+      [
+        "carry|reader-persona|allow|crossSpace|beacon.axe-01|lighthouse|1",
+        "drop|reader-persona|allow|drop|beacon.axe-01|lighthouse|1",
+        "pick|reader-persona|allow|pickup|beacon.axe-01|lighthouse|1",
+        "private|alice-persona|deny|drop|beacon.axe-01|private-lantern-room|3",
+      ].join("\n"),
+    );
+    await withClient(fixture.environment, async (client) => {
+      const scope = { ...target, ...route, ...identity };
+      expect(
+        await currentVisitorInventory(
+          client,
+          authorization,
+          scope,
+          crossed.events[1]!.partitionSequence,
+        ),
+      ).toEqual([objectId]);
+      expect(
+        await currentVisitorInventory(
+          client,
+          authorization,
+          scope,
+          dropped.events[0]!.partitionSequence,
+        ),
+      ).toEqual([]);
+      const ports = {
+        snapshots: new PostgreSqlSnapshotStore(client),
+        artifacts: new PostgreSqlArtifactStore(client),
+        events: new JournalRangeReader(
+          new PostgreSqlJournalRangeSource(client, authorization),
+          JOURNAL_EVENT_REGISTRY,
+        ),
+        birth: new PostgreSqlWorldProvisioningStore(client),
+        decodeResource,
+      };
+      const replay = await verifyPartitionReplay(authorization, scope, "exact", ports);
+      expect(replay.mismatches).toEqual([]);
+
+      const reached: { state?: RulePassState } = {};
+      const owner = { reached, submit: () => Promise.reject(new Error("unexpected rule command")) };
+      const pass = (partitionSequence: bigint) =>
+        recordCommittedRuleFirings(
+          client,
+          ports.artifacts,
+          { scope, partitionSequence },
+          owner,
+          false,
+        );
+      const coveredSequence = picked.events[0]!.partitionSequence;
+      for (let remaining = coveredSequence; remaining > 0n; remaining--) {
+        if (!(await pass(coveredSequence)).continue) break;
+      }
+      const packHash = await sql("SELECT content_hash FROM clockgrove_birth.pack_installations");
+      const { state } = await replayToSequence(
+        authorization,
+        scope,
+        coveredSequence,
+        packHash,
+        ports,
+      );
+      reached.state = { scope, packHash, coveredSequence, state };
+      const through = placed.events[0]!.partitionSequence;
+      expect(await pass(through)).toEqual({ continue: false });
+      expect(reached.state.coveredSequence).toBe(through);
+      expect(reached.state.state.revision).toBe(state.revision + 1n);
+      expect(
+        reached.state.state.entities.find((entity) => entity.objectId === objectId)?.containment
+          ?.containerId,
+      ).toBe(containerId);
+    });
+  });
+});
+
+it("preserves perception citations across a pickup in cognition rebuild and gap recovery", async () => {
+  await withDisposableDatabase(async (fixture: DatabaseFixture) => {
+    const { sql, submit, provisioned, target, route } = await visitorFixture(fixture);
+    const { world } = provisioned;
+    const authorization = {
+      tenantId: target.tenantId,
+      principalId: decodeOpaqueId(`system:world:${target.worldId}`, "PrincipalId"),
+      privacyCeiling: provisioned.authorization.privacyCeiling,
+    };
+    const scope = { ...target, ...route };
+    await submit("join");
+    await submit("pick", { kind: "pickup", objectId: "beacon.hammer" }, 0n);
+    const actor = "beacon.master";
+    const policy = {
+      policyVersion: "beacon.sight@1",
+      actors: [actor],
+      modality: "sight",
+      modalities: {},
+      policy: {
+        version: 3,
+        access: [],
+        attention: [],
+        viewers: [],
+        subscribers: [],
+        occlusions: [],
+        modalities: [{ modality: "sight", range: 20000 }],
+      },
+    };
+    await withClient(fixture.environment, async (client) => {
+      const live = await executeWorldCommand(
+        commandRequest(provisioned, {
+          ...advanceCommand(world, "walk", 0n, 1n),
+          type: "movement.start",
+          payload: {
+            schemaVersion: 1,
+            objectId: actor,
+            unitsPerSecond: 1000n,
+            destination: {
+              kind: "pose",
+              pose: { frameId: "frame-hall", frameVersion: 1, coordinates: [20n, 30n] },
+            },
+          },
+        }),
+        {
+          journal: new PostgreSqlWorldCommandJournal(client),
+          behavior: provisioned.behavior,
+        },
+      );
+      const ports = {
+        store: new PostgreSqlPerceptionStore(client),
+        snapshots: new PostgreSqlSnapshotStore(client),
+        artifacts: new PostgreSqlArtifactStore(client),
+        events: new JournalRangeReader(
+          new PostgreSqlJournalRangeSource(client, authorization),
+          JOURNAL_EVENT_REGISTRY,
+        ),
+        birth: new PostgreSqlWorldProvisioningStore(client),
+        decodeResource,
+      };
+      const through = live.events.at(-1)!.partitionSequence;
+      const rebuilt = await rebuildActorCognition(
+        authorization,
+        scope,
+        policy,
+        actor,
+        through,
+        ports,
+      );
+      expect(rebuilt.drafts[0]).toMatchObject({
+        type: "PerceptionRecorded",
+        payload: { sourceEventId: live.events[0]!.eventId, sourceRevision: 2 },
+      });
+      await recordWorldPerceptions(authorization, scope, policy, undefined, ports);
+      expect(
+        await sql(
+          "SELECT payload->>'sourceRevision' FROM clockgrove.cognitive_events WHERE event_type='PerceptionRecorded' ORDER BY actor_sequence LIMIT 1",
+        ),
+      ).toBe("2");
+    });
   });
 });

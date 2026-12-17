@@ -8,6 +8,7 @@ import {
   type PhysicalReplayReader,
   type RuntimeAuthorizationContext,
   type SequenceRange,
+  VISITOR_MOBILITY,
   WORLD_KERNEL_EVENT_TYPES,
 } from "@clockgrove/application";
 import {
@@ -18,7 +19,7 @@ import {
 } from "@clockgrove/contracts";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
 
-const physicalTypes = new Set(WORLD_KERNEL_EVENT_TYPES);
+const physicalTypes = new Set([...WORLD_KERNEL_EVENT_TYPES, VISITOR_MOBILITY]);
 
 /** The database redacts nonphysical entries before they cross the rule owner's boundary. */
 export class PostgreSqlRuleReplayReader implements PhysicalReplayReader {
