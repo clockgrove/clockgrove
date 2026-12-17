@@ -34,6 +34,7 @@ on:
           - fixture-soak
           - wave3-load-curves
           - wave7-local
+          - wave8-local
           - advisories
       hosted:
         description: Run one hosted command against staging alone, e.g. qualify:wave6:staging (waits for the staging environment's approval; `only` is ignored)
@@ -591,6 +592,56 @@ jobs:
           path: ${{ env.CLOCKGROVE_TEST_TIMINGS_DIR }}/timings.json
           if-no-files-found: error
 
+  wave8-local:
+    needs: [stale]
+    if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.stale.outputs.qualify == 'true') && (github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'wave8-local') }}
+    runs-on: ${{ vars.QUALITY_RUNNER || 'ubuntu-26.04' }}
+    # Allow 5 minutes after the 240-minute suite deadline to record failure,
+    # plus the Wave 7 job’s 10 minutes for setup and upload.
+    timeout-minutes: 255
+    env:
+      TURBO_FORCE: "true"
+    steps:
+      - name: Check out candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up pinned toolchain
+        uses: ./.github/actions/toolchain
+
+      - name: Initialize test timing evidence
+        run: |
+          directory="$RUNNER_TEMP/test-timings"
+          printf 'CLOCKGROVE_TEST_TIMINGS_DIR=%s\n' "$directory" >> "$GITHUB_ENV"
+          node scripts/test-timings-artifact.mjs init "$directory"
+      - name: Install the locked dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Qualify Wave 8 locally
+        run: node scripts/ci/evidence.mjs run --timeout-minutes 245 "$RUNNER_TEMP/wave8-command" qualify-wave8-local pnpm qualify:wave8:local --out "$RUNNER_TEMP/wave8-local"
+      - name: Retain Wave 8 qualification evidence
+        if: ${{ always() && !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wave8-local-evidence
+          path: |
+            ${{ runner.temp }}/wave8-command
+            ${{ runner.temp }}/wave8-local
+          if-no-files-found: error
+
+          retention-days: 90
+
+      - name: Assemble test timing artifact
+        if: ${{ always() }}
+        run: node scripts/test-timings-artifact.mjs assemble "$CLOCKGROVE_TEST_TIMINGS_DIR"
+
+      - name: Retain test timings including failed runs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-timings-tier2-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+          path: ${{ env.CLOCKGROVE_TEST_TIMINGS_DIR }}/timings.json
+          if-no-files-found: error
+
   # The nightly advisory scan (issue 725). It runs every night, not only when main moved, because
   # advisories are published without commits. A scheduled run whose scan fails opens one issue, or
   # comments on the open one, for what failed; each outcome has its own label, so an outage never
@@ -810,7 +861,7 @@ jobs:
   # silent (owner decision 2026-12-01: per-PR CI runs only the fast checks, so this run is the only
   # one that runs test:runtime and the long runs).
   report:
-    needs: [qualification, wave1-long-runs, fixture-soak, wave3-load-curves, wave7-local, game-target-replay, browser-host]
+    needs: [qualification, wave1-long-runs, fixture-soak, wave3-load-curves, wave7-local, wave8-local, game-target-replay, browser-host]
     if: ${{ failure() && github.event_name == 'schedule' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5

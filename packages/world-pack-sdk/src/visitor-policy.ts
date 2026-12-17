@@ -1,5 +1,6 @@
 import { fail } from "./errors.js";
 import { parseVisitorMobility, type VisitorMobility } from "./mobility-policy.js";
+import { validatePhrase } from "./perception-description.js";
 import { deepFreeze } from "./validation/collections.js";
 import { exact, type Rec, text } from "./validation/shape.js";
 
@@ -21,6 +22,7 @@ export interface VisitorPolicy {
   })[];
   readonly mobility?: VisitorMobility;
   readonly entities: readonly Description[];
+  readonly eventPhrasing?: readonly { readonly type: string; readonly text: string }[];
 }
 
 function list(value: unknown, path: string): unknown[] {
@@ -48,7 +50,7 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
   const policy = exact(
     value,
     ["type", "schemaVersion", "entrySpaceId", "spaces", "entities"],
-    ["mobility"],
+    ["mobility", "eventPhrasing"],
     path,
     "INVALID_POLICY",
   );
@@ -95,6 +97,17 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
     const at = `${path}.entities[${i}]`;
     return description(exact(raw, fields, [], at, "INVALID_POLICY"), at, entityIds);
   });
+  const types = new Set<string>();
+  const eventPhrasing = Object.hasOwn(policy, "eventPhrasing")
+    ? list(policy.eventPhrasing, `${path}.eventPhrasing`).map((raw, i) => {
+        const at = `${path}.eventPhrasing[${i}]`;
+        const phrase = exact(raw, ["type", "text"], [], at, "INVALID_POLICY");
+        const type = unique(phrase.type, `${at}.type`, types);
+        const wording = text(phrase.text, `${at}.text`, "INVALID_POLICY");
+        validatePhrase(wording, `${at}.text`);
+        return { type, text: wording };
+      })
+    : undefined;
   return deepFreeze<VisitorPolicy>({
     type: VISITOR_POLICY_TYPE,
     schemaVersion: 1,
@@ -104,5 +117,6 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
     ...(Object.hasOwn(policy, "mobility")
       ? { mobility: parseVisitorMobility(policy.mobility, `${path}.mobility`, spaceIds, entityIds) }
       : {}),
+    ...(eventPhrasing === undefined ? {} : { eventPhrasing }),
   });
 }

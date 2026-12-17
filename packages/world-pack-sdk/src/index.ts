@@ -73,6 +73,7 @@ export {
 export type { MigrationPlanResult } from "./migrations.js";
 export { planWorldPackMigration } from "./migrations.js";
 export type { MobilityPolicyBinding, VisitorMobility } from "./mobility-policy.js";
+export { describePerception, type PerceptionDescriptionInput } from "./perception-description.js";
 export { compilePinnedWorldPackUpgrade } from "./upgrade.js";
 export { lintWorldPack } from "./validation/lint.js";
 export { parseVisitorPolicy, VISITOR_POLICY_TYPE, type VisitorPolicy } from "./visitor-policy.js";

@@ -19,6 +19,7 @@ import { canonicalBytes } from "../canonical.js";
 import {
   type AudienceReason,
   PERCEIVABLE_EVENT_TYPES,
+  PERCEPTION_EVENT_VERSION,
   perceptionStateAtEvent,
   resolveAudience,
 } from "../perception/resolver.js";
@@ -140,6 +141,73 @@ export function foldWorldPerceptions(
 }
 
 /**
+ * Build resolver input from the committed event and the state immediately after it.
+ * Only perceivable, addressable sources supply an event. A shelter visit can still
+ * inform cognition when no audience can be resolved.
+ *
+ * Resolve against `perceptionStateAtEvent(state, event.type)`. The resolver restricts
+ * directed speech, teaching and leads to their targets. Callers must also enforce
+ * `recipientId` for confrontations and demonstrations and apply the observer's privacy
+ * ceiling before exposing participants or content.
+ */
+export function worldPerceptionInput(
+  state: WorldState,
+  source: PerceptionSourceEvent,
+  policy: WorldPerceptionPolicy,
+) {
+  const event = source.kernelEvent;
+  if (!PERCEIVABLE.has(event.type)) return {};
+  const entities = state.entities;
+  const role = (name: "actor" | "target"): string | null => {
+    const id =
+      event.type === "lifecycle.died" && name === "actor"
+        ? event.payload.objectId
+        : worldEventRole(event, name);
+    return id !== null && entities.some((entity) => entity.objectId === id) ? id : null;
+  };
+  const actorId = role("actor");
+  const arrival =
+    event.type === "movement.completed" ? observedArrivalTarget(state, actorId) : null;
+  const targetId = arrival?.objectId ?? role("target");
+  const result = {
+    ...(actorId !== null && arrival?.kind === "shelter"
+      ? { shelterVisit: { actorId, shelterId: arrival.objectId } }
+      : {}),
+  };
+  const spaceOf = (id: string | null): string | null => {
+    const entity =
+      id === null ? undefined : entities.find((candidate) => candidate.objectId === id);
+    return typeof entity?.spaceId === "string" ? entity.spaceId : null;
+  };
+  const spaceId = spaceOf(actorId) ?? spaceOf(targetId);
+  if (spaceId === null || (actorId === null && targetId === null)) return result;
+  const payload = event.payload as { readonly regionId?: unknown };
+  const regionIds = typeof payload.regionId === "string" ? [payload.regionId] : [];
+  const modality = policy.modalities[event.type] ?? policy.modality;
+  const recipientId =
+    event.type === "confrontation.resolved"
+      ? event.payload.residentId
+      : event.type === "social.demonstrated"
+        ? event.payload.recipientId
+        : undefined;
+  return {
+    ...result,
+    recipientId,
+    event: {
+      version: PERCEPTION_EVENT_VERSION,
+      type: event.type,
+      eventId: source.eventId,
+      modality,
+      sourceRevision: state.revision,
+      spaceId,
+      actorId,
+      targetId,
+      regionIds,
+    },
+  } as const;
+}
+
+/**
  * One event's perceptions, in observer order, and the episodes they form, in the same order,
  * resolved against `state`, the state after the event. Internal to the cognition folds.
  */
@@ -155,60 +223,23 @@ export function perceiveWorldEvent(
 } {
   const perceptions: RecordedPerception[] = [];
   const formed: RecordedPerception[] = [];
-  const event = source.kernelEvent;
-  if (!PERCEIVABLE.has(event.type)) return { perceptions, episodes: formed };
-  const entities = state.entities;
-  const role = (name: "actor" | "target"): string | null => {
-    const id =
-      event.type === "lifecycle.died" && name === "actor"
-        ? event.payload.objectId
-        : worldEventRole(event, name);
-    return id !== null && entities.some((entity) => entity.objectId === id) ? id : null;
-  };
-  const actorId = role("actor");
-  const arrival =
-    event.type === "movement.completed" ? observedArrivalTarget(state, actorId) : null;
-  const targetId = arrival?.objectId ?? role("target");
+  const input = worldPerceptionInput(state, source, policy);
+  const { shelterVisit } = input;
   const result = {
     perceptions,
     episodes: formed,
-    ...(actorId !== null && arrival?.kind === "shelter"
-      ? { shelterVisit: { actorId, shelterId: arrival.objectId } }
-      : {}),
+    ...(shelterVisit === undefined ? {} : { shelterVisit }),
   };
-  const spaceOf = (id: string | null): string | null => {
-    const entity =
-      id === null ? undefined : entities.find((candidate) => candidate.objectId === id);
-    return typeof entity?.spaceId === "string" ? entity.spaceId : null;
-  };
-  const spaceId = spaceOf(actorId) ?? spaceOf(targetId);
-  if (spaceId === null || (actorId === null && targetId === null)) return result;
-  const payload = event.payload as { readonly regionId?: unknown };
-  const regionIds = typeof payload.regionId === "string" ? [payload.regionId] : [];
-  const modality = policy.modalities[event.type] ?? policy.modality;
-  const outcome = resolveAudience(
-    {
-      version: 1,
-      type: event.type,
-      eventId: source.eventId,
-      modality,
-      sourceRevision: state.revision,
-      spaceId,
-      actorId,
-      targetId,
-      regionIds,
-    },
-    perceptionStateAtEvent(state, event.type),
-    policy.policy,
-  );
+  if (!("event" in input)) return result;
+  const { event, recipientId } = input;
+  const { modality, spaceId, regionIds, actorId, targetId } = event;
+  const outcome = resolveAudience(event, perceptionStateAtEvent(state, event.type), policy.policy);
   if (!outcome.ok) return result;
   const { resolverVersion } = outcome.value;
   const reasons = [...outcome.value.reasons]
     .filter(
       (reason) =>
-        (event.type !== "confrontation.resolved" ||
-          reason.observerId === event.payload.residentId) &&
-        (event.type !== "social.demonstrated" || reason.observerId === event.payload.recipientId) &&
+        (recipientId === undefined || reason.observerId === recipientId) &&
         declared.has(reason.observerId) &&
         (reason.outcome === "included" || reason.code === "inattentive"),
     )
