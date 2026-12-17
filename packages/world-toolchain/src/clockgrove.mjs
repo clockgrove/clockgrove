@@ -6,31 +6,35 @@ import { EXIT_CODES, encodeEnvelope, failed, succeed } from "../../simulator/cli
 
 const args = process.argv.slice(2);
 const started = performance.now();
-try {
-  const commands =
-    args[0] === "brief"
-      ? (await import("../../simulator/cli/commands/brief.ts")).BRIEF_COMMANDS
-      : args[0] === "pack"
-        ? await packCommands()
-        : args[0] === "world"
-          ? await worldCommands()
-          : new Map();
-  const parsed = parseArguments(args, commands);
-  const outcome = parsed.ok ? await parsed.spec.run(parsed.options) : parsed.outcome;
-  process.stdout.write(
-    encodeEnvelope(args.slice(0, 2).join(" "), outcome, {
-      runtime: `node/${process.version}`,
-      durationMs: Math.round(performance.now() - started),
-      peakMemoryBytes: process.resourceUsage().maxRSS * 1024,
-      peakMemoryNullReason: null,
-      ...outcome.observed,
-    }),
-  );
-  process.exitCode = EXIT_CODES[outcome.status];
-} catch (error) {
-  console.error(`clockgrove: internal defect: ${error instanceof Error ? error.stack : error}`);
-  process.exitCode = 70;
-}
+if (args[0] === "world" && args[1] === "dev") {
+  process.argv.splice(2, 2);
+  await import(new URL("./local/dev-world.mjs", import.meta.url).href);
+} else
+  try {
+    const commands =
+      args[0] === "brief"
+        ? (await import("../../simulator/cli/commands/brief.ts")).BRIEF_COMMANDS
+        : args[0] === "pack"
+          ? await packCommands()
+          : args[0] === "world"
+            ? await worldCommands()
+            : new Map();
+    const parsed = parseArguments(args, commands);
+    const outcome = parsed.ok ? await parsed.spec.run(parsed.options) : parsed.outcome;
+    process.stdout.write(
+      encodeEnvelope(args.slice(0, 2).join(" "), outcome, {
+        runtime: `node/${process.version}`,
+        durationMs: Math.round(performance.now() - started),
+        peakMemoryBytes: process.resourceUsage().maxRSS * 1024,
+        peakMemoryNullReason: null,
+        ...outcome.observed,
+      }),
+    );
+    process.exitCode = EXIT_CODES[outcome.status];
+  } catch (error) {
+    console.error(`clockgrove: internal defect: ${error instanceof Error ? error.stack : error}`);
+    process.exitCode = 70;
+  }
 
 async function worldCommands() {
   const [{ BRIEF_COMMANDS }, { PACK_COMMANDS }] = await Promise.all([
