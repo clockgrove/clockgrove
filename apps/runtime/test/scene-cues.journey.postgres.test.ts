@@ -316,7 +316,18 @@ it("sends positioned steps, declared effects, arrivals and weather once per comm
       expect(stop.status, JSON.stringify(stop.body)).toBe(200);
       const crossing = await eventId("cue-stop", "movement.region-entered");
       await expect.poll(() => cues.at(-1)?.sourceEventId).toBe(crossing);
-      await expect.poll(() => cues.at(-1)?.kind).toBe("particle");
+      socket.send(encodeSceneConnectionControl({ protocolVersion: 1, type: "describe_space" }));
+      await expect.poll(() => room).toBeDefined();
+      // The description fences the crossing batch. Its particle at (20000, 8000)
+      // is outside sight range, unlike the movement origin at (15000, 8000).
+      expect(
+        perceptions.filter(
+          ({ description }) =>
+            description.startsWith("movement.region-entered") &&
+            description.includes("You see a burst of particles."),
+        ),
+      ).toEqual([]);
+      room = undefined;
       expect(cues.slice(delivered.length)).toMatchObject([
         {
           kind: "sound",
@@ -349,15 +360,6 @@ it("sends positioned steps, declared effects, arrivals and weather once per comm
           sourceEventId: crossing,
         },
       ]);
-      // The origin is inside sight range (20000), but the particle at (20000, 8000) is outside.
-      await expect
-        .poll(() => perceptions)
-        .toContainEqual(
-          expect.objectContaining({
-            actorId: "fixture.acorn",
-            description: "movement.region-entered: Someone.",
-          }),
-        );
       // Recollect the committed creation after the move. Even before projection, its
       // hint must carry the original coordinates regardless of socket scheduling.
       const hints: SceneCueHint[] = [];
