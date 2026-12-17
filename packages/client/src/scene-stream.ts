@@ -12,9 +12,11 @@ import {
   SceneCompatibilityError,
   type ScenePerception,
   type ScenePerceptionGap,
+  type ScenePresence,
   type SceneProjection,
   type SceneSpaceDescription,
   type SceneTransientCue,
+  type SceneWhoIsHereResult,
 } from "@clockgrove/contracts/client";
 import {
   initialConvergence,
@@ -129,17 +131,25 @@ export class SceneProjectionClient {
     private readonly observe?: (
       record: ScenePerception | ScenePerceptionGap | SceneSpaceDescription,
     ) => void,
+    private readonly presence?: (record: SceneWhoIsHereResult | ScenePresence) => void,
   ) {
     this.convergence = initialConvergence(scope);
   }
   /** Requests the current anchor description. Returns false while the socket is unavailable. */
   describeSpace(): boolean {
+    return this.requestRead("describe_space");
+  }
+  /** Requests the visible roster and subscribes this socket to live visitor changes. */
+  whoIsHere(): boolean {
+    return this.requestRead("who_is_here");
+  }
+  private requestRead(type: "describe_space" | "who_is_here"): boolean {
     if (!this.resumed || !this.socket) return false;
     try {
       this.socket.send(
         encodeSceneConnectionControl({
           protocolVersion: SCENE_PROTOCOL_VERSION,
-          type: "describe_space",
+          type,
         }),
       );
       return true;
@@ -403,17 +413,23 @@ export class SceneProjectionClient {
             value.type === "disconnect" ||
             value.type === "perception" ||
             value.type === "perception_gap" ||
+            value.type === "presence" ||
+            value.type === "who_is_here_result" ||
             value.type === "space_description")
         ) {
           const control = decodeSceneServerControl(value);
           if (
             control.type === "perception" ||
             control.type === "perception_gap" ||
+            control.type === "presence" ||
+            control.type === "who_is_here_result" ||
             control.type === "space_description"
           ) {
             const cursor = control.type === "perception" ? control.cursor : undefined;
             try {
-              this.observe?.(control);
+              if (control.type === "presence" || control.type === "who_is_here_result")
+                this.presence?.(control);
+              else this.observe?.(control);
             } catch {
               // A listener's own decoding errors say nothing about this socket's compatibility.
               if (generation === this.generation) this.fail("unavailable");

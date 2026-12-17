@@ -29,11 +29,14 @@ import {
   validatePerception,
   validatePerceptionAck,
   validatePerceptionGap,
+  validatePresence,
   validateRecovery,
   validateResume,
   validateSpaceDescription,
   validateTicketRequest,
   validateTicketResponse,
+  validateWhoIsHere,
+  validateWhoIsHereResult,
 } from "./scene-wire.generated.js";
 import { decodeSceneWire } from "./scene-wire.js";
 import {
@@ -41,6 +44,7 @@ import {
   ContractDecodeError,
   exactKeys,
   literal,
+  nonNegativeInteger,
   record,
   string,
   unsignedDecimal,
@@ -149,6 +153,14 @@ export interface SceneConnectionAttachment extends SceneConnectionMetadata {
   readonly acknowledgedAudienceHash?: string;
   /** Last scanned position on this socket, retained while the owner hibernates. */
   readonly perceptionCursor?: string;
+  /** One resident's last presence cut, used only to compare after hibernation. */
+  readonly presence?: {
+    readonly id: string;
+    readonly spaceId: string;
+    readonly lastAction: number;
+    readonly status: "active" | "away";
+    readonly subscription: "none" | "hidden" | "visible";
+  };
   /**
    * Epoch milliseconds since a publication turn first found this connection's frame ledger full
    * without an acknowledgement since. Kept here so a stall outlives the owner's memory loss.
@@ -184,6 +196,22 @@ export function decodeSceneConnectionAudience(
   };
 }
 
+function decodePresenceHint(value: unknown, path: string) {
+  const v = record(value, path);
+  exactKeys(v, ["id", "spaceId", "lastAction", "status", "subscription"], [], path);
+  return {
+    id: string(v.id, `${path}.id`),
+    spaceId: string(v.spaceId, `${path}.spaceId`),
+    lastAction: nonNegativeInteger(v.lastAction, `${path}.lastAction`),
+    status: literal(v.status, ["active", "away"] as const, `${path}.status`),
+    subscription: literal(
+      v.subscription,
+      ["none", "hidden", "visible"] as const,
+      `${path}.subscription`,
+    ),
+  };
+}
+
 export function decodeSceneConnectionAttachment(
   value: unknown,
   path = "attachment",
@@ -195,6 +223,7 @@ export function decodeSceneConnectionAttachment(
     [
       "acknowledgedAudienceHash",
       "perceptionCursor",
+      "presence",
       "stalledSince",
       "callerKind",
       "authentication",
@@ -206,6 +235,7 @@ export function decodeSceneConnectionAttachment(
     audience,
     acknowledgedAudienceHash,
     perceptionCursor,
+    presence,
     stalledSince,
     callerKind,
     authentication,
@@ -233,6 +263,9 @@ export function decodeSceneConnectionAttachment(
     ...(perceptionCursor === undefined
       ? {}
       : { perceptionCursor: string(perceptionCursor, `${path}.perceptionCursor`) }),
+    ...(presence === undefined
+      ? {}
+      : { presence: decodePresenceHint(presence, `${path}.presence`) }),
     ...(stalledSince === undefined ? {} : { stalledSince }),
     ...(callerKind === undefined
       ? {}
@@ -286,6 +319,36 @@ export interface SceneDescribeSpace {
   readonly type: "describe_space";
 }
 
+export interface SceneWhoIsHere {
+  readonly protocolVersion: typeof SCENE_PROTOCOL_VERSION;
+  readonly type: "who_is_here";
+}
+
+export type ScenePresenceActor =
+  | { readonly kind: "inhabitant"; readonly id: string; readonly name: string }
+  | {
+      readonly kind: "visitor";
+      readonly id: string;
+      readonly name: string;
+      readonly status: "active" | "away";
+      readonly idleMs: number;
+    };
+
+export interface SceneWhoIsHereResult {
+  readonly protocolVersion: typeof SCENE_PROTOCOL_VERSION;
+  readonly type: "who_is_here_result";
+  readonly actors: readonly ScenePresenceActor[];
+}
+
+export interface ScenePresence {
+  readonly protocolVersion: typeof SCENE_PROTOCOL_VERSION;
+  readonly type: "presence";
+  readonly kind: "visitor";
+  readonly id: string;
+  readonly name: string;
+  readonly event: "arrived" | "left" | "away" | "back";
+}
+
 type PerceptionFrame<Time> = {
   readonly protocolVersion: typeof SCENE_PROTOCOL_VERSION;
   readonly type: "perception";
@@ -327,12 +390,15 @@ export type SceneClientControl =
   | SceneResumeControl
   | SceneAcknowledgementControl
   | ScenePerceptionAck
+  | SceneWhoIsHere
   | SceneDescribeSpace;
 export type SceneServerControl =
   | SceneRecoveryControl
   | SceneDisconnectControl
   | ScenePerception
   | ScenePerceptionGap
+  | SceneWhoIsHereResult
+  | ScenePresence
   | SceneSpaceDescription;
 export type SceneConnectionControl = SceneClientControl | SceneServerControl;
 
@@ -378,6 +444,12 @@ export function decodeSceneConnectionControl(
     }
     case "perception_ack":
       return decodeSceneWire<ScenePerceptionAck>(validatePerceptionAck, v, path);
+    case "who_is_here":
+      return decodeSceneWire<SceneWhoIsHere>(validateWhoIsHere, v, path);
+    case "who_is_here_result":
+      return decodeSceneWire<SceneWhoIsHereResult>(validateWhoIsHereResult, v, path);
+    case "presence":
+      return decodeSceneWire<ScenePresence>(validatePresence, v, path);
     case "describe_space":
       return decodeSceneWire<SceneDescribeSpace>(validateDescribeSpace, v, path);
     case "perception_gap":
@@ -413,6 +485,7 @@ export function decodeSceneClientControl(value: unknown): SceneClientControl {
   if (
     control.type === "resume" ||
     control.type === "ack" ||
+    control.type === "who_is_here" ||
     control.type === "describe_space" ||
     control.type === "perception_ack"
   )
@@ -426,6 +499,8 @@ export function decodeSceneServerControl(value: unknown): SceneServerControl {
     control.type === "recovery" ||
     control.type === "disconnect" ||
     control.type === "perception" ||
+    control.type === "who_is_here_result" ||
+    control.type === "presence" ||
     control.type === "space_description" ||
     control.type === "perception_gap"
   )

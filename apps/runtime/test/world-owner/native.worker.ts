@@ -1134,7 +1134,9 @@ export class SpaceDO extends ProductionSpaceDO {
   private sceneReadPending: ReturnType<typeof Promise.withResolvers<void>> | undefined;
   private sceneReadHeld = false;
   private sceneReadFail = false;
-  async sceneHoldTest(fail: boolean) {
+  private holdAuthorization = false;
+  async sceneHoldTest(fail: boolean, authorization = false) {
+    this.holdAuthorization = authorization;
     this.sceneReadFail = fail;
     this.sceneReadRelease = Promise.withResolvers<void>();
     return { held: this.sceneReadHeld };
@@ -1246,21 +1248,27 @@ export class SpaceDO extends ProductionSpaceDO {
   async sceneReadsTest() {
     return { reads: this.sceneReads };
   }
-  protected override async readScene(
-    ...[attachment, authority, from]: Parameters<ProductionSpaceDO["readScene"]>
-  ) {
+  protected override async authorizeScene(
+    ...args: Parameters<ProductionSpaceDO["authorizeScene"]>
+  ): ReturnType<ProductionSpaceDO["authorizeScene"]> {
+    // Authorization is outside the owner mailbox, so commands can commit during the hold.
+    return this.holdSceneResult(true, super.authorizeScene(...args));
+  }
+  protected override async readScene(...args: Parameters<ProductionSpaceDO["readScene"]>) {
     this.sceneReads += 1;
+    return this.holdSceneResult(false, super.readScene(...args));
+  }
+  private async holdSceneResult<T>(authorization: boolean, work: Promise<T>) {
     const release = this.sceneReadRelease;
+    if (!release || this.holdAuthorization !== authorization) return work;
     const fail = this.sceneReadFail;
     this.sceneReadRelease = undefined;
-    const result = await super.readScene(attachment, authority, from);
-    if (release !== undefined) {
-      this.sceneReadPending = release;
-      this.sceneReadHeld = true;
-      await release.promise;
-      this.sceneReadHeld = false;
-      if (fail) throw new TypeError("native obsolete scene read failure");
-    }
+    const result = await work;
+    this.sceneReadPending = release;
+    this.sceneReadHeld = true;
+    await release.promise;
+    this.sceneReadHeld = false;
+    if (fail) throw new TypeError("native obsolete scene read failure");
     return result;
   }
   async sceneAttachmentsTest() {
@@ -1816,7 +1824,12 @@ export default {
         return Response.json(await space.sceneRestoreTest(await request.json()));
       if (pathname === "/scene/storage") return Response.json(await space.sceneStorageTest());
       if (pathname === "/scene/hold")
-        return Response.json(await space.sceneHoldTest(url.searchParams.get("fail") === "true"));
+        return Response.json(
+          await space.sceneHoldTest(
+            url.searchParams.get("fail") === "true",
+            url.searchParams.has("authorization"),
+          ),
+        );
       if (pathname === "/scene/perception-fault")
         return Response.json(
           await space.perceptionFaultTest(url.searchParams.get("on") === "true"),
