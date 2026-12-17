@@ -1634,8 +1634,8 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE clockgrove.streams TO clockgrove_runt
 -- Only the calling principal's live membership, held through the visitor action.
 CREATE FUNCTION clockgrove.visitor_authorized(t text,w text,tl text,p text,s text,membership text,persona text)
 RETURNS boolean LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO pg_catalog AS $$
-  SELECT EXISTS (
-    SELECT 1 FROM clockgrove.world_memberships m
+  WITH eligible AS MATERIALIZED (
+    SELECT m.privacy_ceiling FROM clockgrove.world_memberships m
     JOIN clockgrove.timeline_partitions h USING (tenant_id,world_id,timeline_id,space_id)
     JOIN clockgrove.timelines l USING (tenant_id,world_id,timeline_id)
     WHERE t=clockgrove.runtime_tenant_id() AND m.tenant_id=t AND m.world_id=w AND m.timeline_id=tl
@@ -1644,15 +1644,18 @@ RETURNS boolean LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO pg_cat
       AND m.membership_id=membership AND m.persona_id=persona AND clockgrove.membership_in_force(m)
       AND NOT ('actor'=ANY(m.roles)) AND 'runtime:world-command'=ANY(m.grants)
       AND clockgrove.world_is_ready(t,w)
-      AND m.privacy_ceiling = jsonb_build_object(
-        'version', 1, 'allowedCategories', m.privacy_ceiling->'allowedCategories')
-      AND CASE WHEN jsonb_typeof(m.privacy_ceiling->'allowedCategories') = 'array' THEN (
+    FOR SHARE OF m
+  )
+  SELECT EXISTS (
+    SELECT 1 FROM eligible
+    WHERE privacy_ceiling = jsonb_build_object(
+        'version', 1, 'allowedCategories', privacy_ceiling->'allowedCategories')
+      AND CASE WHEN jsonb_typeof(privacy_ceiling->'allowedCategories') = 'array' THEN (
         SELECT count(*) = count(DISTINCT value) FILTER (WHERE value IN (
           'public_scene', 'private_cognition', 'conversation', 'credential', 'operator_evidence'))
-        FROM jsonb_array_elements_text(m.privacy_ceiling->'allowedCategories')
+        FROM jsonb_array_elements_text(privacy_ceiling->'allowedCategories')
       ) ELSE false END
-      AND m.privacy_ceiling->'allowedCategories' ? 'public_scene'
-    FOR SHARE OF m
+      AND privacy_ceiling->'allowedCategories' ? 'public_scene'
   )
 $$;
 REVOKE ALL ON FUNCTION clockgrove.visitor_authorized(text,text,text,text,text,text,text) FROM PUBLIC;
