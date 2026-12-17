@@ -8,6 +8,12 @@ a partition migration or a change to the kernel revision.
 
 After receipt lookup the journal checks the live membership and persona under lock, then reads
 the most recent `VisitorTransition` for that principal, membership and persona in the partition.
+An open continuation blocks visitor actions, including on a paused clock. On a running clock
+the client command probes for pending boundaries before stamping the transition and receipt
+at earned time. This control event leaves the physical state and its replay hash unchanged.
+The journal finalizes the authority decision after evaluating entry under the anchor lock.
+A policy refusal records a denial with reason code `entry-denied` and retains the authored
+explanation on the receipt. A missing exit is an action error under an allow decision.
 Each accepted change records the kernel's join or move fact with the command's attribution
 and authority decision. Resuming commits an eventless receipt. An unknown exit or a policy
 denial records a rejected receipt with a reason and leaves the anchor untouched.
