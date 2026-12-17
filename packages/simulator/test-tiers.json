@@ -1,4 +1,9 @@
 {
+  "test/cli/winnability.journey.test.ts": {
+    "tier": 0,
+    "seconds": 1,
+    "claim": "Pack winnability finds a shortest reproducible solution, an unreachable point and a one-way trap"
+  },
   "test/private-game.journey.test.ts": {
     "tier": 0,
     "seconds": 1,

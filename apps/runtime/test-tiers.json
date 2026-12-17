@@ -59,6 +59,12 @@
     "seconds": 0,
     "claim": "Limits each activation to four attempts and admits horizon once under its captured policy"
   },
+  "test/crowd.journey.postgres.test.ts": {
+    "tier": 2,
+    "seconds": 4,
+    "claim": "The standalone crowd command checks a four-visitor rotation and contested pickups against PostgreSQL.",
+    "reason": "Exercises the nightly visitor qualification command with one small rotation."
+  },
   "test/crisis-referral-turn.postgres.test.ts": {
     "tier": 0,
     "seconds": 1.3,
