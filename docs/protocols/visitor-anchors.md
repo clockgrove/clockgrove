@@ -34,6 +34,11 @@ presence only when the active character and the visitor now share a space. The l
 membership, world-command grant and public-scene ceiling still apply. These fixed
 statements reveal neither other visitors nor room names, exits or account identifiers.
 
+A local mobility event also records the active characters in the room at the time
+of the action. The focused character can recall the latest pickup, drop or gift
+it witnessed from this speaker at the observed cut. The scene names only the
+action, omitting object, recipient and witness identities.
+
 ## Native requests
 
 Use [world commands](runtime-world-commands.md) for join and move. Keep the live partition's

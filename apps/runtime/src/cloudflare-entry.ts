@@ -786,6 +786,7 @@ export function perceiveScene(
             worldAuthorization(context),
             { ...scope, partitionId: stored.partitionId, worldMembershipId, personaId },
             stored.coveredHeadSequence,
+            focus.actorId,
           ).catch((error: unknown) => {
             if (error instanceof AuthorizationRefusedError) return null;
             throw error;
