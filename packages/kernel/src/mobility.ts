@@ -50,11 +50,17 @@ export interface MobilityState {
   readonly possessions: readonly Possession[];
 }
 
+interface SpaceReference {
+  readonly id: string;
+  readonly version: number;
+}
+
+interface InstalledSpace extends SpaceReference {
+  readonly parent: SpaceReference | null;
+}
+
 type InstalledMap = VisitorMap & {
-  readonly spaceDefinitions: readonly {
-    readonly id: string;
-    readonly parent: { readonly id: string } | null;
-  }[];
+  readonly spaceDefinitions: readonly InstalledSpace[];
 };
 
 interface Visitor {
@@ -94,18 +100,27 @@ function resolve(
   objects: readonly WorldEntity[],
 ) {
   const bindings = policy.mobility?.bindings ?? [];
-  const parents = new Map(policy.spaceDefinitions.map(({ id, parent }) => [id, parent]));
-  const rooms = new Set<string>();
+  const spaces = new Map<string, Map<number, InstalledSpace>>();
+  for (const space of policy.spaceDefinitions) {
+    const versions = spaces.get(space.id) ?? new Map<number, InstalledSpace>();
+    versions.set(space.version, space);
+    spaces.set(space.id, versions);
+  }
+  const rooms = new Set<InstalledSpace>();
   function includeAncestry(id: string): boolean {
-    const path = new Set<string>();
-    while (!rooms.has(id)) {
-      const parent = parents.get(id);
-      if (path.has(id) || parent === undefined) return false;
-      path.add(id);
-      if (!parent) break;
-      id = parent.id;
+    // Visitor endpoints identify rooms by ID alone. Parent references pin a version.
+    const endpoints = spaces.get(id);
+    if (endpoints?.size !== 1) return false;
+    let room = endpoints.values().next().value;
+    const path = new Set<InstalledSpace>();
+    while (room && !rooms.has(room)) {
+      if (path.has(room)) return false;
+      path.add(room);
+      if (!room.parent) break;
+      room = spaces.get(room.parent.id)?.get(room.parent.version);
     }
-    for (const room of path) rooms.add(room);
+    if (!room) return false;
+    for (const visited of path) rooms.add(visited);
     return true;
   }
   const known =
@@ -115,7 +130,10 @@ function resolve(
     bindings.filter((b) => b.scopeType === type && ids.includes(b.scopeId));
   const chain = [
     ...bindings.filter((b) => b.scopeType === "world"),
-    ...matching("space", [...rooms]),
+    ...matching(
+      "space",
+      [...rooms].map((room) => room.id),
+    ),
     ...matching("role", visitor.roles),
     ...matching("persona", [visitor.personaId]),
     ...matching("archetype", objects.map(archetype)),

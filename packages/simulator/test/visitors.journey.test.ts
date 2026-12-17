@@ -275,19 +275,31 @@ it("moves only accessible lighthouse objects under inherited limits and characte
   apply({ kind: "drop", objectId: chest });
   apply({ kind: "drop", objectId: chair });
   // Exercise the same placements under a stricter installed pack.
-  for (const entry of source.manifest.spaces as Json[]) {
-    const id =
-      entry.id === "beacon.hall"
-        ? "beacon.tower"
-        : entry.id === "beacon.gallery"
-          ? "beacon.store"
-          : null;
-    if (!id) continue;
+  for (const [room, version, ancestor] of [
+    ["beacon.hall", 1, "beacon.tower"],
+    ["beacon.gallery", 2, "beacon.store"],
+  ] as const) {
+    const entry = source.manifest.spaces.find((item: Json) => item.id === room);
     const space = decodeResource(source.resources[entry.path]!, entry.path) as Json;
-    const resource = encodeResource({ ...space, parent: { id, version: 1 } });
+    const id = "beacon.landing";
+    const resource = encodeResource({ ...space, parent: { id, version } });
     source.resources[entry.path] = resource;
     entry.sha256 = await sha256Hex(resource);
+    const path = `spaces/landing-${version}.json`;
+    const frameId = `landing-${version}`;
+    const landing = encodeResource({
+      ...space,
+      id,
+      version,
+      parent: { id: ancestor, version: 1 },
+      frame: { ...space.frame, frameId },
+      regions: [{ ...space.regions[0], frameId, regionId: frameId }],
+    });
+    source.resources[path] = landing;
+    source.manifest.spaces.push({ id, version, path, sha256: await sha256Hex(landing) });
   }
+  source.manifest.expectedSeedProjectionHash =
+    "e17c9ed94b54194b2e627def9772d597262c73e2eb44bbafc83b61a92e5a0910";
   const restricted = encodeResource({
     ...original,
     mobility: {
