@@ -114,3 +114,21 @@ A failed proof exits 1. Use `refusal.code` to interpret the evidence.
   `step` that led there and the `route` of actions from entry. The `goals` array is empty.
 - `INVALID_GAME` indicates invalid game rules.
 - `MISSING_VISITOR_POLICY` indicates that the pack has no visitor policy.
+
+## Play by sound and touch
+
+Use the pack's [visitor senses](../../kernel/docs/visitor-senses.md) with the same game session.
+Send `{ kind: "listen" }` or `{ kind: "touch" }` to discover local objects. The answer's
+`found` list gives each new name and public handle. Use those handles in inventory actions.
+To light a carried or loose lamp, send `{ kind: "light", target: "Lamp" }`. Use
+`extinguish` with the same target to put it out. Successful sense actions take a turn.
+Keep canonical object ids in host rules and snapshots private.
+
+With standing sounds, `sounds` lists the descriptions audible now. A turn that stops
+or restores a sound includes `changes`. Call `whySounds()` for all active changes.
+Each identifies the causing act by kind and journal position (`cause`) and the guest's
+hearing by its own `position`. A point with
+`when: { kind: "sound-stopped", soundId: "hum" }` cites that hearing in `why()`.
+Use `sound-returned` for its return. A point can also match a sense action such as
+`{ kind: "sensed", sense: "listen" }`. Undo restores the previous turn's light,
+discoveries, passage memory and explanations.

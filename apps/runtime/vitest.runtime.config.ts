@@ -52,7 +52,8 @@ const native = readdirSync(new URL("test", import.meta.url), { recursive: true, 
   .filter((file) => {
     const source = readFileSync(new URL(file, import.meta.url), "utf8");
     return (
-      source.includes("runNativeWorldOwnerProcess(") && !source.includes("needsOwnDatabaseServer")
+      /runNativeWorldOwner(?:Process|Journey)\(/u.test(source) &&
+      !source.includes("needsOwnDatabaseServer")
     );
   });
 if (native.length === 0) throw new Error("apps/runtime/test has no native world owner file");

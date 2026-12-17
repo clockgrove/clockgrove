@@ -14,6 +14,7 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { build } from "esbuild";
+import { SCENE_PROTOCOL_VERSION } from "../../contracts/src/scene-versions.ts";
 
 const directory = path.resolve(import.meta.dirname, "..");
 const directoryOfPackage = directory;
@@ -93,6 +94,7 @@ try {
       "./web": "./bin/web.mjs",
     },
     clockgroveRevision: revision,
+    clockgroveProtocolVersion: SCENE_PROTOCOL_VERSION,
     files: ["bin", "web", "THIRD_PARTY_NOTICES.txt"],
   });
   await writeFile(path.join(stage, "THIRD_PARTY_NOTICES.txt"), await notices(inputs));

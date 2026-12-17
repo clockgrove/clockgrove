@@ -4,11 +4,19 @@
 variants of the web game target. It stages a publishable manifest, README, MIT licence, executable
 CLI files and browser assets in a temporary directory. It writes one npm tarball and SHA-256
 sidecar to the caller's output directory, then removes staging. The packed manifest records the
-exact source Git revision as `clockgroveRevision`.
+exact source Git revision as `clockgroveRevision`. Version 0.2.0 declares scene protocol 1
+in `clockgroveProtocolVersion`. The scene projection has a separate version.
 
 Consumers pin the version. Exported `./clockgrove` and `./web` resolve to executable files; callers
 launch them with their own Node executable rather than finding Clockgrove on PATH. Brief and pack
 commands retain the simulator CLI envelope and refusal paths. Hosted runtime commands stay out.
+
+The installed `clockgrove` executable accepts `brief check --brief <file>` to validate a
+[world brief](../../simulator/docs/world-brief.md), `pack from-brief --brief <file> --out <directory>`
+to generate editable source and `pack build --pack <directory> --out <artifact>` to compile it.
+For a pack with a visitor policy and `game.json`, `clockgrove pack winnability --pack <directory>`
+[checks the private game](../../simulator/docs/private-game.md#check-winnability) from visitor
+entry, including whether a win remains possible after detours.
 
 `world check --brief <file> --pack <directory> --out <artifact>` validates the brief, then
 rebuilds the pack artifact in the same process using the existing brief-check and pack-build
@@ -26,7 +34,6 @@ dependencies, launch a browser, mutate the pack or contact a service. Browser re
 game-target template's responsibility.
 
 The package journey installs the tarball offline in an empty temporary project, executes the real
-fixture brief check, generation and build, then verifies both web variants. This proves the
-distribution prerequisite, not completed scaffolding or browser replay.
+fixture brief check, generation and build, checks a winning walkthrough and verifies both web variants.
 
 Bundled dependency notices come from emitted modules. The snowball-stemmers 0.6.0 npm tarball omits its license; the distribution includes the authentic upstream BSD-3-Clause notice from the pinned source in the provenance inventory, alongside its declared ISC metadata. The PostgreSQL English stopword copyright and license are also retained.
