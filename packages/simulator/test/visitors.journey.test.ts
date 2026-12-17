@@ -1,10 +1,17 @@
+import { decodeOpaqueId, type SpaceId } from "@clockgrove/contracts";
+import {
+  decideVisitorAction,
+  lookAsVisitor,
+  replayVisitorTransition,
+  type VisitorTransition,
+} from "@clockgrove/kernel";
 import { buildWorldPack, decodeResource, parseVisitorPolicy } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 import { createSimulatorPackPorts, seedGenesis } from "../src/index.js";
 import { sha256Hex } from "./fixtures/lamp-hall.js";
 import { buildVisitorWorldSource } from "./fixtures/visitor-world.js";
 
-it("seeds the keeper, pilot and lamp along the visitor route and marks the oil store private", async () => {
+it("walks the seeded lighthouse route, refuses the private store and resumes at the replayed anchor", async () => {
   const source = await buildVisitorWorldSource();
   const ports = { sha256: sha256Hex };
   const built = await buildWorldPack(source, createSimulatorPackPorts(ports));
@@ -46,4 +53,103 @@ it("seeds the keeper, pilot and lamp along the visitor route and marks the oil s
       ["beacon.tower", "Lamp", "A polished lamp turns inside the lens."],
     ]),
   );
+
+  const state = seeded.value.bundle.state;
+  const history: VisitorTransition[] = [];
+  let anchor: SpaceId | null = null;
+  function visit(action: Parameters<typeof decideVisitorAction>[2]) {
+    const result = decideVisitorAction(policy, anchor, action);
+    if (!result.ok) throw new Error(result.reason);
+    if (result.transition) history.push(result.transition);
+    anchor = result.spaceId;
+    return lookAsVisitor(policy, anchor, state);
+  }
+
+  const north = { kind: "move", exit: "north" } as const;
+  expect(decideVisitorAction(policy, null, north)).toEqual({
+    ok: false,
+    code: "not-joined",
+    reason: "Join as a visitor first.",
+  });
+  expect(decideVisitorAction(policy, decodeOpaqueId("missing", "SpaceId"), north)).toEqual({
+    ok: false,
+    code: "unknown-space",
+    reason: "This space is unavailable to visitors.",
+  });
+  expect(visit({ kind: "join" })).toEqual({
+    ok: true,
+    spaceId: "beacon.hall",
+    name: "Lighthouse hall",
+    description: "Wet coats hang beside the iron stairs. A blue door opens onto the gallery.",
+    exits: [
+      { name: "north", to: "beacon.gallery", destination: "Chart gallery" },
+      { name: "east", to: "beacon.store", destination: "Oil store" },
+    ],
+    entities: [
+      {
+        id: "beacon.master",
+        name: "Keeper",
+        description: "A watchful keeper in a salt-stained coat.",
+      },
+      { id: "beacon.larder", name: "Larder", description: "A wooden cupboard full of oatcakes." },
+      { id: "beacon.cistern", name: "Cistern", description: "A rainwater tank with a brass tap." },
+    ],
+  });
+  expect(decideVisitorAction(policy, anchor, { kind: "move", exit: "east" })).toEqual({
+    ok: false,
+    code: "entry-denied",
+    reason: "Only lighthouse staff may enter the oil store.",
+  });
+  expect(decideVisitorAction(policy, anchor, { kind: "move", exit: "up" })).toEqual({
+    ok: false,
+    code: "no-exit",
+    reason: "There is no such exit here.",
+  });
+  expect(visit(north)).toEqual({
+    ok: true,
+    spaceId: "beacon.gallery",
+    name: "Chart gallery",
+    description: "A brass rail holds old charts flat against the sea breeze.",
+    exits: [
+      { name: "south", to: "beacon.hall", destination: "Lighthouse hall" },
+      { name: "up", to: "beacon.tower", destination: "Lantern room" },
+    ],
+    entities: [
+      {
+        id: "beacon.pilot",
+        name: "Pilot",
+        description: "A harbor pilot with a folded tide table.",
+      },
+    ],
+  });
+  expect(visit({ kind: "move", exit: "up" })).toEqual({
+    ok: true,
+    spaceId: "beacon.tower",
+    name: "Lantern room",
+    description: "The lighthouse lens throws bands of light across the glass.",
+    exits: [{ name: "down", to: "beacon.gallery", destination: "Chart gallery" }],
+    entities: [
+      { id: "beacon.lamp", name: "Lamp", description: "A polished lamp turns inside the lens." },
+    ],
+  });
+  expect(history).toEqual([
+    { kind: "joined", spaceId: "beacon.hall" },
+    { kind: "moved", fromSpaceId: "beacon.hall", exit: "north", spaceId: "beacon.gallery" },
+    { kind: "moved", fromSpaceId: "beacon.gallery", exit: "up", spaceId: "beacon.tower" },
+  ]);
+  let restored: SpaceId | null = null;
+  for (const transition of history) {
+    const result = replayVisitorTransition(restored, transition);
+    if (!result.ok) throw new Error(result.code);
+    restored = result.spaceId;
+  }
+  expect(restored).toBe("beacon.tower");
+  expect(decideVisitorAction(policy, restored, { kind: "join" })).toEqual({
+    ok: true,
+    spaceId: "beacon.tower",
+    transition: null,
+  });
+  const discontinuity = { ok: false, code: "discontinuous-history" };
+  expect(replayVisitorTransition(restored, history[0]!)).toEqual(discontinuity);
+  expect(replayVisitorTransition(restored, history[1]!)).toEqual(discontinuity);
 });

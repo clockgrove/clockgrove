@@ -276,3 +276,19 @@ Not supported: rule triggers on portals or dwells; crossing between partitions o
 partition is one authority and `partitionId` is a scope field only); the mobility verbs (`pickup`,
 `drop`, `give`, `place`, `remove`, `move_within_space`, `cross_space`); collision and obstacle
 avoidance; dynamic edge costs; index persistence; and cross-frame region transforms.
+
+## Visitor anchors
+
+A visitor has one semantic space ID per persona and timeline. The caller supplies the validated
+pack policy and scopes the anchor, state and ordered history to the authorized visit. Serialize
+writes against the latest anchor. These decisions create no physical object, movement or schedule.
+
+- `decideVisitorAction` joins at the entry space from a null anchor. Joining again resumes in
+  place without a new transition. A move matches the exact local exit name and checks the
+  destination's entry policy. Refusals leave the anchor unchanged.
+- `lookAsVisitor` lists exits with destination IDs and names, then public descriptions of active
+  local entities in pack order. A restricted space reveals no contents. If policy changes to
+  restrict the current space, a visitor can still leave through an allowed exit.
+- `replayVisitorTransition` starts at null and folds one recorded join or move per call. Reject
+  a duplicate join or a move whose origin differs from the current anchor. Replay uses recorded
+  destinations even when routes have changed. No catch-up work is needed.
