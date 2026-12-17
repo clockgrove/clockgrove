@@ -64,9 +64,13 @@
     },
     "__schema6": {
       "type": "string",
-      "const": "perception"
+      "pattern": "\\S"
     },
     "__schema7": {
+      "type": "string",
+      "const": "perception"
+    },
+    "__schema8": {
       "type": "string",
       "enum": [
         "direct-target",
@@ -78,7 +82,7 @@
         "explicit-subscriber"
       ]
     },
-    "__schema8": {
+    "__schema9": {
       "type": "string",
       "enum": [
         "sight",
@@ -90,13 +94,9 @@
         "interpreted"
       ]
     },
-    "__schema9": {
-      "maxLength": 4096,
-      "$ref": "#/$defs/__schema10"
-    },
     "__schema10": {
-      "type": "string",
-      "pattern": "\\S"
+      "maxLength": 4096,
+      "$ref": "#/$defs/__schema6"
     },
     "__schema11": {
       "type": "string",
@@ -1859,6 +1859,142 @@
       ],
       "additionalProperties": false
     },
+    "WhoIsHere": {
+      "type": "object",
+      "properties": {
+        "protocolVersion": {
+          "$ref": "#/$defs/__schema4"
+        },
+        "type": {
+          "type": "string",
+          "const": "who_is_here"
+        }
+      },
+      "required": [
+        "protocolVersion",
+        "type"
+      ],
+      "additionalProperties": false
+    },
+    "WhoIsHereResult": {
+      "type": "object",
+      "properties": {
+        "protocolVersion": {
+          "$ref": "#/$defs/__schema4"
+        },
+        "type": {
+          "type": "string",
+          "const": "who_is_here_result"
+        },
+        "actors": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "inhabitant"
+                  },
+                  "id": {
+                    "$ref": "#/$defs/__schema1"
+                  },
+                  "name": {
+                    "$ref": "#/$defs/__schema6"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "id",
+                  "name"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "visitor"
+                  },
+                  "id": {
+                    "$ref": "#/$defs/__schema1"
+                  },
+                  "name": {
+                    "$ref": "#/$defs/__schema6"
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "active",
+                      "away"
+                    ]
+                  },
+                  "idleMs": {
+                    "$ref": "#/$defs/__schema2"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "id",
+                  "name",
+                  "status",
+                  "idleMs"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          }
+        }
+      },
+      "required": [
+        "protocolVersion",
+        "type",
+        "actors"
+      ],
+      "additionalProperties": false
+    },
+    "Presence": {
+      "type": "object",
+      "properties": {
+        "protocolVersion": {
+          "$ref": "#/$defs/__schema4"
+        },
+        "type": {
+          "type": "string",
+          "const": "presence"
+        },
+        "kind": {
+          "type": "string",
+          "const": "visitor"
+        },
+        "id": {
+          "$ref": "#/$defs/__schema1"
+        },
+        "name": {
+          "$ref": "#/$defs/__schema6"
+        },
+        "event": {
+          "type": "string",
+          "enum": [
+            "arrived",
+            "left",
+            "away",
+            "back"
+          ]
+        }
+      },
+      "required": [
+        "protocolVersion",
+        "type",
+        "kind",
+        "id",
+        "name",
+        "event"
+      ],
+      "additionalProperties": false
+    },
     "DescribeSpace": {
       "type": "object",
       "properties": {
@@ -1885,7 +2021,7 @@
               "$ref": "#/$defs/__schema4"
             },
             "type": {
-              "$ref": "#/$defs/__schema6"
+              "$ref": "#/$defs/__schema7"
             },
             "cursor": {
               "$ref": "#/$defs/__schema1"
@@ -1894,10 +2030,10 @@
               "$ref": "#/$defs/__schema1"
             },
             "reasonCode": {
-              "$ref": "#/$defs/__schema7"
+              "$ref": "#/$defs/__schema8"
             },
             "modality": {
-              "$ref": "#/$defs/__schema8"
+              "$ref": "#/$defs/__schema9"
             },
             "simulationTime": {
               "$ref": "#/$defs/__schema5"
@@ -1906,7 +2042,7 @@
               "$ref": "#/$defs/__schema1"
             },
             "description": {
-              "$ref": "#/$defs/__schema9"
+              "$ref": "#/$defs/__schema10"
             },
             "detailLevel": {
               "type": "string",
@@ -1940,7 +2076,7 @@
               "$ref": "#/$defs/__schema4"
             },
             "type": {
-              "$ref": "#/$defs/__schema6"
+              "$ref": "#/$defs/__schema7"
             },
             "cursor": {
               "$ref": "#/$defs/__schema1"
@@ -1949,10 +2085,10 @@
               "$ref": "#/$defs/__schema1"
             },
             "reasonCode": {
-              "$ref": "#/$defs/__schema7"
+              "$ref": "#/$defs/__schema8"
             },
             "modality": {
-              "$ref": "#/$defs/__schema8"
+              "$ref": "#/$defs/__schema9"
             },
             "simulationTime": {
               "$ref": "#/$defs/__schema5"
@@ -1961,7 +2097,7 @@
               "$ref": "#/$defs/__schema1"
             },
             "description": {
-              "$ref": "#/$defs/__schema9"
+              "$ref": "#/$defs/__schema10"
             },
             "detailLevel": {
               "type": "string",
@@ -2015,10 +2151,10 @@
           "$ref": "#/$defs/__schema1"
         },
         "name": {
-          "$ref": "#/$defs/__schema10"
+          "$ref": "#/$defs/__schema6"
         },
         "description": {
-          "$ref": "#/$defs/__schema10"
+          "$ref": "#/$defs/__schema6"
         },
         "exits": {
           "type": "array",
@@ -2026,7 +2162,7 @@
             "type": "object",
             "properties": {
               "name": {
-                "$ref": "#/$defs/__schema10"
+                "$ref": "#/$defs/__schema6"
               },
               "to": {
                 "$ref": "#/$defs/__schema1"
@@ -2048,15 +2184,15 @@
                 "$ref": "#/$defs/__schema1"
               },
               "name": {
-                "$ref": "#/$defs/__schema10"
+                "$ref": "#/$defs/__schema6"
               },
               "description": {
-                "$ref": "#/$defs/__schema10"
+                "$ref": "#/$defs/__schema6"
               },
               "visibleState": {
                 "type": "array",
                 "items": {
-                  "$ref": "#/$defs/__schema10"
+                  "$ref": "#/$defs/__schema6"
                 }
               }
             },
@@ -4122,6 +4258,9 @@
         },
         {
           "$ref": "#/$defs/DescribeSpace"
+        },
+        {
+          "$ref": "#/$defs/WhoIsHere"
         }
       ]
     },
@@ -4141,6 +4280,12 @@
         },
         {
           "$ref": "#/$defs/SpaceDescription"
+        },
+        {
+          "$ref": "#/$defs/WhoIsHereResult"
+        },
+        {
+          "$ref": "#/$defs/Presence"
         }
       ]
     }
