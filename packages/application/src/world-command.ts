@@ -1165,7 +1165,7 @@ function runKernel(
       if (
         recipient !== undefined &&
         (recipient === authorityDecision.inputs.personaId ||
-          !holdings?.presentPersonas.includes(recipient))
+          holdings?.presentRecipient?.recipientPersonaId !== recipient)
       )
         return {
           outcome: "rejected",
@@ -1185,7 +1185,10 @@ function runKernel(
         request,
         locked,
         VISITOR_SPEECH,
-        witnessedSpeech(result.speech, result.spaceId, state),
+        {
+          ...witnessedSpeech(result.speech, result.spaceId, state),
+          ...(recipient !== undefined ? holdings?.presentRecipient : {}),
+        },
         undefined,
         result.spaceId,
         state.simulationTime,

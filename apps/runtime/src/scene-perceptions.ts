@@ -249,7 +249,6 @@ export async function readScenePerceptions(
       value: decodeResource(content, path),
     }));
   const policy = perceptionPolicyOf(resources);
-  if (!policy && !request.describe) return { disabled: true, frames: [] };
   const declared = resources.find(
     ({ value }) =>
       typeof value === "object" &&
@@ -258,6 +257,7 @@ export async function readScenePerceptions(
       value.type === VISITOR_POLICY_TYPE,
   );
   const visitors = declared ? parseVisitorPolicy(declared.value) : undefined;
+  if (!policy && !visitors && !request.describe) return { disabled: true, frames: [] };
   const stored = request.stored ?? (await reader.hydrate(authorization, audience));
   if (stored.packContentHash !== installed.contentHash)
     throw new AuthorizationRefusedError("scene pack changed");
@@ -284,7 +284,6 @@ export async function readScenePerceptions(
     const room = describeRoom(state, await anchorAt(head), visitors, possessions, behavior);
     return { frames: room ? [room] : [] };
   }
-  if (!policy) return { frames: [] };
   const key = JSON.stringify([
     principalId,
     worldMembershipId,
@@ -336,12 +335,16 @@ export async function readScenePerceptions(
     }
     const { event, kernelEvent, state: at } = entry;
     if (event.type === "VisitorSpeech") {
-      const { kind, spaceId: room, text, recipientPersonaId } = decodeVisitorSpeech(event);
+      const speech = decodeVisitorSpeech(event);
+      const { kind, spaceId: room, text } = speech;
       const speakerPersonaId = event.attribution.personaId;
       if (
         !speakerPersonaId ||
         room !== spaceId ||
-        (kind === "whisper" && recipientPersonaId !== personaId)
+        (kind === "whisper" &&
+          (speech.recipientPersonaId !== personaId ||
+            speech.recipientPrincipalId !== principalId ||
+            speech.recipientWorldMembershipId !== worldMembershipId))
       )
         continue;
       frames.push({
@@ -368,6 +371,7 @@ export async function readScenePerceptions(
         spaceId = decodeVisitorTransition(event).spaceId;
       continue;
     }
+    if (!policy) continue;
     const source = { eventId: event.eventId, commandId: event.commandId, kernelEvent };
     const anchor = { observerId, spaceId, ceiling: "full" } as const;
     let sensed = resolveAnchoredPerception(at, source, policy, anchor);

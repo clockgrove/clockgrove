@@ -19,16 +19,17 @@ import { runNativeWorldOwnerJourney } from "./world-owner/native-harness.js";
 it("delivers room speech and private whispers, carries only a drop sound next door and resumes in order", async () => {
   await runNativeWorldOwnerJourney("fixture+perceptions", async (owner) => {
     const issuer = await fixtureIssuer();
+    const twin = await issuer.mint("twin-subject", { expiresIn: 3600 });
     const guest = await issuer.mint("guest-subject", { expiresIn: 3600 });
     await owner.sql(`UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-observe');
-      INSERT INTO clockgrove_management.principals VALUES ('principal-guest', NULL);
-      INSERT INTO clockgrove_management.identity_links VALUES ('${issuer.issuer}', 'guest-subject', 'identity-guest', 'principal-guest', NULL);
+      INSERT INTO clockgrove_management.principals VALUES ('principal-guest', NULL), ('principal-twin', NULL);
+      INSERT INTO clockgrove_management.identity_links VALUES ('${issuer.issuer}', 'twin-subject', 'identity-twin', 'principal-twin', NULL), ('${issuer.issuer}', 'guest-subject', 'identity-guest', 'principal-guest', NULL);
       INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id)
-        SELECT tenant_id,'principal-'||visitor FROM clockgrove.tenants, unnest(ARRAY['outsider','guest']) visitor;
+        SELECT tenant_id,'principal-'||visitor FROM clockgrove.tenants, unnest(ARRAY['outsider','guest','twin']) visitor;
       INSERT INTO clockgrove.world_memberships
         (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
-        SELECT tenant_id,world_id,timeline_id,space_id,'principal-'||visitor,'membership-'||visitor,'persona-'||visitor,
-          roles,grants,privacy_ceiling,now() FROM clockgrove.world_memberships, unnest(ARRAY['outsider','guest']) visitor WHERE principal_id='principal-runtime'`);
+        SELECT tenant_id,world_id,timeline_id,space_id,'principal-'||visitor,'membership-'||visitor,CASE WHEN visitor='twin' THEN 'persona-guest' ELSE 'persona-'||visitor END,
+          roles,grants,privacy_ceiling,now() FROM clockgrove.world_memberships, unnest(ARRAY['outsider','guest','twin']) visitor WHERE principal_id='principal-runtime'`);
     const nextDoor = "outsider-session-token";
     const sockets: { close(): void }[] = [];
     const open = async (credential?: string, lastPerceptionCursor?: string) => {
@@ -125,6 +126,7 @@ it("delivers room speech and private whispers, carries only a drop sound next do
       expect(caretaker.room).toMatchObject(gallery);
       caretaker.socket.close();
       await submit("local", "visitor.join", {});
+      await submit("twin", "visitor.join", {}, twin);
       await submit("guest", "visitor.join", {}, guest);
       await submit("other", "visitor.join", {}, nextDoor);
       await submit("north", "visitor.move", { exit: "north" }, nextDoor);
@@ -147,6 +149,7 @@ it("delivers room speech and private whispers, carries only a drop sound next do
         ]),
       });
       const listener = await open(guest);
+      const samePersona = await open(twin);
       await submit("take", "containment.put", contents);
       await expect
         .poll(() => local.perceptions.map((p) => p.description))
@@ -174,14 +177,15 @@ it("delivers room speech and private whispers, carries only a drop sound next do
 
       const journal = await owner.sql(`SELECT jsonb_agg(jsonb_build_array(
         principal_id, attribution->>'worldMembershipId', attribution->>'personaId',
-        payload->>'kind', payload->>'spaceId', payload->>'text', payload->'witnesses', payload->>'recipientPersonaId'
+        payload->>'kind', payload->>'spaceId', payload->>'text', payload->'witnesses', payload->>'recipientPrincipalId',
+        payload->>'recipientWorldMembershipId', payload->>'recipientPersonaId'
         ) ORDER BY partition_sequence) FROM clockgrove.events WHERE event_type='VisitorSpeech'`);
       const readerIdentity = ["principal-runtime", "membership-runtime", "persona-runtime"];
       const guestIdentity = ["principal-guest", "membership-guest", "persona-guest"];
       expect(JSON.parse(journal)).toEqual([
-        [...readerIdentity, "say", "beacon.hall", say.text, ["beacon.master"], null],
-        [...guestIdentity, "emote", "beacon.hall", emote.text, ["beacon.master"], null],
-        [...readerIdentity, "whisper", "beacon.hall", whisper.text, [], "persona-guest"],
+        [...readerIdentity, "say", "beacon.hall", say.text, ["beacon.master"], null, null, null],
+        [...guestIdentity, "emote", "beacon.hall", emote.text, ["beacon.master"], null, null, null],
+        [...readerIdentity, "whisper", "beacon.hall", whisper.text, [], ...guestIdentity],
       ]);
       await submit("drop", "containment.remove", contents, undefined, true);
       const common = {
@@ -232,7 +236,10 @@ it("delivers room speech and private whispers, carries only a drop sound next do
           { ...spoken, speech: whisper, description: "A visitor whispers to you." },
           { description: `${drop} You hear a sound.` },
         ]);
+      await expect.poll(() => samePersona.perceptions.at(-1)?.description).toBe(`${drop} You hear a sound.`);
+      expect(samePersona.perceptions.slice(1,-1)).toMatchObject(publicFrames);
       for (const [live, credential] of [
+        [samePersona, twin],
         [listener, guest],
         [local, undefined],
       ] as const) {

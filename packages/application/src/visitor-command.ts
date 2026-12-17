@@ -1,7 +1,9 @@
 import {
   ContractDecodeError,
   decodeOpaqueId,
+  type PrincipalId,
   type SpaceId,
+  type WorldMembershipId,
   type WorldPersonaId,
 } from "@clockgrove/contracts";
 import type { WorldState } from "@clockgrove/domain";
@@ -197,6 +199,8 @@ function visitorWitnesses(state: WorldState, spaceId: SpaceId, fromSpaceId?: Spa
 }
 
 interface VisitorSpeech extends Speech {
+  readonly recipientPrincipalId?: PrincipalId;
+  readonly recipientWorldMembershipId?: WorldMembershipId;
   readonly spaceId: SpaceId;
   readonly witnesses: readonly string[];
 }
@@ -234,7 +238,9 @@ export function decodeVisitorSpeech(event: unknown): VisitorSpeech {
     kind === "whisper" &&
     witnesses.length === 0 &&
     "recipientPersonaId" in payload &&
-    Object.keys(payload).length === 5
+    "recipientPrincipalId" in payload &&
+    "recipientWorldMembershipId" in payload &&
+    Object.keys(payload).length === 7
   )
     return {
       kind,
@@ -242,6 +248,8 @@ export function decodeVisitorSpeech(event: unknown): VisitorSpeech {
       spaceId,
       witnesses,
       recipientPersonaId: decodeOpaqueId(payload.recipientPersonaId, "WorldPersonaId"),
+      recipientPrincipalId: decodeOpaqueId(payload.recipientPrincipalId, "PrincipalId"),
+      recipientWorldMembershipId: decodeOpaqueId(payload.recipientWorldMembershipId, "WorldMembershipId"),
     };
   throw new PartitionStateIntegrityError("malformed-document");
 }

@@ -15,7 +15,9 @@ returns the anchor's public description without advancing either stream.
 
 For each `VisitorSpeech` event the feed compares the speaker's recorded room with the
 listener's anchor at that sequence. A public remark or emote reaches everyone in the room,
-including the speaker. A whisper reaches only the addressed persona in that room. No words
+including the speaker. Speech and visitor movement history work without a physical perception
+policy. A whisper reaches only the principal, membership and persona of the authorized
+recipient transition in that room. No words
 travel through exits or enter shared projection. Live delivery and replay use the same check.
 The speaker comes from event attribution. The feed omits recipient and character witness IDs.
 
