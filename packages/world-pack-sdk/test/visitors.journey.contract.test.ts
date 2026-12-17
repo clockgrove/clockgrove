@@ -2,8 +2,10 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { expect, it } from "vitest";
 import {
+  describePerception,
   encodeResource,
   NAMED_RANDOM_ALGORITHM,
+  parseVisitorPolicy,
   validateWorldPack,
   type WorldPackPorts,
 } from "../src/index.js";
@@ -106,4 +108,66 @@ it("checks visitor routes, entry and descriptions against unambiguous pack ident
       error: { code, path },
     });
   }
+});
+
+it("validates public event phrasing and describes only the permitted detail", async () => {
+  const type = "containment.removed";
+  const phrase = { type, text: "{actor} drops {target} in {space}. {targetDescription}" };
+  const authored = { ...policy, eventPhrasing: [phrase] };
+  expect((await validateWorldPack(await source(authored), ports)).ok).toBe(true);
+  for (const text of ["{secret}", "{actor.name}", "{actor", "{{actor}}", " "]) {
+    const invalid = await source({ ...policy, eventPhrasing: [{ type, text }] });
+    expect(await validateWorldPack(invalid, ports)).toMatchObject({
+      ok: false,
+      error: { code: "INVALID_POLICY", path: "manifest.policies[0].eventPhrasing[0].text" },
+    });
+  }
+  const installed = parseVisitorPolicy({
+    ...authored,
+    entities: [
+      { id: "keeper", name: "Ari", description: "A keeper." },
+      { id: "coin", name: "a coin", description: "It bears the mark {actor}." },
+    ],
+  });
+  const event = {
+    type,
+    actorId: "keeper",
+    targetId: "coin",
+    spaceId: hall.id,
+    modality: "sight",
+    detailLevel: "full",
+  } as const;
+  expect(describePerception(installed, event)).toBe(
+    "Ari drops a coin in Hall. It bears the mark {actor}.",
+  );
+  expect(describePerception(installed, { ...event, type: "object.created" })).toBe(
+    "object.created: Ari, a coin.",
+  );
+  const oversized = parseVisitorPolicy({
+    ...policy,
+    entities: [
+      ...installed.entities,
+      { id: "large", name: "x".repeat(4096), description: "Large." },
+    ],
+  });
+  const drop = { ...event, actorId: "coin", targetId: "large" };
+  expect(describePerception(oversized, drop)).toBe("containment.removed: a coin, something.");
+  expect(describePerception(oversized, { ...drop, type: "x".repeat(4095) })).toBe(
+    "An event: a coin, something.",
+  );
+  expect(describePerception(oversized, { ...event, targetId: "large" })).toBe(
+    "containment.removed: Ari, something.",
+  );
+  expect(describePerception(oversized, { ...event, actorId: "large" })).toBe(
+    "containment.removed: Someone, a coin.",
+  );
+  const repeated = parseVisitorPolicy({
+    ...installed,
+    eventPhrasing: [{ type, text: "{targetDescription}".repeat(200) }],
+  });
+  expect(describePerception(repeated, event)).toBe("containment.removed: Ari, a coin.");
+  expect(describePerception(undefined, event)).toBe("containment.removed: Someone, something.");
+  expect(
+    describePerception(installed, { ...event, modality: "sound", detailLevel: "reduced" }),
+  ).toBe("You hear an indistinct noise.");
 });
