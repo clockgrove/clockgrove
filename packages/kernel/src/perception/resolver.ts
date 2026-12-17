@@ -660,7 +660,11 @@ function resolve(
       (event.modality === "sight" && event.type === "containment.removed"));
   if (audible) {
     for (const observer of byId.values()) {
-      if (observer.spaceId !== event.spaceId && neighbors.has(observer.spaceId))
+      if (
+        !sources.get(observer.id)?.has("explicit-subscriber") &&
+        observer.spaceId !== event.spaceId &&
+        neighbors.has(observer.spaceId)
+      )
         add(observer.id, "nearby-peer");
     }
   }
@@ -674,7 +678,6 @@ function resolve(
     const rain = weatherState.weather?.rainIntensity;
     if (!Number.isInteger(rain) || rain < 0 || rain > 10000)
       return stop("invalid-input", "sourceState.weather.rainIntensity");
-    if (anchor !== undefined) rainById.set(anchor.observerId, rain);
     for (const entity of weatherState.entities) {
       const shelter = entity.shelter;
       if (shelter === undefined) continue;
@@ -687,6 +690,13 @@ function resolve(
       )
         return stop("invalid-input", "sourceState.entities.shelter");
     }
+    const effectiveRain = (protection = 0) => Math.floor((rain * (10000 - protection)) / 10000);
+    if (anchor !== undefined) {
+      const observer = byId.get(anchor.observerId)!;
+      const location = { ...observer, objectId: observer.id };
+      const cover = weatherState.entities.find((entity) => shelterMatches(location, entity));
+      rainById.set(observer.id, effectiveRain(cover?.shelter?.rainProtection));
+    }
     const entities = new Map(weatherState.entities.map((entity) => [entity.objectId, entity]));
     for (const entity of weatherState.entities) {
       const shelter = entity.locationId === undefined ? undefined : entities.get(entity.locationId);
@@ -695,10 +705,7 @@ function resolve(
         shelter !== undefined && shelterMatches(entity, shelter)
           ? shelter.shelter!.rainProtection
           : 0;
-      rainById.set(
-        entity.objectId,
-        Math.floor((weatherState.weather.rainIntensity * (10000 - protection)) / 10000),
-      );
+      rainById.set(entity.objectId, effectiveRain(protection));
     }
   }
   const rainAt = (id: string): number => rainById.get(id) ?? 0;
@@ -729,12 +736,16 @@ function resolve(
     const primary = named[0]!;
     const observer = byId.get(id)!;
     const participant = named.includes("direct-target") || named.includes("event-actor");
+    const distanceFree = named.some(
+      (source) =>
+        source !== "space-contents" && source !== "nearby-peer" && source !== "ancestor-space",
+    );
     const remote =
       neighbors !== undefined &&
       !telling &&
       !demonstration &&
       event.type !== "confrontation.resolved" &&
-      !participant &&
+      !distanceFree &&
       observer.spaceId !== event.spaceId;
     const modality = remote ? "sound" : event.modality;
     const exclude = (code: ExclusionCode): void => {
@@ -761,10 +772,6 @@ function resolve(
           ? weather.range
           : range;
       // Poses in different rooms can have incomparable frames. One exit costs one range unit.
-      const distanceFree = named.some(
-        (source) =>
-          source !== "space-contents" && source !== "nearby-peer" && source !== "ancestor-space",
-      );
       if (
         remote
           ? !audible || !neighbors.has(observer.spaceId) || effectiveRange < 1

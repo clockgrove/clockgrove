@@ -44,8 +44,25 @@ it("a declared rain threshold hides an exposed target while shared shelter prese
       },
       state,
       declaration,
+      {
+        anchor: {
+          observerId: "visitor",
+          spaceId: "zone",
+          pose: state.entities.find((entity) => entity.objectId === "observer")!.pose,
+        },
+      },
     );
     if (!result.ok) throw new Error(JSON.stringify(result.error));
+    if (state === sheltered) {
+      for (const observerId of ["observer", "visitor"]) {
+        expect(
+          result.value.perceptions.find((item) => item.observerId === observerId),
+        ).toMatchObject({
+          modality,
+          detailLevel: "full",
+        });
+      }
+    }
     return result.value.reasons.find((reason) => reason.observerId === "observer")?.code;
   };
   const command = weatherInput(

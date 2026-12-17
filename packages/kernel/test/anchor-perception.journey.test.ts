@@ -114,6 +114,21 @@ it("shares a dropped object's local sight and one-exit reduced sound with charac
       }),
     ],
   ]);
+  const subscribed = foldWorldPerceptions(state, [source], {
+    ...policy,
+    policy: {
+      ...policy.policy,
+      subscribers: [{ observerId: "listener" }, { observerId: "distant" }],
+    },
+  });
+  for (const actorId of ["listener", "distant"]) {
+    expect(
+      subscribed.perceptions.find(({ draft }) => draft.actorId === actorId)?.draft,
+    ).toMatchObject({
+      type: "PerceptionRecorded",
+      payload: { ...local, reasonCode: "explicit-subscriber" },
+    });
+  }
   expect(read("zone")).toEqual({ ...local, ...participants, spaceId: "zone", simulationTime: 0n });
   expect(read("hall")).toEqual({ ...adjacent, spaceId: "hall", simulationTime: 0n });
   expect(read("zone", "reduced")).toEqual({
