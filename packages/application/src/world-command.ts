@@ -1191,7 +1191,13 @@ function runKernel(
         locked,
         VISITOR_SPEECH,
         {
-          ...witnessedSpeech(result.speech, result.spaceId, state, authorityDecision.inputs.personaId!, visit.speechPolicy),
+          ...witnessedSpeech(
+            result.speech,
+            result.spaceId,
+            state,
+            authorityDecision.inputs.personaId!,
+            visit.speechPolicy,
+          ),
           ...(recipient !== undefined ? holdings?.presentRecipient : {}),
         },
         undefined,

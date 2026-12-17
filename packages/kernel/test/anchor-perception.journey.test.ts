@@ -150,12 +150,18 @@ it("limits visitor quotes to attentive witnesses with full access through the sp
   );
   const policy = {
     version: 3,
-    modalities: [{ modality: "sound", range: 1 }, { modality: "sight", range: 1 }],
+    modalities: [
+      { modality: "sound", range: 1 },
+      { modality: "sight", range: 1 },
+    ],
     viewers: [],
     subscribers: [],
     attention: [{ observerId: "watcher", modality: "sound" }],
     occlusions: [{ observerId: "listener", modality: "sight" }],
-    access: [{ observerId: "denied", effect: "deny" }, { observerId: "reduced", effect: "reduce" }],
+    access: [
+      { observerId: "denied", effect: "deny" },
+      { observerId: "reduced", effect: "reduce" },
+    ],
   };
   const heard = (modality: "sound" | "sight") =>
     resolveVisitorSpeechAudience(partition.state, "zone", "guest", modality, policy);

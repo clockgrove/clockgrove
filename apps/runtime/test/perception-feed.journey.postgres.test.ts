@@ -236,8 +236,10 @@ it("delivers room speech and private whispers, carries only a drop sound next do
           { ...spoken, speech: whisper, description: "A visitor whispers to you." },
           { description: `${drop} You hear a sound.` },
         ]);
-      await expect.poll(() => samePersona.perceptions.at(-1)?.description).toBe(`${drop} You hear a sound.`);
-      expect(samePersona.perceptions.slice(1,-1)).toMatchObject(publicFrames);
+      await expect
+        .poll(() => samePersona.perceptions.at(-1)?.description)
+        .toBe(`${drop} You hear a sound.`);
+      expect(samePersona.perceptions.slice(1, -1)).toMatchObject(publicFrames);
       for (const [live, credential] of [
         [samePersona, twin],
         [listener, guest],

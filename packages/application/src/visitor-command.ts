@@ -11,9 +11,9 @@ import {
   decideVisitorAction,
   replayVisitorTransition,
   resolveVisitorSpeechAudience,
-  type WorldPerceptionPolicy,
   type VisitorMap,
   type VisitorTransition,
+  type WorldPerceptionPolicy,
 } from "@clockgrove/kernel";
 import { AuthorizationRefusedError } from "./authentication.js";
 import type { StoredEvent } from "./journal-reader.js";
@@ -218,7 +218,11 @@ export function witnessedSpeech(
   const local = visitorWitnesses(state, spaceId).arrivals;
   if (!policy) return { ...speech, spaceId, witnesses: local };
   const audience = resolveVisitorSpeechAudience(
-    state, spaceId, speaker, speech.kind === "emote" ? "sight" : "sound", policy.policy,
+    state,
+    spaceId,
+    speaker,
+    speech.kind === "emote" ? "sight" : "sound",
+    policy.policy,
   );
   const declared = new Set(policy.actors);
   const witnesses = local.filter((id) => declared.has(id) && audience.has(id));
@@ -260,7 +264,10 @@ export function decodeVisitorSpeech(event: unknown): VisitorSpeech {
       witnesses,
       recipientPersonaId: decodeOpaqueId(payload.recipientPersonaId, "WorldPersonaId"),
       recipientPrincipalId: decodeOpaqueId(payload.recipientPrincipalId, "PrincipalId"),
-      recipientWorldMembershipId: decodeOpaqueId(payload.recipientWorldMembershipId, "WorldMembershipId"),
+      recipientWorldMembershipId: decodeOpaqueId(
+        payload.recipientWorldMembershipId,
+        "WorldMembershipId",
+      ),
     };
   throw new PartitionStateIntegrityError("malformed-document");
 }
