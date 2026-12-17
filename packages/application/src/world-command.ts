@@ -844,6 +844,10 @@ function runClock(
   );
 }
 
+function controlEventId(request: JournalExecuteRequest) {
+  return decodeOpaqueId(`${request.command.commandId}:event:0`, "EventId");
+}
+
 function appendControl(
   request: JournalExecuteRequest,
   locked: LockedPartitionState,
@@ -866,7 +870,7 @@ function appendControl(
       : [
           {
             schemaVersion: 2,
-            eventId: decodeOpaqueId(`${request.command.commandId}:event:0`, "EventId"),
+            eventId: controlEventId(request),
             type,
             ...route,
             simulationTime,
@@ -1191,6 +1195,7 @@ function runKernel(
         { state, possessions: holdings!.possessions },
         { spaceId: result.spaceId, personaId: authorityDecision.inputs.personaId! },
         result.objectUse,
+        controlEventId(request),
       );
       if (!settled.ok)
         return {

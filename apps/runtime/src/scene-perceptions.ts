@@ -98,7 +98,7 @@ export function describeRoom(
         for (const channel of zone.channels) visibleState.push(...channel.bands);
         if (zone.marks.length) visibleState.push("Marked.");
       }
-      return { ...entity, visibleState };
+      return { id: entity.id, name: entity.name, description: entity.description, visibleState };
     }),
   };
 }

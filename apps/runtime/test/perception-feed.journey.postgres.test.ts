@@ -2,7 +2,6 @@ import { decodeCanonicalNode } from "@clockgrove/application";
 import {
   CONNECTION_TICKET_ROUTE,
   decodeConnectionTicket,
-  decodeEntitySelection,
   decodeObserverSceneMessage,
   decodeRecordedWhy,
   decodeSceneServerControl,
@@ -279,23 +278,6 @@ async function strikeWithHammer(
           description: "You hear an indistinct noise.",
         },
       ]);
-    const target = await owner.request("/v1/runtime/entity", {
-      version: 1,
-      ...owner.scope,
-      objectId: targetId,
-    });
-    expect(target.status, JSON.stringify(target.body)).toBe(200);
-    const uses = decodeEntitySelection(target.body).history.actions.filter(
-      (action) => action.type === "visitor.use",
-    );
-    expect(uses.map((action) => action.eventId)).toEqual([eventId]);
-    const why = await owner.request("/v1/runtime/why", {
-      version: 1,
-      ...owner.scope,
-      eventId: uses[0]?.eventId,
-    });
-    expect(why.status, JSON.stringify(why.body)).toBe(200);
-    expect(decodeRecordedWhy(why.body).visitorUse).toEqual({ eventId, ...fields });
   };
   await strike("dent", desk, { mark: 3 });
   await issue("carry-tool", "visitor.mobility", { action: { kind: "pickup", objectId: toolId } });
@@ -317,15 +299,29 @@ async function strikeWithHammer(
     entities: expect.arrayContaining([
       {
         id: desk,
+        damageEventId: "dent:event:0",
         name: "Desk",
         description: "A chart desk bolted to the floor. It bears a deep mark.",
       },
       {
         id: glass,
+        damageEventId: "shatter:event:0",
         name: "Glass",
         description: "A clear drinking glass. It bears a deep mark. It is broken.",
       },
     ]),
   });
+  const { entities } = look.body as { entities: { id: string; damageEventId?: string }[] };
+  for (const targetId of [desk, glass]) {
+    const eventId = entities.find((entity) => entity.id === targetId)?.damageEventId;
+    const why = await owner.request("/v1/runtime/why", { version: 1, ...owner.scope, eventId });
+    expect(why.status, JSON.stringify(why.body)).toBe(200);
+    expect(decodeRecordedWhy(why.body).visitorUse).toEqual({
+      eventId,
+      toolId,
+      targetId,
+      use: "strike",
+    });
+  }
   await expectHistoryReplayInert(owner);
 }

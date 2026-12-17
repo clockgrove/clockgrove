@@ -123,7 +123,10 @@ export function lookAsVisitor(
         readonly to: SpaceId;
         readonly destination: string;
       }[];
-      readonly entities: readonly (Description & { readonly id: ObjectId })[];
+      readonly entities: readonly (Description & {
+        readonly id: ObjectId;
+        readonly damageEventId?: string;
+      })[];
     } {
   if (anchor === null) return notJoined;
   const spaces = new Map(policy.spaces.map((space) => [space.id, space]));
@@ -160,6 +163,9 @@ export function lookAsVisitor(
               id: entity.objectId,
               name,
               description: description + describeUseCondition(entity.useCondition),
+              ...(entity.useCondition?.damageEventId && {
+                damageEventId: entity.useCondition.damageEventId,
+              }),
             },
           ]
         : [];
