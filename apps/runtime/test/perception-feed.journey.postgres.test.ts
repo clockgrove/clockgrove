@@ -1,7 +1,9 @@
+import { decodeCanonicalNode } from "@clockgrove/application";
 import {
   CONNECTION_TICKET_ROUTE,
   decodeConnectionTicket,
   decodeObserverSceneMessage,
+  decodeRecordedWhy,
   decodeSceneServerControl,
   encodeSceneConnectionControl,
   SCENE_PROTOCOL,
@@ -12,9 +14,10 @@ import {
 } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import { advanceCommand } from "./world-fixture.js";
-import { runNativeWorldOwnerJourney } from "./world-owner/native-harness.js";
+import { expectHistoryReplayInert } from "./world-owner/history-replay.js";
+import { type NativeWorldOwner, runNativeWorldOwnerJourney } from "./world-owner/native-harness.js";
 
-it("shows a keeper's drop, carries only its sound through the exit and resumes in order", async () => {
+it("shows a keeper's drop, resumes in order and remembers visitor strikes heard through the lighthouse", async () => {
   await runNativeWorldOwnerJourney("fixture+perceptions", async (owner) => {
     await owner.sql(`UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-observe');
       INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id)
@@ -201,8 +204,113 @@ it("shows a keeper's drop, carries only its sound through the exit and resumes i
       await expect
         .poll(() => resumed.perceptions[3]?.description)
         .toEqual("A".repeat(4096 - ending.length) + ending);
+      await strikeWithHammer(owner, resumed.perceptions, adjacent.perceptions);
     } finally {
       for (const socket of sockets) socket.close();
     }
   });
 });
+
+async function strikeWithHammer(
+  owner: NativeWorldOwner,
+  perceptions: ScenePerception[],
+  adjacent: ScenePerception[],
+) {
+  const toolId = "beacon.hammer";
+  const desk = "beacon.desk";
+  const glass = "beacon.glass";
+  const issue = async (key: string, type: string, fields: object, status = 200) => {
+    const revision = BigInt(await owner.sql("SELECT revision FROM clockgrove.partition_states"));
+    const result = await owner.submit({
+      ...advanceCommand(owner.world, key, 0n, revision),
+      type,
+      payload: { schemaVersion: 1, ...fields },
+    });
+    expect(result.status, JSON.stringify(result.body)).toBe(status);
+    return decodeCanonicalNode(result.body);
+  };
+  const refuse = async (targetId: string, code: string, reason: string, use = "strike") => {
+    expect(await issue(code, "visitor.use", { toolId, targetId, use }, 409)).toMatchObject({
+      value: { refusal: { code, reason } },
+      events: [],
+    });
+  };
+  await refuse(desk, "tool-unreachable", "You need to carry the tool or have it within reach.");
+  await issue("retrieve", "visitor.mobility", {
+    action: { kind: "removeFromContainer", objectId: toolId, containerId: "beacon.chest" },
+  });
+  await issue("set-down", "visitor.mobility", { action: { kind: "drop", objectId: toolId } });
+  await refuse("beacon.chair", "policy-denied", "Visitors may not use the target that way.");
+  await refuse("beacon.chest", "target-unsupported", "The target does not support that use.");
+  await refuse(desk, "unknown-use", "That use is not supported.", "polish");
+  const strike = async (key: string, targetId: string, condition: object) => {
+    const fields = { toolId, targetId, use: "strike" };
+    const eventId = `${key}:event:0`;
+    const before = perceptions.length;
+    const remote = adjacent.length;
+    expect(await issue(key, "visitor.use", fields)).toMatchObject({
+      events: [
+        {
+          type: "visitor.use",
+          eventId,
+          attribution: { personaId: "persona-runtime" },
+          payload: { ...fields, condition },
+        },
+      ],
+    });
+    await expect
+      .poll(() => perceptions.slice(before))
+      .toMatchObject([
+        {
+          modality: "sound",
+          detailLevel: "full",
+          reasonCode: "space-contents",
+          description: "You hear a sound.",
+        },
+      ]);
+    await expect
+      .poll(() => adjacent.slice(remote))
+      .toMatchObject([
+        {
+          modality: "sound",
+          detailLevel: "reduced",
+          reasonCode: "nearby-peer",
+          description: "You hear an indistinct noise.",
+        },
+      ]);
+    const why = await owner.request("/v1/runtime/why", { version: 1, ...owner.scope, eventId });
+    expect(why.status, JSON.stringify(why.body)).toBe(200);
+    expect(decodeRecordedWhy(why.body).visitorUse).toEqual({ eventId, ...fields });
+  };
+  await strike("dent", desk, { mark: 3 });
+  await issue("carry-tool", "visitor.mobility", { action: { kind: "pickup", objectId: toolId } });
+  await strike("shatter", glass, { mark: 3, broken: true });
+  const settled = await owner.request(
+    `/scene/perception-passes?${new URLSearchParams(owner.scope)}`,
+    null,
+  );
+  expect(settled.status).toBe(200);
+  expect(
+    await owner.sql(`SELECT p.payload->>'modality' || '|' || (p.payload#>>'{perceived,targetId}')
+    FROM clockgrove.cognitive_events p JOIN clockgrove.cognitive_events e
+      ON e.actor_id=p.actor_id AND e.event_type='EpisodeRecorded' AND e.payload->'perceptionIds' ? p.event_id
+    WHERE p.actor_id='beacon.master' AND p.event_type='PerceptionRecorded'
+      AND p.payload->>'sourceEventType'='visitor.use' ORDER BY p.payload->>'sourceEventId'`),
+  ).toBe("sound|beacon.desk\nsound|beacon.glass");
+  const look = await owner.request("/v1/runtime/visitors/look", { version: 1, ...owner.scope });
+  expect(look.body).toMatchObject({
+    entities: expect.arrayContaining([
+      {
+        id: desk,
+        name: "Desk",
+        description: "A chart desk bolted to the floor. It bears a deep mark.",
+      },
+      {
+        id: glass,
+        name: "Glass",
+        description: "A clear drinking glass. It bears a deep mark. It is broken.",
+      },
+    ]),
+  });
+  await expectHistoryReplayInert(owner);
+}
