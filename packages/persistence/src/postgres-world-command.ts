@@ -424,7 +424,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
         let visitor: Pick<LockedPartitionState, "holdings" | "visitorAnchor"> | undefined;
         if (isVisitorCommand(request.command.type)) {
           const { worldMembershipId, personaId } = request.command.attribution;
-          if (!worldMembershipId || !personaId || physicalBranch)
+          if (!worldMembershipId || !personaId)
             throw new AuthorizationRefusedError("You do not have permission to visit this world.");
           visitor = await lockedVisitorAnchor(
             this.client,
@@ -633,15 +633,21 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             request.command.type.startsWith("containment.") ||
             request.command.type === "object.retire" ||
             request.command.type === "object.create" ||
+            request.command.type === "world.space.move" ||
+            request.command.type.startsWith("world.component.") ||
             request.command.type.startsWith("world.entity.")
           ) {
             visitor = {
               holdings: {
-                possessions: await possessionsAt(this.client, {
-                  ...key,
-                  worldId: owner.worldId,
-                  spaceId: route.spaceId,
-                }),
+                possessions: await possessionsAt(
+                  this.client,
+                  {
+                    ...key,
+                    worldId: owner.worldId,
+                    spaceId: route.spaceId,
+                  },
+                  physicalBranch,
+                ),
                 presentPersonas: [],
               },
             };

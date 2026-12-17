@@ -1276,6 +1276,15 @@ $$;
 REVOKE ALL ON FUNCTION clockgrove.physical_membership_scope_is_addressable(include_branches boolean) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.physical_membership_scope_is_addressable(include_branches boolean) TO clockgrove_world_reader;
 
+-- A branch-local revocation withdraws inherited access for both commands and gifts.
+CREATE FUNCTION clockgrove.branch_membership_revoked(t text,w text,tl text,s text,p text) RETURNS boolean
+    LANGUAGE sql STABLE SET search_path TO pg_catalog AS $$
+  SELECT EXISTS (SELECT 1 FROM clockgrove.world_memberships local_member
+      WHERE local_member.tenant_id=t AND local_member.world_id=w AND local_member.timeline_id=tl
+        AND local_member.space_id=s AND local_member.principal_id=p AND local_member.revoked_at IS NOT NULL)
+$$;
+REVOKE ALL ON FUNCTION clockgrove.branch_membership_revoked(text,text,text,text,text) FROM PUBLIC;
+
 -- A linked credential and current, unbanned participation are still necessary.
 -- A later addition cannot confer an earlier membership or widen the captured grant list.
 CREATE FUNCTION clockgrove.physical_branch_member(t text,w text,tl text,s text,p text) RETURNS jsonb
@@ -1292,13 +1301,12 @@ CREATE FUNCTION clockgrove.physical_branch_member(t text,w text,tl text,s text,p
     AND live.timeline_id=cut.parent_timeline_id AND live.space_id=s AND live.principal_id=p
     AND clockgrove.membership_in_force(live)
     AND live.membership_id=cut.physical_members #>> ARRAY[s,p,'membership']
-  CROSS JOIN LATERAL (SELECT cut.physical_members #> ARRAY[s,p] AS facts) member
+  CROSS JOIN LATERAL (SELECT cut.physical_members #> ARRAY[s,p] AS facts,
+    clockgrove.branch_membership_revoked(t,w,tl,s,p) AS revoked) member
   WHERE cut.tenant_id=t AND cut.world_id=w AND cut.branch_timeline_id=tl
     AND live.privacy_ceiling->'allowedCategories' ? 'public_scene'
     AND NOT ('actor'=ANY(live.roles))
-    AND NOT EXISTS (SELECT 1 FROM clockgrove.world_memberships local_member
-      WHERE local_member.tenant_id=t AND local_member.world_id=w AND local_member.timeline_id=tl
-        AND local_member.space_id=s AND local_member.principal_id=p AND local_member.revoked_at IS NOT NULL)
+    AND NOT member.revoked
     AND t=clockgrove.runtime_tenant_id() AND p=clockgrove.runtime_principal_id()
     AND clockgrove.world_is_ready(t,w)
 $$;
@@ -1659,36 +1667,49 @@ GRANT SELECT,INSERT,UPDATE ON TABLE clockgrove.rule_pass_cursors TO clockgrove_r
 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE clockgrove.streams TO clockgrove_runtime;
 
--- Only the calling principal's live membership, held through the visitor action.
+-- Lock the live membership even on a preview. The pinned facts cap both participants.
 CREATE FUNCTION clockgrove.visitor_authorized(t text,w text,tl text,p text,s text,membership text,persona text, expected_roles text[] DEFAULT NULL, recipient_event text DEFAULT NULL)
 RETURNS boolean LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO pg_catalog AS $$
-  WITH eligible AS MATERIALIZED (
-    SELECT m.privacy_ceiling FROM clockgrove.world_memberships m
-    JOIN clockgrove.timeline_partitions h USING (tenant_id,world_id,timeline_id,space_id)
+  WITH route AS MATERIALIZED (
+    SELECT coalesce(l.parent_timeline_id,tl) AS live_id, f.physical_members->s AS members,
+      (head->>'headSequence')::bigint AS cut
+    FROM clockgrove.timeline_partitions h
     JOIN clockgrove.timelines l USING (tenant_id,world_id,timeline_id)
-    WHERE t=clockgrove.runtime_tenant_id() AND m.tenant_id=t AND m.world_id=w AND m.timeline_id=tl
-      AND h.partition_id=p AND m.space_id=s AND l.kind='live' AND l.state='active'
-      AND m.principal_id=clockgrove.runtime_principal_id() AND m.principal_id NOT LIKE 'system:%'
-      AND m.membership_id=membership AND m.persona_id=persona AND clockgrove.membership_in_force(m)
-      AND (expected_roles IS NULL OR (m.roles @> expected_roles AND m.roles <@ expected_roles))
+    LEFT JOIN clockgrove.fork_manifests f ON f.tenant_id=t AND f.world_id=w
+      AND f.branch_timeline_id=tl AND f.parent_timeline_id=l.parent_timeline_id
+    LEFT JOIN LATERAL jsonb_array_elements(f.manifest->'partitionHeads') head
+      ON head->>'partitionId'=p AND head->>'spaceId'=s
+    WHERE t=clockgrove.runtime_tenant_id() AND h.tenant_id=t AND h.world_id=w AND h.timeline_id=tl
+      AND h.partition_id=p AND h.space_id=s AND l.state='active' AND clockgrove.world_is_ready(t,w)
+      AND (l.kind='live' OR (l.kind='branch' AND l.retired_at IS NULL AND head IS NOT NULL))
+  ), participants AS MATERIALIZED (
+    SELECT clockgrove.runtime_principal_id() AS principal_id, membership AS membership_id,
+      persona AS persona_id,true AS is_sender
+    UNION ALL
+    SELECT e.principal_id,e.attribution->>'worldMembershipId',e.attribution->>'personaId',false
+      FROM route JOIN clockgrove.events e ON e.tenant_id=t AND e.world_id=w
+       AND (e.timeline_id=tl OR (e.timeline_id=route.live_id AND e.partition_sequence<=route.cut))
+       AND e.partition_id=p AND e.space_id=s AND e.event_id=recipient_event
+       AND e.event_type='VisitorTransition' AND e.privacy_class='public_scene'
+  ), candidates AS MATERIALIZED (
+    SELECT a.is_sender,m.privacy_ceiling
+    FROM route CROSS JOIN participants a JOIN clockgrove.world_memberships m
+      USING (principal_id,membership_id,persona_id)
+    CROSS JOIN LATERAL (SELECT route.members->m.principal_id AS facts, to_jsonb(expected_roles) AS roles_json,
+      clockgrove.branch_membership_revoked(t,w,tl,s,m.principal_id) AS revoked) pinned
+    WHERE m.tenant_id=t AND m.world_id=w AND m.timeline_id=route.live_id AND m.space_id=s
+      AND m.principal_id NOT LIKE 'system:%' AND clockgrove.membership_in_force(m)
       AND NOT ('actor'=ANY(m.roles)) AND 'runtime:world-command'=ANY(m.grants)
-      AND clockgrove.world_is_ready(t,w)
+      AND (NOT a.is_sender OR expected_roles IS NULL OR (m.roles @> expected_roles AND m.roles <@ expected_roles))
+      AND (tl=route.live_id OR (
+        facts->>'membership'=m.membership_id AND facts->>'persona'=m.persona_id
+        AND facts->'grants' ? 'runtime:world-command' AND facts->'categories' ? 'public_scene'
+        AND (NOT a.is_sender OR expected_roles IS NULL OR
+          (facts->'roles' @> roles_json AND facts->'roles' <@ roles_json))
+        AND NOT pinned.revoked))
     FOR SHARE OF m
-  ), recipient AS MATERIALIZED (
-    SELECT r.privacy_ceiling FROM clockgrove.events e
-    JOIN clockgrove.world_memberships r USING (tenant_id,world_id,timeline_id,space_id,principal_id)
-    WHERE EXISTS (SELECT 1 FROM eligible) AND e.tenant_id=t AND e.world_id=w AND e.timeline_id=tl AND e.partition_id=p AND e.space_id=s
-      AND e.event_id=recipient_event AND e.event_type='VisitorTransition' AND e.privacy_class='public_scene'
-      AND r.membership_id=e.attribution->>'worldMembershipId' AND r.persona_id=e.attribution->>'personaId'
-      AND clockgrove.membership_in_force(r) AND NOT ('actor'=ANY(r.roles))
-      AND 'runtime:world-command'=ANY(r.grants)
-    FOR SHARE OF r
   ), valid AS (
-    SELECT is_sender FROM (
-      SELECT true AS is_sender,privacy_ceiling FROM eligible
-      UNION ALL
-      SELECT false,privacy_ceiling FROM recipient
-    ) candidates
+    SELECT is_sender FROM candidates
     WHERE privacy_ceiling = jsonb_build_object(
         'version', 1, 'allowedCategories', privacy_ceiling->'allowedCategories')
       AND CASE WHEN jsonb_typeof(privacy_ceiling->'allowedCategories') = 'array' THEN (
