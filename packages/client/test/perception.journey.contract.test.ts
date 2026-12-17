@@ -1,3 +1,4 @@
+import { encodeObserverSceneMessage } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import {
   ContractDecodeError,
@@ -6,7 +7,7 @@ import {
   SceneProjectionClient,
   type SceneServerControl,
 } from "../src/index.js";
-import { scope } from "./convergence-fixture.js";
+import { patch, resumeMessage, scope, snapshot } from "./convergence-fixture.js";
 import { sceneSocket } from "./socket-fixture.js";
 
 it("decodes perceptions and a room, resuming only accepted records independently of the projection", async () => {
@@ -23,6 +24,8 @@ it("decodes perceptions and a room, resuming only accepted records independently
     (frame) => {
       if (frame.type === "perception" && frame.cursor === "failed")
         throw new Error("caption unavailable");
+      if (frame.type === "perception" && frame.cursor === "secondary")
+        decodeSceneServerControl({ ...frame, protocolVersion: 2 });
       records.push(frame);
     },
   );
@@ -111,5 +114,25 @@ it("decodes perceptions and a room, resuming only accepted records independently
   expect(wire.messages).toEqual([
     { protocolVersion: 1, type: "resume", lastAppliedRevision: null, lastPerceptionCursor: "two" },
   ]);
+  wire.deliver(JSON.stringify({ ...full, cursor: "secondary" }));
+  wire = sceneSocket();
+  await client.connect();
+  wire.socket.onopen?.();
+  expect(wire.messages).toEqual([{ ...resumeMessage(null), lastPerceptionCursor: "two" }]);
+
+  wire.deliver(encodeObserverSceneMessage(snapshot));
+  wire.deliver(JSON.stringify(full));
+  const audienceHash = "other-view";
+  wire.deliver(
+    encodeObserverSceneMessage({ ...patch, payload: { ...patch.payload, audienceHash } }),
+  );
+  expect(wire.messages.at(-1)).toEqual(resumeMessage(null));
+  wire.deliver(
+    encodeObserverSceneMessage({ ...snapshot, payload: { ...snapshot.payload, audienceHash } }),
+  );
+  wire = sceneSocket();
+  await client.connect();
+  wire.socket.onopen?.();
+  expect(wire.messages).toEqual([resumeMessage(snapshot.payload.revision.toString())]);
   await client.disconnect();
 });

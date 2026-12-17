@@ -280,16 +280,19 @@ export class SceneProjectionClient {
       );
     };
     const commit = (reduction: ProjectionReduction, snapshotRevision?: bigint) => {
-      const previous = this.convergence.projection;
+      const { projection: previous, audienceHash } = this.convergence;
       this.convergence = reduction.state;
       clearTimeout(this.gapTimer);
       const next = this.convergence.projection;
-      // A new audience's snapshot replaces the scene directly, but the old scene is reported
-      // discarded first, so nothing a consumer derived from the old audience survives.
-      if (previous && next && previous.audienceHash !== next.audienceHash) {
-        // An acknowledgement belongs to its audience: the new one's revision is not yet acknowledged.
+      // A patch can change the audience before its replacement snapshot arrives.
+      const audienceChanged =
+        audienceHash !== null && audienceHash !== this.convergence.audienceHash;
+      if (audienceChanged) {
         acknowledged = null;
         this.lastPerceptionCursor = undefined;
+      }
+      // For direct replacements, report the discard before publishing the new scene.
+      if (audienceChanged && previous && next) {
         this.changed(reachedReady ? "recovering" : "connecting", undefined);
         if (generation !== this.generation) return;
       }
@@ -403,10 +406,20 @@ export class SceneProjectionClient {
             value.type === "space_description")
         ) {
           const control = decodeSceneServerControl(value);
-          if (control.type === "perception") {
-            const cursor = control.cursor;
-            this.observe?.(control);
-            if (generation !== this.generation) return;
+          if (
+            control.type === "perception" ||
+            control.type === "perception_gap" ||
+            control.type === "space_description"
+          ) {
+            const cursor = control.type === "perception" ? control.cursor : undefined;
+            try {
+              this.observe?.(control);
+            } catch {
+              // A listener's own decoding errors say nothing about this socket's compatibility.
+              if (generation === this.generation) this.fail("unavailable");
+              return;
+            }
+            if (cursor === undefined || generation !== this.generation) return;
             socket.send(
               encodeSceneConnectionControl({
                 protocolVersion: SCENE_PROTOCOL_VERSION,
@@ -415,10 +428,6 @@ export class SceneProjectionClient {
               }),
             );
             if (generation === this.generation) this.lastPerceptionCursor = cursor;
-            return;
-          }
-          if (control.type === "perception_gap" || control.type === "space_description") {
-            this.observe?.(control);
             return;
           }
           if (control.type === "disconnect" && control.reason === "unauthorized") {
