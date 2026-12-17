@@ -1250,7 +1250,7 @@ export class SpaceDO extends ProductionSpaceDO {
   }
   protected override async authorizeScene(
     ...args: Parameters<ProductionSpaceDO["authorizeScene"]>
-  ) {
+  ): ReturnType<ProductionSpaceDO["authorizeScene"]> {
     // Authorization is outside the owner mailbox, so commands can commit during the hold.
     return this.holdSceneResult(true, super.authorizeScene(...args));
   }

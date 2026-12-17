@@ -156,8 +156,8 @@ it("lists only visible actors and reports visitor arrival, idle, return and depa
         await expect
           .poll(async () => (await owner.request(`/scene/held?${query}`, null)).body)
           .toEqual({ held: true });
-        await submit("out", "visitor.move", { exit: "north" }, 4n, outsider);
-        await submit("in", "visitor.move", { exit: "south" }, 5n, outsider);
+        await submit("out", "visitor.move", { exit: "north" }, null, outsider);
+        await submit("in", "visitor.move", { exit: "south" }, null, outsider);
       } finally {
         await owner.request(`/scene/release?${query}`, null);
       }
@@ -183,7 +183,7 @@ it("lists only visible actors and reports visitor arrival, idle, return and depa
         "retake",
         "visitor.mobility",
         { action: { kind: "pickup", objectId: "beacon.hammer" } },
-        6n,
+        4n,
         outsider,
       );
       await owner.clock.advance(310_000);

@@ -86,15 +86,28 @@ export class ScenePresenceFeed {
 
   join(socket: SceneSocket, id: string) {
     if (this.connected.get(socket)?.id === id) return;
-    const peer = [...this.connected.values()].find((entry) => entry.id === id);
+    // The platform may restore an attachment after the owner was constructed.
+    const hint = decodeSceneConnectionAttachment(socket.deserializeAttachment()).presence;
+    let lastAction = hint?.id === id ? hint.lastAction : undefined;
+    let returns = 0;
+    for (const peer of this.connected.values()) {
+      if (peer.id !== id) continue;
+      lastAction = Math.max(lastAction ?? 0, peer.lastAction);
+      returns = Math.max(returns, peer.returns);
+    }
     const entry = {
       id,
-      lastAction: peer?.lastAction ?? this.now(),
+      lastAction: lastAction ?? this.now(),
       requested: this.waiting.delete(socket),
-      returns: peer?.returns ?? 0,
+      returns,
     };
+    for (const [resident, peer] of this.connected) {
+      if (peer.id !== id || peer.lastAction >= entry.lastAction) continue;
+      peer.lastAction = entry.lastAction;
+      this.saveActivity(resident, peer);
+    }
     this.connected.set(socket, entry);
-    this.saveActivity(socket, entry);
+    if (hint?.id !== id || hint.lastAction !== entry.lastAction) this.saveActivity(socket, entry);
     this.changed();
   }
 
