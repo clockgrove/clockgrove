@@ -13,6 +13,7 @@ import type {
   StoredJournalOutcome,
 } from "@clockgrove/application";
 import {
+  AuthorizationRefusedError,
   BranchRefusedError,
   JournalAuthorityDecisionMismatchError,
   JournalEventIdCollisionError,
@@ -314,6 +315,8 @@ function mappedDatabaseError(error: object, request: JournalExecuteRequest): unk
   const databaseError = error as PostgreSqlErrorLike;
   const detail = typeof databaseError.detail === "string" ? databaseError.detail : "";
   switch (databaseError.code) {
+    case "CG151":
+      return new AuthorizationRefusedError("You do not have permission to speak in this world.");
     case "CG001":
       return new CommandIdempotencyInvariantError(request.command.commandId);
     case "CG002":

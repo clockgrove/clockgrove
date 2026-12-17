@@ -29,13 +29,16 @@ describe("PostgreSQL transaction-local authorization", () => {
       "BEGIN",
       `SELECT set_config('app.tenant_id', $1, true), set_config('app.principal_id', $2, true),
             set_config('app.privacy_ceiling', $3, true), set_config('app.world_step', '', true),
-            set_config('app.world_step_timeline', '', true)`,
+            set_config('app.world_step_timeline', '', true),
+            set_config('app.caller_kind', $4, true), set_config('app.authentication_method', $5, true)`,
       "COMMIT",
     ]);
     expect(calls[1]?.[1]).toEqual([
       "tenant-a",
       "principal-a",
       '{"version":1,"allowedCategories":["public_scene","conversation"]}',
+      "",
+      "",
     ]);
   });
 

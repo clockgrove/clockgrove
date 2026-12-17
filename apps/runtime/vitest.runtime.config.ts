@@ -34,6 +34,8 @@ const workers = Math.max(1, Math.floor(availableParallelism() / 2));
 // before the parallel files so PostgreSQL and worker startups stay within the per-file limit.
 // The paired learning journey competes with simultaneous local world launches for its 60 s tier.
 const alone = [
+  // The perception journey hit its 30 s tier limit alongside other native tests in the merge queue (#1514).
+  "test/perception-feed.journey.postgres.test.ts",
   "test/north-star-learning.journey.postgres.test.ts",
   "test/native.postgres.test.ts",
   "test/dev-world-approvals.journey.postgres.test.ts",
