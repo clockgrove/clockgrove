@@ -55,6 +55,24 @@ it("walks the seeded lighthouse route, refuses the private store and resumes at 
   );
 
   const state = seeded.value.bundle.state;
+  expect(policy.mobility?.archetypes).toEqual([
+    { id: "beacon.hammer-kind", mobility: "world" },
+    { id: "beacon.desk-kind", mobility: "anchored" },
+    { id: "beacon.chair-kind", mobility: "space" },
+    { id: "beacon.chest-kind", mobility: "anchored", container: { open: true } },
+    { id: "beacon.axe-01-kind", mobility: "world" },
+  ]);
+  for (const [id, archetypeId, capacity] of [
+    ["beacon.hammer", "beacon.hammer-kind@1", 1],
+    ["beacon.desk", "beacon.desk-kind@1", 1],
+    ["beacon.chair", "beacon.chair-kind@1", 1],
+    ["beacon.chest", "beacon.chest-kind@1", 4],
+    ["beacon.axe-01", "beacon.axe-01-kind@1", 1],
+  ] as const) {
+    const prop = state.entities.find((entity) => entity.objectId === id);
+    expect(prop?.archetypeId).toBe(archetypeId);
+    expect(prop?.containment).toEqual({ kind: "object", capacity });
+  }
   const history: VisitorTransition[] = [];
   let anchor: SpaceId | null = null;
   function visit(action: Parameters<typeof decideVisitorAction>[2]) {
@@ -93,6 +111,11 @@ it("walks the seeded lighthouse route, refuses the private store and resumes at 
       },
       { id: "beacon.larder", name: "Larder", description: "A wooden cupboard full of oatcakes." },
       { id: "beacon.cistern", name: "Cistern", description: "A rainwater tank with a brass tap." },
+      { id: "beacon.hammer", name: "Hammer", description: "A claw hammer with a worn ash handle." },
+      { id: "beacon.desk", name: "Desk", description: "A chart desk bolted to the floor." },
+      { id: "beacon.chair", name: "Chair", description: "A high-backed oak chair." },
+      { id: "beacon.chest", name: "Chest", description: "A sea chest with a hinged lid." },
+      { id: "beacon.axe-01", name: "Axe", description: "A sharp axe with a red head." },
     ],
   });
   expect(decideVisitorAction(policy, anchor, { kind: "move", exit: "east" })).toEqual({

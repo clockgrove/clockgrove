@@ -27,6 +27,10 @@ Its `beacon.` identities expose engine assumptions about reference names, places
 
 The [visitor variant](../../packages/simulator/test/fixtures/visitor-world.ts) adds [routes](visitors.json) north to the pilot, up to the lamp, and east from the hall to a staff-only store.
 
+The hall contains a world-mobile hammer and axe (`beacon.axe-01`), a space-mobile chair,
+a bolted desk and an open four-slot chest. The keeper accepts gifts. The lantern room
+overrides the world default for drops under `private-lantern-room@3`.
+
 ## Scenarios
 
 `scenarios/neutral-conformance.json` (golden `goldens/neutral-conformance.json`) tests three commands
