@@ -49,6 +49,38 @@ export async function lockedVisitorAnchor(client: PostgreSqlClient, scope: Visit
   return rows.length === 0 ? null : decodeVisitorTransition(rows[0]).spaceId;
 }
 
+function authorizeReader(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: VisitorScope,
+) {
+  if (
+    authorization.tenantId !== scope.tenantId ||
+    authorization.callerKind !== "person" ||
+    authorization.authentication?.method !== "issuer-token" ||
+    !authorization.privacyCeiling.allowedCategories.some((category) => category === "public_scene")
+  )
+    throw new AuthorizationRefusedError("You do not have permission to visit this world.");
+  return authorize(client, scope);
+}
+
+/** Pair the anchor with the owner's hydrated state at the same journal cut. */
+export function currentVisitorAnchor(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: VisitorScope,
+  through: bigint,
+) {
+  return withClientTransaction(client, { authorization }, async () => {
+    const values = await authorizeReader(client, authorization, scope);
+    const { rows } = await client.query(
+      history + " AND partition_sequence<=$8 ORDER BY partition_sequence DESC LIMIT 1",
+      [...values, through.toString()],
+    );
+    return rows.length === 0 ? null : decodeVisitorTransition(rows[0]).spaceId;
+  });
+}
+
 // Same event page size as application/partition-replay.
 const REPLAY_PAGE = 2_000;
 
@@ -59,16 +91,7 @@ export function replayVisitorAnchor(
   through: bigint,
 ) {
   return withClientTransaction(client, { authorization }, async () => {
-    if (
-      authorization.tenantId !== scope.tenantId ||
-      authorization.callerKind !== "person" ||
-      authorization.authentication?.method !== "issuer-token" ||
-      !authorization.privacyCeiling.allowedCategories.some(
-        (category) => category === "public_scene",
-      )
-    )
-      throw new AuthorizationRefusedError("You do not have permission to visit this world.");
-    const values = await authorize(client, scope);
+    const values = await authorizeReader(client, authorization, scope);
     let anchor: SpaceId | null = null;
     let cursor = 0n;
     while (cursor < through) {

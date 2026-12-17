@@ -1034,6 +1034,11 @@
     "seconds": 2,
     "claim": "Journal authorized lighthouse visitor transitions and reconstruct an anchor by persona and partition sequence"
   },
+  "test/visitors.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 5,
+    "claim": "A member joins, looks and moves through the native owner and reconnects at the same lighthouse room"
+  },
   "test/viewed-space.journey.postgres.test.ts": {
     "tier": 1,
     "seconds": 1.3,

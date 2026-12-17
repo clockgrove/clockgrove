@@ -13,3 +13,19 @@ and authority decision. Resuming commits an eventless receipt. An unknown exit o
 denial records a rejected receipt with a reason and leaves the anchor untouched.
 `replayVisitorAnchor` folds that same scoped history through an inclusive partition sequence.
 It checks payload hashes and continuity without consulting today's exit map.
+
+## Native requests
+
+Use [world commands](runtime-world-commands.md) for join and move. Keep the live partition's
+space and epochs in the envelope even after moving. The owner attributes the command to
+the authenticated membership's persona. Successful receipts include `value.visitorSpaceId`.
+A denied receipt includes `value.reason`. A refused exit includes `value.refusal.reason`.
+
+Send `POST /v1/runtime/visitors/look` with the same bearer credential and the observation
+request `{version: 1, tenantId, worldId, timelineId, spaceId}`. Like movement this requires
+an active person with `runtime:world-command` and `public_scene`. The response is JSON.
+On success (200) it contains `ok: true`, `spaceId`, `name`, `description`, `exits` with
+`name`, `to` and `destination`, and local `entities` with `id`, `name` and `description`.
+The anchor is read through the sequence covered by the loaded partition state.
+A missing or inaccessible location (409) returns `ok: false`, `code` and `reason`.
+An authorization refusal (403) returns `error` and `reason`.
