@@ -132,7 +132,7 @@ export function movePossessions(
               .filter(
                 (actor) =>
                   actor.spaceId === spaceId &&
-                  actor.conversationMode &&
+                  (actor.needs || actor.conversationMode) &&
                   (!actor.lifecycle || actor.lifecycle.status === "active"),
               )
               .map((actor) => actor.objectId)
