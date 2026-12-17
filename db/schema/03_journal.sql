@@ -1276,6 +1276,15 @@ $$;
 REVOKE ALL ON FUNCTION clockgrove.physical_membership_scope_is_addressable(include_branches boolean) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.physical_membership_scope_is_addressable(include_branches boolean) TO clockgrove_world_reader;
 
+-- A branch-local revocation withdraws inherited access for both commands and gifts.
+CREATE FUNCTION clockgrove.branch_membership_revoked(t text,w text,tl text,s text,p text) RETURNS boolean
+    LANGUAGE sql STABLE SET search_path TO pg_catalog AS $$
+  SELECT EXISTS (SELECT 1 FROM clockgrove.world_memberships local_member
+      WHERE local_member.tenant_id=t AND local_member.world_id=w AND local_member.timeline_id=tl
+        AND local_member.space_id=s AND local_member.principal_id=p AND local_member.revoked_at IS NOT NULL)
+$$;
+REVOKE ALL ON FUNCTION clockgrove.branch_membership_revoked(text,text,text,text,text) FROM PUBLIC;
+
 -- A linked credential and current, unbanned participation are still necessary.
 -- A later addition cannot confer an earlier membership or widen the captured grant list.
 CREATE FUNCTION clockgrove.physical_branch_member(t text,w text,tl text,s text,p text) RETURNS jsonb
@@ -1292,13 +1301,12 @@ CREATE FUNCTION clockgrove.physical_branch_member(t text,w text,tl text,s text,p
     AND live.timeline_id=cut.parent_timeline_id AND live.space_id=s AND live.principal_id=p
     AND clockgrove.membership_in_force(live)
     AND live.membership_id=cut.physical_members #>> ARRAY[s,p,'membership']
-  CROSS JOIN LATERAL (SELECT cut.physical_members #> ARRAY[s,p] AS facts) member
+  CROSS JOIN LATERAL (SELECT cut.physical_members #> ARRAY[s,p] AS facts,
+    clockgrove.branch_membership_revoked(t,w,tl,s,p) AS revoked) member
   WHERE cut.tenant_id=t AND cut.world_id=w AND cut.branch_timeline_id=tl
     AND live.privacy_ceiling->'allowedCategories' ? 'public_scene'
     AND NOT ('actor'=ANY(live.roles))
-    AND NOT EXISTS (SELECT 1 FROM clockgrove.world_memberships local_member
-      WHERE local_member.tenant_id=t AND local_member.world_id=w AND local_member.timeline_id=tl
-        AND local_member.space_id=s AND local_member.principal_id=p AND local_member.revoked_at IS NOT NULL)
+    AND NOT member.revoked
     AND t=clockgrove.runtime_tenant_id() AND p=clockgrove.runtime_principal_id()
     AND clockgrove.world_is_ready(t,w)
 $$;
@@ -1687,7 +1695,8 @@ RETURNS boolean LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO pg_cat
     SELECT a.is_sender,m.privacy_ceiling
     FROM route CROSS JOIN participants a JOIN clockgrove.world_memberships m
       USING (principal_id,membership_id,persona_id)
-    CROSS JOIN LATERAL (SELECT route.members->m.principal_id AS facts) pinned
+    CROSS JOIN LATERAL (SELECT route.members->m.principal_id AS facts, to_jsonb(expected_roles) AS roles_json,
+      clockgrove.branch_membership_revoked(t,w,tl,s,m.principal_id) AS revoked) pinned
     WHERE m.tenant_id=t AND m.world_id=w AND m.timeline_id=route.live_id AND m.space_id=s
       AND m.principal_id NOT LIKE 'system:%' AND clockgrove.membership_in_force(m)
       AND NOT ('actor'=ANY(m.roles)) AND 'runtime:world-command'=ANY(m.grants)
@@ -1696,10 +1705,8 @@ RETURNS boolean LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO pg_cat
         facts->>'membership'=m.membership_id AND facts->>'persona'=m.persona_id
         AND facts->'grants' ? 'runtime:world-command' AND facts->'categories' ? 'public_scene'
         AND (NOT a.is_sender OR expected_roles IS NULL OR
-          (facts->'roles' @> to_jsonb(expected_roles) AND facts->'roles' <@ to_jsonb(expected_roles)))
-        AND NOT EXISTS (SELECT FROM clockgrove.world_memberships local_member
-          WHERE local_member.tenant_id=t AND local_member.world_id=w AND local_member.timeline_id=tl
-          AND local_member.space_id=s AND local_member.principal_id=m.principal_id AND local_member.revoked_at IS NOT NULL)))
+          (facts->'roles' @> roles_json AND facts->'roles' <@ roles_json))
+        AND NOT pinned.revoked))
     FOR SHARE OF m
   ), valid AS (
     SELECT is_sender FROM candidates
