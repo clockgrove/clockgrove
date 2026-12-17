@@ -294,7 +294,11 @@ export function createPrivateGameWorld(
           if (!result.ok) return read(result);
           ({ state, possessions } = result);
           action = { kind, objectId: input.objectId, containerId: input.containerId };
-          event = action;
+          event = {
+            kind,
+            objectId: publicId(object.objectId),
+            containerId: publicId(container.objectId),
+          };
           break;
         }
         case "pickup":
@@ -302,10 +306,20 @@ export function createPrivateGameWorld(
           action = { kind, objectId: input.objectId };
           const target = resolve(action.objectId);
           if (!target.ok) return read(target);
-          const result = decideVisitorMobility(policy, before, visitor, {
-            kind,
-            objectId: target.objectId,
-          });
+          const { objectId } = target;
+          const containerId =
+            kind === "pickup"
+              ? state.entities.find((entity) => entity.objectId === objectId)?.containment
+                  ?.containerId
+              : undefined;
+          const result = decideVisitorMobility(
+            policy,
+            before,
+            visitor,
+            containerId
+              ? { kind: "removeFromContainer", objectId, containerId }
+              : { kind, objectId },
+          );
           if (!result.ok) return read(result);
           ({ state, possessions } = result);
           event = { kind: action.kind, objectId: target.objectId };

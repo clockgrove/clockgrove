@@ -137,7 +137,9 @@ discoveries, passage memory and explanations.
 
 To put a held object in an open container, send `{ kind: "put", objectId, containerId }`.
 Use public handles from inventory, the room or a discovery. A placement scoring rule
-matches the two supplied handles exactly. Undo restores the previous inventory.
+matches the public handles of the resolved object and container, even when you used
+a name. Send `{ kind: "pickup", objectId }` to retrieve an accessible object from an
+open container. Undo restores the previous inventory.
 
 To continue after a host restart, call `world.resume(issuer, snapshot.journal)` with the
 trusted issuer and the owner's stored journal. This validates the same facts as `replay`

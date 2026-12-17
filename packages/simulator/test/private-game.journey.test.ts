@@ -157,6 +157,57 @@ it("starts over after an event win and keeps previous turns outside the new undo
   expect(game.snapshot().journal).toHaveLength(4);
 });
 
+it("scores resolved placement handles even when a name matches another handle", async () => {
+  const { issuer, definition } = await lighthouse();
+  const { policy } = definition;
+  const containerId = decodeOpaqueId("beacon.chest", "ObjectId");
+  const placement = { kind: "put", objectId: hammer, containerId } as const;
+  const axe = { ...placement, objectId: "visitor-object-9" };
+  const world = createPrivateGameWorld(
+    {
+      ...definition,
+      policy: {
+        ...policy,
+        entities: policy.entities.map((item) =>
+          item.id === "beacon.axe-01"
+            ? { ...item, name: hammer, discoverBy: "listen" as const }
+            : item,
+        ),
+      },
+      points: [
+        { id: "hammer", when: placement },
+        { id: "axe", when: axe },
+      ],
+      win: { points: ["hammer"] },
+    },
+    issuer,
+  );
+  const game = world.start(issuer);
+  game.act(pickup);
+  game.act(north);
+  game.act({ kind: "drop", objectId: hammer });
+  game.act({ kind: "move", exit: "south" });
+  game.act({ kind: "listen" });
+  expect(game.act(pickup).inventory).toEqual(["visitor-object-9"]);
+  expect(game.act(placement)).toMatchObject({ turn: 7, score: 1, outcome: "playing" });
+  const resumed = world.resume(issuer, game.snapshot().journal);
+  expect(resumed.why()).toEqual([{ id: "axe", cause: 8, event: axe }]);
+});
+
+it("retrieves a placed hammer from the open chest after resume", async () => {
+  const { issuer, world } = await lighthouse();
+  const game = world.start(issuer);
+  game.act(pickup);
+  game.act({
+    kind: "put",
+    objectId: hammer,
+    containerId: decodeOpaqueId("beacon.chest", "ObjectId"),
+  });
+  const resumed = world.resume(issuer, game.snapshot().journal);
+  expect(resumed.act(pickup)).toMatchObject({ turn: 3, inventory: [hammer] });
+  expect(resumed.undo()).toMatchObject({ turn: 2, inventory: [] });
+});
+
 it("restores a discovered light, remembers crossed exits and undoes placement in the dark", async () => {
   const { issuer, definition } = await lighthouse();
   const { policy } = definition;
