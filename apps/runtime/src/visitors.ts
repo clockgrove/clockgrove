@@ -42,3 +42,27 @@ export function installedVisitors(installed: InstalledWorldResources): Installed
   }
   throw new AuthorizationRefusedError(VISITOR_DENIED);
 }
+
+export function visitorPlaces(
+  policy: InstalledVisitorPolicy["policy"],
+  route: ReadonlyMap<string, ReadonlySet<string>>,
+) {
+  const rooms = new Map(
+    policy.spaces.filter((room) => room.denyEntry === undefined).map((room) => [room.id, room]),
+  );
+  return Array.from(route).flatMap(([spaceId, taken]) => {
+    const room = rooms.get(spaceId);
+    if (!room) return [];
+    return [
+      {
+        spaceId,
+        name: room.name,
+        exits: room.exits.map(({ name, to }) => ({
+          name,
+          taken: taken.has(name),
+          ...(route.has(to) && rooms.has(to) ? { to } : {}),
+        })),
+      },
+    ];
+  });
+}
