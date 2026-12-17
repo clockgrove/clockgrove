@@ -47,6 +47,7 @@ export * from "./spatial/index-port.js";
 export { movementIdFor, planMovement } from "./spatial/movement.js";
 export * from "./spatial/quadtree.js";
 export * from "./spatial/router.js";
+export * from "./standing-sounds.js";
 export * from "./systems/ecology/index.js";
 export * from "./systems/environment/index.js";
 export * from "./systems/utility/index.js";

@@ -1,0 +1,299 @@
+import type { CommandId, ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
+import { expect, it } from "vitest";
+import {
+  audibleStandingSounds,
+  burningSpaces,
+  decideVisitorAction,
+  decideVisitorMobility,
+  decideVisitorSense,
+  decideVisitorUse,
+  emptyVisitorSenses,
+  lookAsVisitor,
+  type MobilityState,
+  replayVisitorSense,
+  resolveAnchoredPerception,
+  resolveVisitorTarget,
+  standingSoundChanges,
+  type VisitorMap,
+  type VisitorSenseFact,
+} from "../src/index.js";
+import { mover, spatialFixture } from "./spatial.scenario.js";
+
+const zone = "zone" as SpaceId;
+const hall = "hall" as SpaceId;
+const port = "port" as SpaceId;
+const ada = "ada" as WorldPersonaId;
+const ben = "ben" as WorldPersonaId;
+const label = (id: string) => ({ id, name: id, description: id });
+const spaces = [
+  {
+    ...label(zone),
+    dark: true,
+    lights: [hall],
+    exits: [
+      { name: "east", to: hall },
+      { name: "out", to: port, lit: true },
+    ],
+  },
+  {
+    ...label(hall),
+    dark: true,
+    exits: [
+      { name: "west", to: zone },
+      { name: "up", to: port },
+    ],
+  },
+  { ...label(port), dark: true, exits: [{ name: "down", to: hall }] },
+];
+const policy = {
+  entrySpaceId: zone,
+  spaces,
+  spaceDefinitions: spaces.map(({ id }) => ({ id, version: 1, parent: null })),
+  entities: [
+    { ...label("lamp"), light: true },
+    { ...label("ruby"), name: "gem", discoverBy: "listen" },
+    { ...label("key"), discoverBy: "touch" },
+    { ...label("red"), group: "stones" },
+    { ...label("blue"), group: "stones" },
+  ],
+  mobility: {
+    bindings: [
+      {
+        policyId: "carry",
+        policyVersion: "1",
+        scopeType: "world",
+        scopeId: "fixture",
+        rules: { moveWithinSpace: "allow", pickup: "allow", drop: "allow" },
+      },
+    ],
+    acceptsGifts: [],
+    archetypes: [{ id: "fixture.object", mobility: "world" }],
+  },
+  standingSounds: [
+    {
+      id: "hum",
+      spaceId: port,
+      radius: 2,
+      silentWhenBurningIn: [zone, hall],
+      description: "Humming.",
+      stopped: "It stops.",
+      returned: "It resumes.",
+    },
+  ],
+} as const satisfies VisitorMap & { spaceDefinitions: unknown };
+
+async function visit() {
+  const input = await spatialFixture(
+    policy.entities.map(({ id }) =>
+      mover(id, [0n, 0n], { containment: { kind: "object", capacity: 1 } }),
+    ),
+  );
+  const state = input.partition.state;
+  let current: MobilityState = { state, possessions: [] };
+  const journal: VisitorSenseFact[] = [];
+  let senses = emptyVisitorSenses;
+  const visitor = () => ({
+    spaceId: zone,
+    personaId: ada,
+    roles: [],
+    presentPersonas: [ada],
+    senses,
+  });
+  function record(fact: VisitorSenseFact) {
+    journal.push(fact);
+    senses = replayVisitorSense(senses, fact);
+  }
+  function act(action: Parameters<typeof decideVisitorSense>[3]) {
+    const result = decideVisitorSense(policy, current, visitor(), action);
+    if (!result.ok) throw new Error(result.reason);
+    result.facts.forEach(record);
+    return result.found;
+  }
+  function move(kind: "pickup" | "drop", id: string) {
+    const result = decideVisitorMobility(policy, current, visitor(), {
+      kind,
+      objectId: id as ObjectId,
+    });
+    if (result.ok) current = result;
+    return result;
+  }
+  return {
+    input,
+    state,
+    visitor,
+    journal,
+    record,
+    act,
+    move,
+    look: (room = zone) => lookAsVisitor(policy, room, state, current.possessions, visitor()),
+    target: (name: string) => resolveVisitorTarget(policy, current, visitor(), name),
+    physical: () => current,
+    flames: () => new Set(burningSpaces(state, senses)),
+  };
+}
+
+it("blocks sight until a carried or dropped lamp lights this room and its named neighbour", async () => {
+  const { input, state, visitor, look, act, move } = await visit();
+  const sight = () =>
+    resolveAnchoredPerception(
+      state,
+      {
+        eventId: "drop",
+        commandId: "remove",
+        kernelEvent: {
+          tenantId: state.tenantId,
+          worldId: state.worldId,
+          timelineId: state.timelineId,
+          partitionId: state.partitionId,
+          attribution: input.attribution,
+          policyVersions: input.policies.policyVersions,
+          simulationTime: state.simulationTime,
+          schemaVersion: 1,
+          type: "containment.removed",
+          payload: { objectId: "lamp" as ObjectId, containerId: "red" as ObjectId },
+        },
+      },
+      {
+        policyVersion: "senses@1",
+        actors: [],
+        modality: "sight",
+        modalities: {},
+        policy: {
+          version: 3,
+          modalities: [{ modality: "sight", range: 10 }],
+          viewers: [],
+          subscribers: [],
+          attention: [],
+          occlusions: [],
+          access: [],
+        },
+      },
+      { spaceId: zone, observerId: "persona:ada", ceiling: "full" },
+      { ...visitor(), policy },
+    );
+  expect(look()).toEqual({
+    ok: true,
+    spaceId: zone,
+    name: "Darkness",
+    description: "It is too dark to see.",
+    exits: [],
+    entities: [],
+  });
+  expect(sight()).toBeUndefined();
+  expect(move("pickup", "lamp").ok).toBe(true);
+  act({ kind: "light", target: "lamp" });
+  expect(sight()?.modality).toBe("sight");
+  expect(look(hall)).toMatchObject({ name: "hall" });
+  expect(look(port)).toMatchObject({ name: "Darkness" });
+  act({ kind: "extinguish", target: "lamp" });
+  expect(move("drop", "lamp").ok).toBe(true);
+  expect(move("pickup", "lamp").ok).toBe(true);
+  expect(move("drop", "lamp").ok).toBe(true);
+  act({ kind: "light", target: "lamp" });
+  expect(look()).toMatchObject({
+    name: "zone",
+    entities: [label("lamp"), { id: "visitor-group-3", name: "stones" }],
+  });
+});
+
+it("remembers both directions per visitor and permits lit exits", async () => {
+  const { state, visitor, act, record } = await visit();
+  const go = (room: SpaceId, exit: string, personaId = ada) =>
+    decideVisitorAction(policy, room, { kind: "move", exit }, { ...visitor(), personaId, state });
+  expect(go(zone, "east")).toEqual({
+    ok: false,
+    code: "too-dark",
+    reason: "It is too dark to find that way.",
+  });
+  expect(go(zone, "out")).toMatchObject({ ok: true, spaceId: port });
+  act({ kind: "light", target: "lamp" });
+  const first = go(zone, "east");
+  if (!first.ok || first.transition?.kind !== "moved") throw new Error("missing crossing");
+  record({ ...first.transition, personaId: ada });
+  act({ kind: "extinguish", target: "lamp" });
+  expect(go(hall, "west")).toMatchObject({ ok: true, spaceId: zone });
+  expect(go(zone, "east")).toMatchObject({ ok: true, spaceId: hall });
+  expect(go(hall, "west", ben)).toMatchObject({ ok: false, code: "too-dark" });
+});
+
+it("keeps discoveries personal and answers individual lit requests collectively", async () => {
+  const { act, target, move, physical, visitor } = await visit();
+  expect(target("gem")).toEqual({
+    ok: false,
+    code: "unknown-target",
+    reason: "Try listening or feeling around here.",
+  });
+  expect(move("pickup", "ruby")).toMatchObject({ ok: false, code: "unknown-target" });
+  expect(act({ kind: "listen" })).toEqual([{ id: "visitor-object-1", name: "gem" }]);
+  expect(target("ruby").ok).toBe(false);
+  expect(target("gem")).toEqual({ ok: true, objectId: "ruby" });
+  expect(
+    resolveVisitorTarget(policy, physical(), { ...visitor(), personaId: ben }, "visitor-object-1")
+      .ok,
+  ).toBe(false);
+  expect(move("pickup", "ruby").ok).toBe(true);
+  expect(target("key").ok).toBe(false);
+  expect(act({ kind: "touch" })).toEqual([{ id: "visitor-object-2", name: "key" }]);
+  expect(target("red").ok).toBe(true);
+  act({ kind: "light", target: "lamp" });
+  expect(target("red")).toEqual({
+    ok: false,
+    code: "group",
+    reason: "You cannot tell the stones apart in the light.",
+  });
+  expect(move("pickup", "blue")).toMatchObject({ ok: false, code: "group" });
+  expect(
+    decideVisitorUse(policy, physical(), visitor(), {
+      toolId: "lamp" as ObjectId,
+      targetId: "red" as ObjectId,
+      use: "strike",
+    }),
+  ).toMatchObject({ ok: false, code: "group" });
+  expect(physical().possessions.map((p) => p.objectId)).toEqual(["ruby"]);
+});
+
+it("attributes every distant silence and return and replays the sensory journal exactly", async () => {
+  const { act, flames, visitor, journal } = await visit();
+  const listeners = new Map([
+    [ben, port],
+    [ada, zone],
+  ]);
+  const before = flames();
+  expect(audibleStandingSounds(policy, zone, before)).toEqual(["Humming."]);
+  act({ kind: "listen" });
+  act({ kind: "light", target: "lamp" });
+  const lit = flames();
+  expect(audibleStandingSounds(policy, zone, lit)).toEqual([]);
+  const changes = (id: string, a: Set<SpaceId>, b: Set<SpaceId>) =>
+    standingSoundChanges(policy, id as CommandId, listeners, a, b);
+  const recipients = [
+    { personaId: ada, spaceId: zone },
+    { personaId: ben, spaceId: port },
+  ];
+  expect(changes("ignite", before, lit)).toEqual(
+    recipients.map((r) => ({
+      ...r,
+      kind: "sound-stopped",
+      soundId: "hum",
+      commandId: "ignite",
+      text: "It stops.",
+    })),
+  );
+  expect(changes("walk", lit, new Set([hall]))).toEqual([]);
+  act({ kind: "extinguish", target: "lamp" });
+  expect(changes("snuff", lit, flames())).toEqual(
+    recipients.map((r) => ({
+      ...r,
+      kind: "sound-returned",
+      soundId: "hum",
+      commandId: "snuff",
+      text: "It resumes.",
+    })),
+  );
+  expect(visitor().senses).toEqual({
+    burning: [],
+    crossings: [],
+    discoveries: [{ kind: "discovered", personaId: ada, objectId: "ruby" }],
+  });
+  expect(journal.reduce(replayVisitorSense, emptyVisitorSenses)).toStrictEqual(visitor().senses);
+});
