@@ -110,6 +110,45 @@ it("checks visitor routes, entry and descriptions against unambiguous pack ident
   }
 });
 
+it("binds visitor mobility defaults and sparse restrictions to pack identities", async () => {
+  const world = {
+    policyId: "public",
+    policyVersion: "1",
+    scopeType: "world",
+    scopeId: "unit.visitors",
+    rules: { drop: "allow" },
+  };
+  const room = {
+    policyId: "private",
+    policyVersion: "3",
+    scopeType: "space",
+    scopeId: hall.id,
+    rules: { drop: "deny" },
+  };
+  const mobility = { archetypes: [], acceptsGifts: [], bindings: [world, room] };
+  expect((await validateWorldPack(await source({ ...policy, mobility }), ports)).ok).toBe(true);
+  for (const [change, field] of [
+    [{ bindings: [room] }, "bindings"],
+    [{ bindings: [{ ...world, scopeId: "wrong.world" }] }, "bindings[0].scopeId"],
+    [{ bindings: [world, room, room] }, "bindings[2].scopeId"],
+    [{ bindings: [world, { ...room, scopeId: "other.room" }] }, "bindings[1].scopeId"],
+    [{ bindings: [{ ...world, rules: { pickup: true } }] }, "bindings[0].rules.pickup"],
+    [{ acceptsGifts: ["beacon.ghost"] }, "acceptsGifts[0]"],
+    [{ archetypes: [{ id: "beacon.ghost", mobility: "world" }] }, "archetypes[0].id"],
+    [{ archetypes: [{ id: "beacon.ghost", mobility: "portable" }] }, "archetypes[0].mobility"],
+  ] as const) {
+    expect(
+      await validateWorldPack(
+        await source({ ...policy, mobility: { ...mobility, ...change } }),
+        ports,
+      ),
+    ).toMatchObject({
+      ok: false,
+      error: { code: "INVALID_POLICY", path: `manifest.policies[0].mobility.${field}` },
+    });
+  }
+});
+
 it("validates public event phrasing and describes only the permitted detail", async () => {
   const type = "containment.removed";
   const phrase = { type, text: "{actor} drops {target} in {space}. {targetDescription}" };

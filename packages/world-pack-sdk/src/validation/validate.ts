@@ -990,6 +990,21 @@ export async function validateWorldPackSource(
       if (visitorPolicySeen) fail("DUPLICATE_POLICY", policy.loc, "at most one visitor policy");
       visitorPolicySeen = true;
       const visitor = parseVisitorPolicy(decoded, policy.loc);
+      if (visitor.mobility) {
+        checkVisitorReferences(
+          visitor.mobility.archetypes,
+          archetypes,
+          `${policy.loc}.mobility.archetypes`,
+        );
+        visitor.mobility.bindings.forEach((binding, i) => {
+          if (binding.scopeType === "world" && binding.scopeId !== id)
+            fail(
+              "INVALID_POLICY",
+              `${policy.loc}.mobility.bindings[${i}].scopeId`,
+              "expected this pack's ID",
+            );
+        });
+      }
       checkVisitorReferences(visitor.spaces, spaces, `${policy.loc}.spaces`);
       checkVisitorReferences(visitor.entities, actors, `${policy.loc}.entities`);
       return;

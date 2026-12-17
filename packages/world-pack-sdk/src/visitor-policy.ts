@@ -1,4 +1,5 @@
 import { fail } from "./errors.js";
+import { parseVisitorMobility, type VisitorMobility } from "./mobility-policy.js";
 import { validatePhrase } from "./perception-description.js";
 import { deepFreeze } from "./validation/collections.js";
 import { exact, type Rec, text } from "./validation/shape.js";
@@ -19,6 +20,7 @@ export interface VisitorPolicy {
     readonly exits: readonly { readonly name: string; readonly to: string }[];
     readonly denyEntry?: string;
   })[];
+  readonly mobility?: VisitorMobility;
   readonly entities: readonly Description[];
   readonly eventPhrasing?: readonly { readonly type: string; readonly text: string }[];
 }
@@ -48,7 +50,7 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
   const policy = exact(
     value,
     ["type", "schemaVersion", "entrySpaceId", "spaces", "entities"],
-    ["eventPhrasing"],
+    ["mobility", "eventPhrasing"],
     path,
     "INVALID_POLICY",
   );
@@ -112,6 +114,9 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
     entrySpaceId,
     spaces,
     entities,
+    ...(Object.hasOwn(policy, "mobility")
+      ? { mobility: parseVisitorMobility(policy.mobility, `${path}.mobility`, spaceIds, entityIds) }
+      : {}),
     ...(eventPhrasing === undefined ? {} : { eventPhrasing }),
   });
 }

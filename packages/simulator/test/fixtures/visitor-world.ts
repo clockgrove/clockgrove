@@ -38,8 +38,26 @@ export async function buildVisitorWorldSource(): Promise<FixtureSource> {
     const entry = manifest.actors.find((item: Json) => item.path === path);
     entry.sha256 = (await write(path, resource)).sha256;
   }
+  const type = "clockgrove.containment";
+  manifest.components.push({ type, version: 1 });
+  for (const name of ["hammer", "desk", "chair", "chest", "axe-01"]) {
+    const id = `beacon.${name}`;
+    const archetype = { id: `${id}-kind`, version: 1 };
+    const state = { kind: "object", capacity: name === "chest" ? 4 : 1 };
+    const definition = {
+      ...archetype,
+      traits: [],
+      components: { [type]: { type, version: 1, state } },
+    };
+    manifest.archetypes.push({
+      id: archetype.id,
+      ...(await write(`archetypes/${name}.json`, definition)),
+    });
+    const actor = { ...read("actors/larder.json"), id, archetype };
+    manifest.actors.push({ id, ...(await write(`actors/${name}.json`, actor)) });
+  }
   manifest.id = "clockgrove.visitor-world";
   manifest.expectedSeedProjectionHash =
-    "7df82551882f2ef9fae7f51756db786690de4dd33d335bc8d9c784496cc56435";
+    "7777bf6c7150ae7bf5fac756a38f134e62622917ced8646617de5244c8d482b8";
   return source;
 }
