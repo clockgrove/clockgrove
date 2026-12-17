@@ -85,6 +85,11 @@
     "seconds": 0.5,
     "claim": "A decision that stops a walk or moving commands put the actor in the right shelter and location"
   },
+  "test/navigation.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.1,
+    "claim": "An anchor route prefers clear walking edges and detours when the only edge crosses a blocker"
+  },
   "test/pack-fixtures.test.ts": {
     "tier": 0,
     "seconds": 0.1,
