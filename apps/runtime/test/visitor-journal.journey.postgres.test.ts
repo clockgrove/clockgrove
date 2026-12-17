@@ -554,39 +554,35 @@ it("keeps inherited inventory, containment and visitor anchors local to the fork
         timelineId,
         privacyCeiling: { version: 1, allowedCategories: ["public_scene", "private_cognition"] },
       });
-      const { branchTimelineId } = await new PostgreSqlTimelineForks(client, { artifacts }).fork(
-        author,
-        decodeForkRequest({
-          version: 1,
+      const branches = new PostgreSqlBranchTimelines(client, { artifacts, decodeResource });
+      const fork = async (forkRequestId: string) => {
+        const { branchTimelineId } = await new PostgreSqlTimelineForks(client, { artifacts }).fork(
+          author,
+          decodeForkRequest({
+            version: 1,
+            tenantId,
+            worldId,
+            parentTimelineId: timelineId,
+            forkRequestId,
+          }),
+        );
+        const scope = {
           tenantId,
           worldId,
-          parentTimelineId: timelineId,
-          forkRequestId: "preview",
-        }),
-      );
-      const scope = {
-        tenantId,
-        worldId,
-        timelineId: decodeOpaqueId(branchTimelineId, "TimelineId"),
-        partitionId,
+          timelineId: decodeOpaqueId(branchTimelineId, "TimelineId"),
+          partitionId,
+        };
+        await branches.materialize(
+          constructTrustedExecutionContext({
+            ...member,
+            timelineId: scope.timelineId,
+            privacyCeiling: authorization.privacyCeiling,
+          }),
+          scope,
+        );
+        return { ...scope, spaceId };
       };
-      const branches = new PostgreSqlBranchTimelines(client, { artifacts, decodeResource });
-      await branches.materialize(
-        constructTrustedExecutionContext({
-          ...member,
-          timelineId: scope.timelineId,
-          privacyCeiling: authorization.privacyCeiling,
-        }),
-        scope,
-      );
-      const targetBranch = { ...scope, spaceId };
-      const catalog = installedChangesetCatalog(
-        await new PostgreSqlWorldOwnerReader(client).installedAuthoringResources(
-          author,
-          targetBranch,
-        ),
-        { commands: [], commandEffects: [] },
-      );
+      // A rejected changeset blocks subsequent authoring on its branch.
       for (const operation of [
         {
           opId: "relocate",
@@ -603,6 +599,14 @@ it("keeps inherited inventory, containment and visitor anchors local to the fork
           id: { id: `${objectId}/clockgrove.containment@1` },
         },
       ]) {
+        const targetBranch = await fork(operation.opId);
+        const catalog = installedChangesetCatalog(
+          await new PostgreSqlWorldOwnerReader(client).installedAuthoringResources(
+            author,
+            targetBranch,
+          ),
+          { commands: [], commandEffects: [] },
+        );
         const result = await applyBranchChangeset(
           client,
           branches,
@@ -635,7 +639,7 @@ it("keeps inherited inventory, containment and visitor anchors local to the fork
           ],
         });
       }
-      return scope.timelineId;
+      return (await fork("preview")).timelineId;
     });
     const preview = (key: string, input: object, revision: bigint, ordinary?: string) =>
       submit(key, input, revision, identity, ordinary, branch);
