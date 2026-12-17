@@ -169,7 +169,7 @@ it("sends positioned steps, declared effects, arrivals and weather once per comm
             modality: "sight",
             detailLevel: "full",
             reasonCode: "space-contents",
-            description: "weather.changed. You see a burst of particles.",
+            description: "movement.completed: Someone. You see movement.",
           }),
         );
       const start = await eventId("cue-walk", "movement.started");

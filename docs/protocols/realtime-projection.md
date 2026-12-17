@@ -226,10 +226,11 @@ Client-facing rules are in [connecting](scene-protocol.md#connecting). Server si
   upgrade. `SCENE_SOCKET_BOUNDS` (`scene-delivery.ts`) caps a SpaceDO at 256 resident sockets and a
   principal at 4; beyond either is `503 scene_connections_full` with the mailbox's `retry-after`.
 
-Accepted sockets use `acceptWebSocket`, the hibernation API. The attachment
+The `acceptWebSocket` hibernation attachment
 (`SceneConnectionAttachment`) holds `principalId`, `audience`, `acknowledgedRevision` (`null`
 before the first ack) and `connectionVersion`, and optionally `acknowledgedAudienceHash`,
-`perceptionCursor`, `stalledSince`, the caller's `callerKind` and `authentication`, and `talkRefused`. `audience` is the
+[`perceptionCursor`](perception-feed.md), `stalledSince`, `callerKind`, `authentication` and
+`talkRefused`. `audience` is the
 scope with `privacyClass: "public_scene"` and the requested `interest`. It holds no credential,
 provider identity, join assertion or execution context, and is not world state.
 
@@ -245,23 +246,6 @@ details. Revisions are bigints in memory and decimal strings on the wire.
 The acknowledged cursor and outstanding-frame debt determine whether `resume` yields history or
 a snapshot. The client commits reducer output before notifying subscribers. Retiring a socket cancels its timers and detaches its callbacks; its successor waits
 for the close.
-
-### Persona feed
-
-After resume the server scans from the current head or the supplied `lastPerceptionCursor`.
-It resolves observations against the public journal at the connection's authorized cut, using
-the persona's visitor transitions or the caretaker's viewed space. A projection can be shared
-across equal audiences. Each socket's feed position and persona stay separate. A changed
-audience starts again at the current head. A `describe_space` read rechecks membership and
-returns the anchor's public description without advancing either stream.
-
-The socket attachment retains the last scanned position through hibernation. On a new connection,
-the SDK supplies its last accepted perception cursor. The server checks its scope and reads
-at most the latest 128 source events, sending `perception_gap` when the requested history
-is truncated. This bound allows twice the projection patch window while keeping replay finite.
-A `perception_ack` clears delivered records through that cursor. At most one recovery window
-of 128 unacknowledged records can be outstanding before backpressure forces a reconnect.
-Transient cues apply only to live delivery and retain their expiration.
 
 ## Bounded native delivery and recovery
 

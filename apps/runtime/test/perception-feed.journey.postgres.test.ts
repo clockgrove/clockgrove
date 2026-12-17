@@ -148,7 +148,7 @@ it("shows a keeper's drop, carries only its sound through the exit and resumes i
         protocolVersion: 1,
         type: "perception",
         resolverVersion: "clockgrove-audience-resolver@3",
-        simulationTime: 0n,
+        simulationTime: 100000n,
         cursor: expect.any(String),
       };
       const drop = "Keeper drops Hammer. A claw hammer with a worn ash handle.";

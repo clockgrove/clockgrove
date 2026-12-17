@@ -324,7 +324,7 @@ their current room and caretakers their authorized view. These controls have no 
 The sixth argument to `SceneProjectionClient` receives decoded controls synchronously. Normal
 return acknowledges a perception. If the callback throws, even a `SceneCompatibilityError`,
 reconnect resumes after the previous acknowledgement. `describeSpace()` reports whether it sent the request.
-Native delivery uses the [scene connection](realtime-projection.md#persona-feed). Loopback lacks personas.
+Native delivery uses the [persona feed](perception-feed.md). Loopback lacks personas.
 
 ### Recovery and disconnect
 
