@@ -94,52 +94,41 @@ equal outcomes.
 
 ## Portals (graph 3)
 
-The portal graph is separate from containment, regions and anchor edges. A portal is an object with
-the `clockgrove.portal` component
-([component catalog](../../domain/docs/component-catalog.md#portal-component-rw-0104)). It joins two
-places of one partition, each an anchor or a region, and is `open` or `closed`.
+An object with the [`clockgrove.portal` component](../../domain/docs/component-catalog.md#portal-component-rw-0104)
+links two places within one partition, each an anchor or region. Its graph is independent of containment,
+regions and anchor edges.
 
-**Routing.**
+**Routing.** Each endpoint represents its anchor or all graph anchors inside its region.
+`portalEdges` links distinct positions through active, open portals only. Costs use floored
+straight-line distance to keep A* admissible. Ties favor the lowest next anchor id, then
+anchor edges over portals, then the lowest portal id. Closed portals force deterministic
+rerouting or `unreachable` (`precondition-failed` at `payload.destination`, `movement.route@1`).
+Routines exclude unreachable targets.
 
-- An anchor endpoint stands for itself; a region endpoint stands for every anchor of the graph
-  inside it.
-- `portalEdges` lists the links of open portals of active objects. Each costs the floor of the
-  straight-line distance, so the A* heuristic stays admissible. Closed portals, retired or dead
-  portal objects and two anchors at one point give no link.
-- Equal-cost ties: smallest next anchor id, then anchor edge before portal, then smallest portal id.
-- A closed portal gives a deterministic reroute, or `unreachable` (`precondition-failed` at
-  `payload.destination`, `movement.route@1`). Routine decisions exclude the target as `unreachable`.
+**Sides.** `portalSides` partitions the graph into anchor-edge components. Any portal
+(open or closed) connecting two components guards both. Points attach in priority order.
 
-**Sides.** `portalSides` splits a graph into anchor-edge components. A side is guarded when a
-portal, open or closed, joins it to another side. A point attaches to an anchor in this order:
+1. Exact anchor match.
+2. Mover's last reached anchor (far endpoint after crossing).
+3. Nearest anchor within a portal-endpoint region containing the point.
+4. Nearest anchor outside portal regions (ties by id), unless the point's place has an anchor
+   on another side, which takes precedence. Find the place by climbing `parent` links from
+   the frame's deepest containing region until one holds an anchor outside portal regions.
 
-1. The anchor at its coordinates.
-2. For a mover, the last anchor its movement reached (the far anchor of a crossed portal).
-3. Inside portal-endpoint regions, the nearest of their anchors.
-4. The nearest anchor outside those regions (ties by id). If the anchor of the point's place lies
-   on another side, that anchor wins. The place is the deepest region of the frame that contains
-   the point and holds an anchor outside portal regions, climbing `parent` links while a region
-   holds none.
+Replans and interruptions retain the last reached anchor's side. Before reaching any anchor,
+use the first planned anchor (destination for direct pose walks). For paths on another graph
+in the same frame, retain the starting point's side. Only portal crossings change sides,
+even on incidental exact matches or nearer anchors across guarded boundaries.
 
-During a walk, replans and interruptions retain the side of the last reached anchor or,
-before reaching one, the first planned anchor (the destination for direct pose walks).
-If the anchor path belongs to another graph in the same frame, this graph retains the side
-of the walk’s starting point. An incidental exact match or a nearer anchor across a guarded
-boundary cannot change that side. Crossing a portal can.
+Between different sides with either guarded, walk to the starting anchor, traverse the graph
+to the destination anchor, then walk to the destination pose. Missing routes fail as unreachable.
+Otherwise walk directly. Regions alone never obstruct walks, so keep portal regions off direct paths.
 
-When start and destination attach to different sides and either side is guarded, the move goes
-straight to the start's anchor, over the graph to the destination's anchor, and straight on to a
-pose destination. Otherwise it is refused as unreachable. Moves within one side, or between
-unguarded sides, travel straight: regions are not obstacles, so packs keep portal regions off such
-lines.
-
-**Crossing.** A route through a portal records `portalSteps` (`{portalId, from, to, waypoint}`, in
-order) on its movement record. The mover emits `movement.portal-crossed {objectId, movementId,
-portalId}` at the first millisecond its interpolated position leaves the near anchor
-(`legDeparture`). An interrupt, replan or death during the hop therefore records the crossing
-exactly when the mover has passed. At an equal time the portal crossing precedes the hop's region
-crossings. The reducer accepts a crossing only as the next one the route implies, and only while the
-portal is open.
+**Crossing.** Movement records store ordered `portalSteps` (`{portalId, from, to, waypoint}`).
+Emit `movement.portal-crossed {objectId, movementId, portalId}` at `legDeparture`, the first
+millisecond the interpolated position leaves the near anchor, before simultaneous region
+crossings. Interruptions, replans and deaths preserve crossings through that instant.
+The reducer accepts only the next planned crossing through an open portal.
 
 **Commands** (version 1, owner `clockgrove.portal`, `expectedRevision: required`; payloads in
 `packages/domain/src/commands/portal-commands.ts`):
@@ -298,16 +287,14 @@ dynamic edge costs; index persistence; and cross-frame region transforms.
 
 ## Visitor anchors
 
-A visitor has one semantic space ID per persona and timeline. The caller supplies the validated
-pack policy and scopes the anchor, state and ordered history to the authorized visit. Serialize
-writes against the latest anchor. These decisions create no physical object, movement or schedule.
+Each persona and timeline has one visitor space ID. Supply validated pack policy, scope the
+anchor, state and ordered history to the authorized visit, and serialize writes against the
+latest anchor. Visits create no physical object, movement or schedule.
 
-- `decideVisitorAction` joins at the entry space from a null anchor. Joining again resumes in
-  place without a new transition. A move matches the exact local exit name and checks the
-  destination's entry policy. Refusals leave the anchor unchanged.
-- `lookAsVisitor` lists exits with destination IDs and names, then public descriptions of active
-  local entities in pack order. A restricted space reveals no contents. If policy changes to
-  restrict the current space, a visitor can still leave through an allowed exit.
-- `replayVisitorTransition` starts at null and folds one recorded join or move per call. Reject
-  a duplicate join or a move whose origin differs from the current anchor. Replay uses recorded
-  destinations even when routes have changed. No catch-up work is needed.
+- `decideVisitorAction` joins from null at entry. Rejoining resumes without a transition.
+  Moves require an exact local exit name and destination entry permission. Refusals preserve the anchor.
+- `lookAsVisitor` lists exits with destination IDs and names, then active local entities'
+  public descriptions in pack order. Restricted spaces hide contents but still allow permitted exits.
+- `replayVisitorTransition` folds recorded joins and moves individually from null. Reject
+  duplicate joins and mismatched origins. Use recorded destinations despite route changes.
+  No catch-up is required.
