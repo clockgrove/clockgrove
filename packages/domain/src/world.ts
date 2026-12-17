@@ -12,6 +12,7 @@ import type {
   WorldId,
 } from "@clockgrove/contracts";
 import { decodeAttributionEnvelope } from "@clockgrove/contracts";
+import { z } from "zod";
 import { DomainValidationError } from "./actor-process.js";
 import {
   type BoundaryExchange,
@@ -219,6 +220,18 @@ export interface RoutineAction {
   readonly targetObjectId?: ObjectId;
 }
 
+export const useConditionSchema = z
+  .strictObject({
+    mark: z.literal([1, 2, 3]).optional(),
+    broken: z.literal(true).optional(),
+    opened: z.literal(true).optional(),
+    consumed: z.literal(true).optional(),
+  })
+  .refine((condition) => Object.values(condition).some((value) => value !== undefined))
+  .readonly();
+
+export type UseCondition = z.infer<typeof useConditionSchema>;
+
 export interface WorldEntity {
   readonly authoredComponentIds?: AuthoredComponentIds;
   readonly objectId: ObjectId;
@@ -234,6 +247,7 @@ export interface WorldEntity {
   readonly needs?: WorldNeeds;
   readonly personality?: PersonalityState;
   readonly physics?: PhysicsState;
+  readonly useCondition?: UseCondition;
   /** This object is a shelter; `coverRadius` (fixed point) extends it from its own coordinates to everything within that distance. */
   readonly shelter?: Readonly<{ rainProtection: number; coverRadius?: bigint }>;
   /** Protection this object carries itself (a coat); it never makes the object a shelter. */
@@ -807,6 +821,8 @@ export function validateWorldState(state: WorldState): void {
     }
     if (entity.personality !== undefined)
       validateOwnedPart(entity.personality, personalitySchema.parse);
+    if (entity.useCondition !== undefined)
+      validateOwnedPart(entity.useCondition, useConditionSchema.parse);
     if (entity.physics !== undefined) validateOwnedPart(entity.physics, physicsSchema.parse);
     if (entity.scriptedConversationLines !== undefined)
       conversationModeSchema.parse({
