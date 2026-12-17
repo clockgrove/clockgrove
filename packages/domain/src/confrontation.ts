@@ -297,7 +297,12 @@ export function reduceConfrontation(
           ? place(state, p.residentTo)
           : undefined;
     if (!destination) return entity;
-    const { movement: _movement, locationId: _location, ...rest } = entity;
+    const {
+      movement: _movement,
+      settledDwells: _settledDwells,
+      locationId: _location,
+      ...rest
+    } = entity;
     return { ...rest, pose: destination.pose, spaceId: destination.spaceId };
   };
   const moved = state.entities.map(move);

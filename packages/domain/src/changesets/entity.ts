@@ -202,6 +202,9 @@ function retypeEntity(previous: WorldEntity, next: WorldEntity): WorldEntity {
     ...(previous.lifecycle ? { lifecycle: previous.lifecycle } : {}),
     ...(previous.selectedAction ? { selectedAction: previous.selectedAction } : {}),
     ...(previous.movement ? { movement: previous.movement } : {}),
+    ...(next.physics?.movable && previous.settledDwells
+      ? { settledDwells: previous.settledDwells }
+      : {}),
     ...(next.containment && previous.containment?.containerId
       ? { containment: { ...next.containment, containerId: previous.containment.containerId } }
       : {}),
