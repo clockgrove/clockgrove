@@ -23,12 +23,13 @@ interface VisitorScope extends WorldPartitionScope {
 type Route = WorldPartitionScope & { readonly spaceId: SpaceId };
 type Cut = { parent: string; sequence: string };
 
-async function parentCut(client: PostgreSqlClient, scope: Route) {
+async function parentCut(client: PostgreSqlClient, scope: Route, required = true) {
   const { rows } = await client.query(
     `SELECT parent_timeline_id AS parent, head_sequence::text AS sequence
        FROM clockgrove.public_graph_fork_cut($1,$2,$3) WHERE partition_id=$4`,
     [scope.tenantId, scope.worldId, scope.timelineId, scope.partitionId],
   );
+  if (!required && rows.length === 0) return undefined;
   const cut = rows[0] as Cut | undefined;
   if (!cut?.parent || !cut.sequence || rows.length !== 1)
     throw new Error("missing visitor fork cut");
@@ -55,6 +56,11 @@ function visitorValues(scope: VisitorScope) {
   ];
 }
 
+function historyValues(scope: VisitorScope, cut?: Cut) {
+  const values = visitorValues(scope);
+  return [...values.slice(0, 5), cut?.parent ?? null, cut?.sequence ?? null, ...values.slice(5)];
+}
+
 async function authorize(client: PostgreSqlClient, scope: VisitorScope, roles?: readonly string[]) {
   const values = visitorValues(scope);
   const result = await client.query(
@@ -68,7 +74,7 @@ async function authorize(client: PostgreSqlClient, scope: VisitorScope, roles?: 
       ? await parentCut(client, scope)
       : undefined;
   return {
-    values: [...values.slice(0, 5), cut?.parent ?? null, cut?.sequence ?? null, ...values.slice(5)],
+    values: historyValues(scope, cut),
     cut,
   };
 }
@@ -240,9 +246,10 @@ export function sceneVisitorAnchor(
   through: bigint,
 ) {
   return withClientTransaction(client, { authorization }, async () => {
+    const cut = await parentCut(client, scope, false);
     const { rows } = await client.query(
-      `${history} AND partition_sequence<=$8 ORDER BY partition_sequence DESC LIMIT 1`,
-      [...visitorValues(scope), through.toString()],
+      `${history} AND partition_sequence<=$10 ORDER BY partition_sequence DESC LIMIT 1`,
+      [...historyValues(scope, cut), through.toString()],
     );
     return rows.length === 0 ? null : decodeVisitorTransition(rows[0]).spaceId;
   });
@@ -255,7 +262,7 @@ export function scenePossessions(
   scope: WorldPartitionScope & { readonly spaceId: SpaceId },
   through: bigint,
 ) {
-  return withClientTransaction(client, { authorization }, () =>
-    possessionsAt(client, scope, through),
+  return withClientTransaction(client, { authorization }, async () =>
+    readPossessions(client, scope, await parentCut(client, scope, false), through),
   );
 }

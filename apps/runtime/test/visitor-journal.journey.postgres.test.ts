@@ -24,6 +24,7 @@ import {
   PostgreSqlWorldProvisioningStore,
   replayVisitorAnchor,
   scenePossessions,
+  sceneVisitorAnchor,
 } from "@clockgrove/persistence";
 import { createSimulatorPackPorts } from "@clockgrove/simulator";
 import { decodeResource, parseVisitorPolicy, validateWorldPack } from "@clockgrove/world-pack-sdk";
@@ -696,6 +697,13 @@ it("keeps inherited inventory, containment and visitor anchors local to the fork
     ).toMatchObject({ inventory: [objectId] });
     const drop = await preview("preview-drop", { kind: "drop", objectId }, 3n);
     const end = drop.events[0]!.partitionSequence;
+    await withClient(fixture.environment, async (client) => {
+      const scope = { ...target, ...route, ...identity, timelineId: branch };
+      expect(await sceneVisitorAnchor(client, authorization, scope, end)).toBe("beacon.hall");
+      expect(await scenePossessions(client, authorization, scope, cut)).toMatchObject([
+        { objectId, holder: { kind: "persona", personaId: identity.personaId } },
+      ]);
+    });
     expect(await inventory(branch, cut)).toEqual([objectId]);
     expect(await inventory(branch, end)).toEqual([]);
     expect(await inventory(timelineId, dropped.events[0]!.partitionSequence)).toEqual([]);
