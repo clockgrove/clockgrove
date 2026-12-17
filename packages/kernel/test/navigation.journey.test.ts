@@ -242,4 +242,26 @@ it("keeps detours and replans on the near side of a closed gate", async () => {
   expect(replan(replacement.result.state, toAnchor("garden-edge"), corner + 1n)).toMatchObject(
     refused,
   );
+
+  const otherGraph = parseAnchorGraph({
+    ...graph,
+    graphId: "neighbor",
+    anchors: [{ anchorId: "beside-garden", coordinates: [1498n, -501n] }],
+    edges: [],
+  });
+  const shared = createWorldState({ ...state, anchorGraphs: [...state.anchorGraphs!, otherGraph] });
+  const otherWalk = executeWorldKernel(
+    movementInput(
+      { ...base, partition: { ...base.partition, state: shared } },
+      "movement.start",
+      startPayload("mover", toAnchor("beside-garden"), { observeUntil: now }),
+      "walk-neighbor",
+    ),
+    { mode: "test" },
+  );
+  if (!otherWalk.ok) throw new Error(JSON.stringify(otherWalk.error));
+  expect(replan(otherWalk.result.state, toAnchor("garden-edge"), now)).toMatchObject(refused);
+  expect(replan(otherWalk.result.state, toAnchor("garden-edge"), now + 700n)).toMatchObject(
+    refused,
+  );
 });

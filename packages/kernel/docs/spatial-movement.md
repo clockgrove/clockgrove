@@ -123,8 +123,9 @@ portal, open or closed, joins it to another side. A point attaches to an anchor 
 
 During a walk, replans and interruptions retain the side of the last reached anchor or,
 before reaching one, the first planned anchor (the destination for direct pose walks).
-An incidental exact match or a nearer anchor
-across a guarded boundary cannot change that side. Crossing a portal can.
+If the anchor path belongs to another graph in the same frame, this graph retains the side
+of the walk’s starting point. An incidental exact match or a nearer anchor across a guarded
+boundary cannot change that side. Crossing a portal can.
 
 When start and destination attach to different sides and either side is guarded, the move goes
 straight to the start's anchor, over the graph to the destination's anchor, and straight on to a

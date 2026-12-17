@@ -110,10 +110,13 @@ function walkingOrigin(
   const reached = lastAnchorReached(graph, movement, time);
   // A separated route visits its near anchor before crossing. A direct pose walk stays
   // on the goal's side, even when a replacement starts closer to a different side.
-  const recorded =
-    graph.anchors.find((anchor) => anchor.anchorId === (reached ?? movement.anchorPath[0])) ??
-    sides.attach(movement.segment.waypoints.at(-1)!);
   const attached = sides.attach(from, reached);
+  const recorded =
+    movement.anchorPath.length === 0
+      ? sides.attach(movement.segment.waypoints.at(-1)!)
+      : (graph.anchors.find((anchor) => anchor.anchorId === (reached ?? movement.anchorPath[0])) ??
+        // A path in another graph gives no evidence of a crossing in this one.
+        sides.attach(movement.segment.waypoints[0]!));
   return separated(sides, recorded, attached) ? recorded : attached;
 }
 
