@@ -198,6 +198,7 @@ function retypeEntity(previous: WorldEntity, next: WorldEntity): WorldEntity {
     ...(next.resource
       ? { resource: { ...next.resource, quantity: previous.resource?.quantity ?? 0 } }
       : {}),
+    ...(previous.useCondition ? { useCondition: previous.useCondition } : {}),
     ...(previous.needs ? { needs: previous.needs } : {}),
     ...(previous.lifecycle ? { lifecycle: previous.lifecycle } : {}),
     ...(previous.selectedAction ? { selectedAction: previous.selectedAction } : {}),

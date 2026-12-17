@@ -55,6 +55,24 @@ The anchor is read through the sequence covered by the loaded partition state.
 A missing or inaccessible location (409) returns `ok: false`, `code` and `reason`.
 An authorization refusal (403) returns `error` and `reason`.
 
+## Visitor map
+
+Send `POST /v1/runtime/visitors/map` with the same credential, grants and observation
+request as look. In `@clockgrove/client`, call `WorldClient.readVisitorMap(credential, scope, signal)`
+to receive a `VisitorMapView`. A successful response echoes `version: 1`, `tenantId`,
+`worldId`, `timelineId` and the partition's `spaceId` alongside `places`.
+
+Each place has its own `spaceId`, pack `name` and `exits` in pack order. Entering a place
+reveals its public exits. Each exit carries its `name` and a boolean `taken` that becomes
+true only after a successful crossing from this place. An exit includes `to` only when
+its destination is on the map. A return exit can therefore link to a known place
+even before the visitor takes it.
+
+The map lists accessible places once in first-entry order through the loaded journal
+sequence, using the matching installed visitor policy. It starts empty before join.
+The authenticated principal, membership and persona determine whose visits count.
+An authorization refusal returns 403 as for look.
+
 ## Live object mobility
 
 Trusted composition supplies the matching installed space definitions alongside
@@ -98,3 +116,17 @@ Read the parent partition only through the manifest's head sequence, then the pr
 Use this sequence for anchor replay, inventory and possession checks on ordinary containment
 edits. Physical containment starts from the fork snapshot. Preview commands append only to
 the branch. A later live pickup, drop or move cannot change this history.
+
+## Visitor use and physical condition
+
+An entity's optional `useCondition` records its strongest mark (1 light, 2 moderate,
+3 deep) and any `opened`, `broken` or `consumed` flags set to true. It survives
+retyping independently of authored physics. Opening and consuming record outcomes
+without granting mobility rights. Broken or consumed objects cannot participate
+in further uses.
+
+Strike and pry use gameplay grades. Light implements below 250 g score 1,
+ordinary tools below 750 g score 2 and heavier tools score 3. Add tool hardness
+and subtract target hardness (glass 0, steel 2, wood and other materials 1).
+Subtract one for the slower force of prying. Clamp the result to 1–3. A grade
+of 3 breaks a breakable target. Replay applies the recorded condition directly.

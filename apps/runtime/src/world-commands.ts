@@ -103,6 +103,7 @@ import {
   PostgreSqlRuleFiringStore,
   PostgreSqlWorldCommandJournal,
   PostgreSqlWorldOwnerReader,
+  replayVisitorRoute,
   withAtomicWorldCommands,
   withClientTransaction,
   worldMode,
@@ -126,7 +127,7 @@ import {
   RuntimeRouteNotFoundError,
   type RuntimeScope,
 } from "./types.js";
-import { installedVisitors, VISITOR_DENIED, visitorPolicyOf } from "./visitors.js";
+import { installedVisitors, VISITOR_DENIED, visitorPlaces, visitorPolicyOf } from "./visitors.js";
 
 export interface WorldCommandInput {
   /** Set only by the paired preview runner, never accepted by the public command decoder. */
@@ -382,26 +383,48 @@ export class PostgreSqlCommandOwner {
     private readonly notifier?: JournalPostCommitNotifier,
     readonly reader = new PostgreSqlWorldOwnerReader(client),
   ) {}
-  async look(
-    scope: RuntimeScope,
-    context: TrustedExecutionContext,
-  ): Promise<ReturnType<typeof lookAsVisitor> & { readonly inventory?: readonly string[] }> {
+  private async visitorRead(scope: RuntimeScope, context: TrustedExecutionContext) {
     assertWorldCommandContext(context, scope);
     const { worldMembershipId, personaId } = context;
     if (!worldMembershipId || !personaId) throw new AuthorizationRefusedError(VISITOR_DENIED);
     const authorization = worldAuthorization(context);
     const state = await this.reader.hydrate(authorization, scope);
-    const { anchor, possessions } = await currentVisitorView(
-      this.client,
-      authorization,
-      { ...scope, partitionId: state.partitionId, worldMembershipId, personaId },
-      state.coveredHeadSequence,
-    );
     const installed = installedVisitors(
       await this.reader.installedResources(authorization, scope, "policies"),
     );
     if (installed.contentHash !== state.packContentHash)
       throw new AuthorizationRefusedError(VISITOR_DENIED);
+    return {
+      authorization,
+      state,
+      installed,
+      visitor: { ...scope, partitionId: state.partitionId, worldMembershipId, personaId },
+    };
+  }
+
+  async visitorMap(scope: RuntimeScope, context: TrustedExecutionContext) {
+    const { authorization, state, installed, visitor } = await this.visitorRead(scope, context);
+    const route = await replayVisitorRoute(
+      this.client,
+      authorization,
+      visitor,
+      state.coveredHeadSequence,
+    );
+    return { version: 1, ...scope, places: visitorPlaces(installed.policy, route) };
+  }
+
+  async look(
+    scope: RuntimeScope,
+    context: TrustedExecutionContext,
+  ): Promise<ReturnType<typeof lookAsVisitor> & { readonly inventory?: readonly string[] }> {
+    const { authorization, state, installed, visitor } = await this.visitorRead(scope, context);
+    const { personaId } = visitor;
+    const { anchor, possessions } = await currentVisitorView(
+      this.client,
+      authorization,
+      visitor,
+      state.coveredHeadSequence,
+    );
     const view = lookAsVisitor(installed.policy, anchor, state.document.state, possessions);
     return view.ok && installed.policy.mobility
       ? { ...view, inventory: visitorInventory(possessions, personaId) }

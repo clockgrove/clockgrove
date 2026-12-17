@@ -38,4 +38,5 @@ export {
   record,
   string,
 } from "./validation.js";
+export * from "./visitor-map.js";
 export * from "./world-modes.js";
