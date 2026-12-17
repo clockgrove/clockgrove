@@ -152,17 +152,17 @@ it("sends positioned steps, declared effects, arrivals and weather once per comm
         objectId: "fixture.keeper",
         pose: { frameId: "frame-grove", frameVersion: 1, coordinates: [x, "8000"] },
       });
+      expect(cues, JSON.stringify(cues)).toHaveLength(8);
       const delivered = cues.map(({ expiresAt, ...cue }) => {
         const expiry = Date.parse(expiresAt);
-        expect(expiry).toBeGreaterThanOrEqual(
+        expect(expiry, JSON.stringify(cue)).toBeGreaterThanOrEqual(
           (cue.reference === "weather.changed" ? after : before) + 2000,
         );
-        expect(expiry).toBeLessThanOrEqual(
+        expect(expiry, JSON.stringify(cue)).toBeLessThanOrEqual(
           (cue.reference === "weather.changed" ? received : after) + 2000,
         );
         return cue;
       });
-      expect(delivered, JSON.stringify(delivered)).toHaveLength(8);
       expect(delivered).toEqual(
         expect.arrayContaining([
           ...["footstep", "splash"].map((kind) => ({
