@@ -1,8 +1,7 @@
 # Scene protocol specification
 
 - Server design: [realtime projection](realtime-projection.md).
-- TypeScript client: [`@clockgrove/client`](../../packages/client/README.md), with the contracts'
-  client entry (`packages/contracts/src/client.ts`) built in.
+- TypeScript client: [`@clockgrove/client`](../../packages/client/README.md), includes `packages/contracts/src/client.ts`.
 - Recorded frames: [`scene-messages.json`](../../packages/client/test/fixtures/scene-messages.json).
 - [Resident histories](resident-history.md). Pinned sources prevail.
 
@@ -13,14 +12,13 @@ A **scene** projects one timeline’s space through a snapshot and ordered patch
 ## Value conventions
 
 - **ID:** non-empty string, no outer whitespace. Opaque: compare, never parse.
-- **Revision:** string, canonical unsigned decimal (`"0"`, `"25"`), unbounded. Examples exceed
-  2^53: use a 64-bit unsigned or big integer, never a double.
-- **Simulation time:** revision form; simulated milliseconds since the timeline began, at the
-  world clock's speed.
+- **Revision:** unbounded canonical unsigned decimal string (`"0"`, `"25"`). Examples exceed
+  2^53. Use uint64 or bigint, never double.
+- **Simulation time:** simulated milliseconds since timeline start, in revision form at world clock speed.
 - **Signed decimal:** string, canonical decimal, optional `-`. Coordinates, origins, gravity,
   transforms.
-- **Timestamp:** RFC 3339 UTC with `Z` and an optional 1 to 9 digit fraction
-  (`2026-12-02T09:20:45.918Z`), on a real date.
+- **Timestamp:** valid RFC 3339 UTC date-time ending in `Z`, optionally with 1–9 fractional digits
+  (`2026-12-02T09:20:45.918Z`).
 - **Integer:** JSON integer within ±(2^53 − 1). **Basis points:** integer 0 to 10000 (100 %).
 - **Colour:** `#rrggbb`, lowercase. **SHA-256:** 64 lowercase hex characters.
 
@@ -46,7 +44,7 @@ See [Reconnect and recovery](#reconnect-and-recovery).
 
 ## Connecting
 
-Every client first exchanges its token for a ticket. Browsers cannot set WebSocket headers.
+Exchange your token for each connection’s ticket. Browsers cannot set WebSocket headers.
 
 ```
 POST /v1/connection-tickets
@@ -57,10 +55,10 @@ Authorization: Bearer <token>
 
 Exact keys above. Requires scoped `runtime:world-observe`. Response 200,
 `{ "ticket", "expiresAt": <epoch ms>, "expiresInMs", "authenticationExpiresInMs" }`,
-`cache-control: no-store`. Exchange per connection. Tickets are scope-bound, unstored and
-valid for 30 s or until token expiry, whichever comes first. Subtract monotonic elapsed
+`cache-control: no-store`. Unstored, scope-bound tickets expire after 30 s or at token expiry,
+whichever comes first. Subtract monotonic elapsed
 time since exchange initiation from `expiresInMs`, never compare `expiresAt` with device time.
-After `authenticationExpiresInMs` the token expires and the server sends
+At token expiry (`authenticationExpiresInMs`), the server sends
 `disconnect/authentication_expired`. See [Refusals and errors](#refusals-and-errors).
 
 The SDK calls its credential provider (`() => Promise<string>`) each exchange, including
@@ -642,9 +640,8 @@ Socket refusals are the [server controls](#server-controls) and
 
 ## Arrival milestones
 
-A client reports arrival as a typed boot state `{requestId, progress, state, ...}`, the same
-steps for every client. `progress` is `{completed, total, resumeToken}`, `total` 6,
-`completed` as listed:
+All clients report `{requestId, progress, state, ...}` with
+`progress` set to `{completed, total: 6, resumeToken}`. Milestones by `completed` value
 
 - 0 `route_resolving` (`route`); 1 `identity_resolved`, 2 `membership_authorized`,
   3 `joining_space` (`scope`).
@@ -655,7 +652,7 @@ steps for every client. `progress` is `{completed, total, resumeToken}`, `total`
 `text_ready` means the scene is usable as text: `assets_unavailable`, `renderer_unavailable` or
 `presentation_refused`. `refusal` names the refused field and why
 (`surfaces.decals.medium: SURFACE_DECAL_BUDGET_EXCEEDED: holds 2 of 3 marks`). After arrival, only
-the renderer moves a client between `scene_ready` and `text_ready`.
+the renderer switches between `scene_ready` and `text_ready`.
 
 ## Example
 
