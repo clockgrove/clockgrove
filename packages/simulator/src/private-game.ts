@@ -31,8 +31,8 @@ type SenseAction = Parameters<typeof decideVisitorSense>[3];
 
 export type GameAction =
   | SenseAction
-  | { readonly kind: "put"; readonly objectId: ObjectId; readonly containerId: ObjectId }
   | { readonly kind: "move"; readonly exit: string }
+  | { readonly kind: "put"; readonly objectId: ObjectId; readonly containerId: ObjectId }
   | { readonly kind: "pickup" | "drop"; readonly objectId: ObjectId }
   | {
       readonly kind: "use";
@@ -44,11 +44,10 @@ export type GameAction =
 type HearingFact = Pick<SoundHearing, "kind" | "soundId">;
 
 export type GameFact =
-  | SenseAction
-  | { readonly kind: "put"; readonly objectId: string; readonly containerId: string }
   | HearingFact
   | { readonly kind: "sensed"; readonly sense: SenseAction["kind"] }
   | { readonly kind: "moved"; readonly spaceId: string }
+  | { readonly kind: "put"; readonly objectId: string; readonly containerId: string }
   | { readonly kind: "pickup" | "drop"; readonly objectId: string }
   | { readonly kind: "use"; readonly use: ObjectUse; readonly targetId: string };
 
@@ -96,7 +95,6 @@ interface SoundExplanation {
 
 interface Turn extends MobilityState {
   readonly senses: VisitorSenses;
-  readonly found: readonly { readonly id: ObjectId; readonly name: string }[];
   readonly changes: readonly SoundExplanation[];
   readonly spaceId: SpaceId;
   readonly earned: readonly {
@@ -111,15 +109,15 @@ interface Turn extends MobilityState {
 type Refusal = { readonly code: string; readonly reason: string };
 
 export interface GameAnswer extends Guest {
-  readonly found: Turn["found"];
-  readonly sounds: readonly string[];
   readonly turn: number;
   readonly score: number;
   readonly outcome: Turn["outcome"];
   readonly look: ReturnType<typeof lookAsVisitor>;
   readonly inventory: readonly ObjectId[];
   readonly refusal?: Refusal;
+  readonly sounds?: readonly string[];
   readonly changes?: readonly SoundExplanation[];
+  readonly found?: readonly { readonly id: ObjectId; readonly name: string }[];
 }
 
 interface GameSnapshot extends GameAnswer, MobilityState {
@@ -133,12 +131,6 @@ function matches(pattern: GameFact, event: GameFact) {
   switch (pattern.kind) {
     case "moved":
       return event.kind === "moved" && pattern.spaceId === event.spaceId;
-    case "listen":
-    case "touch":
-      return event.kind === pattern.kind;
-    case "light":
-    case "extinguish":
-      return event.kind === pattern.kind && event.target === pattern.target;
     case "put":
       return (
         event.kind === "put" &&
@@ -179,12 +171,11 @@ export function createPrivateGameWorld(
   const origin: Turn = {
     spaceId: join.spaceId,
     state,
-    senses: emptyVisitorSenses,
-    found: [],
     possessions: [],
     earned: [],
     outcome: "playing",
     action: 0,
+    senses: emptyVisitorSenses,
     changes: [],
   };
 
@@ -220,8 +211,12 @@ export function createPrivateGameWorld(
         }),
       );
     }
-    function read(refusal?: Refusal, changes?: Turn["changes"]): GameAnswer {
-      const { spaceId, state, possessions, outcome, earned, senses, found } = current();
+    function read(
+      refusal?: Refusal,
+      found?: GameAnswer["found"],
+      changes?: Turn["changes"],
+    ): GameAnswer {
+      const { spaceId, state, possessions, outcome, earned, senses } = current();
       return clonePlain({
         gameId,
         guestId,
@@ -230,10 +225,12 @@ export function createPrivateGameWorld(
         outcome,
         look: lookAsVisitor(policy, spaceId, state, possessions, { personaId, senses }),
         inventory: [...new Set(visitorInventory(possessions, personaId).map(publicId))],
-        found,
-        sounds: hasSounds
-          ? audibleStandingSounds(policy, spaceId, new Set(burningSpaces(state, senses)))
-          : [],
+        ...(hasSounds
+          ? {
+              sounds: audibleStandingSounds(policy, spaceId, new Set(burningSpaces(state, senses))),
+            }
+          : {}),
+        ...(found?.length ? { found } : {}),
         ...(changes?.length ? { changes } : {}),
         ...(refusal ? { refusal: { code: refusal.code, reason: refusal.reason } } : {}),
       });
@@ -248,8 +245,8 @@ export function createPrivateGameWorld(
       let action: GameAction;
       const visitor = {
         personaId,
-        spaceId: before.spaceId,
         senses: before.senses,
+        spaceId: before.spaceId,
         roles: ["visitor"],
         presentPersonas: [],
       };
@@ -260,9 +257,8 @@ export function createPrivateGameWorld(
           : { ok: true as const, objectId };
       let event: GameFact;
       let senses = before.senses;
-      let scoringFact: GameFact | undefined;
       let facts: readonly VisitorSenseFact[] = [];
-      let found: Turn["found"] = [];
+      let found: GameAnswer["found"];
       switch (kind) {
         case "move": {
           action = { kind, exit: input.exit };
@@ -285,65 +281,65 @@ export function createPrivateGameWorld(
           event = { kind: "moved", spaceId };
           break;
         }
-        case "light":
-        case "extinguish":
+        case "put": {
+          const object = resolve(input.objectId);
+          if (!object.ok) return read(object);
+          const container = resolve(input.containerId);
+          if (!container.ok) return read(container);
+          const result = decideVisitorMobility(policy, before, visitor, {
+            kind: "placeInContainer",
+            objectId: object.objectId,
+            containerId: container.objectId,
+          });
+          if (!result.ok) return read(result);
+          ({ state, possessions } = result);
+          action = { kind, objectId: input.objectId, containerId: input.containerId };
+          event = action;
+          break;
+        }
+        case "pickup":
+        case "drop": {
+          action = { kind, objectId: input.objectId };
+          const target = resolve(action.objectId);
+          if (!target.ok) return read(target);
+          const result = decideVisitorMobility(policy, before, visitor, {
+            kind,
+            objectId: target.objectId,
+          });
+          if (!result.ok) return read(result);
+          ({ state, possessions } = result);
+          event = { kind: action.kind, objectId: target.objectId };
+          break;
+        }
+        case "use": {
+          action = { kind, toolId: input.toolId, targetId: input.targetId, use: input.use };
+          const tool = resolve(action.toolId);
+          const target = resolve(action.targetId);
+          if (!target.ok && target.code === "group") return read(target);
+          if (!tool.ok) return read(tool);
+          if (!target.ok) return read(target);
+          const result = decideVisitorUse(policy, before, visitor, {
+            ...action,
+            toolId: tool.objectId,
+            targetId: target.objectId,
+          });
+          if (!result.ok) return read(result);
+          state = result.state;
+          event = { kind: "use", targetId: target.objectId, use: action.use };
+          break;
+        }
         case "listen":
-        case "touch": {
+        case "touch":
+        case "light":
+        case "extinguish": {
           action =
             kind === "light" || kind === "extinguish" ? { kind, target: input.target } : { kind };
           const result = decideVisitorSense(policy, before, visitor, action);
           if (!result.ok) return read(result);
           facts = result.facts;
-          for (const fact of result.facts) senses = replayVisitorSense(senses, fact);
           found = result.found;
-          event = action;
-          scoringFact = { kind: "sensed", sense: kind };
-          break;
-        }
-        case "put":
-        case "pickup":
-        case "drop": {
-          const object = resolve(input.objectId);
-          if (!object.ok) return read(object);
-          let mobility: Parameters<typeof decideVisitorMobility>[3];
-          if (kind === "put") {
-            const container = resolve(input.containerId);
-            if (!container.ok) return read(container);
-            action = { kind, objectId: input.objectId, containerId: input.containerId };
-            mobility = {
-              kind: "placeInContainer",
-              objectId: object.objectId,
-              containerId: container.objectId,
-            };
-          } else {
-            action = { kind, objectId: input.objectId };
-            mobility = { kind, objectId: object.objectId };
-          }
-          const result = decideVisitorMobility(policy, before, visitor, mobility);
-          if (!result.ok) return read(result);
-          ({ state, possessions } = result);
-          event = action;
-          if (kind !== "put" && object.objectId !== input.objectId)
-            scoringFact = { kind, objectId: object.objectId };
-          break;
-        }
-        case "use": {
-          const tool = resolve(input.toolId);
-          const target = resolve(input.targetId);
-          if (!target.ok && target.code === "group") return read(target);
-          if (!tool.ok) return read(tool);
-          if (!target.ok) return read(target);
-          action = { kind, toolId: input.toolId, targetId: input.targetId, use: input.use };
-          const result = decideVisitorUse(policy, before, visitor, {
-            toolId: tool.objectId,
-            targetId: target.objectId,
-            use: input.use,
-          });
-          if (!result.ok) return read(result);
-          state = result.state;
-          event = { kind: "use", targetId: action.targetId, use: action.use };
-          if (target.objectId !== action.targetId)
-            scoringFact = { ...event, targetId: target.objectId };
+          senses = facts.reduce(replayVisitorSense, senses);
+          event = { kind: "sensed", sense: kind };
           break;
         }
         default:
@@ -356,8 +352,6 @@ export function createPrivateGameWorld(
         ...(facts.length ? { facts } : {}),
       });
       const causes: { cause: number; event: GameFact }[] = [{ cause, event }];
-      // Rules may match the public action, a resolved object ID or the sense alone.
-      if (scoringFact) causes.push({ cause, event: scoringFact });
       const changes: SoundExplanation[] = [];
       if (hasSounds) {
         const hearings = standingSoundChanges(
@@ -389,7 +383,6 @@ export function createPrivateGameWorld(
       turns.push({
         action: cause,
         senses,
-        found,
         changes,
         state,
         possessions,
@@ -397,7 +390,7 @@ export function createPrivateGameWorld(
         earned,
         outcome: won ? "won" : "playing",
       });
-      return read(undefined, changes);
+      return read(undefined, found, changes);
     }
     function undo() {
       const removed = turns.length > 1 ? turns.pop() : undefined;

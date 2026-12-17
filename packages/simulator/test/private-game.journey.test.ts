@@ -192,6 +192,12 @@ it("restores a discovered light, remembers crossed exits and undoes placement in
     look: { name: "Lighthouse hall" },
   });
   const { journal } = game.snapshot();
+  expect(journal.flatMap((entry) => (entry.kind === "action" ? [entry.event] : []))).toEqual([
+    { kind: "sensed", sense: "listen" },
+    { kind: "sensed", sense: "touch" },
+    { kind: "pickup", objectId: hammer },
+    { kind: "sensed", sense: "light" },
+  ]);
   expect(() => world.resume({ ...issuer }, journal)).toThrow("Untrusted game issuer");
   const continued = world.resume(issuer, journal);
   expect(continued.act({ kind: "put", objectId, containerId })).toMatchObject({
