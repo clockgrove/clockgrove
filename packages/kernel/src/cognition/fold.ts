@@ -30,6 +30,7 @@ import {
   type PerceptionSourceEvent,
   perceiveWorldEvent,
   type RecordedPerception,
+  type UseSource,
   type WorldPerceptionPolicy,
 } from "./perceptions.js";
 import {
@@ -186,11 +187,7 @@ function perceive(
       });
     const perceived = perceiveWorldEvent(state, source, perception, declared);
     for (const entry of perceived.perceptions) {
-      const seekingFood =
-        seeking && entry.draft.type === "PerceptionRecorded"
-          ? (seekingFoodOf(state, entry.draft.actorId) ?? null)
-          : undefined;
-      perceptions.push(seekingFood === undefined ? entry : { ...entry, seekingFood });
+      perceptions.push(withSeekingFood(state, entry, seeking));
     }
     for (const entry of perceived.episodes) {
       const event = source.kernelEvent;
@@ -221,6 +218,35 @@ function perceive(
     }
   }
   return { perceptions, state, ownerDeaths };
+}
+
+/** A visitor has no physical actor pose. Sound originates at the object they used. */
+export function perceiveVisitorUse(
+  state: WorldState,
+  source: UseSource,
+  policy: WorldPerceptionPolicy,
+  options: PerceiveOptions = {},
+): PerceivedCognition[] {
+  const { perceptions, episodes } = perceiveWorldEvent(
+    state,
+    source,
+    policy,
+    new Set(policy.actors),
+  );
+  return [
+    ...perceptions.map((entry) => withSeekingFood(state, entry, options.seekingFood === true)),
+    ...episodes,
+  ];
+}
+
+function withSeekingFood(
+  state: WorldState,
+  entry: RecordedPerception,
+  seeking: boolean,
+): PerceivedCognition {
+  return seeking && entry.draft.type === "PerceptionRecorded"
+    ? { ...entry, seekingFood: seekingFoodOf(state, entry.draft.actorId) ?? null }
+    : entry;
 }
 
 function seekingFoodOf(state: WorldState, actorId: string): string | undefined {

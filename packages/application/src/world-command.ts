@@ -1233,6 +1233,7 @@ function runKernel(
               spaceId: payload.spaceId,
             },
             perception.policy,
+            { seekingFood: perception.relationships?.relationships === true },
           ),
           end: { commandId: command.commandId, simulationTime: Number(next.simulationTime) },
         },

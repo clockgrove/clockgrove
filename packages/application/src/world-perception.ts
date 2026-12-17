@@ -653,6 +653,7 @@ function perceivePage(
             spaceId: source.use.spaceId,
           },
           policy,
+          options,
         ),
       );
       last = source;

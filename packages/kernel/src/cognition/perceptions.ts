@@ -235,26 +235,11 @@ export function worldPerceptionInput(
   } as const;
 }
 
-interface UseSource {
+export interface UseSource {
   readonly eventId: string;
   readonly commandId: string;
   readonly targetId: string;
   readonly spaceId: string;
-}
-
-/** A visitor has no physical actor pose. Sound originates at the object they used. */
-export function perceiveVisitorUse(
-  state: WorldState,
-  source: UseSource,
-  policy: WorldPerceptionPolicy,
-): RecordedPerception[] {
-  const { perceptions, episodes } = perceiveWorldEvent(
-    state,
-    source,
-    policy,
-    new Set(policy.actors),
-  );
-  return [...perceptions, ...episodes];
 }
 
 /**

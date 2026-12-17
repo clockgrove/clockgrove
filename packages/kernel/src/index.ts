@@ -11,7 +11,6 @@ export {
   foldWorldPerceptions,
   PERCEPTION_POLICY_TYPE,
   type PerceptionSourceEvent,
-  perceiveVisitorUse,
   perceptionIdOf,
   perceptionPolicyOf,
   type RecordedPerception,
