@@ -72,6 +72,24 @@ it("sends positioned steps, declared effects, arrivals and weather once per comm
     });
     try {
       await expect.poll(() => frames).toContain("snapshot");
+      const interaction = advanceCommand(owner.world, "cue-scratch", 0n, await revision());
+      const scratching = await owner.submit(
+        {
+          ...interaction,
+          type: "surface.interact",
+          attribution: { ...interaction.attribution, effectiveActorId: "fixture.keeper" },
+          payload: {
+            schemaVersion: 1,
+            actorId: "fixture.keeper",
+            zoneId: "cedar-bark",
+            interactionId: "scratch",
+            intensity: 10000,
+            point: { u: 3000, v: 7000 },
+          },
+        },
+        { effect: "sound" },
+      );
+      expect(scratching.status, JSON.stringify(scratching.body)).toBe(200);
       const walk = {
         ...advanceCommand(owner.world, "cue-walk", 0n, await revision()),
         type: "movement.start",
@@ -99,34 +117,52 @@ it("sends positioned steps, declared effects, arrivals and weather once per comm
           ]),
         });
       const after = owner.clock.now();
+      const scratch = await eventId("cue-scratch", "surface.interacted");
+      expect(cues.shift()).toMatchObject({
+        kind: "sound",
+        reference: "surface.interacted",
+        sourceEventId: scratch,
+        dedupeKey: `${scratch}:sound`,
+        objectId: "fixture.keeper",
+        pose: { frameId: "frame-grove", frameVersion: 1, coordinates: ["15000", "8000"] },
+      });
       const replay = await owner.submit(walk, effect);
       expect(replay.status, JSON.stringify(replay.body)).toBe(200);
 
       // The next commit's cue fences the replay on the same ordered socket.
-      const rain = await owner.submit({
-        ...advanceCommand(owner.world, "cue-rain", 0n, await revision()),
-        type: "world.weather.set",
-        payload: { schemaVersion: 2, rainIntensity: 7000 },
-      });
-      expect(rain.status, JSON.stringify(rain.body)).toBe(200);
-      await expect
-        .poll(() => ({ frames, last: cues.at(-1)?.kind }))
-        .toMatchObject({ last: "particle" });
+      const setRain = async (id: string, rainIntensity: number, effect: string) => {
+        const rain = await owner.submit(
+          {
+            ...advanceCommand(owner.world, id, 0n, await revision()),
+            type: "world.weather.set",
+            payload: { schemaVersion: 2, rainIntensity },
+          },
+          { effect },
+        );
+        expect(rain.status, JSON.stringify(rain.body)).toBe(200);
+        return eventId(id, "weather.changed");
+      };
+      const weather = await setRain("cue-rain", 7000, "sound");
+      const dry = await setRain("cue-dry", 0, "particle");
+      await expect.poll(() => cues.at(-1)?.sourceEventId).toBe(dry);
       const received = owner.clock.now();
       const start = await eventId("cue-walk", "movement.started");
       const arrival = await eventId("cue-walk", "movement.completed");
-      const weather = await eventId("cue-rain", "weather.changed");
       const keeper = (x: string) => ({
         objectId: "fixture.keeper",
         pose: { frameId: "frame-grove", frameVersion: 1, coordinates: [x, "8000"] },
       });
       const delivered = cues.map(({ expiresAt, ...cue }) => {
         const expiry = Date.parse(expiresAt);
-        expect(expiry).toBeGreaterThanOrEqual((cue.kind === "particle" ? after : before) + 2000);
-        expect(expiry).toBeLessThanOrEqual((cue.kind === "particle" ? received : after) + 2000);
+        expect(expiry).toBeGreaterThanOrEqual(
+          (cue.reference === "weather.changed" ? after : before) + 2000,
+        );
+        expect(expiry).toBeLessThanOrEqual(
+          (cue.reference === "weather.changed" ? received : after) + 2000,
+        );
         return cue;
       });
-      expect(delivered, JSON.stringify(delivered)).toHaveLength(6);
+      expect(delivered, JSON.stringify(delivered)).toHaveLength(8);
       expect(delivered).toEqual(
         expect.arrayContaining([
           ...["footstep", "splash"].map((kind) => ({
@@ -150,14 +186,18 @@ it("sends positioned steps, declared effects, arrivals and weather once per comm
             sourceEventId: arrival,
             dedupeKey: `${arrival}:animation_transition`,
           },
-          {
+          ...[
+            [weather, "particle"],
+            [weather, "sound"],
+            [dry, "particle"],
+          ].map(([sourceEventId, kind]) => ({
             objectId: "fixture.cedar",
             pose: { frameId: "frame-grove", frameVersion: 1, coordinates: ["22000", "20000"] },
-            kind: "particle",
+            kind,
             reference: "weather.changed",
-            sourceEventId: weather,
-            dedupeKey: `${weather}:particle`,
-          },
+            sourceEventId,
+            dedupeKey: `${sourceEventId}:${kind}`,
+          })),
         ]),
       );
 
@@ -213,7 +253,7 @@ it("sends positioned steps, declared effects, arrivals and weather once per comm
       expect(stop.status, JSON.stringify(stop.body)).toBe(200);
       const crossing = await eventId("cue-stop", "movement.region-entered");
       await expect.poll(() => cues.at(-1)?.sourceEventId).toBe(crossing);
-      expect(cues.slice(6)).toMatchObject([
+      expect(cues.slice(delivered.length)).toMatchObject([
         {
           kind: "sound",
           objectId: "fixture.fence-gate",

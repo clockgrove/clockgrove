@@ -31,7 +31,8 @@ function movementKind(type: string): SceneCueKind | undefined {
   }
 }
 
-function subjectOf({ payload }: WorldSemanticEvent): ObjectId | undefined {
+function subjectOf({ type, payload }: WorldSemanticEvent): ObjectId | undefined {
+  if (type === "surface.interacted") return payload.actorId;
   // A portal crossing names both the mover and the portal. The mover owns the step.
   if ("objectId" in payload) return decodeOpaqueId(payload.objectId, "ObjectId");
   if ("fromObjectId" in payload) return payload.fromObjectId;
@@ -72,6 +73,10 @@ export function collectSceneCues(
     };
     if (weather) {
       add("particle");
+      if (declared) {
+        if (declared !== automatic) add(declared);
+        effect = undefined;
+      }
       continue;
     }
     const envelope = event.payload;

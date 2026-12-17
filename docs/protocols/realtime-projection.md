@@ -76,13 +76,14 @@ interactions by ID and object keys alphabetically, and writes bigints as decimal
 
 ## Transient cues
 
-Fresh public commits produce [positioned cues](scene-protocol.md#transient-cue).
+Fresh public commits emit [positioned cues](scene-protocol.md#transient-cue).
 Movement starts, replans and crossings emit `footstep`, arrivals `animation_transition`,
-and weather changes `particle` at the first visible entity. A command’s optional `effect`
-selects the cue kind for its first public object event.
+weather changes `particle`. Optional command `effect` shares its first public subject’s
+anchor (actor for surface interactions, first visible entity for weather).
+Matching kinds coalesce per event.
 
-The runtime drops expired cues, cues outside the authorized projection and cues whose reads the mailbox refuses.
-Neither cues nor public speech carry repairs.
+Expiry, projection exclusion or mailbox read refusal drops cues.
+Cues and public speech carry no repairs.
 
 ## Arrival and recovery
 
