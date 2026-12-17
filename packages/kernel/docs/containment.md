@@ -52,6 +52,12 @@ Revision and version refusals:
 - Dead or retired participants cannot take part in any command. Terminal objects cannot contain
   active children.
 
+## Visitor possession
+
+`decideVisitorMobility` checks [inherited policy](../../world-pack-sdk/docs/visitors.md) for both installed space ancestries, carried descendants and target containers.
+Only inventory roots have holders. The caller commits possessions, physical state and anchor together.
+Crossings clear ended routes and refuse active ones or invalid references.
+
 ## Shelters and location
 
 - `object.create` may add Shelter (`{rainProtection}` in basis points, optional fixed-point

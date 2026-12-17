@@ -1,5 +1,6 @@
 import { decodeOpaqueId, type ObjectId, type SpaceId } from "@clockgrove/contracts";
 import type { WorldState } from "@clockgrove/domain";
+import type { Possession, VisitorMobility } from "./mobility.js";
 
 interface Description {
   readonly id: string;
@@ -9,6 +10,7 @@ interface Description {
 
 /** Public fields of a validated pack visitor policy. */
 export interface VisitorMap {
+  readonly mobility?: VisitorMobility;
   readonly entrySpaceId: string;
   readonly spaces: readonly (Description & {
     readonly exits: readonly { readonly name: string; readonly to: string }[];
@@ -103,6 +105,7 @@ export function lookAsVisitor(
   policy: VisitorMap,
   anchor: SpaceId | null,
   state: WorldState,
+  possessions: readonly Possession[] = [],
 ):
   | VisitorRefusal
   | {
@@ -122,9 +125,15 @@ export function lookAsVisitor(
   const current = spaces.get(anchor);
   if (!current) return unknownSpace;
   if (current.denyEntry !== undefined) return entryDenial(current.denyEntry);
+  const held = new Set(possessions.map(({ objectId }) => objectId));
   const local = new Map<string, ObjectId>();
   for (const entity of state.entities) {
-    if (entity.spaceId === anchor && (!entity.lifecycle || entity.lifecycle.status === "active")) {
+    if (
+      !held.has(entity.objectId) &&
+      !entity.containment?.containerId &&
+      entity.spaceId === anchor &&
+      (!entity.lifecycle || entity.lifecycle.status === "active")
+    ) {
       local.set(entity.objectId, entity.objectId);
     }
   }
