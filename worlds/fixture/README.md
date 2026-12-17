@@ -25,6 +25,8 @@ Its `beacon.` identities expose engine assumptions about reference names, places
 - `beacon.crisis-referral`, placeholder crisis referral wording.
 - `beacon.ai-disclosure`, placeholder AI disclosure and minors warning wording.
 
+The [visitor variant](../../packages/simulator/test/fixtures/visitor-world.ts) adds [routes](visitors.json) north to the pilot, up to the lamp, and east from the hall to a staff-only store.
+
 ## Scenarios
 
 `scenarios/neutral-conformance.json` (golden `goldens/neutral-conformance.json`) tests three commands

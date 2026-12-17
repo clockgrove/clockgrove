@@ -1,0 +1,45 @@
+{
+  "type": "clockgrove.visitor-policy",
+  "schemaVersion": 1,
+  "entrySpaceId": "beacon.hall",
+  "spaces": [
+    {
+      "id": "beacon.hall",
+      "name": "Lighthouse hall",
+      "description": "Wet coats hang beside the iron stairs. A blue door opens onto the gallery.",
+      "exits": [
+        { "name": "north", "to": "beacon.gallery" },
+        { "name": "east", "to": "beacon.store" }
+      ]
+    },
+    {
+      "id": "beacon.gallery",
+      "name": "Chart gallery",
+      "description": "A brass rail holds old charts flat against the sea breeze.",
+      "exits": [
+        { "name": "south", "to": "beacon.hall" },
+        { "name": "up", "to": "beacon.tower" }
+      ]
+    },
+    {
+      "id": "beacon.tower",
+      "name": "Lantern room",
+      "description": "The lighthouse lens throws bands of light across the glass.",
+      "exits": [{ "name": "down", "to": "beacon.gallery" }]
+    },
+    {
+      "id": "beacon.store",
+      "name": "Oil store",
+      "description": "Sealed cans line the stone shelves.",
+      "denyEntry": "Only lighthouse staff may enter the oil store.",
+      "exits": [{ "name": "west", "to": "beacon.hall" }]
+    }
+  ],
+  "entities": [
+    { "id": "beacon.master", "name": "Keeper", "description": "A watchful keeper in a salt-stained coat." },
+    { "id": "beacon.larder", "name": "Larder", "description": "A wooden cupboard full of oatcakes." },
+    { "id": "beacon.cistern", "name": "Cistern", "description": "A rainwater tank with a brass tap." },
+    { "id": "beacon.pilot", "name": "Pilot", "description": "A harbor pilot with a folded tide table." },
+    { "id": "beacon.lamp", "name": "Lamp", "description": "A polished lamp turns inside the lens." }
+  ]
+}

@@ -73,3 +73,4 @@ export type { MigrationPlanResult } from "./migrations.js";
 export { planWorldPackMigration } from "./migrations.js";
 export { compilePinnedWorldPackUpgrade } from "./upgrade.js";
 export { lintWorldPack } from "./validation/lint.js";
+export { parseVisitorPolicy, VISITOR_POLICY_TYPE, type VisitorPolicy } from "./visitor-policy.js";
