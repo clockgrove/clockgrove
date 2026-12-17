@@ -141,12 +141,21 @@ integrating every actor and plant.
 | --- | --- |
 | Physical commands | `runtime:world-command` |
 | Clock controls | `runtime:world-clock` |
+| `object.move_within_space` | `runtime:world-move-object` |
 | `surface.repair` | `runtime:world-repair` |
 | `purchase.grant`, `purchase.refund` | Built only by `POST /v1/runtime/purchases` under `runtime:world-purchase` ([purchase grants](usage.md#purchase-grants)) |
 
 All need committed participation in the world. No grant implies another. This route refuses both
 purchase types and the `purchase:` and `purchase-refund:` command IDs. Workspace administration,
 workspace grants and `runtime:no-op` never grant physical mutation.
+
+A participant with `runtime:world-move-object` can settle a movable object in the addressed
+space. The version-1 payload is `{ schemaVersion: 1, objectId, pose }`. Supply the current
+`frameId`, `frameVersion` and an array of fixed-point integer strings in `pose.coordinates`.
+The owner records the authenticated persona (or principal without a persona) as the mover.
+Why cites the committed `object.settled` event. A participant missing the grant receives
+`runtime-grant-missing`. An immovable target or an out-of-bounds pose fails
+`physics.settlement@1` at `payload.objectId` or `payload.pose`, respectively.
 
 Principals outside the named tenant get no world data or readiness. A tenant member gets
 `409 {"error":"world_not_ready"}` before the world is ready.
