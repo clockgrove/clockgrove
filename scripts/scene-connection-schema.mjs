@@ -45,6 +45,7 @@ function sceneConnectionFiles() {
           reference("Ack"),
           reference("PerceptionAck"),
           reference("DescribeSpace"),
+          reference("WhoIsHere"),
         ],
       },
       ServerControl: {
@@ -54,6 +55,8 @@ function sceneConnectionFiles() {
           reference("Perception"),
           reference("PerceptionGap"),
           reference("SpaceDescription"),
+          reference("WhoIsHereResult"),
+          reference("Presence"),
         ],
       },
     },

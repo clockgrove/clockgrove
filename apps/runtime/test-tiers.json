@@ -705,6 +705,11 @@
     "claim": "A scene client follows a manual anchor walk, replan, interruption and detour while the owner refuses a blocked destination",
     "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
   },
+  "test/presence.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 4,
+    "claim": "Connected visitors see only local actors and observe arrival, idle, return and departure on authenticated scene sockets."
+  },
   "test/preview-next-material.journey.postgres.test.ts": {
     "tier": 0,
     "seconds": 16.3,

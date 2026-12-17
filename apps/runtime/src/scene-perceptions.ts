@@ -120,6 +120,61 @@ const captions: Record<SceneCueKind, string> = {
 
 const perceivable = new Set<string>(PERCEIVABLE_EVENT_TYPES);
 
+// The same sight check gates public cues and actor identities in the roster.
+function senseSubject(
+  state: WorldState,
+  policy: WorldPerceptionPolicy,
+  anchor: PerceptionAnchor,
+  subject: WorldState["entities"][number] | undefined,
+  eventId: string,
+  modality: "sound" | "sight",
+) {
+  const target = subject ?? visitorAtOrigin(state, anchor);
+  const source = subject ? state : { ...state, entities: [...state.entities, target] };
+  return resolveAudience(
+    {
+      version: PERCEPTION_EVENT_VERSION,
+      type: "object.created",
+      eventId,
+      modality,
+      sourceRevision: state.revision,
+      spaceId: target.spaceId,
+      actorId: null,
+      targetId: target.objectId,
+      regionIds: [],
+    },
+    source,
+    policy.policy,
+    {
+      anchor,
+      ...(policy.soundExits === undefined
+        ? {}
+        : {
+            soundNeighbors: new Set(
+              Object.hasOwn(policy.soundExits, target.spaceId)
+                ? policy.soundExits[target.spaceId]
+                : [],
+            ),
+          }),
+    },
+  );
+}
+
+// Visitors share the reader's room origin. Give the resolver a read-only target
+// there, so even a room without physical entities uses the installed sight rules.
+function visitorAtOrigin(state: WorldState, anchor: PerceptionAnchor) {
+  const reference = state.entities.find((entity) => entity.spaceId === anchor.spaceId)?.pose;
+  return {
+    objectId: `visitor:${anchor.observerId}`,
+    spaceId: anchor.spaceId,
+    pose: {
+      frameId: reference?.frameId ?? anchor.spaceId,
+      frameVersion: reference?.frameVersion ?? 1,
+      coordinates: reference?.coordinates.map(() => 0n) ?? [0n, 0n],
+    },
+  };
+}
+
 function senseCue(
   state: WorldState,
   source: PerceptionSourceEvent,
@@ -172,33 +227,7 @@ function senseCue(
   if (!subject) return;
   // A public cue appears at its subject, or the room's first entity for weather,
   // just as positionedCues places it. The positioning reference isn't a participant.
-  const result = resolveAudience(
-    {
-      version: PERCEPTION_EVENT_VERSION,
-      type: "object.created",
-      eventId,
-      modality,
-      sourceRevision: state.revision,
-      spaceId: subject.spaceId,
-      actorId: null,
-      targetId: subject.objectId,
-      regionIds: [],
-    },
-    state,
-    policy.policy,
-    {
-      anchor,
-      ...(policy.soundExits === undefined
-        ? {}
-        : {
-            soundNeighbors: new Set(
-              Object.hasOwn(policy.soundExits, subject.spaceId)
-                ? policy.soundExits[subject.spaceId]
-                : [],
-            ),
-          }),
-    },
-  );
+  const result = senseSubject(state, policy, anchor, subject, eventId, modality);
   if (!result.ok) return;
   const sensed = result.value.perceptions.find((p) => p.observerId === anchor.observerId);
   const reason = result.value.reasons.find(
@@ -273,6 +302,53 @@ export async function readScenePerceptions(
         )) ?? audience.spaceId)
       : audience.spaceId;
   const state = stored.document.state;
+  if (request.presence !== undefined) {
+    const spaceId = await anchorAt(request.presenceThrough ?? head);
+    const map = visitors ?? sceneLabels(state, spaceId);
+    const place = map.spaces.find((entry) => entry.id === spaceId);
+    if (!place || place.denyEntry !== undefined) return { frames: [] };
+    const anchor = { observerId: `scene:${personaId}`, spaceId, ceiling: "full" } as const;
+    const visible = (subject?: WorldState["entities"][number]) => {
+      if (!policy) return true;
+      const result = senseSubject(
+        state,
+        policy,
+        anchor,
+        subject,
+        `presence:${subject?.objectId ?? "visitor"}:${state.revision}`,
+        "sight",
+      );
+      return (
+        result.ok &&
+        result.value.perceptions.some(
+          (item) => item.observerId === anchor.observerId && item.detailLevel === "full",
+        )
+      );
+    };
+    const canSeeVisitors = visible();
+    if (!request.presence)
+      return { frames: [], room: { spaceId, canSeeVisitors, inhabitants: [] } };
+    const possessions = visitors ? await scenePossessions(client, authorization, scope, head) : [];
+    const room = lookAsVisitor(map, spaceId, state, possessions);
+    if (!room.ok) return { frames: [] };
+    const actors = new Map(
+      state.entities
+        .filter(
+          (entry) =>
+            entry.conversationMode ||
+            policy?.actors.includes(entry.objectId) ||
+            (entry.needs !== undefined &&
+              (state.lifecycle === undefined || entry.lifecycle?.status !== "dead")),
+        )
+        .map((entry) => [entry.objectId, entry]),
+    );
+    const inhabitants = room.entities.flatMap(({ id, name }) => {
+      const subject = actors.get(id);
+      if (!subject || !visible(subject)) return [];
+      return [{ kind: "inhabitant" as const, id, name }];
+    });
+    return { frames: [], room: { spaceId, canSeeVisitors, inhabitants } };
+  }
   if (request.describe) {
     const possessions = visitors ? await scenePossessions(client, authorization, scope, head) : [];
     const behavior = state.surfaces

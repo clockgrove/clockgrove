@@ -322,8 +322,9 @@ their current room and caretakers their authorized view. These controls have no 
 - `perception_gap` signals truncation before ordered replay from the latest 128 journal events.
 - `space_description`: `spaceId`, `name`, `description`, `exits` (`name`, destination `to`)
   and visible `entities` (`id`, `name`, `description`, a list of public `visibleState` strings).
+- [Live presence](perception-feed.md#live-presence) delivers `who_is_here_result` and `presence`.
 
-The sixth argument to `SceneProjectionClient` receives decoded controls synchronously. Normal
+The sixth `SceneProjectionClient` argument receives perceptions, gaps and descriptions synchronously. Normal
 return acknowledges a perception. If the callback throws, even a `SceneCompatibilityError`,
 reconnect resumes after the previous acknowledgement. `describeSpace()` reports whether it sent the request.
 Native delivery uses the [persona feed](perception-feed.md). Loopback lacks personas.
@@ -351,6 +352,7 @@ Native delivery uses the [persona feed](perception-feed.md). Loopback lacks pers
 
 All carry `protocolVersion: 1`.
 
+- `who_is_here`: request roster and subscribe through hibernation.
 - `describe_space`: request the anchor’s `space_description`. No parameters.
 - `perception_ack`: accepted `cursor`, independent of projection. First `resume` per socket
   may include `lastPerceptionCursor` to resume after that record. Validate against authorized
@@ -560,6 +562,9 @@ Bodies: `{version: 1, tenantId, worldId, timelineId, spaceId, ...}`. Validate th
 `world-directory` (`{version: 1}`; per space), `world-readiness`, `world-status`,
 `away-summary`, `away-summary/read`, `entity`, `why`, `flashback`, `flashback/marks`, `view-trace`.
 Why/flashback accept journal identifiers without a shorter byte limit.
+
+`WorldClient.readVisitorMap` calls `POST /v1/runtime/visitors/map` for the
+[visitor map](visitor-anchors.md#visitor-map) of entered places and perceived exits.
 
 Recorded `why` decisions distinguish `selectionTier: "policy"` from `reflex` and `utility`. [Validated policy proposals](learning.md) cite private evaluation evidence without a model attempt.
 

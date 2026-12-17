@@ -405,6 +405,10 @@ export interface RuntimeOwnerBindings {
       scope: RuntimeScope,
       context: TrustedContext,
     ): ReturnType<import("./world-commands.js").PostgreSqlCommandOwner["look"]>;
+    visitorMap?(
+      scope: RuntimeScope,
+      context: TrustedContext,
+    ): ReturnType<import("./world-commands.js").PostgreSqlCommandOwner["visitorMap"]>;
     prepare(
       input: WorldCommandInput,
       principalId: import("@clockgrove/contracts").PrincipalId,
@@ -958,7 +962,13 @@ export class RuntimeWorker {
         this.worldReadiness(request, note),
       );
     if (request.method === "POST" && url.pathname === "/v1/runtime/visitors/look")
-      return this.answer("scene_observation_answered", (note) => this.visitorLook(request, note));
+      return this.answer("scene_observation_answered", (note) =>
+        this.visitorRead(request, note, "look"),
+      );
+    if (request.method === "POST" && url.pathname === "/v1/runtime/visitors/map")
+      return this.answer("scene_observation_answered", (note) =>
+        this.visitorRead(request, note, "visitorMap"),
+      );
     if (request.method === "POST" && url.pathname === "/v1/runtime/commands")
       return this.answer("world_command_answered", (note) => this.worldCommand(request, note));
     if (request.method === "POST" && url.pathname === "/v1/runtime/influence")
@@ -1432,7 +1442,11 @@ export class RuntimeWorker {
     );
   }
 
-  private async visitorLook(request: Request, note: RequestNote): Promise<Response> {
+  private async visitorRead(
+    request: Request,
+    note: RequestNote,
+    kind: "look" | "visitorMap",
+  ): Promise<Response> {
     try {
       const identified = await this.authenticator.identify(request.clone());
       const { version: _version, ...scope } = decodeObservationRequest(await request.json());
@@ -1445,6 +1459,13 @@ export class RuntimeWorker {
         "command",
       );
       note.authorization = "authorized";
+      if (kind === "visitorMap") {
+        const map = this.bindings.worldCommands?.visitorMap;
+        if (!map) throw new WorldOwnerUnavailableError();
+        const result = await map(scope, context);
+        note.outcome = "read";
+        return jsonResponse(result, 200);
+      }
       const look = this.bindings.worldCommands?.look;
       if (!look) throw new WorldOwnerUnavailableError();
       const result = await look(scope, context);

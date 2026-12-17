@@ -1,6 +1,7 @@
 import { decodeOpaqueId, type ObjectId, type SpaceId } from "@clockgrove/contracts";
-import type { WorldState } from "@clockgrove/domain";
+import type { WorldEntity, WorldState } from "@clockgrove/domain";
 import type { Possession, VisitorMobility } from "./mobility.js";
+import { describeUseCondition, type ObjectUse } from "./visitor-use.js";
 
 interface Description {
   readonly id: string;
@@ -16,7 +17,11 @@ export interface VisitorMap {
     readonly exits: readonly { readonly name: string; readonly to: string }[];
     readonly denyEntry?: string;
   })[];
-  readonly entities: readonly Description[];
+  readonly entities: readonly (Description & {
+    readonly toolUses?: readonly ObjectUse[];
+    readonly targetUses?: readonly ObjectUse[];
+    readonly visitorUses?: readonly ObjectUse[];
+  })[];
 }
 
 /** Facts recorded for one persona in a single timeline, in journal order. */
@@ -126,7 +131,7 @@ export function lookAsVisitor(
   if (!current) return unknownSpace;
   if (current.denyEntry !== undefined) return entryDenial(current.denyEntry);
   const held = new Set(possessions.map(({ objectId }) => objectId));
-  const local = new Map<string, ObjectId>();
+  const local = new Map<string, WorldEntity>();
   for (const entity of state.entities) {
     if (
       !held.has(entity.objectId) &&
@@ -134,7 +139,7 @@ export function lookAsVisitor(
       entity.spaceId === anchor &&
       (!entity.lifecycle || entity.lifecycle.status === "active")
     ) {
-      local.set(entity.objectId, entity.objectId);
+      local.set(entity.objectId, entity);
     }
   }
   return {
@@ -148,8 +153,16 @@ export function lookAsVisitor(
       destination: spaces.get(to)!.name,
     })),
     entities: policy.entities.flatMap(({ id, name, description }) => {
-      const objectId = local.get(id);
-      return objectId ? [{ id: objectId, name, description }] : [];
+      const entity = local.get(id);
+      return entity
+        ? [
+            {
+              id: entity.objectId,
+              name,
+              description: description + describeUseCondition(entity.useCondition),
+            },
+          ]
+        : [];
     }),
   };
 }

@@ -164,3 +164,38 @@ it("decodes perceptions and a room, resuming only accepted records independently
   });
   await client.disconnect();
 });
+
+it("requests visible actors and delivers live presence without acknowledging either", async () => {
+  const wire = sceneSocket();
+  const records: SceneServerControl[] = [];
+  const client = new SceneProjectionClient(
+    scope,
+    () => wire.socket,
+    () => {},
+    undefined,
+    undefined,
+    undefined,
+    (record) => records.push(record),
+  );
+  expect(client.whoIsHere()).toBe(false);
+  await client.connect();
+  wire.socket.onopen?.();
+  expect(client.whoIsHere()).toBe(true);
+  const request = { protocolVersion: 1, type: "who_is_here" };
+  expect(wire.messages.at(-1)).toEqual(request);
+  const visitor = { id: "guest", name: "Guest", kind: "visitor" };
+  const roster = {
+    protocolVersion: 1,
+    type: "who_is_here_result",
+    actors: [
+      { ...visitor, status: "away", idleMs: 300000 },
+      { id: "porter", name: "Porter", kind: "inhabitant" },
+    ],
+  };
+  const back = { protocolVersion: 1, type: "presence", ...visitor, event: "back" };
+  wire.deliver(JSON.stringify(roster));
+  wire.deliver(JSON.stringify(back));
+  expect(records).toEqual([roster, back]);
+  expect(wire.messages.at(-1)).toEqual(request);
+  await client.disconnect();
+});

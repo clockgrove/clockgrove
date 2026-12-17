@@ -312,6 +312,13 @@ describe("native authenticated hibernatable scene admission", () => {
           expect(await attachments()).toEqual([
             {
               principalId: "principal-runtime",
+              presence: {
+                id: "persona-runtime",
+                spaceId: "beacon.hall",
+                lastAction: expect.any(Number),
+                status: "active",
+                subscription: "none",
+              },
               audience: {
                 ...owner.scope,
                 privacyClass: "public_scene",

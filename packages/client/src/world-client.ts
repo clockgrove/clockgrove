@@ -28,6 +28,7 @@ import {
   decodeTalkReceipt,
   decodeTalkStreamFrame,
   decodeTurnStatus,
+  decodeVisitorMap,
   decodeWorldAwaySummary,
   decodeWorldDirectory,
   decodeWorldReadiness,
@@ -53,6 +54,7 @@ import {
   type StartAuthoringWorkflowRequest,
   type TalkReceipt,
   type UsagePage,
+  type VisitorMapView,
   type WorldAwaySummary,
   type WorldDirectory,
   type WorldReadiness,
@@ -194,6 +196,7 @@ type ObservationEndpoint =
   | "/v1/runtime/entity"
   | "/v1/runtime/flashback"
   | "/v1/runtime/flashback/marks"
+  | "/v1/runtime/visitors/map"
   | "/v1/runtime/view-trace"
   | "/v1/runtime/why"
   | "/v1/runtime/world-status"
@@ -387,6 +390,20 @@ export class WorldClient {
       scope,
       signal,
       decodeWorldStatus,
+    );
+  }
+
+  readVisitorMap(
+    credential: CredentialProvider,
+    scope: BrowserScope,
+    signal: AbortSignal,
+  ): Promise<VisitorMapView> {
+    return this.readObservation(
+      "/v1/runtime/visitors/map",
+      credential,
+      scope,
+      signal,
+      decodeVisitorMap,
     );
   }
 
