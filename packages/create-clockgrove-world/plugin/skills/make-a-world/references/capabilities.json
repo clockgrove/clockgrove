@@ -24,6 +24,30 @@
     "status": "known, not yet supported"
   },
   {
+    "id": "weather-and-time-of-day",
+    "name": "Weather and time of day",
+    "description": "The scene reports the world's current phase, light, time within its day, rain intensity and temperature band as the pack's schedule advances.",
+    "component": "policy.environment",
+    "clients": {
+      "three.js": {
+        "library": "three.js",
+        "licence": "MIT",
+        "handling": "Read scene weather and its environment for the pack's clock and conditions. Lighting and precipitation effects are separate."
+      },
+      "Godot": {
+        "library": "Godot",
+        "licence": "MIT",
+        "handling": "Read scene weather and its environment for the pack's clock and conditions. Sky and particle effects are separate."
+      }
+    },
+    "requirements": [
+      "A world behavior policy with an environment, wet and discomfort thresholds",
+      "A day length in milliseconds and named phases with start times and light bands",
+      "Weather segments with durations, rain intensities and temperature bands"
+    ],
+    "status": "supported"
+  },
+  {
     "id": "weather",
     "name": "Weather",
     "description": "Changing atmospheric conditions affect what players see as they move through the world.",

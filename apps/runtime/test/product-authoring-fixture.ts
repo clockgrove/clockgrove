@@ -109,7 +109,14 @@ export async function authorPreview(
   expect(await settle()).toMatchObject({ commands: 1 });
   const before = await status();
   const liveBefore = await scene();
-  expect(liveBefore.weather).toEqual({ rainIntensity: 9000 });
+  const environment = {
+    phase: "dusk",
+    lightBand: "dim",
+    temperatureBand: "mild",
+    dayLengthMs: "86400000",
+    timeOfDayMs: "86150000",
+  };
+  expect(liveBefore.weather).toEqual({ rainIntensity: 9000, environment });
   const head = await placement();
   const changeset = {
     changesetId: "product-rain",
@@ -159,7 +166,7 @@ export async function authorPreview(
       expect(preview.snapshot.evidence.branchTimelineId).toMatch(/^branch:/u);
       expect(preview.snapshot.evidence.comparisonHash).toBeUndefined();
       const branch = preview.snapshot.evidence.branchTimelineId!;
-      expect((await scene(branch)).weather).toEqual({ rainIntensity: 2500 });
+      expect((await scene(branch)).weather).toEqual({ rainIntensity: 2500, environment });
       expect((await scene()).weather).toEqual(liveBefore.weather);
       expect(
         await client.inspectCommand(

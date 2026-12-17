@@ -47,6 +47,19 @@ it("declares selected navigation and discloses the five pending client integrati
   });
 });
 
+it("declares the pack environment for weather and time of day", () => {
+  expect(plan(skill, "weather-and-time-of-day")).toEqual({
+    declarations: [
+      expect.objectContaining({
+        id: "weather-and-time-of-day",
+        component: "policy.environment",
+        status: "supported",
+      }),
+    ],
+    unsupported: [],
+  });
+});
+
 it("declares supported selections alone and refuses incomplete client metadata", async () => {
   const copy = await mkdtemp(path.join(process.env.TMPDIR ?? tmpdir(), "runtime-catalogue-"));
   try {
