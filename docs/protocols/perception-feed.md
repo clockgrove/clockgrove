@@ -23,10 +23,19 @@ Transient cues apply only to live delivery and retain their expiration.
 
 ## Live presence
 
-After resume, send `who_is_here` for a fresh roster and live updates on this connection.
+After resume, send `who_is_here` with no parameters for a fresh roster and live updates on this connection.
 The owner counts each connected persona once across sockets and excludes the reader.
 Visitors share a room when their current anchors coincide. AI inhabitants must be
 visible under the room's perception rules. The result uses public identifiers and names.
+
+- `who_is_here_result`: an `actors` array of visible others in the current room. Each has
+  `id`, `name` and `kind`. An AI has kind `inhabitant`. A person has kind `visitor`, a
+  `status` of `active` or `away`, and nonnegative integer `idleMs` since the last action.
+- `presence`: `kind` of `visitor`, `id`, `name` and `event` of `arrived`, `left`, `away` or `back`.
+
+The seventh argument to `SceneProjectionClient` receives `SceneWhoIsHereResult` and
+`ScenePresence` synchronously. Neither advances the perception cursor. Call `whoIsHere()`
+again after reconnect. It reports whether it sent the request.
 
 A visitor starts active on arrival. Five minutes without a successful visitor action
 makes them away, allowing brief pauses to read and type. The next action brings them
