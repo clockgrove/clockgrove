@@ -1,9 +1,42 @@
 import { decodeAttributionEnvelope, type SpaceId } from "@clockgrove/contracts";
 import { createWorldState, parseSpatialRegion, reduceWorldEvent } from "@clockgrove/domain";
 import { expect, it } from "vitest";
-import { executeWorldKernel } from "../src/world.js";
+import { executeWorldKernel, type WorldKernelInput } from "../src/world.js";
 import { containmentInput } from "./containment.scenario.js";
+import {
+  GROUND,
+  runSpatialStep,
+  spatialFixture,
+  startPayload,
+  toPose,
+} from "./spatial.scenario.js";
 import { scenarioInput, scenarios } from "./weather-needs.scenario.js";
+
+function settleObject(base: WorldKernelInput, value: object, space = "zone", actor = "visitor") {
+  const attribution = decodeAttributionEnvelope({
+    ...base.attribution,
+    principalId: "visitor",
+    effectiveActorId: actor,
+  });
+  const { authorityDecisionId: _decision, ...intent } = attribution;
+  const input = containmentInput(
+    {
+      ...base,
+      attribution,
+      authorizedSpaceId: space as SpaceId,
+    },
+    "object.move_within_space",
+    { schemaVersion: 1, ...value },
+  );
+  if (input.input.kind !== "command") throw new Error("command required");
+  return executeWorldKernel(
+    {
+      ...input,
+      input: { ...input.input, command: { ...input.input.command, attribution: intent } },
+    },
+    { mode: "test" },
+  );
+}
 
 it("only movable objects settle inside their frame and replay to the same pose", async () => {
   const sample = scenarios.weather;
@@ -39,32 +72,8 @@ it("only movable objects settle inside their frame and replay to the same pose",
   });
   const pose = { ...frame, coordinates: ["-10", "4"] };
   const move = { objectId: "den-mouth", pose };
-  const settle = (value: object, space = "zone", actor = "visitor") => {
-    const attribution = decodeAttributionEnvelope({
-      ...base.attribution,
-      principalId: "visitor",
-      effectiveActorId: actor,
-    });
-    const { authorityDecisionId: _decision, ...intent } = attribution;
-    const input = containmentInput(
-      {
-        ...base,
-        partition: { ...base.partition, state },
-        attribution,
-        authorizedSpaceId: space as SpaceId,
-      },
-      "object.move_within_space",
-      { schemaVersion: 1, ...value },
-    );
-    if (input.input.kind !== "command") throw new Error("command required");
-    return executeWorldKernel(
-      {
-        ...input,
-        input: { ...input.input, command: { ...input.input.command, attribution: intent } },
-      },
-      { mode: "test" },
-    );
-  };
+  const settle = (value: object, space?: string, actor?: string) =>
+    settleObject({ ...base, partition: { ...base.partition, state } }, value, space, actor);
   const result = settle(move);
   if (!result.ok) throw new Error(`${result.error.path} ${result.error.check}`);
   const { events, state: after } = result.result;
@@ -105,4 +114,48 @@ it("only movable objects settle inside their frame and replay to the same pose",
       payload: { ...event.payload, pose: { ...frame, coordinates: ["-11", "4"] } },
     }),
   ).toThrow("event.payload.pose");
+});
+
+it("keeps the original garden dwell until settlement takes the object outside", async () => {
+  const base = await spatialFixture();
+  const state = createWorldState({
+    ...base.partition.state,
+    spatialRegions: base.partition.state.spatialRegions!.map((region) =>
+      region.regionId === "garden"
+        ? parseSpatialRegion({ ...region, dwell: { durationMs: 60000n } })
+        : region,
+    ),
+  });
+  const { current } = await runSpatialStep(
+    { ...base, partition: { ...base.partition, state } },
+    [],
+    "garden",
+    "movement.start",
+    startPayload("mover", toPose(8000n, 6000n)),
+    "success",
+  );
+  const arrived = current.partition.state;
+  const physical = createWorldState({
+    ...arrived,
+    entities: arrived.entities.map((entity) => ({
+      ...entity,
+      physics: { movable: true, mass: 320, material: "granite", shape: "sphere", breakable: false },
+    })),
+  });
+  const settle = (coordinates: string[]) =>
+    settleObject(
+      { ...current, partition: { ...current.partition, state: physical } },
+      { objectId: "mover", pose: { frameId: GROUND, frameVersion: 1, coordinates } },
+    );
+  const stay = settle(["8000", "6000"]);
+  const leave = settle(["4000", "0"]);
+  if (!stay.ok || !leave.ok) throw new Error("expected settlement");
+  expect(stay.result.schedules).toMatchObject([
+    { dueAt: 64167n, payload: { regionId: "garden", enteredAt: 4167n } },
+  ]);
+  expect(stay.result.schedules).toEqual(current.schedules);
+  expect(stay.result.state.entities[0]?.movement?.emitted).toContainEqual(
+    expect.objectContaining({ kind: "entered", regionId: "garden", time: 4167n }),
+  );
+  expect(leave.result.schedules).toEqual([]);
 });
