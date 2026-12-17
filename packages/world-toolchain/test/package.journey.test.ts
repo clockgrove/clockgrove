@@ -9,6 +9,7 @@ import {
   symlink,
   writeFile,
 } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
@@ -42,7 +43,7 @@ it("packed toolchain builds the real fixture and standalone web target outside t
     ]);
     const installed = path.join(scratch, "node_modules/@clockgrove/world-toolchain");
     const manifest = JSON.parse(await readFile(path.join(installed, "package.json"), "utf8"));
-    expect(manifest.version).toBe("0.3.0");
+    expect(manifest.version).toBe("0.4.0");
     expect(manifest.clockgroveProtocolVersion).toBe(1);
     expect(manifest.private).toBeUndefined();
     expect(manifest.dependencies).toBeUndefined();
@@ -83,6 +84,42 @@ it("packed toolchain builds the real fixture and standalone web target outside t
         ],
       },
     });
+    const runtime = createRequire(path.join(root, "apps/runtime/package.json"));
+    const { Client } = runtime("@modelcontextprotocol/client");
+    const { StdioClientTransport } = runtime("@modelcontextprotocol/client/stdio");
+    const visitor = new Client({ name: "visitor", version: "1.0.0" });
+    try {
+      await visitor.connect(
+        new StdioClientTransport({
+          command: process.execPath,
+          cwd: scratch,
+          args: [
+            "--permission",
+            `--allow-fs-read=${scratch}`,
+            executable,
+            "world",
+            "game",
+            "--pack",
+            game,
+          ],
+        }),
+      );
+      const call = async (name: string, args = {}) => {
+        const result = await visitor.callTool({ name, arguments: args });
+        expect(result.isError ?? false).toBe(false);
+        return JSON.parse(result.content[0].text);
+      };
+      const { gameId } = await call("start_game");
+      const move = (exit: string) => call("act", { gameId, action: { kind: "move", exit } });
+      await move("north");
+      expect(await move("up")).toMatchObject({
+        turn: 2,
+        outcome: "won",
+        look: { spaceId: "beacon.tower" },
+      });
+    } finally {
+      await visitor.close();
+    }
     const combined = path.join(scratch, "combined.json");
     expect(
       cli(["world", "check", "--brief", brief, "--pack", pack, "--out", combined]),

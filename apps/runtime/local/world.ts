@@ -33,7 +33,12 @@ import {
 import { mcpFixtureEndpoints } from "./mcp-fixture.js";
 import { readScenario, runScenario } from "./scenario.js";
 import { createTestIssuer } from "./test-issuer.js";
-import { isReferenceShowcase, localWorldBirth, localWorldSource } from "./world-pack.js";
+import {
+  isReferenceShowcase,
+  localWorldBirth,
+  localWorldSource,
+  standalone,
+} from "./world-pack.js";
 
 const require = createRequire(import.meta.url);
 const wranglerPackage = require.resolve("wrangler/package.json");
@@ -225,9 +230,9 @@ export async function runLocalWorld(
 ): Promise<void> {
   const testOwner = options.testOwner;
   const owner = await mkdtemp(path.join(tmpdir(), "clockgrove-world-"));
-  const output = path.join(owner, "bundle");
+  const output = standalone ? import.meta.dirname : path.join(owner, "bundle");
   // The Worker bundles while the cluster starts; a failed bundle is reported where it is awaited.
-  const bundling = bundleWorker(owner, output);
+  const bundling = standalone ? Promise.resolve("world-entry.js") : bundleWorker(owner, output);
   bundling.catch(() => undefined);
   try {
     const pack = await realpath(options.pack);

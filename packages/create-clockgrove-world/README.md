@@ -18,7 +18,7 @@ from the world root. The repository is private; `main` and its LFS objects are p
 
 Build the independently installable npm package with `pnpm --filter create-clockgrove-world release:pack -- <output>`.
 The resulting tarball exposes the bin used by `npm create clockgrove-world` after registry release.
-`create-clockgrove-world` 0.3.0 bundles `@clockgrove/world-toolchain` 0.3.0 and copies its
+`create-clockgrove-world` 0.4.0 bundles `@clockgrove/world-toolchain` 0.4.0 and copies its
 tarball into each generated world. Both packages target scene protocol 1, recorded as
 `"clockgroveProtocolVersion": 1` in their packed manifests.
 
@@ -32,7 +32,7 @@ Install the packed release once; this also installs the pinned `assetgrove` and 
 Use the tarball path printed by `release:pack` until the package is released to npm:
 
 ```sh
-npm install --global /absolute/path/create-clockgrove-world-0.3.0.tgz --ignore-scripts
+npm install --global /absolute/path/create-clockgrove-world-0.4.0.tgz --ignore-scripts
 ```
 
 From an empty workspace, install for your harness, then start it there:

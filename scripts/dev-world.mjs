@@ -20,14 +20,15 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
+const standalone = typeof CLOCKGROVE_STANDALONE !== "undefined" && CLOCKGROVE_STANDALONE;
 const CHILD = "CLOCKGROVE_DEV_WORLD_CHILD";
 const root = fileURLToPath(new URL("../", import.meta.url));
 /** `SAFETY_RULES` in packages/application/src/safety-rules.ts. */
 const SAFETY_RULE_NAMES = ["adults-only-free-text-chat"];
-const usage = `Usage: pnpm dev:world [--pack <pack-directory>] [--seed <text>] [--port <port>] [--hours <hours>]
+const usage = `Usage: ${standalone ? "clockgrove world dev --pack <pack-directory>" : "pnpm dev:world [--pack <pack-directory>]"} [--seed <text>] [--port <port>] [--hours <hours>]
                      [--scenario <name>] [--client-origin <origin>]... [--safety-rule <name>]...
 
-  --pack      a world pack directory (default: worlds/fixture/reference, the fixture world)
+  --pack      a world pack directory${standalone ? "" : " (default: worlds/fixture/reference, the fixture world)"}
   --seed      reseeds the pack's random streams; the same pack and seed start the same world
   --port      the loopback port the world listens on (default 8787; 0 picks a free one)
   --hours     how long the world and its credentials last (default 4)
@@ -68,6 +69,7 @@ async function launch() {
       process.stdout.write(usage);
       process.exit(0);
     }
+    if (standalone && !values.pack) throw new Error("--pack is required");
     const pack = path.resolve(values.pack ?? path.join(root, "worlds/fixture/reference"));
     if (!existsSync(path.join(pack, "manifest.json")) || !statSync(pack).isDirectory())
       throw new Error(`Not a world pack (no manifest.json): ${pack}`);
@@ -165,7 +167,7 @@ async function child(options) {
     process.on("message", (message) => message === "stop" && settle());
     process.on("disconnect", settle);
   });
-  await import("../packages/simulator/cli/typescript-hooks.mjs");
+  if (!standalone) await import("../packages/simulator/cli/typescript-hooks.mjs");
   const { runLocalWorld } = await import("../apps/runtime/local/world.ts");
   try {
     await runLocalWorld(options, (ready) => !stopping && process.send?.(ready), stop);

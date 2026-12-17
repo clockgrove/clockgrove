@@ -16,6 +16,8 @@ import path from "node:path";
 import { build } from "esbuild";
 import { SCENE_PROTOCOL_VERSION } from "../../contracts/src/scene-versions.ts";
 
+import { stageLocalWorld } from "./local-world.mjs";
+
 const directory = path.resolve(import.meta.dirname, "..");
 const directoryOfPackage = directory;
 const root = path.resolve(directory, "../..");
@@ -33,6 +35,7 @@ try {
     encoding: "utf8",
   }).trim();
   const inputs = new Set();
+  await stageLocalWorld(root, scratch, stage, inputs);
   const built = await build({
     entryPoints: [path.join(directory, "src/clockgrove.mjs")],
     outfile: path.join(stage, "bin/clockgrove.mjs"),
@@ -111,7 +114,7 @@ try {
     },
     clockgroveRevision: revision,
     clockgroveProtocolVersion: SCENE_PROTOCOL_VERSION,
-    files: ["bin", "web", "THIRD_PARTY_NOTICES.txt"],
+    files: ["bin", "db/schema", "web", "THIRD_PARTY_NOTICES.txt"],
   });
   await writeFile(path.join(stage, "THIRD_PARTY_NOTICES.txt"), await notices(inputs));
   await writeFile(path.join(stage, "package.json"), `${JSON.stringify(published, null, 2)}\n`);
@@ -174,6 +177,25 @@ async function notices(inputs) {
     if (!files.length && manifest.name === "snowball-stemmers" && manifest.version === "0.6.0") {
       sections.push(
         `${manifest.name}@${manifest.version} (upstream BSD-3-Clause; npm metadata declares ISC)\n${await readFile(path.join(directoryOfPackage, "release/notices/snowball-stemmers-0.6.0.LICENSE"), "utf8")}`,
+      );
+      continue;
+    }
+    // These packages ship their MIT notices at the end of their READMEs.
+    if (!files.length && ["pg-types", "pgpass"].includes(manifest.name)) {
+      const readme = await readFile(path.join(directory, "README.md"), "utf8");
+      const notice = readme.split(/^## license$/imu)[1];
+      if (notice?.includes("Copyright") && notice.includes("Permission is hereby granted")) {
+        sections.push(`${manifest.name}@${manifest.version} (${manifest.license})\n${notice}`);
+        continue;
+      }
+    }
+    if (
+      !files.length &&
+      manifest.license === "Apache-2.0" &&
+      ["@ai-sdk/provider-utils", "drizzle-orm"].includes(manifest.name)
+    ) {
+      sections.push(
+        `${manifest.name}@${manifest.version} (Apache-2.0)\n${await readFile(path.join(root, "LICENSES/Apache-2.0.txt"), "utf8")}`,
       );
       continue;
     }

@@ -4,7 +4,7 @@
 variants of the web game target. It stages a publishable manifest, README, MIT licence, executable
 CLI files and browser assets in a temporary directory. It writes one npm tarball and SHA-256
 sidecar to the caller's output directory, then removes staging. The packed manifest records the
-exact source Git revision as `clockgroveRevision`. Version 0.3.0 declares scene protocol 1
+exact source Git revision as `clockgroveRevision`. Version 0.4.0 declares scene protocol 1
 in `clockgroveProtocolVersion`. The scene projection has a separate version.
 
 Consumers pin the version. Exported `./clockgrove` and `./web` resolve to executable files; callers
@@ -22,9 +22,32 @@ entry, including whether a win remains possible after detours.
 [external pack checks](../../simulator/docs/conformance.md#installed-conformance) on one source pack.
 Staging bundles the worker with esbuild. Running it requires the optional peer `wrangler@4.171.0`
 for Miniflare and real workerd. The CLI returns `result.reports` on success or the failed check in
-`refusal.code`, such as `golden-match` or `workers-runtime`. The other commands
-remain usable offline without Wrangler. Pass an absolute path or one relative to the current directory.
+`refusal.code`, such as `golden-match` or `workers-runtime`. Only `pack check` and `world dev`
+need Wrangler. Pass an absolute path or one relative to the current directory.
 The conformance journey compares Node and workerd reports and verifies rejection of a changed golden.
+
+## Local play
+
+`clockgrove world dev --pack <directory> --port 0` runs the
+[local world](../../../docs/runbooks/development.md#local-world) from a source pack with the
+same Wrangler peer as conformance and PostgreSQL 18 with pgvector 0.8.6 or later in 0.8 on
+`PATH`. Use `--port 0` for a free loopback port, `--seed` for repeatable play, `--scenario`
+for a named starting state and `--hours` for the lifetime (default four hours).
+Repeat `--client-origin` for browser origins or `--safety-rule` for additional safety rules.
+
+Wait for the `clockgrove.world.ready` JSON line on stdout. Give the player only their own
+credential. The [client SDK](../../client/README.md) uses `origin` and `scope` from that line.
+Send SIGTERM and wait for exit code 0 to finish cleanup. Diagnostics go to stderr.
+
+## Private games
+
+`clockgrove world game --pack <directory>` serves [local text games](../../../docs/protocols/text-game-mcp.md)
+over MCP on stdio. Supply a source pack with a visitor policy and a `game.json` win condition.
+Launch a fresh server per visitor and discard it when the connection closes. Each `start_game`
+call creates a new private copy. Its `gameId` works only on that connection. Pass it to `act`
+with the chosen action, for example `{"gameId":"<id>","action":{"kind":"move","exit":"north"}}`.
+
+## Generated worlds
 
 `world check --brief <file> --pack <directory> --out <artifact>` validates the brief, then
 rebuilds the pack artifact in the same process using the existing brief-check and pack-build

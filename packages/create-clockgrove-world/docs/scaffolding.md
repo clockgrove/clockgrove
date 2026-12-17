@@ -1,7 +1,7 @@
 # Scaffolding
 
-The 0.3.0 scaffolder pins the version of the [toolchain](../../world-toolchain/docs/distribution.md)
-it bundles, 0.3.0. Both staged manifests declare `clockgroveProtocolVersion` 1 for the engine's
+The 0.4.0 scaffolder pins the version of the [toolchain](../../world-toolchain/docs/distribution.md)
+it bundles, 0.4.0. Both staged manifests declare `clockgroveProtocolVersion` 1 for the engine's
 scene protocol.
 
 The CLI validates the brief through the bundled Clockgrove toolchain before creating a destination.
