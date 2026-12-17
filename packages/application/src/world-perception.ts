@@ -115,7 +115,7 @@ export interface PerceptionReplayBaseline {
     relationships: readonly RelationshipHistoryRevision[];
   }>;
   replay(to: bigint): Promise<{ readonly state: WorldState }>;
-  sources(from: bigint, to: bigint): Promise<readonly PerceptionSourceEvent[]>;
+  sources(from: bigint, to: bigint): Promise<readonly PhysicalSource[]>;
 }
 
 export type PerceptionReplayPorts = PartitionReplayPorts &
@@ -583,7 +583,7 @@ export async function rebuildActorCognition(
 
 type PhysicalSource = PerceptionSourceEvent | { readonly mobility: unknown };
 
-function physicalSources(
+export function physicalSources(
   page: readonly {
     readonly eventId: string;
     readonly commandId: string;

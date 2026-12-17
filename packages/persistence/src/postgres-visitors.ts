@@ -20,10 +20,27 @@ interface VisitorScope extends WorldPartitionScope {
   readonly worldMembershipId: WorldMembershipId;
 }
 
-const history = `SELECT partition_sequence::text AS sequence, payload, payload_hash AS "payloadHash" FROM clockgrove.events
-      WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND partition_id=$4
-      AND space_id=$5 AND principal_id=clockgrove.runtime_principal_id()
-      AND attribution->>'worldMembershipId'=$6 AND attribution->>'personaId'=$7
+type Route = WorldPartitionScope & { readonly spaceId: SpaceId };
+type Cut = { parent: string; sequence: string };
+
+async function parentCut(client: PostgreSqlClient, scope: Route) {
+  const { rows } = await client.query(
+    `SELECT parent_timeline_id AS parent, head_sequence::text AS sequence
+       FROM clockgrove.public_graph_fork_cut($1,$2,$3) WHERE partition_id=$4`,
+    [scope.tenantId, scope.worldId, scope.timelineId, scope.partitionId],
+  );
+  const cut = rows[0] as Cut | undefined;
+  if (!cut?.parent || !cut.sequence || rows.length !== 1)
+    throw new Error("missing visitor fork cut");
+  return cut;
+}
+
+const lineage = `FROM clockgrove.events WHERE tenant_id=$1 AND world_id=$2 AND partition_id=$4
+      AND space_id=$5 AND (timeline_id=$3 OR (timeline_id=$6 AND partition_sequence<=$7))`;
+
+const history = `SELECT partition_sequence::text AS sequence, payload, payload_hash AS "payloadHash" ${lineage}
+      AND principal_id=clockgrove.runtime_principal_id()
+      AND attribution->>'worldMembershipId'=$8 AND attribution->>'personaId'=$9
       AND event_type='VisitorTransition'`;
 
 async function authorize(client: PostgreSqlClient, scope: VisitorScope, roles?: readonly string[]) {
@@ -37,24 +54,43 @@ async function authorize(client: PostgreSqlClient, scope: VisitorScope, roles?: 
     scope.personaId,
   ];
   const result = await client.query(
-    `SELECT 1 WHERE clockgrove.visitor_authorized($1,$2,$3,$4,$5,$6,$7,$8)`,
+    `SELECT kind FROM clockgrove.timelines WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND clockgrove.visitor_authorized($1,$2,$3,$4,$5,$6,$7,$8)`,
     [...values, roles ?? null],
   );
   if (result.rows.length !== 1)
     throw new AuthorizationRefusedError("You do not have permission to visit this world.");
-  return values;
+  const cut =
+    (result.rows[0] as { kind: string }).kind === "branch"
+      ? await parentCut(client, scope)
+      : undefined;
+  return {
+    values: [...values.slice(0, 5), cut?.parent ?? null, cut?.sequence ?? null, ...values.slice(5)],
+    cut,
+  };
 }
 
 export async function possessionsAt(
   client: PostgreSqlClient,
-  scope: WorldPartitionScope & { readonly spaceId: SpaceId },
+  scope: Route,
+  physicalBranch: boolean,
+) {
+  return readPossessions(
+    client,
+    scope,
+    physicalBranch ? await parentCut(client, scope) : undefined,
+  );
+}
+
+async function readPossessions(
+  client: PostgreSqlClient,
+  scope: Route,
+  cut: Cut | undefined,
   through?: bigint,
 ) {
   const { rows } = await client.query(
     `SELECT DISTINCT ON (payload#>>'{action,objectId}') payload,payload_hash AS "payloadHash"
- FROM clockgrove.events WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND partition_id=$4
- AND space_id=$5 AND event_type='visitor.mobility' AND payload->>'kind'<>'crossSpace'
- AND ($6::bigint IS NULL OR partition_sequence<=$6)
+ ${lineage} AND event_type='visitor.mobility' AND payload->>'kind'<>'crossSpace'
+ AND ($8::bigint IS NULL OR partition_sequence<=$8)
  ORDER BY payload#>>'{action,objectId}',partition_sequence DESC`,
     [
       scope.tenantId,
@@ -62,6 +98,8 @@ export async function possessionsAt(
       scope.timelineId,
       scope.partitionId,
       scope.spaceId,
+      cut?.parent ?? null,
+      cut?.sequence ?? null,
       through?.toString() ?? null,
     ],
   );
@@ -77,13 +115,13 @@ export async function lockedVisitorAnchor(
   roles: readonly string[],
   payload: unknown,
 ) {
-  const values = await authorize(client, scope, roles);
+  const { values, cut } = await authorize(client, scope, roles);
   const { rows } = await client.query(
     `${history} ORDER BY partition_sequence DESC LIMIT 1`,
     values,
   );
   const visitorAnchor = rows.length === 0 ? null : decodeVisitorTransition(rows[0]).spaceId;
-  const possessions = await possessionsAt(client, scope);
+  const possessions = await readPossessions(client, scope, cut);
   const presentPersonas: WorldPersonaId[] = [];
   const action = (payload as { action?: { recipient?: { kind: string; personaId: string } } })
     ?.action;
@@ -91,11 +129,10 @@ export async function lockedVisitorAnchor(
   if (recipient?.kind === "persona") {
     const presence = await client.query(
       `SELECT payload,payload_hash AS "payloadHash" FROM (
-       SELECT event_id,payload,payload_hash FROM clockgrove.events
-       WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND partition_id=$4 AND space_id=$5
-       AND event_type='VisitorTransition' AND attribution->>'personaId'=$8
+       SELECT event_id,payload,payload_hash ${lineage}
+       AND event_type='VisitorTransition' AND attribution->>'personaId'=$10
        ORDER BY partition_sequence DESC LIMIT 1
-    ) latest WHERE clockgrove.visitor_authorized($1,$2,$3,$4,$5,$6,$7,$9,event_id)`,
+    ) latest WHERE clockgrove.visitor_authorized($1,$2,$3,$4,$5,$8,$9,$11,event_id)`,
       [...values, recipient.personaId, roles],
     );
     if (presence.rows.length && decodeVisitorTransition(presence.rows[0]).spaceId === visitorAnchor)
@@ -136,9 +173,9 @@ export function currentVisitorTransition(
   through: bigint,
 ) {
   return withClientTransaction(client, { authorization }, async () => {
-    const values = await authorizeReader(client, authorization, scope);
+    const { values } = await authorizeReader(client, authorization, scope);
     const { rows } = await client.query(
-      `${history} AND partition_sequence<=$8 ORDER BY partition_sequence DESC LIMIT 1`,
+      `${history} AND partition_sequence<=$10 ORDER BY partition_sequence DESC LIMIT 1`,
       [...values, through.toString()],
     );
     return rows.length === 0 ? null : decodeVisitorTransition(rows[0]);
@@ -155,14 +192,14 @@ export function replayVisitorAnchor(
   through: bigint,
 ) {
   return withClientTransaction(client, { authorization }, async () => {
-    const values = await authorizeReader(client, authorization, scope);
+    const { values } = await authorizeReader(client, authorization, scope);
     let anchor: SpaceId | null = null;
     let cursor = 0n;
     while (cursor < through) {
       const { rows } = await client.query(
         history +
-          ` AND partition_sequence>$8 AND partition_sequence<=$9
-        ORDER BY partition_sequence ASC LIMIT $10`,
+          ` AND partition_sequence>$10 AND partition_sequence<=$11
+        ORDER BY partition_sequence ASC LIMIT $12`,
         [...values, cursor.toString(), through.toString(), REPLAY_PAGE],
       );
       for (const row of rows) {
@@ -182,8 +219,8 @@ export function currentVisitorInventory(
   through: bigint,
 ) {
   return withClientTransaction(client, { authorization }, async () => {
-    await authorizeReader(client, authorization, scope);
-    return (await possessionsAt(client, scope, through))
+    const { cut } = await authorizeReader(client, authorization, scope);
+    return (await readPossessions(client, scope, cut, through))
       .flatMap(({ holder, objectId }) =>
         holder.kind === "persona" && holder.personaId === scope.personaId ? [objectId] : [],
       )

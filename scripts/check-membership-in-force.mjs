@@ -65,7 +65,7 @@ export const ALLOWED = new Map([
     "Branch retirement deletes the retired branch's own membership rows. It admits no one: only the world's registered system principal may call it.",
   ],
   [
-    "clockgrove.physical_branch_member(text,text,text,text,text):local_member",
+    "clockgrove.branch_membership_revoked(text,text,text,text,text):local_member",
     "A refusal read: any revoked branch-local row withdraws the membership the branch inherits from the live timeline, whatever its commit time. The rule would hide exactly the rows that refuse.",
   ],
   [

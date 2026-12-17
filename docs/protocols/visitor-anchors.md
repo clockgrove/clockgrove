@@ -72,3 +72,15 @@ revision once. Replay applies the recorded parent change or destination frame
 without consulting new policy. The latest non-crossing event for an object at a
 partition sequence determines its inventory holder. `currentVisitorInventory`
 lists only the authorized persona's directly held objects at that cut.
+
+## Preview partitions
+
+After physical branch materialization, the journal uses the fork's captured visitor membership
+and the current live membership. Both must allow public scene access and world commands.
+Revocation, a different persona or mismatched command roles refuse the action. Gifts check
+the recipient's membership and latest presence on the same history.
+
+Read the parent partition only through the manifest's head sequence, then the preview suffix.
+Use this sequence for anchor replay, inventory and possession checks on ordinary containment
+edits. Physical containment starts from the fork snapshot. Preview commands append only to
+the branch. A later live pickup, drop or move cannot change this history.

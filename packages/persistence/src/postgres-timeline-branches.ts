@@ -27,6 +27,7 @@ import {
   JournalReadIntegrityError,
   type PartitionStateDocument,
   type PerceptionReplayBaseline,
+  physicalSources,
   plainValue,
   preparePhysicalPromotion,
   promotionConflictId,
@@ -620,15 +621,7 @@ export class PostgreSqlBranchTimelines {
           to > head
             ? await ports.events.readPartition(scope, { from: from > head ? from : head + 1n, to })
             : [];
-        return suffix
-          .filter((event) => WORLD_KERNEL_EVENT_TYPES.includes(event.type))
-          .map((event) => ({
-            eventId: event.eventId,
-            commandId: event.commandId,
-            kernelEvent: plainValue(
-              decodeCanonicalNode((event.payload as { kernelEvent: never }).kernelEvent),
-            ) as WorldEvent,
-          }));
+        return physicalSources(suffix);
       },
     };
   }
