@@ -1,7 +1,9 @@
+import { mkdir, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { allowDecision, executeWorldCommand } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { PostgreSqlWorldCommandJournal } from "@clockgrove/persistence";
-import { createSimulatorPackPorts } from "@clockgrove/simulator";
+import { createSimulatorPackPorts, previewSeedProjection } from "@clockgrove/simulator";
 import {
   decodeResource,
   encodeResource,
@@ -138,4 +140,52 @@ export async function visitorFixture(fixture: DatabaseFixture, modality?: "sight
     );
   };
   return { sql, submit, authorization, target, route, identity, provisioned, policy };
+}
+
+/** Write a private variant of the lighthouse so the native owner installs these policies at birth. */
+export async function writeDarkVisitorWorld(directory: string) {
+  const source = await buildVisitorWorldSource();
+  const path = "policies/visitors.json";
+  const policy = parseVisitorPolicy(decodeResource(source.resources[path]!, path));
+  const bytes = encodeResource({
+    ...policy,
+    spaces: policy.spaces.map((room) => ({
+      ...room,
+      dark: true,
+      ...(room.id === "beacon.hall" ? { lights: ["beacon.gallery"] } : {}),
+      exits: room.exits.map((exit) => ({ ...exit, lit: exit.name === "up" })),
+    })),
+    entities: policy.entities.map((item) => ({
+      ...item,
+      ...(item.id === "beacon.hammer"
+        ? { light: true, name: "Lantern", description: "A brass lantern." }
+        : {}),
+      ...(item.id === "beacon.axe-01" ? { discoverBy: "listen" } : {}),
+      ...(item.id === "beacon.chair" ? { discoverBy: "touch" } : {}),
+      ...(["beacon.desk", "beacon.chest"].includes(item.id) ? { group: "shapes" } : {}),
+    })),
+    standingSounds: [
+      {
+        id: "hum",
+        spaceId: "beacon.tower",
+        radius: 2,
+        silentWhenBurningIn: ["beacon.hall", "beacon.gallery"],
+        description: "A low hum.",
+        stopped: "Silence.",
+        returned: "The hum returns.",
+      },
+    ],
+  });
+  source.resources[path] = bytes;
+  source.manifest.policies.find((entry: { path: string }) => entry.path === path).sha256 =
+    await sha256Hex(bytes);
+  const preview = await previewSeedProjection(source, { sha256: sha256Hex });
+  if (!preview.ok) throw new Error(preview.error.message);
+  source.manifest.expectedSeedProjectionHash = preview.value.actual;
+  await writeFile(join(directory, "manifest.json"), encodeResource(source.manifest));
+  for (const [name, bytes] of Object.entries(source.resources)) {
+    const file = join(directory, "resources", name);
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, bytes);
+  }
 }

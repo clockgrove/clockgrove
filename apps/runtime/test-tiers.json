@@ -283,6 +283,11 @@
     "claim": "Two private Keeper sessions stay separate across browser restart and owner eviction",
     "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
   },
+  "test/darkness.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 5,
+    "claim": "Two visitors navigate darkness, discover objects independently and trace a standing sound through Why and exact replay"
+  },
   "test/decision-cognition.journey.postgres.test.ts": {
     "tier": 1,
     "seconds": 18,
