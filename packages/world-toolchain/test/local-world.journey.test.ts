@@ -74,7 +74,7 @@ it("plays the installed local world through the packed client and shuts down cle
         spaceId: "fixture.neighborhood",
         receipt: {
           type: "public_say",
-          speech: { speakerId: "fixture.keeper", text: "Good morning" },
+          speech: { speakerId: "fixture.keeper", text: "Chitters aloud (scripted fixture line)." },
           attribution: { principalId: "principal-player" },
         },
       });
