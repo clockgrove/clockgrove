@@ -70,3 +70,24 @@ Replaying it against the same world reproduces the full snapshot, including supe
 In the example, the journal starts with the guest at position 1. The two moves at positions
 2 and 4 cause point entries at 3 and 5. After undo at 6, `why()` returns just the charts
 point with `cause: 2` and `event: { kind: "moved", spaceId: "beacon.gallery" }`.
+
+## Private actions and senses
+
+Use the public object handles from `look.entities`, `found` or `inventory`. The game
+resolves operands against the visitor's current room and possessions before applying the
+[kernel's sensory rules](../../kernel/docs/visitor-senses.md).
+
+- Take with `{ kind: "pickup", objectId }`, drop with `{ kind: "drop", objectId }` and
+  put a held object in an open container with `{ kind: "put", objectId, containerId }`.
+- `{ kind: "listen" }` and `{ kind: "touch" }` return newly discovered handles and names
+  in `found`. That list stays with the turn. Each answer includes audible standing sounds in `sounds`.
+- `{ kind: "light", target }` and `{ kind: "extinguish", target }` take a public handle or
+  name. A carried flame moves with its owner. In darkness the visitor remembers traversed passages.
+
+The new actions use their action shape as the scoring fact. Match the supplied public
+operands exactly. Undo and start over restore sensory state alongside inventory and points.
+
+To continue after a host restart, call `world.resume(issuer, snapshot.journal)` with the
+trusted issuer and the owner's stored journal. This validates the same facts as `replay`
+and returns a playable session with the original identities. Authorize the owner before
+restoring. A self-consistent journal does not authenticate its sender.

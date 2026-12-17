@@ -22,6 +22,7 @@ export {
 export {
   createPrivateGameWorld,
   type GameAction,
+  type GameAnswer,
   type GameEvent,
   type GameFact,
   type GameIssuer,

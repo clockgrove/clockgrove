@@ -1,21 +1,33 @@
 import { decodeOpaqueId, type ObjectId, type SpaceId } from "@clockgrove/contracts";
 import type { WorldState } from "@clockgrove/domain";
 import {
+  audibleStandingSounds,
+  burningSpaces,
   canonicalBytes,
   decideVisitorAction,
   decideVisitorMobility,
+  decideVisitorSense,
   decideVisitorUse,
+  emptyVisitorSenses,
   lookAsVisitor,
   type MobilityState,
   type ObjectUse,
+  replayVisitorSense,
+  resolveVisitorTarget,
   type VisitorMap,
+  type VisitorSenses,
   visitorInventory,
+  visitorItem,
 } from "@clockgrove/kernel";
 import { bytesEqual } from "./canonical-decode.js";
 import { SCENARIO_LIMITS } from "./scenario/document.js";
 import { clonePlain } from "./scenario/support.js";
 
+type SenseAction = Parameters<typeof decideVisitorSense>[3];
+
 export type GameAction =
+  | SenseAction
+  | { readonly kind: "put"; readonly objectId: ObjectId; readonly containerId: ObjectId }
   | { readonly kind: "move"; readonly exit: string }
   | { readonly kind: "pickup" | "drop"; readonly objectId: ObjectId }
   | {
@@ -26,6 +38,8 @@ export type GameAction =
     };
 
 export type GameFact =
+  | SenseAction
+  | { readonly kind: "put"; readonly objectId: string; readonly containerId: string }
   | { readonly kind: "moved"; readonly spaceId: string }
   | { readonly kind: "pickup" | "drop"; readonly objectId: string }
   | { readonly kind: "use"; readonly use: ObjectUse; readonly targetId: string };
@@ -59,6 +73,8 @@ export type GameEvent =
   | { readonly kind: "start-over" };
 
 interface Turn extends MobilityState {
+  readonly senses: VisitorSenses;
+  readonly found: readonly { readonly id: ObjectId; readonly name: string }[];
   readonly spaceId: SpaceId;
   readonly earned: readonly {
     readonly id: string;
@@ -71,7 +87,9 @@ interface Turn extends MobilityState {
 
 type Refusal = { readonly code: string; readonly reason: string };
 
-interface GameAnswer extends Guest {
+export interface GameAnswer extends Guest {
+  readonly found: Turn["found"];
+  readonly sounds: readonly string[];
   readonly turn: number;
   readonly score: number;
   readonly outcome: Turn["outcome"];
@@ -90,6 +108,18 @@ function matches(pattern: GameFact, event: GameFact) {
   switch (pattern.kind) {
     case "moved":
       return event.kind === "moved" && pattern.spaceId === event.spaceId;
+    case "listen":
+    case "touch":
+      return event.kind === pattern.kind;
+    case "light":
+    case "extinguish":
+      return event.kind === pattern.kind && event.target === pattern.target;
+    case "put":
+      return (
+        event.kind === "put" &&
+        event.objectId === pattern.objectId &&
+        event.containerId === pattern.containerId
+      );
     case "use":
       return (
         event.kind === "use" && pattern.targetId === event.targetId && pattern.use === event.use
@@ -117,6 +147,8 @@ export function createPrivateGameWorld(
   const origin: Turn = {
     spaceId: join.spaceId,
     state,
+    senses: emptyVisitorSenses,
+    found: [],
     possessions: [],
     earned: [],
     outcome: "playing",
@@ -131,15 +163,21 @@ export function createPrivateGameWorld(
     const turns = [origin];
     const current = () => turns[turns.length - 1]!;
     function read(refusal?: Refusal): GameAnswer {
-      const { spaceId, state, possessions, outcome, earned } = current();
+      const { spaceId, state, possessions, outcome, earned, senses, found } = current();
+      const observer = { personaId, senses };
       return clonePlain({
         gameId,
         guestId,
         turn: turns.length - 1,
         score: earned.length,
         outcome,
-        look: lookAsVisitor(policy, spaceId, state, possessions),
-        inventory: visitorInventory(possessions, personaId),
+        look: lookAsVisitor(policy, spaceId, state, possessions, observer),
+        found,
+        sounds: audibleStandingSounds(policy, spaceId, new Set(burningSpaces(state, senses))),
+        inventory: visitorInventory(possessions, personaId).map((id) => {
+          const item = policy.entities.find((entity) => entity.id === id);
+          return visitorItem(policy, observer, item!, false)!.id;
+        }),
         ...(refusal ? { refusal: { code: refusal.code, reason: refusal.reason } } : {}),
       });
     }
@@ -154,15 +192,18 @@ export function createPrivateGameWorld(
       const visitor = {
         personaId,
         spaceId: before.spaceId,
+        senses: before.senses,
         roles: ["visitor"],
         presentPersonas: [],
       };
-      let { spaceId, state, possessions } = before;
+      const resolve = (target: string) => resolveVisitorTarget(policy, before, visitor, target);
+      let { spaceId, state, possessions, senses } = before;
+      let found: Turn["found"] = [];
       let event: GameFact;
       switch (kind) {
         case "move": {
           action = { kind, exit: input.exit };
-          const route = decideVisitorAction(policy, spaceId, action);
+          const route = decideVisitorAction(policy, spaceId, action, { ...visitor, state });
           if (!route.ok) return read(route);
           spaceId = route.spaceId;
           if (visitorInventory(possessions, personaId).length) {
@@ -176,21 +217,60 @@ export function createPrivateGameWorld(
             if (!crossing.ok) return read(crossing);
             ({ state, possessions } = crossing);
           }
+          if (route.transition?.kind === "moved")
+            senses = replayVisitorSense(senses, { ...route.transition, personaId });
           event = { kind: "moved", spaceId };
           break;
         }
+        case "light":
+        case "extinguish":
+        case "listen":
+        case "touch": {
+          action =
+            kind === "light" || kind === "extinguish" ? { kind, target: input.target } : { kind };
+          const result = decideVisitorSense(policy, before, visitor, action);
+          if (!result.ok) return read(result);
+          for (const fact of result.facts) senses = replayVisitorSense(senses, fact);
+          found = result.found;
+          event = action;
+          break;
+        }
+        case "put":
         case "pickup":
         case "drop": {
-          action = { kind, objectId: input.objectId };
-          const result = decideVisitorMobility(policy, before, visitor, action);
+          const object = resolve(input.objectId);
+          if (!object.ok) return read(object);
+          let mobility: Parameters<typeof decideVisitorMobility>[3];
+          if (kind === "put") {
+            const container = resolve(input.containerId);
+            if (!container.ok) return read(container);
+            action = { kind, objectId: input.objectId, containerId: input.containerId };
+            mobility = {
+              kind: "placeInContainer",
+              objectId: object.objectId,
+              containerId: container.objectId,
+            };
+          } else {
+            action = { kind, objectId: input.objectId };
+            mobility = { kind, objectId: object.objectId };
+          }
+          const result = decideVisitorMobility(policy, before, visitor, mobility);
           if (!result.ok) return read(result);
           ({ state, possessions } = result);
-          event = { kind: action.kind, objectId: action.objectId };
+          event = action;
           break;
         }
         case "use": {
+          const tool = resolve(input.toolId);
+          if (!tool.ok) return read(tool);
+          const target = resolve(input.targetId);
+          if (!target.ok) return read(target);
           action = { kind, toolId: input.toolId, targetId: input.targetId, use: input.use };
-          const result = decideVisitorUse(policy, before, visitor, action);
+          const result = decideVisitorUse(policy, before, visitor, {
+            toolId: tool.objectId,
+            targetId: target.objectId,
+            use: input.use,
+          });
           if (!result.ok) return read(result);
           state = result.state;
           event = { kind: "use", targetId: action.targetId, use: action.use };
@@ -214,6 +294,8 @@ export function createPrivateGameWorld(
           : matches(win, event));
       turns.push({
         action: cause,
+        senses,
+        found,
         state,
         possessions,
         spaceId,
@@ -246,33 +328,41 @@ export function createPrivateGameWorld(
     };
   }
 
+  function restore(history: readonly GameEvent[]) {
+    const start = history[0];
+    if (start?.kind !== "started") throw new Error("Missing game start");
+    const game = session(start);
+    for (const entry of history) {
+      switch (entry.kind) {
+        case "action":
+          game.act(entry.action);
+          break;
+        case "undo":
+          game.undo();
+          break;
+        case "start-over":
+          game.startOver();
+          break;
+      }
+    }
+    // Recompute awards and control targets; a missing or altered fact invalidates the history.
+    const snapshot = game.snapshot();
+    if (!bytesEqual(canonicalBytes(history), canonicalBytes(snapshot.journal)))
+      throw new Error("Inconsistent game journal");
+    return game;
+  }
+
   return {
     start(issuer: GameIssuer) {
       if (issuer !== trustedIssuer) throw new Error("Untrusted game issuer");
       return session(issuer.issue());
     },
+    resume(issuer: GameIssuer, history: readonly GameEvent[]) {
+      if (issuer !== trustedIssuer) throw new Error("Untrusted game issuer");
+      return restore(history);
+    },
     replay(history: readonly GameEvent[]) {
-      const start = history[0];
-      if (start?.kind !== "started") throw new Error("Missing game start");
-      const game = session(start);
-      for (const entry of history) {
-        switch (entry.kind) {
-          case "action":
-            game.act(entry.action);
-            break;
-          case "undo":
-            game.undo();
-            break;
-          case "start-over":
-            game.startOver();
-            break;
-        }
-      }
-      // Recompute awards and control targets; a missing or altered fact invalidates the history.
-      const snapshot = game.snapshot();
-      if (!bytesEqual(canonicalBytes(history), canonicalBytes(snapshot.journal)))
-        throw new Error("Inconsistent game journal");
-      return snapshot;
+      return restore(history).snapshot();
     },
   };
 }
