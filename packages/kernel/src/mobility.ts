@@ -1,5 +1,6 @@
 import type { ObjectId, SpaceId, SpatialFrameId, WorldPersonaId } from "@clockgrove/contracts";
 import { validateWorldState, type WorldEntity, type WorldState } from "@clockgrove/domain";
+import { type VisitorSenses, visitorTargetDenial } from "./visitor-senses.js";
 import type { VisitorMap } from "./visitors.js";
 
 type Holder =
@@ -64,6 +65,7 @@ type InstalledMap = VisitorMap & {
 };
 
 interface Visitor {
+  readonly senses?: VisitorSenses;
   readonly spaceId: SpaceId;
   readonly personaId: WorldPersonaId;
   readonly roles: readonly string[];
@@ -178,7 +180,23 @@ export function decideVisitorMobility(
   action: MobilityAction,
 ) {
   const { state, possessions } = current;
-  const { spaceId, personaId } = visitor;
+  const { spaceId, personaId, senses } = visitor;
+  if (action.kind !== "crossSpace") {
+    const operands = [action.objectId];
+    if ("containerId" in action) operands.push(action.containerId);
+    if (action.kind === "give" && action.recipient.kind === "character")
+      operands.push(action.recipient.objectId);
+    for (const id of operands) {
+      const denial = visitorTargetDenial(
+        policy,
+        state,
+        spaceId,
+        id,
+        senses && { personaId, senses },
+      );
+      if (denial) return { ...denial, versions: [], objectIds: [] } as const;
+    }
+  }
   const entities = new Map(state.entities.map((entity) => [entity.objectId, entity]));
   const held = new Map(possessions.map(({ objectId, holder }) => [objectId, holder]));
   const inventory = visitorInventory(possessions, personaId);

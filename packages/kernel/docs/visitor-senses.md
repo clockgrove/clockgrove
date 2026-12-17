@@ -1,0 +1,30 @@
+# Visitor senses
+
+Supply the persona and its timeline's `VisitorSenses` to `lookAsVisitor`, and include the
+visitor map in the final argument to `resolveAnchoredPerception`. A `dark` room blocks
+sight unless an exposed burning source is there or its room lists this neighbour in
+`lights`. Light does not propagate again. Pass the current world state with the observer
+to `decideVisitorAction`. In darkness it allows a `lit` exit or a previously crossed
+passage in either direction, subject to ordinary entry checks. When there is just
+one exit each way between two rooms, those exits form a passage. For parallel routes,
+set `reverse` on either exit to the corresponding return exit's name. Crossing one
+route never teaches a visitor a different route between the same rooms.
+
+`decideVisitorSense` lights or extinguishes a local loose or personally held `light`.
+Listening and touching find local things marked with the matching `discoverBy`.
+Record the returned facts and successful crossings with their persona. Fold them with
+`replayVisitorSense` from `emptyVisitorSenses`. Keep these canonical facts private.
+Use `resolveVisitorTarget` for public names and handles before mobility or use decisions.
+Pass the same senses to those decisions. Protected handles use the entity's position
+in the installed policy. While lit, members of a `group` share a collective description
+and cannot be targeted individually. Private names, IDs and handles of undiscovered
+members remain unknown. Public operands can reach contents through open, accessible
+containers. Lighting and discovery still require exposed objects.
+
+For `standingSounds`, `audibleStandingSounds` follows outgoing exits through accessible
+rooms up to the declared radius. Compare sets of `burningSpaces` immediately before
+and after each act with `standingSoundChanges`. Any flame in a room listed in
+`silentWhenBurningIn` silences the sound. Supply post-act listener locations and the
+causing command ID. The result gives one fact per change and listener in policy then
+persona order. The command owner must journal these facts and deliver only each
+listener's own text. Walking into range alone does not change the sound.
