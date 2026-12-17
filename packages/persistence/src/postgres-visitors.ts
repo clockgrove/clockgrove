@@ -239,6 +239,27 @@ export function replayVisitorAnchor(
   scope: VisitorScope,
   through: bigint,
 ) {
+  return replayVisits(client, authorization, scope, through);
+}
+
+export async function replayVisitorRoute(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: VisitorScope,
+  through: bigint,
+) {
+  const route = new Map<string, Set<string>>();
+  await replayVisits(client, authorization, scope, through, route);
+  return route;
+}
+
+function replayVisits(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: VisitorScope,
+  through: bigint,
+  route?: Map<string, Set<string>>,
+) {
   return withClientTransaction(client, { authorization }, async () => {
     const { values } = await authorizeReader(client, authorization, scope);
     let anchor: SpaceId | null = null;
@@ -252,7 +273,15 @@ export function replayVisitorAnchor(
       );
       for (const row of rows) {
         anchor = foldVisitorTransition(anchor, row);
-        cursor = BigInt((row as { sequence: string }).sequence);
+        const { sequence, payload } = row as {
+          sequence: string;
+          payload: ReturnType<typeof decodeVisitorTransition>;
+        };
+        if (route) {
+          if (payload.kind === "moved") route.get(payload.fromSpaceId)?.add(payload.exit);
+          if (!route.has(anchor)) route.set(anchor, new Set());
+        }
+        cursor = BigInt(sequence);
       }
       if (rows.length < REPLAY_PAGE) break;
     }

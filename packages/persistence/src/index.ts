@@ -83,6 +83,7 @@ export {
   currentVisitorTransition,
   currentVisitorView,
   replayVisitorAnchor,
+  replayVisitorRoute,
   scenePossessions,
   sceneVisitorAnchor,
 } from "./postgres-visitors.js";

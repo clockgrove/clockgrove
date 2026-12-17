@@ -559,6 +559,9 @@ Bodies: `{version: 1, tenantId, worldId, timelineId, spaceId, ...}`. Validate th
 `away-summary`, `away-summary/read`, `entity`, `why`, `flashback`, `flashback/marks`, `view-trace`.
 Why/flashback accept journal identifiers without a shorter byte limit.
 
+`WorldClient.readVisitorMap` calls `POST /v1/runtime/visitors/map` for the
+[visitor map](visitor-anchors.md#visitor-map) of entered places and perceived exits.
+
 Recorded `why` decisions distinguish `selectionTier: "policy"` from `reflex` and `utility`. [Validated policy proposals](learning.md) cite private evaluation evidence without a model attempt.
 
 `why` exclusions include `believed-unavailable`
