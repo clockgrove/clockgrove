@@ -124,6 +124,66 @@ it("checks visitor routes, entry and descriptions against unambiguous pack ident
   }
 });
 
+it("binds darkness, return passages, protected identities and sounds to visitor spaces", async () => {
+  const exit = { name: "out", to: hall.id, reverse: "in", lit: true };
+  const room = { ...hall, dark: true, exits: [exit, { name: "in", to: hall.id }] };
+  const item = {
+    id: "beacon.larder",
+    name: "Larder",
+    description: "A cupboard.",
+    light: true,
+    discoverBy: "touch",
+    group: "cupboards",
+  };
+  const sound = {
+    id: "hum",
+    spaceId: hall.id,
+    radius: 3,
+    silentWhenBurningIn: [hall.id],
+    description: "A hum.",
+    stopped: "Silence.",
+    returned: "The hum returns.",
+  };
+  const valid = { ...policy, spaces: [room], entities: [item], standingSounds: [sound] };
+  expect((await validateWorldPack(await source(valid, true), ports)).ok).toBe(true);
+  expect(parseVisitorPolicy(valid)).toEqual(valid);
+  const loft = { ...hall, id: "beacon.loft" };
+  const adjacent = { ...room, lights: [loft.id], exits: [{ name: "up", to: loft.id }] };
+  expect(parseVisitorPolicy({ ...valid, spaces: [adjacent, loft] }).spaces).toEqual([
+    adjacent,
+    loft,
+  ]);
+  for (const [change, field] of [
+    [{ spaces: [{ ...room, lights: ["beacon.loft"] }] }, "spaces[0].lights[0]"],
+    [{ spaces: [{ ...room, exits: [exit] }] }, "spaces[0].exits[0].reverse"],
+    [
+      { spaces: [{ ...room, exits: [...room.exits, { ...exit, name: "over" }] }] },
+      "spaces[0].exits[2].reverse",
+    ],
+    [
+      { spaces: [{ ...room, exits: [exit, { name: "in", to: hall.id, reverse: "over" }] }] },
+      "spaces[0].exits[0].reverse",
+    ],
+    [{ entities: [{ ...item, light: 1 }] }, "entities[0].light"],
+    [{ entities: [{ ...item, discoverBy: "look" }] }, "entities[0].discoverBy"],
+    [{ entities: [{ ...item, name: "visitor-group-0" }] }, "entities[0].name"],
+    [{ standingSounds: [sound, sound] }, "standingSounds[1].id"],
+    [{ standingSounds: [{ ...sound, radius: -1 }] }, "standingSounds[0].radius"],
+    [{ standingSounds: [{ ...sound, spaceId: "beacon.loft" }] }, "standingSounds[0].spaceId"],
+    [
+      { standingSounds: [{ ...sound, silentWhenBurningIn: ["beacon.loft"] }] },
+      "standingSounds[0].silentWhenBurningIn[0]",
+    ],
+  ] as const) {
+    expect(
+      await validateWorldPack(await source({ ...valid, ...change }, true), ports),
+    ).toMatchObject({
+      ok: false,
+      error: { code: "INVALID_POLICY", path: `manifest.policies[0].${field}` },
+    });
+  }
+});
+
 it("validates tool and target uses separately from visitor permission", async () => {
   const entity = { id: "beacon.larder", name: "Larder", description: "A wooden cupboard." };
   const declaration = {

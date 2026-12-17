@@ -16,6 +16,28 @@ one manifest space or actor respectively, including across versions. Pack valida
 ambiguous references and invalid routes with `INVALID_POLICY`, and a second policy with
 `DUPLICATE_POLICY`. Read a decoded installed resource with `parseVisitorPolicy`.
 
+## Darkness and discovery
+
+Set `dark: true` on a space to block sight without a burning light. Its optional
+`lights` list names distinct other spaces reached by outgoing exits. A light burning
+here also illuminates those neighbours, with no further spread. Mark an exit
+`lit: true` to allow travel in darkness even before a visitor learns the passage.
+Unique reciprocal exits pair automatically. For parallel passages, set `reverse`
+on either exit to the return exit's name. Each exit can have only one partner.
+
+Set `light: true` on an entity to make it a light source. Set `discoverBy` to
+`listen` or `touch` to withhold an individual identity until that visitor finds it.
+Give indistinguishable members the same collective `group` name, such as "stones".
+In light, requests for one member receive a collective answer. Policies using either
+feature reserve the prefixes `visitor-object-` and `visitor-group-` in entity IDs,
+names and group names for generated handles. Keep private details out of public prose.
+
+Each optional `standingSounds` entry has a unique `id`, a listed origin `spaceId`,
+a `radius` (nonnegative safe integer counting outgoing exits through accessible
+spaces), and three visitor texts, `description`, `stopped` and `returned`. Its
+`silentWhenBurningIn` list names distinct visitor spaces. A burning light in any
+one silences the sound. An empty list leaves it audible.
+
 ## Object use
 
 An entity can list `toolUses` for actions it can perform as a tool and `targetUses`
