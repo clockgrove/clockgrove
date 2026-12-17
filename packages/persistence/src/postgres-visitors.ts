@@ -65,7 +65,7 @@ function fact(row: unknown): VisitorTransition {
 export async function lockedVisitorAnchor(client: PostgreSqlClient, scope: VisitorScope) {
   const values = await authorize(client, scope);
   const { rows } = await client.query(
-    history + " ORDER BY partition_sequence DESC LIMIT 1",
+    `${history} ORDER BY partition_sequence DESC LIMIT 1`,
     values,
   );
   return rows.length === 0 ? null : fact(rows[0]).spaceId;
@@ -81,6 +81,15 @@ export function replayVisitorAnchor(
   through: bigint,
 ) {
   return withClientTransaction(client, { authorization }, async () => {
+    if (
+      authorization.tenantId !== scope.tenantId ||
+      authorization.callerKind !== "person" ||
+      authorization.authentication?.method !== "issuer-token" ||
+      !authorization.privacyCeiling.allowedCategories.some(
+        (category) => category === "public_scene",
+      )
+    )
+      throw new AuthorizationRefusedError("You do not have permission to visit this world.");
     const values = await authorize(client, scope);
     let anchor: SpaceId | null = null;
     let cursor = 0n;

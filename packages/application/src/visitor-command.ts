@@ -18,12 +18,10 @@ export function visitorAction(request: WorldCommandRequest, installed?: Installe
     command,
     authorization,
     authorityDecision: { inputs },
-    route,
   } = request;
   const { attribution, payload } = command;
   if (
     !installed ||
-    installed.policy.entrySpaceId !== route.spaceId ||
     request.clockCommand ||
     command.target.kind !== "world" ||
     command.target.id !== command.target.worldId ||

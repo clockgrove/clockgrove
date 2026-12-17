@@ -218,7 +218,7 @@ The [rule projection](../protocols/rules.md#physical-rule-replay) reads private 
 The application accepts `visitor.join` with `{schemaVersion: 1}` and `visitor.move` with
 `{schemaVersion: 1, exit: string}` under the authenticated person's world-command grant.
 Trusted composition supplies the installed visitor policy and its pack content hash.
-The entry space remains the journal route. The anchor can change without a physical avatar,
+The world's live partition remains the journal route, independent of the visitor entry space. The anchor can change without a physical avatar,
 a partition migration or a change to the kernel revision.
 
 After receipt lookup the journal checks the live membership and persona under lock, then reads
