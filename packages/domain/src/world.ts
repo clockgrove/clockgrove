@@ -241,8 +241,14 @@ export interface WorldEntity {
   /** Current physical location; choosing a target never changes this field or the pose. */
   readonly locationId?: ObjectId;
   readonly selectedAction?: RoutineAction;
-  /** Canonical movement lineage of the object; absent for objects that never moved. */
+  /** Current route and crossings, cleared when settlement changes the pose. */
   readonly movement?: MovementRecord;
+  /** A prior route may establish only that entry occurred by its start, not the exact time. */
+  readonly settledDwells?: readonly Readonly<{
+    regionId: string;
+    time: bigint;
+    inherited: boolean;
+  }>[];
   /** Present only on an object carrying the Portal component. */
   readonly portal?: PortalState;
   /**

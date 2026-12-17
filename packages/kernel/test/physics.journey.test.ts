@@ -3,6 +3,7 @@ import { createWorldState, parseSpatialRegion, reduceWorldEvent } from "@clockgr
 import { expect, it } from "vitest";
 import { executeWorldKernel, type WorldKernelInput } from "../src/world.js";
 import { containmentInput } from "./containment.scenario.js";
+import { runChain } from "./environment.scenario.js";
 import {
   GROUND,
   runSpatialStep,
@@ -158,4 +159,18 @@ it("keeps the original garden dwell until settlement takes the object outside", 
     expect.objectContaining({ kind: "entered", regionId: "garden", time: 4167n }),
   );
   expect(leave.result.schedules).toEqual([]);
+  expect(leave.result.state.entities[0]?.settledDwells).toBeUndefined();
+  const shifted = settle(["8100", "6100"]);
+  if (!shifted.ok) throw new Error("expected settlement inside garden");
+  const { state: settled, schedules, events } = shifted.result;
+  expect(settled.entities[0]?.movement).toBeUndefined();
+  expect(events.reduce(reduceWorldEvent, physical)).toEqual(settled);
+  const due = runChain({ template: current, state: settled, schedules }, "due", 64167n);
+  expect(due.events.filter((event) => event.type === "movement.region-remained")).toMatchObject([
+    {
+      simulationTime: 64167n,
+      payload: { objectId: "mover", regionId: "garden", enteredAt: 4167n },
+    },
+  ]);
+  expect(due.world.state.entities[0]?.settledDwells).toBeUndefined();
 });

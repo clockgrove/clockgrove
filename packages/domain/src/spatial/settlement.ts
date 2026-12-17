@@ -63,8 +63,39 @@ export function planSettlement(
     if (from !== to && (sides.guarded.has(from) || sides.guarded.has(to)))
       return { ok: false, path: "payload.pose" };
   }
-  const { movement: _movement, ...object } = entity;
-  return { ok: true, entity: { ...object, pose: { ...entity.pose, coordinates } } };
+  const { movement, settledDwells, ...object } = entity;
+  const entries = new Map(settledDwells?.map((entry) => [entry.regionId, entry]));
+  if (movement) {
+    for (const regionId of movement.initialInside)
+      entries.set(regionId, { regionId, time: movement.segment.startTime, inherited: true });
+    for (const crossing of movement.emitted)
+      if (crossing.kind === "entered")
+        entries.set(crossing.regionId, {
+          regionId: crossing.regionId,
+          time: crossing.time,
+          inherited: false,
+        });
+  }
+  const retained = [];
+  for (const region of regions ?? []) {
+    const entry = entries.get(region.regionId);
+    if (
+      entry &&
+      region.dwell &&
+      entry.time + region.dwell.durationMs >= state.simulationTime &&
+      regionContains(region, entity.pose.coordinates) &&
+      regionContains(region, coordinates)
+    )
+      retained.push(entry);
+  }
+  return {
+    ok: true,
+    entity: {
+      ...object,
+      pose: { ...entity.pose, coordinates },
+      ...(retained.length ? { settledDwells: retained } : {}),
+    },
+  };
 }
 
 export function reduceSettlement(
