@@ -1,4 +1,6 @@
 import { AuthorizationRefusedError, type InstalledVisitorPolicy } from "@clockgrove/application";
+import type { WorldState } from "@clockgrove/domain";
+import { type VisitorSenses, visitorDark } from "@clockgrove/kernel";
 import type { InstalledWorldResources } from "@clockgrove/persistence";
 import {
   decodeResource,
@@ -46,6 +48,8 @@ export function installedVisitors(installed: InstalledWorldResources): Installed
 export function visitorPlaces(
   policy: InstalledVisitorPolicy["policy"],
   route: ReadonlyMap<string, ReadonlySet<string>>,
+  state: WorldState,
+  senses?: VisitorSenses,
 ) {
   const rooms = new Map(
     policy.spaces.filter((room) => room.denyEntry === undefined).map((room) => [room.id, room]),
@@ -53,6 +57,8 @@ export function visitorPlaces(
   return Array.from(route).flatMap(([spaceId, taken]) => {
     const room = rooms.get(spaceId);
     if (!room) return [];
+    if (visitorDark(policy, spaceId, state, senses))
+      return [{ spaceId, name: "Darkness", exits: [] }];
     return [
       {
         spaceId,

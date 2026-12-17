@@ -1,8 +1,11 @@
 import {
   AuthorizationRefusedError,
+  decodeVisitorSense,
   decodeVisitorSpeech,
   decodeVisitorTransition,
   installedWorldBehaviorPack,
+  usesVisitorSenses,
+  VISITOR_SENSE,
 } from "@clockgrove/application";
 import type {
   SceneConnectionAttachment,
@@ -16,6 +19,7 @@ import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import { fixedPoint, type WorldBehaviorPolicy, type WorldState } from "@clockgrove/domain";
 import {
   CANDIDATE_SOURCES,
+  emptyVisitorSenses,
   lookAsVisitor,
   PERCEIVABLE_EVENT_TYPES,
   PERCEPTION_EVENT_VERSION,
@@ -23,10 +27,13 @@ import {
   type PerceptionSourceEvent,
   type Possession,
   perceptionPolicyOf,
+  replayVisitorSense,
   resolveAnchoredPerception,
   resolveAudience,
   sha256Hex,
   type VisitorMap,
+  type VisitorObserver,
+  visitorDark,
   type WorldPerceptionPolicy,
 } from "@clockgrove/kernel";
 import {
@@ -34,6 +41,7 @@ import {
   type PostgreSqlWorldOwnerReader,
   scenePossessions,
   sceneVisitorAnchor,
+  sceneVisitorSenses,
 } from "@clockgrove/persistence";
 import {
   decodeResource,
@@ -82,8 +90,15 @@ export function describeRoom(
   policy: VisitorPolicy | undefined,
   possessions: readonly Possession[],
   behavior?: WorldBehaviorPolicy,
+  observer?: VisitorObserver,
 ): SceneSpaceDescription | undefined {
-  const room = lookAsVisitor(policy ?? sceneLabels(state, spaceId), spaceId, state, possessions);
+  const room = lookAsVisitor(
+    policy ?? sceneLabels(state, spaceId),
+    spaceId,
+    state,
+    possessions,
+    observer,
+  );
   if (!room.ok) return;
   const surfaces = sceneSurfaces(behavior, state, [], new Set(room.entities.map((e) => e.id)));
   const moving = new Set(
@@ -191,6 +206,7 @@ function senseCue(
   anchor: PerceptionAnchor,
   cue: SceneCueHint,
   modality: "sound" | "sight",
+  visitor?: VisitorObserver & { readonly policy: VisitorMap },
 ): ReturnType<typeof resolveAnchoredPerception> {
   const { kernelEvent, eventId } = source;
   // A crossing leaves the mover at the segment origin until settlement.
@@ -226,6 +242,7 @@ function senseCue(
         modalities: { ...policy.modalities, [kernelEvent.type]: modality },
       },
       anchor,
+      visitor,
     );
   if (anchor.ceiling === "none") return;
   const subject = state.entities.find((entity) =>
@@ -301,21 +318,26 @@ export async function readScenePerceptions(
     throw new AuthorizationRefusedError("scene pack changed");
   const head = stored.coveredHeadSequence;
   const scope = { ...audience, partitionId: stored.partitionId };
+  const visitorScope = { ...scope, worldMembershipId, personaId };
+  const sensesAt = (through: bigint) =>
+    visitors && usesVisitorSenses(visitors)
+      ? sceneVisitorSenses(client, authorization, visitorScope, through)
+      : emptyVisitorSenses;
   const anchorAt = async (through: bigint) =>
     visitors
-      ? ((await sceneVisitorAnchor(
-          client,
-          authorization,
-          { ...scope, worldMembershipId, personaId },
-          through,
-        )) ?? audience.spaceId)
+      ? ((await sceneVisitorAnchor(client, authorization, visitorScope, through)) ??
+        audience.spaceId)
       : audience.spaceId;
   const state = stored.document.state;
   if (request.presence !== undefined) {
-    const spaceId = await anchorAt(request.presenceThrough ?? head);
+    const through = request.presenceThrough ?? head;
+    const spaceId = await anchorAt(through);
     const map = visitors ?? sceneLabels(state, spaceId);
     const place = map.spaces.find((entry) => entry.id === spaceId);
     if (!place || place.denyEntry !== undefined) return { frames: [] };
+    const senses = await sensesAt(through);
+    if (visitorDark(map, spaceId, state, senses))
+      return { frames: [], room: { spaceId, canSeeVisitors: false, inhabitants: [] } };
     const anchor = { observerId: `scene:${personaId}`, spaceId, ceiling: "full" } as const;
     const visible = (subject?: WorldState["entities"][number]) => {
       if (!policy) return true;
@@ -333,7 +355,7 @@ export async function readScenePerceptions(
     if (!request.presence)
       return { frames: [], room: { spaceId, canSeeVisitors, inhabitants: [] } };
     const possessions = visitors ? await scenePossessions(client, authorization, scope, head) : [];
-    const room = lookAsVisitor(map, spaceId, state, possessions);
+    const room = lookAsVisitor(map, spaceId, state, possessions, { personaId, senses });
     if (!room.ok) return { frames: [] };
     const actors = new Map(
       state.entities
@@ -361,7 +383,10 @@ export async function readScenePerceptions(
           resources.map(({ value }) => value),
         ).policy
       : undefined;
-    const room = describeRoom(state, await anchorAt(head), visitors, possessions, behavior);
+    const room = describeRoom(state, await anchorAt(head), visitors, possessions, behavior, {
+      personaId,
+      senses: await sensesAt(head),
+    });
     return { frames: room ? [room] : [] };
   }
   const key = JSON.stringify([
@@ -399,6 +424,7 @@ export async function readScenePerceptions(
     after === previous && request.start?.cursor === request.cursor
       ? request.start.spaceId
       : await anchorAt(after);
+  let senses = await sensesAt(after);
   const observerId = `scene:${personaId}`;
   for await (const entry of sceneHistory(
     client,
@@ -414,6 +440,11 @@ export async function readScenePerceptions(
       return finish(await anchorAt(head));
     }
     const { event, kernelEvent, state: at } = entry;
+    if (event.type === VISITOR_SENSE) {
+      senses = decodeVisitorSense(event).facts.reduce(replayVisitorSense, senses);
+      continue;
+    }
+    const dark = visitors && visitorDark(visitors, spaceId, at, senses);
     const anchor = { observerId, spaceId, ceiling: "full" } as const;
     if (event.type === "VisitorSpeech") {
       const speech = decodeVisitorSpeech(event);
@@ -429,6 +460,7 @@ export async function readScenePerceptions(
       )
         continue;
       const modality = kind === "emote" ? "sight" : "sound";
+      if (dark && modality === "sight") continue;
       if (kind !== "whisper" && policy) {
         const result = senseSubject(at, policy, anchor, undefined, event.eventId, modality);
         if (!hasFullDetail(result, observerId)) continue;
@@ -459,12 +491,14 @@ export async function readScenePerceptions(
     }
     if (!policy) continue;
     const source = { eventId: event.eventId, commandId: event.commandId, kernelEvent };
-    let sensed = resolveAnchoredPerception(at, source, policy, anchor);
+    const visitor = visitors ? { personaId, senses, policy: visitors } : undefined;
+    let sensed = resolveAnchoredPerception(at, source, policy, anchor, visitor);
     const effects: string[] = [];
     for (const cue of request.cues) {
       if (cue.sourceEventId !== event.eventId || Date.parse(cue.expiresAt) <= now()) continue;
       const modality = ["sound", "footstep", "splash"].includes(cue.kind) ? "sound" : "sight";
-      const heard = senseCue(at, source, policy, anchor, cue, modality);
+      if (dark && modality === "sight") continue;
+      const heard = senseCue(at, source, policy, anchor, cue, modality, visitor);
       if (!heard || heard.modality !== modality) continue;
       sensed ??= heard;
       if (heard.detailLevel === "full") effects.push(captions[cue.kind]);
@@ -483,8 +517,13 @@ export async function readScenePerceptions(
       resolverVersion,
       reasonCode: inclusion,
     } as const;
-    let description = describePerception(visitors, { ...sensed, type: kernelEvent.type });
-    if (sensed.detailLevel === "reduced") {
+    const reduced = dark || sensed.detailLevel === "reduced";
+    let description = describePerception(visitors, {
+      ...sensed,
+      detailLevel: reduced ? "reduced" : "full",
+      type: kernelEvent.type,
+    });
+    if (reduced) {
       frames.push({ ...common, detailLevel: "reduced", description });
       continue;
     }

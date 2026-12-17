@@ -161,7 +161,7 @@ export class ScenePresenceFeed {
       this.saveActivity(socket, entry);
       present = true;
     }
-    if (!present) return;
+    if (!present && movementThrough === undefined) return;
     if (movementThrough !== undefined && this.hasSubscribers()) {
       // Match the scene feed's 128-event recovery window. Slow readers must
       // reconnect for a fresh roster rather than accumulating an unbounded log.

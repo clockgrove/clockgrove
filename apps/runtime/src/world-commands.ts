@@ -38,6 +38,7 @@ import {
   type PartitionStateIntegrityReason,
   perceptionPolicyOf,
   plainValue,
+  publicVisitorInventory,
   type RelationshipPolicy,
   type RuleFiringCommand,
   type RuntimeAuthorizationContext,
@@ -51,6 +52,7 @@ import {
   relationshipPolicyOf,
   restoreWorldCommandValue,
   runtimeLogRecord,
+  usesVisitorSenses,
   type WorldBehaviorPack,
   type WorldCommandResult,
   type WorldCommandValue,
@@ -83,6 +85,8 @@ import {
   WORLD_COMMAND_DEFINITIONS,
 } from "@clockgrove/domain";
 import {
+  audibleStandingSounds,
+  burningSpaces,
   executeWorldKernel,
   lookAsVisitor,
   sha256Hex,
@@ -104,6 +108,7 @@ import {
   PostgreSqlWorldCommandJournal,
   PostgreSqlWorldOwnerReader,
   replayVisitorRoute,
+  sceneVisitorSenses,
   withAtomicWorldCommands,
   withClientTransaction,
   worldMode,
@@ -410,25 +415,54 @@ export class PostgreSqlCommandOwner {
       visitor,
       state.coveredHeadSequence,
     );
-    return { version: 1, ...scope, places: visitorPlaces(installed.policy, route) };
+    const senses = installed.policy.spaces.some((room) => room.dark)
+      ? await sceneVisitorSenses(this.client, authorization, visitor, state.coveredHeadSequence)
+      : undefined;
+    return {
+      version: 1,
+      ...scope,
+      places: visitorPlaces(installed.policy, route, state.document.state, senses),
+    };
   }
 
-  async look(
-    scope: RuntimeScope,
-    context: TrustedExecutionContext,
-  ): Promise<ReturnType<typeof lookAsVisitor> & { readonly inventory?: readonly string[] }> {
+  async look(scope: RuntimeScope, context: TrustedExecutionContext) {
     const { authorization, state, installed, visitor } = await this.visitorRead(scope, context);
     const { personaId } = visitor;
-    const { anchor, possessions } = await currentVisitorView(
+    const { anchor, possessions, senses, hearings } = await currentVisitorView(
       this.client,
       authorization,
       visitor,
       state.coveredHeadSequence,
+      usesVisitorSenses(installed.policy),
     );
-    const view = lookAsVisitor(installed.policy, anchor, state.document.state, possessions);
-    return view.ok && installed.policy.mobility
-      ? { ...view, inventory: visitorInventory(possessions, personaId) }
-      : view;
+    const { policy } = installed;
+    const world = state.document.state;
+    const observer = { personaId, senses };
+    const view = lookAsVisitor(policy, anchor, world, possessions, observer);
+    if (!view.ok) return view;
+    return {
+      ...view,
+      ...(policy.mobility
+        ? {
+            inventory: publicVisitorInventory(
+              policy,
+              world,
+              { ...observer, spaceId: view.spaceId },
+              visitorInventory(possessions, personaId),
+            ),
+          }
+        : {}),
+      ...(policy.standingSounds?.length
+        ? {
+            sounds: audibleStandingSounds(
+              policy,
+              view.spaceId,
+              new Set(burningSpaces(world, senses)),
+            ),
+            hearings,
+          }
+        : {}),
+    };
   }
 
   async stored(input: WorldCommandInput, principalId: import("@clockgrove/contracts").PrincipalId) {

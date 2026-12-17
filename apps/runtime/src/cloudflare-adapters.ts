@@ -1488,7 +1488,10 @@ export class SpaceDO extends OwnerAdapter {
           if (source?.attribution.personaId)
             this.sceneDelivery.presence.acted(
               source.attribution.personaId,
-              input.command.type === "visitor.move" || input.command.type === "visitor.join"
+              input.command.type === "visitor.move" ||
+                input.command.type === "visitor.join" ||
+                input.command.type === "visitor.light" ||
+                input.command.type === "visitor.extinguish"
                 ? source.partitionSequence
                 : undefined,
             );

@@ -107,6 +107,27 @@ The anchor is read through the sequence covered by the loaded partition state.
 A missing or inaccessible location (409) returns `ok: false`, `code` and `reason`.
 An authorization refusal (403) returns `error` and `reason`.
 
+## Light, discovery and sound
+
+The command payload for `visitor.light` and `visitor.extinguish` is
+`{schemaVersion: 1, target}`. A light can burn while held or lying in its room.
+A burning light illuminates the room and its declared neighbours. Without light,
+a dark room appears as `Darkness` on look, the map and the scene, with no exits
+or entities. Look says “It is too dark to see.” Movement still accepts a lit exit
+or a passage the persona has crossed in either direction. Other exits in darkness
+return the `too-dark` refusal. A loose lamp can still be taken.
+
+Send `visitor.listen` or `visitor.touch` with `{schemaVersion: 1}`. Discoveries
+in `value.found` belong to this persona. Use the returned opaque IDs for later
+actions. In light, indistinguishable objects share a collective name and ID.
+An action naming a member answers for the group without changing that member.
+
+With standing sounds, look includes `sounds` (currently audible descriptions)
+and `hearings` (this listener's stops and returns through the same journal cut).
+The causing command reports the actor's changes in `value.hearings`. Each
+listener's `VisitorHearing` names the causing `commandId` for Why. The visitor
+receipt omits other listeners' events and exposes only `kind` for `VisitorSense`.
+
 ## Visitor map
 
 Send `POST /v1/runtime/visitors/map` with the same credential, grants and observation
@@ -114,7 +135,7 @@ request as look. In `@clockgrove/client`, call `WorldClient.readVisitorMap(crede
 to receive a `VisitorMapView`. A successful response echoes `version: 1`, `tenantId`,
 `worldId`, `timelineId` and the partition's `spaceId` alongside `places`.
 
-Each place has its own `spaceId`, pack `name` and `exits` in pack order. Entering a place
+Each lit place has its own `spaceId`, pack `name` and `exits` in pack order. Entering a lit place
 reveals its public exits. Each exit carries its `name` and a boolean `taken` that becomes
 true only after a successful crossing from this place. An exit includes `to` only when
 its destination is on the map. A return exit can therefore link to a known place
@@ -150,7 +171,7 @@ lists only the authorized persona's directly held objects at that cut.
 
 ## Visitor inventory
 
-With mobility enabled, a successful look includes `inventory`, the sorted IDs
+With mobility enabled, a successful look includes `inventory`, the public IDs
 held directly by the authenticated persona on this timeline. Room listings omit
 held objects and container contents. Successful transfers return `value.inventory`
 and a mobility event whose public payload contains only `kind`. Witnesses and

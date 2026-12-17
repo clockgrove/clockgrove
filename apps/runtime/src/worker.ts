@@ -5,6 +5,7 @@ import {
   CanonicalNodeError,
   computePayloadHash,
   DeliveryRefusedError,
+  decodeVisitorHearing,
   decodeVisitorTransition,
   encodeCanonicalNode,
   ForkRefusedError,
@@ -46,7 +47,9 @@ import {
   safeMcpNetworkRefusal,
   speechReceipt,
   TokenRefusedError,
+  VISITOR_HEARING,
   VISITOR_MOBILITY,
+  VISITOR_SENSE,
   VISITOR_SPEECH,
   VISITOR_TRANSITION,
   WORLD_INGEST_GRANT,
@@ -3557,21 +3560,27 @@ function worldResult(
 function visitorReceipt(result: WorldCommandResult) {
   if (result.value.status === "denied")
     return { ...result, value: { ...result.value, reason: VISITOR_DENIED } };
-  const events = result.events.map((event) => {
-    if (event.type === VISITOR_SPEECH) return speechReceipt(event);
-    if (event.type === VISITOR_MOBILITY) {
-      // Witnesses, nested contents and policy scopes belong to the journal.
-      const payload = { kind: (event.payload as { kind: string }).kind };
-      return { ...event, policyVersions: {}, payload, payloadHash: computePayloadHash(payload) };
-    }
-    if (event.type !== VISITOR_TRANSITION) return event;
-    const {
-      arrivals: _arrivals,
-      departures: _departures,
-      ...payload
-    } = decodeVisitorTransition(event);
-    return { ...event, payload, payloadHash: computePayloadHash(payload) };
-  });
+  const events = result.events
+    .filter(
+      (event) =>
+        event.type !== VISITOR_HEARING ||
+        decodeVisitorHearing(event).personaId === event.attribution.personaId,
+    )
+    .map((event) => {
+      if (event.type === VISITOR_SPEECH) return speechReceipt(event);
+      if (event.type === VISITOR_MOBILITY || event.type === VISITOR_SENSE) {
+        // Witnesses, nested contents and policy scopes belong to the journal.
+        const payload = { kind: (event.payload as { kind: string }).kind };
+        return { ...event, policyVersions: {}, payload, payloadHash: computePayloadHash(payload) };
+      }
+      if (event.type !== VISITOR_TRANSITION) return event;
+      const {
+        arrivals: _arrivals,
+        departures: _departures,
+        ...payload
+      } = decodeVisitorTransition(event);
+      return { ...event, payload, payloadHash: computePayloadHash(payload) };
+    });
   return { ...result, events };
 }
 

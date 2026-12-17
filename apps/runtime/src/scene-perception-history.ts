@@ -14,6 +14,7 @@ import {
   type StoredEvent,
   snapshotCompatibility,
   VISITOR_MOBILITY,
+  VISITOR_SENSE,
   WORLD_KERNEL_EVENT_TYPES,
   type WorldPartitionScope,
 } from "@clockgrove/application";
@@ -137,7 +138,9 @@ export async function* sceneHistory(
       if (through > after) yield { state, event, kernelEvent };
     } else if (
       through > after &&
-      (event.type === "VisitorTransition" || event.type === "VisitorSpeech")
+      (event.type === "VisitorTransition" ||
+        event.type === "VisitorSpeech" ||
+        event.type === VISITOR_SENSE)
     ) {
       yield { state, event, kernelEvent: undefined };
     }
