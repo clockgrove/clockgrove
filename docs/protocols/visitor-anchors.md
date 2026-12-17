@@ -25,9 +25,9 @@ It checks payload hashes and continuity without consulting today's exit map.
 After joining, send `visitor.say` or `visitor.emote` with `{schemaVersion: 1, text: string}`.
 For `visitor.whisper`, add `recipient: {kind: "persona", personaId: string}`.
 Text must be well-formed Unicode, nonblank, free of NUL and at most 512 UTF-16 code units.
-The journal checks the speaker's anchor and the recipient's current membership and
-latest transition under the same lock as a gift. A self-addressed whisper, missing
-recipient persona in the room or revoked recipient returns `absent` without an event.
+Under the gift lock, the journal checks the latest transition per principal and
+membership for the recipient persona. Exactly one authorized match must be in the
+speaker's room. Missing, ambiguous or self-addressed targets return `absent` without an event.
 
 Each accepted command records one `VisitorSpeech` at the locked anchor without changing
 the physical revision. Event attribution supplies the authenticated speaker. The payload

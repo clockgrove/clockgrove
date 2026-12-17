@@ -139,21 +139,27 @@ export async function lockedVisitorAnchor(
   const input = payload as (Targeted & { action?: Targeted }) | null;
   const recipient = input?.action?.recipient ?? input?.recipient;
   if (recipient?.kind === "persona") {
+    const gift = input?.action?.recipient !== undefined;
+    const identity = "principal_id, attribution->>'worldMembershipId'";
     const presence = await client.query(
       `SELECT payload,payload_hash AS "payloadHash",principal_id,attribution->>'worldMembershipId' AS membership_id FROM (
-       SELECT event_id,payload,payload_hash,principal_id,attribution ${lineage}
+       SELECT ${gift ? "" : `DISTINCT ON (${identity})`} event_id,payload,payload_hash,principal_id,attribution ${lineage}
        AND event_type='VisitorTransition' AND attribution->>'personaId'=$10
-       ORDER BY partition_sequence DESC LIMIT 1
+       ORDER BY ${gift ? "partition_sequence DESC LIMIT 1" : `${identity}, partition_sequence DESC`}
     ) latest WHERE clockgrove.visitor_authorized($1,$2,$3,$4,$5,$8,$9,$11,event_id)`,
       [...values, recipient.personaId, roles],
     );
-    const row = presence.rows[0] as { principal_id: unknown; membership_id: unknown } | undefined;
-    if (row && decodeVisitorTransition(row).spaceId === visitorAnchor)
+    const local = presence.rows.filter(
+      (row) => decodeVisitorTransition(row).spaceId === visitorAnchor,
+    );
+    if (local.length === 1) {
+      const row = local[0] as { principal_id: unknown; membership_id: unknown };
       presentRecipient = {
         recipientPersonaId: decodeOpaqueId(recipient.personaId, "WorldPersonaId"),
         recipientPrincipalId: decodeOpaqueId(row.principal_id, "PrincipalId"),
         recipientWorldMembershipId: decodeOpaqueId(row.membership_id, "WorldMembershipId"),
       };
+    }
   }
   return {
     visitorAnchor,

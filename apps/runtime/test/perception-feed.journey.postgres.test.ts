@@ -81,6 +81,7 @@ it("delivers room speech and private whispers, carries only a drop sound next do
       fields: object,
       credential?: string,
       sound = false,
+      status = 200,
     ) => {
       const physical = type.startsWith("containment.");
       const revision = physical
@@ -99,7 +100,7 @@ it("delivers room speech and private whispers, carries only a drop sound next do
         sound ? { effect: "sound" } : {},
         credential,
       );
-      expect(result.status, JSON.stringify(result.body)).toBe(200);
+      expect(result.status, JSON.stringify(result.body)).toBe(status);
       if ("text" in fields) expect(JSON.stringify(result.body)).not.toContain(fields.text);
       return decodeCanonicalNode(result.body);
     };
@@ -126,8 +127,8 @@ it("delivers room speech and private whispers, carries only a drop sound next do
       expect(caretaker.room).toMatchObject(gallery);
       caretaker.socket.close();
       await submit("local", "visitor.join", {});
-      await submit("twin", "visitor.join", {}, twin);
       await submit("guest", "visitor.join", {}, guest);
+      await submit("twin", "visitor.join", {}, twin);
       await submit("other", "visitor.join", {}, nextDoor);
       await submit("north", "visitor.move", { exit: "north" }, nextDoor);
       const local = await open();
@@ -173,10 +174,18 @@ it("delivers room speech and private whispers, carries only a drop sound next do
       };
       await submit("say", "visitor.say", { text: say.text });
       await submit("emote", "visitor.emote", { text: emote.text }, guest);
-      const receipt = await submit("whisper", "visitor.whisper", {
+      const addressed = {
         text: whisper.text,
         recipient: { kind: "persona", personaId: "persona-guest" },
-      });
+      };
+      expect(
+        await submit("ambiguous", "visitor.whisper", addressed, undefined, false, 409),
+      ).toMatchObject({ value: { refusal: { code: "absent" } } });
+      await owner.sql(`UPDATE clockgrove.world_memberships SET grants=array_remove(grants,'runtime:world-command')
+        WHERE principal_id='principal-twin'`);
+      const receipt = await submit("whisper", "visitor.whisper", addressed);
+      await owner.sql(`UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-command')
+        WHERE principal_id='principal-twin'`);
       expect(receipt).toHaveProperty("events.0.payload", { kind: "whisper" });
 
       const journal = await owner.sql(`SELECT jsonb_agg(jsonb_build_array(
