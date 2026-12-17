@@ -178,7 +178,7 @@ it("sends positioned steps, declared effects, arrivals and weather once per comm
           object: {
             objectId: "fixture.acorn",
             archetypeId: "fixture.food-source-kind@1",
-            resource: { kind: "food", quantity: 1 },
+            resource: { kind: "food", quantity: 0 },
             spatial: {
               spaceId: "fixture.neighborhood",
               pose: { frameId: "frame-grove", frameVersion: 1, coordinates: [15000n, 8000n] },
@@ -256,6 +256,18 @@ it("sends positioned steps, declared effects, arrivals and weather once per comm
         coordinates: ["15000", "8000"],
       });
 
+      const funded = await owner.submit({
+        ...advanceCommand(owner.world, "cue-fund", 0n, await revision()),
+        type: "resource.transfer",
+        payload: {
+          schemaVersion: 1,
+          fromObjectId: "fixture.household-food",
+          toObjectId: "fixture.acorn",
+          kind: "food",
+          quantity: 1,
+        },
+      });
+      expect(funded.status, JSON.stringify(funded.body)).toBe(200);
       const transfer = await owner.submit(
         {
           ...advanceCommand(owner.world, "cue-transfer", 0n, await revision()),
