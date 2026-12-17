@@ -157,6 +157,8 @@ export interface ClientInterestInput {
   readonly detailLevel: DetailLevel;
 }
 export interface AudienceReason {
+  /** Listener's room for an impact or sound carried through an exit. */
+  readonly heardIn?: string;
   readonly observerId: string;
   readonly observerKind: ObserverKind;
   readonly outcome: "included" | "excluded";
@@ -181,6 +183,14 @@ export type AudienceOutcome =
 /** Optional, never hashed and never part of the canonical input (like `spatialIndexFactory`). */
 export interface ResolveAudienceOptions {
   readonly spatialIndexFactory?: SpatialIndexFactory;
+  /** Open outgoing exits of the source room, when governed by a visitor policy. */
+  readonly soundNeighbors?: ReadonlySet<string>;
+  /** A read-only observer, never an event participant. */
+  readonly anchor?: {
+    readonly observerId: string;
+    readonly spaceId: string;
+    readonly pose?: Pose;
+  };
 }
 
 type Rec = Record<string, unknown>;
@@ -536,12 +546,33 @@ function resolve(
     return stop("revision-conflict", "event.sourceRevision", PERCEPTION_CHECKS.sourceRevision);
 
   const byId = new Map(state.observers.map((observer) => [observer.id, observer]));
+  const anchor = options.anchor;
+  if (anchor !== undefined) {
+    const id = text(anchor.observerId, "anchor.observerId");
+    if (byId.has(id)) return stop("invalid-input", "anchor.observerId");
+    const spaceId = text(anchor.spaceId, "anchor.spaceId");
+    const reference =
+      state.observers.find((entry) => entry.spaceId === spaceId) ??
+      byId.get(event.actorId ?? event.targetId ?? "");
+    if (!reference) return stop("invalid-input", "anchor.spaceId");
+    const pose =
+      anchor.pose === undefined
+        ? { ...reference.pose, coordinates: reference.pose.coordinates.map(() => 0n) }
+        : parsePose(anchor.pose, "anchor.pose");
+    const observer = { id, spaceId, pose, active: true, containerId: undefined };
+    byId.set(id, observer);
+  }
   const viewerIds = new Set(policy.viewers.map((viewer) => viewer.viewerId));
   const knownSpaces = new Set<string>(state.observers.map((observer) => observer.spaceId));
   const known = (id: string, path: string, viewers = false): void => {
     if (!byId.has(id) && !(viewers && viewerIds.has(id)))
       stop("precondition-failed", path, PERCEPTION_CHECKS.observer);
   };
+  if (
+    anchor !== undefined &&
+    (anchor.observerId === event.actorId || anchor.observerId === event.targetId)
+  )
+    return stop("invalid-input", "anchor.observerId");
   if (event.actorId !== null) known(event.actorId, "event.actorId");
   if (event.targetId !== null) known(event.targetId, "event.targetId");
   if (!knownSpaces.has(event.spaceId))
@@ -575,7 +606,7 @@ function resolve(
   if (event.actorId !== null) add(event.actorId, "event-actor");
   const subject = byId.get(event.actorId ?? event.targetId ?? "")!;
   if (subject.containerId !== undefined) add(subject.containerId, "containing-space");
-  for (const observer of state.observers)
+  for (const observer of byId.values())
     if (observer.spaceId === event.spaceId) add(observer.id, "space-contents");
   // Ancestor places (graph 5): observers standing in a place that the declared semantic hierarchy
   // makes an ancestor of the subject's place. A place is where a pose stands (`placeOf`).
@@ -583,7 +614,7 @@ function resolve(
     placeOf(state.regions, pose.frameId, pose.frameVersion, pose.coordinates);
   const place = placeAt(subject.pose);
   const ancestors = new Set(place === undefined ? [] : regionAncestors(state.regions, place));
-  for (const observer of state.observers) {
+  for (const observer of byId.values()) {
     const at = ancestors.size === 0 ? undefined : placeAt(observer.pose);
     if (at !== undefined && ancestors.has(at)) add(observer.id, "ancestor-space");
   }
@@ -592,7 +623,7 @@ function resolve(
   for (const regionId of event.regionIds) {
     const region = regionById.get(regionId)!;
     const index = factory(epoch);
-    for (const observer of state.observers)
+    for (const observer of byId.values())
       if (
         observer.active &&
         observer.pose.frameId === region.frameId &&
@@ -619,10 +650,30 @@ function resolve(
   }
   for (const id of policy.subscribers) add(id, "explicit-subscriber");
 
-  const range = policy.ranges.get(event.modality);
-  const weatherRange = policy.weatherRanges.find((entry) => entry.modality === event.modality);
+  const neighbors = options.soundNeighbors;
+  const audible =
+    neighbors !== undefined &&
+    !telling &&
+    !demonstration &&
+    event.type !== "confrontation.resolved" &&
+    (event.modality === "sound" ||
+      (event.modality === "sight" && event.type === "containment.removed"));
+  if (audible) {
+    for (const observer of byId.values()) {
+      if (
+        !sources.get(observer.id)?.has("explicit-subscriber") &&
+        observer.spaceId !== event.spaceId &&
+        neighbors.has(observer.spaceId)
+      )
+        add(observer.id, "nearby-peer");
+    }
+  }
   const rainById = new Map<string, number>();
-  if (weatherRange !== undefined) {
+  if (
+    policy.weatherRanges.some(
+      ({ modality }) => modality === event.modality || (audible && modality === "sound"),
+    )
+  ) {
     const weatherState = stateValue as WorldState;
     const rain = weatherState.weather?.rainIntensity;
     if (!Number.isInteger(rain) || rain < 0 || rain > 10000)
@@ -639,6 +690,17 @@ function resolve(
       )
         return stop("invalid-input", "sourceState.entities.shelter");
     }
+    const effectiveRain = (protection = 0) => Math.floor((rain * (10000 - protection)) / 10000);
+    if (anchor !== undefined) {
+      const observer = byId.get(anchor.observerId)!;
+      const location = { ...observer, objectId: observer.id };
+      let protection = 0;
+      for (const entity of weatherState.entities) {
+        if (shelterMatches(location, entity))
+          protection = Math.max(protection, entity.shelter!.rainProtection);
+      }
+      rainById.set(observer.id, effectiveRain(protection));
+    }
     const entities = new Map(weatherState.entities.map((entity) => [entity.objectId, entity]));
     for (const entity of weatherState.entities) {
       const shelter = entity.locationId === undefined ? undefined : entities.get(entity.locationId);
@@ -647,17 +709,19 @@ function resolve(
         shelter !== undefined && shelterMatches(entity, shelter)
           ? shelter.shelter!.rainProtection
           : 0;
-      rainById.set(
-        entity.objectId,
-        Math.floor((weatherState.weather.rainIntensity * (10000 - protection)) / 10000),
-      );
+      rainById.set(entity.objectId, effectiveRain(protection));
     }
   }
   const rainAt = (id: string): number => rainById.get(id) ?? 0;
-  const subjectRain = weatherRange === undefined ? 0 : rainAt(subject.id);
+  const subjectRain = rainAt(subject.id);
   const reasons: AudienceReason[] = [];
   const perceptions: AudiencePerception[] = [];
-  const hashOf = (observerId: string, detailLevel: DetailLevel, code: string): string =>
+  const hashOf = (
+    observerId: string,
+    modality: PerceptionModality,
+    detailLevel: DetailLevel,
+    code: string,
+  ): string =>
     sha256Hex(
       canonicalBytes({
         resolverVersion: RESOLVER_VERSION,
@@ -665,7 +729,7 @@ function resolve(
         eventId: event.eventId,
         sourceRevision: event.sourceRevision,
         observerId,
-        modality: event.modality,
+        modality,
         detailLevel,
         reason: code,
       }),
@@ -675,10 +739,24 @@ function resolve(
     const named = CANDIDATE_SOURCES.filter((source) => found.includes(source));
     const primary = named[0]!;
     const observer = byId.get(id)!;
+    const participant = named.includes("direct-target") || named.includes("event-actor");
+    const distanceFree = named.some(
+      (source) =>
+        source !== "space-contents" && source !== "nearby-peer" && source !== "ancestor-space",
+    );
+    const remote =
+      neighbors !== undefined &&
+      !telling &&
+      !demonstration &&
+      event.type !== "confrontation.resolved" &&
+      !distanceFree &&
+      observer.spaceId !== event.spaceId;
+    const modality = remote ? "sound" : event.modality;
     const exclude = (code: ExclusionCode): void => {
       reasons.push({
         observerId: id,
         observerKind: "actor",
+        ...(remote && code === "inattentive" ? { heardIn: observer.spaceId } : {}),
         outcome: "excluded",
         code,
         sources: named,
@@ -686,39 +764,35 @@ function resolve(
         reduction: null,
       });
     };
-    const participant = named.includes("direct-target") || named.includes("event-actor");
     if (!participant) {
+      const range = policy.ranges.get(modality);
       if (range === undefined) {
         exclude("modality-range");
         continue;
       }
-      // Sources derived from where the observer stands are range-checked; the others are not.
-      const distanceFree = named.some(
-        (source) =>
-          source !== "space-contents" && source !== "nearby-peer" && source !== "ancestor-space",
-      );
+      const weather = policy.weatherRanges.find((entry) => entry.modality === modality);
+      const effectiveRange =
+        weather !== undefined && Math.max(subjectRain, rainAt(id)) >= weather.rainIntensity
+          ? weather.range
+          : range;
+      // Poses in different rooms can have incomparable frames. One exit costs one range unit.
       if (
-        (demonstration && observer.spaceId !== event.spaceId) ||
-        ((telling || demonstration || !distanceFree) &&
-          !withinRange(
-            subject.pose,
-            observer.pose,
-            weatherRange !== undefined &&
-              Math.max(subjectRain, rainAt(id)) >= weatherRange.rainIntensity
-              ? weatherRange.range
-              : range,
-          ))
+        remote
+          ? !audible || !neighbors.has(observer.spaceId) || effectiveRange < 1
+          : (demonstration && observer.spaceId !== event.spaceId) ||
+            ((telling || demonstration || !distanceFree) &&
+              !withinRange(subject.pose, observer.pose, effectiveRange))
       ) {
         exclude("modality-range");
         continue;
       }
     }
-    if (policy.occluded.has(`${id}\u0000${event.modality}`)) {
+    if (policy.occluded.has(`${id}\u0000${modality}`)) {
       exclude("declared-occlusion");
       continue;
     }
     // Inattention hides what happens around an observer, never its own action or one done to it.
-    if (!participant && policy.inattentive.has(`${id}\u0000${event.modality}`)) {
+    if (!participant && policy.inattentive.has(`${id}\u0000${modality}`)) {
       exclude("inattentive");
       continue;
     }
@@ -727,10 +801,11 @@ function resolve(
       exclude("privacy-excluded");
       continue;
     }
-    const detailLevel: DetailLevel = effect === "reduce" ? "reduced" : "full";
+    const detailLevel: DetailLevel = remote || effect === "reduce" ? "reduced" : "full";
     reasons.push({
       observerId: id,
       observerKind: "actor",
+      ...(remote ? { heardIn: observer.spaceId } : {}),
       outcome: "included",
       code: primary,
       sources: named,
@@ -740,9 +815,9 @@ function resolve(
     perceptions.push({
       observerId: id,
       eventId: event.eventId,
-      modality: event.modality,
+      modality,
       detailLevel,
-      hash: hashOf(id, detailLevel, primary),
+      hash: hashOf(id, modality, detailLevel, primary),
     });
   }
   // Viewers never become world observers: they only yield client-interest inputs, and only when subscribed.

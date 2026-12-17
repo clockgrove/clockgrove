@@ -1,0 +1,52 @@
+import type { WorldState } from "@clockgrove/domain";
+import {
+  type PerceptionSourceEvent,
+  roomAcoustics,
+  type WorldPerceptionPolicy,
+  worldPerceptionInput,
+} from "../cognition/perceptions.js";
+import {
+  type DetailLevel,
+  perceptionStateAtEvent,
+  type ResolveAudienceOptions,
+  resolveAudience,
+} from "./resolver.js";
+
+export type PerceptionAnchor = NonNullable<ResolveAudienceOptions["anchor"]> & {
+  /** The caller combines source visibility and the authenticated scene ceiling. */
+  readonly ceiling: DetailLevel | "none";
+};
+
+/** Project one public event from post-event state without writing an observer into the world. */
+export function resolveAnchoredPerception(
+  state: WorldState,
+  source: PerceptionSourceEvent,
+  policy: WorldPerceptionPolicy,
+  anchor: PerceptionAnchor,
+) {
+  if (anchor.ceiling === "none") return;
+  const input = worldPerceptionInput(state, source, policy);
+  if (!("event" in input) || input.recipientId !== undefined) return;
+  const { event } = input;
+  const outcome = resolveAudience(event, perceptionStateAtEvent(state, event.type), policy.policy, {
+    ...roomAcoustics(policy, event.spaceId),
+    anchor,
+  });
+  if (!outcome.ok) return;
+  const reason = outcome.value.reasons.find(
+    (item) => item.observerKind === "actor" && item.observerId === anchor.observerId,
+  );
+  const sensed = outcome.value.perceptions.find((item) => item.observerId === anchor.observerId);
+  if (!sensed || reason?.outcome !== "included") return;
+  const detailLevel = anchor.ceiling === "reduced" ? "reduced" : sensed.detailLevel;
+  return {
+    resolverVersion: outcome.value.resolverVersion,
+    reasonCode: reason.code,
+    modality: sensed.modality,
+    detailLevel,
+    simulationTime: source.kernelEvent.simulationTime,
+    spaceId: anchor.spaceId,
+    ...(detailLevel === "full" && event.actorId !== null ? { actorId: event.actorId } : {}),
+    ...(detailLevel === "full" && event.targetId !== null ? { targetId: event.targetId } : {}),
+  };
+}

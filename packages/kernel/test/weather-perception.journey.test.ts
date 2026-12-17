@@ -44,8 +44,25 @@ it("a declared rain threshold hides an exposed target while shared shelter prese
       },
       state,
       declaration,
+      {
+        anchor: {
+          observerId: "visitor",
+          spaceId: "zone",
+          pose: state.entities.find((entity) => entity.objectId === "observer")!.pose,
+        },
+      },
     );
     if (!result.ok) throw new Error(JSON.stringify(result.error));
+    if (state === sheltered || state === overlapping) {
+      for (const observerId of ["observer", "visitor"]) {
+        expect(
+          result.value.perceptions.find((item) => item.observerId === observerId),
+        ).toMatchObject({
+          modality,
+          detailLevel: "full",
+        });
+      }
+    }
     return result.value.reasons.find((reason) => reason.observerId === "observer")?.code;
   };
   const command = weatherInput(
@@ -63,6 +80,13 @@ it("a declared rain threshold hides an exposed target while shared shelter prese
       entity.objectId === "roof" ? entity : { ...entity, locationId: "roof" as ObjectId },
     ),
   });
+  const overlapping = createWorldState({
+    ...sheltered,
+    entities: [
+      mover("awning", [3000n, 0n], { shelter: { rainProtection: 1000, coverRadius: 1000n } }),
+      ...sheltered.entities,
+    ],
+  });
   const observerOnly = createWorldState({
     ...rain,
     entities: rain.entities.map((entity) =>
@@ -75,6 +99,7 @@ it("a declared rain threshold hides an exposed target while shared shelter prese
     expect(visible(rain, modality)).toBe("modality-range");
     expect(visible(observerOnly, modality)).toBe("modality-range");
     expect(visible(sheltered, modality)).toBe("space-contents");
+    expect(visible(overlapping, modality)).toBe("space-contents");
     expect(visible(rain, modality, ordinary)).toBe("space-contents");
   }
 });
