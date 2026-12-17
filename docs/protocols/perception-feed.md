@@ -19,6 +19,10 @@ including the speaker. A whisper reaches only the addressed persona in that room
 travel through exits or enter shared projection. Live delivery and replay use the same check.
 The speaker comes from event attribution. The feed omits recipient and character witness IDs.
 
+The `visitor-speech@1` resolver uses sight for emotes and sound for words. Whispers use
+`direct-target` and public speech uses `space-contents`. Render `speech.text` as a short
+visitor quote separate from the server's description.
+
 The socket attachment retains the last scanned position through hibernation. On a new connection,
 the SDK supplies its last accepted perception cursor. The server checks its scope and reads
 at most the latest 128 source events, sending `perception_gap` when the requested history
