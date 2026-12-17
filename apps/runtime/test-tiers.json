@@ -950,6 +950,11 @@
     "seconds": 8.7,
     "claim": "A hibernatable scene socket is admitted only with current authenticated observe authority"
   },
+  "test/perception-feed.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 4,
+    "claim": "Visitors see a local drop, hear it through an exit, inspect their room and recover missed perceptions over authenticated scene sockets."
+  },
   "test/scene-cues.journey.postgres.test.ts": {
     "tier": 1,
     "seconds": 4,

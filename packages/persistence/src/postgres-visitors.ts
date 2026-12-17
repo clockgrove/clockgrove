@@ -23,12 +23,13 @@ interface VisitorScope extends WorldPartitionScope {
 type Route = WorldPartitionScope & { readonly spaceId: SpaceId };
 type Cut = { parent: string; sequence: string };
 
-async function parentCut(client: PostgreSqlClient, scope: Route) {
+async function parentCut(client: PostgreSqlClient, scope: Route, required = true) {
   const { rows } = await client.query(
     `SELECT parent_timeline_id AS parent, head_sequence::text AS sequence
        FROM clockgrove.public_graph_fork_cut($1,$2,$3) WHERE partition_id=$4`,
     [scope.tenantId, scope.worldId, scope.timelineId, scope.partitionId],
   );
+  if (!required && rows.length === 0) return undefined;
   const cut = rows[0] as Cut | undefined;
   if (!cut?.parent || !cut.sequence || rows.length !== 1)
     throw new Error("missing visitor fork cut");
@@ -43,8 +44,8 @@ const speakerHistory = `SELECT partition_sequence::text AS sequence, payload, pa
       AND attribution->>'worldMembershipId'=$8 AND attribution->>'personaId'=$9`;
 const history = `${speakerHistory} AND event_type='VisitorTransition'`;
 
-async function authorize(client: PostgreSqlClient, scope: VisitorScope, roles?: readonly string[]) {
-  const values = [
+function visitorValues(scope: VisitorScope) {
+  return [
     scope.tenantId,
     scope.worldId,
     scope.timelineId,
@@ -53,6 +54,15 @@ async function authorize(client: PostgreSqlClient, scope: VisitorScope, roles?: 
     scope.worldMembershipId,
     scope.personaId,
   ];
+}
+
+function historyValues(scope: VisitorScope, cut?: Cut) {
+  const values = visitorValues(scope);
+  return [...values.slice(0, 5), cut?.parent ?? null, cut?.sequence ?? null, ...values.slice(5)];
+}
+
+async function authorize(client: PostgreSqlClient, scope: VisitorScope, roles?: readonly string[]) {
+  const values = visitorValues(scope);
   const result = await client.query(
     `SELECT kind FROM clockgrove.timelines WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND clockgrove.visitor_authorized($1,$2,$3,$4,$5,$6,$7,$8)`,
     [...values, roles ?? null],
@@ -64,7 +74,7 @@ async function authorize(client: PostgreSqlClient, scope: VisitorScope, roles?: 
       ? await parentCut(client, scope)
       : undefined;
   return {
-    values: [...values.slice(0, 5), cut?.parent ?? null, cut?.sequence ?? null, ...values.slice(5)],
+    values: historyValues(scope, cut),
     cut,
   };
 }
@@ -264,4 +274,33 @@ export function currentVisitorInventory(
       )
       .sort();
   });
+}
+
+/** An observe-only scene can follow its own public transitions without exercising a command grant. */
+export function sceneVisitorAnchor(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: VisitorScope,
+  through: bigint,
+) {
+  return withClientTransaction(client, { authorization }, async () => {
+    const cut = await parentCut(client, scope, false);
+    const { rows } = await client.query(
+      `${history} AND partition_sequence<=$10 ORDER BY partition_sequence DESC LIMIT 1`,
+      [...historyValues(scope, cut), through.toString()],
+    );
+    return rows.length === 0 ? null : decodeVisitorTransition(rows[0]).spaceId;
+  });
+}
+
+/** Match the public room snapshot even if a carry or drop has since committed. */
+export function scenePossessions(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: WorldPartitionScope & { readonly spaceId: SpaceId },
+  through: bigint,
+) {
+  return withClientTransaction(client, { authorization }, async () =>
+    readPossessions(client, scope, await parentCut(client, scope, false), through),
+  );
 }

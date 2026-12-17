@@ -226,10 +226,11 @@ Client-facing rules are in [connecting](scene-protocol.md#connecting). Server si
   upgrade. `SCENE_SOCKET_BOUNDS` (`scene-delivery.ts`) caps a SpaceDO at 256 resident sockets and a
   principal at 4; beyond either is `503 scene_connections_full` with the mailbox's `retry-after`.
 
-Accepted sockets use `acceptWebSocket`, the hibernation API. The attachment
+The `acceptWebSocket` hibernation attachment
 (`SceneConnectionAttachment`) holds `principalId`, `audience`, `acknowledgedRevision` (`null`
 before the first ack) and `connectionVersion`, and optionally `acknowledgedAudienceHash`,
-`stalledSince`, the caller's `callerKind` and `authentication`, and `talkRefused`. `audience` is the
+[`perceptionCursor`](perception-feed.md), `stalledSince`, `callerKind`, `authentication` and
+`talkRefused`. `audience` is the
 scope with `privacyClass: "public_scene"` and the requested `interest`. It holds no credential,
 provider identity, join assertion or execution context, and is not world state.
 

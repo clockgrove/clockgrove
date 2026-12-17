@@ -1074,7 +1074,13 @@ export class PostgreSqlSceneStreamReader {
       stored.coveredHeadSequence,
       policy,
     );
-    const snapshot = { projection, patch: null, authorityEpoch: stored.routingEpoch, decision };
+    const snapshot = {
+      projection,
+      patch: null,
+      authorityEpoch: stored.routingEpoch,
+      decision,
+      stored,
+    };
     if (fromRevision === null || fromRevision < 0n || fromRevision >= projection.revision)
       return snapshot;
     const count = projection.revision - fromRevision;

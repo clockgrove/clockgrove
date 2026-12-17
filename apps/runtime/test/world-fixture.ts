@@ -607,6 +607,22 @@ const PACK_VARIANTS: Readonly<Record<string, PackVariant>> = {
       }),
     },
   },
+  "fixture/reference+footsteps": {
+    base: "fixture/reference",
+    rewrites: {
+      "policies/perception.json": (resource) => {
+        const perception = resource as { policy: { modalities: object[] } };
+        const { policy } = perception;
+        return {
+          ...perception,
+          policy: {
+            ...policy,
+            modalities: [...policy.modalities, { modality: "sound", range: 20000 }],
+          },
+        };
+      },
+    },
+  },
   "fixture/reference+differential-perception": {
     base: "fixture/reference",
     rewrites: {
@@ -773,7 +789,9 @@ export { northStarMinimumChoices } from "../local/showcase.js";
 
 /** The directory under `worlds/` that pack `name` reads: a variant's base, otherwise the name itself. */
 export function packDirectory(name: string): string {
-  return name === "fixture+visitors" ? "fixture" : (PACK_VARIANTS[name]?.base ?? name);
+  return name === "fixture+visitors" || name === "fixture+perceptions"
+    ? "fixture"
+    : (PACK_VARIANTS[name]?.base ?? name);
 }
 
 async function variantSource(variant: PackVariant): Promise<PackSource> {
@@ -899,10 +917,10 @@ async function variantSource(variant: PackVariant): Promise<PackSource> {
 export async function testWorld(name = "fixture") {
   const variant = PACK_VARIANTS[name];
   const world = await packWorld(
-    name === "fixture+visitors"
+    name === "fixture+visitors" || name === "fixture+perceptions"
       ? await (
           await import("../../../packages/simulator/test/fixtures/visitor-world.js")
-        ).buildVisitorWorldSource()
+        ).buildVisitorWorldSource(name === "fixture+perceptions")
       : name === "lamp-hall"
         ? await lampSource()
         : variant !== undefined

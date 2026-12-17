@@ -1,0 +1,22 @@
+# Persona perception feed
+
+The [scene connection](realtime-projection.md#connection-controls) carries
+[perceptions and space descriptions](scene-protocol.md#perceptions-and-space-descriptions)
+independently of projection revisions.
+
+After resume the server scans from the current head or the supplied `lastPerceptionCursor`.
+It resolves observations against the public journal at the connection's authorized cut, using
+the persona's visitor transitions or the caretaker's viewed space. A projection can be shared
+across equal audiences. Each socket's feed position and persona stay separate. A change to the
+projection audience alone preserves the authorized feed position. A cursor outside the current
+persona, view or installed pack scope produces `perception_gap` and starts again at the current
+head. A `describe_space` read rechecks membership and
+returns the anchor's public description without advancing either stream.
+
+The socket attachment retains the last scanned position through hibernation. On a new connection,
+the SDK supplies its last accepted perception cursor. The server checks its scope and reads
+at most the latest 128 source events, sending `perception_gap` when the requested history
+is truncated. This bound allows twice the projection patch window while keeping replay finite.
+A `perception_ack` clears delivered records through that cursor. At most one recovery window
+of 128 unacknowledged records can be outstanding before backpressure forces a reconnect.
+Transient cues apply only to live delivery and retain their expiration.

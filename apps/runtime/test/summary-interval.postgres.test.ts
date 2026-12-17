@@ -20,6 +20,7 @@ import {
 } from "../../../packages/application/test/journal-request-fixture.js";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { applyMigrations, needsOwnDatabaseServer } from "../../../scripts/database/lib.mjs";
+import { sceneHistory } from "../src/scene-perception-history.js";
 import { testPlayerCaller } from "./trusted-context.js";
 import {
   advanceCommand,
@@ -150,6 +151,19 @@ it("reads a real physical fork and advances its cursor independently under pinne
       page.filter((row) => row.event.type === "weather.changed").map((row) => row.event.eventId),
     ).toEqual(["summary-branch-weather:event:0"]);
     const head = page.at(-1)!;
+    const history = sceneHistory(
+      client,
+      p.authorization,
+      { ...target, ...route, timelineId },
+      fork.manifest.pack.contentHash,
+      BigInt(fork.manifest.partitionHeads[0]!.headSequence),
+      head.event.partitionSequence,
+      { artifacts, describe: false, cues: [] },
+    );
+    expect((await history.next()).value).toMatchObject({
+      event: { eventId: "summary-branch-weather:event:0", timelineId },
+      kernelEvent: { type: "weather.changed" },
+    });
     expect(await summary.head(p.authorization, target.worldId, timelineId)).toEqual(
       head.checkpoint,
     );

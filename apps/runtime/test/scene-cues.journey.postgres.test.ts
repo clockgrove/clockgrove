@@ -2,9 +2,13 @@ import {
   CONNECTION_TICKET_ROUTE,
   decodeConnectionTicket,
   decodeObserverSceneMessage,
+  decodeSceneConnectionAttachment,
+  decodeSceneServerControl,
   encodeSceneConnectionControl,
   SCENE_PROTOCOL,
   SCENE_TICKET_PREFIX,
+  type ScenePerception,
+  type SceneSpaceDescription,
   type SceneTransientCue,
 } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
@@ -20,7 +24,7 @@ it("sends positioned steps, declared effects, arrivals and weather once per comm
   if (!isNativeWorldOwnerChild()) {
     await runNativeWorldOwnerProcess(
       "apps/runtime/test/scene-cues.journey.postgres.test.ts",
-      "fixture/reference",
+      "fixture/reference+footsteps",
     );
     return;
   }
@@ -37,15 +41,38 @@ it("sends positioned steps, declared effects, arrivals and weather once per comm
     const exchanged = await owner.request(CONNECTION_TICKET_ROUTE, owner.scope);
     const { ticket } = decodeConnectionTicket(exchanged.body);
     const url = new URL("/v1/projection", (await owner.origin()).replace(/^http/u, "ws"));
-    url.search = new URLSearchParams(owner.scope).toString();
+    const query = new URLSearchParams(owner.scope);
+    url.search = query.toString();
+    url.searchParams.set("selection", "fixture.acorn");
     const socket = new WebSocket(url, [SCENE_PROTOCOL, `${SCENE_TICKET_PREFIX}${ticket}`]);
     const frames: string[] = [];
     socket.addEventListener("close", ({ code, reason }) => frames.push(`closed ${code} ${reason}`));
     const cues: SceneTransientCue[] = [];
+    const perceptions: ScenePerception[] = [];
+    let room: SceneSpaceDescription | undefined;
     socket.addEventListener("message", ({ data }) => {
       const wire = JSON.parse(String(data));
       frames.push(wire.type === "cue" ? wire.payload.dedupeKey : wire.type);
       if (wire.type === "recovery") return;
+      if (wire.type === "space_description") {
+        const record = decodeSceneServerControl(wire);
+        if (record.type !== "space_description") throw new Error("expected a room");
+        room = record;
+        return;
+      }
+      if (wire.type === "perception") {
+        const record = decodeSceneServerControl(wire);
+        if (record.type !== "perception") throw new Error("expected a perception");
+        perceptions.push(record);
+        socket.send(
+          encodeSceneConnectionControl({
+            protocolVersion: 1,
+            type: "perception_ack",
+            cursor: record.cursor,
+          }),
+        );
+        return;
+      }
       const frame = decodeObserverSceneMessage(wire);
       if (frame.type === "cue") {
         cues.push(frame.payload);
@@ -90,6 +117,16 @@ it("sends positioned steps, declared effects, arrivals and weather once per comm
         { effect: "sound" },
       );
       expect(scratching.status, JSON.stringify(scratching.body)).toBe(200);
+      // Lose the in-memory ledger before the turn carrying the movement cues.
+      const scratched = await revision();
+      await expect
+        .poll(async () => {
+          const rows: unknown = await (await owner.upgrade(`/scene/attachments?${query}`)).json();
+          if (!Array.isArray(rows)) throw new Error("expected native attachments");
+          return decodeSceneConnectionAttachment(rows[0]).acknowledgedRevision;
+        })
+        .toBe(scratched);
+      expect((await owner.request(`/scene/reset?${query}`, null)).body).toEqual({ reset: true });
       const walk = {
         ...advanceCommand(owner.world, "cue-walk", 0n, await revision()),
         type: "movement.start",
@@ -146,6 +183,16 @@ it("sends positioned steps, declared effects, arrivals and weather once per comm
       const dry = await setRain("cue-dry", 0, "particle");
       await expect.poll(() => cues.at(-1)?.sourceEventId).toBe(dry);
       const received = owner.clock.now();
+      await expect
+        .poll(() => perceptions)
+        .toContainEqual(
+          expect.objectContaining({
+            modality: "sight",
+            detailLevel: "full",
+            reasonCode: "space-contents",
+            description: "movement.completed: Someone. You see movement.",
+          }),
+        );
       const start = await eventId("cue-walk", "movement.started");
       const arrival = await eventId("cue-walk", "movement.completed");
       const keeper = (x: string) => ({
@@ -226,10 +273,24 @@ it("sends positioned steps, declared effects, arrivals and weather once per comm
           },
         },
       };
+      // The selected object becomes visible on its creation, forcing a projection snapshot.
+      await expect.poll(() => cues.at(-1)?.reference).toBe("portal.closed");
+      const snapshots = () => frames.filter((type) => type === "snapshot").length;
+      const beforeCreation = snapshots();
       const created = await owner.submit(create, effect);
       expect(created.status, JSON.stringify(created.body)).toBe(200);
+      await expect.poll(snapshots).toBe(beforeCreation + 1);
+      await expect
+        .poll(() => perceptions)
+        .toContainEqual(
+          expect.objectContaining({
+            detailLevel: "full",
+            targetId: "fixture.acorn",
+          }),
+        );
 
       const at = BigInt(await owner.sql("SELECT simulation_time FROM clockgrove.partition_states"));
+      const beforeRoute = perceptions.length;
       const route = await owner.submit({
         ...advanceCommand(owner.world, "cue-route", 0n, await revision()),
         type: "movement.start",
@@ -334,6 +395,23 @@ it("sends positioned steps, declared effects, arrivals and weather once per comm
           dedupeKey: `${sourceEventId}:sound`,
           pose: { frameId: "frame-grove", frameVersion: 1, coordinates: ["21000", "8000"] },
         });
+      socket.send(encodeSceneConnectionControl({ protocolVersion: 1, type: "describe_space" }));
+      await expect
+        .poll(() => room)
+        .toMatchObject({
+          spaceId: "fixture.neighborhood",
+          name: "fixture.neighborhood",
+          exits: [],
+          entities: expect.arrayContaining([expect.objectContaining({ id: "fixture.keeper" })]),
+        });
+      // The start (15000, 8000) is audible. At the garden crossing (20000, 8000)
+      // the footstep is past the 20000-unit sound range despite the retained origin.
+      expect(
+        perceptions
+          .slice(beforeRoute)
+          .filter((record) => record.description.includes("You hear footsteps."))
+          .map((record) => record.description),
+      ).toEqual(["movement.started: Someone. You hear footsteps."]);
     } finally {
       socket.close(1000, "finished");
     }

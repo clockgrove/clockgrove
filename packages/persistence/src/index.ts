@@ -83,6 +83,8 @@ export {
   currentVisitorTransition,
   currentVisitorView,
   replayVisitorAnchor,
+  scenePossessions,
+  sceneVisitorAnchor,
 } from "./postgres-visitors.js";
 export * from "./postgres-wake-triage.js";
 export * from "./postgres-world-command.js";

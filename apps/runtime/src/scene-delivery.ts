@@ -21,10 +21,13 @@ import {
   type SceneResumeControl,
   type SceneTransientCue,
 } from "@clockgrove/contracts";
+import type { HydratedWorldOwner } from "@clockgrove/persistence";
 import { now as clockNow, nowDate } from "./clock.js";
 import { OwnerMailboxError } from "./mailbox.js";
 import type { SceneAudienceDecision } from "./scene-audience.js";
 import { positionedCues, type SceneCueHint } from "./scene-cues.js";
+
+import { SceneFeed, type SceneFeedReader } from "./scene-feed.js";
 
 /** Engineering budgets.
  * `unacknowledged` is one existing four-command owner activation's worth of outstanding frames
@@ -55,6 +58,8 @@ export interface SceneSocket {
   close(code: number, reason: string): void;
 }
 export interface SceneReadResult {
+  /** Public cut only. A persona read uses its own authorization against the shared cut. */
+  readonly stored?: HydratedWorldOwner;
   readonly projection: SceneProjection;
   readonly patch: ScenePatch | null;
   /** The canonical routing epoch the read observed, which is the scene authority epoch. */
@@ -192,6 +197,7 @@ export function scenePatchOperations(
   ];
 }
 interface DeliveryIntent {
+  feed: SceneFeed;
   readonly attachment: SceneConnectionAttachment;
   readonly delivered: bigint[];
   debt: number;
@@ -210,6 +216,7 @@ interface DeliveryIntent {
 
 /** Rebuildable connection work. Attachments are the only durable recovery hints. */
 export class SceneDelivery<A extends SceneAuthority = SceneAuthority> {
+  private readonly withoutFeed = new WeakSet<SceneReadResult>();
   private intents = new WeakMap<SceneSocket, DeliveryIntent>();
   /** Sockets this incarnation admitted that have not resumed yet. */
   private fresh = new WeakSet<SceneSocket>();
@@ -227,6 +234,7 @@ export class SceneDelivery<A extends SceneAuthority = SceneAuthority> {
     private readonly obsoleteError: (error: unknown) => void,
     private readonly metrics: () => RuntimeMetrics = () => NO_METRICS,
     private readonly now: () => number = clockNow,
+    private readonly readFeed?: SceneFeedReader<A>,
   ) {}
 
   /** Admission times of sockets that have not yet been sent their first projection frame. */
@@ -325,8 +333,11 @@ export class SceneDelivery<A extends SceneAuthority = SceneAuthority> {
     attachment: SceneConnectionAttachment,
     from: bigint | null,
     turn: SceneReads | undefined,
-  ): Promise<SceneReadResult> {
-    if (turn === undefined) return this.read(attachment, await this.authorize(attachment), from);
+  ): Promise<{ authority: A; result: SceneReadResult }> {
+    if (turn === undefined) {
+      const authority = await this.authorize(attachment);
+      return { authority, result: await this.read(attachment, authority, from) };
+    }
     // Every principal's own membership is checked; only then do equal audiences share a read.
     const principal = JSON.stringify([attachment.principalId, attachment.audience]);
     let authorized = turn.authorities.get(principal) as Promise<A> | undefined;
@@ -341,7 +352,7 @@ export class SceneDelivery<A extends SceneAuthority = SceneAuthority> {
       read = this.read(attachment, authority, from);
       turn.reads.set(key, read);
     }
-    return read;
+    return { authority, result: await read };
   }
 
   private current(socket: SceneSocket, intent: DeliveryIntent): boolean {
@@ -354,6 +365,7 @@ export class SceneDelivery<A extends SceneAuthority = SceneAuthority> {
     debt: number,
   ): DeliveryIntent {
     const intent: DeliveryIntent = {
+      feed: new SceneFeed(attachment.perceptionCursor),
       attachment,
       delivered: [],
       debt,
@@ -374,7 +386,11 @@ export class SceneDelivery<A extends SceneAuthority = SceneAuthority> {
     return intent;
   }
 
-  async resume(socket: SceneSocket, control: SceneResumeControl): Promise<void> {
+  async resume(
+    socket: SceneSocket,
+    control: SceneResumeControl,
+    reads?: SceneReads,
+  ): Promise<void> {
     const stored = decodeSceneConnectionAttachment(socket.deserializeAttachment());
     const previous = this.intents.get(socket);
     const debt = previous === undefined ? 0 : previous.debt + previous.delivered.length;
@@ -392,6 +408,9 @@ export class SceneDelivery<A extends SceneAuthority = SceneAuthority> {
       connectionVersion: stored.connectionVersion + (replacing ? 1 : 0),
     };
     const intent = this.intend(socket, attachment, debt);
+    if (previous) intent.feed = previous.feed;
+    else if (stored.perceptionCursor === undefined)
+      intent.feed = new SceneFeed(control.lastPerceptionCursor);
     intent.stalledSince = stalledSince;
     if (previous !== undefined) intent.acknowledgedAudience = previous.acknowledgedAudience;
     socket.serializeAttachment(attachment);
@@ -403,7 +422,47 @@ export class SceneDelivery<A extends SceneAuthority = SceneAuthority> {
       socket,
       intent,
       changed ? null : (stored.acknowledgedRevision ?? control.lastAppliedRevision),
+      false,
+      reads,
     );
+  }
+
+  acknowledgePerception(socket: SceneSocket, cursor: string): void {
+    this.intents.get(socket)?.feed.acknowledge(cursor);
+  }
+
+  async describeSpace(socket: SceneSocket): Promise<void> {
+    if (!this.readFeed || this.fresh.has(socket) || this.retired.has(socket)) return;
+    const intent = this.intents.get(socket);
+    const attachment = decodeSceneConnectionAttachment(socket.deserializeAttachment());
+    if (this.expired(socket, attachment)) return;
+    try {
+      const { authority, result } = await this.readFor(attachment, null, undefined);
+      if (
+        this.intents.get(socket) !== intent ||
+        this.retired.has(socket) ||
+        this.stale(socket, result)
+      )
+        return;
+      const description = await this.readFeed(attachment, authority, {
+        describe: true,
+        cues: [],
+        ...(result.stored === undefined ? {} : { stored: result.stored }),
+      });
+      if (
+        this.intents.get(socket) !== intent ||
+        this.retired.has(socket) ||
+        this.expired(socket, attachment)
+      )
+        return;
+      for (const frame of description.frames)
+        if (frame.type === "space_description") socket.send(encodeSceneConnectionControl(frame));
+    } catch (error) {
+      if (this.intents.get(socket) !== intent || this.retired.has(socket)) return;
+      if (error instanceof OwnerMailboxError) return this.backpressure(socket);
+      this.disconnect(socket, refusal(error));
+      throw error;
+    }
   }
 
   async acknowledge(socket: SceneSocket, control: SceneAcknowledgementControl): Promise<void> {
@@ -487,11 +546,15 @@ export class SceneDelivery<A extends SceneAuthority = SceneAuthority> {
         return;
       }
       // Native hibernation lost the delivery ledger. Re-establish it using the stored connection version.
-      await this.resume(socket, {
-        protocolVersion: 1,
-        type: "resume",
-        lastAppliedRevision: stored.acknowledgedRevision,
-      });
+      await this.resume(
+        socket,
+        {
+          protocolVersion: 1,
+          type: "resume",
+          lastAppliedRevision: stored.acknowledgedRevision,
+        },
+        reads,
+      );
       return;
     }
     const full = intent.debt + intent.delivered.length >= SCENE_DELIVERY_BOUNDS.unacknowledged;
@@ -543,7 +606,7 @@ export class SceneDelivery<A extends SceneAuthority = SceneAuthority> {
     // Without a fanout turn the delivery is accounted alone; the turn is never shared for reads.
     const accounting = reads ?? sceneReads();
     try {
-      const result = await this.readFor(intent.attachment, from, reads);
+      const { authority, result } = await this.readFor(intent.attachment, from, reads);
       const projection = result.projection;
       let patch = result.patch;
       if (
@@ -583,10 +646,24 @@ export class SceneDelivery<A extends SceneAuthority = SceneAuthority> {
         intent.lastSent = from;
         if (projection.revision === from && !changed) intent.projection = projection;
       }
+      const batch =
+        this.readFeed && !this.withoutFeed.has(result)
+          ? await this.readFeed(
+              intent.attachment,
+              authority,
+              intent.feed.request(accounting.cues, result.stored),
+            )
+          : undefined;
+      if (!this.current(socket, intent) || this.expired(socket, intent.attachment)) return;
+      if (batch?.disabled) this.withoutFeed.add(result);
+      const sendFeed = () => {
+        if (batch && !intent.feed.send(socket, batch)) this.backpressure(socket);
+      };
       if (reads !== undefined)
         intent.operator = result.decision.descriptor.interest.operator ? reads : undefined;
       if (projection.revision === intent.lastSent && !changed) {
         this.sendCues(socket, accounting, projection);
+        sendFeed();
         return;
       }
       const previous = intent.projection;
@@ -659,6 +736,7 @@ export class SceneDelivery<A extends SceneAuthority = SceneAuthority> {
       intent.audiences.set(projection.revision, projection.audienceHash);
       if (intent.debt + intent.delivered.length < SCENE_DELIVERY_BOUNDS.unacknowledged)
         this.sendCues(socket, accounting, projection);
+      sendFeed();
     } catch (error) {
       if (!this.current(socket, intent)) {
         this.obsoleteError(error);
@@ -725,7 +803,7 @@ export class SceneDelivery<A extends SceneAuthority = SceneAuthority> {
       return;
     intent.pending = true;
     try {
-      const result = await this.readFor(intent.attachment, null, undefined);
+      const { result } = await this.readFor(intent.attachment, null, undefined);
       const { projection } = result;
       if (
         !this.current(socket, intent) ||
