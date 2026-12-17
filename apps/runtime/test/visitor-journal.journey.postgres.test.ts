@@ -420,7 +420,12 @@ it("journals pickup, carrying and drop under the installed policies and replays 
 it("preserves perception citations across a pickup in cognition rebuild and gap recovery", async () => {
   await withDisposableDatabase(async (fixture: DatabaseFixture) => {
     const { sql, submit, provisioned, target, route } = await visitorFixture(fixture);
-    const { world, authorization } = provisioned;
+    const { world } = provisioned;
+    const authorization = {
+      tenantId: target.tenantId,
+      principalId: decodeOpaqueId(`system:world:${target.worldId}`, "PrincipalId"),
+      privacyCeiling: provisioned.authorization.privacyCeiling,
+    };
     const scope = { ...target, ...route };
     await submit("join");
     await submit("pick", { kind: "pickup", objectId: "beacon.hammer" }, 0n);
