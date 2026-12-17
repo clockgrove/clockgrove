@@ -310,7 +310,31 @@ client may treat it as malformed.
 
 ## Server controls
 
-A control is flat: `protocolVersion` (`1`), `type` (`recovery` or `disconnect`), `reason`.
+### Perceptions and space descriptions
+
+These controls use `protocolVersion: 1` and have no projection revision. The server determines
+the persona and anchor from the authenticated connection. A visitor observes its current room
+and a caretaker observes its authorized view.
+
+- `perception` carries an opaque `cursor`, `resolverVersion`, inclusion `reasonCode`, `modality`,
+  `detailLevel`, the observer's `spaceId`, unsigned decimal string `simulationTime` and a nonblank
+  English `description`. The SDK decodes simulation time as a bigint. Only `full` detail can
+  include `actorId` and `targetId`. A `reduced` description uses only the modality. The visitor
+  policy caps captions at 4096 UTF-16 units.
+- `perception_gap` precedes replay when records were lost beyond the reconnect bound.
+  Replay delivers at most the latest 128 missed records in order, bounding the reconnect burst.
+- `space_description` answers `describe_space` with `spaceId`, `name`, `description`,
+  `exits` (each with `name` and destination `to`) and visible `entities` (each with `id`,
+  `name`, `description` and a list of public `visibleState` strings).
+
+The sixth argument to `SceneProjectionClient` receives these decoded controls synchronously.
+The client acknowledges a perception after normal return. Its `describeSpace()` method returns
+whether it sent the request. Native delivery follows in the next part of the perception feed.
+Loopback has no persona and does not serve this read.
+
+### Recovery and disconnect
+
+A recovery or disconnect control is flat: `protocolVersion` (`1`), `type` (`recovery` or `disconnect`), `reason`.
 
 `recovery` reasons:
 
@@ -333,7 +357,13 @@ A `disconnect` precedes a close, code 1008 unless stated:
 
 ## Client controls
 
-Both carry `protocolVersion: 1`.
+All carry `protocolVersion: 1`.
+
+- `describe_space` takes no parameters. It reads the current anchor.
+- `perception_ack` carries the accepted perception's `cursor`. It never advances the projection.
+  On the first `resume` of a new socket the client may send `lastPerceptionCursor` to continue
+  after that record. The server must check the cursor against the authorized persona and view.
+  The SDK forgets the cursor on audience change or explicit disconnect.
 
 - `resume` `{type, lastAppliedRevision}`: start or restart delivery. `lastAppliedRevision` is the
   last applied revision, or `null` for a snapshot. A hint: the server may answer with patches from

@@ -93,6 +93,10 @@ export function loopbackTransport(
         }
         return;
       }
+      if (control.type !== "resume") {
+        fail("malformed_control");
+        return;
+      }
       if (connectionVersion === Number.MAX_SAFE_INTEGER) {
         fail("internal_error");
         return;
