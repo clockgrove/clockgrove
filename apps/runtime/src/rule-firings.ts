@@ -258,10 +258,11 @@ export async function recordCommittedRuleFirings(
     return { continue: moved === "recorded" && through < to };
   }
   // A visitor command has one physical effect and no kernel rule triggers.
-  if (head?.type === VISITOR_MOBILITY) {
+  const mobility = command.find((event) => event.type === VISITOR_MOBILITY);
+  if (mobility) {
     const cached = owner.reached?.state;
     const kept = reached(covered, cached?.packHash);
-    const after = kept && replayMobility(kept.state, head.payload);
+    const after = kept && replayMobility(kept.state, mobility.payload);
     const moved = await store.record(authorization, scope, cursor, through, carry, []);
     if (moved === "recorded" && kept && after) reach(through, kept.packHash, after);
     return { continue: moved === "recorded" && through < to };

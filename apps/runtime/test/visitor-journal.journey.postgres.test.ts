@@ -390,7 +390,9 @@ it("journals pickup, carrying and drop under the installed policies and replays 
           false,
         );
       const coveredSequence = picked.events[0]!.partitionSequence;
-      while ((await pass(coveredSequence)).continue);
+      for (let remaining = coveredSequence; remaining > 0n; remaining--) {
+        if (!(await pass(coveredSequence)).continue) break;
+      }
       const packHash = await sql("SELECT content_hash FROM clockgrove_birth.pack_installations");
       const { state } = await replayToSequence(
         authorization,
