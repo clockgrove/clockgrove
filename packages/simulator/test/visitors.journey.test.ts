@@ -527,6 +527,14 @@ it("settles reachable and carried tools from physics and replays the recorded co
     return result;
   }
   expect(use("pry").transition.condition).toEqual({ mark: 2 });
+  const lighter = state.entities.map((entity) =>
+    entity.objectId === toolId && entity.physics
+      ? { ...entity, physics: { ...entity.physics, mass: 200 } }
+      : entity,
+  );
+  expect(
+    use("strike", { ...current, state: { ...state, entities: lighter } }).transition.condition,
+  ).toEqual({ mark: 2 });
   const hit = use("strike");
   expect(hit.transition).toEqual({
     ...visitor,

@@ -32,7 +32,7 @@ function settle(
 ): UseCondition {
   if (use === "open") return { ...previous, opened: true };
   if (use === "consume") return { ...previous, consumed: true };
-  // Gameplay bands and force grades are defined in the domain component catalog.
+  // Gameplay bands and force grades are defined in docs/protocols/visitor-anchors.md.
   const weight = tool.mass < 250 ? 1 : tool.mass < 750 ? 2 : 3;
   const force =
     weight + hardness(tool.material) - hardness(target.material) - (use === "pry" ? 1 : 0);

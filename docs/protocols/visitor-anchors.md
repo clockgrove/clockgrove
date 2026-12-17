@@ -98,3 +98,17 @@ Read the parent partition only through the manifest's head sequence, then the pr
 Use this sequence for anchor replay, inventory and possession checks on ordinary containment
 edits. Physical containment starts from the fork snapshot. Preview commands append only to
 the branch. A later live pickup, drop or move cannot change this history.
+
+## Visitor use and physical condition
+
+An entity's optional `useCondition` records its strongest mark (1 light, 2 moderate,
+3 deep) and any `opened`, `broken` or `consumed` flags set to true. It survives
+retyping independently of authored physics. Opening and consuming record outcomes
+without granting mobility rights. Broken or consumed objects cannot participate
+in further uses.
+
+Strike and pry use gameplay grades. Light implements below 250 g score 1,
+ordinary tools below 750 g score 2 and heavier tools score 3. Add tool hardness
+and subtract target hardness (glass 0, steel 2, wood and other materials 1).
+Subtract one for the slower force of prying. Clamp the result to 1–3. A grade
+of 3 breaks a breakable target. Replay applies the recorded condition directly.

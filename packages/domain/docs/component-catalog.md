@@ -142,17 +142,3 @@ When present, all four fields are required. Preferences and aversions identify p
 Text and collections follow the name and alias bounds above, including uniqueness and UTF-16
 ordering for authored lists. Descriptors leave place existence to consumers. The shared
 `public_scene` registration applies. The effective object retains the component.
-
-## Visitor use and physical condition
-
-An entity's optional `useCondition` records its strongest mark (1 light, 2 moderate,
-3 deep) and any `opened`, `broken` or `consumed` flags set to true. It survives
-retyping independently of authored physics. Opening and consuming record outcomes
-without granting mobility rights. Broken or consumed objects cannot participate
-in further uses.
-
-Strike and pry use gameplay grades. Light implements below 250 g score 1,
-ordinary tools below 750 g score 2 and heavier tools score 3. Add tool hardness
-and subtract target hardness (glass 0, steel 2, wood and other materials 1).
-Subtract one for the slower force of prying. Clamp the result to 1–3. A grade
-of 3 breaks a breakable target. Replay applies the recorded condition directly.
