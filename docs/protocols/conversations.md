@@ -86,12 +86,6 @@ create opens a new session. Session responses include optional `threadId`. Talk 
 answers once both messages are appended, with a `private_caretaker_talk` receipt holding the
 session, both messages and the turn. Nothing reaches the scene, its stream or the journal.
 
-When the participant is a [visitor](visitor-anchors.md), the model scene can say that
-the character saw this visitor arrive or leave on the latest transition. It reports current
-presence only when the active character and the visitor now share a space. The live
-membership, world-command grant and public-scene ceiling still apply. These fixed
-statements reveal neither other visitors nor room names, exits or account identifiers.
-
 Canonical Talk returns `409` with `canonical_talk_use_why`. Canonical sessions remain openable and
 readable. Turn recovery also refuses. See [Why and grounding](answer-grounding.md).
 

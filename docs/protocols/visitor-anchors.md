@@ -28,6 +28,12 @@ The command takes these lists from the locked state so later character movement 
 rewrite who witnessed the event. [Talk](conversations.md#talk-and-say) uses the latest
 transition of the authenticated speaker at the observed journal sequence.
 
+When the participant is a visitor, the model scene can say that
+the character saw this visitor arrive or leave on the latest transition. It reports current
+presence only when the active character and the visitor now share a space. The live
+membership, world-command grant and public-scene ceiling still apply. These fixed
+statements reveal neither other visitors nor room names, exits or account identifiers.
+
 ## Native requests
 
 Use [world commands](runtime-world-commands.md) for join and move. Keep the live partition's
