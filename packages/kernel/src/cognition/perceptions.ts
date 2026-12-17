@@ -35,6 +35,7 @@ const PERCEIVABLE: ReadonlySet<string> = new Set(PERCEIVABLE_EVENT_TYPES);
 export interface WorldPerceptionPolicy {
   /** `<resource id>@<version>` of the installed policy resource. */
   readonly policyVersion: string;
+  readonly soundExits?: Readonly<Record<string, readonly string[]>>;
   readonly actors: readonly string[];
   readonly modality: string;
   readonly modalities: Readonly<Record<string, string>>;
@@ -84,13 +85,40 @@ export function perceptionPolicyOf(
     Array.isArray(policy)
   )
     throw new Error("installed perception policy malformed");
+  // Installed resources have already passed the pack validator.
+  const visitors = installed.find(
+    ({ value }) => (value as { type?: unknown } | null)?.type === "clockgrove.visitor-policy",
+  )?.value as
+    | { spaces: readonly { id: string; denyEntry?: string; exits: readonly { to: string }[] }[] }
+    | undefined;
+  const open = visitors?.spaces.filter((space) => space.denyEntry === undefined) ?? [];
+  const accessible = new Set(open.map((space) => space.id));
   return {
+    ...(visitors === undefined
+      ? {}
+      : {
+          soundExits: Object.fromEntries(
+            open.map(({ id, exits }) => [
+              id,
+              exits.map(({ to }) => to).filter((to) => accessible.has(to)),
+            ]),
+          ),
+        }),
     policyVersion: `${only.id}@${only.version}`,
     actors: value.actors as string[],
     modality: value.modality,
     modalities: modalities as Record<string, string>,
     policy: policy as Record<string, unknown>,
   };
+}
+
+export function roomAcoustics(policy: WorldPerceptionPolicy, spaceId: string) {
+  const exits = policy.soundExits;
+  return exits === undefined
+    ? {}
+    : {
+        soundNeighbors: new Set(Object.hasOwn(exits, spaceId) ? exits[spaceId] : []),
+      };
 }
 
 /** One committed kernel event, under its journal event ID and the command that wrote it. */
@@ -233,7 +261,12 @@ export function perceiveWorldEvent(
   if (!("event" in input)) return result;
   const { event, recipientId } = input;
   const { modality, spaceId, regionIds, actorId, targetId } = event;
-  const outcome = resolveAudience(event, perceptionStateAtEvent(state, event.type), policy.policy);
+  const outcome = resolveAudience(
+    event,
+    perceptionStateAtEvent(state, event.type),
+    policy.policy,
+    roomAcoustics(policy, spaceId),
+  );
   if (!outcome.ok) return result;
   const { resolverVersion } = outcome.value;
   const reasons = [...outcome.value.reasons]
@@ -248,11 +281,14 @@ export function perceiveWorldEvent(
     const draft = perceptionDraft({
       source,
       reason,
-      modality,
+      modality: reason.heardIn === undefined ? modality : "sound",
       resolverVersion,
       revision: state.revision,
       policyVersion: policy.policyVersion,
-      perceived: { spaceId, regionIds, actorId, targetId },
+      perceived:
+        reason.heardIn !== undefined
+          ? { spaceId: reason.heardIn, regionIds: [], actorId: null, targetId: null }
+          : { spaceId, regionIds, actorId, targetId },
     });
     perceptions.push({ commandId: source.commandId, draft });
     const episode = formEpisode(draft);

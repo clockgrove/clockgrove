@@ -1,4 +1,9 @@
 {
+  "test/anchor-perception.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.1,
+    "claim": "Anchors and characters see a drop locally and hear it through one open exit at reduced detail"
+  },
   "test/beliefs.test.ts": {
     "tier": 0,
     "seconds": 0,

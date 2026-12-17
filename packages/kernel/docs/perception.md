@@ -95,3 +95,23 @@ The `perception` section of the [evidence reports](evidence.md#evidence-report-f
 named stream `perception` (seed `perception-audience-v1`).
 
 Local [confrontation outcomes](../../simulator/docs/in-page-host.md#local-confrontations) form resident-only episodes.
+
+## Anchored observers and sound through exits
+
+`resolveAnchoredPerception(state, source, policy, anchor)` reads the state immediately after
+the committed event. The caller supplies an authorized space, a separate observer id (a world
+entity id is refused) and a ceiling combining the source's privacy and the reader's authority.
+A ceiling of `none` yields nothing. At `reduced` the result omits both participants. Directed
+events are unavailable to bystanders. An anchor may supply a pose. Otherwise it stands at the
+origin in the first occupant's frame, using the subject's frame if the room is empty.
+It enters the same candidate pass as a character and creates no cognitive drafts.
+
+`perceptionPolicyOf` uses installed visitor spaces to supply `soundNeighbors` to the resolver
+for characters and anchors. Physical events declared as sound, and the impact of a sight-based
+`containment.removed`, can reach a bystander through one outgoing exit between open rooms.
+Because room frames can differ, one exit costs one unit of effective sound range. The range
+must be declared and positive after weather adjustments. Occlusion, attention and access still
+apply. A listener hears only reduced sound with reason `nearby-peer`. The resolver reports
+the listener's room in `heardIn` for included or inattentive listeners. No signal propagates
+further. Local observers keep the original modality. Without visitor policy, the resolver
+uses its existing spatial tests.

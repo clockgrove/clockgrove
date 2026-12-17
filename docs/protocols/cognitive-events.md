@@ -62,6 +62,8 @@ cognition is never broadcast.
 | `perceived` | Present unless `detailLevel` is `none`: `simulationTime`, `spaceId` and `regionIds`. At `full` it also carries `actorId` and `targetId` when the event has them. |
 
 `decodePerceptionRecorded` decodes it. A malformed body is refused as `cognitive-provenance-missing`.
+A sound reaching a character through one open exit carries reduced detail, the listener's
+space and no source regions or participants. [Anchored observers](../../packages/kernel/docs/perception.md#anchored-observers-and-sound-through-exits) use the same resolver version and event-time inputs.
 The world's system principal records perceptions, and the episodes they form, after a world command
 commits ([runtime runbook](../runbooks/runtime.md)).
 
