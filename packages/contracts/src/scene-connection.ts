@@ -44,6 +44,7 @@ import {
   ContractDecodeError,
   exactKeys,
   literal,
+  nonNegativeInteger,
   record,
   string,
   unsignedDecimal,
@@ -152,6 +153,14 @@ export interface SceneConnectionAttachment extends SceneConnectionMetadata {
   readonly acknowledgedAudienceHash?: string;
   /** Last scanned position on this socket, retained while the owner hibernates. */
   readonly perceptionCursor?: string;
+  /** One resident's last presence cut, used only to compare after hibernation. */
+  readonly presence?: {
+    readonly id: string;
+    readonly spaceId: string;
+    readonly lastAction: number;
+    readonly status: "active" | "away";
+    readonly subscription: "none" | "hidden" | "visible";
+  };
   /**
    * Epoch milliseconds since a publication turn first found this connection's frame ledger full
    * without an acknowledgement since. Kept here so a stall outlives the owner's memory loss.
@@ -187,6 +196,22 @@ export function decodeSceneConnectionAudience(
   };
 }
 
+function decodePresenceHint(value: unknown, path: string) {
+  const v = record(value, path);
+  exactKeys(v, ["id", "spaceId", "lastAction", "status", "subscription"], [], path);
+  return {
+    id: string(v.id, `${path}.id`),
+    spaceId: string(v.spaceId, `${path}.spaceId`),
+    lastAction: nonNegativeInteger(v.lastAction, `${path}.lastAction`),
+    status: literal(v.status, ["active", "away"] as const, `${path}.status`),
+    subscription: literal(
+      v.subscription,
+      ["none", "hidden", "visible"] as const,
+      `${path}.subscription`,
+    ),
+  };
+}
+
 export function decodeSceneConnectionAttachment(
   value: unknown,
   path = "attachment",
@@ -198,6 +223,7 @@ export function decodeSceneConnectionAttachment(
     [
       "acknowledgedAudienceHash",
       "perceptionCursor",
+      "presence",
       "stalledSince",
       "callerKind",
       "authentication",
@@ -209,6 +235,7 @@ export function decodeSceneConnectionAttachment(
     audience,
     acknowledgedAudienceHash,
     perceptionCursor,
+    presence,
     stalledSince,
     callerKind,
     authentication,
@@ -236,6 +263,9 @@ export function decodeSceneConnectionAttachment(
     ...(perceptionCursor === undefined
       ? {}
       : { perceptionCursor: string(perceptionCursor, `${path}.perceptionCursor`) }),
+    ...(presence === undefined
+      ? {}
+      : { presence: decodePresenceHint(presence, `${path}.presence`) }),
     ...(stalledSince === undefined ? {} : { stalledSince }),
     ...(callerKind === undefined
       ? {}

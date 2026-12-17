@@ -237,6 +237,7 @@ export class SceneDelivery<A extends SceneAuthority = SceneAuthority> {
     private readonly now: () => number = clockNow,
     private readonly readFeed?: SceneFeedReader<A>,
     background: (work: Promise<void>) => void = (work) => void work.catch(obsoleteError),
+    residents: () => readonly SceneSocket[] = () => [],
   ) {
     this.presence = new ScenePresenceFeed(
       now,
@@ -250,6 +251,7 @@ export class SceneDelivery<A extends SceneAuthority = SceneAuthority> {
         this.forget(socket);
         this.obsoleteError(error);
       },
+      residents,
     );
   }
 

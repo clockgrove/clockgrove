@@ -1,5 +1,7 @@
 import {
+  decodeSceneConnectionAttachment,
   encodeSceneConnectionControl,
+  type SceneConnectionAttachment,
   type ScenePresence,
   type ScenePresenceActor,
 } from "@clockgrove/contracts";
@@ -10,6 +12,7 @@ const awayAfterMs = 5 * 60 * 1000;
 
 export interface PresenceRoom {
   readonly spaceId: string;
+  readonly canSeeVisitors: boolean;
   readonly inhabitants: readonly ScenePresenceActor[];
 }
 
@@ -18,7 +21,8 @@ interface Connection {
   readonly id: string;
   lastAction: number;
   requested: boolean;
-  visible?: Map<string, Visitor>;
+  visible?: Map<string, Visitor["status"]>;
+  returns: number;
 }
 
 /** One SpaceDO, at most SCENE_SOCKET_BOUNDS.perSpace connections and one idle timer. */
@@ -27,6 +31,7 @@ export class ScenePresenceFeed {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private running: Promise<void> | undefined;
   private dirty = false;
+  private waiting = new WeakSet<SceneSocket>();
 
   constructor(
     private readonly now: () => number,
@@ -36,7 +41,40 @@ export class ScenePresenceFeed {
     ) => Promise<PresenceRoom | undefined>,
     private readonly background: (work: Promise<void>) => void,
     private readonly failed: (socket: SceneSocket, error: unknown) => void,
-  ) {}
+    private readonly residents: () => readonly SceneSocket[] = () => [],
+  ) {
+    this.restore();
+  }
+
+  // Reconstruct the previous comparison only. The next delivery still reads every
+  // resident through current membership, room and perception checks.
+  private restore() {
+    const hints: NonNullable<SceneConnectionAttachment["presence"]>[] = [];
+    const subscriptions = new Map<Connection, string>();
+    let due = Infinity;
+    for (const socket of this.residents()) {
+      const hint = decodeSceneConnectionAttachment(socket.deserializeAttachment()).presence;
+      if (!hint) continue;
+      hints.push(hint);
+      const entry: Connection = {
+        id: hint.id,
+        lastAction: hint.lastAction,
+        requested: false,
+        returns: 0,
+      };
+      this.connected.set(socket, entry);
+      if (hint.status === "active") due = Math.min(due, hint.lastAction + awayAfterMs);
+      if (hint.subscription !== "none") entry.visible = new Map();
+      if (hint.subscription === "visible") subscriptions.set(entry, hint.spaceId);
+    }
+    for (const [entry, spaceId] of subscriptions) {
+      for (const hint of hints) {
+        if (hint.spaceId === spaceId && hint.id !== entry.id)
+          entry.visible?.set(hint.id, hint.status);
+      }
+    }
+    if (subscriptions.size) this.schedule(due);
+  }
 
   matches(socket: SceneSocket, id: string | undefined) {
     return id !== undefined && this.connected.get(socket)?.id === id;
@@ -48,19 +86,23 @@ export class ScenePresenceFeed {
     this.connected.set(socket, {
       id,
       lastAction: peer?.lastAction ?? this.now(),
-      requested: false,
+      requested: this.waiting.delete(socket),
+      returns: peer?.returns ?? 0,
     });
     this.changed();
   }
 
   leave(socket: SceneSocket) {
+    this.waiting.delete(socket);
     if (this.connected.delete(socket)) this.changed();
   }
 
   reset() {
     this.connected.clear();
     this.dirty = true;
+    this.waiting = new WeakSet();
     clearTimeout(this.timer);
+    this.restore();
   }
 
   acted(id: string) {
@@ -68,6 +110,8 @@ export class ScenePresenceFeed {
     let present = false;
     for (const entry of this.connected.values()) {
       if (entry.id !== id) continue;
+      // The timer's authorization may still be pending when an action ends the pause.
+      if (at - entry.lastAction >= awayAfterMs && this.hasSubscribers()) entry.returns++;
       entry.lastAction = at;
       present = true;
     }
@@ -76,16 +120,23 @@ export class ScenePresenceFeed {
 
   async request(socket: SceneSocket) {
     const entry = this.connected.get(socket);
-    if (!entry) return;
+    if (!entry) {
+      // Resume has installed its intent but has not finished authorization.
+      this.waiting.add(socket);
+      return;
+    }
     entry.requested = true;
     await this.refresh();
+  }
+
+  private hasSubscribers() {
+    return [...this.connected.values()].some((entry) => entry.requested || entry.visible);
   }
 
   private changed() {
     clearTimeout(this.timer);
     if (this.running) this.dirty = true;
-    if ([...this.connected.values()].some((entry) => entry.requested || entry.visible))
-      this.background(this.refresh());
+    if (this.hasSubscribers()) this.background(this.refresh());
   }
 
   // Coalesce changes while authorizing. Never send a cut across a concurrent move or close.
@@ -112,8 +163,12 @@ export class ScenePresenceFeed {
       const at = this.now();
       let due = Infinity;
       const visitors = new Map<string, Map<string, Visitor>>();
+      const returns = new Map<string, number>();
       for (const [socket, room] of rooms) {
-        const { id, lastAction } = this.connected.get(socket)!;
+        const entry = this.connected.get(socket)!;
+        const { id, lastAction } = entry;
+        returns.set(id, entry.returns);
+        entry.returns = 0;
         const idleMs = Math.max(0, at - lastAction);
         const status = idleMs >= awayAfterMs ? "away" : "active";
         if (status === "active") due = Math.min(due, lastAction + awayAfterMs);
@@ -123,19 +178,36 @@ export class ScenePresenceFeed {
       }
       for (const [socket, room] of rooms) {
         const entry = this.connected.get(socket)!;
-        if (!entry.requested && !entry.visible) continue;
-        const visible = new Map(visitors.get(room.spaceId));
-        visible.delete(entry.id);
+        const local = visitors.get(room.spaceId)!;
         try {
-          this.send(socket, entry, room, visible);
+          const subscribed = entry.requested || entry.visible;
+          const attachment = decodeSceneConnectionAttachment(socket.deserializeAttachment());
+          socket.serializeAttachment({
+            ...attachment,
+            presence: {
+              id: entry.id,
+              spaceId: room.spaceId,
+              lastAction: entry.lastAction,
+              status: local.get(entry.id)!.status,
+              subscription: !subscribed ? "none" : room.canSeeVisitors ? "visible" : "hidden",
+            },
+          });
+          if (!subscribed) continue;
+          const visible = new Map(room.canSeeVisitors ? local : undefined);
+          visible.delete(entry.id);
+          this.send(socket, entry, room, visible, returns);
         } catch (error) {
           this.failed(socket, error);
         }
       }
-      clearTimeout(this.timer);
-      if (Number.isFinite(due))
-        this.timer = setTimeout(() => this.changed(), Math.max(0, due - this.now()));
+      this.schedule(due);
     }
+  }
+
+  private schedule(due: number) {
+    clearTimeout(this.timer);
+    if (Number.isFinite(due))
+      this.timer = setTimeout(() => this.changed(), Math.max(0, due - this.now()));
   }
 
   private send(
@@ -143,6 +215,7 @@ export class ScenePresenceFeed {
     entry: Connection,
     room: PresenceRoom,
     visible: Map<string, Visitor>,
+    returns: Map<string, number>,
   ) {
     const event = (id: string, event: ScenePresence["event"]) =>
       socket.send(
@@ -155,16 +228,23 @@ export class ScenePresenceFeed {
           event,
         }),
       );
-    if (entry.visible) {
+    if (entry.visible && room.canSeeVisitors) {
       for (const id of entry.visible.keys()) if (!visible.has(id)) event(id, "left");
       for (const [id, visitor] of visible) {
-        const before = entry.visible.get(id);
-        if (!before) event(id, "arrived");
-        else if (before.status !== visitor.status)
-          event(id, visitor.status === "active" ? "back" : "away");
+        let before = entry.visible.get(id);
+        if (!before) {
+          event(id, "arrived");
+          continue;
+        }
+        for (let remaining = returns.get(id) ?? 0; remaining > 0; remaining--) {
+          if (before === "active") event(id, "away");
+          event(id, "back");
+          before = "active";
+        }
+        if (before !== visitor.status) event(id, visitor.status === "active" ? "back" : "away");
       }
     }
-    entry.visible = visible;
+    entry.visible = new Map([...visible].map(([id, visitor]) => [id, visitor.status]));
     if (entry.requested) {
       socket.send(
         encodeSceneConnectionControl({

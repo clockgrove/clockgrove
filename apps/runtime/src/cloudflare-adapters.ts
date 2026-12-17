@@ -730,6 +730,7 @@ export class SpaceDO extends OwnerAdapter {
         ),
       ),
     (work) => this.state.waitUntil(work),
+    () => this.state.getWebSockets?.() ?? [],
   );
   /** One membership lookup: the current grants and ceiling, never an attachment's stale copy. */
   protected async authorizeScene(
