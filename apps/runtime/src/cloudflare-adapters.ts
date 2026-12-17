@@ -174,6 +174,7 @@ import {
   recordRulePass,
   ruleExecutionEnabled,
   runtimeLogger,
+  TalkContexts,
   withActivations,
   withActorCapabilityClient,
   withActorProcesses,
@@ -2112,7 +2113,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     };
   }
   /** Trusted contexts by principal and persona: each member's grants bound only their own turns. */
-  readonly #talkContexts = new Map<string, TrustedExecutionContext>();
+  readonly #talkContexts = new TalkContexts();
   /** Each member's read of the world's actor-command declaration (issue 359), by world and principal. */
   readonly #actorCommands = new Map<string, Promise<ActorCommandPolicy | undefined>>();
   /** Each member's read of the world's crisis-referral policy (issue 268), by world and principal. */
@@ -2123,9 +2124,6 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
   /** Set once a bound but invalid `CRISIS_REFERRAL_CONFIG` has been logged. */
   #crisisReferralConfigWarned = false;
 
-  #talkContext(who: { readonly principalId: string; readonly personaId: string }) {
-    return this.#talkContexts.get(`${who.principalId}:${who.personaId}`);
-  }
   #arming: Promise<unknown> = Promise.resolve();
   /** Journal hints this incarnation received; a callback compares it across its scan. */
   #journalHints = 0;
@@ -2396,7 +2394,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
   ): Promise<ActorActivation> {
     assertWorldCommandContext(context, scope);
     await this.ready(scope, context, actorId);
-    this.#talkContexts.set(`${participant.principalId}:${participant.personaId}`, context);
+    this.#talkContexts.set(participant, context);
     const address = { scope: scope as ActivationAddress["scope"], participant, actorId };
     // Persist a fallback before admitting canonical work, including unscheduled operator wakes. It
     // is this principal's own alarm, so a wake refused for a policy it cannot see changes no other.
@@ -2789,7 +2787,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     request: OwnerTalkRequest,
   ): Promise<ReadableStream<Uint8Array>> {
     await this.ready(scope, context, actorId);
-    this.#talkContexts.set(`${participant.principalId}:${participant.personaId}`, context);
+    this.#talkContexts.set(participant, context);
     if (!request.previewFixtureRunKey) await this.recoverOnce(scope, participant, actorId);
     const { admitted } = await this.receivePerception({ kind: "direct_message", ...request });
     const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
@@ -2885,7 +2883,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
       privacyCeiling: authority.privacyCeiling,
     };
     await this.ready(scope, context, target.actorId);
-    this.#talkContexts.set(`${participant.principalId}:${participant.personaId}`, context);
+    this.#talkContexts.set(participant, context);
     // Queue acknowledgement cannot wait for cognition that may queue another call on that same
     // serial consumer. The effect is already durable; SDK recovery and the sweep retain the wake.
     const resume = async () => {
@@ -3055,7 +3053,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     operation: (store: ConversationStore) => Promise<TurnStatus>,
   ): Promise<TurnOwnerAnswer<TurnStatus>> {
     await this.ready(scope, context, actorId);
-    this.#talkContexts.set(`${participant.principalId}:${participant.personaId}`, context);
+    this.#talkContexts.set(participant, context);
     try {
       return { value: await this.stores()(operation) };
     } catch (error) {
@@ -3200,7 +3198,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     // Only a durable activation makes a turn an autonomous wake: a person may name a message so.
     if (await this.activationWake(participant, fiber)) return undefined;
     // A recovered turn without the member's context is left open for an attempt that has it.
-    const context = this.#talkContext(participant);
+    const context = this.#talkContexts.get(participant);
     if (context === undefined) throw new Error("crisis referral context unavailable");
     const { tenantId, worldId } = fiber.scope;
     const world = await this.crisisReferralWorld(context, { tenantId, worldId });
@@ -3253,7 +3251,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     actorId: string,
     sessionId: string,
   ): Promise<CapabilityGrants | undefined> {
-    const context = this.#talkContext(participant);
+    const context = this.#talkContexts.get(participant);
     if (context === undefined) return undefined;
     // The world's own declaration of what its actors may propose (issue 359).
     const actorCommands = await this.actorCommands(context, scope);
@@ -3286,7 +3284,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     definition: CapabilityDefinition,
     input: unknown,
   ): Promise<SelfOutcome> {
-    const context = this.#talkContext(participant);
+    const context = this.#talkContexts.get(participant);
     if (context === undefined) throw new Error("capability context unavailable");
     const address: ActivationAddress = {
       scope: fiber.scope as ActivationAddress["scope"],
@@ -3510,7 +3508,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     participant: ConversationSessionParticipant,
     focus?: PerceptionFocus,
   ) => {
-    const context = this.#talkContext(participant);
+    const context = this.#talkContexts.get(participant);
     return context === undefined
       ? undefined
       : perceiveScene(this.environment, scope, context, focus);
@@ -3528,7 +3526,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
       grants: (participant, session) =>
         this.grants(participant, session.scope, session.actorId, session.sessionId),
       previewCapturedReads: async (participant, session) => {
-        const context = this.#talkContext(participant);
+        const context = this.#talkContexts.get(participant);
         if (context === undefined) throw new Error("capability context unavailable");
         const authorization = { ...worldAuthorization(context), personaId: participant.personaId };
         return withActorCapabilityClient(this.environment, (client) =>
@@ -3543,7 +3541,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
       },
       perceive: this.perceive,
       breakerTransitions: async (participant, session, runId, record) => {
-        const context = this.#talkContext(participant);
+        const context = this.#talkContexts.get(participant);
         if (context === undefined) return;
         const authorization = { ...worldAuthorization(context), personaId: participant.personaId };
         const transitions = record.attempts.flatMap((a) => a.breakerTransitions ?? []);
@@ -3564,7 +3562,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
       // policy's configurations under the member's authorization, whichever turn or session made
       // them. One read of the policy row's configurations column per model step.
       standing: async (participant, session) => {
-        const context = this.#talkContext(participant);
+        const context = this.#talkContexts.get(participant);
         if (context === undefined) return [];
         const address: ActivationAddress = {
           scope: session.scope as ActivationAddress["scope"],
@@ -3578,7 +3576,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
         );
       },
       selfResults: async (participant, session) => {
-        const context = this.#talkContext(participant);
+        const context = this.#talkContexts.get(participant);
         if (context === undefined) return [];
         const authorization = { ...worldAuthorization(context), personaId: participant.personaId };
         const results = await readSelfResults(this.environment, authorization, session.sessionId);
@@ -3672,7 +3670,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     proposal: StoredCommandProposal,
     call: ActorWorldCommand,
   ): Promise<TurnCommandRecord> {
-    const context = this.#talkContext(participant);
+    const context = this.#talkContexts.get(participant);
     if (context === undefined || proposal.expectedRevision === undefined)
       throw new Error("command context unavailable");
     // Initiation is the conversation's participant; a context for anyone else never submits.

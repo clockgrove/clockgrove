@@ -49,6 +49,7 @@ import {
   type AuthoringWorkflowRequest,
   type BrowserScope,
   type ContextInspectRequest,
+  type ConversationSessionParticipant,
   type DocumentChangeRequest,
   type DocumentReadRequest,
   decodeOpaqueId,
@@ -737,6 +738,27 @@ export function composeConversations(
       },
     );
   };
+}
+
+function talkContextKey(participant: ConversationSessionParticipant): string {
+  return JSON.stringify([participant.principalId, participant.personaId]);
+}
+
+/** Concurrent turns on one actor must use only their own speaker's authority. */
+export class TalkContexts {
+  readonly #contexts = new Map<string, TrustedContext>();
+
+  set(participant: ConversationSessionParticipant, context: TrustedContext): void {
+    this.#contexts.set(talkContextKey(participant), context);
+  }
+
+  get(participant: ConversationSessionParticipant): TrustedContext | undefined {
+    const context = this.#contexts.get(talkContextKey(participant));
+    return context?.principalId === participant.principalId &&
+      context.personaId === participant.personaId
+      ? context
+      : undefined;
+  }
 }
 
 /**
