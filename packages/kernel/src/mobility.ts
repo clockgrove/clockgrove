@@ -14,7 +14,8 @@ export interface Possession {
 
 /** The caller resolves the route, frame and recipient presence in this timeline. */
 export type MobilityAction =
-  | { readonly kind: "pickup" | "drop"; readonly objectId: ObjectId }
+  | { readonly kind: "pickup"; readonly objectId: ObjectId }
+  | { readonly kind: "drop"; readonly objectId: ObjectId }
   | {
       readonly kind: "placeInContainer" | "removeFromContainer";
       readonly objectId: ObjectId;

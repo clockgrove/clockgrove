@@ -54,27 +54,8 @@ Revision and version refusals:
 
 ## Visitor possession
 
-`decideVisitorMobility` takes the installed visitor map, a single timeline's physical state and
-possessions, the authenticated persona's room, roles and local peers, and a mobility action.
-The caller checks the expected revision and grant under lock. For a crossing the caller first
-resolves the exit with `decideVisitorAction` and supplies the installed destination frame.
-
-Pickup and removal from an open container create a possession. Drop releases it, placement
-replaces it with a physical parent, and giving changes the holder. Only a present peer or a
-local active character with authored acceptance can receive a gift. Visitors have no physical
-entity. Only roots have holders, and `visitorInventory` lists those roots by object ID.
-Pass the same possessions to `lookAsVisitor` to exclude held and nested objects from the room.
-
-Each local action requires both its world permission and `moveWithinSpace`. A crossing requires
-`crossSpace`. Both rooms, roles, persona, archetypes and individual objects can restrict those
-permissions. Unlisted archetypes are anchored. Moving a container checks all descendants.
-A crossing places the entire inventory at the destination frame origin or changes nothing.
-Possession preserves ownership and grants no object use.
-
-Both outcomes include affected object IDs and applicable policy versions for journal evidence.
-Only success supplies replacement projections. The caller commits these with the anchor and
-revision as one attributed change. Replay uses recorded placements and decisions. The kernel
-schedules no work and advances neither time nor revision.
+`decideVisitorMobility` checks [inherited policy](../../world-pack-sdk/docs/visitors.md) across carried descendants.
+Only inventory roots have holders. The caller commits possessions, physical state and anchor together.
 
 ## Shelters and location
 
