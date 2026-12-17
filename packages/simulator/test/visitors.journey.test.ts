@@ -1,18 +1,26 @@
 import { decodeOpaqueId, type SpaceId } from "@clockgrove/contracts";
 import {
   decideVisitorAction,
+  decideVisitorMobility,
   lookAsVisitor,
+  type MobilityAction,
+  type MobilityState,
   replayVisitorTransition,
   type VisitorTransition,
+  visitorInventory,
 } from "@clockgrove/kernel";
-import { buildWorldPack, decodeResource, parseVisitorPolicy } from "@clockgrove/world-pack-sdk";
+import {
+  buildWorldPack,
+  decodeResource,
+  encodeResource,
+  parseVisitorPolicy,
+} from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 import { createSimulatorPackPorts, seedGenesis } from "../src/index.js";
-import { sha256Hex } from "./fixtures/lamp-hall.js";
+import { type FixtureSource, sha256Hex } from "./fixtures/lamp-hall.js";
 import { buildVisitorWorldSource } from "./fixtures/visitor-world.js";
 
-it("walks the seeded lighthouse route, refuses the private store and resumes at the replayed anchor", async () => {
-  const source = await buildVisitorWorldSource();
+async function lighthouse(source: FixtureSource) {
   const ports = { sha256: sha256Hex };
   const built = await buildWorldPack(source, createSimulatorPackPorts(ports));
   if (!built.ok) throw new Error(JSON.stringify(built.error));
@@ -20,6 +28,11 @@ it("walks the seeded lighthouse route, refuses the private store and resumes at 
   if (!seeded.ok) throw new Error(JSON.stringify(seeded.error));
   const path = "policies/visitors.json";
   const policy = parseVisitorPolicy(decodeResource(source.resources[path]!, path));
+  return { policy, seeded: seeded.value };
+}
+
+it("walks the seeded lighthouse route, refuses the private store and resumes at the replayed anchor", async () => {
+  const { policy, seeded } = await lighthouse(await buildVisitorWorldSource());
   expect(policy.entrySpaceId).toBe("beacon.hall");
   expect(policy.spaces.map(({ id, exits }) => [id, exits])).toEqual([
     [
@@ -42,7 +55,7 @@ it("walks the seeded lighthouse route, refuses the private store and resumes at 
   expect(policy.spaces.find(({ id }) => id === "beacon.store")?.denyEntry).toBe(
     "Only lighthouse staff may enter the oil store.",
   );
-  const occupants = seeded.value.bundle.state.entities.map(({ objectId, spaceId }) => {
+  const occupants = seeded.bundle.state.entities.map(({ objectId, spaceId }) => {
     const entity = policy.entities.find(({ id }) => id === objectId);
     return [spaceId, entity?.name, entity?.description];
   });
@@ -54,7 +67,7 @@ it("walks the seeded lighthouse route, refuses the private store and resumes at 
     ]),
   );
 
-  const state = seeded.value.bundle.state;
+  const state = seeded.bundle.state;
   expect(policy.mobility?.archetypes).toEqual([
     { id: "beacon.hammer-kind", mobility: "world" },
     { id: "beacon.desk-kind", mobility: "anchored" },
@@ -175,4 +188,160 @@ it("walks the seeded lighthouse route, refuses the private store and resumes at 
   const discontinuity = { ok: false, code: "discontinuous-history" };
   expect(replayVisitorTransition(restored, history[0]!)).toEqual(discontinuity);
   expect(replayVisitorTransition(restored, history[1]!)).toEqual(discontinuity);
+});
+
+it("moves only accessible lighthouse objects under inherited limits and character acceptance", async () => {
+  const source = await buildVisitorWorldSource();
+  const path = "policies/visitors.json";
+  const original = parseVisitorPolicy(decodeResource(source.resources[path]!, path));
+  const mobility = original.mobility!;
+  const bytes = encodeResource({
+    ...original,
+    mobility: {
+      ...mobility,
+      archetypes: mobility.archetypes.map((item) =>
+        item.container ? { ...item, mobility: "world" } : item,
+      ),
+      bindings: [
+        ...mobility.bindings,
+        {
+          scopeType: "object",
+          scopeId: "beacon.hammer",
+          policyId: "hammer",
+          policyVersion: "2",
+          rules: { drop: "allow" },
+        },
+      ],
+    },
+  });
+  source.resources[path] = bytes;
+  source.manifest.policies.find((entry: { path: string }) => entry.path === path).sha256 =
+    await sha256Hex(bytes);
+  const { policy, seeded } = await lighthouse(source);
+  let current: MobilityState = { state: seeded.bundle.state, possessions: [] };
+  const personaId = decodeOpaqueId("bob", "WorldPersonaId");
+  let spaceId = decodeOpaqueId("beacon.hall", "SpaceId");
+  const hammer = decodeOpaqueId("beacon.hammer", "ObjectId");
+  const chair = decodeOpaqueId("beacon.chair", "ObjectId");
+  const chest = decodeOpaqueId("beacon.chest", "ObjectId");
+  const decide = (action: MobilityAction) =>
+    decideVisitorMobility(
+      policy,
+      current,
+      { personaId, spaceId, roles: ["visitor"], presentPersonas: [] },
+      action,
+    );
+  function apply(action: MobilityAction) {
+    const result = decide(action);
+    if (!result.ok) throw new Error(result.reason);
+    current = result;
+    if (action.kind === "crossSpace") spaceId = action.spaceId;
+  }
+  function cross(exit: string): MobilityAction {
+    const route = decideVisitorAction(policy, spaceId, { kind: "move", exit });
+    if (!route.ok) throw new Error(route.reason);
+    return {
+      kind: "crossSpace",
+      spaceId: route.spaceId,
+      frameId: decodeOpaqueId(route.spaceId, "SpatialFrameId"),
+    };
+  }
+  function loose() {
+    const view = lookAsVisitor(policy, spaceId, current.state, current.possessions);
+    if (!view.ok) throw new Error(view.reason);
+    return view.entities.map((entity) => entity.id);
+  }
+  expect(
+    decide({ kind: "pickup", objectId: decodeOpaqueId("beacon.desk", "ObjectId") }),
+  ).toMatchObject({ ok: false, code: "anchored" });
+  apply({ kind: "pickup", objectId: hammer });
+  apply({ kind: "pickup", objectId: chair });
+  expect(visitorInventory(current.possessions, personaId)).toEqual([
+    "beacon.chair",
+    "beacon.hammer",
+  ]);
+  apply({ kind: "placeInContainer", objectId: chair, containerId: chest });
+  apply({ kind: "pickup", objectId: chest });
+  expect(decide(cross("north"))).toMatchObject({
+    ok: false,
+    code: "space-only",
+    objectIds: ["beacon.chest", "beacon.hammer", "beacon.chair"],
+  });
+  apply({ kind: "removeFromContainer", objectId: chair, containerId: chest });
+  apply({ kind: "drop", objectId: chest });
+  apply({ kind: "drop", objectId: chair });
+  apply({ kind: "placeInContainer", objectId: hammer, containerId: chest });
+  expect(current.state.entities.find((e) => e.objectId === hammer)?.containment).toEqual({
+    kind: "object",
+    capacity: 1,
+    containerId: "beacon.chest",
+  });
+  expect(visitorInventory(current.possessions, personaId)).toEqual([]);
+  expect(loose()).toEqual([
+    "beacon.master",
+    "beacon.larder",
+    "beacon.cistern",
+    "beacon.desk",
+    "beacon.chair",
+    "beacon.chest",
+    "beacon.axe-01",
+  ]);
+  expect(decide({ kind: "pickup", objectId: hammer })).toMatchObject({
+    ok: false,
+    code: "wrong-placement",
+  });
+  apply({ kind: "removeFromContainer", objectId: hammer, containerId: chest });
+  const axe = decodeOpaqueId("beacon.axe-01", "ObjectId");
+  apply({ kind: "pickup", objectId: axe });
+  apply({
+    kind: "give",
+    objectId: axe,
+    recipient: { kind: "character", objectId: decodeOpaqueId("beacon.master", "ObjectId") },
+  });
+  expect(current.possessions).toEqual([
+    { objectId: "beacon.hammer", holder: { kind: "persona", personaId: "bob" } },
+    { objectId: "beacon.axe-01", holder: { kind: "character", objectId: "beacon.master" } },
+  ]);
+  expect(decide({ kind: "pickup", objectId: axe })).toMatchObject({
+    ok: false,
+    code: "wrong-placement",
+  });
+  apply(cross("north"));
+  expect(current.state.entities.find((e) => e.objectId === hammer)).toMatchObject({
+    spaceId: "beacon.gallery",
+    pose: { frameId: "beacon.gallery" },
+  });
+  expect(loose()).toEqual(["beacon.pilot"]);
+  expect(
+    decide({
+      kind: "give",
+      objectId: hammer,
+      recipient: { kind: "character", objectId: decodeOpaqueId("beacon.pilot", "ObjectId") },
+    }),
+  ).toMatchObject({ ok: false, code: "gift-refused" });
+  apply(cross("up"));
+  expect(decide({ kind: "drop", objectId: hammer })).toEqual({
+    ok: false,
+    code: "policy-denied",
+    reason: "Visitors cannot drop carried objects here under private-lantern-room@3.",
+    objectIds: ["beacon.hammer"],
+    versions: [
+      {
+        scopeType: "world",
+        scopeId: "clockgrove.visitor-world",
+        policyId: "lighthouse",
+        policyVersion: "1",
+      },
+      {
+        scopeType: "space",
+        scopeId: "beacon.tower",
+        policyId: "private-lantern-room",
+        policyVersion: "3",
+      },
+      { scopeType: "object", scopeId: "beacon.hammer", policyId: "hammer", policyVersion: "2" },
+    ],
+  });
+  apply(cross("down"));
+  apply({ kind: "drop", objectId: hammer });
+  expect(loose()).toEqual(["beacon.pilot", "beacon.hammer"]);
 });
