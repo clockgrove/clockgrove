@@ -7,12 +7,14 @@ import { runNativeWorldOwnerJourney } from "./world-owner/native-harness.js";
 it("visits the lighthouse through authenticated commands and looks after reconnecting", async () => {
   await runNativeWorldOwnerJourney("fixture+visitors", async (owner) => {
     const look = () => owner.request("/v1/runtime/visitors/look", { version: 1, ...owner.scope });
-    const visit = async (key: string, status: number, exit?: string) => {
-      const result = await owner.submit({
+    const submit = (key: string, exit?: string) =>
+      owner.submit({
         ...advanceCommand(owner.world, key, 0n, null),
         type: exit === undefined ? "visitor.join" : "visitor.move",
         payload: { schemaVersion: 1, ...(exit === undefined ? {} : { exit }) },
       });
+    const visit = async (key: string, status: number, exit?: string) => {
+      const result = await submit(key, exit);
       expect(result.status, JSON.stringify(result.body)).toBe(status);
       return decodeCanonicalNode(result.body);
     };
@@ -107,8 +109,9 @@ it("visits the lighthouse through authenticated commands and looks after reconne
       advanceCommand(owner.world, "chunk", 4_800_000n, null, { maxInputs: 1, maxEvents: 256 }),
     );
     expect(decodeCanonicalNode(partial.body)).toMatchObject({ value: { complete: false } });
-    expect(await visit("during-chunk", 409, "down")).toEqual({
-      error: "world_continuation_pending",
+    expect(await submit("during-chunk", "down")).toEqual({
+      status: 409,
+      body: { error: "world_continuation_pending" },
     });
     expect(await commandCounts(owner.sql, "during-chunk")).toBe("0|0|0");
     await owner.sql(
