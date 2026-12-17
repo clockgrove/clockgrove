@@ -30,6 +30,19 @@ Three commands at version 1, owner `clockgrove.movement`, `expectedRevision: req
   replan never repeats an entry or exit.
 - Routing is A* over the anchor graph joined with open portals: fixed-point costs, ties by ascending
   anchor id (see [Portals](#portals-graph-3)). An unreachable goal is refused.
+- Start and replan use active objects with a [blocking radius](../../domain/docs/spatial.md)
+  in the mover's space and frame, excluding the mover. Sample active movements with `positionAt` at planning time.
+  A* excludes blocked anchors and portal legs and prefers clear walks. Direct portal use also checks the full leg.
+  If none exists, it searches again over the authored edges between clear anchors, allowing
+  walking detours along those edges. Clearance covers linear and floored positions conservatively.
+- For a blocked free walk (including the approach to or departure from an anchor), Dijkstra
+  searches visible corners of each blocker's axis-aligned box expanded by one fixed-point tick.
+  A corner cannot coincide with an anchor across a guarded boundary.
+  Costs are floor distances, with the goal first and then lexicographic coordinates on ties.
+  This finite search may miss narrow gaps. Blocked endpoints, exhausted searches and routes
+  beyond the waypoint limit fail `movement.route@1` at `payload.destination`.
+  Committed waypoints govern crossings, arrival and replay. Later object changes do not reroute
+  an active movement.
 - Movement narrows region candidates by binding each region at its bounds' centre and querying the
   route bounds widened by the largest region half-extent.
 - Domain reducers validate against every region. A throwing index is `handler-failed`; an index
@@ -107,6 +120,12 @@ portal, open or closed, joins it to another side. A point attaches to an anchor 
    on another side, that anchor wins. The place is the deepest region of the frame that contains
    the point and holds an anchor outside portal regions, climbing `parent` links while a region
    holds none.
+
+During a walk, replans and interruptions retain the side of the last reached anchor or,
+before reaching one, the first planned anchor (the destination for direct pose walks).
+If the anchor path belongs to another graph in the same frame, this graph retains the side
+of the walk’s starting point. An incidental exact match or a nearer anchor across a guarded
+boundary cannot change that side. Crossing a portal can.
 
 When start and destination attach to different sides and either side is guarded, the move goes
 straight to the start's anchor, over the graph to the destination's anchor, and straight on to a
@@ -274,8 +293,8 @@ The reference fixture's scenarios (`worlds/fixture/reference/scenarios/`) exerci
 
 Not supported: rule triggers on portals or dwells; crossing between partitions or spaces (each
 partition is one authority and `partitionId` is a scope field only); the mobility verbs (`pickup`,
-`drop`, `give`, `place`, `remove`, `move_within_space`, `cross_space`); collision and obstacle
-avoidance; dynamic edge costs; index persistence; and cross-frame region transforms.
+`drop`, `give`, `place`, `remove`, `move_within_space`, `cross_space`); dynamic collisions;
+dynamic edge costs; index persistence; and cross-frame region transforms.
 
 ## Visitor anchors
 

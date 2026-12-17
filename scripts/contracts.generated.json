@@ -86,13 +86,13 @@
 
     "scene-interactions.ts": "1ba4a549fa6905cdfdac48681253b26cef424932ff1adfe60f83fe232df5e1a3",
 
-    "scene-protocol.ts": "ad077c3c7e6f75299c0b79b8229f9cf0cd20b34b6d633a2897d1a8a14ee2a290",
+    "scene-protocol.ts": "02e9fb0b3db5dfaea19c03d3e053c8093ac22539ac1291e97a78586427abe955",
 
     "scene-surfaces.ts": "1a02bad8c2cadfa66663531d75890a7558b049296708b70e76be8829da3f11e5",
 
     "scene-versions.ts": "fd6c5696dacc3f2f3057d21d94212fa3f5aadecb87831e722dfdbb6d86808db6",
 
-    "scene-wire.generated.ts": "ca019065788f450608b482782675e7a087845fd528a3e6d973c1236d8a948b22",
+    "scene-wire.generated.ts": "3bc3cd1b756fd431de0c2d6449f68cd6e91fd0d634bc46f512d12574cb196f3a",
 
     "scene-wire.ts": "f812a9900e4dadd3d991a07de8a10085b355600edb14361d441cd45a40d2e80f",
 
@@ -118,20 +118,20 @@
   },
 
   "sceneSpecification": {
-    "document": "002ae021c1f622063500879549afbd67099752690e583d96b9ab309660a27070",
+    "document": "6851d2ca28c9a1ee34275ff39210ae7f5538f38a2ad250ed08659b0e5b95e99e",
 
     "sources": {
       "packages/contracts/schema/scene-connection.mjs": "54c8b8e39e30b2103a79b2bc797251474b38d16d7db58aced453bf1cba7e4d2f",
 
       "packages/contracts/schema/scene-arrival.mjs": "b0923b043ca3271960ebc842eac28b0bb10aa29a123555c5f6ee7f9f757b0efa",
 
-      "packages/contracts/schema/scene-projection.mjs": "67d8265e4c33307998c9fd6afaca18a340f2f417abdd4dede5b6ac6b91313ab6",
+      "packages/contracts/schema/scene-projection.mjs": "91c104dfcb59438f9de3adfc2add9af12582e8c68409bff04651f733f22d5765",
 
       "packages/contracts/schema/scene-interactions.mjs": "5ecf70d078d8c760c2f5585a3457690f2356c516b02a121a9feb8a0b5b56493f",
 
       "packages/contracts/schema/scene-browser.mjs": "0d7247402a831a88e7cedbd7e071e8bd064426051e33c3c0d69ff691d904053d",
 
-      "packages/contracts/src/scene-protocol.ts": "ad077c3c7e6f75299c0b79b8229f9cf0cd20b34b6d633a2897d1a8a14ee2a290",
+      "packages/contracts/src/scene-protocol.ts": "02e9fb0b3db5dfaea19c03d3e053c8093ac22539ac1291e97a78586427abe955",
 
       "packages/contracts/src/scene-connection.ts": "fa2a38ce544dce91f52260bfba045219570f77b40b34612a0bdd48aa151de70c",
 
@@ -155,5 +155,5 @@
     }
   },
 
-  "successorVocabulary": "3f29a33e22d8561f17278a762e440d50c083ac90875f10844db00c8b703ef060"
+  "successorVocabulary": "0f1597f4ee0b93673733a2c24cbf9934584ed5d57d8cf5425c70d1298b4c030e"
 }

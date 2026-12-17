@@ -9,6 +9,9 @@ fixed-point `bigint`.
 - Coordinates and transform coefficients are signed `bigint` values branded `FixedPoint`.
   Coordinates support the safe-integer range ±9007199254740991 losslessly; scalar extents, costs
   and speeds retain their ±2^47 bound.
+- An active world object may declare `blockingRadius`, a nonnegative fixed-point scalar in its
+  frame's units, encoded as a canonical decimal string in world input. The closed disk (3D ball)
+  is centred on its pose. Zero blocks the point itself. Omitting the field leaves it passable.
 - A unit has a name from `SPATIAL_UNITS` in `@clockgrove/contracts` and a decimal
   `fractionalDigits` scale. An unknown name such as `cm` is refused, never read as metres.
 - Vectors are dimension-specific tuples. A transform is a translation plus a square row-major basis.
