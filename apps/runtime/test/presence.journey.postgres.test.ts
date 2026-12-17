@@ -37,9 +37,10 @@ it("lists only visible actors and reports visitor arrival, idle, return and depa
       const events: ScenePresence[] = [];
       const rosters: SceneWhoIsHereResult[] = [];
       let ready = false;
-      socket.addEventListener("open", () =>
-        send({ protocolVersion: 1, type: "resume", lastAppliedRevision: null }),
-      );
+      socket.addEventListener("open", () => {
+        send({ protocolVersion: 1, type: "resume", lastAppliedRevision: null });
+        send({ protocolVersion: 1, type: "who_is_here" });
+      });
       socket.addEventListener("message", ({ data }) => {
         const wire = JSON.parse(String(data));
         if (wire.lane) {
@@ -61,13 +62,14 @@ it("lists only visible actors and reports visitor arrival, idle, return and depa
           send({ protocolVersion: 1, type: "perception_ack", cursor: frame.cursor });
       });
       await expect.poll(() => ready).toBe(true);
+      await expect.poll(() => rosters.length).toBe(1);
       const read = async () => {
         const index = rosters.length;
         send({ protocolVersion: 1, type: "who_is_here" });
         await expect.poll(() => rosters.length).toBe(index + 1);
         return rosters[index]?.actors;
       };
-      return { events, read, socket };
+      return { events, read, socket, initial: rosters[0]?.actors };
     };
     const submit = async (
       key: string,
@@ -94,6 +96,7 @@ it("lists only visible actors and reports visitor arrival, idle, return and depa
       await submit("local", "visitor.join", {}, null);
       await submit("other", "visitor.join", {}, null, outsider);
       const local = await open();
+      expect(local.initial).toEqual([keeper]);
       expect(await local.read()).toEqual([keeper]);
       const other = await open(outsider);
       await expect.poll(() => local.events).toEqual([event("arrived")]);
@@ -136,8 +139,22 @@ it("lists only visible actors and reports visitor arrival, idle, return and depa
         body: { reset: true },
       });
       expect(await expectVisitor("active")).toBeLessThan(300_000);
+      await owner.clock.advance(300_000);
+      await submit(
+        "drop",
+        "visitor.mobility",
+        { action: { kind: "drop", objectId: "beacon.hammer" } },
+        3n,
+        outsider,
+      );
+      const returned = [...reunited, "away", "back"];
+      await expect.poll(() => local.events).toEqual(returned.map(event));
+      expect(await owner.request(`/scene/reset?${query}`, null)).toEqual({
+        status: 200,
+        body: { reset: true },
+      });
       other.socket.close();
-      await expect.poll(() => local.events).toEqual([...reunited, "left"].map(event));
+      await expect.poll(() => local.events).toEqual([...returned, "left"].map(event));
       expect(await local.read()).toEqual([keeper]);
     } finally {
       for (const socket of sockets) socket.close();
