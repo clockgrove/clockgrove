@@ -139,7 +139,9 @@ export function visitorItem(
   };
 }
 
-function reachable(current: MobilityState, visitor: Here) {
+function reachable(policy: VisitorMap, current: MobilityState, visitor: Here) {
+  const room = policy.spaces.find((space) => space.id === visitor.spaceId);
+  if (!room || room.denyEntry !== undefined) return;
   const held = new Map(current.possessions.map((p) => [p.objectId, p.holder]));
   return new Map<string, WorldEntity>(
     current.state.entities
@@ -184,7 +186,8 @@ export function resolveVisitorTarget(
   visitor: Here,
   target: string,
 ) {
-  const local = reachable(current, visitor);
+  const local = reachable(policy, current, visitor);
+  if (!local) return unknown;
   const lit = !visitorDark(policy, visitor.spaceId, current.state, visitor.senses);
   const matches = new Set<ObjectId>();
   for (const item of policy.entities) {
@@ -224,7 +227,8 @@ export function decideVisitorSense(
     if (senses.burning.includes(objectId) !== burning)
       facts.push({ kind: "light-changed", personaId, objectId, burning });
   } else {
-    const local = reachable(current, visitor);
+    const local = reachable(policy, current, visitor);
+    if (!local) return unknown;
     const lit = !visitorDark(policy, spaceId, current.state, senses);
     for (const item of policy.entities) {
       const entity = local.get(item.id);
