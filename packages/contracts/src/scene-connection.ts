@@ -377,6 +377,9 @@ export function decodeSceneConnectionControl(
           ? { ...v, simulationTime: v.simulationTime.toString() }
           : v;
       const frame = decodeSceneWire<PerceptionFrame<string>>(validatePerception, wire, path);
+      // JSON Schema counts code points. The scene protocol caps captions in UTF-16 units.
+      if (frame.description.length > 4096)
+        throw new ContractDecodeError(`${path}.description`, "expected at most 4096 UTF-16 units");
       return { ...frame, simulationTime: BigInt(frame.simulationTime) };
     }
     case "recovery": {
