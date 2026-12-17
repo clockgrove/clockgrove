@@ -120,7 +120,8 @@ BEGIN
   THEN RAISE EXCEPTION 'visitor speech refused' USING ERRCODE='CG151'; END IF;
   IF opts.terms IS NULL THEN RETURN NEW; END IF;
   SELECT EXISTS (SELECT FROM unnest(opts.terms) term
-    WHERE strpos(lower(NEW.payload->>'text'),lower(term))>0) INTO flagged;
+    -- PostgreSQL's q option quotes the entire remaining pattern, i folds case.
+    WHERE (NEW.payload->>'text') ~ ('(?iq)' || term)) INTO flagged;
   INSERT INTO clockgrove.visitor_reviews
     VALUES(NEW.tenant_id, NEW.world_id, opts.last_id, NEW.event_id, NEW.principal_id, audience, flagged);
   RETURN NEW;
