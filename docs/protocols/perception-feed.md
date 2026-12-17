@@ -7,8 +7,10 @@ independently of projection revisions.
 After resume the server scans from the current head or the supplied `lastPerceptionCursor`.
 It resolves observations against the public journal at the connection's authorized cut, using
 the persona's visitor transitions or the caretaker's viewed space. A projection can be shared
-across equal audiences. Each socket's feed position and persona stay separate. A changed
-audience starts again at the current head. A `describe_space` read rechecks membership and
+across equal audiences. Each socket's feed position and persona stay separate. A change to the
+projection audience alone preserves the authorized feed position. A cursor outside the current
+persona, view or installed pack scope produces `perception_gap` and starts again at the current
+head. A `describe_space` read rechecks membership and
 returns the anchor's public description without advancing either stream.
 
 The socket attachment retains the last scanned position through hibernation. On a new connection,

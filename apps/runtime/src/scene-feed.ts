@@ -41,17 +41,14 @@ export class SceneFeed {
 
   constructor(private cursor?: string) {}
 
-  request(
-    changed: boolean,
-    cues: readonly SceneCueHint[],
-    stored?: HydratedWorldOwner,
-  ): SceneFeedRequest {
+  request(cues: readonly SceneCueHint[], stored?: HydratedWorldOwner): SceneFeedRequest {
     return {
       describe: false,
       cues,
       ...(stored === undefined ? {} : { stored }),
-      ...(changed || this.cursor === undefined ? {} : { cursor: this.cursor }),
-      ...(changed || this.start === undefined ? {} : { start: this.start }),
+      // The reader checks the cursor against its own authorized scope, independent of projection interest.
+      ...(this.cursor === undefined ? {} : { cursor: this.cursor }),
+      ...(this.start === undefined ? {} : { start: this.start }),
     };
   }
 
@@ -60,8 +57,7 @@ export class SceneFeed {
     if (index !== -1) this.outstanding.splice(0, index + 1);
   }
 
-  send(socket: SceneSocket, result: SceneFeedResult, changed: boolean): boolean {
-    if (changed) this.outstanding.length = 0;
+  send(socket: SceneSocket, result: SceneFeedResult): boolean {
     // One full recovery window may be in flight. A silent receiver must reconnect
     // with its own last accepted record instead of accumulating a server queue.
     for (const frame of result.frames) {

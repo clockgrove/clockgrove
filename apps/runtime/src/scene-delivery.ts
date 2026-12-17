@@ -386,7 +386,11 @@ export class SceneDelivery<A extends SceneAuthority = SceneAuthority> {
     return intent;
   }
 
-  async resume(socket: SceneSocket, control: SceneResumeControl): Promise<void> {
+  async resume(
+    socket: SceneSocket,
+    control: SceneResumeControl,
+    reads?: SceneReads,
+  ): Promise<void> {
     const stored = decodeSceneConnectionAttachment(socket.deserializeAttachment());
     const previous = this.intents.get(socket);
     const debt = previous === undefined ? 0 : previous.debt + previous.delivered.length;
@@ -418,6 +422,8 @@ export class SceneDelivery<A extends SceneAuthority = SceneAuthority> {
       socket,
       intent,
       changed ? null : (stored.acknowledgedRevision ?? control.lastAppliedRevision),
+      false,
+      reads,
     );
   }
 
@@ -540,11 +546,15 @@ export class SceneDelivery<A extends SceneAuthority = SceneAuthority> {
         return;
       }
       // Native hibernation lost the delivery ledger. Re-establish it using the stored connection version.
-      await this.resume(socket, {
-        protocolVersion: 1,
-        type: "resume",
-        lastAppliedRevision: stored.acknowledgedRevision,
-      });
+      await this.resume(
+        socket,
+        {
+          protocolVersion: 1,
+          type: "resume",
+          lastAppliedRevision: stored.acknowledgedRevision,
+        },
+        reads,
+      );
       return;
     }
     const full = intent.debt + intent.delivered.length >= SCENE_DELIVERY_BOUNDS.unacknowledged;
@@ -641,13 +651,13 @@ export class SceneDelivery<A extends SceneAuthority = SceneAuthority> {
           ? await this.readFeed(
               intent.attachment,
               authority,
-              intent.feed.request(changed, accounting.cues, result.stored),
+              intent.feed.request(accounting.cues, result.stored),
             )
           : undefined;
       if (!this.current(socket, intent) || this.expired(socket, intent.attachment)) return;
       if (batch?.disabled) this.withoutFeed.add(result);
       const sendFeed = () => {
-        if (batch && !intent.feed.send(socket, batch, changed)) this.backpressure(socket);
+        if (batch && !intent.feed.send(socket, batch)) this.backpressure(socket);
       };
       if (reads !== undefined)
         intent.operator = result.decision.descriptor.interest.operator ? reads : undefined;
