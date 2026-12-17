@@ -1,0 +1,141 @@
+import { allowDecision, executeWorldCommand } from "@clockgrove/application";
+import { decodeOpaqueId } from "@clockgrove/contracts";
+import { PostgreSqlWorldCommandJournal } from "@clockgrove/persistence";
+import { createSimulatorPackPorts } from "@clockgrove/simulator";
+import {
+  decodeResource,
+  encodeResource,
+  parseVisitorPolicy,
+  validateWorldPack,
+} from "@clockgrove/world-pack-sdk";
+import { sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
+import { buildVisitorWorldSource } from "../../../packages/simulator/test/fixtures/visitor-world.js";
+// @ts-expect-error -- repository-local JavaScript helper has no declaration file.
+import { applyMigrations } from "../../../scripts/database/lib.mjs";
+import {
+  advanceCommand,
+  commandRequest,
+  type DatabaseFixture,
+  packWorld,
+  provisionTestWorld,
+  truthOf,
+  withClient,
+} from "./world-fixture.js";
+
+export async function visitorFixture(fixture: DatabaseFixture, modality?: "sight" | "sound") {
+  await applyMigrations(fixture.tools, fixture.environment);
+  const source = await buildVisitorWorldSource(modality !== undefined);
+  if (modality) {
+    const path = "policies/perception.json";
+    const perception = decodeResource(source.resources[path]!, path) as {
+      modality: string;
+      policy: { modalities: { modality: string }[] };
+    };
+    perception.modality = modality;
+    perception.policy.modalities = perception.policy.modalities.filter(
+      (m) => m.modality === modality,
+    );
+    const bytes = encodeResource(perception);
+    source.resources[path] = bytes;
+    source.manifest.policies.find((entry: { path: string }) => entry.path === path).sha256 =
+      await sha256Hex(bytes);
+  }
+  const packed = await packWorld(source);
+  if (!packed.behavior) throw new Error("missing fixture behavior");
+  const world = { ...packed, behavior: packed.behavior };
+  const provisioned = await provisionTestWorld(fixture, world, "reader");
+  const {
+    partition: { target, route },
+  } = provisioned;
+  const sql = truthOf(fixture);
+  const policy = parseVisitorPolicy(
+    decodeResource(source.resources["policies/visitors.json"]!, "visitors.json"),
+  );
+  const authorization = {
+    ...provisioned.authorization,
+    callerKind: "person" as const,
+    authentication: {
+      method: "issuer-token" as const,
+      issuer: "fixture",
+      authenticatedAt: 0,
+      expiresAt: 1000,
+    },
+  };
+  const identity = {
+    principalId: authorization.principalId,
+    worldMembershipId: decodeOpaqueId("reader-member", "WorldMembershipId"),
+    personaId: decodeOpaqueId("reader-persona", "WorldPersonaId"),
+  };
+  await sql(`INSERT INTO clockgrove.world_memberships (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
+    VALUES ('${target.tenantId}','${target.worldId}','${target.timelineId}','${route.spaceId}','reader','reader-member','reader-persona',ARRAY['member'],ARRAY['runtime:world-command'],'${JSON.stringify(authorization.privacyCeiling)}',now())`);
+  const validated = await validateWorldPack(
+    source,
+    createSimulatorPackPorts({ sha256: sha256Hex }),
+  );
+  if (!validated.ok) throw new Error("invalid fixture");
+  const submit = (
+    key: string,
+    input?: string | object,
+    expected: bigint | null = null,
+    actor = identity,
+    ordinary?: string,
+    timelineId = target.timelineId,
+  ) => {
+    const exit = typeof input === "string" ? input : undefined;
+    const base = advanceCommand(world, key, 0n, expected);
+    const attribution = {
+      ...base.attribution,
+      ...actor,
+      effectiveActorId: actor.personaId,
+    };
+    const command = {
+      ...base,
+      target: { ...base.target, timelineId },
+      attribution,
+      type:
+        ordinary ??
+        (typeof input === "object"
+          ? "visitor.mobility"
+          : exit === undefined
+            ? "visitor.join"
+            : "visitor.move"),
+      payload: ordinary
+        ? { schemaVersion: 1, ...(input as object) }
+        : typeof input === "object"
+          ? { schemaVersion: 1, action: input }
+          : { schemaVersion: 1, ...(exit === undefined ? {} : { exit }) },
+    };
+    return withClient(fixture.environment, (client) =>
+      executeWorldCommand(
+        {
+          ...commandRequest(provisioned, command),
+          authorization: { ...authorization, principalId: actor.principalId },
+          authorityDecision: allowDecision({
+            ...target,
+            timelineId,
+            commandId: command.commandId,
+            attribution,
+            inputs: {
+              ...actor,
+              callerKind: authorization.callerKind,
+              authentication: authorization.authentication,
+              privacyCeiling: authorization.privacyCeiling,
+              roles: [decodeOpaqueId("member", "RoleId")],
+              grants: [decodeOpaqueId("runtime:world-command", "GrantRef")],
+            },
+          }),
+        },
+        {
+          journal: new PostgreSqlWorldCommandJournal(client),
+          behavior: provisioned.behavior,
+          visitors: {
+            policy,
+            spaceDefinitions: validated.value.spaces,
+            contentHash: world.behavior.contentHash,
+          },
+        },
+      ),
+    );
+  };
+  return { sql, submit, authorization, target, route, identity, provisioned, policy };
+}
