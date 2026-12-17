@@ -13,6 +13,7 @@ import {
   replayMobility,
   type StoredEvent,
   snapshotCompatibility,
+  VISITOR_HEARING,
   VISITOR_MOBILITY,
   VISITOR_SENSE,
   WORLD_KERNEL_EVENT_TYPES,
@@ -140,6 +141,7 @@ export async function* sceneHistory(
       through > after &&
       (event.type === "VisitorTransition" ||
         event.type === "VisitorSpeech" ||
+        event.type === VISITOR_HEARING ||
         event.type === VISITOR_SENSE)
     ) {
       yield { state, event, kernelEvent: undefined };

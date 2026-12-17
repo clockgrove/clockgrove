@@ -1,10 +1,12 @@
 import {
   AuthorizationRefusedError,
+  decodeVisitorHearing,
   decodeVisitorSense,
   decodeVisitorSpeech,
   decodeVisitorTransition,
   installedWorldBehaviorPack,
   usesVisitorSenses,
+  VISITOR_HEARING,
   VISITOR_SENSE,
 } from "@clockgrove/application";
 import type {
@@ -121,6 +123,17 @@ export function describeRoom(
       return { ...entity, visibleState };
     }),
   };
+}
+
+// Scene perception descriptions are limited to 4096 UTF-16 units on the wire.
+function caption(description: string, suffix = "") {
+  const available = 4096 - suffix.length;
+  if (description.length > available)
+    description = `${description
+      .slice(0, available - 1)
+      .replace(/[\uD800-\uDBFF]$/u, "")
+      .trimEnd()}…`;
+  return description + suffix;
 }
 
 const captions: Record<SceneCueKind, string> = {
@@ -444,6 +457,23 @@ export async function readScenePerceptions(
       senses = decodeVisitorSense(event).facts.reduce(replayVisitorSense, senses);
       continue;
     }
+    if (event.type === VISITOR_HEARING) {
+      const hearing = decodeVisitorHearing(event);
+      if (hearing.personaId !== personaId) continue;
+      frames.push({
+        protocolVersion: 1,
+        type: "perception",
+        cursor: position(event.partitionSequence),
+        resolverVersion: "visitor-hearing@1",
+        reasonCode: "direct-target",
+        modality: "sound",
+        simulationTime: event.simulationTime,
+        spaceId: hearing.spaceId,
+        detailLevel: "full",
+        description: caption(hearing.text),
+      });
+      continue;
+    }
     const dark = visitors && visitorDark(visitors, spaceId, at, senses);
     const anchor = { observerId, spaceId, ceiling: "full" } as const;
     if (event.type === "VisitorSpeech") {
@@ -529,13 +559,7 @@ export async function readScenePerceptions(
     }
     if (effects.length) {
       const suffix = ` ${effects.join(" ")}`;
-      const available = 4096 - suffix.length;
-      if (description.length > available)
-        description = `${description
-          .slice(0, available - 1)
-          .replace(/[\uD800-\uDBFF]$/u, "")
-          .trimEnd()}…`;
-      description += suffix;
+      description = caption(description, suffix);
     }
     frames.push({
       ...common,

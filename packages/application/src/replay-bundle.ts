@@ -11,6 +11,7 @@ import { CanonicalNodeError, decodeCanonicalNode } from "./canonical-node.js";
 import {
   JOURNAL_EVENT_REGISTRY,
   VISITOR_HEARING,
+  VISITOR_MOBILITY,
   VISITOR_SENSE,
   VISITOR_SPEECH,
 } from "./event-registry.js";
@@ -174,11 +175,12 @@ function privacyClasses(events: readonly string[]): PrivacyClass[] {
       const event = JSON.parse(text) as {
         type: string;
         privacyClass: PrivacyClass;
-        payload?: { kind?: string };
+        payload?: { kind?: string; protectedObjects?: boolean };
       };
       // The scene journal also carries private speech, discoveries and listener identities.
       if (
         event.type === VISITOR_HEARING ||
+        (event.type === VISITOR_MOBILITY && event.payload?.protectedObjects) ||
         event.type === VISITOR_SENSE ||
         (event.type === VISITOR_SPEECH && event.payload?.kind === "whisper")
       )

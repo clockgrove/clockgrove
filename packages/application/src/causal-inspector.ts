@@ -48,7 +48,10 @@ function inspectedEvent(event: StoredEvent): StoredEvent {
   else if (event.type === VISITOR_HEARING) {
     const { kind, soundId, text, commandId } = decodeVisitorHearing(event);
     payload = { kind, soundId, text, commandId };
-  } else if (event.type === VISITOR_MOBILITY)
+  } else if (
+    event.type === VISITOR_MOBILITY &&
+    (event.payload as { protectedObjects?: boolean })?.protectedObjects
+  )
     payload = { kind: (event.payload as { kind: string }).kind };
   else return event;
   return { ...event, policyVersions: {}, payload, payloadHash: computePayloadHash(payload) };
@@ -342,15 +345,10 @@ export async function inspectCommand(
   // The stored result embeds a second copy of every committed event.
   const visible = events.map(inspectedEvent);
   const redacted = visible.some((event, index) => event !== events[index]);
-  let publicDecision = decision;
-  if (decision?.inputs.mobility) {
-    const { mobility: _mobility, ...inputs } = decision.inputs;
-    publicDecision = { ...decision, inputs };
-  }
   return {
     evidence: COMMAND_VIEW_EVIDENCE,
     receipt: scene && !redacted && result !== undefined ? { ...identity, result } : identity,
-    ...(publicDecision === undefined ? {} : { decision: publicDecision }),
+    ...(decision === undefined ? {} : { decision }),
     events: visible,
     ...(scene ? { decisionTraces: retainedTraces(commandId, receipt.result) } : {}),
     schedules,

@@ -89,6 +89,7 @@ import {
   burningSpaces,
   executeWorldKernel,
   lookAsVisitor,
+  type SoundHearing,
   sha256Hex,
   visitorInventory,
   worldContinuousAt,
@@ -425,7 +426,16 @@ export class PostgreSqlCommandOwner {
     };
   }
 
-  async look(scope: RuntimeScope, context: TrustedExecutionContext) {
+  async look(
+    scope: RuntimeScope,
+    context: TrustedExecutionContext,
+  ): Promise<
+    ReturnType<typeof lookAsVisitor> & {
+      readonly inventory?: readonly string[];
+      readonly sounds?: readonly string[];
+      readonly hearings?: readonly SoundHearing[];
+    }
+  > {
     const { authorization, state, installed, visitor } = await this.visitorRead(scope, context);
     const { personaId } = visitor;
     const { anchor, possessions, senses, hearings } = await currentVisitorView(

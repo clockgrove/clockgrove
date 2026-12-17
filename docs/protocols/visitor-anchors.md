@@ -124,7 +124,10 @@ An action naming a member answers for the group without changing that member.
 
 With standing sounds, look includes `sounds` (currently audible descriptions)
 and `hearings` (this listener's stops and returns through the same journal cut).
-The causing command reports the actor's changes in `value.hearings`. Each
+The causing command reports the actor's changes in `value.hearings`. During
+the same command's scene update, each connected listener receives their own
+stop or return as a sound perception. The feed uses the recorded listener
+and room on replay, with the usual scene caption limit. Each
 listener's `VisitorHearing` names the causing `commandId` for Why. The visitor
 receipt omits other listeners' events and exposes only `kind` for `VisitorSense`.
 

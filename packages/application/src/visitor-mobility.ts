@@ -132,9 +132,10 @@ export function movePossessions(
   };
   const current = { state, possessions: holdings.possessions };
   let canonical = resolved;
+  const protectedObjects = installed.policy.entities.some((item) => item.discoverBy || item.group);
   if (
     resolved.kind !== "crossSpace" &&
-    installed.policy.entities.some((item) => item.discoverBy || item.group)
+    (protectedObjects || installed.policy.entities.some((item) => item.light))
   ) {
     const resolve = (target: string) =>
       resolveVisitorTarget(installed.policy, current, visitor, target);
@@ -161,7 +162,11 @@ export function movePossessions(
     visitor,
     canonical,
   );
-  const evidence = { kind: resolved.kind, objectIds: result.objectIds, versions: result.versions };
+  const effects = { kind: resolved.kind, objectIds: result.objectIds, versions: result.versions };
+  // Decisions are inspectable even on refusal, when there is no event to redact.
+  const evidence = protectedObjects
+    ? { kind: resolved.kind, objectIds: [], versions: [] }
+    : effects;
   if (!result.ok) return { ...result, evidence };
   const next = createWorldState({ ...result.state, revision: state.revision + 1n });
   return {
@@ -192,7 +197,8 @@ export function movePossessions(
       personaId,
       revision: next.revision.toString(),
       simulationTime: next.simulationTime.toString(),
-      ...evidence,
+      ...(protectedObjects ? { protectedObjects: true } : {}),
+      ...effects,
     },
   };
 }
