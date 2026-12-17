@@ -80,6 +80,7 @@ Fresh public commits emit [positioned cues](scene-protocol.md#transient-cue).
 Movement starts, replans and crossings emit `footstep`, arrivals `animation_transition`,
 weather changes `particle`. Optional command `effect` shares its first public subject’s
 anchor (actor for surface interactions, first visible entity for weather).
+`world.weather.set` reserves its effect for `weather.changed`.
 Matching kinds coalesce per event.
 
 Expiry, projection exclusion or mailbox read refusal drops cues.

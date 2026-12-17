@@ -55,7 +55,12 @@ export function collectSceneCues(
   for (const event of events) {
     if (pending.length >= limit) break;
     if (event.privacyClass !== "public_scene") continue;
-    const declared = event.commandId === input?.command.commandId ? effect : undefined;
+    // Weather commands can first settle actors and plants under the previous rain.
+    const declared =
+      event.commandId === input?.command.commandId &&
+      (input?.command.type !== "world.weather.set" || event.type === "weather.changed")
+        ? effect
+        : undefined;
     const weather = event.type === "weather.changed" || event.type === "weather.transitioned";
     const automatic = weather ? "particle" : movementKind(event.type);
     if (!automatic && !declared) continue;
