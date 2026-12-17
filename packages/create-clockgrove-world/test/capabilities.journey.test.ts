@@ -15,38 +15,40 @@ function plan(directory: string, ...ids: string[]) {
   );
 }
 
-it("declares navigation and scene cue bindings and lists pending capabilities separately", () => {
+it("declares live physics, navigation and scene cue bindings and lists pending capabilities separately", () => {
   expect(plan(skill)).toEqual({ declarations: [], unsupported: [] });
-  const pending = ["live-physics", "weather", "time-of-day"];
+  const pending = ["weather", "time-of-day"];
   const { declarations, unsupported } = plan(
     skill,
     ...pending,
+    "live-physics",
     "navigation",
     "effects",
     "spatial-audio",
   );
   expect(declarations).toMatchObject([
+    {
+      id: "live-physics",
+      component: "clockgrove.physics",
+      status: "supported",
+      clients: {
+        "three.js": {
+          library: "cannon-es",
+          licence: "MIT",
+          handling: "Step rigid bodies locally and interpolate mesh transforms.",
+        },
+        Godot: {
+          library: "Godot Physics",
+          licence: "MIT",
+          handling: "Drive RigidBody3D nodes with forces and resolve contacts locally.",
+        },
+      },
+    },
     { id: "navigation", component: "clockgrove.obstacle", status: "supported" },
     { id: "effects", component: "manifest.cueBindings[].effect", status: "supported" },
     { id: "spatial-audio", component: "manifest.cueBindings[].sound", status: "supported" },
   ]);
   expect(unsupported.map((entry: { id: string }) => entry.id)).toEqual(pending);
-  expect(unsupported[0]).toMatchObject({
-    component: "RigidBody",
-    status: "known, not yet supported",
-    clients: {
-      "three.js": {
-        library: "cannon-es",
-        licence: "MIT",
-        handling: "Step rigid bodies locally and interpolate mesh transforms.",
-      },
-      Godot: {
-        library: "Godot Physics",
-        licence: "MIT",
-        handling: "Drive RigidBody3D nodes with forces and resolve contacts locally.",
-      },
-    },
-  });
 });
 
 it("declares the pack environment for weather and time of day", () => {
@@ -70,8 +72,6 @@ it("declares supported selections alone and refuses incomplete client metadata",
     const entries = JSON.parse(await readFile(file, "utf8"));
     const physics = entries.find((entry: { id: string }) => entry.id === "live-physics");
     const weather = entries.find((entry: { id: string }) => entry.id === "weather");
-    physics.status = "supported";
-    await writeFile(file, JSON.stringify(entries));
     expect(plan(copy, "weather", "live-physics")).toEqual({
       declarations: [physics],
       unsupported: [weather],
