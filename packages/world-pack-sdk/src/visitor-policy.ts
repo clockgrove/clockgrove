@@ -12,6 +12,15 @@ interface Description {
   readonly description: string;
 }
 
+const uses = ["strike", "open", "pry", "consume"] as const;
+type ObjectUse = (typeof uses)[number];
+
+interface VisitorEntity extends Description {
+  readonly toolUses?: readonly ObjectUse[];
+  readonly targetUses?: readonly ObjectUse[];
+  readonly visitorUses?: readonly ObjectUse[];
+}
+
 export interface VisitorPolicy {
   readonly type: typeof VISITOR_POLICY_TYPE;
   readonly schemaVersion: 1;
@@ -21,7 +30,7 @@ export interface VisitorPolicy {
     readonly denyEntry?: string;
   })[];
   readonly mobility?: VisitorMobility;
-  readonly entities: readonly Description[];
+  readonly entities: readonly VisitorEntity[];
   readonly eventPhrasing?: readonly { readonly type: string; readonly text: string }[];
 }
 
@@ -35,6 +44,19 @@ function unique(value: unknown, path: string, seen: Set<string>): string {
   if (seen.has(key)) fail("INVALID_POLICY", path, "duplicate visitor policy key");
   seen.add(key);
   return key;
+}
+
+function useList(value: unknown, path: string, allowed: readonly ObjectUse[] = uses): ObjectUse[] {
+  const entries = list(value, path);
+  if (!entries.length) fail("INVALID_POLICY", path, "expected at least one use");
+  const seen = new Set<string>();
+  return entries.map((item, i) => {
+    const at = `${path}[${i}]`;
+    const name = unique(item, at, seen);
+    const use = allowed.find((verb) => verb === name);
+    if (!use) fail("INVALID_POLICY", at, "unknown use or use unavailable on this target");
+    return use;
+  });
 }
 
 function description(record: Rec, path: string, ids: Set<string>): Description {
@@ -95,7 +117,26 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
   const entityIds = new Set<string>();
   const entities = list(policy.entities, `${path}.entities`).map((raw, i) => {
     const at = `${path}.entities[${i}]`;
-    return description(exact(raw, fields, [], at, "INVALID_POLICY"), at, entityIds);
+    const entity = exact(
+      raw,
+      fields,
+      ["toolUses", "targetUses", "visitorUses"],
+      at,
+      "INVALID_POLICY",
+    );
+    const targetUses = Object.hasOwn(entity, "targetUses")
+      ? useList(entity.targetUses, `${at}.targetUses`)
+      : undefined;
+    return {
+      ...description(entity, at, entityIds),
+      ...(Object.hasOwn(entity, "toolUses")
+        ? { toolUses: useList(entity.toolUses, `${at}.toolUses`) }
+        : {}),
+      ...(targetUses ? { targetUses } : {}),
+      ...(Object.hasOwn(entity, "visitorUses")
+        ? { visitorUses: useList(entity.visitorUses, `${at}.visitorUses`, targetUses ?? []) }
+        : {}),
+    };
   });
   const types = new Set<string>();
   const eventPhrasing = Object.hasOwn(policy, "eventPhrasing")

@@ -16,6 +16,19 @@ one manifest space or actor respectively, including across versions. Pack valida
 ambiguous references and invalid routes with `INVALID_POLICY`, and a second policy with
 `DUPLICATE_POLICY`. Read a decoded installed resource with `parseVisitorPolicy`.
 
+## Object use
+
+An entity can list `toolUses` for actions it can perform as a tool and `targetUses`
+for actions it can receive. Each omitted list grants no affordance in that role.
+The target's `visitorUses` explicitly permits visitors to perform a subset of
+its `targetUses`. Omit it to deny all visitor use, regardless of mobility rights.
+
+Each supplied list must be a nonempty array of distinct strings chosen from
+`strike`, `open`, `pry` and `consume`. Invalid declarations fail with `INVALID_POLICY`.
+For example, a hammer with `"toolUses": ["strike", "pry"]` can match a desk with
+`"targetUses": ["strike", "pry"]` and `"visitorUses": ["strike"]` for a visitor
+strike. The desk still denies prying.
+
 ## Event descriptions
 
 Optional `eventPhrasing` lists records with a unique event `type` and plain English `text`.

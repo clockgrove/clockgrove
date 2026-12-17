@@ -27,7 +27,7 @@ const policy = {
   entities: [],
 };
 
-async function source(value: unknown) {
+async function source(value: unknown, withLarder = false) {
   const resources: Record<string, Uint8Array> = {};
   async function resource(id: string, path: string, version = 1, bytes?: Uint8Array) {
     const data =
@@ -44,9 +44,23 @@ async function source(value: unknown) {
       engineCompatibility: ">=1.0.0 <2.0.0",
       dependencies: [],
       components: [],
-      archetypes: [],
+      archetypes: withLarder
+        ? [
+            await resource(
+              "beacon.larder-kind",
+              "larder.json",
+              1,
+              encodeResource({
+                id: "beacon.larder-kind",
+                version: 1,
+                traits: [],
+                components: {},
+              }),
+            ),
+          ]
+        : [],
       traits: [],
-      actors: [],
+      actors: withLarder ? [await resource("beacon.larder", "actors/larder.json")] : [],
       spaces: [await resource(hall.id, "spaces/hall.json")],
       rules: [],
       capabilities: [],
@@ -106,6 +120,34 @@ it("checks visitor routes, entry and descriptions against unambiguous pack ident
     expect(await validateWorldPack(duplicate, ports)).toMatchObject({
       ok: false,
       error: { code, path },
+    });
+  }
+});
+
+it("validates tool and target uses separately from visitor permission", async () => {
+  const entity = { id: "beacon.larder", name: "Larder", description: "A wooden cupboard." };
+  const declaration = {
+    ...entity,
+    toolUses: ["strike", "consume"],
+    targetUses: ["open", "pry"],
+    visitorUses: ["open"],
+  };
+  const valid = { ...policy, entities: [declaration] };
+  expect((await validateWorldPack(await source(valid, true), ports)).ok).toBe(true);
+  expect(parseVisitorPolicy(valid).entities).toEqual([declaration]);
+  for (const [change, field] of [
+    [{ toolUses: ["kick"] }, "toolUses[0]"],
+    [{ targetUses: [false] }, "targetUses[0]"],
+    [{ toolUses: "strike" }, "toolUses"],
+    [{ visitorUses: [] }, "visitorUses"],
+    [{ targetUses: ["open", "open"] }, "targetUses[1]"],
+    [{ visitorUses: ["strike"] }, "visitorUses[0]"],
+    [{ targetUses: ["open"], visitorUses: ["pry"] }, "visitorUses[0]"],
+  ] as const) {
+    const invalid = { ...policy, entities: [{ ...entity, ...change }] };
+    expect(await validateWorldPack(await source(invalid, true), ports)).toMatchObject({
+      ok: false,
+      error: { code: "INVALID_POLICY", path: `manifest.policies[0].entities[0].${field}` },
     });
   }
 });
