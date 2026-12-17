@@ -1067,7 +1067,9 @@ function collectOperands(payload: unknown, ids: Set<string>) {
     if (typeof value === "object") collectOperands(value, ids);
     else if (
       typeof value === "string" &&
-      /^(?:(?:from|to)?[Oo]bject|(?:from|to)?[Cc]ontainer|actor|target|tool|entity)Id$/u.test(key)
+      /^(?:(?:from|to)?[Oo]bject|(?:from|to)?[Cc]ontainer|actor|target|tool|entity|portal)Id$/u.test(
+        key,
+      )
     )
       ids.add(value);
   }

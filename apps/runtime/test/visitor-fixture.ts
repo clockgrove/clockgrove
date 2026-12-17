@@ -145,6 +145,24 @@ export async function visitorFixture(fixture: DatabaseFixture, modality?: "sight
 /** Write a private variant of the lighthouse so the native owner installs these policies at birth. */
 export async function writeDarkVisitorWorld(directory: string) {
   const source = await buildVisitorWorldSource();
+  // The hidden chair doubles as a secret passage from the hall to the gallery.
+  const chairPath = "actors/chair.json";
+  const chair = decodeResource(source.resources[chairPath]!, chairPath) as { overrides: object[] };
+  const portal = { type: "clockgrove.portal", version: 1 };
+  source.manifest.components.push(portal);
+  chair.overrides.push({
+    ...portal,
+    state: {
+      status: "closed",
+      endpoints: [
+        { kind: "region", regionId: "hall" },
+        { kind: "region", regionId: "beacon.gallery" },
+      ],
+    },
+  });
+  source.resources[chairPath] = encodeResource(chair);
+  source.manifest.actors.find((entry: { path: string }) => entry.path === chairPath).sha256 =
+    await sha256Hex(source.resources[chairPath]);
   const path = "policies/visitors.json";
   const policy = parseVisitorPolicy(decodeResource(source.resources[path]!, path));
   const bytes = encodeResource({

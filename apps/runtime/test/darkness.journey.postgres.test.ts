@@ -140,6 +140,18 @@ it("replays two visitors finding their way, their belongings and the cause of th
         payload: { schemaVersion: 1, objectId: "beacon.chair", containerId: "beacon.master" },
       });
       expect(decodeCanonicalNode(hidden.body)).toMatchObject(hint);
+      const openPassage = async (key: string) => {
+        const revision = BigInt(
+          await owner.sql("SELECT revision FROM clockgrove.partition_states"),
+        );
+        const response = await owner.submit({
+          ...advanceCommand(owner.world, key, 0n, revision),
+          type: "portal.open",
+          payload: { schemaVersion: 1, portalId: "beacon.chair" },
+        });
+        return decodeCanonicalNode(response.body);
+      };
+      expect(await openPassage("hidden-passage")).toMatchObject(hint);
       expect(await take("guess", "beacon.axe-01", 409)).toMatchObject(hint);
       expect(await take("feel", "Lantern")).toMatchObject({
         value: { inventory: ["beacon.hammer"] },
@@ -223,6 +235,9 @@ it("replays two visitors finding their way, their belongings and the cause of th
       await drop("leave", "beacon.hammer");
       expect(await act("touch", "touch")).toMatchObject({
         value: { found: [{ id: "visitor-object-7", name: "Chair" }] },
+      });
+      expect(await openPassage("found-passage")).toMatchObject({
+        value: { status: "committed", eventCount: 1 },
       });
       expect(await take("take-chair", "Chair")).toMatchObject({
         value: { inventory: ["visitor-object-7"] },
