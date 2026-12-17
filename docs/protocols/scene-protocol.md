@@ -316,14 +316,14 @@ their current room and caretakers their authorized view. These controls have no 
 - `perception`: opaque `cursor`, `resolverVersion`, inclusion `reasonCode`, `modality`,
   `detailLevel`, observer’s `spaceId`, `simulationTime` (SDK bigint), nonblank English
   `description` (4096 UTF-16 units maximum). Only `full` permits `actorId`, `targetId`.
-  `reduced` describes modality alone.
+  The SDK counts each supplementary character as two UTF-16 units. `reduced` describes modality alone.
 - `perception_gap` signals truncation before ordered replay of the latest 128 missed records.
 - `space_description`: `spaceId`, `name`, `description`, `exits` (`name`, destination `to`)
   and visible `entities` (`id`, `name`, `description`, a list of public `visibleState` strings).
 
 The sixth argument to `SceneProjectionClient` receives decoded controls synchronously. Normal
-return acknowledges a perception. If the callback throws, reconnect resumes after the previous
-acknowledgement. `describeSpace()` reports whether it sent the request.
+return acknowledges a perception. If the callback throws, even a `SceneCompatibilityError`,
+reconnect resumes after the previous acknowledgement. `describeSpace()` reports whether it sent the request.
 Native delivery is pending. Loopback lacks personas.
 
 ### Recovery and disconnect
@@ -352,7 +352,9 @@ All carry `protocolVersion: 1`.
 - `describe_space`: request the anchor’s `space_description`. No parameters.
 - `perception_ack`: accepted `cursor`, independent of projection. First `resume` per socket
   may include `lastPerceptionCursor` to resume after that record. Validate against authorized
-  persona and view. SDK clears the cursor on audience change, lost authority, incompatibility or explicit disconnect.
+  persona and view. The SDK clears the cursor on audience change, lost authority, wire
+  incompatibility or explicit disconnect. A patch that changes the audience clears the cursor
+  before the replacement snapshot arrives.
 - `resume` `{type, lastAppliedRevision}`: start or restart delivery from this revision (`null` requests
   snapshot). Server may substitute its stored cursor or a snapshot.
 
