@@ -321,8 +321,16 @@ function parseProjectionMessage(value: unknown): ProjectionMessage {
 export interface ObservationRequest extends BrowserScope {
   readonly version: 1;
 }
+export interface LivingEnvironment {
+  readonly phase: string;
+  readonly lightBand: string;
+  readonly temperatureBand: string;
+  readonly dayLengthMs: string;
+  readonly timeOfDayMs: string;
+}
 export interface LivingWeather {
   readonly rainIntensity: number;
+  readonly environment?: LivingEnvironment;
 }
 export interface LivingUnit {
   readonly name: string;
@@ -560,12 +568,38 @@ function parseLivingEntity(value: unknown, path: string): LivingEntity {
 }
 function parseLivingWeather(value: unknown, path = "weather"): LivingWeather {
   const weather = record(value, path);
-  exactKeys(weather, ["rainIntensity"], [], path);
+  exactKeys(weather, ["rainIntensity"], ["environment"], path);
   const rainIntensity = nonNegativeInteger(weather.rainIntensity, `${path}.rainIntensity`);
   // Canonical weather uses basis points from zero through 10000 (domain world contract).
   if (rainIntensity > 10_000)
     throw new ContractDecodeError(`${path}.rainIntensity`, "exceeds basis-point range");
-  return { rainIntensity };
+  if (weather.environment === undefined) return { rainIntensity };
+  const at = `${path}.environment`;
+  const env = record(weather.environment, at);
+  exactKeys(env, ["phase", "lightBand", "temperatureBand", "dayLengthMs", "timeOfDayMs"], [], at);
+  const dayLengthMs = observationUnsigned(env.dayLengthMs, `${at}.dayLengthMs`);
+  const timeOfDayMs = observationUnsigned(env.timeOfDayMs, `${at}.timeOfDayMs`);
+  // Day length and name limits follow the kernel environment policy.
+  if (dayLengthMs === "0" || BigInt(dayLengthMs) > 2n ** 53n)
+    throw new ContractDecodeError(`${at}.dayLengthMs`, "outside environment day length range");
+  if (BigInt(timeOfDayMs) >= BigInt(dayLengthMs))
+    throw new ContractDecodeError(`${at}.timeOfDayMs`, "must be less than day length");
+  function name(key: string): string {
+    const text = string(env[key], `${at}.${key}`);
+    if (text.length > 512 || text.trim() !== text)
+      throw new ContractDecodeError(`${at}.${key}`, "invalid environment name");
+    return text;
+  }
+  return {
+    rainIntensity,
+    environment: {
+      phase: name("phase"),
+      lightBand: name("lightBand"),
+      temperatureBand: name("temperatureBand"),
+      dayLengthMs,
+      timeOfDayMs,
+    },
+  };
 }
 function parseLivingScene(value: unknown): LivingScene {
   const v = record(value, "scene");

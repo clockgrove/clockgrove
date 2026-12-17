@@ -63,15 +63,22 @@ it("projects committed host commands and clock advances through the unchanged sc
       projection!.interactions.flatMap((card) => card.actions).map((action) => action.kind),
     ).not.toContain("talk");
     expect(() => host.observe(scope, { projection() {}, ended() {} })).toThrow("already");
+    const environment = {
+      phase: "day",
+      lightBand: "bright",
+      temperatureBand: "mild",
+      dayLengthMs: "86400000",
+      timeOfDayMs: "100000",
+    };
     await host.step(rain("rain", 3000));
-    expect(projection!.weather).toEqual({ rainIntensity: 3000 });
+    expect(projection!.weather).toEqual({ rainIntensity: 3000, environment });
     await host.step({ kind: "retry", key: "retry", of: "rain" });
     await host.step(rain("after-retry", 1000));
-    expect(projection!.weather).toEqual({ rainIntensity: 1000 });
+    expect(projection!.weather).toEqual({ rainIntensity: 1000, environment });
     expect(projection!.revision).toBe((await host.snapshot()).state.revision);
     await host.step({ kind: "restart", key: "restart" });
     await host.step(rain("after-restart", 3000));
-    expect(projection!.weather).toEqual({ rainIntensity: 3000 });
+    expect(projection!.weather).toEqual({ rainIntensity: 3000, environment });
     expect(projection!.revision).toBe((await host.snapshot()).state.revision);
     await host.step(advance("clock", SECTION_EPOCH + 120000n, "fast-forward"));
     expect(projection!.simulationTime).toBe(SECTION_EPOCH + 120000n);
@@ -132,7 +139,10 @@ it("projects committed host commands and clock advances through the unchanged sc
     expect(ended).toBe(1);
     expect(reason).toBe("completed");
     expect(status).toBe("ready");
-    expect(projection!.weather).toEqual({ rainIntensity: 1000 });
+    expect(projection!.weather).toEqual({
+      rainIntensity: 1000,
+      environment: { ...environment, timeOfDayMs: "220000" },
+    });
     finalClient.disconnect();
   } finally {
     client.disconnect();

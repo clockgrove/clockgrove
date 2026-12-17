@@ -193,7 +193,8 @@ async function preview(
       ...scope,
       timelineId: result.branchTimelineId,
     });
-    assert.deepEqual(decodeLivingScene(await scene.json()).weather, { rainIntensity: 2500 });
+    // Wave 7 authors rain; the time-of-day environment beside it moves with the clock.
+    assert.equal(decodeLivingScene(await scene.json()).weather.rainIntensity, 2500);
   } finally {
     const archived = await post("authoring-workflow/start", request, "archive");
     assert.equal(archived.headers.get("x-clockgrove-authoring-status"), "archived");

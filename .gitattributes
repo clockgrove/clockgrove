@@ -10,3 +10,5 @@ docs/design/reference/*.webp filter=lfs diff=lfs merge=lfs -text
 worlds/**/goldens/*.json pendulum-generated
 packages/simulator/test/fixtures/**/goldens/*.json pendulum-generated
 scripts/contracts.generated.json pendulum-generated
+docs/protocols/scene-connection.schema.json pendulum-generated
+packages/contracts/src/scene-wire.generated.ts pendulum-generated

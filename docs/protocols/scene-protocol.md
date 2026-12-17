@@ -35,8 +35,8 @@ Clients should too.
   and patch `set_compatibility`.
 - **Client** `1`: `compatibility.clientVersion`.
 
-Adding optional fields or operations within a projection version can cause older clients to fail
-decoding. Decoders check versions before shape for stable errors. Missing versions count as missing fields.
+New optional fields or operations within a projection version break older decoders.
+Decoders check versions before shape for stable errors; missing versions are missing fields.
 
 - `unsupported_protocol_version`: `protocolVersion` is not 1.
 - `unsupported_projection_version`: `projectionVersion` is not 2.
@@ -121,7 +121,9 @@ whose `toRevision` differs. Server controls have no `lane`; tell them apart by `
 - `tenantId`, `worldId`, `timelineId`, `spaceId`: the scope. `privacyClass`: `public_scene`.
 - `compatibility`: `{projectionVersion, clientVersion}`.
 - `revision` (revision) and `simulationTime`: the world clock at this revision.
-- `weather`: `{rainIntensity}`, basis points.
+- `weather` (also in `set_weather`): `rainIntensity` in basis points. With a
+  [pack environment](../../packages/kernel/docs/environment.md), `environment` adds `phase`,
+  `lightBand`, `temperatureBand` and unsigned decimal millisecond strings `dayLengthMs` (positive) and `timeOfDayMs` (`simulationTime` modulo `dayLengthMs`).
 - `hierarchy`, `frames`, `entities`, `interactions`: arrays, below.
 - `feedCursor`: opaque material-feed position.
 - `audienceHash`: opaque identity of the audience decision; grants nothing.
