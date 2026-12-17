@@ -467,7 +467,17 @@ export async function northStarOwnerRecovery(
       expect([continued.effects, continued.attempts]).toEqual([before.effects, before.attempts]);
       expect(continuedTraces).toEqual(traces);
       await converge();
-      expect(await attachments()).toEqual(retained);
+      // Hibernation kept each socket's perception cursor exactly (above). The advance then gives
+      // every socket new source events to scan, so only that delivery position moves on.
+      const sequence = (cursor: string | undefined) => BigInt(cursor?.split(".")[0] ?? -1);
+      const advanced = await attachments();
+      expect(advanced.map(({ perceptionCursor, ...attachment }) => attachment)).toEqual(
+        retained.map(({ perceptionCursor, ...attachment }) => attachment),
+      );
+      for (const [index, { perceptionCursor }] of advanced.entries())
+        expect(sequence(perceptionCursor)).toBeGreaterThan(
+          sequence(retained[index]!.perceptionCursor),
+        );
       expect(connections).toEqual(connected);
       expect([continuedTranscript, continuedCalls]).toEqual([beforeTranscript, externalCalls]);
     } finally {
