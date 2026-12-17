@@ -50,7 +50,17 @@ it("plays the installed local world through the packed client and shuts down cle
     };
     const world = spawn(
       process.execPath,
-      ["node_modules/.bin/clockgrove", "world", "dev", "--pack", "sample", "--port", "0"],
+      [
+        "node_modules/.bin/clockgrove",
+        "world",
+        "dev",
+        "--pack",
+        "sample",
+        "--scenario",
+        "showcase",
+        "--port",
+        "0",
+      ],
       { cwd: scratch, env, timeout: options.timeout },
     );
     const exited = once(world, "close");
@@ -65,6 +75,10 @@ it("plays the installed local world through the packed client and shuts down cle
       const ready = JSON.parse(value);
       expect(ready.event).toBe("clockgrove.world.ready");
       expect(ready.pack.id).toBe("clockgrove.fixture-hall");
+      expect(ready.scenario).toBe("showcase");
+      expect(ready.author).toBeUndefined();
+      expect(ready.guide).toBeUndefined();
+      expect(ready.investigator).toBeUndefined();
       const result = execFileSync(process.execPath, ["--input-type=module", "-e", play], {
         ...options,
         env,
