@@ -1,0 +1,82 @@
+import type { PerceptionModality } from "@clockgrove/contracts";
+import { fail } from "./errors.js";
+import type { VisitorPolicy } from "./visitor-policy.js";
+
+export interface PerceptionDescriptionInput {
+  readonly type: string;
+  readonly modality: PerceptionModality;
+  readonly detailLevel: "full" | "reduced";
+  readonly spaceId: string;
+  readonly actorId?: string | null;
+  readonly targetId?: string | null;
+}
+
+// Caption limit from the visitor policy contract, checked before expanding repeated fields.
+const MAX_DESCRIPTION = 4096;
+const token = /\{(actor|target|space|actorDescription|targetDescription|spaceDescription)\}/gu;
+
+export function validatePhrase(phrase: string, path: string): void {
+  if (/[{}]/u.test(phrase.replace(token, "")))
+    fail("INVALID_POLICY", path, "unknown description field or unmatched brace");
+}
+
+const reduced = {
+  sight: "You glimpse something moving.",
+  sound: "You hear an indistinct noise.",
+  smell: "You catch a faint scent.",
+  touch: "You feel something briefly.",
+  social: "You notice an exchange.",
+  system: "You notice a change.",
+  interpreted: "You sense something happening.",
+} satisfies Record<PerceptionModality, string>;
+
+/** Supply the final detail level after applying the reader's privacy ceiling. */
+export function describePerception(
+  policy: VisitorPolicy | undefined,
+  event: PerceptionDescriptionInput,
+): string {
+  if (event.detailLevel !== "full") return reduced[event.modality];
+  const actor = policy?.entities.find(({ id }) => id === event.actorId);
+  const target = policy?.entities.find(({ id }) => id === event.targetId);
+  const space = policy?.spaces.find(({ id }) => id === event.spaceId);
+  const phrase = policy?.eventPhrasing?.find(({ type }) => type === event.type);
+  const fields: Record<string, string> = {
+    actor: actor?.name ?? "Someone",
+    target: target?.name ?? "something",
+    space: space?.name ?? "somewhere",
+    actorDescription: actor?.description ?? "Someone",
+    targetDescription: target?.description ?? "something",
+    spaceDescription: space?.description ?? "somewhere",
+  };
+  if (phrase) {
+    let size = 0;
+    let end = 0;
+    for (const match of phrase.text.matchAll(token)) {
+      size += match.index - end + fields[match[1]!]!.length;
+      if (size > MAX_DESCRIPTION) break;
+      end = match.index + match[0].length;
+    }
+    if (size + phrase.text.length - end <= MAX_DESCRIPTION)
+      return phrase.text.replace(token, (_, key: string) => fields[key]!);
+  }
+  const type = event.type.length < MAX_DESCRIPTION ? event.type.trim() || "An event" : "An event";
+  const actorName = event.actorId ? fields.actor! : "";
+  const targetName = event.targetId ? fields.target! : "";
+  const neutralActor = event.actorId ? "Someone" : "";
+  const neutralTarget = event.targetId ? "something" : "";
+  if (!actorName && !targetName) return `${type}.`;
+  const choices = [
+    [actorName, targetName],
+    [actorName, neutralTarget],
+    [neutralActor, targetName],
+    [neutralActor, neutralTarget],
+  ];
+  for (const label of [type, "An event"]) {
+    for (const pair of choices) {
+      const names = pair.filter(Boolean);
+      const length = names.reduce((size, name) => size + name.length + 2, label.length + 1);
+      if (length <= MAX_DESCRIPTION) return `${label}: ${names.join(", ")}.`;
+    }
+  }
+  return "An event.";
+}
