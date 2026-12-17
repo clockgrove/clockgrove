@@ -15,11 +15,18 @@ function plan(directory: string, ...ids: string[]) {
   );
 }
 
-it("declares scene cue bindings and lists the four pending capabilities separately", () => {
+it("declares navigation and scene cue bindings and lists pending capabilities separately", () => {
   expect(plan(skill)).toEqual({ declarations: [], unsupported: [] });
-  const pending = ["live-physics", "weather", "time-of-day", "navigation"];
-  const { declarations, unsupported } = plan(skill, ...pending, "effects", "spatial-audio");
+  const pending = ["live-physics", "weather", "time-of-day"];
+  const { declarations, unsupported } = plan(
+    skill,
+    ...pending,
+    "navigation",
+    "effects",
+    "spatial-audio",
+  );
   expect(declarations).toMatchObject([
+    { id: "navigation", component: "clockgrove.obstacle", status: "supported" },
     { id: "effects", component: "manifest.cueBindings[].effect", status: "supported" },
     { id: "spatial-audio", component: "manifest.cueBindings[].sound", status: "supported" },
   ]);

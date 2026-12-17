@@ -30,6 +30,7 @@ import {
   type WorldState,
 } from "@clockgrove/domain";
 import type { SpatialIndexFactory } from "./index-port.js";
+import { clearSegment, type Obstacle, obstaclesFor, walkingPath } from "./obstacles.js";
 import { type AnchorRoute, routeAnchors } from "./router.js";
 
 export interface MovementRuntime {
@@ -71,15 +72,52 @@ function separatedRoute(
   from: readonly bigint[],
   to: readonly bigint[] | Anchor,
   time: bigint,
+  obstacles: readonly Obstacle[],
   movement?: MovementRecord,
 ): AnchorRoute | null | undefined {
   const sides = portalSides(state, graph);
   if (sides === undefined) return undefined;
-  const first = sides.attach(from, lastAnchorReached(graph, movement, time));
+  const first = walkingOrigin(graph, sides, from, movement, time);
   const last = "anchorId" in to ? to : sides.attach(to);
-  const [near, far] = [sides.side(first.anchorId), sides.side(last.anchorId)];
-  if (near === far || (!sides.guarded.has(near) && !sides.guarded.has(far))) return undefined;
-  return routeAnchors(graph, first.anchorId, last.anchorId, portalEdges(state, graph)) ?? null;
+  if (!separated(sides, first, last)) return undefined;
+  return (
+    routeAnchors(graph, first.anchorId, last.anchorId, portalEdges(state, graph), obstacles) ?? null
+  );
+}
+
+type Sides = NonNullable<ReturnType<typeof portalSides>>;
+
+function separated(sides: Sides, from: Anchor, to: Anchor): boolean {
+  const near = sides.side(from.anchorId);
+  const far = sides.side(to.anchorId);
+  return near !== far && (sides.guarded.has(near) || sides.guarded.has(far));
+}
+
+/** A point on a walk cannot switch guarded sides just by approaching or touching another anchor. */
+function walkingOrigin(
+  graph: AnchorGraph,
+  sides: Sides,
+  from: readonly bigint[],
+  movement: MovementRecord | undefined,
+  time: bigint,
+): Anchor {
+  if (
+    !movement ||
+    movement.frameId !== graph.frameId ||
+    movement.frameVersion !== graph.frameVersion
+  )
+    return sides.attach(from);
+  const reached = lastAnchorReached(graph, movement, time);
+  // A separated route visits its near anchor before crossing. A direct pose walk stays
+  // on the goal's side, even when a replacement starts closer to a different side.
+  const attached = sides.attach(from, reached);
+  const recorded =
+    movement.anchorPath.length === 0
+      ? sides.attach(movement.segment.waypoints.at(-1)!)
+      : (graph.anchors.find((anchor) => anchor.anchorId === (reached ?? movement.anchorPath[0])) ??
+        // A path in another graph gives no evidence of a crossing in this one.
+        sides.attach(movement.segment.waypoints[0]!));
+  return separated(sides, recorded, attached) ? recorded : attached;
 }
 
 /**
@@ -137,6 +175,7 @@ export function planMovement(
   commandId: string,
   lineage: Lineage,
 ): Plan {
+  const obstacles = obstaclesFor(state, entity, startTime);
   let anchorPath: string[] = [];
   let waypoints: (readonly bigint[])[];
   let via: readonly (string | null)[] = [];
@@ -164,6 +203,7 @@ export function planMovement(
         start,
         pose.coordinates,
         startTime,
+        obstacles,
         entity.movement,
       );
       if (route === null) return { ok: false, path: "payload.destination" };
@@ -187,8 +227,21 @@ export function planMovement(
     )
       return { ok: false, path: "payload.destination.anchorId" };
     const origin = graph.anchors.find((candidate) => sameCoordinates(candidate.coordinates, start));
-    if (origin === undefined) {
-      const route = separatedRoute(state, graph, start, anchor, startTime, entity.movement);
+    const sides = origin && entity.movement && portalSides(state, graph);
+    if (
+      origin === undefined ||
+      (sides &&
+        separated(sides, walkingOrigin(graph, sides, start, entity.movement, startTime), origin))
+    ) {
+      const route = separatedRoute(
+        state,
+        graph,
+        start,
+        anchor,
+        startTime,
+        obstacles,
+        entity.movement,
+      );
       if (route === null) return { ok: false, path: "payload.destination" };
       if (route === undefined) {
         anchorPath = [anchor.anchorId];
@@ -205,6 +258,7 @@ export function planMovement(
         origin.anchorId,
         anchor.anchorId,
         portalEdges(state, graph),
+        obstacles,
       );
       if (route === undefined) return { ok: false, path: "payload.destination" };
       anchorPath = [...route.anchors];
@@ -224,6 +278,7 @@ export function planMovement(
     commandId,
     lineage,
     anchorOffset,
+    obstacles,
   );
 }
 
@@ -244,12 +299,42 @@ export function buildRecord(
   commandId: string,
   lineage: Lineage,
   anchorOffset = 0,
+  obstacles = obstaclesFor(state, entity, startTime),
 ): Plan {
   const collapsed: (readonly bigint[])[] = [];
   const at: number[] = [];
-  for (const point of waypoints) {
-    if (collapsed.length === 0 || !sameCoordinates(point, collapsed[collapsed.length - 1]!))
+  for (const [index, point] of waypoints.entries()) {
+    const prior = collapsed.at(-1);
+    if (prior !== undefined && sameCoordinates(point, prior)) {
+      at.push(collapsed.length - 1);
+      continue;
+    }
+    if (prior === undefined || typeof via[index - anchorOffset - 1] === "string") {
+      if (!clearSegment(prior ?? point, point, obstacles))
+        return { ok: false, path: "payload.destination" };
       collapsed.push(point);
+    } else {
+      const path = walkingPath(prior, point, obstacles, () => {
+        const forbidden = (state.anchorGraphs ?? []).flatMap((graph) => {
+          if (
+            graph.frameId !== entity.pose.frameId ||
+            graph.frameVersion !== entity.pose.frameVersion ||
+            graph.anchors[0]!.coordinates.length !== prior.length
+          )
+            return [];
+          const sides = portalSides(state, graph);
+          if (!sides) return [];
+          const origin =
+            collapsed.length === 1
+              ? walkingOrigin(graph, sides, prior, entity.movement, startTime)
+              : sides.attach(prior);
+          return graph.anchors.filter((anchor) => separated(sides, origin, anchor));
+        });
+        return (corner) => !forbidden.some((anchor) => sameCoordinates(anchor.coordinates, corner));
+      });
+      if (path === undefined) return { ok: false, path: "payload.destination" };
+      collapsed.push(...path);
+    }
     at.push(collapsed.length - 1);
   }
   const portalSteps: PortalStep[] = [];

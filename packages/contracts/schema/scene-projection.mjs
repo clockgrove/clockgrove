@@ -22,7 +22,14 @@ const space = z.strictObject({ spaceId: id, label: text, parentSpaceId: id.optio
 const interaction = interactionSchemas.InteractionSummary;
 const pack = z.strictObject({ id: text, version: text });
 const route = z.strictObject({ frameId: id, frameVersion: positive, from: vector, to: vector });
-const movementBase = { objectId: id, startedAt: revision };
+const point = vector.min(2).max(3);
+const movementBase = {
+  objectId: id,
+  startedAt: revision,
+  waypoints: z.array(point).min(1).max(66),
+  unitsPerSecond: z.string().regex(/^[1-9][0-9]*$/u),
+  destination: point,
+};
 const movement = z.union([
   z.strictObject({ ...movementBase, status: z.literal("active") }),
   z.strictObject({
