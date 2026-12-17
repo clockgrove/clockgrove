@@ -22,8 +22,10 @@ travel through exits or enter shared projection. Live delivery and replay use th
 The speaker comes from event attribution. The feed omits recipient and character witness IDs.
 
 The `visitor-speech@1` resolver uses sight for emotes and sound for words. Whispers use
-`direct-target` and public speech uses `space-contents`. Render `speech.text` as a short
-visitor quote separate from the server's description.
+`direct-target` and public speech uses `space-contents`. Only a `full` perception can carry
+`speech`. Its fields are `kind` (`say`, `emote` or `whisper`), `speakerPersonaId` and nonblank
+`text` (512 UTF-16 units maximum). Render `speech.text` as a short visitor quote separate
+from the server's description.
 
 The socket attachment retains the last scanned position through hibernation. On a new connection,
 the SDK supplies its last accepted perception cursor. The server checks its scope and reads
