@@ -1418,6 +1418,12 @@
         "objectId": {
           "$ref": "#/$defs/__schema20"
         },
+        "pose": {
+          "$ref": "#/$defs/__schema34"
+        },
+        "sourceEventId": {
+          "$ref": "#/$defs/__schema20"
+        },
         "reference": {
           "$ref": "#/$defs/__schema12"
         },

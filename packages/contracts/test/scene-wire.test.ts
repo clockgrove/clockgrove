@@ -146,7 +146,15 @@ it("serializes every droppable cue family with exact expiry and dedupe identity,
       dedupeKey: `dedupe-${kind}`,
     })),
   ]);
-  for (const cue of cues) {
+  const pose = { frameId: "hall", frameVersion: 1, coordinates: ["-4", "9"] };
+  const positioned = { ...cues[0], sourceEventId: "event-step", pose };
+  expect(() => decodeSceneTransientCue({ ...positioned, sourceEventId: "" })).toThrow(
+    ContractDecodeError,
+  );
+  expect(() =>
+    decodeSceneTransientCue({ ...positioned, pose: { ...pose, coordinates: [4] } }),
+  ).toThrow(ContractDecodeError);
+  for (const cue of [...cues, positioned]) {
     const message = {
       tenantId: "tenant-scene",
       worldId: "world-hall",

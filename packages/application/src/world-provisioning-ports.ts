@@ -1,3 +1,4 @@
+import type { SceneCueKind } from "@clockgrove/contracts";
 import type { WorldState } from "@clockgrove/domain";
 
 import type { JournalExecuteRequest } from "./journal.js";
@@ -13,9 +14,14 @@ import type {
 import type { WorldGraphBatch } from "./world-graph.js";
 import type { ProvisioningRefusal } from "./world-provisioning-errors.js";
 
-/** Asset and component declarations retained from the validated pack. */
+/** Asset, cue and component declarations retained from the validated pack. */
 export interface PackAuthoringDeclarations {
   readonly assets: readonly { readonly id: string }[];
+  readonly cueBindings?: readonly {
+    readonly cue: SceneCueKind;
+    readonly effect?: string;
+    readonly sound?: string;
+  }[];
   readonly components: readonly { readonly type: string; readonly version: number }[];
 }
 

@@ -275,6 +275,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
     let lockWaitMs: number | undefined;
     // What the step handed to `append_command`; unset when the command was already decided.
     let written: WorldCommandAppend | undefined;
+    let startingEntities: LockedPartitionState["document"]["state"]["entities"] | undefined;
     let eventlessContinuation: EventlessContinuationCommit | undefined;
     let learnedFailure: LearnedReadFailure | undefined;
     const family = commandFamily(request.command);
@@ -518,6 +519,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           // A state written before issue 483 embeds its cognition: its first command moves it to the
           // partition's private record, and the state it writes is physical.
           const embedded = encodePartitionCognition(locked.document.state);
+          startingEntities = locked.document.state.entities;
           const writer = {
             commandId: request.command.commandId,
             principalId: request.authorization.principalId,
@@ -828,6 +830,8 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               result,
               eventlessContinuation,
               physicalBranch ? "branch" : "live",
+              written !== undefined,
+              startingEntities,
             );
           } catch {
             // Dispatch intent is already canonical; reconciliation owns recovery.

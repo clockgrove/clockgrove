@@ -22,6 +22,7 @@ import {
   type PostgreSqlClient,
   PostgreSqlJournal,
   PostgreSqlJournalRangeSource,
+  PostgreSqlWorldOwnerReader,
   PostgreSqlWorldProvisioningStore,
   type PostgreSqlWorldProvisioningTestHooks,
   type ProvisioningFaultPoint,
@@ -34,6 +35,7 @@ import {
   needsOwnDatabaseServer,
   // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 } from "../../../scripts/database/lib.mjs";
+import { installedChangesetCatalog } from "../src/authoring-catalog.js";
 import type { HyperdrivePostgreSqlClient } from "../src/hyperdrive-postgres.js";
 import {
   LocalRuntimeOwnerBindings,
@@ -257,6 +259,34 @@ function expectedEventTypes(birth: GenesisBirth): string[] {
 }
 
 describe("world provisioning into PostgreSQL", () => {
+  it("verifies installed cue bindings in the authoring asset manifest", async () => {
+    const source = await lampSource();
+    const splash = { cue: "splash", sound: "lamp.badge" };
+    const footstep = { cue: "footstep", effect: "lamp.badge" };
+    const pack = await packWorld({
+      ...source,
+      manifest: { ...(source.manifest as object), cueBindings: [splash, footstep] },
+    });
+    const { tenantId } = pack.birth.world;
+    const { withClient } = await freshDatabase([tenantId]);
+    await withClient(async (client) => {
+      const request = requestOf(pack, "case-cues", tenantId);
+      const world = await provisionWorld(request, portsOver(client));
+      const installed = await new PostgreSqlWorldOwnerReader(client).installedAuthoringResources(
+        request.authorization,
+        {
+          tenantId: request.authorization.tenantId,
+          worldId: decodeOpaqueId(world.worldId, "WorldId"),
+          timelineId: decodeOpaqueId(world.timelineId, "TimelineId"),
+          spaceId: decodeOpaqueId(pack.birth.spaces[0]?.spaceId, "SpaceId"),
+        },
+      );
+      const catalog = installedChangesetCatalog(installed, { commands: [], commandEffects: [] });
+      expect(catalog.pack.assets).toEqual(["lamp.badge"]);
+      expect(installed.authoringDeclarations?.cueBindings).toEqual([footstep, splash]);
+    });
+  }, 30_000);
+
   it("births shipped and fixture worlds idempotently, immutably and tenant-isolated", async () => {
     const packs = {
       residents: await testWorld("fixture/reference"),

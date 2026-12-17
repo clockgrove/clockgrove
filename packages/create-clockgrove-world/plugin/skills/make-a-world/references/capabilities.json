@@ -115,45 +115,41 @@
   {
     "id": "effects",
     "name": "Visual effects",
-    "description": "Gameplay events trigger transient visual feedback such as sparks or a trail.",
-    "component": "VisualEffect",
+    "description": "Bind a visual effect asset to a positioned scene cue.",
+    "component": "manifest.cueBindings[].effect",
     "clients": {
       "three.js": {
         "library": "three.js",
         "licence": "MIT",
-        "handling": "Animate a local burst of Points at the event position."
+        "handling": "A client could animate a local burst of Points at the event position."
       },
       "Godot": {
         "library": "Godot",
         "licence": "MIT",
-        "handling": "Trigger a one-shot GPUParticles3D emitter at the event position."
+        "handling": "A client could trigger a one-shot GPUParticles3D emitter at the event position."
       }
     },
-    "requirements": ["Event binding and origin", "Particle appearance and lifetime"],
-    "status": "known, not yet supported"
+    "requirements": ["Scene cue kind", "Declared effect asset id"],
+    "status": "supported"
   },
   {
     "id": "spatial-audio",
     "name": "Spatial audio",
-    "description": "Players locate sound sources by ear as the listener or source moves.",
-    "component": "SpatialAudioSource",
+    "description": "Bind a sound asset to a positioned scene cue.",
+    "component": "manifest.cueBindings[].sound",
     "clients": {
       "three.js": {
         "library": "three.js",
         "licence": "MIT",
-        "handling": "Attach PositionalAudio to the source and an AudioListener to the camera."
+        "handling": "A client could attach PositionalAudio to the source and an AudioListener to the camera."
       },
       "Godot": {
         "library": "Godot",
         "licence": "MIT",
-        "handling": "Position AudioStreamPlayer3D nodes and apply distance attenuation relative to the listener."
+        "handling": "A client could position AudioStreamPlayer3D nodes and apply distance attenuation relative to the listener."
       }
     },
-    "requirements": [
-      "Cleared sound asset",
-      "Source and listener positions",
-      "Attenuation range and playback trigger"
-    ],
-    "status": "known, not yet supported"
+    "requirements": ["Scene cue kind", "Declared sound asset id"],
+    "status": "supported"
   }
 ]

@@ -35,6 +35,7 @@ export type {
   CapabilityKind,
   ClockPolicy,
   CrisisReferralPolicy,
+  CueBinding,
   DefinitionRef,
   MaterialityPolicy,
   MigrationEntry,

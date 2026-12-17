@@ -76,9 +76,15 @@ interactions by ID and object keys alphabetically, and writes bigints as decimal
 
 ## Transient cues
 
-Neither a cue nor public speech can carry a repair payload. The runtime drops expired cues, cues
-for objects outside the authorized projection, and a cue whose read the mailbox refuses. No runtime
-source emits cues yet; the native test worker exercises these rules.
+Fresh public commits emit [positioned cues](scene-protocol.md#transient-cue).
+Movement starts, replans and crossings emit `footstep`, arrivals `animation_transition`,
+weather changes `particle`. Optional command `effect` shares its first public subject’s
+anchor (actor for surface interactions, first visible entity for weather).
+`world.weather.set` reserves its effect for `weather.changed`.
+Matching kinds coalesce per event.
+
+Expiry, projection exclusion or mailbox read refusal drops cues.
+Cues and public speech carry no repairs.
 
 ## Arrival and recovery
 

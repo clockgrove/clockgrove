@@ -15,20 +15,22 @@ function plan(directory: string, ...ids: string[]) {
   );
 }
 
-it("declares selected navigation and discloses the five pending client integrations", () => {
+it("declares navigation and scene cue bindings and lists pending capabilities separately", () => {
   expect(plan(skill)).toEqual({ declarations: [], unsupported: [] });
-  const ids = ["live-physics", "weather", "time-of-day", "navigation", "effects", "spatial-audio"];
-  const { declarations, unsupported } = plan(skill, ...ids);
-  expect(declarations).toMatchObject([
-    { id: "navigation", component: "clockgrove.obstacle", status: "supported" },
-  ]);
-  expect(unsupported.map((entry: { id: string }) => entry.id)).toEqual([
-    "live-physics",
-    "weather",
-    "time-of-day",
+  const pending = ["live-physics", "weather", "time-of-day"];
+  const { declarations, unsupported } = plan(
+    skill,
+    ...pending,
+    "navigation",
     "effects",
     "spatial-audio",
+  );
+  expect(declarations).toMatchObject([
+    { id: "navigation", component: "clockgrove.obstacle", status: "supported" },
+    { id: "effects", component: "manifest.cueBindings[].effect", status: "supported" },
+    { id: "spatial-audio", component: "manifest.cueBindings[].sound", status: "supported" },
   ]);
+  expect(unsupported.map((entry: { id: string }) => entry.id)).toEqual(pending);
   expect(unsupported[0]).toMatchObject({
     component: "RigidBody",
     status: "known, not yet supported",

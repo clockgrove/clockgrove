@@ -166,7 +166,7 @@ decimal per dimension.
 
 Entities carry `{objectId, archetypeId, pose, presentation}`. Archetypes name kinds. `{kind: "placeholder", label}` supplies fallback text.
 
-Clients render entities, movement and activity through their own `pack` assets. The engine defines no asset contract. Feeds omit presentation bindings and sound cues.
+Clients render entities, movement and activity with pack assets. Snapshots and patches omit presentation bindings.
 
 ### Interactions
 
@@ -283,15 +283,21 @@ copies and treat the stream as broken.
 
 - `kind`: `footstep`, `splash`, `particle`, `sound`, `emote`, `hover_hint` or
   `animation_transition`.
-- `objectId`: the entity. `reference`: what to play or show, such as an asset or animation name.
-- `expiresAt`: later than `sentAt`. It only sets the lifetime; never compare it with a local clock.
-- `dedupeKey`: at most one cue shown per key while the key counts.
+- `objectId` identifies the visible entity. Runtime cues use the public event type as `reference`.
+- Optional `pose` records the event location in entity pose format (`frameId`, `frameVersion`,
+  decimal-string `coordinates`).
+- Optional `sourceEventId` identifies the originating public event.
+- `expiresAt` must follow `sentAt`. Never compare it with local time.
+- Runtime cues supply both optional fields, use `<sourceEventId>:<kind>` as `dedupeKey`
+  and expire two seconds after commit.
 
-A cue's lifetime is `expiresAt` minus `sentAt`, counted on the client's clock from arrival, so
-clock skew changes nothing. A key counts for the lifetime of the cue shown with it. A cue arriving
-while its key counts is not shown and extends nothing. Show a cue at most for its lifetime, even if
-`expiresAt` already passed locally. Forget all keys when the scene is discarded (a final status or
-client disconnect); a reconnect keeps them. No runtime source emits cues yet; accept them anyway.
+From arrival, display for at most `expiresAt` minus `sentAt` on the client clock, regardless of skew.
+For that full lifetime, ignore matching keys without extending it. Keep keys across reconnects.
+Clear them on scene discard (final status or client disconnect).
+
+The pack's [asset manifest](../../packages/world-pack-sdk/docs/source-and-compatibility.md) maps
+`kind` through `cueBindings` to an effect asset, a sound asset or both. Clients handle rendering
+and positioned playback.
 
 ## Operator lane
 
