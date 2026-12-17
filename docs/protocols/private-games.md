@@ -1,0 +1,76 @@
+# Private games over HTTP
+
+The local world serves [private games](../../packages/simulator/docs/private-game.md) from its
+visitor pack at `/v1/private-games`. Each game begins at genesis. No action changes the shared world.
+
+## Start and resume
+
+Send `POST /v1/private-games` with no body. The response contains `answer`, `identity`
+(with `issuer` and `subject`) and a guest bearer `token`. Save both `answer.gameId` and the
+token. The world's dedicated guest issuer signs it for 365 days so a local campaign can span
+sessions. Treat it as a secret. It grants no shared-world membership.
+
+Alternatively, start with `Authorization: Bearer <token>` from a trusted personal issuer.
+You play as that visitor and receive no new token. For every subsequent request, use the
+bearer header with a current token for the same issuer and subject. The opaque `guestId`
+identifies that pair in play. Missing or invalid credentials return HTTP 401. An unknown
+game or one owned by someone else returns 404.
+
+## Play
+
+Append the following paths to `/v1/private-games/{gameId}`. Responses are JSON. Only
+`POST /act` takes a body. A game answer contains `gameId`, `guestId`, `turn`, `score`,
+`outcome` (`playing` or `won`), `look` and `inventory`. It may include `sounds`, `changes`,
+`found` and `refusal`.
+
+| Request | Result |
+| --- | --- |
+| GET on the game itself | Current answer |
+| GET /score | `{score}` |
+| GET /why-score | `{points}` with active point ids, cause positions and public events |
+| GET /journal | `{journal}` beginning with the turn-zero start, including superseded history |
+| GET /why | `{refusal}` with the last refusal's code, reason and named rule, or null |
+| POST /act | Answer after one action |
+| POST /undo | Answer after undoing the last active turn, including points and win |
+| POST /start-over or POST /restart | Answer at turn zero under the same game id, retaining history |
+
+Journal positions start at one. Action entries show the submitted action with a normalized
+kind. Hearing entries contain the change, text and cause. The host keeps raw sensory facts,
+resolved targets and world state private. Reads never advance play. A control or an accepted
+action clears the last refusal. Undo cannot cross a reset.
+
+Send an action as one JSON object, for example `{"kind":"move","exit":"north"}`.
+Use public handles for objects. All operands are strings.
+
+| kind | Other fields |
+| --- | --- |
+| move | exit |
+| take (alias pickup), drop | objectId |
+| put | objectId, containerId |
+| use | toolId, targetId, use (strike, pry, open or consume) |
+| light, put-out (alias extinguish) | target |
+| listen, touch | none |
+
+An accepted action advances exactly one turn. A legal request the game refuses still returns
+HTTP 200 with `refusal.code` and a sentence in `refusal.reason`. It changes neither the turn
+nor the journal. The complete set of codes is as follows.
+
+| Rule family | Codes |
+| --- | --- |
+| Progress | `won`, `turn-limit` |
+| Travel | `not-joined`, `unknown-space`, `no-exit`, `too-dark`, `entry-denied` |
+| Discovery | `unknown-target`, `group`, `not-light` |
+| Mobility and policy | `policy-denied`, `unavailable`, `anchored`, `space-only`, `invalid-crossing`, `wrong-placement`, `not-held`, `inaccessible`, `full` |
+| Tool use | `unknown-use`, `same-object`, `tool-unreachable`, `target-unreachable`, `tool-unsupported`, `target-unsupported`, `missing-physics`, `unusable`, `already-opened` |
+
+## Storage and limits
+
+Malformed bodies return 400 and bodies over 8 KiB return 413. The simulator allows 256
+active turns. Local storage allows 1,024 games per world and 1,024 journal entries per
+game, including controls and awards. A write exceeding either limit returns 409
+(`world-full` or `game-full`) without saving a partial change. A competing update may
+return 409 `game-changed`. Read the game again before deciding what to do next.
+
+Keep the world's private `games.sqlite` directory secure. It contains the guest signing key
+and the journals used to resume play after the server stops. To retire all games and their
+credentials together, stop the server and remove that world's private directory.
