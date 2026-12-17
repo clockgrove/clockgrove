@@ -38,6 +38,10 @@ export class ScenePresenceFeed {
     private readonly failed: (socket: SceneSocket, error: unknown) => void,
   ) {}
 
+  matches(socket: SceneSocket, id: string | undefined) {
+    return id !== undefined && this.connected.get(socket)?.id === id;
+  }
+
   join(socket: SceneSocket, id: string) {
     if (this.connected.get(socket)?.id === id) return;
     const peer = [...this.connected.values()].find((entry) => entry.id === id);
@@ -55,6 +59,7 @@ export class ScenePresenceFeed {
 
   reset() {
     this.connected.clear();
+    this.dirty = true;
     clearTimeout(this.timer);
   }
 
@@ -78,6 +83,7 @@ export class ScenePresenceFeed {
 
   private changed() {
     clearTimeout(this.timer);
+    if (this.running) this.dirty = true;
     if ([...this.connected.values()].some((entry) => entry.requested || entry.visible))
       this.background(this.refresh());
   }

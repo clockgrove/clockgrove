@@ -450,6 +450,27 @@ export class SceneDelivery<A extends SceneAuthority = SceneAuthority> {
     this.intents.get(socket)?.feed.acknowledge(cursor);
   }
 
+  async whoIsHere(socket: SceneSocket, residents: readonly SceneSocket[]): Promise<void> {
+    if (this.fresh.has(socket) || this.retired.has(socket)) return;
+    // After hibernation use publication's normal resume and authority checks. Never
+    // synthesize visitors for upgrades that have yet to acknowledge a frame.
+    const intents = this.intents;
+    const reads = sceneReads();
+    for (const resident of residents) {
+      if (this.intents !== intents) return;
+      if (intents.has(resident) || this.fresh.has(resident) || this.retired.has(resident)) continue;
+      const attachment = decodeSceneConnectionAttachment(resident.deserializeAttachment());
+      if (attachment.callerKind !== "person") continue;
+      if (attachment.acknowledgedRevision === null && resident !== socket) continue;
+      try {
+        await this.publish(resident, reads);
+      } catch (error) {
+        this.obsoleteError(error);
+      }
+    }
+    if (this.intents === intents) await this.presence.request(socket);
+  }
+
   async describeSpace(socket: SceneSocket): Promise<void> {
     await this.describe(socket);
   }
@@ -467,6 +488,10 @@ export class SceneDelivery<A extends SceneAuthority = SceneAuthority> {
         this.stale(socket, result)
       )
         return;
+      if (reads && !this.presence.matches(socket, authority.personaId)) {
+        this.disconnect(socket, "unauthorized");
+        return;
+      }
       const description = await this.readFeed(attachment, authority, {
         describe: true,
         ...(inhabitants === undefined ? {} : { presence: inhabitants }),
@@ -482,6 +507,7 @@ export class SceneDelivery<A extends SceneAuthority = SceneAuthority> {
       if (reads) return description;
       for (const frame of description.frames)
         if (frame.type === "space_description") socket.send(encodeSceneConnectionControl(frame));
+      return undefined;
     } catch (error) {
       if (this.intents.get(socket) !== intent || this.retired.has(socket)) return;
       if (error instanceof OwnerMailboxError) {

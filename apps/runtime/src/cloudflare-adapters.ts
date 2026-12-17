@@ -1052,7 +1052,8 @@ export class SpaceDO extends OwnerAdapter {
       else if (control.type === "ack") await this.sceneDelivery.acknowledge(socket, control);
       else if (control.type === "perception_ack")
         this.sceneDelivery.acknowledgePerception(socket, control.cursor);
-      else if (control.type === "who_is_here") await this.sceneDelivery.presence.request(socket);
+      else if (control.type === "who_is_here")
+        await this.sceneDelivery.whoIsHere(socket, this.state.getWebSockets?.() ?? [socket]);
       else if (control.type === "describe_space") await this.sceneDelivery.describeSpace(socket);
       else this.sceneDelivery.disconnect(socket, "malformed_control");
     } catch (error) {

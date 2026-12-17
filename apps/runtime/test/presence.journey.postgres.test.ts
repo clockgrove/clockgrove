@@ -67,7 +67,7 @@ it("lists only visible actors and reports visitor arrival, idle, return and depa
         await expect.poll(() => rosters.length).toBe(index + 1);
         return rosters[index]?.actors;
       };
-      return { events, read };
+      return { events, read, socket };
     };
     const submit = async (
       key: string,
@@ -127,6 +127,18 @@ it("lists only visible actors and reports visitor arrival, idle, return and depa
       expect(await other.read()).toEqual([
         { kind: "inhabitant", id: "beacon.pilot", name: "Pilot" },
       ]);
+      await submit("south", "visitor.move", { exit: "south" }, 2n, outsider);
+      const reunited = ["arrived", "away", "back", "left", "arrived"];
+      await expect.poll(() => local.events).toEqual(reunited.map(event));
+      const query = new URLSearchParams(owner.scope);
+      expect(await owner.request(`/scene/reset?${query}`, null)).toEqual({
+        status: 200,
+        body: { reset: true },
+      });
+      expect(await expectVisitor("active")).toBeLessThan(300_000);
+      other.socket.close();
+      await expect.poll(() => local.events).toEqual([...reunited, "left"].map(event));
+      expect(await local.read()).toEqual([keeper]);
     } finally {
       for (const socket of sockets) socket.close();
     }
