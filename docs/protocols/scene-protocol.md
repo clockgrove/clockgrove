@@ -111,8 +111,8 @@ Projection, transient and operator messages are envelopes:
 - `traceparent` (optional): W3C `traceparent`, lowercase hex, version not `ff`, non-zero IDs.
 - `payload` (object): below.
 
-A snapshot whose payload scope or `revision` differs from the envelope is malformed, as is a patch
-whose `toRevision` differs. Server controls have no `lane`; tell them apart by `type`.
+The snapshot's scope and `revision`, or the patch's `toRevision`, must match the envelope. Identify server
+controls by `type`. They lack `lane`.
 
 ## Snapshot
 
@@ -130,16 +130,15 @@ whose `toRevision` differs. Server controls have no `lane`; tell them apart by `
 - `privateCognition` (optional): only for an audience allowed `private_cognition`.
 - Optional: `pack`, `routes`, `movements`, `activities`, `surfaces`.
 
-Frame and entity IDs are distinct. Each pose names a supplied frame at
-its version, with one coordinate per dimension. Interactions, movements, activities, private
-cognition actors, object surface hosts and named mark actors refer to projected entities only.
-Interactions, movements and activities each name distinct entities.
+Frame and entity IDs are distinct. Poses reference supplied frame versions, with one coordinate per dimension. Only projected
+entities may appear in interactions, movements, activities, private cognition actors, object
+surface hosts and named mark actors. Interactions, movements and activities each name distinct entities.
 
 ### Hierarchy
 
-Visible spaces `{spaceId, label, parentSpaceId?}` have distinct IDs. Labels supply display text. Include the
-projected `spaceId`. Parent chains reach roots without cycles. Each nested space is a region of its parent
-([viewed spaces](realtime-projection.md#viewed-spaces-and-follow-decisions)).
+Visible spaces `{spaceId, label, parentSpaceId?}` have display labels, use distinct IDs and
+include the projected `spaceId`. Every parent chain reaches a root without cycles.
+[Nested spaces](realtime-projection.md#viewed-spaces-and-follow-decisions) are regions within their parents.
 
 ### Frames and poses
 
@@ -169,7 +168,7 @@ It carries booleans `movable` and `breakable`, positive safe integer `mass` (gra
 (1–512 UTF-16 code units) and `shape` (`box`, `sphere` or `capsule`). Clients can simulate motion locally.
 Projected poses remain authoritative.
 
-Clients render entities, movement and activity through their own `pack` assets. The engine defines no asset contract. Feeds omit presentation bindings and sound cues.
+Clients render entities, movement and activity with pack assets. Snapshots and patches omit presentation bindings.
 
 ### Interactions
 
@@ -207,15 +206,21 @@ Installed `pack` is `{id, version}`. Clients choose art, effects, lighting and m
 
 ### Routes
 
-Each route is `{frameId, frameVersion, from, to}`: one anchor-graph edge in a projected frame,
-`from` and `to` its anchors' coordinates (decimal strings). Routes use graph then edge order. Clients may mark their midpoints.
+Each projected graph edge `{frameId, frameVersion, from, to}` gives both anchors' coordinates
+as decimal strings. Routes follow graph then edge order. Clients may mark midpoints.
 
 ### Movements
 
-Each record is `{objectId, status, startedAt, endedAt?}`. `status` is `active`, `completed` or
-`interrupted`. `startedAt` is the simulation time the current route segment started; `endedAt`,
-when it ended, is present exactly when not `active`. Draw a pose change as a walk when the movement
-is active or changed between two projections, else as a cut.
+Movements carry `objectId`, `status` and `startedAt`. Only `completed` and `interrupted`
+require `endedAt`. Omit it for `active`.
+
+Every movement in a snapshot or `set_movements` requires `waypoints` (1–66 points from start to finish),
+`destination` (the final point) and `unitsPerSecond` (positive decimal string in fixed-point
+units). Points use one signed decimal per axis in the mover's frame.
+
+Start or replace the path at simulation time `startedAt`. Interpolate each leg linearly for
+`ceil(floor(Euclidean distance) × 1000 / unitsPerSecond)` simulated milliseconds. Stop at
+`endedAt` even mid-leg.
 
 ### Activities
 
@@ -223,9 +228,8 @@ Activities are `{objectId, action, atTarget?}`. Selected kinds: `stay`, `seek-fo
 `seek-shelter`, `rest`, `groom`, `play`, `investigate`, `leave-den`, `return-den`. Inspector selected
 actions use the same vocabulary. `atTarget: true` means standing on the target pose; targets remain unnamed.
 
-A world sends `routes`, `movements` and `activities` absent, not empty. A client treats an empty
-array as absent, not an error. `set_routes`, `set_movements` or `set_activities` with an empty list
-removes the field.
+Worlds omit empty `routes`, `movements` and `activities`. Clients treat empty arrays as absent.
+Empty `set_routes`, `set_movements` or `set_activities` lists remove those fields.
 
 ### Surfaces
 
@@ -270,11 +274,10 @@ An operation has `op` and exactly its listed field:
 
 Another `op` is a decode error. Every `set_compatibility` is checked before the patch's shape.
 
-Apply a patch to a copy, never in place. Set `revision` to `toRevision`, then for entities no
-longer projected: drop their private cognition, movements and activities (dropping an emptied
-`movements` or `activities`), drop zones they host, and null them as mark actors. Validate the copy
-as a whole snapshot; if invalid, discard it and treat the stream as broken. Never show a partly
-applied patch.
+Patch a copy. Set `revision` to `toRevision`. For removed entities, drop private cognition,
+movements, activities and hosted zones. Null their mark actor references and omit emptied
+movement and activity lists. Validate the complete snapshot before display. Discard invalid
+copies and treat the stream as broken.
 
 ## Transient cue
 
@@ -282,15 +285,21 @@ applied patch.
 
 - `kind`: `footstep`, `splash`, `particle`, `sound`, `emote`, `hover_hint` or
   `animation_transition`.
-- `objectId`: the entity. `reference`: what to play or show, such as an asset or animation name.
-- `expiresAt`: later than `sentAt`. It only sets the lifetime; never compare it with a local clock.
-- `dedupeKey`: at most one cue shown per key while the key counts.
+- `objectId` identifies the visible entity. Runtime cues use the public event type as `reference`.
+- Optional `pose` records the event location in entity pose format (`frameId`, `frameVersion`,
+  decimal-string `coordinates`).
+- Optional `sourceEventId` identifies the originating public event.
+- `expiresAt` must follow `sentAt`. Never compare it with local time.
+- Runtime cues supply both optional fields, use `<sourceEventId>:<kind>` as `dedupeKey`
+  and expire two seconds after commit.
 
-A cue's lifetime is `expiresAt` minus `sentAt`, counted on the client's clock from arrival, so
-clock skew changes nothing. A key counts for the lifetime of the cue shown with it. A cue arriving
-while its key counts is not shown and extends nothing. Show a cue at most for its lifetime, even if
-`expiresAt` already passed locally. Forget all keys when the scene is discarded (a final status or
-client disconnect); a reconnect keeps them. No runtime source emits cues yet; accept them anyway.
+From arrival, display for at most `expiresAt` minus `sentAt` on the client clock, regardless of skew.
+For that full lifetime, ignore matching keys without extending it. Keep keys across reconnects.
+Clear them on scene discard (final status or client disconnect).
+
+The pack's [asset manifest](../../packages/world-pack-sdk/docs/source-and-compatibility.md) maps
+`kind` through `cueBindings` to an effect asset, a sound asset or both. Clients handle rendering
+and positioned playback.
 
 ## Operator lane
 

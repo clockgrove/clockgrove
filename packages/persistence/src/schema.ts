@@ -58,6 +58,7 @@ export const events = clockgrove.table(
     partitionSequence: bigint("partition_sequence", { mode: "bigint" }).notNull(),
     journalPosition: bigint("journal_position", { mode: "bigint" }).notNull(),
     eventType: text("event_type").notNull(),
+    principalId: text("principal_id"),
     commandId: text("command_id").notNull(),
     privacyClass: text("privacy_class").notNull(),
     payload: jsonb("payload").notNull(),
@@ -86,6 +87,15 @@ export const events = clockgrove.table(
       table.partitionId,
       table.journalPosition,
     ),
+    index("events_visitor_idx")
+      .on(
+        table.tenantId,
+        table.timelineId,
+        table.partitionId,
+        table.principalId,
+        table.partitionSequence,
+      )
+      .where(sql`${table.eventType} = 'VisitorTransition'`),
     // One-row seek for the latest clock policy change of a partition (0020).
     index("events_clock_policy_idx")
       .on(table.tenantId, table.timelineId, table.partitionId, table.partitionSequence)

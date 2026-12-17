@@ -34,6 +34,7 @@ import {
   decodeWorldContinuation,
   encodeCanonicalNode,
   encodePartitionCognition,
+  isVisitorCommand,
   JournalRevisionConflictError,
   JournalRouteNotFoundError,
   JournalTimeoutError,
@@ -48,6 +49,7 @@ import {
   decodeBeliefRevised,
   decodeEpisodeRecorded,
   isAuthoringCommandType,
+  type SpaceId,
 } from "@clockgrove/contracts";
 import { PostgreSqlChangesetApplications } from "./postgres-changeset-applications.js";
 import { COGNITIVE_OVERLAY_CTE } from "./postgres-cognitive-overlay.js";
@@ -67,6 +69,7 @@ import {
   installAuthorization,
   withClientTransaction,
 } from "./postgres-transaction.js";
+import { lockedVisitorAnchor } from "./postgres-visitors.js";
 import { writeWorldGraphInTransaction } from "./postgres-world-graph.js";
 import { sha256Hex } from "./r2-bucket.js";
 
@@ -212,6 +215,7 @@ function encodeAppend(request: JournalExecuteRequest, append: WorldCommandAppend
   return encodeSchedules({
     commandId: request.command.commandId,
     outcome: append.outcome,
+    visitorDenial: append.visitorDenial,
     events: append.events,
     dispatches: append.dispatches ?? [],
     stableResult: append.stableResult,
@@ -271,6 +275,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
     let lockWaitMs: number | undefined;
     // What the step handed to `append_command`; unset when the command was already decided.
     let written: WorldCommandAppend | undefined;
+    let startingEntities: LockedPartitionState["document"]["state"]["entities"] | undefined;
     let eventlessContinuation: EventlessContinuationCommit | undefined;
     let learnedFailure: LearnedReadFailure | undefined;
     const family = commandFamily(request.command);
@@ -296,7 +301,14 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
         const lockStarted = Date.now();
         const begun = await this.client.query(
           `SELECT clockgrove.begin_command($1::bytea, $2::jsonb, $3::text) AS begun`,
-          [request.commandBytes, encodeRequest(request, { aggregate: true }), beginStage],
+          [
+            request.commandBytes,
+            encodeRequest(request, {
+              aggregate: true,
+              visitor: isVisitorCommand(request.command.type),
+            }),
+            beginStage,
+          ],
         );
         lockWaitMs = Date.now() - lockStarted;
         const opened = record(record(begun.rows[0], "begin row").begun, "begin result");
@@ -409,6 +421,19 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           timelineId: request.command.target.timelineId,
           partitionId: route.partitionId,
         };
+        let visitorAnchor: SpaceId | null | undefined;
+        if (isVisitorCommand(request.command.type)) {
+          const { worldMembershipId, personaId } = request.command.attribution;
+          if (!worldMembershipId || !personaId || physicalBranch)
+            throw new AuthorizationRefusedError("You do not have permission to visit this world.");
+          visitorAnchor = await lockedVisitorAnchor(this.client, {
+            ...key,
+            worldId: request.command.target.worldId,
+            spaceId: route.spaceId,
+            worldMembershipId,
+            personaId,
+          });
+        }
         const schedules = await readPendingSchedules(this.client, key);
         const continuation = await readContinuation(this.client, key);
         const clockPolicy = await readTimelineClockPolicy(this.client, key);
@@ -494,6 +519,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           // A state written before issue 483 embeds its cognition: its first command moves it to the
           // partition's private record, and the state it writes is physical.
           const embedded = encodePartitionCognition(locked.document.state);
+          startingEntities = locked.document.state.entities;
           const writer = {
             commandId: request.command.commandId,
             principalId: request.authorization.principalId,
@@ -601,6 +627,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           const stepStarted = Date.now();
           const stepped = step({
             ...locked,
+            ...(visitorAnchor !== undefined ? { visitorAnchor } : {}),
             ...(physicalBranch ? { physicalBranch: true } : {}),
             ...(changesetId !== undefined
               ? { branchAuthoringAuthorized: true, branchPriorRule }
@@ -803,6 +830,8 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               result,
               eventlessContinuation,
               physicalBranch ? "branch" : "live",
+              written !== undefined,
+              startingEntities,
             );
           } catch {
             // Dispatch intent is already canonical; reconciliation owns recovery.

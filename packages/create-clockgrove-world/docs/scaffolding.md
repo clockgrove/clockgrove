@@ -164,8 +164,12 @@ lists are empty. The assistant applies `declarations` to editable pack source, c
 pack and explains `unsupported` items to the person. Neither list grants permission to spend
 or publish. The working plan names both client implementations. Only engine-neutral
 components belong in the pack. For unavailable entries these components and libraries are
-proposals. Mark an entry supported only when the SDK accepts the declaration and both clients
-implement it. Run `node scripts/capabilities.mjs check` in the skill directory to validate the data.
+proposals. Supported navigation uses the pack component `clockgrove.obstacle` with a
+`blockingRadius` to mark objects that obstruct walking. The engine plans routes and publishes
+committed waypoints, speed and destination in the scene. The client notes describe how to
+render that movement. Renderer implementation is tracked separately. For other capabilities,
+mark an entry supported only when the SDK accepts the declaration and both clients implement it.
+Run `node scripts/capabilities.mjs check` in the skill directory to validate the data.
 
 The shared skill reads `.clockgrove/make-a-world.json` at every session start. Its bundled
 `scripts/session.mjs` owns the offer transitions; the record is Git-tracked and never stores keys

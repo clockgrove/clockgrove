@@ -5,34 +5,26 @@ import { promisify } from "node:util";
 
 const run = promisify(execFile);
 export const root = path.resolve(import.meta.dirname, "../../..");
-/** Builds the fixture pack without blocking the event loop, so a caller can overlap it with other work. */
+function files(directory) {
+  return { pack: path.join(directory, "pack"), artifact: path.join(directory, "artifact.json") };
+}
+
+async function buildFixture({ pack, artifact }, ...args) {
+  const builder = path.join(import.meta.dirname, "build-fixture.mjs");
+  await run(process.execPath, [builder, pack, artifact, ...args], { cwd: root, timeout: 30_000 });
+}
+
 export async function fixture(directory, sideOn = false) {
-  const cli = path.join(root, "packages/simulator/cli/clockgrove.mjs");
-  const pack = path.join(directory, "pack");
-  const artifact = path.join(directory, "artifact.json");
-  let briefFile = path.join(root, "worlds/fixture/world-brief.yaml");
-  if (sideOn) {
-    const checked = JSON.parse(
-      (
-        await run(process.execPath, [cli, "brief", "check", "--brief", briefFile], {
-          cwd: root,
-          timeout: 30_000,
-          encoding: "utf8",
-        })
-      ).stdout,
-    );
-    const brief = checked.result.brief;
-    brief.view.camera = "side-on";
-    for (const landmark of brief.landmarks) landmark.at[1] = 0;
-    briefFile = path.join(directory, "side-on-brief.json");
-    await writeFile(briefFile, JSON.stringify(brief));
-  }
-  for (const args of [
-    ["pack", "from-brief", "--brief", briefFile, "--out", pack],
-    ["pack", "build", "--pack", pack, "--out", artifact],
-  ])
-    await run(process.execPath, [cli, ...args], { cwd: root, timeout: 30_000 });
-  return { pack, artifact };
+  const view = files(directory);
+  await buildFixture(view, ...(sideOn ? ["--side-on"] : []));
+  return view;
+}
+
+export async function fixturePair(directory, sideDirectory) {
+  const overhead = files(directory);
+  const side = files(sideDirectory);
+  await buildFixture(overhead, "--both", side.pack, side.artifact);
+  return [overhead, side];
 }
 
 export async function fixtureCues(pack) {

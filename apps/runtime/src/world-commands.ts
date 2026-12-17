@@ -27,6 +27,7 @@ import {
   isClockCommand,
   isRuleControlCommand,
   isTrustedId,
+  isVisitorCommand,
   type JournalPostCommitNotifier,
   JournalRevisionConflictError,
   type JournalRevisionConflictKind,
@@ -67,6 +68,7 @@ import {
   decodeCommandEnvelope,
   decodeOpaqueId,
   isAuthoringCommandType,
+  type SceneCueKind,
   type WorldModeState,
   type WorldPersonaId,
 } from "@clockgrove/contracts";
@@ -80,9 +82,15 @@ import {
   SPATIAL_MAX_TIME,
   WORLD_COMMAND_DEFINITIONS,
 } from "@clockgrove/domain";
-import { executeWorldKernel, sha256Hex, worldContinuousAt } from "@clockgrove/kernel";
+import {
+  executeWorldKernel,
+  lookAsVisitor,
+  sha256Hex,
+  worldContinuousAt,
+} from "@clockgrove/kernel";
 import {
   type ClockOwnerState,
+  currentVisitorAnchor,
   databaseFailureClass,
   type PostgreSqlArtifactStore,
   PostgreSqlBranchTimelines,
@@ -117,12 +125,14 @@ import {
   RuntimeRouteNotFoundError,
   type RuntimeScope,
 } from "./types.js";
+import { installedVisitors, VISITOR_DENIED } from "./visitors.js";
 
 export interface WorldCommandInput {
   /** Set only by the paired preview runner, never accepted by the public command decoder. */
   readonly previewStep?: import("@clockgrove/application").PreviewRunFence;
   /** Set by the captured observation workflow; the public transport decoder excludes it. */
   readonly capturedWeather?: true;
+  readonly effect?: SceneCueKind;
   /** Verified credential client; set only by the trusted MCP composition, never the HTTP decoder. */
   readonly mcpClientId?: string;
   readonly clockCommand?: ClockCommand;
@@ -136,7 +146,20 @@ export function decodeWorldCommandInput(value: unknown): WorldCommandInput {
   if (typeof value !== "object" || value === null || Array.isArray(value))
     throw new ContractDecodeError("request", "object required");
   const input = value as Record<string, unknown>;
+  const kinds: readonly SceneCueKind[] = [
+    "footstep",
+    "splash",
+    "particle",
+    "sound",
+    "emote",
+    "hover_hint",
+    "animation_transition",
+  ];
+  const effect = kinds.find((kind) => input.effect === kind);
+  if ("effect" in input && effect === undefined)
+    throw new ContractDecodeError("effect", "unknown scene cue kind");
   const keys = [
+    ...(effect === undefined ? [] : ["effect"]),
     "schemaVersion",
     "tenantId",
     "worldId",
@@ -214,6 +237,7 @@ export function decodeWorldCommandInput(value: unknown): WorldCommandInput {
       authorityEpoch: BigInt(input.authorityEpoch),
     },
     command,
+    ...(effect === undefined ? {} : { effect }),
     ...(isClockCommand(command.type)
       ? { clockCommand: decodeClockCommand(command.type, command.payload) }
       : {}),
@@ -306,6 +330,7 @@ export function worldCommandBytes(input: WorldCommandInput, principalId: string)
     scope: input.scope,
     epochs: input.epochs,
     command: input.command,
+    ...(input.effect === undefined ? {} : { effect: input.effect }),
     principalId,
     ...(input.mcpClientId === undefined ? {} : { mcpClientId: input.mcpClientId }),
     ...(input.capturedWeather === true ? { capturedWeather: true } : {}),
@@ -356,6 +381,29 @@ export class PostgreSqlCommandOwner {
     private readonly notifier?: JournalPostCommitNotifier,
     readonly reader = new PostgreSqlWorldOwnerReader(client),
   ) {}
+  async look(
+    scope: RuntimeScope,
+    context: TrustedExecutionContext,
+  ): Promise<ReturnType<typeof lookAsVisitor>> {
+    assertWorldCommandContext(context, scope);
+    const { worldMembershipId, personaId } = context;
+    if (!worldMembershipId || !personaId) throw new AuthorizationRefusedError(VISITOR_DENIED);
+    const authorization = worldAuthorization(context);
+    const state = await this.reader.hydrate(authorization, scope);
+    const anchor = await currentVisitorAnchor(
+      this.client,
+      authorization,
+      { ...scope, partitionId: state.partitionId, worldMembershipId, personaId },
+      state.coveredHeadSequence,
+    );
+    const installed = installedVisitors(
+      await this.reader.installedResources(authorization, scope, "policies"),
+    );
+    if (installed.contentHash !== state.packContentHash)
+      throw new AuthorizationRefusedError(VISITOR_DENIED);
+    return lookAsVisitor(installed.policy, anchor, state.document.state);
+  }
+
   async stored(input: WorldCommandInput, principalId: import("@clockgrove/contracts").PrincipalId) {
     return (await this.storedWithAttribution(input, principalId))?.result;
   }
@@ -485,7 +533,9 @@ export class PostgreSqlCommandOwner {
     const command: CommandEnvelope<string, unknown> = {
       ...input.command,
       attribution: {
-        effectiveActorId: input.command.attribution.effectiveActorId,
+        effectiveActorId: isVisitorCommand(input.command.type)
+          ? (denial.inputs.personaId ?? principalId)
+          : input.command.attribution.effectiveActorId,
         causalRootActionId: input.command.attribution.causalRootActionId,
         principalId,
         ...(input.mcpClientId === undefined
@@ -1027,7 +1077,9 @@ export class PostgreSqlCommandOwner {
       ...input.command,
       ...(previewHead ? { expected: { partitionRevision: previewHead.revision } } : {}),
       attribution: {
-        effectiveActorId: input.command.attribution.effectiveActorId,
+        effectiveActorId: isVisitorCommand(input.command.type)
+          ? (context.personaId ?? context.principalId)
+          : input.command.attribution.effectiveActorId,
         causalRootActionId: input.command.attribution.causalRootActionId,
         principalId: context.principalId,
         ...(previewPrefix && !input.previewStep && input.command.attribution.immediateCauseId
@@ -1101,6 +1153,13 @@ export class PostgreSqlCommandOwner {
           this.metrics,
         ),
         ...this.behaviorPorts(authorization, input.scope),
+        ...(isVisitorCommand(command.type)
+          ? {
+              visitors: installedVisitors(
+                await this.reader.installedResources(authorization, input.scope, "policies"),
+              ),
+            }
+          : {}),
         ...(kernel ? { kernel } : {}),
       },
       { capturedWeather: input.capturedWeather === true },

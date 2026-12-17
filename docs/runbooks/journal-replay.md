@@ -1,12 +1,14 @@
 # Journal append and replay
 
-Application owns `Journal` and `JournalEventReader`; persistence owns `PostgreSqlJournal`, SQL and provider client types.
+Application owns `Journal` and `JournalEventReader`. Persistence owns `PostgreSqlJournal`, SQL and provider client types.
+
+See [visitor anchors](../protocols/visitor-anchors.md).
 
 ## Canonical transaction
 
-`Journal.execute()` runs one short transaction with tenant, principal and privacy installed by transaction-local `set_config`. Every request carries its `authorityDecision`: an allow or deny without `decidedAt`, which the database assigns.
+`Journal.execute()` runs one short transaction with tenant, principal and privacy installed by transaction-local `set_config`. Each request carries an allow or deny `authorityDecision` without the database-assigned `decidedAt`.
 
-`clockgrove.execute_journal` wraps two functions, so world provisioning and the runtime no-op share one SQL path:
+World provisioning and runtime no-op share two functions through `clockgrove.execute_journal`.
 
 | Function | Does |
 | --- | --- |

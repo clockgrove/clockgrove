@@ -1,0 +1,109 @@
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { expect, it } from "vitest";
+import {
+  encodeResource,
+  NAMED_RANDOM_ALGORITHM,
+  validateWorldPack,
+  type WorldPackPorts,
+} from "../src/index.js";
+
+const ports: WorldPackPorts = {
+  canonicalBytes: encodeResource,
+  commandCatalog: [],
+  async sha256(bytes) {
+    return createHash("sha256").update(bytes).digest("hex");
+  },
+};
+
+const hall = { id: "beacon.hall", name: "Hall", description: "An old lighthouse hall.", exits: [] };
+const policy = {
+  type: "clockgrove.visitor-policy",
+  schemaVersion: 1,
+  entrySpaceId: hall.id,
+  spaces: [hall],
+  entities: [],
+};
+
+async function source(value: unknown) {
+  const resources: Record<string, Uint8Array> = {};
+  async function resource(id: string, path: string, version = 1, bytes?: Uint8Array) {
+    const data =
+      bytes ??
+      (await readFile(new URL(`../../../worlds/fixture/resources/${path}`, import.meta.url)));
+    resources[path] = data;
+    return { id, version, path, sha256: await ports.sha256(data) };
+  }
+  return {
+    manifest: {
+      schemaVersion: 2,
+      id: "unit.visitors",
+      version: "1.0.0",
+      engineCompatibility: ">=1.0.0 <2.0.0",
+      dependencies: [],
+      components: [],
+      archetypes: [],
+      traits: [],
+      actors: [],
+      spaces: [await resource(hall.id, "spaces/hall.json")],
+      rules: [],
+      capabilities: [],
+      policies: [
+        await resource("unit.visitors", "visitors.json", 1, encodeResource(value)),
+        await resource("unit.clock", "policies/clock.json"),
+      ],
+      cognitiveSeeds: [],
+      randomStreams: [
+        {
+          name: "weather",
+          algorithm: NAMED_RANDOM_ALGORITHM,
+          algorithmVersion: 1,
+          seed: "unit",
+          state: [-1, 5, -6, 0],
+          draws: 0,
+        },
+      ],
+      assets: [],
+      seedCommands: [],
+      migrations: [],
+      expectedSeedProjectionHash: "0".repeat(64),
+    },
+    resources,
+    dependencyArtifacts: [],
+  };
+}
+
+it("checks visitor routes, entry and descriptions against unambiguous pack identities", async () => {
+  expect((await validateWorldPack(await source(policy), ports)).ok).toBe(true);
+  const exit = { name: "out", to: hall.id };
+  for (const [change, field] of [
+    [{ spaces: [{ ...hall, exits: [exit, exit] }] }, "spaces[0].exits[1].name"],
+    [{ spaces: [{ ...hall, exits: [{ ...exit, to: "beacon.void" }] }] }, "spaces[0].exits[0].to"],
+    [{ spaces: [{ ...hall, denyEntry: "Closed for repairs." }] }, "entrySpaceId"],
+    [{ spaces: [hall, hall] }, "spaces[1].id"],
+    [{ spaces: [{ ...hall, description: " " }] }, "spaces[0].description"],
+    [
+      { entities: [{ id: "beacon.ghost", name: "Ghost", description: "A shadow." }] },
+      "entities[0].id",
+    ],
+  ] as const) {
+    expect(await validateWorldPack(await source({ ...policy, ...change }), ports)).toMatchObject({
+      ok: false,
+      error: { code: "INVALID_POLICY", path: `manifest.policies[0].${field}` },
+    });
+  }
+  for (const [collection, code, path] of [
+    ["spaces", "INVALID_POLICY", "manifest.policies[0].spaces[0].id"],
+    ["policies", "DUPLICATE_POLICY", "manifest.policies[2]"],
+  ] as const) {
+    const duplicate = await source(policy);
+    const entries = duplicate.manifest[collection];
+    const first = entries[0]!;
+    entries.push({ ...first, version: 2, path: "other.json" });
+    duplicate.resources["other.json"] = duplicate.resources[first.path]!;
+    expect(await validateWorldPack(duplicate, ports)).toMatchObject({
+      ok: false,
+      error: { code, path },
+    });
+  }
+});

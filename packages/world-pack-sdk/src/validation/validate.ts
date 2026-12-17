@@ -43,6 +43,7 @@ import {
   CLOCK_POLICY_TYPE,
   type ClockPolicy,
   CRISIS_REFERRAL_POLICY_TYPE,
+  type CueBinding,
   MATERIALITY_POLICY_TYPE,
   NAMED_RANDOM_ALGORITHM,
   PERCEPTION_POLICY_TYPE,
@@ -58,6 +59,7 @@ import {
   type WorldPackPorts,
 } from "../manifest/types.js";
 import { checkMigrationChains, parseMigration } from "../migrations.js";
+import { parseVisitorPolicy, VISITOR_POLICY_TYPE } from "../visitor-policy.js";
 import {
   catalogOf,
   checkPlaceHierarchy,
@@ -154,6 +156,19 @@ function artifactRef(value: unknown, path: string): WorldPackArtifactRef {
   };
 }
 
+function checkVisitorReferences(
+  descriptions: readonly { readonly id: string }[],
+  entries: readonly Located<ResourceEntry>[],
+  path: string,
+): void {
+  const versions = new Map<string, number>();
+  for (const { entry } of entries) versions.set(entry.id, (versions.get(entry.id) ?? 0) + 1);
+  descriptions.forEach(({ id }, i) => {
+    if (versions.get(id) !== 1)
+      fail("INVALID_POLICY", `${path}[${i}].id`, "expected exactly one matching manifest resource");
+  });
+}
+
 function parseRefs(manifest: Rec, field: string, paths: Set<string>): Located<ResourceEntry>[] {
   const result: Located<ResourceEntry>[] = [];
   const identities = new Set<string>();
@@ -184,6 +199,42 @@ function parseAssets(manifest: Rec): AssetEntry[] {
     ids.add(id);
     return { id };
   });
+}
+
+const cueKinds: readonly CueBinding["cue"][] = [
+  "footstep",
+  "splash",
+  "particle",
+  "sound",
+  "emote",
+  "hover_hint",
+  "animation_transition",
+];
+
+function parseCueBindings(manifest: Rec, assets: readonly AssetEntry[]): CueBinding[] {
+  if (!Object.hasOwn(manifest, "cueBindings")) return [];
+  const ids = new Set(assets.map((asset) => asset.id));
+  const seen = new Set<string>();
+  return array(manifest.cueBindings, "manifest.cueBindings")
+    .map((raw, index) => {
+      const loc = `manifest.cueBindings[${index}]`;
+      const entry = exact(raw, ["cue"], ["effect", "sound"], loc);
+      const cue = cueKinds.find((kind) => entry.cue === kind);
+      if (!cue) fail("UNKNOWN_CUE", `${loc}.cue`, "unknown scene cue kind");
+      if (seen.has(cue)) fail("DUPLICATE_IDENTITY", loc, "duplicate cue binding");
+      seen.add(cue);
+      const binding: { effect?: string; sound?: string } = {};
+      for (const field of ["effect", "sound"] as const) {
+        if (!Object.hasOwn(entry, field)) continue;
+        const path = `${loc}.${field}`;
+        const id = identity(entry[field], path);
+        if (!ids.has(id)) fail("UNKNOWN_ASSET", path, "asset is not declared");
+        binding[field] = id;
+      }
+      if (!binding.effect && !binding.sound) fail("MISSING_FIELD", loc, "expected effect or sound");
+      return { cue, ...binding };
+    })
+    .sort((left, right) => compareText(left.cue, right.cue));
 }
 
 function parseRandomStreams(manifest: Rec): RandomStreamEntry[] {
@@ -677,7 +728,7 @@ export async function validateWorldPackSource(
     resources.set(name, bytes);
   }
 
-  const manifest = exact(top.manifest, MANIFEST_FIELDS, [], "manifest");
+  const manifest = exact(top.manifest, MANIFEST_FIELDS, ["cueBindings"], "manifest");
   if (manifest.schemaVersion !== WORLD_PACK_SCHEMA_VERSION)
     fail("UNSUPPORTED_SCHEMA_VERSION", "manifest.schemaVersion", "only schema version 2");
   const id = identity(manifest.id, "manifest.id");
@@ -754,6 +805,7 @@ export async function validateWorldPackSource(
   const policies = parseRefs(manifest, "policies", claimed);
   const cognitive = parseRefs(manifest, "cognitiveSeeds", claimed);
   const assets = parseAssets(manifest);
+  const cueBindings = parseCueBindings(manifest, assets);
   const migrationRefs = parseRefs(manifest, "migrations", claimed);
   const randomStreams = parseRandomStreams(manifest);
   const expected = hash(manifest.expectedSeedProjectionHash, "manifest.expectedSeedProjectionHash");
@@ -800,6 +852,7 @@ export async function validateWorldPackSource(
   let disclosurePolicySeen = false;
   let externalObservationPolicySeen = false;
   let graphExtractionPolicySeen = false;
+  let visitorPolicySeen = false;
   let deathPolicySeen = false;
   let ecologyEnvelopePolicySeen = false;
   let structural: { catalog: StructuralRelationshipCatalog; loc: string } | undefined;
@@ -933,6 +986,14 @@ export async function validateWorldPackSource(
       parseEcologyEnvelopePolicy(decoded, policy.loc);
       return;
     }
+    if (isRecord(decoded) && decoded.type === VISITOR_POLICY_TYPE) {
+      if (visitorPolicySeen) fail("DUPLICATE_POLICY", policy.loc, "at most one visitor policy");
+      visitorPolicySeen = true;
+      const visitor = parseVisitorPolicy(decoded, policy.loc);
+      checkVisitorReferences(visitor.spaces, spaces, `${policy.loc}.spaces`);
+      checkVisitorReferences(visitor.entities, actors, `${policy.loc}.entities`);
+      return;
+    }
     if (isRecord(decoded) && decoded.type === "clockgrove.death-policy") {
       if (deathPolicySeen) fail("DUPLICATE_POLICY", policy.loc, "at most one death policy");
       deathPolicySeen = true;
@@ -985,7 +1046,7 @@ export async function validateWorldPackSource(
       fail(
         "UNSUPPORTED_POLICY",
         policy.loc,
-        `only ${CLOCK_POLICY_TYPE}, ${MATERIALITY_POLICY_TYPE}, ${BEHAVIOR_POLICY_TYPE}, ${ACTOR_COMMAND_POLICY_TYPE}, ${CRISIS_REFERRAL_POLICY_TYPE}, ${AI_DISCLOSURE_POLICY_TYPE}, ${PERCEPTION_POLICY_TYPE}, ${BELIEF_POLICY_TYPE}, ${RELATIONSHIP_POLICY_TYPE}, ${CONSOLIDATION_POLICY_TYPE}, ${DISCLOSURE_POLICY_TYPE}, ${SUCCESSOR_POLICY_TYPE}, ${STRUCTURAL_RELATIONSHIPS_TYPE}, ${EXTERNAL_OBSERVATION_POLICY_TYPE}, ${ECOLOGY_ENVELOPE_POLICY_TYPE} and clockgrove.death-policy policies are supported`,
+        `only ${CLOCK_POLICY_TYPE}, ${MATERIALITY_POLICY_TYPE}, ${BEHAVIOR_POLICY_TYPE}, ${ACTOR_COMMAND_POLICY_TYPE}, ${CRISIS_REFERRAL_POLICY_TYPE}, ${AI_DISCLOSURE_POLICY_TYPE}, ${PERCEPTION_POLICY_TYPE}, ${BELIEF_POLICY_TYPE}, ${RELATIONSHIP_POLICY_TYPE}, ${CONSOLIDATION_POLICY_TYPE}, ${DISCLOSURE_POLICY_TYPE}, ${SUCCESSOR_POLICY_TYPE}, ${STRUCTURAL_RELATIONSHIPS_TYPE}, ${EXTERNAL_OBSERVATION_POLICY_TYPE}, ${ECOLOGY_ENVELOPE_POLICY_TYPE}, ${VISITOR_POLICY_TYPE} and clockgrove.death-policy policies are supported`,
       );
     if (clocks.length > 0) fail("DUPLICATE_CLOCK_POLICY", policy.loc, "exactly one clock policy");
     clocks.push(parseClockPolicy(decoded, policy.loc));
@@ -1308,6 +1369,7 @@ export async function validateWorldPackSource(
     actors: entries(actors),
     policies: entries(policies),
     cognitiveSeeds: entries(cognitive),
+    ...(cueBindings.length ? { cueBindings } : {}),
     assets: assets.sort((left, right) => compareText(left.id, right.id)),
     randomStreams,
     expectedSeedProjectionHash: expected,

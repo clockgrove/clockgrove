@@ -146,7 +146,15 @@ it("serializes every droppable cue family with exact expiry and dedupe identity,
       dedupeKey: `dedupe-${kind}`,
     })),
   ]);
-  for (const cue of cues) {
+  const pose = { frameId: "hall", frameVersion: 1, coordinates: ["-4", "9"] };
+  const positioned = { ...cues[0], sourceEventId: "event-step", pose };
+  expect(() => decodeSceneTransientCue({ ...positioned, sourceEventId: "" })).toThrow(
+    ContractDecodeError,
+  );
+  expect(() =>
+    decodeSceneTransientCue({ ...positioned, pose: { ...pose, coordinates: [4] } }),
+  ).toThrow(ContractDecodeError);
+  for (const cue of [...cues, positioned]) {
     const message = {
       tenantId: "tenant-scene",
       worldId: "world-hall",
@@ -171,6 +179,39 @@ it("serializes every droppable cue family with exact expiry and dedupe identity,
   }
 });
 
+it("requires each path field when set_movements interrupts a walk", async () => {
+  const patch = JSON.parse(
+    await readFile(
+      new URL("./fixtures/realtime-projection/patch.golden.json", import.meta.url),
+      "utf8",
+    ),
+  );
+  const movement = {
+    objectId: "keeper",
+    status: "interrupted",
+    startedAt: "1",
+    endedAt: "2",
+    waypoints: [
+      ["0", "0"],
+      ["3", "4"],
+    ],
+    unitsPerSecond: "1000",
+    destination: ["3", "4"],
+  };
+  const decode = (record: object) =>
+    decodeObserverSceneMessage({
+      ...patch,
+      payload: { ...patch.payload, operations: [{ op: "set_movements", movements: [record] }] },
+    });
+  expect(decode(movement).payload).toMatchObject({
+    operations: [{ op: "set_movements", movements: [{ ...movement, startedAt: 1n, endedAt: 2n }] }],
+  });
+  for (const field of ["waypoints", "unitsPerSecond", "destination"] as const) {
+    const { [field]: _missing, ...incomplete } = movement;
+    expect(() => decode(incomplete), field).toThrow(ContractDecodeError);
+  }
+});
+
 it("refuses invalid timestamps, traceparents and snapshots whose collections disagree", async () => {
   const snapshot = JSON.parse(
     await readFile(
@@ -185,7 +226,16 @@ it("refuses invalid timestamps, traceparents and snapshots whose collections dis
   const sent = { ...envelope, lane: "transient", type: "cue", payload: cue };
   const projection = snapshot.payload;
   const [activity] = projection.activities;
-  const movement = { objectId: "keeper", status: "completed", startedAt: "1", endedAt: "2" };
+  const timing = { objectId: "keeper", status: "active", startedAt: "1" };
+  const movement = {
+    ...timing,
+    waypoints: [
+      ["0", "0"],
+      ["1", "0"],
+    ],
+    unitsPerSecond: "1000",
+    destination: ["1", "0"],
+  };
   const [interaction] = projection.interactions;
   // Expiry is compared at the timestamps' full precision, not Date.parse milliseconds.
   const brief = { ...cue, expiresAt: "2026-10-30T22:00:00.0002Z" };
@@ -215,8 +265,9 @@ it("refuses invalid timestamps, traceparents and snapshots whose collections dis
       },
       "projection.activities[0]: entity is not projected",
     ],
+    [{ ...snapshot, payload: { ...projection, movements: [timing] } }, "projection.movements[0]."],
     [
-      { ...snapshot, payload: { ...projection, movements: [{ ...movement, status: "active" }] } },
+      { ...snapshot, payload: { ...projection, movements: [{ ...movement, endedAt: "2" }] } },
       "projection.movements[0].endedAt: expected exactly when not active",
     ],
     [
@@ -224,7 +275,7 @@ it("refuses invalid timestamps, traceparents and snapshots whose collections dis
         ...snapshot,
         payload: {
           ...projection,
-          movements: [{ objectId: "keeper", status: "interrupted", startedAt: "1" }],
+          movements: [{ ...movement, status: "interrupted" }],
         },
       },
       "projection.movements[0].endedAt: expected exactly when not active",

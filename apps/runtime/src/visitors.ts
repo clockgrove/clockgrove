@@ -1,0 +1,24 @@
+import { AuthorizationRefusedError, type InstalledVisitorPolicy } from "@clockgrove/application";
+import type { InstalledWorldResources } from "@clockgrove/persistence";
+import {
+  decodeResource,
+  parseVisitorPolicy,
+  VISITOR_POLICY_TYPE,
+} from "@clockgrove/world-pack-sdk";
+
+export const VISITOR_DENIED = "You do not have permission to visit this world.";
+
+export function installedVisitors(installed: InstalledWorldResources): InstalledVisitorPolicy {
+  for (const resource of installed.resources) {
+    if (resource.kind !== "policies") continue;
+    const policy = decodeResource(resource.content, resource.path);
+    if (
+      typeof policy === "object" &&
+      policy !== null &&
+      "type" in policy &&
+      policy.type === VISITOR_POLICY_TYPE
+    )
+      return { contentHash: installed.contentHash, policy: parseVisitorPolicy(policy) };
+  }
+  throw new AuthorizationRefusedError(VISITOR_DENIED);
+}

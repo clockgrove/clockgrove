@@ -185,6 +185,10 @@ export interface SceneMovement {
   readonly objectId: ObjectId;
   readonly status: "active" | "completed" | "interrupted";
   readonly startedAt: bigint;
+  /** Coordinates use the mover's frame. */
+  readonly waypoints: readonly (readonly string[])[];
+  readonly unitsPerSecond: string;
+  readonly destination: readonly string[];
   /** Present exactly when the movement is not active. */
   readonly endedAt?: bigint;
 }
@@ -193,11 +197,26 @@ function decodeSceneMovementValue(value: unknown, path = "movement"): SceneMovem
   const status = literal(v.status, ["active", "completed", "interrupted"], `${path}.status`);
   if ((status === "active") !== (v.endedAt === undefined))
     throw new ContractDecodeError(`${path}.endedAt`, "expected exactly when not active");
-  return {
+  const movement = {
     objectId: decodeOpaqueId(v.objectId, "ObjectId", `${path}.objectId`),
     status,
     startedAt: unsignedDecimal(v.startedAt, `${path}.startedAt`),
     ...(v.endedAt === undefined ? {} : { endedAt: unsignedDecimal(v.endedAt, `${path}.endedAt`) }),
+  };
+  const destination = array(v.destination, `${path}.destination`, string);
+  const waypoints = array(v.waypoints, `${path}.waypoints`, (point, pointPath) => {
+    const coordinates = array(point, pointPath, string);
+    if (coordinates.length !== destination.length)
+      throw new ContractDecodeError(pointPath, "inconsistent waypoint dimensions");
+    return coordinates;
+  });
+  if (destination.some((coordinate, axis) => coordinate !== waypoints.at(-1)?.[axis]))
+    throw new ContractDecodeError(`${path}.destination`, "expected the final waypoint");
+  return {
+    ...movement,
+    waypoints,
+    unitsPerSecond: string(v.unitsPerSecond, `${path}.unitsPerSecond`),
+    destination,
   };
 }
 /**
@@ -557,6 +576,8 @@ export type SceneCueKind =
 export interface SceneTransientCue {
   readonly kind: SceneCueKind;
   readonly objectId: ObjectId;
+  readonly pose?: LivingPose;
+  readonly sourceEventId?: EventId;
   readonly reference: string;
   readonly expiresAt: string;
   readonly dedupeKey: string;
@@ -570,6 +591,10 @@ function decodeSceneTransientCueValue(value: unknown, path = "cue"): SceneTransi
       `${path}.kind`,
     ),
     objectId: decodeOpaqueId(v.objectId, "ObjectId", `${path}.objectId`),
+    ...(v.pose === undefined ? {} : { pose: decodeLivingPose(v.pose, `${path}.pose`) }),
+    ...(v.sourceEventId === undefined
+      ? {}
+      : { sourceEventId: decodeOpaqueId(v.sourceEventId, "EventId", `${path}.sourceEventId`) }),
     reference: string(v.reference, `${path}.reference`),
     expiresAt: utcTimestamp(v.expiresAt, `${path}.expiresAt`),
     dedupeKey: string(v.dedupeKey, `${path}.dedupeKey`),

@@ -18,10 +18,11 @@ const ACTOR_LINES = (master: string) => [
   "  beacon.lamp [inspectable] at 300,100: still; can inspect, history",
   "  beacon.larder [reactive] at 100,100: still; can inspect, history, influence",
   `  beacon.master [cognitive] at ${master}; can inspect, history, why; may not talk (conversation_not_permitted)`,
+  "  beacon.pilot [cognitive] at 20,20: still; can inspect, history; may not talk (conversation_not_permitted)",
 ];
 const SPACES = [
   "Spaces:",
-  "  * beacon.hall (here): beacon.cistern, beacon.lamp, beacon.larder, beacon.master",
+  "  * beacon.hall (here): beacon.cistern, beacon.lamp, beacon.larder, beacon.master, beacon.pilot",
   "  - hall in beacon.hall",
 ];
 
@@ -111,6 +112,7 @@ it("prints the fixture world's recorded scene and round-trips one say command", 
     ...SPACES,
     "Happening:",
     "  beacon.master stopped walking at 00:02:40",
+    "  beacon.master is doing seek-water at its target",
     ...ACTOR_LINES("200,100: arrived"),
     "",
   ]);

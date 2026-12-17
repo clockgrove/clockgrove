@@ -35,7 +35,12 @@ export function installedChangesetCatalog(
   const assets = retained?.assets ?? historicalAssetIds.map((id) => ({ id }));
   const verifiedAssets =
     sha256Hex(
-      canonicalBytes({ kind: "clockgrove.world-pack.asset-manifest", version: 1, assets }),
+      canonicalBytes({
+        kind: "clockgrove.world-pack.asset-manifest",
+        version: 1,
+        assets,
+        ...(retained?.cueBindings?.length ? { cueBindings: retained.cueBindings } : {}),
+      }),
     ) === installed.assetManifestHash;
   if (retained && !verifiedAssets)
     throw new Error("installed authoring asset manifest hash mismatch");

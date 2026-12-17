@@ -21,6 +21,7 @@ import {
   InspectorRateLimitedError,
   isRuleControlCommand,
   isTrustedId,
+  isVisitorCommand,
   type Journal,
   JournalRevisionConflictError,
   JournalRouteNotFoundError,
@@ -299,6 +300,7 @@ import {
 } from "./types.js";
 import { UsageSigningUnavailableError } from "./usage-webhooks.js";
 import type { ClientViewInput } from "./view-trace.js";
+import { VISITOR_DENIED } from "./visitors.js";
 import {
   decodeWorldCommandInput,
   isBranchPhysicalCommand,
@@ -393,6 +395,10 @@ export interface RuntimeOwnerBindings {
    */
   readonly journal?: Journal;
   readonly worldCommands?: {
+    look?(
+      scope: RuntimeScope,
+      context: TrustedContext,
+    ): ReturnType<import("./world-commands.js").PostgreSqlCommandOwner["look"]>;
     prepare(
       input: WorldCommandInput,
       principalId: import("@clockgrove/contracts").PrincipalId,
@@ -945,6 +951,8 @@ export class RuntimeWorker {
       return this.answer("scene_observation_answered", (note) =>
         this.worldReadiness(request, note),
       );
+    if (request.method === "POST" && url.pathname === "/v1/runtime/visitors/look")
+      return this.answer("scene_observation_answered", (note) => this.visitorLook(request, note));
     if (request.method === "POST" && url.pathname === "/v1/runtime/commands")
       return this.answer("world_command_answered", (note) => this.worldCommand(request, note));
     if (request.method === "POST" && url.pathname === "/v1/runtime/influence")
@@ -1418,21 +1426,44 @@ export class RuntimeWorker {
     );
   }
 
+  private async visitorLook(request: Request, note: RequestNote): Promise<Response> {
+    try {
+      const identified = await this.authenticator.identify(request.clone());
+      const { version: _version, ...scope } = decodeObservationRequest(await request.json());
+      const metadata = readMetadata(identified.correlationHeader);
+      note.ids = { ...scope, ...metadata };
+      const context = await this.authenticator.authorize(
+        identified,
+        metadata,
+        "runtime:world-command",
+        "read",
+      );
+      note.authorization = "authorized";
+      const look = this.bindings.worldCommands?.look;
+      if (!look) throw new WorldOwnerUnavailableError();
+      const result = await look(scope, context);
+      note.outcome = result.ok ? "read" : "refused";
+      return jsonResponse(result, result.ok ? 200 : 409);
+    } catch (error) {
+      return this.worldCommandFailure(note, error, true, true);
+    }
+  }
+
   private worldCommand(
     request: Request,
     note: RequestNote,
     mcpClientId?: string,
   ): Promise<Response> {
+    let visitor = false;
     return this.submitWorldCommand(
       request,
       note,
-      async () => ({
-        input: {
-          ...decodeWorldCommandInput(await request.json()),
-          ...(mcpClientId === undefined ? {} : { mcpClientId }),
-        },
-      }),
-      (result, replayed) => worldResult(note, result, replayed),
+      async () => {
+        const input = decodeWorldCommandInput(await request.json());
+        visitor = isVisitorCommand(input.command.type);
+        return { input: { ...input, ...(mcpClientId === undefined ? {} : { mcpClientId }) } };
+      },
+      (result, replayed) => worldResult(note, result, replayed, visitor),
       { physicalCommand: mcpClientId === undefined },
     );
   }
@@ -1712,17 +1743,31 @@ export class RuntimeWorker {
       }
       return answer(await bindings.submit(input, context), undefined, context.personaId);
     } catch (error) {
-      return this.worldCommandFailure(note, error, input === undefined);
+      return this.worldCommandFailure(
+        note,
+        error,
+        input === undefined,
+        input !== undefined && isVisitorCommand(input.command.type),
+      );
     }
   }
 
-  private worldCommandFailure(note: RequestNote, error: unknown, decodingInput: boolean): Response {
+  private worldCommandFailure(
+    note: RequestNote,
+    error: unknown,
+    decodingInput: boolean,
+    visitor = false,
+  ): Response {
     if (error instanceof AuthenticationRefusedError) {
       note.authorization = "unauthenticated";
       return authenticationRefusal(note, error);
     }
     if (error instanceof AuthorizationRefusedError) {
       note.authorization = "denied";
+      if (visitor) {
+        note.code = "authorization_refused";
+        return jsonResponse({ error: note.code, reason: VISITOR_DENIED }, 403);
+      }
       return refusal(note, "authorization_refused", 403);
     }
     if (
@@ -3474,10 +3519,15 @@ function worldResult(
   note: RequestNote,
   result: WorldCommandResult,
   replayed?: "replayed",
+  visitor = false,
 ): Response {
   note.outcome = replayed ?? result.outcome;
   if (result.value.status === "committed") note.revision = result.value.revision;
-  return jsonResponse(encodeCanonicalNode(result), worldResultStatus(result));
+  const receipt =
+    visitor && result.value.status === "denied"
+      ? { ...result, value: { ...result.value, reason: VISITOR_DENIED } }
+      : result;
+  return jsonResponse(encodeCanonicalNode(receipt), worldResultStatus(result));
 }
 
 function worldResultStatus(result: WorldCommandResult): number {

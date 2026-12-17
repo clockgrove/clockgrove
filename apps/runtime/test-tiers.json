@@ -699,6 +699,12 @@
     "claim": "Native execution settles before the fixture closes, so no recovery work outlives its database",
     "reason": "Nightly (questions 3 and 4): a recovery claim whose time is the method (stopping and restarting a stack, an outage); it protects a stack claim the testing runbook keeps on the full stack."
   },
+  "test/navigation.journey.postgres.test.ts": {
+    "tier": 1,
+    "seconds": 11.5,
+    "claim": "A scene client follows a manual anchor walk, replan, interruption and detour while the owner refuses a blocked destination",
+    "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
+  },
   "test/preview-next-material.journey.postgres.test.ts": {
     "tier": 0,
     "seconds": 16.3,
@@ -944,6 +950,12 @@
     "seconds": 8.7,
     "claim": "A hibernatable scene socket is admitted only with current authenticated observe authority"
   },
+  "test/scene-cues.journey.postgres.test.ts": {
+    "tier": 1,
+    "seconds": 4,
+    "claim": "Committed movement, declared effects and weather produce positioned transient cues once on a native scene socket",
+    "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
+  },
   "test/scene-delivery.postgres.test.ts": {
     "tier": 2,
     "seconds": 47.5,
@@ -1022,6 +1034,16 @@
     "seconds": 2.2,
     "claim": "Every ended model step becomes one usage event a developer can query by player and window",
     "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
+  },
+  "test/visitor-journal.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 2,
+    "claim": "Journal authorized lighthouse visitor transitions and reconstruct an anchor by persona and partition sequence"
+  },
+  "test/visitors.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 5,
+    "claim": "A member joins, looks and moves through the native owner and reconnects at the same lighthouse room"
   },
   "test/viewed-space.journey.postgres.test.ts": {
     "tier": 1,

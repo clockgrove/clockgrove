@@ -1,48 +1,26 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
-import { mkdir, readFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import path from "node:path";
-import { promisify } from "node:util";
 import { launchBrowser } from "./browser.mjs";
-import { fixture } from "./fixture.mjs";
+import { buildViews } from "./build-views.mjs";
 
 const output = process.argv[2];
-const buildFixture = async (directory, sideOn = false) => {
-  const files = await fixture(directory, sideOn);
-  const web = path.join(directory, "web");
-  await promisify(execFile)(
-    process.execPath,
-    [
-      path.join(import.meta.dirname, "build.mjs"),
-      "--test",
-      "--pack",
-      files.pack,
-      "--artifact",
-      files.artifact,
-      "--out",
-      web,
-    ],
-    { timeout: 30_000 },
-  );
-  return web;
-};
-const sideOn = path.join(output, "side-on");
-await mkdir(sideOn);
-// A runner's first Chromium start reads the browser from a cold disk for seconds; both fixture builds
-// overlap it instead of running before and after it.
 const browserStart = launchBrowser(output);
-const builds = Promise.all([buildFixture(output), buildFixture(sideOn, true)]);
-const [[overheadWeb, sideOnWeb]] = await Promise.all([builds, browserStart]).catch(
-  async (error) => {
-    await browserStart.then((started) => started.close()).catch(() => {});
-    throw error;
-  },
-);
-let dist = overheadWeb;
+const [[overheadWeb, sideOnWeb], browser] = await Promise.all([
+  buildViews(output),
+  browserStart,
+]).catch(async (error) => {
+  await browserStart.then((started) => started.close()).catch(() => {});
+  throw error;
+});
 const server = createServer(async (request, response) => {
   try {
-    const name = new URL(request.url, "http://localhost").pathname;
+    const { pathname } = new URL(request.url, "http://localhost");
+    const match = /^\/(overhead|side-on)(\/.*)$/u.exec(pathname);
+    if (!match) return void response.writeHead(404).end();
+    const [, view, name] = match;
+    const dist = view === "overhead" ? overheadWeb : sideOnWeb;
     const file = path.resolve(dist, `.${name === "/" ? "/index.html" : name}`);
     if (!file.startsWith(`${dist}/`)) return void response.writeHead(403).end();
     response.setHeader(
@@ -58,10 +36,13 @@ const server = createServer(async (request, response) => {
     response.writeHead(404).end();
   }
 });
-await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-const browser = await browserStart;
 try {
-  for (const outcome of ["win", "lose"]) {
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  async function playOverhead(outcome) {
     const context = await browser.newContext();
     // Every page waits at most 15 s, so a stuck step fails inside the test's 30 s and names its locator.
     context.setDefaultTimeout(15_000);
@@ -69,7 +50,7 @@ try {
       const page = await context.newPage();
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
-      await page.goto(`http://127.0.0.1:${server.address().port}/`);
+      await page.goto(`${origin}/overhead/`);
       const ready = () => page.waitForFunction(() => Boolean(window.gameTarget));
       await ready();
       await page.getByRole("button", { name: "Meet resident", exact: true }).click();
@@ -171,12 +152,18 @@ try {
       await context.close();
     }
   }
-  dist = sideOnWeb;
+  await Promise.all([playOverhead("win"), playOverhead("lose"), playSideOn(origin)]);
+} finally {
+  server.closeAllConnections();
+  await Promise.all([browser.close(), new Promise((resolve) => server.close(resolve))]);
+}
+
+async function playSideOn(origin) {
   const context = await browser.newContext();
   context.setDefaultTimeout(15_000);
   try {
     const page = await context.newPage();
-    await page.goto(`http://127.0.0.1:${server.address().port}/`);
+    await page.goto(`${origin}/side-on/`);
     await page.waitForFunction(() => Boolean(window.gameTarget));
     const activate = async (name, key) => {
       const button = page.getByRole("button", { name, exact: true });
@@ -238,8 +225,4 @@ try {
   } finally {
     await context.close();
   }
-} finally {
-  await browser.close();
-  server.closeAllConnections();
-  await new Promise((resolve) => server.close(resolve));
 }

@@ -1,6 +1,6 @@
 # Runtime world commands
 
-`POST /v1/runtime/commands` submits one bounded world command through the authenticated Worker, the
+`POST /v1/runtime/commands` submits commands including [visitor actions](visitor-anchors.md) through the Worker,
 WorldDO coordinator and the addressed space's partition SpaceDO. PostgreSQL owns commit authority.
 Native memory and SQLite hold only recoverable projection state.
 

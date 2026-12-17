@@ -1159,6 +1159,7 @@ function frame(input: unknown, path: string): SpatialFrame {
 
 function entity(input: unknown, path: string): WorldEntity {
   const raw = object(input, ["objectId", "spaceId", "archetypeId", "pose"], path, [
+    "blockingRadius",
     "needs",
     "shelter",
     "weatherProtection",
@@ -1190,6 +1191,9 @@ function entity(input: unknown, path: string): WorldEntity {
       frameVersion: integer(pose.frameVersion, `${path}.pose.frameVersion`),
       coordinates: coordinates(pose.coordinates, `${path}.pose.coordinates`),
     } satisfies SemanticPose,
+    ...(raw.blockingRadius === undefined
+      ? {}
+      : { blockingRadius: fixedPoint(decimal(raw.blockingRadius, `${path}.blockingRadius`)) }),
     ...(conversation === undefined
       ? {}
       : {

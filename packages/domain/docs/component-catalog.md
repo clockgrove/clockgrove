@@ -20,6 +20,7 @@ Each descriptor has `type`, `version`, `schema`, `canonicalCodec`, `validateStat
 | `clockgrove.shelter` | 1 | `rainProtection: number` (basis points), optional `coverRadius: bigint` (fixed point, nonnegative). Declares the object a shelter. Without `coverRadius` it covers only its own coordinates; with it, every position in its space and frame within that Euclidean distance (inclusive) |
 | `clockgrove.personality` | 1 | `traits: readonly string[]`, `preferences: readonly ObjectId[]`, `aversions: readonly ObjectId[]`, `communicationStyle: string` ([Personality](#personality-component-rw-0803)) |
 | `clockgrove.physics` | 1 | `movable: boolean`, `mass: number` (grams), `material: string`, `shape: "box" \| "sphere" \| "capsule"`, `breakable: boolean` |
+| `clockgrove.obstacle` | 1 | `blockingRadius: FixedPoint` (nonnegative bigint). Blocks [walking](spatial.md) through the boundary and interior. |
 
 Only `clockgrove.shelter` declares shelter. Clients own [presentation](../../../docs/protocols/world-presentation.md).
 

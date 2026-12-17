@@ -1,4 +1,9 @@
 {
+  "test/visitors.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "A visitor follows the seeded lighthouse route, sees local occupants, respects entry restrictions and resumes from replay"
+  },
   "test/cli/brief.journey.test.ts": {
     "tier": 0,
     "seconds": 1,

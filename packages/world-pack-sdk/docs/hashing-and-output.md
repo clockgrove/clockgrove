@@ -7,7 +7,7 @@ Each hash is `sha256(canonicalBytes(document))` over a `{ kind, version: 1, ... 
 | Hash | Inputs |
 | --- | --- |
 | `resourceManifestHash` | archetype, trait, actor, policy, cognitive-seed, space and rule entries: field, id, version, path, sha256; each list sorted by id and version |
-| `assetManifestHash` | `{ kind: "clockgrove.world-pack.asset-manifest", version: 1, assets }`, the declared asset ids, sorted |
+| `assetManifestHash` | `{ kind: "clockgrove.world-pack.asset-manifest", version: 1, assets }`, the declared asset ids sorted by id, plus `cueBindings` sorted by cue when nonempty |
 | `migrationSetHash` | migration entries sorted by `fromPackVersion`: id, version, path, sha256, `fromPackVersion`, `toPackVersion` and the ordered steps (key, type, version, payload) |
 | `contentHash` | schema version, id, version, engine range, build tool version, resolved dependencies, components, the three hashes above, random streams, `expectedSeedProjectionHash`, clock policy, capabilities (sorted), seed commands (in execution order) and the behaviour policy |
 
