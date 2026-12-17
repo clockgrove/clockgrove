@@ -280,9 +280,23 @@ and payload), except `resource.consumed`. `movement.scope@5` refuses:
 The reference fixture's scenarios (`worlds/fixture/reference/scenarios/`) exercise these rules:
 `boundary-walk`, `walk-crossings`, `walk-out-of-den`, `fence-gap-portal` and `street-dwell`.
 
+### Settled objects
+
+A participant with `runtime:world-move-object` submits `object.move_within_space` with
+the expected partition revision and `{ schemaVersion: 1, objectId, pose }`. The pose names
+the current frame ID and version and supplies two or three canonical decimal strings
+for safe-integer fixed-point coordinates. In a frame with regions the point must lie
+inside at least one, including its boundary. Only active, movable physical objects
+outside containers, without occupants or an active route, can settle.
+
+The first command at that revision records one `object.settled` with the object ID,
+pose and participant attribution. Replay validates the same placement and replaces the
+pose in the original space, clearing the previous route and location. Settlement cancels
+pending route dwells and adds no schedules. Simulation between settlements stays local.
+
 Not supported: rule triggers on portals or dwells; crossing between partitions or spaces (each
 partition is one authority and `partitionId` is a scope field only); the mobility verbs (`pickup`,
-`drop`, `give`, `place`, `remove`, `move_within_space`, `cross_space`); dynamic collisions;
+`drop`, `give`, `place`, `remove`, `cross_space`); dynamic collisions;
 dynamic edge costs; index persistence; and cross-frame region transforms.
 
 ## Visitor anchors

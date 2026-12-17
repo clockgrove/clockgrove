@@ -120,6 +120,7 @@ import {
   validateSpatialCollections,
 } from "./spatial/reduce.js";
 import { parseSpatialRegion, type SpatialRegion } from "./spatial/region.js";
+import { reduceSettlement, type SettlementEventData } from "./spatial/settlement.js";
 import {
   type FixedPoint,
   type SemanticPose,
@@ -423,6 +424,7 @@ export type WorldEvent = WorldEventScope &
           | BoundaryExchangeEventData
           | PurchaseEventData
           | ProcessCommandEventData
+          | SettlementEventData
           | SurfaceEventData
           | ContainmentEventData
           | MovementEventData
@@ -1279,6 +1281,8 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
                   }),
             }),
       });
+    case "object.settled":
+      return createWorldState({ ...advanced, entities: reduceSettlement(state, event) });
     case "object.retired": {
       const entity = requireEntity(state, event.payload.objectId);
       if (

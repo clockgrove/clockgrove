@@ -16,6 +16,23 @@ const objectId = z
   .refine((value) => value.trim() === value);
 const positive = materialQuantitySchema.refine((value) => value > 0);
 const version = z.literal(1);
+const coordinate = z
+  .string()
+  .max(17)
+  .regex(/^(?:0|-?[1-9][0-9]*)$/u)
+  .refine((value) => Number.isSafeInteger(Number(value)));
+export const settlementSchema = z.strictObject({
+  objectId,
+  pose: z
+    .strictObject({
+      frameId: objectId,
+      frameVersion: z.number().int().positive(),
+      coordinates: z
+        .union([z.tuple([coordinate, coordinate]), z.tuple([coordinate, coordinate, coordinate])])
+        .readonly(),
+    })
+    .readonly(),
+});
 const transfer = z.strictObject({
   schemaVersion: version,
   fromObjectId: objectId,
@@ -78,6 +95,7 @@ export const CONTAINMENT_PAYLOAD_SCHEMAS = Object.freeze({
       reason: objectId,
     })
     .readonly(),
+  "object.move_within_space": settlementSchema.extend({ schemaVersion: version }).readonly(),
   "object.create": z
     .strictObject({ schemaVersion: version, object: fixtureObjectSchema })
     .readonly(),

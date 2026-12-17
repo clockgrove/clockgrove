@@ -68,6 +68,7 @@ const WORLD_EVENT_VOCABULARY: Readonly<
   "surface.interacted": declare(1, ["payload", "actorId"], null, null),
   "surface.band-crossed": declare(1, null, null, null),
   "surface.carried-drained": declare(1, null, ["payload", "actorId"], null),
+  "object.settled": declare(1, BY_ATTRIBUTION, ["payload", "objectId"], null),
   "surface.repaired": declare(1, BY_ATTRIBUTION, null, null),
   "needs.changed": declare(1, null, ["payload", "objectId"], { quantities: [] }),
   /** Version 2: emitted only for a material decision; version 1 was emitted for every one. */
@@ -187,6 +188,7 @@ const WORLD_EVENT_FEED: Readonly<Record<WorldEvent["type"], WorldFeedCategory | 
   "time.advanced": null,
   "weather.changed": "weather",
   "object.created": "object",
+  "object.settled": null,
   "object.retired": null,
   "containment.put": null,
   "containment.removed": null,

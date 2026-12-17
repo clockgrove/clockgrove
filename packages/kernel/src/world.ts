@@ -14,6 +14,7 @@ import {
   type ObjectId,
   type ScheduleId,
   type SimTimeMs,
+  type SpaceId,
 } from "@clockgrove/contracts";
 import {
   type AuthoredAssetBinding,
@@ -91,6 +92,7 @@ import {
   parsePortalPayload,
   pendingPortalSteps,
   planConfrontation,
+  planSettlement,
   planSurfaceCrossing,
   planSurfaceInteraction,
   planSurfaceNotices,
@@ -294,6 +296,8 @@ export interface WorldKernelInput
     WorldBehaviorPolicy,
     WorldBehaviorPack
   > {
+  /** The participant’s authorized space, supplied by the command owner for settlement. */
+  readonly authorizedSpaceId?: SpaceId;
   /** Set by the authoring application only for a locked child timeline. */
   readonly branchAuthoringAuthorized?: true;
   /** Set only after the ordinary journal validates a fresh live weather promotion. */
@@ -6371,6 +6375,9 @@ function runContainmentCommand(
     }
   };
   switch (type) {
+    case "object.move_within_space":
+      emit({ type: "object.settled", payload: withoutVersion(payload) });
+      break;
     case "object.create": {
       const value = (payload as ContainmentPayload<"object.create">).object;
       const { spatial, ...rest } = value;
@@ -6490,12 +6497,12 @@ function runContainmentCommand(
     }
   }
   const final = context.workingState();
-  // A retired object leaves no keyed dwell behind.
+  // Retirement and settlement both end the previous route’s dwell lineage.
   let schedules = createScheduleQueue(input.schedules);
   const mutations =
-    type === "object.retire"
+    type === "object.retire" || type === "object.move_within_space"
       ? dwellChanges(schedules, final, {
-          type: "object.retired",
+          type: type === "object.retire" ? "object.retired" : "object.settled",
           simulationTime: state.simulationTime,
           payload: payload,
         })
@@ -7297,6 +7304,7 @@ function registerContainmentChecks(
     "boundary.exchange": ["boundary.departed", "resource.boundary-exchanged", "boundary.returned"],
     "surface.interact": ["surface.interacted"],
     "surface.repair": ["surface.repaired"],
+    "object.move_within_space": ["object.settled"],
     "purchase.grant": ["resource.purchase-granted"],
     "purchase.refund": ["resource.purchase-refunded"],
     "object.create": [
@@ -7369,6 +7377,20 @@ function registerContainmentChecks(
         return refused?.check === `${name}@1` ? refused.path : undefined;
       }),
     ),
+    registerPre("physics.settlement", ({ state, payload, input, command }) => {
+      if (command.type !== "object.move_within_space") return undefined;
+      const move = payload as ContainmentPayload<"object.move_within_space">;
+      if (
+        !input.authorizedSpaceId ||
+        !state.entities.some(
+          (entity) =>
+            entity.objectId === move.objectId && entity.spaceId === input.authorizedSpaceId,
+        )
+      )
+        return "payload.objectId";
+      const plan = planSettlement(state, move, input.attribution);
+      return plan.ok ? undefined : plan.path;
+    }),
     registerPre("boundary.exchange", ({ state, payload, input, command }) =>
       command.type === "boundary.exchange"
         ? boundaryExchangeRefusal(
