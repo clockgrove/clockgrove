@@ -15,16 +15,16 @@ Send a Bearer session credential and a strict JSON envelope:
 | `routingEpoch`, `authorityEpoch` | Nonnegative decimal strings |
 | `command` | `encodeCanonicalNode(CommandEnvelope)` |
 
-The command targets the outer world scope. Unknown fields are refused. Caller attribution and
-context are data, never authority. Public commands cannot use the reserved `trusted:` command-ID
-namespace. Authorized proposals submit `social.tell`, `social.teach`, `social.demonstrate`, `social.lead`, `social.invite`, `social.follow`, `social.wait`, `social.refuse`, `social.promise`, `social.promise-keep`, and `social.promise-break`, as the conversation's actor. Raw command envelopes refuse that command type so a caller cannot speak in an actor's
-name. [Tell command and evidence](../../packages/kernel/docs/tell.md)
+Target the outer world scope. Unknown fields and `trusted:` command IDs are refused.
+Caller attribution and context confer no authority. Only authorized proposals can speak
+as the conversation's actor via `social.tell`, `social.teach`, `social.demonstrate`, `social.lead`, `social.invite`, `social.follow`, `social.wait`, `social.refuse`, `social.promise`, `social.promise-keep`, and `social.promise-break`. Raw envelopes are refused.
+[Tell command and evidence](../../packages/kernel/docs/tell.md)
 
 ## Route names and epochs
 
-For an undecided command, `routingEpoch` and `authorityEpoch` must both equal the partition's durable
-`routing_epoch`; that one epoch fences routes and writers. Stale runtime incarnations are fenced by
-owner generation ([autonomous alarm bounds](#autonomous-alarm-bounds)).
+Undecided commands require `routingEpoch` and `authorityEpoch` to match the partition's durable
+`routing_epoch`, fencing routes and writers. Owner generation fences stale incarnations
+([autonomous alarm bounds](#autonomous-alarm-bounds)).
 
 Durable Objects are named by `stableRuntimeRouteName`: `v1-<kind>-<SHA-256 hex>` over
 `ROUTE_VERSION` (`clockgrove-route-v1`), the kind and the length-framed IDs. Clients never see or
@@ -149,13 +149,10 @@ All need committed participation in the world. No grant implies another. This ro
 purchase types and the `purchase:` and `purchase-refund:` command IDs. Workspace administration,
 workspace grants and `runtime:no-op` never grant physical mutation.
 
-A participant with `runtime:world-move-object` can settle a movable object in the addressed
-space. The version-1 payload is `{ schemaVersion: 1, objectId, pose }`. Supply the current
-`frameId`, `frameVersion` and an array of fixed-point integer strings in `pose.coordinates`.
-The owner records the authenticated persona (or principal without a persona) as the mover.
-Why cites the committed `object.settled` event. A participant missing the grant receives
-`runtime-grant-missing`. An immovable target or an out-of-bounds pose fails
-`physics.settlement@1` at `payload.objectId` or `payload.pose`, respectively.
+[Object settlement](../../packages/kernel/docs/spatial-movement.md#settled-objects) requires
+`runtime:world-move-object` (`runtime-grant-missing` otherwise). Why cites the `object.settled`
+event recording the authenticated persona or, absent one, principal.
+`physics.settlement@1` flags immovable targets at `payload.objectId` and out-of-bounds poses at `payload.pose`.
 
 Principals outside the named tenant get no world data or readiness. A tenant member gets
 `409 {"error":"world_not_ready"}` before the world is ready.
@@ -237,20 +234,19 @@ accepted runs even after native retries are exhausted
 
 ## Continuation and recovery
 
-A committed `value.complete: false` is a bounded continuation result; the chain may need more
-chunks. Trusted owner work resumes it with application-minted chunk IDs. Clients cannot supply chunk
-IDs or continuation state.
+Committed `value.complete: false` can require further chunks. Only trusted owners resume with
+application-minted chunk IDs. Clients cannot supply IDs or continuation state.
 
-Native restart and local-storage loss rehydrate partition state, schedules and random state from the
-journal. Hash verification fails closed; corruption is a server integrity failure.
+After restart or local-storage loss, the journal restores partition state, schedules and random
+state. Hash mismatches halt recovery with a server integrity failure.
 
 ## Local qualification
 
 `apps/runtime/test/world-owner/native-harness.ts` runs the production Worker, native Durable Object
-adapters, installed packs, session authentication and a disposable PostgreSQL. The parent owns the
-database, bundle, loopback bridge and child process. The child uses `withNativeWorldOwner` to submit
-authenticated requests, call the trusted continuation route, inspect hydrated state and replace the
-runtime with kept or discarded local storage.
+adapters, installed packs, session authentication and a disposable PostgreSQL. The parent manages
+PostgreSQL, bundle, loopback bridge and child. Via `withNativeWorldOwner`, the child submits
+authenticated requests, invokes trusted continuation, inspects hydrated state and replaces
+the runtime with or without local storage.
 
 Autonomous parity runs every scenario and variant in `SCENARIOS` under headless `advanceClock`,
 frequent alarms, bounded catch-up after sleep, `workflow-catch-up`, redelivery, restarts and runtime
