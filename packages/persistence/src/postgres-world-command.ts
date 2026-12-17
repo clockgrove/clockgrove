@@ -436,6 +436,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               personaId,
             },
             request.authorityDecision.inputs.roles,
+            request.command.payload,
           );
         }
         const schedules = await readPendingSchedules(this.client, key);

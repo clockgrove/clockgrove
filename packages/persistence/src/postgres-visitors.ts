@@ -45,7 +45,6 @@ async function authorize(client: PostgreSqlClient, scope: VisitorScope, roles?: 
   return values;
 }
 
-/** Called before the owner switch, while begin_command holds the route lock. */
 async function possessionsAt(client: PostgreSqlClient, scope: VisitorScope, through?: bigint) {
   const { rows } = await client.query(
     `SELECT DISTINCT ON (payload#>>'{action,objectId}') payload,payload_hash AS "payloadHash"
@@ -67,10 +66,12 @@ async function possessionsAt(client: PostgreSqlClient, scope: VisitorScope, thro
     .filter((p) => p !== null);
 }
 
+/** Called before the owner switch, while begin_command holds the route lock. */
 export async function lockedVisitorAnchor(
   client: PostgreSqlClient,
   scope: VisitorScope,
   roles: readonly string[],
+  payload: unknown,
 ) {
   const values = await authorize(client, scope, roles);
   const { rows } = await client.query(
@@ -79,15 +80,23 @@ export async function lockedVisitorAnchor(
   );
   const visitorAnchor = rows.length === 0 ? null : decodeVisitorTransition(rows[0]).spaceId;
   const possessions = await possessionsAt(client, scope);
-  const presence = await client.query(
-    `SELECT DISTINCT ON (attribution->>'personaId') attribution->>'personaId' AS persona,payload,payload_hash AS "payloadHash"
- FROM clockgrove.events WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND partition_id=$4 AND space_id=$5
- AND event_type='VisitorTransition' ORDER BY attribution->>'personaId',partition_sequence DESC`,
-    values.slice(0, 5),
-  );
-  const presentPersonas = (presence.rows as { persona: string }[])
-    .filter((row) => decodeVisitorTransition(row).spaceId === visitorAnchor)
-    .map((row) => decodeOpaqueId(row.persona, "WorldPersonaId"));
+  const presentPersonas: WorldPersonaId[] = [];
+  const action = (payload as { action?: { recipient?: { kind: string; personaId: string } } })
+    ?.action;
+  const recipient = action?.recipient;
+  if (recipient?.kind === "persona") {
+    const presence = await client.query(
+      `SELECT payload,payload_hash AS "payloadHash" FROM (
+       SELECT event_id,payload,payload_hash FROM clockgrove.events
+       WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND partition_id=$4 AND space_id=$5
+       AND event_type='VisitorTransition' AND attribution->>'personaId'=$8
+       ORDER BY partition_sequence DESC LIMIT 1
+    ) latest WHERE clockgrove.visitor_authorized($1,$2,$3,$4,$5,$6,$7,$9,event_id)`,
+      [...values, recipient.personaId, roles],
+    );
+    if (presence.rows.length && decodeVisitorTransition(presence.rows[0]).spaceId === visitorAnchor)
+      presentPersonas.push(decodeOpaqueId(recipient.personaId, "WorldPersonaId"));
+  }
   return { visitorAnchor, holdings: { possessions, presentPersonas } };
 }
 

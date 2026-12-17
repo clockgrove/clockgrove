@@ -96,13 +96,15 @@ export function movePossessions(
   const definitions = installed.spaceDefinitions;
   const personaId = inputs.personaId!;
   if (!definitions) throw new TypeError("visitor mobility requires installed space definitions");
+  const rooms = definitions.filter((room) => room.id === action);
+  // Missing or ambiguous rooms must reach the kernel's hierarchy refusal, even without a frame.
   const resolved: MobilityAction =
     typeof action === "string"
       ? {
           kind: "crossSpace",
           spaceId: action,
           frameId: decodeOpaqueId(
-            definitions.find((room) => room.id === action)?.frame.frameId,
+            rooms.length === 1 ? rooms[0]!.frame.frameId : action,
             "SpatialFrameId",
           ),
         }

@@ -62,6 +62,7 @@ export const events = clockgrove.table(
     commandId: text("command_id").notNull(),
     privacyClass: text("privacy_class").notNull(),
     payload: jsonb("payload").notNull(),
+    attribution: jsonb("attribution").notNull(),
     actorAddress: jsonb("actor_address"),
     policyVersions: jsonb("policy_versions").notNull(),
     eventBytes: bytea("event_bytes").notNull(),
@@ -87,6 +88,24 @@ export const events = clockgrove.table(
       table.partitionId,
       table.journalPosition,
     ),
+    index("events_mobility_idx")
+      .on(
+        table.tenantId,
+        table.timelineId,
+        table.partitionId,
+        sql`(${table.payload}#>>'{action,objectId}')`,
+        table.partitionSequence.desc(),
+      )
+      .where(sql`${table.eventType} = 'visitor.mobility'`),
+    index("events_presence_idx")
+      .on(
+        table.tenantId,
+        table.timelineId,
+        table.partitionId,
+        sql`(${table.attribution}->>'personaId')`,
+        table.partitionSequence.desc(),
+      )
+      .where(sql`${table.eventType} = 'VisitorTransition'`),
     index("events_visitor_idx")
       .on(
         table.tenantId,

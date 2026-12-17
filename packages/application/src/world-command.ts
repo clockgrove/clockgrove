@@ -1086,7 +1086,7 @@ function runKernel(
       result.transition?.kind === "moved" &&
       holdings &&
       visitorInventory(holdings.possessions, authorityDecision.inputs.personaId!).length > 0;
-    const action = "action" in result ? result.action : carry ? result.spaceId : undefined;
+    const action = result.action ?? (carry ? result.spaceId : undefined);
     if (action && (!holdings || !locked.visitorAnchor))
       throw new TypeError("visitor inventory unavailable");
     const movement = action

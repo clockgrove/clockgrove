@@ -28,7 +28,14 @@ export function isVisitorCommand(type: string) {
 }
 
 /** Only the authenticated persona may move. The journal also checks current membership under lock. */
-export function visitorAction(request: WorldCommandRequest, installed?: InstalledVisitorPolicy) {
+export function visitorAction(
+  request: WorldCommandRequest,
+  installed?: InstalledVisitorPolicy,
+): (
+  anchor: SpaceId | null,
+) => ReturnType<typeof decideVisitorAction> & {
+  readonly action?: ReturnType<typeof decodeLocalAction>;
+} {
   const {
     command,
     authorization,

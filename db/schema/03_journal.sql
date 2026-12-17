@@ -1440,6 +1440,8 @@ CREATE INDEX events_birth_receipt_lookup ON clockgrove.events USING btree (tenan
 
 CREATE INDEX events_causation_idx ON clockgrove.events USING btree (tenant_id, causation_id) WHERE (causation_id IS NOT NULL);
 
+CREATE INDEX events_presence_idx ON clockgrove.events (tenant_id,timeline_id,partition_id,(attribution->>'personaId'),partition_sequence DESC) WHERE event_type='VisitorTransition';
+
 CREATE INDEX events_mobility_idx ON clockgrove.events (tenant_id,timeline_id,partition_id,(payload#>>'{action,objectId}'),partition_sequence DESC) WHERE event_type='visitor.mobility';
 
 CREATE INDEX events_visitor_idx ON clockgrove.events USING btree (tenant_id, timeline_id, partition_id, principal_id, partition_sequence) WHERE (event_type = 'VisitorTransition'::text);
@@ -1658,7 +1660,7 @@ GRANT SELECT,INSERT,UPDATE ON TABLE clockgrove.rule_pass_cursors TO clockgrove_r
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE clockgrove.streams TO clockgrove_runtime;
 
 -- Only the calling principal's live membership, held through the visitor action.
-CREATE FUNCTION clockgrove.visitor_authorized(t text,w text,tl text,p text,s text,membership text,persona text, expected_roles text[] DEFAULT NULL)
+CREATE FUNCTION clockgrove.visitor_authorized(t text,w text,tl text,p text,s text,membership text,persona text, expected_roles text[] DEFAULT NULL, recipient_event text DEFAULT NULL)
 RETURNS boolean LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO pg_catalog AS $$
   WITH eligible AS MATERIALIZED (
     SELECT m.privacy_ceiling FROM clockgrove.world_memberships m
@@ -1667,7 +1669,8 @@ RETURNS boolean LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO pg_cat
     WHERE t=clockgrove.runtime_tenant_id() AND m.tenant_id=t AND m.world_id=w AND m.timeline_id=tl
       AND h.partition_id=p AND m.space_id=s AND l.kind='live' AND l.state='active'
       AND m.principal_id=clockgrove.runtime_principal_id() AND m.principal_id NOT LIKE 'system:%'
-      AND m.membership_id=membership AND m.persona_id=persona AND (expected_roles IS NULL OR (m.roles @> expected_roles AND m.roles <@ expected_roles)) AND clockgrove.membership_in_force(m)
+      AND m.membership_id=membership AND m.persona_id=persona AND clockgrove.membership_in_force(m)
+      AND (expected_roles IS NULL OR (m.roles @> expected_roles AND m.roles <@ expected_roles))
       AND NOT ('actor'=ANY(m.roles)) AND 'runtime:world-command'=ANY(m.grants)
       AND clockgrove.world_is_ready(t,w)
     FOR SHARE OF m
@@ -1682,10 +1685,19 @@ RETURNS boolean LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO pg_cat
         FROM jsonb_array_elements_text(privacy_ceiling->'allowedCategories')
       ) ELSE false END
       AND privacy_ceiling->'allowedCategories' ? 'public_scene'
-  )
+  ) AND (recipient_event IS NULL OR EXISTS (
+    SELECT 1 FROM clockgrove.events e
+    JOIN clockgrove.world_memberships r USING (tenant_id,world_id,timeline_id,space_id,principal_id)
+    WHERE e.tenant_id=t AND e.world_id=w AND e.timeline_id=tl AND e.partition_id=p AND e.space_id=s
+      AND e.event_id=recipient_event AND e.event_type='VisitorTransition' AND e.privacy_class='public_scene'
+      AND r.membership_id=e.attribution->>'worldMembershipId' AND r.persona_id=e.attribution->>'personaId'
+      AND clockgrove.membership_in_force(r) AND NOT ('actor'=ANY(r.roles))
+      AND 'runtime:world-command'=ANY(r.grants) AND r.privacy_ceiling->'allowedCategories' ? 'public_scene'
+    FOR SHARE OF r
+  ))
 $$;
-REVOKE ALL ON FUNCTION clockgrove.visitor_authorized(text,text,text,text,text,text,text,text[]) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION clockgrove.visitor_authorized(text,text,text,text,text,text,text,text[]) TO clockgrove_runtime;
+REVOKE ALL ON FUNCTION clockgrove.visitor_authorized(text,text,text,text,text,text,text,text[],text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.visitor_authorized(text,text,text,text,text,text,text,text[],text) TO clockgrove_runtime;
 
 -- The author acts from a current live membership. Preview membership grants no lifecycle authority.
 CREATE FUNCTION clockgrove.archive_physical_branch(p_tenant text, p_world text, p_live_timeline text, p_branch text, p_space text, p_membership text)
