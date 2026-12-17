@@ -3,10 +3,12 @@ import { fixedPoint, validateWorldState, type WorldEntity } from "@clockgrove/do
 import {
   decideVisitorAction,
   decideVisitorMobility,
+  decideVisitorUse,
   lookAsVisitor,
   type MobilityAction,
   type MobilityState,
   replayVisitorTransition,
+  replayVisitorUse,
   type VisitorTransition,
   visitorInventory,
 } from "@clockgrove/kernel";
@@ -479,4 +481,113 @@ it("moves only accessible lighthouse objects under inherited limits and characte
   apply(cross("down"));
   apply({ kind: "drop", objectId: hammer });
   expect(loose()).toEqual(["beacon.pilot", "beacon.hammer"]);
+});
+
+it("settles reachable and carried tools from physics and replays the recorded condition", async () => {
+  const { policy, seeded } = await lighthouse(await buildVisitorWorldSource());
+  const spaceId = decodeOpaqueId("beacon.hall", "SpaceId");
+  const personaId = decodeOpaqueId("bob", "WorldPersonaId");
+  const toolId = decodeOpaqueId("beacon.hammer", "ObjectId");
+  const targetId = decodeOpaqueId("beacon.desk", "ObjectId");
+  const glass = decodeOpaqueId("beacon.chair", "ObjectId");
+  const verbs = ["strike", "pry", "open", "consume"] as const;
+  const installed = {
+    ...policy,
+    entities: policy.entities.map((entity) => {
+      if (entity.id === toolId) return { ...entity, toolUses: verbs };
+      if (entity.id === targetId || entity.id === glass)
+        return { ...entity, targetUses: verbs, visitorUses: verbs };
+      return entity;
+    }),
+  };
+  const state = {
+    ...seeded.bundle.state,
+    entities: seeded.bundle.state.entities.map((entity) => {
+      const id = entity.objectId;
+      if (![toolId, targetId, glass].includes(id)) return entity;
+      const physics = {
+        shape: "box" as const,
+        movable: id !== targetId,
+        mass: id === toolId ? 500 : 1000,
+        material: id === toolId ? "steel" : id === glass ? "glass" : "wood",
+        breakable: id === glass,
+      };
+      return { ...entity, physics };
+    }),
+  };
+  const current: MobilityState = { state, possessions: [] };
+  const visitor = { personaId, spaceId };
+  function use(verb: string, world = current, target = targetId) {
+    const result = decideVisitorUse(installed, world, visitor, {
+      use: verb,
+      toolId,
+      targetId: target,
+    });
+    if (!result.ok) throw new Error(result.reason);
+    return result;
+  }
+  expect(use("pry").transition.condition).toEqual({ mark: 2 });
+  const hit = use("strike");
+  expect(hit.transition).toEqual({
+    ...visitor,
+    toolId,
+    targetId,
+    use: "strike",
+    condition: { mark: 3 },
+  });
+  expect(use("strike")).toEqual(hit);
+  const replayed = replayVisitorUse(state, hit.transition);
+  expect(replayed).toEqual(hit.state);
+  const view = lookAsVisitor(installed, spaceId, replayed);
+  if (!view.ok) throw new Error(view.reason);
+  expect(view.entities.find(({ id }) => id === targetId)?.description).toBe(
+    "A chart desk bolted to the floor. It bears a deep mark.",
+  );
+  expect(use("pry", { ...current, state: replayed }).transition.condition).toEqual({ mark: 3 });
+  expect(use("open").transition.condition).toEqual({ opened: true });
+  expect(use("consume").transition.condition).toEqual({ consumed: true });
+  const pickup = decideVisitorMobility(
+    installed,
+    current,
+    { ...visitor, roles: ["visitor"], presentPersonas: [] },
+    { kind: "pickup", objectId: toolId },
+  );
+  if (!pickup.ok) throw new Error(pickup.reason);
+  const broken = use("strike", pickup, glass);
+  expect(broken.transition.condition).toEqual({ mark: 3, broken: true });
+  expect(() => use("strike", { ...pickup, state: broken.state }, glass)).toThrow(
+    "Broken or consumed objects cannot be used.",
+  );
+  const action = { toolId, targetId, use: "strike" };
+  expect(
+    decideVisitorUse(
+      installed,
+      pickup,
+      { spaceId, personaId: decodeOpaqueId("ann", "WorldPersonaId") },
+      action,
+    ),
+  ).toEqual({
+    ok: false,
+    code: "tool-unreachable",
+    reason: "You need to carry the tool or have it within reach.",
+  });
+  const restrict = (targetUses: readonly "strike"[]) => ({
+    ...installed,
+    entities: installed.entities.map((item) =>
+      item.id === targetId
+        ? { id: item.id, name: item.name, description: item.description, targetUses }
+        : item,
+    ),
+  });
+  expect(decideVisitorUse(restrict([]), pickup, visitor, action)).toEqual({
+    ok: false,
+    code: "target-unsupported",
+    reason: "The target does not support that use.",
+  });
+  expect(decideVisitorUse(restrict(["strike"]), pickup, visitor, action)).toEqual({
+    ok: false,
+    code: "policy-denied",
+    reason: "Visitors may not use the target that way.",
+  });
+  expect(() => use("paint")).toThrow("That use is not supported.");
 });

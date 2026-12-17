@@ -56,6 +56,7 @@ import {
 import type { WellbeingPolicy, WellbeingState } from "./wellbeing/wellbeing.js";
 import {
   createWorldState,
+  useConditionSchema,
   validateWorldBehaviorPack,
   type WorldBehaviorPack,
   type WorldBehaviorPolicy,
@@ -1165,6 +1166,7 @@ function entity(input: unknown, path: string): WorldEntity {
     "weatherProtection",
     "personality",
     "physics",
+    "useCondition",
     "conversationMode",
     "scriptedConversationLines",
     "locationId",
@@ -1212,6 +1214,9 @@ function entity(input: unknown, path: string): WorldEntity {
     ...(raw.personality === undefined
       ? {}
       : { personality: personalitySchema.parse(raw.personality) }),
+    ...(raw.useCondition === undefined
+      ? {}
+      : { useCondition: useConditionSchema.parse(raw.useCondition) }),
     ...(raw.physics === undefined ? {} : { physics: physicsSchema.parse(raw.physics) }),
     ...(raw.lifecycle === undefined ? {} : { lifecycle: lifecycleSchema.parse(raw.lifecycle) }),
     ...(raw.needs === undefined ? {} : { needs: needs(raw.needs, `${path}.needs`) }),
