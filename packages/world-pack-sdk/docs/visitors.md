@@ -32,3 +32,24 @@ units falls back to that generic description. If both names cannot fit, keep the
 actor’s name if possible, otherwise the target’s, using neutral words for oversized
 names. If the type leaves too little room for even neutral words, replace it with
 “An event” and apply the same name choices again.
+
+## Object mobility
+
+An optional `mobility` record has three lists.
+
+- `archetypes` names unique, unambiguous manifest archetypes by `id`. Their `mobility`
+  ceiling is `anchored`, `space` or `world`. Omitted archetypes are anchored. An optional
+  `container: {open: true}` marks an openable container and its initial state. Capacity
+  belongs to the physical Containment component.
+- `acceptsGifts` lists unique public entity IDs that opt in to receiving gifts.
+  The recipient must still be a present character.
+- `bindings` contains exactly one world default and at most one binding per other target.
+  Each binding has `policyId`, `policyVersion` (both strings), `scopeType`, `scopeId` and
+  `rules`. The world target is the pack ID. Space, object and archetype targets name
+  listed spaces, entities and mobility archetypes. Role and persona IDs come from the
+  installed world's membership system.
+
+Rules may specify `pickup`, `drop`, `give`, `moveWithinSpace`, `crossSpace`,
+`placeInContainer` and `removeFromContainer`. Each value is `inherit` (also the meaning
+of omission), `allow` or `deny`. Restrictions narrow the world default. An allow cannot
+override a denial or the archetype ceiling. These bindings confer no object-use permission.
