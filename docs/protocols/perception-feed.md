@@ -20,3 +20,16 @@ is truncated. This bound allows twice the projection patch window while keeping 
 A `perception_ack` clears delivered records through that cursor. At most one recovery window
 of 128 unacknowledged records can be outstanding before backpressure forces a reconnect.
 Transient cues apply only to live delivery and retain their expiration.
+
+## Live presence
+
+After resume, send `who_is_here` for a fresh roster and live updates on this connection.
+The owner counts each connected persona once across sockets and excludes the reader.
+Visitors share a room when their current anchors coincide. AI inhabitants must be
+visible under the room's perception rules. The result uses public identifiers and names.
+
+A visitor starts active on arrival. Five minutes without a successful visitor action
+makes them away, allowing brief pauses to read and type. The next action brings them
+back. Reading the roster and acknowledging frames leave the idle clock alone.
+Presence changes are ephemeral. They carry no cursor, require no acknowledgement and
+are never replayed. Request a fresh roster after reconnecting.

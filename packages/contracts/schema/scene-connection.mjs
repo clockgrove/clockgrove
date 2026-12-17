@@ -61,6 +61,34 @@ export const connectionSchemas = {
     type: z.literal("perception_ack"),
     cursor: opaqueId,
   }),
+  WhoIsHere: z.strictObject({
+    protocolVersion,
+    type: z.literal("who_is_here"),
+  }),
+  WhoIsHereResult: z.strictObject({
+    protocolVersion,
+    type: z.literal("who_is_here_result"),
+    actors: z.array(
+      z.discriminatedUnion("kind", [
+        z.strictObject({ kind: z.literal("inhabitant"), id: opaqueId, name: text }),
+        z.strictObject({
+          kind: z.literal("visitor"),
+          id: opaqueId,
+          name: text,
+          status: z.enum(["active", "away"]),
+          idleMs: nonNegativeInteger,
+        }),
+      ]),
+    ),
+  }),
+  Presence: z.strictObject({
+    protocolVersion,
+    type: z.literal("presence"),
+    kind: z.literal("visitor"),
+    id: opaqueId,
+    name: text,
+    event: z.enum(["arrived", "left", "away", "back"]),
+  }),
   DescribeSpace: z.strictObject({
     protocolVersion,
     type: z.literal("describe_space"),
