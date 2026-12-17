@@ -5,6 +5,7 @@ import {
   type PerceptionSourceEvent,
   perceptionPolicyOf,
   resolveAnchoredPerception,
+  resolveVisitorSpeechAudience,
 } from "../src/index.js";
 import { climber, mover, spatialFixture } from "./spatial.scenario.js";
 
@@ -141,4 +142,23 @@ it("shares a dropped object's local sight and one-exit reduced sound with charac
   expect(read("zone", "full", "porter")).toBeUndefined();
   expect(read("outside")).toBeUndefined();
   expect(read("locked")).toBeUndefined();
+});
+
+it("limits visitor quotes to attentive witnesses with full access through the speech modality", async () => {
+  const { partition } = await spatialFixture(
+    ["listener", "watcher", "denied", "reduced", "witness"].map((id) => mover(id, [0n, 0n])),
+  );
+  const policy = {
+    version: 3,
+    modalities: [{ modality: "sound", range: 1 }, { modality: "sight", range: 1 }],
+    viewers: [],
+    subscribers: [],
+    attention: [{ observerId: "watcher", modality: "sound" }],
+    occlusions: [{ observerId: "listener", modality: "sight" }],
+    access: [{ observerId: "denied", effect: "deny" }, { observerId: "reduced", effect: "reduce" }],
+  };
+  const heard = (modality: "sound" | "sight") =>
+    resolveVisitorSpeechAudience(partition.state, "zone", "guest", modality, policy);
+  expect(heard("sound")).toEqual(new Set(["listener", "witness"]));
+  expect(heard("sight")).toEqual(new Set(["watcher", "witness"]));
 });

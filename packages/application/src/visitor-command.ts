@@ -10,6 +10,8 @@ import type { WorldState } from "@clockgrove/domain";
 import {
   decideVisitorAction,
   replayVisitorTransition,
+  resolveVisitorSpeechAudience,
+  type WorldPerceptionPolicy,
   type VisitorMap,
   type VisitorTransition,
 } from "@clockgrove/kernel";
@@ -209,8 +211,17 @@ export function witnessedSpeech(
   speech: Speech,
   spaceId: SpaceId,
   state: WorldState,
+  speaker: WorldPersonaId,
+  policy: WorldPerceptionPolicy | undefined,
 ): VisitorSpeech {
-  const witnesses = speech.kind === "whisper" ? [] : visitorWitnesses(state, spaceId).arrivals;
+  if (speech.kind === "whisper") return { ...speech, spaceId, witnesses: [] };
+  const local = visitorWitnesses(state, spaceId).arrivals;
+  if (!policy) return { ...speech, spaceId, witnesses: local };
+  const audience = resolveVisitorSpeechAudience(
+    state, spaceId, speaker, speech.kind === "emote" ? "sight" : "sound", policy.policy,
+  );
+  const declared = new Set(policy.actors);
+  const witnesses = local.filter((id) => declared.has(id) && audience.has(id));
   return { ...speech, spaceId, witnesses };
 }
 

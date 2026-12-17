@@ -1,5 +1,5 @@
 import { decodeCanonicalNode } from "@clockgrove/application";
-import { decodeConversationSession } from "@clockgrove/contracts";
+import { CONNECTION_TICKET_ROUTE, decodeConnectionTicket, decodeConversationSession, decodeObserverSceneMessage, decodeSceneServerControl, encodeSceneConnectionControl, SCENE_PROTOCOL, SCENE_TICKET_PREFIX, type ScenePerception } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import { advanceCommand, commandCounts } from "./world-fixture.js";
 import { configureAutonomousOwner } from "./world-owner/autonomous-parity.js";
@@ -177,7 +177,37 @@ it("visits the lighthouse through authenticated commands and looks after reconne
     };
     await send("guest-join", "visitor.join", {}, "outsider-session-token");
     await send("guest-north", "visitor.move", { exit: "north" }, "outsider-session-token");
-    await send("say", "visitor.say", { text: "When does the tide turn?" });
+    const { ticket } = decodeConnectionTicket((await owner.request(CONNECTION_TICKET_ROUTE, owner.scope)).body);
+    const url = new URL("/v1/projection", (await owner.origin()).replace(/^http/u, "ws"));
+    url.search = new URLSearchParams(owner.scope).toString();
+    const socket = new WebSocket(url, [SCENE_PROTOCOL, `${SCENE_TICKET_PREFIX}${ticket}`]);
+    try {
+      let ready = false;
+      const feed: ScenePerception[] = [];
+      socket.addEventListener("open", () =>
+        socket.send(encodeSceneConnectionControl({ protocolVersion: 1, type: "resume", lastAppliedRevision: null })),
+      );
+      socket.addEventListener("message", ({ data }) => {
+        const wire = JSON.parse(String(data));
+        if (wire.lane) {
+          const frame = decodeObserverSceneMessage(wire);
+          if (frame.type === "snapshot" && frame.projectionRevision !== undefined) {
+            socket.send(encodeSceneConnectionControl({protocolVersion: 1, type: "ack", revision: frame.projectionRevision, connectionVersion: 1}));
+            ready = true;
+          }
+          return;
+        }
+        const control = decodeSceneServerControl(wire);
+        if (control.type === "perception") feed.push(control);
+      });
+      await expect.poll(() => ready).toBe(true);
+      await send("say", "visitor.say", { text: "When does the tide turn?" });
+      await expect.poll(() => feed.map(frame => frame.speech)).toEqual([
+        {kind: "say", speakerPersonaId: "persona-runtime", text: "When does the tide turn?"},
+      ]);
+    } finally {
+      socket.close();
+    }
     await send("whisper", "visitor.whisper", {
       recipient: { kind: "persona", personaId: "persona-outsider" },
       text: "Hide the compass.",

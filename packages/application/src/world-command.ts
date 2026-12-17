@@ -634,6 +634,10 @@ async function runWorldCommand(
     worldId: command.target.worldId,
     timelineId: command.target.timelineId,
   };
+  const speechPolicy =
+    visit && (command.type === "visitor.say" || command.type === "visitor.emote")
+      ? await ports.perception?.policyFor(worldScope)
+      : undefined;
   const placementPolicy =
     visit === undefined && behavior !== undefined
       ? (ports.visitors?.policy ?? (await ports.behavior.visitorPolicyFor?.()))
@@ -741,7 +745,7 @@ async function runWorldCommand(
         request.previewStartRevision,
         request.previewRoots,
         visit && anchor !== undefined && ports.visitors
-          ? { run: () => visit(anchor), installed: ports.visitors }
+          ? { run: () => visit(anchor), installed: ports.visitors, speechPolicy }
           : undefined,
         placementPolicy,
       );
@@ -1036,6 +1040,7 @@ function runKernel(
   visit?: {
     run: () => ReturnType<ReturnType<typeof visitorAction>>;
     installed: InstalledVisitorPolicy;
+    speechPolicy: WorldPerceptionPolicy | undefined;
   },
   placementPolicy?: InstalledVisitorPolicy["policy"],
 ): WorldCommandAppend {
@@ -1186,7 +1191,7 @@ function runKernel(
         locked,
         VISITOR_SPEECH,
         {
-          ...witnessedSpeech(result.speech, result.spaceId, state),
+          ...witnessedSpeech(result.speech, result.spaceId, state, authorityDecision.inputs.personaId!, visit.speechPolicy),
           ...(recipient !== undefined ? holdings?.presentRecipient : {}),
         },
         undefined,
