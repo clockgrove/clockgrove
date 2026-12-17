@@ -606,7 +606,7 @@ export function movementPreconditionPath(
   const p = payload as MovementStartPayload & MovementInterruptPayload & MovementReplanPayload;
   const entity = find(state, p.objectId);
   if (check === "active-object") {
-    if (entity === undefined) return "payload.objectId";
+    if (entity === undefined || entity.physics !== undefined) return "payload.objectId";
     if (entity.lifecycle !== undefined && entity.lifecycle.status !== "active")
       return "payload.objectId";
     const movement = entity.movement;

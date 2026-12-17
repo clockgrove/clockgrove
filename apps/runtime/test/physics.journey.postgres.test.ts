@@ -105,18 +105,11 @@ it("settles only an authorized move and ties Why to the authenticated mover thro
         expect(response.status, JSON.stringify(body)).toBe(status);
         return body;
       };
-      const move = async (
-        key: string,
-        status: number,
-        objectId = "fixture.trash-can",
-        x = "12500",
-        frameId = "frame-grove",
-      ) => {
-        const pose = { frameId, frameVersion: 1, coordinates: [x, "11000"] };
+      const submit = async (key: string, status: number, type: string, payload: object) => {
         const command = {
           ...advanceCommand(world, key, 0n, world.birth.state.revision),
-          type: "object.move_within_space",
-          payload: { schemaVersion: 1, objectId, pose },
+          type,
+          payload: { schemaVersion: 1, ...payload },
         };
         return decodeCanonicalNode(
           await post(
@@ -131,9 +124,58 @@ it("settles only an authorized move and ties Why to the authenticated mover thro
           ),
         );
       };
+      const move = async (
+        key: string,
+        status: number,
+        objectId = "fixture.trash-can",
+        x = "12500",
+        frameId = "frame-grove",
+      ) => {
+        const pose = { frameId, frameVersion: 1, coordinates: [x, "11000"] };
+        return submit(key, status, "object.move_within_space", { objectId, pose });
+      };
       auth.grant("runtime:world-command");
       expect(await move("ungranted", 403)).toMatchObject({
         value: { status: "denied", reasonCode: "runtime-grant-missing" },
+      });
+      for (const [key, objectId, x] of [
+        ["walk-movable", "fixture.trash-can", 12500n],
+        ["walk-fixed", "fixture.cedar", 12500n],
+        ["walk-outside", "fixture.trash-can", 40001n],
+      ] as const) {
+        const pose = { frameId: "frame-grove", frameVersion: 1, coordinates: [x, 11000n] };
+        expect(
+          await submit(key, 409, "movement.start", {
+            objectId,
+            destination: { kind: "pose", pose },
+            unitsPerSecond: 1000n,
+          }),
+        ).toMatchObject({
+          value: {
+            status: "refused",
+            refusal: {
+              code: "precondition-failed",
+              path: "payload.objectId",
+              check: "movement.active-object@1",
+            },
+          },
+        });
+      }
+      expect(
+        await submit("use-gate", 409, "portal.use", {
+          objectId: "fixture.trash-can",
+          portalId: "fixture.fence-gate",
+          unitsPerSecond: 1000n,
+        }),
+      ).toMatchObject({
+        value: {
+          status: "refused",
+          refusal: {
+            code: "precondition-failed",
+            path: "payload.objectId",
+            check: "portal.active-object@1",
+          },
+        },
       });
       auth.grant("runtime:world-move-object");
       for (const [key, objectId, x, frameId, path] of [
