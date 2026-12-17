@@ -25,7 +25,7 @@ it("lists only visible actors and reports visitor arrival, idle, return and depa
           roles,grants,privacy_ceiling,now() FROM clockgrove.world_memberships WHERE principal_id='principal-runtime'`);
     const outsider = "outsider-session-token";
     const sockets: { close(): void }[] = [];
-    const open = async (credential?: string) => {
+    const open = async (credential?: string, subscribe = true) => {
       const exchanged = await owner.request(CONNECTION_TICKET_ROUTE, owner.scope, credential);
       const { ticket } = decodeConnectionTicket(exchanged.body);
       const url = new URL("/v1/projection", (await owner.origin()).replace(/^http/u, "ws"));
@@ -39,7 +39,7 @@ it("lists only visible actors and reports visitor arrival, idle, return and depa
       let ready = false;
       socket.addEventListener("open", () => {
         send({ protocolVersion: 1, type: "resume", lastAppliedRevision: null });
-        send({ protocolVersion: 1, type: "who_is_here" });
+        if (subscribe) send({ protocolVersion: 1, type: "who_is_here" });
       });
       socket.addEventListener("message", ({ data }) => {
         const wire = JSON.parse(String(data));
@@ -62,7 +62,7 @@ it("lists only visible actors and reports visitor arrival, idle, return and depa
           send({ protocolVersion: 1, type: "perception_ack", cursor: frame.cursor });
       });
       await expect.poll(() => ready).toBe(true);
-      await expect.poll(() => rosters.length).toBe(1);
+      if (subscribe) await expect.poll(() => rosters.length).toBe(1);
       const read = async () => {
         const index = rosters.length;
         send({ protocolVersion: 1, type: "who_is_here" });
@@ -149,13 +149,53 @@ it("lists only visible actors and reports visitor arrival, idle, return and depa
       );
       const returned = [...reunited, "away", "back"];
       await expect.poll(() => local.events).toEqual(returned.map(event));
+      expect(await expectVisitor("active")).toBeLessThan(300_000);
+      await owner.request(`/scene/hold?${query}`, null);
+      const pending = local.read();
+      try {
+        await expect
+          .poll(async () => (await owner.request(`/scene/held?${query}`, null)).body)
+          .toEqual({ held: true });
+        await submit("out", "visitor.move", { exit: "north" }, 4n, outsider);
+        await submit("in", "visitor.move", { exit: "south" }, 5n, outsider);
+      } finally {
+        await owner.request(`/scene/release?${query}`, null);
+      }
+      await pending;
+      const roundTrip = [...returned, "left", "arrived"];
+      await expect.poll(() => local.events).toEqual(roundTrip.map(event));
       expect(await owner.request(`/scene/reset?${query}`, null)).toEqual({
         status: 200,
         body: { reset: true },
       });
       other.socket.close();
-      await expect.poll(() => local.events).toEqual([...returned, "left"].map(event));
+      await expect.poll(() => local.events).toEqual([...roundTrip, "left"].map(event));
       expect(await local.read()).toEqual([keeper]);
+
+      local.socket.close();
+      await expect
+        .poll(async () => (await owner.request(`/scene/attachments?${query}`, null)).body)
+        .toEqual([]);
+      await open(outsider, false);
+      await owner.clock.advance(120_000);
+      const beforeAction = owner.clock.now();
+      await submit(
+        "retake",
+        "visitor.mobility",
+        { action: { kind: "pickup", objectId: "beacon.hammer" } },
+        6n,
+        outsider,
+      );
+      await owner.clock.advance(310_000);
+      expect((await owner.request(`/scene/reset?${query}`, null)).body).toEqual({ reset: true });
+      const first = await open();
+      expect(first.initial).toEqual([
+        keeper,
+        { ...visitor, status: "away", idleMs: expect.any(Number) },
+      ]);
+      const idle = first.initial?.find((actor) => actor.kind === "visitor");
+      expect(idle?.idleMs).toBeGreaterThanOrEqual(310_000);
+      expect(idle?.idleMs).toBeLessThanOrEqual(owner.clock.now() - beforeAction);
     } finally {
       for (const socket of sockets) socket.close();
     }

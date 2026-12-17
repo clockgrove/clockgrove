@@ -31,6 +31,7 @@ export class ScenePresenceFeed {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private running: Promise<void> | undefined;
   private dirty = false;
+  private readonly moves: bigint[] = [];
   private waiting = new WeakSet<SceneSocket>();
 
   constructor(
@@ -38,10 +39,13 @@ export class ScenePresenceFeed {
     private readonly reader: () => (
       socket: SceneSocket,
       inhabitants: boolean,
+      through?: bigint,
     ) => Promise<PresenceRoom | undefined>,
     private readonly background: (work: Promise<void>) => void,
     private readonly failed: (socket: SceneSocket, error: unknown) => void,
-    private readonly residents: () => readonly SceneSocket[] = () => [],
+    private readonly residents: () => readonly SceneSocket[],
+    private readonly expired: (socket: SceneSocket) => boolean,
+    private readonly backpressure: (socket: SceneSocket) => void,
   ) {
     this.restore();
   }
@@ -83,13 +87,40 @@ export class ScenePresenceFeed {
   join(socket: SceneSocket, id: string) {
     if (this.connected.get(socket)?.id === id) return;
     const peer = [...this.connected.values()].find((entry) => entry.id === id);
-    this.connected.set(socket, {
+    const entry = {
       id,
       lastAction: peer?.lastAction ?? this.now(),
       requested: this.waiting.delete(socket),
       returns: peer?.returns ?? 0,
-    });
+    };
+    this.connected.set(socket, entry);
+    this.saveActivity(socket, entry);
     this.changed();
+  }
+
+  // Activity survives hibernation even if there has never been a roster read.
+  // Only an authorized comparison can change an existing subscription's view.
+  private saveActivity(socket: SceneSocket, entry: Connection) {
+    try {
+      const attachment = decodeSceneConnectionAttachment(socket.deserializeAttachment());
+      const previous = attachment.presence;
+      socket.serializeAttachment({
+        ...attachment,
+        presence: {
+          ...(previous?.id === entry.id
+            ? previous
+            : {
+                id: entry.id,
+                spaceId: attachment.audience.spaceId,
+                status: "active",
+                subscription: "none",
+              }),
+          lastAction: entry.lastAction,
+        },
+      });
+    } catch (error) {
+      this.failed(socket, error);
+    }
   }
 
   leave(socket: SceneSocket) {
@@ -99,23 +130,37 @@ export class ScenePresenceFeed {
 
   reset() {
     this.connected.clear();
+    this.moves.length = 0;
     this.dirty = true;
     this.waiting = new WeakSet();
     clearTimeout(this.timer);
     this.restore();
   }
 
-  acted(id: string) {
+  acted(id: string, movementThrough: bigint | undefined) {
     const at = this.now();
     let present = false;
-    for (const entry of this.connected.values()) {
+    for (const [socket, entry] of this.connected) {
       if (entry.id !== id) continue;
       // The timer's authorization may still be pending when an action ends the pause.
       if (at - entry.lastAction >= awayAfterMs && this.hasSubscribers()) entry.returns++;
       entry.lastAction = at;
+      this.saveActivity(socket, entry);
       present = true;
     }
-    if (present) this.changed();
+    if (!present) return;
+    if (movementThrough !== undefined && this.hasSubscribers()) {
+      // Match the scene feed's 128-event recovery window. Slow readers must
+      // reconnect for a fresh roster rather than accumulating an unbounded log.
+      if (this.moves.length >= 128) {
+        this.moves.length = 0;
+        for (const [socket, entry] of this.connected)
+          if (entry.requested || entry.visible) this.backpressure(socket);
+        return;
+      }
+      this.moves.push(movementThrough);
+    }
+    this.changed();
   }
 
   async request(socket: SceneSocket) {
@@ -135,11 +180,14 @@ export class ScenePresenceFeed {
 
   private changed() {
     clearTimeout(this.timer);
-    if (this.running) this.dirty = true;
-    if (this.hasSubscribers()) this.background(this.refresh());
+    if (!this.hasSubscribers()) {
+      this.moves.length = 0;
+      return;
+    }
+    this.background(this.refresh());
   }
 
-  // Coalesce changes while authorizing. Never send a cut across a concurrent move or close.
+  // Only latest-state scans coalesce. Each committed move gets its own ordered comparison.
   private refresh() {
     this.dirty = true;
     this.running ??= this.drain().finally(() => {
@@ -150,16 +198,25 @@ export class ScenePresenceFeed {
   }
 
   private async drain() {
-    while (this.dirty) {
+    while (this.dirty || this.moves.length) {
+      const through = this.moves[0];
       this.dirty = false;
       const read = this.reader();
       const rooms = new Map<SceneSocket, PresenceRoom>();
       for (const [socket, entry] of this.connected) {
-        if (this.dirty) break;
-        const room = await read(socket, entry.requested);
+        if (through === undefined && this.dirty) break;
+        const room = await read(socket, through === undefined && entry.requested, through);
         if (room && this.connected.get(socket) === entry) rooms.set(socket, room);
       }
-      if (this.dirty) continue;
+      if (through === undefined ? this.dirty : through !== this.moves[0]) continue;
+      // An earlier resident may have expired while we authorized a later one.
+      for (const socket of rooms.keys())
+        if (!this.connected.has(socket) || this.expired(socket)) rooms.delete(socket);
+      if (through !== undefined) {
+        if (through !== this.moves[0]) continue;
+        this.moves.shift();
+        if ([...this.connected.values()].some((entry) => entry.requested)) this.dirty = true;
+      }
       const at = this.now();
       let due = Infinity;
       const visitors = new Map<string, Map<string, Visitor>>();
@@ -180,7 +237,8 @@ export class ScenePresenceFeed {
         const entry = this.connected.get(socket)!;
         const local = visitors.get(room.spaceId)!;
         try {
-          const subscribed = entry.requested || entry.visible;
+          if (this.expired(socket)) continue;
+          const subscribed = (through === undefined && entry.requested) || entry.visible;
           const attachment = decodeSceneConnectionAttachment(socket.deserializeAttachment());
           socket.serializeAttachment({
             ...attachment,
@@ -195,7 +253,14 @@ export class ScenePresenceFeed {
           if (!subscribed) continue;
           const visible = new Map(room.canSeeVisitors ? local : undefined);
           visible.delete(entry.id);
-          this.send(socket, entry, room, visible, returns);
+          this.send(
+            socket,
+            entry,
+            room,
+            visible,
+            returns,
+            through === undefined && entry.requested,
+          );
         } catch (error) {
           this.failed(socket, error);
         }
@@ -216,6 +281,7 @@ export class ScenePresenceFeed {
     room: PresenceRoom,
     visible: Map<string, Visitor>,
     returns: Map<string, number>,
+    roster: boolean,
   ) {
     const event = (id: string, event: ScenePresence["event"]) =>
       socket.send(
@@ -245,7 +311,7 @@ export class ScenePresenceFeed {
       }
     }
     entry.visible = new Map([...visible].map(([id, visitor]) => [id, visitor.status]));
-    if (entry.requested) {
+    if (roster) {
       socket.send(
         encodeSceneConnectionControl({
           protocolVersion: 1,

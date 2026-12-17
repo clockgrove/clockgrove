@@ -243,8 +243,8 @@ export class SceneDelivery<A extends SceneAuthority = SceneAuthority> {
       now,
       () => {
         const reads = sceneReads();
-        return async (socket, inhabitants) =>
-          (await this.describe(socket, reads, inhabitants))?.room;
+        return async (socket, inhabitants, through) =>
+          (await this.describe(socket, reads, inhabitants, through))?.room;
       },
       background,
       (socket, error) => {
@@ -252,6 +252,9 @@ export class SceneDelivery<A extends SceneAuthority = SceneAuthority> {
         this.obsoleteError(error);
       },
       residents,
+      (socket) =>
+        this.expired(socket, decodeSceneConnectionAttachment(socket.deserializeAttachment())),
+      (socket) => this.backpressure(socket),
     );
   }
 
@@ -477,7 +480,12 @@ export class SceneDelivery<A extends SceneAuthority = SceneAuthority> {
     await this.describe(socket);
   }
 
-  private async describe(socket: SceneSocket, reads?: SceneReads, inhabitants?: boolean) {
+  private async describe(
+    socket: SceneSocket,
+    reads?: SceneReads,
+    inhabitants?: boolean,
+    presenceThrough?: bigint,
+  ) {
     if (!this.readFeed || this.fresh.has(socket) || this.retired.has(socket)) return;
     const intent = this.intents.get(socket);
     const attachment = decodeSceneConnectionAttachment(socket.deserializeAttachment());
@@ -497,6 +505,7 @@ export class SceneDelivery<A extends SceneAuthority = SceneAuthority> {
       const description = await this.readFeed(attachment, authority, {
         describe: true,
         ...(inhabitants === undefined ? {} : { presence: inhabitants }),
+        ...(presenceThrough === undefined ? {} : { presenceThrough }),
         cues: [],
         ...(result.stored === undefined ? {} : { stored: result.stored }),
       });

@@ -296,7 +296,7 @@ export async function readScenePerceptions(
       : audience.spaceId;
   const state = stored.document.state;
   if (request.presence !== undefined) {
-    const spaceId = await anchorAt(head);
+    const spaceId = await anchorAt(request.presenceThrough ?? head);
     const map = visitors ?? sceneLabels(state, spaceId);
     const place = map.spaces.find((entry) => entry.id === spaceId);
     if (!place || place.denyEntry !== undefined) return { frames: [] };

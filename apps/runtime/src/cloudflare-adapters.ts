@@ -1478,7 +1478,12 @@ export class SpaceDO extends OwnerAdapter {
         if (newlyCommitted && result.outcome !== "rejected" && input) {
           const source = result.events.find((event) => event.commandId === input.command.commandId);
           if (source?.attribution.personaId)
-            this.sceneDelivery.presence.acted(source.attribution.personaId);
+            this.sceneDelivery.presence.acted(
+              source.attribution.personaId,
+              input.command.type === "visitor.move" || input.command.type === "visitor.join"
+                ? source.partitionSequence
+                : undefined,
+            );
         }
         const waitUntil = (work: Promise<unknown>) => this.state.waitUntil(work);
         await Promise.allSettled([

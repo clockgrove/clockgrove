@@ -21,6 +21,8 @@ export interface SceneFeedRequest {
   readonly describe: boolean;
   /** Presence needs only the anchor except on a roster read. */
   readonly presence?: boolean;
+  /** A committed movement compares every visitor's anchor at this same position. */
+  readonly presenceThrough?: bigint;
   readonly cues: readonly SceneCueHint[];
 }
 
