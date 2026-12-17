@@ -34,12 +34,13 @@ import {
   observedBelief,
 } from "./belief-check-shadow.js";
 import { decodeCanonicalNode } from "./canonical-node.js";
-import { WORLD_KERNEL_EVENT_TYPES } from "./event-registry.js";
+import { VISITOR_MOBILITY, WORLD_KERNEL_EVENT_TYPES } from "./event-registry.js";
 import type { PartitionReplayPorts } from "./partition-replay.js";
 import { replayToSequence } from "./partition-replay.js";
 import { plainValue } from "./partition-state.js";
 import type { RuntimeAuthorizationContext } from "./persistence.js";
 import type { PartitionSnapshotPorts } from "./snapshots.js";
+import { replayMobility } from "./visitor-mobility.js";
 import type { WorldPartitionScope } from "./world-command.js";
 
 export {
@@ -497,13 +498,13 @@ export async function rebuildActorCognition(
     const to = from + RECOVERY_PAGE - 1n < through ? from + RECOVERY_PAGE - 1n : through;
     const sources =
       baseline === undefined
-        ? kernelSources(await ports.events.readPartition(partition, { from, to }))
+        ? physicalSources(await ports.events.readPartition(partition, { from, to }))
         : await baseline.sources(from, to);
-    const perceived = perceiveWorldCognition(state, sources, policy, {
+    const perceived = perceivePage(state, sources, policy, {
       seekingFood: relating !== undefined,
     });
     state = perceived.state;
-    const last = sources.at(-1);
+    const { last } = perceived;
     // Replaying an actor's hearsay can depend on another actor's hearsay or trust earlier
     // in the suffix. Seed each encountered non-listener input from its own manifest head
     // before the page can revise it. Only the requested actor's drafts go into the result.
@@ -580,23 +581,61 @@ export async function rebuildActorCognition(
   return { drafts, cognitionHash: cognitionHash(drafts) };
 }
 
-function kernelSources(
+type PhysicalSource = PerceptionSourceEvent | { readonly mobility: unknown };
+
+function physicalSources(
   page: readonly {
     readonly eventId: string;
     readonly commandId: string;
     readonly type: string;
     readonly payload: unknown;
   }[],
-): PerceptionSourceEvent[] {
-  return page
-    .filter((event) => KERNEL_EVENT_TYPES.has(event.type))
-    .map((event) => ({
-      eventId: event.eventId,
-      commandId: event.commandId,
-      kernelEvent: plainValue(
-        decodeCanonicalNode((event.payload as { kernelEvent: never }).kernelEvent),
-      ) as WorldEvent,
-    }));
+): PhysicalSource[] {
+  const sources: PhysicalSource[] = [];
+  for (const event of page) {
+    if (event.type === VISITOR_MOBILITY) sources.push({ mobility: event.payload });
+    else if (KERNEL_EVENT_TYPES.has(event.type))
+      sources.push({
+        eventId: event.eventId,
+        commandId: event.commandId,
+        kernelEvent: plainValue(
+          decodeCanonicalNode((event.payload as { kernelEvent: never }).kernelEvent),
+        ) as WorldEvent,
+      });
+  }
+  return sources;
+}
+
+function perceivePage(
+  initial: WorldState,
+  sources: readonly PhysicalSource[],
+  policy: WorldPerceptionPolicy,
+  options: { seekingFood: boolean },
+) {
+  let state = initial;
+  let last: PerceptionSourceEvent | undefined;
+  const perceptions: PerceivedCognition[] = [];
+  const ownerDeaths = new Map<string, RelationshipOwnerDeath>();
+  const pending: PerceptionSourceEvent[] = [];
+  function flush() {
+    if (!pending.length) return;
+    const folded = perceiveWorldCognition(state, pending, policy, options);
+    state = folded.state;
+    perceptions.push(...folded.perceptions);
+    for (const [id, death] of folded.ownerDeaths) ownerDeaths.set(id, death);
+    pending.length = 0;
+  }
+  for (const source of sources) {
+    if ("mobility" in source) {
+      flush();
+      state = replayMobility(state, source.mobility);
+    } else {
+      pending.push(source);
+      last = source;
+    }
+  }
+  flush();
+  return { state, perceptions, ownerDeaths, last };
 }
 
 export type RecordWorldPerceptionsPorts = {
@@ -725,14 +764,14 @@ export async function recordWorldPerceptions(
       : await baseline.replay(cursor);
   const sources =
     baseline === undefined
-      ? kernelSources(
+      ? physicalSources(
           await ports.events.readPartition(partition, { from: cursor + 1n, to: target }),
         )
       : await baseline.sources(cursor + 1n, target);
-  const perceived = perceiveWorldCognition(start.state, sources, policy, {
+  const perceived = perceivePage(start.state, sources, policy, {
     seekingFood: cognition.relationships?.relationships === true,
   });
-  const last = sources.at(-1);
+  const { last } = perceived;
   const ownerDeaths = new Map([
     // Inherited freezes run only on the page crossing their branch authority cutoff.
     ...(baseline?.ownerDeaths?.(target, cursor) ?? []),

@@ -77,7 +77,8 @@ BEGIN
   END IF;
 
   IF v_denial IS NOT NULL AND (
-      v_visitor_decision IS NULL OR v_outcome <> 'rejected' OR v_denial <> 'entry-denied'
+      v_visitor_decision IS NULL OR v_outcome <> 'rejected' OR v_denial NOT IN ('entry-denied','not-joined','policy-denied','unavailable','anchored','space-only',
+      'invalid-input','invalid-crossing','wrong-placement','not-held','inaccessible','full','gift-refused','absent')
   ) THEN
     RAISE EXCEPTION 'invalid visitor denial' USING ERRCODE = '22023';
   END IF;
@@ -88,7 +89,8 @@ BEGIN
     ) VALUES (
       v_tenant, v_decision_id, v_command_id, CASE WHEN v_denial IS NULL THEN 'allow' ELSE 'deny' END,
       v_world, v_timeline, v_visitor_decision->>'actionId', v_visitor_decision->'attribution',
-      v_visitor_decision->'inputs', v_denial
+      ((v_visitor_decision->'inputs') - 'mobility') || CASE WHEN p_request ? 'mobility'
+        THEN jsonb_build_object('mobility', p_request->'mobility') ELSE '{}'::jsonb END, v_denial
     );
   END IF;
 
@@ -1438,6 +1440,10 @@ CREATE INDEX events_birth_receipt_lookup ON clockgrove.events USING btree (tenan
 
 CREATE INDEX events_causation_idx ON clockgrove.events USING btree (tenant_id, causation_id) WHERE (causation_id IS NOT NULL);
 
+CREATE INDEX events_presence_idx ON clockgrove.events (tenant_id,timeline_id,partition_id,(attribution->>'personaId'),partition_sequence DESC) WHERE event_type='VisitorTransition';
+
+CREATE INDEX events_mobility_idx ON clockgrove.events (tenant_id,timeline_id,partition_id,(payload#>>'{action,objectId}'),partition_sequence DESC) WHERE event_type='visitor.mobility';
+
 CREATE INDEX events_visitor_idx ON clockgrove.events USING btree (tenant_id, timeline_id, partition_id, principal_id, partition_sequence) WHERE (event_type = 'VisitorTransition'::text);
 
 CREATE INDEX events_clock_policy_idx ON clockgrove.events USING btree (tenant_id, timeline_id, partition_id, partition_sequence) WHERE (event_type = 'ClockPolicyChanged'::text);
@@ -1654,7 +1660,7 @@ GRANT SELECT,INSERT,UPDATE ON TABLE clockgrove.rule_pass_cursors TO clockgrove_r
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE clockgrove.streams TO clockgrove_runtime;
 
 -- Only the calling principal's live membership, held through the visitor action.
-CREATE FUNCTION clockgrove.visitor_authorized(t text,w text,tl text,p text,s text,membership text,persona text)
+CREATE FUNCTION clockgrove.visitor_authorized(t text,w text,tl text,p text,s text,membership text,persona text, expected_roles text[] DEFAULT NULL, recipient_event text DEFAULT NULL)
 RETURNS boolean LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO pg_catalog AS $$
   WITH eligible AS MATERIALIZED (
     SELECT m.privacy_ceiling FROM clockgrove.world_memberships m
@@ -1664,12 +1670,25 @@ RETURNS boolean LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO pg_cat
       AND h.partition_id=p AND m.space_id=s AND l.kind='live' AND l.state='active'
       AND m.principal_id=clockgrove.runtime_principal_id() AND m.principal_id NOT LIKE 'system:%'
       AND m.membership_id=membership AND m.persona_id=persona AND clockgrove.membership_in_force(m)
+      AND (expected_roles IS NULL OR (m.roles @> expected_roles AND m.roles <@ expected_roles))
       AND NOT ('actor'=ANY(m.roles)) AND 'runtime:world-command'=ANY(m.grants)
       AND clockgrove.world_is_ready(t,w)
     FOR SHARE OF m
-  )
-  SELECT EXISTS (
-    SELECT 1 FROM eligible
+  ), recipient AS MATERIALIZED (
+    SELECT r.privacy_ceiling FROM clockgrove.events e
+    JOIN clockgrove.world_memberships r USING (tenant_id,world_id,timeline_id,space_id,principal_id)
+    WHERE EXISTS (SELECT 1 FROM eligible) AND e.tenant_id=t AND e.world_id=w AND e.timeline_id=tl AND e.partition_id=p AND e.space_id=s
+      AND e.event_id=recipient_event AND e.event_type='VisitorTransition' AND e.privacy_class='public_scene'
+      AND r.membership_id=e.attribution->>'worldMembershipId' AND r.persona_id=e.attribution->>'personaId'
+      AND clockgrove.membership_in_force(r) AND NOT ('actor'=ANY(r.roles))
+      AND 'runtime:world-command'=ANY(r.grants)
+    FOR SHARE OF r
+  ), valid AS (
+    SELECT is_sender FROM (
+      SELECT true AS is_sender,privacy_ceiling FROM eligible
+      UNION ALL
+      SELECT false,privacy_ceiling FROM recipient
+    ) candidates
     WHERE privacy_ceiling = jsonb_build_object(
         'version', 1, 'allowedCategories', privacy_ceiling->'allowedCategories')
       AND CASE WHEN jsonb_typeof(privacy_ceiling->'allowedCategories') = 'array' THEN (
@@ -1679,9 +1698,11 @@ RETURNS boolean LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO pg_cat
       ) ELSE false END
       AND privacy_ceiling->'allowedCategories' ? 'public_scene'
   )
+  SELECT EXISTS (SELECT 1 FROM valid WHERE is_sender)
+    AND (recipient_event IS NULL OR EXISTS (SELECT 1 FROM valid WHERE NOT is_sender))
 $$;
-REVOKE ALL ON FUNCTION clockgrove.visitor_authorized(text,text,text,text,text,text,text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION clockgrove.visitor_authorized(text,text,text,text,text,text,text) TO clockgrove_runtime;
+REVOKE ALL ON FUNCTION clockgrove.visitor_authorized(text,text,text,text,text,text,text,text[],text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.visitor_authorized(text,text,text,text,text,text,text,text[],text) TO clockgrove_runtime;
 
 -- The author acts from a current live membership. Preview membership grants no lifecycle authority.
 CREATE FUNCTION clockgrove.archive_physical_branch(p_tenant text, p_world text, p_live_timeline text, p_branch text, p_space text, p_membership text)
@@ -1813,6 +1834,7 @@ BEGIN
     CASE WHEN e.event_id IS NULL THEN NULL ELSE
       jsonb_build_object('partitionSequence',e.partition_sequence::text,'eventId',e.event_id,'type',e.event_type)
       || CASE WHEN e.privacy_class = 'public_scene' AND e.event_type = ANY (ARRAY[
+        'visitor.mobility',
         'asset.bound',
         'asset.rebound',
         'asset.unbound',

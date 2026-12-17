@@ -79,6 +79,7 @@ export * from "./postgres-usage-admission.js";
 export * from "./postgres-usage-webhooks.js";
 export {
   currentVisitorAnchor,
+  currentVisitorInventory,
   currentVisitorTransition,
   replayVisitorAnchor,
 } from "./postgres-visitors.js";
