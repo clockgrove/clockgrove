@@ -15,6 +15,7 @@ export {
   perceptionPolicyOf,
   type RecordedPerception,
   type WorldPerceptionPolicy,
+  worldPerceptionInput,
   worldPerceptions,
 } from "./cognition/perceptions.js";
 export * from "./cognition/policy-counterfactual.js";
