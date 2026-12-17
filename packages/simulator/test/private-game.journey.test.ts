@@ -157,6 +157,121 @@ it("starts over after an event win and keeps previous turns outside the new undo
   expect(game.snapshot().journal).toHaveLength(4);
 });
 
+it("scores resolved placement handles even when a name matches another handle", async () => {
+  const { issuer, definition } = await lighthouse();
+  const { policy } = definition;
+  const containerId = decodeOpaqueId("beacon.chest", "ObjectId");
+  const placement = { kind: "put", objectId: hammer, containerId } as const;
+  const axe = { ...placement, objectId: "visitor-object-9" };
+  const world = createPrivateGameWorld(
+    {
+      ...definition,
+      policy: {
+        ...policy,
+        entities: policy.entities.map((item) =>
+          item.id === "beacon.axe-01"
+            ? { ...item, name: hammer, discoverBy: "listen" as const }
+            : item,
+        ),
+      },
+      points: [
+        { id: "hammer", when: placement },
+        { id: "axe", when: axe },
+      ],
+      win: { points: ["hammer"] },
+    },
+    issuer,
+  );
+  const game = world.start(issuer);
+  game.act(pickup);
+  game.act(north);
+  game.act({ kind: "drop", objectId: hammer });
+  game.act({ kind: "move", exit: "south" });
+  game.act({ kind: "listen" });
+  expect(game.act(pickup).inventory).toEqual(["visitor-object-9"]);
+  expect(game.act(placement)).toMatchObject({ turn: 7, score: 1, outcome: "playing" });
+  const resumed = world.resume(issuer, game.snapshot().journal);
+  expect(resumed.why()).toEqual([{ id: "axe", cause: 8, event: axe }]);
+});
+
+it("retrieves a placed hammer from the open chest after resume", async () => {
+  const { issuer, world } = await lighthouse();
+  const game = world.start(issuer);
+  game.act(pickup);
+  game.act({
+    kind: "put",
+    objectId: hammer,
+    containerId: decodeOpaqueId("beacon.chest", "ObjectId"),
+  });
+  const resumed = world.resume(issuer, game.snapshot().journal);
+  expect(resumed.act(pickup)).toMatchObject({ turn: 3, inventory: [hammer] });
+  expect(resumed.undo()).toMatchObject({ turn: 2, inventory: [] });
+});
+
+it("restores a discovered light, remembers crossed exits and undoes placement in the dark", async () => {
+  const { issuer, definition } = await lighthouse();
+  const { policy } = definition;
+  const world = createPrivateGameWorld(
+    {
+      ...definition,
+      policy: {
+        ...policy,
+        spaces: policy.spaces.map((space) => ({ ...space, dark: space.id === "beacon.hall" })),
+        entities: policy.entities.map((item) => {
+          if (item.id === hammer) return { ...item, discoverBy: "touch", light: true };
+          if (item.id === "beacon.chest") return { ...item, discoverBy: "listen" };
+          return item;
+        }),
+      },
+    },
+    issuer,
+  );
+  const game = world.start(issuer);
+  const initial = game.read();
+  expect(game.act(north)).toMatchObject({
+    turn: 0,
+    refusal: { code: "too-dark", reason: "It is too dark to find that way." },
+  });
+  expect(game.act(pickup)).toMatchObject({ turn: 0, refusal: { code: "unknown-target" } });
+  expect(game.act({ kind: "listen" }).found).toEqual([{ id: "visitor-object-8", name: "Chest" }]);
+  expect(game.act({ kind: "touch" }).found).toEqual([{ id: "visitor-object-5", name: "Hammer" }]);
+  const objectId = decodeOpaqueId("visitor-object-5", "ObjectId");
+  const containerId = decodeOpaqueId("visitor-object-8", "ObjectId");
+  expect(game.act({ kind: "pickup", objectId }).inventory).toEqual([objectId]);
+  expect(game.act({ kind: "light", target: objectId })).toMatchObject({
+    turn: 4,
+    look: { name: "Lighthouse hall" },
+  });
+  const { journal } = game.snapshot();
+  expect(journal.flatMap((entry) => (entry.kind === "action" ? [entry.event] : []))).toEqual([
+    { kind: "sensed", sense: "listen" },
+    { kind: "sensed", sense: "touch" },
+    { kind: "pickup", objectId: hammer },
+    { kind: "sensed", sense: "light" },
+  ]);
+  expect(() => world.resume({ ...issuer }, journal)).toThrow("Untrusted game issuer");
+  const continued = world.resume(issuer, journal);
+  expect(continued.act({ kind: "put", objectId, containerId })).toMatchObject({
+    turn: 5,
+    inventory: [],
+    look: { name: "Darkness" },
+  });
+  expect(continued.undo()).toMatchObject({
+    turn: 4,
+    inventory: [objectId],
+    look: { name: "Lighthouse hall" },
+  });
+  continued.act(north);
+  continued.act({ kind: "move", exit: "south" });
+  expect(continued.act({ kind: "extinguish", target: objectId })).toMatchObject({
+    turn: 7,
+    look: { name: "Darkness" },
+  });
+  expect(continued.act(north)).toMatchObject({ turn: 8, score: 1 });
+  expect(continued.startOver()).toEqual(initial);
+  expect(continued.act({ kind: "pickup", objectId }).refusal?.code).toBe("unknown-target");
+});
+
 it("replays discoveries, remembered passages and a score caused by hearing the hum stop", async () => {
   const { issuer, definition } = await lighthouse();
   const policy = definition.policy;
