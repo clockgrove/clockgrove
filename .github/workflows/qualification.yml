@@ -33,6 +33,7 @@ on:
           - wave1-long-runs
           - fixture-soak
           - wave3-load-curves
+          - visitor-crowd
           - wave7-local
           - wave8-local
           - advisories
@@ -544,6 +545,48 @@ jobs:
           path: ${{ env.CLOCKGROVE_TEST_TIMINGS_DIR }}/timings.json
           if-no-files-found: error
 
+  visitor-crowd:
+    # Issue 1472 requires ten minutes at full load. Allow fifteen more for setup, smaller
+    # crowds and journal verification, plus ten for installation and evidence upload.
+    needs: [stale]
+    if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.stale.outputs.qualify == 'true') && (github.event_name != 'workflow_dispatch' || !inputs.hosted && (inputs.only == 'all' || inputs.only == 'visitor-crowd')) }}
+    runs-on: ${{ vars.QUALITY_RUNNER || 'ubuntu-26.04' }}
+    timeout-minutes: 35
+    env:
+      TURBO_FORCE: "true"
+    steps:
+      - name: Record runner facts
+        env:
+          RUNNER_LABEL: ${{ vars.QUALITY_RUNNER || 'ubuntu-26.04' }}
+          RUNNER_NAME: ${{ runner.name }}
+        run: printf 'runner=%s label=%s cpus=%s memory=%s\n' "$RUNNER_NAME" "$RUNNER_LABEL" "$(nproc)" "$(free -b | awk '/^Mem:/ {print $2}')"
+
+      - name: Initialize runner-local evidence directory
+        run: printf 'CI_EVIDENCE_DIR=%s/visitor-crowd-evidence\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+
+      - name: Check out candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up pinned toolchain
+        uses: ./.github/actions/toolchain
+
+      - name: Install the locked dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Qualify concurrent visitors
+        run: node scripts/ci/evidence.mjs run --timeout-minutes 25 "$CI_EVIDENCE_DIR" qualify-visitor-crowd pnpm run qualify:visitor-crowd
+
+      - name: Retain visitor crowd evidence
+        if: ${{ always() && !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: visitor-crowd-evidence
+          path: ${{ runner.temp }}/visitor-crowd-evidence
+          if-no-files-found: error
+          retention-days: 90
+
   wave7-local:
     needs: [stale]
     if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.stale.outputs.qualify == 'true') && (github.event_name != 'workflow_dispatch' || !inputs.hosted && (inputs.only == 'all' || inputs.only == 'wave7-local')) }}
@@ -861,7 +904,7 @@ jobs:
   # silent (owner decision 2026-12-01: per-PR CI runs only the fast checks, so this run is the only
   # one that runs test:runtime and the long runs).
   report:
-    needs: [qualification, wave1-long-runs, fixture-soak, wave3-load-curves, wave7-local, wave8-local, game-target-replay, browser-host]
+    needs: [qualification, wave1-long-runs, fixture-soak, wave3-load-curves, visitor-crowd, wave7-local, wave8-local, game-target-replay, browser-host]
     if: ${{ failure() && github.event_name == 'schedule' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5

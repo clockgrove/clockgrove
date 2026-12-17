@@ -1,21 +1,36 @@
 import { decodeOpaqueId, type ObjectId, type SpaceId } from "@clockgrove/contracts";
 import type { WorldState } from "@clockgrove/domain";
 import {
+  audibleStandingSounds,
+  burningSpaces,
   canonicalBytes,
   decideVisitorAction,
   decideVisitorMobility,
+  decideVisitorSense,
   decideVisitorUse,
+  emptyVisitorSenses,
   lookAsVisitor,
   type MobilityState,
   type ObjectUse,
+  replayVisitorSense,
+  resolveVisitorTarget,
+  type SoundHearing,
+  standingSoundChanges,
   type VisitorMap,
+  type VisitorSenseFact,
+  type VisitorSenses,
+  visitorDark,
   visitorInventory,
+  visitorItem,
 } from "@clockgrove/kernel";
 import { bytesEqual } from "./canonical-decode.js";
 import { SCENARIO_LIMITS } from "./scenario/document.js";
 import { clonePlain } from "./scenario/support.js";
 
+type SenseAction = Parameters<typeof decideVisitorSense>[3];
+
 export type GameAction =
+  | SenseAction
   | { readonly kind: "move"; readonly exit: string }
   | { readonly kind: "pickup" | "drop"; readonly objectId: ObjectId }
   | {
@@ -25,7 +40,11 @@ export type GameAction =
       readonly use: ObjectUse;
     };
 
+type HearingFact = Pick<SoundHearing, "kind" | "soundId">;
+
 export type GameFact =
+  | HearingFact
+  | { readonly kind: "sensed"; readonly sense: SenseAction["kind"] }
   | { readonly kind: "moved"; readonly spaceId: string }
   | { readonly kind: "pickup" | "drop"; readonly objectId: string }
   | { readonly kind: "use"; readonly use: ObjectUse; readonly targetId: string };
@@ -53,12 +72,28 @@ export interface GameIssuer {
 
 export type GameEvent =
   | ({ readonly kind: "started" } & Guest)
-  | { readonly kind: "action"; readonly action: GameAction; readonly event: GameFact }
+  | {
+      readonly kind: "action";
+      readonly action: GameAction;
+      readonly event: GameFact;
+      readonly facts?: readonly VisitorSenseFact[];
+    }
+  | { readonly kind: "hearing"; readonly cause: number; readonly hearing: SoundHearing }
   | { readonly kind: "point"; readonly id: string; readonly cause: number }
   | { readonly kind: "undo"; readonly action: number | null }
   | { readonly kind: "start-over" };
 
+interface SoundExplanation {
+  readonly kind: SoundHearing["kind"];
+  readonly text: string;
+  readonly cause: number;
+  readonly act: GameAction["kind"];
+  readonly position: number;
+}
+
 interface Turn extends MobilityState {
+  readonly senses: VisitorSenses;
+  readonly changes: readonly SoundExplanation[];
   readonly spaceId: SpaceId;
   readonly earned: readonly {
     readonly id: string;
@@ -78,9 +113,13 @@ interface GameAnswer extends Guest {
   readonly look: ReturnType<typeof lookAsVisitor>;
   readonly inventory: readonly ObjectId[];
   readonly refusal?: Refusal;
+  readonly sounds?: readonly string[];
+  readonly changes?: readonly SoundExplanation[];
+  readonly found?: readonly { readonly id: ObjectId; readonly name: string }[];
 }
 
 interface GameSnapshot extends GameAnswer, MobilityState {
+  readonly senses: VisitorSenses;
   readonly spaceId: SpaceId;
   readonly earned: Turn["earned"];
   readonly journal: GameEvent[];
@@ -94,6 +133,11 @@ function matches(pattern: GameFact, event: GameFact) {
       return (
         event.kind === "use" && pattern.targetId === event.targetId && pattern.use === event.use
       );
+    case "sensed":
+      return event.kind === "sensed" && pattern.sense === event.sense;
+    case "sound-stopped":
+    case "sound-returned":
+      return event.kind === pattern.kind && pattern.soundId === event.soundId;
     default:
       return pattern.kind === event.kind && pattern.objectId === event.objectId;
   }
@@ -105,6 +149,8 @@ export function createPrivateGameWorld(
   trustedIssuer: GameIssuer,
 ) {
   const { policy, state, points = [], win } = clonePlain(definition);
+  const protectedItems = policy.entities.some((item) => item.discoverBy || item.group);
+  const hasSounds = !!policy.standingSounds?.length;
   const ids = new Set(points.map((point) => point.id));
   if (
     ids.size !== points.length ||
@@ -121,6 +167,8 @@ export function createPrivateGameWorld(
     earned: [],
     outcome: "playing",
     action: 0,
+    senses: emptyVisitorSenses,
+    changes: [],
   };
 
   function session({ gameId, guestId }: Guest) {
@@ -130,16 +178,51 @@ export function createPrivateGameWorld(
     // Kernel transitions replace state, so prior turns can share unchanged entities.
     const turns = [origin];
     const current = () => turns[turns.length - 1]!;
-    function read(refusal?: Refusal): GameAnswer {
-      const { spaceId, state, possessions, outcome, earned } = current();
+    function publicId(id: string) {
+      const { spaceId, state, senses } = current();
+      const item = policy.entities.find((item) => item.id === id);
+      if (!item?.discoverBy && !item?.group) return decodeOpaqueId(id, "ObjectId");
+      // Only a discovered individual can have been held or scored.
+      return visitorItem(
+        policy,
+        { personaId, senses },
+        item,
+        !visitorDark(policy, spaceId, state, senses),
+      )!.id;
+    }
+    function why() {
+      return clonePlain(
+        current().earned.map((point) => {
+          const { event } = point;
+          if ("objectId" in event)
+            return { ...point, event: { ...event, objectId: publicId(event.objectId) } };
+          if ("targetId" in event)
+            return { ...point, event: { ...event, targetId: publicId(event.targetId) } };
+          return point;
+        }),
+      );
+    }
+    function read(
+      refusal?: Refusal,
+      found?: GameAnswer["found"],
+      changes?: Turn["changes"],
+    ): GameAnswer {
+      const { spaceId, state, possessions, outcome, earned, senses } = current();
       return clonePlain({
         gameId,
         guestId,
         turn: turns.length - 1,
         score: earned.length,
         outcome,
-        look: lookAsVisitor(policy, spaceId, state, possessions),
-        inventory: visitorInventory(possessions, personaId),
+        look: lookAsVisitor(policy, spaceId, state, possessions, { personaId, senses }),
+        inventory: [...new Set(visitorInventory(possessions, personaId).map(publicId))],
+        ...(hasSounds
+          ? {
+              sounds: audibleStandingSounds(policy, spaceId, new Set(burningSpaces(state, senses))),
+            }
+          : {}),
+        ...(found?.length ? { found } : {}),
+        ...(changes?.length ? { changes } : {}),
         ...(refusal ? { refusal: { code: refusal.code, reason: refusal.reason } } : {}),
       });
     }
@@ -153,16 +236,24 @@ export function createPrivateGameWorld(
       let action: GameAction;
       const visitor = {
         personaId,
+        senses: before.senses,
         spaceId: before.spaceId,
         roles: ["visitor"],
         presentPersonas: [],
       };
       let { spaceId, state, possessions } = before;
+      const resolve = (objectId: ObjectId) =>
+        protectedItems
+          ? resolveVisitorTarget(policy, before, visitor, objectId)
+          : { ok: true as const, objectId };
       let event: GameFact;
+      let senses = before.senses;
+      let facts: readonly VisitorSenseFact[] = [];
+      let found: GameAnswer["found"];
       switch (kind) {
         case "move": {
           action = { kind, exit: input.exit };
-          const route = decideVisitorAction(policy, spaceId, action);
+          const route = decideVisitorAction(policy, spaceId, action, { ...visitor, state });
           if (!route.ok) return read(route);
           spaceId = route.spaceId;
           if (visitorInventory(possessions, personaId).length) {
@@ -176,51 +267,105 @@ export function createPrivateGameWorld(
             if (!crossing.ok) return read(crossing);
             ({ state, possessions } = crossing);
           }
+          if (route.transition?.kind === "moved")
+            senses = replayVisitorSense(senses, { ...route.transition, personaId });
           event = { kind: "moved", spaceId };
           break;
         }
         case "pickup":
         case "drop": {
           action = { kind, objectId: input.objectId };
-          const result = decideVisitorMobility(policy, before, visitor, action);
+          const target = resolve(action.objectId);
+          if (!target.ok) return read(target);
+          const result = decideVisitorMobility(policy, before, visitor, {
+            kind,
+            objectId: target.objectId,
+          });
           if (!result.ok) return read(result);
           ({ state, possessions } = result);
-          event = { kind: action.kind, objectId: action.objectId };
+          event = { kind: action.kind, objectId: target.objectId };
           break;
         }
         case "use": {
           action = { kind, toolId: input.toolId, targetId: input.targetId, use: input.use };
-          const result = decideVisitorUse(policy, before, visitor, action);
+          const tool = resolve(action.toolId);
+          const target = resolve(action.targetId);
+          if (!target.ok && target.code === "group") return read(target);
+          if (!tool.ok) return read(tool);
+          if (!target.ok) return read(target);
+          const result = decideVisitorUse(policy, before, visitor, {
+            ...action,
+            toolId: tool.objectId,
+            targetId: target.objectId,
+          });
           if (!result.ok) return read(result);
           state = result.state;
-          event = { kind: "use", targetId: action.targetId, use: action.use };
+          event = { kind: "use", targetId: target.objectId, use: action.use };
+          break;
+        }
+        case "listen":
+        case "touch":
+        case "light":
+        case "extinguish": {
+          action =
+            kind === "light" || kind === "extinguish" ? { kind, target: input.target } : { kind };
+          const result = decideVisitorSense(policy, before, visitor, action);
+          if (!result.ok) return read(result);
+          facts = result.facts;
+          found = result.found;
+          senses = facts.reduce(replayVisitorSense, senses);
+          event = { kind: "sensed", sense: kind };
           break;
         }
         default:
           throw new Error("Unknown game action");
       }
-      const cause = journal.push({ kind: "action", action, event });
+      const cause = journal.push({
+        kind: "action",
+        action,
+        event,
+        ...(facts.length ? { facts } : {}),
+      });
+      const causes: { cause: number; event: GameFact }[] = [{ cause, event }];
+      const changes: SoundExplanation[] = [];
+      if (hasSounds) {
+        const hearings = standingSoundChanges(
+          policy,
+          decodeOpaqueId(String(cause), "CommandId"),
+          new Map([[personaId, spaceId]]),
+          new Set(burningSpaces(before.state, before.senses)),
+          new Set(burningSpaces(state, senses)),
+        );
+        for (const hearing of hearings) {
+          const position = journal.push({ kind: "hearing", cause, hearing });
+          changes.push({ kind: hearing.kind, text: hearing.text, cause, act: kind, position });
+          causes.push({ cause: position, event: { kind: hearing.kind, soundId: hearing.soundId } });
+        }
+      }
       const earned = [...before.earned];
       for (const { id, when } of points) {
-        if (matches(when, event) && !earned.some((point) => point.id === id)) {
-          journal.push({ kind: "point", id, cause });
-          earned.push({ id, cause, event });
+        const match = causes.find(({ event }) => matches(when, event));
+        if (match && !earned.some((point) => point.id === id)) {
+          journal.push({ kind: "point", id, cause: match.cause });
+          earned.push({ id, ...match });
         }
       }
       const won =
         win &&
         ("points" in win
           ? win.points.every((id) => earned.some((point) => point.id === id))
-          : matches(win, event));
+          : causes.some(({ event }) => matches(win, event)));
       turns.push({
         action: cause,
+        senses,
+        changes,
         state,
         possessions,
         spaceId,
         earned,
         outcome: won ? "won" : "playing",
       });
-      return read();
+      return read(undefined, found, changes);
     }
     function undo() {
       const removed = turns.length > 1 ? turns.pop() : undefined;
@@ -233,15 +378,16 @@ export function createPrivateGameWorld(
       return read();
     }
     function snapshot(): GameSnapshot {
-      const { state, possessions, spaceId, earned } = current();
-      return clonePlain({ ...read(), state, possessions, spaceId, earned, journal });
+      const { state, possessions, spaceId, earned, senses } = current();
+      return clonePlain({ ...read(), state, possessions, spaceId, earned, senses, journal });
     }
     return {
       read: () => read(),
       act,
       undo,
       startOver,
-      why: () => clonePlain(current().earned),
+      why,
+      whySounds: () => clonePlain(turns.flatMap((turn) => turn.changes)),
       snapshot,
     };
   }
