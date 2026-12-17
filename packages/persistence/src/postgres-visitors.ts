@@ -210,3 +210,15 @@ export function sceneVisitorAnchor(
     return rows.length === 0 ? null : decodeVisitorTransition(rows[0]).spaceId;
   });
 }
+
+/** Match the public room snapshot even if a carry or drop has since committed. */
+export function scenePossessions(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: WorldPartitionScope & { readonly spaceId: SpaceId },
+  through: bigint,
+) {
+  return withClientTransaction(client, { authorization }, () =>
+    possessionsAt(client, scope, through),
+  );
+}

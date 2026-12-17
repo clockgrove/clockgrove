@@ -76,9 +76,10 @@ it("shows a keeper's drop, carries only its sound through the exit and resumes i
       sound = false,
     ) => {
       const physical = type.startsWith("containment.");
-      const revision = physical
-        ? BigInt(await owner.sql("SELECT revision FROM clockgrove.partition_states"))
-        : null;
+      const revision =
+        physical || type === "visitor.mobility"
+          ? BigInt(await owner.sql("SELECT revision FROM clockgrove.partition_states"))
+          : null;
       const command = advanceCommand(owner.world, key, 0n, revision);
       const result = await owner.submit(
         {
@@ -185,6 +186,13 @@ it("shows a keeper's drop, carries only its sound through the exit and resumes i
       await expect
         .poll(() => resumed.perceptions.map((p) => p.description))
         .toEqual(["containment.put: Hammer, Keeper.", drop]);
+      await submit("pick-up", "visitor.mobility", {
+        action: { kind: "pickup", objectId: contents.objectId },
+      });
+      const carrying = await open();
+      expect(carrying.room?.entities).toEqual(
+        local.room?.entities.filter((entity) => entity.id !== contents.objectId),
+      );
     } finally {
       for (const socket of sockets) socket.close();
     }

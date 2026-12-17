@@ -12,7 +12,7 @@ import type {
   SpaceId,
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
-import type { WorldBehaviorPolicy, WorldState } from "@clockgrove/domain";
+import { fixedPoint, type WorldBehaviorPolicy, type WorldState } from "@clockgrove/domain";
 import {
   CANDIDATE_SOURCES,
   lookAsVisitor,
@@ -20,15 +20,18 @@ import {
   PERCEPTION_EVENT_VERSION,
   type PerceptionAnchor,
   type PerceptionSourceEvent,
+  type Possession,
   perceptionPolicyOf,
   resolveAnchoredPerception,
   resolveAudience,
   sha256Hex,
+  type VisitorMap,
   type WorldPerceptionPolicy,
 } from "@clockgrove/kernel";
 import {
   type PostgreSqlClient,
   type PostgreSqlWorldOwnerReader,
+  scenePossessions,
   sceneVisitorAnchor,
 } from "@clockgrove/persistence";
 import {
@@ -51,13 +54,29 @@ export type { SceneFeedStart } from "./scene-perception-history.js";
 const windowSize = 128n;
 const gap: ScenePerceptionGap = { protocolVersion: 1, type: "perception_gap" };
 
+// Without a visitor map use the same public labels and archetypes as livingSceneOf.
+function sceneLabels(state: WorldState, spaceId: SpaceId): VisitorMap {
+  return {
+    entrySpaceId: spaceId,
+    spaces: [{ id: spaceId, name: spaceId, description: `You are in ${spaceId}.`, exits: [] }],
+    entities: state.entities
+      .filter((entity) => entity.spaceId === spaceId)
+      .map(({ objectId, archetypeId }) => ({
+        id: objectId,
+        name: objectId,
+        description: archetypeId,
+      })),
+  };
+}
+
 function describeRoom(
   state: WorldState,
   spaceId: SpaceId,
-  policy: VisitorPolicy,
+  policy: VisitorPolicy | undefined,
+  possessions: readonly Possession[],
   behavior?: WorldBehaviorPolicy,
 ): SceneSpaceDescription | undefined {
-  const room = lookAsVisitor(policy, spaceId, state);
+  const room = lookAsVisitor(policy ?? sceneLabels(state, spaceId), spaceId, state, possessions);
   if (!room.ok) return;
   const surfaces = sceneSurfaces(behavior, state, [], new Set(room.entities.map((e) => e.id)));
   const moving = new Set(
@@ -103,6 +122,29 @@ function senseCue(
   modality: "sound" | "sight",
 ): ReturnType<typeof resolveAnchoredPerception> {
   const { kernelEvent, eventId } = source;
+  // A crossing leaves the mover at the segment origin until settlement.
+  if (cue.pose && cue.objectId) {
+    const { frameId, frameVersion, coordinates } = cue.pose;
+    const mover = state.entities.find((e) => e.objectId === cue.objectId);
+    if (
+      !mover ||
+      mover.pose.frameId !== frameId ||
+      mover.pose.frameVersion !== frameVersion ||
+      coordinates.length !== mover.pose.coordinates.length
+    )
+      return;
+    const [x, y, z] = coordinates.map((value) => fixedPoint(BigInt(value)));
+    if (x === undefined || y === undefined) return;
+    const pose: typeof mover.pose = {
+      frameId,
+      frameVersion,
+      coordinates: z === undefined ? [x, y] : [x, y, z],
+    };
+    state = {
+      ...state,
+      entities: state.entities.map((e) => (e === mover ? { ...mover, pose } : e)),
+    };
+  }
   // A directed or excluded event must never acquire a second, public route via its cue.
   if (perceivable.has(kernelEvent.type))
     return resolveAnchoredPerception(
@@ -225,14 +267,14 @@ export async function readScenePerceptions(
       : audience.spaceId;
   const state = stored.document.state;
   if (request.describe) {
-    if (!visitors) return { frames: [] };
+    const possessions = visitors ? await scenePossessions(client, authorization, scope, head) : [];
     const behavior = state.surfaces
       ? installedWorldBehaviorPack(
           installed,
           resources.map(({ value }) => value),
         ).policy
       : undefined;
-    const room = describeRoom(state, await anchorAt(head), visitors, behavior);
+    const room = describeRoom(state, await anchorAt(head), visitors, possessions, behavior);
     return { frames: room ? [room] : [] };
   }
   if (!policy) return { frames: [] };
@@ -326,8 +368,15 @@ export async function readScenePerceptions(
       frames.push({ ...common, detailLevel: "reduced", description });
       continue;
     }
-    for (const caption of effects) {
-      if (description.length + caption.length + 1 <= 4096) description += ` ${caption}`;
+    if (effects.length) {
+      const suffix = ` ${effects.join(" ")}`;
+      const available = 4096 - suffix.length;
+      if (description.length > available)
+        description = `${description
+          .slice(0, available - 1)
+          .replace(/[\uD800-\uDBFF]$/u, "")
+          .trimEnd()}…`;
+      description += suffix;
     }
     frames.push({
       ...common,

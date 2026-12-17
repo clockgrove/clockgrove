@@ -82,6 +82,7 @@ export {
   currentVisitorInventory,
   currentVisitorTransition,
   replayVisitorAnchor,
+  scenePossessions,
   sceneVisitorAnchor,
 } from "./postgres-visitors.js";
 export * from "./postgres-wake-triage.js";
