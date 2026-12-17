@@ -33,10 +33,13 @@ import {
 import { mcpFixtureEndpoints } from "./mcp-fixture.js";
 import { readScenario, runScenario } from "./scenario.js";
 import { createTestIssuer } from "./test-issuer.js";
-import { isReferenceShowcase, localWorldBirth, localWorldSource } from "./world-pack.js";
+import {
+  isReferenceShowcase,
+  localWorldBirth,
+  localWorldSource,
+  standalone,
+} from "./world-pack.js";
 
-declare const CLOCKGROVE_STANDALONE: boolean;
-const standalone = typeof CLOCKGROVE_STANDALONE !== "undefined" && CLOCKGROVE_STANDALONE;
 const require = createRequire(import.meta.url);
 const wranglerPackage = require.resolve("wrangler/package.json");
 const { Miniflare, convertV4MiniflareOptions } = createRequire(wranglerPackage)("miniflare");
