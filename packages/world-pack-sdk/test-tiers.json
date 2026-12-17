@@ -1,4 +1,9 @@
 {
+  "test/visitors.journey.contract.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Visitor routes and descriptions must name unambiguous pack resources and an open entry"
+  },
   "test/cue-bindings.journey.contract.test.ts": {
     "tier": 0,
     "seconds": 0,
