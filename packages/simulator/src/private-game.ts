@@ -71,6 +71,21 @@ interface Turn extends MobilityState {
 
 type Refusal = { readonly code: string; readonly reason: string };
 
+interface GameAnswer extends Guest {
+  readonly turn: number;
+  readonly score: number;
+  readonly outcome: Turn["outcome"];
+  readonly look: ReturnType<typeof lookAsVisitor>;
+  readonly inventory: readonly ObjectId[];
+  readonly refusal?: Refusal;
+}
+
+interface GameSnapshot extends GameAnswer, MobilityState {
+  readonly spaceId: SpaceId;
+  readonly earned: Turn["earned"];
+  readonly journal: GameEvent[];
+}
+
 function matches(pattern: GameFact, event: GameFact) {
   switch (pattern.kind) {
     case "moved":
@@ -115,7 +130,7 @@ export function createPrivateGameWorld(
     // Kernel transitions replace state, so prior turns can share unchanged entities.
     const turns = [origin];
     const current = () => turns[turns.length - 1]!;
-    function read(refusal?: Refusal) {
+    function read(refusal?: Refusal): GameAnswer {
       const { spaceId, state, possessions, outcome, earned } = current();
       return clonePlain({
         gameId,
@@ -213,7 +228,7 @@ export function createPrivateGameWorld(
       journal.push({ kind: "start-over" });
       return read();
     }
-    function snapshot() {
+    function snapshot(): GameSnapshot {
       const { state, possessions, spaceId, earned } = current();
       return clonePlain({ ...read(), state, possessions, spaceId, earned, journal });
     }
