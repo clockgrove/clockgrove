@@ -37,6 +37,7 @@ Three commands at version 1, owner `clockgrove.movement`, `expectedRevision: req
   walking detours along those edges. Clearance covers linear and floored positions conservatively.
 - For a blocked free walk (including the approach to or departure from an anchor), Dijkstra
   searches visible corners of each blocker's axis-aligned box expanded by one fixed-point tick.
+  A corner cannot coincide with an anchor across a guarded boundary.
   Costs are floor distances, with the goal first and then lexicographic coordinates on ties.
   This finite search may miss narrow gaps. Blocked endpoints, exhausted searches and routes
   beyond the waypoint limit fail `movement.route@1` at `payload.destination`.
@@ -119,6 +120,11 @@ portal, open or closed, joins it to another side. A point attaches to an anchor 
    on another side, that anchor wins. The place is the deepest region of the frame that contains
    the point and holds an anchor outside portal regions, climbing `parent` links while a region
    holds none.
+
+During a walk, replans and interruptions retain the side of the last reached anchor or,
+before reaching one, the first planned anchor (the destination for direct pose walks).
+An incidental exact match or a nearer anchor
+across a guarded boundary cannot change that side. Crossing a portal can.
 
 When start and destination attach to different sides and either side is guarded, the move goes
 straight to the start's anchor, over the graph to the destination's anchor, and straight on to a

@@ -174,3 +174,72 @@ it("reaches a goal just outside a disk on a monotone final leg", async () => {
     [354n, 354n],
   ]);
 });
+
+it("keeps detours and replans on the near side of a closed gate", async () => {
+  const base = await spatialFixture([
+    mover("mover", [0n, 0n]),
+    mover("rock", [2000n, 0n], { blockingRadius: fixedPoint(500n) }),
+    mover("gate", [0n, 0n], {
+      portal: {
+        status: "closed",
+        endpoints: [
+          { kind: "anchor", anchorId: "den-mouth" },
+          { kind: "anchor", anchorId: "garden-edge" },
+        ],
+      },
+    }),
+  ]);
+  const graph = anchorGraph();
+  const state = createWorldState({
+    ...base.partition.state,
+    anchorGraphs: [
+      parseAnchorGraph({
+        ...graph,
+        anchors: graph.anchors.map((anchor) =>
+          anchor.anchorId === "garden-edge" ? { ...anchor, coordinates: [1499n, -501n] } : anchor,
+        ),
+        edges: graph.edges.slice(0, 1),
+      }),
+    ],
+  });
+  const now = base.simulationTime;
+  const start = executeWorldKernel(
+    movementInput(
+      { ...base, partition: { ...base.partition, state } },
+      "movement.start",
+      startPayload("mover", toAnchor("porch-step"), { observeUntil: now }),
+      "walk",
+    ),
+    { mode: "test" },
+  );
+  if (!start.ok) throw new Error(JSON.stringify(start.error));
+  const moving = start.result.state;
+  expect(movementOf(moving, "mover")?.segment.waypoints).toEqual([
+    [0n, 0n],
+    [1499n, 501n],
+    [2501n, 501n],
+    [4000n, 0n],
+  ]);
+  const replan = (current: typeof moving, destination: unknown, at: bigint) =>
+    executeWorldKernel(
+      movementInput(
+        { ...base, partition: { ...base.partition, state: current, revision: current.revision } },
+        "movement.replan",
+        { ...startPayload("mover", destination, { observeUntil: at }), at },
+        `replan-${at}`,
+      ),
+      { mode: "test" },
+    );
+  const refused = {
+    ok: false,
+    error: { path: "payload.destination", check: "movement.route@1" },
+  };
+  const corner = now + 790n;
+  expect(replan(moving, toAnchor("garden-edge"), corner)).toMatchObject(refused);
+  expect(replan(moving, toPose(1499n, -501n), corner)).toMatchObject(refused);
+  const replacement = replan(moving, toAnchor("porch-step"), corner);
+  if (!replacement.ok) throw new Error(JSON.stringify(replacement.error));
+  expect(replan(replacement.result.state, toAnchor("garden-edge"), corner + 1n)).toMatchObject(
+    refused,
+  );
+});

@@ -99,11 +99,15 @@ export function walkingPath(
   from: Point,
   to: Point,
   obstacles: readonly Obstacle[],
+  allowedCorner: () => (point: Point) => boolean,
 ): Point[] | undefined {
   if (clearSegment(from, to, obstacles)) return [to];
   if (!clearSegment(to, to, obstacles)) return undefined;
 
-  const remaining = new Set([to, ...obstacles.flatMap(corners).sort(comparePoints)]);
+  const remaining = new Set([
+    to,
+    ...obstacles.flatMap(corners).filter(allowedCorner()).sort(comparePoints),
+  ]);
   const costs = new Map<Point, bigint>([[from, 0n]]);
   const previous = new Map<Point, Point>();
   let current: Point | undefined = from;
