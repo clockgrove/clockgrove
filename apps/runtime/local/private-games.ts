@@ -157,7 +157,7 @@ export function openPrivateGames(options: {
     trustedIssuersFromSettings(JSON.stringify(issuers), JSON.stringify(keys), "local"),
     async () => undefined,
   );
-  async function fetch(request: Request) {
+  async function fetch(request: Request): Promise<Response> {
     const path = new URL(request.url).pathname;
     const start = request.method === "POST" && path === "/v1/private-games";
     const route = /^\/v1\/private-games\/([^/]+)(?:\/([^/]+))?$/u.exec(path);
