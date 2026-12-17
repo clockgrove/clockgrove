@@ -86,6 +86,7 @@ it("visits the lighthouse through authenticated commands and looks after reconne
     ).toBe("allow");
     expect((await look()).body).toEqual({
       ok: true,
+      inventory: [],
       spaceId: "beacon.gallery",
       name: "Chart gallery",
       description: "A brass rail holds old charts flat against the sea breeze.",
@@ -105,16 +106,18 @@ it("visits the lighthouse through authenticated commands and looks after reconne
       SET grants=array_append(grants,'runtime:world-observe'),
           privacy_ceiling='{"version":1,"allowedCategories":["public_scene","conversation","operator_evidence"]}'
       WHERE principal_id='principal-runtime'`);
-    const session = decodeConversationSession(
-      (
-        await owner.request("/v1/runtime/conversations/create", {
-          version: 1,
-          ...owner.scope,
-          actorId: "beacon.pilot",
-        })
-      ).body,
-    );
-    const askPilot = async (messageId: string) => {
+    const conversation = async (actorId: string) =>
+      decodeConversationSession(
+        (
+          await owner.request("/v1/runtime/conversations/create", {
+            version: 1,
+            ...owner.scope,
+            actorId,
+          })
+        ).body,
+      );
+    const pilot = await conversation("beacon.pilot");
+    const askCharacter = async (messageId: string, session = pilot) => {
       prompts.length = 0;
       const reply = await owner.request("/v1/runtime/talk", {
         version: 1,
@@ -127,10 +130,74 @@ it("visits the lighthouse through authenticated commands and looks after reconne
       expect(prompts).toHaveLength(1);
       return prompts[0];
     };
-    const here = await askPilot("together");
+    const here = await askCharacter("together");
     expect(here).toContain("You saw the visitor speaking to you arrive.");
     expect(here).toContain("The visitor speaking to you is here with you.");
     expect(here).not.toContain("You saw the visitor speaking to you leave.");
+    await visit("hall", 200, "south");
+    const keeper = await conversation("beacon.master");
+    const objectId = "beacon.hammer";
+    const transfer = async (key: string, revision: bigint, action: object, status = 200) => {
+      const result = await owner.submit({
+        ...advanceCommand(owner.world, key, 0n, revision),
+        type: "visitor.mobility",
+        payload: { schemaVersion: 1, action: { objectId, ...action } },
+      });
+      expect(result.status, JSON.stringify(result.body)).toBe(status);
+      return decodeCanonicalNode(result.body);
+    };
+    const carry = async (key: string, exit: string, revision: bigint) => {
+      const result = await owner.submit({
+        ...advanceCommand(owner.world, key, 0n, revision),
+        type: "visitor.move",
+        payload: { schemaVersion: 1, exit },
+      });
+      expect(result.status, JSON.stringify(result.body)).toBe(200);
+      expect(decodeCanonicalNode(result.body)).toMatchObject({ value: { inventory: [objectId] } });
+    };
+    const expectStowed = async (inventory: string[]) => {
+      const view = (await look()).body;
+      expect(view).toMatchObject({ ok: true, inventory });
+      expect(view).not.toMatchObject({
+        entities: expect.arrayContaining([expect.objectContaining({ id: objectId })]),
+      });
+    };
+    const take = { kind: "pickup" };
+    const pickup = await transfer("take", 0n, take);
+    expect(pickup).toMatchObject({ value: { inventory: [objectId] } });
+    expect(pickup).toHaveProperty("events.0.payload", { kind: "pickup" });
+    await expectStowed([objectId]);
+    expect(await askCharacter("pickup", keeper)).toContain(
+      "You saw the visitor speaking to you pick up an object.",
+    );
+    const containerId = "beacon.chest";
+    await transfer("put", 1n, { kind: "placeInContainer", containerId });
+    await expectStowed([]);
+    await transfer("remove", 2n, { kind: "removeFromContainer", containerId });
+    await carry("carry-north", "north", 3n);
+    const give = (to: string) => ({ kind: "give", recipient: { kind: "character", objectId: to } });
+    expect(await transfer("declined", 4n, give("beacon.pilot"), 409)).toMatchObject({
+      value: {
+        refusal: { code: "gift-refused", reason: "That character cannot accept this gift here." },
+      },
+    });
+    await expectStowed([objectId]);
+    await transfer("drop", 4n, { kind: "drop" });
+    expect((await look()).body).toMatchObject({
+      inventory: [],
+      entities: expect.arrayContaining([expect.objectContaining({ id: objectId })]),
+    });
+    expect(await askCharacter("dropped")).toContain(
+      "You saw the visitor speaking to you drop an object.",
+    );
+    await transfer("retake", 5n, take);
+    await carry("carry-south", "south", 6n);
+    await transfer("gift", 7n, give("beacon.master"));
+    await expectStowed([]);
+    expect(await askCharacter("given", keeper)).toContain(
+      "You saw the visitor speaking to you give an object.",
+    );
+    await visit("gallery", 200, "north");
     const clock = (type: "PauseWorld" | "ResumeWorld") =>
       owner.submit({
         ...advanceCommand(owner.world, type, 0n, null),
@@ -164,7 +231,7 @@ it("visits the lighthouse through authenticated commands and looks after reconne
       status: 200,
       body: { spaceId: "beacon.tower", entities: [{ name: "Lamp" }] },
     });
-    const gone = await askPilot("after-climb");
+    const gone = await askCharacter("after-climb");
     expect(gone).toContain("You saw the visitor speaking to you leave.");
     expect(gone).not.toContain("The visitor speaking to you is here with you.");
     expect(gone).not.toContain("beacon.tower");
