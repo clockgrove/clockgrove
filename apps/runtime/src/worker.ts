@@ -3,7 +3,9 @@ import {
   AuthorizationRefusedError,
   BranchRefusedError,
   CanonicalNodeError,
+  computePayloadHash,
   DeliveryRefusedError,
+  decodeVisitorTransition,
   encodeCanonicalNode,
   ForkRefusedError,
   freeTextRefusal,
@@ -43,6 +45,7 @@ import {
   type SafetyRuleName,
   safeMcpNetworkRefusal,
   TokenRefusedError,
+  VISITOR_TRANSITION,
   WORLD_INGEST_GRANT,
   type WorldCommandResult,
   WorldContinuationPendingError,
@@ -3523,11 +3526,23 @@ function worldResult(
 ): Response {
   note.outcome = replayed ?? result.outcome;
   if (result.value.status === "committed") note.revision = result.value.revision;
-  const receipt =
-    visitor && result.value.status === "denied"
-      ? { ...result, value: { ...result.value, reason: VISITOR_DENIED } }
-      : result;
+  const receipt = visitor ? visitorReceipt(result) : result;
   return jsonResponse(encodeCanonicalNode(receipt), worldResultStatus(result));
+}
+
+function visitorReceipt(result: WorldCommandResult) {
+  if (result.value.status === "denied")
+    return { ...result, value: { ...result.value, reason: VISITOR_DENIED } };
+  const events = result.events.map((event) => {
+    if (event.type !== VISITOR_TRANSITION) return event;
+    const {
+      arrivals: _arrivals,
+      departures: _departures,
+      ...payload
+    } = decodeVisitorTransition(event);
+    return { ...event, payload, payloadHash: computePayloadHash(payload) };
+  });
+  return { ...result, events };
 }
 
 function worldResultStatus(result: WorldCommandResult): number {

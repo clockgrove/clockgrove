@@ -57,7 +57,15 @@ it("visits the lighthouse through authenticated commands and looks after reconne
         ),
       )
       .toBe("deny|entry-denied");
-    expect(await visit("north", 200, "north")).toMatchObject({
+    const north = await visit("north", 200, "north");
+    expect(north).toHaveProperty("events.0.payload", {
+      kind: "moved",
+      fromSpaceId: "beacon.hall",
+      exit: "north",
+      spaceId: "beacon.gallery",
+    });
+    expect(await visit("north", 200, "north")).toEqual(north);
+    expect(north).toMatchObject({
       events: [
         {
           type: "VisitorTransition",
