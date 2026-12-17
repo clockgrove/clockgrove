@@ -315,7 +315,12 @@ their current room and caretakers their authorized view. These controls have no 
 
 - `perception`: opaque `cursor`, `resolverVersion`, inclusion `reasonCode`, `modality`,
   `detailLevel`, observer’s `spaceId`, `simulationTime` (SDK bigint), nonblank English
-  `description` (4096 UTF-16 units maximum). Only `full` permits `actorId`, `targetId`.
+  `description` (4096 UTF-16 units maximum). Only `full` permits `actorId`, `targetId` or
+  `speech`. The optional `speech` object contains `kind` (`say`, `emote` or `whisper`),
+  `speakerPersonaId` and nonblank `text` (512 UTF-16 units maximum for a short utterance).
+  Render this visitor text as a quote separate from the server's description.
+  `visitor-speech@1` uses sight for emotes and sound for words. Whispers use `direct-target`
+  and public speech uses `space-contents`.
   The SDK counts each supplementary character as two UTF-16 units. `reduced` describes modality alone.
 - `perception_gap` signals truncation before ordered replay from the latest 128 journal events.
 - `space_description`: `spaceId`, `name`, `description`, `exits` (`name`, destination `to`)

@@ -11,7 +11,7 @@ import {
   decodeCallerAuthentication,
   decodeCallerKind,
 } from "./caller.js";
-import { decodeOpaqueId, type ObjectId } from "./ids.js";
+import { decodeOpaqueId, type ObjectId, type WorldPersonaId } from "./ids.js";
 import { PRIVACY_CATEGORIES, type PrivacyCategory } from "./privacy.js";
 import type { AudienceInclusionReason } from "./scene-interactions.js";
 import {
@@ -297,7 +297,16 @@ type PerceptionFrame<Time> = {
   readonly spaceId: string;
   readonly description: string;
 } & (
-  | { readonly detailLevel: "full"; readonly actorId?: string; readonly targetId?: string }
+  | {
+      readonly detailLevel: "full";
+      readonly actorId?: string;
+      readonly targetId?: string;
+      readonly speech?: {
+        readonly kind: "say" | "emote" | "whisper";
+        readonly speakerPersonaId: WorldPersonaId;
+        readonly text: string;
+      };
+    }
   | { readonly detailLevel: "reduced" }
 );
 
@@ -393,6 +402,8 @@ export function decodeSceneConnectionControl(
       // JSON Schema counts code points. The scene protocol caps captions in UTF-16 units.
       if (frame.description.length > 4096)
         throw new ContractDecodeError(`${path}.description`, "expected at most 4096 UTF-16 units");
+      if (frame.detailLevel === "full" && frame.speech && frame.speech.text.length > 512)
+        throw new ContractDecodeError(`${path}.speech.text`, "expected at most 512 UTF-16 units");
       return { ...frame, simulationTime: BigInt(frame.simulationTime) };
     }
     case "recovery": {

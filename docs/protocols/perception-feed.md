@@ -13,6 +13,12 @@ persona, view or installed pack scope produces `perception_gap` and starts again
 head. A `describe_space` read rechecks membership and
 returns the anchor's public description without advancing either stream.
 
+For each `VisitorSpeech` event the feed compares the speaker's recorded room with the
+listener's anchor at that sequence. A public remark or emote reaches everyone in the room,
+including the speaker. A whisper reaches only the addressed persona in that room. No words
+travel through exits or enter shared projection. Live delivery and replay use the same check.
+The speaker comes from event attribution. The feed omits recipient and character witness IDs.
+
 The socket attachment retains the last scanned position through hibernation. On a new connection,
 the SDK supplies its last accepted perception cursor. The server checks its scope and reads
 at most the latest 128 source events, sending `perception_gap` when the requested history

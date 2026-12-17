@@ -71,6 +71,13 @@ export const connectionSchemas = {
       detailLevel: z.literal("full"),
       actorId: opaqueId.optional(),
       targetId: opaqueId.optional(),
+      speech: z
+        .strictObject({
+          kind: z.enum(["say", "emote", "whisper"]),
+          speakerPersonaId: opaqueId,
+          text: text.max(512),
+        })
+        .optional(),
     }),
     z.strictObject({ ...perception, detailLevel: z.literal("reduced") }),
   ]),

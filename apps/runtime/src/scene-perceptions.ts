@@ -1,5 +1,6 @@
 import {
   AuthorizationRefusedError,
+  decodeVisitorSpeech,
   decodeVisitorTransition,
   installedWorldBehaviorPack,
 } from "@clockgrove/application";
@@ -52,6 +53,12 @@ import { assertWorldCommandContext } from "./world-commands.js";
 export type { SceneFeedStart } from "./scene-perception-history.js";
 
 const windowSize = 128n;
+const speechDescriptions = {
+  say: "A visitor speaks.",
+  emote: "A visitor gestures.",
+  whisper: "A visitor whispers to you.",
+};
+
 const gap: ScenePerceptionGap = { protocolVersion: 1, type: "perception_gap" };
 
 // Without a visitor map use the same public labels and archetypes as livingSceneOf.
@@ -328,6 +335,30 @@ export async function readScenePerceptions(
       return finish(await anchorAt(head));
     }
     const { event, kernelEvent, state: at } = entry;
+    if (event.type === "VisitorSpeech") {
+      const { kind, spaceId: room, text, recipientPersonaId } = decodeVisitorSpeech(event);
+      const speakerPersonaId = event.attribution.personaId;
+      if (
+        !speakerPersonaId ||
+        room !== spaceId ||
+        (kind === "whisper" && recipientPersonaId !== personaId)
+      )
+        continue;
+      frames.push({
+        protocolVersion: 1,
+        type: "perception",
+        cursor: position(event.partitionSequence),
+        resolverVersion: "visitor-speech@1",
+        reasonCode: kind === "whisper" ? "direct-target" : "space-contents",
+        modality: kind === "emote" ? "sight" : "sound",
+        simulationTime: event.simulationTime,
+        spaceId,
+        detailLevel: "full",
+        description: speechDescriptions[kind],
+        speech: { kind, speakerPersonaId, text },
+      });
+      continue;
+    }
     if (!kernelEvent) {
       if (
         event.principalId === principalId &&
