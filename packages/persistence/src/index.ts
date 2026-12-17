@@ -77,7 +77,11 @@ export * from "./postgres-transfer-promotions.js";
 export * from "./postgres-usage.js";
 export * from "./postgres-usage-admission.js";
 export * from "./postgres-usage-webhooks.js";
-export { currentVisitorAnchor, replayVisitorAnchor } from "./postgres-visitors.js";
+export {
+  currentVisitorAnchor,
+  currentVisitorTransition,
+  replayVisitorAnchor,
+} from "./postgres-visitors.js";
 export * from "./postgres-wake-triage.js";
 export * from "./postgres-world-command.js";
 export * from "./postgres-world-graph.js";

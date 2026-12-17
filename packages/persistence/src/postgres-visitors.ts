@@ -65,7 +65,16 @@ function authorizeReader(
 }
 
 /** Pair the anchor with the owner's hydrated state at the same journal cut. */
-export function currentVisitorAnchor(
+export async function currentVisitorAnchor(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: VisitorScope,
+  through: bigint,
+) {
+  return (await currentVisitorTransition(client, authorization, scope, through))?.spaceId ?? null;
+}
+
+export function currentVisitorTransition(
   client: PostgreSqlClient,
   authorization: RuntimeAuthorizationContext,
   scope: VisitorScope,
@@ -77,7 +86,7 @@ export function currentVisitorAnchor(
       `${history} AND partition_sequence<=$8 ORDER BY partition_sequence DESC LIMIT 1`,
       [...values, through.toString()],
     );
-    return rows.length === 0 ? null : decodeVisitorTransition(rows[0]).spaceId;
+    return rows.length === 0 ? null : decodeVisitorTransition(rows[0]);
   });
 }
 

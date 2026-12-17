@@ -1,11 +1,32 @@
 import { decodeCanonicalNode } from "@clockgrove/application";
+import { decodeConversationSession } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import { advanceCommand, commandCounts } from "./world-fixture.js";
 import { configureAutonomousOwner } from "./world-owner/autonomous-parity.js";
-import { runNativeWorldOwnerJourney } from "./world-owner/native-harness.js";
+import { type NativeWorldOwner, runNativeWorldOwnerJourney } from "./world-owner/native-harness.js";
 
 it("visits the lighthouse through authenticated commands and looks after reconnecting", async () => {
-  await runNativeWorldOwnerJourney("fixture+visitors", async (owner) => {
+  const prompts: string[] = [];
+  const pilotTransport = async (request: Request) => {
+    prompts.push(await request.text());
+    const parts = [
+      { type: "text-start", id: "t" },
+      { type: "text-delta", id: "t", delta: '{"reply":"Hello.","command":null}' },
+      { type: "text-end", id: "t" },
+      {
+        type: "finish",
+        finishReason: { unified: "stop", raw: "stop" },
+        usage: {
+          inputTokens: { total: 100, noCache: 100, cacheRead: 0, cacheWrite: 0 },
+          outputTokens: { total: 50, text: 50, reasoning: 0 },
+        },
+      },
+    ];
+    return new Response(parts.map((part) => `data: ${JSON.stringify(part)}\n\n`).join(""), {
+      headers: { "content-type": "text/event-stream" },
+    });
+  };
+  const journey = async (owner: NativeWorldOwner) => {
     const look = () => owner.request("/v1/runtime/visitors/look", { version: 1, ...owner.scope });
     const submit = (key: string, exit?: string) =>
       owner.submit({
@@ -36,7 +57,15 @@ it("visits the lighthouse through authenticated commands and looks after reconne
         ),
       )
       .toBe("deny|entry-denied");
-    expect(await visit("north", 200, "north")).toMatchObject({
+    const north = await visit("north", 200, "north");
+    expect(north).toHaveProperty("events.0.payload", {
+      kind: "moved",
+      fromSpaceId: "beacon.hall",
+      exit: "north",
+      spaceId: "beacon.gallery",
+    });
+    expect(await visit("north", 200, "north")).toEqual(north);
+    expect(north).toMatchObject({
       events: [
         {
           type: "VisitorTransition",
@@ -72,6 +101,36 @@ it("visits the lighthouse through authenticated commands and looks after reconne
         },
       ],
     });
+    await owner.sql(`UPDATE clockgrove.world_memberships
+      SET grants=array_append(grants,'runtime:world-observe'),
+          privacy_ceiling='{"version":1,"allowedCategories":["public_scene","conversation","operator_evidence"]}'
+      WHERE principal_id='principal-runtime'`);
+    const session = decodeConversationSession(
+      (
+        await owner.request("/v1/runtime/conversations/create", {
+          version: 1,
+          ...owner.scope,
+          actorId: "beacon.pilot",
+        })
+      ).body,
+    );
+    const askPilot = async (messageId: string) => {
+      prompts.length = 0;
+      const reply = await owner.request("/v1/runtime/talk", {
+        version: 1,
+        ...owner.scope,
+        sessionId: session.sessionId,
+        messageId,
+        text: "Can you see me?",
+      });
+      expect(reply.status, JSON.stringify(reply.body)).toBe(200);
+      expect(prompts).toHaveLength(1);
+      return prompts[0];
+    };
+    const here = await askPilot("together");
+    expect(here).toContain("You saw the visitor speaking to you arrive.");
+    expect(here).toContain("The visitor speaking to you is here with you.");
+    expect(here).not.toContain("You saw the visitor speaking to you leave.");
     const clock = (type: "PauseWorld" | "ResumeWorld") =>
       owner.submit({
         ...advanceCommand(owner.world, type, 0n, null),
@@ -105,6 +164,10 @@ it("visits the lighthouse through authenticated commands and looks after reconne
       status: 200,
       body: { spaceId: "beacon.tower", entities: [{ name: "Lamp" }] },
     });
+    const gone = await askPilot("after-climb");
+    expect(gone).toContain("You saw the visitor speaking to you leave.");
+    expect(gone).not.toContain("The visitor speaking to you is here with you.");
+    expect(gone).not.toContain("beacon.tower");
     const partial = await owner.submit(
       advanceCommand(owner.world, "chunk", 4_800_000n, null, { maxInputs: 1, maxEvents: 256 }),
     );
@@ -120,5 +183,6 @@ it("visits the lighthouse through authenticated commands and looks after reconne
     const reason = "You do not have permission to visit this world.";
     expect(await visit("denied", 403)).toMatchObject({ value: { status: "denied", reason } });
     expect(await look()).toMatchObject({ status: 403, body: { reason } });
-  });
+  };
+  await runNativeWorldOwnerJourney("fixture+visitors", journey, { pilotTransport });
 });

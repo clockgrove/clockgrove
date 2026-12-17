@@ -1,4 +1,5 @@
 import { ContractDecodeError, decodeOpaqueId, type SpaceId } from "@clockgrove/contracts";
+import type { WorldState } from "@clockgrove/domain";
 import {
   decideVisitorAction,
   replayVisitorTransition,
@@ -72,7 +73,30 @@ export function visitorAction(request: WorldCommandRequest, installed?: Installe
   throw new ContractDecodeError("command.payload", "expected a visitor action");
 }
 
-export function decodeVisitorTransition(event: unknown): VisitorTransition {
+type WitnessedVisit = VisitorTransition & {
+  readonly arrivals: readonly string[];
+  readonly departures: readonly string[];
+};
+
+export function witnessedVisit(transition: VisitorTransition, state: WorldState): WitnessedVisit {
+  const arrivals: string[] = [];
+  const departures: string[] = [];
+  for (const actor of state.entities) {
+    if (!actor.conversationMode || (actor.lifecycle && actor.lifecycle.status !== "active"))
+      continue;
+    if (actor.spaceId === transition.spaceId) arrivals.push(actor.objectId);
+    if (transition.kind === "moved" && actor.spaceId === transition.fromSpaceId)
+      departures.push(actor.objectId);
+  }
+  return { ...transition, arrivals: arrivals.sort(), departures: departures.sort() };
+}
+
+function witnessIds(value: unknown): string[] {
+  if (!Array.isArray(value)) throw new PartitionStateIntegrityError("malformed-document");
+  return value.map((id) => decodeOpaqueId(id, "ObjectId"));
+}
+
+export function decodeVisitorTransition(event: unknown): WitnessedVisit {
   if (typeof event !== "object" || !event || !("payload" in event) || !("payloadHash" in event))
     throw new PartitionStateIntegrityError("malformed-document");
   const { payload, payloadHash } = event;
@@ -81,11 +105,16 @@ export function decodeVisitorTransition(event: unknown): VisitorTransition {
     !payload ||
     !("kind" in payload) ||
     !("spaceId" in payload) ||
+    !("arrivals" in payload) ||
+    !("departures" in payload) ||
     computePayloadHash(payload) !== payloadHash
   )
     throw new PartitionStateIntegrityError("malformed-document");
   const spaceId = decodeOpaqueId(payload.spaceId, "SpaceId");
-  if (payload.kind === "joined") return { kind: "joined", spaceId };
+  const arrivals = witnessIds(payload.arrivals);
+  const departures = witnessIds(payload.departures);
+  if (payload.kind === "joined" && departures.length === 0)
+    return { kind: "joined", spaceId, arrivals, departures };
   if (
     payload.kind === "moved" &&
     "exit" in payload &&
@@ -94,6 +123,8 @@ export function decodeVisitorTransition(event: unknown): VisitorTransition {
   )
     return {
       kind: "moved",
+      arrivals,
+      departures,
       spaceId,
       exit: payload.exit,
       fromSpaceId: decodeOpaqueId(payload.fromSpaceId, "SpaceId"),

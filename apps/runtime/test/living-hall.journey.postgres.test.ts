@@ -1,5 +1,6 @@
 import { CAPABILITY_REGISTRY, InMemoryRuntimeLogger } from "@clockgrove/application";
 import { type ConversationSession, decodeOpaqueId } from "@clockgrove/contracts";
+import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import {
   createModelGateway,
   InMemoryModelBudget,
@@ -14,7 +15,7 @@ import {
   // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 } from "../../../scripts/database/lib.mjs";
 import { actorPreparedResponder } from "../src/actor-model.js";
-import { perceiveScene, type RuntimeEnvironment } from "../src/cloudflare-entry.js";
+import { perceiveScene, type RuntimeEnvironment, TalkContexts } from "../src/cloudflare-entry.js";
 import { PostgreSqlLivingSceneReader } from "../src/observation.js";
 import { RuntimeWorker } from "../src/worker.js";
 import { livingHallAuthentication } from "./living-hall-fixture.js";
@@ -213,7 +214,7 @@ it("an actor's prompt lists what it perceives on the canonical read, named first
     const provisioned = await provisionTestWorld(
       fixture,
       await testWorld("fixture/reference"),
-      "principal-hall-observer",
+      "observer:hall",
     );
     const auth = livingHallAuthentication(provisioned);
     const context = await auth.authenticator.authorize(
@@ -239,6 +240,20 @@ it("an actor's prompt lists what it perceives on the canonical read, named first
         outputTokens: 5,
       })),
     });
+    const speaker = {
+      principalId: decodeOpaqueId("observer:hall", "PrincipalId"),
+      personaId: decodeOpaqueId("persona-hall", "WorldPersonaId"),
+    };
+    const peer = {
+      principalId: decodeOpaqueId("observer", "PrincipalId"),
+      personaId: decodeOpaqueId("hall:persona-hall", "WorldPersonaId"),
+    };
+    const contexts = new TalkContexts();
+    contexts.set(peer, context);
+    expect(contexts.get(peer)).toBeUndefined();
+    contexts.set(speaker, context);
+    contexts.set(peer, constructTrustedExecutionContext({ ...context, ...peer }));
+    expect(contexts.get(speaker)).toBe(context);
     // The runtime's composition: the responder asks with the session's actor and the message.
     const prepare = actorPreparedResponder({
       gateway: createModelGateway({
@@ -248,12 +263,15 @@ it("an actor's prompt lists what it perceives on the canonical read, named first
         accounting: { record: () => undefined },
       }),
       grants: () => CAPABILITY_REGISTRY.grantsFor(["runtime:world-observe"]),
-      perceive: (scope, _participant, focus) => perceiveScene(env, scope, context, focus),
+      perceive: async (scope, participant, focus) => {
+        const trusted = contexts.get(participant);
+        return trusted && perceiveScene(env, scope, trusted, focus);
+      },
     });
     const session = {
       sessionId: "session-perceive",
       actorId: "fixture.keeper",
-      participants: [{ principalId: "principal-hall-observer", personaId: "persona-hall" }],
+      participants: [speaker],
       scope: auth.scope,
     } as unknown as ConversationSession;
     const perceived = async (actorId: string, message: string) => {

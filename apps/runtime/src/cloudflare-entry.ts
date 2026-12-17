@@ -49,6 +49,7 @@ import {
   type AuthoringWorkflowRequest,
   type BrowserScope,
   type ContextInspectRequest,
+  type ConversationSessionParticipant,
   type DocumentChangeRequest,
   type DocumentReadRequest,
   decodeOpaqueId,
@@ -70,6 +71,7 @@ import {
   type CognitiveEmbeddingRoute,
   controlPreviewRun,
   conversationMessageLimit,
+  currentVisitorTransition,
   type EffectIntentMetadata,
   ingestionArtifactStore,
   PostgreSqlActivations,
@@ -738,6 +740,27 @@ export function composeConversations(
   };
 }
 
+function talkContextKey(participant: ConversationSessionParticipant): string {
+  return JSON.stringify([participant.principalId, participant.personaId]);
+}
+
+/** Concurrent turns on one actor must use only their own speaker's authority. */
+export class TalkContexts {
+  readonly #contexts = new Map<string, TrustedContext>();
+
+  set(participant: ConversationSessionParticipant, context: TrustedContext): void {
+    this.#contexts.set(talkContextKey(participant), context);
+  }
+
+  get(participant: ConversationSessionParticipant): TrustedContext | undefined {
+    const context = this.#contexts.get(talkContextKey(participant));
+    return context?.principalId === participant.principalId &&
+      context.personaId === participant.personaId
+      ? context
+      : undefined;
+  }
+}
+
 /**
  * What the actor perceives (issue 354): the entities of the member's authorized public scene the
  * actor itself perceives, ordered for the turn's message, read over this invocation's connection.
@@ -752,7 +775,23 @@ export function perceiveScene(
     const { scene, stored } = await new PostgreSqlLivingSceneReader(
       new PostgreSqlWorldOwnerReader(client),
     ).observeCanonical(scope, context);
-    return describeScene(scene, stored.document.state, focus);
+    const { worldMembershipId, personaId } = context;
+    const visit =
+      focus?.actorId &&
+      worldMembershipId &&
+      personaId &&
+      context.grants.includes(decodeOpaqueId("runtime:world-command", "GrantRef"))
+        ? await currentVisitorTransition(
+            client,
+            worldAuthorization(context),
+            { ...scope, partitionId: stored.partitionId, worldMembershipId, personaId },
+            stored.coveredHeadSequence,
+          ).catch((error: unknown) => {
+            if (error instanceof AuthorizationRefusedError) return null;
+            throw error;
+          })
+        : null;
+    return describeScene(scene, stored.document.state, focus, visit);
   });
 }
 
