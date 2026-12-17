@@ -1,5 +1,6 @@
 import {
   allowDecision,
+  decodeForkRequest,
   executeWorldCommand,
   JOURNAL_EVENT_REGISTRY,
   JournalRangeReader,
@@ -9,12 +10,15 @@ import {
   verifyPartitionReplay,
 } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
+import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import {
   currentVisitorInventory,
   PostgreSqlArtifactStore,
+  PostgreSqlBranchTimelines,
   PostgreSqlJournalRangeSource,
   PostgreSqlPerceptionStore,
   PostgreSqlSnapshotStore,
+  PostgreSqlTimelineForks,
   PostgreSqlWorldCommandJournal,
   PostgreSqlWorldProvisioningStore,
   replayVisitorAnchor,
@@ -27,6 +31,7 @@ import { buildVisitorWorldSource } from "../../../packages/simulator/test/fixtur
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { applyMigrations, withDisposableDatabase } from "../../../scripts/database/lib.mjs";
 import { type RulePassState, recordCommittedRuleFirings } from "../src/rule-firings.js";
+import { testPlayerCaller } from "./trusted-context.js";
 import {
   advanceCommand,
   commandRequest,
@@ -79,6 +84,7 @@ async function visitorFixture(fixture: DatabaseFixture) {
     expected: bigint | null = null,
     actor = identity,
     ordinary?: string,
+    timelineId = target.timelineId,
   ) => {
     const exit = typeof input === "string" ? input : undefined;
     const base = advanceCommand(world, key, 0n, expected);
@@ -89,6 +95,7 @@ async function visitorFixture(fixture: DatabaseFixture) {
     };
     const command = {
       ...base,
+      target: { ...base.target, timelineId },
       attribution,
       type:
         ordinary ??
@@ -110,6 +117,7 @@ async function visitorFixture(fixture: DatabaseFixture) {
           authorization: { ...authorization, principalId: actor.principalId },
           authorityDecision: allowDecision({
             ...target,
+            timelineId,
             commandId: command.commandId,
             attribution,
             inputs: {
@@ -496,5 +504,116 @@ it("preserves perception citations across a pickup in cognition rebuild and gap 
         ),
       ).toBe("2");
     });
+  });
+});
+
+it("keeps inherited inventory, containment and visitor anchors local to the fork cut", async () => {
+  await withDisposableDatabase(async (fixture: DatabaseFixture) => {
+    const { sql, submit, target, route, identity, authorization } = await visitorFixture(fixture);
+    const { tenantId, worldId, timelineId } = target;
+    const { spaceId, partitionId } = route;
+    const objectId = "beacon.hammer";
+    const containerId = "beacon.chest";
+    await sql(`UPDATE clockgrove.world_memberships SET grants=ARRAY['runtime:world-command','runtime:world-author'],
+      privacy_ceiling='{"version":1,"allowedCategories":["public_scene","private_cognition"]}' WHERE principal_id='reader'`);
+    await submit("join");
+    const pick = await submit("pick", { kind: "pickup", objectId }, 0n);
+    const cut = pick.events[0]!.partitionSequence;
+    const member = {
+      version: 1,
+      tenantId,
+      worldId,
+      spaceId,
+      ...identity,
+      ...testPlayerCaller,
+      roles: ["member"],
+      grants: ["runtime:world-command", "runtime:world-author"],
+      correlationId: "preview",
+      requestId: "preview",
+      codeVersion: "test",
+      protocolVersion: 1,
+    };
+    const branch = await withClient(fixture.environment, async (client) => {
+      const artifacts = new PostgreSqlArtifactStore(client);
+      const { branchTimelineId } = await new PostgreSqlTimelineForks(client, { artifacts }).fork(
+        constructTrustedExecutionContext({
+          ...member,
+          timelineId,
+          privacyCeiling: { version: 1, allowedCategories: ["public_scene", "private_cognition"] },
+        }),
+        decodeForkRequest({
+          version: 1,
+          tenantId,
+          worldId,
+          parentTimelineId: timelineId,
+          forkRequestId: "preview",
+        }),
+      );
+      const scope = {
+        tenantId,
+        worldId,
+        timelineId: decodeOpaqueId(branchTimelineId, "TimelineId"),
+        partitionId,
+      };
+      await new PostgreSqlBranchTimelines(client, { artifacts, decodeResource }).materialize(
+        constructTrustedExecutionContext({
+          ...member,
+          timelineId: scope.timelineId,
+          privacyCeiling: authorization.privacyCeiling,
+        }),
+        scope,
+      );
+      return scope.timelineId;
+    });
+    const preview = (key: string, input: object, revision: bigint, ordinary?: string) =>
+      submit(key, input, revision, identity, ordinary, branch);
+    const inventory = (id: typeof timelineId, through: bigint) =>
+      withClient(fixture.environment, (client) =>
+        currentVisitorInventory(
+          client,
+          authorization,
+          { ...target, ...route, ...identity, timelineId: id },
+          through,
+        ),
+      );
+    expect(
+      (await preview("edit", { objectId, containerId }, 1n, "containment.put")).value,
+    ).toMatchObject({ refusal: { check: "containment.possession" } });
+    const put = await preview("put", { kind: "placeInContainer", objectId, containerId }, 1n);
+    expect(put.value).toMatchObject({ inventory: [] });
+    expect(await inventory(timelineId, cut)).toEqual([objectId]);
+    const dropped = await submit("live-drop", { kind: "drop", objectId }, 1n);
+    await submit("live-walk", "north");
+    expect(
+      (await preview("take", { kind: "removeFromContainer", objectId, containerId }, 2n)).value,
+    ).toMatchObject({ inventory: [objectId] });
+    const drop = await preview("preview-drop", { kind: "drop", objectId }, 3n);
+    const end = drop.events[0]!.partitionSequence;
+    expect(await inventory(branch, cut)).toEqual([objectId]);
+    expect(await inventory(branch, end)).toEqual([]);
+    expect(await inventory(timelineId, dropped.events[0]!.partitionSequence)).toEqual([]);
+    expect(
+      await withClient(fixture.environment, (client) =>
+        replayVisitorAnchor(
+          client,
+          authorization,
+          { ...target, ...route, ...identity, timelineId: branch },
+          end,
+        ),
+      ),
+    ).toBe("beacon.hall");
+    expect((await submit("live-return", "south")).value).toMatchObject({
+      visitorSpaceId: "beacon.hall",
+    });
+    expect((await submit("live-pick", { kind: "pickup", objectId }, 2n)).value).toMatchObject({
+      inventory: [objectId],
+    });
+    expect(await inventory(branch, end)).toEqual([]);
+    await sql(
+      "UPDATE clockgrove.world_memberships SET grants=ARRAY['runtime:world-author'] WHERE principal_id='reader'",
+    );
+    await expect(inventory(branch, end)).rejects.toThrow(
+      "You do not have permission to visit this world.",
+    );
   });
 });

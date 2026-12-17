@@ -694,8 +694,8 @@ async function runWorldCommand(
         throw new BranchRefusedError("branch_clock_running");
       const anchor = locked.visitorAnchor;
       if (visit) {
-        if (locked.physicalBranch || anchor === undefined || !ports.visitors)
-          throw new TypeError("visitor action requires a live authorized anchor");
+        if (anchor === undefined || !ports.visitors)
+          throw new TypeError("visitor action requires an authorized anchor");
         if (locked.packContentHash !== ports.visitors.contentHash)
           throw new WorldBehaviorMismatchError(locked.packContentHash, ports.visitors.contentHash);
       }
