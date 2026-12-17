@@ -51,6 +51,8 @@ type Mutable = Pick<ReplayBundle, "birth"> & {
   manifest: { -readonly [K in keyof ReplayBundleManifest]: ReplayBundleManifest[K] };
 };
 
+const whisper = { type: "VisitorSpeech", payload: { kind: "whisper", text: "private" } };
+
 /** Bundle edits; `resealed` recomputes the section hashes, so only replay can catch the edit. */
 const BUNDLE_TAMPERS: readonly (readonly [string, boolean, (bundle: Mutable) => void])[] = [
   [
@@ -65,6 +67,11 @@ const BUNDLE_TAMPERS: readonly (readonly [string, boolean, (bundle: Mutable) => 
       const event = JSON.parse(b.events[1]!);
       b.events[1] = JSON.stringify({ ...event, payload: { ...event.payload, tampered: 1 } });
     },
+  ],
+  [
+    "whisper, resealed",
+    true,
+    (b) => (b.events[1] = JSON.stringify({ ...JSON.parse(b.events[1]!), ...whisper })),
   ],
   ["reordered events, resealed", true, (b) => b.events.splice(1, 2, b.events[2]!, b.events[1]!)],
   ["altered final hash", false, (b) => (b.manifest.expected = { finalStateHash: "0".repeat(64) })],
@@ -188,6 +195,20 @@ describe("Wave 1 scenarios through the Journal match the pure simulator", () => 
 
       // Bundle controls, verified offline: the conformance bundle, edited in memory.
       const bundle = await cluster.exportBundle("fixture", reference, world.authorization);
+      const whispered = await cluster.clone(reference);
+      await cluster.tamper(
+        whispered,
+        `SET session_replication_role = replica;
+         UPDATE clockgrove.events SET event_bytes = convert_to(
+           (convert_from(event_bytes,'UTF8')::jsonb ||
+             '${JSON.stringify(whisper)}'::jsonb)::text,
+           'UTF8') WHERE partition_sequence = 2;`,
+      );
+      await expect(
+        cluster.exportBundle("fixture", whispered, world.authorization),
+      ).rejects.toMatchObject({
+        reason: "privacy",
+      });
       const verdicts: Record<string, string | undefined> = {};
       for (const [name, resealed, edit] of BUNDLE_TAMPERS) {
         const edited = structuredClone(decodeReplayBundle(bundle)) as Mutable;
@@ -205,6 +226,7 @@ describe("Wave 1 scenarios through the Journal match the pure simulator", () => 
         await bundleCheck(await cluster.exportBundle("fixture", reference, lower), "")
       ).detail;
       expect(verdicts).toEqual({
+        "whisper, resealed": "ReplayBundleIntegrityError(privacy)",
         "altered event": "ReplayBundleIntegrityError(section-hash)",
         "altered event, resealed": "JournalReadIntegrityError(payload-hash-mismatch)",
         "reordered events, resealed": "JournalReadIntegrityError(sequence-gap)",
