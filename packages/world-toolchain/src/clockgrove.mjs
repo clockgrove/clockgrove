@@ -1,7 +1,8 @@
 #!/usr/bin/env node
+import { resolve } from "node:path";
 import { performance } from "node:perf_hooks";
 import { parseArguments } from "../../simulator/cli/args.ts";
-import { EXIT_CODES, encodeEnvelope } from "../../simulator/cli/envelope.ts";
+import { EXIT_CODES, encodeEnvelope, failed, succeed } from "../../simulator/cli/envelope.ts";
 
 const args = process.argv.slice(2);
 const started = performance.now();
@@ -10,7 +11,7 @@ try {
     args[0] === "brief"
       ? (await import("../../simulator/cli/commands/brief.ts")).BRIEF_COMMANDS
       : args[0] === "pack"
-        ? (await import("../../simulator/cli/commands/pack.ts")).PACK_COMMANDS
+        ? await packCommands()
         : args[0] === "world"
           ? await worldCommands()
           : new Map();
@@ -49,4 +50,28 @@ async function worldCommands() {
       },
     ],
   ]);
+}
+
+async function packCommands() {
+  const { PACK_COMMANDS } = await import("../../simulator/cli/commands/pack.ts");
+  return new Map(PACK_COMMANDS).set("pack check", {
+    options: ["--pack"],
+    async run(options) {
+      const { checkExternalPack } = await import("../../simulator/test/conformance/external.ts");
+      const { ConformanceFailure } = await import("../../simulator/test/conformance/failure.ts");
+      try {
+        const reports = await checkExternalPack(resolve(options["--pack"]));
+        // The canonical envelope represents numbers as safe integers.
+        return succeed({
+          reports: reports.map((report) => ({
+            ...report,
+            durationMs: Math.round(report.durationMs),
+          })),
+        });
+      } catch (error) {
+        if (!(error instanceof ConformanceFailure)) throw error;
+        return failed({ code: error.problems[0].check, path: "--pack", message: error.message });
+      }
+    },
+  });
 }

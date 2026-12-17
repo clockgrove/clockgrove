@@ -4,7 +4,7 @@
 variants of the web game target. It stages a publishable manifest, README, MIT licence, executable
 CLI files and browser assets in a temporary directory. It writes one npm tarball and SHA-256
 sidecar to the caller's output directory, then removes staging. The packed manifest records the
-exact source Git revision as `clockgroveRevision`. Version 0.2.0 declares scene protocol 1
+exact source Git revision as `clockgroveRevision`. Version 0.3.0 declares scene protocol 1
 in `clockgroveProtocolVersion`. The scene projection has a separate version.
 
 Consumers pin the version. Exported `./clockgrove` and `./web` resolve to executable files; callers
@@ -17,6 +17,14 @@ to generate editable source and `pack build --pack <directory> --out <artifact>`
 For a pack with a visitor policy and `game.json`, `clockgrove pack winnability --pack <directory>`
 [checks the private game](../../simulator/docs/private-game.md#check-winnability) from visitor
 entry, including whether a win remains possible after detours.
+
+`clockgrove pack check --pack <directory>` runs the simulator's
+[external pack checks](../../simulator/docs/conformance.md#installed-conformance) on one source pack.
+Staging bundles the worker with esbuild. Running it requires the optional peer `wrangler@4.171.0`
+for Miniflare and real workerd. The CLI returns `result.reports` on success or the failed check in
+`refusal.code`, such as `golden-match` or `workers-runtime`. The other commands
+remain usable offline without Wrangler. Pass an absolute path or one relative to the current directory.
+The conformance journey compares Node and workerd reports and verifies rejection of a changed golden.
 
 `world check --brief <file> --pack <directory> --out <artifact>` validates the brief, then
 rebuilds the pack artifact in the same process using the existing brief-check and pack-build

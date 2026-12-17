@@ -15,11 +15,14 @@ All other checks cover every pack per PR. `pnpm run qualify:wave1:long-runs` ver
 
 Frozen-source processes share compiled JavaScript. Sessions retain isolated workerd instances and directories. Failed compilation remains retryable.
 
+## Installed conformance
+
+The [world toolchain](../../world-toolchain/README.md) runs these checks with `clockgrove pack check` without an engine checkout.
+
 ## External worlds from a pinned checkout
 
-External worlds use a separate Clockgrove checkout (no npm release). Pin its full 40-character
-commit as `CLOCKGROVE_COMMIT` in CI. Use the Node and pnpm versions from `mise.toml` and
-`package.json` on a workerd-compatible runner. Run from the world repository.
+Pin CI's `CLOCKGROVE_COMMIT` to a full 40-character hash. From the world repository,
+use a workerd-compatible runner with Node and pnpm from `mise.toml` and `package.json`.
 
 ```sh
 git clone https://github.com/clockgrove/clockgrove.git ../clockgrove
@@ -44,9 +47,8 @@ Packs reference [assets by ID](../../../docs/protocols/shared-contracts.md#asset
 | 2 | Invalid arguments, or a `--pack` that is missing or not a directory. |
 | 70 | An unexpected internal error. |
 
-A nonzero exit must fail the CI job. Only a reference mismatch or a missing reference writes into the
-pack directory: `goldens/<scenario-name>.actual.json`, which the world's `.gitignore` should list. Full
-outputs for review go to the OS temporary directory, under
+Fail CI on nonzero exit. Ignore `goldens/<scenario-name>.actual.json` in Git. Only missing or
+mismatched references produce this file. Full outputs go under the OS temporary directory at
 `clockgrove-scenario-outputs/<pack directory name>-<path hash>/<scenario-name>/`; a failure names the
 directory. Committed references are never rewritten. Review mismatches as in
 [Reviewing a changed reference](#reviewing-a-changed-reference).
@@ -196,9 +198,7 @@ root) and always uses `worlds/`, unless given `--worlds=<dir>`, which only its j
 
 ## Authoring values from failures
 
-A pack author who can only run `pnpm test` gets every value to commit from the failure output:
-
-1. Run `pnpm test`.
+1. Run `pnpm test` for the values to commit.
 2. A `validate-and-build` failure ends with `actual values:`: each manifest resource `sha256` that
    differs from the bytes under `resources/`, and the actual `expectedSeedProjectionHash`. Use any 64-hex
    placeholder until then. A wrong but well-formed projection hash fails `seed-genesis` with the actual

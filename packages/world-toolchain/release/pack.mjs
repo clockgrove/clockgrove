@@ -41,13 +41,26 @@ try {
     bundle: true,
     minify: true,
     platform: "node",
+    // Conformance progress belongs on stderr. The CLI writes one JSON envelope to stdout.
+    define: { CLOCKGROVE_STANDALONE: "true", "console.info": "console.error" },
     format: "esm",
     target: "node24",
     banner: {
       js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);',
     },
   });
-  for (const output of Object.values(built.metafile.outputs))
+  const worker = await build({
+    entryPoints: [path.join(root, "packages/simulator/cli/worker.ts")],
+    outfile: path.join(stage, "bin/worker.mjs"),
+    absWorkingDir: root,
+    metafile: true,
+    bundle: true,
+    minify: true,
+    platform: "browser",
+    format: "esm",
+    target: "es2024",
+  });
+  for (const output of Object.values({ ...built.metafile.outputs, ...worker.metafile.outputs }))
     for (const [name, contribution] of Object.entries(output.inputs))
       if (contribution.bytesInOutput > 0) inputs.add(name);
   await copyFile(path.join(directory, "src/web.mjs"), path.join(stage, "bin/web.mjs"));
@@ -81,7 +94,10 @@ try {
       manifest[key],
     ]),
   );
+  const { devDependencies } = JSON.parse(await readFile(path.join(root, "package.json"), "utf8"));
   Object.assign(published, {
+    peerDependencies: { wrangler: devDependencies.wrangler },
+    peerDependenciesMeta: { wrangler: { optional: true } },
     repository: {
       type: "git",
       url: "git+https://github.com/clockgrove/clockgrove.git",
