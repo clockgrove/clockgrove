@@ -522,6 +522,7 @@ function mailboxLogIds({ scope, correlationId, requestId, commandId }: OwnerMail
   return { ...scope, correlationId, requestId, commandId };
 }
 interface SceneReadAuthority {
+  readonly personaId: string;
   readonly key: string;
   readonly scope: RuntimeScope;
   readonly context: TrustedExecutionContext;
@@ -728,6 +729,7 @@ export class SpaceDO extends OwnerAdapter {
           ),
         ),
       ),
+    (work) => this.state.waitUntil(work),
   );
   /** One membership lookup: the current grants and ceiling, never an attachment's stale copy. */
   protected async authorizeScene(
@@ -777,6 +779,7 @@ export class SpaceDO extends OwnerAdapter {
       protocolVersion: 1,
     });
     return {
+      personaId: authority.personaId,
       key: JSON.stringify([scope, interest, facts]),
       scope,
       context,
@@ -1049,6 +1052,7 @@ export class SpaceDO extends OwnerAdapter {
       else if (control.type === "ack") await this.sceneDelivery.acknowledge(socket, control);
       else if (control.type === "perception_ack")
         this.sceneDelivery.acknowledgePerception(socket, control.cursor);
+      else if (control.type === "who_is_here") await this.sceneDelivery.presence.request(socket);
       else if (control.type === "describe_space") await this.sceneDelivery.describeSpace(socket);
       else this.sceneDelivery.disconnect(socket, "malformed_control");
     } catch (error) {
@@ -1469,6 +1473,11 @@ export class SpaceDO extends OwnerAdapter {
         newlyCommitted,
         startingEntities,
       ) => {
+        if (newlyCommitted && result.outcome !== "rejected" && input) {
+          const source = result.events.find((event) => event.commandId === input.command.commandId);
+          if (source?.attribution.personaId)
+            this.sceneDelivery.presence.acted(source.attribution.personaId);
+        }
         const waitUntil = (work: Promise<unknown>) => this.state.waitUntil(work);
         await Promise.allSettled([
           worldReactionNotifier(this.environment, waitUntil).notify(result),

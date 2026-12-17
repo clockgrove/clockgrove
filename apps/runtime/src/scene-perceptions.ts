@@ -113,6 +113,44 @@ const captions: Record<SceneCueKind, string> = {
 
 const perceivable = new Set<string>(PERCEIVABLE_EVENT_TYPES);
 
+// The same sight check gates public cues and actor identities in the roster.
+function senseSubject(
+  state: WorldState,
+  policy: WorldPerceptionPolicy,
+  anchor: PerceptionAnchor,
+  subject: WorldState["entities"][number],
+  eventId: string,
+  modality: "sound" | "sight",
+) {
+  return resolveAudience(
+    {
+      version: PERCEPTION_EVENT_VERSION,
+      type: "object.created",
+      eventId,
+      modality,
+      sourceRevision: state.revision,
+      spaceId: subject.spaceId,
+      actorId: null,
+      targetId: subject.objectId,
+      regionIds: [],
+    },
+    state,
+    policy.policy,
+    {
+      anchor,
+      ...(policy.soundExits === undefined
+        ? {}
+        : {
+            soundNeighbors: new Set(
+              Object.hasOwn(policy.soundExits, subject.spaceId)
+                ? policy.soundExits[subject.spaceId]
+                : [],
+            ),
+          }),
+    },
+  );
+}
+
 function senseCue(
   state: WorldState,
   source: PerceptionSourceEvent,
@@ -165,33 +203,7 @@ function senseCue(
   if (!subject) return;
   // A public cue appears at its subject, or the room's first entity for weather,
   // just as positionedCues places it. The positioning reference isn't a participant.
-  const result = resolveAudience(
-    {
-      version: PERCEPTION_EVENT_VERSION,
-      type: "object.created",
-      eventId,
-      modality,
-      sourceRevision: state.revision,
-      spaceId: subject.spaceId,
-      actorId: null,
-      targetId: subject.objectId,
-      regionIds: [],
-    },
-    state,
-    policy.policy,
-    {
-      anchor,
-      ...(policy.soundExits === undefined
-        ? {}
-        : {
-            soundNeighbors: new Set(
-              Object.hasOwn(policy.soundExits, subject.spaceId)
-                ? policy.soundExits[subject.spaceId]
-                : [],
-            ),
-          }),
-    },
-  );
+  const result = senseSubject(state, policy, anchor, subject, eventId, modality);
   if (!result.ok) return;
   const sensed = result.value.perceptions.find((p) => p.observerId === anchor.observerId);
   const reason = result.value.reasons.find(
@@ -266,6 +278,45 @@ export async function readScenePerceptions(
         )) ?? audience.spaceId)
       : audience.spaceId;
   const state = stored.document.state;
+  if (request.presence !== undefined) {
+    const spaceId = await anchorAt(head);
+    const map = visitors ?? sceneLabels(state, spaceId);
+    const place = map.spaces.find((entry) => entry.id === spaceId);
+    if (!place || place.denyEntry !== undefined) return { frames: [] };
+    if (!request.presence) return { frames: [], room: { spaceId, inhabitants: [] } };
+    const possessions = visitors ? await scenePossessions(client, authorization, scope, head) : [];
+    const room = lookAsVisitor(map, spaceId, state, possessions);
+    if (!room.ok) return { frames: [] };
+    const actors = new Map(
+      state.entities
+        .filter((entry) => entry.conversationMode || policy?.actors.includes(entry.objectId))
+        .map((entry) => [entry.objectId, entry]),
+    );
+    const anchor = { observerId: `scene:${personaId}`, spaceId, ceiling: "full" } as const;
+    const inhabitants = room.entities.flatMap(({ id, name }) => {
+      const subject = actors.get(id);
+      if (!subject) return [];
+      if (policy) {
+        const result = senseSubject(
+          state,
+          policy,
+          anchor,
+          subject,
+          `presence:${id}:${state.revision}`,
+          "sight",
+        );
+        if (
+          !result.ok ||
+          !result.value.perceptions.some(
+            (item) => item.observerId === anchor.observerId && item.detailLevel === "full",
+          )
+        )
+          return [];
+      }
+      return [{ kind: "inhabitant" as const, id, name }];
+    });
+    return { frames: [], room: { spaceId, inhabitants } };
+  }
   if (request.describe) {
     const possessions = visitors ? await scenePossessions(client, authorization, scope, head) : [];
     const behavior = state.surfaces

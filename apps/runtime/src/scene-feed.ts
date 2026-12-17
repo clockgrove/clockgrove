@@ -11,6 +11,7 @@ import type { HydratedWorldOwner } from "@clockgrove/persistence";
 import type { SceneCueHint } from "./scene-cues.js";
 import type { SceneSocket } from "./scene-delivery.js";
 import type { SceneFeedStart } from "./scene-perceptions.js";
+import type { PresenceRoom } from "./scene-presence.js";
 
 export interface SceneFeedRequest {
   readonly cursor?: string;
@@ -18,10 +19,13 @@ export interface SceneFeedRequest {
   readonly stored?: HydratedWorldOwner;
   readonly artifacts?: ArtifactStore;
   readonly describe: boolean;
+  /** Presence needs only the anchor except on a roster read. */
+  readonly presence?: boolean;
   readonly cues: readonly SceneCueHint[];
 }
 
 export interface SceneFeedResult {
+  readonly room?: PresenceRoom;
   readonly cursor?: string;
   readonly start?: SceneFeedStart;
   readonly disabled?: true;
