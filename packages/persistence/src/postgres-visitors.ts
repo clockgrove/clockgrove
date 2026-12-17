@@ -1,5 +1,6 @@
 import {
   AuthorizationRefusedError,
+  decodeVisitorSpeech,
   decodeVisitorTransition,
   foldVisitorTransition,
   type RuntimeAuthorizationContext,
@@ -224,9 +225,22 @@ export function currentVisitorTransition(
     const event = rows[0] as
       | { payload: { kind: "pickup" | "drop" | "give" }; payloadHash: string }
       | undefined;
-    if (!event) return visit;
-    visitorPossession(event);
-    return { ...visit, witnessed: event.payload.kind };
+    if (event) visitorPossession(event);
+    const { rows: remarks } = await client.query(
+      `${speakerHistory} AND partition_sequence<=$10 AND event_type='VisitorSpeech'
+        AND payload->'witnesses' ? $11 AND payload->>'kind' IN ('say','emote')
+        ORDER BY partition_sequence DESC LIMIT 1`,
+      [...values, through.toString(), actorId],
+    );
+    const speech = remarks.length ? decodeVisitorSpeech(remarks[0]) : undefined;
+    return {
+      ...visit,
+      ...(event && { witnessed: event.payload.kind }),
+      ...(speech &&
+        speech.kind !== "whisper" && {
+          quote: { kind: speech.kind, text: speech.text } as const,
+        }),
+    };
   });
 }
 

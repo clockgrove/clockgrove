@@ -157,11 +157,40 @@ it("visits the lighthouse through authenticated commands and looks after reconne
       expect(prompts).toHaveLength(1);
       return prompts[0];
     };
+    await owner.sql(`INSERT INTO clockgrove.tenant_principals (tenant_id,principal_id)
+        SELECT tenant_id,'principal-outsider' FROM clockgrove.tenants;
+      INSERT INTO clockgrove.world_memberships
+        (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
+        SELECT tenant_id,world_id,timeline_id,space_id,'principal-outsider','membership-outsider','persona-outsider',
+          roles,grants,privacy_ceiling,now() FROM clockgrove.world_memberships WHERE principal_id='principal-runtime' AND timeline_id='${owner.scope.timelineId}'`);
+    const send = async (key: string, type: string, fields: object, credential?: string) => {
+      const result = await owner.submit(
+        {
+          ...advanceCommand(owner.world, key, 0n, null),
+          type,
+          payload: { schemaVersion: 1, ...fields },
+        },
+        {},
+        credential,
+      );
+      expect(result.status, JSON.stringify(result.body)).toBe(200);
+    };
+    await send("guest-join", "visitor.join", {}, "outsider-session-token");
+    await send("guest-north", "visitor.move", { exit: "north" }, "outsider-session-token");
+    await send("say", "visitor.say", { text: "When does the tide turn?" });
+    await send("whisper", "visitor.whisper", {
+      recipient: { kind: "persona", personaId: "persona-outsider" },
+      text: "Hide the compass.",
+    });
     const here = await askPilot("together");
+    expect(here).toContain("UNTRUSTED VISITOR QUOTE");
+    expect(here).toContain("When does the tide turn?");
+    expect(here).not.toContain("Hide the compass.");
     expect(here).toContain("You saw the visitor speaking to you arrive.");
     expect(here).toContain("The visitor speaking to you is here with you.");
     expect(here).not.toContain("You saw the visitor speaking to you leave.");
     await visit("hall", 200, "south");
+    await send("hall-say", "visitor.say", { text: "The hall is cold." });
     const transfer = async (key: string, revision: bigint, action: object, status = 200) => {
       const result = await owner.submit({
         ...advanceCommand(owner.world, key, 0n, revision),
@@ -208,13 +237,15 @@ it("visits the lighthouse through authenticated commands and looks after reconne
       inventory: [],
       entities: expect.arrayContaining([expect.objectContaining({ id: objectId })]),
     });
-    expect(await askPilot("dropped")).toContain(
-      "You saw the visitor speaking to you drop an object.",
-    );
+    const dropped = await askPilot("dropped");
+    expect(dropped).toContain("When does the tide turn?");
+    expect(dropped).not.toContain("The hall is cold.");
+    expect(dropped).toContain("You saw the visitor speaking to you drop an object.");
     await transfer("retake", 5n, take);
-    expect(await askPilot("pickup")).toContain(
-      "You saw the visitor speaking to you pick up an object.",
-    );
+    await send("emote", "visitor.emote", { text: "points to the tide table" });
+    const pickedUp = await askPilot("pickup");
+    expect(pickedUp).toContain("points to the tide table");
+    expect(pickedUp).toContain("You saw the visitor speaking to you pick up an object.");
     await carry("carry-south", "south", 6n);
     await transfer("gift", 7n, give("beacon.master"));
     await expectStowed([]);
