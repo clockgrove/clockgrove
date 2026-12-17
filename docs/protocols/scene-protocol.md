@@ -186,11 +186,8 @@ once. Unsupported capabilities are absent. `reason` is
 `conversation_not_permitted` when a world safety rule refuses the viewer's free text.
 Cognitive and interpreted entities offer Talk until death. Actors and canonical entities offer Why.
 
-For a public [visitor use](visitor-anchors.md#visitor-use-and-physical-condition),
-`POST /v1/runtime/why` returns the optional `visitorUse` field with
-`{eventId, use, toolId, targetId}`. The verb is `strike`, `open`, `pry` or `consume`.
-The event must appear in the answer’s grounding as a `public_scene` journal citation.
-This field omits the visitor’s identity.
+Why’s optional [`visitorUse`](visitor-anchors.md#visitor-use-and-physical-condition)
+requires a matching public journal citation.
 
 ### Private cognition
 
@@ -297,11 +294,8 @@ copies and treat the stream as broken.
 - Runtime cues supply both optional fields, use `<sourceEventId>:<kind>` as `dedupeKey`
   and expire two seconds after commit.
 
-A `visitor.use` event emits a `sound` cue at the target. Positioned playback requires a
-visible target. The persona feed resolves hearing from the listener’s anchor even when the
-projection shows another room. Only a matching, unexpired cue can produce this perception.
-Listeners hear “You hear a sound.” at full detail or “You hear an indistinct noise.” at
-reduced detail through an exit. Neither description carries participant IDs.
+The persona feed resolves live `visitor.use` sounds from target to listener anchor,
+independently of projection visibility, omitting participant IDs.
 
 From arrival, display for at most `expiresAt` minus `sentAt` on the client clock, regardless of skew.
 For that full lifetime, ignore matching keys without extending it. Keep keys across reconnects.
