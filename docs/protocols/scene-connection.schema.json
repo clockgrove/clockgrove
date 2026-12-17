@@ -701,6 +701,40 @@
         "pose": {
           "$ref": "#/$defs/__schema34"
         },
+        "physics": {
+          "type": "object",
+          "properties": {
+            "movable": {
+              "type": "boolean"
+            },
+            "mass": {
+              "$ref": "#/$defs/__schema30"
+            },
+            "material": {
+              "maxLength": 512,
+              "$ref": "#/$defs/__schema26"
+            },
+            "shape": {
+              "type": "string",
+              "enum": [
+                "box",
+                "sphere",
+                "capsule"
+              ]
+            },
+            "breakable": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "movable",
+            "mass",
+            "material",
+            "shape",
+            "breakable"
+          ],
+          "additionalProperties": false
+        },
         "presentation": {
           "type": "object",
           "properties": {

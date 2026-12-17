@@ -111,6 +111,7 @@ function livingSceneOf(
         frameVersion: entity.pose.frameVersion,
         coordinates: entity.pose.coordinates.map(String),
       },
+      ...(entity.physics === undefined ? {} : { physics: entity.physics }),
       presentation: { kind: "placeholder", label: entity.objectId },
     })),
   };

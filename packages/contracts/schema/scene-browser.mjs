@@ -24,6 +24,15 @@ const livingEntity = z.strictObject({
   objectId: id,
   archetypeId: text,
   pose,
+  physics: z
+    .strictObject({
+      movable: z.boolean(),
+      mass: positive,
+      material: id.max(512),
+      shape: z.enum(["box", "sphere", "capsule"]),
+      breakable: z.boolean(),
+    })
+    .optional(),
   presentation: z.strictObject({ kind: z.literal("placeholder"), label: text }),
 });
 // Pack names follow the kernel environment policy.

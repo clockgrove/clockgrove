@@ -1,10 +1,10 @@
 import { readFileSync } from "node:fs";
 import { decodeObserverSceneMessage, decodeSceneProjection } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
-import { sceneActivities, sceneRoutes } from "../src/observation.js";
+import { livingSceneOf, sceneActivities, sceneRoutes } from "../src/observation.js";
 import { scenePatchOperations } from "../src/scene-delivery.js";
 
-it("projects the installed pack and its routes as facts", () => {
+function snapshot() {
   const envelope = decodeObserverSceneMessage(
     JSON.parse(
       readFileSync(
@@ -17,7 +17,62 @@ it("projects the installed pack and its routes as facts", () => {
     ),
   );
   if (envelope.type !== "snapshot") throw new Error("expected snapshot");
-  const base = envelope.payload;
+  return envelope.payload;
+}
+
+it("carries physics only for visible physical entities through the scene wire", () => {
+  const base = snapshot();
+  const frame = base.frames[0]!;
+  const keeper = base.entities[0]!;
+  const pose = { ...keeper.pose, coordinates: keeper.pose.coordinates.map(BigInt) };
+  const physics = {
+    movable: true,
+    mass: 250,
+    material: "stone",
+    shape: "sphere",
+    breakable: false,
+  };
+  const rock = { objectId: "rock", archetypeId: "rock", pose, spaceId: base.spaceId, physics };
+  const scene = livingSceneOf(base, {
+    revision: base.revision,
+    simulationTime: base.simulationTime,
+    weather: base.weather,
+    spatialFrames: [
+      {
+        ...frame,
+        origin: frame.origin.map(BigInt),
+        gravity: { ...frame.gravity, vector: frame.gravity.vector.map(BigInt) },
+      },
+    ],
+    entities: [
+      { ...keeper, spaceId: base.spaceId, pose },
+      rock,
+      { ...rock, objectId: "hidden", spaceId: "elsewhere" },
+    ],
+  } as never);
+  const { entities } = decodeSceneProjection({
+    ...base,
+    entities: JSON.parse(JSON.stringify(scene.entities)),
+  });
+  expect(entities.map((entity) => entity.objectId)).toEqual(["keeper", "rock"]);
+  expect(entities[0]).not.toHaveProperty("physics");
+  expect(entities[1]?.physics).toStrictEqual({
+    movable: true,
+    mass: 250,
+    material: "stone",
+    shape: "sphere",
+    breakable: false,
+  });
+  expect(() =>
+    decodeSceneProjection({
+      ...base,
+      entities: [keeper, { ...entities[1], physics: { ...physics, mass: 0 } }],
+    }),
+  ).toThrow("projection.entities/1/physics/mass: invalid scene wire value");
+});
+
+it("projects the installed pack and its routes as facts", () => {
+  const base = snapshot();
   const frame = base.frames[0]!;
   const graph = (frameVersion: number, anchors: [string, bigint[]][], edges: [string, string][]) =>
     ({

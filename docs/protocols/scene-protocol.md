@@ -1,7 +1,5 @@
 # Scene protocol specification
 
-World/client protocol: scene socket messages, controls, HTTP commands and refusals.
-
 - Server design: [realtime projection](realtime-projection.md).
 - TypeScript client: [`@clockgrove/client`](../../packages/client/README.md), with the contracts'
   client entry (`packages/contracts/src/client.ts`) built in.
@@ -33,12 +31,12 @@ Clients should too.
 ## Versions and compatibility
 
 - **Protocol** `1`: `protocolVersion` of every envelope and control.
-- **Projection** `2` only. Before applying frames, clients check each snapshot's
-  `compatibility.projectionVersion` or patch's `set_compatibility`.
+- **Projection** `2` only. Before applying frames, check snapshot `compatibility.projectionVersion`
+  and patch `set_compatibility`.
 - **Client** `1`: `compatibility.clientVersion`.
 
-Adding optional fields and operations within a projection version causes older clients to report
-decode errors. Decoders check versions before shape for stable errors. Absent versions count as missing fields.
+New optional fields or operations within a projection version break older decoders.
+Decoders check versions before shape for stable errors; missing versions are missing fields.
 
 - `unsupported_protocol_version`: `protocolVersion` is not 1.
 - `unsupported_projection_version`: `projectionVersion` is not 2.
@@ -48,7 +46,7 @@ See [Reconnect and recovery](#reconnect-and-recovery).
 
 ## Connecting
 
-Every client first exchanges its token for a ticket, since a browser cannot set WebSocket headers:
+Every client first exchanges its token for a ticket. Browsers cannot set WebSocket headers.
 
 ```
 POST /v1/connection-tickets
@@ -123,10 +121,9 @@ controls by `type`. They lack `lane`.
 - `tenantId`, `worldId`, `timelineId`, `spaceId`: the scope. `privacyClass`: `public_scene`.
 - `compatibility`: `{projectionVersion, clientVersion}`.
 - `revision` (revision) and `simulationTime`: the world clock at this revision.
-- `weather` (also in `set_weather`): `rainIntensity` in basis points. Worlds with a
-  [pack environment](../../packages/kernel/docs/environment.md) include `environment` containing
-  current `phase`, `lightBand`, `temperatureBand` and unsigned decimal millisecond strings
-  `dayLengthMs` (positive) and `timeOfDayMs` (`simulationTime` modulo `dayLengthMs`).
+- `weather` (also in `set_weather`): `rainIntensity` in basis points. With a
+  [pack environment](../../packages/kernel/docs/environment.md), `environment` adds `phase`,
+  `lightBand`, `temperatureBand` and unsigned decimal millisecond strings `dayLengthMs` (positive) and `timeOfDayMs` (`simulationTime` modulo `dayLengthMs`).
 - `hierarchy`, `frames`, `entities`, `interactions`: arrays, below.
 - `feedCursor`: opaque material-feed position.
 - `audienceHash`: opaque identity of the audience decision; grants nothing.
@@ -135,12 +132,12 @@ controls by `type`. They lack `lane`.
 
 Frame and entity IDs are distinct. Poses reference supplied frame versions, with one coordinate per dimension. Only projected
 entities may appear in interactions, movements, activities, private cognition actors, object
-surface hosts and named mark actors. The first three lists each require distinct entities.
+surface hosts and named mark actors. Interactions, movements and activities each name distinct entities.
 
 ### Hierarchy
 
 Visible spaces `{spaceId, label, parentSpaceId?}` have display labels, use distinct IDs and
-include the projected space. Every parent chain reaches a root without cycles.
+include the projected `spaceId`. Every parent chain reaches a root without cycles.
 [Nested spaces](realtime-projection.md#viewed-spaces-and-follow-decisions) are regions within their parents.
 
 ### Frames and poses
@@ -165,6 +162,11 @@ decimal per dimension.
 ### Entities
 
 Entities carry `{objectId, archetypeId, pose, presentation}`. Archetypes name kinds. `{kind: "placeholder", label}` supplies fallback text.
+
+Snapshots, `upsert_entity` and selections include `physics` exactly when `clockgrove.physics` exists.
+It carries booleans `movable` and `breakable`, positive safe integer `mass` (grams), trimmed `material`
+(1–512 UTF-16 code units) and `shape` (`box`, `sphere` or `capsule`). Clients can simulate motion locally.
+Projected poses remain authoritative.
 
 Clients render entities, movement and activity with pack assets. Snapshots and patches omit presentation bindings.
 
