@@ -211,12 +211,7 @@ Contract drift: `scripts/contracts.generated.json` holds one digest per contract
 
 ## Local world
 
-From a world repository, install the [world toolchain](../../packages/world-toolchain/docs/distribution.md#local-play)
-and its Wrangler peer. Run `./node_modules/.bin/clockgrove world dev --pack pack --port 0`
-with your own pack. Use the same ready line and shutdown procedure below. The fixture default
-belongs to the engine checkout.
-
-`pnpm dev:world` (`scripts/dev-world.mjs`) runs one world locally. A client starts it as a process and connects through the protocol alone, with [`@clockgrove/client`](../../packages/client/README.md); it imports nothing from the engine's tests. It needs the PostgreSQL and pgvector set from [Tools](#tools), and no cloud account or model key. It runs:
+`pnpm dev:world` (`scripts/dev-world.mjs`) or [`clockgrove world dev --pack pack`](../../packages/world-toolchain/docs/distribution.md#local-play) runs one local world. Clients connect through [`@clockgrove/client`](../../packages/client/README.md). It requires [PostgreSQL and pgvector](#tools), without cloud credentials or model keys. It runs:
 
 - a disposable PostgreSQL cluster in a new temporary directory, created from the `db/schema` baseline;
 - one pack's world at its seed: `--pack <directory>`, default `worlds/fixture/reference` (`clockgrove.fixture-hall`);
