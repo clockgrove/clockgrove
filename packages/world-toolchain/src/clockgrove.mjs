@@ -9,6 +9,18 @@ const started = performance.now();
 if (args[0] === "world" && args[1] === "dev") {
   process.argv.splice(2, 2);
   await import(new URL("./local/dev-world.mjs", import.meta.url).href);
+} else if (args[0] === "world" && args[1] === "game") {
+  const { privateGameCommand } = await import("../../simulator/cli/commands/winnability.ts");
+  const command = privateGameCommand(async (definition) => {
+    const { serveGame } = await import("../../../apps/runtime/local/serve-game.ts");
+    await serveGame(definition);
+    return succeed(null);
+  });
+  const parsed = parseArguments(args, new Map([["world game", command]]));
+  const outcome = parsed.ok ? await command.run(parsed.options) : parsed.outcome;
+  // The MCP transport owns stdout, even on a refusal.
+  if (outcome.refusal) console.error(JSON.stringify(outcome.refusal));
+  process.exitCode = EXIT_CODES[outcome.status];
 } else
   try {
     const commands =
