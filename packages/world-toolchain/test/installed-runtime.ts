@@ -1,8 +1,9 @@
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { cpSync, existsSync } from "node:fs";
 import { mkdir, readFile, realpath, symlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
+import { promisify } from "node:util";
 
 // Copy the public peer's installed dependency graph so offline CI needs neither a
 // registry nor a link back into the engine checkout.
@@ -43,13 +44,22 @@ export async function installRuntime(scratch: string, withClient = false) {
     encoding: "utf8",
     timeout: 30_000,
   } as const;
-  const pack = (name: string) =>
-    execFileSync(
-      process.execPath,
-      [join(root, "packages", name, "release/pack.mjs"), scratch],
-      options,
-    ).trim();
   await writeFile(join(scratch, "package.json"), '{"private":true}');
+  const packages = withClient ? ["world-toolchain", "client"] : ["world-toolchain"];
+  // Both packers must finish before the caller can remove scratch on failure.
+  const packed = await Promise.allSettled(
+    packages.map((name) =>
+      promisify(execFile)(
+        process.execPath,
+        [join(root, "packages", name, "release/pack.mjs"), scratch],
+        options,
+      ),
+    ),
+  );
+  const tarballs = packed.map((result) => {
+    if (result.status === "rejected") throw result.reason;
+    return result.value.stdout.trim();
+  });
   execFileSync(
     "npm",
     [
@@ -60,8 +70,7 @@ export async function installRuntime(scratch: string, withClient = false) {
       "--no-fund",
       "--cache",
       join(scratch, "cache"),
-      pack("world-toolchain"),
-      ...(withClient ? [pack("client")] : []),
+      ...tarballs,
     ],
     options,
   );
