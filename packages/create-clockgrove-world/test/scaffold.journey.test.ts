@@ -188,7 +188,7 @@ it("packed create bin scaffolds a real checked world and stores committed art in
     const manifest = JSON.parse(run("git", ["show", "HEAD:package.json"], world));
     expect(manifest.dependencies["@clockgrove/world-toolchain"]).toBe("0.4.0");
     expect(manifest.clockgrove).toMatchObject({
-      creatorVersion: "0.5.0",
+      creatorVersion: "0.5.1",
       protocolVersion: 1,
       version: "0.4.0",
     });
