@@ -1,7 +1,18 @@
 import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { createServer } from "node:http";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -56,9 +67,10 @@ it("packed create bin scaffolds a real checked world and stores committed art in
     // A person's global excludes must not drop scaffold files from the first commit.
     const globalIgnore = path.join(scratch, "global-ignore");
     await writeFile(globalIgnore, "*.tgz\n");
+    // The vendored archives are already compressed.
     await writeFile(
       env.GIT_CONFIG_GLOBAL,
-      `[core]\n\thooksPath = ${sharedHooks}\n\texcludesFile = ${globalIgnore}\n`,
+      `[core]\n\tcompression = 0\n\thooksPath = ${sharedHooks}\n\texcludesFile = ${globalIgnore}\n`,
     );
     await mkdir(path.dirname(env.ASSETGROVE_CONFIG));
     await writeFile(
@@ -68,7 +80,22 @@ it("packed create bin scaffolds a real checked world and stores committed art in
         stateDir: path.join(scratch, "original-state"),
       }),
     );
-    const tarball = process.env.SCAFFOLD_TEST_TARBALL!;
+    // test/run.mjs already installed and invoked the packed bin with npm exec.
+    const installed = (await readdir(path.join(env.npm_config_cache, "_npx")))[0];
+    if (!installed) throw new Error("The packed CLI was not installed in the invocation cache");
+    const bin = path.join(
+      env.npm_config_cache,
+      "_npx",
+      installed,
+      "node_modules/.bin/create-clockgrove",
+    );
+    const exec = promisify(execFile);
+    const cli = (args: string[], extraEnv = {}) =>
+      exec(process.execPath, [bin, ...args], {
+        cwd: scratch,
+        env: { ...env, ...extraEnv },
+        timeout: 30_000,
+      });
     const world = path.join(scratch, "world");
     const fixture = await readFile(path.join(root, "worlds/fixture/world-brief.yaml"), "utf8");
     // A schema-valid name that starts with "-" must reach Assetgrove as a value, not an option.
@@ -90,53 +117,30 @@ it("packed create bin scaffolds a real checked world and stores committed art in
     // Scaffold-time publishing through the packed CLI; the hook swaps only its API and remote.
     const remote = path.join(scratch, "remote.git");
     run("git", ["init", "--bare", "--initial-branch=main", remote]);
-    const created = await promisify(execFile)(
-      "npm",
+    // Keep incoming Git objects packed instead of unpacking the archives on the remote.
+    run("git", ["config", "--local", "receive.unpackLimit", "1"], remote);
+    const created = await cli(
       [
-        "exec",
-        "--offline",
-        "--yes",
-        "--package",
-        tarball,
-        "--",
-        "create-clockgrove",
         ...["--brief", brief, "--look", skillLook, "--dir", world, "--author", "Fixture author"],
         ...["--github", "octocat/world"],
       ],
       {
-        cwd: scratch,
-        encoding: "utf8",
-        timeout: 30_000,
-        env: {
-          ...env,
-          NODE_OPTIONS: `--import=${await writeServiceSeams(scratch)}`,
-          GH_TOKEN: "fixture-token-not-a-secret",
-          CLOCKGROVE_TEST_API: `http://127.0.0.1:${(server.address() as { port: number }).port}`,
-          CLOCKGROVE_TEST_REMOTE: remote,
-          GIT_DIR: foreignGit,
-          GIT_COMMON_DIR: foreignGit,
-          GIT_WORK_TREE: foreign,
-          GIT_INDEX_FILE: path.join(foreignGit, "index"),
-          GIT_OBJECT_DIRECTORY: path.join(foreignGit, "objects"),
-          GIT_CONFIG: path.join(foreignGit, "config"),
-          GIT_CONFIG_PARAMETERS: "'core.hooksPath'='" + sharedHooks + "'",
-          GIT_CONFIG_COUNT: "1",
-          GIT_CONFIG_KEY_0: "core.hooksPath",
-          GIT_CONFIG_VALUE_0: sharedHooks,
-        },
+        NODE_OPTIONS: `--import=${await writeServiceSeams(scratch)}`,
+        GH_TOKEN: "fixture-token-not-a-secret",
+        CLOCKGROVE_TEST_API: `http://127.0.0.1:${(server.address() as { port: number }).port}`,
+        CLOCKGROVE_TEST_REMOTE: remote,
+        GIT_DIR: foreignGit,
+        GIT_COMMON_DIR: foreignGit,
+        GIT_WORK_TREE: foreign,
+        GIT_INDEX_FILE: path.join(foreignGit, "index"),
+        GIT_OBJECT_DIRECTORY: path.join(foreignGit, "objects"),
+        GIT_CONFIG: path.join(foreignGit, "config"),
+        GIT_CONFIG_PARAMETERS: "'core.hooksPath'='" + sharedHooks + "'",
+        GIT_CONFIG_COUNT: "1",
+        GIT_CONFIG_KEY_0: "core.hooksPath",
+        GIT_CONFIG_VALUE_0: sharedHooks,
       },
     );
-    const installed = (await readdir(path.join(env.npm_config_cache, "_npx")))[0];
-    if (!installed) throw new Error("The packed CLI was not installed in the invocation cache");
-    const bin = path.join(
-      env.npm_config_cache,
-      "_npx",
-      installed,
-      "node_modules/create-clockgrove/bin/cli.mjs",
-    );
-    // The packed npm entrypoint was exercised above; reuse that same installation for refusals.
-    const cli = (args: string[], extraEnv = {}) =>
-      run(process.execPath, [bin, ...args], scratch, extraEnv);
     expect(created.stdout).toContain("World created and quest replay passed");
     expect(created.stdout).toContain("Published private world: https://github.com/octocat/world\n");
     expect(repositoryExists).toBe(true);
@@ -199,10 +203,116 @@ it("packed create bin scaffolds a real checked world and stores committed art in
       resolved: "https://registry.npmjs.org/clockgrove/-/clockgrove-0.4.0.tgz",
       integrity: `sha512-${createHash("sha512").update(archive).digest("base64")}`,
     });
-    const clean = { npm_config_cache: path.join(scratch, "world-cache") };
-    run("npm", ["cache", "add", ".clockgrove/toolchain.tgz"], world, clean);
-    run("npm", ["ci", "--ignore-scripts", "--no-audit", "--no-fund"], world, clean);
-    expect(run("npm", ["run", "check"], world)).toContain("Quest replay passed: 17 steps");
+    const invalid = path.join(scratch, "invalid.yaml");
+    await writeFile(
+      invalid,
+      (await readFile(brief, "utf8")).replace("dimension: 2d", "dimension: invalid"),
+    );
+    // The missing-browser case uses the same inputs. Move the first installation
+    // aside so npm ci can independently verify the committed registry lock.
+    const reuse = path.join(scratch, "reuse");
+    await mkdir(reuse);
+    await rename(path.join(world, "node_modules"), path.join(reuse, "node_modules"));
+    const asset = path.dirname(
+      createRequire(await realpath(bin)).resolve("@clockgrove/assetgrove/package.json"),
+    );
+    await writeFile(
+      path.join(reuse, "npm"),
+      `#!/usr/bin/env node
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const args = process.argv.slice(2);
+const world = path.resolve(__dirname, "../world");
+assert.equal(process.cwd(), path.resolve(__dirname, "../failed-world"));
+if (args[0] === "pack") {
+  assert.deepEqual(args, ["pack", ${JSON.stringify(asset)}, "--offline", "--ignore-scripts", "--silent", "--pack-destination", path.resolve(".clockgrove")]);
+  fs.copyFileSync(path.join(world, ".clockgrove/assetgrove-0.3.10.tgz"), ".clockgrove/cached.tgz");
+  console.log("cached.tgz");
+} else {
+  assert.deepEqual(args, ["install", "--offline", "--ignore-scripts", "--no-audit", "--no-fund", "--package-lock", "--lockfile-version=3"]);
+  assert.deepEqual(require(path.resolve("package.json")).dependencies, {
+    ...require(path.join(world, "package.json")).dependencies, clockgrove: "file:.clockgrove/toolchain.tgz"
+  });
+  for (const file of ["toolchain.tgz", "playwright-core.tgz"]) {
+    const archive = path.join(".clockgrove", file);
+    assert.ok(fs.readFileSync(archive).equals(fs.readFileSync(path.join(world, archive))), file);
+  }
+  fs.copyFileSync(path.join(world, "package-lock.json"), "package-lock.json");
+  fs.renameSync(path.join(__dirname, "node_modules"), "node_modules");
+}
+`,
+      { mode: 0o755 },
+    );
+    await writeFile(path.join(scratch, "artifact.json"), "unrelated parent artifact\n");
+    async function checkCleanInstall() {
+      const clean = {
+        cwd: world,
+        timeout: 30_000,
+        env: { ...env, npm_config_cache: path.join(scratch, "world-cache") },
+      };
+      await exec("npm", ["cache", "add", ".clockgrove/toolchain.tgz"], clean);
+      await exec("npm", ["ci", "--ignore-scripts", "--no-audit", "--no-fund"], clean);
+      // Exercise npm's generated script and parent-directory resolution in one replay.
+      const parent = path.join(scratch, "parent.mjs");
+      await writeFile(
+        parent,
+        `
+if (process.argv[1] === ${JSON.stringify(path.join(world, ".clockgrove/check.mjs"))}) {
+  process.chdir(${JSON.stringify(scratch)});
+  console.log("Checker cwd:", process.cwd());
+}
+`,
+      );
+      const { stdout } = await exec("npm", ["run", "check"], {
+        ...clean,
+        env: { ...clean.env, NODE_OPTIONS: `--import=${parent}` },
+      });
+      expect(stdout).toContain(`Checker cwd: ${await realpath(scratch)}`);
+      expect(stdout).toContain("Quest replay passed: 17 steps");
+    }
+    async function checkRefusals() {
+      await expect(cli(["--brief", brief, "--dir", world])).rejects.toThrow("--dir must be empty");
+      const gitOnly = path.join(scratch, "git-only");
+      await mkdir(gitOnly);
+      await symlink(run("which", ["git"]).trim(), path.join(gitOnly, "git"));
+      const noLfs = path.join(scratch, "no-lfs");
+      await expect(
+        cli(["--brief", brief, "--dir", noLfs], {
+          PATH: gitOnly,
+          GIT_EXEC_PATH: gitOnly,
+        }),
+      ).rejects.toThrow("Git LFS is required");
+      await expect(readdir(noLfs)).rejects.toMatchObject({ code: "ENOENT" });
+      const look = path.join(scratch, "look.json");
+      await writeFile(look, JSON.stringify({ perspectiveDescription: "Fixture look override" }));
+      const failed = path.join(scratch, "failed-world");
+      await expect(
+        cli(["--brief", brief, "--look", look, "--dir", failed, "--author", "Fixture author"], {
+          PATH: `${reuse}:${process.env.PATH}`,
+          PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH: path.join(scratch, "missing-chromium"),
+        }),
+      ).rejects.toThrow("Quest replay failed while loading the world; no screenshot was captured");
+      expect(() => run("git", ["rev-parse", "--verify", "HEAD"], failed)).toThrow();
+      expect(
+        await readFile(path.join(failed, ".assetgrove/art-direction/BIBLE.md"), "utf8"),
+      ).toContain("Fixture look override");
+      // The checker echoes the whole brief; a valid brief over 1 MiB must get past the check.
+      const large = path.join(scratch, "large.yaml");
+      await writeFile(
+        large,
+        fixture.replace(/^pitch: .*$/mu, `pitch: ${"A lighthouse keeper waits. ".repeat(60_000)}`),
+      );
+      const missingLook = path.join(scratch, "missing-look.json");
+      await expect(
+        cli(["--brief", large, "--look", missingLook, "--dir", path.join(scratch, "large-world")]),
+      ).rejects.toThrow(`ENOENT: no such file or directory, open '${missingLook}'`);
+      await expect(
+        cli(["--brief", invalid, "--dir", path.join(scratch, "invalid-world")]),
+      ).rejects.toThrow('"path":"view.dimension"');
+    }
+    const results = await Promise.allSettled([checkCleanInstall(), checkRefusals()]);
+    for (const result of results) if (result.status === "rejected") throw result.reason;
     expect(run("git", ["status", "--porcelain"], world).trim()).toBe("");
     expect(run("git", ["ls-files", ".clockgrove"], world).trim().split("\n")).toEqual([
       ".clockgrove/assetgrove-0.3.10.tgz",
@@ -229,57 +339,11 @@ it("packed create bin scaffolds a real checked world and stores committed art in
       `version https://git-lfs.github.com/spec/v1\noid sha256:${createHash("sha256").update(image).digest("hex")}\nsize 68\n`,
     );
     expect(run("git", ["lfs", "ls-files"], world)).toContain("art/proof.png");
-    expect(() => cli(["--brief", brief, "--dir", world])).toThrow("--dir must be empty");
-    const gitOnly = path.join(scratch, "git-only");
-    await mkdir(gitOnly);
-    await symlink(run("which", ["git"]).trim(), path.join(gitOnly, "git"));
-    const noLfs = path.join(scratch, "no-lfs");
-    expect(() =>
-      run(process.execPath, [bin, "--brief", brief, "--dir", noLfs], scratch, {
-        PATH: gitOnly,
-        GIT_EXEC_PATH: gitOnly,
-      }),
-    ).toThrow("Git LFS is required");
-    await expect(readdir(noLfs)).rejects.toMatchObject({ code: "ENOENT" });
-    const look = path.join(scratch, "look.json");
-    await writeFile(look, JSON.stringify({ perspectiveDescription: "Fixture look override" }));
-    const failed = path.join(scratch, "failed-world");
-    expect(() =>
-      cli(["--brief", brief, "--look", look, "--dir", failed, "--author", "Fixture author"], {
-        PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH: path.join(scratch, "missing-chromium"),
-      }),
-    ).toThrow("Quest replay failed while loading the world; no screenshot was captured");
-    expect(() => run("git", ["rev-parse", "--verify", "HEAD"], failed)).toThrow();
-    expect(
-      await readFile(path.join(failed, ".assetgrove/art-direction/BIBLE.md"), "utf8"),
-    ).toContain("Fixture look override");
     expect(await readFile(env.ASSETGROVE_CONFIG, "utf8")).toBe(
       JSON.stringify({
         format: "assetgrove-settings/2",
         stateDir: path.join(scratch, "original-state"),
       }),
-    );
-    // The checker echoes the whole brief; a valid brief over 1 MiB must get past the check.
-    const large = path.join(scratch, "large.yaml");
-    await writeFile(
-      large,
-      fixture.replace(/^pitch: .*$/mu, `pitch: ${"A lighthouse keeper waits. ".repeat(60_000)}`),
-    );
-    const missingLook = path.join(scratch, "missing-look.json");
-    expect(() =>
-      cli(["--brief", large, "--look", missingLook, "--dir", path.join(scratch, "large-world")]),
-    ).toThrow(`ENOENT: no such file or directory, open '${missingLook}'`);
-    const invalid = path.join(scratch, "invalid.yaml");
-    await writeFile(
-      invalid,
-      (await readFile(brief, "utf8")).replace("dimension: 2d", "dimension: invalid"),
-    );
-    expect(() => cli(["--brief", invalid, "--dir", path.join(scratch, "invalid-world")])).toThrow(
-      '"path":"view.dimension"',
-    );
-    await writeFile(path.join(scratch, "artifact.json"), "unrelated parent artifact\n");
-    expect(run(process.execPath, [path.join(world, ".clockgrove/check.mjs")])).toContain(
-      "Quest replay passed: 17 steps",
     );
     await writeFile(path.join(world, "world-brief.yaml"), await readFile(invalid));
     const checked = spawnSync(process.execPath, [path.join(world, ".clockgrove/check.mjs")], {
