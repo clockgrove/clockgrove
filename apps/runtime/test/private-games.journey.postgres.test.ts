@@ -363,34 +363,39 @@ it("retires guest and signed-in games from the last player read or action", asyn
       const ids = db.prepare("SELECT id FROM games ORDER BY id");
       const stored = (...expected: string[]) =>
         expect(ids.all().map((row) => row.id)).toEqual(expected.sort());
-      const missing = { error: "unknown-game" };
+      const denied = { error: "authorization_refused" };
       now = 10 * day;
       expect(await call(origin, `/${read.gameId}`, token)).toEqual(read);
       expect(
         await call(origin, `/${acted.gameId}/act`, token, { kind: "move", exit: "north" }),
       ).toMatchObject({ turn: 1 });
       now = 13 * day + 23 * hour;
-      expect(await call(origin, `/${answer.gameId}`, owner.credential, undefined, 404)).toEqual(
-        missing,
+      // Owner inspection reveals the destination without renewing the player's lease.
+      expect((await call(origin, `/${answer.gameId}`, owner.credential)).look.exits).toContainEqual(
+        {
+          name: "north",
+          to: "beacon.gallery",
+          destination: "Chart gallery",
+        },
       );
       stored(answer.gameId, read.gameId, acted.gameId, signed.gameId);
       now = 14 * day;
-      expect(await call(origin, `/${answer.gameId}/journal`, token, undefined, 404)).toEqual(
-        missing,
+      expect(await call(origin, `/${answer.gameId}/journal`, token, undefined, 403)).toEqual(
+        denied,
       );
-      expect(await call(origin, `/${answer.gameId}/undo`, owner.credential, {}, 404)).toEqual(
-        missing,
-      );
+      expect(await call(origin, `/${answer.gameId}/undo`, owner.credential, {}, 404)).toEqual({
+        error: "unknown-game",
+      });
       stored(read.gameId, acted.gameId, signed.gameId);
       now = 23 * day;
       expect(await call(origin, `/${read.gameId}`, token)).toEqual(read);
       expect(await call(origin, `/${acted.gameId}/undo`, token, {})).toEqual(acted);
       now = 364 * day;
-      await call(origin, `/${read.gameId}`, token, undefined, 404);
+      expect(await call(origin, `/${read.gameId}`, token, undefined, 403)).toEqual(denied);
       stored(signed.gameId);
       now = 365 * day;
-      expect(await call(origin, `/${signed.gameId}`, player.credential, undefined, 404)).toEqual(
-        missing,
+      expect(await call(origin, `/${signed.gameId}`, player.credential, undefined, 403)).toEqual(
+        denied,
       );
       stored();
     },
