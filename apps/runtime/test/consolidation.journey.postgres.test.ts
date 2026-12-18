@@ -237,6 +237,15 @@ it.skipIf(!isNativeWorldOwnerChild())(
           { timeout: 30_000 },
         )
         .toBe("failed:decide:consolidation-model-failed");
+      const origin = await owner.sql(
+        "SELECT trace_id FROM clockgrove.command_receipts WHERE command_id='consolidation-first-advance'",
+      );
+      const calls = owner.logs().filter((line) => line.includes("native-consolidation "));
+      expect(calls.length).toBeGreaterThan(0);
+      for (const line of calls) {
+        expect(line).toMatch(/native-consolidation (?!0{32})[a-f0-9]{32} undefined/u);
+        expect(line).not.toContain(origin);
+      }
       expect(
         await owner.sql(`SELECT manifest->>'modelVersion' FROM clockgrove.consolidation_jobs
                           WHERE actor_id = '${ACTOR}'`),
