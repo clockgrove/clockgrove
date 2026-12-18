@@ -113,18 +113,14 @@ const ledgerReads = new Set([
 export default {
   ...worker,
   async fetch(request: Request, env: LocalEnvironment): Promise<Response> {
-    const spend = env.LOCAL_SPEND;
-    if (spend && new URL(request.url).pathname === "/v1/runtime/spend")
-      return withCors(request, clientOrigins(env.CLIENT_ORIGINS), () =>
-        request.method === "GET"
-          ? spend.fetch(new Request("https://spend/status", { headers: request.headers }))
-          : Promise.resolve(new Response(null, { status: 405 })),
-      );
-    const games = env.PRIVATE_GAMES;
-    if (games && /^\/v1\/private-games(?:\/|$)/u.test(new URL(request.url).pathname))
-      return withCors(request, clientOrigins(env.CLIENT_ORIGINS), () => games.fetch(request));
+    const { pathname } = new URL(request.url);
+    const spend = pathname === "/v1/runtime/spend" ? env.LOCAL_SPEND : undefined;
     const ledger = env.PRIVATE_LEDGER_ACCESS;
-    if (ledger && request.method === "POST" && ledgerReads.has(new URL(request.url).pathname)) {
+    if (
+      ledger &&
+      ((request.method === "GET" && spend) ||
+        (request.method === "POST" && ledgerReads.has(pathname)))
+    ) {
       const authorization = request.headers.get("authorization");
       if (authorization) {
         const access = await ledger.fetch(new Request(request.url, { headers: { authorization } }));
@@ -132,6 +128,15 @@ export default {
           return withCors(request, clientOrigins(env.CLIENT_ORIGINS), async () => access);
       }
     }
+    if (spend)
+      return withCors(request, clientOrigins(env.CLIENT_ORIGINS), () =>
+        request.method === "GET"
+          ? spend.fetch(new Request("https://spend/status", { headers: request.headers }))
+          : Promise.resolve(new Response(null, { status: 405 })),
+      );
+    const games = env.PRIVATE_GAMES;
+    if (games && /^\/v1\/private-games(?:\/|$)/u.test(pathname))
+      return withCors(request, clientOrigins(env.CLIENT_ORIGINS), () => games.fetch(request));
     await compose(env);
     return worker.fetch(request, env);
   },

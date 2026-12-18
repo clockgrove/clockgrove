@@ -22,11 +22,13 @@ async function serve<T>(
       clientOrigins: [browser],
       privateGameDirectory: join(pack, "state"),
       privateGameNow,
+      spendCapMicrousd: 10_000,
       port: 0,
       sessionMs: 5 * 60_000,
     },
     ready.resolve,
     stop.promise,
+    "fixture-gateway-key",
   );
   try {
     return await play(
@@ -94,6 +96,16 @@ it("isolates guest and visitor games, explains refusals and resumes a scored gam
     expect(preflight.headers.get("access-control-allow-methods")).toContain("POST");
     expect(preflight.headers.get("access-control-allow-headers")).toContain("authorization");
     const denied = { error: "authorization_refused" };
+    const spend = (credential: string) =>
+      fetch(`${origin}/v1/runtime/spend`, { headers: { authorization: `Bearer ${credential}` } });
+    const status = await spend(owner.credential);
+    expect(status.status).toBe(200);
+    expect(await status.json()).toEqual({
+      capMicrousd: 10_000,
+      spentMicrousd: 0,
+      refusedCalls: 0,
+      code: null,
+    });
     const ledger = {
       journal: {},
       "causal-chain": { commandId: "move" },
@@ -130,6 +142,9 @@ it("isolates guest and visitor games, explains refusals and resumes a scored gam
               403,
             ),
           ).toEqual(denied);
+        const cost = await spend(credential);
+        expect(cost.status).toBe(403);
+        expect(await cost.json()).toEqual(denied);
         for (const [path, input] of Object.entries(ledger)) {
           const version =
             path === "journal" || path === "causal-chain" ? { schemaVersion: 1 } : { version: 1 };
@@ -149,6 +164,7 @@ it("isolates guest and visitor games, explains refusals and resumes a scored gam
             .all(viewer),
         ).toEqual([
           ...reads.map((operation) => ({ operation, game_id: other })),
+          { operation: "/v1/runtime/spend", game_id: null },
           ...Object.keys(ledger).map((path) => ({
             operation: `/v1/runtime/${path}`,
             game_id: null,
