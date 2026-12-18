@@ -176,16 +176,13 @@ it("packed create bin scaffolds a real checked world and stores committed art in
       "git lfs pre-push",
     );
     expect(run("git", ["branch", "--show-current"], world).trim()).toBe("main");
-    expect(run("git", ["rev-list", "--count", "HEAD"], world).trim()).toBe("1");
     // The scaffold commits with the placeholder address; publishing rewrites it to the noreply one.
     expect(run("git", ["log", "-1", "--format=%an <%ae>", "main@{1}"], world).trim()).toBe(
       "Fixture author <world-author@users.invalid>",
     );
-    expect(run("git", ["log", "-1", "--format=%an <%ae>"], world).trim()).toBe(
-      "Fixture author <42+octocat@users.noreply.github.com>",
-    );
-    expect(run("git", ["rev-parse", "main"], remote).trim()).toBe(
-      run("git", ["rev-parse", "HEAD"], world).trim(),
+    const published = run("git", ["rev-parse", "main"], remote).trim();
+    expect(run("git", ["log", "--format=%H %an <%ae>", "HEAD"], world).trim()).toBe(
+      `${published} Fixture author <42+octocat@users.noreply.github.com>`,
     );
     expect(await readFile(path.join(world, "world-brief.yaml"))).toEqual(await readFile(brief));
     expect(
