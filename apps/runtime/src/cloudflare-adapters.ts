@@ -212,6 +212,8 @@ import {
   readCrisisReferralWorldPolicy,
   type TurnCrisisReferral,
 } from "./crisis-referral.js";
+import { storeDecisionEvidence } from "./decision-evidence.js";
+import { type DecisionRecorder, recordDecisionEvidence } from "./decision-shadow.js";
 import { type RuntimeIngestionPorts, UnrecordedGraphProviderRefusal } from "./graph-extraction.js";
 import {
   INSPECT_GRANT,
@@ -2290,15 +2292,61 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
       new PostgreSqlModerationShadow(client).report(participant, scope as BrowserScope, actorId),
     );
   }
+  private decisionRecorder(
+    participant: ConversationParticipant,
+    fiber: TurnFiber,
+    privacyClass: "conversation" | "prompt" | "private_cognition",
+    client?: PostgreSqlClient,
+  ): DecisionRecorder {
+    return async (request, outcome, artifactId) => {
+      const write = async (connection: PostgreSqlClient) => {
+        // As for Talk prompt writes, cognition authority is local to the actor's artifact.
+        const authorization =
+          privacyClass === "conversation"
+            ? participant
+            : {
+                ...participant,
+                privacyCeiling: {
+                  ...participant.privacyCeiling,
+                  allowedCategories: [
+                    ...new Set([
+                      ...participant.privacyCeiling.allowedCategories,
+                      "private_cognition" as const,
+                    ]),
+                  ],
+                },
+              };
+        await storeDecisionEvidence(
+          connection,
+          await composePrivateArtifactStore(this.environment, connection),
+          authorization,
+          fiber.scope,
+          fiber.sessionId,
+          privacyClass,
+          request,
+          outcome,
+          artifactId,
+          undefined,
+          fiber.runId ?? undefined,
+        );
+      };
+      if (client) await write(client);
+      else await withWakeTriageClient(this.environment, write);
+    };
+  }
+
   protected moderationDecider(
     policy: ModerationShadowPolicy,
     fiber: TurnFiber,
+    recordDecision: DecisionRecorder,
   ): ShadowDecider | undefined {
     return moderationShadowDecider(
       this.modelBindings(),
       policy,
       fiber,
       runtimeConnection(this.environment),
+      undefined,
+      recordDecision,
     );
   }
   /**
@@ -2308,23 +2356,29 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
   protected crisisReferralDecider(
     policy: CrisisReferralPolicy,
     fiber: TurnFiber,
+    recordDecision: DecisionRecorder,
   ): ShadowDecider | undefined {
     return moderationShadowDecider(
       this.modelBindings(),
       policy,
       fiber,
       runtimeConnection(this.environment),
+      undefined,
+      recordDecision,
     );
   }
   protected actorReplyDecider(
     policy: ModerationShadowPolicy,
     fiber: TurnFiber,
+    recordDecision: DecisionRecorder,
   ): ShadowDecider | undefined {
     return moderationShadowDecider(
       this.modelBindings(),
       policy,
       fiber,
       runtimeConnection(this.environment),
+      undefined,
+      recordDecision,
     );
   }
   /**
@@ -2400,7 +2454,11 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
               participant,
               fiber,
               "actor_reply_shadow",
-              this.actorReplyDecider(judgingPolicy, fiber),
+              this.actorReplyDecider(
+                judgingPolicy,
+                fiber,
+                this.decisionRecorder(participant, fiber, "conversation"),
+              ),
               judgingPolicy.policyVersion,
             ),
             (record) => this.recordActorReply(participant, fiber, record),
@@ -2433,12 +2491,18 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
       new PostgreSqlWakeTriage(client).report(participant, scope as BrowserScope),
     );
   }
-  protected triageDecider(policy: WakeTriagePolicy, fiber: TurnFiber): ShadowDecider | undefined {
+  protected triageDecider(
+    policy: WakeTriagePolicy,
+    fiber: TurnFiber,
+    recordDecision: DecisionRecorder,
+  ): ShadowDecider | undefined {
     return wakeTriageDecider(
       this.modelBindings(),
       policy,
       fiber,
       runtimeConnection(this.environment),
+      undefined,
+      recordDecision,
     );
   }
 
@@ -3347,6 +3411,11 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     const world = await this.crisisReferralWorld(context, { tenantId, worldId });
     if (world === undefined) return undefined;
     const { sessionId, messageId } = fiber;
+    // A receipt write must never consume the live referral judge's response deadline.
+    const write = this.decisionRecorder(participant, fiber, "conversation");
+    const recordDecision: DecisionRecorder = async (request, outcome, artifactId) => {
+      this.objectState.waitUntil(recordDecisionEvidence(write, request, outcome, artifactId));
+    };
     return {
       referral: {
         type: "crisis_referral",
@@ -3361,7 +3430,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
           messageId,
           message,
           policy,
-          decider: this.crisisReferralDecider(policy, fiber),
+          decider: this.crisisReferralDecider(policy, fiber, recordDecision),
         }).then((result) => result.outcome),
       replySafe: (reply) =>
         judgeCrisisReply({
@@ -3369,7 +3438,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
           messageId,
           reply,
           policy,
-          decider: this.crisisReferralDecider(policy, fiber),
+          decider: this.crisisReferralDecider(policy, fiber, recordDecision),
         }),
       count: (label) => {
         this.objectState.waitUntil(
@@ -3970,8 +4039,17 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     return POLICY_SHADOW_MODEL;
   }
 
-  protected policyShadowDecider(fiber: TurnFiber): ShadowDecider | undefined {
-    return policyShadowDecider(this.modelBindings(), fiber, runtimeConnection(this.environment));
+  protected policyShadowDecider(
+    fiber: TurnFiber,
+    recordDecision: DecisionRecorder,
+  ): ShadowDecider | undefined {
+    return policyShadowDecider(
+      this.modelBindings(),
+      fiber,
+      runtimeConnection(this.environment),
+      undefined,
+      recordDecision,
+    );
   }
 
   private async resumeOwner(
@@ -4116,20 +4194,26 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
               result,
               this.policyShadowModel(),
               this.refusalCases(
-                admittedShadowDecider(this.policyShadowDecider(fiber), async () => {
-                  const reserved = await withActivations(this.environment, (store) =>
-                    store.reservePolicyShadowModel(
-                      {
-                        scope: fiber.scope as ActivationAddress["scope"],
-                        participant,
-                        actorId: fiber.actorId,
-                      },
-                      fiber,
-                    ),
-                  );
-                  if (!reserved) return { admitted: false, cause: "activation_policy_denied" };
-                  return this.admit(participant, fiber, "model_call", this.policyShadowModel());
-                }),
+                admittedShadowDecider(
+                  this.policyShadowDecider(
+                    fiber,
+                    this.decisionRecorder(participant, fiber, "private_cognition", client),
+                  ),
+                  async () => {
+                    const reserved = await withActivations(this.environment, (store) =>
+                      store.reservePolicyShadowModel(
+                        {
+                          scope: fiber.scope as ActivationAddress["scope"],
+                          participant,
+                          actorId: fiber.actorId,
+                        },
+                        fiber,
+                      ),
+                    );
+                    if (!reserved) return { admitted: false, cause: "activation_policy_denied" };
+                    return this.admit(participant, fiber, "model_call", this.policyShadowModel());
+                  },
+                ),
                 participant,
                 fiber,
                 null,
@@ -4358,7 +4442,11 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
                     participant,
                     fiber,
                     "moderation_shadow",
-                    this.moderationDecider(policy, fiber),
+                    this.moderationDecider(
+                      policy,
+                      fiber,
+                      this.decisionRecorder(participant, fiber, "conversation", client),
+                    ),
                     policy.policyVersion,
                   ),
                   (record) =>
@@ -4396,7 +4484,11 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
                   participant,
                   fiber,
                   "wake_triage",
-                  this.triageDecider(policy, fiber),
+                  this.triageDecider(
+                    policy,
+                    fiber,
+                    this.decisionRecorder(participant, fiber, "prompt", client),
+                  ),
                   policy.policyVersion,
                 ),
                 async () =>
@@ -4796,6 +4888,8 @@ export class ConsolidationWorkflow extends WorkflowEntrypoint<
               envelope,
               this.decisionAdapter(),
               async (ports) => (await workflow.step(envelope, ports, next)).state,
+              undefined,
+              (client) => composePrivateArtifactStore(this.env, client),
             ),
           );
         } catch {

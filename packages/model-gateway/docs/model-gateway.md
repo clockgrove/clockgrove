@@ -214,6 +214,9 @@ with no streaming, structured output or fallback chain.
   refused before reserving), the request hash, `providerCalled`, and the reported `inputTokens` and
   `outputTokens` (0 when not called, null when unknown). Cost uses reported cost, then tokens × configured price, then null.
   `decisionAlias` is unpriced without `priceUsdPerMTok`. Explicit zero counts as priced. Unknown cost settles the full ceiling.
+- **Request evidence.** `decisionRequestText` serializes [decision inputs](../../../docs/protocols/runs.md)
+  as JSON [alias, policy version, state, question, optional named questions, optional versioned
+  prompt name]. The gateway hashes its UTF-8 bytes.
 - **Scripted decider.** `ScriptedDecider` answers from a per-route script of `answer`, `http` or `refusal`
   steps. Script exhaustion returns `unavailable` with zero cost.
   See the [offline compiler route](../../../docs/protocols/authoring-workflow.md#offline-compiler-route).

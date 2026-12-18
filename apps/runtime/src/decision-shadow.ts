@@ -1,6 +1,31 @@
 import type { ShadowDecider } from "@clockgrove/application";
-import type { ModelAttribution, ModelGateway } from "@clockgrove/model-gateway";
+import type {
+  DecisionOutcome,
+  DecisionRequest,
+  ModelAttribution,
+  ModelGateway,
+} from "@clockgrove/model-gateway";
 import { featureCallId, modelTrace } from "./traced-model-gateway.js";
+
+export type DecisionRecorder = (
+  request: DecisionRequest,
+  outcome: DecisionOutcome,
+  artifactId: string,
+) => Promise<void>;
+
+// A recorder outage must not turn a qualifying judgement or refusal into a decider error.
+export async function recordDecisionEvidence(
+  write: DecisionRecorder,
+  request: DecisionRequest,
+  outcome: DecisionOutcome,
+  artifactId = `decision:${crypto.randomUUID()}`,
+): Promise<void> {
+  try {
+    await write(request, outcome, artifactId);
+  } catch {
+    console.warn(JSON.stringify({ event: "decision-evidence-failed" }));
+  }
+}
 
 /**
  * Adapts the ModelGateway `decide` port to the application's shadow decider. Every call is
@@ -12,12 +37,14 @@ import { featureCallId, modelTrace } from "./traced-model-gateway.js";
 export function gatewayShadowDecider(
   gateway: Pick<ModelGateway, "decide">,
   attribution: Extract<ModelAttribution, { readonly actorId: string }>,
+  recordDecision?: DecisionRecorder,
   trace = modelTrace,
 ): ShadowDecider {
   return {
     async pick(request) {
-      const outcome = await gateway.decide({
+      const decision: DecisionRequest = {
         alias: request.alias,
+        ...(request.promptVersion === undefined ? {} : { promptVersion: request.promptVersion }),
         callId: featureCallId(request.callId),
         attribution: { ...attribution, ...trace() },
         state: request.state,
@@ -40,7 +67,9 @@ export function gatewayShadowDecider(
           ? {}
           : { maxOutputTokens: request.maxOutputTokens }),
         ...(request.maxInputBytes === undefined ? {} : { maxInputBytes: request.maxInputBytes }),
-      });
+      };
+      const outcome = await gateway.decide(decision);
+      if (recordDecision) await recordDecisionEvidence(recordDecision, decision, outcome);
       const { record } = outcome;
       const accounting = {
         model: record.model,

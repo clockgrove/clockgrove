@@ -15,6 +15,7 @@ const search = z.strictObject({
   worldId: id,
   timelineId: id,
   spaceId: id,
+  feature: z.literal("decision").optional(),
   traceId: id.optional(),
   commandId: id.optional(),
   runId: id.optional(),
@@ -147,4 +148,6 @@ export async function searchModelCalls(client: PostgreSqlClient, input: ModelCal
   };
 }
 
-export type ModelCallPage = Awaited<ReturnType<typeof searchModelCalls>>;
+export type ModelCallPage =
+  | Awaited<ReturnType<typeof searchModelCalls>>
+  | Awaited<ReturnType<typeof import("./decision-evidence.js").searchDecisionCalls>>;

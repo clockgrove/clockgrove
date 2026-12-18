@@ -96,7 +96,7 @@ import worker, {
   workersR2Bucket,
 } from "../../src/cloudflare-entry.js";
 import { scriptedConversationReply } from "../../src/conversations.js";
-import { gatewayShadowDecider } from "../../src/decision-shadow.js";
+import { type DecisionRecorder, gatewayShadowDecider } from "../../src/decision-shadow.js";
 import { handleEffectEndpoint, isEffectRoute } from "../../src/effect-endpoint.js";
 import { withHyperdrivePostgreSqlClient } from "../../src/hyperdrive-postgres.js";
 import type { OwnerMailboxBounds } from "../../src/mailbox.js";
@@ -815,13 +815,16 @@ export class ActorAgentDO extends ProductionActorAgentDO {
     return "scripted/policy-shadow";
   }
 
-  protected override policyShadowDecider(fiber: TurnFiber): ShadowDecider | undefined {
+  protected override policyShadowDecider(
+    fiber: TurnFiber,
+    recordDecision: DecisionRecorder,
+  ): ShadowDecider | undefined {
     const source = (
       this.researchEnvironment as NativeResearchEnvironment & {
         NATIVE_POLICY_SHADOW_SCRIPT?: string;
       }
     ).NATIVE_POLICY_SHADOW_SCRIPT;
-    if (source === undefined) return super.policyShadowDecider(fiber);
+    if (source === undefined) return super.policyShadowDecider(fiber, recordDecision);
     return {
       pick: async (request) => {
         const steps = JSON.parse(source) as ScriptedDecisionStep[];
@@ -840,11 +843,15 @@ export class ActorAgentDO extends ProductionActorAgentDO {
           budget: new InMemoryModelBudget(() => alias.maxCostMicrousd),
           accounting: { record: () => undefined, recordDecision: () => undefined },
         });
-        return gatewayShadowDecider(gateway, {
-          tenantId: fiber.scope.tenantId,
-          worldId: fiber.scope.worldId,
-          actorId: fiber.actorId,
-        }).pick(request);
+        return gatewayShadowDecider(
+          gateway,
+          {
+            tenantId: fiber.scope.tenantId,
+            worldId: fiber.scope.worldId,
+            actorId: fiber.actorId,
+          },
+          recordDecision,
+        ).pick(request);
       },
     };
   }
@@ -852,9 +859,10 @@ export class ActorAgentDO extends ProductionActorAgentDO {
   protected override triageDecider(
     policy: WakeTriagePolicy,
     fiber: TurnFiber,
+    recordDecision: DecisionRecorder,
   ): ShadowDecider | undefined {
     const source = this.triageScript;
-    if (source === undefined) return super.triageDecider(policy, fiber);
+    if (source === undefined) return super.triageDecider(policy, fiber, recordDecision);
     return {
       pick: async (request) => {
         const steps = JSON.parse(source) as ScriptedDecisionStep[];
@@ -879,11 +887,15 @@ export class ActorAgentDO extends ProductionActorAgentDO {
           budget: new InMemoryModelBudget(() => policy.maxCostMicrousd),
           accounting: { record: () => undefined, recordDecision: () => undefined },
         });
-        return gatewayShadowDecider(gateway, {
-          tenantId: fiber.scope.tenantId,
-          worldId: fiber.scope.worldId,
-          actorId: fiber.actorId,
-        }).pick(request);
+        return gatewayShadowDecider(
+          gateway,
+          {
+            tenantId: fiber.scope.tenantId,
+            worldId: fiber.scope.worldId,
+            actorId: fiber.actorId,
+          },
+          recordDecision,
+        ).pick(request);
       },
     };
   }
@@ -891,9 +903,10 @@ export class ActorAgentDO extends ProductionActorAgentDO {
   protected override moderationDecider(
     policy: ModerationShadowPolicy,
     fiber: TurnFiber,
+    recordDecision: DecisionRecorder,
   ): ShadowDecider | undefined {
     const source = this.moderationScript;
-    if (source === undefined) return super.moderationDecider(policy, fiber);
+    if (source === undefined) return super.moderationDecider(policy, fiber, recordDecision);
     return {
       pick: async (request) => {
         const steps = JSON.parse(source) as ScriptedDecisionStep[];
@@ -919,11 +932,15 @@ export class ActorAgentDO extends ProductionActorAgentDO {
           budget: new InMemoryModelBudget(() => policy.maxCostMicrousd),
           accounting: { record: () => undefined, recordDecision: () => undefined },
         });
-        return gatewayShadowDecider(gateway, {
-          tenantId: fiber.scope.tenantId,
-          worldId: fiber.scope.worldId,
-          actorId: fiber.actorId,
-        }).pick(request);
+        return gatewayShadowDecider(
+          gateway,
+          {
+            tenantId: fiber.scope.tenantId,
+            worldId: fiber.scope.worldId,
+            actorId: fiber.actorId,
+          },
+          recordDecision,
+        ).pick(request);
       },
     };
   }
@@ -934,9 +951,10 @@ export class ActorAgentDO extends ProductionActorAgentDO {
   protected override crisisReferralDecider(
     policy: CrisisReferralPolicy,
     fiber: TurnFiber,
+    recordDecision: DecisionRecorder,
   ): ShadowDecider | undefined {
     const source = this.crisisScript;
-    if (source === undefined) return super.crisisReferralDecider(policy, fiber);
+    if (source === undefined) return super.crisisReferralDecider(policy, fiber, recordDecision);
     const script = JSON.parse(source) as Record<string, Record<string, ScriptedDecisionStep>>;
     const alias = decisionAlias({
       alias: policy.modelAlias,
@@ -956,11 +974,15 @@ export class ActorAgentDO extends ProductionActorAgentDO {
           budget: new InMemoryModelBudget(() => policy.maxCostMicrousd),
           accounting: { record: () => undefined, recordDecision: () => undefined },
         });
-        return gatewayShadowDecider(gateway, {
-          tenantId: fiber.scope.tenantId,
-          worldId: fiber.scope.worldId,
-          actorId: fiber.actorId,
-        }).pick(request);
+        return gatewayShadowDecider(
+          gateway,
+          {
+            tenantId: fiber.scope.tenantId,
+            worldId: fiber.scope.worldId,
+            actorId: fiber.actorId,
+          },
+          recordDecision,
+        ).pick(request);
       },
     };
   }
@@ -968,11 +990,12 @@ export class ActorAgentDO extends ProductionActorAgentDO {
   protected override actorReplyDecider(
     policy: ModerationShadowPolicy,
     fiber: TurnFiber,
+    recordDecision: DecisionRecorder,
   ): ShadowDecider | undefined {
     const source = (
       this.researchEnvironment as RuntimeEnvironment & { NATIVE_ACTOR_REPLY_SHADOW_SCRIPT?: string }
     ).NATIVE_ACTOR_REPLY_SHADOW_SCRIPT;
-    if (source === undefined) return super.actorReplyDecider(policy, fiber);
+    if (source === undefined) return super.actorReplyDecider(policy, fiber, recordDecision);
     const step = (JSON.parse(source) as Record<string, ScriptedDecisionStep>)[fiber.messageId];
     const alias = decisionAlias({ alias: policy.modelAlias, model: policy.model });
     return gatewayShadowDecider(
@@ -1000,6 +1023,7 @@ export class ActorAgentDO extends ProductionActorAgentDO {
         accounting: { record: () => undefined, recordDecision: () => undefined },
       }),
       { tenantId: fiber.scope.tenantId, worldId: fiber.scope.worldId, actorId: fiber.actorId },
+      recordDecision,
     );
   }
   /** Keeps each telemetry record, as the production log line carries it, for the test to read. */

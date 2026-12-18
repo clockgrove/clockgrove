@@ -3702,6 +3702,7 @@ export function recordBeliefCheckPass(
     env,
     route,
     subjects,
+    (client) => composePrivateArtifactStore(env, client),
     adapter,
   );
 }

@@ -1,7 +1,7 @@
 # Run and step evidence
 
-Each actor cognition attempt has a durable PostgreSQL run with ordered steps. Each
-[Talk turn claim](conversation-fibers.md) opens one run. Raw model text stays in protected artifacts. See [conversations](conversations.md).
+Each [Talk claim](conversation-fibers.md) opens a PostgreSQL cognition run with ordered steps.
+Protected artifacts hold raw model text. See [conversations](conversations.md).
 
 ## Runs and steps
 
@@ -40,19 +40,18 @@ run:  running → completed | failed | cancelled | abandoned | superseded
 step: running → succeeded | failed | cancelled | abandoned | superseded
 ```
 
-SQL permits ordered step insertion only while a run is `running`, its initial state.
-Completion requires all steps closed. Other terminal dispositions also close open steps
-with that disposition. Finished runs and steps are immutable (`CG020`). Nothing is deleted.
+Only `running` (initial) runs accept ordered steps. Completion requires closed steps.
+Other terminal states propagate to open steps. Finished rows are immutable (`CG020`). Nothing is deleted.
 
 | Disposition | When | `outcomeCode` |
 | --- | --- | --- |
 | `completed` | Its turn committed | none |
-| `failed` | A refusal after the run opened, such as the session closing before commit | the refusal code |
+| `failed` | Post-opening refusal (e.g. session closed before commit) | the refusal code |
 | `abandoned` | An unexpected error; the turn stays open for the next claim | `attempt_failed` |
-| `abandoned` | A later claim found it open: its owner was evicted or crashed | `owner_lost` |
+| `abandoned` | Reclaimed after owner eviction or crash | `owner_lost` |
 | `cancelled` | Its turn was cancelled before commit | `cancel_requested` |
 | `superseded` | Reserved; nothing produces it | none |
-| `running` | Its turn has not been claimed again since its owner was lost | none |
+| `running` | Awaiting reclaim after owner loss | none |
 
 Late commits roll back with their messages (`CG020`). Committed turns cannot reopen.
 After local storage loss, runs stay `running` until the participant calls again or retries
@@ -102,8 +101,17 @@ Both searches return newest first, `limit` 1–100 (default 100).
 - `/v1/runtime/runs/search` filters by `actorId`, `sessionId`, `status`, returning `{runs}`
   without steps, artifact IDs or text.
 - `/v1/runtime/model-calls/search` intersects optional `traceId`, `commandId`, `runId` and
-  a time window `[fromMs,toMs)` in Unix milliseconds. It returns `{calls,nextCursor}`. To continue,
-  repeat the filters and pass a non-null `nextCursor` unchanged as `cursor`. Descending call ID and then invocation UUID break ties. Only background cursors include `invocationId` because Talk call IDs are unique per tenant.
+  a time window `[fromMs,toMs)` in Unix milliseconds. Returns `{calls,nextCursor}`.
+  Reuse filters and non-null `nextCursor` as `cursor`. Ties sort by descending call ID,
+  then invocation UUID. Only background cursors include `invocationId`. Talk IDs are tenant-unique.
+
+Set `feature` to `decision` for bounded decisions. Opaque receipt IDs break ties.
+Results include `requestSha256`, `privacyClass` and `text`. Reading text requires session participation
+(where applicable), `conversation` and, for private context, `private_cognition`. Others see `"redacted"`.
+`text.request` contains hashed UTF-8 JSON (alias, policy version, state, question, optional named
+questions and versioned prompt name). `text.answer` is null on failure. Named answers appear in
+`text.answers`. Encrypted decisions retire with sessions like Talk prompts. Sessionless belief and
+consolidation checks follow world evidence retention.
 
 Talk records retain call, trace, command, tenant, world, session, run and actor IDs,
 `recordedAtMs`, feature, alias, decision, route attempts (requested `model`, reported
@@ -133,8 +141,7 @@ reads. Routes restrict results to authorized worlds, timelines and spaces (the s
 | Steps per run | 32 |
 | Runs per walk, per search page | 100 |
 
-A Talk past the run limit answers `409 conversation_full`. Runs and steps retire with their
-session's conversation data (`db/retention.json`).
+Excess Talk attempts return `409 conversation_full`. Runs and steps retire with sessions (`db/retention.json`).
 
 ## Research evidence
 
@@ -153,9 +160,8 @@ Citations in a final reply:
 
 - `[tool:<callId>]` naming a recorded call stays; any other `[tool:...]` becomes
   `[unverified tool citation]`.
-- The `Research evidence:` line lists the cited calls. With none cited, it lists calls that
-  succeeded or were simulated, never refused, failed or uncertain ones. With none of those, there is
-  no line.
+- `Research evidence:` lists cited calls, falling back to successful or simulated calls.
+  Omit the line when both lists are empty.
 
 A client's tool-evidence view enters `/v1/runtime/runs/inspect` by session and input message, under
 the ordinary inspector grant and ceiling. Metadata access never grants artifact reads.

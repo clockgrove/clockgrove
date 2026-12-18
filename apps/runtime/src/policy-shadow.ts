@@ -31,7 +31,7 @@ import {
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { now } from "./clock.js";
-import { gatewayShadowDecider } from "./decision-shadow.js";
+import { type DecisionRecorder, gatewayShadowDecider } from "./decision-shadow.js";
 import { type FeatureConnection, featureAccounting } from "./model-accounting.js";
 import { modelSafetyIdentifier } from "./model-safety-identifier.js";
 import type { PolicyWakeResult } from "./policy-wakes.js";
@@ -50,6 +50,7 @@ export function policyShadowDecider(
   fiber: TurnFiber,
   connect: FeatureConnection,
   adapter?: DecisionAdapter,
+  recordDecision?: DecisionRecorder,
 ): ShadowDecider | undefined {
   if (!adapter && !environment.VERCEL_AI_GATEWAY_API_KEY) return undefined;
   const defaults = wakeTriagePolicy("{}")!;
@@ -71,15 +72,19 @@ export function policyShadowDecider(
     safetyIdentifier: modelSafetyIdentifier(environment.RUNTIME_SIGNING_SECRET),
     now,
   });
-  return gatewayShadowDecider(gateway, {
-    tenantId: fiber.scope.tenantId,
-    worldId: fiber.scope.worldId,
-    sessionId: fiber.sessionId,
-    ...(fiber.runId === null ? {} : { runId: fiber.runId }),
-    actorId: fiber.actorId,
-    principalId: fiber.principalId,
-    personaId: fiber.personaId,
-  });
+  return gatewayShadowDecider(
+    gateway,
+    {
+      tenantId: fiber.scope.tenantId,
+      worldId: fiber.scope.worldId,
+      sessionId: fiber.sessionId,
+      ...(fiber.runId === null ? {} : { runId: fiber.runId }),
+      actorId: fiber.actorId,
+      principalId: fiber.principalId,
+      personaId: fiber.personaId,
+    },
+    recordDecision,
+  );
 }
 
 /** Stable activation-derived sampling makes retries choose the same cohort. */
@@ -128,6 +133,7 @@ export async function comparePolicyShadow(
     outcome =
       (await decider?.pick({
         alias: "policy.shadow",
+        promptVersion: "policy-shadow@1",
         callId: `${evaluationId}:shadow`,
         state,
         options,

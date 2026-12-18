@@ -29,7 +29,7 @@ import {
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { now } from "./clock.js";
-import { gatewayShadowDecider } from "./decision-shadow.js";
+import { type DecisionRecorder, gatewayShadowDecider } from "./decision-shadow.js";
 import { type FeatureConnection, featureAccounting } from "./model-accounting.js";
 import { modelSafetyIdentifier } from "./model-safety-identifier.js";
 import { policyWakeInputSets } from "./policy-wakes.js";
@@ -83,6 +83,7 @@ export function wakeTriageDecider(
   fiber: TurnFiber,
   connect: FeatureConnection,
   adapter?: DecisionAdapter,
+  recordDecision?: DecisionRecorder,
 ): ShadowDecider | undefined {
   if (!adapter && !environment.VERCEL_AI_GATEWAY_API_KEY) return undefined;
   const alias = decisionAlias({
@@ -103,15 +104,19 @@ export function wakeTriageDecider(
     safetyIdentifier: modelSafetyIdentifier(environment.RUNTIME_SIGNING_SECRET),
     now,
   });
-  return gatewayShadowDecider(gateway, {
-    tenantId: fiber.scope.tenantId,
-    worldId: fiber.scope.worldId,
-    sessionId: fiber.sessionId,
-    ...(fiber.runId === null ? {} : { runId: fiber.runId }),
-    actorId: fiber.actorId,
-    principalId: fiber.principalId,
-    personaId: fiber.personaId,
-  });
+  return gatewayShadowDecider(
+    gateway,
+    {
+      tenantId: fiber.scope.tenantId,
+      worldId: fiber.scope.worldId,
+      sessionId: fiber.sessionId,
+      ...(fiber.runId === null ? {} : { runId: fiber.runId }),
+      actorId: fiber.actorId,
+      principalId: fiber.principalId,
+      personaId: fiber.personaId,
+    },
+    recordDecision,
+  );
 }
 /** Only a single applicable governed declaration can be identified by the four-label judge. */
 async function uniqueDeclaredWake(

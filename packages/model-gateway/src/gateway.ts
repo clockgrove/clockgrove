@@ -108,6 +108,21 @@ function recordedAttribution({
   return identity;
 }
 
+/** UTF-8 input of the decision receipt's digest, also retained by the runtime as encrypted text. */
+export function decisionRequestText(
+  request: DecisionRequest,
+  alias: Pick<DecisionCallRecord, "alias" | "policyVersion">,
+): string {
+  return JSON.stringify([
+    alias.alias,
+    alias.policyVersion,
+    request.state,
+    request.question,
+    ...(request.questions === undefined ? [] : [request.questions]),
+    ...(request.promptVersion === undefined ? [] : [request.promptVersion]),
+  ]);
+}
+
 export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
   const accounting = options.accounting === "settle-with-turn" ? undefined : options.accounting;
   const now = options.now ?? Date.now;
@@ -161,15 +176,7 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
     };
     const safetyIdentifier = await safetyIdentifierOf(request.attribution);
     const started = now();
-    const requestSha256 = await sha256(
-      JSON.stringify([
-        alias.alias,
-        alias.policyVersion,
-        request.state,
-        request.question,
-        ...(request.questions === undefined ? [] : [request.questions]),
-      ]),
-    );
+    const requestSha256 = await sha256(decisionRequestText(request, alias));
     const recordOf = (
       outcome: DecisionCallRecord["outcome"],
       fields: Partial<DecisionCallRecord> = {},

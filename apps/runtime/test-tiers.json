@@ -294,6 +294,11 @@
     "seconds": 10.1,
     "claim": "Records belief judgments through the native owner and preserves saved beliefs and state across shadow and replay"
   },
+  "test/decision-evidence/calls.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 6,
+    "claim": "Audits access to encrypted wake and moderation decisions at three ceilings and retires them with the session"
+  },
   "test/decision-evidence/moderation-cases.postgres.test.ts": {
     "tier": 1,
     "seconds": 7.2,
