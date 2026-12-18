@@ -41,11 +41,15 @@ Send SIGTERM and wait for exit code 0 to finish cleanup. Diagnostics go to stder
 
 ## Private games
 
-`clockgrove world game --pack <directory>` serves [local text games](../../../docs/protocols/text-game-mcp.md)
-over MCP on stdio. Supply a source pack with a visitor policy and a `game.json` win condition.
-Launch a fresh server per visitor and discard it when the connection closes. Each `start_game`
-call creates a new private copy. Its `gameId` works only on that connection. Pass it to `act`
-with the chosen action, for example `{"gameId":"<id>","action":{"kind":"move","exit":"north"}}`.
+Run `clockgrove world dev --pack <directory>` with a visitor policy and an optional
+`game.json` win condition. Use the ready origin to [start a private game](../../../docs/protocols/private-games.md)
+with `POST /v1/private-games`. Send the guest token as a bearer credential and post an
+action such as `{"kind":"move","exit":"north"}` to `/v1/private-games/{gameId}/act`.
+The private store survives shutdown. Reuse the same pack path, contents, seed and rules to resume.
+
+Applications use `@clockgrove/client` to call the private-games HTTP API on the local world.
+The `clockgrove/text` MCP server provides MCP play through the same SDK and protocol.
+The engine ships no MCP game server.
 
 ## Generated worlds
 

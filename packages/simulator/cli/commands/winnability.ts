@@ -45,7 +45,7 @@ const valid = new Ajv().compile<Rules>(
   ),
 );
 
-async function readRules(directory: string) {
+export async function readRules(directory: string) {
   const bytes = await readBytes(join(directory, "game.json"));
   try {
     const rules = decodeResource(bytes, "game.json");

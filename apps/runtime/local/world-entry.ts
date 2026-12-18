@@ -12,6 +12,7 @@ import worker, {
   McpOperatorDO as ProductionMcpOperatorDO,
   type RuntimeEnvironment,
 } from "../src/cloudflare-entry.js";
+import { clientOrigins, withCors } from "../src/cors.js";
 import { withHyperdrivePostgreSqlClient } from "../src/hyperdrive-postgres.js";
 import { researchArtifactStore } from "../src/research.js";
 import { mcpFixtureNetwork, mcpFixtureOAuthClient } from "./mcp-fixture.js";
@@ -19,6 +20,7 @@ import { mcpFixtureNetwork, mcpFixtureOAuthClient } from "./mcp-fixture.js";
 export * from "../src/cloudflare-entry.js";
 
 type LocalEnvironment = RuntimeEnvironment & {
+  readonly PRIVATE_GAMES?: { fetch(request: Request): Promise<Response> };
   /** A direct connection under the `clockgrove_mcp_secrets` role; never the runtime's Hyperdrive. */
   readonly MCP_SECRET_DATABASE_URL: string;
   /** The per-run AES-256 credential key, base64url. */
@@ -84,6 +86,9 @@ export class McpOperatorDO extends ProductionMcpOperatorDO {
 export default {
   ...worker,
   async fetch(request: Request, env: LocalEnvironment): Promise<Response> {
+    const games = env.PRIVATE_GAMES;
+    if (games && /^\/v1\/private-games(?:\/|$)/u.test(new URL(request.url).pathname))
+      return withCors(request, clientOrigins(env.CLIENT_ORIGINS), () => games.fetch(request));
     await compose(env);
     return worker.fetch(request, env);
   },

@@ -418,11 +418,6 @@
     "claim": "Runs pnpm dev:world for the plain-text client and an MCP installation, and leaves nothing behind",
     "reason": "Nightly (question 2): it proves a developer command (dev:world) end to end, our own tooling, not the product."
   },
-  "test/text-game-mcp.journey.contract.test.ts": {
-    "tier": 0,
-    "seconds": 0,
-    "claim": "Two local MCP visitors play and win independent games as server-issued guests."
-  },
   "test/text-home.journey.postgres.test.ts": {
     "tier": 1,
     "seconds": 23.44,
@@ -854,6 +849,11 @@
     "tier": 0,
     "seconds": 0.7,
     "claim": "Private cognition stays out of public state and snapshots, and replay still reaches the live hash"
+  },
+  "test/private-games.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 9,
+    "claim": "An authenticated visitor and a guest play isolated private games over HTTP across a local server restart."
   },
   "test/proactive-delivery.journey.postgres.test.ts": {
     "tier": 1,

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { expect, it } from "vitest";
+import { writeLighthouseGame } from "../../simulator/test/fixtures/winnability.js";
 import { installRuntime } from "./installed-runtime.js";
 
 // Run under Node in the installed project so Vitest cannot resolve the workspace SDK.
@@ -44,34 +45,34 @@ it("plays the installed local world through the packed client and shuts down cle
     const postgres = execFileSync("pg_config", ["--bindir"], options).trim();
     const env = {
       ...options.env,
+      XDG_STATE_HOME: scratch,
       PATH: `${postgres}:${process.env.PATH}`,
       // Restrict the launcher and its Node child to the installation and PostgreSQL tools.
       NODE_OPTIONS: `--permission --allow-fs-read="${scratch}" --allow-fs-write="${scratch}" --allow-fs-read="${postgres}" --allow-child-process`,
     };
-    const world = spawn(
-      process.execPath,
-      [
-        "node_modules/.bin/clockgrove",
-        "world",
-        "dev",
-        "--pack",
-        "sample",
-        "--scenario",
-        "showcase",
-        "--port",
-        "0",
-      ],
-      { cwd: scratch, env, timeout: options.timeout },
-    );
-    const exited = once(world, "close");
-    let logs = "";
-    world.stderr.setEncoding("utf8").on("data", (text) => {
-      logs += text;
-    });
-    try {
-      const lines = createInterface({ input: world.stdout });
-      const { value } = await lines[Symbol.asyncIterator]().next();
-      if (!value) throw new Error(`World exited before ready: ${logs}`);
+    async function serve(args: string[], visit: (line: string) => Promise<void>) {
+      const world = spawn(
+        process.execPath,
+        ["node_modules/.bin/clockgrove", "world", "dev", ...args, "--port", "0"],
+        { cwd: scratch, env, timeout: options.timeout },
+      );
+      const exited = once(world, "close");
+      let logs = "";
+      world.stderr.setEncoding("utf8").on("data", (text) => {
+        logs += text;
+      });
+      try {
+        const lines = createInterface({ input: world.stdout });
+        const { value } = await lines[Symbol.asyncIterator]().next();
+        if (!value) throw new Error(`World exited before ready: ${logs}`);
+        await visit(value);
+      } finally {
+        world.kill("SIGTERM");
+        await exited;
+      }
+      expect(world.exitCode, logs).toBe(0);
+    }
+    await serve(["--pack", "sample", "--scenario", "showcase"], async (value) => {
       const ready = JSON.parse(value);
       expect(ready.event).toBe("clockgrove.world.ready");
       expect(ready.pack.id).toBe("clockgrove.fixture-hall");
@@ -92,11 +93,34 @@ it("plays the installed local world through the packed client and shuts down cle
           attribution: { principalId: "principal-player" },
         },
       });
-    } finally {
-      world.kill("SIGTERM");
-      await exited;
-    }
-    expect(world.exitCode, logs).toBe(0);
+    });
+    await writeLighthouseGame(
+      join(scratch, "game"),
+      { win: { kind: "moved", spaceId: "beacon.tower" } },
+      "forward",
+    );
+    await serve(["--pack", "game"], async (line) => {
+      const games = `${JSON.parse(line).origin}/v1/private-games`;
+      const start = await fetch(games, { method: "POST" });
+      expect(start.status).toBe(200);
+      const { answer, token } = JSON.parse(await start.text());
+      expect(answer.turn).toBe(0);
+      const move = async (exit: string) => {
+        const response = await fetch(`${games}/${answer.gameId}/act`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+          body: JSON.stringify({ kind: "move", exit }),
+        });
+        expect(response.status).toBe(200);
+        return JSON.parse(await response.text());
+      };
+      expect(await move("north")).toMatchObject({ turn: 1, outcome: "playing" });
+      expect(await move("up")).toMatchObject({
+        turn: 2,
+        outcome: "won",
+        look: { spaceId: "beacon.tower" },
+      });
+    });
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
