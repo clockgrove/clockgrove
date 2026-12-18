@@ -1,50 +1,63 @@
+![Clockgrove mark](https://raw.githubusercontent.com/clockgrove/clockgrove/main/assets/brand/clockgrove/web/icon-192.png)
+
 # @clockgrove/client
 
-This SDK handles scene sockets, snapshot and patch convergence, recovery, HTTP commands and reads, private games and Talk turns. It re-exports its sole package dependency, `@clockgrove/contracts/client`, including types and decoders. Browser and Node clients use platform `WebSocket` and `fetch` without DOM or framework types. See [settings](../../docs/protocols/settings.md), the [scene wire contract](../../docs/protocols/scene-protocol.md) and [realtime projection design](../../docs/protocols/realtime-projection.md).
+Connect your app or game to a running Clockgrove world, follow its live scene and send commands.
+
+## Quick start
+
+Start a local world with [clockgrove](https://www.npmjs.com/package/clockgrove). In a second terminal, run the following commands. At the prompt, paste the single `clockgrove.world.ready` JSON line from the local server. Keep it private because it includes owner and player credentials.
+
+```sh
+npm install @clockgrove/client
+node --input-type=module -e '
+  import { createInterface } from "node:readline/promises";
+  import { SceneProjectionClient, sceneSocket } from "@clockgrove/client";
+  const input = createInterface({ input: process.stdin, output: process.stdout });
+  const { origin, scope, player } = JSON.parse(await input.question("Ready line: "));
+  input.close();
+  const client = new SceneProjectionClient(
+    scope,
+    () => sceneSocket(scope, async () => player.credential, origin),
+    (status, scene) => console.log(status, scene?.revision),
+  );
+  await client.connect();
+'
+```
+
+Look for `ready` and a revision number. Leave the process running to see new revisions as the world changes. Press Ctrl-C to disconnect.
+
+## What's in the box
+
+- `SceneProjectionClient` assembles snapshots and patches into a consistent scene and resumes after a dropped connection.
+- `WorldClient` reads world state, sends commands and manages conversations.
+- `PrivateGameClient` starts and resumes [private games](https://github.com/clockgrove/clockgrove/blob/main/docs/protocols/private-games.md).
+- Protocol types and decoders cover the scene feed, commands and owner controls.
+
+## Requirements
+
+Use Node.js 24.21.0 or newer, or a browser with `WebSocket`, `fetch` and `AbortSignal`. TypeScript projects need the DOM library or Node types. The client itself requires no Git, Git LFS or Chromium installation.
 
 ## Connect
 
-The SDK stores no token. Supply a `CredentialProvider` (`src/credentials.ts`) such as `() => game.token()`. It supplies fresh tokens on scene connections, reconnections, HTTP requests (including Talk resends) and ticket renewal within 5 s of expiry (`TICKET_RENEW_MARGIN_MS`). Measuring `expiresInMs` from exchange send time avoids device clock skew.
-
-Players use their own tokens. Game backends use service tokens from issuers marked `"callerKind": "service"` in the world's [`TRUSTED_ISSUERS`](../../docs/runbooks/runtime.md#trusted-token-issuers).
-
-`sceneSocket(scope, credential, origin, { fetch?, signal? })` (`src/transport.ts`):
-
-1. Exchanges a fresh token for a connection ticket (`connectionTicket`: `POST /v1/connection-tickets`, the token as bearer, the scope as body).
-2. Opens `/v1/projection` on `origin`, with the scope (tenant, world, timeline, space) as query parameters. The ticket travels only as the `clockgrove.ticket.<ticket>` subprotocol beside `clockgrove.scene.v1`; the token never reaches the socket or URL.
-
-Exchange retries:
-
-| Answer | Retry |
-| --- | --- |
-| transport failure, 429, 5xx, 401 `issuer-unavailable` | twice, after 1 s and 2 s |
-| 401 `membership-banned` | none; final |
-| any other 401 | once, with a fresh token |
-
-A refused exchange (401 after that retry, or 403) makes the scene `authorization_lost` with no reconnect; the thrown `ApiRefusal` carries the answer's `reason`. Other failures follow the reconnect schedule below. The 30 s open timeout (`SCENE_OPEN_TIMEOUT_MS`) starts with the exchange, so a stalled exchange is a loss. `disconnect()` aborts an exchange in flight, even one waiting on the credential provider. `webSocketTransport(url, protocols)` wraps the platform `WebSocket`; tests or other runtimes can pass any `SceneSocketFactory`.
-
-`SceneProjectionClient(scope, open, changed, telemetry?, cue?)` (`src/scene-stream.ts`) holds one current socket for the scope. `open(signal)` returns a socket or a promise of one; `signal` aborts when that connect is retired or times out. `connect()` retires any previous socket first. `disconnect()` retires it and stops every timer. A socket that arrives after `disconnect()` or a newer `connect()` is closed, and late messages from a retired socket are ignored. `cue` receives each transient cue, at most once per dedupe key for that cue's lifetime.
+For a hosted world, pass your sign-in function as the credential provider. Give the player only their own token. The SDK calls the provider for each request and connection, including reconnects. It exchanges the token for a short-lived socket ticket.
 
 ```ts
-import { SceneProjectionClient, sceneSocket } from "@clockgrove/client";
+import { decodeBrowserScope, SceneProjectionClient, sceneSocket } from "@clockgrove/client";
 
-const credential = () => game.token(); // your sign-in's fresh token
-const scope = { tenantId: "t1", worldId: "w1", timelineId: "main", spaceId: "yard" };
-const client = new SceneProjectionClient(
-  scope,
-  () => sceneSocket(scope, credential, "https://world.example"),
-  (status, scene) => console.log(status, scene?.revision),
-);
-await client.connect();
-// ...
-client.disconnect();
+export async function watch(origin: string, rawScope: unknown, credential: () => Promise<string>) {
+  const scope = decodeBrowserScope(rawScope);
+  const client = new SceneProjectionClient(
+    scope,
+    (signal) => sceneSocket(scope, credential, origin, { signal }),
+    (status, scene) => console.log(status, scene?.revision),
+  );
+  await client.connect();
+  return () => client.disconnect();
+}
 ```
 
-## In-page loopback
-
-Pass `() => loopbackTransport(host, scope)` to `SceneProjectionClient` for one trusted in-memory player. Like `webSocketTransport`, it implements `ProjectionSocket` with snapshots, resume/ack, bounded pending delivery and close cleanup. The structural `LoopbackSceneSource` port requires no simulator import, network, credentials, persistence or runtime HTTP commands. See [construction, commands and limits](../simulator/docs/in-page-host.md#scene-loopback).
-
-To switch worlds, disconnect and create a `SceneProjectionClient` with hosted scope, the same callback and a `sceneSocket` factory using world credentials. Call `connect()` to exchange a ticket and open `webSocketTransport`. Local state stays local.
+Call the returned function when the player leaves. To switch worlds, disconnect first and create a new client with the new scope.
 
 ## Receive the feed
 
@@ -83,16 +96,6 @@ The pure reducer is `initialConvergence(scope)` and `reduceProjection(state, act
 - `worldModeRefused`: called when the world's mode (paused, read-only) refused the request.
 - `live`: whether the access is still current.
 
-```ts
-import { WorldClient } from "@clockgrove/client";
-
-const world = new WorldClient("https://world.example");
-const credential = () => game.token();
-const access = { credential, scope, unauthorized: () => signOut() };
-const receipt = await world.say(access, actorId, "Good morning");
-if ("refused" in receipt) console.log(receipt.refused); // e.g. "world_mode_refused"
-```
-
 - **Commands** (`influence`, `say`, the conversation calls) answer a typed receipt or `{ refused }`: the server's error code or one of `CLIENT_RESULT_CODES`, `not_signed_in` (nothing sent: no access, or no token), `runtime_unavailable` (no answer) or `invalid_answer` (undecodable answer). Only a transport failure or a 5xx counts as `failed` in the `interaction_outcome` measurement.
 - **Change the viewed space** (`changeViewedSpace`) answers a `FollowDisposition`: `"changed"` when accepted, `"denied"` on a 401, a 403 or no token, or `"failed"` on a transport failure, 401 `issuer-unavailable` or any other answer. It never calls `unauthorized`.
 - **Reads** (`readDirectory`, `readWorldStatus`, `readWorldReadiness`, `readEntity`, `readWhy`, `readFlashback`, `readMarks`, `readViewTrace`) take an `AbortSignal` and throw `ApiRefusal` with the HTTP status and the answer's `reason` (else its `error` code). A transport or decoding failure or a 401 `issuer-unavailable` is 503; no token is 401. An answer about another scope, entity, zone or journal entry than the one asked for is refused as 403.
@@ -100,78 +103,10 @@ if ("refused" in receipt) console.log(receipt.refused); // e.g. "world_mode_refu
 
 `tasks <applicationRunId>` reads existing authoring workflow state/deadline/evidence under `runtime:world-author`, without transitions. Quote opaque IDs containing whitespace/escapes with `JSON.stringify(runId)`; refusals allow subsequent commands. SDK exports: `decodeAuthoringWorkflowRequest`, `decodeAuthoringWorkflowView`, `decodeAuthoringWorkflowSnapshot`, `WorldClient.readAuthoringWorkflow`.
 
-## Run a local world
-
-Client tests launch a world process and connect only through its protocol. From a checkout pinned to the client's supported commit, run `node <checkout>/scripts/dev-world.mjs --port 0 [--pack <dir>] [--seed <text>]`; programs launch Node directly instead of `pnpm dev:world`. The world prints one JSON ready line on stdout when accepting connections; SIGTERM removes everything it created and exits 0. Identical packs and seeds reproduce worlds. The [development runbook](../../docs/runbooks/development.md#local-world) lists every option and ready-line field.
-
-```ts
-import { spawn } from "node:child_process";
-import { once } from "node:events";
-import { createInterface } from "node:readline";
-import { SceneProjectionClient, sceneSocket, WorldClient } from "@clockgrove/client";
-
-const world = spawn("node", [`${engine}/scripts/dev-world.mjs`, "--port", "0", "--seed", "my-tests"], {
-  stdio: ["ignore", "pipe", "inherit"],
-});
-const [line] = await once(createInterface({ input: world.stdout }), "line");
-const { origin, scope, owner, player } = JSON.parse(line);
-// The ready line's token lasts as long as the world, so the provider returns it each time.
-const credential = async () => player.credential;
-const scene = new SceneProjectionClient(scope, () => sceneSocket(scope, credential, origin), changed);
-await scene.connect();
-await new WorldClient(origin).say({ credential, scope }, actorId, "Good morning");
-// ...
-scene.disconnect();
-world.kill("SIGTERM"); // wait for its exit (code 0) before starting the next world
-```
-
-- **Owner controls.** With `owner.credential`, an owner tool manages MCP servers (`POST {origin}/v1/runtime/mcp/<action>`) and effect approvals (`POST {origin}/v1/runtime/effects/<action>`). This package exports their request and answer shapes and decoders (`McpBindRequest`, `decodeMcpInstallationsAnswer`, `EffectDecisionRequest`, `decodeEffectApprovalsAnswer` and the rest, from `packages/contracts/src/owner-controls.ts`). The world reaches only its own deterministic MCP server, so tests need no network.
-- **Scenarios.** `--scenario <name>` starts the world in a state the pack names (`runs`, `grants`, `conversations`, `approvals`, `research` in the fixture world). See [local world scenarios](../../docs/runbooks/runtime.md#local-world-scenarios).
-- **Clock.** The world starts paused. The owner advances one space at a time with `POST {origin}/v1/runtime/clock/advance` and `{ ...scope, spanMs }`, or the repeat-safe `{ ...scope, throughMs }`; the watching `SceneProjectionClient` receives the patches. See [local world clock](../../docs/runbooks/runtime.md#local-world-clock).
-
-## Play a private game
-
-```ts
-import { PrivateGameClient } from "@clockgrove/client";
-
-const games = new PrivateGameClient(origin);
-const { answer, token } = await games.start();
-if (!token) throw new Error("Missing guest token");
-const next = await games.act(answer.gameId, token, { kind: "move", exit: "north" });
-if (next.refusal) console.log(await games.why(answer.gameId, token));
-```
-
-Save the game id and secret guest token to resume. Alternatively, call `start(token)` with your trusted visitor credential. Pass the id and token to `current`, `score`, `whyScore`, `journal`, `undo`, `startOver` or `restart`. HTTP errors throw `ApiRefusal`. A refused action returns a `PrivateGameAnswer` with a refusal code and reason.
-
-## Conformance suite
-
-[`conformance/`](conformance/README.md) checks any client, in any language, against fixture-world scenarios through a small adapter: `node packages/client/conformance/cli.mjs -- <adapter command>`. This SDK passes all of it per PR.
-
-## Plain-text client
-
-`pnpm text-client --tenant <id> --world <id> --timeline <id> --space <id> [--origin <url>]` (`text/`, launched by `bin/clockgrove-text.mjs`) connects to a world. `--origin` defaults to `pnpm dev:world`'s `http://127.0.0.1:8787`; the ids and a credential come from its ready line. It prints each committed scene (the clock, the spaces and who is in each, what is happening, what each actor is doing) and reads `say`, `influence`, `go`, `home`, `journal`, [`residents <actorId> [beforeSequence]`](../../docs/protocols/resident-history.md), [`ecology`](../../docs/protocols/ecology-observation.md), `tasks`, `help` and `quit` from stdin. `home` prints the caller's world directory and the current scope's complete public world status as labeled JSON text; refusals print and leave the client ready for another command. `journal [afterEventId]` prints the complete permitted feed and one away-summary page, including its read-through and optional continuation cursor. It never marks the summary read; pass the returned continuation to read the next page. The cursor may be a JSON string: enter `journal ` followed by `JSON.stringify(returnedCursor)` to preserve whitespace, quotes and backslashes exactly (for example, `journal "rain  storm:event:0"`). The credential comes from `--credential` or `CLOCKGROVE_CREDENTIAL` and is never printed. It imports only this package's public entry, enforced by dependency-cruiser.
-
 ## Published package
 
-Only `@clockgrove/client` has a public workspace manifest. World tools share its workflow. In the workspace its `exports` point at the TypeScript sources.
+The npm package ships ES modules and TypeScript declarations with no runtime dependencies. Before 1.0, minor releases may change the API. Check the protocol supported by your world before upgrading.
 
-- `release/pack.mjs` builds the tarball: `src/` and the contracts modules the client entry reaches, compiled to `dist/` (JavaScript and declarations), plus `release/README.md` (the npm README), the MIT licence and a manifest with no dependencies.
-- `release/verify.mjs` checks the tarball's checksum and contents, installs it into an empty project outside the workspace and runs `release/consumer/client.ts` there. It also type-checks the npm README's one TypeScript example.
-- `release/check.mjs` refuses a version already on the registry and any other package.
-
-CI publishes with provenance; see the [release runbook](../../docs/runbooks/release.md).
-
-## Tests
-
-Node tests: `pnpm --filter @clockgrove/client test`. Text parity: `pnpm test:a11y` against `dev:world`.
-
-| Test | Covers |
-| --- | --- |
-| `test/recorded-scene.journey.contract.test.ts` | Replays scene frames recorded from the runtime (`test/fixtures/scene-messages.json`, written by `pnpm record:scene-messages`); the ticket exchange at connect and reconnect, refused-token retry, ticket renewal, clock skew, and an exchange timeout aborted by disconnect. |
-| `test/convergence-*`, `test/stream-convergence.*` | The reducer and the reconnect schedule. |
-| `test/world-client.journey.contract.test.ts` | Request bodies, refusal mapping and Talk resend against a stub `fetch`. |
-| `test/conformance.journey.contract.test.ts` | The conformance suite. |
-| `test/text-client.journey.contract.test.ts` | Prints the recorded fixture-world scene and round-trips one Say. |
-| `test/package.journey.contract.test.ts` | The release's pack, verify and check commands. |
-
-The local-world journeys in `apps/runtime/test/` exercise this SDK against a running world ([development runbook](../../docs/runbooks/development.md#local-world)).
+- [Scene protocol](https://github.com/clockgrove/clockgrove/blob/main/docs/protocols/scene-protocol.md) and [realtime projection](https://github.com/clockgrove/clockgrove/blob/main/docs/protocols/realtime-projection.md)
+- [create-clockgrove](https://www.npmjs.com/package/create-clockgrove) starts a new world from a brief.
+- [clockgrove](https://www.npmjs.com/package/clockgrove) builds, tests and runs worlds locally.

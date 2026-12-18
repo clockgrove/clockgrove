@@ -2,7 +2,17 @@
 
 <img src="assets/brand/clockgrove/web/icon-192.png" width="96" height="96" alt="Clockgrove mark: tree rings with a twig and a leafy branch for clock hands">
 
-Clockgrove is an open-source engine for persistent worlds: places that keep time, change while nobody watches, remember what happened, and can say why. It is a library and toolchain you embed and run in your own cloud account, not a hosted service. Each world lives in its own repository and pins a Clockgrove commit.
+Clockgrove is an open-source engine for persistent worlds: places that keep time, change while nobody watches, remember what happened, and can say why. It is a library and toolchain you embed and run in your own cloud account, not a hosted service. Each generated world lives in its own Git repository. Its package manifest and lockfile pin an exact release of the Clockgrove toolchain from npm.
+
+## Choose a package
+
+| Package | Start here to… |
+| --- | --- |
+| [create-clockgrove](https://www.npmjs.com/package/create-clockgrove) | Start a new world from a brief and play through its first quest. |
+| [clockgrove](https://www.npmjs.com/package/clockgrove) | Make, test and run worlds locally with the Clockgrove command-line tool. |
+| [@clockgrove/client](https://www.npmjs.com/package/@clockgrove/client) | Connect an app or game to a running world and follow its changes. |
+
+Follow the [new world quick start](packages/create-clockgrove/README.md) for a working example. In a fresh clone of a generated world, run `npm ci --ignore-scripts` to restore its locked dependencies.
 
 ## How it works
 
@@ -15,7 +25,7 @@ Clockgrove is an open-source engine for persistent worlds: places that keep time
 
 ## Quick start
 
-You need Linux, Git, and Node.js 24.21.0 with Corepack. `mise install` provides the Node.js and pnpm versions pinned in `mise.toml`.
+To work on the engine itself, you need Linux, Git, and Node.js 24.21.0 with Corepack. `mise install` provides the Node.js and pnpm versions pinned in `mise.toml`.
 
 ```bash
 git clone https://github.com/clockgrove/clockgrove.git
@@ -60,11 +70,11 @@ CLOCKGROVE_CREDENTIAL=<player credential> pnpm text-client --tenant <id> --world
 
 - [Documentation index](docs/clockgrove-documentation-index.md): authority order, fixed decisions, terms, and a map of every document.
 - [Protocols](docs/protocols/): wire and cross-package contracts, such as the [scene protocol](docs/protocols/scene-protocol.md).
-- [World inputs](docs/protocols/world-presentation.md): building a world in its own repository against a pinned commit.
+- [World inputs](docs/protocols/world-presentation.md): defining how a world looks and plays.
 - [Development runbook](docs/runbooks/development.md): tools, checks, and the [local world](docs/runbooks/development.md#local-world) with its options.
 - [Testing runbook](docs/runbooks/testing.md): test rules and the test budget.
 - [Database](docs/runbooks/database.md), [journal and replay](docs/runbooks/journal-replay.md), [runtime](docs/runbooks/runtime.md) and [infrastructure](docs/runbooks/infrastructure.md) runbooks.
-- [Client SDK](packages/client/README.md): connecting, the plain-text client and the conformance suite.
+- [Client SDK](packages/client/README.md): connecting, following a scene and sending commands.
 - [Simulator](packages/simulator/README.md) and [world-pack SDK](packages/world-pack-sdk/README.md): seeding, scenarios and writing packs.
 - [AGENTS.md](AGENTS.md): repository rules and the per-package documentation map.
 - [CONTRIBUTING.md](CONTRIBUTING.md): how changes are made. No outside pull requests before 1.0; issues are welcome.
