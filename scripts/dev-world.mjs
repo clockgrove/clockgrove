@@ -144,6 +144,9 @@ async function launch() {
   }
   // A closed terminal fails writes; the world still stops and cleans up.
   for (const stream of [process.stdout, process.stderr]) stream.on("error", () => undefined);
+  // NODE_DEBUG=child_process prints the spawn environment. Send the key only over IPC.
+  const gatewayKey = process.env.VERCEL_AI_GATEWAY_API_KEY;
+  delete process.env.VERCEL_AI_GATEWAY_API_KEY;
   const { CLOCKGROVE_TEST_DATABASE_SERVER: _testServer, ...environment } = process.env;
   const world = spawn(process.execPath, [fileURLToPath(import.meta.url)], {
     cwd: root,
@@ -153,6 +156,7 @@ async function launch() {
     // database server spawns this command: that run's server is for its own test files (issue 586).
     env: { ...environment, [CHILD]: JSON.stringify(options) },
   });
+  world.send({ gatewayKey });
   const relay = (chunk) => process.stderr.writable && process.stderr.write(chunk);
   let stopping = false;
   world.on("message", (message) => {
@@ -184,12 +188,20 @@ async function child(options) {
     process.on("message", (message) => message === "stop" && settle());
     process.on("disconnect", settle);
   });
-  const gatewayKey = process.env.VERCEL_AI_GATEWAY_API_KEY;
-  delete process.env.VERCEL_AI_GATEWAY_API_KEY;
+  const startup = await Promise.race([
+    new Promise((resolve) => process.once("message", resolve)),
+    stop,
+  ]);
+  if (stopping) return;
   if (!standalone) await import("../packages/simulator/cli/typescript-hooks.mjs");
   const { runLocalWorld } = await import("../apps/runtime/local/world.ts");
   try {
-    await runLocalWorld(options, (ready) => !stopping && process.send?.(ready), stop, gatewayKey);
+    await runLocalWorld(
+      options,
+      (ready) => !stopping && process.send?.(ready),
+      stop,
+      startup.gatewayKey,
+    );
   } catch (error) {
     process.stderr.write(`${error.stack ?? error}\n`);
     process.exit(1);

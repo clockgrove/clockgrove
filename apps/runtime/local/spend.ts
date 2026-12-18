@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { TransformStream } from "node:stream/web";
 
+import { OPUS_5_5_PRICE } from "@clockgrove/model-gateway";
+
 const GATEWAY = "https://ai-gateway.vercel.sh";
 
 // Reject even a credential echoed across two stream chunks. Hold only a possible prefix, so
@@ -35,6 +37,7 @@ export function localSpend(
     throw new Error("Only a loopback test gateway is supported");
   let spentMicrousd = 0;
   let refused = false;
+  let refusedCalls = 0;
   const active = new Map<string, { ceiling: number; sent: boolean }>();
   const code = "spend-cap-reached";
 
@@ -48,19 +51,36 @@ export function localSpend(
           {
             capMicrousd,
             spentMicrousd,
+            refusedCalls,
             code: refused || spentMicrousd >= capMicrousd ? code : null,
           },
           { headers: { "cache-control": "no-store" } },
         );
       }
       if (request.method === "POST" && url.pathname === "/reserve") {
-        const { ceilingMicrousd: ceiling } = (await request.json()) as { ceilingMicrousd: number };
+        const { model, input, output } = (await request.json()) as {
+          model: string;
+          input: number;
+          output: number;
+        };
+        // Only the loopback stand-in has fixture tariffs. Never accept pack prices as limits.
+        const price =
+          gatewayOrigin !== GATEWAY
+            ? { input: 0, output: 50 }
+            : model === "anthropic/claude-opus-5.5"
+              ? OPUS_5_5_PRICE
+              : undefined;
+        const ceiling =
+          price && input >= 0 && output > 0
+            ? Math.ceil(input * price.input + output * price.output)
+            : 0;
         // No await between checking and charging. A lost settlement keeps its whole ceiling.
         if (
           !Number.isSafeInteger(ceiling) ||
           ceiling <= 0 ||
           ceiling > capMicrousd - spentMicrousd
         ) {
+          refusedCalls++;
           refused = true;
           return Response.json({ code }, { status: 402 });
         }
@@ -68,7 +88,7 @@ export function localSpend(
         spentMicrousd += ceiling;
         const id = randomUUID();
         active.set(id, { ceiling, sent: false });
-        return Response.json({ id });
+        return Response.json({ id, price });
       }
       if (request.method === "POST" && url.pathname === "/settle") {
         const { id, costMicrousd } = (await request.json()) as {

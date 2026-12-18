@@ -4,7 +4,7 @@ interface LocalSpendService {
 
 // Installed only by the local Worker entry. Different isolates share the host's counter.
 let service: LocalSpendService | undefined;
-export function installLocalSpend(binding: LocalSpendService): void {
+export function installLocalSpend(binding: LocalSpendService | undefined): void {
   service = binding;
 }
 
@@ -23,7 +23,7 @@ export function sdkFetch(call: LocalDispatch, fallback?: typeof globalThis.fetch
   return send;
 }
 
-export async function reserveLocal(ceilingMicrousd: number) {
+export async function reserveLocal(model: string, input: number, output: number) {
   const host = service;
   if (!host) return undefined;
   const post = (path: string, data: object) =>
@@ -35,9 +35,12 @@ export async function reserveLocal(ceilingMicrousd: number) {
       }),
     );
   try {
-    const result = await post("reserve", { ceilingMicrousd: Math.ceil(ceilingMicrousd) });
+    const result = await post("reserve", { model, input, output });
     if (!result.ok) return null;
-    const { id } = (await result.json()) as { id: string };
+    const { id, price } = (await result.json()) as {
+      id: string;
+      price: { input: number; output: number };
+    };
     const send: typeof globalThis.fetch = async (url, init) => {
       const request = new Request(url, init);
       request.headers.set("x-clockgrove-reservation", id);
@@ -45,6 +48,15 @@ export async function reserveLocal(ceilingMicrousd: number) {
     };
     return {
       [dispatch]: send,
+      cost(usage: {
+        reportedCostUsd: number | null;
+        inputTokens: number | null;
+        outputTokens: number | null;
+      }) {
+        if (usage.reportedCostUsd !== null) return Math.ceil(usage.reportedCostUsd * 1_000_000);
+        if (usage.inputTokens === null || usage.outputTokens === null) return null;
+        return Math.ceil(usage.inputTokens * price.input + usage.outputTokens * price.output);
+      },
       settle: (costMicrousd: number | null) =>
         // A lost settlement leaves the ceiling spent. Never retry a billed attempt for it.
         post("settle", { id, costMicrousd }).catch(() => undefined),

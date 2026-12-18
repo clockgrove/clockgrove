@@ -8,6 +8,7 @@ import {
   type RouteCall,
 } from "./adapter.js";
 import {
+  ACTOR_MAX_OUTPUT_TOKENS,
   type ModelAliasDefinition,
   type ModelRoute,
   requestCostCeilingMicrousd,
@@ -218,11 +219,15 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
       moved(routeBreaker.released(ticket), now());
       return fail("budget_exceeded", true, withMoves({}));
     }
-    const local = hasLocalSpend() ? await reserveLocal(alias.maxCostMicrousd) : undefined;
+    const inputLimit = request.maxInputBytes ?? alias.maxInputBytes;
+    const outputLimit = request.maxOutputTokens ?? ACTOR_MAX_OUTPUT_TOKENS;
+    const local = hasLocalSpend()
+      ? await reserveLocal(route.model, inputLimit, outputLimit)
+      : undefined;
     if (local === null) {
       options.budget.settle(reservation, 0);
       moved(routeBreaker.released(ticket), now());
-      return fail("budget_exceeded", false, withMoves({}));
+      return fail("spend-cap-reached", false, withMoves({}));
     }
     const adapter = options.decisionAdapters?.[route.provider] as DecisionAdapter;
     const controller = new AbortController();
@@ -231,7 +236,6 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
     try {
       const reply = await withTimeout(
         adapter.decide({
-          ...(local ? { [dispatch]: local[dispatch] } : {}),
           route,
           state: request.state,
           question: request.question,
@@ -241,6 +245,13 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
             ? {}
             : { maxOutputTokens: request.maxOutputTokens }),
           ...(request.maxInputBytes === undefined ? {} : { maxInputBytes: request.maxInputBytes }),
+          ...(local
+            ? {
+                [dispatch]: local[dispatch],
+                maxOutputTokens: outputLimit,
+                maxInputBytes: inputLimit,
+              }
+            : {}),
           signal: controller.signal,
         }),
         alias.timeoutMs,
@@ -257,7 +268,7 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
           withMoves({ costMicrousd: null, inputTokens: null, outputTokens: null, ...reserved }),
         );
       }
-      const cost = decisionCost(alias, reply);
+      const cost = local ? local.cost(reply) : decisionCost(alias, reply);
       const tokens = { inputTokens: reply.inputTokens, outputTokens: reply.outputTokens };
       await local?.settle(cost);
       options.budget.settle(reservation, cost ?? reservation.microusd);
@@ -300,7 +311,9 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
         billing.kind === "none"
           ? 0
           : billing.kind === "usage"
-            ? decisionCost(alias, billing)
+            ? local
+              ? local.cost(billing)
+              : decisionCost(alias, billing)
             : null;
       await local?.settle(cost);
       options.budget.settle(reservation, cost ?? reservation.microusd);
@@ -402,7 +415,7 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
       await options.accounting.record(record);
       return {
         status: "failed",
-        code: "budget_exceeded",
+        code: reservation === undefined ? "budget_exceeded" : "spend-cap-reached",
         retryable: reservation === undefined,
         record,
       };
@@ -414,7 +427,7 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
     // A caller that could not decide (its admission rejected) ends the call too: the routes
     // already tried are settled and recorded, then the rejection propagates, so a store error is
     // never reported as a spent budget.
-    let fallbackRefused = false;
+    let fallbackRefused: ModelFailureCode | undefined;
     let admissionFailed: { readonly error: unknown } | undefined;
     for (const route of alias.routes) {
       if (results.length > 0 && request.admitFallback !== undefined) {
@@ -427,7 +440,7 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
           break;
         }
         if (!admitted) {
-          fallbackRefused = true;
+          fallbackRefused = "budget_exceeded";
           break;
         }
       }
@@ -442,7 +455,7 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
         inputTokens,
       );
       if (result === undefined) {
-        fallbackRefused = true;
+        fallbackRefused = "spend-cap-reached";
         break;
       }
       results.push(result);
@@ -488,7 +501,7 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
     if (admissionFailed !== undefined) throw admissionFailed.error;
     if (outcome === "completed") return { status: "completed", value: value as T, record };
     if (fallbackRefused)
-      return { status: "failed", code: "budget_exceeded", retryable: false, record };
+      return { status: "failed", code: fallbackRefused, retryable: false, record };
     return {
       status: "failed",
       code: failureCode(outcome),
@@ -550,7 +563,7 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
     moved(admission.move, started);
     const local =
       hasLocalSpend() && route.provider === "vercel-ai-gateway"
-        ? await reserveLocal(routeCostCeilingMicrousd(alias, route, inputBound))
+        ? await reserveLocal(route.model, inputBound, alias.maxOutputTokens)
         : undefined;
     if (local === null) {
       routeBreaker.released(ticket);
@@ -631,13 +644,11 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
       outer?.removeEventListener("abort", abortFromOuter);
     }
     if (local) {
-      const { reportedCostUsd, costMicrousd, httpStatus, outcome } = result.attempt;
+      const { httpStatus, outcome } = result.attempt;
       const free =
         outcome === "credential_missing" ||
         (httpStatus !== null && httpFailureBilling(httpStatus).kind === "none");
-      await local.settle(
-        free ? 0 : reportedCostUsd === null ? costMicrousd : Math.ceil(reportedCostUsd * 1_000_000),
-      );
+      await local.settle(free ? 0 : local.cost(result.attempt));
     }
     const verdictAt = now();
     moved(

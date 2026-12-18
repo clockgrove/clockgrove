@@ -4,7 +4,15 @@ import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import {
+  AiSdkDecisionAdapter,
+  createModelGateway,
+  decisionAlias,
+  InMemoryModelBudget,
+  installLocalSpend,
+} from "@clockgrove/model-gateway";
 import { expect, it, vi } from "vitest";
+import { localSpend } from "../local/spend.js";
 import { type LocalWorldReady, runLocalWorld } from "../local/world.js";
 import { FIXTURE_PACK } from "../local/world-pack.js";
 
@@ -21,6 +29,28 @@ it("refuses a keyed world without a spend cap before launching it", () => {
   expect(result.stdout).toBe("");
   expect(result.stderr.split("\n")[0]).toContain("--spend-cap");
   expect(result.stderr).not.toContain(key);
+});
+
+it("keeps the key out of child process diagnostics on a failed launch", async () => {
+  const pack = await mkdtemp(join(tmpdir(), "invalid-pack-"));
+  try {
+    await writeFile(join(pack, "manifest.json"), "{}");
+    const result = spawnSync(
+      process.execPath,
+      ["scripts/dev-world.mjs", "--pack", pack, "--spend-cap", "0.01"],
+      {
+        cwd: resolve(import.meta.dirname, "../../.."),
+        env: { ...process.env, NODE_DEBUG: "child_process", VERCEL_AI_GATEWAY_API_KEY: key },
+        encoding: "utf8",
+        timeout: 30_000,
+      },
+    );
+    expect(result.status).toBe(1);
+    expect(result.stderr.includes("CHILD_PROCESS")).toBe(true);
+    expect((result.stdout + result.stderr).includes(key)).toBe(false);
+  } finally {
+    await rm(pack, { recursive: true, force: true });
+  }
 });
 
 it("charges known usage and unknown cost to one cent, then continues play without gateway traffic", async () => {
@@ -57,10 +87,10 @@ it("charges known usage and unknown cost to one cent, then continues play withou
     await cp(FIXTURE_PACK, pack, { recursive: true });
     const file = join(pack, "runtime.json");
     const config = JSON.parse(await readFile(file, "utf8"));
-    // A fixed 5,000 microdollar reservation regardless of changing conversation history.
+    // The pack quotes one microdollar for a reply the loopback gateway reserves 5,000 for.
     for (const alias of config.model.aliases) {
       alias.maxOutputTokens = 100;
-      alias.routes = [{ ...alias.routes[0], priceUsdPerMTok: { input: 0, output: 50 } }];
+      alias.routes = [{ ...alias.routes[0], priceUsdPerMTok: { input: 0, output: 0.01 } }];
     }
     await writeFile(file, JSON.stringify(config));
     vi.stubEnv("VERCEL_AI_GATEWAY_API_KEY", key);
@@ -110,6 +140,7 @@ it("charges known usage and unknown cost to one cent, then continues play withou
       expect(await (await fetch(spend, { headers })).json()).toEqual({
         capMicrousd: 10_000,
         spentMicrousd,
+        refusedCalls: turn === 3 ? 1 : 0,
         code: turn < 2 ? null : "spend-cap-reached",
       });
     }
@@ -124,5 +155,56 @@ it("charges known usage and unknown cost to one cent, then continues play withou
     } finally {
       await rm(pack, { recursive: true, force: true });
     }
+  }
+});
+
+it("charges a fractional decision and refuses the next reservation before dispatch", async () => {
+  let requests = 0;
+  const server = createServer((req, res) => {
+    req.resume();
+    requests++;
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(
+      JSON.stringify({
+        answers: { q: { type: "choice", choice: "stay", probabilities: { stay: 1, leave: 0 } } },
+        usage: { inputTokens: 10, outputTokens: 1 },
+        providerMetadata: { gateway: { cost: "0.0000004" } },
+      }),
+    );
+  });
+  try {
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("missing HTTP port");
+    const spend = localSpend(key, 50, "owner", `http://127.0.0.1:${address.port}`);
+    installLocalSpend({ fetch: spend });
+    const models = createModelGateway({
+      aliases: [],
+      adapters: {},
+      decisionAliases: [decisionAlias({ alias: "test", model: "fixture" })],
+      decisionAdapters: { "vercel-ai-gateway": new AiSdkDecisionAdapter(() => "nonce") },
+      budget: new InMemoryModelBudget(() => 5000),
+      accounting: { record: () => undefined },
+    });
+    const decide = (callId: string) =>
+      models.decide({
+        alias: "test",
+        callId,
+        attribution: { tenantId: "t", worldId: "w", actorId: "resident" },
+        state: "resting",
+        question: { type: "choice", options: { stay: null, leave: null } },
+        maxOutputTokens: 1,
+      });
+    expect((await decide("first")).status).toBe("completed");
+    expect(await decide("second")).toMatchObject({ status: "failed", code: "spend-cap-reached" });
+    const status = await spend(
+      new Request("https://spend/status", { headers: { authorization: "Bearer owner" } }),
+    );
+    expect(await status.json()).toMatchObject({ spentMicrousd: 1, refusedCalls: 1 });
+    expect(requests).toBe(1);
+  } finally {
+    installLocalSpend(undefined);
+    server.close();
   }
 });
