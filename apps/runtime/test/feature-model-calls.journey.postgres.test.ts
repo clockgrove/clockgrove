@@ -10,6 +10,7 @@ import {
 import { withTrace } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
 import { recordBeliefChecks } from "../src/belief-check-shadow.js";
+import { composePrivateArtifactStore } from "../src/cloudflare-entry.js";
 import { withConsolidationPorts } from "../src/consolidation.js";
 import { graphExtractionGateway, graphExtractionRoute } from "../src/graph-extraction.js";
 import { moderationShadowDecider, moderationShadowPolicy } from "../src/moderation-shadow.js";
@@ -353,6 +354,7 @@ journey("belief-check-shadow", async (owner) => {
         baseline: { choice: "supports", novel: false },
       },
     ],
+    (client) => composePrivateArtifactStore({}, client),
     adapter,
   );
   return [{ ...decision("fixture.belief"), callId: requestId, commandId }];
