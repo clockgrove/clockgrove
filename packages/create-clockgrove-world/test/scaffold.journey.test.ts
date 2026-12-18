@@ -109,7 +109,6 @@ it("packed create bin scaffolds a real checked world and stores committed art in
     // Scaffold-time publishing through the packed CLI; the hook swaps only its API and remote.
     const remote = path.join(scratch, "remote.git");
     run("git", ["init", "--bare", "--initial-branch=main", remote]);
-    const toolchain = path.resolve(path.dirname(await realpath(bin)), "../toolchain.tgz");
     const clean = {
       cwd: world,
       timeout: 30_000,
@@ -210,17 +209,12 @@ it("packed create bin scaffolds a real checked world and stores committed art in
       version: "0.4.0",
     });
     const lock = JSON.parse(run("git", ["show", "HEAD:package-lock.json"], world));
-    const digest = async (file: string) =>
-      createHash("sha512")
-        .update(await readFile(file))
-        .digest("base64");
-    const archive = await digest(path.join(world, ".clockgrove/toolchain.tgz"));
-    expect(archive).toBe(await digest(toolchain));
+    const archive = await readFile(path.join(world, ".clockgrove/toolchain.tgz"));
     expect(lock.packages["node_modules/@clockgrove/world-toolchain"]).toMatchObject({
       version: "0.4.0",
       resolved:
         "https://registry.npmjs.org/@clockgrove/world-toolchain/-/world-toolchain-0.4.0.tgz",
-      integrity: `sha512-${archive}`,
+      integrity: `sha512-${createHash("sha512").update(archive).digest("base64")}`,
     });
 
     await expect(

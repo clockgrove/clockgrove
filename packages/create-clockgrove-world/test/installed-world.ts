@@ -21,11 +21,9 @@ declare module "vitest" {
 }
 
 export async function setup(project: TestProject) {
-  const selected = ["scaffold", "key-budget"].some(
-    (name) =>
-      project.vitest.getModuleSpecifications(
-        path.join(import.meta.dirname, `${name}.journey.test.ts`),
-      ).length > 0,
+  const paths = project.vitest.state.getPaths();
+  const selected = ["scaffold", "key-budget"].some((name) =>
+    paths.includes(path.join(import.meta.dirname, `${name}.journey.test.ts`)),
   );
   if (!selected) return;
   // test/run.mjs already installed the packed creator in a private npm exec cache.
@@ -88,6 +86,10 @@ if (args[0] === "pack") {
 } else {
   assert.deepEqual(args, ${JSON.stringify(install)});
   assert.deepEqual(JSON.parse(fs.readFileSync("package.json")).dependencies, ${JSON.stringify(dependencies)});
+  for (const name of ["toolchain.tgz", "playwright-core.tgz"]) {
+    const file = path.join(".clockgrove", name);
+    assert.ok(fs.readFileSync(file).equals(fs.readFileSync(path.join(__dirname, file))), file);
+  }
   fs.copyFileSync(path.join(__dirname, "package-lock.json"), "package-lock.json");
   const modules = path.join(__dirname, "node_modules");
   if (process.env.WRITABLE_MODULES === "true") {
