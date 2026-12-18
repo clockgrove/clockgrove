@@ -31,6 +31,7 @@ declare module "cloudflare:workers" {
 if (workerEnv.LOCAL_SPEND) installLocalSpend(workerEnv.LOCAL_SPEND);
 
 type LocalEnvironment = RuntimeEnvironment & {
+  readonly PRIVATE_LEDGER_ACCESS?: { fetch(request: Request): Promise<Response> };
   readonly LOCAL_SPEND?: SpendBinding;
   readonly PRIVATE_GAMES?: { fetch(request: Request): Promise<Response> };
   /** A direct connection under the `clockgrove_mcp_secrets` role; never the runtime's Hyperdrive. */
@@ -95,18 +96,46 @@ export class McpOperatorDO extends ProductionMcpOperatorDO {
   }
 }
 
+// Run inspection includes model attempts, prompt artifacts and their costs.
+const ledgerReads = new Set([
+  "/v1/runtime/journal",
+  "/v1/runtime/causal-chain",
+  "/v1/runtime/why",
+  "/v1/runtime/flashback",
+  "/v1/runtime/why/counterfactual",
+  "/v1/runtime/runs/inspect",
+  "/v1/runtime/runs/search",
+  "/v1/runtime/context/inspect",
+  "/v1/runtime/decision-cognition",
+  "/v1/runtime/usage/query",
+]);
+
 export default {
   ...worker,
   async fetch(request: Request, env: LocalEnvironment): Promise<Response> {
-    const spend = env.LOCAL_SPEND;
-    if (spend && new URL(request.url).pathname === "/v1/runtime/spend")
+    const { pathname } = new URL(request.url);
+    const spend = pathname === "/v1/runtime/spend" ? env.LOCAL_SPEND : undefined;
+    const ledger = env.PRIVATE_LEDGER_ACCESS;
+    if (
+      ledger &&
+      ((request.method === "GET" && spend) ||
+        (request.method === "POST" && ledgerReads.has(pathname)))
+    ) {
+      const authorization = request.headers.get("authorization");
+      if (authorization) {
+        const access = await ledger.fetch(new Request(request.url, { headers: { authorization } }));
+        if (access.status !== 204)
+          return withCors(request, clientOrigins(env.CLIENT_ORIGINS), async () => access);
+      }
+    }
+    if (spend)
       return withCors(request, clientOrigins(env.CLIENT_ORIGINS), () =>
         request.method === "GET"
           ? spend.fetch(new Request("https://spend/status", { headers: request.headers }))
           : Promise.resolve(new Response(null, { status: 405 })),
       );
     const games = env.PRIVATE_GAMES;
-    if (games && /^\/v1\/private-games(?:\/|$)/u.test(new URL(request.url).pathname))
+    if (games && /^\/v1\/private-games(?:\/|$)/u.test(pathname))
       return withCors(request, clientOrigins(env.CLIENT_ORIGINS), () => games.fetch(request));
     await compose(env);
     return worker.fetch(request, env);
