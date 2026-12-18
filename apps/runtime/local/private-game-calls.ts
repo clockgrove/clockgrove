@@ -19,6 +19,7 @@ export function callNote(header: string | null, operation: string, maxBytes: num
   const { tool, app, version, words } = value;
   if (name(tool) && name(app) && name(version) && typeof words === "string")
     return { tool, app, version, words };
+  return undefined;
 }
 
 export type Note = NonNullable<ReturnType<typeof callNote>>;
@@ -91,6 +92,7 @@ export function completion(value: unknown) {
     modelCalls.every(modelCall)
   )
     return { answerBytes, elapsedMs, modelCalls };
+  return undefined;
 }
 
 function decimal(value: string) {
@@ -105,4 +107,5 @@ export function page(params: URLSearchParams) {
   // Bound memory for full-size notes and completions. Default to half a page.
   const limit = decimal(params.get("limit") ?? "50");
   if (after >= 0 && limit >= 1 && limit <= 100) return { after, limit };
+  return undefined;
 }

@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import type { VerifiedExternalIdentity } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import {
   createPrivateGameWorld,
@@ -10,6 +11,7 @@ import {
 import { SignJWT } from "jose";
 import { withRequestTrace } from "../src/request-trace.js";
 import {
+  type IdentityLinkResolver,
   type TrustedIssuerSetting,
   TrustedIssuers,
   trustedIssuersFromSettings,
@@ -156,15 +158,14 @@ export function openPrivateGames(options: {
   const store = openGameStore(options.directory, options.now);
   const issuers = [...options.issuers, guest];
   const keys = { ...options.keys, [guest.issuer]: store.key };
-  const verifier = new TrustedIssuers(
-    trustedIssuersFromSettings(JSON.stringify(issuers), JSON.stringify(keys), "local"),
-    async () => undefined,
-  );
   type InspectOwner = (
-    issuer: string,
-    subject: string,
+    identity: VerifiedExternalIdentity,
   ) => Promise<{ principalId: string; conversation: boolean } | undefined>;
-  async function handle(request: Request, inspectOwner: InspectOwner): Promise<Response> {
+  async function handle(
+    request: Request,
+    verifier: TrustedIssuers,
+    inspectOwner: InspectOwner,
+  ): Promise<Response> {
     const path = new URL(request.url).pathname;
     const start = request.method === "POST" && path === "/v1/private-games";
     const route = /^\/v1\/private-games\/([^/]+)(?:\/([^/]+))?$/u.exec(path);
@@ -196,15 +197,12 @@ export function openPrivateGames(options: {
         .sign(Buffer.from(store.key, "base64url"));
     }
     const credential = token ?? /^Bearer (\S+)$/iu.exec(auth ?? "")?.[1];
-    const verified = credential && (await verifier.verifyToken(credential).catch(() => undefined));
-    if (!verified || verified.callerKind === "service")
-      return json({ error: "invalid-token" }, 401);
-    const identity = { issuer: verified.issuer, subject: verified.subject };
-    const owner = createHash("sha256").update(JSON.stringify(identity)).digest("hex");
-    const issuer = { issue: () => ({ gameId: randomUUID(), guestId: owner }) };
     const missing = () => json({ error: "unknown-game" }, 404);
     if (read && operation === "calls" && id) {
-      const viewer = await inspectOwner(identity.issuer, identity.subject);
+      if (!credential) return json({ error: "invalid-token" }, 401);
+      const identity = await verifier.authenticate(credential).catch(() => undefined);
+      const viewer =
+        identity && identity.callerKind !== "service" && (await inspectOwner(identity));
       if (!viewer) return json({ error: "forbidden" }, 403);
       const cursor = page(new URL(request.url).searchParams);
       if (!cursor) return json({ error: "invalid-page" }, 400);
@@ -217,6 +215,12 @@ export function openPrivateGames(options: {
       );
       return calls ? json({ calls }) : missing();
     }
+    const verified = credential && (await verifier.verifyToken(credential).catch(() => undefined));
+    if (!verified || verified.callerKind === "service")
+      return json({ error: "invalid-token" }, 401);
+    const identity = { issuer: verified.issuer, subject: verified.subject };
+    const owner = createHash("sha256").update(JSON.stringify(identity)).digest("hex");
+    const issuer = { issue: () => ({ gameId: randomUUID(), guestId: owner }) };
     let text: string | undefined | null;
     try {
       text = await body(request);
@@ -258,6 +262,7 @@ export function openPrivateGames(options: {
           return "invalid-body";
         }
       } else if (text && !/^\s*\{\s*\}\s*$/u.test(text)) return "invalid-body";
+      return undefined;
     }
     const error = validate();
     const invalid = () => json({ error }, error === "request-too-large" ? 413 : 400);
@@ -345,7 +350,13 @@ export function openPrivateGames(options: {
     issuers,
     keys,
     close: store.close,
-    bind: (inspectOwner: InspectOwner) => (request: Request) =>
-      withRequestTrace(request, () => handle(request, inspectOwner)),
+    bind(resolveIdentity: IdentityLinkResolver, inspectOwner: InspectOwner) {
+      const verifier = new TrustedIssuers(
+        trustedIssuersFromSettings(JSON.stringify(issuers), JSON.stringify(keys), "local"),
+        resolveIdentity,
+      );
+      return (request: Request) =>
+        withRequestTrace(request, () => handle(request, verifier, inspectOwner));
+    },
   };
 }

@@ -15,7 +15,11 @@ import path from "node:path";
 import { provisionWorld } from "@clockgrove/application";
 import { decodeOpaqueId, decodePrivacyCeiling } from "@clockgrove/contracts";
 import { sha256Hex } from "@clockgrove/kernel";
-import { PostgreSqlWorldProvisioningStore } from "@clockgrove/persistence";
+import {
+  PostgreSqlManagementReaders,
+  PostgreSqlWorldAuthorizationReader,
+  PostgreSqlWorldProvisioningStore,
+} from "@clockgrove/persistence";
 import { createSimulatorPackPorts } from "@clockgrove/simulator";
 import {
   decodeResource,
@@ -384,49 +388,58 @@ export async function runLocalWorld(
                 ]),
           ].join("\n"),
         );
-        const privateGames = games?.bind(async (provider, subject) => {
-          const db = new HyperdrivePostgreSqlClient(adminConnection(fixture.environment));
-          try {
-            const result = await db.query(
-              `SELECT m.principal_id, m.privacy_ceiling->'allowedCategories' ? 'conversation' AS conversation
-                 FROM clockgrove_management.identity_links l
-                 JOIN clockgrove_management.principals p USING (principal_id)
-                 JOIN clockgrove.world_memberships m USING (principal_id)
-                WHERE l.issuer = $1 AND l.subject = $2 AND l.revoked_at IS NULL AND p.revoked_at IS NULL
-                  AND m.principal_id IN ('principal-runtime', $3)
-                  AND m.tenant_id = $4 AND m.world_id = $5 AND m.timeline_id = $6 AND m.space_id = $7
-                  AND clockgrove.membership_in_force(m) AND 'runtime:world-inspect' = ANY(m.grants)`,
-              [
-                provider,
-                subject,
-                TEST_OWNER_PRINCIPAL,
-                scope.tenantId,
-                scope.worldId,
-                scope.timelineId,
-                firstSpace,
-              ],
-            );
-            const row = result.rows[0];
-            if (
-              !row ||
-              typeof row !== "object" ||
-              !("principal_id" in row) ||
-              typeof row.principal_id !== "string" ||
-              !("conversation" in row)
-            )
-              return;
-            return {
-              principalId: row.principal_id,
-              conversation:
-                row.conversation === true && options.privateGameOwnerConversation !== false,
-            };
-          } finally {
-            await db.close();
-          }
-        });
         const entry = await bundling;
         const bindings = await runtimeBindings(pack);
         await fixture.withLoopbackTransport(async (port) => {
+          const managementUrl = connection(
+            fixture.environment,
+            port,
+            "clockgrove_management_reader",
+          );
+          const worldUrl = connection(fixture.environment, port, "clockgrove_world_reader");
+          async function management<T>(read: (reader: PostgreSqlManagementReaders) => Promise<T>) {
+            const db = new HyperdrivePostgreSqlClient(managementUrl);
+            try {
+              return await read(new PostgreSqlManagementReaders(db));
+            } finally {
+              await db.close();
+            }
+          }
+          const privateGames = games?.bind(
+            (provider, subject) =>
+              management((reader) => reader.resolveIdentity(provider, subject)),
+            async (identity) => {
+              const principalId = await management((reader) => reader.resolvePrincipal(identity));
+              if (principalId !== "principal-runtime" && principalId !== TEST_OWNER_PRINCIPAL)
+                return;
+              const db = new HyperdrivePostgreSqlClient(worldUrl);
+              try {
+                const member = await new PostgreSqlWorldAuthorizationReader(db).resolveWorld(
+                  principalId,
+                  {
+                    tenantId: decodeOpaqueId(scope.tenantId, "TenantId"),
+                    worldId: decodeOpaqueId(scope.worldId, "WorldId"),
+                    timelineId: decodeOpaqueId(scope.timelineId, "TimelineId"),
+                    spaceId: decodeOpaqueId(firstSpace, "SpaceId"),
+                  },
+                );
+                if (
+                  !member ||
+                  !("grants" in member) ||
+                  !member.grants.some((grant) => grant === "runtime:world-inspect")
+                )
+                  return;
+                return {
+                  principalId,
+                  conversation:
+                    member.privacyCeiling?.allowedCategories.includes("conversation") === true &&
+                    options.privateGameOwnerConversation !== false,
+                };
+              } finally {
+                await db.close();
+              }
+            },
+          );
           const runtime = new Miniflare(
             convertV4MiniflareOptions({
               name: "clockgrove-world",
@@ -527,16 +540,8 @@ export async function runLocalWorld(
                     },
               bindings: {
                 ...bindings,
-                MANAGEMENT_DATABASE_URL: connection(
-                  fixture.environment,
-                  port,
-                  "clockgrove_management_reader",
-                ),
-                WORLD_AUTHORIZATION_DATABASE_URL: connection(
-                  fixture.environment,
-                  port,
-                  "clockgrove_world_reader",
-                ),
+                MANAGEMENT_DATABASE_URL: managementUrl,
+                WORLD_AUTHORIZATION_DATABASE_URL: worldUrl,
                 MCP_SECRET_DATABASE_URL: mcpSecretConnection(fixture.environment, port),
                 TRUSTED_ISSUERS: JSON.stringify(games?.issuers ?? issuers),
                 ...(games || testOwner
