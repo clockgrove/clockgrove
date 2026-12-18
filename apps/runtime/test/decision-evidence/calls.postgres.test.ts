@@ -42,8 +42,8 @@ it("audits and retires encrypted wake and moderation calls at all three inspecti
   }
   await withNativeWorldOwner(async (owner) => {
     const actorId = "fixture.keeper";
-    const post = (path: string, fields: object) =>
-      owner.request(`/v1/runtime/${path}`, { version: 1, ...owner.scope, ...fields });
+    const post = (path: string, fields: object, credential?: string) =>
+      owner.request(`/v1/runtime/${path}`, { version: 1, ...owner.scope, ...fields }, credential);
     const ceiling = (...categories: string[]) =>
       owner.sql(`UPDATE clockgrove.world_memberships
       SET privacy_ceiling = '${JSON.stringify({ version: 1, allowedCategories: ["public_scene", "operator_evidence", ...categories] })}'`);
@@ -77,8 +77,8 @@ it("audits and retires encrypted wake and moderation calls at all three inspecti
     expect(triage.state).toContain(documentText);
     expect(inbound.state).toBe(JSON.stringify({ message: text }));
     const calls = [
-      [triage, "wake.triage", "private_cognition", wake, {}],
-      [inbound, "moderation.test", "conversation", moderation, answers],
+      [triage, "wake.triage", "private_cognition", wake, {}, "wake-triage@1"],
+      [inbound, "moderation.test", "conversation", moderation, answers, "moderation-shadow@3"],
     ] as const;
     expect(
       await owner.sql(`SELECT count(*) FROM clockgrove.decision_calls d JOIN clockgrove.artifact_references a
@@ -90,8 +90,8 @@ it("audits and retires encrypted wake and moderation calls at all three inspecti
         AND to_jsonb(d)::text NOT LIKE '%${documentText}%'
         AND NOT (to_jsonb(d) ?| ARRAY['answer','answers','label','confidence','score','request'])`),
     ).toBe("2");
-    const search = async () => {
-      const result = await post("model-calls/search", { feature: "decision" });
+    const search = async (credential?: string) => {
+      const result = await post("model-calls/search", { feature: "decision" }, credential);
       expect(result.status).toBe(200);
       return (
         result.body as {
@@ -116,7 +116,7 @@ it("audits and retires encrypted wake and moderation calls at all three inspecti
           .fill("allow:served")
           .join(","),
       );
-      for (const [input, alias, privacyClass, answer, named] of calls) {
+      for (const [input, alias, privacyClass, answer, named, promptVersion] of calls) {
         const row = rows.find((r) => r.callId === input.callId)!;
         expect(row.privacyClass).toBe(privacyClass);
         if (!categories.includes(privacyClass)) {
@@ -138,13 +138,25 @@ it("audits and retires encrypted wake and moderation calls at all three inspecti
           input.state,
           { type: "choice", options: input.options, instructions: input.instructions },
           ...(questions.length ? [Object.fromEntries(questions)] : []),
+          promptVersion,
         ]);
         expect(createHash("sha256").update(payload.request).digest("hex")).toBe(row.requestSha256);
         expect(payload).toEqual({ request: payload.request, answer, answers: named });
       }
     }
+    await owner.sql(`INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id)
+      SELECT DISTINCT tenant_id, 'principal-outsider' FROM clockgrove.world_memberships;
+      INSERT INTO clockgrove.world_memberships (
+        tenant_id, world_id, timeline_id, space_id, principal_id, membership_id, persona_id,
+        roles, grants, privacy_ceiling, committed_at
+      ) SELECT tenant_id, world_id, timeline_id, space_id, 'principal-outsider',
+          'membership-outsider', 'persona-outsider', roles, grants, privacy_ceiling, now()
+        FROM clockgrove.world_memberships WHERE principal_id = 'principal-runtime'`);
+    const outsider = await search("outsider-session-token");
+    expect(outsider.map((row) => row.text)).toEqual(["redacted", "redacted"]);
+    expect(await audits()).toBe(Array(4).fill("allow:served").join(","));
     expect((await post("conversations/delete", { sessionId })).status).toBe(200);
     expect(await search()).toEqual([]);
-    expect(await audits()).toBe(Array(4).fill("allow:served").join(","));
+    expect(await audits()).toBe(Array(5).fill("allow:served").join(","));
   });
 }, 60_000);

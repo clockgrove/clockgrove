@@ -114,6 +114,7 @@ export async function searchDecisionCalls(
       `SELECT session_id AS "sessionId", actor_id AS "actorId", run_id AS "runId",
             trace_id AS "traceId", command_id AS "commandId", call_id AS "callId",
             partition_id AS "partitionId", artifact_id AS "artifactId", privacy_class AS "privacyClass",
+            (session_id IS NULL OR clockgrove.runtime_conversation_participant(tenant_id, session_id)) AS "sessionAllowed",
             alias, policy_version AS "policyVersion", model, outcome, request_sha256 AS "requestSha256",
             to_char(recorded_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "recordedAt"
        FROM clockgrove.decision_calls
@@ -142,6 +143,7 @@ export async function searchDecisionCalls(
     ),
   );
   const rows = result.rows as readonly {
+    sessionAllowed: boolean;
     sessionId: string | null;
     actorId: string;
     runId: string | null;
@@ -156,9 +158,16 @@ export async function searchDecisionCalls(
   }[];
   const allowed = authorization.privacyCeiling.allowedCategories;
   const calls = [];
-  for (const { recordedAt, partitionId, artifactId, ...entry } of rows.slice(0, limit)) {
+  for (const { recordedAt, partitionId, artifactId, sessionAllowed, ...entry } of rows.slice(
+    0,
+    limit,
+  )) {
     let text: DecisionText | "redacted" = "redacted";
-    if (allowed.includes("conversation") && allowed.includes(entry.privacyClass)) {
+    if (
+      sessionAllowed &&
+      allowed.includes("conversation") &&
+      allowed.includes(entry.privacyClass)
+    ) {
       const content = await artifacts.get(authorization, {
         ...scope,
         partitionId: decodeOpaqueId(partitionId, "PartitionId"),

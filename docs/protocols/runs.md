@@ -110,12 +110,13 @@ Both searches return newest first, `limit` 1–100 (default 100).
   a time window `[fromMs,toMs)` in Unix milliseconds. It returns `{calls,nextCursor}`. To continue,
   repeat the filters and pass a non-null `nextCursor` unchanged as `cursor`. Descending call ID breaks ties.
 
-For bounded decisions, set `feature` to `decision`. Opaque receipt IDs break ties across retries.
-Results include `requestSha256`, `privacyClass` and `text` (`"redacted"` unless the caller holds
-`conversation` and, for private context, `private_cognition`). Authorized readers see `text.request` (hashed UTF-8
-JSON containing alias, policy version, state, primary and optional named questions), `text.answer`
-(null on failure) and named `text.answers`. Encrypted decisions retire with sessions like Talk
-prompts. Sessionless belief and consolidation checks follow world evidence retention.
+Set `feature` to `decision` for bounded decisions. Opaque receipt IDs break ties.
+Results include `requestSha256`, `privacyClass` and `text`. Reading text requires session participation
+(where applicable), `conversation` and, for private context, `private_cognition`. Others see `"redacted"`.
+`text.request` contains hashed UTF-8 JSON (alias, policy version, state, question, optional named
+questions and versioned prompt name). `text.answer` is null on failure. Named answers appear in
+`text.answers`. Encrypted decisions retire with sessions like Talk prompts. Sessionless belief and
+consolidation checks follow world evidence retention.
 
 Talk records retain call, trace, command, tenant, world, session, run and actor IDs,
 `recordedAtMs`, feature, alias, decision, route attempts (requested `model`, reported
