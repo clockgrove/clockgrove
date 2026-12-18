@@ -228,15 +228,11 @@ pnpm dev:world [--pack <pack-directory>] [--seed <text>] [--port <port>] [--hour
 | --- | --- |
 | `--seed <text>` | Reseeds every random stream the pack declares ([random streams](../../packages/kernel/docs/random-streams.md)). The same pack and seed start the same world. Without it the pack's own seeds are used. |
 | `--port <port>` | Loopback port, default 8787. `0` picks a free one. |
-| `--spend-cap <dollars>` | Required with `VERCEL_AI_GATEWAY_API_KEY`. A positive decimal in USD with up to six fractional digits. |
+| `--spend-cap <dollars>` | Required with `VERCEL_AI_GATEWAY_API_KEY`. See [session spend](../../packages/world-toolchain/docs/distribution.md#session-spend). |
 | `--hours <hours>` | Run and credential lifetime, default 4, at most 596. |
 | `--scenario <name>` | Starts in `<pack>/local-scenarios/<name>.json`, reached through ordinary requests before the ready line. An unknown name exits 2 and lists the scenarios ([runtime runbook](runtime.md#local-world-scenarios)). |
 | `--client-origin <origin>` | An exact browser origin, such as `http://localhost:5173`, allowed to read answers through CORS (`CLIENT_ORIGINS`). Repeatable. Native clients need none. Anything but an exact origin exits 2. |
 | `--safety-rule <name>` | Enables a safety rule (`SAFETY_RULES`), such as `adults-only-free-text-chat`. Repeatable; an unknown name exits 2 ([runtime runbook](runtime.md#trusted-token-issuers)). The owner token carries `age_verified` true and the player token does not, so the player is refused naming `ageVerified`. |
-
-**Paid local play.** Without a key, play stays scripted. With `VERCEL_AI_GATEWAY_API_KEY` in the environment, use for example `pnpm dev:world --spend-cap 1.50`. Only the launcher’s host sends the key to Vercel AI Gateway. One process shares its limit across actors, scenario setup and repeated play. Restarting starts a new allowance. The playing agent’s own bill is separate.
-
-The ready line adds `spendCapMicrousd` for paid runs. Send `GET /v1/runtime/spend` to the ready origin with `Authorization: Bearer <owner.credential>`. The reply gives `capMicrousd`, `spentMicrousd` (including outstanding reservations) and `code` (`null` or `spend-cap-reached`). A dollar is 1,000,000 microdollars. A call whose ceiling would exceed the balance is refused before dispatch, so a small cap can refuse even the first call. Unknown costs keep the reserved amount. A spent model budget leaves the world running.
 
 **The ready line.** When the world accepts connections, the command prints one JSON line on stdout, its only stdout output. Progress and runtime logs go to stderr.
 

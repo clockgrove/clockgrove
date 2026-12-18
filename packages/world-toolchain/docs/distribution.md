@@ -37,12 +37,25 @@ Repeat `--client-origin` for browser origins or `--safety-rule` for additional s
 
 To use your own Vercel AI Gateway account, set `VERCEL_AI_GATEWAY_API_KEY` in the environment
 and run `clockgrove world dev --pack <directory> --spend-cap 1.50` for a $1.50 session limit.
-A key requires a cap. Without a key, play stays scripted. The owner can read the
-[session spend](../../../docs/runbooks/development.md#local-world) at `GET /v1/runtime/spend`.
+A key requires a positive dollar cap with up to six decimal places.
 
 Wait for the `clockgrove.world.ready` JSON line on stdout. Give the player only their own
 credential. The [client SDK](../../client/README.md) uses `origin` and `scope` from that line.
 Send SIGTERM and wait for exit code 0 to finish cleanup. Diagnostics go to stderr.
+
+### Session spend
+
+Without a key, play stays scripted. With `VERCEL_AI_GATEWAY_API_KEY` in the environment, use for example `pnpm dev:world --spend-cap 1.50`. Only the launcher’s host sends the key to Vercel AI Gateway. One process shares its limit across actors, scenario setup and repeated play. Restarting starts a new allowance. The playing agent’s own bill is separate.
+
+The ready line adds `spendCapMicrousd` for paid runs. Send `GET /v1/runtime/spend` to the ready origin with `Authorization: Bearer <owner.credential>`. The reply gives `capMicrousd`, `spentMicrousd` (including outstanding reservations) and `code` (`null` or `spend-cap-reached`). A dollar is 1,000,000 microdollars. A call whose ceiling would exceed the balance is refused before dispatch, so a small cap can refuse even the first call. Unknown costs keep the reserved amount. A spent model budget leaves the world running.
+
+The local Worker installs one host service with `installLocalSpend` for a keyed run.
+Each Vercel route attempt reserves its measured ceiling, and each decision reserves its alias
+maximum, in addition to the caller's existing budget. Only a reserved request can use the host's
+credential. The SDK uses the fixed Gateway destination even when a pack supplies a base URL.
+Settlement uses reported cost when available, then configured token prices. Callers receive
+`budget_exceeded` and can continue with their usual fallback. Embedding and transcription lack
+a priced ceiling and take their unavailable paths in keyed local runs.
 
 ## Private games
 

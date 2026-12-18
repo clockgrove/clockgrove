@@ -245,14 +245,3 @@ PostgreSQL before chunking, so replay reads evidence without calling the provide
 ## Embedding route
 
 `memory.embedding` selects `google/gemini-embedding-001` with `VERCEL_AI_GATEWAY_API_KEY`, otherwise `scripted/word-count-sha256-v1` (lowercase word counts in SHA-256 buckets). Versions identify the model, 1536 dimensions, truncation and L2 normalization. Callers control cancellation. Gateway failure records `vector_unavailable` and retrieves lexically.
-
-## Local world spend
-
-The local Worker installs one host service with `installLocalSpend` for a keyed run.
-Each Vercel route attempt reserves its measured ceiling, and each decision reserves its alias
-maximum, in addition to the caller's existing budget. Only a reserved request can use the host's
-credential. The SDK uses the fixed Gateway destination even when a pack supplies a base URL.
-The host settles reported cost, otherwise token prices, keeping the reservation when cost is
-unknown. The owner's spend response exposes `spend-cap-reached` on refusal. Callers receive
-`budget_exceeded` and can continue with their usual fallback. Embedding and transcription lack
-a priced ceiling and take their unavailable paths in keyed local runs.
