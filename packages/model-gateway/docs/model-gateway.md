@@ -203,9 +203,9 @@ with no streaming, structured output or fallback chain.
   settles the whole reservation and records a null cost.
 - **Failed-call cost.** `ProviderFailure.billing` says what a failure may have billed. A call the provider
   answered before failing (a model refusal, an answer the SDK rejects) is priced from its reported usage,
-  or recorded unknown. Cost 0, releasing the reservation, is recorded only when nothing was billed: a
-  missing credential or an HTTP 400, 401, 402, 403, 404, 413 or 429. Any other failure (408,
-  5xx, an unknown status, cancellation) records a null cost and settles the whole reservation.
+  or recorded unknown. Only unbilled failures (missing credential or HTTP 400, 401, 402, 403,
+  404, 413 or 429) record zero cost and release the reservation. Other failures (408, 5xx,
+  unknown status, cancellation) record null cost and settle the whole reservation.
 - **Outcome.** `completed` carries `{ type, label, confidence }` (Score adds `score`); `failed` carries a
   `ModelFailureCode`, `retryable` and the record. `confidence` is the model's probability for its label,
   or `null`. Correct answers have shown confidences of 0.5 to 0.8, so set thresholds per decision.
@@ -221,10 +221,9 @@ with no streaming, structured output or fallback chain.
   steps. Script exhaustion returns `unavailable` with zero cost.
   See the [offline compiler route](../../../docs/protocols/authoring-workflow.md#offline-compiler-route).
 
-Runtime consumers of `decide`, each configured with its own alias and model: the decision shadow tier,
-wake triage (`WAKE_TRIAGE_CONFIG`) and moderation and prompt-injection judging
-([decision shadow](../../../docs/protocols/decision-shadow.md)). Operating them is in the
-[runtime runbook](../../../docs/runbooks/runtime.md#wake-triage-shadow-report).
+The [decision shadow](../../../docs/protocols/decision-shadow.md) tier, wake triage
+(`WAKE_TRIAGE_CONFIG`), moderation and prompt-injection judging each configure their own
+`decide` alias and model. See the [runtime runbook](../../../docs/runbooks/runtime.md#wake-triage-shadow-report).
 
 ## Tests
 
