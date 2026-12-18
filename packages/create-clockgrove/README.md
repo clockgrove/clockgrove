@@ -18,6 +18,8 @@ npm run check
 
 The generator makes the first commit after the quest passes. Try changing the keeper's world in `pack/` and run `npm run check` again. To start from a different idea, edit the [brief](https://github.com/clockgrove/clockgrove/blob/main/packages/simulator/docs/world-brief.md) and choose a fresh destination.
 
+From `my-world`, run `npx clockgrove brief check --brief world-brief.yaml` to check the brief with the project's own CLI. For a global `clockgrove` command, run `npm install --global clockgrove`.
+
 ## What's in the box
 
 - A local Git repository with your brief, editable world pack and a lockfile for the exact Clockgrove toolchain.
