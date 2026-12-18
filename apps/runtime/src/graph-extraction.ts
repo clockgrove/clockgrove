@@ -72,6 +72,7 @@ import {
   createModelGateway,
   InMemoryModelBudget,
   type ModelAliasDefinition,
+  type RouteAdapter,
 } from "@clockgrove/model-gateway";
 import {
   commitGraphExtraction,
@@ -81,12 +82,38 @@ import {
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { now } from "./clock.js";
+import { type FeatureConnection, featureAccounting } from "./model-accounting.js";
 import { modelSafetyIdentifier } from "./model-safety-identifier.js";
 
 export interface InstalledGraphExtractionPolicy extends GraphExtractionPolicy {
   readonly type: "clockgrove.graph-extraction-policy";
   readonly alias: ModelAliasDefinition;
   readonly budgetMicrousd: number;
+}
+
+/** Compose the pack's route and budget for both extraction and contradiction checks. */
+export function graphExtractionGateway(
+  connect: FeatureConnection,
+  scope: Pick<GraphExtractionScope, "tenantId" | "worldId" | "timelineId" | "spaceId">,
+  policy: Pick<InstalledGraphExtractionPolicy, "alias" | "budgetMicrousd">,
+  credential?: string,
+  signingSecret?: string,
+  adapter?: RouteAdapter,
+): ModelGateway {
+  return createModelGateway({
+    aliases: [policy.alias],
+    adapters: {
+      "vercel-ai-gateway":
+        adapter ??
+        new AiSdkRouteAdapter((reference) =>
+          reference === "VERCEL_AI_GATEWAY_API_KEY" ? credential : undefined,
+        ),
+    },
+    budget: new InMemoryModelBudget(() => policy.budgetMicrousd),
+    accounting: featureAccounting(connect, scope, "graph-extraction"),
+    safetyIdentifier: modelSafetyIdentifier(signingSecret),
+    now,
+  });
 }
 
 /** The pack opts in; missing policy or unavailable model routes never suppress lexical indexing. */
@@ -97,6 +124,7 @@ export async function runSourceGraphExtraction(
   credential?: string,
   gatewayOverride?: ModelGateway,
   signingSecret?: string,
+  adapter?: RouteAdapter,
 ): Promise<void> {
   const authorization = graphAuthorization(record);
   const installed = await new PostgreSqlWorldOwnerReader(client).installedResources(
@@ -149,18 +177,14 @@ export async function runSourceGraphExtraction(
   };
   const gateway =
     gatewayOverride ??
-    createModelGateway({
-      aliases: [policy.alias],
-      adapters: {
-        "vercel-ai-gateway": new AiSdkRouteAdapter((reference) =>
-          reference === "VERCEL_AI_GATEWAY_API_KEY" ? credential : undefined,
-        ),
-      },
-      budget: new InMemoryModelBudget(() => policy.budgetMicrousd),
-      accounting: { record: () => undefined },
-      safetyIdentifier: modelSafetyIdentifier(signingSecret),
-      now,
-    });
+    graphExtractionGateway(
+      (operation) => operation(client),
+      scope,
+      policy,
+      credential,
+      signingSecret,
+      adapter,
+    );
   // A provider refusal is terminal (issue 270): its marker and its `provider_block` case, against
   // the submitting principal, commit together, so no retry or restarted Workflow asks a provider
   // again and no marker stands without its case. If that write fails, the refusal leaves this step
@@ -201,7 +225,8 @@ export async function runSourceGraphExtraction(
           attribution: {
             tenantId: record.tenantId,
             worldId: record.worldId,
-            actorId: authorization.principalId,
+            actorId: null,
+            audience: { kind: "space", id: record.spaceId },
             principalId: record.principalId,
           },
           refused,
@@ -344,7 +369,8 @@ async function graphContradictions(
           ...modelTrace(),
           tenantId: scope.tenantId,
           worldId: scope.worldId,
-          actorId: scope.authorization.principalId,
+          actorId: null,
+          audience: { kind: "space", id: scope.spaceId },
           principalId: submitter,
         },
         system,

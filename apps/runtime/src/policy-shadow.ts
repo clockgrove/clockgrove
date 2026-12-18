@@ -19,6 +19,7 @@ import {
 import {
   AiSdkDecisionAdapter,
   createModelGateway,
+  type DecisionAdapter,
   decisionAlias,
   InMemoryModelBudget,
 } from "@clockgrove/model-gateway";
@@ -31,6 +32,7 @@ import {
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { now } from "./clock.js";
 import { gatewayShadowDecider } from "./decision-shadow.js";
+import { type FeatureConnection, featureAccounting } from "./model-accounting.js";
 import { modelSafetyIdentifier } from "./model-safety-identifier.js";
 import type { PolicyWakeResult } from "./policy-wakes.js";
 import type { RuntimeScope } from "./types.js";
@@ -46,8 +48,10 @@ export function policyShadowDecider(
     readonly RUNTIME_SIGNING_SECRET?: string;
   },
   fiber: TurnFiber,
+  connect: FeatureConnection,
+  adapter?: DecisionAdapter,
 ): ShadowDecider | undefined {
-  if (!environment.VERCEL_AI_GATEWAY_API_KEY) return undefined;
+  if (!adapter && !environment.VERCEL_AI_GATEWAY_API_KEY) return undefined;
   const defaults = wakeTriagePolicy("{}")!;
   const alias = decisionAlias({
     alias: "policy.shadow",
@@ -59,16 +63,19 @@ export function policyShadowDecider(
     adapters: {},
     decisionAliases: [alias],
     decisionAdapters: {
-      "vercel-ai-gateway": new AiSdkDecisionAdapter(() => environment.VERCEL_AI_GATEWAY_API_KEY),
+      "vercel-ai-gateway":
+        adapter ?? new AiSdkDecisionAdapter(() => environment.VERCEL_AI_GATEWAY_API_KEY),
     },
     budget: new InMemoryModelBudget(() => alias.maxCostMicrousd),
-    accounting: { record: () => undefined },
+    accounting: featureAccounting(connect, fiber.scope, "policy-shadow"),
     safetyIdentifier: modelSafetyIdentifier(environment.RUNTIME_SIGNING_SECRET),
     now,
   });
   return gatewayShadowDecider(gateway, {
     tenantId: fiber.scope.tenantId,
     worldId: fiber.scope.worldId,
+    sessionId: fiber.sessionId,
+    ...(fiber.runId === null ? {} : { runId: fiber.runId }),
     actorId: fiber.actorId,
     principalId: fiber.principalId,
     personaId: fiber.personaId,

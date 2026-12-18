@@ -314,8 +314,8 @@ export function physicalCommandRoute(
   });
 }
 
-/** A consolidation hint or workflow attempt owns one independent connection. */
-export function consolidationConnection(
+/** Open an independent Hyperdrive connection for each database operation. */
+export function runtimeConnection(
   env: Pick<RuntimeEnvironment, "HYPERDRIVE">,
 ): ConsolidationConnection {
   return (operation) =>
@@ -2575,7 +2575,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
                 env.HYPERDRIVE?.connectionString ?? "",
                 (client) => qualifyScenario(request, client, owner.scope.tenantId),
               )
-            : await qualifyDemo(owner, staging ? env : undefined);
+            : await qualifyDemo(owner, staging ? env : undefined, runtimeConnection(env));
           return Response.json(
             { candidate, version, ...result },
             { headers: { "cache-control": "no-store" } },

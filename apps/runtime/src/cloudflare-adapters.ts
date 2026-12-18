@@ -162,7 +162,6 @@ import {
   composePrivateArtifactStore,
   composeRuntime,
   composeWorldOwnerReader,
-  consolidationConnection,
   durableObject,
   hintPerceivers,
   type IngestionWorkflowParams,
@@ -179,6 +178,7 @@ import {
   recordPerceptionPass,
   recordRulePass,
   ruleExecutionEnabled,
+  runtimeConnection,
   runtimeLogger,
   TalkContexts,
   withActivations,
@@ -1578,7 +1578,7 @@ export class SpaceDO extends OwnerAdapter {
           await Promise.race([
             startDueConsolidation(
               this.environment,
-              consolidationConnection(this.environment),
+              runtimeConnection(this.environment),
               hint.commit,
               hint.actors,
               controller.signal,
@@ -2295,7 +2295,12 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     policy: ModerationShadowPolicy,
     fiber: TurnFiber,
   ): ShadowDecider | undefined {
-    return moderationShadowDecider(this.modelBindings(), policy, fiber);
+    return moderationShadowDecider(
+      this.modelBindings(),
+      policy,
+      fiber,
+      runtimeConnection(this.environment),
+    );
   }
   /**
    * The live crisis-referral judge's decider (issue 268). Not usage-admitted: a spent budget must
@@ -2305,13 +2310,23 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     policy: CrisisReferralPolicy,
     fiber: TurnFiber,
   ): ShadowDecider | undefined {
-    return moderationShadowDecider(this.modelBindings(), policy, fiber);
+    return moderationShadowDecider(
+      this.modelBindings(),
+      policy,
+      fiber,
+      runtimeConnection(this.environment),
+    );
   }
   protected actorReplyDecider(
     policy: ModerationShadowPolicy,
     fiber: TurnFiber,
   ): ShadowDecider | undefined {
-    return moderationShadowDecider(this.modelBindings(), policy, fiber);
+    return moderationShadowDecider(
+      this.modelBindings(),
+      policy,
+      fiber,
+      runtimeConnection(this.environment),
+    );
   }
   /**
    * Contentless telemetry: one structured log line per judged reply, never its text, and its
@@ -2420,7 +2435,12 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     );
   }
   protected triageDecider(policy: WakeTriagePolicy, fiber: TurnFiber): ShadowDecider | undefined {
-    return wakeTriageDecider(this.modelBindings(), policy, fiber);
+    return wakeTriageDecider(
+      this.modelBindings(),
+      policy,
+      fiber,
+      runtimeConnection(this.environment),
+    );
   }
 
   async configureActivation(
@@ -3952,7 +3972,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
   }
 
   protected policyShadowDecider(fiber: TurnFiber): ShadowDecider | undefined {
-    return policyShadowDecider(this.modelBindings(), fiber);
+    return policyShadowDecider(this.modelBindings(), fiber, runtimeConnection(this.environment));
   }
 
   private async resumeOwner(
@@ -4766,7 +4786,7 @@ export class ConsolidationWorkflow extends WorkflowEntrypoint<
     return withTrace({ traceId: freshTraceId() }, async () => {
       const envelope = decodeConsolidationWorkflowEnvelope(event.payload);
       const workflow = new workflows.ConsolidationWorkflow();
-      const connect = consolidationConnection(this.env);
+      const connect = runtimeConnection(this.env);
       let state: ConsolidationJobState = "requested";
       for (const next of CONSOLIDATION_STEPS) {
         try {

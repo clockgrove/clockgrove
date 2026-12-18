@@ -16,6 +16,7 @@ import { compileSkillPolicy, evaluateCompiledPolicy } from "@clockgrove/kernel";
 import {
   AiSdkDecisionAdapter,
   createModelGateway,
+  type DecisionAdapter,
   decisionAlias,
   InMemoryModelBudget,
   z,
@@ -29,6 +30,7 @@ import {
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { now } from "./clock.js";
 import { gatewayShadowDecider } from "./decision-shadow.js";
+import { type FeatureConnection, featureAccounting } from "./model-accounting.js";
 import { modelSafetyIdentifier } from "./model-safety-identifier.js";
 import { policyWakeInputSets } from "./policy-wakes.js";
 
@@ -79,8 +81,10 @@ export function wakeTriageDecider(
   environment: Pick<WakeTriageEnvironment, "VERCEL_AI_GATEWAY_API_KEY" | "RUNTIME_SIGNING_SECRET">,
   policy: WakeTriagePolicy,
   fiber: TurnFiber,
+  connect: FeatureConnection,
+  adapter?: DecisionAdapter,
 ): ShadowDecider | undefined {
-  if (!environment.VERCEL_AI_GATEWAY_API_KEY) return undefined;
+  if (!adapter && !environment.VERCEL_AI_GATEWAY_API_KEY) return undefined;
   const alias = decisionAlias({
     alias: policy.modelAlias,
     model: policy.model,
@@ -91,16 +95,19 @@ export function wakeTriageDecider(
     adapters: {},
     decisionAliases: [alias],
     decisionAdapters: {
-      "vercel-ai-gateway": new AiSdkDecisionAdapter(() => environment.VERCEL_AI_GATEWAY_API_KEY),
+      "vercel-ai-gateway":
+        adapter ?? new AiSdkDecisionAdapter(() => environment.VERCEL_AI_GATEWAY_API_KEY),
     },
     budget: new InMemoryModelBudget(() => policy.maxCostMicrousd),
-    accounting: { record: () => undefined },
+    accounting: featureAccounting(connect, fiber.scope, "wake-triage"),
     safetyIdentifier: modelSafetyIdentifier(environment.RUNTIME_SIGNING_SECRET),
     now,
   });
   return gatewayShadowDecider(gateway, {
     tenantId: fiber.scope.tenantId,
     worldId: fiber.scope.worldId,
+    sessionId: fiber.sessionId,
+    ...(fiber.runId === null ? {} : { runId: fiber.runId }),
     actorId: fiber.actorId,
     principalId: fiber.principalId,
     personaId: fiber.personaId,

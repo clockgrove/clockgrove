@@ -35,6 +35,7 @@ import {
   type ModelAttribution,
   type ModelGateway,
   productionAliases,
+  type RouteAdapter,
   z,
 } from "@clockgrove/model-gateway";
 import {
@@ -47,6 +48,7 @@ import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { now } from "./clock.js";
 import { gatewayShadowDecider } from "./decision-shadow.js";
 import { currentWakeCapabilities } from "./mcp-actor-capabilities.js";
+import { featureAccounting } from "./model-accounting.js";
 import { modelSafetyIdentifier } from "./model-safety-identifier.js";
 import { consolidationWorkflowInstanceId } from "./routing.js";
 import { modelTrace } from "./traced-model-gateway.js";
@@ -165,6 +167,7 @@ function deciderFor(
   env: ConsolidationEnvironment,
   policy: ConsolidationPolicy,
   job: ConsolidationJobScope,
+  connect: ConsolidationConnection,
   adapter?: DecisionAdapter,
 ): Required<Pick<ConsolidationPorts, "decider" | "modelVersion">> {
   const model = env.CONSOLIDATION_MODEL;
@@ -187,7 +190,7 @@ function deciderFor(
       "vercel-ai-gateway": adapter ?? new AiSdkDecisionAdapter(() => credential),
     },
     budget: new InMemoryModelBudget(() => policy.jobCeilingMicrousd),
-    accounting: { record: () => undefined },
+    accounting: featureAccounting(connect, job, "consolidation"),
     safetyIdentifier: modelSafetyIdentifier(env.RUNTIME_SIGNING_SECRET),
     now,
   });
@@ -216,6 +219,7 @@ export function withConsolidationPorts<T>(
   scope: ConsolidationJobScope,
   adapter: DecisionAdapter | undefined,
   operation: (ports: ConsolidationPorts) => Promise<T>,
+  summaryAdapter?: RouteAdapter,
 ): Promise<T> {
   return connect(async (client) => {
     const installed = await policies(client, scope);
@@ -223,21 +227,25 @@ export function withConsolidationPorts<T>(
     const summaryAlias = productionAliases("consolidation.summary", "unused")[0]!;
     const summaryGateway = createModelGateway({
       aliases: [{ ...summaryAlias, routes: [summaryAlias.routes[0]!], maxOutputTokens: 256 }],
-      adapters: { "vercel-ai-gateway": new AiSdkRouteAdapter(() => env.VERCEL_AI_GATEWAY_API_KEY) },
+      adapters: {
+        "vercel-ai-gateway":
+          summaryAdapter ?? new AiSdkRouteAdapter(() => env.VERCEL_AI_GATEWAY_API_KEY),
+      },
       budget: new InMemoryModelBudget(() =>
         Math.floor((installed.policy.jobCeilingMicrousd * 3) / 4),
       ),
-      accounting: { record: () => undefined },
+      accounting: featureAccounting(connect, scope, "consolidation"),
       safetyIdentifier: modelSafetyIdentifier(env.RUNTIME_SIGNING_SECRET),
       now,
     });
     return operation({
       ...installed,
-      summarize: env.VERCEL_AI_GATEWAY_API_KEY
-        ? consolidationSummaryRoute(summaryGateway, summaryAttribution(scope))
-        : undefined,
+      summarize:
+        summaryAdapter || env.VERCEL_AI_GATEWAY_API_KEY
+          ? consolidationSummaryRoute(summaryGateway, summaryAttribution(scope))
+          : undefined,
       store: consolidationStoreFor(client, env.PROVIDER_ENVIRONMENT),
-      ...deciderFor(env, installed.policy, scope, adapter),
+      ...deciderFor(env, installed.policy, scope, connect, adapter),
     });
   });
 }
