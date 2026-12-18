@@ -2,7 +2,21 @@ import type { createPrivateGameWorld, GameAnswer } from "@clockgrove/simulator";
 
 type Game = ReturnType<ReturnType<typeof createPrivateGameWorld>["resume"]>;
 
-export function playerAnswer(answer: GameAnswer) {
+type PlayerAnswer = {
+  [K in Exclude<keyof GameAnswer, "look">]: GameAnswer[K];
+} & {
+  look:
+    | Extract<GameAnswer["look"], { ok: false }>
+    | {
+        ok: true;
+        name: string;
+        description: string;
+        exits: { name: string }[];
+        entities: { id: string; name: string; description: string }[];
+      };
+};
+
+export function playerAnswer(answer: GameAnswer): PlayerAnswer {
   const { look } = answer;
   return {
     gameId: answer.gameId,

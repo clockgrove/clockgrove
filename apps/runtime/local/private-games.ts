@@ -169,7 +169,7 @@ export function openPrivateGames(options: {
   async function ledger(
     request: Request,
     ownerPrincipal: (token: IssuedToken) => string | undefined,
-  ) {
+  ): Promise<Response> {
     const verified = await verify(request);
     if (verified && verified.callerKind !== "service") {
       const viewer = viewerId(verified);
