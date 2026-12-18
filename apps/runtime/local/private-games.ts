@@ -4,16 +4,18 @@ import {
   createPrivateGameWorld,
   type GameAction,
   type GameAnswer,
-  type GameEvent,
   type PrivateGameDefinition,
 } from "@clockgrove/simulator";
 import { SignJWT } from "jose";
 import {
+  type IssuedToken,
   type TrustedIssuerSetting,
   TrustedIssuers,
   trustedIssuersFromSettings,
 } from "../src/trusted-issuers.js";
 import { openGameStore } from "./private-game-store.js";
+
+import { gameJournal, playerAnswer, playerRefusal, scorePoints } from "./private-game-view.js";
 
 const guest = {
   kind: "shared-key",
@@ -128,16 +130,17 @@ function action(value: unknown): GameAction | undefined {
   }
 }
 
-function publicEvent(event: GameEvent) {
-  if (event.kind === "action") return { kind: event.kind, action: event.action };
-  if (event.kind === "hearing")
-    return {
-      kind: event.kind,
-      cause: event.cause,
-      text: event.hearing.text,
-      change: event.hearing.kind,
-    };
-  return event;
+function viewerId({ issuer, subject }: IssuedToken) {
+  return createHash("sha256").update(JSON.stringify({ issuer, subject })).digest("hex");
+}
+
+function denied() {
+  return json({ error: "authorization_refused" }, 403);
+}
+
+function explain(refusal: NonNullable<GameAnswer["refusal"]>, inspect: boolean) {
+  const { code, reason } = refusal;
+  return inspect ? { code, reason, rule: rules.get(code) } : playerRefusal(refusal);
 }
 
 function json(value: unknown, status = 200) {
@@ -158,8 +161,33 @@ export function openPrivateGames(options: {
     trustedIssuersFromSettings(JSON.stringify(issuers), JSON.stringify(keys), "local"),
     async () => undefined,
   );
-  async function fetch(request: Request): Promise<Response> {
-    const path = new URL(request.url).pathname;
+  async function verify(request: Request, token?: string) {
+    const credential =
+      token ?? /^Bearer (\S+)$/iu.exec(request.headers.get("authorization") ?? "")?.[1];
+    return credential && (await verifier.verifyToken(credential).catch(() => undefined));
+  }
+
+  async function ledger(
+    request: Request,
+    ownerPrincipal: (token: IssuedToken) => string | undefined,
+  ): Promise<Response> {
+    const verified = await verify(request);
+    if (verified && verified.callerKind !== "service") {
+      const viewer = viewerId(verified);
+      if (verified.issuer === guest.issuer || (!ownerPrincipal(verified) && store.plays(viewer))) {
+        store.audit(viewer, null, new URL(request.url).pathname, "deny");
+        return denied();
+      }
+    }
+    // The ordinary runtime still authenticates and authorizes every other caller.
+    return new Response(null, { status: 204 });
+  }
+
+  async function fetch(
+    request: Request,
+    canInspect: (token: IssuedToken) => Promise<boolean>,
+  ): Promise<Response> {
+    const { pathname: path, searchParams } = new URL(request.url);
     const start = request.method === "POST" && path === "/v1/private-games";
     const route = /^\/v1\/private-games\/([^/]+)(?:\/([^/]+))?$/u.exec(path);
     const id = route?.[1];
@@ -184,14 +212,18 @@ export function openPrivateGames(options: {
         .setExpirationTime("365d")
         .sign(Buffer.from(store.key, "base64url"));
     }
-    const credential = token ?? /^Bearer (\S+)$/iu.exec(auth ?? "")?.[1];
-    const verified = credential && (await verifier.verifyToken(credential).catch(() => undefined));
+    const verified = await verify(request, token);
     if (!verified || verified.callerKind === "service")
       return json({ error: "invalid-token" }, 401);
     const identity = { issuer: verified.issuer, subject: verified.subject };
-    const owner = createHash("sha256").update(JSON.stringify(identity)).digest("hex");
+    const owner = viewerId(verified);
     const issuer = { issue: () => ({ gameId: randomUUID(), guestId: owner }) };
-    const saved = id && store.read(id, owner);
+    const inspect = read && (await canInspect(verified));
+    const saved = id && store.read(id, owner, inspect);
+    if (read && id) {
+      store.audit(owner, id, operation, saved ? "allow" : "deny");
+      if (!saved) return denied();
+    }
     if (!start && !saved) return json({ error: "unknown-game" }, 404);
     let input: GameAction | undefined;
     try {
@@ -218,29 +250,46 @@ export function openPrivateGames(options: {
         )
       )
         return json({ error: "world-full" }, 409);
-      return json({ answer, identity, token });
+      return json({ answer: playerAnswer(answer), identity, token });
     }
     const game = world.resume(issuer, saved.journal);
     let answer: GameAnswer;
     switch (operation) {
       case "answer":
-        return json(game.read());
+        return json(inspect ? game.read() : playerAnswer(game.read()));
       case "score":
         return json({ score: game.read().score });
       case "why-score":
-        return json({
-          points: game
-            .why()
-            .map((point) =>
-              "soundId" in point.event ? { ...point, event: { kind: point.event.kind } } : point,
-            ),
-        });
+        return json({ points: scorePoints(game, inspect) });
       case "journal":
-        return json({ journal: saved.journal.map(publicEvent) });
-      case "why":
         return json({
-          refusal: saved.refusal && { ...saved.refusal, rule: rules.get(saved.refusal.code) },
+          journal: gameJournal(game, inspect),
+          refusals: saved.refusals.map((r) => explain(r, inspect)),
         });
+      case "why": {
+        if (!searchParams.size)
+          return json({ refusal: saved.refusal && explain(saved.refusal, inspect) });
+        const index = searchParams.get("event") ?? searchParams.get("refusal");
+        if (searchParams.size !== 1 || !index || !/^[1-9]\d*$/u.test(index))
+          return json({ error: "invalid-query" }, 400);
+        const offset = Number(index) - 1;
+        const missing = () => json({ error: "unknown-event" }, 404);
+        if (searchParams.has("refusal")) {
+          const refusal = saved.refusals[offset];
+          return refusal ? json({ refusal: explain(refusal, inspect) }) : missing();
+        }
+        const journal = gameJournal(game, inspect);
+        const event = journal[offset];
+        if (!event) return missing();
+        const entry = saved.journal[offset];
+        const cause =
+          entry?.kind === "undo"
+            ? entry.action
+            : entry && "cause" in entry
+              ? entry.cause
+              : undefined;
+        return json({ event, cause: cause ? journal[cause - 1] : undefined });
+      }
       case "undo":
         answer = game.undo();
         break;
@@ -254,7 +303,7 @@ export function openPrivateGames(options: {
     }
     if (answer.refusal && !rules.has(answer.refusal.code)) throw new Error("Unknown refusal code");
     const error = saved.save(game.snapshot().journal, answer.refusal);
-    return error ? json({ error }, 409) : json(answer);
+    return error ? json({ error }, 409) : json(playerAnswer(answer));
   }
-  return { issuers, keys, close: store.close, fetch };
+  return { issuers, keys, close: store.close, fetch, ledger };
 }

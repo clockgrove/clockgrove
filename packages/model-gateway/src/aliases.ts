@@ -61,11 +61,11 @@ export function routeCostCeilingMicrousd(
  * plus the requested output must fit in it: the input limit is the window less the output cap.
  */
 const OPUS_5_5_CONTEXT_TOKENS = 1_000_000;
-const ACTOR_MAX_OUTPUT_TOKENS = 1_024;
+export const ACTOR_MAX_OUTPUT_TOKENS = 1_024;
 const OPUS_5_5_MAX_INPUT_TOKENS = OPUS_5_5_CONTEXT_TOKENS - ACTOR_MAX_OUTPUT_TOKENS;
 
 // Claude Opus 5.5: $4 input and $20 output per million tokens (Anthropic pricing, 2026-10-06).
-const OPUS_5_5_PRICE = { input: 4, output: 20 } as const;
+export const OPUS_5_5_PRICE = { input: 4, output: 20 } as const;
 
 /**
  * Production aliases. Decision (issue 16): Vercel AI Gateway first, Anthropic directly as the

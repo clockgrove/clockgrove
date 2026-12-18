@@ -18,7 +18,9 @@
     },
     "requirements": [
       "Set movable and breakable to booleans, mass to a positive safe integer in grams, material to a nonblank name and shape to box, sphere or capsule.",
-      "Simulate collisions on the client. A participant with runtime:world-move-object can submit a movable object’s settled pose in its current space with object.move_within_space."
+      "Simulate collisions on the client. A participant with runtime:world-move-object can submit a movable object’s settled pose in its current space with object.move_within_space.",
+      "Use the observed scene revision with WorldClient from @clockgrove/client. Submit `const move = await world.moveObjectWithinSpace({ credential, scope }, { commandId, issuedAt, routingEpoch, authorityEpoch, expectedRevision: BigInt(scene.revision), objectId, pose: { frameId, frameVersion, coordinates } });`",
+      "Check move.status. Show move.reasonCode for denied, move.refusal for refused or move.refused and any move.reason for failed. After a commit, render the projected pose."
     ],
     "status": "supported"
   },

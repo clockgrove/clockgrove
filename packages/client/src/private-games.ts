@@ -128,16 +128,18 @@ function look(value: unknown, path: string) {
       value,
       path,
     );
-  return fields({
-    ok: () => true as const,
-    spaceId: string,
-    name: string,
-    description: string,
-    exits: list(fields({ name: string, to: string, destination: string })),
-    entities: list(
-      fields({ id: string, name: string, description: string }, { damageEventId: string }),
-    ),
-  })(value, path);
+  return fields(
+    {
+      ok: () => true as const,
+      name: string,
+      description: string,
+      exits: list(fields({ name: string }, { to: string, destination: string })),
+      entities: list(
+        fields({ id: string, name: string, description: string }, { damageEventId: string }),
+      ),
+    },
+    { spaceId: string },
+  )(value, path);
 }
 
 const player = { gameId: string, guestId: string };
@@ -179,18 +181,24 @@ export type PrivateGameStart = ReturnType<typeof decodePrivateGameStart>;
 
 export const decodePrivateGameScore = fields(score);
 export type PrivateGameScore = ReturnType<typeof decodePrivateGameScore>;
+const explanation = fields(refusal, { rule: string });
 export const decodePrivateGameWhy = fields({
-  refusal: (value: unknown, path: string) =>
-    value === null ? null : fields({ ...refusal, rule: string })(value, path),
+  refusal: (value: unknown, path: string) => (value === null ? null : explanation(value, path)),
 });
 export type PrivateGameWhy = ReturnType<typeof decodePrivateGameWhy>;
 
+const factKind = choice(
+  "sensed",
+  "moved",
+  "pickup",
+  "drop",
+  "put",
+  "use",
+  "sound-stopped",
+  "sound-returned",
+);
 function fact(value: unknown, path: string) {
-  const kind = literal(
-    record(value, path).kind,
-    ["sensed", "moved", "pickup", "drop", "put", "use", "sound-stopped", "sound-returned"],
-    path,
-  );
+  const kind = factKind(record(value, path).kind, path);
   switch (kind) {
     case "sensed":
       return fields({ kind: choice(kind), sense })(value, path);
@@ -208,12 +216,18 @@ function fact(value: unknown, path: string) {
       return fields({ kind: sound })(value, path);
   }
 }
-const point = { id: string, cause: nonNegativeInteger };
+const point = { cause: nonNegativeInteger };
+const award = { id: string };
+function scorePoint(value: unknown, path: string) {
+  if ("id" in record(value, path)) return fields({ ...point, ...award, event: fact })(value, path);
+  return fields({ ...point, event: fields({ kind: factKind }) })(value, path);
+}
 export const decodePrivateGameWhyScore = fields({
-  points: list(fields({ ...point, event: fact })),
+  points: list(scorePoint),
 });
 export type PrivateGameWhyScore = ReturnType<typeof decodePrivateGameWhyScore>;
 
+const visit = { place: string };
 function entry(value: unknown, path: string) {
   const kind = literal(
     record(value, path).kind,
@@ -222,26 +236,34 @@ function entry(value: unknown, path: string) {
   );
   switch (kind) {
     case "started":
-      return fields({ kind: choice(kind), ...player })(value, path);
+      return fields({ kind: choice(kind), ...player }, visit)(value, path);
     case "action":
-      return fields({ kind: choice(kind), action: normalizedAction })(value, path);
+      return fields({ kind: choice(kind), action: normalizedAction }, visit)(value, path);
     case "hearing":
       return fields({ kind: choice(kind), cause: nonNegativeInteger, text: string, change: sound })(
         value,
         path,
       );
     case "point":
-      return fields({ kind: choice(kind), ...point })(value, path);
+      return fields({ kind: choice(kind), ...point }, award)(value, path);
     case "undo":
-      return fields({
-        kind: choice(kind),
-        action: (v: unknown, p: string) => (v === null ? null : nonNegativeInteger(v, p)),
-      })(value, path);
+      return fields(
+        {
+          kind: choice(kind),
+          action: (v: unknown, p: string) => (v === null ? null : nonNegativeInteger(v, p)),
+        },
+        visit,
+      )(value, path);
     case "start-over":
-      return fields({ kind: choice(kind) })(value, path);
+      return fields({ kind: choice(kind) }, visit)(value, path);
   }
 }
-export const decodePrivateGameJournal = fields({ journal: list(entry) });
+export const decodePrivateGameJournal = fields({
+  journal: list(entry),
+  refusals: list(explanation),
+});
+export const decodePrivateGameEventWhy = fields({ event: entry }, { cause: entry });
+export type PrivateGameEventWhy = ReturnType<typeof decodePrivateGameEventWhy>;
 export type PrivateGameJournal = ReturnType<typeof decodePrivateGameJournal>;
 
 function gamePath(gameId: string) {
@@ -305,6 +327,32 @@ export class PrivateGameClient {
   }
   why(gameId: string, token: string, options?: TraceOptions): Traced<PrivateGameWhy> {
     return this.request(options, `${gamePath(gameId)}/why`, token, decodePrivateGameWhy);
+  }
+  whyEvent(
+    gameId: string,
+    token: string,
+    position: number,
+    options?: TraceOptions,
+  ): Traced<PrivateGameEventWhy> {
+    return this.request(
+      options,
+      `${gamePath(gameId)}/why?event=${nonNegativeInteger(position, "position")}`,
+      token,
+      decodePrivateGameEventWhy,
+    );
+  }
+  whyRefusal(
+    gameId: string,
+    token: string,
+    position: number,
+    options?: TraceOptions,
+  ): Traced<PrivateGameWhy> {
+    return this.request(
+      options,
+      `${gamePath(gameId)}/why?refusal=${nonNegativeInteger(position, "position")}`,
+      token,
+      decodePrivateGameWhy,
+    );
   }
   score(gameId: string, token: string, options?: TraceOptions): Traced<PrivateGameScore> {
     return this.request(options, `${gamePath(gameId)}/score`, token, decodePrivateGameScore);

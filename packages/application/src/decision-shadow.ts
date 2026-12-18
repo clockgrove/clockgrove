@@ -629,7 +629,10 @@ export async function runDecisionShadow(input: {
       options,
       instructions: INSTRUCTIONS,
     });
-    if (outcome.status === "failed" && outcome.code === SHADOW_BUDGET_REFUSED) {
+    if (
+      outcome.status === "failed" &&
+      (outcome.code === SHADOW_BUDGET_REFUSED || outcome.code === "spend-cap-reached")
+    ) {
       // A budget beyond the point refused the call before any provider call: not a model failure.
       records.push(overBudget("shared-budget"));
       continue;

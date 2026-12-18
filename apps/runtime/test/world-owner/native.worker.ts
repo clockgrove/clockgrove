@@ -600,9 +600,75 @@ export class ActorAgentDO extends ProductionActorAgentDO {
         : {}),
     });
     return (...args) => {
+      if (args[2].startsWith("fixture:breaker fallback"))
+        return this.preparedFallback(
+          args[2].endsWith("unknown"),
+          args[2].endsWith("hold"),
+        )(...args);
       if (args[2] === "fixture:breaker recover") breakerClockSkewMs += 31_000;
       return prepare(...args);
     };
+  }
+
+  private preparedFallback(unknown: boolean, hold: boolean): PreparedResponder {
+    const pause = () =>
+      new Promise<void>((resolve) => {
+        this.held = resolve;
+      });
+    let elapsed = 0;
+    const aliases = breakerConfiguration.aliases.map((alias) => ({
+      ...alias,
+      routes: [
+        ...alias.routes,
+        {
+          id: "native.fallback",
+          provider: "scripted" as const,
+          model: "fallback-pinned",
+          credential: null,
+          priceUsdPerMTok: { input: 0, output: 1 },
+        },
+      ],
+    }));
+    const adapter: RouteAdapter = {
+      async *stream({ route }) {
+        if (route.id === "native.breaker.primary") {
+          elapsed += 17;
+          throw new ProviderFailure("unavailable", 503, true);
+        }
+        if (hold) await pause();
+        elapsed += 23;
+        const command = unknown
+          ? {
+              capability: "world.command",
+              input: { type: "resource.offer", objectId: "fixture.water-bowl", kind: "water" },
+            }
+          : null;
+        yield { kind: "text", text: JSON.stringify({ reply: "Private fallback answer", command }) };
+        elapsed += 8;
+        yield {
+          kind: "finish",
+          finishReason: "stop",
+          inputTokens: unknown ? null : 41,
+          outputTokens: unknown ? null : 13,
+          ...(unknown
+            ? {}
+            : { cachedInputTokens: 7, cacheWriteInputTokens: 5, reasoningTokens: 3 }),
+          reportedCostUsd: null,
+          responseModel: "fallback-served",
+        };
+      },
+    };
+    const gateway = createModelGateway({
+      aliases,
+      adapters: { scripted: adapter },
+      budget: new InMemoryModelBudget(() => 1_000_000),
+      accounting: { record: () => undefined },
+      now: () => elapsed,
+    });
+    return actorPreparedResponder({
+      ...this.actorModelDeps(gateway)!,
+      configuration: { ...breakerConfiguration, aliases },
+    });
   }
 
   private preparedStreamFailure(): PreparedResponder {

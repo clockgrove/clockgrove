@@ -25,13 +25,14 @@ const CHILD = "CLOCKGROVE_DEV_WORLD_CHILD";
 const root = fileURLToPath(new URL("../", import.meta.url));
 /** `SAFETY_RULES` in packages/application/src/safety-rules.ts. */
 const SAFETY_RULE_NAMES = ["adults-only-free-text-chat"];
-const usage = `Usage: ${standalone ? "clockgrove world dev --pack <pack-directory>" : "pnpm dev:world [--pack <pack-directory>]"} [--seed <text>] [--port <port>] [--hours <hours>]
+const usage = `Usage: ${standalone ? "clockgrove world dev --pack <pack-directory>" : "pnpm dev:world [--pack <pack-directory>]"} [--seed <text>] [--port <port>] [--hours <hours>] [--spend-cap <dollars>]
                      [--scenario <name>] [--client-origin <origin>]... [--safety-rule <name>]...
 
   --pack      a world pack directory${standalone ? "" : " (default: worlds/fixture/reference, the fixture world)"}
   --seed      reseeds the pack's random streams; the same pack and seed start the same world
   --port      the loopback port the world listens on (default 8787; 0 picks a free one)
   --hours     how long the world and its credentials last (default 4)
+  --spend-cap required with VERCEL_AI_GATEWAY_API_KEY, in dollars (up to six decimal places)
   --scenario  brings the world into the pack's named state (<pack>/local-scenarios/<name>.json)
               through ordinary protocol requests before it is ready
   --client-origin
@@ -57,6 +58,7 @@ async function launch() {
         seed: { type: "string" },
         port: { type: "string" },
         hours: { type: "string" },
+        "spend-cap": { type: "string" },
         scenario: { type: "string" },
         "client-origin": { type: "string", multiple: true },
         "safety-rule": { type: "string", multiple: true },
@@ -68,6 +70,20 @@ async function launch() {
     if (values.help) {
       process.stdout.write(usage);
       process.exit(0);
+    }
+    const cap = values["spend-cap"];
+    if (process.env.VERCEL_AI_GATEWAY_API_KEY?.trim() && cap === undefined)
+      throw new Error("VERCEL_AI_GATEWAY_API_KEY requires --spend-cap <dollars>");
+    let spendCapMicrousd;
+    if (cap !== undefined) {
+      const [whole, fraction = ""] = cap.split(".");
+      spendCapMicrousd = Number(whole + fraction.padEnd(6, "0"));
+      if (
+        !/^(?:[0-9]+|[0-9]*\.[0-9]{1,6})$/u.test(cap) ||
+        !Number.isSafeInteger(spendCapMicrousd) ||
+        spendCapMicrousd <= 0
+      )
+        throw new Error("--spend-cap must be positive dollars with up to six decimal places");
     }
     if (standalone && !values.pack) throw new Error("--pack is required");
     const pack = path.resolve(values.pack ?? path.join(root, "worlds/fixture/reference"));
@@ -114,6 +130,7 @@ async function launch() {
         );
     options = {
       pack,
+      spendCapMicrousd,
       clientOrigins,
       safetyRules,
       seed: values.seed,
@@ -127,6 +144,9 @@ async function launch() {
   }
   // A closed terminal fails writes; the world still stops and cleans up.
   for (const stream of [process.stdout, process.stderr]) stream.on("error", () => undefined);
+  // NODE_DEBUG=child_process prints the spawn environment. Send the key only over IPC.
+  const gatewayKey = process.env.VERCEL_AI_GATEWAY_API_KEY;
+  delete process.env.VERCEL_AI_GATEWAY_API_KEY;
   const { CLOCKGROVE_TEST_DATABASE_SERVER: _testServer, ...environment } = process.env;
   const world = spawn(process.execPath, [fileURLToPath(import.meta.url)], {
     cwd: root,
@@ -136,6 +156,7 @@ async function launch() {
     // database server spawns this command: that run's server is for its own test files (issue 586).
     env: { ...environment, [CHILD]: JSON.stringify(options) },
   });
+  world.send({ gatewayKey });
   const relay = (chunk) => process.stderr.writable && process.stderr.write(chunk);
   let stopping = false;
   world.on("message", (message) => {
@@ -167,10 +188,20 @@ async function child(options) {
     process.on("message", (message) => message === "stop" && settle());
     process.on("disconnect", settle);
   });
+  const startup = await Promise.race([
+    new Promise((resolve) => process.once("message", resolve)),
+    stop,
+  ]);
+  if (stopping) return;
   if (!standalone) await import("../packages/simulator/cli/typescript-hooks.mjs");
   const { runLocalWorld } = await import("../apps/runtime/local/world.ts");
   try {
-    await runLocalWorld(options, (ready) => !stopping && process.send?.(ready), stop);
+    await runLocalWorld(
+      options,
+      (ready) => !stopping && process.send?.(ready),
+      stop,
+      startup.gatewayKey,
+    );
   } catch (error) {
     process.stderr.write(`${error.stack ?? error}\n`);
     process.exit(1);

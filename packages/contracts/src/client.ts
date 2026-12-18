@@ -6,6 +6,7 @@ export * from "./away-summary.js";
 // published package, so only what a client needs may be exported or imported here: never the
 // journal, cognition, changesets, graph, ingestion, trusted context or asset pipeline contracts.
 export * from "./browser-protocol.js";
+export { decodeCanonicalNode, encodeCanonicalNode } from "./canonical-node.js";
 export * from "./channels.js";
 export * from "./conversations.js";
 export * from "./deliveries.js";

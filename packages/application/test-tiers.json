@@ -29,6 +29,11 @@
     "seconds": 0,
     "claim": "Round-trips a stored partition document and keeps the simulator's state hash"
   },
+  "test/referee.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.1,
+    "claim": "Binds referee receipts to local actions, separates private evidence and replays recorded marks"
+  },
   "test/timeline-clock.test.ts": {
     "tier": 0,
     "seconds": 0,
