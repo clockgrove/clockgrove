@@ -210,11 +210,13 @@ it("packed create bin scaffolds a real checked world and stores committed art in
     const look = path.join(scratch, "look.json");
     await writeFile(look, JSON.stringify({ perspectiveDescription: "Fixture look override" }));
     const failed = path.join(scratch, "failed-world");
-    // Only the missing-browser run reuses the bootstrap artifacts. Give it the actual
-    // installation before npm ci builds a fresh one from the published lock.
+    // Share only the bootstrap dependencies. Each replay writes its own web and
+    // artifact outputs while npm ci installs from the published lock in world.
+    const checkout = path.join(scratch, "checkout");
+    run("git", ["checkout-index", "--all", `--prefix=${checkout}/`], world);
+    await rename(path.join(world, "node_modules"), path.join(checkout, "node_modules"));
     const reuse = path.join(scratch, "reuse");
     await mkdir(reuse);
-    await rename(path.join(world, "node_modules"), path.join(reuse, "bootstrap"));
     await writeFile(
       path.join(reuse, "npm"),
       `#!/bin/sh
@@ -226,7 +228,7 @@ case "$1" in
     echo reused.tgz ;;
   install)
     cp "$WORLD/package-lock.json" .
-    mv "$REUSE/bootstrap" node_modules ;;
+    ln -s "$CHECKOUT/node_modules" node_modules ;;
   *) exit 1 ;;
 esac
 `,
@@ -237,13 +239,13 @@ esac
       invalid,
       (await readFile(brief, "utf8")).replace("dimension: 2d", "dimension: invalid"),
     );
-    async function checkFromParent() {
+    async function checkMissingBrowser() {
       await expect(
         cli(["--brief", brief, "--look", look, "--dir", failed, "--author", "Fixture author"], {
           PATH: `${reuse}:${process.env.PATH}`,
           FAILED: failed,
           WORLD: world,
-          REUSE: reuse,
+          CHECKOUT: checkout,
           PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH: path.join(scratch, "missing-chromium"),
         }),
       ).rejects.toThrow("Quest replay failed while loading the world; no screenshot was captured");
@@ -251,15 +253,17 @@ esac
       expect(
         await readFile(path.join(failed, ".assetgrove/art-direction/BIBLE.md"), "utf8"),
       ).toContain("Fixture look override");
+    }
+    async function checkFromParent() {
       await writeFile(path.join(scratch, "artifact.json"), "unrelated parent artifact\n");
-      const replay = await exec(process.execPath, [path.join(failed, ".clockgrove/check.mjs")], {
+      const replay = await exec(process.execPath, [path.join(checkout, ".clockgrove/check.mjs")], {
         cwd: scratch,
         env,
         timeout: 30_000,
       });
       expect(replay.stdout).toContain("Quest replay passed: 17 steps");
-      await writeFile(path.join(failed, "world-brief.yaml"), await readFile(invalid));
-      const checked = spawnSync(process.execPath, [path.join(failed, ".clockgrove/check.mjs")], {
+      await writeFile(path.join(checkout, "world-brief.yaml"), await readFile(invalid));
+      const checked = spawnSync(process.execPath, [path.join(checkout, ".clockgrove/check.mjs")], {
         cwd: scratch,
         env,
         encoding: "utf8",
@@ -314,6 +318,7 @@ esac
       ).rejects.toThrow('"path":"view.dimension"');
     }
     const results = await Promise.allSettled([
+      checkMissingBrowser(),
       checkFromParent(),
       checkFreshInstall(),
       checkRefusals(),
