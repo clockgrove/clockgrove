@@ -949,6 +949,11 @@
     "seconds": 6,
     "claim": "The native journal links to scoped rule decisions, receipts and bounded child firings without disclosing foreign IDs"
   },
+  "test/model-calls.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 5,
+    "claim": "A scripted Talk fallback retains both routes and unknown costs through audited, paged operator reads by trace, run, command and time window."
+  },
   "test/runs.journey.postgres.test.ts": {
     "tier": 1,
     "seconds": 5.7,
