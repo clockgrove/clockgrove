@@ -90,7 +90,19 @@ it("packed create bin scaffolds a real checked world and stores committed art in
     // Scaffold-time publishing through the packed CLI; the hook swaps only its API and remote.
     const remote = path.join(scratch, "remote.git");
     run("git", ["init", "--bare", "--initial-branch=main", remote]);
-    const created = await promisify(execFile)(
+    // run.mjs installs the packed CLI before Vitest starts, so both destinations can build together.
+    const installed = (await readdir(path.join(env.npm_config_cache, "_npx")))[0];
+    if (!installed) throw new Error("The packed CLI was not installed in the invocation cache");
+    const bin = path.join(
+      env.npm_config_cache,
+      "_npx",
+      installed,
+      "node_modules/create-clockgrove/bin/cli.mjs",
+    );
+    const look = path.join(scratch, "look.json");
+    await writeFile(look, JSON.stringify({ perspectiveDescription: "Fixture look override" }));
+    const failed = path.join(scratch, "failed-world");
+    const publish = promisify(execFile)(
       "npm",
       [
         "exec",
@@ -126,15 +138,24 @@ it("packed create bin scaffolds a real checked world and stores committed art in
         },
       },
     );
-    const installed = (await readdir(path.join(env.npm_config_cache, "_npx")))[0];
-    if (!installed) throw new Error("The packed CLI was not installed in the invocation cache");
-    const bin = path.join(
-      env.npm_config_cache,
-      "_npx",
-      installed,
-      "node_modules/create-clockgrove/bin/cli.mjs",
+    const missingBrowser = promisify(execFile)(
+      process.execPath,
+      [bin, "--brief", brief, "--look", look, "--dir", failed, "--author", "Fixture author"],
+      {
+        cwd: scratch,
+        encoding: "utf8",
+        timeout: 30_000,
+        env: {
+          ...env,
+          PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH: path.join(scratch, "missing-chromium"),
+        },
+      },
     );
-    // The packed npm entrypoint was exercised above; reuse that same installation for refusals.
+    await Promise.allSettled([publish, missingBrowser]);
+    const created = await publish;
+    await expect(missingBrowser).rejects.toThrow(
+      "Quest replay failed while loading the world; no screenshot was captured",
+    );
     const cli = (args: string[], extraEnv = {}) =>
       run(process.execPath, [bin, ...args], scratch, extraEnv);
     expect(created.stdout).toContain("World created and quest replay passed");
@@ -241,14 +262,6 @@ it("packed create bin scaffolds a real checked world and stores committed art in
       }),
     ).toThrow("Git LFS is required");
     await expect(readdir(noLfs)).rejects.toMatchObject({ code: "ENOENT" });
-    const look = path.join(scratch, "look.json");
-    await writeFile(look, JSON.stringify({ perspectiveDescription: "Fixture look override" }));
-    const failed = path.join(scratch, "failed-world");
-    expect(() =>
-      cli(["--brief", brief, "--look", look, "--dir", failed, "--author", "Fixture author"], {
-        PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH: path.join(scratch, "missing-chromium"),
-      }),
-    ).toThrow("Quest replay failed while loading the world; no screenshot was captured");
     expect(() => run("git", ["rev-parse", "--verify", "HEAD"], failed)).toThrow();
     expect(
       await readFile(path.join(failed, ".assetgrove/art-direction/BIBLE.md"), "utf8"),
