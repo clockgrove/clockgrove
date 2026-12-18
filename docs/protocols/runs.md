@@ -120,9 +120,9 @@ Talk records retain call, trace, command, tenant, world, session, run and actor 
 `responseModel`, outcome, HTTP status, latency, time to first text in `firstByteMs`,
 tokens, cost), `costMicrousd` (null if
 unknown), `reservedMicrousd` and request/output hashes without text until session retirement.
-Missing command IDs resolve to the run’s first recorded command or null. Write failures
-preserve paid answers and log `model_call_evidence_not_recorded` or, with transitions,
-`breaker_transitions_not_recorded`.
+Absent commands resolve from the run or checkpointed reply’s retry, otherwise null.
+Calls bind before dispatch and settle despite cancellation. Evidence and breaker failures log
+`model_call_evidence_not_recorded` and `breaker_transitions_not_recorded` independently.
 
 Participants read/write their sessions’ runs. `operator_evidence` permits tenant-wide database
 reads. Routes restrict results to authorized worlds, timelines and session-opening spaces.

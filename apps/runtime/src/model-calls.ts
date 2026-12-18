@@ -58,16 +58,30 @@ export async function searchModelCalls(client: PostgreSqlClient, input: ModelCal
     `SELECT c.tenant_id AS "tenantId", c.world_id AS "worldId", c.session_id AS "sessionId",
             c.actor_id AS "actorId", c.run_id AS "runId", c.trace_id AS "traceId",
             c.call_id AS "callId", c.evidence,
-            COALESCE(c.command_id, (SELECT command_id FROM clockgrove.run_steps
-              WHERE tenant_id = c.tenant_id AND run_id = c.run_id AND command_id IS NOT NULL
-              ORDER BY step LIMIT 1)) AS "commandId",
+            COALESCE(c.command_id, proposal.command_id) AS "commandId",
             to_char(c.recorded_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "recordedAt"
        FROM clockgrove.model_calls c
        JOIN clockgrove.agent_runs r USING (tenant_id, world_id, run_id)
-      WHERE c.tenant_id = $1 AND c.world_id = $2 AND r.timeline_id = $3 AND r.space_id = $4
+       LEFT JOIN LATERAL (
+         SELECT command.command_id
+           FROM clockgrove.agent_runs attempt
+           JOIN clockgrove.run_steps command USING (tenant_id, run_id, session_id)
+          WHERE c.command_id IS NULL AND command.command_id IS NOT NULL
+            AND attempt.tenant_id = r.tenant_id AND attempt.session_id = r.session_id
+            AND attempt.input_message_id = r.input_message_id
+            AND (attempt.run_id = r.run_id OR EXISTS (
+              SELECT 1 FROM clockgrove.run_steps origin
+                JOIN clockgrove.run_steps reused USING (tenant_id, session_id, output_artifact_id)
+               WHERE origin.tenant_id = c.tenant_id AND origin.run_id = c.run_id
+                 AND reused.run_id = attempt.run_id AND reused.model_calls = 0
+                 AND origin.kind = 'model_attempt' AND reused.kind = 'model_attempt'
+            ))
+          ORDER BY (attempt.run_id = r.run_id) DESC, attempt.started_at, attempt.run_id, command.step
+          LIMIT 1
+       ) proposal ON true
+      WHERE c.evidence IS NOT NULL AND c.tenant_id = $1 AND c.world_id = $2 AND r.timeline_id = $3 AND r.space_id = $4
         AND ($5::text IS NULL OR c.trace_id = $5)
-        AND ($6::text IS NULL OR c.command_id = $6 OR (c.command_id IS NULL AND c.run_id IN
-          (SELECT run_id FROM clockgrove.run_steps WHERE tenant_id = $1 AND command_id = $6)))
+        AND ($6::text IS NULL OR COALESCE(c.command_id, proposal.command_id) = $6)
         AND ($7::text IS NULL OR c.run_id = $7)
         AND ($8::double precision IS NULL OR c.recorded_at >= to_timestamp($8 / 1000))
         AND ($9::double precision IS NULL OR c.recorded_at < to_timestamp($9 / 1000))
