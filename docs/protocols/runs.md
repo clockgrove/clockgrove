@@ -113,7 +113,7 @@ Both searches return newest first, `limit` 1–100 (default 100).
   without steps, artifact IDs or text.
 - `/v1/runtime/model-calls/search` intersects optional `traceId`, `commandId`, `runId` and
   a time window `[fromMs,toMs)` in Unix milliseconds. It returns `{calls,nextCursor}`. To continue,
-  repeat the filters and pass a non-null `nextCursor` unchanged as `cursor`. Descending call ID breaks ties.
+  repeat the filters and pass a non-null `nextCursor` unchanged as `cursor`. Descending call ID and then invocation UUID break ties. Only background cursors include `invocationId` because Talk call IDs are unique per tenant.
 
 Talk records retain call, trace, command, tenant, world, session, run and actor IDs,
 `recordedAtMs`, feature, alias, decision, route attempts (requested `model`, reported
@@ -124,8 +124,18 @@ Absent commands resolve from the run or checkpointed reply’s retry, otherwise 
 Calls bind before dispatch and settle despite cancellation. Evidence and breaker failures log
 `model_call_evidence_not_recorded` and `breaker_transitions_not_recorded` independently.
 
+Background calls use the same search and evidence fields. The world system principal appends
+one immutable row per invocation to `clockgrove.feature_model_calls` for the life of the world.
+The feature names are `wake-triage`, `moderation-shadow`, `belief-check-shadow`, `policy-shadow`,
+`consolidation`, `graph-extraction` and `qualification-demo`. Repeated job calls retain their
+gateway call ID. Unavailable actor, session and run IDs are null. Autonomous calls have a trace
+and a null command. Only Talk resolves commands through proposals. For decisions, `decision`
+reports the outcome, the single route includes the measured usage and latency, and
+`label`, `confidence` and `providerCalled` describe the result. Unavailable measurements and
+the absent decision output hash are null.
+
 Participants read/write their sessions’ runs. `operator_evidence` permits tenant-wide database
-reads. Routes restrict results to authorized worlds, timelines and session-opening spaces.
+reads. Routes restrict results to authorized worlds, timelines and spaces (the session-opening space for Talk).
 
 ## Limits and retention
 

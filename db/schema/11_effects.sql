@@ -491,6 +491,47 @@ GRANT SELECT ON TABLE clockgrove.effect_resolutions TO clockgrove_runtime;
 
 GRANT SELECT,INSERT ON TABLE clockgrove.model_breaker_transitions TO clockgrove_runtime;
 
+-- A background job can reuse its gateway call ID on a later invocation.
+CREATE TABLE clockgrove.feature_model_calls (
+    tenant_id text NOT NULL,
+    world_id text NOT NULL,
+    timeline_id text NOT NULL,
+    space_id text NOT NULL CHECK (octet_length(space_id) BETWEEN 1 AND 1024),
+    session_id text,
+    run_id text,
+    actor_id text,
+    call_id text NOT NULL CHECK (octet_length(call_id) BETWEEN 1 AND 1024),
+    invocation_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    trace_id text NOT NULL CHECK (trace_id ~ '^[0-9a-f]{32}$' AND trace_id <> repeat('0', 32)),
+    command_id text CHECK (octet_length(command_id) BETWEEN 1 AND 1024),
+    recorded_at timestamptz DEFAULT clock_timestamp() NOT NULL CHECK (isfinite(recorded_at)),
+    evidence jsonb NOT NULL,
+    FOREIGN KEY (tenant_id, world_id, timeline_id)
+        REFERENCES clockgrove.timelines(tenant_id, world_id, timeline_id),
+    CHECK ((evidence->>'feature' NOT IN ('', 'talk') AND
+            evidence->>'requestSha256' ~ '^[0-9a-f]{64}$' AND
+            jsonb_array_length(evidence->'attempts') BETWEEN 0 AND 8) IS TRUE)
+);
+
+CREATE INDEX feature_model_calls_time ON clockgrove.feature_model_calls
+    (tenant_id, world_id, timeline_id, space_id, recorded_at DESC, call_id DESC, invocation_id DESC);
+CREATE INDEX feature_model_calls_trace ON clockgrove.feature_model_calls (tenant_id, trace_id);
+CREATE INDEX feature_model_calls_run ON clockgrove.feature_model_calls (tenant_id, run_id)
+    WHERE run_id IS NOT NULL;
+CREATE INDEX feature_model_calls_command ON clockgrove.feature_model_calls (tenant_id, command_id)
+    WHERE command_id IS NOT NULL;
+
+CREATE TRIGGER feature_model_calls_immutable BEFORE UPDATE OR DELETE OR TRUNCATE
+    ON clockgrove.feature_model_calls FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+ALTER TABLE clockgrove.feature_model_calls ENABLE ROW LEVEL SECURITY;
+ALTER TABLE clockgrove.feature_model_calls FORCE ROW LEVEL SECURITY;
+CREATE POLICY feature_model_call_reader ON clockgrove.feature_model_calls FOR SELECT
+    USING (clockgrove.runtime_can_access(tenant_id, 'operator_evidence'));
+CREATE POLICY feature_model_call_writer ON clockgrove.feature_model_calls FOR INSERT
+    WITH CHECK (clockgrove.runtime_can_access(tenant_id, 'operator_evidence')
+                AND clockgrove.runtime_principal_id() = 'system:world:' || world_id);
+GRANT SELECT,INSERT ON TABLE clockgrove.feature_model_calls TO clockgrove_runtime;
+
 -- Talk accounting follows the run step limit (07_actors) and MAX_ALIAS_ROUTES.
 CREATE TABLE clockgrove.model_calls (
     tenant_id text NOT NULL,

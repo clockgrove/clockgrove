@@ -108,7 +108,7 @@ const schemas: Record<WorldMcpReadTool, JsonSchemaType> = {
       runId: id,
       fromMs: { type: "integer", minimum: 0 },
       toMs: { type: "integer", minimum: 0 },
-      cursor: envelope({ recordedAt: id, callId: id }),
+      cursor: envelope({ recordedAt: id, callId: id, invocationId: id }, ["recordedAt", "callId"]),
       limit: { type: "integer", minimum: 1, maximum: MAX_RUN_SEARCH_PAGE },
     },
     Object.keys(scoped),
@@ -149,7 +149,7 @@ const readDescriptions: Partial<Record<WorldMcpReadTool, string>> = {
   decision_counterfactual:
     "Compare a retained utility draft or compiled policy decision and append a private receipt in the authorized child preview.",
   model_call_search:
-    "Inspect Talk model attempts, latency, tokens and costs by trace, command, run or time window. Pass nextCursor as cursor to continue.",
+    "Inspect Talk and background model attempts, latency, tokens and costs by trace, command, run or time window. Pass nextCursor as cursor to continue.",
   world_journal:
     "Read a page of the world journal under the existing inspector authority (runtime:world-inspect).",
   event_why:
