@@ -1,0 +1,136 @@
+import type { EventId, ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
+import { expect, it } from "vitest";
+import {
+  decideVisitorReferee,
+  emptyVisitorSenses,
+  type MobilityState,
+  replayVisitorReferee,
+  type VisitorMap,
+} from "../src/index.js";
+import { mover, spatialFixture } from "./spatial.scenario.js";
+
+const spaceId = "zone" as SpaceId;
+const personaId = "ada" as WorldPersonaId;
+const visitor = { personaId, spaceId, senses: emptyVisitorSenses };
+const pair = { toolId: "hammer" as ObjectId, targetId: "desk" as ObjectId };
+const cause = "scratch" as EventId;
+const label = (id: string) => ({ id, name: id, description: id });
+const tool = { ...label("hammer"), toolUses: ["strike"] } as const;
+const desk = { ...label("desk"), targetUses: ["strike"], visitorUses: ["strike"] } as const;
+const policy: VisitorMap = {
+  entrySpaceId: spaceId,
+  spaces: [{ ...label(spaceId), exits: [] }],
+  entities: [tool, desk],
+};
+const physics = {
+  movable: true,
+  mass: 500,
+  material: "oak",
+  shape: "box",
+  breakable: false,
+} as const;
+const scratch = { kind: "mark", grade: 1 };
+
+it("records only the proposed weaker mark even when a strike would break the target", async () => {
+  const {
+    partition: { state },
+  } = await spatialFixture([
+    mover("hammer", [0n, 0n], { physics: { ...physics, material: "steel" } }),
+    mover("desk", [0n, 0n], {
+      physics: { ...physics, breakable: true },
+      useCondition: { opened: true },
+    }),
+  ]);
+  const current: MobilityState = { state, possessions: [] };
+  expect(
+    decideVisitorReferee(policy, current, visitor, pair, cause, { ...scratch, grade: 3 }),
+  ).toEqual({
+    changed: false,
+    state,
+    reason: "A mark that deep would break the target.",
+  });
+  const result = decideVisitorReferee(policy, current, visitor, pair, cause, scratch);
+  if (!result.changed) throw new Error(result.reason);
+  const condition = { opened: true, mark: 1, damageEventId: "scratch" };
+  const physical = { ...pair, spaceId, condition } as const;
+  expect(result.transition).toEqual({ ...physical, personaId });
+  const expected = {
+    ...state,
+    entities: state.entities.map((e) =>
+      e.objectId === "desk" ? { ...e, useCondition: condition } : e,
+    ),
+  };
+  expect(result.state).toEqual(expected);
+  expect(replayVisitorReferee(state, result.transition)).toEqual(expected);
+  expect(
+    decideVisitorReferee(
+      policy,
+      { state: result.state, possessions: [] },
+      visitor,
+      pair,
+      "other" as EventId,
+      scratch,
+    ),
+  ).toEqual({
+    changed: false,
+    state: expected,
+    reason: "The existing mark is at least that strong.",
+  });
+});
+
+it("rejects gold, teleportation and edits outside the allowed local mark", async () => {
+  const {
+    partition: { state },
+  } = await spatialFixture([
+    mover("hammer", [0n, 0n], { physics }),
+    mover("desk", [0n, 0n], { physics }),
+  ]);
+  const current: MobilityState = { state, possessions: [] };
+  const before = structuredClone(current);
+  for (const proposal of [
+    { kind: "nothing" },
+    { kind: "create", objectId: "coin" },
+    { ...scratch, material: "gold" },
+    { ...scratch, spaceId: "tower" },
+    { ...scratch, holder: personaId },
+    { ...scratch, beliefs: [] },
+    { ...scratch, targetId: "chair" },
+    { ...scratch, damageEventId: "fake" },
+    { ...scratch, grade: 1.5 },
+  ]) {
+    const result = decideVisitorReferee(policy, current, visitor, pair, cause, proposal);
+    expect(result).toEqual({
+      changed: false,
+      state: before.state,
+      reason: "That action has no supported effect here.",
+    });
+  }
+  expect(
+    decideVisitorReferee(policy, current, visitor, pair, cause, { kind: "mark", grade: 3 }),
+  ).toEqual({
+    changed: false,
+    state: before.state,
+    reason: "The tool cannot leave a mark that strong.",
+  });
+  const refused = (map: VisitorMap, snapshot: MobilityState) => {
+    const result = decideVisitorReferee(map, snapshot, visitor, pair, cause, scratch);
+    expect(result.changed).toBe(false);
+    expect(result.state).toBe(snapshot.state);
+  };
+  refused({ ...policy, entities: [tool, { ...desk, visitorUses: [] }] }, current);
+  refused({ ...policy, entities: [tool, { ...desk, discoverBy: "touch" }] }, current);
+  refused(policy, {
+    state,
+    possessions: [{ objectId: pair.targetId, holder: { kind: "persona", personaId } }],
+  });
+  refused(policy, {
+    state: {
+      ...state,
+      entities: state.entities.map((e) =>
+        e.objectId === "desk" ? { ...e, spaceId: "tower" as SpaceId } : e,
+      ),
+    },
+    possessions: [],
+  });
+  expect(current).toEqual(before);
+});

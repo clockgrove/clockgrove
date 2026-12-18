@@ -150,10 +150,11 @@ function json(value: unknown, status = 200) {
 export function openPrivateGames(options: {
   definition: PrivateGameDefinition;
   directory: string;
+  now: () => number;
   issuers: readonly TrustedIssuerSetting[];
   keys: Readonly<Record<string, string>>;
 }) {
-  const store = openGameStore(options.directory);
+  const store = openGameStore(options.directory, options.now);
   const issuers = [...options.issuers, guest];
   const keys = { ...options.keys, [guest.issuer]: store.key };
   const verifier = new TrustedIssuers(
@@ -217,6 +218,13 @@ export function openPrivateGames(options: {
     const identity = { issuer: verified.issuer, subject: verified.subject };
     const owner = viewerId(verified);
     const issuer = { issue: () => ({ gameId: randomUUID(), guestId: owner }) };
+    const inspect = read && (await canInspect(verified));
+    const saved = id && store.read(id, owner, inspect);
+    if (read && id) {
+      store.audit(owner, id, operation, saved ? "allow" : "deny");
+      if (!saved) return denied();
+    }
+    if (!start && !saved) return json({ error: "unknown-game" }, 404);
     let input: GameAction | undefined;
     try {
       const text = await body(request);
@@ -230,20 +238,20 @@ export function openPrivateGames(options: {
       return json({ error: "invalid-body" }, 400);
     }
     const world = createPrivateGameWorld(options.definition, issuer);
-    if (start) {
+    if (!saved) {
       const game = world.start(issuer);
       const answer = game.read();
-      if (!store.create(answer.gameId, owner, game.snapshot().journal))
+      if (
+        !store.create(
+          answer.gameId,
+          owner,
+          game.snapshot().journal,
+          identity.issuer === guest.issuer,
+        )
+      )
         return json({ error: "world-full" }, 409);
       return json({ answer: playerAnswer(answer), identity, token });
     }
-    const inspect = read && (await canInspect(verified));
-    const saved = id && store.read(id, owner, inspect);
-    if (read && id) {
-      store.audit(owner, id, operation, saved ? "allow" : "deny");
-      if (!saved) return denied();
-    }
-    if (!saved) return json({ error: "unknown-game" }, 404);
     const game = world.resume(issuer, saved.journal);
     let answer: GameAnswer;
     switch (operation) {

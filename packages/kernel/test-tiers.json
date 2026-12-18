@@ -145,6 +145,11 @@
     "seconds": 0.3,
     "claim": "Re-decides at the instant the food its actor walks toward is eaten, not a decision interval later"
   },
+  "test/referee.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.1,
+    "claim": "Bounds referee marks by visitor permissions and local physics and rejects model-supplied world edits"
+  },
   "test/relationship-death.journey.test.ts": {
     "tier": 0,
     "seconds": 0.1,
