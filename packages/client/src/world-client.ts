@@ -198,7 +198,7 @@ export interface MoveObjectWithinSpaceInput {
   readonly issuedAt: string;
   readonly routingEpoch: string;
   readonly authorityEpoch: string;
-  readonly expectedRevision?: bigint;
+  readonly expectedRevision: bigint;
   readonly objectId: ObjectId;
   readonly pose: LivingPose;
 }
@@ -219,13 +219,22 @@ export type MoveObjectWithinSpaceResult =
       status: "refused";
       refusal: Readonly<{ code: string; path: string; check?: string; reason?: string }>;
     }>
-  | Readonly<{ status: "failed"; refused: string }>;
+  | Readonly<{ status: "failed"; refused: string; mode?: string; reason?: string }>;
 
 function settlementResult(
   body: unknown,
   status: number,
   commandId: CommandId,
 ): MoveObjectWithinSpaceResult | undefined {
+  if (status === 409 && refusalOf(status, body) === "world_mode_refused") {
+    const { mode, reason } = decodeRecord(body, "world mode refusal");
+    return {
+      status: "failed",
+      refused: "world_mode_refused",
+      ...(typeof mode === "string" ? { mode } : {}),
+      ...(typeof reason === "string" ? { reason } : {}),
+    };
+  }
   const result = decodeRecord(decodeCanonicalNode(body), "result");
   if (result.commandId !== commandId) return undefined;
   const value = decodeRecord(result.value, "value");
@@ -787,7 +796,7 @@ export class WorldClient {
       commandId,
       type: "object.move_within_space",
       target: { version: 1, tenantId, worldId, timelineId, kind: "world", id: worldId },
-      expected: expectedRevision === undefined ? {} : { partitionRevision: expectedRevision },
+      expected: { partitionRevision: expectedRevision },
       issuedAt,
       context: { version: 1, correlationId: `correlation-${commandId}`, requestId: commandId },
       attribution: { effectiveActorId: "participant", causalRootActionId: `action-${commandId}` },
