@@ -16,5 +16,8 @@ export function withTrace<T>(context: TraceContext, work: () => T): T {
 }
 
 export function freshTraceId(): string {
-  return crypto.randomUUID().replaceAll("-", "");
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  // The low 64 bits also serve as a standalone W3C span id and must be nonzero.
+  if (!bytes.subarray(8).some(Boolean)) bytes[15] = 1;
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }

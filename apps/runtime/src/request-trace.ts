@@ -24,11 +24,14 @@ export async function withRequestTrace(
   if (currentTrace()) return work();
   const { traceId, flags } = readParent(request.headers.get("traceparent"));
   const response = await withTrace({ traceId }, work);
-  // The UUID variant bits keep the low 64 bits nonzero, as required for a W3C span.
   const spanId = freshTraceId().slice(-16);
   const value = `00-${traceId}-${spanId}-0${flags}`;
-  // Rebuilding an upgrade would lose its WebSocket. Other responses may have immutable headers.
-  const result = response.status === 101 ? response : new Response(response.body, response);
+  // Owner responses have immutable headers. Carry the Workers socket across an upgrade.
+  const init =
+    response.status === 101 && "webSocket" in response
+      ? { status: 101, headers: response.headers, webSocket: response.webSocket }
+      : response;
+  const result = new Response(response.body, init);
   result.headers.set("traceresponse", value);
   return result;
 }
