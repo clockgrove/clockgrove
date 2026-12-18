@@ -16,7 +16,7 @@ hooks directories remain untouched. The scaffold verifies the repository root be
 The generated repository includes the source brief, generated pack, web builder, headless quest
 check and CI workflow. Its manifest records the generator version, toolchain version,
 source revision and tarball SHA-256. The generator runs once. The world's direct dependency
-is `"@clockgrove/world-toolchain": "0.4.0"`. Scripts resolve it locally.
+is `"clockgrove": "0.4.0"`. Scripts resolve it locally.
 
 After npm has installed the generator, scaffolding uses the bundled toolchain offline and
 retains `.clockgrove/toolchain.tgz` in the world. The committed lockfile points to the npm
@@ -91,7 +91,7 @@ initialization still executes Assetgrove's own CLI. Playwright remains its origi
 ## Private publishing
 
 Set `GH_TOKEN` or `GITHUB_TOKEN` to your own GitHub token, then run
-`create-clockgrove-world publish --github owner/name` from the world root. Alternatively give
+`create-clockgrove publish --github owner/name` from the world root. Alternatively give
 `--github owner/name` when scaffolding; publishing starts only after a passing check and commit.
 The token needs permission to create a private personal/organization repository, push its contents
 and file issues. No token is saved in Git configuration, URLs or command arguments. Git authentication
@@ -194,7 +194,7 @@ Actual agent behavior is qualified by the operator on the delivered candidate, w
 harness and Chromium installed:
 
 ```sh
-pnpm --filter create-clockgrove-world qualify:skill --harness claude --out /absolute/private/new-claude-run
+pnpm --filter create-clockgrove qualify:skill --harness claude --out /absolute/private/new-claude-run
 ```
 
 Select `codex` or `copilot` to qualify those harnesses separately. `--out` is required and must name

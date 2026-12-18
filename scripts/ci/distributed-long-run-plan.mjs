@@ -88,11 +88,11 @@ export const portableTasks = [
   "simulator",
   "testkit",
   "world-pack-sdk",
-  "world-toolchain",
 ]
   .map((p) => `@clockgrove/${p}#check`)
   .concat([
-    "create-clockgrove-world#check",
+    "clockgrove#check",
+    "create-clockgrove#check",
     "@clockgrove/kernel#test:long-run",
     "@clockgrove/simulator#test:long-run",
   ])

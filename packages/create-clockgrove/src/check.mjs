@@ -11,7 +11,7 @@ const run = (entry, args) =>
     stdio: "inherit",
   });
 await rm(path.join(world, "artifact.json"), { force: true });
-run("@clockgrove/world-toolchain/clockgrove", [
+run("clockgrove/clockgrove", [
   "world",
   "check",
   "--brief",
@@ -21,7 +21,7 @@ run("@clockgrove/world-toolchain/clockgrove", [
   "--out",
   "artifact.json",
 ]);
-run("@clockgrove/world-toolchain/web", [
+run("clockgrove/web", [
   "--pack",
   "pack",
   "--artifact",

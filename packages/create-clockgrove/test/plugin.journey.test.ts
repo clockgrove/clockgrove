@@ -39,7 +39,13 @@ it("packed plugin installs each harness layout with real bundled tools and prese
       "--no-fund",
       process.env.SCAFFOLD_TEST_TARBALL!,
     ]);
-    const installed = path.join(scratch, "node_modules/create-clockgrove-world");
+    const installed = path.join(scratch, "node_modules/create-clockgrove");
+    expect(JSON.parse(await readFile(path.join(installed, "package.json"), "utf8"))).toMatchObject({
+      name: "create-clockgrove",
+      version: "0.5.1",
+      dependencies: { clockgrove: "0.4.0" },
+    });
+    expect(run("npm", ["create", "clockgrove", "--", "--help"])).toContain("--brief");
     const original = await readFile(
       path.join(installed, "plugin/skills/make-a-world/SKILL.md"),
       "utf8",
@@ -48,7 +54,7 @@ it("packed plugin installs each harness layout with real bundled tools and prese
       JSON.parse(await readFile(path.join(installed, "plugin/.claude-plugin/plugin.json"), "utf8"))
         .name,
     ).toBe("make-a-world");
-    expect(bin("create-clockgrove-world", ["--help"])).toContain("--brief");
+    expect(bin("create-clockgrove", ["--help"])).toContain("--brief");
     expect(bin("assetgrove", ["--help"])).toContain("init");
     const assetgrove = path.join(installed, "node_modules/@clockgrove/assetgrove");
     const assetManifest = JSON.parse(await readFile(path.join(assetgrove, "package.json"), "utf8"));
@@ -159,7 +165,7 @@ it("packed plugin installs each harness layout with real bundled tools and prese
         await readFile(path.join(project, location, "references/installed-tools.json"), "utf8"),
       );
       for (const name of [
-        "create-clockgrove-world",
+        "create-clockgrove",
         "assetgrove",
         "assetgrove-prices",
         "clockgrove",

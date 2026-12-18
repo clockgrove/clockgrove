@@ -53,62 +53,62 @@ SPDX-License-Identifier = "BSD-3-Clause"
 # Authentic bundled dependency notice; see provenance.json.
 [[annotations]]
 precedence = "override"
-path = "packages/create-clockgrove-world/release/notices/ai-sdk-provider-utils-5.0.86.LICENSE"
+path = "packages/create-clockgrove/release/notices/ai-sdk-provider-utils-5.0.86.LICENSE"
 SPDX-FileCopyrightText = "2023 Vercel, Inc."
 SPDX-License-Identifier = "Apache-2.0"
 
 # Authentic bundled dependency notice; see provenance.json.
 [[annotations]]
 precedence = "override"
-path = "packages/create-clockgrove-world/release/notices/nodable-entities-3.1.0.LICENSE"
+path = "packages/create-clockgrove/release/notices/nodable-entities-3.1.0.LICENSE"
 SPDX-FileCopyrightText = "2026 Nodable"
 SPDX-License-Identifier = "MIT"
 
 # Authentic bundled dependency notice; see provenance.json.
 [[annotations]]
 precedence = "override"
-path = "packages/create-clockgrove-world/release/notices/audio-biquad-1.3.0.LICENSE"
+path = "packages/create-clockgrove/release/notices/audio-biquad-1.3.0.LICENSE"
 SPDX-FileCopyrightText = "Dmitry Iv"
 SPDX-License-Identifier = "MIT"
 
 # Authentic bundled dependency notice; see provenance.json.
 [[annotations]]
 precedence = "override"
-path = "packages/create-clockgrove-world/release/notices/audio-weighting-k-1.3.1.LICENSE"
+path = "packages/create-clockgrove/release/notices/audio-weighting-k-1.3.1.LICENSE"
 SPDX-FileCopyrightText = "Dmitry Iv"
 SPDX-License-Identifier = "MIT"
 
 # Authentic bundled dependency notice; see provenance.json.
 [[annotations]]
 precedence = "override"
-path = "packages/create-clockgrove-world/release/notices/audio-loudness-lufs-1.2.0.LICENSE"
+path = "packages/create-clockgrove/release/notices/audio-loudness-lufs-1.2.0.LICENSE"
 SPDX-FileCopyrightText = "Dmitry Iv"
 SPDX-License-Identifier = "MIT"
 
 # Authentic bundled dependency notice; see provenance.json.
 [[annotations]]
 precedence = "override"
-path = "packages/create-clockgrove-world/release/notices/audio-loudness-truepeak-1.1.7.LICENSE"
+path = "packages/create-clockgrove/release/notices/audio-loudness-truepeak-1.1.7.LICENSE"
 SPDX-FileCopyrightText = "Dmitry Iv"
 SPDX-License-Identifier = "MIT"
 
 # Authentic bundled dependency notice; see provenance.json.
 [[annotations]]
 precedence = "override"
-path = "packages/create-clockgrove-world/release/notices/spdx-license-ids-3.0.24.NOTICE"
+path = "packages/create-clockgrove/release/notices/spdx-license-ids-3.0.24.NOTICE"
 SPDX-FileCopyrightText = "NONE"
 SPDX-License-Identifier = "CC0-1.0"
 
 # Authentic bundled dependency notice; see provenance.json.
 [[annotations]]
 precedence = "override"
-path = "packages/create-clockgrove-world/release/notices/spdx-exceptions-2.5.0.NOTICE"
+path = "packages/create-clockgrove/release/notices/spdx-exceptions-2.5.0.NOTICE"
 SPDX-FileCopyrightText = "2010-2015 Linux Foundation and its Contributors"
 SPDX-License-Identifier = "CC-BY-3.0"
 
 # Authentic bundled dependency notice; see provenance.json.
 [[annotations]]
 precedence = "override"
-path = "packages/create-clockgrove-world/release/notices/audio-resample-polyphase-1.1.1.LICENSE"
+path = "packages/create-clockgrove/release/notices/audio-resample-polyphase-1.1.1.LICENSE"
 SPDX-FileCopyrightText = "Dmitry Iv"
 SPDX-License-Identifier = "MIT"

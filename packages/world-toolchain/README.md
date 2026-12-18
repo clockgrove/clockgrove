@@ -1,13 +1,13 @@
 # World toolchain
 
-`@clockgrove/world-toolchain` 0.4.0 targets Clockgrove scene protocol 1. Its packed
+`clockgrove` 0.4.0 targets Clockgrove scene protocol 1. Its packed
 `package.json` records this as `"clockgroveProtocolVersion": 1`.
 
 From a world repository with a `world-brief.yaml`, install the staged tarball and run the
 local commands. Choose fresh output paths for the source pack and compiled artifact.
 
 ```sh
-npm install /path/to/output/clockgrove-world-toolchain-0.4.0.tgz
+npm install /path/to/output/clockgrove-0.4.0.tgz
 npx --no-install clockgrove brief check --brief world-brief.yaml
 npx --no-install clockgrove pack from-brief --brief world-brief.yaml --out pack
 npx --no-install clockgrove pack build --pack pack --out artifact.json
@@ -39,7 +39,8 @@ Read `result.reports` on success. Fail CI on any nonzero exit. For a `golden-mat
 review `goldens/*.actual.json` before changing a reference.
 
 To play a local world, put PostgreSQL 18 with pgvector 0.8.6 or later in the 0.8 series
-on `PATH`. Start the installed executable directly so it receives shutdown signals.
+on `PATH`. Run `npx clockgrove world dev --pack pack --port 0` or start the installed
+executable directly so it receives shutdown signals.
 
 ```sh
 ./node_modules/.bin/clockgrove world dev --pack pack --port 0
@@ -62,7 +63,7 @@ Serve browser output with a static server. `--test` includes the template's ques
 harness; omit it for normal output. No browser is downloaded or launched by this package.
 
 To stage the tarball from the engine workspace, run
-`pnpm --filter @clockgrove/world-toolchain release:pack -- /path/to/output`.
+`pnpm --filter clockgrove release:pack -- /path/to/output`.
 
 ## Subsystem contracts
 
