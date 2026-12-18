@@ -84,55 +84,48 @@ run limit is refused before its prompt is stored.
 
 ## Inspector API
 
-The inspection routes are `POST`, version 1, with the scope (tenant, world, timeline, space) and bearer in the
-body. They need `runtime:world-inspect` and the `operator_evidence` category; otherwise
-`403 authorization_refused`. Every access is audited in `inspector_accesses` (subject `agent-runs`)
-and shares the inspector rate limit (`429 inspection_rate_limited`). Without `ARTIFACT_KEYRING`
-they answer `503 inspector_unavailable`.
+POST v1 with tenant, world, timeline, space and bearer in the body. Requires `runtime:world-inspect` and
+`operator_evidence` (`403 authorization_refused`). All reads share the inspector limit
+(`429 inspection_rate_limited`) and audit (`inspector_accesses`, subject `agent-runs`).
+Missing `ARTIFACT_KEYRING` returns `503 inspector_unavailable`.
 
-`/v1/runtime/runs/inspect` takes exactly one entry: `runId`, `commandId`, `sessionId` with `turn`,
-or `sessionId` with `messageId`. It answers `{ entry, runs }`: every run of the causal trees the
-entry reaches, with steps, oldest first, at most 100.
+`/v1/runtime/runs/inspect` accepts one entry and returns `{entry,runs}` with steps, oldest first,
+up to 100 runs across matching causal trees (`404 run_not_found` when no run matches within this world timeline).
 
-- A turn reaches every attempt at its input message.
-- A message reaches the run that read it or produced it.
-- A command reaches the run whose step proposed it.
-- An entry that reaches no run of the world timeline answers `404 run_not_found`.
+- `runId` identifies one run.
+- `commandId` finds its proposing run.
+- `sessionId` with `turn` finds every attempt at the input message.
+- `sessionId` with `messageId` finds the run that read or produced the message.
 
-Payload `text` is shown only to a participant of the run's session whose ceiling holds
-`conversation` and the payload's class; a `private_cognition` prompt needs both. A conversation-only
-participant still reads the turn's context manifest (path, version, hash, token estimate, decision,
-rule), never its text. Everyone else gets `{ artifactId, privacyClass, text: null }`.
+Only session participants cleared for both `conversation` and the payload class (including
+`private_cognition`) see text. Others receive `{artifactId,privacyClass,text:null}`.
+Conversation-only participants see context manifests (path, version, hash, token estimate,
+decision, rule), never manifest text.
 
-A run whose model call changed a route's breaker carries `breakerTransitions`, oldest first, absent
-when none: `routeId`, `alias`, `from`, `to` (`closed`, `open`, `half_open`), `consecutiveFailures`,
-`recordedAt`. Each is an immutable row of `clockgrove.model_breaker_transitions`
-(`db/schema/11_effects.sql`), written by the participant right after the call. The participant or an
-`operator_evidence` inspector can read it. A run holds at most 512 rows (32 steps × 16 transitions a
-call). A failed write logs `breaker_transitions_not_recorded` and keeps the paid answer.
+Optional `breakerTransitions` lists changes oldest first: `routeId`, `alias`, `from`, `to`
+(`closed`, `open`, `half_open`), `consecutiveFailures`, `recordedAt`. Participants append
+immutable `clockgrove.model_breaker_transitions` immediately after calls (32 steps × 16
+transitions = 512/run). Participants and inspectors can read them.
 
-`/v1/runtime/runs/search` filters by `actorId`, `sessionId` and `status`, `limit` 1 to 100 (default
-100), newest first. It answers `{ runs }` of metadata only: no steps, artifact IDs or text.
+Both searches return newest first, `limit` 1–100 (default 100).
 
-`/v1/runtime/model-calls/search` returns `{ calls, nextCursor }` for Talk calls in the same scope.
-Filters `traceId`, `commandId`, `runId`, `fromMs` (inclusive) and `toMs` (exclusive) are optional
-and combine by intersection. Times are Unix milliseconds. Results are newest first by recording
-time and then descending call ID. Pass a non-null `nextCursor` unchanged as `cursor` with the same
-filters to continue. The page `limit` is 1 to 100 (default 100), as for run search.
+- `/v1/runtime/runs/search` filters by `actorId`, `sessionId`, `status`, returning `{runs}`
+  without steps, artifact IDs or text.
+- `/v1/runtime/model-calls/search` intersects optional `traceId`, `commandId`, `runId` and
+  a time window `[fromMs,toMs)` in Unix milliseconds. It returns `{calls,nextCursor}`. To continue,
+  repeat the filters and pass a non-null `nextCursor` unchanged as `cursor`. Descending call ID breaks ties.
 
-Each call includes `recordedAtMs`, call, trace, command, tenant, world, session, run and actor IDs,
-feature, alias, route decision and attempts, actual `costMicrousd`, separate `reservedMicrousd`,
-and request and output SHA-256 hashes. No prompts or replies are included. Each attempt identifies
-the requested `model`, provider-reported `responseModel`, outcome, HTTP status, latency, time to
-first text (`firstByteMs`), tokens and cost. Unknown cost is null. When there is no originating
-command, the read uses the first command recorded on the run's steps, or null until one is recorded.
-These records retire with their session. A failed evidence write preserves the paid answer and
-logs `model_call_evidence_not_recorded`, or `breaker_transitions_not_recorded` for a call with
-breaker transitions.
+Talk records retain call, trace, command, tenant, world, session, run and actor IDs,
+`recordedAtMs`, feature, alias, decision, route attempts (requested `model`, reported
+`responseModel`, outcome, HTTP status, latency, time to first text in `firstByteMs`,
+tokens, cost), `costMicrousd` (null if
+unknown), `reservedMicrousd` and request/output hashes without text until session retirement.
+Missing command IDs resolve to the run’s first recorded command or null. Write failures
+preserve paid answers and log `model_call_evidence_not_recorded` or, with transitions,
+`breaker_transitions_not_recorded`.
 
-Row security: a session's participant writes and reads its runs. A member whose ceiling holds
-`operator_evidence` reads every run of the tenant; the routes add world, timeline and space scope.
-An inspect grant for one space walks only runs of sessions opened in that space.
+Participants read/write their sessions’ runs. `operator_evidence` permits tenant-wide database
+reads. Routes restrict results to authorized worlds, timelines and session-opening spaces.
 
 ## Limits and retention
 
