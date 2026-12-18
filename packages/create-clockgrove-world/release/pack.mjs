@@ -21,9 +21,8 @@ import ts from "typescript";
 
 const directory = path.resolve(import.meta.dirname, "..");
 const root = path.resolve(directory, "../..");
-const output = path.resolve(
-  process.argv.slice(2).find((arg) => arg !== "--") ?? path.join(directory, ".release"),
-);
+const [destination, archive] = process.argv.slice(2).filter((arg) => arg !== "--");
+const output = path.resolve(destination ?? path.join(directory, ".release"));
 const importResolutions = new Map();
 const scratch = await mkdtemp(path.join(process.env.TMPDIR ?? tmpdir(), "create-world-pack-"));
 try {
@@ -40,15 +39,28 @@ try {
     recursive: true,
   });
   await mkdir(path.join(stage, "node_modules/@clockgrove/world-toolchain"), { recursive: true });
-  const toolchain = execFileSync(
-    process.execPath,
-    [path.join(root, "packages/world-toolchain/release/pack.mjs"), scratch],
-    { encoding: "utf8", env: packEnvironment },
-  ).trim();
-  await copyFile(toolchain, path.join(stage, "toolchain.tgz"));
+  const toolchain = archive
+    ? path.resolve(archive)
+    : execFileSync(
+        process.execPath,
+        [path.join(root, "packages/world-toolchain/release/pack.mjs"), scratch],
+        { encoding: "utf8", env: packEnvironment },
+      ).trim();
+  const bundledArchive = path.join(stage, "toolchain.tgz");
+  await copyFile(toolchain, bundledArchive);
+  if (archive) {
+    const expected = JSON.parse(
+      await readFile(path.join(root, "packages/world-toolchain/package.json"), "utf8"),
+    );
+    const supplied = JSON.parse(
+      execFileSync("tar", ["-xzOf", bundledArchive, "package/package.json"], { encoding: "utf8" }),
+    );
+    if (supplied.name !== expected.name || supplied.version !== expected.version)
+      throw new Error(`Expected toolchain archive for ${expected.name}@${expected.version}`);
+  }
   execFileSync("tar", [
     "-xzf",
-    toolchain,
+    bundledArchive,
     "--strip-components=1",
     "-C",
     path.join(stage, "node_modules/@clockgrove/world-toolchain"),

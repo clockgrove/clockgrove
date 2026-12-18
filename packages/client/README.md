@@ -153,7 +153,7 @@ Save the game id and secret guest token to resume. Alternatively, call `start(to
 
 ## Published package
 
-`@clockgrove/client` is the one Clockgrove package on npm; every other workspace package is private. In the workspace its `exports` point at the TypeScript sources.
+Only `@clockgrove/client` has a public workspace manifest. World tools share its workflow. In the workspace its `exports` point at the TypeScript sources.
 
 - `release/pack.mjs` builds the tarball: `src/` and the contracts modules the client entry reaches, compiled to `dist/` (JavaScript and declarations), plus `release/README.md` (the npm README), the MIT licence and a manifest with no dependencies.
 - `release/verify.mjs` checks the tarball's checksum and contents, installs it into an empty project outside the workspace and runs `release/consumer/client.ts` there. It also type-checks the npm README's one TypeScript example.
