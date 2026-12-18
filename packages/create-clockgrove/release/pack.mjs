@@ -432,10 +432,7 @@ try {
   delete source.dependencies["@octokit/rest"];
   delete source.dependencies["playwright-core"];
   const bundledToolchain = JSON.parse(
-    await readFile(
-      path.join(stage, "node_modules/clockgrove/package.json"),
-      "utf8",
-    ),
+    await readFile(path.join(stage, "node_modules/clockgrove/package.json"), "utf8"),
   );
   source.dependencies.clockgrove = bundledToolchain.version;
   source.clockgroveProtocolVersion = bundledToolchain.clockgroveProtocolVersion;

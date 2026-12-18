@@ -40,13 +40,7 @@ try {
     const commands = Object.fromEntries(
       ["create-clockgrove", "assetgrove", "assetgrove-prices", "clockgrove"].map((name) => [
         name,
-        [
-          path.join(
-            packageRoot,
-            "bin",
-            name === "create-clockgrove" ? "cli.mjs" : `${name}.mjs`,
-          ),
-        ],
+        [path.join(packageRoot, "bin", name === "create-clockgrove" ? "cli.mjs" : `${name}.mjs`)],
       ]),
     );
     await mkdir(path.join(skill, "references"), { recursive: true });

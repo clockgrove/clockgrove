@@ -21,13 +21,5 @@ run("clockgrove/clockgrove", [
   "--out",
   "artifact.json",
 ]);
-run("clockgrove/web", [
-  "--pack",
-  "pack",
-  "--artifact",
-  "artifact.json",
-  "--out",
-  "web",
-  "--test",
-]);
+run("clockgrove/web", ["--pack", "pack", "--artifact", "artifact.json", "--out", "web", "--test"]);
 run("./replay-world.mjs", []);
