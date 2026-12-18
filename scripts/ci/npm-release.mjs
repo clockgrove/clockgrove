@@ -62,6 +62,7 @@ async function verify(file, name, version, scratch, toolchain) {
       "The generator must embed the exact toolchain published on npm",
     );
   }
+  return manifest;
 }
 
 function publishedToolchain(version, scratch) {
@@ -76,6 +77,9 @@ function publishedToolchain(version, scratch) {
 async function release(mode, output, scratch) {
   const preview = mode === "dry-run";
   const publishing = mode === "publish";
+  // The publish job intentionally runs without workspace dependencies.
+  const pages = preview ? await import("./npm-pages.mjs") : undefined;
+  const commands = new Set();
   let ready = false;
   let toolchain;
   let toolVersion;
@@ -111,7 +115,15 @@ async function release(mode, output, scratch) {
           stdio: "inherit",
         });
     }
-    await verify(file, name, version, scratch, toolchain);
+    const manifest = await verify(file, name, version, scratch, toolchain);
+    if (pages) {
+      pages.checkPage(file, directory, source, manifest);
+      for (const command of Object.keys(manifest.bin ?? {})) {
+        assert.ok(!commands.has(command), `Duplicate npm command: ${command}`);
+        commands.add(command);
+      }
+      if (name === generator) pages.checkGlobalInstall(scratch, toolchain, file);
+    }
     if (name === client && !preview)
       execFileSync(process.execPath, ["packages/client/release/check.mjs", file], {
         stdio: "inherit",
