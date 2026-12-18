@@ -57,6 +57,7 @@ export * from "./postgres-object-history.js";
 export * from "./postgres-partition-cognition.js";
 export * from "./postgres-perceptions.js";
 export * from "./postgres-pilot-budget.js";
+export * from "./postgres-referee.js";
 export * from "./postgres-policy-bindings.js";
 export * from "./postgres-policy-retirements.js";
 export { PostgreSqlPolicyShadowRetirement } from "./postgres-policy-shadow-retirement.js";

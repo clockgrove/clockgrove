@@ -1423,6 +1423,11 @@
     "seconds": 10,
     "claim": "Only pilot Talk reaches the gateway, grants decide yard commands and exhausted spend prevents dispatch."
   },
+  "test/referee-budget.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 1,
+    "claim": "Only owners configure world referee limits and concurrent visitors cannot overspend."
+  },
   "test/pilot-budget.postgres.test.ts": {
     "tier": 0,
     "seconds": 1,

@@ -129,11 +129,12 @@ The suite's `attack_surface` list must cover every RLS table in `clockgrove`, `c
 
 ### One transaction per client
 
-A `PostgreSqlClient` is one connection running one transaction at a time; concurrent calls on it would mix authorization settings.
+Concurrent transactions on one `PostgreSqlClient` mix authorization settings.
 
-- Give each request its own client, as `withHyperdrivePostgreSqlClient` does.
-- Every adapter opens its transaction through `withClientTransaction` (`packages/persistence/src/postgres-transaction.ts`). It refuses a second in-flight transaction, including a nested one, with `ConcurrentClientTransactionError` before sending any statement.
-- No adapter sends `BEGIN` itself.
+- Use one client per request (`withHyperdrivePostgreSqlClient`).
+- Adapters use `withClientTransaction` (`packages/persistence/src/postgres-transaction.ts`). It rejects concurrent and nested transactions with `ConcurrentClientTransactionError` before SQL. Never send `BEGIN` directly.
+
+Live owners call `configureReferee` per world (default off). Before inference, `reserveRefereeModelCall` permanently debits the gateway ceiling in microdollars from `referee_budgets`. Reconfiguration preserves cumulative spend.
 
 ## Journal tables
 
