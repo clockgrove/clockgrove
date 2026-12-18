@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
 import { writeLighthouseGame } from "../../simulator/test/fixtures/winnability.js";
+import { packedToolchain } from "./installed-runtime.js";
 
 it("packed toolchain builds the real fixture and standalone web target outside the workspace", async () => {
   const scratch = await mkdtemp(path.join(process.env.TMPDIR ?? tmpdir(), "toolchain-consumer-"));
@@ -25,10 +26,7 @@ it("packed toolchain builds the real fixture and standalone web target outside t
       env: { ...process.env, NODE_PATH: "" },
     }).trim();
   try {
-    const tarball = run(process.execPath, [
-      path.join(root, "packages/world-toolchain/release/pack.mjs"),
-      scratch,
-    ]);
+    const tarball = await packedToolchain();
     await writeFile(path.join(scratch, "package.json"), '{"private":true,"type":"module"}\n');
     run("npm", [
       "install",

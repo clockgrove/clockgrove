@@ -1,6 +1,15 @@
 import { execFile } from "node:child_process";
 import { cpSync, existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -54,52 +63,71 @@ function optionsFor(scratch: string) {
   } as const;
 }
 
-// One offline installation per Vitest run. Consumers get private copies so
-// their permission scopes and cleanup never reach the shared installation.
+// Only the scratch directory is shared before the per-file timer starts.
 export async function setup(project: TestProject) {
   const paths = project.vitest.state.getPaths();
   const local = paths.includes(join(import.meta.dirname, "local-world.journey.test.ts"));
-  if (!local && !paths.includes(join(import.meta.dirname, "conformance.journey.test.ts"))) return;
   const scratch = await mkdtemp(join(tmpdir(), "toolchain-install-"));
   project.provide("runtimeInstall", { scratch, local });
   return () => rm(scratch, { recursive: true, force: true });
 }
 
-// Claim the install inside the first measured journey. The other worker must
-// see a completed npm install before it can copy anything.
-async function sharedModules() {
+// The first measured consumer builds the artifact. Publish its path atomically
+// so other workers cannot use a partial archive or installation.
+async function sharedPath(
+  name: string,
+  build: (scratch: string, local: boolean) => Promise<string>,
+) {
   const { inject } = await import("vitest");
   const { scratch, local } = inject("runtimeInstall");
-  const ready = join(scratch, "ready");
-  const failed = join(scratch, "failed");
-  const source = join(scratch, "node_modules");
-  if (!(await mkdir(join(scratch, "claimed"), { recursive: true }))) {
+  const directory = join(scratch, name);
+  const ready = join(directory, "ready");
+  const failed = join(directory, "failed");
+  if (!(await mkdir(directory, { recursive: true }))) {
     const deadline = performance.now() + optionsFor(scratch).timeout;
     while (!existsSync(ready)) {
-      if (existsSync(failed)) throw new Error("Shared runtime install failed in another worker");
-      if (performance.now() >= deadline) throw new Error("Timed out waiting for runtime install");
+      if (existsSync(failed)) throw new Error(`Shared ${name} failed in another worker`);
+      if (performance.now() >= deadline) throw new Error(`Timed out waiting for ${name}`);
       await delay(25);
     }
-    return source;
+    return readFile(ready, "utf8");
   }
   try {
-    const root = resolve(import.meta.dirname, "../../..");
+    const result = await build(directory, local);
+    const pending = join(directory, "pending");
+    await writeFile(pending, result);
+    await rename(pending, ready);
+    return result;
+  } catch (error) {
+    await writeFile(failed, "");
+    throw error;
+  }
+}
+
+async function pack(name: string, scratch: string) {
+  const script = resolve(import.meta.dirname, "../..", name, "release/pack.mjs");
+  const result = await promisify(execFile)(
+    process.execPath,
+    [script, scratch],
+    optionsFor(scratch),
+  );
+  return result.stdout.trim();
+}
+
+export function packedToolchain() {
+  return sharedPath("toolchain", (scratch) => pack("world-toolchain", scratch));
+}
+
+function sharedModules() {
+  return sharedPath("modules", async (scratch, local) => {
     const options = optionsFor(scratch);
     await writeFile(join(scratch, "package.json"), '{"private":true}');
-    const packages = local ? ["world-toolchain", "client"] : ["world-toolchain"];
-    // Both packers must finish before the caller can remove scratch on failure.
-    const packed = await Promise.allSettled(
-      packages.map((name) =>
-        promisify(execFile)(
-          process.execPath,
-          [join(root, "packages", name, "release/pack.mjs"), scratch],
-          options,
-        ),
-      ),
-    );
+    const packages = [packedToolchain()];
+    if (local) packages.push(pack("client", scratch));
+    const packed = await Promise.allSettled(packages);
     const tarballs = packed.map((result) => {
       if (result.status === "rejected") throw result.reason;
-      return result.value.stdout.trim();
+      return result.value;
     });
     await promisify(execFile)(
       "npm",
@@ -115,12 +143,8 @@ async function sharedModules() {
       ],
       options,
     );
-    await writeFile(ready, "");
-    return source;
-  } catch (error) {
-    await writeFile(failed, "");
-    throw error;
-  }
+    return join(scratch, "node_modules");
+  });
 }
 
 export async function installRuntime(scratch: string, withClient = false) {
