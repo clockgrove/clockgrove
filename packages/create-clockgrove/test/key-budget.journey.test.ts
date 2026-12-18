@@ -6,6 +6,7 @@ import path from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { expect, it } from "vitest";
+import { bootstrap } from "./installed-world.js";
 
 it("packed world preserves the budget and resolves the saved key recipe for the current developer", async () => {
   const scratch = await mkdtemp(path.join(process.env.TMPDIR ?? tmpdir(), "key-budget-"));
@@ -35,24 +36,24 @@ it("packed world preserves the budget and resolves the saved key recipe for the 
       }),
     );
     const world = path.join(scratch, "world");
+    const { bin, env: bootstrapEnv } = await bootstrap(world);
     expect(
-      run("npm", [
-        "exec",
-        "--offline",
-        "--yes",
-        "--package",
-        process.env.SCAFFOLD_TEST_TARBALL!,
-        "--",
-        "create-clockgrove",
-        "--brief",
-        path.resolve(import.meta.dirname, "../../../worlds/fixture/world-brief.yaml"),
-        "--look",
-        path.resolve(import.meta.dirname, "../plugin/skills/make-a-world/references/look.json"),
-        "--dir",
-        world,
-        "--author",
-        "Fixture author",
-      ]),
+      run(
+        process.execPath,
+        [
+          bin,
+          "--brief",
+          path.resolve(import.meta.dirname, "../../../worlds/fixture/world-brief.yaml"),
+          "--look",
+          path.resolve(import.meta.dirname, "../plugin/skills/make-a-world/references/look.json"),
+          "--dir",
+          world,
+          "--author",
+          "Fixture author",
+        ],
+        scratch,
+        bootstrapEnv,
+      ),
     ).toContain("World created and quest replay passed");
     const installedAsset = JSON.parse(
       await readFile(path.join(world, "node_modules/@clockgrove/assetgrove/package.json"), "utf8"),
