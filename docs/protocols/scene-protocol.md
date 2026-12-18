@@ -44,6 +44,15 @@ See [Reconnect and recovery](#reconnect-and-recovery).
 
 ## Connecting
 
+Each SDK HTTP call, including the ticket exchange, sends a W3C `traceparent` header.
+The SDK forwards a supplied `traceparent` unchanged or generates a fresh version `00`
+parent for the call and its retries. The engine accepts valid version `00` parents and
+otherwise starts a new trace. Read the trace ID the engine used with
+`await call.withTrace()`. Its `traceId` comes from the last response's `traceresponse`
+header and is `undefined` if the header is missing, unreadable or invalid.
+For `sceneSocket` this identifies the HTTP ticket exchange. The optional `traceparent`
+on scene messages belongs to each message separately.
+
 Exchange your token for each connection’s ticket. Browsers cannot set WebSocket headers.
 
 ```
