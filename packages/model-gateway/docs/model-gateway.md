@@ -1,7 +1,6 @@
 # Model gateway
 
-Every cognitive feature reaches a language model through the `ModelGateway` port in `src/port.ts`. No
-provider SDK type crosses that port. Only the production adapter, `src/ai-sdk.ts`, imports the Vercel AI SDK.
+All cognitive features use `ModelGateway` (`src/port.ts`). Only `src/ai-sdk.ts` imports the Vercel AI SDK.
 
 ## Port
 
@@ -19,21 +18,20 @@ Requests supply `alias`, `callId`, `attribution`, `system` and `messages`.
 Attribution names tenant, world and actor, with optional session, run, principal and persona.
 Shared consolidation uses `actorId: null`, a family, space or world `audience`, and the world system principal.
 
-Each call resolves to one outcome: `completed` with the value, or `failed` with a `code` and a
-`retryable` flag. Every outcome carries the call's accounting record. Provider faults are never thrown;
-caller errors (an unknown alias) are. Gateway creation refuses a route whose provider has no adapter.
+Outcomes carry accounting plus a `completed` value or `failed` code and `retryable` flag.
+Provider faults resolve. Unknown aliases and missing adapters throw at call and creation respectively.
 
 | Code | When |
 | --- | --- |
-| `unavailable` | Every route failed: missing credential, open breaker, HTTP error, connection error. |
-| `timeout` | The last route tried timed out. |
-| `rate_limited` | The last route tried answered 429. |
-| `request_rejected` | A 4xx other than 401, 402, 403, 408 and 429 (a refused schema, an over-long prompt). |
-| `refused` | The model declined (`content-filter` finish). |
-| `invalid_output` | Structured output was not JSON or failed the schema. |
-| `input_too_large` | Measured input exceeds the alias's `maxInputTokens`; no route was called. The outcome carries `inputTokens` and `maxInputTokens`. |
-| `budget_exceeded` | The reservation was refused before any route, or `admitFallback` refused the next route. |
-| `cancelled` | The caller's signal aborted the call. |
+| `unavailable` | All routes failed (credentials, breakers, HTTP, connectivity). |
+| `timeout` | Final route timed out. |
+| `rate_limited` | Final route returned 429. |
+| `request_rejected` | 4xx except 401, 402, 403, 408 and 429. |
+| `refused` | Model declined (`content-filter`). |
+| `invalid_output` | Invalid JSON or schema mismatch. |
+| `input_too_large` | Returned `inputTokens` exceeds `maxInputTokens`. No attempt. |
+| `budget_exceeded` | Reservation or `admitFallback` denied. |
+| `cancelled` | Caller aborted. |
 
 ## Aliases and routes
 
@@ -172,20 +170,12 @@ resolver rejects the call. A provider block (`refused`) is never retried.
 
 ## Visitor referee
 
-`proposeVisitorReferee(gateway, request, signal?)` asks for one unmodelled action
-through `generateObject`. The caller supplies an installed alias, a call ID and
-authenticated tenant, world, principal, persona and current space. The gateway
-attributes the call to that space with no actor. Only the action and the local
-tool and target descriptions enter the user message. The alias bounds input,
-output and duration. The referee declines fallback so one reservation covers
-at most one provider attempt.
-
-A completed `value.proposal` is exactly `{"kind":"none"}` or a mark such as
-`{"kind":"mark","grade":2}` (grades 1–3). The kernel checks the proposal
-against the actual pair and pack permissions. On no effect or failure the
-caller supplies a plain reason. Keep `record` on both success and failure,
-including the charged usage for invalid replies. An unknown cost stays
-`null`. A `budget_refused` record with attempts means fallback was denied.
+`proposeVisitorReferee(gateway, request, signal?)` uses `generateObject` once without fallback.
+Supply alias, call ID and authenticated tenant, world, principal, persona and current space
+(audience, null actor). Only action, tool and target descriptions enter the user message.
+The kernel checks `value.proposal` against the pair and pack permissions.
+Accept only `{"kind":"none"}` or `{"kind":"mark","grade":2}` (grades 1–3).
+Explain failures and no-ops plainly. Always retain `record`, including invalid replies' charges and unknown costs (`null`).
 
 ## Decide
 
@@ -228,18 +218,14 @@ wake triage (`WAKE_TRIAGE_CONFIG`) and moderation and prompt-injection judging
 
 ## Tests
 
-`pnpm test` runs `test/model-gateway.journey.test.ts` and `test/decide.journey.test.ts` offline. They
-drive the real `AiSdkRouteAdapter` against a local HTTP server speaking the Anthropic Messages streaming
-protocol, and the `ScriptedModelProvider`, covering streaming with accounting, structured output with
-the adapter's JSON schema, timeouts before and after first bytes, no fallback after a mid-stream
-overload, breaker trips, fallback, input and budget refusals, every route down, and the key appearing
-only in the request header.
+Offline `pnpm test` journeys exercise the SDK against local Anthropic Messages HTTP
+and scripted routes for accounting, streaming, structured output, referee attribution,
+timeouts, fallback, breakers, refusals and credential isolation.
 
-`test/production-route.journey.test.ts` sends one bounded request through a production alias and prints
-its accounting record. When Vercel AI Gateway reports its charge, the pinned price must agree within 10%.
-It runs only with `CLOCKGROVE_MODEL_LIVE=1` and a provider key, through
-`pnpm --filter @clockgrove/model-gateway test:live`. Turbo's strict environment mode strips both from
-`pnpm test`, where it always skips.
+`pnpm --filter @clockgrove/model-gateway test:live` requires `CLOCKGROVE_MODEL_LIVE=1`
+and a provider key (both stripped by Turbo during `pnpm test`).
+`test/production-route.journey.test.ts` prints one bounded production call's receipt.
+Pinned pricing must match any reported Vercel AI Gateway charge within 10%.
 
 ## Transcription
 
