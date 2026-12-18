@@ -47,6 +47,10 @@ with `POST /v1/private-games`. Send the guest token as a bearer credential and p
 action such as `{"kind":"move","exit":"north"}` to `/v1/private-games/{gameId}/act`.
 The private store survives shutdown. Reuse the same pack path, contents, seed and rules to resume.
 
+Applications use `@clockgrove/client` to call the private-games HTTP API on the local world.
+The `clockgrove/text` MCP server provides MCP play through the same SDK and protocol.
+The engine ships no MCP game server.
+
 ## Generated worlds
 
 `world check --brief <file> --pack <directory> --out <artifact>` validates the brief, then

@@ -49,10 +49,13 @@ Read the single `clockgrove.world.ready` JSON line on stdout. Connect with
 `@clockgrove/client` using `sceneSocket(ready.scope, async () => ready.player.credential, ready.origin)`.
 Keep the credentials private. Ctrl-C or SIGTERM stops the loopback world and removes its shared data.
 
-For private games, start the same local world with a pack that declares a visitor policy.
+For private games, run `clockgrove world dev` with a pack that declares a visitor policy.
 Send `POST /v1/private-games` to the ready origin. Save the returned `answer.gameId` and
 guest bearer `token` to resume play. Private games persist across server restarts in
 `$XDG_STATE_HOME/clockgrove/private-games` (default `~/.local/state/clockgrove/private-games`).
+
+Use `@clockgrove/client` to talk to the private-games HTTP API. For MCP play,
+the `clockgrove/text` MCP server uses the same SDK and HTTP API.
 
 All commands require Node.js 24.21.0 or newer.
 Serve browser output with a static server. `--test` includes the template's quest and feedback
