@@ -666,7 +666,9 @@ async function sendActorStep(
   await recordCall?.(outcome.record, trace).catch((error: unknown) => {
     console.warn(
       JSON.stringify({
-        event: "model_call_evidence_not_recorded",
+        event: outcome.record.attempts.some((attempt) => attempt.breakerTransitions !== undefined)
+          ? "breaker_transitions_not_recorded"
+          : "model_call_evidence_not_recorded",
         callId: outcome.record.callId,
         // A database error's code (CG020, 23514) or the error's name: never its message's values.
         reason:
