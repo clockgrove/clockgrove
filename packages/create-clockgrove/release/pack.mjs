@@ -437,12 +437,7 @@ try {
   source.dependencies.clockgrove = bundledToolchain.version;
   source.clockgroveProtocolVersion = bundledToolchain.clockgroveProtocolVersion;
   source.bundledDependencies = Object.keys(source.dependencies);
-  source.bin = {
-    "create-clockgrove": "bin/cli.mjs",
-    "make-a-world-install": "bin/install-skill.mjs",
-    assetgrove: "bin/assetgrove.mjs",
-    "assetgrove-prices": "bin/assetgrove-prices.mjs",
-  };
+  source.bin = { "create-clockgrove": "bin/cli.mjs" };
   source.files = [
     "bin",
     "plugin",

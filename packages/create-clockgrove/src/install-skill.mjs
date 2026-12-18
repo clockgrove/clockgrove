@@ -13,7 +13,9 @@ try {
     },
   });
   if (values.help) {
-    console.log("make-a-world-install --harness claude|codex|copilot [--directory <project>]");
+    console.log(
+      "create-clockgrove install-skill --harness claude|codex|copilot [--directory <project>]",
+    );
   } else {
     const locations = {
       claude: ".clockgrove/make-a-world/plugin",

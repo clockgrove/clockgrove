@@ -496,7 +496,8 @@ export async function qualify({ harness, output }) {
       await command(
         [
           process.execPath,
-          path.join(installed, bin["make-a-world-install"]),
+          path.join(installed, bin["create-clockgrove"]),
+          "install-skill",
           "--harness",
           harness,
           "--directory",

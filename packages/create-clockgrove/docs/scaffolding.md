@@ -153,7 +153,7 @@ head in a private throwaway repository before merge (issue decision `comment:767
 ## Packaged make-a-world skill
 
 The npm release contains `plugin/.claude-plugin/plugin.json` and the shared
-`plugin/skills/make-a-world` tree. The `make-a-world-install --harness <name>` command installs
+`plugin/skills/make-a-world` tree. The `create-clockgrove install-skill --harness <name>` command installs
 into a selected workspace (`--directory`, default current directory). Claude Code receives a
 plugin directory loaded with `claude --plugin-dir`; Codex receives `.agents/skills/make-a-world`;
 Copilot receives `.github/skills/make-a-world`. Existing destinations are refused. Installation
@@ -162,7 +162,8 @@ copies the skill without granting tools or executing harness hooks. The installe
 the executable package wrappers invoke Node through their installed shebangs. This lets harness
 permissions name each exact tool rather than granting an absolute Node interpreter every script.
 The agent reads it before invoking the packaged tools. The skill uses its bundled Clockgrove toolchain.
-Install the standalone `clockgrove` package for the global `clockgrove` command.
+The generator exposes only `create-clockgrove` globally. Use `create-clockgrove assetgrove` for the
+bundled Assetgrove CLI. Install the standalone `clockgrove` package for the global `clockgrove` command.
 
 Discovery layouts follow the official [Claude plugin reference](https://code.claude.com/docs/en/plugins/overview),
 [Codex skill locations](https://developers.openai.com/codex/skills) and
@@ -237,6 +238,6 @@ claim that a harness saw a picture. The operator reviews native image evidence a
 before recording acceptance, as required by decision `comment:7674771553`.
 
 The pinned Assetgrove release provides its price functions internally but no public prices CLI.
-The additive `assetgrove-prices [--json]` entry bundles Assetgrove's own `defaultRoutePrices` and
+The `create-clockgrove assetgrove-prices [--json]` entry bundles Assetgrove's own `defaultRoutePrices` and
 `renderPriceTable` directly; it reads no key and makes no provider request. No copied price logic
 or invented price constants are maintained by the scaffolder. The bundler retains dependency notices.

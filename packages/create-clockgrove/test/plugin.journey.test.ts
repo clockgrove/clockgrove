@@ -28,8 +28,8 @@ it("packed plugin installs each harness layout with real bundled tools and prese
       },
       timeout: 30_000,
     });
-  const bin = (name: string, args: string[]) =>
-    run(path.join(scratch, "node_modules/.bin", name), args);
+  const generator = path.join(scratch, "node_modules/.bin/create-clockgrove");
+  const bin = (args: string[]) => run(generator, args);
   try {
     run("npm", [
       "install",
@@ -41,7 +41,7 @@ it("packed plugin installs each harness layout with real bundled tools and prese
     ]);
     const installed = path.join(scratch, "node_modules/create-clockgrove");
     const manifest = JSON.parse(await readFile(path.join(installed, "package.json"), "utf8"));
-    expect(manifest.bin).not.toHaveProperty("clockgrove");
+    expect(manifest.bin).toEqual({ "create-clockgrove": "bin/cli.mjs" });
     expect(manifest).toMatchObject({
       name: "create-clockgrove",
       version: "0.6.0",
@@ -56,8 +56,8 @@ it("packed plugin installs each harness layout with real bundled tools and prese
       JSON.parse(await readFile(path.join(installed, "plugin/.claude-plugin/plugin.json"), "utf8"))
         .name,
     ).toBe("make-a-world");
-    expect(bin("create-clockgrove", ["--help"])).toContain("--brief");
-    expect(bin("assetgrove", ["--help"])).toContain("init");
+    expect(bin(["--help"])).toContain("--brief");
+    expect(bin(["assetgrove", "--help"])).toContain("init");
     const assetgrove = path.join(installed, "node_modules/@clockgrove/assetgrove");
     const assetManifest = JSON.parse(await readFile(path.join(assetgrove, "package.json"), "utf8"));
     const runtimePackages = [
@@ -104,7 +104,8 @@ it("packed plugin installs each harness layout with real bundled tools and prese
     for (const derivative of derivatives) await writeFile(derivative, "unrelated existing file");
     expect(original).toContain("look sample --image <file>#use=local --segment none --json");
     const sampled = JSON.parse(
-      bin("assetgrove", [
+      bin([
+        "assetgrove",
         "look",
         "sample",
         "--image",
@@ -130,7 +131,8 @@ it("packed plugin installs each harness layout with real bundled tools and prese
       Buffer.from("UklGRhwAAABXRUJQVlA4TA8AAAAvA8AAAAcQ/Y/+ByKi/wEA", "base64"),
     );
     const webpSample = JSON.parse(
-      bin("assetgrove", [
+      bin([
+        "assetgrove",
         "look",
         "sample",
         "--image",
@@ -141,7 +143,7 @@ it("packed plugin installs each harness layout with real bundled tools and prese
       ]),
     );
     expect(webpSample.look.tokens.palette.ground.$value.hex).toBe("#ff0000");
-    const prices = JSON.parse(bin("assetgrove-prices", ["--json"]));
+    const prices = JSON.parse(bin(["assetgrove-prices", "--json"]));
     expect(prices.length).toBeGreaterThan(0);
     expect(
       prices.every(
@@ -157,7 +159,7 @@ it("packed plugin installs each harness layout with real bundled tools and prese
     ] as const) {
       const project = path.join(scratch, harness);
       const args = ["--harness", harness, "--directory", project];
-      const result = JSON.parse(bin("make-a-world-install", args));
+      const result = JSON.parse(bin(["install-skill", ...args]));
       expect(result.harness).toBe(harness);
       expect(await readFile(path.join(project, location, "SKILL.md"), "utf8")).toBe(original);
       const tools = JSON.parse(
@@ -178,7 +180,7 @@ it("packed plugin installs each harness layout with real bundled tools and prese
           path.join(project, ".clockgrove/make-a-world/plugin"),
         ]);
       }
-      expect(() => bin("make-a-world-install", args)).toThrow();
+      expect(() => bin(["install-skill", ...args])).toThrow();
       expect(await readFile(path.join(project, location, "SKILL.md"), "utf8")).toBe(original);
     }
 
@@ -207,9 +209,9 @@ it("packed plugin installs each harness layout with real bundled tools and prese
     const inWorld = (command: string, args: string[]) =>
       execFileSync(command, args, { cwd: world, env, encoding: "utf8", timeout: 30_000 });
     inWorld("git", ["init", "--initial-branch=main"]);
-    const assetBin = path.join(scratch, "node_modules/.bin/assetgrove");
     const initialized = JSON.parse(
-      inWorld(assetBin, [
+      inWorld(generator, [
+        "assetgrove",
         "init",
         "--directory",
         world,
@@ -226,7 +228,7 @@ it("packed plugin installs each harness layout with real bundled tools and prese
     await writeFile(settings, JSON.stringify(config));
     const before = await readFile(settings, "utf8");
     const document = (args: string[]) => {
-      const result = spawnSync(assetBin, [...args, "--json"], {
+      const result = spawnSync(generator, ["assetgrove", ...args, "--json"], {
         cwd: world,
         env,
         encoding: "utf8",

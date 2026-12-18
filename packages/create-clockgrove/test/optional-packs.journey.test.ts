@@ -68,9 +68,9 @@ it("scaffolds another free world when search is enabled only in the first world"
     config.extensions.push("@clockgrove/assetgrove-search");
     await writeFile(settings, JSON.stringify(config));
     const before = await readFile(settings, "utf8");
-    const assetgrove = path.join(scratch, "node_modules/.bin/assetgrove");
     const measured = JSON.parse(
-      run(assetgrove, [
+      run(cli, [
+        "assetgrove",
         "look",
         "sample",
         "--image",
@@ -91,7 +91,8 @@ it("scaffolds another free world when search is enabled only in the first world"
       }),
     );
     const preview = JSON.parse(
-      run(assetgrove, [
+      run(cli, [
+        "assetgrove",
         "bible",
         "preview",
         "--look",

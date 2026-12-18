@@ -29,7 +29,7 @@ From `my-world`, run `npx clockgrove brief check --brief world-brief.yaml` to ch
 
 ```sh
 npm install --global create-clockgrove
-make-a-world-install --harness codex
+create-clockgrove install-skill --harness codex
 ```
 
 Keep the global installation in place so the skill can find its tools. Start Codex and ask `$make-a-world` to turn your idea into a world.

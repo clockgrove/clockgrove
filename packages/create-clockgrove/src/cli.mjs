@@ -56,7 +56,7 @@ const runForeground = (command, args, cwd, capture = false) =>
         );
     });
   });
-try {
+async function createWorld() {
   const publishing = process.argv[2] === "publish";
   const { values } = parseArgs({
     args: process.argv.slice(publishing ? 3 : 2),
@@ -73,7 +73,7 @@ try {
   });
   if (values.help) {
     console.log(
-      "create-clockgrove --brief <file> [--look <file>] --dir <path> [--author <name>] [--harness <id>] [--github <owner>/<name>]\ncreate-clockgrove publish --github <owner>/<name>",
+      "create-clockgrove --brief <file> [--look <file>] --dir <path> [--author <name>] [--harness <id>] [--github <owner>/<name>]\ncreate-clockgrove publish --github <owner>/<name>\ncreate-clockgrove install-skill --harness claude|codex|copilot [--directory <project>]\ncreate-clockgrove assetgrove [args...]\ncreate-clockgrove assetgrove-prices [--json]",
     );
   } else if (publishing) {
     const { publishingToken, publishWorld } = await import("./publish.mjs");
@@ -295,6 +295,16 @@ try {
           token: publisher.publishingToken(),
         }),
       );
+  }
+}
+
+try {
+  const command = process.argv[2];
+  if (["install-skill", "assetgrove", "assetgrove-prices"].includes(command)) {
+    process.argv.splice(2, 1);
+    await import(`./${command}.mjs`);
+  } else {
+    await createWorld();
   }
 } catch (error) {
   console.error(error.message);
