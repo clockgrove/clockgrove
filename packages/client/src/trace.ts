@@ -12,9 +12,9 @@ export interface Traced<T> extends Promise<WithTraceId<T>> {
 }
 
 export function responseTraceId(response: Response): string | undefined {
-  const header = response.headers.get("traceresponse");
-  if (!header) return undefined;
   try {
+    const header = response.headers.get("traceresponse");
+    if (!header) return undefined;
     return w3cTraceparent(header, "traceresponse").slice(3, 35);
   } catch {
     return undefined;
