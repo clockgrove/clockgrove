@@ -552,6 +552,12 @@ async function shipDependency(name, resolver, destination, inputs, ancestors = n
       const relative = path.relative(source, file).split(path.sep);
       // These dependencies are private to the compiled Assetgrove CLI.
       if (/\.(?:map|[cm]?ts)$/u.test(file) || relative.includes("node_modules")) return false;
+      if (
+        name === "@jsquash/webp" &&
+        ["codec/Makefile.animated.backup", "codec/pre.js"].includes(relative.join("/"))
+      ) {
+        return false;
+      }
       if (name === "jsonc-parser" && relative[0] === "lib" && relative[1] === "esm") return false;
       if (name === "colorjs.io" && relative[0] === "src" && file.endsWith(".js")) return false;
       return (
