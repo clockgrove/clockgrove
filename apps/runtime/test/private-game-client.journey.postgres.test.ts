@@ -20,12 +20,14 @@ const won = await client.act(...game, { kind: "move", exit: "north" });
 const { score } = await client.score(...game);
 const { points } = await client.whyScore(...game);
 const { journal } = await client.journal(...game);
+const event = await client.whyEvent(...game, 3);
+const past = await client.whyRefusal(...game, 1);
 const current = await client.current(...game);
 const undo = await client.undo(...game);
 const over = await client.startOver(...game);
 const restart = await client.restart(...game);
 console.log(JSON.stringify({
-  start: [answer.turn, answer.outcome], refusal: [refused.turn, why.refusal.rule],
+  start: [answer.turn, answer.outcome], refusal: [refused.turn, why.refusal, past.refusal], event,
   result: [won.turn, won.outcome, score, current.turn], points,
   history: journal.map(entry => entry.kind), resets: [undo.turn, over.turn, restart.turn]
 }));
@@ -70,9 +72,17 @@ it("wins the local lighthouse game using only the packed client", async ({ onTes
     const result = await run(process.execPath, [script, world.origin], { cwd: work });
     expect(JSON.parse(result.stdout)).toEqual({
       start: [0, "playing"],
-      refusal: [0, "Exit from the current room"],
+      refusal: [
+        0,
+        { code: "no-exit", reason: "There is no such exit here." },
+        { code: "no-exit", reason: "There is no such exit here." },
+      ],
+      event: {
+        event: { kind: "point", cause: 2 },
+        cause: { kind: "action", action: { kind: "move", exit: "north" }, place: "Chart gallery" },
+      },
       result: [1, "won", 1, 1],
-      points: [{ id: "charts", cause: 2, event: when }],
+      points: [{ cause: 2, event: { kind: "moved" } }],
       history: ["started", "action", "point"],
       resets: [0, 0, 0],
     });

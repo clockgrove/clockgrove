@@ -141,7 +141,7 @@ const next = await games.act(answer.gameId, token, { kind: "move", exit: "north"
 if (next.refusal) console.log(await games.why(answer.gameId, token));
 ```
 
-Save the game id and secret guest token to resume. Alternatively, call `start(token)` with your trusted visitor credential. Pass the id and token to `current`, `score`, `whyScore`, `journal`, `undo`, `startOver` or `restart`. HTTP errors throw `ApiRefusal`. A refused action returns a `PrivateGameAnswer` with a refusal code and reason.
+Save the game id and secret guest token to resume. Alternatively, call `start(token)` with your trusted visitor credential. Pass the id and token to `current`, `score`, `whyScore`, `journal`, `undo`, `startOver` or `restart`. The [private game protocol](../../docs/protocols/private-games.md) limits players to their own perceptions. Call `whyEvent(gameId, token, position)` or `whyRefusal(gameId, token, position)` with the one-based position in the journal's `journal` or `refusals` list. A refused action returns a `PrivateGameAnswer` with a code and reason. HTTP errors throw `ApiRefusal`.
 
 ## Conformance suite
 
