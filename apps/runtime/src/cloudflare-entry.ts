@@ -969,6 +969,7 @@ export function composeTurnOwners(
         participant,
         actorId,
         request,
+        currentTrace()?.traceId,
       ),
     cancel: async (actorId, participant, context, request) =>
       (await owner(request.scope, actorId)).cancelTurn(
@@ -977,6 +978,7 @@ export function composeTurnOwners(
         participant,
         actorId,
         request,
+        currentTrace()?.traceId,
       ),
   };
 }
@@ -2038,7 +2040,10 @@ function composeGuardedResearch(
         target.scope,
         decodeOpaqueId(target.actorId, "SubjectId"),
       );
-      await durableObject(env, env.ACTOR_AGENT_DO, route).toolCompleted(target);
+      await durableObject(env, env.ACTOR_AGENT_DO, route).toolCompleted(
+        target,
+        currentTrace()?.traceId,
+      );
     },
     adapter: { execute, executeWrite: execute },
     internalRead: composeResearchInternalRead(env, supplied.authentication),
@@ -2495,7 +2500,9 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           throw new Error("local clock advance unavailable");
         // Called on the stub itself: an RPC method taken off its stub is not callable.
         return unwrapWorldCommandRpc(
-          await callWorldOwner(() => stub.advanceLocalClock!(canonicalScope, context, target)),
+          await callWorldOwner(() =>
+            stub.advanceLocalClock!(canonicalScope, context, target, currentTrace()?.traceId),
+          ),
         );
       },
     });
@@ -2645,7 +2652,10 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           target.scope,
           decodeOpaqueId(target.actorId, "SubjectId"),
         );
-        await durableObject(env, env.ACTOR_AGENT_DO, route).toolCompleted(target);
+        await durableObject(env, env.ACTOR_AGENT_DO, route).toolCompleted(
+          target,
+          currentTrace()?.traceId,
+        );
       },
     });
   }

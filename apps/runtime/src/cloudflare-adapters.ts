@@ -1885,8 +1885,17 @@ export class SpaceDO extends OwnerAdapter {
     scope: RuntimeScope,
     context: TrustedExecutionContext,
     target: ClockAdvanceTarget,
+    traceId = currentTrace()?.traceId ?? freshTraceId(),
   ) {
-    const ids = ownerLogIds(scope, context);
+    return withTrace({ traceId }, () => this.advanceClock(scope, context, target));
+  }
+
+  private async advanceClock(
+    scope: RuntimeScope,
+    context: TrustedExecutionContext,
+    target: ClockAdvanceTarget,
+  ) {
+    const ids = { ...ownerLogIds(scope, context), traceId: currentTrace()?.traceId };
     return worldCommandRpc(this.logger, ids, async () => {
       if (this.environment.PROVIDER_ENVIRONMENT !== "local")
         throw new AuthorizationRefusedError("local clock advance is local only");
@@ -2932,14 +2941,23 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
   }
 
   /** Queue completion carries identity only; every resumption reloads canonical membership. */
-  async toolCompleted(target: {
-    readonly scope: BrowserScope;
-    readonly actorId: string;
-    readonly sessionId: string;
-    readonly messageId: string;
-    readonly principalId: string;
-    readonly personaId: string;
-  }): Promise<void> {
+  async toolCompleted(
+    target: {
+      readonly scope: BrowserScope;
+      readonly actorId: string;
+      readonly sessionId: string;
+      readonly messageId: string;
+      readonly principalId: string;
+      readonly personaId: string;
+    },
+    traceId = currentTrace()?.traceId ?? freshTraceId(),
+  ): Promise<void> {
+    return withTrace({ traceId }, () => this.resumeToolTurn(target));
+  }
+
+  private async resumeToolTurn(
+    target: Parameters<ActorAgentDO["toolCompleted"]>[0],
+  ): Promise<void> {
     const { scope } = target;
     const authentication = composeRuntime(this.environment).authentication;
     const authority = await authentication.world.resolveWorld(
@@ -3014,9 +3032,12 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     participant: ConversationParticipant,
     actorId: string,
     request: TurnRequest,
+    traceId = currentTrace()?.traceId ?? freshTraceId(),
   ): Promise<TurnOwnerAnswer<TurnStatus>> {
-    return this.answer(scope, context, participant, actorId, (store) =>
-      store.turnStatus(participant, request),
+    return withTrace({ traceId }, () =>
+      this.answer(scope, context, participant, actorId, (store) =>
+        store.turnStatus(participant, request),
+      ),
     );
   }
 
@@ -3026,9 +3047,12 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     participant: ConversationParticipant,
     actorId: string,
     request: TurnRequest,
+    traceId = currentTrace()?.traceId ?? freshTraceId(),
   ): Promise<TurnOwnerAnswer<TurnStatus>> {
-    return this.answer(scope, context, participant, actorId, (store) =>
-      store.cancelTurn(participant, request),
+    return withTrace({ traceId }, () =>
+      this.answer(scope, context, participant, actorId, (store) =>
+        store.cancelTurn(participant, request),
+      ),
     );
   }
 
