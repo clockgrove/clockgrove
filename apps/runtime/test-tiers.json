@@ -955,6 +955,12 @@
     "seconds": 6,
     "claim": "The native journal links to scoped rule decisions, receipts and bounded child firings without disclosing foreign IDs"
   },
+  "test/feature-model-calls.journey.postgres.test.ts": {
+    "tier": 1,
+    "seconds": 12,
+    "claim": "Every background model feature records its scripted calls for audited operator search by trace.",
+    "reason": "Exercises gateway attribution, PostgreSQL and the native HTTP inspector together."
+  },
   "test/model-calls.journey.postgres.test.ts": {
     "tier": 0,
     "seconds": 7.8,
