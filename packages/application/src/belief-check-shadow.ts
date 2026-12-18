@@ -149,7 +149,8 @@ export async function runBeliefCheckShadow(
     const budget =
       index >= policy.maxCalls
         ? "calls"
-        : outcome?.status === "failed" && outcome.code === SHADOW_BUDGET_REFUSED
+        : outcome?.status === "failed" &&
+            (outcome.code === SHADOW_BUDGET_REFUSED || outcome.code === "spend-cap-reached")
           ? "shared-budget"
           : null;
     const status: ShadowStatus =

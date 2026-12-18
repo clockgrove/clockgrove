@@ -1,0 +1,169 @@
+import type {
+  EventId,
+  ObjectId,
+  PrincipalId,
+  SpaceId,
+  WorldPersonaId,
+} from "@clockgrove/contracts";
+import { createWorldState } from "@clockgrove/domain";
+import { emptyVisitorSenses, type VisitorMap } from "@clockgrove/kernel";
+import { expect, it } from "vitest";
+import {
+  prepareVisitorReferee,
+  replayRecordedReferee,
+  settleVisitorReferee,
+} from "../src/index.js";
+
+const spaceId = "room" as SpaceId;
+const visitor = {
+  personaId: "ada" as WorldPersonaId,
+  principalId: "player" as PrincipalId,
+  spaceId,
+  senses: emptyVisitorSenses,
+};
+const policy: VisitorMap = {
+  entrySpaceId: spaceId,
+  spaces: [{ id: spaceId, name: "Room", description: "A room", exits: [] }],
+  entities: [
+    { id: "hammer", name: "Hammer", description: "Heavy", toolUses: ["strike"] },
+    {
+      id: "desk",
+      name: "Desk",
+      description: "Oak",
+      targetUses: ["strike"],
+      visitorUses: ["strike"],
+    },
+  ],
+};
+const state = createWorldState({
+  schemaVersion: 1,
+  tenantId: "tenant",
+  worldId: "world",
+  timelineId: "live",
+  partitionId: "partition",
+  revision: 7n,
+  simulationTime: 100n,
+  weather: { rainIntensity: 0 },
+  spatialFrames: [
+    {
+      frameId: "floor",
+      version: 1,
+      dimensions: 2,
+      unit: { name: "millimetre", fractionalDigits: 0 },
+      axes: {
+        axes: [
+          { name: "x", positiveDirection: "east" },
+          { name: "y", positiveDirection: "north" },
+        ],
+      },
+      origin: [0n, 0n],
+      gravity: { kind: "constant-vector", vector: [0n, -9800n] },
+    },
+  ],
+  entities: ["hammer", "desk"].map((objectId) => ({
+    objectId,
+    spaceId,
+    archetypeId: "fixture.object@1",
+    pose: { frameId: "floor", frameVersion: 1, coordinates: [0n, 0n] },
+    physics: { mass: 500, material: "oak", shape: "box", movable: true, breakable: false },
+  })),
+} as never);
+const context = { visitor, policy, current: { state, possessions: [] } };
+const pair = { toolId: "hammer" as ObjectId, targetId: "desk" as ObjectId };
+const call = { alias: "judge", callId: "request", action: "Scratch the desk with the hammer" };
+const record = {
+  alias: "judge",
+  callId: "request",
+  decision: "primary",
+  costMicrousd: 6,
+  attempts: [{ model: "judge-v1", inputTokens: 9, outputTokens: 3, costMicrousd: 6 }],
+  attribution: {
+    tenantId: "tenant",
+    worldId: "world",
+    personaId: "ada",
+    principalId: "player",
+    actorId: null,
+    audience: { kind: "space", id: "room" },
+  },
+};
+const reply = {
+  status: "completed",
+  record,
+  value: { proposal: { kind: "mark", grade: 1 } },
+} as const;
+const eventId = "decision" as EventId;
+
+it("separates a local AI decision from its private receipt and replays only the recorded mark", () => {
+  const prepared = prepareVisitorReferee(context, call, pair);
+  if (!prepared.ok) throw new Error(prepared.reason);
+  expect(prepared.request).toEqual({
+    ...call,
+    tenantId: "tenant",
+    worldId: "world",
+    principalId: "player",
+    personaId: "ada",
+    spaceId: "room",
+    tool: "Hammer: Heavy",
+    target: "Desk: Oak",
+  });
+  const decision = settleVisitorReferee(context, prepared, reply, eventId);
+  expect(decision.evidence).toEqual({ action: call.action, pair, receipt: record });
+  expect(decision.outcome).toEqual({
+    changed: true,
+    reason: "The tool left a mark on the target.",
+    mark: 1,
+    disclosure: { voiceMode: "interpreted", text: "AI referee decision" },
+  });
+  expect(decision.effect).toEqual({
+    revision: "8",
+    simulationTime: "100",
+    transition: { ...pair, spaceId: "room", condition: { mark: 1, damageEventId: "decision" } },
+  });
+  expect(
+    decision.state.entities.find(({ objectId }) => objectId === pair.targetId)?.useCondition,
+  ).toEqual({ mark: 1, damageEventId: "decision" });
+  expect(replayRecordedReferee(state, JSON.parse(JSON.stringify(decision.effect)))).toEqual(
+    decision.state,
+  );
+  expect(() => replayRecordedReferee(decision.state, decision.effect)).toThrow();
+});
+
+it("refuses inaccessible operands, mismatched receipts and stale or unsupported effects", () => {
+  expect(prepareVisitorReferee(context, call, { ...pair, targetId: pair.toolId })).toEqual({
+    ok: false,
+    code: "same-object",
+    reason: "Choose a different target.",
+  });
+  const prepared = prepareVisitorReferee(context, call, pair);
+  if (!prepared.ok) throw new Error(prepared.reason);
+  expect(() =>
+    settleVisitorReferee(
+      context,
+      prepared,
+      { ...reply, record: { ...record, callId: "other" } },
+      eventId,
+    ),
+  ).toThrow("receipt does not match");
+  const stale = settleVisitorReferee(
+    { ...context, visitor: { ...visitor, spaceId: null } },
+    prepared,
+    reply,
+    eventId,
+  );
+  expect(stale.state).toBe(state);
+  expect(stale.outcome.reason).toBe("The scene changed before the action could take effect.");
+  const denied = settleVisitorReferee(
+    context,
+    prepared,
+    { ...reply, value: { proposal: { kind: "mark", grade: 1, material: "gold" } } },
+    eventId,
+  );
+  expect(denied.outcome.reason).toBe("That action has no supported effect here.");
+  expect(denied.effect).toEqual({ transition: null, revision: "7", simulationTime: "100" });
+  expect(replayRecordedReferee(state, denied.effect)).toBe(state);
+  const earlier = createWorldState({
+    ...state,
+    simulationTime: 50n as typeof state.simulationTime,
+  });
+  expect(replayRecordedReferee(earlier, denied.effect)).toEqual(denied.state);
+});

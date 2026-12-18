@@ -6,16 +6,18 @@ import {
   JournalRangeReader,
   verifyPartitionReplay,
 } from "@clockgrove/application";
-import { decodeRecordedWhy } from "@clockgrove/contracts";
+import { decodeLivingScene, decodeOpaqueId, decodeRecordedWhy } from "@clockgrove/contracts";
 import {
   PostgreSqlArtifactStore,
   PostgreSqlJournalRangeSource,
   PostgreSqlSnapshotStore,
+  PostgreSqlWorldOwnerReader,
   PostgreSqlWorldProvisioningStore,
 } from "@clockgrove/persistence";
 import { previewSeedProjection } from "@clockgrove/simulator";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
+import { WorldClient } from "../../../packages/client/src/index.js";
 import { sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
 import {
   applyMigrations,
@@ -24,6 +26,7 @@ import {
 } from "../../../scripts/database/lib.mjs";
 import { rewriteFixture } from "../local/showcase.js";
 import { PostgreSqlCausalInspector } from "../src/inspector.js";
+import { PostgreSqlLivingSceneReader } from "../src/observation.js";
 import { RuntimeWorker } from "../src/worker.js";
 import { PostgreSqlCommandOwner } from "../src/world-commands.js";
 import { livingHallAuthentication } from "./living-hall-fixture.js";
@@ -77,17 +80,28 @@ it("settles only an authorized move and ties Why to the authenticated mover thro
     const { authorization, partition } = provisioned;
     const auth = livingHallAuthentication(provisioned);
     const truth = truthOf(fixture);
+    await truth(
+      `INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id)
+       SELECT tenant_id, 'principal-outsider' FROM clockgrove.tenant_principals
+       WHERE principal_id = 'principal-mover'`,
+    );
     await withClient(fixture.environment, async (client) => {
       const owner = new PostgreSqlCommandOwner(client);
       const worker = new RuntimeWorker(auth.authenticator, {
         getSpace: () => {
           throw new Error("unexpected space binding");
         },
+        observation: new PostgreSqlLivingSceneReader(new PostgreSqlWorldOwnerReader(client)),
         inspector: new PostgreSqlCausalInspector(client),
         worldCommands: {
           prepare: async (input, principalId) => {
             const stored = await owner.stored(input, principalId);
-            return { tenantMember: true, ready: true, ...(stored === undefined ? {} : { stored }) };
+            return {
+              tenantMember: true,
+              ready: true,
+              mode: await owner.mode(input.scope, authorization),
+              ...(stored === undefined ? {} : { stored }),
+            };
           },
           submit: (input, context) => owner.submit(input, context, () => 0n),
           deny: (input, principalId, denial) => owner.deny(input, principalId, denial),
@@ -124,6 +138,19 @@ it("settles only an authorized move and ties Why to the authenticated mover thro
           ),
         );
       };
+      const connect = (token: string) => {
+        const statuses: number[] = [];
+        const sdk = new WorldClient("http://local.test", {
+          fetch: async (input, init) => {
+            const response = await worker.fetch(new Request(input, init));
+            statuses.push(response.status);
+            return response;
+          },
+        });
+        return { sdk, access: { credential: async () => token, scope: auth.scope }, statuses };
+      };
+      const mover = connect("hall-inspect");
+      const observer = connect("outsider-session-token");
       const move = async (
         key: string,
         status: number,
@@ -131,12 +158,26 @@ it("settles only an authorized move and ties Why to the authenticated mover thro
         x = "12500",
         frameId = "frame-grove",
       ) => {
-        const pose = { frameId, frameVersion: 1, coordinates: [x, "11000"] };
-        return submit(key, status, "object.move_within_space", { objectId, pose });
+        const result = await mover.sdk.moveObjectWithinSpace(mover.access, {
+          commandId: decodeOpaqueId(key, "CommandId"),
+          issuedAt: world.birth.clock.wallEpoch,
+          routingEpoch: "0",
+          authorityEpoch: "0",
+          expectedRevision: world.birth.state.revision,
+          objectId: decodeOpaqueId(objectId, "ObjectId"),
+          pose: {
+            frameId: decodeOpaqueId(frameId, "SpatialFrameId"),
+            frameVersion: 1,
+            coordinates: [x, "11000"],
+          },
+        });
+        expect(mover.statuses.splice(0)).toEqual([status]);
+        return result;
       };
       auth.grant("runtime:world-command");
       expect(await move("ungranted", 403)).toMatchObject({
-        value: { status: "denied", reasonCode: "runtime-grant-missing" },
+        status: "denied",
+        reasonCode: "runtime-grant-missing",
       });
       for (const [key, objectId, x] of [
         ["walk-movable", "fixture.trash-can", 12500n],
@@ -190,15 +231,40 @@ it("settles only an authorized move and ties Why to the authenticated mover thro
         ],
       ] as const) {
         expect(await move(key, 409, objectId, x, frameId)).toMatchObject({
-          value: {
-            status: "refused",
-            refusal: { code: "precondition-failed", path, check: "physics.settlement@1" },
-          },
+          status: "refused",
+          refusal: { code: "precondition-failed", path, check: "physics.settlement@1" },
         });
       }
       expect(await move("settle", 200)).toMatchObject({
-        value: { status: "committed", eventCount: 1 },
+        status: "committed",
+        commandId: "settle",
+        eventCount: 1,
       });
+      const { tenantId, worldId, timelineId, spaceId } = auth.scope;
+      await truth(
+        `INSERT INTO clockgrove.world_modes
+          (tenant_id, world_id, timeline_id, space_id, mode, reason, principal_id, updated_at)
+         VALUES ('${tenantId}', '${worldId}', '${timelineId}', '${spaceId}',
+                 'read_only', 'maintenance', 'principal-mover', statement_timestamp())`,
+      );
+      expect(await move("maintenance", 409)).toEqual({
+        status: "failed",
+        refused: "world_mode_refused",
+        mode: "read_only",
+        reason: "maintenance",
+      });
+      for (const { sdk, access } of [mover, observer]) {
+        const answer = await sdk.interact(access, "/v1/runtime/scene", {});
+        expect(answer.status).toBe(200);
+        const scene = decodeLivingScene(answer.body);
+        expect(
+          scene.entities.find((entity) => entity.objectId === "fixture.trash-can")?.pose,
+        ).toEqual({
+          frameId: "frame-grove",
+          frameVersion: 1,
+          coordinates: ["12500", "11000"],
+        });
+      }
       const row = JSON.parse(
         await truth(
           "SELECT json_agg(json_build_object('id',event_id,'event',payload->'kernelEvent')) FROM clockgrove.events WHERE event_type = 'object.settled'",

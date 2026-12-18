@@ -89,6 +89,42 @@ if ("refused" in receipt) console.log(receipt.refused);
 
 Check for a refusal before showing a command as successful. For reads such as `readWorldStatus`, catch `ApiRefusal` to handle HTTP errors. If you stream a conversation with `ConversationTurns`, display provisional text while waiting for the final receipt.
 
+- **Commands** (`influence`, `say`, conversation calls) return typed receipts or `{ refused }` carrying server errors or `CLIENT_RESULT_CODES` values. These include `not_signed_in` (no access/token, nothing sent), `runtime_unavailable` (no answer) and `invalid_answer` (undecodable). Only transport failures and 5xx count as `failed` in `interaction_outcome`.
+- **`changeViewedSpace`** returns a `FollowDisposition` of `"changed"` on acceptance, `"denied"` for missing tokens or 401/403, otherwise `"failed"` (including transport failures and 401 `issuer-unavailable`). It never calls `unauthorized`.
+- **Reads** (`readDirectory`, `readWorldStatus`, `readWorldReadiness`, `readEntity`, `readWhy`, `readFlashback`, `readMarks`, `readViewTrace`) take an `AbortSignal` and throw `ApiRefusal` with HTTP status and `reason` (fallback `error`). Transport/decoding failures and 401 `issuer-unavailable` map to 503, missing tokens to 401, mismatched scopes, entities, zones or journal entries to 403.
+
+## Submit a settled pose
+
+After a movable object settles locally, use the same `world`, `credential` and `scope` as above. You need `runtime:world-move-object`. Replace the example object ID, frame, frame version and partition epochs (decimal strings) with current values from your world. Coordinates are signed decimal integer strings in frame units. At millimeter precision, `"200"` means 0.2 m.
+
+```js
+import { decodeLivingScene, decodeOpaqueId } from "@clockgrove/client";
+
+const answer = await world.interact({ credential, scope }, "/v1/runtime/scene", {});
+if (answer.status !== 200) throw new Error(answer.refused);
+const observed = decodeLivingScene(answer.body);
+const settlement = {
+  expectedRevision: BigInt(observed.revision),
+  commandId: decodeOpaqueId(crypto.randomUUID(), "CommandId"),
+  issuedAt: new Date().toISOString(),
+  routingEpoch: "1",
+  authorityEpoch: "1",
+  objectId: decodeOpaqueId("crate", "ObjectId"),
+  pose: {
+    frameId: decodeOpaqueId("yard-frame", "SpatialFrameId"),
+    frameVersion: 1,
+    coordinates: ["200", "0", "0"],
+  },
+};
+const move = await world.moveObjectWithinSpace({ credential, scope }, settlement);
+if (move.status === "committed") console.log(move.revision);
+else if (move.status === "denied") console.warn(move.reasonCode);
+else if (move.status === "refused") console.warn(move.refusal);
+else console.warn(move.refused, move.reason);
+```
+
+Use a fresh command ID and ISO timestamp for each new move. If the outcome is unknown, retry with the same `settlement` unchanged, including the observed revision. The scene remains authoritative for object poses.
+
 ## Published package
 
 The package includes TypeScript declarations and has no runtime dependencies. Use ES module imports or `require("@clockgrove/client")` in Node.js. For CommonJS projects using TypeScript, set `"module": "NodeNext"` in `tsconfig.json` so TypeScript follows Node's module resolution rules.

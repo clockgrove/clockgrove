@@ -45,7 +45,7 @@ import {
   routeCostCeilingMicrousd,
   z,
 } from "@clockgrove/model-gateway";
-import { MCP_READ_TURN_DEFAULTS } from "@clockgrove/persistence";
+import { MCP_READ_TURN_DEFAULTS, type TraceContext } from "@clockgrove/persistence";
 import { now } from "./clock.js";
 import { modelSafetyIdentifier } from "./model-safety-identifier.js";
 import { modelTrace } from "./traced-model-gateway.js";
@@ -386,6 +386,20 @@ export interface ActorModelDeps {
     participant: ConversationSessionParticipant,
     session: ConversationSession,
   ) => Promise<readonly StandingConfiguration[]>;
+  readonly bindCall?: (
+    participant: ConversationSessionParticipant,
+    session: ConversationSession,
+    runId: string,
+    callId: string,
+    trace: TraceContext,
+  ) => Promise<void>;
+  readonly recordCall?: (
+    participant: ConversationSessionParticipant,
+    session: ConversationSession,
+    runId: string,
+    record: ModelCallRecord,
+    trace: TraceContext,
+  ) => Promise<void>;
   /**
    * Records the breaker changes a step's model call caused on the run that made the call, before
    * the step's outcome is used.
@@ -560,16 +574,31 @@ export function actorPreparedResponder(deps: ActorModelDeps): PreparedResponder 
     return {
       reserveMicrousd,
       send: async (reserveFallback) => {
+        const trace = modelTrace();
+        if (turn !== undefined)
+          await deps.bindCall?.(participant, session, turn.runId, request.callId, trace);
         const response = await sendActorStep(
           deps,
           scene,
           request,
           withheld,
+          trace,
           reserveFallback,
-          (record) =>
-            turn === undefined
-              ? undefined
-              : deps.breakerTransitions?.(participant, session, turn.runId, record),
+          async (record) => {
+            if (turn === undefined) return;
+            try {
+              await deps.recordCall?.(participant, session, turn.runId, record, trace);
+            } catch (error) {
+              warnEvidenceFailure("model_call_evidence_not_recorded", record.callId, error);
+            }
+            if (record.attempts.some((attempt) => attempt.breakerTransitions !== undefined)) {
+              try {
+                await deps.breakerTransitions?.(participant, session, turn.runId, record);
+              } catch (error) {
+                warnEvidenceFailure("breaker_transitions_not_recorded", record.callId, error);
+              }
+            }
+          },
         );
         return {
           ...response,
@@ -620,18 +649,37 @@ function fitsRouteName(name: string): boolean {
   return new TextEncoder().encode(name).length <= MAX_ROUTE_NAME_BYTES;
 }
 
+// A failed evidence write must not discard a paid answer or force another call (issue 374).
+function warnEvidenceFailure(
+  event: "model_call_evidence_not_recorded" | "breaker_transitions_not_recorded",
+  callId: string,
+  error: unknown,
+): void {
+  console.warn(
+    JSON.stringify({
+      event,
+      callId,
+      // A database error's code (CG020, 23514) or the error's name: never its message's values.
+      reason:
+        (error as { code?: unknown } | null)?.code ??
+        (error instanceof Error ? error.name : "unknown"),
+    }),
+  );
+}
+
 async function sendActorStep(
   deps: ActorModelDeps,
   scene: ActorScene | undefined,
   request: Pick<ModelRequest, "alias" | "callId" | "attribution" | "system" | "messages">,
   withheld: number,
-  reserveFallback?: (microusd: number) => Promise<boolean>,
-  recordBreaker?: (record: ModelCallRecord) => Promise<void> | undefined,
+  trace: TraceContext,
+  reserveFallback: ((microusd: number) => Promise<boolean>) | undefined,
+  recordEvidence: (record: ModelCallRecord) => Promise<void>,
 ): Promise<ConversationResponse> {
   let fallbackRefused = false;
   const outcome = await deps.gateway.generateObject({
     ...request,
-    attribution: { ...request.attribution, ...modelTrace() },
+    attribution: { ...request.attribution, ...trace },
     schema: OUTPUT,
     ...(reserveFallback === undefined
       ? {}
@@ -641,24 +689,10 @@ async function sendActorStep(
             fallbackRefused = !admitted;
             return admitted;
           },
+          onAdmissionError: recordEvidence,
         }),
   });
-  // The call is paid for and its outcome decided, so a failed evidence write (a lost connection, a
-  // run closed or fenced meanwhile) never discards the answer or pays for a second call: it is
-  // reported, and the turn goes on (issue 374).
-  if (outcome.record.attempts.some((attempt) => attempt.breakerTransitions !== undefined))
-    await Promise.resolve(recordBreaker?.(outcome.record)).catch((error: unknown) => {
-      console.warn(
-        JSON.stringify({
-          event: "breaker_transitions_not_recorded",
-          callId: outcome.record.callId,
-          // A database error's code (CG020, 23514) or the error's name: never its message's values.
-          reason:
-            (error as { code?: unknown } | null)?.code ??
-            (error instanceof Error ? error.name : "unknown"),
-        }),
-      );
-    });
+  await recordEvidence(outcome.record);
   if (outcome.status === "failed") {
     if (fallbackRefused)
       return {
@@ -822,6 +856,7 @@ function buildActorGateway(
     aliases: configuration.aliases,
     adapters: { "vercel-ai-gateway": adapter, anthropic: adapter },
     budget: new InMemoryModelBudget(() => PILOT_BUDGET_MICROUSD),
+    // sendActorStep persists the returned record under the turn’s participant and trace.
     accounting: { record: () => undefined },
     safetyIdentifier: modelSafetyIdentifier(signingSecret),
     now,
