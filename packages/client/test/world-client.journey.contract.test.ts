@@ -6,6 +6,8 @@ import {
   type SpaceId,
 } from "@clockgrove/contracts";
 import { afterEach, expect, it, vi } from "vitest";
+import { connectionTicket } from "../src/credentials.js";
+import { PrivateGameClient } from "../src/private-games.js";
 import { ConversationTurns, memoryTurnStore } from "../src/turns.js";
 import { ApiRefusal, type WorldAccess, WorldClient } from "../src/world-client.js";
 
@@ -387,7 +389,17 @@ it("sends per-call trace parents and reports the response trace even for a primi
   const server = createServer((request, response) => {
     parents.push(request.headers.traceparent);
     response.setHeader("traceresponse", `00-${id}-1234567890abcdef-00`);
-    response.end('{"deleted":true}');
+    if (request.url === "/v1/private-games/game/score") response.end('{"score":1}');
+    else if (request.url === "/v1/connection-tickets")
+      response.end(
+        JSON.stringify({
+          ticket: "t.a",
+          expiresAt: 1700000030000,
+          expiresInMs: 30000,
+          authenticationExpiresInMs: 60000,
+        }),
+      );
+    else response.end('{"deleted":true}');
   });
   await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
   try {
@@ -412,6 +424,12 @@ it("sends per-call trace parents and reports the response trace even for a primi
       expect(parents.at(-1)).toMatch(/^00-(?!0{32})[0-9a-f]{32}-(?!0{16})[0-9a-f]{16}-00$/u);
     }
     expect(parents[1]).not.toBe(parents[2]);
+    const games = new PrivateGameClient(client.origin);
+    expect((await games.score("game", "token", { traceparent: parent })).traceId).toBe(id);
+    expect(
+      (await connectionTicket(client.origin, scope, observer, { traceparent: parent })).traceId,
+    ).toBe(id);
+    expect(parents.slice(3)).toEqual([parent, parent]);
   } finally {
     server.close();
   }

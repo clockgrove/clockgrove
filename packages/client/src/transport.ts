@@ -3,12 +3,9 @@ import {
   SCENE_PROTOCOL,
   SCENE_TICKET_PREFIX,
 } from "@clockgrove/contracts/client";
-import {
-  type CredentialProvider,
-  connectionTicket,
-  TICKET_RENEW_MARGIN_MS,
-} from "./credentials.js";
+import { type CredentialProvider, exchangeTicket, TICKET_RENEW_MARGIN_MS } from "./credentials.js";
 import type { ProjectionSocket } from "./scene-stream.js";
+import { type Traced, type TraceOptions, traceCall } from "./trace.js";
 /** Platform WebSocket transport adapter; protocol client and fakes remain renderer/environment neutral. */
 export function webSocketTransport(
   url: URL,
@@ -56,25 +53,28 @@ export type SceneSocketFactory = (
  * `authenticationExpiresInMs` and when the exchange was sent. An aborted `signal` stops the exchange
  * and opens no socket.
  */
-export async function sceneSocket(
+export function sceneSocket(
   scope: BrowserScope,
   credential: CredentialProvider,
   origin: string,
-  options: { readonly fetch?: typeof fetch; readonly signal?: AbortSignal } = {},
-): Promise<ProjectionSocket> {
-  const { ticket, sentAt, authenticationExpiresInMs } = await connectionTicket(
-    origin,
-    scope,
-    credential,
-    options,
-  );
-  options.signal?.throwIfAborted();
-  const url = new URL("/v1/projection", origin.replace(/^http/u, "ws"));
-  for (const key of ["tenantId", "worldId", "timelineId", "spaceId"] as const)
-    url.searchParams.set(key, scope[key]);
-  return webSocketTransport(
-    url,
-    [SCENE_PROTOCOL, `${SCENE_TICKET_PREFIX}${ticket}`],
-    sentAt + authenticationExpiresInMs - TICKET_RENEW_MARGIN_MS,
-  );
+  options: TraceOptions & { readonly fetch?: typeof fetch; readonly signal?: AbortSignal } = {},
+): Traced<ProjectionSocket> {
+  return traceCall(options, async (trace) => {
+    const { ticket, sentAt, authenticationExpiresInMs } = await exchangeTicket(
+      origin,
+      scope,
+      credential,
+      options,
+      trace,
+    );
+    options.signal?.throwIfAborted();
+    const url = new URL("/v1/projection", origin.replace(/^http/u, "ws"));
+    for (const key of ["tenantId", "worldId", "timelineId", "spaceId"] as const)
+      url.searchParams.set(key, scope[key]);
+    return webSocketTransport(
+      url,
+      [SCENE_PROTOCOL, `${SCENE_TICKET_PREFIX}${ticket}`],
+      sentAt + authenticationExpiresInMs - TICKET_RENEW_MARGIN_MS,
+    );
+  });
 }
