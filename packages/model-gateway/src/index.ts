@@ -22,4 +22,5 @@ export * from "./decision.js";
 export * from "./embedding.js";
 export * from "./gateway.js";
 export type * from "./port.js";
+export * from "./referee.js";
 export * from "./scripted.js";

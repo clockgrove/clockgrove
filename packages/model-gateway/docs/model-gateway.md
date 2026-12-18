@@ -170,6 +170,23 @@ send `gateway.user`, `openai.safetyIdentifier` and `anthropic.metadata.userId`; 
 routes only the last; embedding and transcription requests send it as `gateway.user`. A throwing
 resolver rejects the call. A provider block (`refused`) is never retried.
 
+## Visitor referee
+
+`proposeVisitorReferee(gateway, request, signal?)` asks for one unmodelled action
+through `generateObject`. The caller supplies an installed alias, a call ID and
+authenticated tenant, world, principal, persona and current space. The gateway
+attributes the call to that space with no actor. Only the action and the local
+tool and target descriptions enter the user message. The alias bounds input,
+output and duration. The referee declines fallback so one reservation covers
+at most one provider attempt.
+
+A completed `value.proposal` is exactly `{"kind":"none"}` or a mark such as
+`{"kind":"mark","grade":2}` (grades 1–3). The kernel checks the proposal
+against the actual pair and pack permissions. On no effect or failure the
+caller supplies a plain reason. Keep `record` on both success and failure,
+including the charged usage for invalid replies. An unknown cost stays
+`null`. A `budget_refused` record with attempts means fallback was denied.
+
 ## Decide
 
 `decide(request, signal?)` asks a bounded Choice, Score or Boolean question: the caller lists the options
