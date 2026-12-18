@@ -118,7 +118,7 @@ it("plays the installed local world through the packed client and shuts down cle
       expect(await move("up")).toMatchObject({
         turn: 2,
         outcome: "won",
-        look: { spaceId: "beacon.tower" },
+        look: { name: "Lantern room" },
       });
     });
   } finally {
