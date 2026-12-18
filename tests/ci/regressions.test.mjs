@@ -39,6 +39,7 @@ import {
   installedNativeTools,
   validateNativeRecoveryProof,
 } from "../../scripts/ci/native-recovery.mjs";
+import { isNewRelease, registryPackageUrl } from "../../scripts/ci/npm-release.mjs";
 import {
   CALIBRATION_REFERENCE_MS,
   fixtureEnvironment,
@@ -60,6 +61,17 @@ import {
   openAdvisories,
   verifySupplyChain,
 } from "../../scripts/supply-chain.mjs";
+
+it("npm releases only first or raised stable versions, even across a decimal boundary", () => {
+  expect(registryPackageUrl("@clockgrove/world-toolchain")).toBe(
+    "https://registry.npmjs.org/%40clockgrove%2Fworld-toolchain",
+  );
+  const published = { "0.9.1": {}, "0.8.0": {} };
+  expect(isNewRelease("0.1.0", {})).toBe(true);
+  expect(isNewRelease("0.10.0", published)).toBe(true);
+  expect(isNewRelease("0.9.1", published)).toBe(false);
+  expect(isNewRelease("0.9.0", published)).toBe(false);
+});
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const run = (command, args, cwd = root) =>

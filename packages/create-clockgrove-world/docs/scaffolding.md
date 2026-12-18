@@ -1,6 +1,6 @@
 # Scaffolding
 
-The 0.5.0 scaffolder pins the version of the [toolchain](../../world-toolchain/docs/distribution.md)
+The 0.5.1 scaffolder pins the version of the [toolchain](../../world-toolchain/docs/distribution.md)
 it bundles, 0.4.0. Both staged manifests declare `clockgroveProtocolVersion` 1 for the engine's
 scene protocol.
 

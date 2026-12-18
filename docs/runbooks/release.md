@@ -6,61 +6,70 @@ Receipts and immutable candidates are built for releases and nightly only.
 
 Cut one with **Actions → Quality → Run workflow** on `main`, which uploads `quality-evidence`. Cutting one deploys nothing; **Guarded release**, dispatched by hand, deploys the fixture world's pin ([Deploying a world](infrastructure.md#deploying-a-world)).
 
-## The `@clockgrove/client` package
+## npm packages
 
-`@clockgrove/client` bundles the client-facing protocol (`packages/contracts/src/client.ts`) without dependencies; see the [client README](../../packages/client/README.md#published-package). Engine workspaces stay private; the [world toolchain](#world-toolchain) stages a separate public artifact.
-
-The `Client release` workflow (`.github/workflows/client-release.yml`) publishes it with npm trusted publishing. No npm token is stored anywhere. Each version carries npm provenance naming the workflow run and commit.
-
-### What a release runs
-
-Start it manually (`workflow_dispatch`) on `main`.
-
-1. **build** packs the tarball once with `node packages/client/release/pack.mjs <dir>`, which writes `clockgrove-client-<version>.tgz` and its `.sha256`. Then:
-   - `node packages/client/release/verify.mjs <tarball>` checks the checksum and the contents. It requires built JavaScript and declarations, README, MIT licence, and a manifest with `repository`, `homepage`, `bugs` and `engines` and no dependencies or scripts. It refuses test files, sources, engine contracts, `workspace:` references and build paths. It installs the tarball outside the workspace, then type-checks and runs a small client against it.
-   - `node packages/client/release/check.mjs <tarball>` refuses a version already on npm, a tarball of any other package, and any other workspace package that is not `private`.
-
-   It uploads the tarball and checksum as the `client-tarball` artifact.
-2. **publish** runs in the `npm-release` environment, which only `main` may use and which waits for the owner's approval. It checks the downloaded tarball against its checksum and runs the release check again. Then it runs `npm publish <tarball> --provenance --access public` with `id-token: write` and no `NODE_AUTH_TOKEN`, so npm authenticates the run by its OIDC identity.
-
-The same commands run locally: `pnpm --filter @clockgrove/client run release:pack`, then `release:verify` and `release:check` on the tarball it prints. `packages/client/test/package.journey.contract.test.ts` runs them on every pull request. `npm publish` or `pnpm publish` inside `packages/client` is refused by its `prepublishOnly` hook.
+The **Client release** workflow (`.github/workflows/client-release.yml`) publishes
+`@clockgrove/client`, `@clockgrove/world-toolchain` and `create-clockgrove-world`.
+Only staged tarballs go to npm. The world packages keep their workspace manifests private.
 
 ### Cut a release
 
-1. Open a pull request that sets the `version` in `packages/client/package.json` and merge it. Use semver; before 1.0 a breaking change raises the minor version.
-2. In GitHub, run **Actions → Client release → Run workflow** on `main`.
-3. Approve the `npm-release` deployment once the build job has passed.
-4. Check that `https://www.npmjs.com/package/@clockgrove/client` shows the version with its provenance.
+1. Raise the affected package's stable semantic version in its `packages/<directory>/package.json`
+   in the same pull request as the change. Raise the generator too when updating its bundled
+   toolchain. Before 1.0 a breaking change raises the minor version.
+2. Review the **Quality** checks share's `npm publish --dry-run` output for each staged
+   name, version and file list. To reproduce locally, run
+   `node scripts/ci/npm-release.mjs dry-run "$(mktemp -d)"`.
+3. Merge to `main`. Each push starts **Client release**. The build compares package versions
+   against npm and skips versions already released or behind the registry. When nothing
+   advances, there is no deployment to approve. For recovery, use **Actions → Client release
+   → Run workflow** on `main` to repeat the comparison.
+4. Inspect the build's `release-tarballs` artifact and SHA-256 sidecars before approving
+   the `npm-release` deployment. The publish job checks archive identity, digests and registry
+   versions again, then runs `npm publish` with `--provenance --access public` using the job's
+   OIDC identity. Check each package page on npm for the version and provenance linking
+   to the workflow run and commit.
 
-Existing npm versions are refused.
+The toolchain goes out before the generator. When both advance together, the generator
+embeds the same toolchain bytes that CI publishes. A generator-only release downloads the
+exact toolchain version from npm so [generated lockfiles](../../packages/create-clockgrove-world/docs/scaffolding.md)
+retain the registry archive's integrity digest.
 
 ### One-time setup
 
-npm requires an existing package; the owner publishes version 0.1.0 manually once.
+Restrict the GitHub `npm-release` environment to `main` and require owner approval.
+Only the publish job has `id-token: write`. Keep npm tokens out of GitHub.
 
-1. Run the **Client release** workflow on `main`. When its build job has passed, download the `client-tarball` artifact and reject the `npm-release` deployment.
-2. Check the artifact: `sha256sum --check clockgrove-client-0.1.0.tgz.sha256`.
-3. Log in with the owner's web login, which has publish rights on the `@clockgrove` scope, and publish the verified tarball. This first version has no provenance.
+Configure trusted publishing separately for each package **before approving a release**.
+The npm CLI requires the package to exist first (`npm help trust`). If a name is new,
+the owner must first register it on npm using a lower bootstrap version, such as `0.0.0`,
+under a separate tag. That registration lacks workflow provenance. Reserve the actual
+release version for CI. The client has already been bootstrapped.
 
-   ```sh
-   npm login --auth-type=web
-   npm publish clockgrove-client-0.1.0.tgz --access public
-   ```
+With package write access, two-factor authentication and npm 11.15 or later, run the
+corresponding command for each package that still needs trust configured.
 
-4. Trust the release workflow to publish. This needs npm 11.15 or later (`npm help trust`):
+```sh
+npm login --auth-type=web
+npm trust github @clockgrove/client --repo clockgrove/clockgrove --file client-release.yml --env npm-release --allow-publish
+npm trust github @clockgrove/world-toolchain --repo clockgrove/clockgrove --file client-release.yml --env npm-release --allow-publish
+npm trust github create-clockgrove-world --repo clockgrove/clockgrove --file client-release.yml --env npm-release --allow-publish
+npm logout
+```
 
-   ```sh
-   npm trust github @clockgrove/client --repo clockgrove/clockgrove --file client-release.yml --env npm-release --allow-publish
-   ```
+Verify the repository, workflow and environment under **Settings → Trusted publishing**
+on each npm package. Under **Publishing access**, choose "Require two-factor authentication
+and disallow tokens".
 
-   On npmjs.com, the package's **Settings → Trusted publishing** then lists that repository, workflow and environment. Under **Publishing access**, choose "Require two-factor authentication and disallow tokens", so only the trusted workflow can publish.
-5. Remove the local credential:
+## The `@clockgrove/client` package
 
-   ```sh
-   npm logout
-   ```
-
-After that, every release follows [Cut a release](#cut-a-release).
+The [client](../../packages/client/README.md#published-package) bundles the client-facing
+protocol without dependencies. Run `pnpm --filter @clockgrove/client run release:pack`,
+then `release:verify` and `release:check` on the printed tarball. Verification checks
+the checksum, manifest, compiled files and notices and runs a typed consumer outside
+the workspace. The release check refuses other package names, other public workspaces
+and versions already on npm. `packages/client/test/package.journey.contract.test.ts`
+covers these commands. The `prepublishOnly` hook refuses publication from source.
 
 ## World toolchain
 
