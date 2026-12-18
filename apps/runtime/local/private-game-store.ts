@@ -78,6 +78,12 @@ export function openGameStore(directory: string, now: () => number) {
         (time) => insert.run(id, owner, state, lifetime, time + lifetime, MAX_GAMES).changes === 1,
       );
     },
+    inspectJournal(id: string) {
+      const prior = access(() => inspectGame.get(id)?.state);
+      if (typeof prior !== "string") return undefined;
+      const state: RecordState = JSON.parse(prior);
+      return state.journal;
+    },
     read(id: string, owner: string, inspect: boolean) {
       const prior = access(
         (time) => (load.get(time, id, owner) ?? (inspect ? inspectGame.get(id) : undefined))?.state,

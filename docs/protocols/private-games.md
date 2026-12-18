@@ -20,7 +20,7 @@ Alternatively, start with `Authorization: Bearer <token>` from a trusted persona
 You play as that visitor and receive no new token. For every subsequent request, use the
 bearer header with a current token for the same issuer and subject. The opaque `guestId`
 identifies that pair in play. Missing or invalid credentials return HTTP 401. Reading an unknown
-game or another player's game returns 403 `authorization_refused`. Writes to either return
+game or another player's game returns 403 `authorization_refused`. Play commands on either return
 404 `unknown-game`. The local world owner can inspect any game. Only its player can change it.
 
 A guest game expires after 14 days of inactivity and a game started with another trusted
@@ -30,9 +30,27 @@ access in that world, the server deletes expired games and their journals before
 the request. Inspection by another viewer does not extend the lifetime. Expired games
 receive the same responses as unknown games.
 
+## Copy a recorded game
+
+With the world owner's bearer token, send `POST /v1/private-games/{gameId}/copy` with
+only `{"position":1}` in the JSON body, replacing `1` with the desired journal position.
+The response has the same `answer`, `identity` and `token` as a guest start, with a fresh
+game ID and guest identity. Use the returned token and `answer.gameId` to play the copy.
+It counts as one game and expires after 14 days of guest inactivity. Copying records an
+inspection without extending the original's lifetime or changing its journal or snapshot.
+
+Position 1 selects `started`. Replay includes actions and controls through the selected
+position. A turn is indivisible. Selecting an action or any hearing or point it caused
+includes all consequences of that action. Refusals have no journal position, so the
+copy starts with an empty refusal history.
+
+A nonowner or an unavailable game yields 403 `authorization_refused`. An integer outside
+the journal yields 404 `unknown-event`. A malformed body yields 400 `invalid-body`.
+The usual authentication, body size and game capacity limits apply.
+
 ## Play
 
-Append the following paths to `/v1/private-games/{gameId}`. Responses are JSON. Only
+Append the following paths to `/v1/private-games/{gameId}`. Responses are JSON. Of these requests, only
 `POST /act` takes a body. A game answer contains `gameId`, `guestId`, `turn`, `score`,
 `outcome` (`playing` or `won`), `look` and `inventory`. It may include `sounds`, `changes`,
 `found` and `refusal`.
@@ -43,6 +61,8 @@ Append the following paths to `/v1/private-games/{gameId}`. Responses are JSON. 
 | GET /score | `{score}` |
 | GET /why-score | `{points}` with active awards, each giving its cause position and event kind |
 | GET /journal | `{journal, refusals}` with turn-zero start and superseded history |
+| GET /recap | `{journal}` in the player's view |
+| GET /hint | `{hint}` with a `move` action for the first visible exit, or `null` after a win or if no exit is visible |
 | GET /why | `{refusal}` with the last refusal's code and reason, or null |
 | GET /why?event=N | `{event, cause?}` with the selected journal entry and its cause where recorded |
 | GET /why?refusal=N | `{refusal}` for a past refusal, even after play continues |
@@ -60,7 +80,11 @@ action clears the last refusal. Undo cannot cross a reset.
 
 A player's look lists exits by name. The player sees public handles for perceived entities,
 and can follow a score's `cause` with `/why?event=N` to see the action that earned it.
-The owner's reads also show internal space IDs, exit destinations, damage event IDs where
+In a copy, the guest's reads, including `/why`, reflect only what the player perceived
+during replay and subsequent play. Even for the owner, `/recap` and `/hint` use only
+the player's view. A hint suggests an exit without consulting a solution.
+
+The owner's other reads also show internal space IDs, exit destinations, damage event IDs where
 present, point IDs and detailed score facts. Owner refusal explanations include `rule`.
 
 A game credential does not grant world inspection. The engine refuses player ledger reads
@@ -97,7 +121,7 @@ or the journal. The complete set of codes is as follows.
 ## Storage and limits
 
 Malformed bodies return 400 and bodies over 8 KiB return 413. The simulator allows 256
-active turns. Local storage allows 1,024 games per world. Starting another game at
+active turns. Local storage allows 1,024 games per world. Starting or copying a game at
 capacity returns 409 `world-full`. A competing update may return 409 `game-changed`.
 Read the game again before deciding what to do next.
 
