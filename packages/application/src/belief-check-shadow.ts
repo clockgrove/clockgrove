@@ -123,6 +123,7 @@ export async function runBeliefCheckShadow(
       try {
         outcome = await deciderOf(subject).pick({
           alias: policy.modelAlias,
+          promptVersion: "belief-check-shadow@1",
           callId: subject.requestId,
           state: JSON.stringify(subject.features),
           options,

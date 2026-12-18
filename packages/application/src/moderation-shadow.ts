@@ -112,6 +112,7 @@ export async function judgeModeration(input: {
     try {
       const outcome = await input.decider.pick({
         alias: policy.modelAlias,
+        promptVersion: policy.policyVersion,
         callId: `moderation:${subject.sessionId}:${subject.messageId}`,
         state: JSON.stringify({ message: text }),
         options: OPTIONS,
