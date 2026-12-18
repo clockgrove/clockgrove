@@ -21,6 +21,7 @@ import { trustedTestContext } from "./trusted-context.js";
 import { advanceCommand, withClient } from "./world-fixture.js";
 import {
   isNativeWorldOwnerChild,
+  NATIVE_ARTIFACT_KEYRING,
   type NativeWorldOwner,
   runNativeWorldOwnerProcess,
   withNativeWorldOwner,
@@ -354,7 +355,7 @@ journey("belief-check-shadow", async (owner) => {
         baseline: { choice: "supports", novel: false },
       },
     ],
-    (client) => composePrivateArtifactStore({}, client),
+    (client) => composePrivateArtifactStore({ ARTIFACT_KEYRING: NATIVE_ARTIFACT_KEYRING }, client),
     adapter,
   );
   return [{ ...decision("fixture.belief"), callId: requestId, commandId }];
