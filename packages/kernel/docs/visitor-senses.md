@@ -28,3 +28,21 @@ and after each act with `standingSoundChanges`. Any flame in a room listed in
 causing command ID. The result gives one fact per change and listener in policy then
 persona order. The command owner must journal these facts and deliver only each
 listener's own text. Walking into range alone does not change the sound.
+
+## Referee proposals
+
+For an unmodelled action, resolve the tool and target from the visitor's public
+operands before calling `decideVisitorReferee`. Supply the authoritative pair,
+current possessions, visitor anchor and senses, and the journal event ID separately
+from the untrusted proposal. A proposal of `{"kind":"nothing"}` or any unsupported
+value leaves the state unchanged with a reason. The only effect proposal is
+`{"kind":"mark","grade":1}` with grade 1, 2 or 3 (the
+[visitor use grades](../../../docs/protocols/visitor-anchors.md)). Extra fields
+invalidate it.
+
+A permitted strike with this tool on this target sets the maximum grade. The
+referee refuses grade 3 when the strike would break the target. It can still
+apply a weaker grade that strengthens the existing mark. It cannot
+replace a stronger mark or change any other property. Record the resulting
+condition and its event ID. Use `replayVisitorReferee` with the recorded physical
+transition for replay, without the visitor's private identity or another proposal.

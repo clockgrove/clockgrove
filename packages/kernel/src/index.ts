@@ -55,6 +55,7 @@ export * from "./systems/utility/index.js";
 export * from "./systems/wellbeing/index.js";
 export * from "./time.js";
 export * from "./transition.js";
+export * from "./visitor-referee.js";
 export * from "./visitor-senses.js";
 export * from "./visitor-use.js";
 export * from "./visitors.js";
