@@ -110,6 +110,8 @@ it("packed create bin scaffolds a real checked world and stores committed art in
     // Scaffold-time publishing through the packed CLI; the hook swaps only its API and remote.
     const remote = path.join(scratch, "remote.git");
     run("git", ["init", "--bare", "--initial-branch=main", remote]);
+    // Keep the incoming pack intact so Git needn't rewrite vendored archives as loose objects.
+    run("git", ["config", "--local", "receive.unpackLimit", "1"], remote);
     const clean = {
       cwd: world,
       timeout: 30_000,
