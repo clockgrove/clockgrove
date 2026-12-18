@@ -16,15 +16,15 @@ const path = require("node:path");
 const source = ${JSON.stringify(world)};
 const args = process.argv.slice(2);
 assert.equal(process.cwd(), fs.realpathSync(${JSON.stringify(failed)}));
-const asset = ".clockgrove/assetgrove-0.3.10.tgz";
+const manifest = require(path.join(source, "package.json"));
 if (args[0] === "pack") {
   assert.deepEqual(args.slice(2), ["--offline", "--ignore-scripts", "--silent", "--pack-destination", path.resolve(".clockgrove")]);
   assert.equal(require(path.join(args[1], "package.json")).name, "@clockgrove/assetgrove");
+  const asset = manifest.dependencies["@clockgrove/assetgrove"].slice("file:".length);
   fs.copyFileSync(path.join(source, asset), ".clockgrove/packed.tgz");
   console.log("packed.tgz");
 } else {
   assert.deepEqual(args, ["install", "--offline", "--ignore-scripts", "--no-audit", "--no-fund", "--package-lock", "--lockfile-version=3"]);
-  const manifest = require(path.join(source, "package.json"));
   manifest.dependencies.clockgrove = "file:.clockgrove/toolchain.tgz";
   assert.deepEqual(JSON.parse(fs.readFileSync("package.json")), manifest);
   for (const file of Object.values(manifest.dependencies)) {

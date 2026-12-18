@@ -234,25 +234,6 @@ it("packed create bin scaffolds a real checked world and stores committed art in
       integrity: `sha512-${createHash("sha512").update(archive).digest("base64")}`,
     });
     const refusal = await reuseBootstrap(world, failed);
-    await together(
-      exec("npm", ["ci", "--ignore-scripts", "--no-audit", "--no-fund"], {
-        cwd: world,
-        env: clean,
-        timeout: 30_000,
-      }),
-      expect(
-        cli(["--brief", brief, "--look", look, "--dir", failed, "--author", "Fixture author"], {
-          ...refusal,
-          ASSETGROVE_CONFIG: failedConfig,
-          PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH: path.join(scratch, "missing-chromium"),
-        }),
-      ).rejects.toThrow("Quest replay failed while loading the world; no screenshot was captured"),
-    );
-    expect(await readFile(failedConfig, "utf8")).toBe(failedSettings);
-    expect(() => run("git", ["rev-parse", "--verify", "HEAD"], failed)).toThrow();
-    expect(
-      await readFile(path.join(failed, ".assetgrove/art-direction/BIBLE.md"), "utf8"),
-    ).toContain("Fixture look override");
     // Exercise the generated npm script and out-of-tree invocation in the same replay.
     const parent = path.join(scratch, "parent.mjs");
     await writeFile(
@@ -281,12 +262,27 @@ if (process.argv[1] === ${JSON.stringify(path.join(world, ".clockgrove/check.mjs
       invalid,
       (await readFile(brief, "utf8")).replace("dimension: 2d", "dimension: invalid"),
     );
-    const replay = await together(
-      exec("npm", ["run", "check"], {
+    const cleanReplay = async () => {
+      await exec("npm", ["ci", "--ignore-scripts", "--no-audit", "--no-fund"], {
+        cwd: world,
+        env: clean,
+        timeout: 30_000,
+      });
+      return exec("npm", ["run", "check"], {
         cwd: world,
         env: { ...env, NODE_OPTIONS: `--import=${parent}` },
         timeout: 30_000,
-      }),
+      });
+    };
+    const replay = await together(
+      cleanReplay(),
+      expect(
+        cli(["--brief", brief, "--look", look, "--dir", failed, "--author", "Fixture author"], {
+          ...refusal,
+          ASSETGROVE_CONFIG: failedConfig,
+          PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH: path.join(scratch, "missing-chromium"),
+        }),
+      ).rejects.toThrow("Quest replay failed while loading the world; no screenshot was captured"),
       expect(cli(["--brief", brief, "--dir", world])).rejects.toThrow("--dir must be empty"),
       expect(
         cli(["--brief", brief, "--dir", noLfs], { PATH: gitOnly, GIT_EXEC_PATH: gitOnly }),
@@ -298,6 +294,11 @@ if (process.argv[1] === ${JSON.stringify(path.join(world, ".clockgrove/check.mjs
         cli(["--brief", invalid, "--dir", path.join(scratch, "invalid-world")]),
       ).rejects.toThrow('"path":"view.dimension"'),
     );
+    expect(await readFile(failedConfig, "utf8")).toBe(failedSettings);
+    expect(() => run("git", ["rev-parse", "--verify", "HEAD"], failed)).toThrow();
+    expect(
+      await readFile(path.join(failed, ".assetgrove/art-direction/BIBLE.md"), "utf8"),
+    ).toContain("Fixture look override");
     expect(replay.stdout).toContain(`Checker cwd: ${await realpath(scratch)}`);
     expect(replay.stdout).toContain("Quest replay passed: 17 steps");
     await expect(readdir(noLfs)).rejects.toMatchObject({ code: "ENOENT" });
