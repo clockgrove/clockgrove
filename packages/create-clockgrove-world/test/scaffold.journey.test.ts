@@ -68,9 +68,10 @@ it("packed create bin scaffolds a real checked world and stores committed art in
     // A person's global excludes must not drop scaffold files from the first commit.
     const globalIgnore = path.join(scratch, "global-ignore");
     await writeFile(globalIgnore, "*.tgz\n");
+    // Avoid recompressing the vendored tarballs during local commits and pushes.
     await writeFile(
       env.GIT_CONFIG_GLOBAL,
-      `[core]\n\thooksPath = ${sharedHooks}\n\texcludesFile = ${globalIgnore}\n`,
+      `[core]\n\tcompression = 0\n\thooksPath = ${sharedHooks}\n\texcludesFile = ${globalIgnore}\n`,
     );
     await mkdir(path.dirname(env.ASSETGROVE_CONFIG));
     await writeFile(
