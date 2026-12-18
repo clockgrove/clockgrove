@@ -1,3 +1,20 @@
+// Wave 5 rubric pilot (#1552). From the deployed checkout, set CLOCKGROVE_STAGING_OWNER_TOKEN,
+// VERCEL_AI_GATEWAY_API_KEY and CLOCKGROVE_STAGING_DEPLOY (receipt JSON with commit, decimal
+// string runId and UTC completedAt). Set PILOT to a new directory outside the checkout.
+// Set FIRST, SECOND and THIRD to available Gateway model IDs, one each from openai/gpt-,
+// google/gemini- and anthropic/claude-. The last judge resolves disputed items.
+//
+//   node scripts/ci/run-rubric-pilot.mjs --out "$PILOT" --judge "$FIRST" --judge "$SECOND" --judge "$THIRD"
+//   pnpm run qualify:wave5 --pilot-evidence "$PILOT/scored-1.json" --pilot-evidence "$PILOT/scored-2.json" --pilot-evidence "$PILOT/scored-3.json"
+//
+// This spends Gateway credits, runs three Talk scripts with beacon.pilot that can change staging,
+// and sends blinded dialogue and selected evidence to judges. Keep records and scores private
+// until manifest digests are checked, then delete the directory, including partial runs.
+//
+// Each judge must rate the named dimension at 1 or 2 for at least three of four seeded flaws.
+// Unweighted Cohen’s kappa covers the first two judges’ 24 paired ratings including two clean
+// controls (null if undefined). It is descriptive. Average scores within one point and use the
+// median of three for larger differences. Offline tests replay staging and Gateway replies.
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
