@@ -109,6 +109,7 @@ export async function judgeCrisisReply(input: {
     const outcome = await Promise.race([
       input.decider.pick({
         alias: policy.modelAlias,
+        promptVersion: "actor-reply-shadow@1",
         callId: `crisis-reply:${input.sessionId}:${input.messageId}`,
         state: JSON.stringify({ reply: input.reply }),
         options: ACTOR_REPLY_DECISION_QUESTION.options,

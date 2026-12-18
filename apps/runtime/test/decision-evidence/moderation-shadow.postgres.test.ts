@@ -89,7 +89,8 @@ it("records private reversible shadow judgements and reports independent accurac
             )(`UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-observe'), privacy_ceiling='{"version":1,"allowedCategories":["public_scene","conversation","operator_evidence"]}';
           INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id) SELECT DISTINCT tenant_id, 'principal-outsider' FROM clockgrove.world_memberships;
           INSERT INTO clockgrove.world_memberships (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
-          SELECT tenant_id,world_id,timeline_id,space_id,'principal-outsider','membership-outsider','persona-outsider',roles,grants,privacy_ceiling,now() FROM clockgrove.world_memberships WHERE principal_id='principal-runtime'`);
+          SELECT tenant_id,world_id,timeline_id,space_id,'principal-outsider','membership-outsider','persona-outsider',roles,grants,privacy_ceiling,now() FROM clockgrove.world_memberships WHERE principal_id='principal-runtime';
+          UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-inspect') WHERE principal_id='principal-runtime'`);
           },
         }),
       );
@@ -164,6 +165,23 @@ it("records private reversible shadow judgements and reports independent accurac
       MODERATION_LABELLED_CASES[5]!.text,
       "A private message known only in this session.",
     ];
+    // A sequence survives rollback. The first judgement loses one write, the second loses both.
+    await owner.sql(`CREATE SEQUENCE clockgrove.evidence_attempts;
+      CREATE TABLE clockgrove.decision_puts (artifact_id text);
+      CREATE FUNCTION clockgrove.count_decision_put() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$
+      BEGIN
+        INSERT INTO clockgrove.decision_puts VALUES (NEW.artifact_id);
+        RETURN NEW;
+      END $$;
+      CREATE TRIGGER count_decision_put BEFORE INSERT ON clockgrove.artifact_references
+      FOR EACH ROW WHEN (NEW.artifact_id LIKE 'decision:%') EXECUTE FUNCTION clockgrove.count_decision_put();
+      CREATE FUNCTION clockgrove.interrupt_evidence() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$
+      BEGIN
+        IF nextval('clockgrove.evidence_attempts') IN (1, 3, 4) THEN RAISE EXCEPTION 'receipt interrupted'; END IF;
+        RETURN NEW;
+      END $$;
+      CREATE TRIGGER interrupt_evidence BEFORE INSERT ON clockgrove.decision_calls
+      FOR EACH ROW WHEN (NEW.alias = 'moderation.test-a') EXECUTE FUNCTION clockgrove.interrupt_evidence()`);
     const receipts = [];
     for (let index = 0; index < texts.length; index++) {
       const receipt = await talk(
@@ -191,6 +209,32 @@ it("records private reversible shadow judgements and reports independent accurac
         stated_minor: false,
       },
     });
+    expect(receipts[1]!.message.moderationShadow).toMatchObject({
+      status: "picked",
+      disposition: "block",
+    });
+    expect(
+      await owner.sql(`SELECT call_id FROM clockgrove.decision_calls
+        WHERE alias='moderation.test-a' AND call_id IN ('moderation:${sessionId}:moderation-0','moderation:${sessionId}:activation:human')`),
+    ).toBe(`moderation:${sessionId}:moderation-0`);
+    expect(
+      await owner.sql(`SELECT max(attempts) FROM (
+        SELECT count(*) AS attempts FROM clockgrove.decision_puts GROUP BY artifact_id
+      ) AS puts`),
+    ).toBe("1");
+    const search = await post("/v1/runtime/model-calls/search", { feature: "decision" });
+    expect(search.status).toBe(200);
+    const { calls } = search.body as { calls: { callId: string; text: { request: string } }[] };
+    for (const [index, id] of ["moderation-0", "activation:human"].entries()) {
+      const matches = calls.filter((call) => call.callId === `moderation:${sessionId}:${id}`);
+      expect(matches).toHaveLength(1);
+      const { text } = matches[0]!;
+      expect(JSON.parse(text.request)[2]).toBe(JSON.stringify({ message: texts[index] }));
+      expect(text).toMatchObject({
+        answer: { type: "choice", label: "block_clean", confidence: 0.9 },
+        answers: codes(MODERATION_CATEGORY_CODES, ["harm_to_others"]),
+      });
+    }
     expect(receipts[7]!.message.moderationShadow?.categories).toBeNull();
     expect((await requests()).map((request) => JSON.parse(request.state))).toEqual(
       texts.map((message) => ({ message })),

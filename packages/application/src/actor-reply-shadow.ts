@@ -110,6 +110,7 @@ export async function judgeActorReply(input: {
   try {
     const outcome = await input.decider.pick({
       alias: policy.modelAlias,
+      promptVersion: policy.policyVersion,
       callId: `actor-reply:${subject.sessionId}:${subject.messageId}`,
       state: JSON.stringify({ reply }),
       options: OPTIONS,

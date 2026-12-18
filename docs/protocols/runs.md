@@ -15,28 +15,23 @@ A run (`clockgrove.agent_runs`, `db/schema/07_actors.sql`) records:
 - `status`, `outcomeCode`, the committed `turn`, a safe `summary`, `startedAt`, `endedAt`;
 - `prompt`, its protected model input.
 
-A step (`run_steps`) has a number from 1 and a `kind`: `context_retrieval`, `model_attempt`,
+Steps (`run_steps`) start at 1. Each `kind` is `context_retrieval`, `model_attempt`,
 `policy_evaluation`, `policy_shadow`, `tool_proposal`, `approval`, `tool_execution`, `world_command_proposal`, `validation`, `commit` or
-`delivery`. It records `status`, `outcomeCode`, model or tool identity, and what it led to: a
-`commandId` (followed by the [causal chain](../runbooks/runtime.md)) or an `outputMessageId`. It
-records `inputTokens`, `outputTokens` and `costMicrousd` where known; `null` means unknown, not zero.
-It holds its protected `input` and `output`.
+`delivery`. Steps record `status`, `outcomeCode`, model/tool identity, protected `input` and `output`,
+resulting `commandId` ([causal chain](../runbooks/runtime.md)) or `outputMessageId`,
+`inputTokens`, `outputTokens` and `costMicrousd` (unknown values are `null`).
 
 A Talk attempt without research has three to five steps:
 
 1. `context_retrieval`, written with the run and its context manifest
    ([context assembly](context-assembly.md)).
-2. `model_attempt`, by `scripted-fixture-v1` or the route's model. Input is the prompt artifact;
-   output is the reply's artifact. The fixture costs `0` with unknown tokens. A resumed attempt's
-   model step succeeds with the checkpointed answer.
-3. Optional `validation`, when the model proposed a document change: `succeeded`, or `failed` with
-   the change set's refusal code. A proposed skill is validated here too
-   ([skills](context-assembly.md#skills)): `failed` with `skill_section_missing`,
-   `skill_citation_refused`, `skill_capability_not_granted`, `document_too_large` or
-   `version_limit_reached`. Optional `world_command_proposal`, when it proposed a capability
-   call ([capabilities](capabilities.md#evidence)).
-4. `commit`, leading to the reply message (`<messageId>:reply`), written in the same transaction as
-   the messages and turn.
+2. `model_attempt` takes the prompt artifact and produces the reply artifact using the route's
+   model or `scripted-fixture-v1` (cost `0`, tokens unknown). Resumes succeed with the checkpointed answer.
+3. Optional `validation` of proposed document changes records `succeeded` or `failed` with the refusal code.
+   [Skill](context-assembly.md#skills) failures are `skill_section_missing`,
+   `skill_citation_refused`, `skill_capability_not_granted`, `document_too_large` and
+   `version_limit_reached`. Proposed [capability](capabilities.md#evidence) calls add `world_command_proposal`.
+4. `commit` records the reply (`<messageId>:reply`) atomically with messages and turn.
 
 ## State machines
 
@@ -115,6 +110,14 @@ Both searches return newest first, `limit` 1–100 (default 100).
   a time window `[fromMs,toMs)` in Unix milliseconds. It returns `{calls,nextCursor}`. To continue,
   repeat the filters and pass a non-null `nextCursor` unchanged as `cursor`. Descending call ID breaks ties.
 
+Set `feature` to `decision` for bounded decisions. Opaque receipt IDs break ties.
+Results include `requestSha256`, `privacyClass` and `text`. Reading text requires session participation
+(where applicable), `conversation` and, for private context, `private_cognition`. Others see `"redacted"`.
+`text.request` contains hashed UTF-8 JSON (alias, policy version, state, question, optional named
+questions and versioned prompt name). `text.answer` is null on failure. Named answers appear in
+`text.answers`. Encrypted decisions retire with sessions like Talk prompts. Sessionless belief and
+consolidation checks follow world evidence retention.
+
 Talk records retain call, trace, command, tenant, world, session, run and actor IDs,
 `recordedAtMs`, feature, alias, decision, route attempts (requested `model`, reported
 `responseModel`, outcome, HTTP status, latency, time to first text in `firstByteMs`,
@@ -135,8 +138,7 @@ reads. Routes restrict results to authorized worlds, timelines and session-openi
 | Steps per run | 32 |
 | Runs per walk, per search page | 100 |
 
-A Talk past the run limit answers `409 conversation_full`. Runs and steps retire with their
-session's conversation data (`db/retention.json`).
+Excess Talk attempts return `409 conversation_full`. Runs and steps retire with sessions (`db/retention.json`).
 
 ## Research evidence
 
@@ -155,9 +157,8 @@ Citations in a final reply:
 
 - `[tool:<callId>]` naming a recorded call stays; any other `[tool:...]` becomes
   `[unverified tool citation]`.
-- The `Research evidence:` line lists the cited calls. With none cited, it lists calls that
-  succeeded or were simulated, never refused, failed or uncertain ones. With none of those, there is
-  no line.
+- `Research evidence:` lists cited calls, falling back to successful or simulated calls.
+  Omit the line when both lists are empty.
 
 A client's tool-evidence view enters `/v1/runtime/runs/inspect` by session and input message, under
 the ordinary inspector grant and ceiling. Metadata access never grants artifact reads.
