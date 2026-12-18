@@ -857,7 +857,7 @@ function buildActorGateway(
     adapters: { "vercel-ai-gateway": adapter, anthropic: adapter },
     budget: new InMemoryModelBudget(() => PILOT_BUDGET_MICROUSD),
     // sendActorStep persists the returned record under the turn’s participant and trace.
-    accounting: { record: () => undefined },
+    accounting: "settle-with-turn",
     safetyIdentifier: modelSafetyIdentifier(signingSecret),
     now,
   });

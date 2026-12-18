@@ -29,6 +29,7 @@ import type {
 } from "./decision.js";
 import type {
   BreakerTransition,
+  ModelAccountingContext,
   ModelAccountingSink,
   ModelAttribution,
   ModelBudgetPort,
@@ -49,7 +50,8 @@ export interface ModelGatewayOptions {
   readonly aliases: readonly ModelAliasDefinition[];
   readonly adapters: Readonly<Partial<Record<ProviderKind, RouteAdapter>>>;
   readonly budget: ModelBudgetPort;
-  readonly accounting: ModelAccountingSink;
+  /** Talk persists the returned record under the turn participant. */
+  readonly accounting: ModelAccountingSink | "settle-with-turn";
   readonly now?: () => number;
   /** Decision aliases and the adapters that serve them; absent, `decide` refuses its alias. */
   readonly decisionAliases?: readonly DecisionAliasDefinition[];
@@ -90,6 +92,13 @@ interface RouteResult {
   readonly retryable: boolean;
 }
 
+function accountingContext({ traceId, commandId }: ModelAttribution): ModelAccountingContext {
+  return {
+    ...(traceId === undefined ? {} : { traceId }),
+    ...(commandId === undefined ? {} : { commandId }),
+  };
+}
+
 function recordedAttribution({
   traceId: _trace,
   commandId: _command,
@@ -99,6 +108,7 @@ function recordedAttribution({
 }
 
 export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
+  const accounting = options.accounting === "settle-with-turn" ? undefined : options.accounting;
   const now = options.now ?? Date.now;
   const aliases = new Map(options.aliases.map((alias) => [alias.alias, alias]));
   // A missing adapter is a composition error: refuse it here, before any call reserves budget.
@@ -141,6 +151,11 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
     const alias = decisionAliases.get(request.alias);
     if (alias === undefined) throw new Error(`unknown decision alias: ${request.alias}`);
     const { route } = alias;
+    const context = {
+      ...accountingContext(request.attribution),
+      routeId: route.id,
+      provider: route.provider,
+    };
     const safetyIdentifier = await safetyIdentifierOf(request.attribution);
     const started = now();
     const requestSha256 = await sha256(
@@ -178,9 +193,10 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
       code: ModelFailureCode,
       retryable: boolean,
       fields: Partial<DecisionCallRecord> = {},
+      httpStatus: number | null = null,
     ): Promise<DecisionOutcome> => {
       const record = recordOf(code, fields);
-      await options.accounting.recordDecision?.(record);
+      await accounting?.recordDecision?.(record, { ...context, httpStatus });
       return { status: "failed", code, retryable, record };
     };
     const encoder = new TextEncoder();
@@ -241,6 +257,7 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
     const controller = new AbortController();
     const abortFromOuter = () => controller.abort(outer?.reason);
     outer?.addEventListener("abort", abortFromOuter, { once: true });
+    let completed: DecisionOutcome;
     try {
       const reply = await withTimeout(
         adapter.decide({
@@ -280,7 +297,7 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
         moved(routeBreaker.failed(now(), ticket), now());
         await local?.settle(null);
         options.budget.settle(reservation, reservation.microusd);
-        return await fail(
+        return fail(
           "timeout",
           true,
           withMoves({ costMicrousd: null, inputTokens: null, outputTokens: null, ...reserved }),
@@ -293,7 +310,7 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
       // A named question left unanswered is a malformed answer: the call billed, the outcome fails.
       if (names.some((name) => reply.answers?.[name] === undefined)) {
         moved(routeBreaker.released(ticket), now());
-        return await fail(
+        return fail(
           "unavailable",
           false,
           withMoves({ costMicrousd: cost, ...tokens, ...reserved }),
@@ -311,8 +328,7 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
           ...reserved,
         }),
       );
-      await options.accounting.recordDecision?.(record);
-      return {
+      completed = {
         status: "completed",
         value: reply.answer,
         ...(names.length === 0
@@ -348,7 +364,7 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
       );
       const code = kind === "credential_missing" ? "unavailable" : kind;
       const retryable = error instanceof ProviderFailure ? error.retryable : kind === "cancelled";
-      return await fail(
+      return fail(
         code,
         retryable,
         withMoves({
@@ -361,10 +377,14 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
           outputTokens:
             billing.kind === "none" ? 0 : billing.kind === "usage" ? billing.outputTokens : null,
         }),
+        error instanceof ProviderFailure ? error.httpStatus : null,
       );
     } finally {
       outer?.removeEventListener("abort", abortFromOuter);
     }
+    // A sink failure must escape without settling the provider reservation a second time.
+    await accounting?.recordDecision?.(completed.record, context);
+    return completed;
   }
 
   async function call<T>(
@@ -406,7 +426,7 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
         costMicrousd: 0,
         outputSha256: null,
       };
-      await options.accounting.record(record);
+      await accounting?.record(record, accountingContext(request.attribution));
       return {
         status: "failed",
         code: "input_too_large",
@@ -430,7 +450,7 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
         costMicrousd: 0,
         outputSha256: null,
       };
-      await options.accounting.record(record);
+      await accounting?.record(record, accountingContext(request.attribution));
       return {
         status: "failed",
         code: reservation === undefined ? "budget_exceeded" : "spend-cap-reached",
@@ -518,7 +538,7 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
       costMicrousd,
       outputSha256: last.text === "" ? null : await sha256(last.text),
     };
-    await options.accounting.record(record);
+    await accounting?.record(record, accountingContext(request.attribution));
     if (admissionFailed !== undefined) {
       try {
         await request.onAdmissionError?.(record);
