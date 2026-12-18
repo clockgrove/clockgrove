@@ -220,6 +220,7 @@ export async function judgeCrisisReferral(input: {
     const outcome = await Promise.race([
       input.decider.pick({
         alias: policy.modelAlias,
+        promptVersion: policy.policyVersion,
         callId: `crisis-referral:${input.sessionId}:${input.messageId}`,
         state: JSON.stringify({ message: input.message }),
         options: OPTIONS,

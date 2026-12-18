@@ -126,6 +126,7 @@ export async function comparePolicyShadow(
     outcome =
       (await decider?.pick({
         alias: "policy.shadow",
+        promptVersion: "policy-shadow@1",
         callId: `${evaluationId}:shadow`,
         state,
         options,

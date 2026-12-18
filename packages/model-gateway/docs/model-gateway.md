@@ -211,7 +211,8 @@ with no streaming, structured output or fallback chain.
   configured price, else null. `decisionAlias` has no price unless `priceUsdPerMTok` is given; an explicit
   zero price is zero. Unknown cost settles the full ceiling.
 - **Request evidence.** `decisionRequestText` serializes the alias, policy version, state, primary
-  question and optional named questions as a JSON array. The gateway hashes its UTF-8 bytes.
+  question and optional named questions as a JSON array. Runtime calls append the producer's
+  versioned prompt name, independent of the alias policy. The gateway hashes the array's UTF-8 bytes.
   The runtime keeps this string and the typed answers in [encrypted decision evidence](../../../docs/protocols/runs.md).
 - **Scripted decider.** `ScriptedDecider` answers from a per-route script of `answer`, `http` or `refusal`
   steps. Script exhaustion returns `unavailable` with zero cost.

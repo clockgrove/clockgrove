@@ -109,6 +109,7 @@ export function decisionRequestText(
     request.state,
     request.question,
     ...(request.questions === undefined ? [] : [request.questions]),
+    ...(request.promptVersion === undefined ? [] : [request.promptVersion]),
   ]);
 }
 

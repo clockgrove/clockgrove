@@ -28,6 +28,7 @@ export function gatewayShadowDecider(
     async pick(request) {
       const decision: DecisionRequest = {
         alias: request.alias,
+        ...(request.promptVersion === undefined ? {} : { promptVersion: request.promptVersion }),
         callId: request.callId,
         attribution: { ...attribution, ...modelTrace() },
         state: request.state,
