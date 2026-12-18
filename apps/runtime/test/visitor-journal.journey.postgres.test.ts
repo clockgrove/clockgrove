@@ -198,6 +198,28 @@ it("records only authorized visitor transitions and resumes the replayed lightho
   });
 });
 
+it("journals sensory refusals for grouped and undiscovered visitor use targets", async () => {
+  await withDisposableDatabase(async (fixture: DatabaseFixture) => {
+    const { sql, submit, identity } = await visitorFixture(fixture, "sensory-targets");
+    await submit("join");
+    for (const [targetId, code, reason] of [
+      ["beacon.glass", "group", "You cannot tell the glasses apart in the light."],
+      ["beacon.desk", "unknown-target", "Try listening or feeling around here."],
+    ] as const) {
+      const input = { toolId: "beacon.hammer", targetId, use: "strike" };
+      expect((await submit(code, input, 0n, identity, "visitor.use")).value).toMatchObject({
+        status: "refused",
+        refusal: { code, reason },
+      });
+    }
+    expect(
+      await sql(
+        "SELECT command_id,reason_code FROM clockgrove.authority_decisions WHERE outcome='deny' ORDER BY command_id",
+      ),
+    ).toBe("group|group\nunknown-target|unknown-target");
+  });
+});
+
 it("journals pickup, carrying and drop under the installed policies and replays the physical cut", async () => {
   await withDisposableDatabase(async (fixture: DatabaseFixture) => {
     const { sql, submit, authorization, target, route, identity, policy } =

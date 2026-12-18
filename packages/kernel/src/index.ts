@@ -8,6 +8,7 @@ export * from "./cognition/fold.js";
 export * from "./cognition/maintenance.js";
 export {
   cognitionHash,
+  cognitionTime,
   foldWorldPerceptions,
   PERCEPTION_POLICY_TYPE,
   type PerceptionSourceEvent,

@@ -36,6 +36,7 @@ import {
   snapshotCompatibility,
   type TimelineClockPolicy,
   VISITOR_MOBILITY,
+  VISITOR_USE,
   verifyExperimentalForkBase,
   verifyPreviewControlCut,
   WORLD_KERNEL_EVENT_TYPES,
@@ -510,7 +511,7 @@ export class PostgreSqlTimelineForks {
           tenantId,
           worldId,
           timelineId,
-          [...WORLD_KERNEL_EVENT_TYPES, VISITOR_MOBILITY],
+          [...WORLD_KERNEL_EVENT_TYPES, VISITOR_MOBILITY, VISITOR_USE],
         ])
       ).rows[0] as { barrier: { cut: Cut; partitions: readonly PartitionRead[] } };
       const { cut, partitions: reads } = barrier;

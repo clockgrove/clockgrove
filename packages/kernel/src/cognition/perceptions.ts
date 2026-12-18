@@ -235,13 +235,20 @@ export function worldPerceptionInput(
   } as const;
 }
 
+export interface UseSource {
+  readonly eventId: string;
+  readonly commandId: string;
+  readonly targetId: string;
+  readonly spaceId: string;
+}
+
 /**
  * One event's perceptions, in observer order, and the episodes they form, in the same order,
  * resolved against `state`, the state after the event. Internal to the cognition folds.
  */
 export function perceiveWorldEvent(
   state: WorldState,
-  source: PerceptionSourceEvent,
+  source: PerceptionSourceEvent | UseSource,
   policy: WorldPerceptionPolicy,
   declared: ReadonlySet<string>,
 ): {
@@ -251,7 +258,24 @@ export function perceiveWorldEvent(
 } {
   const perceptions: RecordedPerception[] = [];
   const formed: RecordedPerception[] = [];
-  const input = worldPerceptionInput(state, source, policy);
+  const input =
+    "kernelEvent" in source
+      ? worldPerceptionInput(state, source, policy)
+      : {
+          shelterVisit: undefined,
+          recipientId: undefined,
+          event: {
+            version: PERCEPTION_EVENT_VERSION,
+            type: "visitor.use",
+            eventId: source.eventId,
+            modality: "sound",
+            sourceRevision: state.revision,
+            spaceId: source.spaceId,
+            actorId: null,
+            targetId: source.targetId,
+            regionIds: [],
+          },
+        };
   const { shelterVisit } = input;
   const result = {
     perceptions,
@@ -279,7 +303,12 @@ export function perceiveWorldEvent(
     .sort((left, right) => compareText(left.observerId, right.observerId));
   for (const reason of reasons) {
     const draft = perceptionDraft({
-      source,
+      source: {
+        eventId: source.eventId,
+        type: event.type,
+        simulationTime:
+          "kernelEvent" in source ? source.kernelEvent.simulationTime : state.simulationTime,
+      },
       reason,
       modality: reason.heardIn === undefined ? modality : "sound",
       resolverVersion,
@@ -342,8 +371,17 @@ export function perceptionIdOf(sourceEventId: string, observerId: string): strin
   return `perception:${sha256Hex(canonicalBytes([sourceEventId, observerId]))}`;
 }
 
+/** Numeric cognition fields stop at the safe integer boundary. Draft envelopes retain exact time. */
+export function cognitionTime(time: bigint): number {
+  return time > Number.MAX_SAFE_INTEGER ? Number.MAX_SAFE_INTEGER : Number(time);
+}
+
 function perceptionDraft(input: {
-  readonly source: PerceptionSourceEvent;
+  readonly source: {
+    readonly eventId: string;
+    readonly type: string;
+    readonly simulationTime: bigint;
+  };
   readonly reason: AudienceReason;
   readonly modality: string;
   readonly resolverVersion: string;
@@ -364,7 +402,7 @@ function perceptionDraft(input: {
     reason.detailLevel === "none"
       ? undefined
       : {
-          simulationTime: Number(source.kernelEvent.simulationTime),
+          simulationTime: cognitionTime(source.simulationTime),
           spaceId: perceived.spaceId,
           regionIds: perceived.regionIds,
           ...(reason.detailLevel === "full" && perceived.actorId !== null
@@ -385,7 +423,7 @@ function perceptionDraft(input: {
       modelVersion: "none",
     },
     sourceEventId: source.eventId,
-    sourceEventType: source.kernelEvent.type,
+    sourceEventType: source.type,
     sourceRevision: revision,
     reasonCode: reason.code,
     detailLevel: reason.detailLevel,
@@ -398,7 +436,7 @@ function perceptionDraft(input: {
     eventId: decodeOpaqueId(perceptionId, "EventId"),
     type: "PerceptionRecorded",
     actorId: observerId,
-    simulationTime: source.kernelEvent.simulationTime as bigint,
+    simulationTime: source.simulationTime,
     privacyClass: COGNITIVE_PRIVACY_CLASS,
     payloadHash: `sha256:${sha256Hex(canonicalBytes(payload))}`,
     payload: payload as unknown as Readonly<Record<string, unknown>>,

@@ -5,21 +5,32 @@ import { previewSeedProjection } from "../../src/index.js";
 import { type Json, sha256Hex } from "./lamp-hall.js";
 import { buildVisitorWorldSource } from "./visitor-world.js";
 
-export async function writeLighthouseGame(path: string, game: unknown, layout: "cyclic" | "trap" | "forward") {
+export async function writeLighthouseGame(
+  path: string,
+  game: unknown,
+  layout: "cyclic" | "trap" | "forward" | "forward-with-desk-strikes",
+) {
+  const forward = layout === "forward" || layout === "forward-with-desk-strikes";
   const source = await buildVisitorWorldSource();
   const { manifest, resources } = source;
   const policyPath = "policies/visitors.json";
   const policy = parseVisitorPolicy(decodeResource(resources[policyPath]!, policyPath));
   resources[policyPath] = encodeResource({
     ...policy,
+    // An anchored hammer can still strike the desk forever. Keep the one-shot glass strike.
+    entities: policy.entities.map((item) => {
+      if (layout !== "forward" || item.id !== "beacon.desk") return item;
+      const { visitorUses: _visitorUses, ...desk } = item;
+      return desk;
+    }),
     mobility: {
       ...policy.mobility,
       archetypes: policy.mobility!.archetypes.map((a) =>
-        layout !== "forward" && a.id === "beacon.hammer-kind" ? a : { ...a, mobility: "anchored" },
+        !forward && a.id === "beacon.hammer-kind" ? a : { ...a, mobility: "anchored" },
       ),
     },
     spaces: policy.spaces.map((s) => {
-      if (layout === "forward")
+      if (forward)
         return { ...s, exits: s.exits.filter(({ name }) => name === "north" || name === "up") };
       return layout === "trap" && s.id === "beacon.gallery" ? { ...s, exits: [] } : s;
     }),

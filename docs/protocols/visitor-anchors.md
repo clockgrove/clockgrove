@@ -171,11 +171,34 @@ the branch. A later live pickup, drop or move cannot change this history.
 
 ## Visitor use and physical condition
 
+Send `visitor.use` with `expected.partitionRevision` and a payload containing
+`schemaVersion: 1`, `toolId`, `targetId` and `use`. The authenticated visitor must
+have joined. The tool must be carried directly or loose in the same space as the
+visitor. The distinct target must be loose there. The tool's `toolUses`, the
+target's `targetUses` and its independent `visitorUses` must all include the verb.
+Mobility permissions grant no right to use an object. A refused action returns
+409 with a plain-language `value.refusal.reason`.
+
+A successful action advances the partition revision and emits one public
+`visitor.use` event. Its payload records the two object IDs, use, space, resulting
+condition, revision and simulation time. The envelope identifies the persona.
+Why for that event or command includes `visitorUse` with `eventId`, `use`,
+`toolId` and `targetId`. The transient sound cue originates at the target.
+Declared listeners hear according to the world's sound range and acoustics.
+Like a resolved confrontation, a full-detail use meets the episode threshold
+under `clockgrove-visitor-use-salience@1`.
+
 An entity's optional `useCondition` records its strongest mark (1 light, 2 moderate,
 3 deep) and any `opened`, `broken` or `consumed` flags set to true. It survives
 retyping independently of authored physics. Opening and consuming record outcomes
 without granting mobility rights. Broken or consumed objects cannot participate
 in further uses.
+
+When a use leaves a new or stronger mark or breaks the object, the condition
+records the public journal event as `damageEventId`. A weaker or equal mark,
+opening or consuming keeps the existing cause. Visitor look returns this ID
+beside the visible target's description. Pass it as `eventId` to
+`POST /v1/runtime/why` under the existing observation grant.
 
 Strike and pry use gameplay grades. Light implements below 250 g score 1,
 ordinary tools below 750 g score 2 and heavier tools score 3. Add tool hardness

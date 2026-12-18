@@ -7,6 +7,7 @@ import {
   type WorldPersonaId,
 } from "@clockgrove/contracts";
 import type { WorldState } from "@clockgrove/domain";
+import type { decideVisitorUse } from "@clockgrove/kernel";
 import {
   decideVisitorAction,
   replayVisitorTransition,
@@ -16,6 +17,7 @@ import {
   type WorldPerceptionPolicy,
 } from "@clockgrove/kernel";
 import { AuthorizationRefusedError } from "./authentication.js";
+import { VISITOR_USE } from "./event-registry.js";
 import type { StoredEvent } from "./journal-reader.js";
 import { computePayloadHash } from "./journal-verification.js";
 import { PartitionStateIntegrityError } from "./partition-state.js";
@@ -71,6 +73,7 @@ function speechRecipient(value: unknown) {
 
 export function isVisitorCommand(type: string) {
   return (
+    type === VISITOR_USE ||
     speechKind(type) !== undefined ||
     type === "visitor.mobility" ||
     type === "visitor.join" ||
@@ -83,6 +86,7 @@ export function visitorAction(
   request: WorldCommandRequest,
   installed?: InstalledVisitorPolicy,
 ): (anchor: SpaceId | null) => ReturnType<typeof decideVisitorAction> & {
+  readonly objectUse?: Parameters<typeof decideVisitorUse>[3];
   readonly action?: ReturnType<typeof decodeLocalAction>;
   readonly speech?: Speech;
 } {
@@ -142,6 +146,24 @@ export function visitorAction(
         anchor === null
           ? { ok: false, code: "not-joined", reason: "Join as a visitor first." }
           : { ok: true, spaceId: anchor, transition: null, speech };
+    }
+    if (
+      command.type === VISITOR_USE &&
+      Object.keys(payload).length === 4 &&
+      "toolId" in payload &&
+      "targetId" in payload &&
+      "use" in payload &&
+      typeof payload.use === "string"
+    ) {
+      const objectUse = {
+        toolId: decodeOpaqueId(payload.toolId, "ObjectId"),
+        targetId: decodeOpaqueId(payload.targetId, "ObjectId"),
+        use: payload.use,
+      };
+      return (anchor) =>
+        anchor === null
+          ? { ok: false as const, code: "not-joined" as const, reason: "Join as a visitor first." }
+          : { ok: true as const, spaceId: anchor, transition: null, objectUse };
     }
     if (
       command.type === "visitor.mobility" &&

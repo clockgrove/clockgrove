@@ -59,6 +59,7 @@ function cli(script, args, { env = {}, fetch } = {}) {
       env: {
         PATH: process.env.PATH,
         HOME: process.env.HOME,
+        TMPDIR: temporary,
         GITHUB_STEP_SUMMARY: summary,
         ...stubEnv,
         ...env,
