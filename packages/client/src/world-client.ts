@@ -308,7 +308,7 @@ export class WorldClient {
       // Callers retain only public status and reason, never transport or decoder diagnostics.
       throw error instanceof ApiRefusal
         ? new ApiRefusal(error.status, error.reason, error.traceId)
-        : new ApiRefusal(503);
+        : new ApiRefusal(503, undefined, trace.traceId);
     }
   }
 
@@ -328,7 +328,7 @@ export class WorldClient {
       decode,
       trace,
     );
-    if (!sameSceneScope(request, value)) throw new ApiRefusal(403);
+    if (!sameSceneScope(request, value)) throw new ApiRefusal(403, undefined, trace.traceId);
     return value;
   }
 
@@ -347,7 +347,7 @@ export class WorldClient {
         decodeResidentHistory,
         trace,
       );
-      if (value.actorId !== request.actorId) throw new ApiRefusal(403);
+      if (value.actorId !== request.actorId) throw new ApiRefusal(403, undefined, trace.traceId);
       return value;
     });
   }
@@ -384,7 +384,7 @@ export class WorldClient {
         trace,
       );
       if (value.actorId !== request.actorId || value.sessionId !== request.sessionId)
-        throw new ApiRefusal(403);
+        throw new ApiRefusal(403, undefined, trace.traceId);
       return value;
     });
   }
@@ -404,7 +404,7 @@ export class WorldClient {
         trace,
       );
       if (value.actorId !== request.actorId || value.sessionId !== request.sessionId)
-        throw new ApiRefusal(403);
+        throw new ApiRefusal(403, undefined, trace.traceId);
       return value;
     });
   }
@@ -548,7 +548,7 @@ export class WorldClient {
         );
       } catch {
         record(this.options.telemetry, "client_errors", "query");
-        throw new ApiRefusal(503);
+        throw new ApiRefusal(503, undefined, trace.traceId);
       }
       // A refusal (a world the principal may not observe, an expired session) is the arrival's
       // answer, not a client error: it is returned unmeasured, as the directory's refusal is.
@@ -557,7 +557,7 @@ export class WorldClient {
         return decodeWorldReadiness(await response.json());
       } catch {
         record(this.options.telemetry, "client_errors", "query");
-        throw new ApiRefusal(503);
+        throw new ApiRefusal(503, undefined, trace.traceId);
       }
     });
   }
@@ -577,7 +577,8 @@ export class WorldClient {
         decodeAuthoringWorkflowView,
         trace,
       );
-      if (value.snapshot.applicationRunId !== request.applicationRunId) throw new ApiRefusal(403);
+      if (value.snapshot.applicationRunId !== request.applicationRunId)
+        throw new ApiRefusal(403, undefined, trace.traceId);
       return value;
     });
   }
@@ -597,7 +598,8 @@ export class WorldClient {
         decodeAuthoringWorkflowView,
         trace,
       );
-      if (value.snapshot.applicationRunId !== request.applicationRunId) throw new ApiRefusal(403);
+      if (value.snapshot.applicationRunId !== request.applicationRunId)
+        throw new ApiRefusal(403, undefined, trace.traceId);
       return value;
     });
   }
@@ -617,7 +619,7 @@ export class WorldClient {
         decodeEntitySelection,
         trace,
       );
-      if (value.objectId !== request.objectId) throw new ApiRefusal(403);
+      if (value.objectId !== request.objectId) throw new ApiRefusal(403, undefined, trace.traceId);
       return value;
     });
   }
@@ -637,7 +639,7 @@ export class WorldClient {
         decodeRecordedWhy,
         trace,
       );
-      if (!answers(request, value)) throw new ApiRefusal(403);
+      if (!answers(request, value)) throw new ApiRefusal(403, undefined, trace.traceId);
       return value;
     });
   }
@@ -657,7 +659,7 @@ export class WorldClient {
         decodeFlashback,
         trace,
       );
-      if (!answersFlashback(request, value)) throw new ApiRefusal(403);
+      if (!answersFlashback(request, value)) throw new ApiRefusal(403, undefined, trace.traceId);
       return value;
     });
   }
@@ -685,7 +687,7 @@ export class WorldClient {
           : "regionId" in request
             ? "regionId" in target && target.regionId === request.regionId
             : "zoneId" in target && target.zoneId === request.zoneId;
-      if (!answered) throw new ApiRefusal(403);
+      if (!answered) throw new ApiRefusal(403, undefined, trace.traceId);
       return value;
     });
   }

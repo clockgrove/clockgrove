@@ -390,6 +390,9 @@ it("sends per-call trace parents and reports the response trace even for a primi
     parents.push(request.headers.traceparent);
     response.setHeader("traceresponse", `00-${id}-1234567890abcdef-00`);
     if (request.url === "/v1/private-games/game/score") response.end('{"score":1}');
+    else if (request.url === "/v1/runtime/flashback/marks")
+      response.end(JSON.stringify(marks({ regionId: "meadow" })));
+    else if (request.url === "/v1/runtime/world-readiness") response.end("{");
     else if (request.url === "/v1/connection-tickets")
       response.end(
         JSON.stringify({
@@ -430,6 +433,17 @@ it("sends per-call trace parents and reports the response trace even for a primi
       (await connectionTicket(client.origin, scope, observer, { traceparent: parent })).traceId,
     ).toBe(id);
     expect(parents.slice(3)).toEqual([parent, parent]);
+    await expect(
+      client.readMarks(observer, { version: 1, ...scope, regionId: "orchard" }, signal),
+    ).rejects.toMatchObject({ status: 403, traceId: id });
+    await expect(client.readDirectory(observer, signal)).rejects.toMatchObject({
+      status: 503,
+      traceId: id,
+    });
+    await expect(client.readWorldReadiness(observer, scope, signal)).rejects.toMatchObject({
+      status: 503,
+      traceId: id,
+    });
   } finally {
     server.close();
   }
