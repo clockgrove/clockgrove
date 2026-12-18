@@ -221,13 +221,14 @@ Contract drift: `scripts/contracts.generated.json` holds one digest per contract
 It serves the runtime's HTTP routes and the scene socket only. `worlds/playground` is a neutral pack: `pnpm dev:world --pack worlds/playground`.
 
 ```text
-pnpm dev:world [--pack <pack-directory>] [--seed <text>] [--port <port>] [--hours <hours>] [--scenario <name>] [--client-origin <origin>]... [--safety-rule <name>]...
+pnpm dev:world [--pack <pack-directory>] [--seed <text>] [--port <port>] [--hours <hours>] [--spend-cap <dollars>] [--scenario <name>] [--client-origin <origin>]... [--safety-rule <name>]...
 ```
 
 | Option | Effect |
 | --- | --- |
 | `--seed <text>` | Reseeds every random stream the pack declares ([random streams](../../packages/kernel/docs/random-streams.md)). The same pack and seed start the same world. Without it the pack's own seeds are used. |
 | `--port <port>` | Loopback port, default 8787. `0` picks a free one. |
+| `--spend-cap <dollars>` | Required with `VERCEL_AI_GATEWAY_API_KEY`. See [session spend](../../packages/world-toolchain/docs/distribution.md#session-spend). |
 | `--hours <hours>` | Run and credential lifetime, default 4, at most 596. |
 | `--scenario <name>` | Starts in `<pack>/local-scenarios/<name>.json`, reached through ordinary requests before the ready line. An unknown name exits 2 and lists the scenarios ([runtime runbook](runtime.md#local-world-scenarios)). |
 | `--client-origin <origin>` | An exact browser origin, such as `http://localhost:5173`, allowed to read answers through CORS (`CLIENT_ORIGINS`). Repeatable. Native clients need none. Anything but an exact origin exits 2. |

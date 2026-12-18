@@ -83,6 +83,7 @@ export type ModelFailureCode =
   | "request_rejected"
   | "invalid_output"
   | "budget_exceeded"
+  | "spend-cap-reached"
   | "input_too_large"
   | "cancelled";
 

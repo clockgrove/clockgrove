@@ -40,6 +40,7 @@ import type {
   ProviderKind,
   TranscriptionPort,
 } from "./port.js";
+import { hasLocalSpend, type LocalDispatch, sdkFetch } from "./spend.js";
 
 /** Credential references resolve from the process environment only when a call is made. */
 export const environmentCredentials: CredentialResolver = (reference) => {
@@ -57,14 +58,15 @@ export class AiSdkRouteAdapter implements RouteAdapter {
     private readonly fetch?: typeof globalThis.fetch,
   ) {}
 
-  async *stream(call: RouteCall): AsyncIterable<ProviderEvent> {
+  async *stream(call: RouteCall & LocalDispatch): AsyncIterable<ProviderEvent> {
     const { route } = call;
     const apiKey = route.credential === null ? undefined : this.credentials(route.credential);
     if (apiKey === undefined) throw new ProviderFailure("credential_missing", null, false);
+    const fetch = sdkFetch(call, this.fetch);
     const settings = {
       apiKey,
-      ...(route.baseURL === undefined ? {} : { baseURL: route.baseURL }),
-      ...(this.fetch === undefined ? {} : { fetch: this.fetch }),
+      ...(hasLocalSpend() || route.baseURL === undefined ? {} : { baseURL: route.baseURL }),
+      ...(fetch === undefined ? {} : { fetch }),
     };
     const model =
       route.provider === "anthropic"
@@ -120,7 +122,7 @@ export class AiSdkDecisionAdapter implements DecisionAdapter {
     private readonly fetch?: typeof globalThis.fetch,
   ) {}
 
-  async decide(call: DecisionCall): Promise<DecisionAdapterResult> {
+  async decide(call: DecisionCall & LocalDispatch): Promise<DecisionAdapterResult> {
     const { route, question } = call;
     const apiKey = route.credential === null ? undefined : this.credentials(route.credential);
     if (apiKey === undefined)
@@ -129,21 +131,21 @@ export class AiSdkDecisionAdapter implements DecisionAdapter {
     // `q` key, `criteria` and envelope included, before that body leaves the process.
     let oversized = false;
     const limit = call.maxInputBytes;
-    const send = this.fetch ?? globalThis.fetch;
+    const send = sdkFetch(call, this.fetch);
     const fetch: typeof globalThis.fetch | undefined =
       limit === undefined
-        ? this.fetch
+        ? send
         : async (url, init) => {
             const body = init?.body;
             if (typeof body !== "string" || new TextEncoder().encode(body).length > limit) {
               oversized = true;
               throw new ProviderFailure("input_too_large", null, false, NOTHING_BILLED);
             }
-            return send(url, init);
+            return (send ?? globalThis.fetch)(url, init);
           };
     const provider = createGateway({
       apiKey,
-      ...(route.baseURL === undefined ? {} : { baseURL: route.baseURL }),
+      ...(hasLocalSpend() || route.baseURL === undefined ? {} : { baseURL: route.baseURL }),
       ...(fetch === undefined ? {} : { fetch }),
     });
     const questions = Object.fromEntries(
@@ -304,7 +306,7 @@ export class AiSdkTranscriptionAdapter implements TranscriptionPort {
     request: Parameters<TranscriptionPort["transcribe"]>[0],
   ): Promise<AudioTranscription> {
     const apiKey = this.credentials("VERCEL_AI_GATEWAY_API_KEY");
-    if (!apiKey) throw new Error("transcription_unavailable");
+    if (hasLocalSpend() || !apiKey) throw new Error("transcription_unavailable");
     const provider = createGateway({ apiKey, ...(this.fetch ? { fetch: this.fetch } : {}) });
     const result = await transcribe({
       model: provider.transcription("elevenlabs/scribe-v2"),
@@ -348,7 +350,7 @@ export class AiSdkEmbeddingAdapter implements EmbeddingPort {
   async embed(request: Parameters<EmbeddingPort["embed"]>[0]): Promise<EmbeddingResult> {
     request.signal.throwIfAborted();
     const apiKey = this.credentials("VERCEL_AI_GATEWAY_API_KEY");
-    if (!apiKey) throw new Error("vector_unavailable");
+    if (hasLocalSpend() || !apiKey) throw new Error("vector_unavailable");
     try {
       const provider = createGateway({ apiKey, ...(this.fetch ? { fetch: this.fetch } : {}) });
       const result = await embed({
