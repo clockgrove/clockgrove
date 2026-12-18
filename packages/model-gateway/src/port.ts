@@ -27,6 +27,9 @@ export interface ModelGateway {
 }
 
 export type ModelAttribution = {
+  /** Runtime diagnostics only. Neither field is part of the accounting record. */
+  readonly traceId?: string;
+  readonly commandId?: string;
   readonly tenantId: string;
   readonly worldId: string;
   readonly sessionId?: string;

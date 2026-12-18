@@ -111,6 +111,8 @@ export interface DecisionAliasDefinition {
 
 /** What the gateway asks a decision adapter for. Provider types stay behind the adapter. */
 export interface DecisionCall {
+  /** Local diagnostics only, never sent to the provider. */
+  readonly attribution?: Pick<ModelAttribution, "traceId" | "commandId">;
   readonly route: ModelRoute;
   readonly state: string;
   readonly question: DecisionQuestion;

@@ -15,6 +15,9 @@ interface ModelGateway {
 ```
 
 Requests supply `alias`, `callId`, `attribution`, `system` and `messages`.
+The runtime adds `traceId` and, for a command, `commandId` to attribution at call time.
+These diagnostic fields are available to local decision adapters and stay out of provider
+payloads, request hashes and accounting records.
 `generateObject` also takes a Zod `schema`. See [`decide`](#decide).
 Attribution names tenant, world and actor, with optional session, run, principal and persona.
 Shared consolidation uses `actorId: null`, a family, space or world `audience`, and the world system principal.
