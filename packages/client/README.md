@@ -77,11 +77,11 @@ The pure reducer is `initialConvergence(scope)` and `reduceProjection(state, act
 
 ## Send a command
 
-`WorldClient(origin, { fetch?, telemetry? })` (`src/world-client.ts`) holds the runtime's HTTP reads and commands. Every request is a `POST` with a fresh bearer token; the provider is called once per request. A command takes a `WorldAccess`: the credential provider, the observed scope and optional hooks:
+`WorldClient(origin, { fetch?, telemetry? })` (`src/world-client.ts`) calls the credential provider once per HTTP `POST` for a fresh bearer token. Commands take `WorldAccess` (provider, observed scope and optional hooks).
 
-- `unauthorized`: called on a 401, except 401 `issuer-unavailable` (an issuer outage).
-- `worldModeRefused`: called when the world's mode (paused, read-only) refused the request.
-- `live`: whether the access is still current.
+- `unauthorized` handles 401 except `issuer-unavailable` (issuer outage).
+- `worldModeRefused` handles paused or read-only refusals.
+- `live` checks whether access remains current.
 
 ```ts
 import { WorldClient } from "@clockgrove/client";
@@ -93,12 +93,33 @@ const receipt = await world.say(access, actorId, "Good morning");
 if ("refused" in receipt) console.log(receipt.refused); // e.g. "world_mode_refused"
 ```
 
-- **Commands** (`influence`, `say`, the conversation calls) answer a typed receipt or `{ refused }`: the server's error code or one of `CLIENT_RESULT_CODES`, `not_signed_in` (nothing sent: no access, or no token), `runtime_unavailable` (no answer) or `invalid_answer` (undecodable answer). Only a transport failure or a 5xx counts as `failed` in the `interaction_outcome` measurement.
-- **Change the viewed space** (`changeViewedSpace`) answers a `FollowDisposition`: `"changed"` when accepted, `"denied"` on a 401, a 403 or no token, or `"failed"` on a transport failure, 401 `issuer-unavailable` or any other answer. It never calls `unauthorized`.
-- **Reads** (`readDirectory`, `readWorldStatus`, `readWorldReadiness`, `readEntity`, `readWhy`, `readFlashback`, `readMarks`, `readViewTrace`) take an `AbortSignal` and throw `ApiRefusal` with the HTTP status and the answer's `reason` (else its `error` code). A transport or decoding failure or a 401 `issuer-unavailable` is 503; no token is 401. An answer about another scope, entity, zone or journal entry than the one asked for is refused as 403.
+- **Commands** (`influence`, `say`, conversation calls) return typed receipts or `{ refused }` carrying server errors or `CLIENT_RESULT_CODES` values. These include `not_signed_in` (no access/token, nothing sent), `runtime_unavailable` (no answer) and `invalid_answer` (undecodable). Only transport failures and 5xx count as `failed` in `interaction_outcome`.
+- **`changeViewedSpace`** returns a `FollowDisposition` of `"changed"` on acceptance, `"denied"` for missing tokens or 401/403, otherwise `"failed"` (including transport failures and 401 `issuer-unavailable`). It never calls `unauthorized`.
+- **Reads** (`readDirectory`, `readWorldStatus`, `readWorldReadiness`, `readEntity`, `readWhy`, `readFlashback`, `readMarks`, `readViewTrace`) take an `AbortSignal` and throw `ApiRefusal` with HTTP status and `reason` (fallback `error`). Transport/decoding failures and 401 `issuer-unavailable` map to 503, missing tokens to 401, mismatched scopes, entities, zones or journal entries to 403.
 - **Talk** (`ConversationTurns`, `src/turns.ts`) streams a turn as NDJSON. Deltas go to `onProvisional` for display only. A stream that ends without a receipt or refusal is resent under the same message id, at most 3 times, after reading the turn's durable status. A tool or approval wait polls that status once a second for up to 180 s. The turn in flight is kept in a `PendingTurnStore` (in memory by default; a browser host can pass `sessionStorage`), so `resumeTurn` settles it after a reload.
 
 `tasks <applicationRunId>` reads existing authoring workflow state/deadline/evidence under `runtime:world-author`, without transitions. Quote opaque IDs containing whitespace/escapes with `JSON.stringify(runId)`; refusals allow subsequent commands. SDK exports: `decodeAuthoringWorkflowRequest`, `decodeAuthoringWorkflowView`, `decodeAuthoringWorkflowSnapshot`, `WorldClient.readAuthoringWorkflow`.
+
+## Submit a settled pose
+
+With `runtime:world-move-object`, submit a movable object’s settled pose against the observed scene revision.
+Use signed decimal integer strings in frame units (`"200"` means 0.2 m at millimeter precision),
+a fresh command ID, ISO timestamp and current partition epochs (decimal strings).
+Retry unchanged for unknown outcomes.
+
+```ts
+const move = await world.moveObjectWithinSpace({ credential, scope }, {
+  commandId, issuedAt, routingEpoch, authorityEpoch, objectId,
+  expectedRevision: BigInt(scene.revision),
+  pose: { frameId, frameVersion, coordinates },
+});
+if (move.status === "committed") console.log(move.revision);
+else if (move.status === "denied") console.warn(move.reasonCode);
+else if (move.status === "refused") console.warn(move.refusal);
+else console.warn(move.refused, move.reason);
+```
+
+Scene poses remain authoritative.
 
 ## Run a local world
 
@@ -141,15 +162,17 @@ const next = await games.act(answer.gameId, token, { kind: "move", exit: "north"
 if (next.refusal) console.log(await games.why(answer.gameId, token));
 ```
 
-Save the game id and secret guest token to resume. Alternatively, call `start(token)` with your trusted visitor credential. Pass the id and token to `current`, `score`, `whyScore`, `journal`, `undo`, `startOver` or `restart`. HTTP errors throw `ApiRefusal`. A refused action returns a `PrivateGameAnswer` with a refusal code and reason.
+Save the game ID and secret guest token to resume. Trusted visitors can use `start(token)`. Pass both ID and token to `current`, `score`, `whyScore`, `journal`, `undo`, `startOver` or `restart`.
+
+[Players see only their perceptions](../../docs/protocols/private-games.md). For `whyEvent(gameId, token, position)` and `whyRefusal(gameId, token, position)`, positions start at 1 in `journal` and `refusals` respectively. `PrivateGameAnswer` includes refusal codes and reasons. HTTP errors throw `ApiRefusal`.
 
 ## Conformance suite
 
-[`conformance/`](conformance/README.md) checks any client, in any language, against fixture-world scenarios through a small adapter: `node packages/client/conformance/cli.mjs -- <adapter command>`. This SDK passes all of it per PR.
+[Test any client](conformance/README.md) against fixture-world scenarios with `node packages/client/conformance/cli.mjs -- <adapter command>`. Each PR tests this SDK.
 
 ## Plain-text client
 
-`pnpm text-client --tenant <id> --world <id> --timeline <id> --space <id> [--origin <url>]` (`text/`, launched by `bin/clockgrove-text.mjs`) connects to a world. `--origin` defaults to `pnpm dev:world`'s `http://127.0.0.1:8787`; the ids and a credential come from its ready line. It prints each committed scene (the clock, the spaces and who is in each, what is happening, what each actor is doing) and reads `say`, `influence`, `go`, `home`, `journal`, [`residents <actorId> [beforeSequence]`](../../docs/protocols/resident-history.md), [`ecology`](../../docs/protocols/ecology-observation.md), `tasks`, `help` and `quit` from stdin. `home` prints the caller's world directory and the current scope's complete public world status as labeled JSON text; refusals print and leave the client ready for another command. `journal [afterEventId]` prints the complete permitted feed and one away-summary page, including its read-through and optional continuation cursor. It never marks the summary read; pass the returned continuation to read the next page. The cursor may be a JSON string: enter `journal ` followed by `JSON.stringify(returnedCursor)` to preserve whitespace, quotes and backslashes exactly (for example, `journal "rain  storm:event:0"`). The credential comes from `--credential` or `CLOCKGROVE_CREDENTIAL` and is never printed. It imports only this package's public entry, enforced by dependency-cruiser.
+`pnpm text-client --tenant <id> --world <id> --timeline <id> --space <id> [--origin <url>]` (`text/`, launched by `bin/clockgrove-text.mjs`) connects to a world. `--origin` defaults to `pnpm dev:world`'s `http://127.0.0.1:8787`; the ids and a credential come from its ready line. It prints each committed scene (clock, spaces, occupants, events and actor activities) and reads `say`, `influence`, `go`, `home`, `journal`, [`residents <actorId> [beforeSequence]`](../../docs/protocols/resident-history.md), [`ecology`](../../docs/protocols/ecology-observation.md), `tasks`, `help` and `quit` from stdin. `home` prints the caller's world directory and the current scope's complete public world status as labeled JSON text; refusals print and leave the client ready for another command. `journal [afterEventId]` prints the complete permitted feed and one away-summary page, including its read-through and optional continuation cursor. It never marks the summary read; pass the returned continuation to read the next page. The cursor may be a JSON string: enter `journal ` followed by `JSON.stringify(returnedCursor)` to preserve whitespace, quotes and backslashes exactly (for example, `journal "rain  storm:event:0"`). The credential comes from `--credential` or `CLOCKGROVE_CREDENTIAL` and is never printed. It imports only this package's public entry, enforced by dependency-cruiser.
 
 ## Published package
 

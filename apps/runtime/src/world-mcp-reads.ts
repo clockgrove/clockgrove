@@ -9,6 +9,7 @@ import {
 } from "@clockgrove/contracts";
 import { decodeCausalChainInput } from "./inspector.js";
 import { decodeJournalInput } from "./journal-inspector.js";
+import { decodeModelCallSearch } from "./model-calls.js";
 
 // Engineering decision for metadata reads: bound serialized arguments at 64 KiB in addition to
 // each application's strict decoder. This is not an MCP protocol limit.
@@ -21,6 +22,7 @@ export const WORLD_MCP_READ_TOOLS = [
   "command_receipt",
   "run_receipt",
   "run_search",
+  "model_call_search",
   "world_journal",
   "event_why",
   "decision_counterfactual",
@@ -65,6 +67,7 @@ const reads: Readonly<
   },
   run_receipt: { path: "/v1/runtime/runs/inspect", decode: decodeRunInspectRequest },
   run_search: { path: "/v1/runtime/runs/search", decode: decodeRunSearchRequest },
+  model_call_search: { path: "/v1/runtime/model-calls/search", decode: decodeModelCallSearch },
   world_journal: { path: "/v1/runtime/journal", decode: decodeJournalInput },
   decision_counterfactual: {
     path: "/v1/runtime/why/counterfactual",
@@ -100,6 +103,7 @@ export function worldDebuggerLink(name: WorldMcpReadTool, args: unknown): string
       return typeof a.commandId === "string"
         ? query({ debugger: "journal" })
         : query({ debugger: "runs", run: a.runId });
+    case "model_call_search":
     case "run_receipt":
       return typeof a.runId === "string"
         ? query({ debugger: "runs", run: a.runId })

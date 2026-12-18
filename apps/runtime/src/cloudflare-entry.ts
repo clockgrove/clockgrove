@@ -1294,6 +1294,10 @@ export function composeRunInspector(
       deny,
     },
     search: { inspect: (input, context) => inspector((runs) => runs.search(input, context)), deny },
+    modelCalls: {
+      inspect: (input, context) => inspector((runs) => runs.modelCalls(input, context)),
+      deny,
+    },
   };
 }
 

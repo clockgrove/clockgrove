@@ -27,6 +27,7 @@ import {
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
 
 import { sha256Hex } from "./r2-bucket.js";
+import type { TraceContext } from "./trace-context.js";
 
 type Row = Record<string, unknown>;
 
@@ -725,6 +726,48 @@ export class PostgreSqlRunRecorder {
         outcome.summary,
       ],
     );
+  }
+
+  async bindModelCall(
+    tenantId: string,
+    worldId: string,
+    sessionId: string,
+    runId: string,
+    actorId: string,
+    callId: string,
+    trace: TraceContext,
+  ): Promise<void> {
+    await this.client.query(
+      `INSERT INTO clockgrove.model_calls (
+         tenant_id, world_id, session_id, run_id, actor_id, call_id, trace_id, command_id
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+      [
+        tenantId,
+        worldId,
+        sessionId,
+        runId,
+        actorId,
+        callId,
+        trace.traceId,
+        trace.commandId ?? null,
+      ],
+    );
+  }
+
+  async settleModelCall(
+    tenantId: string,
+    sessionId: string,
+    runId: string,
+    callId: string,
+    evidence: Readonly<Record<string, unknown>>,
+  ): Promise<void> {
+    await this.client.query("SELECT clockgrove.settle_model_call($1,$2,$3,$4,$5::jsonb)", [
+      tenantId,
+      sessionId,
+      runId,
+      callId,
+      JSON.stringify(evidence),
+    ]);
   }
 
   /**

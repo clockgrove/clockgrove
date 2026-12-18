@@ -22,6 +22,7 @@ survives a request.
 | `world_directory` | Lists the member's observable world/timeline/space scopes; current membership and `runtime:world-observe`. |
 | `world_status`, `entity_inspect` | Authorized observation and entity inspection, scoped to tenant/world/timeline/space. |
 | `command_receipt` | Causal inspector; `runtime:world-inspect` and privacy ceiling. |
+| `model_call_search` | [Audited Talk model call search](runs.md#inspector-api). |
 | `run_receipt`, `run_search` | The [run inspector](runs.md#inspector-api), with participant-only payloads, audit and rate limits. |
 | `world_journal` | Journal inspection; `runtime:world-inspect` and the `operator_evidence` ceiling, with audit and rate limits. |
 | `event_why` | Recorded Why for an event, command or schedule; public decision evidence only. |
@@ -38,7 +39,7 @@ same origin. The base is `/worlds/{tenantId}/{worldId}/{timelineId}/{spaceId}`:
 | `world_status` | `?debugger` |
 | `world_journal`, `command_receipt`, `event_why` | `?debugger=journal`, plus `&event=<eventId>` for an event |
 | `entity_inspect` | `?debugger=actors&actor=<objectId>` |
-| `run_search`, `run_receipt` | `?debugger=runs`, plus `&run=<runId>` |
+| `run_search`, `run_receipt`, `model_call_search` | `?debugger=runs`, plus `&run=<runId>` |
 
 `world_directory` and refusals carry no `debugger`.
 

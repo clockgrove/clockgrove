@@ -113,50 +113,56 @@ it("plays the installed local world through the packed client and shuts down cle
       const { value } = await lines[Symbol.asyncIterator]().next();
       if (!value) throw new Error(`World exited before ready: ${logs}`);
       const ready = JSON.parse(value);
-      expect(ready.event).toBe("clockgrove.world.ready");
-      expect(ready.pack.id).toBe("clockgrove.fixture-hall");
-      expect(ready.scenario).toBe("showcase");
-      expect(ready.author).toBeUndefined();
-      expect(ready.guide).toBeUndefined();
-      expect(ready.investigator).toBeUndefined();
-      const result = execFileSync(process.execPath, ["--input-type=module", "-e", play], {
-        ...options,
-        env,
-        input: value,
-      });
-      expect(JSON.parse(result)).toMatchObject({
-        spaceId: "fixture.neighborhood",
-        receipt: {
-          type: "public_say",
-          speech: { speakerId: "fixture.keeper", text: "Chitters aloud (scripted fixture line)." },
-          attribution: { principalId: "principal-player" },
-        },
-      });
-
-      const games = `${ready.origin}/v1/private-games`;
-      const start = await fetch(games, { method: "POST" });
-      expect(start.status).toBe(200);
-      const { answer, token } = JSON.parse(await start.text());
-      expect(answer.turn).toBe(0);
-      const move = async (exit: string) => {
-        const response = await fetch(`${games}/${answer.gameId}/act`, {
-          method: "POST",
-          headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-          body: JSON.stringify({ kind: "move", exit }),
+      const game = (async () => {
+        const games = `${ready.origin}/v1/private-games`;
+        const start = await fetch(games, { method: "POST" });
+        expect(start.status).toBe(200);
+        const { answer, token } = JSON.parse(await start.text());
+        expect(answer.turn).toBe(0);
+        const move = async (exit: string) => {
+          const response = await fetch(`${games}/${answer.gameId}/act`, {
+            method: "POST",
+            headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+            body: JSON.stringify({ kind: "move", exit }),
+          });
+          expect(response.status).toBe(200);
+          return JSON.parse(await response.text());
+        };
+        expect(await move("north")).toMatchObject({
+          turn: 1,
+          outcome: "playing",
+          look: { name: "Store" },
         });
-        expect(response.status).toBe(200);
-        return JSON.parse(await response.text());
-      };
-      expect(await move("north")).toMatchObject({
-        turn: 1,
-        outcome: "playing",
-        look: { spaceId: "fixture.zz-household-store" },
+        expect(await move("up")).toMatchObject({
+          turn: 2,
+          outcome: "won",
+          look: { name: "Neighborhood" },
+        });
+      })();
+      const showcase = Promise.resolve().then(() => {
+        expect(ready.event).toBe("clockgrove.world.ready");
+        expect(ready.pack.id).toBe("clockgrove.fixture-hall");
+        expect(ready.scenario).toBe("showcase");
+        expect(ready.author).toBeUndefined();
+        expect(ready.guide).toBeUndefined();
+        expect(ready.investigator).toBeUndefined();
+        const result = execFileSync(process.execPath, ["--input-type=module", "-e", play], {
+          ...options,
+          env,
+          input: value,
+        });
+        expect(JSON.parse(result)).toMatchObject({
+          spaceId: "fixture.neighborhood",
+          receipt: {
+            type: "public_say",
+            speech: { speakerId: "fixture.keeper", text: "Chitters aloud (scripted fixture line)." },
+            attribution: { principalId: "principal-player" },
+          },
+        });
       });
-      expect(await move("up")).toMatchObject({
-        turn: 2,
-        outcome: "won",
-        look: { spaceId: "fixture.neighborhood" },
-      });
+      for (const visit of await Promise.allSettled([showcase, game])) {
+        if (visit.status === "rejected") throw visit.reason;
+      }
     } finally {
       world.kill("SIGTERM");
       await exited;
