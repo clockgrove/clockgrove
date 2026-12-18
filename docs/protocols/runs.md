@@ -15,28 +15,23 @@ A run (`clockgrove.agent_runs`, `db/schema/07_actors.sql`) records:
 - `status`, `outcomeCode`, the committed `turn`, a safe `summary`, `startedAt`, `endedAt`;
 - `prompt`, its protected model input.
 
-A step (`run_steps`) has a number from 1 and a `kind`: `context_retrieval`, `model_attempt`,
-`policy_evaluation`, `policy_shadow`, `tool_proposal`, `approval`, `tool_execution`, `world_command_proposal`, `validation`, `commit` or
-`delivery`. It records `status`, `outcomeCode`, model or tool identity, and what it led to: a
-`commandId` (followed by the [causal chain](../runbooks/runtime.md)) or an `outputMessageId`. It
-records `inputTokens`, `outputTokens` and `costMicrousd` where known; `null` means unknown, not zero.
-It holds its protected `input` and `output`.
+Steps (`run_steps`) start at 1. Each records `kind`, `status`, `outcomeCode`, model/tool
+identity, protected `input` and `output`, resulting `commandId` ([causal chain](../runbooks/runtime.md))
+or `outputMessageId`, and `inputTokens`, `outputTokens`, `costMicrousd` (null when unknown).
 
-A Talk attempt without research has three to five steps:
+Talk without research records three to five steps in order.
 
-1. `context_retrieval`, written with the run and its context manifest
-   ([context assembly](context-assembly.md)).
-2. `model_attempt`, by `scripted-fixture-v1` or the route's model. Input is the prompt artifact;
-   output is the reply's artifact. The fixture costs `0` with unknown tokens. A resumed attempt's
-   model step succeeds with the checkpointed answer.
-3. Optional `validation`, when the model proposed a document change: `succeeded`, or `failed` with
-   the change set's refusal code. A proposed skill is validated here too
-   ([skills](context-assembly.md#skills)): `failed` with `skill_section_missing`,
+1. `context_retrieval` accompanies the run and [context manifest](context-assembly.md).
+2. `model_attempt` links prompt and reply artifacts for the route's model or
+   `scripted-fixture-v1` (zero cost, unknown tokens). Resumption succeeds with the checkpointed answer.
+3. Document proposals trigger `validation` (`succeeded` or `failed` with refusal code).
+   [Skill](context-assembly.md#skills) failures include `skill_section_missing`,
    `skill_citation_refused`, `skill_capability_not_granted`, `document_too_large` or
-   `version_limit_reached`. Optional `world_command_proposal`, when it proposed a capability
-   call ([capabilities](capabilities.md#evidence)).
-4. `commit`, leading to the reply message (`<messageId>:reply`), written in the same transaction as
-   the messages and turn.
+   `version_limit_reached`. [Capability calls](capabilities.md#evidence) trigger `world_command_proposal`.
+4. `commit` links the reply (`<messageId>:reply`) atomically with messages and turn.
+
+Other step kinds include `policy_evaluation`, `policy_shadow`, `tool_proposal`, `approval`,
+`tool_execution` and `delivery`.
 
 ## State machines
 
@@ -45,13 +40,9 @@ run:  running → completed | failed | cancelled | abandoned | superseded
 step: running → succeeded | failed | cancelled | abandoned | superseded
 ```
 
-SQL guards apply to every writer:
-
-- A run starts `running`; a finished run or step never changes (`CG020`).
-- A run completes only when all its steps have ended.
-- Any other disposition closes open steps with the same disposition.
-- Steps are added only to a running run, in order.
-- Nothing is deleted.
+SQL permits ordered step insertion only while a run is `running`, its initial state.
+Completion requires all steps closed. Other terminal dispositions also close open steps
+with that disposition. Finished runs and steps are immutable (`CG020`). Nothing is deleted.
 
 | Disposition | When | `outcomeCode` |
 | --- | --- | --- |
@@ -63,10 +54,9 @@ SQL guards apply to every writer:
 | `superseded` | Reserved; nothing produces it | none |
 | `running` | Its turn has not been claimed again since its owner was lost | none |
 
-A late commit of a closed run is refused (`CG020`) and rolls back with its messages. A claim after
-the turn committed opens no new run. A run whose owner lost local storage stays `running` until the
-participant's next call or a retry of the message
-([turn fibers](conversation-fibers.md#known-gaps)).
+Late commits roll back with their messages (`CG020`). Committed turns cannot reopen.
+After local storage loss, runs stay `running` until the participant calls again or retries
+the message ([turn fibers](conversation-fibers.md#known-gaps)).
 
 ## Protected payloads
 
@@ -124,15 +114,13 @@ Absent commands resolve from the run or checkpointed reply’s retry, otherwise 
 Calls bind before dispatch and settle despite cancellation. Evidence and breaker failures log
 `model_call_evidence_not_recorded` and `breaker_transitions_not_recorded` independently.
 
-Background calls use the same search and evidence fields. The world system principal appends
-one immutable row per invocation to `clockgrove.feature_model_calls` for the life of the world.
-The feature names are `wake-triage`, `moderation-shadow`, `belief-check-shadow`, `policy-shadow`,
-`consolidation`, `graph-extraction` and `qualification-demo`. Repeated job calls retain their
-gateway call ID. Unavailable actor, session and run IDs are null. Autonomous calls have a trace
-and a null command. Only Talk resolves commands through proposals. For decisions, `decision`
-reports the outcome, the single route includes the measured usage and latency, and
-`label`, `confidence` and `providerCalled` describe the result. Unavailable measurements and
-the absent decision output hash are null.
+The same search covers `wake-triage`, `moderation-shadow`, `belief-check-shadow`, `policy-shadow`,
+`consolidation`, `graph-extraction` and `qualification-demo`. The world system principal appends
+one immutable `clockgrove.feature_model_calls` row per invocation for the world's lifetime,
+preserving repeated gateway IDs. Missing actor/session/run IDs are null. Autonomous calls
+carry traces and null commands. Only Talk resolves proposals. Decisions add `label`,
+`confidence` and `providerCalled`, with outcome in `decision` and usage/latency on one route.
+Unavailable measurements and decision output hashes are null.
 
 Participants read/write their sessions’ runs. `operator_evidence` permits tenant-wide database
 reads. Routes restrict results to authorized worlds, timelines and spaces (the session-opening space for Talk).
