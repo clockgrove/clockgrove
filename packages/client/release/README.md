@@ -1,6 +1,6 @@
 # @clockgrove/client
 
-The client SDK for [Clockgrove](https://github.com/clockgrove/clockgrove) worlds. It opens the scene socket and converges its feed into a committed scene, recovers after a lost connection, sends commands and Talk turns, and calls the owner APIs (runs, effect approvals, MCP access grants, usage, world modes). The protocol's types and decoders are built in. It has no dependencies and runs in a browser and in Node 22 or later, on the platform `WebSocket` and `fetch`.
+The dependency-free [Clockgrove](https://github.com/clockgrove/clockgrove) SDK maintains a committed scene across reconnects, sends commands and Talk turns, and accesses owner APIs (runs, effect approvals, MCP grants, usage, world modes). It includes protocol types and decoders and uses native `WebSocket` and `fetch` in browsers and Node 22+.
 
 ## Install
 
@@ -55,7 +55,7 @@ The scene protocol, HTTP API and conformance suite are documented in the [reposi
 
 ## Trace a request
 
-Pass `{ traceparent }` as the final options argument to forward a W3C trace context, or omit it to generate one per HTTP call. Read `receipt.traceId` in the example above, or call `.withTrace()` before awaiting any HTTP call to get `{ value, traceId }`. The ID comes from the engine's `traceresponse` header and is `undefined` if the header is missing, invalid or inaccessible.
+HTTP calls forward W3C `{ traceparent }` in final options or generate one. Read `receipt.traceId` or await `call.withTrace()` for `{ value, traceId }`. Missing, inaccessible or invalid `traceresponse` yields `undefined` for the ID.
 
 ## Licence
 
