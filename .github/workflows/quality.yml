@@ -148,6 +148,10 @@ jobs:
         if: ${{ steps.queued.outputs.skip != 'true' && (matrix.share != 'checks' || github.event_name != 'workflow_dispatch') }}
         run: pnpm install --frozen-lockfile --ignore-scripts
 
+      - name: Stage npm packages and preview each npm publish --dry-run
+        if: ${{ matrix.share == 'checks' && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
+        run: node scripts/ci/npm-release.mjs dry-run "$RUNNER_TEMP/release"
+
       # Turbo's task cache (docs/runbooks/testing.md, "Reused results"). A pull request restores the
       # cache main's latest run of this share saved and only reads it (a merge-queue run too), so its tasks replay main's
       # results for whatever its change cannot affect and nothing it runs is ever stored. A main push
