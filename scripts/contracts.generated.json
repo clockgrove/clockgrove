@@ -14,11 +14,13 @@
 
     "caller.ts": "9c1ab4b5680beb89a70e5253db6a08c952daaab41dd6f1293ea3892dc78cb8ed",
 
+    "canonical-node.ts": "0651d3b70d2861eb97b2afb542802ab212d1f14cd040782e0526e51ead61e56b",
+
     "changesets.ts": "a51eca82c44a95b9e672be87416cf74e4f15e93bfb463c06903997472c20e5bc",
 
     "channels.ts": "8606814b06b231f896a88935b3070a0d5abf2bb4b713dacb2bfb06f630e1a9d6",
 
-    "client.ts": "20ef8d0c785ec47ceff717654f3ec8c6822f2a84f0b2d47ddfbd19c657acce87",
+    "client.ts": "48ae117f7fb29cd089007ae3d485fe60fbe4e7121e3f19e3c3071f18c6f5e507",
 
     "cognition.ts": "bffb3e9e03cc1c1a6c507957d23ce915039574e7fbb3ed6abb9b52e49eae0410",
 
@@ -52,7 +54,7 @@
 
     "ids.ts": "3588307bfd0fa240a6b07f2a806a08cc93a766696fb5178643fd459d5ccefddb",
 
-    "index.ts": "250694b877532cecea8b18ecb0217280bcbc6ce1a3ec3f4f5741e43549fc82ce",
+    "index.ts": "ff426e5d8a3d2321700b62051cfaaac0c1cb091f79557a082f4b37942e61e9d1",
 
     "ingestion.ts": "6ae10fedaa5cd6a2be8e77a01c6d6a47cf504cd015307894874e13111b255466",
 
@@ -120,7 +122,7 @@
   },
 
   "sceneSpecification": {
-    "document": "42f0c606b9d4ff01ef4af4cffc98637a0b441f6664afaf86ed9ec4cdfbe8ec28",
+    "document": "fc214c9a83541aa0d3904dbeaa2e36cfc217e245b4331bf7afd5c59fc2ad9fcc",
 
     "sources": {
       "packages/contracts/schema/scene-connection.mjs": "494e73be8becd79d7c72f9f70c3bd97574cb21283c85838c88d65c3ff0717fa3",
@@ -153,7 +155,7 @@
 
       "packages/client/src/scene-stream.ts": "098092c995203b229660685f5510de039003dbbb9451b935b2944553bc7c505d",
 
-      "packages/client/src/world-client.ts": "7690c11a50417079d1cd0d469965ce9db5fa4a51d65452b7c1baed731d9a15ef"
+      "packages/client/src/world-client.ts": "1750ba974178e67d0bc6d5144f4af22e2c8f999147cbbfe40f34c4e238431ca0"
     }
   },
 
