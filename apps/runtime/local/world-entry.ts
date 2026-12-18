@@ -5,6 +5,8 @@
 // `clockgrove_mcp_secrets` connection under a per-run key and reaches only the deterministic fixture
 // server (./mcp-fixture.ts). Hosted activation stays refused: the operator composes only under
 // PROVIDER_ENVIRONMENT=local.
+import { env as workerEnv } from "cloudflare:workers";
+import { installLocalSpend } from "@clockgrove/model-gateway";
 import { WebCryptoKeyring } from "@clockgrove/persistence";
 import worker, {
   composeRuntime,
@@ -19,7 +21,17 @@ import { mcpFixtureNetwork, mcpFixtureOAuthClient } from "./mcp-fixture.js";
 
 export * from "../src/cloudflare-entry.js";
 
+type SpendBinding = { fetch(request: Request): Promise<Response> };
+
+declare module "cloudflare:workers" {
+  export const env: { readonly LOCAL_SPEND?: SpendBinding };
+}
+
+// Each isolate, including one woken by an alarm without an HTTP request, shares the host account.
+if (workerEnv.LOCAL_SPEND) installLocalSpend(workerEnv.LOCAL_SPEND);
+
 type LocalEnvironment = RuntimeEnvironment & {
+  readonly LOCAL_SPEND?: SpendBinding;
   readonly PRIVATE_GAMES?: { fetch(request: Request): Promise<Response> };
   /** A direct connection under the `clockgrove_mcp_secrets` role; never the runtime's Hyperdrive. */
   readonly MCP_SECRET_DATABASE_URL: string;
@@ -86,6 +98,13 @@ export class McpOperatorDO extends ProductionMcpOperatorDO {
 export default {
   ...worker,
   async fetch(request: Request, env: LocalEnvironment): Promise<Response> {
+    const spend = env.LOCAL_SPEND;
+    if (spend && new URL(request.url).pathname === "/v1/runtime/spend")
+      return withCors(request, clientOrigins(env.CLIENT_ORIGINS), () =>
+        request.method === "GET"
+          ? spend.fetch(new Request("https://spend/status", { headers: request.headers }))
+          : Promise.resolve(new Response(null, { status: 405 })),
+      );
     const games = env.PRIVATE_GAMES;
     if (games && /^\/v1\/private-games(?:\/|$)/u.test(new URL(request.url).pathname))
       return withCors(request, clientOrigins(env.CLIENT_ORIGINS), () => games.fetch(request));

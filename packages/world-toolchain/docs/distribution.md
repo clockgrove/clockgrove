@@ -35,6 +35,11 @@ same Wrangler peer as conformance and PostgreSQL 18 with pgvector 0.8.6 or later
 for a named starting state and `--hours` for the lifetime (default four hours).
 Repeat `--client-origin` for browser origins or `--safety-rule` for additional safety rules.
 
+To use your own Vercel AI Gateway account, set `VERCEL_AI_GATEWAY_API_KEY` in the environment
+and run `clockgrove world dev --pack <directory> --spend-cap 1.50` for a $1.50 session limit.
+A key requires a cap. Without a key, play stays scripted. The owner can read the
+[session spend](../../../docs/runbooks/development.md#local-world) at `GET /v1/runtime/spend`.
+
 Wait for the `clockgrove.world.ready` JSON line on stdout. Give the player only their own
 credential. The [client SDK](../../client/README.md) uses `origin` and `scope` from that line.
 Send SIGTERM and wait for exit code 0 to finish cleanup. Diagnostics go to stderr.

@@ -1,0 +1,125 @@
+import { randomUUID } from "node:crypto";
+import { TransformStream } from "node:stream/web";
+
+const GATEWAY = "https://ai-gateway.vercel.sh";
+
+// Reject even a credential echoed across two stream chunks. Hold only a possible prefix, so
+// ordinary SSE events arrive immediately and the gateway's first-byte timeout still works.
+function guardResponse(key: string) {
+  const secret = Buffer.from(key);
+  let pending = Buffer.alloc(0);
+  return new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, controller) {
+      const bytes = Buffer.concat([pending, chunk]);
+      if (bytes.includes(secret)) throw new Error("gateway response rejected");
+      let length = Math.min(secret.length - 1, bytes.length);
+      while (length && !bytes.subarray(-length).equals(secret.subarray(0, length))) length--;
+      const end = bytes.length - length;
+      if (end) controller.enqueue(bytes.subarray(0, end));
+      pending = bytes.subarray(end);
+    },
+    flush(controller) {
+      if (pending.length) controller.enqueue(pending);
+    },
+  });
+}
+
+/** One account in the Node host, shared even across Worker isolates and actor restarts. */
+export function localSpend(
+  key: string,
+  capMicrousd: number,
+  owner: string,
+  gatewayOrigin = GATEWAY,
+) {
+  if (gatewayOrigin !== GATEWAY && !/^http:\/\/127\.0\.0\.1:\d+$/u.test(gatewayOrigin))
+    throw new Error("Only a loopback test gateway is supported");
+  let spentMicrousd = 0;
+  let refused = false;
+  const active = new Map<string, { ceiling: number; sent: boolean }>();
+  const code = "spend-cap-reached";
+
+  return async (request: Request): Promise<Response> => {
+    const url = new URL(request.url);
+    if (url.origin === "https://spend") {
+      if (url.pathname === "/status" && request.method === "GET") {
+        if (request.headers.get("authorization") !== `Bearer ${owner}`)
+          return new Response(null, { status: 403 });
+        return Response.json(
+          {
+            capMicrousd,
+            spentMicrousd,
+            code: refused || spentMicrousd >= capMicrousd ? code : null,
+          },
+          { headers: { "cache-control": "no-store" } },
+        );
+      }
+      if (request.method === "POST" && url.pathname === "/reserve") {
+        const { ceilingMicrousd: ceiling } = (await request.json()) as { ceilingMicrousd: number };
+        // No await between checking and charging. A lost settlement keeps its whole ceiling.
+        if (
+          !Number.isSafeInteger(ceiling) ||
+          ceiling <= 0 ||
+          ceiling > capMicrousd - spentMicrousd
+        ) {
+          refused = true;
+          return Response.json({ code }, { status: 402 });
+        }
+        refused = false;
+        spentMicrousd += ceiling;
+        const id = randomUUID();
+        active.set(id, { ceiling, sent: false });
+        return Response.json({ id });
+      }
+      if (request.method === "POST" && url.pathname === "/settle") {
+        const { id, costMicrousd } = (await request.json()) as {
+          id: string;
+          costMicrousd: number | null;
+        };
+        const reservation = active.get(id);
+        if (reservation) {
+          active.delete(id);
+          if (costMicrousd !== null && Number.isSafeInteger(costMicrousd) && costMicrousd >= 0)
+            spentMicrousd += costMicrousd - reservation.ceiling;
+        }
+        return new Response(null, { status: 204 });
+      }
+    }
+
+    const reservation = active.get(request.headers.get("x-clockgrove-reservation") ?? "");
+    if (request.method !== "POST" || url.origin !== GATEWAY || !reservation || reservation.sent)
+      return new Response(null, { status: 403 });
+    reservation.sent = true;
+    try {
+      const headers = new Headers();
+      for (const [name, value] of request.headers)
+        if (
+          name.startsWith("ai-") ||
+          name.startsWith("x-ai-") ||
+          name === "content-type" ||
+          name === "user-agent"
+        )
+          headers.set(name, value);
+      headers.set("authorization", `Bearer ${key}`);
+      const response = await fetch(gatewayOrigin + url.pathname, {
+        method: "POST",
+        redirect: "error",
+        headers,
+        body: await request.arrayBuffer(),
+        signal: request.signal,
+      });
+      if (!response.ok || !response.body) {
+        await response.body?.cancel();
+        return new Response(null, { status: response.status });
+      }
+      return new Response(response.body.pipeThrough(guardResponse(key)), {
+        headers: {
+          "content-type": response.headers.get("content-type")?.startsWith("text/event-stream")
+            ? "text/event-stream"
+            : "application/json",
+        },
+      });
+    } catch {
+      return new Response(null, { status: 502 });
+    }
+  };
+}
