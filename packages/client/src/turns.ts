@@ -1,4 +1,5 @@
 import { type TalkReceipt, TERMINAL_TURN_PHASES } from "@clockgrove/contracts/client";
+import { type CallTrace, type Traced, type TraceOptions, traceCall } from "./trace.js";
 import {
   CLIENT_RESULT_CODES,
   type Refused,
@@ -104,43 +105,54 @@ export class ConversationTurns {
     sessionId: string,
     text: string,
     hooks: TurnHooks = {},
-  ): Promise<TalkReceipt | TurnSettled | Refused> {
-    return this.runTurn({ sessionId, messageId: crypto.randomUUID(), text }, hooks, false);
+    options?: TraceOptions,
+  ): Traced<TalkReceipt | TurnSettled | Refused> {
+    return traceCall<TalkReceipt | TurnSettled | Refused>(options, (trace) => {
+      return this.runTurn({ sessionId, messageId: crypto.randomUUID(), text }, hooks, false, trace);
+    });
   }
   /** Settles the turn this client remembers for a session, if any (a reload mid-turn). */
-  async resumeTurn(
+  resumeTurn(
     sessionId: string,
     hooks: TurnHooks = {},
-  ): Promise<TurnSettled | Refused | undefined> {
-    const pending = this.readPendingTurn(sessionId);
-    // A turn this tab is still running (a send racing its conversation's load) is not recovered.
-    if (!pending || this.runningTurns.has(pending.messageId)) return undefined;
-    hooks.onTurn?.(pending.messageId);
-    const status = await this.world.turnStatus(this.access(), sessionId, pending.messageId);
-    if ("refused" in status) {
-      if (status.refused !== "turn_not_found") return status;
-      // Status can overtake the initial send before its durable turn is accepted.
-      const result = await this.runTurn(pending, hooks, true);
+    options?: TraceOptions,
+  ): Traced<TurnSettled | Refused | undefined> {
+    return traceCall<TurnSettled | Refused | undefined>(options, async (trace) => {
+      const pending = this.readPendingTurn(sessionId);
+      // A turn this tab is still running (a send racing its conversation's load) is not recovered.
+      if (!pending || this.runningTurns.has(pending.messageId)) return undefined;
+      hooks.onTurn?.(pending.messageId);
+      const status = await this.world.turnStatus(
+        this.access(),
+        sessionId,
+        pending.messageId,
+        trace,
+      );
+      if ("refused" in status) {
+        if (status.refused !== "turn_not_found") return status;
+        // Status can overtake the initial send before its durable turn is accepted.
+        const result = await this.runTurn(pending, hooks, true, trace);
+        return "refused" in result ? result : { reloaded: true };
+      }
+      if (status.phase === "completed") {
+        this.forgetPendingTurn(sessionId, pending.messageId);
+        return { reloaded: true };
+      }
+      if (status.phase === "cancelled") {
+        this.forgetPendingTurn(sessionId, pending.messageId);
+        return { refused: "turn_cancelled" };
+      }
+      if (TERMINAL_TURN_PHASES.includes(status.phase)) {
+        this.forgetPendingTurn(sessionId, pending.messageId);
+        return {
+          refused: `Reply ${status.phase}${status.outcomeCode ? `: ${status.outcomeCode}` : ""}`,
+        };
+      }
+      hooks.onRecovered?.();
+      hooks.onPhase?.(status.phase);
+      const result = await this.runTurn(pending, hooks, true, trace);
       return "refused" in result ? result : { reloaded: true };
-    }
-    if (status.phase === "completed") {
-      this.forgetPendingTurn(sessionId, pending.messageId);
-      return { reloaded: true };
-    }
-    if (status.phase === "cancelled") {
-      this.forgetPendingTurn(sessionId, pending.messageId);
-      return { refused: "turn_cancelled" };
-    }
-    if (TERMINAL_TURN_PHASES.includes(status.phase)) {
-      this.forgetPendingTurn(sessionId, pending.messageId);
-      return {
-        refused: `Reply ${status.phase}${status.outcomeCode ? `: ${status.outcomeCode}` : ""}`,
-      };
-    }
-    hooks.onRecovered?.();
-    hooks.onPhase?.(status.phase);
-    const result = await this.runTurn(pending, hooks, true);
-    return "refused" in result ? result : { reloaded: true };
+    });
   }
   /** Whether this client left a turn of the session in flight (a reload mid-turn). */
   hasPendingTurn(sessionId: string): boolean {
@@ -151,10 +163,11 @@ export class ConversationTurns {
     turn: PendingTurn,
     hooks: TurnHooks,
     recovered: boolean,
+    trace: CallTrace,
   ): Promise<TalkReceipt | TurnSettled | Refused> {
     this.runningTurns.add(turn.messageId);
     try {
-      return await this.settleTurn(turn, hooks, recovered);
+      return await this.settleTurn(turn, hooks, recovered, trace);
     } finally {
       this.runningTurns.delete(turn.messageId);
     }
@@ -163,6 +176,7 @@ export class ConversationTurns {
     turn: PendingTurn,
     hooks: TurnHooks,
     recovered: boolean,
+    trace: CallTrace,
   ): Promise<TalkReceipt | TurnSettled | Refused> {
     this.rememberPendingTurn(turn.sessionId, turn);
     hooks.onTurn?.(turn.messageId);
@@ -186,6 +200,7 @@ export class ConversationTurns {
           }
           hooks.onPhase?.(phase);
         },
+        trace,
       );
       hooks.onProvisional?.("");
       if (outcome.kind !== "interrupted") {
@@ -199,12 +214,17 @@ export class ConversationTurns {
       }
       resumed = true;
       // A tool turn's stream ends by design once the tool takes over; that is not a recovery.
-      if (usedTool) return this.waitForToolTurn(turn, hooks, startedCallId);
-      const status = await this.world.turnStatus(this.access(), turn.sessionId, turn.messageId);
+      if (usedTool) return this.waitForToolTurn(turn, hooks, startedCallId, trace);
+      const status = await this.world.turnStatus(
+        this.access(),
+        turn.sessionId,
+        turn.messageId,
+        trace,
+      );
       // A durable approval wait is where the stream hands off too; only another phase recovers.
       if (!("refused" in status) && status.phase === "approval_waiting") {
         hooks.onPhase?.(status.phase);
-        return this.waitForToolTurn(turn, hooks, undefined);
+        return this.waitForToolTurn(turn, hooks, undefined, trace);
       }
       hooks.onRecovered?.();
       if (!("refused" in status)) {
@@ -230,11 +250,17 @@ export class ConversationTurns {
     turn: PendingTurn,
     hooks: TurnHooks,
     startedCallId: string | undefined,
+    trace: CallTrace,
   ): Promise<TurnSettled | Refused> {
     const deadline = Date.now() + TOOL_PRESENTATION_WAIT_MS;
     const access = this.access();
     while (Date.now() < deadline && (access?.live?.() ?? true)) {
-      const status = await this.world.turnStatus(this.access(), turn.sessionId, turn.messageId);
+      const status = await this.world.turnStatus(
+        this.access(),
+        turn.sessionId,
+        turn.messageId,
+        trace,
+      );
       if (!("refused" in status)) {
         if (status.phase !== "tool_waiting" || status.toolCallId !== startedCallId)
           startedCallId = undefined;

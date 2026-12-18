@@ -1,3 +1,4 @@
+import { createServer } from "node:http";
 import {
   decodeBrowserScope,
   decodeWorldStatus,
@@ -377,4 +378,41 @@ it("reuses a hydrated nonempty world status through the public decoder", async (
   const status = await client.readWorldStatus(observer, scope, signal);
   expect(status.feed[0]?.simTimeMs).toBe(8726460000n);
   expect(decodeWorldStatus(status)).toEqual(status);
+});
+
+it("sends per-call trace parents and reports the response trace even for a primitive", async () => {
+  const parents: (string | string[] | undefined)[] = [];
+  const id = "112233445566778899aabbccddeeff00";
+  const parent = "00-abcdef1234567890abcdef1234567890-1122334455667788-01";
+  const server = createServer((request, response) => {
+    parents.push(request.headers.traceparent);
+    response.setHeader("traceresponse", `00-${id}-1234567890abcdef-00`);
+    response.end('{"deleted":true}');
+  });
+  await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
+  try {
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("missing port");
+    const client = new WorldClient(`http://127.0.0.1:${address.port}`);
+    const access = { credential: observer, scope };
+    const answer = await client.interact(
+      access,
+      "/v1/runtime/conversations/delete",
+      { sessionId: "s" },
+      false,
+      { traceparent: parent },
+    );
+    expect(answer.traceId).toBe(id);
+    expect(parents).toEqual([parent]);
+    for (const session of ["a", "b"]) {
+      expect(await client.deleteConversation(access, session).withTrace()).toEqual({
+        value: true,
+        traceId: id,
+      });
+      expect(parents.at(-1)).toMatch(/^00-(?!0{32})[0-9a-f]{32}-(?!0{16})[0-9a-f]{16}-00$/u);
+    }
+    expect(parents[1]).not.toBe(parents[2]);
+  } finally {
+    server.close();
+  }
 });

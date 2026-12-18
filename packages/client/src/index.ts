@@ -34,6 +34,7 @@ export {
   type SceneStreamStatus,
 } from "./scene-stream.js";
 export type { ClientTelemetry, ClientTelemetryCategories } from "./telemetry.js";
+export type { Traced, TraceOptions } from "./trace.js";
 export { type SceneSocketFactory, sceneSocket, webSocketTransport } from "./transport.js";
 export {
   ConversationTurns,
