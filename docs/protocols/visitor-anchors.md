@@ -205,3 +205,25 @@ ordinary tools below 750 g score 2 and heavier tools score 3. Add tool hardness
 and subtract target hardness (glass 0, steel 2, wood and other materials 1).
 Subtract one for the slower force of prying. Clamp the result to 1–3. A grade
 of 3 breaks a breakable target. Replay applies the recorded condition directly.
+
+## Referee settlement
+
+The application prepares an unmodelled action after the caller has authenticated
+the visitor and resolved the public tool and target handles. It applies the same
+text rules as visitor speech (1–512 UTF-16 code units, nonblank, well-formed,
+without NUL). Only a pair eligible for a local strike produces a gateway request.
+The caller assigns a unique call ID and supplies the alias. Only the action and
+the two pack descriptions are prompt data.
+
+Keep the prepared context on the server. After inference, settle against the
+current partition and visitor. A receipt for a different call, world or visitor
+is an integrity failure. A changed revision or anchor, a failed call or a
+disallowed proposal leaves the state unchanged. Only a stronger non-breaking
+mark within the strike limit advances the revision. Its damage cause is the
+decision event ID.
+
+Keep the action, canonical pair and gateway receipt private, including unknown
+costs as null. The player-facing outcome carries the interpreted AI disclosure,
+a plain explanation and, for a change, the mark grade. Replay takes the recorded
+effect alone, including its revision and simulation time. It never asks a model
+or recalculates force. This application API does not expose a visitor command.
