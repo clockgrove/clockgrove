@@ -5,8 +5,10 @@ import {
   type ClientViewTrace,
   type ClientViewTraceRequest,
   COMMAND_RECEIPT_STATUSES,
+  type CommandId,
   decodeActorMuteReadView,
   decodeAuthoringWorkflowView,
+  decodeCanonicalNode,
   decodeClientViewTrace,
   decodeConversationList,
   decodeConversationSession,
@@ -21,6 +23,7 @@ import {
   decodeInfluenceReceipt,
   decodeOfferChoice,
   decodeOfferList,
+  record as decodeRecord,
   decodeRecordedWhy,
   decodeResidentHistory,
   decodeSayReceipt,
@@ -37,6 +40,7 @@ import {
   type EntitySelection,
   type EntitySelectionRequest,
   type EventId,
+  encodeCanonicalNode,
   type Flashback,
   type FlashbackMarks,
   type FlashbackMarksRequest,
@@ -44,6 +48,8 @@ import {
   type FollowDisposition,
   type GiftReceipt,
   type InfluenceReceipt,
+  type LivingPose,
+  nonNegativeInteger,
   type ObjectId,
   type RecordedWhy,
   type RecordedWhyRequest,
@@ -52,6 +58,7 @@ import {
   type SettingsTargetRequest,
   type SpaceId,
   type StartAuthoringWorkflowRequest,
+  string,
   type TalkReceipt,
   type UsagePage,
   type VisitorMapView,
@@ -183,6 +190,86 @@ export interface RuntimeAnswer {
   readonly status: number;
   readonly body: unknown;
   readonly refused: string;
+}
+
+/** One settled pose in the observed space. Keep the entire input stable across retries. */
+export interface MoveObjectWithinSpaceInput {
+  readonly commandId: CommandId;
+  readonly issuedAt: string;
+  readonly routingEpoch: string;
+  readonly authorityEpoch: string;
+  readonly expectedRevision: bigint;
+  readonly objectId: ObjectId;
+  readonly pose: LivingPose;
+}
+
+/** A settlement receipt, an authority or kernel decision, or a failure without a decoded decision. */
+export type MoveObjectWithinSpaceResult =
+  | Readonly<{
+      status: "committed";
+      commandId: CommandId;
+      revision: string;
+      simulationTime: string;
+      complete: boolean;
+      eventCount: number;
+      stateHash: string;
+    }>
+  | Readonly<{ status: "denied"; reasonCode: string }>
+  | Readonly<{
+      status: "refused";
+      refusal: Readonly<{ code: string; path: string; check?: string; reason?: string }>;
+    }>
+  | Readonly<{ status: "failed"; refused: string; mode?: string; reason?: string }>;
+
+function settlementResult(
+  body: unknown,
+  status: number,
+  commandId: CommandId,
+): MoveObjectWithinSpaceResult | undefined {
+  if (status === 409 && refusalOf(status, body) === "world_mode_refused") {
+    const { mode, reason } = decodeRecord(body, "world mode refusal");
+    return {
+      status: "failed",
+      refused: "world_mode_refused",
+      ...(typeof mode === "string" ? { mode } : {}),
+      ...(typeof reason === "string" ? { reason } : {}),
+    };
+  }
+  const result = decodeRecord(decodeCanonicalNode(body), "result");
+  if (result.commandId !== commandId) return undefined;
+  const value = decodeRecord(result.value, "value");
+  if (
+    status === 200 &&
+    result.outcome === "committed" &&
+    value.status === "committed" &&
+    typeof value.complete === "boolean"
+  ) {
+    return {
+      status: "committed",
+      commandId,
+      revision: string(value.revision, "revision"),
+      simulationTime: string(value.simulationTime, "simulationTime"),
+      complete: value.complete,
+      eventCount: nonNegativeInteger(value.eventCount, "eventCount"),
+      stateHash: string(value.stateHash, "stateHash"),
+    };
+  }
+  if (result.outcome !== "rejected") return undefined;
+  if (status === 403 && value.status === "denied")
+    return { status: "denied", reasonCode: string(value.reasonCode, "reasonCode") };
+  if (status === 409 && value.status === "refused") {
+    const refusal = decodeRecord(value.refusal, "refusal");
+    return {
+      status: "refused",
+      refusal: {
+        code: string(refusal.code, "code"),
+        path: string(refusal.path, "path"),
+        ...(refusal.check === undefined ? {} : { check: string(refusal.check, "check") }),
+        ...(refusal.reason === undefined ? {} : { reason: string(refusal.reason, "reason") }),
+      },
+    };
+  }
+  return undefined;
 }
 
 type ObservationEndpoint =
@@ -653,11 +740,25 @@ export class WorldClient {
     nestedScope = false,
   ): Promise<RuntimeAnswer> {
     if (!access) return { status: 0, body: undefined, refused: CLIENT_RESULT_CODES.notSignedIn };
-    const { scope, credential } = access;
+    const { scope } = access;
+    return this.postInteraction(
+      access,
+      endpoint,
+      nestedScope ? { version: 1, scope, ...body } : { version: 1, ...scope, ...body },
+    );
+  }
+
+  private async postInteraction(
+    access: WorldAccess,
+    endpoint: `/v1/runtime/${string}`,
+    body: object,
+    signal?: AbortSignal,
+  ): Promise<RuntimeAnswer> {
     let token: string;
     try {
-      token = await credential();
+      token = signal ? await tokenFrom(access.credential, signal) : await access.credential();
     } catch {
+      signal?.throwIfAborted();
       return { status: 0, body: undefined, refused: CLIENT_RESULT_CODES.notSignedIn };
     }
     try {
@@ -665,19 +766,60 @@ export class WorldClient {
         method: "POST",
         cache: "no-store",
         headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-        body: JSON.stringify(
-          nestedScope ? { version: 1, scope, ...body } : { version: 1, ...scope, ...body },
-        ),
+        ...(signal ? { signal } : {}),
+        body: JSON.stringify(body),
       });
       const json: unknown = await response.json().catch(() => undefined);
+      signal?.throwIfAborted();
       if (response.status === 401 && refusalReason(json) !== ISSUER_UNAVAILABLE)
         access.unauthorized?.();
       const error = (json as { error?: unknown } | undefined)?.error;
       if (error === "world_mode_refused") access.worldModeRefused?.();
       return { status: response.status, body: json, refused: refusalOf(response.status, json) };
     } catch {
+      signal?.throwIfAborted();
       return { status: 0, body: undefined, refused: CLIENT_RESULT_CODES.runtimeUnavailable };
     }
+  }
+
+  /** Report the final pose once physics settles. The runtime resolves the authenticated mover. */
+  async moveObjectWithinSpace(
+    access: WorldAccess | undefined,
+    input: MoveObjectWithinSpaceInput,
+    signal?: AbortSignal,
+  ): Promise<MoveObjectWithinSpaceResult> {
+    if (!access) return { status: "failed", refused: CLIENT_RESULT_CODES.notSignedIn };
+    const { tenantId, worldId, timelineId } = access.scope;
+    const { commandId, issuedAt, expectedRevision, objectId, pose } = input;
+    const command = encodeCanonicalNode({
+      schemaVersion: 1,
+      commandId,
+      type: "object.move_within_space",
+      target: { version: 1, tenantId, worldId, timelineId, kind: "world", id: worldId },
+      expected: { partitionRevision: expectedRevision },
+      issuedAt,
+      context: { version: 1, correlationId: `correlation-${commandId}`, requestId: commandId },
+      attribution: { effectiveActorId: "participant", causalRootActionId: `action-${commandId}` },
+      payload: { schemaVersion: 1, objectId, pose },
+    });
+    const answer = await this.postInteraction(
+      access,
+      "/v1/runtime/commands",
+      {
+        schemaVersion: 1,
+        ...access.scope,
+        routingEpoch: input.routingEpoch,
+        authorityEpoch: input.authorityEpoch,
+        command,
+      },
+      signal,
+    );
+    const result = tryDecode(
+      (body) => settlementResult(body, answer.status, commandId),
+      answer.body,
+    );
+    this.measureOutcome(answer.status, result?.status === "committed");
+    return result ?? { status: "failed", refused: answer.refused };
   }
 
   /** An interaction whose 200 answer decodes to `T`; anything else is its refusal. */
