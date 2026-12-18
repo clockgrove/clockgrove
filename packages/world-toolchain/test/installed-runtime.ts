@@ -1,15 +1,16 @@
-import { execFile, execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { cpSync, existsSync } from "node:fs";
-import { cp, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import type { TestProject } from "vitest/node";
 
 declare module "vitest" {
   export interface ProvidedContext {
-    installedModules: string;
+    runtimeInstall: { scratch: string; local: boolean };
   }
 }
 
@@ -60,7 +61,27 @@ export async function setup(project: TestProject) {
   const local = paths.includes(join(import.meta.dirname, "local-world.journey.test.ts"));
   if (!local && !paths.includes(join(import.meta.dirname, "conformance.journey.test.ts"))) return;
   const scratch = await mkdtemp(join(tmpdir(), "toolchain-install-"));
-  const cleanup = () => rm(scratch, { recursive: true, force: true });
+  project.provide("runtimeInstall", { scratch, local });
+  return () => rm(scratch, { recursive: true, force: true });
+}
+
+// Claim the install inside the first measured journey. The other worker must
+// see a completed npm install before it can copy anything.
+async function sharedModules() {
+  const { inject } = await import("vitest");
+  const { scratch, local } = inject("runtimeInstall");
+  const ready = join(scratch, "ready");
+  const failed = join(scratch, "failed");
+  const source = join(scratch, "node_modules");
+  if (!(await mkdir(join(scratch, "claimed"), { recursive: true }))) {
+    const deadline = performance.now() + optionsFor(scratch).timeout;
+    while (!existsSync(ready)) {
+      if (existsSync(failed)) throw new Error("Shared runtime install failed in another worker");
+      if (performance.now() >= deadline) throw new Error("Timed out waiting for runtime install");
+      await delay(25);
+    }
+    return source;
+  }
   try {
     const root = resolve(import.meta.dirname, "../../..");
     const options = optionsFor(scratch);
@@ -80,7 +101,7 @@ export async function setup(project: TestProject) {
       if (result.status === "rejected") throw result.reason;
       return result.value.stdout.trim();
     });
-    execFileSync(
+    await promisify(execFile)(
       "npm",
       [
         "install",
@@ -94,24 +115,26 @@ export async function setup(project: TestProject) {
       ],
       options,
     );
-    project.provide("installedModules", join(scratch, "node_modules"));
-    return cleanup;
+    await writeFile(ready, "");
+    return source;
   } catch (error) {
-    await cleanup();
+    await writeFile(failed, "");
     throw error;
   }
 }
 
 export async function installRuntime(scratch: string, withClient = false) {
   await writeFile(join(scratch, "package.json"), '{"private":true}');
-  const { inject } = await import("vitest");
-  const source = inject("installedModules");
+  // Wrangler is a separate peer. Copy it while the release packages build.
+  const [installed, peer] = await Promise.allSettled([sharedModules(), copyWrangler(scratch)]);
+  if (installed.status === "rejected") throw installed.reason;
+  if (peer.status === "rejected") throw peer.reason;
+  const source = installed.value;
   const client = join(source, "@clockgrove/client");
-  await cp(source, join(scratch, "node_modules"), {
+  cpSync(source, join(scratch, "node_modules"), {
     recursive: true,
     verbatimSymlinks: true,
     filter: (path) => withClient || path !== client,
   });
-  await copyWrangler(scratch);
   return optionsFor(scratch);
 }
