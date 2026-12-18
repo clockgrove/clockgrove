@@ -84,11 +84,11 @@ run limit is refused before its prompt is stored.
 
 ## Inspector API
 
-Both routes are `POST`, version 1, with the scope (tenant, world, timeline, space) and bearer in the
+The inspection routes are `POST`, version 1, with the scope (tenant, world, timeline, space) and bearer in the
 body. They need `runtime:world-inspect` and the `operator_evidence` category; otherwise
 `403 authorization_refused`. Every access is audited in `inspector_accesses` (subject `agent-runs`)
 and shares the inspector rate limit (`429 inspection_rate_limited`). Without `ARTIFACT_KEYRING`
-both answer `503 inspector_unavailable`.
+they answer `503 inspector_unavailable`.
 
 `/v1/runtime/runs/inspect` takes exactly one entry: `runId`, `commandId`, `sessionId` with `turn`,
 or `sessionId` with `messageId`. It answers `{ entry, runs }`: every run of the causal trees the
@@ -113,6 +113,22 @@ call). A failed write logs `breaker_transitions_not_recorded` and keeps the paid
 
 `/v1/runtime/runs/search` filters by `actorId`, `sessionId` and `status`, `limit` 1 to 100 (default
 100), newest first. It answers `{ runs }` of metadata only: no steps, artifact IDs or text.
+
+`/v1/runtime/model-calls/search` returns `{ calls, nextCursor }` for Talk calls in the same scope.
+Filters `traceId`, `commandId`, `runId`, `fromMs` (inclusive) and `toMs` (exclusive) are optional
+and combine by intersection. Times are Unix milliseconds. Results are newest first by recording
+time and then descending call ID. Pass a non-null `nextCursor` unchanged as `cursor` with the same
+filters to continue. The page `limit` is 1 to 100 (default 100), as for run search.
+
+Each call includes `recordedAtMs`, call, trace, command, tenant, world, session, run and actor IDs,
+feature, alias, route decision and attempts, actual `costMicrousd`, separate `reservedMicrousd`,
+and request and output SHA-256 hashes. No prompts or replies are included. Each attempt identifies
+the requested `model`, provider-reported `responseModel`, outcome, HTTP status, latency, time to
+first text (`firstByteMs`), tokens and cost. Unknown cost is null. When there is no originating
+command, the read uses the first command recorded on the run's steps, or null until one is recorded.
+These records retire with their session. A failed evidence write preserves the paid answer and
+logs `model_call_evidence_not_recorded`, or `breaker_transitions_not_recorded` for a call with
+breaker transitions.
 
 Row security: a session's participant writes and reads its runs. A member whose ceiling holds
 `operator_evidence` reads every run of the tenant; the routes add world, timeline and space scope.

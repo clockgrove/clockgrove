@@ -284,7 +284,7 @@ bound audit inputs. Oversize returns unaudited 413 `invalid_inspection_request`.
 | `/v1/runtime/influence`, `/v1/runtime/gift` | `runtime:world-command` | Influence proposes `resource.offer` (unbacked creation fails). Gifts use `object.give` on declared routes. |
 | `/v1/runtime/conversations/*`, `/v1/runtime/talk` | observation, `conversation` category, a resolved persona | Need the `ARTIFACT_KEYRING` secret, else `503 conversation_unavailable`. Talk, `/turns/status` and `/turns/cancel` run in the session actor's `ActorAgentDO` ([turn fibers](../protocols/conversation-fibers.md), [conversations](../protocols/conversations.md), [interaction cards](../protocols/realtime-projection.md#interaction-cards)). |
 | `/v1/runtime/say` | public | Scripted speech; stores nothing. |
-| `/v1/runtime/runs/inspect`, `/runs/search` | `runtime:world-inspect`, `operator_evidence` | Audit subject `agent-runs`; payload text also needs `conversation` ([runs](../protocols/runs.md)). |
+| `/v1/runtime/runs/inspect`, `/runs/search`, `/model-calls/search` | `runtime:world-inspect`, `operator_evidence` | Audit subject `agent-runs`; payload text also needs `conversation` ([runs](../protocols/runs.md)). |
 | `/v1/runtime/context/inspect` | same | Audit subject `context-manifest`. |
 | `/v1/runtime/actor-documents/read` | `runtime:world-inspect`, `private_cognition` | Audit subject `actor-documents`. |
 | `/v1/runtime/actor-documents/change` | `runtime:actor-govern`, `private_cognition` | Audit subject `actor-documents`. |
@@ -1616,7 +1616,7 @@ server-to-client requests.
 
 | Tools | Need |
 | --- | --- |
-| `world_directory`, `world_status`, `entity_inspect`, `command_receipt`, `run_receipt`, `run_search`, `world_journal`, `event_why` | the existing read authorization of each API |
+| `world_directory`, `world_status`, `entity_inspect`, `command_receipt`, `run_receipt`, `run_search`, `model_call_search`, `world_journal`, `event_why` | the existing read authorization of each API |
 | `runtime_state` | `runtime:world-inspect` and `operator_evidence`, with the inspector's redaction and RLS |
 | `runtime_action` | `runtime:world-operate`, with the actions API's audit and limits |
 | `command_submit` | the canonical command envelope ([world commands](../protocols/runtime-world-commands.md)) and its grants |

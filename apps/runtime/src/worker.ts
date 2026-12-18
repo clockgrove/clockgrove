@@ -264,6 +264,7 @@ import {
   type McpRuntimeAction,
   type McpRuntimePort,
 } from "./mcp.js";
+import { decodeModelCallSearch, type ModelCallPage, type ModelCallSearch } from "./model-calls.js";
 import { EntitySelectionUnavailableError } from "./observation.js";
 import {
   AUTHORIZATION_REFUSED_RESULT,
@@ -473,6 +474,7 @@ export interface RuntimeOwnerBindings {
     readonly walk: AuditedPort<RunInspectRequest, RunWalk>;
     readonly counterfactual?: AuditedPort<DecisionCounterfactualRequest, unknown>;
     readonly search: AuditedPort<RunSearchRequest, RunSearch>;
+    readonly modelCalls?: AuditedPort<ModelCallSearch, ModelCallPage>;
   };
   /** Usage events by player and time window (0076), under the inspector's grant, limit and audit. */
   readonly usage?: AuditedPort<UsageQueryRequest, UsagePage>;
@@ -1054,6 +1056,10 @@ export class RuntimeWorker {
     if (request.method === "POST" && url.pathname === "/v1/runtime/runs/inspect")
       return this.answer("causal_chain_inspection_answered", (note) =>
         this.runRead(request, note, decodeRunInspectRequest, this.bindings.runs?.walk, true),
+      );
+    if (request.method === "POST" && url.pathname === "/v1/runtime/model-calls/search")
+      return this.answer("causal_chain_inspection_answered", (note) =>
+        this.runRead(request, note, decodeModelCallSearch, this.bindings.runs?.modelCalls, true),
       );
     if (request.method === "POST" && url.pathname === "/v1/runtime/runs/search")
       return this.answer("causal_chain_inspection_answered", (note) =>

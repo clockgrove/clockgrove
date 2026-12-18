@@ -26,6 +26,7 @@ import {
   withClientTransaction,
 } from "@clockgrove/persistence";
 import { INSPECT_GRANT } from "./inspector.js";
+import { type ModelCallSearch, searchModelCalls } from "./model-calls.js";
 import { compareUtilityDraft } from "./utility-counterfactual.js";
 import { assertWorldCommandContext, worldAuthorization } from "./world-commands.js";
 
@@ -33,6 +34,7 @@ import { assertWorldCommandContext, worldAuthorization } from "./world-commands.
 export const RUN_ROUTES = [
   "/v1/runtime/runs/inspect",
   "/v1/runtime/runs/search",
+  "/v1/runtime/model-calls/search",
   "/v1/runtime/why/counterfactual",
 ] as const;
 
@@ -169,6 +171,14 @@ export class PostgreSqlRunInspector {
         return { ...result, previewTimelineId, privacyClass: "private_cognition" as const };
       });
     });
+  }
+
+  modelCalls(input: ModelCallSearch, context: TrustedExecutionContext) {
+    return this.read(input, context, (authorization) =>
+      withClientTransaction(this.client, { authorization }, () =>
+        searchModelCalls(this.client, input),
+      ),
+    );
   }
 
   search(input: RunSearchRequest, context: TrustedExecutionContext): Promise<RunSearch> {
