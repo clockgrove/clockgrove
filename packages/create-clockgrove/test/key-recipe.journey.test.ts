@@ -13,7 +13,7 @@ it("packed portable recipes preserve literal separate protections after equal or
       cache,
       "_npx",
       installed!,
-      "node_modules/create-clockgrove-world/node_modules/@clockgrove/assetgrove/dist",
+      "node_modules/create-clockgrove/node_modules/@clockgrove/assetgrove/dist",
     );
     const helper = path.join(asset, "cli/key-recipe.js");
     const currentConfig = path.join(scratch, "developer-$$config-$&-$`-$'-<stateDir>");

@@ -13,7 +13,7 @@ import { handleWorldMcpRequest } from "../src/world-mcp-server.js";
 import { issuerAuthentication } from "./living-hall-fixture.js";
 import { advanceCommand, withClient } from "./world-fixture.js";
 import { nativeMcpApplication, nativeMcpCases, nativeMcpClient } from "./world-owner/mcp.js";
-import { withNativeWorldOwner } from "./world-owner/native-harness.js";
+import { canonicalResponse, withNativeWorldOwner } from "./world-owner/native-harness.js";
 
 const fixtureIt = nativeMcpCases("apps/runtime/test/world-mcp-commands.postgres.test.ts");
 fixtureIt(
@@ -156,13 +156,19 @@ fixtureIt(
         await native.sql(
           "UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-inspect')",
         );
-        expect(
-          await call("command_receipt", {
-            schemaVersion: 1,
-            ...native.scope,
-            commandId: "mcp-command-commit",
-          }),
-        ).toMatchObject({ ok: true, status: 200 });
+        const receipt = await call("command_receipt", {
+          schemaVersion: 1,
+          ...native.scope,
+          commandId: "mcp-command-commit",
+        });
+        expect(receipt).toMatchObject({ ok: true, status: 200 });
+        const traceId = await native.sql(
+          "SELECT trace_id FROM clockgrove.command_receipts WHERE command_id='mcp-command-commit'",
+        );
+        expect(traceId).toMatch(/^(?!0{32})[a-f0-9]{32}$/u);
+        expect(decodeCanonicalNode(canonicalResponse(receipt.value))).toMatchObject({
+          receipt: { commandId: "mcp-command-commit", traceId },
+        });
         await native.sql(
           "UPDATE clockgrove.world_memberships SET grants=ARRAY['runtime:world-observe']",
         );

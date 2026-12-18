@@ -816,6 +816,7 @@ BEGIN
     OR NEW.attribution IS DISTINCT FROM OLD.attribution
     OR NEW.action_id IS DISTINCT FROM OLD.action_id
     OR NEW.correlation_id IS DISTINCT FROM OLD.correlation_id
+    OR NEW.trace_id IS DISTINCT FROM OLD.trace_id
     OR NEW.causation_id IS DISTINCT FROM OLD.causation_id
     OR NEW.expected IS DISTINCT FROM OLD.expected
     OR NEW.created_at IS DISTINCT FROM OLD.created_at
@@ -1075,6 +1076,8 @@ CREATE TABLE clockgrove.command_receipts (
     attribution jsonb,
     action_id text,
     correlation_id text,
+    trace_id text DEFAULT coalesce(nullif(current_setting('app.trace_id', true), ''), replace(gen_random_uuid()::text, '-', '')) NOT NULL,
+    CONSTRAINT command_receipts_trace_id_check CHECK (trace_id ~ '^[0-9a-f]{32}$' AND trace_id <> repeat('0', 32)),
     causation_id text,
     expected jsonb,
     authority_decision_id text,

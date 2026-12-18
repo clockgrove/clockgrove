@@ -20,6 +20,7 @@
   },
   "actionId": "action-open-2",
   "correlationId": "correlation-open-2",
+  "traceId": "4bf92f3577b34da6a3ce929d0e0e4732",
   "expected": {},
   "authorityDecisionId": "decision-deny-1",
   "committedEventIds": [],

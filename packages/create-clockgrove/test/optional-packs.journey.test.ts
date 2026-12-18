@@ -40,7 +40,7 @@ it("scaffolds another free world when search is enabled only in the first world"
       "--no-fund",
       process.env.SCAFFOLD_TEST_TARBALL!,
     ]);
-    const cli = path.join(scratch, "node_modules/.bin/create-clockgrove-world");
+    const cli = path.join(scratch, "node_modules/.bin/create-clockgrove");
     let look = path.resolve(
       import.meta.dirname,
       "../plugin/skills/make-a-world/references/look.json",

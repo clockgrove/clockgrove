@@ -16,7 +16,7 @@ Use your harness's file-read tool for setup, reference and world-file reads, nev
 Read [the session contract](references/session.md) and [the request contract](references/requests.md) first. When present, read
 `references/installed-tools.json`: each command maps to an executable argument array; invoke
 that array with additional arguments, preserving argument boundaries. Otherwise use the installed
-`create-clockgrove-world`, `clockgrove`, `assetgrove` and `assetgrove-prices` on PATH.
+`create-clockgrove`, `clockgrove`, `assetgrove` and `assetgrove-prices` on PATH.
 Resolve this skill's `scripts/session.mjs` relative to this SKILL.md, never relative to the world.
 
 ## Every session and every reply
@@ -91,7 +91,7 @@ changes and commit the verified edits before claiming success.
    repository and hooks, run Assetgrove `doctor --offline --json` before `init`, then build and
    replay the quest. Stop only on `ready.now` blockers or an actual scaffold/check failure;
    a missing provider key, optional pack or download is for later. Do not fix those yet.
-4. Run `create-clockgrove-world --brief <file> --look <file> --dir <world-name> --author <name>
+4. Run `create-clockgrove --brief <file> --look <file> --dir <world-name> --author <name>
    --harness <claude-code|codex|copilot-cli>` for the current harness.
    Use their existing Git identity; if absent, suggest their chosen display name because the
    scaffold can use a local placeholder email. Do not supply `--github` before version 0.
@@ -167,7 +167,7 @@ the current small improvement, then require a published repository before the fi
    suggestion and reason. If a usable forecast is unavailable, stop this paid path; keep play free.
 3. **Publish.** Offer a private backup with suggested `<world-slug>` repository name because it
    matches the world and protects their work. With their yes, help them sign in using their own
-   terminal and run `create-clockgrove-world publish --github <owner>/<name>`. Verify success;
+   terminal and run `create-clockgrove publish --github <owner>/<name>`. Verify success;
    a failed or declined publish blocks paid art and the first Pendulum Objective, never free play.
    Do not treat agreeing to a paid forecast as consent to publish. Follow the request contract to offer one separate yes covering capability-only request matching and publication; never include world contents in Clockgrove issues.
 4. **Settings, including search.** Suggest a provider-side hard/key spend limit equal to the

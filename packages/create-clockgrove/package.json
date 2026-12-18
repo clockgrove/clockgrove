@@ -1,11 +1,11 @@
 {
-  "name": "create-clockgrove-world",
+  "name": "create-clockgrove",
   "version": "0.5.1",
   "private": true,
   "repository": {
     "type": "git",
     "url": "git+https://github.com/clockgrove/clockgrove.git",
-    "directory": "packages/create-clockgrove-world"
+    "directory": "packages/create-clockgrove"
   },
   "license": "MIT",
   "type": "module",

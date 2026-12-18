@@ -52,6 +52,7 @@ import {
   type RecordedEffect,
   type WebCryptoKeyring,
   withClientTransaction,
+  withTrace,
 } from "@clockgrove/persistence";
 import { now, nowDate } from "./clock.js";
 import { type ApprovalCallBinding, installOperatorScope } from "./effect-controls.js";
@@ -259,6 +260,22 @@ export function composeResearch(configuration: ResearchConfiguration) {
       personaId: decodeOpaqueId(c.personaId, "WorldPersonaId"),
       privacyCeiling: c.privacyCeiling,
     };
+  }
+  async function wake(client: PostgreSqlClient, c: Context) {
+    // The restricted executor cannot read turn traces. Use the participant's ordinary runtime grant.
+    const readTrace = (runtime: PostgreSqlClient) =>
+      withClientTransaction(runtime, { authorization: authorization(c) }, async () => {
+        const result = await runtime.query(
+          `SELECT trace_id FROM clockgrove.conversation_turn_fibers
+           WHERE tenant_id=$1 AND session_id=$2 AND message_id=$3 AND principal_id=$4`,
+          [c.scope.tenantId, c.sessionId, c.messageId, c.principalId],
+        );
+        return (result.rows[0] as { trace_id: string } | undefined)?.trace_id;
+      });
+    const traceId = configuration.withRuntimeClient
+      ? await configuration.withRuntimeClient(readTrace)
+      : await readTrace(client);
+    if (traceId) await withTrace({ traceId }, () => configuration.wake(c));
   }
   function locator(c: Context, artifactId: string) {
     return {
@@ -1610,7 +1627,7 @@ export function composeResearch(configuration: ResearchConfiguration) {
     completed: (intent) =>
       configuration.withClient(async (client) => {
         const c = await target(client, intent);
-        if (c) await configuration.wake(c);
+        if (c) await wake(client, c);
       }),
   });
   async function sweep() {
@@ -1622,7 +1639,7 @@ export function composeResearch(configuration: ResearchConfiguration) {
         WHERE f.phase='approval_waiting' ORDER BY f.updated_at LIMIT 1000`);
       for (const value of waiting.rows) {
         const row = value as Omit<ResearchResumeTarget, "scope"> & BrowserScope;
-        await configuration.wake({
+        const c = await context(client, {
           ...row,
           scope: {
             tenantId: row.tenantId,
@@ -1631,6 +1648,7 @@ export function composeResearch(configuration: ResearchConfiguration) {
             spaceId: row.spaceId,
           },
         });
+        if (c) await wake(client, c);
       }
       const due = await client.query(
         `SELECT ${metadataColumns} FROM clockgrove.effect_intents i WHERE disposition IN ('pending','started') OR EXISTS (
@@ -1659,7 +1677,7 @@ export function composeResearch(configuration: ResearchConfiguration) {
           continue;
         }
         if (result?.disposition === "pending") await publish(client, c);
-        else if (result?.disposition !== "started") await configuration.wake(c);
+        else if (result?.disposition !== "started") await wake(client, c);
       }
     });
   }
@@ -1680,7 +1698,7 @@ export function composeResearch(configuration: ResearchConfiguration) {
       await failUnsent(client, intent);
       await reconcileStale(client, intent);
       const c = await target(client, intent);
-      if (c) await configuration.wake(c);
+      if (c) await wake(client, c);
     });
   }
   return {

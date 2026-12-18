@@ -99,7 +99,7 @@ it("packed create bin scaffolds a real checked world and stores committed art in
         "--package",
         tarball,
         "--",
-        "create-clockgrove-world",
+        "create-clockgrove",
         ...["--brief", brief, "--look", skillLook, "--dir", world, "--author", "Fixture author"],
         ...["--github", "octocat/world"],
       ],
@@ -132,7 +132,7 @@ it("packed create bin scaffolds a real checked world and stores committed art in
       env.npm_config_cache,
       "_npx",
       installed,
-      "node_modules/create-clockgrove-world/bin/cli.mjs",
+      "node_modules/create-clockgrove/bin/cli.mjs",
     );
     // The packed npm entrypoint was exercised above; reuse that same installation for refusals.
     const cli = (args: string[], extraEnv = {}) =>
@@ -186,7 +186,7 @@ it("packed create bin scaffolds a real checked world and stores committed art in
       "npm run check",
     );
     const manifest = JSON.parse(run("git", ["show", "HEAD:package.json"], world));
-    expect(manifest.dependencies["@clockgrove/world-toolchain"]).toBe("0.4.0");
+    expect(manifest.dependencies.clockgrove).toBe("0.4.0");
     expect(manifest.clockgrove).toMatchObject({
       creatorVersion: "0.5.1",
       protocolVersion: 1,
@@ -194,10 +194,9 @@ it("packed create bin scaffolds a real checked world and stores committed art in
     });
     const lock = JSON.parse(run("git", ["show", "HEAD:package-lock.json"], world));
     const archive = await readFile(path.join(world, ".clockgrove/toolchain.tgz"));
-    expect(lock.packages["node_modules/@clockgrove/world-toolchain"]).toMatchObject({
+    expect(lock.packages["node_modules/clockgrove"]).toMatchObject({
       version: "0.4.0",
-      resolved:
-        "https://registry.npmjs.org/@clockgrove/world-toolchain/-/world-toolchain-0.4.0.tgz",
+      resolved: "https://registry.npmjs.org/clockgrove/-/clockgrove-0.4.0.tgz",
       integrity: `sha512-${createHash("sha512").update(archive).digest("base64")}`,
     });
     const clean = { npm_config_cache: path.join(scratch, "world-cache") };

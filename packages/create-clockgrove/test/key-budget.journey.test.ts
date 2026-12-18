@@ -43,7 +43,7 @@ it("packed world preserves the budget and resolves the saved key recipe for the 
         "--package",
         process.env.SCAFFOLD_TEST_TARBALL!,
         "--",
-        "create-clockgrove-world",
+        "create-clockgrove",
         "--brief",
         path.resolve(import.meta.dirname, "../../../worlds/fixture/world-brief.yaml"),
         "--look",

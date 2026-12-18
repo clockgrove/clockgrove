@@ -5,6 +5,7 @@ import {
   type ModelGateway,
   z,
 } from "@clockgrove/model-gateway";
+import { modelTrace } from "./traced-model-gateway.js";
 
 /** Provider-neutral structured gateway adapter; source attribution is added by the application decoder. */
 export function graphExtractionRoute(options: {
@@ -20,7 +21,7 @@ export function graphExtractionRoute(options: {
     const result = await options.gateway.generateObject({
       alias: options.alias,
       callId: options.callId,
-      attribution: options.attribution,
+      attribution: { ...options.attribution, ...modelTrace() },
       system:
         "Extract attributed claims and identity mentions from the supplied text. Return proposals with page-local UTF-8 byte spans and confidence in basis points. Claims describe what this source asserts, including false assertions. Never supply source attribution or extractor metadata.",
       messages: [{ role: "user", text: JSON.stringify(input.pages) }],
@@ -340,6 +341,7 @@ async function graphContradictions(
         alias: policy.alias.alias,
         callId: `graph-contradictions:${scope.sourceId}:${cursor}:${batch}`,
         attribution: {
+          ...modelTrace(),
           tenantId: scope.tenantId,
           worldId: scope.worldId,
           actorId: scope.authorization.principalId,
