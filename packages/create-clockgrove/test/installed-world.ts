@@ -1,12 +1,10 @@
-import { mkdir, rename, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 
-// Only the missing-browser case reuses the completed bootstrap. Keep its modules
-// out of the way of the successful world's concurrent clean npm ci.
+// The missing-browser checker only reads the successful bootstrap. npm ci has its own tree.
 export async function reuseBootstrap(world: string, failed: string) {
   const directory = path.join(path.dirname(world), "bootstrap");
   await mkdir(directory);
-  await rename(path.join(world, "node_modules"), path.join(directory, "node_modules"));
   await writeFile(
     path.join(directory, "npm"),
     `#!/usr/bin/env node
@@ -32,7 +30,7 @@ if (args[0] === "pack") {
     assert.ok(fs.readFileSync(archive).equals(fs.readFileSync(path.join(source, archive))), archive);
   }
   fs.copyFileSync(path.join(source, "package-lock.json"), "package-lock.json");
-  fs.renameSync(path.join(__dirname, "node_modules"), "node_modules");
+  fs.symlinkSync(path.join(source, "node_modules"), "node_modules", "dir");
 }
 `,
     { mode: 0o755 },
