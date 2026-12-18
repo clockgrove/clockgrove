@@ -10,7 +10,27 @@ import { modelTrace } from "./traced-model-gateway.js";
 export type DecisionRecorder = (
   request: DecisionRequest,
   outcome: DecisionOutcome,
+  artifactId: string,
 ) => Promise<void>;
+
+// Retry the same encrypted write once, never the provider. A recorder outage must not
+// turn a qualifying judgement or refusal into a decider error and suppress its case.
+export async function recordDecisionEvidence(
+  write: DecisionRecorder,
+  request: DecisionRequest,
+  outcome: DecisionOutcome,
+  artifactId = `decision:${crypto.randomUUID()}`,
+): Promise<void> {
+  try {
+    await write(request, outcome, artifactId);
+  } catch {
+    try {
+      await write(request, outcome, artifactId);
+    } catch {
+      console.warn(JSON.stringify({ event: "decision-evidence-failed" }));
+    }
+  }
+}
 
 /**
  * Adapts the ModelGateway `decide` port to the application's shadow decider. Every call is
@@ -53,7 +73,7 @@ export function gatewayShadowDecider(
         ...(request.maxInputBytes === undefined ? {} : { maxInputBytes: request.maxInputBytes }),
       };
       const outcome = await gateway.decide(decision);
-      await recordDecision?.(decision, outcome);
+      if (recordDecision) await recordDecisionEvidence(recordDecision, decision, outcome);
       const { record } = outcome;
       const accounting = {
         model: record.model,

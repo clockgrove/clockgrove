@@ -26,6 +26,7 @@ export async function storeDecisionEvidence(
   privacy: Privacy | "prompt",
   request: DecisionRequest,
   outcome: DecisionOutcome,
+  evidenceId: string,
   partitionId?: string,
   runId?: string,
 ): Promise<void> {
@@ -64,7 +65,7 @@ export async function storeDecisionEvidence(
   const { artifactId } = await artifacts.put(authorization, {
     ...scope,
     partitionId: decodeOpaqueId(source.partition_id, "PartitionId"),
-    artifactId: decodeOpaqueId(`decision:${crypto.randomUUID()}`, "ArtifactId"),
+    artifactId: decodeOpaqueId(evidenceId, "ArtifactId"),
     bytes: encoder.encode(JSON.stringify(text)),
     mediaType: "application/json",
     privacyClass,
@@ -76,7 +77,7 @@ export async function storeDecisionEvidence(
       `INSERT INTO clockgrove.decision_calls (
        tenant_id,world_id,timeline_id,space_id,partition_id,session_id,run_id,actor_id,
        trace_id,command_id,call_id,artifact_id,privacy_class,alias,policy_version,model,outcome,request_sha256
-     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
+     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) ON CONFLICT DO NOTHING`,
       [
         tenantId,
         worldId,

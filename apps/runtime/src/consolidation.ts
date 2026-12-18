@@ -163,13 +163,13 @@ async function policies(client: PostgreSqlClient, scope: Space) {
   };
 }
 
-function deciderFor(
+async function deciderFor(
   env: ConsolidationEnvironment,
   policy: ConsolidationPolicy,
   job: ConsolidationJobScope,
-  recordDecision: DecisionRecorder,
+  prepareRecorder: () => Promise<DecisionRecorder>,
   adapter?: DecisionAdapter,
-): Required<Pick<ConsolidationPorts, "decider" | "modelVersion">> {
+): Promise<Required<Pick<ConsolidationPorts, "decider" | "modelVersion">>> {
   const model = env.CONSOLIDATION_MODEL;
   const credential = env.VERCEL_AI_GATEWAY_API_KEY;
   if (job.actorId === null)
@@ -204,7 +204,7 @@ function deciderFor(
         actorId: job.actorId,
         principalId: systemAuthorization(job).principalId,
       },
-      recordDecision,
+      await prepareRecorder(),
     ),
   };
 }
@@ -245,26 +245,29 @@ export function withConsolidationPorts<T>(
         ? consolidationSummaryRoute(summaryGateway, summaryAttribution(scope))
         : undefined,
       store: consolidationStoreFor(client, env.PROVIDER_ENVIRONMENT),
-      ...deciderFor(
+      ...(await deciderFor(
         env,
         installed.policy,
         scope,
-        async (request, outcome) => {
+        async () => {
           if (!privateArtifacts) throw new Error("consolidation requires private artifacts");
+          const artifacts = await privateArtifacts(client);
           const { tenantId, worldId, timelineId, spaceId } = scope;
-          await storeDecisionEvidence(
-            client,
-            await privateArtifacts(client),
-            systemAuthorization(scope),
-            decodeBrowserScope({ tenantId, worldId, timelineId, spaceId }),
-            null,
-            "private_cognition",
-            request,
-            outcome,
-          );
+          return (request, outcome, artifactId) =>
+            storeDecisionEvidence(
+              client,
+              artifacts,
+              systemAuthorization(scope),
+              decodeBrowserScope({ tenantId, worldId, timelineId, spaceId }),
+              null,
+              "private_cognition",
+              request,
+              outcome,
+              artifactId,
+            );
         },
         adapter,
-      ),
+      )),
     });
   });
 }

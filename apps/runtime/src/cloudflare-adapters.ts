@@ -214,7 +214,7 @@ import {
   type TurnCrisisReferral,
 } from "./crisis-referral.js";
 import { storeDecisionEvidence } from "./decision-evidence.js";
-import type { DecisionRecorder } from "./decision-shadow.js";
+import { type DecisionRecorder, recordDecisionEvidence } from "./decision-shadow.js";
 import { UnrecordedGraphProviderRefusal } from "./graph-extraction.js";
 import {
   INSPECT_GRANT,
@@ -2299,7 +2299,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     privacyClass: "conversation" | "prompt" | "private_cognition",
     client?: PostgreSqlClient,
   ): DecisionRecorder {
-    return async (request, outcome) => {
+    return async (request, outcome, artifactId) => {
       const write = async (connection: PostgreSqlClient) => {
         // As for Talk prompt writes, cognition authority is local to the actor's artifact.
         const authorization =
@@ -2326,6 +2326,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
           privacyClass,
           request,
           outcome,
+          artifactId,
           undefined,
           fiber.runId ?? undefined,
         );
@@ -3385,12 +3386,8 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     const { sessionId, messageId } = fiber;
     // A receipt write must never consume the live referral judge's response deadline.
     const write = this.decisionRecorder(participant, fiber, "conversation");
-    const recordDecision: DecisionRecorder = async (request, outcome) => {
-      this.objectState.waitUntil(
-        write(request, outcome).catch(() => {
-          console.warn(JSON.stringify({ event: "crisis-decision-evidence-failed" }));
-        }),
-      );
+    const recordDecision: DecisionRecorder = async (request, outcome, artifactId) => {
+      this.objectState.waitUntil(recordDecisionEvidence(write, request, outcome, artifactId));
     };
     return {
       referral: {

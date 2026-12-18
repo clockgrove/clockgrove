@@ -64,8 +64,9 @@ export async function recordBeliefChecks(
     principalId: decodeOpaqueId(`system:world:${scope.worldId}`, "PrincipalId"),
     privacyCeiling: { version: 1, allowedCategories: ["operator_evidence"] },
   } as const;
-  const origins = await withClient((client) =>
-    withClientTransaction(client, { authorization }, async () => {
+  const origins = await withClient(async (client) => {
+    await privateArtifacts(client);
+    return withClientTransaction(client, { authorization }, async () => {
       const route = await client.query(
         `SELECT s.space_id, r.command_id, r.trace_id FROM clockgrove.streams s
            JOIN clockgrove.timelines t USING (tenant_id, world_id, timeline_id)
@@ -85,8 +86,8 @@ export async function recordBeliefChecks(
         ],
       );
       return route.rows as readonly { space_id: string; command_id: string; trace_id: string }[];
-    }),
-  );
+    });
+  });
   const spaceId = origins[0]?.space_id;
   if (spaceId === undefined) return;
   const traces = new Map(origins.map((row) => [row.command_id, row.trace_id]));
@@ -126,7 +127,7 @@ export async function recordBeliefChecks(
           actorId: subject.objectId,
           principalId: authorization.principalId,
         },
-        (request, outcome) =>
+        (request, outcome, artifactId) =>
           withClient(async (client) => {
             const { tenantId, worldId, timelineId, partitionId } = scope;
             await storeDecisionEvidence(
@@ -141,6 +142,7 @@ export async function recordBeliefChecks(
               "private_cognition",
               request,
               outcome,
+              artifactId,
               partitionId,
             );
           }),
