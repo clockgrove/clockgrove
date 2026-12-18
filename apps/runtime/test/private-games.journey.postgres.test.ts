@@ -1,6 +1,7 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { expect, it } from "vitest";
 import { writeLighthouseGame } from "../../../packages/simulator/test/fixtures/winnability.js";
 import { TEST_ISSUER } from "../local/test-issuer.js";
@@ -8,7 +9,11 @@ import { type LocalWorldReady, runLocalWorld } from "../local/world.js";
 
 const browser = "https://play.example";
 
-async function serve<T>(pack: string, play: (line: LocalWorldReady) => Promise<T>) {
+async function serve<T>(
+  pack: string,
+  play: (line: LocalWorldReady) => Promise<T>,
+  privateGameNow = Date.now,
+) {
   const stop = Promise.withResolvers<void>();
   const ready = Promise.withResolvers<LocalWorldReady>();
   const running = runLocalWorld(
@@ -16,6 +21,7 @@ async function serve<T>(pack: string, play: (line: LocalWorldReady) => Promise<T
       pack,
       clientOrigins: [browser],
       privateGameDirectory: join(pack, "state"),
+      privateGameNow,
       port: 0,
       sessionMs: 5 * 60_000,
     },
@@ -170,4 +176,67 @@ it("retains the journal and controls after a win fills 1024 events", async ({ on
       ],
     });
   });
+}, 240_000);
+
+it("retires guest and signed-in games from the last player read or action", async ({
+  onTestFinished,
+}) => {
+  const pack = await mkdtemp(join(tmpdir(), "private-world-"));
+  onTestFinished(() => rm(pack, { recursive: true, force: true }));
+  await writeLighthouseGame(
+    pack,
+    { points: [], win: { kind: "moved", spaceId: "beacon.gallery" } },
+    "cyclic",
+  );
+  const hour = 3_600_000;
+  const day = 24 * hour;
+  let now = 0;
+  await serve(
+    pack,
+    async ({ origin, player, owner }) => {
+      const { answer, token } = await call(origin, "", undefined, {});
+      const read = (await call(origin, "", token, {})).answer;
+      const acted = (await call(origin, "", token, {})).answer;
+      const signed = (await call(origin, "", player.credential, {})).answer;
+      const root = join(pack, "state");
+      const [scope] = await readdir(root);
+      if (!scope) throw new Error("Missing private game directory");
+      using db = new DatabaseSync(join(root, scope, "games.sqlite"), { readOnly: true });
+      // Observe storage without restarting any game's clock.
+      const ids = db.prepare("SELECT id FROM games ORDER BY id");
+      const stored = (...expected: string[]) =>
+        expect(ids.all().map((row) => row.id)).toEqual(expected.sort());
+      const missing = { error: "unknown-game" };
+      now = 10 * day;
+      expect(await call(origin, `/${read.gameId}`, token)).toEqual(read);
+      expect(
+        await call(origin, `/${acted.gameId}/act`, token, { kind: "move", exit: "north" }),
+      ).toMatchObject({ turn: 1 });
+      now = 13 * day + 23 * hour;
+      expect(await call(origin, `/${answer.gameId}`, owner.credential, undefined, 404)).toEqual(
+        missing,
+      );
+      stored(answer.gameId, read.gameId, acted.gameId, signed.gameId);
+      now = 14 * day;
+      expect(await call(origin, `/${answer.gameId}/journal`, token, undefined, 404)).toEqual(
+        missing,
+      );
+      expect(await call(origin, `/${answer.gameId}/undo`, owner.credential, {}, 404)).toEqual(
+        missing,
+      );
+      stored(read.gameId, acted.gameId, signed.gameId);
+      now = 23 * day;
+      expect(await call(origin, `/${read.gameId}`, token)).toEqual(read);
+      expect(await call(origin, `/${acted.gameId}/undo`, token, {})).toEqual(acted);
+      now = 364 * day;
+      await call(origin, `/${read.gameId}`, token, undefined, 404);
+      stored(signed.gameId);
+      now = 365 * day;
+      expect(await call(origin, `/${signed.gameId}`, player.credential, undefined, 404)).toEqual(
+        missing,
+      );
+      stored();
+    },
+    () => now,
+  );
 }, 240_000);
