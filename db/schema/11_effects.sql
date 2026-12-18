@@ -490,3 +490,62 @@ GRANT SELECT ON TABLE clockgrove.effect_intents TO clockgrove_runtime;
 GRANT SELECT ON TABLE clockgrove.effect_resolutions TO clockgrove_runtime;
 
 GRANT SELECT,INSERT ON TABLE clockgrove.model_breaker_transitions TO clockgrove_runtime;
+
+-- Talk accounting follows the run step limit (07_actors) and MAX_ALIAS_ROUTES.
+CREATE TABLE clockgrove.model_calls (
+    tenant_id text NOT NULL,
+    world_id text NOT NULL,
+    session_id text NOT NULL,
+    run_id text NOT NULL,
+    actor_id text NOT NULL,
+    call_id text NOT NULL CHECK (octet_length(call_id) BETWEEN 1 AND 1024),
+    trace_id text NOT NULL CHECK (trace_id ~ '^[0-9a-f]{32}$' AND trace_id <> repeat('0', 32)),
+    command_id text CHECK (octet_length(command_id) BETWEEN 1 AND 1024),
+    recorded_at timestamptz DEFAULT clock_timestamp() NOT NULL CHECK (isfinite(recorded_at)),
+    evidence jsonb NOT NULL,
+    PRIMARY KEY (tenant_id, call_id),
+    FOREIGN KEY (tenant_id, run_id) REFERENCES clockgrove.agent_runs(tenant_id, run_id),
+    CHECK ((evidence->>'feature' = 'talk' AND
+            evidence->>'requestSha256' ~ '^[0-9a-f]{64}$' AND
+            jsonb_array_length(evidence->'attempts') BETWEEN 0 AND 8) IS TRUE)
+);
+
+CREATE INDEX model_calls_time ON clockgrove.model_calls (tenant_id, world_id, recorded_at DESC, call_id DESC);
+CREATE INDEX model_calls_run ON clockgrove.model_calls (tenant_id, run_id, recorded_at DESC, call_id DESC);
+CREATE INDEX model_calls_trace ON clockgrove.model_calls (tenant_id, trace_id, recorded_at DESC, call_id DESC);
+CREATE INDEX model_calls_command ON clockgrove.model_calls (tenant_id, command_id, recorded_at DESC, call_id DESC)
+    WHERE command_id IS NOT NULL;
+
+CREATE FUNCTION clockgrove.guard_model_call() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+BEGIN
+  PERFORM 1 FROM clockgrove.agent_runs
+   WHERE tenant_id = NEW.tenant_id AND run_id = NEW.run_id AND session_id = NEW.session_id
+     AND world_id = NEW.world_id AND actor_id = NEW.actor_id AND status = 'running' FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'a model call belongs to a running run of its actor and session'
+      USING ERRCODE = 'CG020';
+  END IF;
+  IF (SELECT count(*) FROM clockgrove.model_calls
+       WHERE tenant_id = NEW.tenant_id AND run_id = NEW.run_id) >= 32 THEN
+    RAISE EXCEPTION 'run model call limit reached' USING ERRCODE = 'CG021';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION clockgrove.guard_model_call() FROM PUBLIC;
+CREATE TRIGGER model_calls_guard BEFORE INSERT ON clockgrove.model_calls
+    FOR EACH ROW EXECUTE FUNCTION clockgrove.guard_model_call();
+CREATE TRIGGER model_calls_immutable BEFORE DELETE OR UPDATE OR TRUNCATE ON clockgrove.model_calls
+    FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+ALTER TABLE clockgrove.model_calls ENABLE ROW LEVEL SECURITY;
+ALTER TABLE clockgrove.model_calls FORCE ROW LEVEL SECURITY;
+CREATE POLICY model_call_reader ON clockgrove.model_calls FOR SELECT
+    USING (clockgrove.runtime_can_access(tenant_id, 'operator_evidence'));
+CREATE POLICY model_call_writer ON clockgrove.model_calls FOR INSERT
+    WITH CHECK (clockgrove.runtime_conversation_participant(tenant_id, session_id));
+GRANT SELECT,INSERT ON TABLE clockgrove.model_calls TO clockgrove_runtime;

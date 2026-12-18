@@ -45,7 +45,7 @@ import {
   routeCostCeilingMicrousd,
   z,
 } from "@clockgrove/model-gateway";
-import { MCP_READ_TURN_DEFAULTS } from "@clockgrove/persistence";
+import { MCP_READ_TURN_DEFAULTS, type TraceContext } from "@clockgrove/persistence";
 import { now } from "./clock.js";
 import { modelSafetyIdentifier } from "./model-safety-identifier.js";
 import { modelTrace } from "./traced-model-gateway.js";
@@ -386,6 +386,13 @@ export interface ActorModelDeps {
     participant: ConversationSessionParticipant,
     session: ConversationSession,
   ) => Promise<readonly StandingConfiguration[]>;
+  readonly recordCall?: (
+    participant: ConversationSessionParticipant,
+    session: ConversationSession,
+    runId: string,
+    record: ModelCallRecord,
+    trace: TraceContext,
+  ) => Promise<void>;
   /**
    * Records the breaker changes a step's model call caused on the run that made the call, before
    * the step's outcome is used.
@@ -566,10 +573,12 @@ export function actorPreparedResponder(deps: ActorModelDeps): PreparedResponder 
           request,
           withheld,
           reserveFallback,
-          (record) =>
-            turn === undefined
-              ? undefined
-              : deps.breakerTransitions?.(participant, session, turn.runId, record),
+          async (record, trace) => {
+            if (turn === undefined) return;
+            await deps.recordCall?.(participant, session, turn.runId, record, trace);
+            if (record.attempts.some((attempt) => attempt.breakerTransitions !== undefined))
+              await deps.breakerTransitions?.(participant, session, turn.runId, record);
+          },
         );
         return {
           ...response,
@@ -626,39 +635,47 @@ async function sendActorStep(
   request: Pick<ModelRequest, "alias" | "callId" | "attribution" | "system" | "messages">,
   withheld: number,
   reserveFallback?: (microusd: number) => Promise<boolean>,
-  recordBreaker?: (record: ModelCallRecord) => Promise<void> | undefined,
+  recordCall?: (record: ModelCallRecord, trace: TraceContext) => Promise<void>,
 ): Promise<ConversationResponse> {
+  const trace = modelTrace();
   let fallbackRefused = false;
+  let admissionFailed: { error: unknown } | undefined;
   const outcome = await deps.gateway.generateObject({
     ...request,
-    attribution: { ...request.attribution, ...modelTrace() },
+    attribution: { ...request.attribution, ...trace },
     schema: OUTPUT,
     ...(reserveFallback === undefined
       ? {}
       : {
           admitFallback: async ({ reserveMicrousd }) => {
-            const admitted = await reserveFallback(routeReserve(reserveMicrousd));
-            fallbackRefused = !admitted;
-            return admitted;
+            try {
+              const admitted = await reserveFallback(routeReserve(reserveMicrousd));
+              fallbackRefused = !admitted;
+              return admitted;
+            } catch (error) {
+              // Let the gateway return the paid attempts before propagating the admission error.
+              admissionFailed = { error };
+              return false;
+            }
           },
         }),
   });
   // The call is paid for and its outcome decided, so a failed evidence write (a lost connection, a
   // run closed or fenced meanwhile) never discards the answer or pays for a second call: it is
   // reported, and the turn goes on (issue 374).
-  if (outcome.record.attempts.some((attempt) => attempt.breakerTransitions !== undefined))
-    await Promise.resolve(recordBreaker?.(outcome.record)).catch((error: unknown) => {
-      console.warn(
-        JSON.stringify({
-          event: "breaker_transitions_not_recorded",
-          callId: outcome.record.callId,
-          // A database error's code (CG020, 23514) or the error's name: never its message's values.
-          reason:
-            (error as { code?: unknown } | null)?.code ??
-            (error instanceof Error ? error.name : "unknown"),
-        }),
-      );
-    });
+  await recordCall?.(outcome.record, trace).catch((error: unknown) => {
+    console.warn(
+      JSON.stringify({
+        event: "model_call_evidence_not_recorded",
+        callId: outcome.record.callId,
+        // A database error's code (CG020, 23514) or the error's name: never its message's values.
+        reason:
+          (error as { code?: unknown } | null)?.code ??
+          (error instanceof Error ? error.name : "unknown"),
+      }),
+    );
+  });
+  if (admissionFailed !== undefined) throw admissionFailed.error;
   if (outcome.status === "failed") {
     if (fallbackRefused)
       return {
@@ -822,6 +839,7 @@ function buildActorGateway(
     aliases: configuration.aliases,
     adapters: { "vercel-ai-gateway": adapter, anthropic: adapter },
     budget: new InMemoryModelBudget(() => PILOT_BUDGET_MICROUSD),
+    // sendActorStep persists the returned record under the turn’s participant and trace.
     accounting: { record: () => undefined },
     safetyIdentifier: modelSafetyIdentifier(signingSecret),
     now,

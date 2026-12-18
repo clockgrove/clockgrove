@@ -3664,22 +3664,57 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
         );
       },
       perceive: this.perceive,
-      breakerTransitions: async (participant, session, runId, record) => {
+      recordCall: async (participant, session, runId, record, trace) => {
         const context = this.#talkContexts.get(participant);
         if (context === undefined) return;
         const authorization = { ...worldAuthorization(context), personaId: participant.personaId };
         const transitions = record.attempts.flatMap((a) => a.breakerTransitions ?? []);
         await withActorCapabilityClient(this.environment, (client) =>
-          withClientTransaction(client, { authorization }, () =>
-            new PostgreSqlRunRecorder(client).breakerTransitions(
+          withClientTransaction(client, { authorization }, async () => {
+            const recorder = new PostgreSqlRunRecorder(client);
+            await recorder.modelCall(
+              session.scope.tenantId,
+              session.scope.worldId,
+              session.sessionId,
+              runId,
+              session.actorId,
+              record.callId,
+              trace,
+              {
+                feature: "talk",
+                alias: record.alias,
+                decision: record.decision,
+                attempts: record.attempts.map((a) => ({
+                  routeId: a.routeId,
+                  provider: a.provider,
+                  model: a.model,
+                  responseModel: a.responseModel,
+                  outcome: a.outcome,
+                  httpStatus: a.httpStatus,
+                  latencyMs: a.latencyMs,
+                  firstByteMs: a.firstByteMs,
+                  inputTokens: a.inputTokens,
+                  outputTokens: a.outputTokens,
+                  cachedInputTokens: a.cachedInputTokens ?? null,
+                  cacheWriteInputTokens: a.cacheWriteInputTokens ?? null,
+                  reasoningTokens: a.reasoningTokens ?? null,
+                  costMicrousd: a.costMicrousd,
+                })),
+                reservedMicrousd: record.reservedMicrousd,
+                costMicrousd: record.costMicrousd,
+                requestSha256: record.requestSha256,
+                outputSha256: record.outputSha256,
+              },
+            );
+            await recorder.breakerTransitions(
               session.scope.tenantId,
               session.scope.worldId,
               session.sessionId,
               runId,
               record,
               transitions,
-            ),
-          ),
+            );
+          }),
         );
       },
       // Issue 354: the actor's own standing subscriptions and intentions, read from its activation
