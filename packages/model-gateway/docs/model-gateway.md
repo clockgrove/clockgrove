@@ -15,13 +15,13 @@ interface ModelGateway {
 ```
 
 Requests supply `alias`, `callId`, `attribution`, `system` and `messages`.
-Runtime attribution includes `traceId` and, for commands, `commandId`. Local decision adapters
-receive both. Provider payloads, request hashes and returned accounting records exclude them.
-The gateway passes these IDs separately to the accounting sink. For decisions it also passes
-the route ID, provider and any available failure HTTP status. Sink errors propagate to the caller.
-Talk uses `accounting: "settle-with-turn"` because `sendActorStep` persists the returned record.
-When any decision alias is configured, `createModelGateway` requires a sink with a callable
-`recordDecision` and rejects `"settle-with-turn"` at construction.
+Local decision adapters receive runtime attribution including `traceId` and, for commands, `commandId`.
+Provider payloads, request hashes and returned records exclude both IDs.
+Accounting sinks receive them separately, plus decision route ID, provider and available failure
+HTTP status. Sink errors propagate.
+Talk uses `accounting: "settle-with-turn"` because `sendActorStep` persists returned records.
+With decision aliases, `createModelGateway` requires callable `accounting.recordDecision`,
+rejecting `"settle-with-turn"`.
 `generateObject` also takes a Zod `schema`. See [`decide`](#decide).
 Attribution names tenant, world and actor, with optional session, run, principal and persona.
 Shared consolidation uses `actorId: null`, a family, space or world `audience`, and the world system principal.
@@ -212,9 +212,8 @@ with no streaming, structured output or fallback chain.
 - **Record.** Every call writes a `DecisionCallRecord` through `ModelAccountingSink.recordDecision`: model,
   response model, outcome, label, confidence, latency, cost in microdollars, `reservedMicrousd` (0 when
   refused before reserving), the request hash, `providerCalled`, and the reported `inputTokens` and
-  `outputTokens` (0 when not called, null when unknown). Cost is the reported cost, else tokens × the
-  configured price, else null. `decisionAlias` has no price unless `priceUsdPerMTok` is given; an explicit
-  zero price is zero. Unknown cost settles the full ceiling.
+  `outputTokens` (0 when not called, null when unknown). Cost uses reported cost, then tokens × configured price, then null.
+  `decisionAlias` is unpriced without `priceUsdPerMTok`. Explicit zero counts as priced. Unknown cost settles the full ceiling.
 - **Scripted decider.** `ScriptedDecider` answers from a per-route script of `answer`, `http` or `refusal`
   steps. Script exhaustion returns `unavailable` with zero cost.
   See the [offline compiler route](../../../docs/protocols/authoring-workflow.md#offline-compiler-route).
