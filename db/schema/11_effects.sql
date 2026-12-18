@@ -619,14 +619,36 @@ CREATE POLICY decision_writer ON clockgrove.decision_calls FOR INSERT
       ) END);
 GRANT SELECT,INSERT ON TABLE clockgrove.decision_calls TO clockgrove_runtime;
 
--- LIKE copies the receipt checks and indexes but excludes foreign keys and policies.
 CREATE TABLE clockgrove.decision_call_recoveries (
-    LIKE clockgrove.decision_calls INCLUDING ALL,
+    tenant_id text NOT NULL,
+    world_id text NOT NULL,
+    timeline_id text NOT NULL,
+    partition_id text NOT NULL,
+    space_id text NOT NULL,
+    actor_id text NOT NULL,
+    session_id text,
+    run_id text,
+    trace_id text,
+    command_id text,
+    call_id text NOT NULL,
+    artifact_id text NOT NULL,
+    privacy_class text NOT NULL CHECK (privacy_class IN ('conversation','private_cognition')),
+    alias text NOT NULL,
+    policy_version text NOT NULL,
+    model text NOT NULL,
+    outcome text NOT NULL,
+    request_sha256 text NOT NULL CHECK (request_sha256 ~ '^[0-9a-f]{64}$'),
+    recorded_at timestamptz DEFAULT clock_timestamp() NOT NULL CHECK (isfinite(recorded_at)),
+    PRIMARY KEY (tenant_id, artifact_id),
     FOREIGN KEY (tenant_id, world_id, timeline_id, session_id)
       REFERENCES clockgrove.conversation_sessions(tenant_id, world_id, timeline_id, session_id),
     FOREIGN KEY (tenant_id, artifact_id, world_id, timeline_id, partition_id, space_id, privacy_class)
       REFERENCES clockgrove.artifact_references(tenant_id, artifact_id, world_id, timeline_id, partition_id, space_id, privacy_class)
 );
+CREATE INDEX decision_call_recoveries_scope ON clockgrove.decision_call_recoveries
+    (tenant_id, world_id, timeline_id, space_id, recorded_at DESC, artifact_id DESC);
+CREATE INDEX decision_call_recoveries_session ON clockgrove.decision_call_recoveries (tenant_id, session_id)
+    WHERE session_id IS NOT NULL;
 ALTER TABLE clockgrove.decision_call_recoveries ENABLE ROW LEVEL SECURITY;
 ALTER TABLE clockgrove.decision_call_recoveries FORCE ROW LEVEL SECURITY;
 CREATE POLICY decision_reader ON clockgrove.decision_call_recoveries FOR SELECT
