@@ -412,6 +412,12 @@
     "claim": "Dev world scenarios run to a recorded run with the expected step sequence",
     "reason": "Nightly (question 2): it proves a developer command (dev:world) end to end, our own tooling, not the product."
   },
+  "test/dev-world-spend.journey.postgres.test.ts": {
+    "tier": 2,
+    "seconds": 25,
+    "claim": "A local world refuses uncapped paid play and shares one cent across real actor turns, including unknown usage.",
+    "reason": "Nightly developer command journey provisions a disposable PostgreSQL cluster and Worker with a loopback gateway."
+  },
   "test/dev-world.journey.postgres.test.ts": {
     "tier": 2,
     "seconds": 35.3,
