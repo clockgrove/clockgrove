@@ -24,29 +24,41 @@ it("world-local session CLI persists triggered offers, one reminder and actual u
       import.meta.dirname,
       "../plugin/skills/make-a-world/references/brief.yaml",
     );
-    const checked = JSON.parse(
-      execFileSync(
-        "npm",
-        [
-          "exec",
-          "--offline",
-          "--yes",
-          "--package",
-          process.env.SCAFFOLD_TEST_TARBALL!,
-          "--",
-          "clockgrove",
-          "brief",
-          "check",
-          "--brief",
-          brief,
-        ],
-        {
-          cwd: world,
-          encoding: "utf8",
-          env: { ...process.env, npm_config_cache: process.env.SCAFFOLD_TEST_NPM_CACHE! },
-        },
+    const project = path.join(world, "skill-install");
+    execFileSync(
+      "npm",
+      [
+        "exec",
+        "--offline",
+        "--yes",
+        "--package",
+        process.env.SCAFFOLD_TEST_TARBALL!,
+        "--",
+        "create-clockgrove",
+        "install-skill",
+        "--harness",
+        "codex",
+        "--directory",
+        project,
+      ],
+      {
+        cwd: world,
+        env: { ...process.env, npm_config_cache: process.env.SCAFFOLD_TEST_NPM_CACHE! },
+      },
+    );
+    const tools = JSON.parse(
+      await readFile(
+        path.join(project, ".agents/skills/make-a-world/references/installed-tools.json"),
+        "utf8",
       ),
     );
+    const checked = JSON.parse(
+      execFileSync(tools.clockgrove[0], ["brief", "check", "--brief", brief], {
+        cwd: world,
+        encoding: "utf8",
+      }),
+    );
+    await rm(project, { recursive: true });
     expect(checked.result.brief.name).toBe("Lantern garden");
     expect(checked.result.brief.quest).toEqual([
       { when: "The gardener needs shelter.", wakes: ["gardener"], cues: ["lantern"] },
