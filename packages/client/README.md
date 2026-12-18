@@ -1,12 +1,12 @@
 # @clockgrove/client
 
-Every Clockgrove client talks to a world through this package. It holds the scene protocol (opening the scene socket, converging snapshots and patches into a committed projection, recovering after a lost connection), the runtime's HTTP reads and commands, and the Talk turn protocol. It depends only on `@clockgrove/contracts/client` and the platform `WebSocket` and `fetch`, and re-exports that whole entry, so a client imports the protocol's types and decoders from here alone. It has no UI-framework or DOM types and runs unchanged in a browser and in Node. Settings: [read commands](../../docs/protocols/settings.md). The wire contract is the [scene protocol specification](../../docs/protocols/scene-protocol.md); the runtime's design is the [realtime projection protocol](../../docs/protocols/realtime-projection.md).
+This SDK handles scene sockets, snapshot and patch convergence, recovery, HTTP commands and reads, private games and Talk turns. It re-exports its sole package dependency, `@clockgrove/contracts/client`, including types and decoders. Browser and Node clients use platform `WebSocket` and `fetch` without DOM or framework types. See [settings](../../docs/protocols/settings.md), the [scene wire contract](../../docs/protocols/scene-protocol.md) and [realtime projection design](../../docs/protocols/realtime-projection.md).
 
 ## Connect
 
-The client never holds a token. It takes a `CredentialProvider` (`src/credentials.ts`): a function that returns a fresh token from one of the world's trusted issuers, such as `() => game.token()`. The SDK calls it at each scene connect and reconnect, for each HTTP request (a resent Talk turn included), and for a fresh ticket when the current one expires within 5 s (`TICKET_RENEW_MARGIN_MS`). Expiry is measured from the answer's `expiresInMs` and the time the exchange was sent, so device clock skew does not matter.
+The SDK stores no token. Supply a `CredentialProvider` (`src/credentials.ts`) such as `() => game.token()`. It supplies fresh tokens on scene connections, reconnections, HTTP requests (including Talk resends) and ticket renewal within 5 s of expiry (`TICKET_RENEW_MARGIN_MS`). Measuring `expiresInMs` from exchange send time avoids device clock skew.
 
-The world's deployment lists the issuers it trusts (`TRUSTED_ISSUERS`; see the [runtime runbook](../../docs/runbooks/runtime.md#trusted-token-issuers)). A player's client passes the player's token. A game backend calling the world passes its own service token, from an issuer the world marks `"callerKind": "service"`.
+Players use their own tokens. Game backends use service tokens from issuers marked `"callerKind": "service"` in the world's [`TRUSTED_ISSUERS`](../../docs/runbooks/runtime.md#trusted-token-issuers).
 
 `sceneSocket(scope, credential, origin, { fetch?, signal? })` (`src/transport.ts`):
 
@@ -42,17 +42,9 @@ client.disconnect();
 
 ## In-page loopback
 
-`loopbackTransport(source, scope)` implements `ProjectionSocket`, like `webSocketTransport`.
-For an in-memory host, pass `() => loopbackTransport(host, scope)` to `SceneProjectionClient`.
-The client imports no simulator; it uses the structural `LoopbackSceneSource` port.
-Full snapshots, resume/ack, bounded pending delivery and close cleanup follow the scene protocol.
-The [in-page host contract](../simulator/docs/in-page-host.md#scene-loopback) covers construction,
-commands and single-player limits. Loopback serves one trusted local player without network,
-credentials, persistence or runtime HTTP commands.
+Pass `() => loopbackTransport(host, scope)` to `SceneProjectionClient` for one trusted in-memory player. Like `webSocketTransport`, it implements `ProjectionSocket` with snapshots, resume/ack, bounded pending delivery and close cleanup. The structural `LoopbackSceneSource` port requires no simulator import, network, credentials, persistence or runtime HTTP commands. See [construction, commands and limits](../simulator/docs/in-page-host.md#scene-loopback).
 
-To switch worlds, disconnect and construct a new `SceneProjectionClient` with hosted scope and
-a `sceneSocket` factory using the world's credentials; reuse the projection callback and call `connect()`.
-`sceneSocket` opens `webSocketTransport` after a ticket exchange. Local state is not uploaded.
+To switch worlds, disconnect and create a `SceneProjectionClient` with hosted scope, the same callback and a `sceneSocket` factory using world credentials. Call `connect()` to exchange a ticket and open `webSocketTransport`. Local state stays local.
 
 ## Receive the feed
 
@@ -136,6 +128,20 @@ world.kill("SIGTERM"); // wait for its exit (code 0) before starting the next wo
 - **Owner controls.** With `owner.credential`, an owner tool manages MCP servers (`POST {origin}/v1/runtime/mcp/<action>`) and effect approvals (`POST {origin}/v1/runtime/effects/<action>`). This package exports their request and answer shapes and decoders (`McpBindRequest`, `decodeMcpInstallationsAnswer`, `EffectDecisionRequest`, `decodeEffectApprovalsAnswer` and the rest, from `packages/contracts/src/owner-controls.ts`). The world reaches only its own deterministic MCP server, so tests need no network.
 - **Scenarios.** `--scenario <name>` starts the world in a state the pack names (`runs`, `grants`, `conversations`, `approvals`, `research` in the fixture world). See [local world scenarios](../../docs/runbooks/runtime.md#local-world-scenarios).
 - **Clock.** The world starts paused. The owner advances one space at a time with `POST {origin}/v1/runtime/clock/advance` and `{ ...scope, spanMs }`, or the repeat-safe `{ ...scope, throughMs }`; the watching `SceneProjectionClient` receives the patches. See [local world clock](../../docs/runbooks/runtime.md#local-world-clock).
+
+## Play a private game
+
+```ts
+import { PrivateGameClient } from "@clockgrove/client";
+
+const games = new PrivateGameClient(origin);
+const { answer, token } = await games.start();
+if (!token) throw new Error("Missing guest token");
+const next = await games.act(answer.gameId, token, { kind: "move", exit: "north" });
+if (next.refusal) console.log(await games.why(answer.gameId, token));
+```
+
+Save the game id and secret guest token to resume. Alternatively, call `start(token)` with your trusted visitor credential. Pass the id and token to `current`, `score`, `whyScore`, `journal`, `undo`, `startOver` or `restart`. HTTP errors throw `ApiRefusal`. A refused action returns a `PrivateGameAnswer` with a refusal code and reason.
 
 ## Conformance suite
 

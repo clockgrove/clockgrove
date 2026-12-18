@@ -16,6 +16,7 @@ export {
   TICKET_RENEW_MARGIN_MS,
 } from "./credentials.js";
 export { type LoopbackSceneSource, loopbackTransport } from "./loopback.js";
+export * from "./private-games.js";
 export { applyScenePatch, livingSceneOf, sameSceneScope } from "./scene-patch.js";
 export {
   emptyScene,

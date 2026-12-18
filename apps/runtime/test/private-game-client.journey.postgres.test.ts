@@ -1,0 +1,83 @@
+import { execFile } from "node:child_process";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { expect, it } from "vitest";
+import { writeLighthouseGame } from "../../../packages/simulator/test/fixtures/winnability.js";
+import { type LocalWorldReady, runLocalWorld } from "../local/world.js";
+
+const run = promisify(execFile);
+const player = `
+import { PrivateGameClient } from "@clockgrove/client";
+const client = new PrivateGameClient(process.argv[2]);
+const { answer, token } = await client.start();
+const game = [answer.gameId, token];
+const refused = await client.act(...game, { kind: "move", exit: "up" });
+const why = await client.why(...game);
+const won = await client.act(...game, { kind: "move", exit: "north" });
+const { score } = await client.score(...game);
+const { points } = await client.whyScore(...game);
+const { journal } = await client.journal(...game);
+const current = await client.current(...game);
+const undo = await client.undo(...game);
+const over = await client.startOver(...game);
+const restart = await client.restart(...game);
+console.log(JSON.stringify({
+  start: [answer.turn, answer.outcome], refusal: [refused.turn, why.refusal.rule],
+  result: [won.turn, won.outcome, score, current.turn], points,
+  history: journal.map(entry => entry.kind), resets: [undo.turn, over.turn, restart.turn]
+}));
+`;
+
+it("wins the local lighthouse game using only the packed client", async ({ onTestFinished }) => {
+  const work = await mkdtemp(join(tmpdir(), "game-client-"));
+  onTestFinished(() => rm(work, { recursive: true, force: true }));
+  const pack = join(work, "lighthouse");
+  const when = { kind: "moved", spaceId: "beacon.gallery" };
+  await writeLighthouseGame(
+    pack,
+    { points: [{ id: "charts", when }], win: { points: ["charts"] } },
+    "cyclic",
+  );
+  const build = fileURLToPath(
+    new URL("../../../packages/client/release/pack.mjs", import.meta.url),
+  );
+  const { stdout } = await run(process.execPath, [build, join(work, "out")]);
+  const installed = join(work, "node_modules/@clockgrove/client");
+  await mkdir(installed, { recursive: true });
+  await run("tar", [
+    "-xzf",
+    stdout.trim().split("\n").at(-1)!,
+    "--strip-components=1",
+    "-C",
+    installed,
+  ]);
+  const script = join(work, "play.mjs");
+  await writeFile(script, player);
+
+  const ready = Promise.withResolvers<LocalWorldReady>();
+  const stop = Promise.withResolvers<void>();
+  const running = runLocalWorld(
+    { pack, port: 0, privateGameDirectory: join(work, "state"), sessionMs: 5 * 60_000 },
+    ready.resolve,
+    stop.promise,
+  );
+  try {
+    const world = await Promise.race([ready.promise, running]);
+    if (!world) throw new Error("Local world stopped before ready");
+    const result = await run(process.execPath, [script, world.origin], { cwd: work });
+    expect(JSON.parse(result.stdout)).toEqual({
+      start: [0, "playing"],
+      refusal: [0, "Exit from the current room"],
+      result: [1, "won", 1, 1],
+      points: [{ id: "charts", cause: 2, event: when }],
+      history: ["started", "action", "point"],
+      resets: [0, 0, 0],
+    });
+  } finally {
+    stop.resolve();
+    await running;
+  }
+}, 240_000);

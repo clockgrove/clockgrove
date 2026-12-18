@@ -1,0 +1,316 @@
+import {
+  array,
+  ContractDecodeError,
+  exactKeys,
+  literal,
+  nonNegativeInteger,
+  record,
+  string,
+} from "@clockgrove/contracts/client";
+import { refusalFrom } from "./world-client.js";
+
+type Decode<T> = (value: unknown, path: string) => T;
+type Fields = Record<string, Decode<unknown>>;
+type Decoded<F extends Fields> = { readonly [K in keyof F]: ReturnType<F[K]> };
+
+function fields<R extends Fields, O extends Fields = Record<never, never>>(
+  required: R,
+  optional?: O,
+) {
+  return (input: unknown, path = "privateGame"): Decoded<R> & Partial<Decoded<O>> => {
+    const value = record(input, path);
+    exactKeys(value, Object.keys(required), Object.keys(optional ?? {}), path);
+    const result: Record<string, unknown> = {};
+    for (const [key, decode] of Object.entries(required))
+      result[key] = decode(value[key], `${path}.${key}`);
+    if (optional)
+      for (const [key, decode] of Object.entries(optional)) {
+        if (key in value) result[key] = decode(value[key], `${path}.${key}`);
+      }
+    return result as Decoded<R> & Partial<Decoded<O>>;
+  };
+}
+
+function choice<T extends string>(...choices: T[]): Decode<T> {
+  return (v, p) => literal(v, choices, p);
+}
+function list<T>(decode: Decode<T>): Decode<readonly T[]> {
+  return (v, p) => array(v, p, decode);
+}
+
+const use = choice("strike", "pry", "open", "consume");
+const sense = choice("listen", "touch", "light", "extinguish");
+const sound = choice("sound-stopped", "sound-returned");
+const actions = [
+  "move",
+  "pickup",
+  "drop",
+  "put",
+  "use",
+  "light",
+  "extinguish",
+  "listen",
+  "touch",
+] as const;
+
+function normalizedAction(value: unknown, path: string) {
+  const kind = literal(record(value, path).kind, actions, path);
+  switch (kind) {
+    case "move":
+      return fields({ kind: choice(kind), exit: string })(value, path);
+    case "pickup":
+    case "drop":
+      return fields({ kind: choice(kind), objectId: string })(value, path);
+    case "put":
+      return fields({ kind: choice(kind), objectId: string, containerId: string })(value, path);
+    case "use":
+      return fields({ kind: choice(kind), targetId: string, toolId: string, use })(value, path);
+    case "light":
+    case "extinguish":
+      return fields({ kind: choice(kind), target: string })(value, path);
+    case "listen":
+    case "touch":
+      return fields({ kind: choice(kind) })(value, path);
+  }
+}
+
+export type PrivateGameAction =
+  | ReturnType<typeof normalizedAction>
+  | { readonly kind: "take"; readonly objectId: string }
+  | { readonly kind: "put-out"; readonly target: string };
+
+export function decodePrivateGameAction(value: unknown, path = "action"): PrivateGameAction {
+  const { kind } = record(value, path);
+  if (kind === "take") return fields({ kind: choice(kind), objectId: string })(value, path);
+  if (kind === "put-out") return fields({ kind: choice(kind), target: string })(value, path);
+  return normalizedAction(value, path);
+}
+
+const travelCodes = ["not-joined", "unknown-space", "no-exit", "too-dark", "entry-denied"] as const;
+const refusal = {
+  code: choice(
+    ...travelCodes,
+    "won",
+    "turn-limit",
+    "unknown-target",
+    "group",
+    "not-light",
+    "policy-denied",
+    "unavailable",
+    "anchored",
+    "space-only",
+    "invalid-crossing",
+    "wrong-placement",
+    "not-held",
+    "inaccessible",
+    "full",
+    "unknown-use",
+    "same-object",
+    "tool-unreachable",
+    "target-unreachable",
+    "tool-unsupported",
+    "target-unsupported",
+    "missing-physics",
+    "unusable",
+    "already-opened",
+  ),
+  reason: string,
+};
+export type PrivateGameRefusal = Decoded<typeof refusal>;
+export type PrivateGameRefusalCode = PrivateGameRefusal["code"];
+
+function look(value: unknown, path: string) {
+  const { ok } = record(value, path);
+  if (typeof ok !== "boolean") throw new ContractDecodeError(path, "expected a look result");
+  if (!ok)
+    return fields({ ok: () => false as const, code: choice(...travelCodes), reason: string })(
+      value,
+      path,
+    );
+  return fields({
+    ok: () => true as const,
+    spaceId: string,
+    name: string,
+    description: string,
+    exits: list(fields({ name: string, to: string, destination: string })),
+    entities: list(
+      fields({ id: string, name: string, description: string }, { damageEventId: string }),
+    ),
+  })(value, path);
+}
+
+const player = { gameId: string, guestId: string };
+const score = { score: nonNegativeInteger };
+export const decodePrivateGameAnswer = fields(
+  {
+    ...player,
+    ...score,
+    turn: nonNegativeInteger,
+    outcome: choice("playing", "won"),
+    look,
+    inventory: list(string),
+  },
+  {
+    refusal: fields(refusal),
+    sounds: list(string),
+    found: list(fields({ id: string, name: string })),
+    changes: list(
+      fields({
+        kind: sound,
+        text: string,
+        cause: nonNegativeInteger,
+        act: choice(...actions),
+        position: nonNegativeInteger,
+      }),
+    ),
+  },
+);
+export type PrivateGameAnswer = ReturnType<typeof decodePrivateGameAnswer>;
+
+export const decodePrivateGameStart = fields(
+  {
+    answer: decodePrivateGameAnswer,
+    identity: fields({ issuer: string, subject: string }),
+  },
+  { token: string },
+);
+export type PrivateGameStart = ReturnType<typeof decodePrivateGameStart>;
+
+export const decodePrivateGameScore = fields(score);
+export type PrivateGameScore = ReturnType<typeof decodePrivateGameScore>;
+export const decodePrivateGameWhy = fields({
+  refusal: (value: unknown, path: string) =>
+    value === null ? null : fields({ ...refusal, rule: string })(value, path),
+});
+export type PrivateGameWhy = ReturnType<typeof decodePrivateGameWhy>;
+
+function fact(value: unknown, path: string) {
+  const kind = literal(
+    record(value, path).kind,
+    ["sensed", "moved", "pickup", "drop", "put", "use", "sound-stopped", "sound-returned"],
+    path,
+  );
+  switch (kind) {
+    case "sensed":
+      return fields({ kind: choice(kind), sense })(value, path);
+    case "moved":
+      return fields({ kind: choice(kind), spaceId: string })(value, path);
+    case "pickup":
+    case "drop":
+      return fields({ kind: choice(kind), objectId: string })(value, path);
+    case "put":
+      return fields({ kind: choice(kind), objectId: string, containerId: string })(value, path);
+    case "use":
+      return fields({ kind: choice(kind), targetId: string, use })(value, path);
+    case "sound-stopped":
+    case "sound-returned":
+      return fields({ kind: sound })(value, path);
+  }
+}
+const point = { id: string, cause: nonNegativeInteger };
+export const decodePrivateGameWhyScore = fields({
+  points: list(fields({ ...point, event: fact })),
+});
+export type PrivateGameWhyScore = ReturnType<typeof decodePrivateGameWhyScore>;
+
+function entry(value: unknown, path: string) {
+  const kind = literal(
+    record(value, path).kind,
+    ["started", "action", "hearing", "point", "undo", "start-over"],
+    path,
+  );
+  switch (kind) {
+    case "started":
+      return fields({ kind: choice(kind), ...player })(value, path);
+    case "action":
+      return fields({ kind: choice(kind), action: normalizedAction })(value, path);
+    case "hearing":
+      return fields({ kind: choice(kind), cause: nonNegativeInteger, text: string, change: sound })(
+        value,
+        path,
+      );
+    case "point":
+      return fields({ kind: choice(kind), ...point })(value, path);
+    case "undo":
+      return fields({
+        kind: choice(kind),
+        action: (v: unknown, p: string) => (v === null ? null : nonNegativeInteger(v, p)),
+      })(value, path);
+    case "start-over":
+      return fields({ kind: choice(kind) })(value, path);
+  }
+}
+export const decodePrivateGameJournal = fields({ journal: list(entry) });
+export type PrivateGameJournal = ReturnType<typeof decodePrivateGameJournal>;
+
+function gamePath(gameId: string) {
+  if (gameId === "." || gameId === "..")
+    throw new ContractDecodeError("gameId", "invalid path segment");
+  return `/${encodeURIComponent(string(gameId, "gameId"))}`;
+}
+
+export class PrivateGameClient {
+  constructor(
+    readonly origin: string,
+    private readonly fetch?: typeof globalThis.fetch,
+  ) {}
+
+  private async request<T>(
+    path: string,
+    token: string | undefined,
+    decode: Decode<T>,
+    method = "GET",
+    action?: PrivateGameAction,
+  ): Promise<T> {
+    const response = await (this.fetch ?? globalThis.fetch)(
+      new URL(`/v1/private-games${path}`, this.origin),
+      {
+        method,
+        headers: {
+          ...(token !== undefined ? { authorization: `Bearer ${string(token, "token")}` } : {}),
+          ...(action ? { "content-type": "application/json" } : {}),
+        },
+        ...(action ? { body: JSON.stringify(action) } : {}),
+      },
+    );
+    if (!response.ok) throw await refusalFrom(response);
+    return decode(await response.json(), "privateGame");
+  }
+
+  start(token?: string): Promise<PrivateGameStart> {
+    return this.request("", token, decodePrivateGameStart, "POST");
+  }
+  act(gameId: string, token: string, action: PrivateGameAction): Promise<PrivateGameAnswer> {
+    return this.request(
+      `${gamePath(gameId)}/act`,
+      token,
+      decodePrivateGameAnswer,
+      "POST",
+      decodePrivateGameAction(action),
+    );
+  }
+  current(gameId: string, token: string): Promise<PrivateGameAnswer> {
+    return this.request(gamePath(gameId), token, decodePrivateGameAnswer);
+  }
+  why(gameId: string, token: string): Promise<PrivateGameWhy> {
+    return this.request(`${gamePath(gameId)}/why`, token, decodePrivateGameWhy);
+  }
+  score(gameId: string, token: string): Promise<PrivateGameScore> {
+    return this.request(`${gamePath(gameId)}/score`, token, decodePrivateGameScore);
+  }
+  whyScore(gameId: string, token: string): Promise<PrivateGameWhyScore> {
+    return this.request(`${gamePath(gameId)}/why-score`, token, decodePrivateGameWhyScore);
+  }
+  journal(gameId: string, token: string): Promise<PrivateGameJournal> {
+    return this.request(`${gamePath(gameId)}/journal`, token, decodePrivateGameJournal);
+  }
+  undo(gameId: string, token: string): Promise<PrivateGameAnswer> {
+    return this.request(`${gamePath(gameId)}/undo`, token, decodePrivateGameAnswer, "POST");
+  }
+  startOver(gameId: string, token: string): Promise<PrivateGameAnswer> {
+    return this.request(`${gamePath(gameId)}/start-over`, token, decodePrivateGameAnswer, "POST");
+  }
+  restart(gameId: string, token: string): Promise<PrivateGameAnswer> {
+    return this.request(`${gamePath(gameId)}/restart`, token, decodePrivateGameAnswer, "POST");
+  }
+}
