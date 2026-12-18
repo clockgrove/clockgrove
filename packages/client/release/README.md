@@ -53,6 +53,10 @@ scene.disconnect();
 
 The scene protocol, HTTP API and conformance suite are documented in the [repository](https://github.com/clockgrove/clockgrove/tree/main/packages/client#readme).
 
+## Trace a request
+
+Pass `{ traceparent }` as the final options argument to forward a W3C trace context, or omit it to generate one per HTTP call. Read `receipt.traceId` in the example above, or call `.withTrace()` before awaiting any HTTP call to get `{ value, traceId }`. The ID comes from the engine's `traceresponse` header and is `undefined` if the header is missing, invalid or inaccessible.
+
 ## Licence
 
 MIT

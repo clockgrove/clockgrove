@@ -75,6 +75,8 @@ The pure reducer is `initialConvergence(scope)` and `reduceProjection(state, act
 
 `ClientTelemetry` (`src/telemetry.ts`), `{ measure(name, category, value) }`, optionally receives reducer latency, scene recovery and socket errors; otherwise nothing is measured.
 
+Pass a W3C `traceparent` in the final options argument of any HTTP call, including private games and the ticket exchange in `sceneSocket`. The SDK forwards it unchanged or generates a fresh one per call if omitted. For example, `const { value, traceId } = await world.say(access, actorId, "Hello", { traceparent }).withTrace()` gives both the usual result and the engine's trace ID, even for calls returning primitive values. You can also read `traceId` directly on object results and `ApiRefusal`. It comes from the last response's `traceresponse` header and is `undefined` when that header is missing, invalid or inaccessible.
+
 ## Send a command
 
 `WorldClient(origin, { fetch?, telemetry? })` (`src/world-client.ts`) holds the runtime's HTTP reads and commands. Every request is a `POST` with a fresh bearer token; the provider is called once per request. A command takes a `WorldAccess`: the credential provider, the observed scope and optional hooks:
