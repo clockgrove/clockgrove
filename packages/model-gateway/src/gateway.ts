@@ -479,7 +479,14 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
       outputSha256: last.text === "" ? null : await sha256(last.text),
     };
     await options.accounting.record(record);
-    if (admissionFailed !== undefined) throw admissionFailed.error;
+    if (admissionFailed !== undefined) {
+      try {
+        await request.onAdmissionError?.(record);
+      } catch {
+        // An observer failure must not replace the original admission error.
+      }
+      throw admissionFailed.error;
+    }
     if (outcome === "completed") return { status: "completed", value: value as T, record };
     if (fallbackRefused)
       return { status: "failed", code: "budget_exceeded", retryable: false, record };

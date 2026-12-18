@@ -639,7 +639,25 @@ async function sendActorStep(
 ): Promise<ConversationResponse> {
   const trace = modelTrace();
   let fallbackRefused = false;
-  let admissionFailed: { error: unknown } | undefined;
+  async function recordEvidence(record: ModelCallRecord): Promise<void> {
+    // The call is paid for and its outcome decided, so a failed evidence write (a lost connection, a
+    // run closed or fenced meanwhile) never discards the answer or pays for a second call: it is
+    // reported, and the turn goes on (issue 374).
+    await recordCall?.(record, trace).catch((error: unknown) => {
+      console.warn(
+        JSON.stringify({
+          event: record.attempts.some((attempt) => attempt.breakerTransitions !== undefined)
+            ? "breaker_transitions_not_recorded"
+            : "model_call_evidence_not_recorded",
+          callId: record.callId,
+          // A database error's code (CG020, 23514) or the error's name: never its message's values.
+          reason:
+            (error as { code?: unknown } | null)?.code ??
+            (error instanceof Error ? error.name : "unknown"),
+        }),
+      );
+    });
+  }
   const outcome = await deps.gateway.generateObject({
     ...request,
     attribution: { ...request.attribution, ...trace },
@@ -648,36 +666,14 @@ async function sendActorStep(
       ? {}
       : {
           admitFallback: async ({ reserveMicrousd }) => {
-            try {
-              const admitted = await reserveFallback(routeReserve(reserveMicrousd));
-              fallbackRefused = !admitted;
-              return admitted;
-            } catch (error) {
-              // Let the gateway return the paid attempts before propagating the admission error.
-              admissionFailed = { error };
-              return false;
-            }
+            const admitted = await reserveFallback(routeReserve(reserveMicrousd));
+            fallbackRefused = !admitted;
+            return admitted;
           },
+          onAdmissionError: recordEvidence,
         }),
   });
-  // The call is paid for and its outcome decided, so a failed evidence write (a lost connection, a
-  // run closed or fenced meanwhile) never discards the answer or pays for a second call: it is
-  // reported, and the turn goes on (issue 374).
-  await recordCall?.(outcome.record, trace).catch((error: unknown) => {
-    console.warn(
-      JSON.stringify({
-        event: outcome.record.attempts.some((attempt) => attempt.breakerTransitions !== undefined)
-          ? "breaker_transitions_not_recorded"
-          : "model_call_evidence_not_recorded",
-        callId: outcome.record.callId,
-        // A database error's code (CG020, 23514) or the error's name: never its message's values.
-        reason:
-          (error as { code?: unknown } | null)?.code ??
-          (error instanceof Error ? error.name : "unknown"),
-      }),
-    );
-  });
-  if (admissionFailed !== undefined) throw admissionFailed.error;
+  await recordEvidence(outcome.record);
   if (outcome.status === "failed") {
     if (fallbackRefused)
       return {

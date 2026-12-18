@@ -94,8 +94,8 @@ The SDK makes no retries (`maxRetries: 0`); every retry or fallback is the gatew
 each fallback route the gateway asks it with that route's worst case (`routeCostCeilingMicrousd`:
 measured input × input price + `maxOutputTokens` × output price). If it answers false, the call ends
 `budget_exceeded` (not retryable), decision `budget_refused`, with the attempts already made. If it
-rejects, the gateway records the attempts (decision `exhausted`) and rethrows, so a caller's error is
-never reported as a spent budget.
+rejects, the gateway records the attempts (decision `exhausted`), passes that record to the optional
+`onAdmissionError` observer and rethrows the original error even if the observer fails.
 
 **Breakers** (`src/breaker.ts`), one per route, in memory:
 

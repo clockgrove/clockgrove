@@ -68,6 +68,8 @@ export interface ModelRequest {
     readonly routeId: string;
     readonly reserveMicrousd: number;
   }) => Promise<boolean>;
+  /** Receives the settled record before a rejected admitFallback propagates without a result. */
+  readonly onAdmissionError?: (record: ModelCallRecord) => Promise<void>;
 }
 
 export interface StructuredModelRequest<T> extends ModelRequest {
