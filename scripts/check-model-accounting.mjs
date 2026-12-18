@@ -58,8 +58,10 @@ function recordsDecisions(options, checker) {
   const sink = propertyValue(options, "accounting", checker);
   if (!sink) return false;
   // A factory's declared ModelAccountingSink type makes recordDecision optional.
-  const hasCallback = (value) =>
-    Boolean(value && propertyValue(value, "recordDecision", checker)?.body);
+  const hasCallback = (value) => {
+    const body = value && propertyValue(value, "recordDecision", checker)?.body;
+    return Boolean(body && !discards(body));
+  };
   if (ts.isCallExpression(sink)) {
     const body = checker.getResolvedSignature(sink)?.declaration?.body;
     if (!body) return false;
@@ -104,7 +106,7 @@ function accountingProblems(files) {
       ts.isMethodDeclaration(node)
     ) {
       const name = ts.isComputedPropertyName(node.name)
-        ? node.name.expression.text
+        ? checker.getTypeAtLocation(node.name.expression).value
         : node.name.text;
       if (name === "record" || name === "recordDecision" || name === "accounting") {
         const value = resolveValue(node, checker);
@@ -160,6 +162,11 @@ export async function checkModelAccounting(root) {
     const good = { record: save, recordDecision: save };
     createModelGateway({ decisionAliases: [alias], accounting: good });
     createModelGateway({ accounting: collected });
+    const key = "recordDecision";
+    createModelGateway({ decisionAliases: [alias], accounting: { record: save, [key]: () => undefined } });
+    createModelGateway({ decisionAliases: [alias], accounting: { record: save, [key]: save } });
+    const recordKey = "record";
+    createModelGateway({ accounting: { [recordKey]: ignore } });
     `,
       ],
     ]),
@@ -177,6 +184,9 @@ export async function checkModelAccounting(root) {
       `${file}:19: decisionAliases requires recordDecision`,
       `${file}:20: decisionAliases requires recordDecision`,
       `${file}:22: decisionAliases requires recordDecision`,
+      `${file}:28: decisionAliases requires recordDecision`,
+      `${file}:28: recordDecision discards model accounting`,
+      `${file}:31: record discards model accounting`,
     ],
   );
   const files = await sourceFiles(root, (name) => name.startsWith("apps/runtime/src/"));
