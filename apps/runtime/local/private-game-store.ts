@@ -161,6 +161,9 @@ export function openGameStore(directory: string, now: () => number) {
         return exists.get(id, sequence) ? "call-completed" : "unknown-call";
       });
     },
+    denyInspection(id: string, viewer: string) {
+      access(() => audit.run(viewer, id, "calls", "deny"));
+    },
     inspect(id: string, principal: string, conversation: boolean, after: number, limit: number) {
       return access((time) => {
         if (!db.prepare("SELECT 1 FROM games WHERE id = ?").get(id)) return;

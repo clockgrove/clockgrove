@@ -574,7 +574,19 @@ it("retires guest and signed-in games from the last player read or action", asyn
         { principal_id: owner.principalId },
         { principal_id: owner.principalId },
       ]);
+      await call(origin, `/${answer.gameId}/calls`, token, undefined, 403);
       now = 14 * day;
+      expect(await call(origin, `/${answer.gameId}/calls`, token, undefined, 403)).toEqual({
+        error: "forbidden",
+      });
+      stored(read.gameId, acted.gameId, signed.gameId);
+      expect(calls.all(answer.gameId)).toEqual([]);
+      expect(audit.all(answer.gameId)).toEqual([]);
+      expect(
+        db
+          .prepare("SELECT decision FROM read_audit WHERE game_id=? AND operation='calls'")
+          .all(answer.gameId),
+      ).toEqual([{ decision: "deny" }, { decision: "deny" }]);
       expect(await call(origin, `/${answer.gameId}/journal`, token, undefined, 403)).toEqual(
         denied,
       );

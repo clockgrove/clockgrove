@@ -229,12 +229,15 @@ export function openPrivateGames(options: {
       player && linked && linked.callerKind !== "service" && (await inspectOwner(linked, player));
     const missing = () => json({ error: "unknown-game" }, 404);
     if (read && operation === "calls" && id) {
-      if (!viewer) {
-        if (player) store.audit(viewerId(player), id, operation, "deny");
+      if (!player || !viewer) {
+        if (player) store.denyInspection(id, viewerId(player));
         return json({ error: "forbidden" }, 403);
       }
       const cursor = page(searchParams);
-      if (!cursor) return json({ error: "invalid-page" }, 400);
+      if (!cursor) {
+        store.denyInspection(id, viewerId(player));
+        return json({ error: "invalid-page" }, 400);
+      }
       const calls = store.inspect(
         id,
         viewer.principalId,
