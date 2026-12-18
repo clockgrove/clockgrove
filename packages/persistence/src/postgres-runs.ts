@@ -728,7 +728,7 @@ export class PostgreSqlRunRecorder {
     );
   }
 
-  async modelCall(
+  async bindModelCall(
     tenantId: string,
     worldId: string,
     sessionId: string,
@@ -736,12 +736,11 @@ export class PostgreSqlRunRecorder {
     actorId: string,
     callId: string,
     trace: TraceContext,
-    evidence: Readonly<Record<string, unknown>>,
   ): Promise<void> {
     await this.client.query(
       `INSERT INTO clockgrove.model_calls (
-         tenant_id, world_id, session_id, run_id, actor_id, call_id, trace_id, command_id, evidence
-       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb)`,
+         tenant_id, world_id, session_id, run_id, actor_id, call_id, trace_id, command_id
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
       [
         tenantId,
         worldId,
@@ -751,9 +750,24 @@ export class PostgreSqlRunRecorder {
         callId,
         trace.traceId,
         trace.commandId ?? null,
-        JSON.stringify(evidence),
       ],
     );
+  }
+
+  async settleModelCall(
+    tenantId: string,
+    sessionId: string,
+    runId: string,
+    callId: string,
+    evidence: Readonly<Record<string, unknown>>,
+  ): Promise<void> {
+    await this.client.query("SELECT clockgrove.settle_model_call($1,$2,$3,$4,$5::jsonb)", [
+      tenantId,
+      sessionId,
+      runId,
+      callId,
+      JSON.stringify(evidence),
+    ]);
   }
 
   /**

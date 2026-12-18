@@ -127,6 +127,36 @@ it.skipIf(!isNativeWorldOwnerChild())(
           "SELECT string_agg(decision, ',' ORDER BY access_id) FROM clockgrove.inspector_accesses",
         ),
       ).toBe("deny,deny,allow,allow,allow,allow,allow,allow");
+
+      await owner.sql(`UPDATE clockgrove.world_memberships SET privacy_ceiling =
+        '{"version":1,"allowedCategories":["public_scene","conversation","operator_evidence"]}'`);
+      const agent = (op: string) =>
+        owner.request("/actor-agent", { scope: owner.scope, actorId, op });
+      const turn = { ...scope, sessionId, messageId: "cancel" };
+      const held = owner.request("/v1/runtime/talk", {
+        ...turn,
+        text: "fixture:breaker fallback hold",
+      });
+      await expect.poll(async () => (await agent("arming")).body).toMatchObject({ held: true });
+      const cancelledRun = await owner.sql(
+        "SELECT run_id FROM clockgrove.agent_runs WHERE input_message_id='cancel'",
+      );
+      expect((await search({ runId: cancelledRun })).calls).toEqual([]);
+      expect((await owner.request("/v1/runtime/turns/cancel", turn)).body).toMatchObject({
+        phase: "cancelled",
+      });
+      await agent("release");
+      expect((await held).body).toEqual({ error: "turn_cancelled" });
+      expect((await search({ runId: cancelledRun })).calls).toMatchObject([
+        {
+          decision: "fallback",
+          costMicrousd: 13,
+          attempts: [{ httpStatus: 503 }, { responseModel: "fallback-served" }],
+        },
+      ]);
+      expect(
+        await owner.sql("SELECT status FROM clockgrove.agent_runs WHERE input_message_id='cancel'"),
+      ).toBe("cancelled");
     });
   },
   60_000,

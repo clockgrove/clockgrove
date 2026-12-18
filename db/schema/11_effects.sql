@@ -502,10 +502,10 @@ CREATE TABLE clockgrove.model_calls (
     trace_id text NOT NULL CHECK (trace_id ~ '^[0-9a-f]{32}$' AND trace_id <> repeat('0', 32)),
     command_id text CHECK (octet_length(command_id) BETWEEN 1 AND 1024),
     recorded_at timestamptz DEFAULT clock_timestamp() NOT NULL CHECK (isfinite(recorded_at)),
-    evidence jsonb NOT NULL,
+    evidence jsonb,
     PRIMARY KEY (tenant_id, call_id),
     FOREIGN KEY (tenant_id, run_id) REFERENCES clockgrove.agent_runs(tenant_id, run_id),
-    CHECK ((evidence->>'feature' = 'talk' AND
+    CHECK (evidence IS NULL OR (evidence->>'feature' = 'talk' AND
             evidence->>'requestSha256' ~ '^[0-9a-f]{64}$' AND
             jsonb_array_length(evidence->'attempts') BETWEEN 0 AND 8) IS TRUE)
 );
@@ -539,7 +539,9 @@ $$;
 REVOKE ALL ON FUNCTION clockgrove.guard_model_call() FROM PUBLIC;
 CREATE TRIGGER model_calls_guard BEFORE INSERT ON clockgrove.model_calls
     FOR EACH ROW EXECUTE FUNCTION clockgrove.guard_model_call();
-CREATE TRIGGER model_calls_immutable BEFORE DELETE OR UPDATE OR TRUNCATE ON clockgrove.model_calls
+CREATE TRIGGER model_calls_settled BEFORE UPDATE ON clockgrove.model_calls
+    FOR EACH ROW WHEN (OLD.evidence IS NOT NULL) EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+CREATE TRIGGER model_calls_immutable BEFORE DELETE OR TRUNCATE ON clockgrove.model_calls
     FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
 ALTER TABLE clockgrove.model_calls ENABLE ROW LEVEL SECURITY;
@@ -549,3 +551,22 @@ CREATE POLICY model_call_reader ON clockgrove.model_calls FOR SELECT
 CREATE POLICY model_call_writer ON clockgrove.model_calls FOR INSERT
     WITH CHECK (clockgrove.runtime_conversation_participant(tenant_id, session_id));
 GRANT SELECT,INSERT ON TABLE clockgrove.model_calls TO clockgrove_runtime;
+
+-- Participants can finish a bound call without gaining SELECT on operator evidence.
+CREATE FUNCTION clockgrove.settle_model_call(t text, s text, r text, c text, result jsonb) RETURNS void
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+BEGIN
+  UPDATE clockgrove.model_calls
+     SET evidence = result, recorded_at = clock_timestamp()
+   WHERE tenant_id = t AND session_id = s AND run_id = r AND call_id = c
+     AND evidence IS NULL AND result IS NOT NULL
+     AND clockgrove.runtime_conversation_participant(t, s);
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'no pending model call for this participant' USING ERRCODE = 'CG020';
+  END IF;
+END;
+$$;
+REVOKE ALL ON FUNCTION clockgrove.settle_model_call(text,text,text,text,jsonb) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.settle_model_call(text,text,text,text,jsonb) TO clockgrove_runtime;

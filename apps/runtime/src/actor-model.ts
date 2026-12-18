@@ -386,6 +386,13 @@ export interface ActorModelDeps {
     participant: ConversationSessionParticipant,
     session: ConversationSession,
   ) => Promise<readonly StandingConfiguration[]>;
+  readonly bindCall?: (
+    participant: ConversationSessionParticipant,
+    session: ConversationSession,
+    runId: string,
+    callId: string,
+    trace: TraceContext,
+  ) => Promise<void>;
   readonly recordCall?: (
     participant: ConversationSessionParticipant,
     session: ConversationSession,
@@ -567,17 +574,30 @@ export function actorPreparedResponder(deps: ActorModelDeps): PreparedResponder 
     return {
       reserveMicrousd,
       send: async (reserveFallback) => {
+        const trace = modelTrace();
+        if (turn !== undefined)
+          await deps.bindCall?.(participant, session, turn.runId, request.callId, trace);
         const response = await sendActorStep(
           deps,
           scene,
           request,
           withheld,
+          trace,
           reserveFallback,
-          async (record, trace) => {
+          async (record) => {
             if (turn === undefined) return;
-            await deps.recordCall?.(participant, session, turn.runId, record, trace);
-            if (record.attempts.some((attempt) => attempt.breakerTransitions !== undefined))
-              await deps.breakerTransitions?.(participant, session, turn.runId, record);
+            try {
+              await deps.recordCall?.(participant, session, turn.runId, record, trace);
+            } catch (error) {
+              warnEvidenceFailure("model_call_evidence_not_recorded", record.callId, error);
+            }
+            if (record.attempts.some((attempt) => attempt.breakerTransitions !== undefined)) {
+              try {
+                await deps.breakerTransitions?.(participant, session, turn.runId, record);
+              } catch (error) {
+                warnEvidenceFailure("breaker_transitions_not_recorded", record.callId, error);
+              }
+            }
           },
         );
         return {
@@ -629,35 +649,34 @@ function fitsRouteName(name: string): boolean {
   return new TextEncoder().encode(name).length <= MAX_ROUTE_NAME_BYTES;
 }
 
+// A failed evidence write must not discard a paid answer or force another call (issue 374).
+function warnEvidenceFailure(
+  event: "model_call_evidence_not_recorded" | "breaker_transitions_not_recorded",
+  callId: string,
+  error: unknown,
+): void {
+  console.warn(
+    JSON.stringify({
+      event,
+      callId,
+      // A database error's code (CG020, 23514) or the error's name: never its message's values.
+      reason:
+        (error as { code?: unknown } | null)?.code ??
+        (error instanceof Error ? error.name : "unknown"),
+    }),
+  );
+}
+
 async function sendActorStep(
   deps: ActorModelDeps,
   scene: ActorScene | undefined,
   request: Pick<ModelRequest, "alias" | "callId" | "attribution" | "system" | "messages">,
   withheld: number,
-  reserveFallback?: (microusd: number) => Promise<boolean>,
-  recordCall?: (record: ModelCallRecord, trace: TraceContext) => Promise<void>,
+  trace: TraceContext,
+  reserveFallback: ((microusd: number) => Promise<boolean>) | undefined,
+  recordEvidence: (record: ModelCallRecord) => Promise<void>,
 ): Promise<ConversationResponse> {
-  const trace = modelTrace();
   let fallbackRefused = false;
-  async function recordEvidence(record: ModelCallRecord): Promise<void> {
-    // The call is paid for and its outcome decided, so a failed evidence write (a lost connection, a
-    // run closed or fenced meanwhile) never discards the answer or pays for a second call: it is
-    // reported, and the turn goes on (issue 374).
-    await recordCall?.(record, trace).catch((error: unknown) => {
-      console.warn(
-        JSON.stringify({
-          event: record.attempts.some((attempt) => attempt.breakerTransitions !== undefined)
-            ? "breaker_transitions_not_recorded"
-            : "model_call_evidence_not_recorded",
-          callId: record.callId,
-          // A database error's code (CG020, 23514) or the error's name: never its message's values.
-          reason:
-            (error as { code?: unknown } | null)?.code ??
-            (error instanceof Error ? error.name : "unknown"),
-        }),
-      );
-    });
-  }
   const outcome = await deps.gateway.generateObject({
     ...request,
     attribution: { ...request.attribution, ...trace },

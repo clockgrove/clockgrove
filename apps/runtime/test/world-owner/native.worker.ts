@@ -601,13 +601,20 @@ export class ActorAgentDO extends ProductionActorAgentDO {
     });
     return (...args) => {
       if (args[2].startsWith("fixture:breaker fallback"))
-        return this.preparedFallback(args[2].endsWith("unknown"))(...args);
+        return this.preparedFallback(
+          args[2].endsWith("unknown"),
+          args[2].endsWith("hold"),
+        )(...args);
       if (args[2] === "fixture:breaker recover") breakerClockSkewMs += 31_000;
       return prepare(...args);
     };
   }
 
-  private preparedFallback(unknown: boolean): PreparedResponder {
+  private preparedFallback(unknown: boolean, hold: boolean): PreparedResponder {
+    const pause = () =>
+      new Promise<void>((resolve) => {
+        this.held = resolve;
+      });
     let elapsed = 0;
     const aliases = breakerConfiguration.aliases.map((alias) => ({
       ...alias,
@@ -628,6 +635,7 @@ export class ActorAgentDO extends ProductionActorAgentDO {
           elapsed += 17;
           throw new ProviderFailure("unavailable", 503, true);
         }
+        if (hold) await pause();
         elapsed += 23;
         const command = unknown
           ? {

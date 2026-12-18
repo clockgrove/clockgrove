@@ -3664,22 +3664,37 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
         );
       },
       perceive: this.perceive,
-      recordCall: async (participant, session, runId, record, trace) => {
+      bindCall: async (participant, session, runId, callId, trace) => {
         const context = this.#talkContexts.get(participant);
         if (context === undefined) return;
         const authorization = { ...worldAuthorization(context), personaId: participant.personaId };
-        const transitions = record.attempts.flatMap((a) => a.breakerTransitions ?? []);
         await withActorCapabilityClient(this.environment, (client) =>
           withClientTransaction(client, { authorization }, async () => {
             const recorder = new PostgreSqlRunRecorder(client);
-            await recorder.modelCall(
+            await recorder.bindModelCall(
               session.scope.tenantId,
               session.scope.worldId,
               session.sessionId,
               runId,
               session.actorId,
-              record.callId,
+              callId,
               trace,
+            );
+          }),
+        );
+      },
+      recordCall: async (participant, session, runId, record) => {
+        const context = this.#talkContexts.get(participant);
+        if (context === undefined) return;
+        const authorization = { ...worldAuthorization(context), personaId: participant.personaId };
+        await withActorCapabilityClient(this.environment, (client) =>
+          withClientTransaction(client, { authorization }, async () => {
+            const recorder = new PostgreSqlRunRecorder(client);
+            await recorder.settleModelCall(
+              session.scope.tenantId,
+              session.sessionId,
+              runId,
+              record.callId,
               {
                 feature: "talk",
                 alias: record.alias,
@@ -3706,13 +3721,23 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
                 outputSha256: record.outputSha256,
               },
             );
+          }),
+        );
+      },
+      breakerTransitions: async (participant, session, runId, record) => {
+        const context = this.#talkContexts.get(participant);
+        if (context === undefined) return;
+        const authorization = { ...worldAuthorization(context), personaId: participant.personaId };
+        await withActorCapabilityClient(this.environment, (client) =>
+          withClientTransaction(client, { authorization }, async () => {
+            const recorder = new PostgreSqlRunRecorder(client);
             await recorder.breakerTransitions(
               session.scope.tenantId,
               session.scope.worldId,
               session.sessionId,
               runId,
               record,
-              transitions,
+              record.attempts.flatMap((a) => a.breakerTransitions ?? []),
             );
           }),
         );
