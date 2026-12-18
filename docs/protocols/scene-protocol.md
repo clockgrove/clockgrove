@@ -161,9 +161,9 @@ Entities carry `{objectId, archetypeId, pose, presentation}`. Archetypes name ki
 Snapshots, `upsert_entity` and selections include `physics` exactly when `clockgrove.physics` exists.
 It carries booleans `movable` and `breakable`, positive safe integer `mass` (grams), trimmed `material`
 (1–512 UTF-16 code units) and `shape` (`box`, `sphere` or `capsule`).
-After local simulation settles a movable object, participants with `runtime:world-move-object`
-can submit its current-frame pose via `WorldClient.moveObjectWithinSpace`
-([`object.move_within_space`](runtime-world-commands.md), HTTP `POST /v1/runtime/commands`).
+With `runtime:world-move-object`, submit movable objects’ settled current-frame poses via
+`WorldClient.moveObjectWithinSpace` ([`object.move_within_space`](runtime-world-commands.md), `POST /v1/runtime/commands`).
+Supply `expectedRevision` (observed partition revision). `world_mode_refused` preserves mode and reason.
 Projected poses remain authoritative.
 
 Render entities, movement and activity with pack assets. Snapshots and patches omit presentation bindings.
