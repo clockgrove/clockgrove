@@ -146,7 +146,7 @@ declare it as `authentication.clientOrigins` (https, or http on localhost); `pnp
 `--client-origin <origin>`.
 
 Preflights allow `GET, POST, OPTIONS` and headers `authorization`, `content-type`,
-`x-correlation-id`, `mcp-protocol-version`, `mcp-session-id`, `last-event-id`, cached 600 s.
+`x-correlation-id`, `traceparent`, `mcp-protocol-version`, `mcp-session-id`, `last-event-id`, cached 600 s.
 Credentials are never allowed. Requests with no or another Origin are answered on the token alone,
 without CORS headers; `/mcp` refuses such browsers.
 
@@ -689,7 +689,7 @@ indexes it; Logpush exports it in `workers_trace_events` `Logs`. Tests use `InMe
 Records contain `{ schemaVersion, level, event, timestamp, codeVersion, environment }` and only these
 fields:
 
-- **IDs:** `tenantId`, `worldId`, `timelineId`, `spaceId`, `partitionId`, `correlationId`,
+- **IDs:** `tenantId`, `worldId`, `timelineId`, `spaceId`, `partitionId`, `traceId`, `correlationId`,
   `requestId`, `commandId`, `runId`, `transportMessageId` (the Queue's), `messageId` (a dispatch ID).
 - **Request:** `authorization` (`authorized`, `denied`, `unauthenticated`, `not_evaluated`),
   `outcome` (`committed`, `rejected`, `replayed`, `conflict`, `refused`, `unavailable`, `failed`,
@@ -707,8 +707,14 @@ fields:
 - **Adapter call:** `port` (`model`, `tool`, `mcp`), `step`, `runId`, `outcome`.
 - **`error`:** class name, message, stack (redacted, capped), PostgreSQL `sqlState`.
 
-The event set is closed. `schemaVersion` is 9 (`RUNTIME_LOG_SCHEMA_VERSION`) and increases with any
-added, removed or changed event or field. Filter by `correlationId` or `commandId` per request.
+A protocol request accepts W3C `traceparent` version `00` with lowercase hex and nonzero trace
+and parent IDs. Missing or invalid headers start a fresh trace. Each response exposes
+`traceresponse` with that trace ID and a new span ID. The trace follows the command across
+owner RPC and post-commit work. It is independent of correlation, authority, command retry
+identity and scene message headers. Scheduled work starts a fresh trace.
+
+The event set is closed. `schemaVersion` is 10 (`RUNTIME_LOG_SCHEMA_VERSION`) and increases with any
+added, removed or changed event or field. Filter by `traceId`, `correlationId` or `commandId` per request.
 
 | `event` | Written by | Fields |
 | --- | --- | --- |
@@ -726,7 +732,8 @@ added, removed or changed event or field. Filter by `correlationId` or `commandI
 | `world_reactions_publication_failed` | publication sweep, per publication settled `failed` (`too_large`): an alert | `tenantId`, `worldId`, `timelineId`, `messageId`, `channel`, `attempt`, failure class, `disposition: awaiting-repair` |
 | `world_reactions_sweep_failed` | publication sweep, per failed principal | `channel`, `trigger`, failure class, `disposition: recovered-by-cron` |
 | `activation_hint_failed` | post-commit activation hint, per failed pass | `tenantId`, `worldId`, `timelineId`, failure class, `disposition: recovered-by-poll` |
-| `perception_pass_failed` | post-commit perception pass, per failed pass | `tenantId`, `worldId`, `timelineId`, failure class |
+| `perception_pass_succeeded`, `perception_pass_failed` | once per perception pass, across all pages | tenant, world, timeline, trace and command IDs, `outcome` (`succeeded` or `failed`), `durationMs`, failure class on failure |
+| `rule_pass_succeeded`, `rule_pass_failed` | once per rule pass, across all pages | same as perception, command ID absent for recovery without a command |
 | `world_provisioning_reconcile_failed` | cron provisioning reconcile, per case | `tenantId`, `runId`, failure class, `disposition: retried-by-cron` |
 | `world_catch_up_reconcile_failed` | cron catch-up reconcile, per case | scope, `runId`, failure class, `disposition: retried-by-cron` |
 | `ingestion_reconcile_failed` | cron ingestion sweep, per request whose Workflow could not start | scope, failure class, `disposition: retried-by-cron` |

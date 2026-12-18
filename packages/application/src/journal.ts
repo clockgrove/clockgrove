@@ -146,6 +146,7 @@ export interface JournalPostCommitNotifier {
 
 /** An eventless continuation has no event envelope from which to recover its partition. */
 export interface EventlessContinuationCommit {
+  readonly commandId?: CommandId;
   readonly scope: WorldPartitionScope;
   readonly partitionSequence: bigint;
 }
