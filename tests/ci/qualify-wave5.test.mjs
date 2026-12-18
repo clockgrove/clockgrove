@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -379,8 +380,8 @@ it("qualifies three scripted Talk exports through calibrated blind Gateway judge
       encoding: "utf8",
     }).trim();
     const env = {
-      CLOCKGROVE_STAGING_OWNER_TOKEN: "owner-token",
-      VERCEL_AI_GATEWAY_API_KEY: "test-key",
+      CLOCKGROVE_STAGING_OWNER_TOKEN: randomUUID(),
+      VERCEL_AI_GATEWAY_API_KEY: randomUUID(),
       CLOCKGROVE_STAGING_DEPLOY: JSON.stringify({ commit, runId: "123", completedAt }),
     };
     const models = ["openai/gpt-one", "google/gemini-two", "anthropic/claude-three"];
@@ -414,9 +415,14 @@ it("qualifies three scripted Talk exports through calibrated blind Gateway judge
       const body = await request.json();
       const id = request.headers.get("ai-language-model-id");
       if (!id) {
-        expect(request.headers.get("authorization")).toBe("Bearer owner-token");
+        expect(request.headers.get("authorization")).toBe(
+          `Bearer ${env.CLOCKGROVE_STAGING_OWNER_TOKEN}`,
+        );
         return stage(new URL(url).pathname, body);
       }
+      const prompt = JSON.stringify(body.prompt).toLowerCase();
+      expect(prompt).not.toContain(env.CLOCKGROVE_STAGING_OWNER_TOKEN);
+      expect(prompt).not.toContain(env.VERCEL_AI_GATEWAY_API_KEY);
       const scores = replies[requests.length];
       requests.push([id, body.prompt]);
       return Response.json({
@@ -447,7 +453,7 @@ it("qualifies three scripted Talk exports through calibrated blind Gateway judge
     expect(requests[19][1]).toEqual(requests[18][1]);
     const prompt = JSON.stringify(requests[18][1]);
     expect(prompt).not.toMatch(
-      /private-answerer|opus|5\.5|private prompt|previous judge|kirk|grounded\\":|owner-token|test-key/iu,
+      /private-answerer|opus|5\.5|private prompt|previous judge|kirk|grounded\\":/iu,
     );
     for (const text of [
       "Pilot, who am I speaking to",
