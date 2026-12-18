@@ -400,6 +400,19 @@ it("replays two visitors finding their way, their belongings and the cause of th
       });
       await act("below", "move", { exit: "south" });
       await act("follow", "move", { exit: "south" }, 200, guest);
+      rosters.length = 0;
+      const watcher = await subscribe(guest);
+      try {
+        const keeper = [{ kind: "inhabitant", id: "beacon.master", name: "Keeper" }];
+        await expect.poll(() => rosters[0]?.actors).toEqual(keeper);
+        const lamp = { objectId: "Lantern", containerId: "Chair" };
+        await act("stow", "mobility", { action: { kind: "placeInContainer", ...lamp } });
+        await expect.poll(() => rosters[1]?.actors).toEqual([]);
+        await act("retrieve", "mobility", { action: { kind: "removeFromContainer", ...lamp } });
+        await expect.poll(() => rosters[2]?.actors).toEqual(keeper);
+      } finally {
+        watcher.close();
+      }
       await walk("east");
       await act("store", "move", { exit: "east" });
       const beforeRattle = (await scene("outsider")).cursor;

@@ -167,6 +167,12 @@ export async function writeDarkVisitorWorld(directory: string) {
   const policy = parseVisitorPolicy(decodeResource(source.resources[path]!, path));
   const bytes = encodeResource({
     ...policy,
+    mobility: {
+      ...policy.mobility,
+      archetypes: policy.mobility!.archetypes.map((item) =>
+        item.id === "beacon.chair-kind" ? { ...item, container: { open: true } } : item,
+      ),
+    },
     spaces: policy.spaces.map(({ denyEntry: _staffOnly, ...room }) => ({
       ...room,
       dark: true,

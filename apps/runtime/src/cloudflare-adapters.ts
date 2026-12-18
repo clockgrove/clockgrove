@@ -1485,16 +1485,23 @@ export class SpaceDO extends OwnerAdapter {
           isVisitorCommand(input.command.type)
         ) {
           const source = result.events.find((event) => event.commandId === input.command.commandId);
-          if (source?.attribution.personaId)
+          if (source?.attribution.personaId) {
+            const mobility =
+              source.type === "visitor.mobility"
+                ? (source.payload as { kind: string }).kind
+                : undefined;
             this.sceneDelivery.presence.acted(
               source.attribution.personaId,
               input.command.type === "visitor.move" ||
                 input.command.type === "visitor.join" ||
                 input.command.type === "visitor.light" ||
-                input.command.type === "visitor.extinguish"
+                input.command.type === "visitor.extinguish" ||
+                mobility === "placeInContainer" ||
+                mobility === "removeFromContainer"
                 ? result.events.at(-1)?.partitionSequence
                 : undefined,
             );
+          }
         } else if (
           newlyCommitted &&
           result.outcome !== "rejected" &&
