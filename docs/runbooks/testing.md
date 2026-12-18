@@ -31,10 +31,10 @@ Vitest timeouts are at least 30 s: its 5 s test and 1 s `expect.poll` defaults t
 
 ## Test tiers
 
-Tier 0 and tier 1 files a PR edits block its merge. Tier 0, on pull requests: checks, simulation, database and runtime contracts, 30 s per file (CI runs up to 3× slower). Tier 1, after merges to main: real-stack journeys, 60 s per file, 10 min total. Tier 2, nightly Qualification: long runs, load curves, advisories, 60 min total. Cut slow tests without splitting or sharding. Owner-approved allowances in `scripts/test-file-limit.json` retain tier totals.
+Tier 0 and tier 1 files a PR edits block its merge. Tier 0, on pull requests: checks, simulation, database and runtime contracts, 30 s per file (CI runs up to 3× slower). Tier 1, after merges to main: real-stack journeys, 60 s per file, 10 min total. Tier 2, nightly Qualification: long runs, load curves, advisories, 60 min total. An over-limit file is cut, never split, sharded or given a longer deadline; tests for new behaviour go in their own file within the same limit. Owner-approved allowances in `scripts/test-file-limit.json` retain tier totals.
 
 - Each package's `test-tiers.json` (root: `tests/test-tiers.json`) gives each file's tier (default 0), claim, seconds and, above tier 0, a reason.
-- Every config loads `scripts/test-file-limit.mjs`, which fails an unlisted file and, on GitHub's runners (`GITHUB_ACTIONS=true`), one over its tier's budget (`scripts/test-file-limit.json`). Off them no time limit fails a run (owner decision, 2026-12-13): an overrun warns and config timeouts run 4×, a hang guard. Long runs are exempt. `pnpm test` runs one package per 4 CPUs.
+- Every config loads `scripts/test-file-limit.mjs`, which fails an unlisted file and, on GitHub's runners (`GITHUB_ACTIONS=true`), one over its tier's budget (`scripts/test-file-limit.json`). Off them no time limit fails a run: an overrun warns and config timeouts run 4×, a hang guard. Long runs are exempt. `pnpm test` runs one package per 4 CPUs.
 - `pnpm check` refuses an unlisted file or a missing claim or reason; `tests/ci/test-tiers.test.mjs` checks listed seconds against budgets.
 - `CLOCKGROVE_TEST_TIER` selects a tier; unset, or naming files, runs all. `scripts/ci/change-checks.mjs` runs tier 0; `scripts/ci/affected.mjs` gates uncached suites: workflow, skill and docs changes run none.
 - Quality's `runtime` share, beside `tests`, runs `test:runtime` files Vitest relates to the change (`change-checks.mjs runtime-files <base>`) plus edited tier 1 files; `runtime.yml` runs all post-merge.
@@ -58,7 +58,7 @@ Output ranks per-file increases and lists changed toolchain versions. Partial ru
 
 ## A slow test must earn its time
 
-Every operation needs a current reason (owner decision, 2026-12-01). Before adding or retaining a test, check or job over 30 s, answer five questions; default to deletion.
+Every operation needs a current reason. Before adding or retaining a test, check or job over 30 s, answer five questions; default to deletion.
 
 1. **What decision or regression does it protect?** A decision already made needs no recurring test. Delete a spike, comparison or equality proof in the pull request that records its result.
 2. **Does it test the product or our own tooling?** A developer command or CI script gets one small check that it runs, not a journey.
@@ -82,7 +82,7 @@ The harness drives Miniflare from Node, not Cloudflare's Vitest integration (`@c
 
 ## Reused results
 
-`pnpm check` and `pnpm test` run package tasks through Turborepo, which replays results when all input hashes match. Incorrect reuse hides failures, so `turbo.json` declares reads broadly (owner decision, 2026-12-01).
+`pnpm check` and `pnpm test` run package tasks through Turborepo, which replays results when all input hashes match. Incorrect reuse hides failures, so `turbo.json` declares reads broadly.
 
 - A package's `check` and `test` hash its own files and, through the `transit` task, those of every workspace package it depends on. `test` depends on `check`.
 - A package whose files read another package outside its dependencies adds that package's `transit` to its `check`'s `dependsOn`. This covers packages named by a root script its files run or import (followed through every such script), and packages read by the non-test code of its dependencies.
