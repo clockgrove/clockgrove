@@ -6,7 +6,9 @@ Start a new Clockgrove world from a brief and play through its first quest.
 
 ## Quick start
 
-Use Node.js 24.21.0 or newer with Git and Git LFS installed. From an empty directory, download a lighthouse brief, install Chromium for the quest replay and create your world.
+Use Node.js 24.21.0 or newer with Git and Git LFS installed. Start in an empty directory.
+
+The quest replay finds Chromium automatically on Linux only. On macOS and other platforms, set `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` in your shell to the full path of an installed Chrome or Chromium executable before running these commands. Skip the `npx playwright-core install chromium` line in that case.
 
 ```sh
 curl -fsSLO https://raw.githubusercontent.com/clockgrove/clockgrove/main/worlds/fixture/world-brief.yaml
@@ -37,7 +39,7 @@ Keep the global installation in place so the skill can find its tools. Start Cod
 ## Requirements
 
 - **Node.js 24.21.0 or newer**, npm, Git and Git LFS. The example uses curl to download the brief.
-- **Chromium** for headless replay. To use an existing browser, set `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` to its executable and skip the browser install.
+- **Chromium** for headless replay. Keep the executable path set for later runs of `npm run check` if you supplied one.
 - An empty or new destination. Git keeps your configured identity. If you have none, `--author` supplies a local name with a placeholder address.
 
 No GitHub account is needed for local work. To publish a private repository, add `--github owner/name` to the create command with `GH_TOKEN` or `GITHUB_TOKEN` set. This pushes the main branch and its LFS objects.
