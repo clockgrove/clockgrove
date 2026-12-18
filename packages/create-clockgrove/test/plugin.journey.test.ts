@@ -40,10 +40,12 @@ it("packed plugin installs each harness layout with real bundled tools and prese
       process.env.SCAFFOLD_TEST_TARBALL!,
     ]);
     const installed = path.join(scratch, "node_modules/create-clockgrove");
-    expect(JSON.parse(await readFile(path.join(installed, "package.json"), "utf8"))).toMatchObject({
+    const manifest = JSON.parse(await readFile(path.join(installed, "package.json"), "utf8"));
+    expect(manifest.bin).not.toHaveProperty("clockgrove");
+    expect(manifest).toMatchObject({
       name: "create-clockgrove",
-      version: "0.5.1",
-      dependencies: { clockgrove: "0.4.0" },
+      version: "0.6.0",
+      dependencies: { clockgrove: "0.4.1" },
     });
     expect(run("npm", ["create", "clockgrove", "--", "--help"])).toContain("--brief");
     const original = await readFile(
@@ -148,9 +150,6 @@ it("packed plugin installs each harness layout with real bundled tools and prese
       ),
     ).toBe(true);
     const brief = path.resolve(import.meta.dirname, "../../../worlds/fixture/world-brief.yaml");
-    expect(
-      JSON.parse(bin("clockgrove", ["brief", "check", "--brief", brief])).result.brief.name,
-    ).toBe("Fixture lighthouse hall");
     for (const [harness, location] of [
       ["claude", ".clockgrove/make-a-world/plugin/skills/make-a-world"],
       ["codex", ".agents/skills/make-a-world"],
@@ -168,12 +167,17 @@ it("packed plugin installs each harness layout with real bundled tools and prese
         expect(tools[name]).toHaveLength(1);
       }
       expect(run(tools.assetgrove[0], ["--help"])).toContain("init");
-      if (harness === "claude")
+      if (harness === "claude") {
+        expect(
+          JSON.parse(run(tools.clockgrove[0], ["brief", "check", "--brief", brief])).result.brief
+            .name,
+        ).toBe("Fixture lighthouse hall");
         expect(result.launch).toEqual([
           "claude",
           "--plugin-dir",
           path.join(project, ".clockgrove/make-a-world/plugin"),
         ]);
+      }
       expect(() => bin("make-a-world-install", args)).toThrow();
       expect(await readFile(path.join(project, location, "SKILL.md"), "utf8")).toBe(original);
     }

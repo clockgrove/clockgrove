@@ -1,7 +1,7 @@
 # Scaffolding
 
-The 0.5.1 scaffolder pins the version of the [toolchain](../../world-toolchain/docs/distribution.md)
-it bundles, 0.4.0. Both staged manifests declare `clockgroveProtocolVersion` 1 for the engine's
+The 0.6.0 scaffolder pins the version of the [toolchain](../../world-toolchain/docs/distribution.md)
+it bundles, 0.4.1. Both staged manifests declare `clockgroveProtocolVersion` 1 for the engine's
 scene protocol.
 
 The CLI validates the brief through the bundled Clockgrove toolchain before creating a destination.
@@ -16,7 +16,7 @@ hooks directories remain untouched. The scaffold verifies the repository root be
 The generated repository includes the source brief, generated pack, web builder, headless quest
 check and CI workflow. Its manifest records the generator version, toolchain version,
 source revision and tarball SHA-256. The generator runs once. The world's direct dependency
-is `"clockgrove": "0.4.0"`. Scripts resolve it locally.
+is `"clockgrove": "0.4.1"`. Scripts resolve it locally.
 
 After npm has installed the generator, scaffolding uses the bundled toolchain offline and
 retains `.clockgrove/toolchain.tgz` in the world. The committed lockfile points to the npm
@@ -161,8 +161,8 @@ copies the skill without granting tools or executing harness hooks. The installe
 `references/installed-tools.json` maps tool names to single-executable absolute argument arrays;
 the executable package wrappers invoke Node through their installed shebangs. This lets harness
 permissions name each exact tool rather than granting an absolute Node interpreter every script.
-The agent reads it before invoking the packaged tools. The global npm bins expose the same CLI
-entry points, including the release's exact Assetgrove dependency and Clockgrove toolchain.
+The agent reads it before invoking the packaged tools. The skill uses its bundled Clockgrove toolchain.
+Install the standalone `clockgrove` package for the global `clockgrove` command.
 
 Discovery layouts follow the official [Claude plugin reference](https://code.claude.com/docs/en/plugins/overview),
 [Codex skill locations](https://developers.openai.com/codex/skills) and

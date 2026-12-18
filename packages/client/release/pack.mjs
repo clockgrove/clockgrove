@@ -23,6 +23,7 @@ const PUBLISHED_FIELDS = [
   "version",
   "description",
   "keywords",
+  "author",
   "license",
   "repository",
   "homepage",
@@ -87,6 +88,9 @@ async function pack(work) {
   const project = join(work, "stage", "tsconfig.json");
   tsc(["--project", project, "--declaration", "false", "--removeComments"]);
   tsc(["--project", project, "--emitDeclarationOnly"]);
+  // Node 24 can require synchronous ES modules. Both entry points share one set of classes.
+  await writeFile(join(target, "dist/index.cjs"), 'module.exports = require("./index.js");\n');
+  await writeFile(join(target, "dist/index.d.cts"), 'export * from "./index.js";\n');
   await refuseBareImports(join(target, "dist"));
 
   const manifest = Object.fromEntries(
@@ -98,11 +102,16 @@ async function pack(work) {
   Object.assign(manifest, {
     sideEffects: false,
     types: "./dist/index.d.ts",
-    exports: { ".": { types: "./dist/index.d.ts", import: "./dist/index.js" } },
+    exports: {
+      ".": {
+        import: { types: "./dist/index.d.ts", default: "./dist/index.js" },
+        require: { types: "./dist/index.d.cts", default: "./dist/index.cjs" },
+      },
+    },
     files: ["dist"],
   });
   await writeFile(join(target, "package.json"), `${JSON.stringify(manifest, null, 2)}\n`);
-  await copyFile(join(packageDir, "release", "README.md"), join(target, "README.md"));
+  await copyFile(join(packageDir, "README.md"), join(target, "README.md"));
   await copyFile(join(root, "LICENSE"), join(target, "LICENSE"));
 
   await mkdir(outDir, { recursive: true });

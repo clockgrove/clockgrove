@@ -2,7 +2,7 @@
 // Verifies a packed @clockgrove/client: node packages/client/release/verify.mjs <tarball>
 //
 // 1. Its SHA-256 matches `<tarball>.sha256`, written by pack.mjs; on a mismatch it stops here.
-// 2. It holds only package.json, README.md, LICENSE and dist/*.js and *.d.ts files; no test file,
+// 2. It holds only package.json, README.md, LICENSE and built JavaScript and declarations; no test file,
 //    TypeScript source, engine contract, `workspace:` reference, workspace import, build path or
 //    monorepo source path.
 // 3. Its manifest is public, has no dependencies or scripts, and names its licence, repository,
@@ -57,7 +57,8 @@ async function verify() {
     .map((entry) => relative(unpacked, join(entry.parentPath, entry.name)).split(sep).join("/"));
   const fixed = ["package/package.json", "package/README.md", "package/LICENSE"];
   for (const file of fixed) if (!files.includes(file)) fail(`${file} is missing`);
-  for (const file of ["package/dist/index.js", "package/dist/index.d.ts"])
+  const commonJs = ["package/dist/index.cjs", "package/dist/index.d.cts"];
+  for (const file of ["package/dist/index.js", "package/dist/index.d.ts", ...commonJs])
     if (!files.includes(file)) fail(`${file} is missing`);
   const engine = new RegExp(
     `^package/dist/protocol/(?:${ENGINE_CONTRACTS.join("|")})(?:/|\\.)`,
@@ -68,7 +69,10 @@ async function verify() {
   const sourcePaths = /(?:^|[^\w@/-])(?:apps|packages|scripts|db)\/[\w.-]+|\bmigrations? \d{4}\b/u;
   for (const file of files) {
     if (fixed.includes(file)) continue;
-    if (!/^package\/dist\/[\w./-]+(?<!\.d)\.js$|^package\/dist\/[\w./-]+\.d\.ts$/u.test(file))
+    if (
+      !commonJs.includes(file) &&
+      !/^package\/dist\/[\w./-]+(?<!\.d)\.js$|^package\/dist\/[\w./-]+\.d\.ts$/u.test(file)
+    )
       fail(`${file} is not built JavaScript or a declaration`);
     if (/(?:^|[/.])(?:test|tests|spec)(?:[/.]|$)/u.test(file)) fail(`${file} is a test file`);
     if (engine.test(file)) fail(`${file} is an engine contract`);
@@ -143,6 +147,18 @@ async function consume(readme) {
     return;
   }
   try {
+    execFileSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "--eval",
+        `import { createRequire } from "node:module";
+       import { ContractDecodeError } from "@clockgrove/client";
+       const client = createRequire(import.meta.url)("@clockgrove/client");
+       if (client.ContractDecodeError !== ContractDecodeError) throw new Error("Client class mismatch");`,
+      ],
+      { cwd: project, encoding: "utf8" },
+    );
     process.stdout.write(
       execFileSync(process.execPath, [join(project, "dist", "client.js")], {
         cwd: project,

@@ -92,20 +92,24 @@ try {
   await copyFile(path.join(root, "LICENSE"), path.join(stage, "LICENSE"));
   await copyFile(path.join(directory, "README.md"), path.join(stage, "README.md"));
   const published = Object.fromEntries(
-    ["name", "version", "license", "type", "description", "engines"].map((key) => [
-      key,
-      manifest[key],
-    ]),
+    [
+      "name",
+      "version",
+      "license",
+      "type",
+      "description",
+      "keywords",
+      "author",
+      "repository",
+      "homepage",
+      "bugs",
+      "engines",
+    ].map((key) => [key, manifest[key]]),
   );
   const { devDependencies } = JSON.parse(await readFile(path.join(root, "package.json"), "utf8"));
   Object.assign(published, {
     peerDependencies: { wrangler: devDependencies.wrangler },
     peerDependenciesMeta: { wrangler: { optional: true } },
-    repository: {
-      type: "git",
-      url: "git+https://github.com/clockgrove/clockgrove.git",
-      directory: "packages/world-toolchain",
-    },
     bin: { clockgrove: "./bin/clockgrove.mjs", "clockgrove-web": "./bin/web.mjs" },
     exports: {
       "./package.json": "./package.json",

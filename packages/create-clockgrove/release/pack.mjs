@@ -442,7 +442,6 @@ try {
     "make-a-world-install": "bin/install-skill.mjs",
     assetgrove: "bin/assetgrove.mjs",
     "assetgrove-prices": "bin/assetgrove-prices.mjs",
-    clockgrove: "bin/clockgrove.mjs",
   };
   source.files = [
     "bin",
@@ -556,7 +555,8 @@ async function shipDependency(name, resolver, destination, inputs, ancestors = n
     recursive: true,
     filter: (file) => {
       const relative = path.relative(source, file).split(path.sep);
-      if (file.endsWith(".map") || relative.includes("node_modules")) return false;
+      // These dependencies are private to the compiled Assetgrove CLI.
+      if (/\.(?:map|[cm]?ts)$/u.test(file) || relative.includes("node_modules")) return false;
       if (name === "colorjs.io" && relative[0] === "src" && file.endsWith(".js")) return false;
       return (
         name !== "colorjs.io" ||
