@@ -116,8 +116,8 @@ Calls bind before dispatch and settle despite cancellation. Evidence and breaker
 
 The same search covers `wake-triage`, `moderation-shadow`, `belief-check-shadow`, `policy-shadow`,
 `consolidation`, `graph-extraction` and `qualification-demo`. The world system principal appends
-one immutable `clockgrove.feature_model_calls` row per invocation for the world's lifetime,
-preserving repeated gateway IDs. Missing actor/session/run IDs are null. Autonomous calls
+one immutable `clockgrove.feature_model_calls` row per invocation. Moderation rows expire
+with their session, others with their world. Missing actor/session/run IDs are null. Autonomous calls
 carry traces and null commands. Only Talk resolves proposals. Decisions add `label`,
 `confidence` and `providerCalled`, with outcome in `decision` and usage/latency on one route.
 Unavailable measurements and decision output hashes are null.

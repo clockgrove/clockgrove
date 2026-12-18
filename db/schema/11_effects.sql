@@ -521,7 +521,32 @@ CREATE INDEX feature_model_calls_run ON clockgrove.feature_model_calls (tenant_i
 CREATE INDEX feature_model_calls_command ON clockgrove.feature_model_calls (tenant_id, command_id)
     WHERE command_id IS NOT NULL;
 
-CREATE TRIGGER feature_model_calls_immutable BEFORE UPDATE OR DELETE OR TRUNCATE
+CREATE INDEX feature_model_calls_moderation_session ON clockgrove.feature_model_calls (tenant_id, session_id)
+    WHERE evidence->>'feature'='moderation-shadow';
+
+-- Gateway accounting commits independently of the judgement and can finish after deletion.
+CREATE FUNCTION clockgrove.check_moderation_call_session() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+BEGIN
+  PERFORM pg_advisory_xact_lock_shared(hashtextextended('moderation-session:'||NEW.tenant_id||':'||NEW.session_id,0));
+  IF NEW.session_id IS NULL OR EXISTS (SELECT 1 FROM clockgrove.conversation_sessions s
+    WHERE s.tenant_id=NEW.tenant_id AND s.session_id=NEW.session_id AND s.state='deleted') THEN
+    RAISE EXCEPTION 'moderation call session unavailable' USING ERRCODE='42501';
+  END IF;
+  RETURN NULL;
+END $$;
+
+REVOKE ALL ON FUNCTION clockgrove.check_moderation_call_session() FROM PUBLIC;
+CREATE TRIGGER feature_model_calls_moderation_session_check AFTER INSERT ON clockgrove.feature_model_calls
+    FOR EACH ROW WHEN (NEW.evidence->>'feature'='moderation-shadow')
+    EXECUTE FUNCTION clockgrove.check_moderation_call_session();
+CREATE TRIGGER feature_model_calls_no_delete BEFORE DELETE ON clockgrove.feature_model_calls
+    FOR EACH ROW WHEN (OLD.evidence->>'feature' IS DISTINCT FROM 'moderation-shadow'
+                       OR current_setting('clockgrove.moderation_retention', true) IS DISTINCT FROM 'purge')
+    EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+CREATE TRIGGER feature_model_calls_immutable BEFORE UPDATE OR TRUNCATE
     ON clockgrove.feature_model_calls FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 ALTER TABLE clockgrove.feature_model_calls ENABLE ROW LEVEL SECURITY;
 ALTER TABLE clockgrove.feature_model_calls FORCE ROW LEVEL SECURITY;
