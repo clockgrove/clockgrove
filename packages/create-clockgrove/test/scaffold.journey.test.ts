@@ -215,7 +215,6 @@ if (process.argv[1] === ${JSON.stringify(path.join(world, ".clockgrove/check.mjs
       if (output.includes("scaffold inputs ready")) ready.resolve();
     });
     void creation.then(() => ready.reject(new Error("Checker did not start")), ready.reject);
-    const inputs = ["package.json", "package-lock.json", ".clockgrove", "pack", "world-brief.yaml"];
     const seed = exec("npm", ["cache", "add", toolchain], {
       cwd: scratch,
       env: clean,
@@ -223,14 +222,18 @@ if (process.argv[1] === ${JSON.stringify(path.join(world, ".clockgrove/check.mjs
     });
     const cleanReplay = async () => {
       await together(ready.promise, seed);
-      await mkdir(fresh);
-      for (const name of inputs)
+      // The first checker may already be writing its outputs when the inputs are copied.
+      for (const name of await readdir(world)) {
+        if ([".git", "node_modules", "artifact.json", "web", "replay-screenshots"].includes(name))
+          continue;
         await cp(path.join(world, name), path.join(fresh, name), { recursive: true });
+      }
       await exec("npm", ["ci", "--ignore-scripts", "--no-audit", "--no-fund"], {
         cwd: fresh,
         env: clean,
         timeout: 30_000,
       });
+      await writeFile(path.join(fresh, "artifact.json"), "{}\n");
       return exec("npm", ["run", "check"], {
         cwd: fresh,
         env: { ...env, NODE_OPTIONS: `--import=${parent}` },
@@ -265,14 +268,13 @@ if (process.argv[1] === ${JSON.stringify(path.join(world, ".clockgrove/check.mjs
       ).rejects.toThrow('"path":"view.dimension"'),
     );
     const created = await creation;
-    const replayFiles = [...inputs, "artifact.json"];
-    run(
-      "git",
-      [`--work-tree=${fresh}`, "diff", "--exit-code", "HEAD", "--", ...replayFiles],
-      world,
-    );
+    run("git", [`--work-tree=${fresh}`, "diff", "--exit-code", "HEAD"], world);
     expect(
-      run("git", [`--work-tree=${fresh}`, "ls-files", "--others", "--", ...replayFiles], world),
+      run(
+        "git",
+        [`--work-tree=${fresh}`, "ls-files", "--others", "--exclude-per-directory=.gitignore"],
+        world,
+      ),
     ).toBe("");
     expect(created.stdout).toContain("World created and quest replay passed");
     expect(created.stdout).toContain("Published private world: https://github.com/octocat/world\n");
