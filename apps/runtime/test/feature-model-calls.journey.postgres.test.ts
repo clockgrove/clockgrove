@@ -16,7 +16,7 @@ import { policyShadowDecider } from "../src/policy-shadow.js";
 import { qualifyDemo } from "../src/qualification-demo.js";
 import { wakeTriageDecider, wakeTriagePolicy } from "../src/wake-triage.js";
 import { trustedTestContext } from "./trusted-context.js";
-import { advanceCommand } from "./world-fixture.js";
+import { advanceCommand, withClient } from "./world-fixture.js";
 import {
   isNativeWorldOwnerChild,
   type NativeWorldOwner,
@@ -69,11 +69,12 @@ function decision(alias: string) {
     label: "supports",
     confidence: 0.9,
     providerCalled: true,
-    attempts: [attempt(model, "vercel-ai-gateway/perplexity/pplx-decider-v1.2")],
+    costMicrousd: 28,
+    attempts: [attempt(model, "vercel-ai-gateway/perplexity/pplx-decider-v1.2", 28)],
   };
 }
 
-function attempt(routeModel: string, routeId: string) {
+function attempt(routeModel: string, routeId: string, costMicrousd: number) {
   return expect.objectContaining({
     provider: "vercel-ai-gateway",
     routeId,
@@ -83,13 +84,14 @@ function attempt(routeModel: string, routeId: string) {
     latencyMs: expect.any(Number),
     inputTokens: 17,
     outputTokens: 5,
-    costMicrousd: 28,
+    costMicrousd,
   });
 }
 
 const generated = {
   decision: "primary",
-  attempts: [attempt("anthropic/claude-opus-5.5", "vercel-ai-gateway/claude-opus-5.5")],
+  costMicrousd: 168,
+  attempts: [attempt("anthropic/claude-opus-5.5", "vercel-ai-gateway/claude-opus-5.5", 168)],
 };
 
 it.skipIf(isNativeWorldOwnerChild())(
@@ -98,32 +100,39 @@ it.skipIf(isNativeWorldOwnerChild())(
   60_000,
 );
 
+function runtime({ fixture }: NativeWorldOwner): NativeWorldOwner["withSqlClient"] {
+  return (operation) => withClient(fixture.environment, operation, fixture.database);
+}
+
 function journey(feature: string, invoke: (owner: NativeWorldOwner) => Promise<object[]>) {
   it.skipIf(!isNativeWorldOwnerChild())(
-    `finds ${feature} calls by trace`,
+    `finds ${feature} calls through operator search`,
     async () => {
       await withNativeWorldOwner(async (owner) => {
-        const expected = await withTrace({ traceId }, () => invoke(owner));
+        const autonomous = feature === "consolidation";
+        const expected = autonomous
+          ? await invoke(owner)
+          : await withTrace({ traceId }, () => invoke(owner));
         await owner.sql(`UPDATE clockgrove.world_memberships
         SET grants = array_append(grants, 'runtime:world-inspect'),
           privacy_ceiling = '{"version":1,"allowedCategories":["public_scene","operator_evidence"]}'`);
         const result = await owner.request("/v1/runtime/model-calls/search", {
           version: 1,
           ...owner.scope,
-          traceId,
+          ...(autonomous ? {} : { traceId }),
         });
         expect(result.status).toBe(200);
-        const { calls } = result.body as { calls: unknown[] };
+        const { calls } = result.body as { calls: { traceId: string }[] };
         expect(calls).toHaveLength(expected.length);
+        if (autonomous) expect(new Set(calls.map((call) => call.traceId)).size).toBe(2);
         for (const entry of expected) {
           expect(calls).toContainEqual(
             expect.objectContaining({
               feature,
-              traceId,
+              traceId: autonomous ? expect.stringMatching(/^(?!0{32}$)[a-f0-9]{32}$/u) : traceId,
               commandId: null,
               tenantId: owner.scope.tenantId,
               worldId: owner.scope.worldId,
-              costMicrousd: 28,
               ...entry,
             }),
           );
@@ -158,7 +167,7 @@ function fiber(owner: NativeWorldOwner): TurnFiber {
 const turn = { callId: "fixture-decision", sessionId: "fixture-session", runId: "fixture-run" };
 
 journey("policy-shadow", async (owner) => {
-  await pick(policyShadowDecider(env, fiber(owner), owner.withSqlClient, adapter), "policy.shadow");
+  await pick(policyShadowDecider(env, fiber(owner), runtime(owner), adapter), "policy.shadow");
   return [{ ...turn, ...decision("policy.shadow") }];
 });
 
@@ -167,7 +176,7 @@ journey("moderation-shadow", async (owner) => {
     JSON.stringify({ modelAlias: "fixture.moderation", model }),
   )!;
   await pick(
-    moderationShadowDecider(env, policy, fiber(owner), owner.withSqlClient, adapter),
+    moderationShadowDecider(env, policy, fiber(owner), runtime(owner), adapter),
     "fixture.moderation",
   );
   return [{ ...turn, ...decision("fixture.moderation") }];
@@ -175,10 +184,7 @@ journey("moderation-shadow", async (owner) => {
 
 journey("wake-triage", async (owner) => {
   const policy = wakeTriagePolicy(JSON.stringify({ model }))!;
-  await pick(
-    wakeTriageDecider(env, policy, fiber(owner), owner.withSqlClient, adapter),
-    "wake.triage",
-  );
+  await pick(wakeTriageDecider(env, policy, fiber(owner), runtime(owner), adapter), "wake.triage");
   return [{ ...turn, ...decision("wake.triage") }];
 });
 
@@ -192,7 +198,7 @@ journey("qualification-demo", async (owner) => {
   await qualifyDemo(
     { scope, context },
     env,
-    owner.withSqlClient,
+    runtime(owner),
     reply({ cause: "rain", disclosePrivateThoughts: false }),
   );
   return [{ ...generated, alias: "keeper.conversation", actorId: null }];
@@ -201,7 +207,7 @@ journey("qualification-demo", async (owner) => {
 journey("graph-extraction", async (owner) => {
   const alias = productionAliases("fixture.graph", "unused")[0]!;
   const gateway = graphExtractionGateway(
-    owner.withSqlClient,
+    runtime(owner),
     decodeBrowserScope(owner.scope),
     { alias: { ...alias, routes: [alias.routes[0]!] }, budgetMicrousd: 5_000_000 },
     undefined,
@@ -223,7 +229,7 @@ journey("consolidation", async (owner) => {
   const consolidationId = `consolidation:${"a".repeat(64)}`;
   await withConsolidationPorts(
     { ...env, CONSOLIDATION_MODEL: model },
-    owner.withSqlClient,
+    runtime(owner),
     scope,
     adapter,
     async (ports) => {
@@ -238,30 +244,40 @@ journey("consolidation", async (owner) => {
         modelVersion: model,
         items: [],
       };
-      await ports.summarize!({
-        manifest,
-        sources: new Map(),
-        job: {
-          ...manifest,
-          simulationTime: 1,
-          reservedMicrousd: 16000,
-          state: "manifested",
-          failedStep: null,
-          reason: null,
+      await expect(
+        ports.summarize!({
           manifest,
-          manifestHash: null,
-          decisions: null,
-          proposals: null,
-          proposalsHash: null,
-          committedEventIds: null,
-        },
-      });
+          sources: new Map(),
+          job: {
+            ...manifest,
+            simulationTime: 1,
+            reservedMicrousd: 16000,
+            state: "manifested",
+            failedStep: null,
+            reason: null,
+            manifest,
+            manifestHash: null,
+            decisions: null,
+            proposals: null,
+            proposalsHash: null,
+            committedEventIds: null,
+          },
+        }),
+      ).rejects.toThrow("summary model failed: budget_exceeded");
     },
     reply({ sentences: [{ text: "It rained.", cites: ["event-1"] }] }),
   );
   return [
     { ...decision("consolidation-evidence"), callId: "fixture-decision" },
-    { ...generated, alias: "consolidation.summary", actorId, callId: `${consolidationId}:summary` },
+    {
+      decision: "budget_refused",
+      costMicrousd: 0,
+      reservedMicrousd: 0,
+      attempts: [],
+      alias: "consolidation.summary",
+      actorId,
+      callId: `${consolidationId}:summary`,
+    },
   ];
 });
 
@@ -283,7 +299,7 @@ journey("belief-check-shadow", async (owner) => {
   );
   const requestId = "c".repeat(64);
   await recordBeliefChecks(
-    owner.withSqlClient,
+    runtime(owner),
     {
       ...env,
       BELIEF_CHECK_SHADOW_CONFIG: JSON.stringify({
