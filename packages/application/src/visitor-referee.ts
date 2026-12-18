@@ -1,0 +1,201 @@
+import type { EventId, ObjectId, PrincipalId, SpaceId } from "@clockgrove/contracts";
+import { createWorldState, type WorldState } from "@clockgrove/domain";
+import {
+  decideVisitorReferee,
+  decideVisitorUse,
+  type MobilityState,
+  type RefereeTransition,
+  replayVisitorReferee,
+  type VisitorMap,
+  type VisitorObserver,
+} from "@clockgrove/kernel";
+import { PartitionStateIntegrityError } from "./partition-state.js";
+
+interface Context {
+  readonly policy: VisitorMap;
+  readonly current: MobilityState;
+  readonly visitor: VisitorObserver & {
+    readonly principalId: PrincipalId;
+    readonly spaceId: SpaceId | null;
+  };
+}
+
+interface Pair {
+  readonly toolId: ObjectId;
+  readonly targetId: ObjectId;
+}
+
+/** Structural subset of the gateway record. Keep the original receipt in private evidence. */
+interface Receipt {
+  readonly callId: string;
+  readonly alias: string;
+  readonly decision: string;
+  readonly attribution: {
+    readonly tenantId: string;
+    readonly worldId: string;
+    readonly principalId?: string;
+    readonly personaId?: string;
+    readonly actorId: string | null;
+    readonly audience?: { readonly kind: string; readonly id: string };
+  };
+  readonly attempts: readonly {
+    readonly model: string;
+    readonly inputTokens: number | null;
+    readonly outputTokens: number | null;
+    readonly costMicrousd: number | null;
+  }[];
+  readonly costMicrousd: number | null;
+}
+
+type Reply = { readonly record: Receipt } & (
+  | { readonly status: "completed"; readonly value: { readonly proposal: unknown } }
+  | { readonly status: "failed" }
+);
+
+/** The caller resolves visitor-facing handles before passing canonical IDs here. */
+export function prepareVisitorReferee(
+  { policy, current, visitor }: Context,
+  call: { readonly alias: string; readonly callId: string; readonly action: string },
+  pair?: Pair,
+) {
+  const { action, alias, callId } = call;
+  // Keep the visitor speech bound and PostgreSQL-safe text rules.
+  if (
+    typeof action !== "string" ||
+    !action.trim() ||
+    action.length > 512 ||
+    action.includes("\u0000") ||
+    !action.isWellFormed()
+  )
+    return { ok: false, reason: "Describe your action in 1 to 512 characters." } as const;
+  if (!pair) return { ok: false, reason: "Choose a tool and a target within reach." } as const;
+  const { toolId, targetId } = pair;
+  const eligible = decideVisitorUse(policy, current, visitor, { toolId, targetId, use: "strike" });
+  if (!eligible.ok) return eligible;
+  const description = (id: ObjectId) => {
+    const item = policy.entities.find((item) => item.id === id)!;
+    return `${item.name}: ${item.description}`;
+  };
+  const { tenantId, worldId, timelineId, partitionId, revision } = current.state;
+  return {
+    ok: true,
+    request: {
+      alias,
+      callId,
+      action,
+      tenantId,
+      worldId,
+      principalId: visitor.principalId,
+      personaId: visitor.personaId,
+      spaceId: eligible.transition.spaceId,
+      tool: description(toolId),
+      target: description(targetId),
+    },
+    pair: { toolId, targetId },
+    timelineId,
+    partitionId,
+    revision,
+  } as const;
+}
+
+type Prepared = Extract<ReturnType<typeof prepareVisitorReferee>, { ok: true }>;
+
+export interface RecordedRefereeEffect {
+  readonly transition: Omit<RefereeTransition, "personaId"> | null;
+  readonly revision: string;
+  readonly simulationTime: string;
+}
+
+export function settleVisitorReferee(
+  { policy, current, visitor }: Context,
+  prepared: Prepared,
+  reply: Reply,
+  eventId: EventId,
+) {
+  const { request, pair } = prepared;
+  const { record } = reply;
+  const a = record.attribution;
+  if (
+    record.callId !== request.callId ||
+    record.alias !== request.alias ||
+    a.tenantId !== request.tenantId ||
+    a.worldId !== request.worldId ||
+    a.principalId !== request.principalId ||
+    a.personaId !== request.personaId ||
+    a.actorId !== null ||
+    a.audience?.kind !== "space" ||
+    a.audience.id !== request.spaceId
+  )
+    throw new TypeError("Visitor referee receipt does not match the prepared request.");
+  const { state } = current;
+  if (
+    state.tenantId !== request.tenantId ||
+    state.worldId !== request.worldId ||
+    state.timelineId !== prepared.timelineId ||
+    state.partitionId !== prepared.partitionId ||
+    visitor.principalId !== request.principalId ||
+    visitor.personaId !== request.personaId
+  )
+    throw new TypeError("Visitor referee settlement context does not match the prepared request.");
+
+  const evidence = { action: request.action, pair, receipt: record };
+  const disclosure = { voiceMode: "interpreted", text: "AI referee decision" } as const;
+  const unchanged = (reason: string) =>
+    ({
+      state,
+      evidence,
+      outcome: { changed: false, reason, disclosure },
+      effect: {
+        transition: null,
+        revision: state.revision.toString(),
+        simulationTime: state.simulationTime.toString(),
+      },
+    }) as const;
+  if (state.revision !== prepared.revision || visitor.spaceId !== request.spaceId)
+    return unchanged("The scene changed before the action could take effect.");
+  if (reply.status === "failed") return unchanged("The referee could not decide this action.");
+  const result = decideVisitorReferee(
+    policy,
+    current,
+    visitor,
+    pair,
+    eventId,
+    reply.value.proposal,
+  );
+  if (!result.changed) return unchanged(result.reason);
+  const { personaId: _persona, ...transition } = result.transition;
+  const next = createWorldState({ ...result.state, revision: state.revision + 1n });
+  return {
+    state: next,
+    evidence,
+    outcome: {
+      changed: true,
+      reason: "The tool left a mark on the target.",
+      mark: transition.condition.mark,
+      disclosure,
+    },
+    effect: {
+      transition,
+      revision: next.revision.toString(),
+      simulationTime: next.simulationTime.toString(),
+    },
+  } as const;
+}
+
+export function replayRecordedReferee(
+  state: WorldState,
+  effect: RecordedRefereeEffect,
+): WorldState {
+  const revision = effect.transition ? state.revision + 1n : state.revision;
+  if (
+    effect.revision !== revision.toString() ||
+    BigInt(effect.simulationTime) < state.simulationTime
+  )
+    throw new PartitionStateIntegrityError("revision-mismatch");
+  if (!effect.transition) return state;
+  return createWorldState({
+    ...replayVisitorReferee(state, effect.transition),
+    revision,
+    simulationTime: BigInt(effect.simulationTime) as WorldState["simulationTime"],
+  });
+}
