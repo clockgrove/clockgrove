@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   BILLING_UNKNOWN,
+  httpFailureBilling,
   type ProviderBilling,
   ProviderFailure,
   type RouteAdapter,
@@ -41,6 +42,7 @@ import type {
   RouteAttemptOutcome,
   StructuredModelRequest,
 } from "./port.js";
+import { dispatch, hasLocalSpend, type LocalDispatch, reserveLocal } from "./spend.js";
 
 export interface ModelGatewayOptions {
   readonly aliases: readonly ModelAliasDefinition[];
@@ -216,6 +218,12 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
       moved(routeBreaker.released(ticket), now());
       return fail("budget_exceeded", true, withMoves({}));
     }
+    const local = hasLocalSpend() ? await reserveLocal(alias.maxCostMicrousd) : undefined;
+    if (local === null) {
+      options.budget.settle(reservation, 0);
+      moved(routeBreaker.released(ticket), now());
+      return fail("budget_exceeded", false, withMoves({}));
+    }
     const adapter = options.decisionAdapters?.[route.provider] as DecisionAdapter;
     const controller = new AbortController();
     const abortFromOuter = () => controller.abort(outer?.reason);
@@ -223,6 +231,7 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
     try {
       const reply = await withTimeout(
         adapter.decide({
+          ...(local ? { [dispatch]: local[dispatch] } : {}),
           route,
           state: request.state,
           question: request.question,
@@ -240,6 +249,7 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
       if (reply === TIMED_OUT) {
         controller.abort(new Error("decision timed out"));
         moved(routeBreaker.failed(now(), ticket), now());
+        await local?.settle(null);
         options.budget.settle(reservation, reservation.microusd);
         return await fail(
           "timeout",
@@ -249,6 +259,7 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
       }
       const cost = decisionCost(alias, reply);
       const tokens = { inputTokens: reply.inputTokens, outputTokens: reply.outputTokens };
+      await local?.settle(cost);
       options.budget.settle(reservation, cost ?? reservation.microusd);
       // A named question left unanswered is a malformed answer: the call billed, the outcome fails.
       if (names.some((name) => reply.answers?.[name] === undefined)) {
@@ -291,6 +302,7 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
           : billing.kind === "usage"
             ? decisionCost(alias, billing)
             : null;
+      await local?.settle(cost);
       options.budget.settle(reservation, cost ?? reservation.microusd);
       const kind = outer?.aborted
         ? "cancelled"
@@ -378,7 +390,7 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
       scope,
       requestCostCeilingMicrousd(alias, inputTokens),
     );
-    if (reservation === undefined) {
+    const refused = async (): Promise<ModelOutcome<T>> => {
       const record: ModelCallRecord = {
         ...base,
         decision: "budget_refused",
@@ -388,8 +400,14 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
         outputSha256: null,
       };
       await options.accounting.record(record);
-      return { status: "failed", code: "budget_exceeded", retryable: true, record };
-    }
+      return {
+        status: "failed",
+        code: "budget_exceeded",
+        retryable: reservation === undefined,
+        record,
+      };
+    };
+    if (reservation === undefined) return refused();
 
     const results: RouteResult[] = [];
     // A fallback route the caller did not admit for its own worst case is not tried (issue 349).
@@ -421,7 +439,12 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
         onText,
         jsonSchema,
         safetyIdentifier,
+        inputTokens,
       );
+      if (result === undefined) {
+        fallbackRefused = true;
+        break;
+      }
       results.push(result);
       if (!fallsBack(result.attempt)) break;
     }
@@ -435,6 +458,7 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
       ? null
       : attempts.reduce((sum, attempt) => sum + (attempt.costMicrousd ?? 0), 0);
     options.budget.settle(reservation, costMicrousd ?? reservation.microusd);
+    if (results.length === 0) return refused();
     const last = results[results.length - 1] as RouteResult;
     let outcome = last.attempt.outcome;
     let value: unknown = last.text;
@@ -484,7 +508,8 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
     onText: ((delta: string) => void) | undefined,
     jsonSchema: Readonly<Record<string, unknown>> | undefined,
     safetyIdentifier: string | undefined,
-  ): Promise<RouteResult> {
+    inputBound: number,
+  ): Promise<RouteResult | undefined> {
     const started = now();
     const routeBreaker = breaker(route);
     const attempt = (
@@ -523,11 +548,20 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
     };
     // Admitting the half-open route's one trial is `open>half_open`; the trial's own end answers it.
     moved(admission.move, started);
+    const local =
+      hasLocalSpend() && route.provider === "vercel-ai-gateway"
+        ? await reserveLocal(routeCostCeilingMicrousd(alias, route, inputBound))
+        : undefined;
+    if (local === null) {
+      routeBreaker.released(ticket);
+      return undefined;
+    }
 
     const controller = new AbortController();
     const abortFromOuter = () => controller.abort(outer?.reason);
     outer?.addEventListener("abort", abortFromOuter, { once: true });
-    const routeCall: RouteCall = {
+    const routeCall: RouteCall & LocalDispatch = {
+      ...(local ? { [dispatch]: local[dispatch] } : {}),
       route,
       system: request.system,
       messages: request.messages,
@@ -595,6 +629,15 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
       }
     } finally {
       outer?.removeEventListener("abort", abortFromOuter);
+    }
+    if (local) {
+      const { reportedCostUsd, costMicrousd, httpStatus, outcome } = result.attempt;
+      const free =
+        outcome === "credential_missing" ||
+        (httpStatus !== null && httpFailureBilling(httpStatus).kind === "none");
+      await local.settle(
+        free ? 0 : reportedCostUsd === null ? costMicrousd : Math.ceil(reportedCostUsd * 1_000_000),
+      );
     }
     const verdictAt = now();
     moved(
