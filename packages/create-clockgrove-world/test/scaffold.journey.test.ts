@@ -6,7 +6,6 @@ import {
   readdir,
   readFile,
   realpath,
-  rename,
   rm,
   symlink,
   writeFile,
@@ -37,7 +36,6 @@ it("packed create bin scaffolds a real checked world and stores committed art in
       timeout: 30_000,
     });
   // Loopback stand-in for the GitHub API calls of a first publish; Git and LFS go to a bare repository.
-  const publishing = Promise.withResolvers<void>();
   let repositoryExists = false;
   const server = createServer((request, response) => {
     const route = new URL(request.url!, "http://localhost").pathname;
@@ -48,7 +46,6 @@ it("packed create bin scaffolds a real checked world and stores committed art in
     if (request.headers.authorization !== "token fixture-token-not-a-secret")
       return send(401, { message: "Bad credentials" });
     if (route === "/user") {
-      publishing.resolve();
       return send(200, { login: "octocat", id: 42 });
     }
     const repository = { id: 100, private: true, full_name: "octocat/world" };
@@ -128,7 +125,6 @@ it("packed create bin scaffolds a real checked world and stores committed art in
     const look = path.join(scratch, "look.json");
     await writeFile(look, JSON.stringify({ perspectiveDescription: "Fixture look override" }));
     const failed = path.join(scratch, "failed-world");
-    const checkout = path.join(scratch, "checkout");
     const reuse = path.join(scratch, "reuse");
     await mkdir(reuse);
     await writeFile(
@@ -142,7 +138,7 @@ case "$1" in
     echo reused.tgz ;;
   install)
     cp "$WORLD/package-lock.json" .
-    ln -s "$CHECKOUT/node_modules" node_modules ;;
+    ln -s "$WORLD/node_modules" node_modules ;;
   *) exit 1 ;;
 esac
 `,
@@ -153,7 +149,7 @@ esac
       invalid,
       (await readFile(brief, "utf8")).replace("dimension: 2d", "dimension: invalid"),
     );
-    const creation = exec(
+    const created = await exec(
       process.execPath,
       [
         bin,
@@ -183,126 +179,104 @@ esac
         },
       },
     );
-    const cached = exec("npm", ["cache", "add", toolchain], { ...clean, cwd: scratch });
-    async function checkPublication() {
-      const created = await creation;
-      expect(created.stdout).toContain("World created and quest replay passed");
-      expect(created.stdout).toContain(
-        "Published private world: https://github.com/octocat/world\n",
-      );
-      expect(repositoryExists).toBe(true);
+    expect(created.stdout).toContain("World created and quest replay passed");
+    expect(created.stdout).toContain("Published private world: https://github.com/octocat/world\n");
+    expect(repositoryExists).toBe(true);
 
-      expect(
-        await Promise.all(
-          ["index", "config", "HEAD"].map((name) => readFile(path.join(foreignGit, name))),
-        ),
-      ).toEqual(foreignState);
-      expect(await readdir(sharedHooks)).toEqual(["sentinel"]);
-      expect(await readFile(path.join(sharedHooks, "sentinel"), "utf8")).toBe(
-        "shared hooks stay unchanged\n",
-      );
-      expect(run("git", ["config", "--local", "--get", "core.hooksPath"], world).trim()).toBe(
-        ".git/hooks",
-      );
-      expect(await readFile(path.join(world, ".git/hooks/pre-push"), "utf8")).toContain(
-        "git lfs pre-push",
-      );
-      expect(run("git", ["branch", "--show-current"], world).trim()).toBe("main");
-      expect(run("git", ["rev-list", "--count", "HEAD"], world).trim()).toBe("1");
-      // The scaffold commits with the placeholder address; publishing rewrites it to the noreply one.
-      expect(run("git", ["log", "-1", "--format=%an <%ae>", "main@{1}"], world).trim()).toBe(
-        "Fixture author <world-author@users.invalid>",
-      );
-      expect(run("git", ["log", "-1", "--format=%an <%ae>"], world).trim()).toBe(
-        "Fixture author <42+octocat@users.noreply.github.com>",
-      );
-      expect(run("git", ["rev-parse", "main"], remote).trim()).toBe(
-        run("git", ["rev-parse", "HEAD"], world).trim(),
-      );
-      expect(await readFile(path.join(world, "world-brief.yaml"))).toEqual(await readFile(brief));
-      expect(
-        await readFile(path.join(world, ".assetgrove/art-direction/BIBLE.md"), "utf8"),
-      ).toContain("-Fixture lighthouse hall");
-      expect(
-        JSON.parse(await readFile(path.join(world, ".assetgrove/profile.json"), "utf8")),
-      ).toMatchObject({
-        format: "assetgrove-target-profile/2",
-        frames: { width: 32, height: 32 },
-        style: { edges: "crisp" },
-      });
-      expect(await readFile(path.join(world, "assets/source/.gitattributes"), "utf8")).toContain(
-        "filter=lfs",
-      );
-      expect(await readFile(path.join(world, ".github/workflows/check.yml"), "utf8")).toContain(
-        "npm run check",
-      );
-      const manifest = JSON.parse(run("git", ["show", "HEAD:package.json"], world));
-      expect(manifest.dependencies["@clockgrove/world-toolchain"]).toBe("0.4.0");
-      expect(manifest.clockgrove).toMatchObject({
-        creatorVersion: "0.5.0",
-        protocolVersion: 1,
-        version: "0.4.0",
-      });
-      const lock = JSON.parse(run("git", ["show", "HEAD:package-lock.json"], world));
-      const digest = async (file: string) =>
-        createHash("sha512")
-          .update(await readFile(file))
-          .digest("base64");
-      const archive = await digest(path.join(world, ".clockgrove/toolchain.tgz"));
-      expect(archive).toBe(await digest(toolchain));
-      expect(lock.packages["node_modules/@clockgrove/world-toolchain"]).toMatchObject({
-        version: "0.4.0",
-        resolved:
-          "https://registry.npmjs.org/@clockgrove/world-toolchain/-/world-toolchain-0.4.0.tgz",
-        integrity: `sha512-${archive}`,
-      });
-    }
-    async function checkMissingBrowser() {
-      await expect(
-        cli(["--brief", brief, "--look", look, "--dir", failed, "--author", "Fixture author"], {
-          PATH: `${reuse}:${process.env.PATH}`,
-          FAILED: failed,
-          WORLD: world,
-          CHECKOUT: checkout,
-          PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH: path.join(scratch, "missing-chromium"),
-        }),
-      ).rejects.toThrow("Quest replay failed while loading the world; no screenshot was captured");
-      expect(() => run("git", ["rev-parse", "--verify", "HEAD"], failed)).toThrow();
-      expect(
-        await readFile(path.join(failed, ".assetgrove/art-direction/BIBLE.md"), "utf8"),
-      ).toContain("Fixture look override");
-    }
-    async function checkFromParent() {
-      await writeFile(path.join(scratch, "artifact.json"), "unrelated parent artifact\n");
-      const replay = await exec(process.execPath, [path.join(checkout, ".clockgrove/check.mjs")], {
-        cwd: scratch,
-        env,
-        timeout: 30_000,
-      });
-      expect(replay.stdout).toContain("Quest replay passed: 17 steps");
-      await writeFile(path.join(checkout, "world-brief.yaml"), await readFile(invalid));
-      const checked = spawnSync(process.execPath, [path.join(checkout, ".clockgrove/check.mjs")], {
-        cwd: scratch,
-        env,
-        encoding: "utf8",
-        timeout: 30_000,
-      });
-      expect(checked.status).toBe(1);
-      expect(checked.stdout).toContain('"path":"view.dimension"');
-      expect(await readFile(path.join(scratch, "artifact.json"), "utf8")).toBe(
-        "unrelated parent artifact\n",
-      );
-    }
-    async function checkFreshInstall() {
-      await cached;
-      await exec("npm", ["ci", "--ignore-scripts", "--no-audit", "--no-fund"], clean);
-      const checkedWorld = await exec("npm", ["run", "check"], {
-        cwd: world,
-        env,
-        timeout: 30_000,
-      });
-      expect(checkedWorld.stdout).toContain("Quest replay passed: 17 steps");
-    }
+    expect(
+      await Promise.all(
+        ["index", "config", "HEAD"].map((name) => readFile(path.join(foreignGit, name))),
+      ),
+    ).toEqual(foreignState);
+    expect(await readdir(sharedHooks)).toEqual(["sentinel"]);
+    expect(await readFile(path.join(sharedHooks, "sentinel"), "utf8")).toBe(
+      "shared hooks stay unchanged\n",
+    );
+    expect(run("git", ["config", "--local", "--get", "core.hooksPath"], world).trim()).toBe(
+      ".git/hooks",
+    );
+    expect(await readFile(path.join(world, ".git/hooks/pre-push"), "utf8")).toContain(
+      "git lfs pre-push",
+    );
+    expect(run("git", ["branch", "--show-current"], world).trim()).toBe("main");
+    expect(run("git", ["rev-list", "--count", "HEAD"], world).trim()).toBe("1");
+    // The scaffold commits with the placeholder address; publishing rewrites it to the noreply one.
+    expect(run("git", ["log", "-1", "--format=%an <%ae>", "main@{1}"], world).trim()).toBe(
+      "Fixture author <world-author@users.invalid>",
+    );
+    expect(run("git", ["log", "-1", "--format=%an <%ae>"], world).trim()).toBe(
+      "Fixture author <42+octocat@users.noreply.github.com>",
+    );
+    expect(run("git", ["rev-parse", "main"], remote).trim()).toBe(
+      run("git", ["rev-parse", "HEAD"], world).trim(),
+    );
+    expect(await readFile(path.join(world, "world-brief.yaml"))).toEqual(await readFile(brief));
+    expect(
+      await readFile(path.join(world, ".assetgrove/art-direction/BIBLE.md"), "utf8"),
+    ).toContain("-Fixture lighthouse hall");
+    expect(
+      JSON.parse(await readFile(path.join(world, ".assetgrove/profile.json"), "utf8")),
+    ).toMatchObject({
+      format: "assetgrove-target-profile/2",
+      frames: { width: 32, height: 32 },
+      style: { edges: "crisp" },
+    });
+    expect(await readFile(path.join(world, "assets/source/.gitattributes"), "utf8")).toContain(
+      "filter=lfs",
+    );
+    expect(await readFile(path.join(world, ".github/workflows/check.yml"), "utf8")).toContain(
+      "npm run check",
+    );
+    const manifest = JSON.parse(run("git", ["show", "HEAD:package.json"], world));
+    expect(manifest.dependencies["@clockgrove/world-toolchain"]).toBe("0.4.0");
+    expect(manifest.clockgrove).toMatchObject({
+      creatorVersion: "0.5.0",
+      protocolVersion: 1,
+      version: "0.4.0",
+    });
+    const lock = JSON.parse(run("git", ["show", "HEAD:package-lock.json"], world));
+    const digest = async (file: string) =>
+      createHash("sha512")
+        .update(await readFile(file))
+        .digest("base64");
+    const archive = await digest(path.join(world, ".clockgrove/toolchain.tgz"));
+    expect(archive).toBe(await digest(toolchain));
+    expect(lock.packages["node_modules/@clockgrove/world-toolchain"]).toMatchObject({
+      version: "0.4.0",
+      resolved:
+        "https://registry.npmjs.org/@clockgrove/world-toolchain/-/world-toolchain-0.4.0.tgz",
+      integrity: `sha512-${archive}`,
+    });
+
+    await expect(
+      cli(["--brief", brief, "--look", look, "--dir", failed, "--author", "Fixture author"], {
+        PATH: `${reuse}:${process.env.PATH}`,
+        FAILED: failed,
+        WORLD: world,
+        PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH: path.join(scratch, "missing-chromium"),
+      }),
+    ).rejects.toThrow("Quest replay failed while loading the world; no screenshot was captured");
+    expect(() => run("git", ["rev-parse", "--verify", "HEAD"], failed)).toThrow();
+    expect(
+      await readFile(path.join(failed, ".assetgrove/art-direction/BIBLE.md"), "utf8"),
+    ).toContain("Fixture look override");
+    await exec("npm", ["cache", "add", ".clockgrove/toolchain.tgz"], clean);
+    await exec("npm", ["ci", "--ignore-scripts", "--no-audit", "--no-fund"], clean);
+    // Exercise the generated npm script and parent-directory resolution in one real replay.
+    const parent = path.join(scratch, "parent.mjs");
+    await writeFile(
+      parent,
+      `
+if (process.argv[1] === ${JSON.stringify(path.join(world, ".clockgrove/check.mjs"))}) {
+  process.chdir(${JSON.stringify(scratch)});
+  console.log("Checker cwd:", process.cwd());
+}
+`,
+    );
+    await writeFile(path.join(scratch, "artifact.json"), "unrelated parent artifact\n");
+    const replay = run("npm", ["run", "check"], world, { NODE_OPTIONS: `--import=${parent}` });
+    expect(replay).toContain(`Checker cwd: ${await realpath(scratch)}`);
+    expect(replay).toContain("Quest replay passed: 17 steps");
     async function checkRefusals() {
       await expect(cli(["--brief", brief, "--dir", world])).rejects.toThrow("--dir must be empty");
       const gitOnly = path.join(scratch, "git-only");
@@ -330,24 +304,7 @@ esac
         cli(["--brief", invalid, "--dir", path.join(scratch, "invalid-world")]),
       ).rejects.toThrow('"path":"view.dimension"');
     }
-    async function checkWorld() {
-      // The publisher authenticates after committing and checking the working tree.
-      // Its remaining Git operations publish committed objects.
-      await Promise.race([publishing.promise, creation]);
-      // Share only the bootstrap dependencies. Each replay writes its own web and
-      // artifact outputs while npm ci installs from the published lock in world.
-      run("git", ["checkout-index", "--all", `--prefix=${checkout}/`], world);
-      await rename(path.join(world, "node_modules"), path.join(checkout, "node_modules"));
-      const checks = await Promise.allSettled([
-        checkMissingBrowser(),
-        checkFromParent(),
-        checkFreshInstall(),
-        checkRefusals(),
-      ]);
-      for (const check of checks) if (check.status === "rejected") throw check.reason;
-    }
-    const results = await Promise.allSettled([checkPublication(), cached, checkWorld()]);
-    for (const result of results) if (result.status === "rejected") throw result.reason;
+    await checkRefusals();
     expect(run("git", ["status", "--porcelain"], world).trim()).toBe("");
     expect(run("git", ["ls-files", ".clockgrove"], world).trim().split("\n")).toEqual([
       ".clockgrove/assetgrove-0.3.10.tgz",
@@ -379,6 +336,18 @@ esac
         format: "assetgrove-settings/2",
         stateDir: path.join(scratch, "original-state"),
       }),
+    );
+    await writeFile(path.join(world, "world-brief.yaml"), await readFile(invalid));
+    const checked = spawnSync(process.execPath, [path.join(world, ".clockgrove/check.mjs")], {
+      cwd: scratch,
+      env,
+      encoding: "utf8",
+      timeout: 30_000,
+    });
+    expect(checked.status).toBe(1);
+    expect(checked.stdout).toContain('"path":"view.dimension"');
+    expect(await readFile(path.join(scratch, "artifact.json"), "utf8")).toBe(
+      "unrelated parent artifact\n",
     );
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
