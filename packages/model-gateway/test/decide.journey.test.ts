@@ -195,6 +195,7 @@ describe("decide on the model gateway port", () => {
         response.writeHead(200, { "content-type": "application/json" });
         response.end(
           JSON.stringify({
+            model: "fixture-response",
             answers: bodies.length === 1 ? { q: choice, minor: named } : { q: choice },
             usage: { inputTokens: 10, outputTokens: 2 },
             providerMetadata: { gateway: { cost: "0.000004" } },
@@ -238,12 +239,35 @@ describe("decide on the model gateway port", () => {
         record: { costMicrousd: 4 },
       });
       expect(JSON.stringify(bodies[0])).toContain("Is the sender a minor?");
-      expect(await models.decide({ ...request, callId: "n2" })).toMatchObject({
+      const failed = {
         status: "failed",
         code: "unavailable",
-        record: { costMicrousd: 4 },
+        record: { outcome: "unavailable", label: "stay", confidence: 0.7, costMicrousd: 4 },
+      };
+      expect(await models.decide({ ...request, callId: "n2" })).toMatchObject({
+        ...failed,
+        record: { ...failed.record, responseModel: "fixture-response" },
       });
       expect(bodies).toHaveLength(2);
+
+      const records: DecisionCallRecord[] = [];
+      const scripted = gateway(
+        new ScriptedDecider({
+          [alias.route.id]: [
+            {
+              kind: "answer",
+              answer: { type: "choice", label: "stay", confidence: 0.7 },
+              costUsd: 0.000004,
+            },
+          ],
+        }),
+        records,
+      );
+      expect(await scripted.decide({ ...request, alias: alias.alias })).toMatchObject(failed);
+      expect(records[0]).toMatchObject({
+        ...failed.record,
+        responseModel: "perplexity/pplx-decider-v1.2",
+      });
     } finally {
       server.closeAllConnections();
       await new Promise<void>((resolve, reject) =>

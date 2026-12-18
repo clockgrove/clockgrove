@@ -28,6 +28,7 @@ import type {
   DecisionCall,
   DecisionQuestion,
 } from "./decision.js";
+import { DecisionResponseFailure } from "./decision.js";
 import {
   EMBEDDING_ROUTE,
   type EmbeddingPort,
@@ -158,6 +159,8 @@ export class AiSdkDecisionAdapter implements DecisionAdapter {
     // an answer that fails validation), its usage still says what the call billed.
     const model = provider.decision(route.model);
     let usage: ProviderBilling | undefined;
+    let responseModel: string | null = null;
+    let primary: DecisionAnswer | undefined;
     const observed: typeof model = {
       specificationVersion: model.specificationVersion,
       provider: model.provider,
@@ -165,6 +168,20 @@ export class AiSdkDecisionAdapter implements DecisionAdapter {
       supportedQuestionTypes: model.supportedQuestionTypes,
       doDecide: async (options) => {
         const raw = await model.doDecide(options);
+        responseModel = raw.response?.modelId ?? model.modelId;
+        const q = raw.answers.q;
+        if (call.questions && q?.type === question.type) {
+          const answer = toAnswer(q);
+          if (
+            (question.type !== "choice" || Object.hasOwn(question.options, answer.label)) &&
+            (question.type !== "score" ||
+              (answer.type === "score" &&
+                answer.score >= 0 &&
+                answer.score <= question.levels.length - 1)) &&
+            (answer.confidence === null || (answer.confidence >= 0 && answer.confidence <= 1))
+          )
+            primary = answer;
+        }
         usage = {
           kind: "usage",
           inputTokens: raw.usage?.inputTokens ?? null,
@@ -188,9 +205,11 @@ export class AiSdkDecisionAdapter implements DecisionAdapter {
     } catch (error) {
       if (call.signal.aborted) throw error;
       if (oversized) throw new ProviderFailure("input_too_large", null, false, NOTHING_BILLED);
-      if (error instanceof Experimental_DecisionRefusalError)
-        throw new ProviderFailure("refused", null, false, usage);
-      throw classify(error, usage);
+      const failure =
+        error instanceof Experimental_DecisionRefusalError
+          ? new ProviderFailure("refused", null, false, usage)
+          : classify(error, usage);
+      throw new DecisionResponseFailure(failure, responseModel, primary);
     }
     const billed: ProviderBilling = {
       kind: "usage",
@@ -211,7 +230,11 @@ export class AiSdkDecisionAdapter implements DecisionAdapter {
           ]),
         );
     } catch {
-      throw new ProviderFailure("unavailable", null, false, billed);
+      throw new DecisionResponseFailure(
+        new ProviderFailure("unavailable", null, false, billed),
+        responseModel,
+        primary,
+      );
     }
     return {
       answer,

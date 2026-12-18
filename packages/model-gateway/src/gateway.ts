@@ -27,6 +27,7 @@ import type {
   DecisionOutcome,
   DecisionRequest,
 } from "./decision.js";
+import { DecisionResponseFailure } from "./decision.js";
 import type {
   BreakerTransition,
   ModelAccountingContext,
@@ -304,30 +305,24 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
         );
       }
       const cost = local ? local.cost(reply) : decisionCost(alias, reply);
-      const tokens = { inputTokens: reply.inputTokens, outputTokens: reply.outputTokens };
+      const fields = {
+        responseModel: reply.responseModel,
+        label: reply.answer.label,
+        confidence: reply.answer.confidence,
+        costMicrousd: cost,
+        inputTokens: reply.inputTokens,
+        outputTokens: reply.outputTokens,
+        ...reserved,
+      };
       await local?.settle(cost);
       options.budget.settle(reservation, cost ?? reservation.microusd);
       // A named question left unanswered is a malformed answer: the call billed, the outcome fails.
       if (names.some((name) => reply.answers?.[name] === undefined)) {
         moved(routeBreaker.released(ticket), now());
-        return fail(
-          "unavailable",
-          false,
-          withMoves({ costMicrousd: cost, ...tokens, ...reserved }),
-        );
+        return fail("unavailable", false, withMoves(fields));
       }
       moved(routeBreaker.succeeded(ticket), now());
-      const record = recordOf(
-        "completed",
-        withMoves({
-          responseModel: reply.responseModel,
-          label: reply.answer.label,
-          confidence: reply.answer.confidence,
-          costMicrousd: cost,
-          ...tokens,
-          ...reserved,
-        }),
-      );
+      const record = recordOf("completed", withMoves(fields));
       completed = {
         status: "completed",
         value: reply.answer,
@@ -368,6 +363,13 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
         code,
         retryable,
         withMoves({
+          ...(error instanceof DecisionResponseFailure
+            ? {
+                responseModel: error.responseModel,
+                label: error.answer?.label ?? null,
+                confidence: error.answer?.confidence ?? null,
+              }
+            : {}),
           costMicrousd: cost,
           reservedMicrousd: reservation.microusd,
           // A missing credential or an oversized body fails in the adapter before any request is sent.

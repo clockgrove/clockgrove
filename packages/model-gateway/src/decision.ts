@@ -1,3 +1,4 @@
+import { ProviderFailure } from "./adapter.js";
 import type { ModelRoute } from "./aliases.js";
 import type { BreakerTransition, ModelAttribution, ModelFailureCode } from "./port.js";
 
@@ -138,6 +139,17 @@ export interface DecisionAdapterResult {
   /** Cost the gateway itself reported, in USD, when it reported one. */
   readonly reportedCostUsd: number | null;
   readonly responseModel: string | null;
+}
+
+/** Evidence for accounting when validation rejects a provider response. */
+export class DecisionResponseFailure extends ProviderFailure {
+  constructor(
+    failure: ProviderFailure,
+    readonly responseModel: string | null,
+    readonly answer: DecisionAnswer | undefined,
+  ) {
+    super(failure.kind, failure.httpStatus, failure.retryable, failure.billing);
+  }
 }
 
 export interface DecisionAdapter {
