@@ -37,6 +37,7 @@ it("packed create bin scaffolds a real checked world and stores committed art in
       timeout: 30_000,
     });
   // Loopback stand-in for the GitHub API calls of a first publish; Git and LFS go to a bare repository.
+  const publishing = Promise.withResolvers<void>();
   let repositoryExists = false;
   const server = createServer((request, response) => {
     const route = new URL(request.url!, "http://localhost").pathname;
@@ -46,7 +47,10 @@ it("packed create bin scaffolds a real checked world and stores committed art in
     };
     if (request.headers.authorization !== "token fixture-token-not-a-secret")
       return send(401, { message: "Bad credentials" });
-    if (route === "/user") return send(200, { login: "octocat", id: 42 });
+    if (route === "/user") {
+      publishing.resolve();
+      return send(200, { login: "octocat", id: 42 });
+    }
     const repository = { id: 100, private: true, full_name: "octocat/world" };
     if (request.method === "POST" && route === "/user/repos") {
       repositoryExists = true;
@@ -121,43 +125,67 @@ it("packed create bin scaffolds a real checked world and stores committed art in
       timeout: 30_000,
       env: { ...env, npm_config_cache: path.join(scratch, "world-cache") },
     };
-    const [creation, cached] = await Promise.allSettled([
-      exec(
-        process.execPath,
-        [
-          bin,
-          ...["--brief", brief, "--look", skillLook, "--dir", world, "--author", "Fixture author"],
-          ...["--github", "octocat/world"],
-        ],
-        {
-          cwd: scratch,
-          encoding: "utf8",
-          timeout: 30_000,
-          env: {
-            ...env,
-            NODE_OPTIONS: `--import=${await writeServiceSeams(scratch)}`,
-            GH_TOKEN: "fixture-token-not-a-secret",
-            CLOCKGROVE_TEST_API: `http://127.0.0.1:${(server.address() as { port: number }).port}`,
-            CLOCKGROVE_TEST_REMOTE: remote,
-            GIT_DIR: foreignGit,
-            GIT_COMMON_DIR: foreignGit,
-            GIT_WORK_TREE: foreign,
-            GIT_INDEX_FILE: path.join(foreignGit, "index"),
-            GIT_OBJECT_DIRECTORY: path.join(foreignGit, "objects"),
-            GIT_CONFIG: path.join(foreignGit, "config"),
-            GIT_CONFIG_PARAMETERS: "'core.hooksPath'='" + sharedHooks + "'",
-            GIT_CONFIG_COUNT: "1",
-            GIT_CONFIG_KEY_0: "core.hooksPath",
-            GIT_CONFIG_VALUE_0: sharedHooks,
-          },
+    const look = path.join(scratch, "look.json");
+    await writeFile(look, JSON.stringify({ perspectiveDescription: "Fixture look override" }));
+    const failed = path.join(scratch, "failed-world");
+    const checkout = path.join(scratch, "checkout");
+    const reuse = path.join(scratch, "reuse");
+    await mkdir(reuse);
+    await writeFile(
+      path.join(reuse, "npm"),
+      `#!/bin/sh
+set -eu
+[ "$PWD" = "$FAILED" ]
+case "$1" in
+  pack)
+    cp "$WORLD/.clockgrove/assetgrove-0.3.10.tgz" .clockgrove/reused.tgz
+    echo reused.tgz ;;
+  install)
+    cp "$WORLD/package-lock.json" .
+    ln -s "$CHECKOUT/node_modules" node_modules ;;
+  *) exit 1 ;;
+esac
+`,
+      { mode: 0o755 },
+    );
+    const invalid = path.join(scratch, "invalid.yaml");
+    await writeFile(
+      invalid,
+      (await readFile(brief, "utf8")).replace("dimension: 2d", "dimension: invalid"),
+    );
+    const creation = exec(
+      process.execPath,
+      [
+        bin,
+        ...["--brief", brief, "--look", skillLook, "--dir", world, "--author", "Fixture author"],
+        ...["--github", "octocat/world"],
+      ],
+      {
+        cwd: scratch,
+        encoding: "utf8",
+        timeout: 30_000,
+        env: {
+          ...env,
+          NODE_OPTIONS: `--import=${await writeServiceSeams(scratch)}`,
+          GH_TOKEN: "fixture-token-not-a-secret",
+          CLOCKGROVE_TEST_API: `http://127.0.0.1:${(server.address() as { port: number }).port}`,
+          CLOCKGROVE_TEST_REMOTE: remote,
+          GIT_DIR: foreignGit,
+          GIT_COMMON_DIR: foreignGit,
+          GIT_WORK_TREE: foreign,
+          GIT_INDEX_FILE: path.join(foreignGit, "index"),
+          GIT_OBJECT_DIRECTORY: path.join(foreignGit, "objects"),
+          GIT_CONFIG: path.join(foreignGit, "config"),
+          GIT_CONFIG_PARAMETERS: "'core.hooksPath'='" + sharedHooks + "'",
+          GIT_CONFIG_COUNT: "1",
+          GIT_CONFIG_KEY_0: "core.hooksPath",
+          GIT_CONFIG_VALUE_0: sharedHooks,
         },
-      ),
-      exec("npm", ["cache", "add", toolchain], { ...clean, cwd: scratch }),
-    ]);
-    if (creation.status === "rejected") throw creation.reason;
-    if (cached.status === "rejected") throw cached.reason;
-    const created = creation.value;
+      },
+    );
+    const cached = exec("npm", ["cache", "add", toolchain], { ...clean, cwd: scratch });
     async function checkPublication() {
+      const created = await creation;
       expect(created.stdout).toContain("World created and quest replay passed");
       expect(created.stdout).toContain(
         "Published private world: https://github.com/octocat/world\n",
@@ -229,38 +257,6 @@ it("packed create bin scaffolds a real checked world and stores committed art in
         integrity: `sha512-${archive}`,
       });
     }
-    const look = path.join(scratch, "look.json");
-    await writeFile(look, JSON.stringify({ perspectiveDescription: "Fixture look override" }));
-    const failed = path.join(scratch, "failed-world");
-    // Share only the bootstrap dependencies. Each replay writes its own web and
-    // artifact outputs while npm ci installs from the published lock in world.
-    const checkout = path.join(scratch, "checkout");
-    run("git", ["checkout-index", "--all", `--prefix=${checkout}/`], world);
-    await rename(path.join(world, "node_modules"), path.join(checkout, "node_modules"));
-    const reuse = path.join(scratch, "reuse");
-    await mkdir(reuse);
-    await writeFile(
-      path.join(reuse, "npm"),
-      `#!/bin/sh
-set -eu
-[ "$PWD" = "$FAILED" ]
-case "$1" in
-  pack)
-    cp "$WORLD/.clockgrove/assetgrove-0.3.10.tgz" .clockgrove/reused.tgz
-    echo reused.tgz ;;
-  install)
-    cp "$WORLD/package-lock.json" .
-    ln -s "$CHECKOUT/node_modules" node_modules ;;
-  *) exit 1 ;;
-esac
-`,
-      { mode: 0o755 },
-    );
-    const invalid = path.join(scratch, "invalid.yaml");
-    await writeFile(
-      invalid,
-      (await readFile(brief, "utf8")).replace("dimension: 2d", "dimension: invalid"),
-    );
     async function checkMissingBrowser() {
       await expect(
         cli(["--brief", brief, "--look", look, "--dir", failed, "--author", "Fixture author"], {
@@ -298,6 +294,7 @@ esac
       );
     }
     async function checkFreshInstall() {
+      await cached;
       await exec("npm", ["ci", "--ignore-scripts", "--no-audit", "--no-fund"], clean);
       const checkedWorld = await exec("npm", ["run", "check"], {
         cwd: world,
@@ -333,13 +330,23 @@ esac
         cli(["--brief", invalid, "--dir", path.join(scratch, "invalid-world")]),
       ).rejects.toThrow('"path":"view.dimension"');
     }
-    const results = await Promise.allSettled([
-      checkMissingBrowser(),
-      checkFromParent(),
-      checkFreshInstall(),
-      checkRefusals(),
-      checkPublication(),
-    ]);
+    async function checkWorld() {
+      // The publisher authenticates after committing and checking the working tree.
+      // Its remaining Git operations publish committed objects.
+      await Promise.race([publishing.promise, creation]);
+      // Share only the bootstrap dependencies. Each replay writes its own web and
+      // artifact outputs while npm ci installs from the published lock in world.
+      run("git", ["checkout-index", "--all", `--prefix=${checkout}/`], world);
+      await rename(path.join(world, "node_modules"), path.join(checkout, "node_modules"));
+      const checks = await Promise.allSettled([
+        checkMissingBrowser(),
+        checkFromParent(),
+        checkFreshInstall(),
+        checkRefusals(),
+      ]);
+      for (const check of checks) if (check.status === "rejected") throw check.reason;
+    }
+    const results = await Promise.allSettled([checkPublication(), cached, checkWorld()]);
     for (const result of results) if (result.status === "rejected") throw result.reason;
     expect(run("git", ["status", "--porcelain"], world).trim()).toBe("");
     expect(run("git", ["ls-files", ".clockgrove"], world).trim().split("\n")).toEqual([
