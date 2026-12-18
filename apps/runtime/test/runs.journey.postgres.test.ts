@@ -399,6 +399,31 @@ it.skipIf(!isNativeWorldOwnerChild())(
           )
         ).trim(),
       ).toBe("closed>open:3:b2,open>half_open:3:b4,half_open>closed:0:b4");
+
+      const fields = {
+        sessionId: session,
+        messageId: "recovered",
+        text: "fixture:breaker fallback unknown",
+      };
+      const fault = (phase: string | null) =>
+        post("/actor-agent", { scope: owner.scope, actorId: "fixture.keeper", op: "fault", phase });
+      await fault("proposal_validating");
+      expect((await post("/v1/runtime/talk", fields)).status).toBe(503);
+      const runId = await owner.sql(
+        `SELECT run_id FROM clockgrove.agent_runs WHERE session_id = '${session}'
+          AND input_message_id = 'recovered'`,
+      );
+      await fault(null);
+      const recovered = decodeTalkReceipt((await post("/v1/runtime/talk", fields)).body);
+      const recoveredId = recovered.command?.commandId;
+      expect(recoveredId).toBeTruthy();
+      const expected = { runId, commandId: recoveredId };
+      for (const filter of [{ runId }, { commandId: recoveredId }]) {
+        expect(await post("/v1/runtime/model-calls/search", filter, INSPECTOR)).toMatchObject({
+          status: 200,
+          body: { calls: [expected], nextCursor: null },
+        });
+      }
     });
   },
   180_000,

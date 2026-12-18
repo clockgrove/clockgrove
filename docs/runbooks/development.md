@@ -285,7 +285,7 @@ A coding agent reads the same evidence through a deployed world's first-party MC
 - **Codex:** in `~/.codex/config.toml` add `[mcp_servers.clockgrove]` with `url = "https://<your-origin>/mcp"` and `bearer_token_env_var = "CLOCKGROVE_MCP_TOKEN"`; start Codex with that variable set.
 - **Copilot (VS Code agent mode):** in `.vscode/mcp.json` add `"clockgrove": { "type": "http", "url": "https://<your-origin>/mcp", "headers": { "Authorization": "Bearer ${input:clockgrove-mcp-token}" } }` with a `promptString` input `clockgrove-mcp-token` (`"password": true`).
 
-Never commit a token. The read tools are `world_status`, `entity_inspect`, `world_journal`, `event_why`, `command_receipt`, `run_search` and `run_receipt`. Pack checks are not an MCP tool; the agent runs `clockgrove pack test`.
+Never commit a token. The read tools are `world_status`, `entity_inspect`, `world_journal`, `event_why`, `command_receipt`, `run_search`, `model_call_search` and `run_receipt`. Pack checks are not an MCP tool; the agent runs `clockgrove pack test`.
 
 ## Trusted issuers
 

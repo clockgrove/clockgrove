@@ -480,10 +480,13 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
       if (!fallsBack(result.attempt)) break;
     }
     const attempts = results.map((result) => result.attempt);
-    // A route that streamed text bills its tokens even when it ended without usage: its cost is
-    // unknown, so the whole reservation stays spent.
+    // A provider can bill for a completed response or refusal without emitting any text.
     const costUnknown = attempts.some(
-      (attempt) => attempt.firstByteMs !== null && attempt.costMicrousd === null,
+      (attempt) =>
+        attempt.costMicrousd === null &&
+        (attempt.firstByteMs !== null ||
+          attempt.outcome === "completed" ||
+          attempt.outcome === "refused"),
     );
     const costMicrousd = costUnknown
       ? null
@@ -516,7 +519,14 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
       outputSha256: last.text === "" ? null : await sha256(last.text),
     };
     await options.accounting.record(record);
-    if (admissionFailed !== undefined) throw admissionFailed.error;
+    if (admissionFailed !== undefined) {
+      try {
+        await request.onAdmissionError?.(record);
+      } catch {
+        // An observer failure must not replace the original admission error.
+      }
+      throw admissionFailed.error;
+    }
     if (outcome === "completed") return { status: "completed", value: value as T, record };
     if (fallbackRefused)
       return { status: "failed", code: fallbackRefused, retryable: false, record };

@@ -93,8 +93,8 @@ The SDK makes no retries (`maxRetries: 0`); every retry or fallback is the gatew
 each fallback route the gateway asks it with that route's worst case (`routeCostCeilingMicrousd`:
 measured input × input price + `maxOutputTokens` × output price). If it answers false, the call ends
 `budget_exceeded` (not retryable), decision `budget_refused`, with the attempts already made. If it
-rejects, the gateway records the attempts (decision `exhausted`) and rethrows, so a caller's error is
-never reported as a spent budget.
+rejects, the gateway records the attempts (decision `exhausted`), passes that record to the optional
+`onAdmissionError` observer and rethrows the original error even if the observer fails.
 
 **Breakers** (`src/breaker.ts`), one per route, in memory:
 
@@ -130,8 +130,8 @@ production alias reserves 100,480 microdollars. `costCeilingMicrousd(alias)` is 
 limit.
 
 A refused reservation ends the call `budget_exceeded` before any provider call. Afterwards the
-summed cost of the attempts settles the reservation. A route that streamed text and ended without
-usage (timeout, cancellation, mid-stream error) billed an unknown amount: `costMicrousd` is `null` and
+summed cost of the attempts settles the reservation. If a route streams text, completes or refuses
+without full usage, even for a textless response, `costMicrousd` is `null` and
 the whole reservation stays spent. Nothing in a prompt can change a reservation or a breaker.
 `InMemoryModelBudget` is the in-memory ledger.
 
