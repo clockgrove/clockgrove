@@ -89,6 +89,7 @@ const ledgerReads = new Set([
   "/v1/runtime/journal",
   "/v1/runtime/causal-chain",
   "/v1/runtime/why",
+  "/v1/runtime/flashback",
   "/v1/runtime/why/counterfactual",
   "/v1/runtime/runs/inspect",
   "/v1/runtime/runs/search",

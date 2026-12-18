@@ -16,6 +16,14 @@ type PlayerAnswer = {
       };
 };
 
+export function playerRefusal({ code, reason }: NonNullable<GameAnswer["refusal"]>) {
+  // Mobility appends the binding ID and version to the sentence, including in saved games.
+  return {
+    code,
+    reason: code === "policy-denied" ? reason.replace(/ here under .*/su, " here.") : reason,
+  };
+}
+
 export function playerAnswer(answer: GameAnswer): PlayerAnswer {
   const { look } = answer;
   return {
@@ -28,7 +36,7 @@ export function playerAnswer(answer: GameAnswer): PlayerAnswer {
     sounds: answer.sounds,
     changes: answer.changes,
     found: answer.found,
-    refusal: answer.refusal,
+    refusal: answer.refusal && playerRefusal(answer.refusal),
     look: look.ok
       ? {
           ok: true,

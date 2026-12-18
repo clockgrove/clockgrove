@@ -98,6 +98,7 @@ it("isolates guest and visitor games, explains refusals and resumes a scored gam
       journal: {},
       "causal-chain": { commandId: "move" },
       why: { commandId: "move" },
+      flashback: { eventId: "move" },
       "why/counterfactual": {
         commandId: "move",
         draftIndex: 1,
@@ -296,6 +297,39 @@ it("isolates guest and visitor games, explains refusals and resumes a scored gam
     expect(await post("undo")).toEqual(answer);
     expect(await post("act", north)).toMatchObject({ turn: 1, outcome: "won" });
     expect(await post("restart")).toEqual(answer);
+  });
+}, 240_000);
+
+it("keeps the denying mobility policy visible only to the world owner", async ({
+  onTestFinished,
+}) => {
+  const pack = await mkdtemp(join(tmpdir(), "private-world-"));
+  onTestFinished(() => rm(pack, { recursive: true, force: true }));
+  await writeLighthouseGame(
+    pack,
+    { points: [], win: { kind: "moved", spaceId: "beacon.hall" } },
+    "cyclic",
+  );
+  await serve(pack, async ({ origin, owner }) => {
+    const { answer, token } = await call(origin, "", undefined, {});
+    const id = `/${answer.gameId}`;
+    const act = (action: object) => call(origin, `${id}/act`, token, action);
+    const objectId = "beacon.hammer";
+    await act({ kind: "take", objectId });
+    await act({ kind: "move", exit: "north" });
+    await act({ kind: "move", exit: "up" });
+    const refusal = { code: "policy-denied", reason: "Visitors cannot drop carried objects here." };
+    expect((await act({ kind: "drop", objectId })).refusal).toEqual(refusal);
+    expect((await call(origin, `${id}/journal`, token)).refusals).toEqual([refusal]);
+    for (const suffix of ["/why", "/why?refusal=1"])
+      expect(await call(origin, id + suffix, token)).toEqual({ refusal });
+    expect(await call(origin, `${id}/why`, owner.credential)).toEqual({
+      refusal: {
+        code: "policy-denied",
+        reason: "Visitors cannot drop carried objects here under private-lantern-room@3.",
+        rule: "Visitor action policy",
+      },
+    });
   });
 }, 240_000);
 

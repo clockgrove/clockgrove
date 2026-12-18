@@ -15,7 +15,7 @@ import {
 } from "../src/trusted-issuers.js";
 import { openGameStore } from "./private-game-store.js";
 
-import { gameJournal, playerAnswer, scorePoints } from "./private-game-view.js";
+import { gameJournal, playerAnswer, playerRefusal, scorePoints } from "./private-game-view.js";
 
 const guest = {
   kind: "shared-key",
@@ -140,7 +140,7 @@ function denied() {
 
 function explain(refusal: NonNullable<GameAnswer["refusal"]>, inspect: boolean) {
   const { code, reason } = refusal;
-  return inspect ? { code, reason, rule: rules.get(code) } : { code, reason };
+  return inspect ? { code, reason, rule: rules.get(code) } : playerRefusal(refusal);
 }
 
 function json(value: unknown, status = 200) {
