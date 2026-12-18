@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { expect, it } from "vitest";
-import { bootstrap } from "./installed-world.js";
+import { reuseBootstrap } from "./installed-world.js";
 import { writeServiceSeams } from "./service-seams.js";
 
 // Wait for sibling processes before scratch cleanup, even when an assertion fails.
@@ -87,7 +87,15 @@ it("packed create bin scaffolds a real checked world and stores committed art in
       }),
     );
     const world = path.join(scratch, "world");
-    const { bin, env: bootstrapEnv } = await bootstrap(world);
+    // test/run.mjs installed the packed creator in this private npm exec cache.
+    const [installed] = await readdir(path.join(env.npm_config_cache, "_npx"));
+    if (!installed) throw new Error("Missing packed creator installation");
+    const bin = path.join(
+      env.npm_config_cache,
+      "_npx",
+      installed,
+      "node_modules/.bin/create-clockgrove",
+    );
     const fixture = await readFile(path.join(root, "worlds/fixture/world-brief.yaml"), "utf8");
     // A schema-valid name that starts with "-" must reach Assetgrove as a value, not an option.
     const brief = path.join(scratch, "world-brief.yaml");
@@ -123,7 +131,6 @@ it("packed create bin scaffolds a real checked world and stores committed art in
     const look = path.join(scratch, "look.json");
     await writeFile(look, JSON.stringify({ perspectiveDescription: "Fixture look override" }));
     const failed = path.join(scratch, "failed-world");
-    const refusal = await bootstrap(failed);
     const failedConfig = path.join(scratch, "failed-settings.json");
     const failedSettings = JSON.stringify({
       format: "assetgrove-settings/2",
@@ -145,7 +152,6 @@ it("packed create bin scaffolds a real checked world and stores committed art in
           "octocat/world",
         ],
         {
-          ...bootstrapEnv,
           NODE_OPTIONS: `--import=${await writeServiceSeams(scratch)}`,
           GH_TOKEN: "fixture-token-not-a-secret",
           CLOCKGROVE_TEST_API: `http://127.0.0.1:${(server.address() as { port: number }).port}`,
@@ -162,13 +168,6 @@ it("packed create bin scaffolds a real checked world and stores committed art in
           GIT_CONFIG_VALUE_0: sharedHooks,
         },
       ),
-      expect(
-        cli(["--brief", brief, "--look", look, "--dir", failed, "--author", "Fixture author"], {
-          ...refusal.env,
-          ASSETGROVE_CONFIG: failedConfig,
-          PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH: path.join(scratch, "missing-chromium"),
-        }),
-      ).rejects.toThrow("Quest replay failed while loading the world; no screenshot was captured"),
       exec("npm", ["cache", "add", toolchain], { cwd: scratch, env: clean, timeout: 30_000 }),
     );
     expect(created.stdout).toContain("World created and quest replay passed");
@@ -234,11 +233,21 @@ it("packed create bin scaffolds a real checked world and stores committed art in
       resolved: "https://registry.npmjs.org/clockgrove/-/clockgrove-0.4.0.tgz",
       integrity: `sha512-${createHash("sha512").update(archive).digest("base64")}`,
     });
-    await exec("npm", ["ci", "--ignore-scripts", "--no-audit", "--no-fund"], {
-      cwd: world,
-      env: clean,
-      timeout: 30_000,
-    });
+    const refusal = await reuseBootstrap(world, failed);
+    await together(
+      exec("npm", ["ci", "--ignore-scripts", "--no-audit", "--no-fund"], {
+        cwd: world,
+        env: clean,
+        timeout: 30_000,
+      }),
+      expect(
+        cli(["--brief", brief, "--look", look, "--dir", failed, "--author", "Fixture author"], {
+          ...refusal,
+          ASSETGROVE_CONFIG: failedConfig,
+          PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH: path.join(scratch, "missing-chromium"),
+        }),
+      ).rejects.toThrow("Quest replay failed while loading the world; no screenshot was captured"),
+    );
     expect(await readFile(failedConfig, "utf8")).toBe(failedSettings);
     expect(() => run("git", ["rev-parse", "--verify", "HEAD"], failed)).toThrow();
     expect(
