@@ -1,10 +1,7 @@
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
-import "../../../packages/simulator/cli/typescript-hooks.mjs";
-
-// Load the simulator once for the requested views.
-const { runCli } = await import("../../../packages/simulator/cli/main.ts");
-const { COMMANDS } = await import("../../../packages/simulator/cli/commands/index.ts");
+import { COMMANDS } from "../../../packages/simulator/cli/commands/index.ts";
+import { runCli } from "../../../packages/simulator/cli/main.ts";
 
 async function run(args) {
   let output;
