@@ -14,9 +14,9 @@
  * action routes' events, the two world-reactions alert events, and `messageId`). 5: the union of
  * both, so a version-5 record's shape is unambiguous. 6: `activation_hint_failed` and its
  * `recovered-by-poll` disposition. 7: `identity_configuration_unavailable`. 8: `error.sqlState`.
- * 9: `site`.
+ * 9: `site`. 10: trace IDs and timed perception and rule pass outcomes.
  */
-export const RUNTIME_LOG_SCHEMA_VERSION = 9;
+export const RUNTIME_LOG_SCHEMA_VERSION = 10;
 
 export type RuntimeLogEvent =
   // A server failure, written once by the component that caught its cause.
@@ -42,12 +42,14 @@ export type RuntimeLogEvent =
   // A post-commit perception pass failed; the partition's perception cursor stays, so the next pass
   // records the gap.
   | "perception_pass_failed"
+  | "perception_pass_succeeded"
   // A belief check could not run or journal its shadow answer after the perception commit.
   | "belief_check_shadow_failed"
   // A post-commit hint could not launch the due consolidation workflow.
   | "consolidation_pass_failed"
   // A post-commit rule pass failed; its rule pass cursor and pending firings stay for the next pass.
   | "rule_pass_failed"
+  | "rule_pass_succeeded"
   // Alert signals: a terminal failure no retry recovers, which waits for an operator action.
   | "world_reactions_dead_lettered"
   | "world_reactions_publication_failed"
@@ -239,6 +241,7 @@ export interface RuntimeLogIds {
   readonly timelineId?: string | undefined;
   readonly spaceId?: string | undefined;
   readonly partitionId?: string | undefined;
+  readonly traceId?: string | undefined;
   readonly correlationId?: string | undefined;
   readonly requestId?: string | undefined;
   readonly commandId?: string | undefined;
@@ -255,6 +258,7 @@ export interface RuntimeLogFields extends RuntimeLogIds {
   readonly authorization?: RuntimeAuthorizationResult | undefined;
   readonly outcome?: RuntimeLogOutcome | undefined;
   readonly code?: RuntimeResponseCode | undefined;
+  readonly durationMs?: number | undefined;
   readonly status?: number | undefined;
   /** The request's routing epoch; its authority epoch is equal. */
   readonly routingEpoch?: number | undefined;
@@ -347,6 +351,7 @@ const STRING_FIELDS = [
   "timelineId",
   "spaceId",
   "partitionId",
+  "traceId",
   "correlationId",
   "requestId",
   "commandId",
@@ -364,7 +369,14 @@ const STRING_FIELDS = [
   "disposition",
   "integrityCheck",
 ] as const;
-const NUMBER_FIELDS = ["status", "routingEpoch", "revision", "attempt", "step"] as const;
+const NUMBER_FIELDS = [
+  "durationMs",
+  "status",
+  "routingEpoch",
+  "revision",
+  "attempt",
+  "step",
+] as const;
 
 // Decision: well under Workers Logs' 256 KB per log and Logpush's 16,384-character combined
 // `logs` and `exceptions` limit, so one failure never truncates the trace event around it.

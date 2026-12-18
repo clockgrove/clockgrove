@@ -190,13 +190,15 @@ New journal results carry `receiptVersion: 2`, including refusals. Exact retries
 - `actionId` equals `attribution.causalRootActionId`. `decidedAt` is an ISO-8601 UTC timestamp.
 - Trusted application code mints decision IDs; this package does not.
 
-`decodeCommandReceipt(value, binding, path?)` decodes a version-1 `CommandReceipt`. It decodes
-`target` with the supplied `ActorTargetBinding` and requires `tenantId` to equal the target's
-tenant. Fields: `provenance`, `tenantId`, `commandId`, `requestHash`, `status`, `target`, optional
-`attribution`, `actionId`, `correlationId`, optional `causationId`, `expected` (optional stream
+`decodeCommandReceipt(value, binding, path?)` decodes version-1 `CommandReceipt` records using
+`ActorTargetBinding` for `target`. Both tenant IDs must match. Fields include
+`provenance`, `tenantId`, `commandId`, `requestHash`, `status`, `target`, optional
+`attribution`, `actionId`, `correlationId`, `traceId`, optional `causationId`, `expected` (optional stream
 sequence, partition revision and routing epoch), optional `authorityDecisionId`,
 `committedEventIds`, optional `result`, `createdAt`, `committedAt` and `failedAt`.
 
+- Retries preserve the first write's W3C `traceId` (32 lowercase hex digits, nonzero).
+  Trace headers never affect command identity.
 - An `attributed` receipt has `attribution` and `actionId` (equal to
   `attribution.causalRootActionId`), and has `authorityDecisionId` exactly when not `pending`.
 - A `legacy-wave0` receipt has no `attribution`, `actionId` or `authorityDecisionId`; status and

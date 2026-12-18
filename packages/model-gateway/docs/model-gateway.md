@@ -1,7 +1,7 @@
 # Model gateway
 
-Every cognitive feature reaches a language model through the `ModelGateway` port in `src/port.ts`. No
-provider SDK type crosses that port. Only the production adapter, `src/ai-sdk.ts`, imports the Vercel AI SDK.
+All cognitive features use the provider-neutral `ModelGateway` port (`src/port.ts`).
+Only `src/ai-sdk.ts` imports the Vercel AI SDK.
 
 ## Port
 
@@ -15,25 +15,27 @@ interface ModelGateway {
 ```
 
 Requests supply `alias`, `callId`, `attribution`, `system` and `messages`.
+Runtime attribution includes `traceId` and, for commands, `commandId`. Local decision adapters
+receive both. Provider payloads, request hashes and accounting records exclude them.
 `generateObject` also takes a Zod `schema`. See [`decide`](#decide).
 Attribution names tenant, world and actor, with optional session, run, principal and persona.
 Shared consolidation uses `actorId: null`, a family, space or world `audience`, and the world system principal.
 
-Each call resolves to one outcome: `completed` with the value, or `failed` with a `code` and a
-`retryable` flag. Every outcome carries the call's accounting record. Provider faults are never thrown;
-caller errors (an unknown alias) are. Gateway creation refuses a route whose provider has no adapter.
+Outcomes include accounting and either `completed` with a value or `failed` with `code`
+and `retryable`. Provider faults return failures. Caller errors (unknown aliases) throw.
+Gateway creation rejects routes lacking adapters.
 
 | Code | When |
 | --- | --- |
 | `unavailable` | Every route failed: missing credential, open breaker, HTTP error, connection error. |
-| `timeout` | The last route tried timed out. |
-| `rate_limited` | The last route tried answered 429. |
+| `timeout` | Last route timed out. |
+| `rate_limited` | Last route returned 429. |
 | `request_rejected` | A 4xx other than 401, 402, 403, 408 and 429 (a refused schema, an over-long prompt). |
 | `refused` | The model declined (`content-filter` finish). |
-| `invalid_output` | Structured output was not JSON or failed the schema. |
+| `invalid_output` | Invalid JSON or schema mismatch. |
 | `input_too_large` | Measured input exceeds the alias's `maxInputTokens`; no route was called. The outcome carries `inputTokens` and `maxInputTokens`. |
 | `budget_exceeded` | The reservation was refused before any route, or `admitFallback` refused the next route. |
-| `cancelled` | The caller's signal aborted the call. |
+| `cancelled` | Caller aborted. |
 
 ## Aliases and routes
 

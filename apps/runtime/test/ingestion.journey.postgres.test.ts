@@ -22,6 +22,8 @@ import {
 } from "@clockgrove/contracts";
 import { AiSdkTranscriptionAdapter, ScriptedTranscriber } from "@clockgrove/model-gateway";
 import {
+  currentTrace,
+  freshTraceId,
   ingestionArtifactStore,
   MemoryR2Bucket,
   PostgreSqlActorDocuments,
@@ -47,6 +49,7 @@ import {
 import { DeterministicTestAuthProvider } from "../local/test-auth.js";
 import { IngestionWorkflow } from "../src/cloudflare-adapters.js";
 import {
+  type IngestionWorkflowParams,
   type RuntimeEnvironment,
   reconcileOpenIngestion,
   startIngestionWorkflow,
@@ -146,7 +149,12 @@ const step = {
   },
 };
 const run = async (envelope: IngestionWorkflowEnvelope, wrap: Wrap = (ports) => ports) =>
-  (await new TestIngestionWorkflow(wrap).run({ payload: envelope }, step as never)).state;
+  (
+    await new TestIngestionWorkflow(wrap).run(
+      { payload: { traceId: freshTraceId(), ...envelope } },
+      step as never,
+    )
+  ).state;
 const realRun = (envelope: IngestionWorkflowEnvelope) => run(envelope);
 
 beforeAll(async () => {
@@ -250,11 +258,12 @@ const body = (text: string | Buffer, key: string, change: Record<string, unknown
   ...change,
 });
 
-async function post(payload: unknown, credential = "session-a") {
+async function post(payload: unknown, credential = "session-a", traceparent?: string) {
   const response = await worker.fetch(
     new Request("http://local.test/v1/runtime/ingestion/requests", {
       method: "POST",
       headers: {
+        ...(traceparent && { traceparent }),
         authorization: `Bearer ${credential}`,
         "content-type": "application/json",
       },
@@ -1966,7 +1975,23 @@ it("records captured weather with its pinned time mapping, retries its command r
     },
   };
 
-  starter = async () => undefined;
+  const traceId = "aabbccddeeff00112233445566778899";
+  let dispatched: IngestionWorkflowParams;
+  starter = (envelope) =>
+    startIngestionWorkflow(
+      {
+        createBatch: async ([input]) => {
+          dispatched = input!.params;
+          return [];
+        },
+        get: async () => ({
+          status: async () => ({ status: "running" }),
+          restart: async () => undefined,
+          terminate: async () => undefined,
+        }),
+      },
+      envelope,
+    );
   const capture = async (bytes: string | Buffer, key: string) => {
     const response = await post(
       body(bytes, key, {
@@ -1974,6 +1999,8 @@ it("records captured weather with its pinned time mapping, retries its command r
         targetSpaceIds: [scope.spaceId],
         authorityMode: "trusted-external-observation",
       }),
+      "session-a",
+      `00-${traceId}-1234567812345678-01`,
     );
     expect(response.status).toBe(202);
     expect(started?.worldId).toBe(scope.worldId);
@@ -1999,7 +2026,15 @@ it("records captured weather with its pinned time mapping, retries its command r
   try {
     const raw = fixture("captured-rain.json");
     const fresh = await capture(raw, "captured-rain-fresh");
-    expect(await run(fresh, wrap)).toBe("available");
+    const graphTraces: (string | undefined)[] = [];
+    const workflow = new TestIngestionWorkflow((ports) => ({
+      ...wrap(ports),
+      graphExtraction: async () => {
+        graphTraces.push(currentTrace()?.traceId);
+      },
+    }));
+    expect((await workflow.run({ payload: dispatched! }, step as never)).state).toBe("available");
+    expect(graphTraces).toEqual([traceId]);
     const first = await recorded(fresh);
     const artifactId = first.artifactId;
     if (artifactId === undefined) throw new Error("captured source artifact is missing");
@@ -2041,6 +2076,11 @@ it("records captured weather with its pinned time mapping, retries its command r
     });
     const command = first.observationInterpretation;
     if (command?.status !== "accepted") throw new Error("fixture proposal did not commit");
+    expect(
+      await truth(
+        `SELECT trace_id FROM clockgrove.command_receipts WHERE tenant_id='${scope.tenantId}' AND command_id='${command.commandId}'`,
+      ),
+    ).toBe(traceId);
     const weather = JSON.parse(
       await truth(`
       SELECT jsonb_build_object('principalId', attribution->>'principalId',

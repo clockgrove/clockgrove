@@ -119,8 +119,14 @@ export class ConsolidationWorkflow extends ProductionConsolidationWorkflow {
   protected override decisionAdapter() {
     if (this.env.CONSOLIDATION_MODEL !== "scripted/consolidation") return super.decisionAdapter();
     return {
-      decide: (call: Parameters<ScriptedDecider["decide"]>[0]) =>
-        new ScriptedDecider({ [call.route.id]: [{ kind: "http", status: 503 }] }).decide(call),
+      decide: (call: Parameters<ScriptedDecider["decide"]>[0]) => {
+        console.log(
+          `native-consolidation ${call.attribution?.traceId} ${call.attribution?.commandId}`,
+        );
+        return new ScriptedDecider({ [call.route.id]: [{ kind: "http", status: 503 }] }).decide(
+          call,
+        );
+      },
     };
   }
 }
@@ -1239,7 +1245,9 @@ export class SpaceDO extends ProductionSpaceDO {
     const step = JSON.parse(source) as ScriptedDecisionStep;
     return {
       decide: (call) => {
-        console.log("native-belief-check-called");
+        console.log(
+          `native-belief-check-called ${call.attribution?.traceId} ${call.attribution?.commandId}`,
+        );
         return new ScriptedDecider({ [call.route.id]: [step] }).decide(call);
       },
     };

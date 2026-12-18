@@ -678,6 +678,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             stepped.events.length === 0
           )
             eventlessContinuation = {
+              commandId: request.command.commandId,
               scope: { ...key, worldId: request.command.target.worldId },
               partitionSequence: locked.coveredHeadSequence,
             };

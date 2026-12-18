@@ -61,6 +61,7 @@ export async function readRuleFiring(
                   'attribution', receipt.attribution,
                   'action_id', receipt.action_id,
                   'correlation_id', receipt.correlation_id,
+                  'trace_id', receipt.trace_id,
                   'causation_id', receipt.causation_id,
                   'expected', receipt.expected,
                   'authority_decision_id', receipt.authority_decision_id,

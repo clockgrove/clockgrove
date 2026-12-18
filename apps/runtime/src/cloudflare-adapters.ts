@@ -104,6 +104,8 @@ import {
 } from "@clockgrove/contracts/trusted";
 import type { DecisionAdapter, ModelGateway } from "@clockgrove/model-gateway";
 import {
+  currentTrace,
+  freshTraceId,
   PostgreSqlActorDocuments,
   PostgreSqlActorReplyShadow,
   PostgreSqlAuthoringWorkflowStore,
@@ -117,6 +119,7 @@ import {
   reservePilotModelCall,
   TOOL_EVIDENCE_HEADING,
   withClientTransaction,
+  withTrace,
 } from "@clockgrove/persistence";
 import {
   decodeResource,
@@ -162,6 +165,7 @@ import {
   consolidationConnection,
   durableObject,
   hintPerceivers,
+  type IngestionWorkflowParams,
   perceiveListing,
   perceiveScene,
   physicalCommandRoute,
@@ -410,33 +414,37 @@ export class WorldDO extends OwnerAdapter {
     input: WorldCommandInput,
     context: TrustedExecutionContext,
     proposingActorId?: string,
+    traceId = currentTrace()?.traceId ?? freshTraceId(),
   ) {
-    const ids = ownerLogIds(input.scope, context, input.command.commandId);
-    return worldCommandRpc(this.logger, ids, async (at) => {
-      at("route_check");
-      await this.assertCommandRoute("world", input.scope, context, worldCommandGrant(input));
-      at("placement");
-      const canonical = await physicalCommandRoute(
-        this.environment,
-        context,
-        input.scope,
-        worldCommandGrant(input),
-        input.mcpClientId === undefined &&
-          (isBranchPhysicalCommand(input.command.type) ||
-            (proposingActorId !== undefined &&
-              proposingActorId === input.command.attribution.effectiveActorId &&
-              (input.command.type === "social.tell" || input.command.type === "social.teach"))),
-      );
-      const scope = { ...input.scope, spaceId: canonical.spaceId };
-      at("space_owner");
-      const route = await runtimeRouteName("space", scope);
-      const result = await callWorldOwner(() =>
-        durableObject(this.environment, this.environment.SPACE_DO, route).submitWorldCommand(
-          { ...input, scope },
+    return withTrace({ traceId, commandId: input.command.commandId }, async () => {
+      const ids = { ...ownerLogIds(input.scope, context, input.command.commandId), traceId };
+      return worldCommandRpc(this.logger, ids, async (at) => {
+        at("route_check");
+        await this.assertCommandRoute("world", input.scope, context, worldCommandGrant(input));
+        at("placement");
+        const canonical = await physicalCommandRoute(
+          this.environment,
           context,
-        ),
-      );
-      return unwrapWorldCommandRpc(result);
+          input.scope,
+          worldCommandGrant(input),
+          input.mcpClientId === undefined &&
+            (isBranchPhysicalCommand(input.command.type) ||
+              (proposingActorId !== undefined &&
+                proposingActorId === input.command.attribution.effectiveActorId &&
+                (input.command.type === "social.tell" || input.command.type === "social.teach"))),
+        );
+        const scope = { ...input.scope, spaceId: canonical.spaceId };
+        at("space_owner");
+        const route = await runtimeRouteName("space", scope);
+        const result = await callWorldOwner(() =>
+          durableObject(this.environment, this.environment.SPACE_DO, route).submitWorldCommand(
+            { ...input, scope },
+            context,
+            traceId,
+          ),
+        );
+        return unwrapWorldCommandRpc(result);
+      });
     });
   }
   async resumeWorldCommand(scope: RuntimeScope, context: TrustedExecutionContext) {
@@ -1438,11 +1446,16 @@ export class SpaceDO extends OwnerAdapter {
     scope: RuntimeScope | undefined,
     work: (activation: OwnerActivation, entry: OwnerMailboxEntry) => Promise<T>,
   ): Promise<T> {
+    // A queue drain can run under the previous command's context. Capture this entry at admission.
+    const trace = currentTrace() ?? { traceId: freshTraceId() };
     return this.mailbox.admit(request, async (entry) => {
       const activation = new OwnerActivation(this.metrics, scope);
       this.activation = activation;
       try {
-        return await work(activation, entry);
+        return await withTrace(
+          request.commandId ? { ...trace, commandId: request.commandId } : trace,
+          () => work(activation, entry),
+        );
       } finally {
         this.activation = undefined;
         activation.settle(entry);
@@ -1593,6 +1606,42 @@ export class SpaceDO extends OwnerAdapter {
     while (this.#consolidating) await this.#consolidating;
   }
 
+  private timedPass(
+    kind: "perception" | "rule",
+    scope: Pick<RuntimeScope, "tenantId" | "worldId" | "timelineId">,
+    commandId: string | undefined,
+    work: () => Promise<void>,
+  ): () => Promise<void> {
+    const traceId = currentTrace()?.traceId ?? freshTraceId();
+    return () =>
+      withTrace({ traceId, ...(commandId === undefined ? {} : { commandId }) }, async () => {
+        const started = clockNow();
+        let failureClass: ReturnType<typeof queueFailureClass> | undefined;
+        try {
+          await work();
+        } catch (error) {
+          failureClass = queueFailureClass(error);
+        }
+        const outcome = failureClass === undefined ? "succeeded" : "failed";
+        this.logger.log(
+          runtimeLogRecord(
+            failureClass === undefined ? "info" : "warn",
+            `${kind}_pass_${outcome}`,
+            {
+              tenantId: scope.tenantId,
+              worldId: scope.worldId,
+              timelineId: scope.timelineId,
+              traceId,
+              commandId,
+              outcome,
+              durationMs: Math.max(0, clockNow() - started),
+              failureClass,
+            },
+          ),
+        );
+      });
+  }
+
   #perceptions: Promise<void> = Promise.resolve();
   /**
    * Passes run one after another per owner, scheduled with `waitUntil` and never awaited by the
@@ -1608,7 +1657,7 @@ export class SpaceDO extends OwnerAdapter {
     if (result.perceptions === undefined || result.outcome === "rejected") return;
     const first = result.events[0];
     if (first === undefined) return;
-    const pass = async () => {
+    const pass = this.timedPass("perception", first, first.commandId, async () => {
       let recorded = false;
       try {
         for (;;) {
@@ -1637,29 +1686,21 @@ export class SpaceDO extends OwnerAdapter {
           }
           if (!done.continue) break;
         }
-      } catch (error) {
-        this.logger.log(
-          runtimeLogRecord("warn", "perception_pass_failed", {
-            tenantId: first.tenantId,
-            worldId: first.worldId,
-            timelineId: first.timelineId,
-            failureClass: queueFailureClass(error),
-          }),
-        );
-      }
-      // Perceptions recorded, even by a pass that later failed, may wake their actors (issue 484);
-      // the hint is not chained, so it never holds back the owner's next pass.
-      if (recorded && !branch)
-        this.state.waitUntil(
-          hintPerceivers(this.environment, first).catch((error: unknown) =>
-            logActivationHintFailure(
-              this.logger,
-              { tenantId: first.tenantId, worldId: first.worldId, timelineId: first.timelineId },
-              queueFailureClass(error),
+      } finally {
+        // Perceptions recorded, even by a pass that later failed, may wake their actors (issue 484);
+        // the hint is not chained, so it never holds back the owner's next pass.
+        if (recorded && !branch)
+          this.state.waitUntil(
+            hintPerceivers(this.environment, first).catch((error: unknown) =>
+              logActivationHintFailure(
+                this.logger,
+                { tenantId: first.tenantId, worldId: first.worldId, timelineId: first.timelineId },
+                queueFailureClass(error),
+              ),
             ),
-          ),
-        );
-    };
+          );
+      }
+    });
     this.#perceptions = this.#perceptions.then(pass);
     this.state.waitUntil(this.#perceptions);
   }
@@ -1681,11 +1722,16 @@ export class SpaceDO extends OwnerAdapter {
       last === undefined
         ? eventlessContinuation
         : { scope: last, partitionSequence: last.partitionSequence };
-    if (target !== undefined) this.queueRulePass(target);
+    if (target !== undefined)
+      this.queueRulePass(target, undefined, last?.commandId ?? eventlessContinuation?.commandId);
   }
   /** The state this owner's last rule pass reached, so its next pass need not replay to it. */
   readonly #ruleReached: { state?: RulePassState } = {};
-  private queueRulePass(target: RulePassTarget, beforeRecoveryWork?: () => void): void {
+  private queueRulePass(
+    target: RulePassTarget,
+    beforeRecoveryWork?: () => void,
+    commandId?: string,
+  ): void {
     const owner = {
       submit: (scope: RuntimeScope, firing: RuleFiringCommand) =>
         this.submitRuleCommand(scope, firing, beforeRecoveryWork),
@@ -1695,25 +1741,14 @@ export class SpaceDO extends OwnerAdapter {
       },
       reached: this.#ruleReached,
     };
-    const pass = async () => {
-      try {
-        for (;;) {
-          beforeRecoveryWork?.();
-          await this.rulePass();
-          beforeRecoveryWork?.();
-          if (!(await recordRulePass(this.environment, target, owner)).continue) break;
-        }
-      } catch (error) {
-        this.logger.log(
-          runtimeLogRecord("warn", "rule_pass_failed", {
-            tenantId: target.scope.tenantId,
-            worldId: target.scope.worldId,
-            timelineId: target.scope.timelineId,
-            failureClass: queueFailureClass(error),
-          }),
-        );
+    const pass = this.timedPass("rule", target.scope, commandId, async () => {
+      for (;;) {
+        beforeRecoveryWork?.();
+        await this.rulePass();
+        beforeRecoveryWork?.();
+        if (!(await recordRulePass(this.environment, target, owner)).continue) break;
       }
-    };
+    });
     this.#rules = this.#rules.then(pass);
     this.state.waitUntil(this.#rules);
   }
@@ -1804,34 +1839,43 @@ export class SpaceDO extends OwnerAdapter {
     )
       setTimeout(() => this.state.abort("clock owner superseded by a newer generation"), 0);
   }
-  async submitWorldCommand(input: WorldCommandInput, context: TrustedExecutionContext) {
-    const ids = ownerLogIds(input.scope, context, input.command.commandId);
-    return worldCommandRpc(this.logger, ids, async () => {
-      // Authorization precedes enqueue (§8): a refused request never occupies the lane.
-      await this.assertCommandRoute("space", input.scope, context, worldCommandGrant(input));
-      const entry = requestEntry("command", input.scope, context, input);
-      const result = await this.admit(entry, input.scope, async () => {
-        const generation = await this.claimAlarmGeneration(input.scope);
-        await this.retainAlarm(input.scope, generation);
-        const [result, plan] = await this.withOwner(async (owner) => {
-          const result = input.previewStep
-            ? await owner.submitPreview(
-                input,
-                context,
-                previewArtifactStores(this.environment),
-                ruleExecutionEnabled(this.environment),
-                () => this.now(),
-                generation,
-              )
-            : await owner.submit(input, context, () => this.now(), generation);
-          return [result, await owner.clockAlarmPlan(input.scope, this.now(), generation)] as const;
-        }, input);
-        this.hydrated([result]);
-        await this.reconcile(input.scope, generation, plan);
+  async submitWorldCommand(
+    input: WorldCommandInput,
+    context: TrustedExecutionContext,
+    traceId = currentTrace()?.traceId ?? freshTraceId(),
+  ) {
+    return withTrace({ traceId, commandId: input.command.commandId }, async () => {
+      const ids = { ...ownerLogIds(input.scope, context, input.command.commandId), traceId };
+      return worldCommandRpc(this.logger, ids, async () => {
+        // Authorization precedes enqueue (§8): a refused request never occupies the lane.
+        await this.assertCommandRoute("space", input.scope, context, worldCommandGrant(input));
+        const entry = requestEntry("command", input.scope, context, input);
+        const result = await this.admit(entry, input.scope, async () => {
+          const generation = await this.claimAlarmGeneration(input.scope);
+          await this.retainAlarm(input.scope, generation);
+          const [result, plan] = await this.withOwner(async (owner) => {
+            const result = input.previewStep
+              ? await owner.submitPreview(
+                  input,
+                  context,
+                  previewArtifactStores(this.environment),
+                  ruleExecutionEnabled(this.environment),
+                  () => this.now(),
+                  generation,
+                )
+              : await owner.submit(input, context, () => this.now(), generation);
+            return [
+              result,
+              await owner.clockAlarmPlan(input.scope, this.now(), generation),
+            ] as const;
+          }, input);
+          this.hydrated([result]);
+          await this.reconcile(input.scope, generation, plan);
+          return result;
+        });
+        if (input.previewStep) await this.settledRules();
         return result;
       });
-      if (input.previewStep) await this.settledRules();
-      return result;
     });
   }
   /**
@@ -1842,8 +1886,17 @@ export class SpaceDO extends OwnerAdapter {
     scope: RuntimeScope,
     context: TrustedExecutionContext,
     target: ClockAdvanceTarget,
+    traceId = currentTrace()?.traceId ?? freshTraceId(),
   ) {
-    const ids = ownerLogIds(scope, context);
+    return withTrace({ traceId }, () => this.advanceClock(scope, context, target));
+  }
+
+  private async advanceClock(
+    scope: RuntimeScope,
+    context: TrustedExecutionContext,
+    target: ClockAdvanceTarget,
+  ) {
+    const ids = { ...ownerLogIds(scope, context), traceId: currentTrace()?.traceId };
     return worldCommandRpc(this.logger, ids, async () => {
       if (this.environment.PROVIDER_ENVIRONMENT !== "local")
         throw new AuthorizationRefusedError("local clock advance is local only");
@@ -2035,15 +2088,18 @@ export class SpaceDO extends OwnerAdapter {
     context: TrustedExecutionContext,
     input: Parameters<owners.SpaceDO["submitNoOp"]>[1],
     disposition: Parameters<owners.SpaceDO["submitNoOp"]>[2],
+    traceId = currentTrace()?.traceId ?? freshTraceId(),
   ) {
-    // A refusal is a reply, not a throw: a throw out of blockConcurrencyWhile resets the object.
-    return this.state.blockConcurrencyWhile(() =>
-      worldCommandRpc(this.logger, ownerLogIds(scope, context, input.commandId), async () => {
-        const shell = this.shell(scope);
-        await this.initializeShell(shell, scope, context);
-        return shell.submitNoOp(context, input, disposition);
-      }),
-    );
+    return withTrace({ traceId, commandId: input.commandId }, async () => {
+      // A refusal is a reply, not a throw: a throw out of blockConcurrencyWhile resets the object.
+      return this.state.blockConcurrencyWhile(() =>
+        worldCommandRpc(this.logger, ownerLogIds(scope, context, input.commandId), async () => {
+          const shell = this.shell(scope);
+          await this.initializeShell(shell, scope, context);
+          return shell.submitNoOp(context, input, disposition);
+        }),
+      );
+    });
   }
   private shell(scope: RuntimeScope) {
     return new owners.SpaceDO(this.options(scope));
@@ -2434,15 +2490,18 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     participant: ConversationParticipant,
     actorId: string,
     wake: ActivationWake,
+    traceId = currentTrace()?.traceId ?? freshTraceId(),
   ): Promise<ActorActivation> {
-    assertWorldCommandContext(context, scope);
-    await this.ready(scope, context, actorId);
-    this.#talkContexts.set(participant, context);
-    const address = { scope: scope as ActivationAddress["scope"], participant, actorId };
-    // Persist a fallback before admitting canonical work, including unscheduled operator wakes. It
-    // is this principal's own alarm, so a wake refused for a policy it cannot see changes no other.
-    await this.armActivations(address, { forceRecovery: true });
-    return this.admitActivation(address, wake);
+    return withTrace({ traceId }, async () => {
+      assertWorldCommandContext(context, scope);
+      await this.ready(scope, context, actorId);
+      this.#talkContexts.set(participant, context);
+      const address = { scope: scope as ActivationAddress["scope"], participant, actorId };
+      // Persist a fallback before admitting canonical work, including unscheduled operator wakes. It
+      // is this principal's own alarm, so a wake refused for a policy it cannot see changes no other.
+      await this.armActivations(address, { forceRecovery: true });
+      return this.admitActivation(address, wake);
+    });
   }
 
   private async admitActivation(
@@ -2538,7 +2597,11 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
   }
 
   /** SDK scheduler callback: bounded journal scan and due configurations, ordered by priority. */
-  async runScheduledActivations(address: ActivationAddress): Promise<void> {
+  runScheduledActivations(address: ActivationAddress): Promise<void> {
+    return withTrace({ traceId: freshTraceId() }, () => this.scheduledActivations(address));
+  }
+
+  private async scheduledActivations(address: ActivationAddress): Promise<void> {
     // A hint from here on may name an event the scan below has already passed, or not yet reached.
     const hints = this.#journalHints;
     let more = false;
@@ -2828,62 +2891,74 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     participant: ConversationParticipant,
     actorId: string,
     request: OwnerTalkRequest,
+    traceId = currentTrace()?.traceId ?? freshTraceId(),
   ): Promise<ReadableStream<Uint8Array>> {
-    await this.ready(scope, context, actorId);
-    this.#talkContexts.set(participant, context);
-    if (!request.previewFixtureRunKey) await this.recoverOnce(scope, participant, actorId);
-    const { admitted } = await this.receivePerception({ kind: "direct_message", ...request });
-    const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
-    const writer = writable.getWriter();
-    const write = (frame: TalkStreamFrame) =>
-      void writer.write(encodeTalkFrame(frame)).catch(() => undefined);
-    const done = this.fibers(scope, actorId, request.previewFixtureRunKey !== undefined)
-      .talk(participant, request, write, admitted)
-      .then(async (outcome) => {
-        if (outcome.refused === "conversation_busy") {
-          const status = await this.stores(request.previewFixtureRunKey !== undefined)((store) =>
-            store.turnStatus(participant, request),
-          );
-          if (status.phase === "tool_waiting" || status.phase === "approval_waiting") {
-            // No terminal frame: callers retain the message ID and resume its durable wait.
-            await writer.close();
-            return;
+    return withTrace({ traceId }, async () => {
+      await this.ready(scope, context, actorId);
+      this.#talkContexts.set(participant, context);
+      if (!request.previewFixtureRunKey) await this.recoverOnce(scope, participant, actorId);
+      const { admitted } = await this.receivePerception({ kind: "direct_message", ...request });
+      const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+      const writer = writable.getWriter();
+      const write = (frame: TalkStreamFrame) =>
+        void writer.write(encodeTalkFrame(frame)).catch(() => undefined);
+      const done = this.fibers(scope, actorId, request.previewFixtureRunKey !== undefined)
+        .talk(participant, request, write, admitted)
+        .then(async (outcome) => {
+          if (outcome.refused === "conversation_busy") {
+            const status = await this.stores(request.previewFixtureRunKey !== undefined)((store) =>
+              store.turnStatus(participant, request),
+            );
+            if (status.phase === "tool_waiting" || status.phase === "approval_waiting") {
+              // No terminal frame: callers retain the message ID and resume its durable wait.
+              await writer.close();
+              return;
+            }
           }
-        }
-        write(
-          outcome.receipt !== undefined
-            ? { type: "receipt", receipt: outcome.receipt }
-            : {
-                type: "refused",
-                status: CONVERSATION_REFUSAL_STATUS[outcome.refused],
-                error: outcome.refused,
-              },
-        );
-        await writer.close();
-      })
-      .catch(async (error: unknown) => {
-        if (error instanceof ConversationRefusedError) {
-          write({
-            type: "refused",
-            status: CONVERSATION_REFUSAL_STATUS[error.code],
-            error: error.code,
-          });
+          write(
+            outcome.receipt !== undefined
+              ? { type: "receipt", receipt: outcome.receipt }
+              : {
+                  type: "refused",
+                  status: CONVERSATION_REFUSAL_STATUS[outcome.refused],
+                  error: outcome.refused,
+                },
+          );
           await writer.close();
-        } else await writer.abort(error);
-      });
-    this.objectState.waitUntil(done);
-    return readable;
+        })
+        .catch(async (error: unknown) => {
+          if (error instanceof ConversationRefusedError) {
+            write({
+              type: "refused",
+              status: CONVERSATION_REFUSAL_STATUS[error.code],
+              error: error.code,
+            });
+            await writer.close();
+          } else await writer.abort(error);
+        });
+      this.objectState.waitUntil(done);
+      return readable;
+    });
   }
 
   /** Queue completion carries identity only; every resumption reloads canonical membership. */
-  async toolCompleted(target: {
-    readonly scope: BrowserScope;
-    readonly actorId: string;
-    readonly sessionId: string;
-    readonly messageId: string;
-    readonly principalId: string;
-    readonly personaId: string;
-  }): Promise<void> {
+  async toolCompleted(
+    target: {
+      readonly scope: BrowserScope;
+      readonly actorId: string;
+      readonly sessionId: string;
+      readonly messageId: string;
+      readonly principalId: string;
+      readonly personaId: string;
+    },
+    traceId = currentTrace()?.traceId ?? freshTraceId(),
+  ): Promise<void> {
+    return withTrace({ traceId }, () => this.resumeToolTurn(target));
+  }
+
+  private async resumeToolTurn(
+    target: Parameters<ActorAgentDO["toolCompleted"]>[0],
+  ): Promise<void> {
     const { scope } = target;
     const authentication = composeRuntime(this.environment).authentication;
     const authority = await authentication.world.resolveWorld(
@@ -2958,9 +3033,12 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     participant: ConversationParticipant,
     actorId: string,
     request: TurnRequest,
+    traceId = currentTrace()?.traceId ?? freshTraceId(),
   ): Promise<TurnOwnerAnswer<TurnStatus>> {
-    return this.answer(scope, context, participant, actorId, (store) =>
-      store.turnStatus(participant, request),
+    return withTrace({ traceId }, () =>
+      this.answer(scope, context, participant, actorId, (store) =>
+        store.turnStatus(participant, request),
+      ),
     );
   }
 
@@ -2970,9 +3048,12 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     participant: ConversationParticipant,
     actorId: string,
     request: TurnRequest,
+    traceId = currentTrace()?.traceId ?? freshTraceId(),
   ): Promise<TurnOwnerAnswer<TurnStatus>> {
-    return this.answer(scope, context, participant, actorId, (store) =>
-      store.cancelTurn(participant, request),
+    return withTrace({ traceId }, () =>
+      this.answer(scope, context, participant, actorId, (store) =>
+        store.cancelTurn(participant, request),
+      ),
     );
   }
 
@@ -3771,6 +3852,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
               input,
               context,
               fiber.actorId,
+              currentTrace()?.traceId,
             ),
           ),
         );
@@ -3989,6 +4071,8 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
               durableObject(this.environment, this.environment.WORLD_DO, route).submitWorldCommand(
                 prepared.input!,
                 context,
+                undefined,
+                currentTrace()?.traceId,
               ),
             ),
           );
@@ -4482,7 +4566,7 @@ export class WorldPackUpgradeWorkflow extends WorkflowAdapter {
 }
 export class IngestionWorkflow extends WorkflowEntrypoint<
   RuntimeEnvironment,
-  IngestionWorkflowEnvelope
+  IngestionWorkflowParams
 > {
   protected stepConfig(): IngestionWorkflowStepConfig {
     return ingestionWorkflowStepConfig;
@@ -4502,8 +4586,13 @@ export class IngestionWorkflow extends WorkflowEntrypoint<
    * The only ingestion driver: each step attempt re-reads canonical progress, so a run restarted
    * after a crash, with or without its step history, resumes from the request's row.
    */
-  override async run(event: { readonly payload: IngestionWorkflowEnvelope }, step: WorkflowStep) {
-    const envelope = decodeIngestionWorkflowEnvelope(event.payload);
+  override async run(event: { readonly payload: IngestionWorkflowParams }, step: WorkflowStep) {
+    const { traceId, ...reference } = event.payload;
+    const envelope = decodeIngestionWorkflowEnvelope(reference);
+    return withTrace({ traceId }, () => this.executeIngestion(envelope, step));
+  }
+
+  private async executeIngestion(envelope: IngestionWorkflowEnvelope, step: WorkflowStep) {
     const workflow = new workflows.IngestionWorkflow();
     const authorization = ingestionSystemAuthorization(envelope);
     for (let index = 0; ; index += 1) {
@@ -4614,29 +4703,31 @@ export class ConsolidationWorkflow extends WorkflowEntrypoint<
     event: { readonly payload: ConsolidationWorkflowEnvelope },
     step: WorkflowStep,
   ) {
-    const envelope = decodeConsolidationWorkflowEnvelope(event.payload);
-    const workflow = new workflows.ConsolidationWorkflow();
-    const connect = consolidationConnection(this.env);
-    let state: ConsolidationJobState = "requested";
-    for (const next of CONSOLIDATION_STEPS) {
-      try {
-        state = await step.do(`consolidation-${next}-v1`, consolidationStepConfig, () =>
-          withConsolidationPorts(
-            this.env,
-            connect,
-            envelope,
-            this.decisionAdapter(),
-            async (ports) => (await workflow.step(envelope, ports, next)).state,
-          ),
-        );
-      } catch {
-        state = await step.do(`consolidation-fail-${next}-v1`, consolidationStepConfig, () =>
-          withConsolidationStore(connect, (store) => workflow.fail(envelope, { store }, next)),
-        );
+    return withTrace({ traceId: freshTraceId() }, async () => {
+      const envelope = decodeConsolidationWorkflowEnvelope(event.payload);
+      const workflow = new workflows.ConsolidationWorkflow();
+      const connect = consolidationConnection(this.env);
+      let state: ConsolidationJobState = "requested";
+      for (const next of CONSOLIDATION_STEPS) {
+        try {
+          state = await step.do(`consolidation-${next}-v1`, consolidationStepConfig, () =>
+            withConsolidationPorts(
+              this.env,
+              connect,
+              envelope,
+              this.decisionAdapter(),
+              async (ports) => (await workflow.step(envelope, ports, next)).state,
+            ),
+          );
+        } catch {
+          state = await step.do(`consolidation-fail-${next}-v1`, consolidationStepConfig, () =>
+            withConsolidationStore(connect, (store) => workflow.fail(envelope, { store }, next)),
+          );
+        }
+        if (consolidationStepFor(state) === undefined) break;
       }
-      if (consolidationStepFor(state) === undefined) break;
-    }
-    return { version: 1, state } as const;
+      return { version: 1, state } as const;
+    });
   }
 }
 /** The fork pins the preview cut before waiting across deployments. */

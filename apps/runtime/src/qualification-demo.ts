@@ -9,6 +9,7 @@ import { type PostgreSqlClient, withClientTransaction } from "@clockgrove/persis
 import { now } from "./clock.js";
 import { modelSafetyIdentifier } from "./model-safety-identifier.js";
 import type { QualificationOwner } from "./qualification.js";
+import { modelTrace } from "./traced-model-gateway.js";
 import { worldAuthorization } from "./world-commands.js";
 
 // As in ActorAgentDO.selectModelBindings, never expose provider credentials to a branch.
@@ -64,6 +65,7 @@ export async function qualifyDemo(
     alias: alias.alias,
     callId: crypto.randomUUID(),
     attribution: {
+      ...modelTrace(),
       tenantId: scope.tenantId,
       worldId: scope.worldId,
       principalId: context.principalId,

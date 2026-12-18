@@ -232,6 +232,7 @@ export const DURABLE_SNAPSHOT =
 export const NATIVE_USAGE_WEBHOOK_SECRET = "native-usage-webhook-secret";
 
 export interface NativeResponse {
+  readonly traceresponse?: string | null;
   readonly status: number;
   readonly body: unknown;
 }
@@ -267,12 +268,14 @@ export interface NativeWorldOwner {
     command: CommandEnvelope<string, unknown>,
     overrides?: Readonly<Record<string, unknown>>,
     credential?: string,
+    trace?: { traceparent?: string },
   ): Promise<NativeResponse>;
   request(
     path: string,
     body: unknown,
     credential?: string,
     signal?: AbortSignal,
+    trace?: { traceparent?: string },
   ): Promise<NativeResponse>;
   upgrade(path: string, headers?: Readonly<Record<string, string>>): Promise<NativeUpgradeResponse>;
   hibernateSpace(): Promise<void>;
@@ -1087,6 +1090,7 @@ export async function withNativeWorldOwner(
     credential = "local-reader-session",
     // Longer than one kernel call may hold its transaction (30 s), so the owner's bound decides.
     signal = AbortSignal.timeout(45_000),
+    trace,
   ) => {
     const runtime = current();
     if (runtime === undefined) throw new Error("native runtime stopped");
@@ -1096,6 +1100,7 @@ export async function withNativeWorldOwner(
         "content-type": "application/json",
         authorization: `Bearer ${await token(credential)}`,
         "x-correlation-id": "native-world-owner",
+        ...trace,
       },
       body: JSON.stringify(body),
       signal,
@@ -1103,7 +1108,11 @@ export async function withNativeWorldOwner(
     });
     if (!response.headers.get("content-type")?.includes("application/json"))
       throw new Error(await response.text());
-    return { status: response.status, body: await response.json() };
+    return {
+      status: response.status,
+      body: await response.json(),
+      ...(trace && { traceresponse: response.headers.get("traceresponse") }),
+    };
   };
   /** An advance of the world's clock (`world.clock`) moves armed alarms earlier by `shiftMs`. */
   const applyClock = async (offsetMs: number, shiftMs: number) => {
@@ -1213,7 +1222,7 @@ export async function withNativeWorldOwner(
       },
       withSqlClient: (operation) =>
         withClient(fixture.environment, operation, fixture.database, "clockgrove_admin"),
-      submit: (command, overrides = {}, credential) =>
+      submit: (command, overrides = {}, credential, trace) =>
         request(
           "/v1/runtime/commands",
           {
@@ -1225,6 +1234,8 @@ export async function withNativeWorldOwner(
             ...overrides,
           },
           credential,
+          undefined,
+          trace,
         ),
       get scriptedConsolidation() {
         return consolidation === "scripted";

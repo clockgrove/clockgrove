@@ -184,7 +184,12 @@ import {
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
 import type { WorldState } from "@clockgrove/domain";
-import { ActorMuteRefusedError } from "@clockgrove/persistence";
+import {
+  ActorMuteRefusedError,
+  currentTrace,
+  freshTraceId,
+  withTrace,
+} from "@clockgrove/persistence";
 import {
   ACTIVATION_ROUTES,
   type ActivationOwners,
@@ -284,6 +289,7 @@ import {
   purchaseReceipt,
   purchaseRequestCommandId,
 } from "./purchases.js";
+import { withRequestTrace } from "./request-trace.js";
 import { runtimeRouteName } from "./routing.js";
 import {
   decodeRuleFiringInput,
@@ -790,7 +796,11 @@ export class RuntimeWorker {
     private readonly logger: RuntimeLogger = consoleRuntimeLogger,
   ) {}
 
-  async fetch(request: Request): Promise<Response> {
+  fetch(request: Request): Promise<Response> {
+    return withRequestTrace(request, () => this.route(request));
+  }
+
+  private async route(request: Request): Promise<Response> {
     const url = new URL(request.url);
     if (request.method === "POST" && url.pathname.startsWith("/v1/runtime/mcp/")) {
       const action = url.pathname.slice("/v1/runtime/mcp/".length);
@@ -1303,6 +1313,7 @@ export class RuntimeWorker {
     this.logger.log(
       runtimeLogRecord(response.status < 400 ? "info" : "warn", event, {
         ...note.ids,
+        traceId: currentTrace()?.traceId,
         authorization: note.authorization,
         outcome: note.outcome ?? (note.code === undefined ? undefined : CODE_OUTCOMES[note.code]),
         code: note.code,
@@ -1424,7 +1435,7 @@ export class RuntimeWorker {
           runtimeLogRecord(
             "error",
             "noop_command_failed",
-            { ...note.ids, failureClass: note.failureClass },
+            { ...note.ids, traceId: currentTrace()?.traceId, failureClass: note.failureClass },
             error,
           ),
         );
@@ -1434,6 +1445,10 @@ export class RuntimeWorker {
 
   /** Trusted MCP composition only: client identity is verified outside caller-controlled HTTP data. */
   fetchMcpCommand(request: Request, clientId: string): Promise<Response> {
+    return withRequestTrace(request, () => this.mcpCommand(request, clientId));
+  }
+
+  private mcpCommand(request: Request, clientId: string): Promise<Response> {
     // Engineering metadata bound: one provider-issued identifier plus its credential-kind prefix.
     if (typeof clientId !== "string" || clientId.length === 0 || clientId.length > 256)
       return Promise.resolve(jsonResponse({ error: "authentication_refused" }, 401));
@@ -1768,7 +1783,15 @@ export class RuntimeWorker {
         note.code = "world_mode_refused";
         return jsonResponse({ error: "world_mode_refused", ...prepared.mode }, 409);
       }
-      return answer(await bindings.submit(input, context), undefined, context.personaId);
+      const submission = input;
+      const result = await withTrace(
+        {
+          traceId: currentTrace()?.traceId ?? freshTraceId(),
+          commandId: submission.command.commandId,
+        },
+        () => bindings.submit(submission, context),
+      );
+      return answer(result, undefined, context.personaId);
     } catch (error) {
       return this.worldCommandFailure(
         note,
@@ -1849,7 +1872,7 @@ export class RuntimeWorker {
         runtimeLogRecord(
           "error",
           "world_command_failed",
-          { ...note.ids, failureClass: note.failureClass },
+          { ...note.ids, traceId: currentTrace()?.traceId, failureClass: note.failureClass },
           error,
         ),
       );
@@ -2658,7 +2681,7 @@ export class RuntimeWorker {
       runtimeLogRecord(
         "error",
         "scene_observation_failed",
-        { ...note.ids, failureClass: note.failureClass },
+        { ...note.ids, traceId: currentTrace()?.traceId, failureClass: note.failureClass },
         error,
       ),
     );
@@ -3430,7 +3453,12 @@ export class RuntimeWorker {
           ? failure(note, error, route.unavailable, 503)
           : failure(note, error, code, 500);
       this.logger.log(
-        runtimeLogRecord("error", event, { ...note.ids, failureClass: note.failureClass }, error),
+        runtimeLogRecord(
+          "error",
+          event,
+          { ...note.ids, traceId: currentTrace()?.traceId, failureClass: note.failureClass },
+          error,
+        ),
       );
       return response;
     }

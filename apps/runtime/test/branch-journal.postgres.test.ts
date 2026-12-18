@@ -166,6 +166,7 @@ it("preserves the exact live event and receipt bytes when a branch command inter
       BEGIN
         PERFORM set_config('app.tenant_id','tenant-j-a',true);
         PERFORM set_config('app.principal_id','principal-j-a',true);
+        PERFORM set_config('app.trace_id','0123456789abcdef0123456789abcdef',true);
         PERFORM set_config('app.privacy_ceiling','{"version":1,"allowedCategories":["public_scene"]}',true);
         PERFORM ${append("before", "timeline-j-a")};
         EXECUTE format('SELECT last_value,is_called FROM %s',journal_sequence) INTO initial_position,initial_called;
