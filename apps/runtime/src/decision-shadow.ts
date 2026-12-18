@@ -13,8 +13,7 @@ export type DecisionRecorder = (
   artifactId: string,
 ) => Promise<void>;
 
-// Retry the same encrypted write once, never the provider. A recorder outage must not
-// turn a qualifying judgement or refusal into a decider error and suppress its case.
+// A recorder outage must not turn a qualifying judgement or refusal into a decider error.
 export async function recordDecisionEvidence(
   write: DecisionRecorder,
   request: DecisionRequest,
@@ -24,11 +23,7 @@ export async function recordDecisionEvidence(
   try {
     await write(request, outcome, artifactId);
   } catch {
-    try {
-      await write(request, outcome, artifactId);
-    } catch {
-      console.warn(JSON.stringify({ event: "decision-evidence-failed" }));
-    }
+    console.warn(JSON.stringify({ event: "decision-evidence-failed" }));
   }
 }
 

@@ -72,34 +72,45 @@ export async function storeDecisionEvidence(
     retentionClass: "durable",
   });
   const { actorId, traceId, commandId } = request.attribution;
-  await withClientTransaction(client, { authorization }, () =>
-    client.query(
-      `INSERT INTO clockgrove.decision_calls (
-       tenant_id,world_id,timeline_id,space_id,partition_id,session_id,run_id,actor_id,
-       trace_id,command_id,call_id,artifact_id,privacy_class,alias,policy_version,model,outcome,request_sha256
-     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) ON CONFLICT DO NOTHING`,
-      [
-        tenantId,
-        worldId,
-        timelineId,
-        spaceId,
-        source.partition_id,
-        sessionId,
-        runId ?? null,
-        actorId,
-        traceId ?? null,
-        commandId ?? null,
-        record.callId,
-        artifactId,
-        privacyClass,
-        record.alias,
-        record.policyVersion,
-        record.model,
-        record.outcome,
-        record.requestSha256,
-      ],
-    ),
-  );
+  const insert = (table: "decision_calls" | "decision_call_recoveries") =>
+    withClientTransaction(client, { authorization }, () =>
+      client.query(
+        `INSERT INTO clockgrove.${table} (
+         tenant_id,world_id,timeline_id,space_id,partition_id,session_id,run_id,actor_id,
+         trace_id,command_id,call_id,artifact_id,privacy_class,alias,policy_version,model,outcome,request_sha256
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) ON CONFLICT DO NOTHING`,
+        [
+          tenantId,
+          worldId,
+          timelineId,
+          spaceId,
+          source.partition_id,
+          sessionId,
+          runId ?? null,
+          actorId,
+          traceId ?? null,
+          commandId ?? null,
+          record.callId,
+          artifactId,
+          privacyClass,
+          record.alias,
+          record.policyVersion,
+          record.model,
+          record.outcome,
+          record.requestSha256,
+        ],
+      ),
+    );
+  // Re-encrypting a spilled artifact would upload new ciphertext even for the same ID.
+  try {
+    await insert("decision_calls");
+  } catch {
+    try {
+      await insert("decision_calls");
+    } catch {
+      await insert("decision_call_recoveries");
+    }
+  }
 }
 
 export async function searchDecisionCalls(
@@ -117,7 +128,15 @@ export async function searchDecisionCalls(
             (session_id IS NULL OR clockgrove.runtime_conversation_participant(tenant_id, session_id)) AS "sessionAllowed",
             alias, policy_version AS "policyVersion", model, outcome, request_sha256 AS "requestSha256",
             to_char(recorded_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "recordedAt"
-       FROM clockgrove.decision_calls
+       FROM (
+         SELECT * FROM clockgrove.decision_calls
+         UNION ALL
+         SELECT r.* FROM clockgrove.decision_call_recoveries r
+          WHERE NOT EXISTS (
+            SELECT 1 FROM clockgrove.decision_calls d
+             WHERE d.tenant_id=r.tenant_id AND d.artifact_id=r.artifact_id
+          )
+       ) AS receipts
       WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND space_id=$4
         AND ($5::text IS NULL OR trace_id=$5)
         AND ($6::text IS NULL OR command_id=$6)

@@ -619,6 +619,31 @@ CREATE POLICY decision_writer ON clockgrove.decision_calls FOR INSERT
       ) END);
 GRANT SELECT,INSERT ON TABLE clockgrove.decision_calls TO clockgrove_runtime;
 
+-- LIKE copies the receipt checks and indexes but excludes foreign keys and policies.
+CREATE TABLE clockgrove.decision_call_recoveries (
+    LIKE clockgrove.decision_calls INCLUDING ALL,
+    FOREIGN KEY (tenant_id, world_id, timeline_id, session_id)
+      REFERENCES clockgrove.conversation_sessions(tenant_id, world_id, timeline_id, session_id),
+    FOREIGN KEY (tenant_id, artifact_id, world_id, timeline_id, partition_id, space_id, privacy_class)
+      REFERENCES clockgrove.artifact_references(tenant_id, artifact_id, world_id, timeline_id, partition_id, space_id, privacy_class)
+);
+ALTER TABLE clockgrove.decision_call_recoveries ENABLE ROW LEVEL SECURITY;
+ALTER TABLE clockgrove.decision_call_recoveries FORCE ROW LEVEL SECURITY;
+CREATE POLICY decision_reader ON clockgrove.decision_call_recoveries FOR SELECT
+    USING (clockgrove.runtime_can_access(tenant_id, 'operator_evidence'));
+CREATE POLICY decision_writer ON clockgrove.decision_call_recoveries FOR INSERT
+    WITH CHECK (clockgrove.runtime_can_access(tenant_id, privacy_class) AND
+      CASE WHEN session_id IS NULL THEN
+        clockgrove.runtime_principal_id() = 'system:world:' || world_id
+      ELSE EXISTS (
+        SELECT 1 FROM clockgrove.conversation_sessions s
+          WHERE s.tenant_id = decision_call_recoveries.tenant_id AND s.session_id = decision_call_recoveries.session_id
+            AND s.space_id = decision_call_recoveries.space_id AND s.partition_id = decision_call_recoveries.partition_id
+            AND s.actor_id = decision_call_recoveries.actor_id AND s.state <> 'deleted'
+          FOR SHARE
+      ) END);
+GRANT SELECT,INSERT ON TABLE clockgrove.decision_call_recoveries TO clockgrove_runtime;
+
 -- The participant-only session policy cannot be used by an operator to filter deleted sessions.
 -- Retire the lookup under the session lock, leaving only ciphertext like the Talk prompt.
 CREATE FUNCTION clockgrove.retire_session_decisions() RETURNS trigger
@@ -626,6 +651,7 @@ CREATE FUNCTION clockgrove.retire_session_decisions() RETURNS trigger
     AS $$
 BEGIN
   DELETE FROM clockgrove.decision_calls WHERE tenant_id = NEW.tenant_id AND session_id = NEW.session_id;
+  DELETE FROM clockgrove.decision_call_recoveries WHERE tenant_id = NEW.tenant_id AND session_id = NEW.session_id;
   RETURN NULL;
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.retire_session_decisions() FROM PUBLIC;
