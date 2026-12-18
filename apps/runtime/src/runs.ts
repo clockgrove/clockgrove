@@ -27,7 +27,7 @@ import {
 } from "@clockgrove/persistence";
 import { searchDecisionCalls } from "./decision-evidence.js";
 import { INSPECT_GRANT } from "./inspector.js";
-import { type ModelCallSearch, searchModelCalls } from "./model-calls.js";
+import { type ModelCallPage, type ModelCallSearch, searchModelCalls } from "./model-calls.js";
 import { compareUtilityDraft } from "./utility-counterfactual.js";
 import { assertWorldCommandContext, worldAuthorization } from "./world-commands.js";
 
@@ -174,7 +174,7 @@ export class PostgreSqlRunInspector {
     });
   }
 
-  async modelCalls(input: ModelCallSearch, context: TrustedExecutionContext) {
+  modelCalls(input: ModelCallSearch, context: TrustedExecutionContext): Promise<ModelCallPage> {
     if (input.feature === "decision")
       return this.read(input, context, (authorization) =>
         searchDecisionCalls(this.client, this.artifacts, authorization, input),
