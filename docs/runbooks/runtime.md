@@ -679,15 +679,14 @@ stable code and mailbox refusals (`owner_mailbox_*`) on Worker-answered requests
 
 ## Structured logs
 
-Server logs use `RuntimeLogger` (`packages/application/src/logging.ts`).
-`consoleRuntimeLogger` (`cloudflare-logs.ts`) sends one object per record to
-`console.error`/`warn`/`log`. [Workers Logs](https://developers.cloudflare.com/workers/observability/logs/workers-logs/)
-indexes it; Logpush exports it in `workers_trace_events` `Logs`. Tests use `InMemoryRuntimeLogger`.
-`releaseRuntimeLogger` stamps `codeVersion` (currently `wave0`) and `environment` from
-`PROVIDER_ENVIRONMENT` (`local`, `ci`, a world environment, else `unconfigured`).
+`RuntimeLogger` (`packages/application/src/logging.ts`) implementations include
+`InMemoryRuntimeLogger` (tests) and `consoleRuntimeLogger` (`cloudflare-logs.ts`, one
+`console.error`/`warn`/`log` object per record). [Workers Logs](https://developers.cloudflare.com/workers/observability/logs/workers-logs/)
+indexes records. Logpush exports `workers_trace_events` `Logs`.
+`releaseRuntimeLogger` stamps `codeVersion` (`wave0`) and `environment` from
+`PROVIDER_ENVIRONMENT` (`local`, `ci`, world environment, otherwise `unconfigured`).
 
-Records contain `{ schemaVersion, level, event, timestamp, codeVersion, environment }` and only these
-fields:
+Allowed fields besides `schemaVersion`, `level`, `event`, `timestamp`, `codeVersion`, `environment`:
 
 - **IDs:** `tenantId`, `worldId`, `timelineId`, `spaceId`, `partitionId`, `traceId`, `correlationId`,
   `requestId`, `commandId`, `runId`, `transportMessageId` (the Queue's), `messageId` (a dispatch ID).
@@ -707,42 +706,41 @@ fields:
 - **Adapter call:** `port` (`model`, `tool`, `mcp`), `step`, `runId`, `outcome`.
 - **`error`:** class name, message, stack (redacted, capped), PostgreSQL `sqlState`.
 
-A protocol request accepts W3C `traceparent` version `00` with lowercase hex and nonzero trace
-and parent IDs. Missing or invalid headers start a fresh trace. Each response exposes
-`traceresponse` with that trace ID and a new span ID. The trace follows the command across
-owner RPC and post-commit work. It is independent of correlation, authority, command retry
-identity and scene message headers. Scheduled work starts a fresh trace.
+HTTP accepts W3C `traceparent` v00 (lowercase hex, nonzero trace and parent IDs).
+Absent/invalid headers and scheduled work start fresh traces. Every `traceresponse`
+returns the trace ID and a fresh span ID. Owner RPC and post-commit work retain the trace
+independently of correlation, authority, retry identity and scene headers.
 
-The event set is closed. `schemaVersion` is 10 (`RUNTIME_LOG_SCHEMA_VERSION`) and increases with any
-added, removed or changed event or field. Filter by `traceId`, `correlationId` or `commandId` per request.
+The closed schema (`RUNTIME_LOG_SCHEMA_VERSION`, 10) increments for any event/field change.
+Request logs include `traceId`. Filter by it, `correlationId` or `commandId`.
+Below, **response** means authorization, outcome, code, status and failure class.
 
 | `event` | Written by | Fields |
 | --- | --- | --- |
-| `scene_observation_answered` | Worker, per answered scene observation | scope, request/correlation IDs; authorization, outcome, code, status, failure class |
-| `scene_observation_failed` | Worker, per caught scene failure | scope and IDs where known; failure class, error |
-| `world_command_answered` | Worker, per answered world command | scope, correlation, request and command IDs once decoded; authorization, outcome, code, status, routing epoch, revision, failure class |
-| `noop_command_answered` | Worker, per answered no-op | as above, without revision |
-| `causal_chain_inspection_answered` | Worker, per answered inspection | scope, inspected command ID, correlation once authorized; authorization, outcome, code, status, failure class |
-| `world_owner_failed` | the `WorldDO` or `SpaceDO` that caught a server failure | scope, correlation and request IDs, command ID (none for alarms); failure class, error |
-| `world_command_failed`, `noop_command_failed`, `causal_chain_inspection_failed` | Worker, for a failure outside the owners | as the answered record; failure class, error |
-| `runtime_state_inspection_answered` / `_failed` | Worker | scope, correlation once authorized; authorization, outcome, code, status, failure class (and error) |
-| `runtime_action_answered` / `_failed` | Worker, per operator action, actor-document change, actor mute, ingestion request or deletion | scope, `messageId` for an operator action; authorization, outcome, code, status, failure class (and error) |
-| `world_reactions_delivery_failed` | Queue consumer, per failed delivery | `channel`, `transportMessageId`, `attempt`, failure class, `disposition: retry-or-dlq` |
-| `world_reactions_dead_lettered` | Queue consumer, per last failed attempt or refused message: an alert | as above, `disposition: awaiting-replay` |
-| `world_reactions_publication_failed` | publication sweep, per publication settled `failed` (`too_large`): an alert | `tenantId`, `worldId`, `timelineId`, `messageId`, `channel`, `attempt`, failure class, `disposition: awaiting-repair` |
+| `scene_observation_answered` | Worker | scope, request/correlation IDs; response |
+| `scene_observation_failed` | Worker | scope and IDs where known; failure class, error |
+| `world_command_answered` | Worker | scope, correlation, request and command IDs once decoded; response, routing epoch, revision |
+| `noop_command_answered` | Worker | as above, without revision |
+| `causal_chain_inspection_answered` | Worker | scope, inspected command ID, correlation once authorized; response |
+| `world_owner_failed` | catching `WorldDO` or `SpaceDO` | scope, correlation and request IDs, command ID (none for alarms); failure class, error |
+| `world_command_failed`, `noop_command_failed`, `causal_chain_inspection_failed` | Worker outside owners | answered fields plus error |
+| `runtime_state_inspection_answered` / `_failed` | Worker | scope, correlation once authorized; response (and error) |
+| `runtime_action_answered` / `_failed` | Worker, per operator action, actor-document change, actor mute, ingestion request or deletion | scope, `messageId` for an operator action; response (and error) |
+| `world_reactions_delivery_failed` | Queue consumer | `channel`, `transportMessageId`, `attempt`, failure class, `disposition: retry-or-dlq` |
+| `world_reactions_dead_lettered` | Queue consumer, final failure/refusal alert | as above, `disposition: awaiting-replay` |
+| `world_reactions_publication_failed` | publication sweep, `too_large` failure alert | `tenantId`, `worldId`, `timelineId`, `messageId`, `channel`, `attempt`, failure class, `disposition: awaiting-repair` |
 | `world_reactions_sweep_failed` | publication sweep, per failed principal | `channel`, `trigger`, failure class, `disposition: recovered-by-cron` |
-| `activation_hint_failed` | post-commit activation hint, per failed pass | `tenantId`, `worldId`, `timelineId`, failure class, `disposition: recovered-by-poll` |
-| `perception_pass_succeeded`, `perception_pass_failed` | once per perception pass, across all pages | tenant, world, timeline, trace and command IDs, `outcome` (`succeeded` or `failed`), `durationMs`, failure class on failure |
-| `rule_pass_succeeded`, `rule_pass_failed` | once per rule pass, across all pages | same as perception, command ID absent for recovery without a command |
+| `activation_hint_failed` | post-commit activation hint | `tenantId`, `worldId`, `timelineId`, failure class, `disposition: recovered-by-poll` |
+| `perception_pass_succeeded`, `perception_pass_failed` | perception pass (all pages) | tenant, world, timeline, trace and command IDs, `outcome` (`succeeded` or `failed`), `durationMs`, failure class on failure |
+| `rule_pass_succeeded`, `rule_pass_failed` | rule pass (all pages) | as above, omitting command ID for commandless recovery |
 | `world_provisioning_reconcile_failed` | cron provisioning reconcile, per case | `tenantId`, `runId`, failure class, `disposition: retried-by-cron` |
 | `world_catch_up_reconcile_failed` | cron catch-up reconcile, per case | scope, `runId`, failure class, `disposition: retried-by-cron` |
-| `ingestion_reconcile_failed` | cron ingestion sweep, per request whose Workflow could not start | scope, failure class, `disposition: retried-by-cron` |
+| `ingestion_reconcile_failed` | cron ingestion sweep, per Workflow start failure | scope, failure class, `disposition: retried-by-cron` |
 | `partition_replay_verification_failed` | snapshot sweep, per mismatch or integrity error | scope, `partitionId`, `failureClass: integrity`, `integrityCheck`, `disposition: reported-not-repaired`, error |
 | `partition_snapshot_failed` | snapshot sweep, per other partition failure | scope, `partitionId`, failure class, `disposition: retried-by-cron` |
 | `capability_adapter_called` | testkit's `runBoundedCapabilityFixture` and `ScriptedMcpTransport`, when given a logger | `runId`, `port`, `step`, `outcome` |
 
-- One answered record per request on the six runtime routes; one per failure, from the component
-  that catches its cause.
+- Six runtime routes log once per answer. Each failure logs once where caught.
 - Never pass payloads, bodies, headers, credentials, connection strings, display names or caller
   text; `runtimeLogRecord` copies only named fields. Error text drops URLs, bearer tokens and
   `password=`/`secret=`/`token=`/`key=` values, capped at 1024 (message) and 4096 (stack) characters.
