@@ -127,4 +127,6 @@ export async function searchModelCalls(client: PostgreSqlClient, input: ModelCal
   };
 }
 
-export type ModelCallPage = Awaited<ReturnType<typeof searchModelCalls>>;
+export type ModelCallPage = Awaited<
+  ReturnType<import("./runs.js").PostgreSqlRunInspector["modelCalls"]>
+>;

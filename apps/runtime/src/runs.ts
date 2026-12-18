@@ -174,7 +174,7 @@ export class PostgreSqlRunInspector {
     });
   }
 
-  modelCalls(input: ModelCallSearch, context: TrustedExecutionContext) {
+  async modelCalls(input: ModelCallSearch, context: TrustedExecutionContext) {
     if (input.feature === "decision")
       return this.read(input, context, (authorization) =>
         searchDecisionCalls(this.client, this.artifacts, authorization, input),
