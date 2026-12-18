@@ -50,13 +50,13 @@ it("audits and retires encrypted wake and moderation calls at all three inspecti
     await owner.sql(`UPDATE clockgrove.world_memberships SET grants = grants ||
       ARRAY['runtime:world-observe','runtime:actor-govern','runtime:world-inspect']`);
     await ceiling("conversation", "private_cognition");
-    const secret = "Keeper gathers twilight acorns.";
+    const documentText = "Keeper gathers twilight acorns.";
     expect(
       (
         await post("actor-documents/change", {
           actorId,
           changeSetId: "cs-1",
-          operations: [{ op: "create", path: "identity.md", content: secret }],
+          operations: [{ op: "create", path: "identity.md", content: documentText }],
         })
       ).status,
     ).toBe(200);
@@ -74,7 +74,7 @@ it("audits and retires encrypted wake and moderation calls at all three inspecti
     };
     const triage = await captured("triage-requests");
     const inbound = await captured("moderation-requests");
-    expect(triage.state).toContain(secret);
+    expect(triage.state).toContain(documentText);
     expect(inbound.state).toBe(JSON.stringify({ message: text }));
     const calls = [
       [triage, "wake.triage", "private_cognition", wake, {}],
@@ -85,9 +85,9 @@ it("audits and retires encrypted wake and moderation calls at all three inspecti
       USING(tenant_id,artifact_id,privacy_class)
       WHERE a.encryption='aes-256-gcm-v1' AND a.inline_content IS NOT NULL
         AND position(convert_to('${text}','UTF8') in a.inline_content)=0
-        AND position(convert_to('${secret}','UTF8') in a.inline_content)=0
+        AND position(convert_to('${documentText}','UTF8') in a.inline_content)=0
         AND to_jsonb(d)::text NOT LIKE '%${text}%'
-        AND to_jsonb(d)::text NOT LIKE '%${secret}%'
+        AND to_jsonb(d)::text NOT LIKE '%${documentText}%'
         AND NOT (to_jsonb(d) ?| ARRAY['answer','answers','label','confidence','score','request'])`),
     ).toBe("2");
     const search = async () => {
@@ -122,7 +122,7 @@ it("audits and retires encrypted wake and moderation calls at all three inspecti
         if (!categories.includes(privacyClass)) {
           expect(row.text).toBe("redacted");
           expect(JSON.stringify(row)).not.toContain(text);
-          expect(JSON.stringify(row)).not.toContain(secret);
+          expect(JSON.stringify(row)).not.toContain(documentText);
           expect(row).not.toHaveProperty("label");
           expect(row).not.toHaveProperty("confidence");
           continue;
