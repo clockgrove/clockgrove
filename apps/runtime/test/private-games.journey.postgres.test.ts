@@ -490,7 +490,7 @@ it("copies the gallery turn for independent guest play without touching the winn
       };
       const before = await snapshot();
       const [scope] = await readdir(join(pack, "state"));
-      using db = new DatabaseSync(join(pack, "state", scope!, "games.sqlite"), { readOnly: true });
+      using db = new DatabaseSync(join(pack, "state", scope!, "games.sqlite"));
       const stored = db.prepare("SELECT state, expires_at FROM games WHERE id = ?");
       const original = stored.get(answer.gameId);
       now = day;
@@ -549,6 +549,20 @@ it("copies the gallery turn for independent guest play without touching the winn
       expect(stored.get(fork.gameId)?.expires_at).toBe(now + 14 * day);
       expect(stored.get(answer.gameId)).toEqual(original);
       expect(await snapshot()).toBe(before);
+      const corrupt = db.prepare("UPDATE games SET state = json_remove(?, ?) WHERE id = ?");
+      const state = stored.get(fork.gameId)!.state!;
+      for (const [field, position] of [
+        ["$.journal[1].event.spaceId", 2],
+        ["$.journal[2].id", 2],
+        ["$.journal[2]", 2],
+        ["$.journal[3].action", 4],
+      ] as const) {
+        corrupt.run(state, field, fork.gameId);
+        expect(await call(origin, `${id}/copy`, credential, { position }, 500)).toEqual({
+          error: "durable_state_corrupt",
+        });
+      }
+      expect(db.prepare("SELECT count(*) AS count FROM games").get()).toEqual({ count: 2 });
       now += 14 * day;
       expect(await call(origin, id, token, undefined, 403)).toEqual(denied);
       expect(stored.get(fork.gameId)).toBeUndefined();

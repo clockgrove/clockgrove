@@ -278,7 +278,10 @@ export function openPrivateGames(options: {
           return json({ error: "invalid-body" }, 400);
         const { position } = value;
         if (position < 1 || position > source.length) return json({ error: "unknown-event" }, 404);
-        source = source.slice(0, position);
+        // The selected action may have more consequences beyond the requested position.
+        let end = position;
+        while (source[end]?.kind === "hearing" || source[end]?.kind === "point") end++;
+        source = source.slice(0, end);
       } else if (operation === "act") {
         input = action(JSON.parse(text));
         if (!input) return json({ error: "invalid-action" }, 400);
@@ -290,7 +293,15 @@ export function openPrivateGames(options: {
     const world = createPrivateGameWorld(options.definition, issuer);
     if (!saved) {
       const game = world.start(issuer);
-      if (source) replayPrefix(game, source);
+      if (source) {
+        // Validate facts under the recorded identity before regenerating them for the guest.
+        try {
+          world.replay(source);
+        } catch {
+          return json({ error: "durable_state_corrupt" }, 500);
+        }
+        replayPrefix(game, source);
+      }
       const answer = game.read();
       if (
         !store.create(
