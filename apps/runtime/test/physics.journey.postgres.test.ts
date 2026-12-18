@@ -96,7 +96,12 @@ it("settles only an authorized move and ties Why to the authenticated mover thro
         worldCommands: {
           prepare: async (input, principalId) => {
             const stored = await owner.stored(input, principalId);
-            return { tenantMember: true, ready: true, ...(stored === undefined ? {} : { stored }) };
+            return {
+              tenantMember: true,
+              ready: true,
+              mode: await owner.mode(input.scope, authorization),
+              ...(stored === undefined ? {} : { stored }),
+            };
           },
           submit: (input, context) => owner.submit(input, context, () => 0n),
           deny: (input, principalId, denial) => owner.deny(input, principalId, denial),
@@ -234,6 +239,19 @@ it("settles only an authorized move and ties Why to the authenticated mover thro
         status: "committed",
         commandId: "settle",
         eventCount: 1,
+      });
+      const { tenantId, worldId, timelineId, spaceId } = auth.scope;
+      await truth(
+        `INSERT INTO clockgrove.world_modes
+          (tenant_id, world_id, timeline_id, space_id, mode, reason, principal_id, updated_at)
+         VALUES ('${tenantId}', '${worldId}', '${timelineId}', '${spaceId}',
+                 'read_only', 'maintenance', 'principal-mover', statement_timestamp())`,
+      );
+      expect(await move("maintenance", 409)).toEqual({
+        status: "failed",
+        refused: "world_mode_refused",
+        mode: "read_only",
+        reason: "maintenance",
       });
       for (const { sdk, access } of [mover, observer]) {
         const answer = await sdk.interact(access, "/v1/runtime/scene", {});
