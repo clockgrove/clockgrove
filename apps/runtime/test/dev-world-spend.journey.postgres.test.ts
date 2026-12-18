@@ -185,7 +185,7 @@ it("charges a fractional decision and refuses the next reservation before dispat
       decisionAliases: [decisionAlias({ alias: "test", model: "fixture" })],
       decisionAdapters: { "vercel-ai-gateway": new AiSdkDecisionAdapter(() => "nonce") },
       budget: new InMemoryModelBudget(() => 5000),
-      accounting: { record: () => undefined },
+      accounting: { record: () => undefined, recordDecision: () => undefined },
     });
     const decide = (callId: string) =>
       models.decide({

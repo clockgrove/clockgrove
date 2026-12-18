@@ -214,7 +214,7 @@ async function collect(live, key) {
               : new ScriptedDecider({ [alias.route.id]: [scripted] }),
           },
           budget,
-          accounting: { record: () => undefined },
+          accounting: { record: () => undefined, recordDecision: () => undefined },
         }),
         attribution,
       );

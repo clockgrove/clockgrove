@@ -148,7 +148,7 @@ describe("decision-model shadow tier over PostgreSQL and the native owner", () =
             },
           },
           budget: new InMemoryModelBudget(() => 2000),
-          accounting: { record: () => undefined },
+          accounting: { record: () => undefined, recordDecision: () => undefined },
         });
         const shadow = gatewayShadowDecider(gateway, {
           tenantId: scope.tenantId,
@@ -329,7 +329,7 @@ describe("decision-model shadow tier over PostgreSQL and the native owner", () =
               decisionAliases: [alias],
               decisionAdapters: { "vercel-ai-gateway": cohortDecider },
               budget: new InMemoryModelBudget(() => 2000),
-              accounting: { record: () => undefined },
+              accounting: { record: () => undefined, recordDecision: () => undefined },
             }),
             { tenantId: scope.tenantId, worldId: scope.worldId, actorId: "decision-shadow" },
           ),

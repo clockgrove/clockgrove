@@ -192,7 +192,7 @@ async function world(
     decisionAliases: [alias],
     decisionAdapters: { "vercel-ai-gateway": decider },
     budget: new InMemoryModelBudget(() => 1_000_000),
-    accounting: { record: () => undefined },
+    accounting: { record: () => undefined, recordDecision: () => undefined },
   });
   const ports: ConsolidationPorts = {
     store: store(database.clients[0]!),

@@ -77,7 +77,7 @@ it("measures the labelled wakes on the configured decision models", async () => 
               : new ScriptedDecider({ [alias.route.id]: [step] }),
           },
           budget,
-          accounting: { record: () => undefined },
+          accounting: { record: () => undefined, recordDecision: () => undefined },
         }),
         attribution,
       );
