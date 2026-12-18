@@ -170,7 +170,7 @@ export class AiSdkDecisionAdapter implements DecisionAdapter {
         const raw = await model.doDecide(options);
         responseModel = raw.response?.modelId ?? model.modelId;
         const q = raw.answers.q;
-        if (call.questions && q?.type === question.type) {
+        if (q?.type === question.type) {
           const answer = toAnswer(q);
           if (
             (question.type !== "choice" || Object.hasOwn(question.options, answer.label)) &&

@@ -196,7 +196,7 @@ describe("decide on the model gateway port", () => {
         response.end(
           JSON.stringify({
             model: "fixture-response",
-            answers: bodies.length === 1 ? { q: choice, minor: named } : { q: choice },
+            answers: bodies.length === 2 ? { q: choice } : { q: choice, minor: named },
             usage: { inputTokens: 10, outputTokens: 2 },
             providerMetadata: { gateway: { cost: "0.000004" } },
           }),
@@ -221,12 +221,15 @@ describe("decide on the model gateway port", () => {
         budget: new InMemoryModelBudget(() => 5000),
         accounting: { record: () => undefined },
       });
-      const request = {
+      const single = {
         alias: "named",
-        callId: "n1",
         attribution,
         state: "resting",
         question,
+      } as const;
+      const request = {
+        ...single,
+        callId: "n1",
         questions: {
           minor: { type: "boolean", instructions: "Is the sender a minor?" },
         },
@@ -244,11 +247,13 @@ describe("decide on the model gateway port", () => {
         code: "unavailable",
         record: { outcome: "unavailable", label: "stay", confidence: 0.7, costMicrousd: 4 },
       };
-      expect(await models.decide({ ...request, callId: "n2" })).toMatchObject({
+      const invalidResponse = {
         ...failed,
         record: { ...failed.record, responseModel: "fixture-response" },
-      });
-      expect(bodies).toHaveLength(2);
+      };
+      expect(await models.decide({ ...request, callId: "n2" })).toMatchObject(invalidResponse);
+      expect(await models.decide({ ...single, callId: "n3" })).toMatchObject(invalidResponse);
+      expect(bodies).toHaveLength(3);
 
       const records: DecisionCallRecord[] = [];
       const scripted = gateway(
