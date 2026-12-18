@@ -8,11 +8,13 @@ import {
   type PrivateGameDefinition,
 } from "@clockgrove/simulator";
 import { SignJWT } from "jose";
+import { withRequestTrace } from "../src/request-trace.js";
 import {
   type TrustedIssuerSetting,
   TrustedIssuers,
   trustedIssuersFromSettings,
 } from "../src/trusted-issuers.js";
+import { callNote, callRecord, completion, page } from "./private-game-calls.js";
 import { openGameStore } from "./private-game-store.js";
 
 const guest = {
@@ -158,18 +160,27 @@ export function openPrivateGames(options: {
     trustedIssuersFromSettings(JSON.stringify(issuers), JSON.stringify(keys), "local"),
     async () => undefined,
   );
-  async function fetch(request: Request): Promise<Response> {
+  type InspectOwner = (
+    issuer: string,
+    subject: string,
+  ) => Promise<{ principalId: string; conversation: boolean } | undefined>;
+  async function handle(request: Request, inspectOwner: InspectOwner): Promise<Response> {
     const path = new URL(request.url).pathname;
     const start = request.method === "POST" && path === "/v1/private-games";
     const route = /^\/v1\/private-games\/([^/]+)(?:\/([^/]+))?$/u.exec(path);
-    const id = route?.[1];
-    const operation = route?.[2] ?? "answer";
+    const complete =
+      request.method === "POST" &&
+      /^\/v1\/private-games\/([^/]+)\/calls\/([1-9]\d*)\/complete$/u.exec(path);
+    const id = complete ? complete[1] : route?.[1];
+    const operation = start ? "start" : (route?.[2] ?? "answer");
     const read =
       request.method === "GET" &&
-      ["answer", "why", "score", "why-score", "journal"].includes(operation);
+      ["answer", "why", "score", "why-score", "journal", "calls"].includes(operation);
     const write =
-      request.method === "POST" && ["act", "undo", "start-over", "restart"].includes(operation);
-    if (!start && !(id && (read || write))) return json({ error: "unknown-route" }, 404);
+      request.method === "POST" &&
+      ["act", "undo", "start-over", "restart", "calls"].includes(operation);
+    if (!start && !(id && (read || write || complete)))
+      return json({ error: "unknown-route" }, 404);
 
     const auth = request.headers.get("authorization");
     let token: string | undefined;
@@ -191,70 +202,150 @@ export function openPrivateGames(options: {
     const identity = { issuer: verified.issuer, subject: verified.subject };
     const owner = createHash("sha256").update(JSON.stringify(identity)).digest("hex");
     const issuer = { issue: () => ({ gameId: randomUUID(), guestId: owner }) };
-    const saved = id && store.read(id, owner);
-    if (!start && !saved) return json({ error: "unknown-game" }, 404);
-    let input: GameAction | undefined;
-    try {
-      const text = await body(request);
-      if (text === undefined) return json({ error: "request-too-large" }, 413);
-      if (operation === "act") {
-        input = action(JSON.parse(text));
-        if (!input) return json({ error: "invalid-action" }, 400);
-      } else if (text && !/^\s*\{\s*\}\s*$/u.test(text))
-        return json({ error: "invalid-body" }, 400);
-    } catch {
-      return json({ error: "invalid-body" }, 400);
+    const missing = () => json({ error: "unknown-game" }, 404);
+    if (read && operation === "calls" && id) {
+      const viewer = await inspectOwner(identity.issuer, identity.subject);
+      if (!viewer) return json({ error: "forbidden" }, 403);
+      const cursor = page(new URL(request.url).searchParams);
+      if (!cursor) return json({ error: "invalid-page" }, 400);
+      const calls = store.inspect(
+        id,
+        viewer.principalId,
+        viewer.conversation,
+        cursor.after,
+        cursor.limit,
+      );
+      return calls ? json({ calls }) : missing();
     }
+    let text: string | undefined | null;
+    try {
+      text = await body(request);
+    } catch {
+      text = null;
+    }
+    if (complete && id) {
+      const sequence = Number(complete[2]);
+      let value: ReturnType<typeof completion>;
+      try {
+        if (text && Number.isSafeInteger(sequence)) value = completion(JSON.parse(text));
+      } catch {
+        value = undefined;
+      }
+      const error = store.complete(id, owner, sequence, value);
+      if (error === "ok") return json({ sequence });
+      if (error === "invalid-completion")
+        return text === undefined
+          ? json({ error: "request-too-large" }, 413)
+          : json({ error }, 400);
+      return json({ error }, error === "call-completed" ? 409 : 404);
+    }
+    let note: ReturnType<typeof callNote>;
+    try {
+      note = callNote(request.headers.get("Clockgrove-Call"), operation, MAX_BODY);
+    } catch {
+      note = undefined;
+    }
+    let input: GameAction | undefined;
+    function validate() {
+      if (!note) return "invalid-call";
+      if (text === null) return "invalid-body";
+      if (text === undefined) return "request-too-large";
+      if (operation === "act") {
+        try {
+          input = action(JSON.parse(text));
+          if (!input) return "invalid-action";
+        } catch {
+          return "invalid-body";
+        }
+      } else if (text && !/^\s*\{\s*\}\s*$/u.test(text)) return "invalid-body";
+    }
+    const error = validate();
+    const invalid = () => json({ error }, error === "request-too-large" ? 413 : 400);
     const world = createPrivateGameWorld(options.definition, issuer);
-    if (!saved) {
+    if (!id) {
+      if (!note || error) return invalid();
       const game = world.start(issuer);
       const answer = game.read();
-      if (
-        !store.create(
+      const journal = game.snapshot().journal;
+      return (
+        store.create(
           answer.gameId,
           owner,
-          game.snapshot().journal,
+          journal,
           identity.issuer === guest.issuer,
-        )
-      )
-        return json({ error: "world-full" }, 409);
-      return json({ answer, identity, token });
+          callRecord(note, "started", 0, journal),
+          json({ answer, identity, token }),
+        ) ?? json({ error: "world-full" }, 409)
+      );
     }
-    const game = world.resume(issuer, saved.journal);
-    let answer: GameAnswer;
-    switch (operation) {
-      case "answer":
-        return json(game.read());
-      case "score":
-        return json({ score: game.read().score });
-      case "why-score":
-        return json({
-          points: game
-            .why()
-            .map((point) =>
-              "soundId" in point.event ? { ...point, event: { kind: point.event.kind } } : point,
+    return (
+      store.play(id, owner, (saved) => {
+        if (error || !note)
+          return {
+            response: invalid(),
+            call: callRecord(
+              note ?? { tool: operation, app: null, version: null, words: null },
+              error ?? "invalid-call",
             ),
-        });
-      case "journal":
-        return json({ journal: saved.journal.map(publicEvent) });
-      case "why":
-        return json({
-          refusal: saved.refusal && { ...saved.refusal, rule: rules.get(saved.refusal.code) },
-        });
-      case "undo":
-        answer = game.undo();
-        break;
-      case "start-over":
-      case "restart":
-        answer = game.startOver();
-        break;
-      default:
-        if (!input) return json({ error: "invalid-action" }, 400);
-        answer = game.act(input);
-    }
-    if (answer.refusal && !rules.has(answer.refusal.code)) throw new Error("Unknown refusal code");
-    const error = saved.save(game.snapshot().journal, answer.refusal);
-    return error ? json({ error }, 409) : json(answer);
+          };
+        if (operation === "calls") return { call: callRecord(note, "not-understood") };
+        const ok = (data: unknown) => ({ response: json(data), call: callRecord(note, "ok") });
+        const game = world.resume(issuer, saved.journal);
+        let answer: GameAnswer;
+        switch (operation) {
+          case "answer":
+            return ok(game.read());
+          case "score":
+            return ok({ score: game.read().score });
+          case "why-score":
+            return ok({
+              points: game
+                .why()
+                .map((point) =>
+                  "soundId" in point.event
+                    ? { ...point, event: { kind: point.event.kind } }
+                    : point,
+                ),
+            });
+          case "journal":
+            return ok({ journal: saved.journal.map(publicEvent) });
+          case "why":
+            return ok({
+              refusal: saved.refusal && { ...saved.refusal, rule: rules.get(saved.refusal.code) },
+            });
+          case "undo":
+            answer = game.undo();
+            break;
+          case "start-over":
+          case "restart":
+            answer = game.startOver();
+            break;
+          default:
+            if (!input) throw new Error("Missing validated action");
+            answer = game.act(input);
+        }
+        if (answer.refusal && !rules.has(answer.refusal.code))
+          throw new Error("Unknown refusal code");
+        const journal = game.snapshot().journal;
+        return {
+          response: json(answer),
+          call: callRecord(
+            note,
+            answer.refusal?.code ?? (answer.outcome === "won" ? "won" : "ok"),
+            saved.journal.length,
+            journal,
+            answer.refusal && rules.get(answer.refusal.code),
+          ),
+          next: { journal, refusal: answer.refusal ?? null },
+        };
+      }) ?? missing()
+    );
   }
-  return { issuers, keys, close: store.close, fetch };
+  return {
+    issuers,
+    keys,
+    close: store.close,
+    bind: (inspectOwner: InspectOwner) => (request: Request) =>
+      withRequestTrace(request, () => handle(request, inspectOwner)),
+  };
 }

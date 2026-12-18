@@ -76,6 +76,8 @@ export interface LocalWorldOptions {
   readonly privateGameDirectory?: string;
   /** Wall time in milliseconds for private game retention, independent of simulated turns. */
   readonly privateGameNow?: () => number;
+  /** Restrict owner inspection even when membership permits conversation. */
+  readonly privateGameOwnerConversation?: boolean;
   /** Reseeds every random stream the pack declares; the pack's own seeds when absent. */
   readonly seed?: string | undefined;
   /** The pack's local scenario (`local-scenarios/<name>.json`) run before the world is ready. */
@@ -382,6 +384,46 @@ export async function runLocalWorld(
                 ]),
           ].join("\n"),
         );
+        const privateGames = games?.bind(async (provider, subject) => {
+          const db = new HyperdrivePostgreSqlClient(adminConnection(fixture.environment));
+          try {
+            const result = await db.query(
+              `SELECT m.principal_id, m.privacy_ceiling->'allowedCategories' ? 'conversation' AS conversation
+                 FROM clockgrove_management.identity_links l
+                 JOIN clockgrove_management.principals p USING (principal_id)
+                 JOIN clockgrove.world_memberships m USING (principal_id)
+                WHERE l.issuer = $1 AND l.subject = $2 AND l.revoked_at IS NULL AND p.revoked_at IS NULL
+                  AND m.principal_id IN ('principal-runtime', $3)
+                  AND m.tenant_id = $4 AND m.world_id = $5 AND m.timeline_id = $6 AND m.space_id = $7
+                  AND clockgrove.membership_in_force(m) AND 'runtime:world-inspect' = ANY(m.grants)`,
+              [
+                provider,
+                subject,
+                TEST_OWNER_PRINCIPAL,
+                scope.tenantId,
+                scope.worldId,
+                scope.timelineId,
+                firstSpace,
+              ],
+            );
+            const row = result.rows[0];
+            if (
+              !row ||
+              typeof row !== "object" ||
+              !("principal_id" in row) ||
+              typeof row.principal_id !== "string" ||
+              !("conversation" in row)
+            )
+              return;
+            return {
+              principalId: row.principal_id,
+              conversation:
+                row.conversation === true && options.privateGameOwnerConversation !== false,
+            };
+          } finally {
+            await db.close();
+          }
+        });
         const entry = await bundling;
         const bindings = await runtimeBindings(pack);
         await fixture.withLoopbackTransport(async (port) => {
@@ -411,7 +453,7 @@ export async function runLocalWorld(
                 ACTOR_AGENT_DO: { className: "ActorAgentDO", useSQLite: true },
               },
               serviceBindings: {
-                ...(games ? { PRIVATE_GAMES: games.fetch } : {}),
+                ...(privateGames ? { PRIVATE_GAMES: privateGames } : {}),
                 PROVISIONING_ENTRY: {
                   name: "clockgrove-world",
                   entrypoint: "WorldProvisioningEntrypoint",

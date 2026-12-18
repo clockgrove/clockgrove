@@ -87,8 +87,16 @@ export default {
   ...worker,
   async fetch(request: Request, env: LocalEnvironment): Promise<Response> {
     const games = env.PRIVATE_GAMES;
-    if (games && /^\/v1\/private-games(?:\/|$)/u.test(new URL(request.url).pathname))
-      return withCors(request, clientOrigins(env.CLIENT_ORIGINS), () => games.fetch(request));
+    if (games && /^\/v1\/private-games(?:\/|$)/u.test(new URL(request.url).pathname)) {
+      const response = await withCors(request, clientOrigins(env.CLIENT_ORIGINS), () =>
+        games.fetch(request),
+      );
+      if (response.headers.has("access-control-allow-headers"))
+        response.headers.append("access-control-allow-headers", "clockgrove-call");
+      if (response.headers.has("access-control-expose-headers"))
+        response.headers.append("access-control-expose-headers", "clockgrove-call-sequence");
+      return response;
+    }
     await compose(env);
     return worker.fetch(request, env);
   },

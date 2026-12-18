@@ -4,6 +4,10 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { GameAnswer, GameEvent } from "@clockgrove/simulator";
 
+import type { callRecord, completion } from "./private-game-calls.js";
+
+type Call = ReturnType<typeof callRecord>;
+
 // Local policy limits abandoned games because guests can start them without an account.
 const MAX_GAMES = 1024;
 // Issue 1537 measures inactivity in elapsed days from the player's latest request.
@@ -23,6 +27,17 @@ export function openGameStore(directory: string, now: () => number) {
       id TEXT PRIMARY KEY, owner TEXT NOT NULL, state TEXT NOT NULL,
       lifetime_ms INTEGER NOT NULL, expires_at INTEGER NOT NULL
     ) STRICT;
+    CREATE TABLE IF NOT EXISTS game_calls (
+      game_id TEXT NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+      sequence INTEGER NOT NULL, record TEXT NOT NULL, completion TEXT,
+      PRIMARY KEY (game_id, sequence)
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS game_call_audit (
+      game_id TEXT NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+      principal_id TEXT NOT NULL, read_at INTEGER NOT NULL, after_sequence INTEGER NOT NULL,
+      page_size INTEGER NOT NULL, conversation INTEGER NOT NULL
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS game_call_audit_game ON game_call_audit(game_id);
   `);
   db.prepare("INSERT OR IGNORE INTO issuer VALUES (1, ?)").run(
     randomBytes(32).toString("base64url"),
@@ -52,29 +67,85 @@ export function openGameStore(directory: string, now: () => number) {
     INSERT INTO games (id, owner, state, lifetime_ms, expires_at)
     SELECT ?, ?, ?, ?, ? WHERE (SELECT count(*) FROM games) < ?
   `);
-  const change = db.prepare("UPDATE games SET state = ? WHERE id = ? AND owner = ? AND state = ?");
+  const append = db.prepare(`
+    INSERT INTO game_calls (game_id, sequence, record)
+    SELECT ?, coalesce(max(sequence), 0) + 1, ? FROM game_calls WHERE game_id = ?
+    RETURNING sequence
+  `);
+  function log(id: string, call: Call, response?: Response) {
+    const sequence = append.get(id, JSON.stringify(call), id)?.sequence;
+    if (typeof sequence !== "number") throw new Error("Missing call sequence");
+    response ??= Response.json({ sequence }, { headers: { "cache-control": "no-store" } });
+    response.headers.set("Clockgrove-Call-Sequence", String(sequence));
+    return response;
+  }
+  const change = db.prepare("UPDATE games SET state = ? WHERE id = ?");
+  const finish = db.prepare(
+    "UPDATE game_calls SET completion = ? WHERE game_id = ? AND sequence = ? AND completion IS NULL",
+  );
+  const exists = db.prepare("SELECT 1 FROM game_calls WHERE game_id = ? AND sequence = ?");
+  const inspect = db.prepare(
+    "SELECT sequence, record, completion FROM game_calls WHERE game_id = ? AND sequence > ? ORDER BY sequence LIMIT ?",
+  );
+  const audit = db.prepare("INSERT INTO game_call_audit VALUES (?, ?, ?, ?, ?, ?)");
   return {
     key,
     close: () => db.close(),
-    create(id: string, owner: string, journal: GameEvent[], guest: boolean) {
+    create(
+      id: string,
+      owner: string,
+      journal: GameEvent[],
+      guest: boolean,
+      call: Call,
+      response: Response,
+    ) {
       const lifetime = (guest ? 14 : 365) * DAY_MS;
       const state = JSON.stringify({ journal, refusal: null });
-      return access(
-        (time) => insert.run(id, owner, state, lifetime, time + lifetime, MAX_GAMES).changes === 1,
-      );
+      return access((time) => {
+        if (!insert.run(id, owner, state, lifetime, time + lifetime, MAX_GAMES).changes) return;
+        return log(id, call, response);
+      });
     },
-    read(id: string, owner: string) {
-      const prior = access((time) => load.get(time, id, owner)?.state);
-      if (typeof prior !== "string") return undefined;
-      const state: RecordState = JSON.parse(prior);
-      return {
-        ...state,
-        save(journal: GameEvent[], refusal: GameAnswer["refusal"]) {
-          // Also guard against a second server process playing the same game.
-          const next = JSON.stringify({ journal, refusal: refusal ?? null });
-          return change.run(next, id, owner, prior).changes === 1 ? undefined : "game-changed";
-        },
-      };
+    play(
+      id: string,
+      owner: string,
+      run: (saved: RecordState) => { response?: Response; call: Call; next?: RecordState },
+    ) {
+      return access((time) => {
+        const prior = load.get(time, id, owner)?.state;
+        if (typeof prior !== "string") return;
+        const { response, call, next } = run(JSON.parse(prior));
+        if (next) change.run(JSON.stringify(next), id);
+        return log(id, call, response);
+      });
+    },
+    complete(id: string, owner: string, sequence: number, value: ReturnType<typeof completion>) {
+      return access((time) => {
+        if (!load.get(time, id, owner)) return "unknown-game";
+        if (!value) return "invalid-completion";
+        if (finish.run(JSON.stringify(value), id, sequence).changes) return "ok";
+        return exists.get(id, sequence) ? "call-completed" : "unknown-call";
+      });
+    },
+    inspect(id: string, principal: string, conversation: boolean, after: number, limit: number) {
+      return access((time) => {
+        if (!db.prepare("SELECT 1 FROM games WHERE id = ?").get(id)) return;
+        const calls = inspect.all(id, after, limit).map((row) => {
+          const call: Call = JSON.parse(String(row.record));
+          const result =
+            row.completion === null
+              ? { answerBytes: null, elapsedMs: null, modelCalls: [] }
+              : JSON.parse(String(row.completion));
+          return {
+            sequence: row.sequence,
+            ...call,
+            ...result,
+            words: conversation || call.words === null ? call.words : "redacted",
+          };
+        });
+        audit.run(id, principal, time, after, limit, Number(conversation));
+        return calls;
+      });
     },
   };
 }
