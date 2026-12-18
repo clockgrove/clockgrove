@@ -114,7 +114,7 @@ function journey(feature: string, invoke: (owner: NativeWorldOwner) => Promise<o
     `finds ${feature} calls through operator search`,
     async () => {
       await withNativeWorldOwner(async (owner) => {
-        const autonomous = feature === "consolidation";
+        const consolidation = feature === "consolidation";
         const expected = await withTrace({ traceId }, () => invoke(owner));
         await owner.sql(`UPDATE clockgrove.world_memberships
         SET grants = array_append(grants, 'runtime:world-inspect'),
@@ -122,18 +122,18 @@ function journey(feature: string, invoke: (owner: NativeWorldOwner) => Promise<o
         const result = await owner.request("/v1/runtime/model-calls/search", {
           version: 1,
           ...owner.scope,
-          ...(autonomous ? {} : { traceId }),
+          ...(consolidation ? {} : { traceId }),
         });
         expect(result.status).toBe(200);
         const { calls } = result.body as { calls: { traceId: string }[] };
         expect(calls).toHaveLength(expected.length);
-        if (autonomous)
+        if (consolidation)
           expect(new Set([traceId, ...calls.map((call) => call.traceId)]).size).toBe(3);
         for (const entry of expected) {
           expect(calls).toContainEqual(
             expect.objectContaining({
               feature,
-              traceId: autonomous ? expect.stringMatching(/^(?!0{32}$)[a-f0-9]{32}$/u) : traceId,
+              traceId: consolidation ? expect.stringMatching(/^(?!0{32}$)[a-f0-9]{32}$/u) : traceId,
               commandId: null,
               tenantId: owner.scope.tenantId,
               worldId: owner.scope.worldId,
@@ -237,7 +237,22 @@ journey("graph-extraction", async (owner) => {
   return [{ ...generated, alias: "fixture.graph", callId: "fixture-extract", actorId }];
 });
 
+async function submitOrigin(owner: NativeWorldOwner, commandId: string) {
+  const at = BigInt(await owner.sql("SELECT max(simulation_time) FROM clockgrove.events")) + 1n;
+  const command = advanceCommand(owner.world, commandId, at, null);
+  expect(
+    (
+      await owner.submit(command, {}, undefined, {
+        traceparent: `00-${traceId}-1234567890abcdef-01`,
+      })
+    ).status,
+  ).toBe(200);
+  return at;
+}
+
 journey("consolidation", async (owner) => {
+  const commandId = "consolidation-origin";
+  await submitOrigin(owner, commandId);
   const scope = { ...owner.scope, actorId };
   const consolidationId = `consolidation:${"a".repeat(64)}`;
   await withConsolidationPorts(
@@ -247,6 +262,9 @@ journey("consolidation", async (owner) => {
     adapter,
     async (ports) => {
       await pick(ports.decider, "consolidation-evidence");
+      await withTrace({ traceId, commandId }, () =>
+        pick(ports.decider, "consolidation-evidence", "command-decision"),
+      );
       const manifest = {
         ...scope,
         schemaVersion: 1 as const,
@@ -282,6 +300,7 @@ journey("consolidation", async (owner) => {
   );
   return [
     { ...decision("consolidation-evidence"), callId: "fixture-decision" },
+    { ...decision("consolidation-evidence"), callId: "command-decision", traceId, commandId },
     {
       decision: "budget_refused",
       costMicrousd: 0,
@@ -295,16 +314,8 @@ journey("consolidation", async (owner) => {
 });
 
 journey("belief-check-shadow", async (owner) => {
-  const at = BigInt(await owner.sql("SELECT max(simulation_time) FROM clockgrove.events")) + 1n;
   const commandId = "belief-origin";
-  const command = advanceCommand(owner.world, commandId, at, null);
-  expect(
-    (
-      await owner.submit(command, {}, undefined, {
-        traceparent: `00-${traceId}-1234567890abcdef-01`,
-      })
-    ).status,
-  ).toBe(200);
+  const at = await submitOrigin(owner, commandId);
   const { partitionId, streamId } = JSON.parse(
     await owner.sql(`SELECT json_build_object(
     'partitionId', partition_id, 'streamId', stream_id) FROM clockgrove.streams

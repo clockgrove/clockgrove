@@ -3,11 +3,12 @@ import { currentTrace, freshTraceId, type TraceContext } from "@clockgrove/persi
 
 // Gateways and deciders can outlive the request that constructed them.
 export function modelTrace(): TraceContext {
-  return currentTrace() ?? freshModelTrace();
+  return currentTrace() ?? { traceId: freshTraceId() };
 }
 
-export function freshModelTrace(): TraceContext {
-  return { traceId: freshTraceId() };
+export function consolidationTrace(): TraceContext {
+  const context = currentTrace();
+  return context?.commandId === undefined ? { traceId: freshTraceId() } : context;
 }
 
 // Composite IDs can exceed the accounting column's byte limit even when each part fits.
