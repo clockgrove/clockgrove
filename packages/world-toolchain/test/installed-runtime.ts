@@ -3,6 +3,7 @@ import { cpSync, existsSync } from "node:fs";
 import { mkdir, readFile, realpath, symlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
+import { inject } from "vitest";
 
 // Copy the public peer's installed dependency graph so offline CI needs neither a
 // registry nor a link back into the engine checkout.
@@ -43,10 +44,10 @@ export async function installRuntime(scratch: string, withClient = false) {
     encoding: "utf8",
     timeout: 30_000,
   } as const;
-  const pack = (name: string) =>
+  const packClient = () =>
     execFileSync(
       process.execPath,
-      [join(root, "packages", name, "release/pack.mjs"), scratch],
+      [join(root, "packages/client/release/pack.mjs"), scratch],
       options,
     ).trim();
   await writeFile(join(scratch, "package.json"), '{"private":true}');
@@ -60,8 +61,8 @@ export async function installRuntime(scratch: string, withClient = false) {
       "--no-fund",
       "--cache",
       join(scratch, "cache"),
-      pack("world-toolchain"),
-      ...(withClient ? [pack("client")] : []),
+      inject("toolchainTarball"),
+      ...(withClient ? [packClient()] : []),
     ],
     options,
   );
