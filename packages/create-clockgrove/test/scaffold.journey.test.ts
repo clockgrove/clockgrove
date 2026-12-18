@@ -1,7 +1,18 @@
 import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { createServer } from "node:http";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -58,7 +69,7 @@ it("packed create bin scaffolds a real checked world and stores committed art in
     await writeFile(globalIgnore, "*.tgz\n");
     await writeFile(
       env.GIT_CONFIG_GLOBAL,
-      `[core]\n\thooksPath = ${sharedHooks}\n\texcludesFile = ${globalIgnore}\n`,
+      `[core]\n\tcompression = 0\n\thooksPath = ${sharedHooks}\n\texcludesFile = ${globalIgnore}\n`,
     );
     await mkdir(path.dirname(env.ASSETGROVE_CONFIG));
     await writeFile(
@@ -68,7 +79,15 @@ it("packed create bin scaffolds a real checked world and stores committed art in
         stateDir: path.join(scratch, "original-state"),
       }),
     );
-    const tarball = process.env.SCAFFOLD_TEST_TARBALL!;
+    // test/run.mjs has already installed the tarball in its private npm exec cache.
+    const installed = (await readdir(path.join(env.npm_config_cache, "_npx")))[0];
+    if (!installed) throw new Error("The packed CLI was not installed in the invocation cache");
+    const bin = path.join(
+      env.npm_config_cache,
+      "_npx",
+      installed,
+      "node_modules/.bin/create-clockgrove",
+    );
     const world = path.join(scratch, "world");
     const fixture = await readFile(path.join(root, "worlds/fixture/world-brief.yaml"), "utf8");
     // A schema-valid name that starts with "-" must reach Assetgrove as a value, not an option.
@@ -90,16 +109,12 @@ it("packed create bin scaffolds a real checked world and stores committed art in
     // Scaffold-time publishing through the packed CLI; the hook swaps only its API and remote.
     const remote = path.join(scratch, "remote.git");
     run("git", ["init", "--bare", "--initial-branch=main", remote]);
+    // Leave the vendored archives in the incoming Git pack on the bare remote.
+    run("git", ["config", "receive.unpackLimit", "1"], remote);
     const created = await promisify(execFile)(
-      "npm",
+      process.execPath,
       [
-        "exec",
-        "--offline",
-        "--yes",
-        "--package",
-        tarball,
-        "--",
-        "create-clockgrove",
+        bin,
         ...["--brief", brief, "--look", skillLook, "--dir", world, "--author", "Fixture author"],
         ...["--github", "octocat/world"],
       ],
@@ -126,15 +141,6 @@ it("packed create bin scaffolds a real checked world and stores committed art in
         },
       },
     );
-    const installed = (await readdir(path.join(env.npm_config_cache, "_npx")))[0];
-    if (!installed) throw new Error("The packed CLI was not installed in the invocation cache");
-    const bin = path.join(
-      env.npm_config_cache,
-      "_npx",
-      installed,
-      "node_modules/create-clockgrove/bin/cli.mjs",
-    );
-    // The packed npm entrypoint was exercised above; reuse that same installation for refusals.
     const cli = (args: string[], extraEnv = {}) =>
       run(process.execPath, [bin, ...args], scratch, extraEnv);
     expect(created.stdout).toContain("World created and quest replay passed");
@@ -199,10 +205,84 @@ it("packed create bin scaffolds a real checked world and stores committed art in
       resolved: "https://registry.npmjs.org/clockgrove/-/clockgrove-0.4.0.tgz",
       integrity: `sha512-${createHash("sha512").update(archive).digest("base64")}`,
     });
+    const look = path.join(scratch, "look.json");
+    await writeFile(look, JSON.stringify({ perspectiveDescription: "Fixture look override" }));
+    const failed = path.join(scratch, "failed-world");
+    // Give the refusal its own real bootstrap tree before npm ci replaces it.
+    const reuse = path.join(scratch, "reuse");
+    await mkdir(reuse);
+    await rename(path.join(world, "node_modules"), path.join(reuse, "node_modules"));
+    const asset = path.dirname(
+      createRequire(await realpath(bin)).resolve("@clockgrove/assetgrove/package.json"),
+    );
+    const dependencies = { ...manifest.dependencies, clockgrove: "file:.clockgrove/toolchain.tgz" };
+    await writeFile(
+      path.join(reuse, "npm"),
+      `#!/usr/bin/env node
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const args = process.argv.slice(2);
+const world = ${JSON.stringify(world)};
+assert.equal(process.cwd(), ${JSON.stringify(failed)});
+if (args[0] === "pack") {
+  assert.deepEqual(args, ["pack", ${JSON.stringify(asset)}, "--offline", "--ignore-scripts", "--silent", "--pack-destination", path.resolve(".clockgrove")]);
+  fs.copyFileSync(path.join(world, ".clockgrove/assetgrove-0.3.10.tgz"), ".clockgrove/reused.tgz");
+  console.log("reused.tgz");
+} else {
+  assert.deepEqual(args, ["install", "--offline", "--ignore-scripts", "--no-audit", "--no-fund", "--package-lock", "--lockfile-version=3"]);
+  assert.deepEqual(JSON.parse(fs.readFileSync("package.json")).dependencies, ${JSON.stringify(dependencies)});
+  for (const file of ["toolchain.tgz", "playwright-core.tgz", "assetgrove-0.3.10.tgz"]) {
+    const archive = path.join(".clockgrove", file);
+    assert.ok(fs.readFileSync(archive).equals(fs.readFileSync(path.join(world, archive))), file);
+  }
+  fs.copyFileSync(path.join(world, "package-lock.json"), "package-lock.json");
+  fs.renameSync(path.join(__dirname, "node_modules"), "node_modules");
+}
+`,
+      { mode: 0o755 },
+    );
     const clean = { npm_config_cache: path.join(scratch, "world-cache") };
-    run("npm", ["cache", "add", ".clockgrove/toolchain.tgz"], world, clean);
-    run("npm", ["ci", "--ignore-scripts", "--no-audit", "--no-fund"], world, clean);
-    expect(run("npm", ["run", "check"], world)).toContain("Quest replay passed: 17 steps");
+    const refuse = promisify(execFile)(
+      process.execPath,
+      [bin, "--brief", brief, "--look", look, "--dir", failed, "--author", "Fixture author"],
+      {
+        cwd: scratch,
+        timeout: 30_000,
+        env: {
+          ...env,
+          PATH: `${reuse}:${process.env.PATH}`,
+          PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH: path.join(scratch, "missing-chromium"),
+        },
+      },
+    );
+    try {
+      run("npm", ["cache", "add", ".clockgrove/toolchain.tgz"], world, clean);
+      run("npm", ["ci", "--ignore-scripts", "--no-audit", "--no-fund"], world, clean);
+    } finally {
+      await expect(refuse).rejects.toThrow(
+        "Quest replay failed while loading the world; no screenshot was captured",
+      );
+    }
+    expect(() => run("git", ["rev-parse", "--verify", "HEAD"], failed)).toThrow();
+    expect(
+      await readFile(path.join(failed, ".assetgrove/art-direction/BIBLE.md"), "utf8"),
+    ).toContain("Fixture look override");
+    // Exercise the generated npm script and out-of-tree invocation in the same replay.
+    const parent = path.join(scratch, "parent.mjs");
+    await writeFile(
+      parent,
+      `
+if (process.argv[1] === ${JSON.stringify(path.join(world, ".clockgrove/check.mjs"))}) {
+  process.chdir(${JSON.stringify(scratch)});
+  console.log("Checker cwd:", process.cwd());
+}
+`,
+    );
+    await writeFile(path.join(scratch, "artifact.json"), "unrelated parent artifact\n");
+    const replay = run("npm", ["run", "check"], world, { NODE_OPTIONS: `--import=${parent}` });
+    expect(replay).toContain(`Checker cwd: ${await realpath(scratch)}`);
+    expect(replay).toContain("Quest replay passed: 17 steps");
     expect(run("git", ["status", "--porcelain"], world).trim()).toBe("");
     expect(run("git", ["ls-files", ".clockgrove"], world).trim().split("\n")).toEqual([
       ".clockgrove/assetgrove-0.3.10.tgz",
@@ -241,18 +321,6 @@ it("packed create bin scaffolds a real checked world and stores committed art in
       }),
     ).toThrow("Git LFS is required");
     await expect(readdir(noLfs)).rejects.toMatchObject({ code: "ENOENT" });
-    const look = path.join(scratch, "look.json");
-    await writeFile(look, JSON.stringify({ perspectiveDescription: "Fixture look override" }));
-    const failed = path.join(scratch, "failed-world");
-    expect(() =>
-      cli(["--brief", brief, "--look", look, "--dir", failed, "--author", "Fixture author"], {
-        PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH: path.join(scratch, "missing-chromium"),
-      }),
-    ).toThrow("Quest replay failed while loading the world; no screenshot was captured");
-    expect(() => run("git", ["rev-parse", "--verify", "HEAD"], failed)).toThrow();
-    expect(
-      await readFile(path.join(failed, ".assetgrove/art-direction/BIBLE.md"), "utf8"),
-    ).toContain("Fixture look override");
     expect(await readFile(env.ASSETGROVE_CONFIG, "utf8")).toBe(
       JSON.stringify({
         format: "assetgrove-settings/2",
@@ -276,10 +344,6 @@ it("packed create bin scaffolds a real checked world and stores committed art in
     );
     expect(() => cli(["--brief", invalid, "--dir", path.join(scratch, "invalid-world")])).toThrow(
       '"path":"view.dimension"',
-    );
-    await writeFile(path.join(scratch, "artifact.json"), "unrelated parent artifact\n");
-    expect(run(process.execPath, [path.join(world, ".clockgrove/check.mjs")])).toContain(
-      "Quest replay passed: 17 steps",
     );
     await writeFile(path.join(world, "world-brief.yaml"), await readFile(invalid));
     const checked = spawnSync(process.execPath, [path.join(world, ".clockgrove/check.mjs")], {
