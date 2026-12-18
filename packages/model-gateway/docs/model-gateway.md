@@ -131,8 +131,8 @@ production alias reserves 100,480 microdollars. `costCeilingMicrousd(alias)` is 
 limit.
 
 A refused reservation ends the call `budget_exceeded` before any provider call. Afterwards the
-summed cost of the attempts settles the reservation. A route that streamed text and ended without
-usage (timeout, cancellation, mid-stream error) billed an unknown amount: `costMicrousd` is `null` and
+summed cost of the attempts settles the reservation. If a route streams text, completes or refuses
+without full usage, even for a textless response, `costMicrousd` is `null` and
 the whole reservation stays spent. Nothing in a prompt can change a reservation or a breaker.
 `InMemoryModelBudget` is the in-memory ledger.
 

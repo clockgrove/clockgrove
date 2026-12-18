@@ -444,10 +444,13 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
       if (!fallsBack(result.attempt)) break;
     }
     const attempts = results.map((result) => result.attempt);
-    // A route that streamed text bills its tokens even when it ended without usage: its cost is
-    // unknown, so the whole reservation stays spent.
+    // A provider can bill for a completed response or refusal without emitting any text.
     const costUnknown = attempts.some(
-      (attempt) => attempt.firstByteMs !== null && attempt.costMicrousd === null,
+      (attempt) =>
+        attempt.costMicrousd === null &&
+        (attempt.firstByteMs !== null ||
+          attempt.outcome === "completed" ||
+          attempt.outcome === "refused"),
     );
     const costMicrousd = costUnknown
       ? null
