@@ -15,7 +15,7 @@ ES modules with TypeScript declarations. Include `DOM` or `@types/node` for `Web
 ```ts
 import {
   decodeBrowserScope,
-  type ObjectId,
+  decodeOpaqueId,
   SceneProjectionClient,
   sceneSocket,
   WorldClient,
@@ -23,9 +23,8 @@ import {
 
 const origin = "https://world.example";
 declare const game: { token(): Promise<string> }; // your sign-in
-// A function that returns a fresh token from your sign-in. The SDK calls it at each connect and
-// reconnect, for each request, and for a fresh connection ticket whenever the one it holds is
-// within 5 s of expiry; the ticket exchange and its retries are the SDK's.
+// The SDK requests fresh tokens on connect, reconnect, each request and ticket renewal
+// (within 5 s of expiry). It handles ticket exchange and retries.
 const credential = () => game.token();
 // Decode branded scope IDs.
 const scope = decodeBrowserScope({
@@ -44,30 +43,34 @@ const scene = new SceneProjectionClient(
 await scene.connect();
 
 const world = new WorldClient(origin);
-const receipt = await world.say({ credential, scope }, "beacon.master" as ObjectId, "Good morning");
+const receipt = await world.say({ credential, scope }, decodeOpaqueId("beacon.master", "ObjectId"), "Good morning");
 if ("refused" in receipt) console.log("refused:", receipt.refused);
 
-scene.disconnect();
-```
-
-## Submit a settled pose
-
-Participants with `runtime:world-move-object` can submit a movable object’s locally settled pose.
-Use signed decimal integer strings scaled to the current frame (`"200"` means 0.2 m
-at three fractional digits in meters). Supply a fresh command ID, ISO timestamp and current
-partition epochs (decimal strings). Retry unchanged if the outcome is unknown.
-
-```ts
-const move = await world.moveObjectWithinSpace({ credential, scope }, {
-  commandId, issuedAt, routingEpoch, authorityEpoch, objectId,
-  pose: { frameId, frameVersion, coordinates },
-});
+// Submit once a movable object settles locally.
+const settlement = {
+  commandId: decodeOpaqueId(crypto.randomUUID(), "CommandId"),
+  issuedAt: new Date().toISOString(),
+  routingEpoch: "1",
+  authorityEpoch: "1",
+  objectId: decodeOpaqueId("crate", "ObjectId"),
+  pose: {
+    frameId: decodeOpaqueId("yard-frame", "SpatialFrameId"),
+    frameVersion: 1,
+    coordinates: ["200", "0", "0"],
+  },
+};
+const move = await world.moveObjectWithinSpace({ credential, scope }, settlement);
 if (move.status === "committed") console.log(move.revision);
 else if (move.status === "denied") console.warn(move.reasonCode);
 else if (move.status === "refused") console.warn(move.refusal);
 else console.warn(move.refused);
+
+scene.disconnect();
 ```
 
+Settlement requires `runtime:world-move-object`. Use current partition epochs (decimal strings)
+and frame. Coordinates are signed decimal integer strings (`"200"` means 0.2 m at three
+fractional digits in meters). Retry the same settlement unchanged if the outcome is unknown.
 Scene poses remain authoritative.
 
 [Scene protocol, HTTP API and conformance suite](https://github.com/clockgrove/clockgrove/tree/main/packages/client#readme)
