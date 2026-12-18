@@ -26,6 +26,7 @@ import {
   PostgreSqlWorldProvisioningStore,
   type PostgreSqlWorldProvisioningTestHooks,
   type ProvisioningFaultPoint,
+  withTrace,
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -170,7 +171,11 @@ function requestOf(
 }
 
 /** Every provisioning-owned row of a tenant, without volatile columns. */
-async function snapshot(truth: Truth, tenantId: string): Promise<Record<string, unknown>> {
+async function snapshot(
+  truth: Truth,
+  tenantId: string,
+  comparison: "same-database" | "across-runs" = "same-database",
+): Promise<Record<string, unknown>> {
   const result: Record<string, unknown> = {};
   for (const table of SNAPSHOT_TABLES) {
     // Events and receipts keep their documents minus the per-database recordedAt and journalPosition.
@@ -180,9 +185,13 @@ async function snapshot(truth: Truth, tenantId: string): Promise<Record<string, 
         : table === "clockgrove.command_receipts"
           ? `(SELECT r.*, regexp_replace(r.result::text, '"(recordedAt|journalPosition)": "[^"]*",? ?', '', 'g') AS result_document FROM clockgrove.command_receipts r)`
           : table;
+    const row =
+      comparison === "across-runs" && table === "clockgrove.command_receipts"
+        ? "(to_jsonb(t) - 'trace_id')"
+        : "to_jsonb(t)";
     result[table] = JSON.parse(
       await truth(
-        `SELECT coalesce(jsonb_agg(to_jsonb(t) - ARRAY[${VOLATILE_COLUMNS.map((c) => `'${c}'`).join(",")}] ORDER BY to_jsonb(t)::text), '[]'::jsonb)
+        `SELECT coalesce(jsonb_agg(${row} - ARRAY[${VOLATILE_COLUMNS.map((c) => `'${c}'`).join(",")}] ORDER BY ${row}::text), '[]'::jsonb)
            FROM ${source} t WHERE tenant_id = '${tenantId}'`,
       ),
     );
@@ -710,13 +719,18 @@ describe("world provisioning into PostgreSQL", () => {
     const request = requestOf(lamp, "case-lamp", tenantId);
     const reference = await freshDatabase([tenantId]);
     await reference.withClient((client) => provisionWorld(request, portsOver(client)));
-    const uninterrupted = await snapshot(reference.truth, tenantId);
-    for (const point of FAULT_POINTS) {
+    const uninterrupted = await snapshot(reference.truth, tenantId, "across-runs");
+    const before = "11111111111111111111111111111111";
+    const after = "22222222222222222222222222222222";
+    const resumed = "33333333333333333333333333333333";
+    for (const [boundary, point] of FAULT_POINTS.entries()) {
       const { truth, withClient } = await freshDatabase([tenantId]);
       await withClient(async (client) => {
         for (const when of ["before-commit", "after-commit"] as const) {
           const interrupted = await caught(
-            provisionWorld(request, portsOver(client, { hooks: { fault: { point, when } } })),
+            withTrace({ traceId: when === "before-commit" ? before : after }, () =>
+              provisionWorld(request, portsOver(client, { hooks: { fault: { point, when } } })),
+            ),
           );
           expect(interrupted).toMatchObject({
             name: "ProvisioningFaultInjectedError",
@@ -724,14 +738,28 @@ describe("world provisioning into PostgreSQL", () => {
             when,
           });
         }
-        const world = await provisionWorld(request, portsOver(client));
+        const world = await withTrace({ traceId: resumed }, () =>
+          provisionWorld(request, portsOver(client)),
+        );
         expect(world.lifecycleStatus).toBe("ready");
         expect(await reconstructStored(client, world)).toBe(
           EXPECTED_SEED_PROJECTION_HASHES["1.0.0"],
         );
       });
       expect(await eventTypes(truth, tenantId)).toEqual(expectedEventTypes(lamp.birth));
-      expect(await snapshot(truth, tenantId)).toEqual(uninterrupted);
+      // The first attempt commits earlier stages, the second commits the faulting stage.
+      const writers = stageCommandIds(lamp.birth).map((commandId, index) => [
+        commandId,
+        index < boundary ? before : index === boundary ? after : resumed,
+      ]);
+      expect(
+        JSON.parse(
+          await truth(
+            `SELECT jsonb_object_agg(command_id, trace_id) FROM clockgrove.command_receipts WHERE tenant_id = '${tenantId}'`,
+          ),
+        ),
+      ).toEqual(Object.fromEntries(writers));
+      expect(await snapshot(truth, tenantId, "across-runs")).toEqual(uninterrupted);
     }
   }, 240_000);
 });
