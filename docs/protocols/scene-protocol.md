@@ -44,11 +44,11 @@ See [Reconnect and recovery](#reconnect-and-recovery).
 ## Connecting
 
 SDK HTTP calls forward W3C `traceparent` unchanged or generate one per call.
-`(await call.withTrace()).traceId` reads the engine’s last `traceresponse` header
-(`undefined` if unavailable or invalid). For `sceneSocket` this traces ticket exchange,
-independently of message traces.
+`(await call.withTrace()).traceId` and `ApiRefusal.traceId` report the last
+`traceresponse` ID (`undefined` if unavailable or invalid), including decoding
+and validation refusals. `sceneSocket` traces ticket exchange separately from messages.
 
-Exchange token for ticket per connection. Browsers cannot set WebSocket headers.
+Exchange tokens for per-connection tickets. Browsers cannot set WebSocket headers.
 
 ```
 POST /v1/connection-tickets
