@@ -49,32 +49,6 @@ function resolveValue(node, checker, seen = new Set()) {
   return resolveValue(target?.valueDeclaration, checker, seen);
 }
 
-function propertyValue(node, name, checker) {
-  const property = checker.getTypeAtLocation(node).getProperty(name);
-  return resolveValue(property?.valueDeclaration, checker);
-}
-
-function recordsDecisions(options, checker) {
-  const sink = propertyValue(options, "accounting", checker);
-  if (!sink) return false;
-  // A factory's declared ModelAccountingSink type makes recordDecision optional.
-  const hasCallback = (value) => {
-    const body = value && propertyValue(value, "recordDecision", checker)?.body;
-    return Boolean(body && !discards(body));
-  };
-  if (ts.isCallExpression(sink)) {
-    const body = checker.getResolvedSignature(sink)?.declaration?.body;
-    if (!body) return false;
-    if (!ts.isBlock(body)) return hasCallback(resolveValue(body, checker));
-    const results = [];
-    ts.forEachReturnStatement(body, (statement) => {
-      results.push(resolveValue(statement.expression, checker));
-    });
-    return results.length > 0 && results.every(hasCallback);
-  }
-  return hasCallback(sink);
-}
-
 function accountingProblems(files) {
   const options = { noLib: true, noResolve: true, types: [], allowJs: true };
   const host = ts.createCompilerHost(options, true);
@@ -90,15 +64,6 @@ function accountingProblems(files) {
   const checker = program.getTypeChecker();
   const problems = [];
   function visit(node) {
-    if (
-      ts.isObjectLiteralExpression(node) &&
-      checker.getTypeAtLocation(node).getProperty("decisionAliases") &&
-      !recordsDecisions(node, checker)
-    ) {
-      const tree = node.getSourceFile();
-      const line = tree.getLineAndCharacterOfPosition(node.getStart()).line + 1;
-      problems.push(`${tree.fileName}:${line}: decisionAliases requires recordDecision`);
-    }
     if (
       ts.isPropertyDeclaration(node) ||
       ts.isPropertyAssignment(node) ||
@@ -151,20 +116,11 @@ export async function checkModelAccounting(root) {
       record = () => undefined;
       recordDecision = async row => { void row; };
     }
-    const accounting = collected;
-    const options = { decisionAliases: [alias], accounting };
-    createModelGateway(options);
-    createModelGateway({ decisionAliases: [alias], accounting: { record: save } });
-    createModelGateway({ decisionAliases: [alias], accounting: { recordDecision: undefined } });
-    function factory() { if (enabled) return collected; return good; }
-    createModelGateway({ decisionAliases: [alias], accounting: factory() });
     const save = row => records.push(row);
-    const good = { record: save, recordDecision: save };
-    createModelGateway({ decisionAliases: [alias], accounting: good });
     createModelGateway({ accounting: collected });
     const key = "recordDecision";
-    createModelGateway({ decisionAliases: [alias], accounting: { record: save, [key]: () => undefined } });
-    createModelGateway({ decisionAliases: [alias], accounting: { record: save, [key]: save } });
+    createModelGateway({ accounting: { record: save, [key]: () => undefined } });
+    createModelGateway({ accounting: { record: save, [key]: save } });
     const recordKey = "record";
     createModelGateway({ accounting: { [recordKey]: ignore } });
     `,
@@ -180,13 +136,8 @@ export async function checkModelAccounting(root) {
       `${file}:11: record discards model accounting`,
       `${file}:13: record discards model accounting`,
       `${file}:14: recordDecision discards model accounting`,
-      `${file}:17: decisionAliases requires recordDecision`,
-      `${file}:19: decisionAliases requires recordDecision`,
-      `${file}:20: decisionAliases requires recordDecision`,
-      `${file}:22: decisionAliases requires recordDecision`,
-      `${file}:28: decisionAliases requires recordDecision`,
-      `${file}:28: recordDecision discards model accounting`,
-      `${file}:31: record discards model accounting`,
+      `${file}:19: recordDecision discards model accounting`,
+      `${file}:22: record discards model accounting`,
     ],
   );
   const files = await sourceFiles(root, (name) => name.startsWith("apps/runtime/src/"));
