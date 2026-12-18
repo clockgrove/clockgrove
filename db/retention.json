@@ -1,5 +1,6 @@
 {
   "sqlite.games": "Private game state including journal and refusal (issue 1537): delete on the next private-game access once 14 days for a guest or 365 days for a signed-in player have elapsed since the player's last read or action, initially creation.",
+  "sqlite.read_audit": "Private game reads and denied player ledger reads (issue 1538): retain the viewer digest, optional game ID, operation, decision and timestamp across game expiry until the operator removes the world's private game directory.",
   "clockgrove.visitor_moderation_settings": "bounded: one mutable configuration and polling counter per world (issue 1514)",
   "clockgrove.visitor_reviews": "durable by decision: one immutable review per moderated VisitorSpeech event for the life of its journal, referencing the original text (issue 1514)",
   "clockgrove.visitor_moderator_actions": "durable by decision: at most one immutable human action per flagged visitor review, no message text, for the life of the journal (issue 1514)",

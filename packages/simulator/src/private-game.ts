@@ -235,6 +235,13 @@ export function createPrivateGameWorld(
         ...(refusal ? { refusal: { code: refusal.code, reason: refusal.reason } } : {}),
       });
     }
+    // Keep the view at each journal position, including visits later undone or reset.
+    const places = new Map<number, string>();
+    function remember(position: number, answer: GameAnswer) {
+      if (answer.look.ok) places.set(position, answer.look.name);
+      return answer;
+    }
+    remember(1, read());
     function act(input: GameAction) {
       const before = current();
       if (before.outcome === "won")
@@ -404,17 +411,17 @@ export function createPrivateGameWorld(
         earned,
         outcome: won ? "won" : "playing",
       });
-      return read(undefined, found, changes);
+      return remember(cause, read(undefined, found, changes));
     }
     function undo() {
       const removed = turns.length > 1 ? turns.pop() : undefined;
       journal.push({ kind: "undo", action: removed?.action ?? null });
-      return read();
+      return remember(journal.length, read());
     }
     function startOver() {
       turns.length = 1;
       journal.push({ kind: "start-over" });
-      return read();
+      return remember(journal.length, read());
     }
     function snapshot(): GameSnapshot {
       const { state, possessions, spaceId, earned, senses } = current();
@@ -426,6 +433,8 @@ export function createPrivateGameWorld(
       undo,
       startOver,
       why,
+      history: () =>
+        journal.map((entry, index) => ({ entry: clonePlain(entry), place: places.get(index + 1) })),
       whySounds: () => clonePlain(turns.flatMap((turn) => turn.changes)),
       snapshot,
     };

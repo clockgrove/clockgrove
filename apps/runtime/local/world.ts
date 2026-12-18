@@ -15,7 +15,11 @@ import path from "node:path";
 import { provisionWorld } from "@clockgrove/application";
 import { decodeOpaqueId, decodePrivacyCeiling } from "@clockgrove/contracts";
 import { sha256Hex } from "@clockgrove/kernel";
-import { PostgreSqlWorldProvisioningStore } from "@clockgrove/persistence";
+import {
+  PostgreSqlManagementReaders,
+  PostgreSqlWorldAuthorizationReader,
+  PostgreSqlWorldProvisioningStore,
+} from "@clockgrove/persistence";
 import { createSimulatorPackPorts } from "@clockgrove/simulator";
 import {
   decodeResource,
@@ -30,8 +34,11 @@ import { pathExists } from "../../../packages/simulator/cli/input.js";
 import { applyMigrations, psqlQuery, withDisposableDatabase } from "../../../scripts/database/lib.mjs";
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import { ownedSubprocess } from "../../../scripts/lib/subprocess.mjs";
-import { HyperdrivePostgreSqlClient } from "../src/hyperdrive-postgres.js";
-import type { TrustedIssuerSetting } from "../src/trusted-issuers.js";
+import {
+  HyperdrivePostgreSqlClient,
+  withHyperdrivePostgreSqlClient,
+} from "../src/hyperdrive-postgres.js";
+import type { IssuedToken, TrustedIssuerSetting } from "../src/trusted-issuers.js";
 import {
   literal,
   localWorldPrincipalRows,
@@ -399,6 +406,58 @@ export async function runLocalWorld(
             ? localSpend(key, cap, credentials.owner, options.gatewayOrigin)
             : undefined;
         await fixture.withLoopbackTransport(async (port) => {
+          const privateGames = games;
+          const ownerPrincipal = (token: IssuedToken) =>
+            token.issuer === issuer.issuer && token.subject === "local-owner"
+              ? "principal-runtime"
+              : token.issuer === testOwner?.issuer.issuer && token.subject === testOwner.subject
+                ? TEST_OWNER_PRINCIPAL
+                : undefined;
+          const canInspect = async (token: IssuedToken) => {
+            const expected = ownerPrincipal(token);
+            if (!expected) return false;
+            const principal = await withHyperdrivePostgreSqlClient(
+              connection(fixture.environment, port, "clockgrove_management_reader"),
+              async (client) => {
+                const links = new PostgreSqlManagementReaders(client);
+                const externalIdentityId = await links.resolveIdentity(token.issuer, token.subject);
+                if (!externalIdentityId) return;
+                return links.resolvePrincipal({
+                  externalIdentityId,
+                  authentication: {
+                    issuer: token.issuer,
+                    authenticatedAt: token.issuedAt,
+                    expiresAt: token.expiresAt,
+                  },
+                  facts: {},
+                });
+              },
+            );
+            if (!principal || principal !== expected) return false;
+            // A game spans the entire pack. A grant limited to one room cannot inspect it.
+            return withHyperdrivePostgreSqlClient(
+              connection(fixture.environment, port, "clockgrove_world_reader"),
+              async (client) => {
+                const memberships = new PostgreSqlWorldAuthorizationReader(client);
+                for (const spaceId of spaces) {
+                  const membership = await memberships.resolveWorld(principal, {
+                    tenantId: decodeOpaqueId(scope.tenantId, "TenantId"),
+                    worldId: decodeOpaqueId(scope.worldId, "WorldId"),
+                    timelineId: decodeOpaqueId(scope.timelineId, "TimelineId"),
+                    spaceId: decodeOpaqueId(spaceId, "SpaceId"),
+                  });
+                  if (
+                    !membership ||
+                    membership.banned ||
+                    !membership.grants.some((grant) => grant === "runtime:world-inspect") ||
+                    !membership.privacyCeiling.allowedCategories.includes("operator_evidence")
+                  )
+                    return false;
+                }
+                return true;
+              },
+            );
+          };
           const runtime = new Miniflare(
             convertV4MiniflareOptions({
               name: "clockgrove-world",
@@ -426,7 +485,13 @@ export async function runLocalWorld(
               },
               serviceBindings: {
                 ...(spend ? { LOCAL_SPEND: spend } : {}),
-                ...(games ? { PRIVATE_GAMES: games.fetch } : {}),
+                ...(privateGames
+                  ? {
+                      PRIVATE_GAMES: (request: Request) => privateGames.fetch(request, canInspect),
+                      PRIVATE_LEDGER_ACCESS: (request: Request) =>
+                        privateGames.ledger(request, ownerPrincipal),
+                    }
+                  : {}),
                 PROVISIONING_ENTRY: {
                   name: "clockgrove-world",
                   entrypoint: "WorldProvisioningEntrypoint",
