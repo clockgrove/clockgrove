@@ -161,6 +161,9 @@ it("refuses inaccessible operands, mismatched receipts and stale or unsupported 
   expect(denied.outcome.reason).toBe("That action has no supported effect here.");
   expect(denied.effect).toEqual({ transition: null, revision: "7", simulationTime: "100" });
   expect(replayRecordedReferee(state, denied.effect)).toBe(state);
-  const earlier = createWorldState({ ...state, simulationTime: 50n });
+  const earlier = createWorldState({
+    ...state,
+    simulationTime: 50n as typeof state.simulationTime,
+  });
   expect(replayRecordedReferee(earlier, denied.effect)).toEqual(denied.state);
 });
