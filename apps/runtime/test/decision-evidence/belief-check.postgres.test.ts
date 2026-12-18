@@ -89,7 +89,6 @@ async function traceFallbacks(owner: NativeWorldOwner) {
 }
 
 async function meals(owner: NativeWorldOwner, traced = false) {
-  await settle(owner);
   let ordinal = 0;
   const eat = async (quantity: number) =>
     owner.submit(
