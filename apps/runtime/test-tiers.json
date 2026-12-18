@@ -951,7 +951,7 @@
   },
   "test/model-calls.journey.postgres.test.ts": {
     "tier": 0,
-    "seconds": 5,
+    "seconds": 7.8,
     "claim": "A scripted Talk fallback retains both routes and unknown costs through audited, paged operator reads by trace, run, command and time window."
   },
   "test/runs.journey.postgres.test.ts": {
