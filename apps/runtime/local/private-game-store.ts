@@ -80,6 +80,7 @@ export function openGameStore(directory: string, now: () => number) {
     return response;
   }
   const change = db.prepare("UPDATE games SET state = ? WHERE id = ?");
+  const owns = db.prepare("SELECT 1 FROM games WHERE id = ? AND owner = ?");
   const finish = db.prepare(
     "UPDATE game_calls SET completion = ? WHERE game_id = ? AND sequence = ? AND completion IS NULL",
   );
@@ -120,8 +121,8 @@ export function openGameStore(directory: string, now: () => number) {
       });
     },
     complete(id: string, owner: string, sequence: number, value: ReturnType<typeof completion>) {
-      return access((time) => {
-        if (!load.get(time, id, owner)) return "unknown-game";
+      return access(() => {
+        if (!owns.get(id, owner)) return "unknown-game";
         if (!value) return "invalid-completion";
         if (finish.run(JSON.stringify(value), id, sequence).changes) return "ok";
         return exists.get(id, sequence) ? "call-completed" : "unknown-call";

@@ -325,7 +325,14 @@ it("retires guest and signed-in games from the last player read or action", asyn
       expect(
         await call(origin, `/${acted.gameId}/act`, token, { kind: "move", exit: "north" }),
       ).toMatchObject({ turn: 1 });
+      expect(await call(origin, `/${acted.gameId}/calls?after=1`, owner.credential)).toMatchObject({
+        calls: [{ sequence: 2, outcome: "won", rule: "win", points: [] }],
+      });
       now = 13 * day + 23 * hour;
+      const complete = `/${answer.gameId}/calls/1/complete`;
+      const timing = { answerBytes: 48, elapsedMs: 11 };
+      await call(origin, complete, token, timing);
+      await call(origin, complete, token, timing, 409);
       expect(await call(origin, `/${answer.gameId}`, owner.credential, undefined, 404)).toEqual(
         missing,
       );

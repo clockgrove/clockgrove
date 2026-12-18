@@ -114,9 +114,11 @@ Each record carries the note fields, `sequence`, `wordLength` in UTF-16 code uni
 `traceId`, and the completion fields. Without conversation access, present words become
 `redacted` and retain their original length. Missing scalars are null and missing lists
 are empty. The `outcome` is `started`, `ok`, `won`, `not-understood` or a refusal or error
-code. A refusal names its `rule`. The first new journal entry gives `journalPosition`,
+code. A refusal names its `rule`. An action that wins by matching a direct event has
+`rule` set to `win`. The first new journal entry gives `journalPosition`,
 an action's decimal position gives its string `commandId`, and `points` lists awarded ids.
-Inspection does not refresh the game. Call records and their read audit expire with it.
+Neither inspection nor call completion refreshes the game. Call records and their read
+audit expire with it.
 
 ## Storage and limits
 

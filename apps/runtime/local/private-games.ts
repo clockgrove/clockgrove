@@ -332,6 +332,8 @@ export function openPrivateGames(options: {
         if (answer.refusal && !rules.has(answer.refusal.code))
           throw new Error("Unknown refusal code");
         const journal = game.snapshot().journal;
+        const { win } = options.definition;
+        const directWin = operation === "act" && answer.outcome === "won" && win && "kind" in win;
         return {
           response: json(answer),
           call: callRecord(
@@ -339,7 +341,7 @@ export function openPrivateGames(options: {
             answer.refusal?.code ?? (answer.outcome === "won" ? "won" : "ok"),
             saved.journal.length,
             journal,
-            answer.refusal && rules.get(answer.refusal.code),
+            answer.refusal ? rules.get(answer.refusal.code) : directWin ? "win" : null,
           ),
           next: { journal, refusal: answer.refusal ?? null },
         };
