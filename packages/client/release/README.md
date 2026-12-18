@@ -15,6 +15,7 @@ ES modules with TypeScript declarations. Include `DOM` or `@types/node` for `Web
 ```ts
 import {
   decodeBrowserScope,
+  decodeLivingScene,
   decodeOpaqueId,
   SceneProjectionClient,
   sceneSocket,
@@ -47,7 +48,11 @@ const receipt = await world.say({ credential, scope }, decodeOpaqueId("beacon.ma
 if ("refused" in receipt) console.log("refused:", receipt.refused);
 
 // Submit once a movable object settles locally.
+const answer = await world.interact({ credential, scope }, "/v1/runtime/scene", {});
+if (answer.status !== 200) throw new Error(answer.refused);
+const observed = decodeLivingScene(answer.body);
 const settlement = {
+  expectedRevision: BigInt(observed.revision),
   commandId: decodeOpaqueId(crypto.randomUUID(), "CommandId"),
   issuedAt: new Date().toISOString(),
   routingEpoch: "1",
@@ -63,7 +68,7 @@ const move = await world.moveObjectWithinSpace({ credential, scope }, settlement
 if (move.status === "committed") console.log(move.revision);
 else if (move.status === "denied") console.warn(move.reasonCode);
 else if (move.status === "refused") console.warn(move.refusal);
-else console.warn(move.refused);
+else console.warn(move.refused, move.reason);
 
 scene.disconnect();
 ```

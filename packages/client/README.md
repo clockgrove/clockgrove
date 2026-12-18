@@ -102,20 +102,21 @@ if ("refused" in receipt) console.log(receipt.refused); // e.g. "world_mode_refu
 
 ## Submit a settled pose
 
-Participants with `runtime:world-move-object` can submit a movable object’s locally settled pose.
-Use signed decimal integer strings scaled to the current frame (`"200"` means 0.2 m
-at three fractional digits in meters). Supply a fresh command ID, ISO timestamp and current
-partition epochs (decimal strings). Retry unchanged if the outcome is unknown.
+With `runtime:world-move-object`, submit a movable object’s settled pose against the observed scene revision.
+Use signed decimal integer strings in frame units (`"200"` means 0.2 m at millimeter precision),
+a fresh command ID, ISO timestamp and current partition epochs (decimal strings).
+Retry unchanged for unknown outcomes.
 
 ```ts
 const move = await world.moveObjectWithinSpace({ credential, scope }, {
   commandId, issuedAt, routingEpoch, authorityEpoch, objectId,
+  expectedRevision: BigInt(scene.revision),
   pose: { frameId, frameVersion, coordinates },
 });
 if (move.status === "committed") console.log(move.revision);
 else if (move.status === "denied") console.warn(move.reasonCode);
 else if (move.status === "refused") console.warn(move.refusal);
-else console.warn(move.refused);
+else console.warn(move.refused, move.reason);
 ```
 
 Scene poses remain authoritative.
