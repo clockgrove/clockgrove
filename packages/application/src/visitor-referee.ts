@@ -187,15 +187,13 @@ export function replayRecordedReferee(
   effect: RecordedRefereeEffect,
 ): WorldState {
   const revision = effect.transition ? state.revision + 1n : state.revision;
-  if (
-    effect.revision !== revision.toString() ||
-    BigInt(effect.simulationTime) < state.simulationTime
-  )
+  const simulationTime = BigInt(effect.simulationTime) as WorldState["simulationTime"];
+  if (effect.revision !== revision.toString() || simulationTime < state.simulationTime)
     throw new PartitionStateIntegrityError("revision-mismatch");
-  if (!effect.transition) return state;
+  if (!effect.transition && simulationTime === state.simulationTime) return state;
   return createWorldState({
-    ...replayVisitorReferee(state, effect.transition),
+    ...(effect.transition ? replayVisitorReferee(state, effect.transition) : state),
     revision,
-    simulationTime: BigInt(effect.simulationTime) as WorldState["simulationTime"],
+    simulationTime,
   });
 }
