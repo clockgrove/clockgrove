@@ -35,6 +35,24 @@ function gateway(decider: ScriptedDecider, records: DecisionCallRecord[]) {
 }
 
 describe("decide on the model gateway port", () => {
+  it("rejects decision aliases without a callable recordDecision at construction", () => {
+    class Sink {
+      record = vi.fn();
+    }
+    for (const accounting of [new Sink(), "settle-with-turn"] as const) {
+      expect(() =>
+        createModelGateway({
+          aliases: [],
+          adapters: {},
+          decisionAliases: [alias],
+          decisionAdapters: { "vercel-ai-gateway": new ScriptedDecider({}) },
+          budget: new InMemoryModelBudget(() => 2000),
+          accounting,
+        }),
+      ).toThrow("decision aliases require accounting.recordDecision");
+    }
+  });
+
   it("keeps unpriced token usage unknown through the HTTP adapter and distinguishes configured and reported costs", async () => {
     let calls = 0;
     const server = createServer((request, response) => {
@@ -154,7 +172,7 @@ describe("decide on the model gateway port", () => {
           "vercel-ai-gateway": new AiSdkDecisionAdapter(() => "local test credential"),
         },
         budget: new InMemoryModelBudget(() => 5000),
-        accounting: { record: () => undefined },
+        accounting: { record: () => undefined, recordDecision: () => undefined },
       });
       const request = {
         alias: "capped",
@@ -219,7 +237,7 @@ describe("decide on the model gateway port", () => {
           "vercel-ai-gateway": new AiSdkDecisionAdapter(() => "local test credential"),
         },
         budget: new InMemoryModelBudget(() => 5000),
-        accounting: { record: () => undefined },
+        accounting: { record: () => undefined, recordDecision: () => undefined },
       });
       const single = {
         alias: "named",

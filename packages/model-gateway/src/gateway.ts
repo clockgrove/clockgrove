@@ -135,6 +135,8 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
   };
 
   const decisionAliases = new Map((options.decisionAliases ?? []).map((a) => [a.alias, a]));
+  if (decisionAliases.size > 0 && typeof accounting?.recordDecision !== "function")
+    throw new Error("decision aliases require accounting.recordDecision");
   for (const alias of decisionAliases.values()) {
     if (options.decisionAdapters?.[alias.route.provider] === undefined)
       throw new Error(`no decision adapter for model provider: ${alias.route.provider}`);

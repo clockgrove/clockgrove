@@ -20,6 +20,8 @@ receive both. Provider payloads, request hashes and returned accounting records 
 The gateway passes these IDs separately to the accounting sink. For decisions it also passes
 the route ID, provider and any available failure HTTP status. Sink errors propagate to the caller.
 Talk uses `accounting: "settle-with-turn"` because `sendActorStep` persists the returned record.
+When any decision alias is configured, `createModelGateway` requires a sink with a callable
+`recordDecision` and rejects `"settle-with-turn"` at construction.
 `generateObject` also takes a Zod `schema`. See [`decide`](#decide).
 Attribution names tenant, world and actor, with optional session, run, principal and persona.
 Shared consolidation uses `actorId: null`, a family, space or world `audience`, and the world system principal.
