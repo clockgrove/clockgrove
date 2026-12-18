@@ -11,7 +11,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { expect, it } from "vitest";
+import { expect, inject, it } from "vitest";
 import { writeLighthouseGame } from "../../simulator/test/fixtures/winnability.js";
 
 it("packed toolchain builds the real fixture and standalone web target outside the workspace", async () => {
@@ -25,10 +25,6 @@ it("packed toolchain builds the real fixture and standalone web target outside t
       env: { ...process.env, NODE_PATH: "" },
     }).trim();
   try {
-    const tarball = run(process.execPath, [
-      path.join(root, "packages/world-toolchain/release/pack.mjs"),
-      scratch,
-    ]);
     await writeFile(path.join(scratch, "package.json"), '{"private":true,"type":"module"}\n');
     run("npm", [
       "install",
@@ -38,7 +34,7 @@ it("packed toolchain builds the real fixture and standalone web target outside t
       "--no-fund",
       "--cache",
       path.join(scratch, "cache"),
-      tarball,
+      inject("toolchainTarball"),
     ]);
     const installed = path.join(scratch, "node_modules/clockgrove");
     const manifest = JSON.parse(await readFile(path.join(installed, "package.json"), "utf8"));
