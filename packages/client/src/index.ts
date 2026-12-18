@@ -45,6 +45,8 @@ export {
 export {
   ApiRefusal,
   CLIENT_RESULT_CODES,
+  type MoveObjectWithinSpaceInput,
+  type MoveObjectWithinSpaceResult,
   type Refused,
   type RuntimeAnswer,
   type SafetyRefusal,

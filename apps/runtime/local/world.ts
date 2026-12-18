@@ -50,6 +50,7 @@ import {
 import { mcpFixtureEndpoints } from "./mcp-fixture.js";
 import type { openPrivateGames } from "./private-games.js";
 import { readScenario, runScenario } from "./scenario.js";
+import { localSpend } from "./spend.js";
 import { createTestIssuer } from "./test-issuer.js";
 import {
   isReferenceShowcase,
@@ -77,6 +78,9 @@ const EXTERNAL_EFFECTS_QUEUE = "local-external-effects";
 const EXTERNAL_EFFECTS_RETRIES = 30;
 
 export interface LocalWorldOptions {
+  readonly spendCapMicrousd?: number;
+  /** Loopback stand-in for gateway journeys. Never set by a pack or CLI argument. */
+  readonly gatewayOrigin?: string;
   /** The pack directory. */
   readonly pack: string;
   /** Persistent root for private games, independent of the disposable shared database. */
@@ -114,6 +118,7 @@ export interface LocalWorldOptions {
 
 /** What a client needs to connect, printed as the ready line. */
 export interface LocalWorldReady {
+  readonly spendCapMicrousd?: number;
   readonly event: "clockgrove.world.ready";
   readonly version: 1;
   readonly origin: string;
@@ -249,7 +254,12 @@ export async function runLocalWorld(
   options: LocalWorldOptions,
   ready: (line: LocalWorldReady) => void,
   stop: Promise<void>,
+  gatewayKey = process.env.VERCEL_AI_GATEWAY_API_KEY,
 ): Promise<void> {
+  const key = gatewayKey?.trim();
+  const cap = options.spendCapMicrousd;
+  if (key && (cap === undefined || !Number.isSafeInteger(cap) || cap <= 0))
+    throw new Error("VERCEL_AI_GATEWAY_API_KEY requires --spend-cap <dollars>");
   const testOwner = options.testOwner;
   let games: ReturnType<typeof openPrivateGames> | undefined;
   const owner = await mkdtemp(path.join(tmpdir(), "clockgrove-world-"));
@@ -391,6 +401,10 @@ export async function runLocalWorld(
         );
         const entry = await bundling;
         const bindings = await runtimeBindings(pack);
+        const spend =
+          key && cap !== undefined
+            ? localSpend(key, cap, credentials.owner, options.gatewayOrigin)
+            : undefined;
         await fixture.withLoopbackTransport(async (port) => {
           const privateGames = games;
           const ownerPrincipal = (token: IssuedToken) =>
@@ -470,6 +484,7 @@ export async function runLocalWorld(
                 ACTOR_AGENT_DO: { className: "ActorAgentDO", useSQLite: true },
               },
               serviceBindings: {
+                ...(spend ? { LOCAL_SPEND: spend } : {}),
                 ...(privateGames
                   ? {
                       PRIVATE_GAMES: (request: Request) => privateGames.fetch(request, canInspect),
@@ -550,6 +565,7 @@ export async function runLocalWorld(
                     },
               bindings: {
                 ...bindings,
+                ...(spend ? { VERCEL_AI_GATEWAY_API_KEY: randomBytes(32).toString("hex") } : {}),
                 MANAGEMENT_DATABASE_URL: connection(
                   fixture.environment,
                   port,
@@ -612,6 +628,7 @@ export async function runLocalWorld(
             }
             ready({
               event: "clockgrove.world.ready",
+              ...(spend && cap !== undefined ? { spendCapMicrousd: cap } : {}),
               version: 1,
               origin,
               scene: scene.toString(),

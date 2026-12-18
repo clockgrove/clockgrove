@@ -12,15 +12,19 @@ import {
   decodeEntitySelection,
   decodeMcpInstallationsAnswer,
   decodeObserverSceneMessage,
+  decodeOpaqueId,
   decodeRunWalk,
   EFFECT_CONTROL_ROUTES,
   type EffectDecisionRequest,
   type EntitySelection,
   type EntitySelectionRequest,
   type EventId,
+  encodeCanonicalNode,
   type LivingScene,
   MCP_ROUTES,
   type McpBindRequest,
+  type MoveObjectWithinSpaceInput,
+  type MoveObjectWithinSpaceResult,
   type ObjectId,
   type ProjectionSocket,
   type PublicDecisionTrace,
@@ -114,7 +118,33 @@ scene.disconnect();
 // Send a command and read a run, against a stub runtime.
 const actorId = (living?.entities[0]?.objectId ?? "actor") as ObjectId;
 const requests: string[] = [];
+const move: MoveObjectWithinSpaceInput = {
+  commandId: decodeOpaqueId("settle", "CommandId"),
+  issuedAt: "2026-12-02T09:21:00.000Z",
+  routingEpoch: "0",
+  authorityEpoch: "0",
+  expectedRevision: 1n,
+  objectId: decodeOpaqueId("fixture.trash-can", "ObjectId"),
+  pose: {
+    frameId: decodeOpaqueId("frame-grove", "SpatialFrameId"),
+    frameVersion: 1,
+    coordinates: ["12500", "11000"],
+  },
+};
 const answers: Record<string, unknown> = {
+  "/v1/runtime/commands": encodeCanonicalNode({
+    commandId: "settle",
+    outcome: "committed",
+    value: {
+      status: "committed",
+      revision: "2",
+      simulationTime: "0",
+      complete: true,
+      eventCount: 1,
+      stateHash: "a".repeat(64),
+    },
+    events: [],
+  }),
   "/v1/runtime/say": {
     type: "public_say",
     speech: {
@@ -175,6 +205,13 @@ const walk: RunWalk = decodeRunWalk(
 const run: RunView | undefined = walk.runs[0];
 expectEqual("run", [run?.runId, run?.status, run?.actorId], ["run-1", "completed", actorId]);
 expectEqual("requests", requests, ["/v1/runtime/say", "/v1/runtime/runs/inspect"]);
+
+const settlement: MoveObjectWithinSpaceResult = await world.moveObjectWithinSpace(
+  { credential: async () => "owner-credential", scope },
+  move,
+);
+expectEqual("settlement", settlement.status === "committed" && settlement.revision, "2");
+expectEqual("settlement request", requests.slice(2), ["/v1/runtime/commands"]);
 
 // The owner controls: an effect approval and an MCP access grant, typed and decoded.
 const decision: EffectDecisionRequest = {

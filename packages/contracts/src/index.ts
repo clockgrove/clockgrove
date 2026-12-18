@@ -5,6 +5,7 @@ export * from "./authoring-workflow.js";
 export * from "./away-summary.js";
 export * from "./browser-protocol.js";
 export * from "./caller.js";
+export * from "./canonical-node.js";
 export * from "./changesets.js";
 export * from "./channels.js";
 export * from "./cognition.js";
