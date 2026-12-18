@@ -4,7 +4,7 @@ import {
   RemoteHttpMcpWriteAdapter,
   SafeMcpHttpClient,
 } from "@clockgrove/application";
-import { WebCryptoKeyring } from "@clockgrove/persistence";
+import { currentTrace, WebCryptoKeyring } from "@clockgrove/persistence";
 import {
   composeResearchInternalRead,
   composeRuntime,
@@ -76,7 +76,10 @@ export function nativeResearch(
         target.scope.timelineId,
         target.actorId,
       ]);
-      await env.ACTOR_AGENT_DO.get(env.ACTOR_AGENT_DO.idFromName(name)).toolCompleted(target);
+      await env.ACTOR_AGENT_DO.get(env.ACTOR_AGENT_DO.idFromName(name)).toolCompleted(
+        target,
+        currentTrace()?.traceId,
+      );
     },
     policy: {
       maxCalls: 3,

@@ -10,12 +10,14 @@ import {
 import { decodeBrowserScope, decodeOpaqueId, type QueueEnvelope } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import {
+  currentTrace,
   type EffectIntentMetadata,
   PostgreSqlArtifactStore,
   PostgreSqlConversationStore,
   PostgreSqlEffectApprovals,
   PostgreSqlMcpReadAdmission,
   WebCryptoKeyring,
+  withTrace,
 } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
 import {
@@ -325,6 +327,7 @@ it("governs encrypted queued research against malicious HTTP fixtures and reconc
             FROM e WHERE (SELECT count(*) FROM closed)=1`);
       const queued: QueueEnvelope<unknown>[] = [];
       let wakes = 0;
+      let wakeTrace: string | undefined;
       const execute = (request: AdmittedMcpExecution, intent: EffectIntentMetadata) =>
         withAdmin(async (client) => {
           const result = await client.query(
@@ -382,6 +385,7 @@ it("governs encrypted queued research against malicious HTTP fixtures and reconc
           queued.push(message);
         },
         wake: async () => {
+          wakeTrace = currentTrace()?.traceId;
           wakes++;
         },
       });
@@ -442,13 +446,15 @@ it("governs encrypted queued research against malicious HTTP fixtures and reconc
       await sql(
         `UPDATE clockgrove.world_memberships SET grants=array_append(grants,'${capability}') WHERE tenant_id='tenant-a'`,
       );
-      const first = await prepare("injection");
+      const traceId = "ad1234567890abcd1234567890abcdef";
+      const first = await withTrace({ traceId }, () => prepare("injection"));
       expect(
         await research.executeTool(participant, first.fiber, first.proposal, first.call),
       ).toBeUndefined();
       const queue = queued.shift()!;
       expect(queue.channel).toBe("external-effects");
       await research.consumer.consume(queue, (v) => v);
+      expect(wakeTrace).toBe(traceId);
       const answered = await research.executeTool(
         participant,
         first.fiber,
