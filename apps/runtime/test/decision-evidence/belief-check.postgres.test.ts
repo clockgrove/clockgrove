@@ -13,6 +13,14 @@ import {
 const FILE = "apps/runtime/test/decision-evidence/belief-check.postgres.test.ts";
 
 async function settle(owner: NativeWorldOwner) {
+  // Rule commits can change the revision used by the next meal.
+  const rules = await owner.request(`/scene/rule-passes?${new URLSearchParams(owner.scope)}`, null);
+  expect(rules.status, JSON.stringify(rules.body)).toBe(200);
+  expect(rules.body).toEqual({ settled: true });
+  await settlePerception(owner);
+}
+
+async function settlePerception(owner: NativeWorldOwner) {
   const query = new URLSearchParams(owner.scope);
   expect((await owner.request(`/scene/perception-passes?${query}`, null)).status).toBe(200);
 }
@@ -69,7 +77,7 @@ async function traceFallbacks(owner: NativeWorldOwner) {
     expect(ids.has(id)).toBe(false);
     ids.add(id);
     if (ids.size === 2) {
-      await settle(owner);
+      await settlePerception(owner);
       await expectPasses(owner, command.commandId, id, "failed");
     }
   }
@@ -81,6 +89,7 @@ async function traceFallbacks(owner: NativeWorldOwner) {
 }
 
 async function meals(owner: NativeWorldOwner, traced = false) {
+  await settle(owner);
   let ordinal = 0;
   const eat = async (quantity: number) =>
     owner.submit(
