@@ -30,6 +30,7 @@ function proposedGrade(proposal: unknown) {
     return;
   const { grade } = proposal;
   if (grade === 1 || grade === 2 || grade === 3) return grade;
+  return undefined;
 }
 
 export function decideVisitorReferee(
