@@ -1,6 +1,7 @@
 import type { ShadowDecider, TurnFiber } from "@clockgrove/application";
 import { decodeBrowserScope, decodeOpaqueId } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
+import { sha256Hex } from "@clockgrove/kernel";
 import {
   type DecisionAdapter,
   productionAliases,
@@ -50,11 +51,15 @@ function reply(value: unknown): RouteAdapter {
   };
 }
 
-async function pick(decider: ShadowDecider | undefined, alias: string) {
+async function pick(
+  decider: ShadowDecider | undefined,
+  alias: string,
+  callId = "fixture-decision",
+) {
   if (!decider) throw new Error("missing decision route");
   await decider.pick({
     alias,
-    callId: "fixture-decision",
+    callId,
     state: "private fixture state",
     options: { supports: "supports", contradicts: "contradicts" },
     instructions: "Classify the evidence.",
@@ -110,9 +115,7 @@ function journey(feature: string, invoke: (owner: NativeWorldOwner) => Promise<o
     async () => {
       await withNativeWorldOwner(async (owner) => {
         const autonomous = feature === "consolidation";
-        const expected = autonomous
-          ? await invoke(owner)
-          : await withTrace({ traceId }, () => invoke(owner));
+        const expected = await withTrace({ traceId }, () => invoke(owner));
         await owner.sql(`UPDATE clockgrove.world_memberships
         SET grants = array_append(grants, 'runtime:world-inspect'),
           privacy_ceiling = '{"version":1,"allowedCategories":["public_scene","operator_evidence"]}'`);
@@ -124,7 +127,8 @@ function journey(feature: string, invoke: (owner: NativeWorldOwner) => Promise<o
         expect(result.status).toBe(200);
         const { calls } = result.body as { calls: { traceId: string }[] };
         expect(calls).toHaveLength(expected.length);
-        if (autonomous) expect(new Set(calls.map((call) => call.traceId)).size).toBe(2);
+        if (autonomous)
+          expect(new Set([traceId, ...calls.map((call) => call.traceId)]).size).toBe(3);
         for (const entry of expected) {
           expect(calls).toContainEqual(
             expect.objectContaining({
@@ -175,11 +179,20 @@ journey("moderation-shadow", async (owner) => {
   const policy = moderationShadowPolicy(
     JSON.stringify({ modelAlias: "fixture.moderation", model }),
   )!;
+  const subject = { ...fiber(owner), messageId: "é".repeat(512) };
+  const id = `moderation:${subject.sessionId}:${subject.messageId}`;
   await pick(
-    moderationShadowDecider(env, policy, fiber(owner), runtime(owner), adapter),
+    moderationShadowDecider(env, policy, subject, runtime(owner), adapter),
     "fixture.moderation",
+    id,
   );
-  return [{ ...turn, ...decision("fixture.moderation") }];
+  return [
+    {
+      ...turn,
+      ...decision("fixture.moderation"),
+      callId: `sha256:${sha256Hex(new TextEncoder().encode(id))}`,
+    },
+  ];
 });
 
 journey("wake-triage", async (owner) => {
