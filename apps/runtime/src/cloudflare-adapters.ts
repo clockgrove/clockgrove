@@ -32,7 +32,6 @@ import {
   emitModerationJudgement,
   ForkRefusedError,
   INGESTION_STEP_RETRIES,
-  type IngestionPorts,
   type IngestionWorkflowEnvelope,
   type InternalGrantView,
   ingestionStepFor,
@@ -213,7 +212,7 @@ import {
   readCrisisReferralWorldPolicy,
   type TurnCrisisReferral,
 } from "./crisis-referral.js";
-import { UnrecordedGraphProviderRefusal } from "./graph-extraction.js";
+import { type RuntimeIngestionPorts, UnrecordedGraphProviderRefusal } from "./graph-extraction.js";
 import {
   INSPECT_GRANT,
   OBSERVE_GRANT,
@@ -4658,7 +4657,7 @@ export class IngestionWorkflow extends WorkflowEntrypoint<
   }
 
   /** One connection's ports for one step attempt. */
-  protected withPorts<T>(operation: (ports: IngestionPorts) => Promise<T>): Promise<T> {
+  protected withPorts<T>(operation: (ports: RuntimeIngestionPorts) => Promise<T>): Promise<T> {
     return withIngestionPorts(this.env, operation);
   }
 
@@ -4705,7 +4704,7 @@ export class IngestionWorkflow extends WorkflowEntrypoint<
                     return null;
                   } catch (error) {
                     if (error instanceof UnrecordedGraphProviderRefusal)
-                      return { policyVersion: error.policyVersion };
+                      return { policyVersion: error.policyVersion, pending: error.pending };
                     throw error;
                   }
                 }),
@@ -4718,7 +4717,7 @@ export class IngestionWorkflow extends WorkflowEntrypoint<
                     throw new NonRetryableError(
                       `ingestion request ${envelope.requestId} cannot record its graph refusal`,
                     );
-                  await ports.graphRefusal(record, refusal.policyVersion);
+                  await ports.graphRefusal(record, refusal.policyVersion, refusal.pending);
                 }),
               );
           } finally {

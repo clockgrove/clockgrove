@@ -51,12 +51,6 @@ export function featureAccounting(
   scope: FeatureScope,
   feature: string,
 ): ModelAccountingSink {
-  const authorization = {
-    tenantId: decodeOpaqueId(scope.tenantId, "TenantId"),
-    principalId: decodeOpaqueId(`system:world:${scope.worldId}`, "PrincipalId"),
-    privacyCeiling: { version: 1, allowedCategories: ["operator_evidence"] },
-  } as const;
-
   async function record(
     call: ModelCallRecord | DecisionCallRecord,
     diagnostics?: ModelAccountingContext,
@@ -85,29 +79,80 @@ export function featureAccounting(
             providerCalled: call.providerCalled,
           }),
     };
-    await connect((client) =>
-      withClientTransaction(client, { authorization }, async () => {
-        await client.query(
-          `INSERT INTO clockgrove.feature_model_calls
-             (tenant_id,world_id,timeline_id,space_id,session_id,run_id,actor_id,
-              call_id,trace_id,command_id,evidence)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb)`,
-          [
-            scope.tenantId,
-            scope.worldId,
-            scope.timelineId,
-            scope.spaceId,
-            attribution.sessionId ?? null,
-            attribution.runId ?? null,
-            attribution.actorId,
-            call.callId,
-            diagnostics?.traceId ?? freshTraceId(),
-            diagnostics?.commandId ?? null,
-            JSON.stringify(evidence),
-          ],
-        );
-      }),
-    );
+    const entry = {
+      invocationId: crypto.randomUUID(),
+      callId: call.callId,
+      traceId: diagnostics?.traceId ?? freshTraceId(),
+      commandId: diagnostics?.commandId ?? null,
+      evidence: JSON.stringify(evidence),
+    };
+    try {
+      await appendFeatureCall(connect, scope, entry, attribution);
+    } catch (error) {
+      if (
+        feature === "graph-extraction" &&
+        "attempts" in call &&
+        call.attempts.at(-1)?.outcome === "refused"
+      )
+        throw new PendingGraphRefusalAccounting(entry);
+      throw error;
+    }
   }
   return { record, recordDecision: record };
+}
+
+/** Only content-free evidence travels between Workflow steps. The request supplies the scope. */
+export type FeatureCallEntry = {
+  invocationId: string;
+  callId: string;
+  traceId: string;
+  commandId: string | null;
+  evidence: string;
+};
+
+/** A graph refusal must reach the recording step even when accounting failed first. */
+export class PendingGraphRefusalAccounting extends Error {
+  constructor(readonly entry: FeatureCallEntry) {
+    super("graph refusal accounting pending");
+  }
+}
+
+/** Reuse the invocation ID across an uncertain commit and any recording retries. */
+export async function appendFeatureCall(
+  connect: FeatureConnection,
+  scope: FeatureScope,
+  entry: FeatureCallEntry,
+  attribution?: ModelCallRecord["attribution"],
+): Promise<void> {
+  const authorization = {
+    tenantId: decodeOpaqueId(scope.tenantId, "TenantId"),
+    principalId: decodeOpaqueId(`system:world:${scope.worldId}`, "PrincipalId"),
+    privacyCeiling: { version: 1, allowedCategories: ["operator_evidence"] },
+  } as const;
+
+  await connect((client) =>
+    withClientTransaction(client, { authorization }, async () => {
+      await client.query(
+        `INSERT INTO clockgrove.feature_model_calls
+           (tenant_id,world_id,timeline_id,space_id,session_id,run_id,actor_id,
+            call_id,trace_id,command_id,evidence,invocation_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12)
+         ON CONFLICT (invocation_id) DO NOTHING`,
+        [
+          scope.tenantId,
+          scope.worldId,
+          scope.timelineId,
+          scope.spaceId,
+          attribution?.sessionId ?? null,
+          attribution?.runId ?? null,
+          attribution?.actorId ?? null,
+          entry.callId,
+          entry.traceId,
+          entry.commandId,
+          entry.evidence,
+          entry.invocationId,
+        ],
+      );
+    }),
+  );
 }

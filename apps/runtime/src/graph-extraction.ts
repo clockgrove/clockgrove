@@ -62,6 +62,7 @@ import {
   type GraphExtractionPolicy,
   type GraphExtractionRecord,
   type GraphExtractionScope,
+  type IngestionPorts,
   type IngestionRequestRecord,
   ingestionSystemAuthorization,
   MODERATION_POLICY_VERSION,
@@ -82,7 +83,13 @@ import {
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { now } from "./clock.js";
-import { type FeatureConnection, featureAccounting } from "./model-accounting.js";
+import {
+  appendFeatureCall,
+  type FeatureCallEntry,
+  type FeatureConnection,
+  featureAccounting,
+  PendingGraphRefusalAccounting,
+} from "./model-accounting.js";
 import { modelSafetyIdentifier } from "./model-safety-identifier.js";
 
 export interface InstalledGraphExtractionPolicy extends GraphExtractionPolicy {
@@ -194,7 +201,7 @@ export async function runSourceGraphExtraction(
   const policyVersion = MODERATION_POLICY_VERSION.test(policy.alias.policyVersion)
     ? policy.alias.policyVersion
     : null;
-  const refused = async () => {
+  const refused = async (pending?: FeatureCallEntry) => {
     try {
       await recordSourceGraphRefusal(client, record, policyVersion);
     } catch {
@@ -204,8 +211,9 @@ export async function runSourceGraphExtraction(
           code: "provider-block-case-open-failed",
         }),
       );
-      throw new UnrecordedGraphProviderRefusal(policyVersion);
+      throw new UnrecordedGraphProviderRefusal(policyVersion, pending);
     }
+    if (pending) throw new UnrecordedGraphProviderRefusal(policyVersion, pending);
   };
   try {
     await extractGraphProposals(
@@ -247,6 +255,7 @@ export async function runSourceGraphExtraction(
   } catch (error) {
     // A provider refusal is terminal (issue 270): once its case is opened the step ends without
     // error, so the Workflow step's retries never ask the provider again for this content.
+    if (error instanceof PendingGraphRefusalAccounting) return refused(error.entry);
     if (error instanceof GraphProviderRefusal) return;
     throw error;
   }
@@ -414,14 +423,26 @@ class GraphProviderRefusal extends Error {
 }
 
 /**
- * A provider refused a source's graph call, but its refusal and case are not yet recorded: the
+ * A provider refused a source's graph call, but its case or accounting is still pending. The
  * Workflow ends the model step with this outcome and records it in a retried step of its own.
  */
 export class UnrecordedGraphProviderRefusal extends Error {
-  constructor(readonly policyVersion: string | null) {
+  constructor(
+    readonly policyVersion: string | null,
+    readonly pending?: FeatureCallEntry,
+  ) {
     super("graph provider refusal not yet recorded");
     this.name = "UnrecordedGraphProviderRefusal";
   }
+}
+
+/** The recording step can also finish a failed operator accounting write. */
+export interface RuntimeIngestionPorts extends IngestionPorts {
+  readonly graphRefusal?: (
+    record: IngestionRequestRecord,
+    policyVersion: string | null,
+    pending?: FeatureCallEntry,
+  ) => Promise<void>;
 }
 
 /**
@@ -432,6 +453,7 @@ export async function recordSourceGraphRefusal(
   client: PostgreSqlClient,
   record: IngestionRequestRecord,
   policyVersion: string | null,
+  pending?: FeatureCallEntry,
 ): Promise<void> {
   await withClientTransaction(client, { authorization: graphAuthorization(record) }, async () => {
     await client.query("SELECT clockgrove.graph_provider_refusal($1,$2,true)", [
@@ -444,6 +466,7 @@ export async function recordSourceGraphRefusal(
       policyVersion,
     ]);
   });
+  if (pending) await appendFeatureCall((operation) => operation(client), record, pending);
 }
 
 /** The world's ingestion system authority, admitted to the public scene it extracts into. */
