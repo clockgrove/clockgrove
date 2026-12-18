@@ -9,6 +9,11 @@
     "seconds": 1.3,
     "claim": "The AI SDK adapter streams replies, accounts tokens and cost by type, and falls back only before first bytes"
   },
+  "test/referee.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.1,
+    "claim": "Visitor referee proposals are strictly bounded and attributed, retaining billed failures and stopping before fallback or overspend"
+  },
   "test/production-route.journey.test.ts": {
     "tier": 0,
     "seconds": 0,
