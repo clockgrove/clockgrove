@@ -122,8 +122,8 @@ Inspection does not refresh the game. Call records and their read audit expire w
 
 Malformed bodies return 400 and bodies over 8 KiB return 413. The simulator allows 256
 active turns. Local storage allows 1,024 games per world. Starting another game at
-capacity returns 409 `world-full`. A competing update may return 409 `game-changed`.
-Read the game again before deciding what to do next.
+capacity returns 409 `world-full`. The server serializes competing updates and assigns
+each call its sequence number in the same transaction as the game update.
 
 The server keeps the complete journal from turn 0 until the game expires or the operator retires
 the world's private games. A single turn can award many points, so the server imposes
