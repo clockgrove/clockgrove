@@ -405,9 +405,13 @@ async function dispatchAuthoringWorkflow(
   return status;
 }
 
+export interface IngestionWorkflowParams extends IngestionWorkflowEnvelope {
+  readonly traceId: string;
+}
+
 export interface IngestionWorkflowBinding {
   createBatch(
-    inputs: readonly { readonly id: string; readonly params: IngestionWorkflowEnvelope }[],
+    inputs: readonly { readonly id: string; readonly params: IngestionWorkflowParams }[],
   ): Promise<readonly unknown[]>;
   get(id: string): Promise<LifecycleWorkflowInstance>;
 }
@@ -425,7 +429,8 @@ export async function startIngestionWorkflow(
   envelope: IngestionWorkflowEnvelope,
 ): Promise<string> {
   const id = await ingestionWorkflowInstanceId(envelope.tenantId, envelope.requestId);
-  await binding.createBatch([{ id, params: envelope }]);
+  const traceId = currentTrace()?.traceId ?? freshTraceId();
+  await binding.createBatch([{ id, params: { ...envelope, traceId } }]);
   const instance = await binding.get(id);
   const execution = await instance.status();
   if (["errored", "terminated", "complete"].includes(execution.status)) await instance.restart();

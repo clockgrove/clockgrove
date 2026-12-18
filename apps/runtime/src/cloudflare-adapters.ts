@@ -165,6 +165,7 @@ import {
   consolidationConnection,
   durableObject,
   hintPerceivers,
+  type IngestionWorkflowParams,
   perceiveListing,
   perceiveScene,
   physicalCommandRoute,
@@ -4565,7 +4566,7 @@ export class WorldPackUpgradeWorkflow extends WorkflowAdapter {
 }
 export class IngestionWorkflow extends WorkflowEntrypoint<
   RuntimeEnvironment,
-  IngestionWorkflowEnvelope
+  IngestionWorkflowParams
 > {
   protected stepConfig(): IngestionWorkflowStepConfig {
     return ingestionWorkflowStepConfig;
@@ -4585,8 +4586,13 @@ export class IngestionWorkflow extends WorkflowEntrypoint<
    * The only ingestion driver: each step attempt re-reads canonical progress, so a run restarted
    * after a crash, with or without its step history, resumes from the request's row.
    */
-  override async run(event: { readonly payload: IngestionWorkflowEnvelope }, step: WorkflowStep) {
-    const envelope = decodeIngestionWorkflowEnvelope(event.payload);
+  override async run(event: { readonly payload: IngestionWorkflowParams }, step: WorkflowStep) {
+    const { traceId, ...reference } = event.payload;
+    const envelope = decodeIngestionWorkflowEnvelope(reference);
+    return withTrace({ traceId }, () => this.executeIngestion(envelope, step));
+  }
+
+  private async executeIngestion(envelope: IngestionWorkflowEnvelope, step: WorkflowStep) {
     const workflow = new workflows.IngestionWorkflow();
     const authorization = ingestionSystemAuthorization(envelope);
     for (let index = 0; ; index += 1) {
