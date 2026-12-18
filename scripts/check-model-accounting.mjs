@@ -49,6 +49,17 @@ function resolveValue(node, checker, seen = new Set()) {
   return resolveValue(target?.valueDeclaration, checker, seen);
 }
 
+function discardsCallback(node, checker, seen = new Set()) {
+  const value = resolveValue(node, checker, seen);
+  if (!value) return false;
+  if (ts.isConditionalExpression(value))
+    return (
+      discardsCallback(value.whenTrue, checker, seen) ||
+      discardsCallback(value.whenFalse, checker, seen)
+    );
+  return value.body && discards(value.body);
+}
+
 function accountingProblems(files) {
   const options = { noLib: true, noResolve: true, types: [], allowJs: true };
   const host = ts.createCompilerHost(options, true);
@@ -74,7 +85,7 @@ function accountingProblems(files) {
         ? checker.getTypeAtLocation(node.name.expression).value
         : node.name.text;
       if (name === "record" || name === "recordDecision" || name === "accounting") {
-        const value = resolveValue(node, checker);
+        const value = name === "accounting" && resolveValue(node, checker);
         const tree = node.getSourceFile();
         const discarded =
           name === "accounting"
@@ -82,7 +93,7 @@ function accountingProblems(files) {
               ts.isStringLiteral(value) &&
               value.text === "settle-with-turn" &&
               tree.fileName !== "apps/runtime/src/actor-model.ts"
-            : value?.body && discards(value.body);
+            : discardsCallback(node, checker);
         if (discarded) {
           const line = tree.getLineAndCharacterOfPosition(node.getStart()).line + 1;
           problems.push(`${tree.fileName}:${line}: ${name} discards model accounting`);
@@ -123,6 +134,11 @@ export async function checkModelAccounting(root) {
     createModelGateway({ accounting: { record: save, [key]: save } });
     const recordKey = "record";
     createModelGateway({ accounting: { [recordKey]: ignore } });
+    const store = { recordDecision: save };
+    const choice = adapter ? save : fallback ? save : ignore;
+    createModelGateway({ accounting: { recordDecision: adapter ? () => undefined : store.recordDecision! } });
+    createModelGateway({ accounting: { record: choice } });
+    createModelGateway({ accounting: { recordDecision: adapter ? save : store.recordDecision! } });
     `,
       ],
     ]),
@@ -138,6 +154,8 @@ export async function checkModelAccounting(root) {
       `${file}:14: recordDecision discards model accounting`,
       `${file}:19: recordDecision discards model accounting`,
       `${file}:22: record discards model accounting`,
+      `${file}:25: recordDecision discards model accounting`,
+      `${file}:26: record discards model accounting`,
     ],
   );
   const files = await sourceFiles(root, (name) => name.startsWith("apps/runtime/src/"));
