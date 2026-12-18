@@ -42,6 +42,11 @@ it("plays the installed local world through the packed client and shuts down cle
         recursive: true,
       },
     );
+    await writeLighthouseGame(
+      join(scratch, "game"),
+      { win: { kind: "moved", spaceId: "beacon.tower" } },
+      "forward",
+    );
     const postgres = execFileSync("pg_config", ["--bindir"], options).trim();
     const env = {
       ...options.env,
@@ -50,11 +55,15 @@ it("plays the installed local world through the packed client and shuts down cle
       // Restrict the launcher and its Node child to the installation and PostgreSQL tools.
       NODE_OPTIONS: `--permission --allow-fs-read="${scratch}" --allow-fs-write="${scratch}" --allow-fs-read="${postgres}" --allow-child-process`,
     };
-    async function serve(args: string[], visit: (line: string) => Promise<void>) {
+    async function serve(pack: string, args: string[], visit: (line: string) => Promise<void>) {
       const world = spawn(
         process.execPath,
-        ["node_modules/.bin/clockgrove", "world", "dev", ...args, "--port", "0"],
-        { cwd: scratch, env, timeout: options.timeout },
+        ["node_modules/.bin/clockgrove", "world", "dev", "--pack", pack, ...args, "--port", "0"],
+        {
+          cwd: scratch,
+          env: { ...env, XDG_STATE_HOME: join(scratch, `${pack}-state`) },
+          timeout: options.timeout,
+        },
       );
       const exited = once(world, "close");
       let logs = "";
@@ -72,7 +81,7 @@ it("plays the installed local world through the packed client and shuts down cle
       }
       expect(world.exitCode, logs).toBe(0);
     }
-    await serve(["--pack", "sample", "--scenario", "showcase"], async (value) => {
+    const showcase = serve("sample", ["--scenario", "showcase"], async (value) => {
       const ready = JSON.parse(value);
       expect(ready.event).toBe("clockgrove.world.ready");
       expect(ready.pack.id).toBe("clockgrove.fixture-hall");
@@ -94,12 +103,7 @@ it("plays the installed local world through the packed client and shuts down cle
         },
       });
     });
-    await writeLighthouseGame(
-      join(scratch, "game"),
-      { win: { kind: "moved", spaceId: "beacon.tower" } },
-      "forward",
-    );
-    await serve(["--pack", "game"], async (line) => {
+    const game = serve("game", [], async (line) => {
       const games = `${JSON.parse(line).origin}/v1/private-games`;
       const start = await fetch(games, { method: "POST" });
       expect(start.status).toBe(200);
@@ -121,6 +125,9 @@ it("plays the installed local world through the packed client and shuts down cle
         look: { spaceId: "beacon.tower" },
       });
     });
+    for (const visit of await Promise.allSettled([showcase, game])) {
+      if (visit.status === "rejected") throw visit.reason;
+    }
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
