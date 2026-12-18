@@ -125,6 +125,17 @@ export async function checkRetention(root) {
   for (const table of [...appendOnly].sort())
     if (typeof registry[table] !== "string" || registry[table].trim() === "")
       problems.push(`${table} is append-only but has no retention statement in db/retention.json`);
+  const store = await readFile(path.join(root, "apps/runtime/local/private-game-store.ts"), "utf8");
+  for (const name of appendOnlyTables([store]).tables) {
+    // The issuer holds the world's signing key and names no game.
+    if (name === "issuer") continue;
+    const table = `sqlite.${name}`;
+    tables.add(table);
+    if (typeof registry[table] !== "string" || registry[table].trim() === "")
+      problems.push(
+        `${table} holds private games but has no retention statement in db/retention.json`,
+      );
+  }
   for (const table of Object.keys(registry).sort())
     if (!tables.has(table)) problems.push(`db/retention.json names unknown table ${table}`);
   assert.deepEqual(problems, [], problems.join("\n"));

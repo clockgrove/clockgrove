@@ -1,6 +1,7 @@
 # Model gateway
 
-All cognitive features use `ModelGateway` (`src/port.ts`). Only `src/ai-sdk.ts` imports the Vercel AI SDK.
+All cognitive features use the provider-neutral `ModelGateway` port (`src/port.ts`).
+Only `src/ai-sdk.ts` imports the Vercel AI SDK.
 
 ## Port
 
@@ -14,6 +15,8 @@ interface ModelGateway {
 ```
 
 Requests supply `alias`, `callId`, `attribution`, `system` and `messages`.
+Runtime attribution includes `traceId` and, for commands, `commandId`. Local decision adapters
+receive both. Provider payloads, request hashes and accounting records exclude them.
 `generateObject` also takes a Zod `schema`. See [`decide`](#decide).
 Attribution names tenant, world and actor, with optional session, run, principal and persona.
 Shared consolidation uses `actorId: null`, a family, space or world `audience`, and the world system principal.

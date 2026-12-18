@@ -20,7 +20,13 @@ Alternatively, start with `Authorization: Bearer <token>` from a trusted persona
 You play as that visitor and receive no new token. For every subsequent request, use the
 bearer header with a current token for the same issuer and subject. The opaque `guestId`
 identifies that pair in play. Missing or invalid credentials return HTTP 401. An unknown
-game or one owned by someone else returns 404.
+game or one owned by someone else returns 404 `unknown-game`.
+
+A guest game expires after 14 days of inactivity and a game started with another trusted
+personal issuer expires after 365 days. Each authenticated read or action by the player
+restarts that interval, including a refused action. At the next authenticated private-game
+access in that world, the server deletes expired games and their journals before serving
+the request. Even the player and the world owner then receive 404 `unknown-game` for those ids.
 
 ## Play
 
@@ -76,8 +82,8 @@ active turns. Local storage allows 1,024 games per world. Starting another game 
 capacity returns 409 `world-full`. A competing update may return 409 `game-changed`.
 Read the game again before deciding what to do next.
 
-The server keeps the complete journal from turn 0 until the operator retires the
-world's private games. A single turn can award many points, so the server imposes
+The server keeps the complete journal from turn 0 until the game expires or the operator retires
+the world's private games. A single turn can award many points, so the server imposes
 no event count limit that could prevent undo, start over or restart. Disk usage
 and replay time grow with the number of actions, awards and controls.
 

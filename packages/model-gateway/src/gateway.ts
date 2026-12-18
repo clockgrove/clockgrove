@@ -87,6 +87,14 @@ interface RouteResult {
   readonly retryable: boolean;
 }
 
+function recordedAttribution({
+  traceId: _trace,
+  commandId: _command,
+  ...identity
+}: ModelAttribution): ModelAttribution {
+  return identity;
+}
+
 export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
   const now = options.now ?? Date.now;
   const aliases = new Map(options.aliases.map((alias) => [alias.alias, alias]));
@@ -148,7 +156,7 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
       callId: request.callId,
       alias: alias.alias,
       policyVersion: alias.policyVersion,
-      attribution: request.attribution,
+      attribution: recordedAttribution(request.attribution),
       model: route.model,
       responseModel: null,
       outcome,
@@ -224,6 +232,16 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
       const reply = await withTimeout(
         adapter.decide({
           route,
+          ...(request.attribution.traceId === undefined
+            ? {}
+            : {
+                attribution: {
+                  traceId: request.attribution.traceId,
+                  ...(request.attribution.commandId === undefined
+                    ? {}
+                    : { commandId: request.attribution.commandId }),
+                },
+              }),
           state: request.state,
           question: request.question,
           ...(request.questions === undefined ? {} : { questions: request.questions }),
@@ -350,7 +368,7 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
       callId: request.callId,
       alias: alias.alias,
       policyVersion: alias.policyVersion,
-      attribution: request.attribution,
+      attribution: recordedAttribution(request.attribution),
       requestSha256,
     };
     const inputTokens = inputTokenBound(request, jsonSchema);

@@ -49,6 +49,7 @@ import { gatewayShadowDecider } from "./decision-shadow.js";
 import { currentWakeCapabilities } from "./mcp-actor-capabilities.js";
 import { modelSafetyIdentifier } from "./model-safety-identifier.js";
 import { consolidationWorkflowInstanceId } from "./routing.js";
+import { modelTrace } from "./traced-model-gateway.js";
 
 export type ConsolidationWorkflowEnvelope = ConsolidationJobScope & {
   readonly version: 1;
@@ -453,7 +454,7 @@ export function consolidationSummaryRoute(
     const result = await gateway.generateObject({
       alias: "consolidation.summary",
       callId: `${job.consolidationId}:summary`,
-      attribution,
+      attribution: { ...attribution, ...modelTrace() },
       system:
         (selectedKind === "field-guide"
           ? `Propose a field guide when the authorized evidence supports practical advice, otherwise return a cited summary. A field guide is for actor ${job.actorId} only. Include guide title, audience {kind: actor, actorId}, changes {what, why}, and confidence in basis points and contextual limits on every advice sentence. `

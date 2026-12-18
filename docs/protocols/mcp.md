@@ -48,16 +48,16 @@ privacy. Tenant/world/timeline identifiers are untrusted scope, never authority.
 
 ### Command attribution and receipts
 
-`command_submit` takes the same strict version-1 envelope as `/v1/runtime/commands` and returns
-the ordinary receipt (committed, kernel-refused or denied). Boundary failures use fixed error
-categories. Command identity includes the MCP client identity, so another client's token cannot
-adopt an earlier receipt.
+`command_submit` accepts the strict `/v1/runtime/commands` v1 envelope and returns the ordinary
+receipt (committed, kernel-refused or denied). Boundary errors have fixed categories. Command
+identity binds receipts to the submitting MCP client. Hosted `command_receipt` returns the
+original `receipt.traceId` through the causal inspector.
 
-Client identity is `<issuer>#<client>`: the verifying issuer, joined with the token's `azp` (else
-`client_id`) when that is 1 to 128 printable characters. The command owner seals
-`channel: mcp:<clientIdentity>` and the member's world persona as initiator and effective actor.
-Headers and MCP initialization metadata cannot set these. A command needs a world persona. Why shows
-the recorded channel next to the command receipt.
+Client identity combines the verifying issuer and token's `azp` (fallback `client_id`, 1–128
+printable characters) as `<issuer>#<client>`. Commands require a world persona. The command owner
+seals `channel: mcp:<clientIdentity>` and the member's persona as initiator and effective actor.
+Neither headers nor MCP initialization metadata can override them. Why shows the recorded channel
+beside the receipt.
 
 ### Input and principal limits
 

@@ -1,7 +1,9 @@
 import { execFile } from "node:child_process";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
+import { build } from "esbuild";
 
 const run = promisify(execFile);
 export const root = path.resolve(import.meta.dirname, "../../..");
@@ -10,8 +12,25 @@ function files(directory) {
 }
 
 async function buildFixture({ pack, artifact }, ...args) {
-  const builder = path.join(import.meta.dirname, "build-fixture.mjs");
-  await run(process.execPath, [builder, pack, artifact, ...args], { cwd: root, timeout: 30_000 });
+  const scratch = await mkdtemp(path.join(tmpdir(), "game-target-fixture-"));
+  try {
+    const builder = path.join(scratch, "builder.mjs");
+    // Transform the simulator graph in one pass instead of loading each TypeScript module in Node.
+    await build({
+      entryPoints: [path.join(import.meta.dirname, "build-fixture.mjs")],
+      outfile: builder,
+      bundle: true,
+      platform: "node",
+      format: "esm",
+      target: "node24",
+      banner: {
+        js: 'import { createRequire as makeFixtureRequire } from "node:module"; const require = makeFixtureRequire(import.meta.url);',
+      },
+    });
+    await run(process.execPath, [builder, pack, artifact, ...args], { cwd: root, timeout: 30_000 });
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
 }
 
 export async function fixture(directory, sideOn = false) {

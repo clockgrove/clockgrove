@@ -46,9 +46,9 @@ import {
   z,
 } from "@clockgrove/model-gateway";
 import { MCP_READ_TURN_DEFAULTS } from "@clockgrove/persistence";
-
 import { now } from "./clock.js";
 import { modelSafetyIdentifier } from "./model-safety-identifier.js";
+import { modelTrace } from "./traced-model-gateway.js";
 import type { BuiltCommandFields, WorldCommandInput } from "./world-commands.js";
 
 /** The actor's default alias (`packages/model-gateway/src/aliases.ts`). */
@@ -631,6 +631,7 @@ async function sendActorStep(
   let fallbackRefused = false;
   const outcome = await deps.gateway.generateObject({
     ...request,
+    attribution: { ...request.attribution, ...modelTrace() },
     schema: OUTPUT,
     ...(reserveFallback === undefined
       ? {}

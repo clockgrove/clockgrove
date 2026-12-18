@@ -949,6 +949,8 @@ CREATE TABLE clockgrove.conversation_participants (
 ALTER TABLE ONLY clockgrove.conversation_participants FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE clockgrove.conversation_turn_fibers (
+    trace_id text DEFAULT coalesce(nullif(current_setting('app.trace_id', true), ''), replace(gen_random_uuid()::text, '-', '')) NOT NULL,
+    CONSTRAINT conversation_turn_fibers_trace_id_check CHECK (trace_id ~ '^[0-9a-f]{32}$' AND trace_id <> repeat('0', 32)),
     tenant_id text NOT NULL,
     session_id text NOT NULL,
     message_id text NOT NULL,

@@ -104,7 +104,7 @@ it("logs a failed Queue delivery once through the composed logger, by transport 
     expect(retries).toEqual([{ delaySeconds: 2 }]);
     expect(sink.records.map(({ timestamp, ...record }) => record)).toEqual([
       {
-        schemaVersion: 9,
+        schemaVersion: 10,
         level: "warn",
         event: "world_reactions_delivery_failed",
         channel: "world-reactions",
@@ -338,7 +338,7 @@ it("logs why identity configuration is unavailable, once for each cause and with
       records.map(({ timestamp, error: { stack, ...error }, ...record }) => ({ ...record, error })),
     ).toEqual(
       ["invalid Hyperdrive binding", "invalid reader connection"].map((message) => ({
-        schemaVersion: 9,
+        schemaVersion: 10,
         level: "error",
         event: "identity_configuration_unavailable",
         codeVersion: "wave0",

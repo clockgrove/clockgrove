@@ -324,6 +324,7 @@ export interface CommandReceipt {
   readonly attribution?: AttributionIntent;
   readonly actionId?: ActionId;
   readonly correlationId: CorrelationId;
+  readonly traceId: string;
   readonly causationId?: CausationId;
   readonly expected: CommandEnvelope<string, unknown>["expected"];
   readonly authorityDecisionId?: AuthorityDecisionId;
@@ -384,6 +385,7 @@ export function decodeCommandReceipt(
       "status",
       "target",
       "correlationId",
+      "traceId",
       "expected",
       "committedEventIds",
       "createdAt",
@@ -451,6 +453,8 @@ export function decodeCommandReceipt(
     "must be empty unless committed",
   );
   const hasResult = "result" in input;
+  const traceId = string(input.traceId, `${path}.traceId`);
+  demand(/^(?!0{32})[0-9a-f]{32}$/u.test(traceId), `${path}.traceId`, "expected a W3C trace id");
   const hasResultStatus = status === "committed" || status === "rejected";
   demand(
     hasResult === hasResultStatus,
@@ -482,6 +486,7 @@ export function decodeCommandReceipt(
       attribution,
       actionId,
       correlationId: id(input, "correlationId", "CorrelationId", path),
+      traceId,
       causationId: optionalId(input, "causationId", "CausationId", path),
       expected: decodeExpected(input.expected, `${path}.expected`),
       authorityDecisionId,

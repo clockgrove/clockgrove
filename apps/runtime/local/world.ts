@@ -74,6 +74,8 @@ export interface LocalWorldOptions {
   readonly pack: string;
   /** Persistent root for private games, independent of the disposable shared database. */
   readonly privateGameDirectory?: string;
+  /** Wall time in milliseconds for private game retention, independent of simulated turns. */
+  readonly privateGameNow?: () => number;
   /** Reseeds every random stream the pack declares; the pack's own seeds when absent. */
   readonly seed?: string | undefined;
   /** The pack's local scenario (`local-scenarios/<name>.json`) run before the world is ready. */
@@ -306,6 +308,7 @@ export async function runLocalWorld(
           policy: { ...parseVisitorPolicy(policy), spaceDefinitions: validated.value.spaces },
         },
         directory: path.join(root, scopeKey),
+        now: options.privateGameNow ?? Date.now,
         issuers,
         keys,
       });

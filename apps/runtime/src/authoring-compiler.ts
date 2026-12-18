@@ -14,6 +14,7 @@ import { type PostgreSqlClient, PostgreSqlWorldOwnerReader } from "@clockgrove/p
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { installedChangesetCatalog } from "./authoring-catalog.js";
 import { AUTHORING_OUTPUT_CONTRACT } from "./authoring-output-contract.js";
+import { modelTrace } from "./traced-model-gateway.js";
 
 export const AUTHORING_COMPILER_VERSION = "world-changeset@1";
 
@@ -101,6 +102,7 @@ export async function compileAuthoringRequest(options: {
       alias: options.alias,
       callId: `${options.runId}:compiler:${attempt}`,
       attribution: {
+        ...modelTrace(),
         tenantId: scope.tenantId,
         worldId: scope.worldId,
         runId: options.runId,

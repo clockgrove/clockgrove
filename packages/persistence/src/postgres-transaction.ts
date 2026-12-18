@@ -25,6 +25,8 @@ import {
   decodeOpaqueId,
 } from "@clockgrove/contracts";
 
+import { currentTrace } from "./trace-context.js";
+
 /** Adapter-local structural boundary; provider client types do not leak inward. */
 export interface PostgreSqlClient {
   query(text: string, values?: readonly unknown[]): Promise<{ readonly rows: readonly unknown[] }>;
@@ -172,18 +174,18 @@ export async function installAuthorization(
     authorization.callerKind ?? "",
     authorization.authentication?.method ?? "",
   ];
+  const traceId = currentTrace()?.traceId;
+  const correlation = authorization.correlationId;
+  if (correlation !== undefined) authority.push(correlation);
+  if (traceId !== undefined) authority.push(traceId);
   await client.query(
     `SELECT set_config('app.tenant_id', $1, true), set_config('app.principal_id', $2, true),
             set_config('app.privacy_ceiling', $3, true), set_config('app.world_step', '', true),
             set_config('app.world_step_timeline', '', true),
             set_config('app.caller_kind', $4, true), set_config('app.authentication_method', $5, true)${
-              authorization.correlationId === undefined
-                ? ""
-                : ", set_config('application_name', $6, true)"
-            }`,
-    authorization.correlationId === undefined
-      ? authority
-      : [...authority, authorization.correlationId],
+              correlation === undefined ? "" : ", set_config('application_name', $6, true)"
+            }${traceId === undefined ? "" : `, set_config('app.trace_id', $${authority.length}, true)`}`,
+    authority,
   );
 }
 
@@ -211,7 +213,7 @@ class PostgreSqlAuthorizedTransaction implements AuthorizedPersistenceTransactio
   async getCommandReceipt(commandId: CommandId): Promise<CommandReceipt | undefined> {
     const result = await this.client.query(
       `SELECT provenance, tenant_id, command_id, request_hash, status, target_address,
-              attribution, action_id, correlation_id, causation_id, expected,
+              attribution, action_id, correlation_id, trace_id, causation_id, expected,
               authority_decision_id, canonical_event_ids, result,
               to_char(created_at AT TIME ZONE 'UTC', ${ISO_UTC}) AS created_at,
               to_char(committed_at AT TIME ZONE 'UTC', ${ISO_UTC}) AS committed_at,
@@ -426,6 +428,7 @@ export function decodeReceiptRow(value: unknown): CommandReceipt {
       ...present("attribution", row.attribution),
       ...present("actionId", row.action_id),
       correlationId: row.correlation_id,
+      traceId: row.trace_id,
       ...present("causationId", row.causation_id),
       expected: row.expected,
       ...present("authorityDecisionId", row.authority_decision_id),

@@ -71,8 +71,10 @@ import {
   type CognitiveEmbeddingRoute,
   controlPreviewRun,
   conversationMessageLimit,
+  currentTrace,
   currentVisitorTransition,
   type EffectIntentMetadata,
+  freshTraceId,
   ingestionArtifactStore,
   PostgreSqlActivations,
   PostgreSqlActorMutes,
@@ -110,6 +112,7 @@ import {
   WebCryptoKeyring,
   WORLD_COMMAND_TIMEOUTS,
   withClientTransaction,
+  withTrace,
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import type { ActivationOwners } from "./activation-routes.js";
@@ -220,6 +223,7 @@ import {
   refusingRuntimeQueueConsumers,
   TypedQueueConsumer,
 } from "./queues.js";
+import { withRequestTrace } from "./request-trace.js";
 import {
   composeResearch,
   type ResearchConfiguration,
@@ -401,9 +405,13 @@ async function dispatchAuthoringWorkflow(
   return status;
 }
 
+export interface IngestionWorkflowParams extends IngestionWorkflowEnvelope {
+  readonly traceId: string;
+}
+
 export interface IngestionWorkflowBinding {
   createBatch(
-    inputs: readonly { readonly id: string; readonly params: IngestionWorkflowEnvelope }[],
+    inputs: readonly { readonly id: string; readonly params: IngestionWorkflowParams }[],
   ): Promise<readonly unknown[]>;
   get(id: string): Promise<LifecycleWorkflowInstance>;
 }
@@ -421,7 +429,8 @@ export async function startIngestionWorkflow(
   envelope: IngestionWorkflowEnvelope,
 ): Promise<string> {
   const id = await ingestionWorkflowInstanceId(envelope.tenantId, envelope.requestId);
-  await binding.createBatch([{ id, params: envelope }]);
+  const traceId = currentTrace()?.traceId ?? freshTraceId();
+  await binding.createBatch([{ id, params: { ...envelope, traceId } }]);
   const instance = await binding.get(id);
   const execution = await instance.status();
   if (["errored", "terminated", "complete"].includes(execution.status)) await instance.restart();
@@ -925,7 +934,14 @@ export function composeActivationOwners(
         policy,
       ),
     wake: async (scope, context, participant, actorId, wake) =>
-      (await owner(scope, actorId)).wakeActivation(scope, context, participant, actorId, wake),
+      (await owner(scope, actorId)).wakeActivation(
+        scope,
+        context,
+        participant,
+        actorId,
+        wake,
+        currentTrace()?.traceId,
+      ),
     inspect: async (scope, context, participant, actorId) =>
       (await owner(scope, actorId)).inspectActivations(scope, context, participant, actorId),
   };
@@ -949,6 +965,7 @@ export function composeTurnOwners(
         participant,
         actorId,
         request,
+        currentTrace()?.traceId,
       ),
     status: async (actorId, participant, context, request) =>
       (await owner(request.scope, actorId)).turnStatus(
@@ -957,6 +974,7 @@ export function composeTurnOwners(
         participant,
         actorId,
         request,
+        currentTrace()?.traceId,
       ),
     cancel: async (actorId, participant, context, request) =>
       (await owner(request.scope, actorId)).cancelTurn(
@@ -965,6 +983,7 @@ export function composeTurnOwners(
         participant,
         actorId,
         request,
+        currentTrace()?.traceId,
       ),
   };
 }
@@ -1191,7 +1210,12 @@ async function submitOwnedWorldCommand(
   const route = await runtimeRouteName("world", input.scope);
   return unwrapWorldCommandRpc(
     await callWorldOwner(() =>
-      durableObject(env, env.WORLD_DO, route).submitWorldCommand(input, context),
+      durableObject(env, env.WORLD_DO, route).submitWorldCommand(
+        input,
+        context,
+        undefined,
+        currentTrace()?.traceId,
+      ),
     ),
   );
 }
@@ -2021,7 +2045,10 @@ function composeGuardedResearch(
         target.scope,
         decodeOpaqueId(target.actorId, "SubjectId"),
       );
-      await durableObject(env, env.ACTOR_AGENT_DO, route).toolCompleted(target);
+      await durableObject(env, env.ACTOR_AGENT_DO, route).toolCompleted(
+        target,
+        currentTrace()?.traceId,
+      );
     },
     adapter: { execute, executeWrite: execute },
     internalRead: composeResearchInternalRead(env, supplied.authentication),
@@ -2478,7 +2505,9 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           throw new Error("local clock advance unavailable");
         // Called on the stub itself: an RPC method taken off its stub is not callable.
         return unwrapWorldCommandRpc(
-          await callWorldOwner(() => stub.advanceLocalClock!(canonicalScope, context, target)),
+          await callWorldOwner(() =>
+            stub.advanceLocalClock!(canonicalScope, context, target, currentTrace()?.traceId),
+          ),
         );
       },
     });
@@ -2628,7 +2657,10 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           target.scope,
           decodeOpaqueId(target.actorId, "SubjectId"),
         );
-        await durableObject(env, env.ACTOR_AGENT_DO, route).toolCompleted(target);
+        await durableObject(env, env.ACTOR_AGENT_DO, route).toolCompleted(
+          target,
+          currentTrace()?.traceId,
+        );
       },
     });
   }
@@ -3109,7 +3141,9 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           // Owner refusals cross RPC as typed replies; class identity does not survive it.
           submitNoOp: async (context, input, disposition) =>
             unwrapWorldCommandRpc(
-              await callWorldOwner(() => stub.submitNoOp(scope, context, input, disposition)),
+              await callWorldOwner(() =>
+                stub.submitNoOp(scope, context, input, disposition, currentTrace()?.traceId),
+              ),
             ),
         } as PortableSpaceDO;
       },
@@ -3148,7 +3182,9 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
 
 export default {
   fetch(request: Request, env: RuntimeEnvironment): Promise<Response> {
-    return withCors(request, clientOrigins(env.CLIENT_ORIGINS), () => runtimeFetch(request, env));
+    return withRequestTrace(request, () =>
+      withCors(request, clientOrigins(env.CLIENT_ORIGINS), () => runtimeFetch(request, env)),
+    );
   },
   async queue(batch: MessageBatch, env: RuntimeEnvironment): Promise<void> {
     const names = [
@@ -3190,7 +3226,9 @@ export default {
           else message.ack();
           continue;
         }
-        await consumer.consume(message.body, (value) => value);
+        await withTrace({ traceId: freshTraceId() }, () =>
+          consumer.consume(message.body, (value) => value),
+        );
         // Acknowledgement always follows the durable consumption transaction and client cleanup.
         message.ack();
       } catch (error) {
@@ -3234,50 +3272,54 @@ export default {
       }
     }
   },
-  async scheduled(controller: { readonly cron: string }, env: RuntimeEnvironment) {
-    // Snapshot maintenance has its own trigger, so its own invocation and limits.
-    if (controller.cron === runtimeBindingManifest.crons.snapshots)
-      return { snapshots: await sweepPartitionSnapshots(env) };
-    // Independent recoveries: one failing does not stop the others.
-    const [
-      reactions,
-      provisioning,
-      catchUp,
-      research,
-      usageWebhooks,
-      ingestion,
-      embeddings,
-      moderationRetention,
-    ] = await Promise.allSettled([
-      processWorldReactionDispatches(env),
-      reconcileOpenWorldProvisioning(env),
-      reconcileOpenWorldCatchUp(env),
-      composeRuntime(env).research?.sweep(),
-      deliverUsageWebhooks(env),
-      reconcileOpenIngestion(env),
-      reconcileCognitiveEmbeddings(env),
-      retireModerationRecords(env),
-    ]);
-    if (reactions.status === "rejected") throw reactions.reason;
-    if (provisioning.status === "rejected") throw provisioning.reason;
-    if (catchUp.status === "rejected") throw catchUp.reason;
-    if (research.status === "rejected") throw research.reason;
-    if (usageWebhooks.status === "rejected") throw usageWebhooks.reason;
-    if (ingestion.status === "rejected") throw ingestion.reason;
-    if (embeddings.status === "rejected") throw embeddings.reason;
-    if (moderationRetention.status === "rejected") throw moderationRetention.reason;
-    return {
-      reactions: reactions.value,
-      provisioning: provisioning.value,
-      catchUp: catchUp.value,
-      research: research.value,
-      usageWebhooks: usageWebhooks.value,
-      ingestion: ingestion.value,
-      embeddings: embeddings.value,
-      moderationRetention: moderationRetention.value,
-    };
+  scheduled(controller: { readonly cron: string }, env: RuntimeEnvironment) {
+    return withTrace({ traceId: freshTraceId() }, () => scheduledWork(controller, env));
   },
 };
+
+async function scheduledWork(controller: { readonly cron: string }, env: RuntimeEnvironment) {
+  // Snapshot maintenance has its own trigger, so its own invocation and limits.
+  if (controller.cron === runtimeBindingManifest.crons.snapshots)
+    return { snapshots: await sweepPartitionSnapshots(env) };
+  // Independent recoveries: one failing does not stop the others.
+  const [
+    reactions,
+    provisioning,
+    catchUp,
+    research,
+    usageWebhooks,
+    ingestion,
+    embeddings,
+    moderationRetention,
+  ] = await Promise.allSettled([
+    processWorldReactionDispatches(env),
+    reconcileOpenWorldProvisioning(env),
+    reconcileOpenWorldCatchUp(env),
+    composeRuntime(env).research?.sweep(),
+    deliverUsageWebhooks(env),
+    reconcileOpenIngestion(env),
+    reconcileCognitiveEmbeddings(env),
+    retireModerationRecords(env),
+  ]);
+  if (reactions.status === "rejected") throw reactions.reason;
+  if (provisioning.status === "rejected") throw provisioning.reason;
+  if (catchUp.status === "rejected") throw catchUp.reason;
+  if (research.status === "rejected") throw research.reason;
+  if (usageWebhooks.status === "rejected") throw usageWebhooks.reason;
+  if (ingestion.status === "rejected") throw ingestion.reason;
+  if (embeddings.status === "rejected") throw embeddings.reason;
+  if (moderationRetention.status === "rejected") throw moderationRetention.reason;
+  return {
+    reactions: reactions.value,
+    provisioning: provisioning.value,
+    catchUp: catchUp.value,
+    research: research.value,
+    usageWebhooks: usageWebhooks.value,
+    ingestion: ingestion.value,
+    embeddings: embeddings.value,
+    moderationRetention: moderationRetention.value,
+  };
+}
 
 /**
  * Consumer retry delay: 1 s doubling per attempt, capped at 60 s. Decision: 60 s because the
