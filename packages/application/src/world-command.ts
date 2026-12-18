@@ -38,11 +38,14 @@ import type {
 import {
   burningSpaces,
   canonicalBytes,
+  cognitionTime,
   createDeterministicIdSource,
   decideVisitorSense,
+  decideVisitorUse,
   emptyVisitorSenses,
   executeWorldKernel,
   learningOn,
+  perceiveVisitorUse,
   perceptionIdOf,
   RULE_FIRING_ID_PREFIX,
   replayVisitorSense,
@@ -78,6 +81,7 @@ import {
   VISITOR_SENSE,
   VISITOR_SPEECH,
   VISITOR_TRANSITION,
+  VISITOR_USE,
 } from "./event-registry.js";
 import type {
   JournalAuthorityDecision,
@@ -122,6 +126,7 @@ import {
   witnessedVisit,
 } from "./visitor-command.js";
 import { movePossessions, type VisitorHoldings } from "./visitor-mobility.js";
+import type { VisitorUsePayload } from "./visitor-use.js";
 import type { EncodedWorldContinuation, WorldContinuationRecord } from "./world-continuation.js";
 import { continuationCommandId, encodeWorldContinuation } from "./world-continuation.js";
 import {
@@ -659,7 +664,9 @@ async function runWorldCommand(
       : undefined;
   const sensoryPolicy = visit ? ports.visitors?.policy : placementPolicy;
   const perception =
-    visit === undefined && behavior !== undefined && ports.perception !== undefined
+    (visit === undefined || command.type === VISITOR_USE) &&
+    behavior !== undefined &&
+    ports.perception !== undefined
       ? await ports.perception.policyFor(worldScope)
       : undefined;
   const beliefs =
@@ -872,11 +879,14 @@ function runClock(
   );
 }
 
+function controlEventId(request: JournalExecuteRequest, index = 0) {
+  return decodeOpaqueId(`${request.command.commandId}:event:${index}`, "EventId");
+}
+
 function recordControl(
   events: JournalEventDraft[],
   request: JournalExecuteRequest,
   simulationTime: SimTimeMs,
-
   type: string,
   payload: object,
   policyVersions: Readonly<Record<string, string>> = {},
@@ -885,7 +895,7 @@ function recordControl(
   if (!route) throw new TypeError("control command route required");
   events.push({
     schemaVersion: 2,
-    eventId: decodeOpaqueId(`${request.command.commandId}:event:${events.length}`, "EventId"),
+    eventId: controlEventId(request, events.length),
     type,
     ...route,
     simulationTime,
@@ -903,6 +913,7 @@ function recordControl(
     payload,
   });
 }
+
 function appendControl(
   request: JournalExecuteRequest,
   locked: LockedPartitionState,
@@ -911,6 +922,7 @@ function appendControl(
     | typeof RULE_CONTROL_CHANGED
     | typeof VISITOR_SENSE
     | typeof VISITOR_TRANSITION
+    | typeof VISITOR_USE
     | typeof VISITOR_SPEECH,
   payload: object | null,
   clockPolicy?: TimelineClockPolicy,
@@ -975,9 +987,10 @@ function appendControl(
       ...(clockPolicy === undefined ? {} : { clockPolicy: encodeCanonicalNode(clockPolicy) }),
     },
     ...(movement ? { mobility: movement.evidence } : {}),
-    projectionDelta: movement
-      ? { fromRevision: locked.revision.toString(), toRevision: state.revision.toString() }
-      : null,
+    projectionDelta:
+      movement || type === VISITOR_USE
+        ? { fromRevision: locked.revision.toString(), toRevision: state.revision.toString() }
+        : null,
   };
 }
 
@@ -1232,7 +1245,9 @@ function runKernel(
     if (!result.ok)
       return {
         outcome: "rejected",
-        ...(result.code === "entry-denied" || command.type === VISITOR_MOBILITY
+        ...(result.code === "entry-denied" ||
+        command.type === VISITOR_MOBILITY ||
+        command.type === VISITOR_USE
           ? { visitorDenial: result.code }
           : {}),
         events: [],
@@ -1321,9 +1336,9 @@ function runKernel(
       holdings &&
       visitorInventory(holdings.possessions, authorityDecision.inputs.personaId!).length > 0;
     const action = result.action ?? (carry ? result.spaceId : undefined);
-    if (action && (!holdings || !locked.visitorAnchor))
+    if ((action || result.objectUse) && (!holdings || !locked.visitorAnchor))
       throw new TypeError("visitor inventory unavailable");
-    if (action && command.expected.partitionRevision === undefined)
+    if ((action || result.objectUse) && command.expected.partitionRevision === undefined)
       return {
         outcome: "rejected",
         visitorDenial: "invalid-input",
@@ -1334,6 +1349,69 @@ function runKernel(
           refusal: { code: "invalid-input", path: "command.expected.partitionRevision" },
         },
       };
+    if (result.objectUse) {
+      const settled = decideVisitorUse(
+        visit.installed.policy,
+        { state, possessions: holdings!.possessions },
+        { spaceId: result.spaceId, personaId: authorityDecision.inputs.personaId! },
+        result.objectUse,
+        controlEventId(request),
+      );
+      if (!settled.ok)
+        return {
+          outcome: "rejected",
+          visitorDenial: settled.code,
+          events: [],
+          projectionDelta: null,
+          stableResult: {
+            status: "refused",
+            refusal: { code: settled.code, path: "payload", reason: settled.reason },
+          },
+        };
+      const next = createWorldState({ ...settled.state, revision: state.revision + 1n });
+      // The journal envelope already attributes this action to the authenticated persona.
+      const { personaId: _persona, ...facts } = settled.transition;
+      const payload: VisitorUsePayload = {
+        ...facts,
+        revision: next.revision.toString(),
+        simulationTime: next.simulationTime.toString(),
+      };
+      const append = appendControl(
+        request,
+        { ...locked, document: { ...locked.document, state: next } },
+        VISITOR_USE,
+        payload,
+        undefined,
+        result.spaceId,
+      );
+      if (!perception) return append;
+      try {
+        return {
+          ...append,
+          perceptions: {
+            ...perception,
+            perceptions: perceiveVisitorUse(
+              next,
+              {
+                eventId: append.events[0]!.eventId,
+                commandId: command.commandId,
+                targetId: payload.targetId,
+                spaceId: payload.spaceId,
+              },
+              perception.policy,
+              { seekingFood: perception.relationships?.relationships === true },
+            ),
+            end: {
+              commandId: command.commandId,
+              simulationTime: cognitionTime(next.simulationTime),
+            },
+          },
+        };
+      } catch {
+        // Leave drafts absent for recovery, as for kernel commands.
+        return { ...append, perceptions: perception };
+      }
+    }
     const movement = action
       ? movePossessions(
           visit.installed,
@@ -1592,7 +1670,7 @@ function commandPerceptions(
       ...declared,
       perceptions: folded.perceptions,
       end: {
-        simulationTime: Number(after.simulationTime),
+        simulationTime: cognitionTime(after.simulationTime),
         commandId,
         ownerDeaths: folded.ownerDeaths,
       },

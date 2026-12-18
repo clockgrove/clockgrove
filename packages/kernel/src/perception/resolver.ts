@@ -58,12 +58,14 @@ export const PERCEIVABLE_EVENT_TYPES = Object.freeze([
   "social.taught",
   "social.demonstrated",
   "social.lead-offered",
+  "visitor.use",
 ] as const);
 export const PERCEPTION_EVENT_VERSION = 1;
 
-/** Statements and deaths during a walk use each active movement's event-time position. */
+/** Statements, object uses and deaths during a walk use each active movement's event-time position. */
 export function perceptionStateAtEvent(state: WorldState, type: string): unknown {
   if (
+    type !== "visitor.use" &&
     type !== "lifecycle.died" &&
     type !== "social.told" &&
     type !== "social.taught" &&

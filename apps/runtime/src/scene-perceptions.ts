@@ -8,6 +8,8 @@ import {
   usesVisitorSenses,
   VISITOR_HEARING,
   VISITOR_SENSE,
+  VISITOR_USE,
+  type VisitorUsePayload,
 } from "@clockgrove/application";
 import type {
   SceneConnectionAttachment,
@@ -122,7 +124,7 @@ export function describeRoom(
         for (const channel of zone.channels) visibleState.push(...channel.bands);
         if (zone.marks.length) visibleState.push("Marked.");
       }
-      return { ...entity, visibleState };
+      return { id: entity.id, name: entity.name, description: entity.description, visibleState };
     }),
   };
 }
@@ -158,13 +160,14 @@ function senseSubject(
   subject: WorldState["entities"][number] | undefined,
   eventId: string,
   modality: "sound" | "sight",
+  type: "object.created" | typeof VISITOR_USE = "object.created",
 ) {
   const target = subject ?? visitorAtOrigin(state, anchor);
   const source = subject ? state : { ...state, entities: [...state.entities, target] };
   return resolveAudience(
     {
       version: PERCEPTION_EVENT_VERSION,
-      type: "object.created",
+      type,
       eventId,
       modality,
       sourceRevision: state.revision,
@@ -216,14 +219,13 @@ function visitorAtOrigin(state: WorldState, anchor: PerceptionAnchor) {
 
 function senseCue(
   state: WorldState,
-  source: PerceptionSourceEvent,
+  source: PerceptionSourceEvent | undefined,
   policy: WorldPerceptionPolicy,
   anchor: PerceptionAnchor,
   cue: SceneCueHint,
   modality: "sound" | "sight",
   visitor?: VisitorObserver & { readonly policy: VisitorMap },
 ): ReturnType<typeof resolveAnchoredPerception> {
-  const { kernelEvent, eventId } = source;
   // A crossing leaves the mover at the segment origin until settlement.
   if (cue.pose && cue.objectId) {
     const { frameId, frameVersion, coordinates } = cue.pose;
@@ -248,13 +250,13 @@ function senseCue(
     };
   }
   // A directed or excluded event must never acquire a second, public route via its cue.
-  if (perceivable.has(kernelEvent.type))
+  if (source && perceivable.has(source.kernelEvent.type))
     return resolveAnchoredPerception(
       state,
       source,
       {
         ...policy,
-        modalities: { ...policy.modalities, [kernelEvent.type]: modality },
+        modalities: { ...policy.modalities, [source.kernelEvent.type]: modality },
       },
       anchor,
       visitor,
@@ -265,10 +267,18 @@ function senseCue(
       ? entity.spaceId === anchor.spaceId
       : entity.objectId === cue.objectId,
   );
-  if (!subject) return;
+  if (!subject || cue.sourceEventId === undefined) return;
   // A public cue appears at its subject, or the room's first entity for weather,
   // just as positionedCues places it. The positioning reference isn't a participant.
-  const result = senseSubject(state, policy, anchor, subject, eventId, modality);
+  const result = senseSubject(
+    state,
+    policy,
+    anchor,
+    subject,
+    cue.sourceEventId,
+    modality,
+    source ? "object.created" : VISITOR_USE,
+  );
   if (!result.ok) return;
   const sensed = result.value.perceptions.find((p) => p.observerId === anchor.observerId);
   const reason = result.value.reasons.find(
@@ -281,7 +291,7 @@ function senseCue(
     detailLevel: anchor.ceiling === "reduced" ? "reduced" : sensed.detailLevel,
     modality: sensed.modality,
     spaceId: anchor.spaceId,
-    simulationTime: kernelEvent.simulationTime,
+    simulationTime: source?.kernelEvent.simulationTime ?? state.simulationTime,
   };
 }
 
@@ -551,17 +561,26 @@ export async function readScenePerceptions(
       });
       continue;
     }
-    if (!kernelEvent) {
+    if (!kernelEvent && event.type !== VISITOR_USE) {
       if (own) spaceId = decodeVisitorTransition(event).spaceId;
       continue;
     }
     if (!policy) continue;
-    const source = { eventId: event.eventId, commandId: event.commandId, kernelEvent };
+    const source = kernelEvent
+      ? { eventId: event.eventId, commandId: event.commandId, kernelEvent }
+      : undefined;
     const visitor = visitors ? { personaId, senses, policy: visitors } : undefined;
-    let sensed = resolveAnchoredPerception(at, source, policy, anchor, visitor);
+    let sensed = source && resolveAnchoredPerception(at, source, policy, anchor, visitor);
     const effects: string[] = [];
     for (const cue of request.cues) {
       if (cue.sourceEventId !== event.eventId || Date.parse(cue.expiresAt) <= now()) continue;
+      if (
+        !source &&
+        (cue.kind !== "sound" ||
+          cue.reference !== VISITOR_USE ||
+          cue.objectId !== (event.payload as VisitorUsePayload).targetId)
+      )
+        continue;
       const modality = ["sound", "footstep", "splash"].includes(cue.kind) ? "sound" : "sight";
       if (dark && modality === "sight") continue;
       const heard = senseCue(at, source, policy, anchor, cue, modality, visitor);
@@ -584,16 +603,19 @@ export async function readScenePerceptions(
       reasonCode: inclusion,
     } as const;
     const reduced = dark || sensed.detailLevel === "reduced";
-    let description = describePerception(visitors, {
-      ...sensed,
-      detailLevel: reduced ? "reduced" : "full",
-      type: kernelEvent.type,
-    });
+    let description =
+      !kernelEvent && !reduced
+        ? captions.sound
+        : describePerception(visitors, {
+            ...sensed,
+            detailLevel: reduced ? "reduced" : "full",
+            type: kernelEvent?.type ?? VISITOR_USE,
+          });
     if (reduced) {
       frames.push({ ...common, detailLevel: "reduced", description });
       continue;
     }
-    if (effects.length) {
+    if (kernelEvent && effects.length) {
       const suffix = ` ${effects.join(" ")}`;
       description = caption(description, suffix);
     }

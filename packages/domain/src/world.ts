@@ -223,11 +223,18 @@ export interface RoutineAction {
 export const useConditionSchema = z
   .strictObject({
     mark: z.literal([1, 2, 3]).optional(),
+    damageEventId: z
+      .string()
+      .min(1)
+      .refine((id) => id.trim() === id)
+      .optional(),
     broken: z.literal(true).optional(),
     opened: z.literal(true).optional(),
     consumed: z.literal(true).optional(),
   })
-  .refine((condition) => Object.values(condition).some((value) => value !== undefined))
+  .refine(({ mark, broken, opened, consumed, damageEventId }) =>
+    Boolean(mark || broken || ((opened || consumed) && damageEventId === undefined)),
+  )
   .readonly();
 
 export type UseCondition = z.infer<typeof useConditionSchema>;

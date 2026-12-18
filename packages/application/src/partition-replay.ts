@@ -1,7 +1,7 @@
 import { DomainValidationError, replayWorldEvents, type WorldState } from "@clockgrove/domain";
 
 import { decodeCanonicalNode } from "./canonical-node.js";
-import { VISITOR_MOBILITY, WORLD_KERNEL_EVENT_TYPES } from "./event-registry.js";
+import { VISITOR_MOBILITY, VISITOR_USE, WORLD_KERNEL_EVENT_TYPES } from "./event-registry.js";
 import type {
   JournalRangeReader,
   PartitionScope,
@@ -14,6 +14,7 @@ import type { RuntimeAuthorizationContext } from "./persistence.js";
 import type { CommittedPartitionState, PartitionSnapshotPorts, SnapshotRef } from "./snapshots.js";
 import { isSnapshotCompatible, loadPartitionSnapshot, snapshotCompatibility } from "./snapshots.js";
 import { replayMobility } from "./visitor-mobility.js";
+import { replayRecordedUse } from "./visitor-use.js";
 import type { DecodeResource } from "./world-birth.js";
 import { reconstructBirthState, reconstructSeedProjectionHash } from "./world-birth.js";
 import type { WorldPartitionScope } from "./world-command.js";
@@ -131,8 +132,8 @@ export async function replayPartition(
     const page = await ports.events.readPartition(partition, { from: covered + 1n, to: last });
     let first = 0;
     for (let cursor = 0; cursor <= page.length; cursor++) {
-      const mobility = page[cursor];
-      if (mobility && mobility.type !== VISITOR_MOBILITY) continue;
+      const visitor = page[cursor];
+      if (visitor && visitor.type !== VISITOR_MOBILITY && visitor.type !== VISITOR_USE) continue;
       const kernelEvents = page
         .slice(first, cursor)
         .filter((event) => event.payload !== undefined && KERNEL_EVENT_TYPES.has(event.type))
@@ -149,8 +150,11 @@ export async function replayPartition(
         }
       }
       eventsApplied += kernelEvents.length;
-      if (mobility) {
-        state = replayMobility(state, mobility.payload);
+      if (visitor) {
+        state =
+          visitor.type === VISITOR_USE
+            ? replayRecordedUse(state, visitor.payload)
+            : replayMobility(state, visitor.payload);
         eventsApplied++;
       }
       first = cursor + 1;

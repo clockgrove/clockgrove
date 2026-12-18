@@ -1,6 +1,6 @@
 # Scaffolding
 
-The 0.4.0 scaffolder pins the version of the [toolchain](../../world-toolchain/docs/distribution.md)
+The 0.5.0 scaffolder pins the version of the [toolchain](../../world-toolchain/docs/distribution.md)
 it bundles, 0.4.0. Both staged manifests declare `clockgroveProtocolVersion` 1 for the engine's
 scene protocol.
 
@@ -14,9 +14,18 @@ installation, the new repository pins `core.hooksPath` locally to `.git/hooks`, 
 hooks directories remain untouched. The scaffold verifies the repository root before staging.
 
 The generated repository includes the source brief, generated pack, web builder, headless quest
-check, CI workflow and immutable toolchain tarball. Its manifest records the toolchain version,
-source revision and tarball SHA-256. Scripts resolve the pinned dependency locally rather than
-using Clockgrove from PATH. Assetgrove initialization is invoked from the scaffolder's own exact dependency.
+check and CI workflow. Its manifest records the generator version, toolchain version,
+source revision and tarball SHA-256. The generator runs once. The world's direct dependency
+is `"@clockgrove/world-toolchain": "0.4.0"`. Scripts resolve it locally.
+
+After npm has installed the generator, scaffolding uses the bundled toolchain offline and
+retains `.clockgrove/toolchain.tgz` in the world. The committed lockfile points to the npm
+registry and preserves the archive integrity digest. A clean `npm ci --ignore-scripts` fetches
+the exact release unless npm already has those bytes cached. To prepare the cache offline
+from the world root, run `npm cache add --offline .clockgrove/toolchain.tgz` before
+`npm ci --offline --ignore-scripts`. With Chromium installed, run `npm run check`.
+
+Assetgrove initialization is invoked from the scaffolder's own exact dependency.
 Its official CLI runner executes offline doctor, checks readiness, then runs init in one isolated
 subprocess, loading the command graph once while retaining the sanitized Git environment. A failed
 doctor stops before init. Initialization uses the official tolerant pack context only after this gate, so developer settings naming an optional pack installed in another world cannot block a new free world. Missing optional packs stay visible in doctor output; settings are never rewritten.

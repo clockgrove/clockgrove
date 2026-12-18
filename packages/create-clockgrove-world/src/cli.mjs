@@ -162,13 +162,31 @@ try {
     const digest = createHash("sha256")
       .update(await readFile(toolchain))
       .digest("hex");
-    await writeFile(
-      path.join(destination, "package.json"),
-      `${JSON.stringify({ name: "clockgrove-world", private: true, type: "module", scripts: { check: "node .clockgrove/check.mjs" }, dependencies: { "@clockgrove/assetgrove": `file:.clockgrove/${assetTarball}`, "@clockgrove/world-toolchain": "file:.clockgrove/toolchain.tgz", "playwright-core": "file:.clockgrove/playwright-core.tgz" }, clockgrove: { version: pinned.version, revision: pinned.clockgroveRevision, sha256: digest } }, null, 2)}\n`,
-    );
+    const creator = JSON.parse(await readFile(path.join(packageRoot, "package.json"), "utf8"));
+    const manifest = {
+      name: "clockgrove-world",
+      private: true,
+      type: "module",
+      scripts: { check: "node .clockgrove/check.mjs" },
+      dependencies: {
+        "@clockgrove/assetgrove": `file:.clockgrove/${assetTarball}`,
+        "@clockgrove/world-toolchain": "file:.clockgrove/toolchain.tgz",
+        "playwright-core": "file:.clockgrove/playwright-core.tgz",
+      },
+      clockgrove: {
+        creatorVersion: creator.version,
+        protocolVersion: pinned.clockgroveProtocolVersion,
+        version: pinned.version,
+        revision: pinned.clockgroveRevision,
+        sha256: digest,
+      },
+    };
+    const writeJson = (file, value) =>
+      writeFile(path.join(destination, file), `${JSON.stringify(value, null, 2)}\n`);
+    await writeJson("package.json", manifest);
     await writeFile(
       path.join(destination, "README.md"),
-      `# ${brief.name}\n\n${brief.pitch}\n\nRun npm ci --ignore-scripts, install Chromium with npx --no-install playwright-core install chromium, then npm run check.\n\nThe original brief is world-brief.yaml, editable source is pack/, and the web target builds in web/. Replay screenshots stay outside Git. Reference-only images belong in reference-images/.\n\nClockgrove ${pinned.version} at ${pinned.clockgroveRevision} is pinned by the vendored toolchain tarball (SHA-256 ${digest}). No globally installed Clockgrove is used. Assetgrove initialized the style bible and target profile.\n`,
+      `# ${brief.name}\n\n${brief.pitch}\n\nRun npm ci --ignore-scripts, install Chromium with npx --no-install playwright-core install chromium, then npm run check.\n\nThe original brief is world-brief.yaml, editable source is pack/, and the web target builds in web/. Replay screenshots stay outside Git. Reference-only images belong in reference-images/.\n\nCreated by create-clockgrove-world ${creator.version} with @clockgrove/world-toolchain ${pinned.version} (scene protocol ${pinned.clockgroveProtocolVersion}, revision ${pinned.clockgroveRevision}). The npm lock pins the registry release. For offline installs, run npm cache add .clockgrove/toolchain.tgz before npm ci (archive SHA-256 ${digest}). No globally installed Clockgrove is used. Assetgrove initialized the style bible and target profile.\n`,
     );
     // Archiving and installation own the vendored dependency and node_modules; initialization writes source.
     // Await both terminal results even when a prerequisite or generation step refuses.
@@ -192,7 +210,15 @@ try {
         await rename(path.join(archives, packed.trim()), path.join(archives, assetTarball));
         await runForeground(
           "npm",
-          ["install", "--offline", "--ignore-scripts", "--no-audit", "--no-fund"],
+          [
+            "install",
+            "--offline",
+            "--ignore-scripts",
+            "--no-audit",
+            "--no-fund",
+            "--package-lock",
+            "--lockfile-version=3",
+          ],
           destination,
         );
       })(),
@@ -235,6 +261,14 @@ try {
       })(),
     ]);
     for (const result of prepared) if (result.status === "rejected") throw result.reason;
+    // Bootstrap offline, then pin the same bytes on npm for fresh clones.
+    const lock = JSON.parse(await readFile(path.join(destination, "package-lock.json"), "utf8"));
+    manifest.dependencies["@clockgrove/world-toolchain"] = pinned.version;
+    lock.packages[""].dependencies["@clockgrove/world-toolchain"] = pinned.version;
+    lock.packages["node_modules/@clockgrove/world-toolchain"].resolved =
+      `https://registry.npmjs.org/@clockgrove/world-toolchain/-/world-toolchain-${pinned.version}.tgz`;
+    await writeJson("package.json", manifest);
+    await writeJson("package-lock.json", lock);
     run(process.execPath, [path.join(destination, ".clockgrove/check.mjs")], destination, true);
     await verifyRepository();
     // Commit everything the world's own .gitignore allows. Plain `git add .` would also apply the

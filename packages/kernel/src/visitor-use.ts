@@ -1,4 +1,4 @@
-import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
+import type { EventId, ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import {
   type PhysicsState,
   type UseCondition,
@@ -30,6 +30,7 @@ function settle(
   tool: PhysicsState,
   target: PhysicsState,
   previous?: UseCondition,
+  eventId?: EventId,
 ): UseCondition {
   if (use === "open") return { ...previous, opened: true };
   if (use === "consume") return { ...previous, consumed: true };
@@ -37,11 +38,15 @@ function settle(
   const weight = tool.mass < 250 ? 1 : tool.mass < 750 ? 2 : 3;
   const force =
     weight + hardness(tool.material) - hardness(target.material) - (use === "pry" ? 1 : 0);
-  const grade = Math.max(previous?.mark ?? 0, force);
+  const mark = force >= 3 ? 3 : force >= 2 ? 2 : 1;
+  const broken = target.breakable && force >= 3;
+  if (previous?.mark && previous.mark >= mark && !broken) return previous;
+  const { damageEventId: _previousCause, ...condition } = previous ?? {};
   return {
-    ...previous,
-    mark: grade >= 3 ? 3 : grade >= 2 ? 2 : 1,
-    ...(target.breakable && force >= 3 ? { broken: true } : {}),
+    ...condition,
+    mark,
+    ...(broken ? { broken: true } : {}),
+    ...(eventId && { damageEventId: eventId }),
   };
 }
 
@@ -56,7 +61,10 @@ export function describeUseCondition(condition?: UseCondition): string {
 }
 
 /** Replay the recorded condition without consulting current policy or recomputing force. */
-export function replayVisitorUse(state: WorldState, transition: VisitorUseTransition): WorldState {
+export function replayVisitorUse(
+  state: WorldState,
+  transition: Omit<VisitorUseTransition, "personaId">,
+): WorldState {
   const index = state.entities.findIndex(({ objectId }) => objectId === transition.targetId);
   const target = state.entities[index];
   if (!target || target.spaceId !== transition.spaceId)
@@ -77,6 +85,7 @@ export function decideVisitorUse(
     readonly senses?: VisitorSenses;
   },
   action: { readonly toolId: ObjectId; readonly targetId: ObjectId; readonly use: string },
+  eventId?: EventId,
 ) {
   const { state, possessions } = current;
   const { personaId, spaceId, senses } = visitor;
@@ -135,7 +144,7 @@ export function decideVisitorUse(
     toolId,
     targetId,
     use,
-    condition: settle(use, tool.physics, target.physics, target.useCondition),
+    condition: settle(use, tool.physics, target.physics, target.useCondition, eventId),
   };
   return { ok: true, transition, state: replayVisitorUse(state, transition) } as const;
 }

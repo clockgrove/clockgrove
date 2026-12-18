@@ -289,6 +289,19 @@ export function kernelPayloadOf(event: StoredEvent): object | undefined {
   return typeof payload === "object" && payload !== null ? payload : undefined;
 }
 
+function entityHistoryPayloadOf(event: StoredEvent): object | undefined {
+  if (event.type !== "visitor.use") return kernelPayloadOf(event);
+  const { payload } = event;
+  if (
+    event.privacyClass !== "public_scene" ||
+    typeof payload !== "object" ||
+    payload === null ||
+    !("targetId" in payload)
+  )
+    return undefined;
+  return { objectId: payload.targetId };
+}
+
 /**
  * A plain sentence from the event's public payload fields, naming each entity by `nameOf` (its
  * scene label); the fixed `fallback` when the fields lack what it needs.
@@ -1309,7 +1322,7 @@ export class PostgreSqlEntitySelectionReader {
       before,
     );
     const actions = history.events.flatMap((event) => {
-      const payload = kernelPayloadOf(event);
+      const payload = entityHistoryPayloadOf(event);
       if (payload === undefined) return [];
       if (
         event.type === "resource.weather-integrated" &&

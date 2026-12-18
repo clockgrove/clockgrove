@@ -76,14 +76,27 @@ export async function buildVisitorWorldSource(perceptions = false): Promise<Fixt
     await write(keeperPath, keeper)
   ).sha256;
   }
-  for (const name of ["hammer", "desk", "chair", "chest", "axe-01"]) {
+  const physics = "clockgrove.physics";
+  manifest.components.push({ type: physics, version: 1 });
+  const properties = {
+    hammer: { movable: true, mass: 500, material: "steel", breakable: false },
+    desk: { movable: false, mass: 30000, material: "wood", breakable: false },
+    chair: { movable: true, mass: 4000, material: "wood", breakable: false },
+    chest: undefined,
+    "axe-01": undefined,
+    glass: { movable: true, mass: 200, material: "glass", breakable: true },
+  };
+  for (const [name, body] of Object.entries(properties)) {
     const id = `beacon.${name}`;
     const archetype = { id: `${id}-kind`, version: 1 };
     const state = { kind: "object", capacity: name === "chest" ? 4 : 1 };
     const definition = {
       ...archetype,
       traits: [],
-      components: { [type]: { type, version: 1, state } },
+      components: {
+        [type]: { type, version: 1, state },
+        ...(body && { [physics]: { type: physics, version: 1, state: { ...body, shape: "box" } } }),
+      },
     };
     manifest.archetypes.push({
       id: archetype.id,
@@ -94,7 +107,7 @@ export async function buildVisitorWorldSource(perceptions = false): Promise<Fixt
   }
   manifest.id = "clockgrove.visitor-world";
   manifest.expectedSeedProjectionHash = perceptions
-    ? "37d08d159b94f68064f0769616d5267e42d17ea3ccdd24683e5b64e1fa0b2d6a"
-    : "7777bf6c7150ae7bf5fac756a38f134e62622917ced8646617de5244c8d482b8";
+    ? "2db3cac43d18a29f726825dfcba389c530aaf366a6cd85fd808d4e4b68681012"
+    : "a365efe60078d2922b3d487a55f0f3c0f03e2bd251d80b6c826e8915355cc244";
   return source;
 }

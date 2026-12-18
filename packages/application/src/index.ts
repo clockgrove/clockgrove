@@ -74,6 +74,7 @@ export * from "./timeline-clock.js";
 export * from "./timeline-forks.js";
 export * from "./visitor-command.js";
 export { replayMobility, type VisitorHoldings, visitorPossession } from "./visitor-mobility.js";
+export { replayRecordedUse, type VisitorUsePayload } from "./visitor-use.js";
 export * from "./wake-triage.js";
 export * from "./wake-triage-cases.js";
 export * from "./world-birth.js";

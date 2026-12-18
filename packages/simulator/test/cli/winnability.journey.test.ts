@@ -7,7 +7,10 @@ const pickup = { kind: "pickup", objectId: "beacon.hammer" };
 const north = { kind: "move", exit: "north" };
 const up = { kind: "move", exit: "up" };
 
-async function lighthouse(game: unknown, layout: "cyclic" | "trap" | "forward" = "cyclic") {
+async function lighthouse(
+  game: unknown,
+  layout: "cyclic" | "trap" | "forward" | "forward-with-desk-strikes" = "cyclic",
+) {
   const { path, dispose } = await temporaryDirectory();
   onTestFinished(dispose);
   await writeLighthouseGame(path, game, layout);
@@ -21,20 +24,30 @@ async function lighthouse(game: unknown, layout: "cyclic" | "trap" | "forward" =
 }
 
 it("prints a repeatable shortest walkthrough for all required points", async () => {
-  const check = await lighthouse(
-    {
-      points: [
-        { id: "charts", when: { kind: "moved", spaceId: "beacon.gallery" } },
-        { id: "light", when: { kind: "moved", spaceId: "beacon.tower" } },
-      ],
-      win: { points: ["charts", "light"] },
-    },
-    "forward",
-  );
+  const game = {
+    points: [
+      { id: "charts", when: { kind: "moved", spaceId: "beacon.gallery" } },
+      { id: "light", when: { kind: "moved", spaceId: "beacon.tower" } },
+    ],
+    win: { points: ["charts", "light"] },
+  };
+  const check = await lighthouse(game, "forward");
   const first = await check();
   expect(first.exitCode).toBe(0);
   expect(first.result).toEqual({ walkthrough: [north, up] });
   expect(stableBytes(await check())).toEqual(stableBytes(first));
+
+  const withStrikes = await lighthouse(game, "forward-with-desk-strikes");
+  const trapped = await withStrikes();
+  const strike = { kind: "use", use: "strike", toolId: "beacon.hammer", targetId: "beacon.desk" };
+  expect(trapped.exitCode).toBe(1);
+  expect(trapped.refusal?.code).toBe("TRAPPED");
+  expect(trapped.result).toEqual({
+    spaceId: "beacon.hall",
+    step: strike,
+    route: Array(SCENARIO_LIMITS.steps - 1).fill(strike),
+    goals: [],
+  });
 });
 
 it("reports the first late arrival with too few turns left to win", async () => {
