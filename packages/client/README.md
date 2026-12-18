@@ -77,11 +77,11 @@ The pure reducer is `initialConvergence(scope)` and `reduceProjection(state, act
 
 ## Send a command
 
-`WorldClient(origin, { fetch?, telemetry? })` (`src/world-client.ts`) holds the runtime's HTTP reads and commands. Every request is a `POST` with a fresh bearer token; the provider is called once per request. A command takes a `WorldAccess`: the credential provider, the observed scope and optional hooks:
+`WorldClient(origin, { fetch?, telemetry? })` (`src/world-client.ts`) calls the credential provider once per HTTP `POST` for a fresh bearer token. Commands take `WorldAccess` (provider, observed scope and optional hooks).
 
-- `unauthorized`: called on a 401, except 401 `issuer-unavailable` (an issuer outage).
-- `worldModeRefused`: called when the world's mode (paused, read-only) refused the request.
-- `live`: whether the access is still current.
+- `unauthorized` handles 401 except `issuer-unavailable` (issuer outage).
+- `worldModeRefused` handles paused or read-only refusals.
+- `live` checks whether access remains current.
 
 ```ts
 import { WorldClient } from "@clockgrove/client";
@@ -93,12 +93,32 @@ const receipt = await world.say(access, actorId, "Good morning");
 if ("refused" in receipt) console.log(receipt.refused); // e.g. "world_mode_refused"
 ```
 
-- **Commands** (`influence`, `say`, the conversation calls) answer a typed receipt or `{ refused }`: the server's error code or one of `CLIENT_RESULT_CODES`, `not_signed_in` (nothing sent: no access, or no token), `runtime_unavailable` (no answer) or `invalid_answer` (undecodable answer). Only a transport failure or a 5xx counts as `failed` in the `interaction_outcome` measurement.
-- **Change the viewed space** (`changeViewedSpace`) answers a `FollowDisposition`: `"changed"` when accepted, `"denied"` on a 401, a 403 or no token, or `"failed"` on a transport failure, 401 `issuer-unavailable` or any other answer. It never calls `unauthorized`.
-- **Reads** (`readDirectory`, `readWorldStatus`, `readWorldReadiness`, `readEntity`, `readWhy`, `readFlashback`, `readMarks`, `readViewTrace`) take an `AbortSignal` and throw `ApiRefusal` with the HTTP status and the answer's `reason` (else its `error` code). A transport or decoding failure or a 401 `issuer-unavailable` is 503; no token is 401. An answer about another scope, entity, zone or journal entry than the one asked for is refused as 403.
+- **Commands** (`influence`, `say`, conversation calls) return typed receipts or `{ refused }` carrying server errors or `CLIENT_RESULT_CODES` values. These include `not_signed_in` (no access/token, nothing sent), `runtime_unavailable` (no answer) and `invalid_answer` (undecodable). Only transport failures and 5xx count as `failed` in `interaction_outcome`.
+- **`changeViewedSpace`** returns a `FollowDisposition` of `"changed"` on acceptance, `"denied"` for missing tokens or 401/403, otherwise `"failed"` (including transport failures and 401 `issuer-unavailable`). It never calls `unauthorized`.
+- **Reads** (`readDirectory`, `readWorldStatus`, `readWorldReadiness`, `readEntity`, `readWhy`, `readFlashback`, `readMarks`, `readViewTrace`) take an `AbortSignal` and throw `ApiRefusal` with HTTP status and `reason` (fallback `error`). Transport/decoding failures and 401 `issuer-unavailable` map to 503, missing tokens to 401, mismatched scopes, entities, zones or journal entries to 403.
 - **Talk** (`ConversationTurns`, `src/turns.ts`) streams a turn as NDJSON. Deltas go to `onProvisional` for display only. A stream that ends without a receipt or refusal is resent under the same message id, at most 3 times, after reading the turn's durable status. A tool or approval wait polls that status once a second for up to 180 s. The turn in flight is kept in a `PendingTurnStore` (in memory by default; a browser host can pass `sessionStorage`), so `resumeTurn` settles it after a reload.
 
 `tasks <applicationRunId>` reads existing authoring workflow state/deadline/evidence under `runtime:world-author`, without transitions. Quote opaque IDs containing whitespace/escapes with `JSON.stringify(runId)`; refusals allow subsequent commands. SDK exports: `decodeAuthoringWorkflowRequest`, `decodeAuthoringWorkflowView`, `decodeAuthoringWorkflowSnapshot`, `WorldClient.readAuthoringWorkflow`.
+
+## Submit a settled pose
+
+Participants with `runtime:world-move-object` can submit a movable object’s locally settled pose.
+Use signed decimal integer strings scaled to the current frame (`"200"` means 0.2 m
+at three fractional digits in meters). Supply a fresh command ID, ISO timestamp and current
+partition epochs (decimal strings). Retry unchanged if the outcome is unknown.
+
+```ts
+const move = await world.moveObjectWithinSpace({ credential, scope }, {
+  commandId, issuedAt, routingEpoch, authorityEpoch, objectId,
+  pose: { frameId, frameVersion, coordinates },
+});
+if (move.status === "committed") console.log(move.revision);
+else if (move.status === "denied") console.warn(move.reasonCode);
+else if (move.status === "refused") console.warn(move.refusal);
+else console.warn(move.refused);
+```
+
+Scene poses remain authoritative.
 
 ## Run a local world
 
