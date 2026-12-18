@@ -137,6 +137,20 @@ world.kill("SIGTERM"); // wait for its exit (code 0) before starting the next wo
 - **Scenarios.** `--scenario <name>` starts the world in a state the pack names (`runs`, `grants`, `conversations`, `approvals`, `research` in the fixture world). See [local world scenarios](../../docs/runbooks/runtime.md#local-world-scenarios).
 - **Clock.** The world starts paused. The owner advances one space at a time with `POST {origin}/v1/runtime/clock/advance` and `{ ...scope, spanMs }`, or the repeat-safe `{ ...scope, throughMs }`; the watching `SceneProjectionClient` receives the patches. See [local world clock](../../docs/runbooks/runtime.md#local-world-clock).
 
+## Play a private game
+
+```ts
+import { PrivateGameClient } from "@clockgrove/client";
+
+const games = new PrivateGameClient(origin);
+const { answer, token } = await games.start();
+if (!token) throw new Error("Missing guest token");
+const next = await games.act(answer.gameId, token, { kind: "move", exit: "north" });
+if (next.refusal) console.log(await games.why(answer.gameId, token));
+```
+
+Keep the guest token secret and save it with the game id to resume. With a trusted visitor token, call `start(token)` and keep using your own credential. Call `current`, `score`, `whyScore`, `journal`, `undo`, `startOver` or `restart` with the same id and token. HTTP errors throw `ApiRefusal`. A refused action returns a `PrivateGameAnswer` with a refusal code and reason.
+
 ## Conformance suite
 
 [`conformance/`](conformance/README.md) checks any client, in any language, against fixture-world scenarios through a small adapter: `node packages/client/conformance/cli.mjs -- <adapter command>`. This SDK passes all of it per PR.
