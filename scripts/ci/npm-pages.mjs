@@ -4,6 +4,7 @@ import { realpathSync } from "node:fs";
 import { join } from "node:path";
 import { marked } from "marked";
 import { parseFragment } from "parse5";
+import { parseSrcset } from "srcset";
 
 const repository = "https://github.com/clockgrove/clockgrove";
 
@@ -30,10 +31,12 @@ function checkMetadata(manifest, directory) {
 
 function checkLinks(node, name) {
   for (const { name: attribute, value } of node.attrs ?? []) {
-    if (attribute === "href" || attribute === "src") {
+    if (attribute !== "href" && attribute !== "src" && attribute !== "srcset") continue;
+    const candidates = attribute === "srcset" ? parseSrcset(value) : [{ url: value }];
+    for (const { url } of candidates) {
       assert.ok(
-        /^https?:\/\//iu.test(value) && URL.canParse(value),
-        `${name} README requires an absolute URL for ${attribute}: ${value}`,
+        /^https?:\/\//iu.test(url) && URL.canParse(url),
+        `${name} README requires an absolute URL for ${attribute}: ${url}`,
       );
     }
   }
