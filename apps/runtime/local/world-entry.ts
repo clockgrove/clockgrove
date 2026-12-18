@@ -20,6 +20,7 @@ import { mcpFixtureNetwork, mcpFixtureOAuthClient } from "./mcp-fixture.js";
 export * from "../src/cloudflare-entry.js";
 
 type LocalEnvironment = RuntimeEnvironment & {
+  readonly PRIVATE_LEDGER_ACCESS?: { fetch(request: Request): Promise<Response> };
   readonly PRIVATE_GAMES?: { fetch(request: Request): Promise<Response> };
   /** A direct connection under the `clockgrove_mcp_secrets` role; never the runtime's Hyperdrive. */
   readonly MCP_SECRET_DATABASE_URL: string;
@@ -83,12 +84,34 @@ export class McpOperatorDO extends ProductionMcpOperatorDO {
   }
 }
 
+// Run inspection includes model attempts, prompt artifacts and their costs.
+const ledgerReads = new Set([
+  "/v1/runtime/journal",
+  "/v1/runtime/causal-chain",
+  "/v1/runtime/why",
+  "/v1/runtime/why/counterfactual",
+  "/v1/runtime/runs/inspect",
+  "/v1/runtime/runs/search",
+  "/v1/runtime/context/inspect",
+  "/v1/runtime/decision-cognition",
+  "/v1/runtime/usage/query",
+]);
+
 export default {
   ...worker,
   async fetch(request: Request, env: LocalEnvironment): Promise<Response> {
     const games = env.PRIVATE_GAMES;
     if (games && /^\/v1\/private-games(?:\/|$)/u.test(new URL(request.url).pathname))
       return withCors(request, clientOrigins(env.CLIENT_ORIGINS), () => games.fetch(request));
+    const ledger = env.PRIVATE_LEDGER_ACCESS;
+    if (ledger && request.method === "POST" && ledgerReads.has(new URL(request.url).pathname)) {
+      const authorization = request.headers.get("authorization");
+      if (authorization) {
+        const access = await ledger.fetch(new Request(request.url, { headers: { authorization } }));
+        if (access.status !== 204)
+          return withCors(request, clientOrigins(env.CLIENT_ORIGINS), async () => access);
+      }
+    }
     await compose(env);
     return worker.fetch(request, env);
   },
