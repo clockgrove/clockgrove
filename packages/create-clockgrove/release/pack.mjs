@@ -38,7 +38,7 @@ try {
   await cp(path.join(directory, "templates/world"), path.join(stage, "templates/world"), {
     recursive: true,
   });
-  await mkdir(path.join(stage, "node_modules/@clockgrove/world-toolchain"), { recursive: true });
+  await mkdir(path.join(stage, "node_modules/clockgrove"), { recursive: true });
   const toolchain = archive
     ? path.resolve(archive)
     : execFileSync(
@@ -63,7 +63,7 @@ try {
     bundledArchive,
     "--strip-components=1",
     "-C",
-    path.join(stage, "node_modules/@clockgrove/world-toolchain"),
+    path.join(stage, "node_modules/clockgrove"),
   ]);
   await copyFile(path.join(directory, "src/cli.mjs"), path.join(stage, "bin/cli.mjs"));
   await chmod(path.join(stage, "bin/cli.mjs"), 0o755);
@@ -78,7 +78,7 @@ try {
   );
   for (const [name, target] of [
     ["assetgrove", "../node_modules/@clockgrove/assetgrove/dist/cli.js"],
-    ["clockgrove", "../node_modules/@clockgrove/world-toolchain/bin/clockgrove.mjs"],
+    ["clockgrove", "../node_modules/clockgrove/bin/clockgrove.mjs"],
   ]) {
     await writeFile(
       path.join(stage, "bin", `${name}.mjs`),
@@ -432,16 +432,13 @@ try {
   delete source.dependencies["@octokit/rest"];
   delete source.dependencies["playwright-core"];
   const bundledToolchain = JSON.parse(
-    await readFile(
-      path.join(stage, "node_modules/@clockgrove/world-toolchain/package.json"),
-      "utf8",
-    ),
+    await readFile(path.join(stage, "node_modules/clockgrove/package.json"), "utf8"),
   );
-  source.dependencies["@clockgrove/world-toolchain"] = bundledToolchain.version;
+  source.dependencies.clockgrove = bundledToolchain.version;
   source.clockgroveProtocolVersion = bundledToolchain.clockgroveProtocolVersion;
   source.bundledDependencies = Object.keys(source.dependencies);
   source.bin = {
-    "create-clockgrove-world": "bin/cli.mjs",
+    "create-clockgrove": "bin/cli.mjs",
     "make-a-world-install": "bin/install-skill.mjs",
     assetgrove: "bin/assetgrove.mjs",
     "assetgrove-prices": "bin/assetgrove-prices.mjs",

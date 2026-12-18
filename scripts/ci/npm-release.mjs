@@ -7,8 +7,8 @@ import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 
 const client = "@clockgrove/client";
-const tools = "@clockgrove/world-toolchain";
-const generator = "create-clockgrove-world";
+const tools = "clockgrove";
+const generator = "create-clockgrove";
 const registry = "https://registry.npmjs.org";
 const stable = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/u;
 
@@ -79,8 +79,11 @@ async function release(mode, output, scratch) {
   let ready = false;
   let toolchain;
   let toolVersion;
-  for (const name of preview ? [tools, generator] : [client, tools, generator]) {
-    const directory = join("packages", name.split("/").at(-1));
+  for (const [name, directory] of [
+    [client, "packages/client"],
+    [tools, "packages/world-toolchain"],
+    [generator, "packages/create-clockgrove"],
+  ]) {
     const source = JSON.parse(await readFile(join(directory, "package.json"), "utf8"));
     assert.equal(source.name, name);
     const version = source.version;
@@ -109,7 +112,7 @@ async function release(mode, output, scratch) {
         });
     }
     await verify(file, name, version, scratch, toolchain);
-    if (name === client)
+    if (name === client && !preview)
       execFileSync(process.execPath, ["packages/client/release/check.mjs", file], {
         stdio: "inherit",
       });

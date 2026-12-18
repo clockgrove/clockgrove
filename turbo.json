@@ -332,7 +332,7 @@
       ],
       "outputs": []
     },
-    "@clockgrove/world-toolchain#check": {
+    "clockgrove#check": {
       "dependsOn": [
         "transit",
         "@clockgrove/simulator#transit",
@@ -357,7 +357,7 @@
       ],
       "outputs": []
     },
-    "@clockgrove/world-toolchain#test": {
+    "clockgrove#test": {
       "dependsOn": ["check"],
       "inputs": [
         "$TURBO_DEFAULT$",
@@ -384,14 +384,14 @@
         "GITHUB_RUN_ATTEMPT"
       ]
     },
-    "create-clockgrove-world#check": {
+    "create-clockgrove#check": {
       "dependsOn": [
         "transit",
         "@clockgrove/simulator#transit",
         "@clockgrove/client#transit",
         "@clockgrove/application#transit",
         "@clockgrove/runtime#transit",
-        "@clockgrove/world-toolchain#transit"
+        "clockgrove#transit"
       ],
       "inputs": [
         "$TURBO_DEFAULT$",
@@ -411,7 +411,7 @@
       ],
       "outputs": []
     },
-    "create-clockgrove-world#test": {
+    "create-clockgrove#test": {
       "dependsOn": ["check"],
       "inputs": [
         "$TURBO_DEFAULT$",

@@ -40,8 +40,10 @@ it("packed toolchain builds the real fixture and standalone web target outside t
       path.join(scratch, "cache"),
       tarball,
     ]);
-    const installed = path.join(scratch, "node_modules/@clockgrove/world-toolchain");
+    const installed = path.join(scratch, "node_modules/clockgrove");
     const manifest = JSON.parse(await readFile(path.join(installed, "package.json"), "utf8"));
+    expect(manifest.name).toBe("clockgrove");
+    expect(Object.keys(manifest.bin).sort()).toEqual(["clockgrove", "clockgrove-web"]);
     expect(manifest.version).toBe("0.4.0");
     expect(manifest.clockgroveProtocolVersion).toBe(1);
     expect(manifest.private).toBeUndefined();

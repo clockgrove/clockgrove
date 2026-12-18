@@ -43,8 +43,8 @@ export function qualificationCandidate(source, expected) {
       "--ignored",
       "--exclude-standard",
       "--",
-      "packages/create-clockgrove-world/plugin",
-      "packages/create-clockgrove-world/templates/world",
+      "packages/create-clockgrove/plugin",
+      "packages/create-clockgrove/templates/world",
     ),
     "",
     "qualification candidate inputs must be committed and clean",
@@ -490,7 +490,7 @@ export async function qualify({ harness, output }) {
       destination,
       "install",
     );
-    const installed = path.join(tools, "node_modules/create-clockgrove-world");
+    const installed = path.join(tools, "node_modules/create-clockgrove");
     const bin = JSON.parse(await readFile(path.join(installed, "package.json"), "utf8")).bin;
     const installation = JSON.parse(
       await command(

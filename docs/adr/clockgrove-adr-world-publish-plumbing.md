@@ -4,7 +4,7 @@
 **Version:** 1.0  
 **Date:** December 13, 2026  
 **Accepted baseline:** implementation Waves 0–9  
-**Scope:** create-clockgrove-world publishing
+**Scope:** create-clockgrove publishing
 
 ---
 

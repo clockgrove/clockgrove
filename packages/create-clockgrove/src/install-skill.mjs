@@ -38,15 +38,9 @@ try {
     const skill =
       values.harness === "claude" ? path.join(destination, "skills/make-a-world") : destination;
     const commands = Object.fromEntries(
-      ["create-clockgrove-world", "assetgrove", "assetgrove-prices", "clockgrove"].map((name) => [
+      ["create-clockgrove", "assetgrove", "assetgrove-prices", "clockgrove"].map((name) => [
         name,
-        [
-          path.join(
-            packageRoot,
-            "bin",
-            name === "create-clockgrove-world" ? "cli.mjs" : `${name}.mjs`,
-          ),
-        ],
+        [path.join(packageRoot, "bin", name === "create-clockgrove" ? "cli.mjs" : `${name}.mjs`)],
       ]),
     );
     await mkdir(path.join(skill, "references"), { recursive: true });

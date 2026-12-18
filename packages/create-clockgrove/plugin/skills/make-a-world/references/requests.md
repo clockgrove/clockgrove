@@ -75,7 +75,7 @@ chat. Process each unlinked approved ask in the foreground:
    local state alone must not be treated as evidence that a remote action failed.
 
 Use the harness's existing API tools to list labelled issues, create issues, add issue reactions,
-update issue bodies, and create/read issue comments. Do not invoke `create-clockgrove-world publish` recursively or grant new
+update issue bodies, and create/read issue comments. Do not invoke `create-clockgrove publish` recursively or grant new
 access for this feature. If the person's current authentication lacks permission, keep their ask
 noted and say publication could not finish; do not claim it was shared.
 

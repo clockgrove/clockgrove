@@ -9,7 +9,7 @@ Cut one with **Actions → Quality → Run workflow** on `main`, which uploads `
 ## npm packages
 
 The **Client release** workflow (`.github/workflows/client-release.yml`) publishes
-`@clockgrove/client`, `@clockgrove/world-toolchain` and `create-clockgrove-world`.
+`@clockgrove/client`, `clockgrove` and `create-clockgrove`.
 Only staged tarballs go to npm. The world packages keep their workspace manifests private.
 
 ### Cut a release
@@ -32,7 +32,7 @@ Only staged tarballs go to npm. The world packages keep their workspace manifest
 
 The toolchain goes out before the generator. When both advance together, the generator
 embeds the same toolchain bytes that CI publishes. A generator-only release downloads the
-exact toolchain version from npm so [generated lockfiles](../../packages/create-clockgrove-world/docs/scaffolding.md)
+exact toolchain version from npm so [generated lockfiles](../../packages/create-clockgrove/docs/scaffolding.md)
 retain the registry archive's integrity digest.
 
 ### One-time setup
@@ -52,8 +52,8 @@ corresponding command for each package that still needs trust configured.
 ```sh
 npm login --auth-type=web
 npm trust github @clockgrove/client --repo clockgrove/clockgrove --file client-release.yml --env npm-release --allow-publish
-npm trust github @clockgrove/world-toolchain --repo clockgrove/clockgrove --file client-release.yml --env npm-release --allow-publish
-npm trust github create-clockgrove-world --repo clockgrove/clockgrove --file client-release.yml --env npm-release --allow-publish
+npm trust github clockgrove --repo clockgrove/clockgrove --file client-release.yml --env npm-release --allow-publish
+npm trust github create-clockgrove --repo clockgrove/clockgrove --file client-release.yml --env npm-release --allow-publish
 npm logout
 ```
 
@@ -73,8 +73,8 @@ covers these commands. The `prepublishOnly` hook refuses publication from source
 
 ## World toolchain
 
-`pnpm --filter @clockgrove/world-toolchain release:pack -- <directory>` stages a self-contained
-`@clockgrove/world-toolchain` tarball and SHA-256 sidecar. Its source workspace stays private,
+`pnpm --filter clockgrove release:pack -- <directory>` stages a self-contained
+`clockgrove` tarball and SHA-256 sidecar. Its source workspace stays private,
 as do engine workspaces. The packed manifest records the source commit. The
 [distribution contract](../../packages/world-toolchain/docs/distribution.md) defines its surface.
 Registry publishing belongs to release operations; this command only creates an artifact.

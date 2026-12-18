@@ -63,9 +63,10 @@ import {
 } from "../../scripts/supply-chain.mjs";
 
 it("npm releases only first or raised stable versions, even across a decimal boundary", () => {
-  expect(registryPackageUrl("@clockgrove/world-toolchain")).toBe(
-    "https://registry.npmjs.org/%40clockgrove%2Fworld-toolchain",
+  expect(registryPackageUrl("@clockgrove/client")).toBe(
+    "https://registry.npmjs.org/%40clockgrove%2Fclient",
   );
+  expect(registryPackageUrl("clockgrove")).toBe("https://registry.npmjs.org/clockgrove");
   const published = { "0.9.1": {}, "0.8.0": {} };
   expect(isNewRelease("0.1.0", {})).toBe(true);
   expect(isNewRelease("0.10.0", published)).toBe(true);

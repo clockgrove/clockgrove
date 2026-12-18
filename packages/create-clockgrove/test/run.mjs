@@ -35,7 +35,7 @@ try {
       "--package",
       tarball,
       "--",
-      "create-clockgrove-world",
+      "create-clockgrove",
       "--help",
     ],
     { cwd: scratch, stdio: "inherit", env },

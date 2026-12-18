@@ -292,7 +292,7 @@ it("qualification binds packed inputs and fixtures to one clean committed candid
     git("config", "user.name", "Fixture");
     git("config", "user.email", "fixture@example.invalid");
     for (const file of [
-      "packages/create-clockgrove-world/plugin/SKILL.md",
+      "packages/create-clockgrove/plugin/SKILL.md",
       "test/fixtures/session.json",
     ]) {
       await mkdir(path.dirname(path.join(root, file)), { recursive: true });
@@ -303,7 +303,7 @@ it("qualification binds packed inputs and fixtures to one clean committed candid
     const candidate = git("rev-parse", "HEAD");
     expect(qualificationCandidate(root)).toBe(candidate);
     for (const file of [
-      "packages/create-clockgrove-world/plugin/SKILL.md",
+      "packages/create-clockgrove/plugin/SKILL.md",
       "test/fixtures/session.json",
     ]) {
       await writeFile(path.join(root, file), "uncommitted fix\n");
@@ -317,15 +317,15 @@ it("qualification binds packed inputs and fixtures to one clean committed candid
       git("restore", "--staged", "--worktree", file);
     }
     await writeFile(
-      path.join(root, "packages/create-clockgrove-world/plugin/untracked.md"),
+      path.join(root, "packages/create-clockgrove/plugin/untracked.md"),
       "uncommitted addition\n",
     );
     expect(() => qualificationCandidate(root, candidate)).toThrow(
       "inputs must be committed and clean",
     );
-    await rm(path.join(root, "packages/create-clockgrove-world/plugin/untracked.md"));
+    await rm(path.join(root, "packages/create-clockgrove/plugin/untracked.md"));
     for (const directory of ["plugin", "templates/world"]) {
-      const ignored = `packages/create-clockgrove-world/${directory}/ignored-reference.md`;
+      const ignored = `packages/create-clockgrove/${directory}/ignored-reference.md`;
       await mkdir(path.dirname(path.join(root, ignored)), { recursive: true });
       await writeFile(path.join(root, ".git/info/exclude"), `${ignored}\n`);
       await writeFile(path.join(root, ignored), "uncommitted ignored input\n");

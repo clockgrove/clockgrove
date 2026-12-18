@@ -73,7 +73,7 @@ try {
   });
   if (values.help) {
     console.log(
-      "create-clockgrove-world --brief <file> [--look <file>] --dir <path> [--author <name>] [--harness <id>] [--github <owner>/<name>]\ncreate-clockgrove-world publish --github <owner>/<name>",
+      "create-clockgrove --brief <file> [--look <file>] --dir <path> [--author <name>] [--harness <id>] [--github <owner>/<name>]\ncreate-clockgrove publish --github <owner>/<name>",
     );
   } else if (publishing) {
     const { publishingToken, publishWorld } = await import("./publish.mjs");
@@ -105,7 +105,7 @@ try {
       );
     }
     const toolchain = path.join(packageRoot, "toolchain.tgz");
-    const toolchainRoot = path.join(packageRoot, "node_modules/@clockgrove/world-toolchain");
+    const toolchainRoot = path.join(packageRoot, "node_modules/clockgrove");
     const cli = path.join(toolchainRoot, "bin/clockgrove.mjs");
     const checked = JSON.parse(
       run(process.execPath, [cli, "brief", "check", "--brief", path.resolve(values.brief)]),
@@ -170,7 +170,7 @@ try {
       scripts: { check: "node .clockgrove/check.mjs" },
       dependencies: {
         "@clockgrove/assetgrove": `file:.clockgrove/${assetTarball}`,
-        "@clockgrove/world-toolchain": "file:.clockgrove/toolchain.tgz",
+        clockgrove: "file:.clockgrove/toolchain.tgz",
         "playwright-core": "file:.clockgrove/playwright-core.tgz",
       },
       clockgrove: {
@@ -186,7 +186,7 @@ try {
     await writeJson("package.json", manifest);
     await writeFile(
       path.join(destination, "README.md"),
-      `# ${brief.name}\n\n${brief.pitch}\n\nRun npm ci --ignore-scripts, install Chromium with npx --no-install playwright-core install chromium, then npm run check.\n\nThe original brief is world-brief.yaml, editable source is pack/, and the web target builds in web/. Replay screenshots stay outside Git. Reference-only images belong in reference-images/.\n\nCreated by create-clockgrove-world ${creator.version} with @clockgrove/world-toolchain ${pinned.version} (scene protocol ${pinned.clockgroveProtocolVersion}, revision ${pinned.clockgroveRevision}). The npm lock pins the registry release. For offline installs, run npm cache add .clockgrove/toolchain.tgz before npm ci (archive SHA-256 ${digest}). No globally installed Clockgrove is used. Assetgrove initialized the style bible and target profile.\n`,
+      `# ${brief.name}\n\n${brief.pitch}\n\nRun npm ci --ignore-scripts, install Chromium with npx --no-install playwright-core install chromium, then npm run check.\n\nThe original brief is world-brief.yaml, editable source is pack/, and the web target builds in web/. Replay screenshots stay outside Git. Reference-only images belong in reference-images/.\n\nCreated by create-clockgrove ${creator.version} with clockgrove ${pinned.version} (scene protocol ${pinned.clockgroveProtocolVersion}, revision ${pinned.clockgroveRevision}). The npm lock pins the registry release. For offline installs, run npm cache add .clockgrove/toolchain.tgz before npm ci (archive SHA-256 ${digest}). No globally installed Clockgrove is used. Assetgrove initialized the style bible and target profile.\n`,
     );
     // Archiving and installation own the vendored dependency and node_modules; initialization writes source.
     // Await both terminal results even when a prerequisite or generation step refuses.
@@ -263,10 +263,10 @@ try {
     for (const result of prepared) if (result.status === "rejected") throw result.reason;
     // Bootstrap offline, then pin the same bytes on npm for fresh clones.
     const lock = JSON.parse(await readFile(path.join(destination, "package-lock.json"), "utf8"));
-    manifest.dependencies["@clockgrove/world-toolchain"] = pinned.version;
-    lock.packages[""].dependencies["@clockgrove/world-toolchain"] = pinned.version;
-    lock.packages["node_modules/@clockgrove/world-toolchain"].resolved =
-      `https://registry.npmjs.org/@clockgrove/world-toolchain/-/world-toolchain-${pinned.version}.tgz`;
+    manifest.dependencies.clockgrove = pinned.version;
+    lock.packages[""].dependencies.clockgrove = pinned.version;
+    lock.packages["node_modules/clockgrove"].resolved =
+      `https://registry.npmjs.org/clockgrove/-/clockgrove-${pinned.version}.tgz`;
     await writeJson("package.json", manifest);
     await writeJson("package-lock.json", lock);
     run(process.execPath, [path.join(destination, ".clockgrove/check.mjs")], destination, true);
