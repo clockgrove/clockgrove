@@ -32,7 +32,7 @@ receive the same responses as unknown games.
 
 ## Play
 
-Append the following paths to `/v1/private-games/{gameId}`. Responses are JSON. Only
+Append the following paths to `/v1/private-games/{gameId}`. Responses are JSON. Of these play requests, only
 `POST /act` takes a body. A game answer contains `gameId`, `guestId`, `turn`, `score`,
 `outcome` (`playing` or `won`), `look` and `inventory`. It may include `sounds`, `changes`,
 `found` and `refusal`.
@@ -94,12 +94,57 @@ or the journal. The complete set of codes is as follows.
 | Mobility and policy | `policy-denied`, `unavailable`, `anchored`, `space-only`, `invalid-crossing`, `wrong-placement`, `not-held`, `inaccessible`, `full` |
 | Tool use | `unknown-use`, `same-object`, `tool-unreachable`, `target-unreachable`, `tool-unsupported`, `target-unsupported`, `missing-physics`, `unusable`, `already-opened` |
 
+## Client calls
+
+On any player request, optionally send `Clockgrove-Call` with base64url-encoded UTF-8 JSON
+such as `{"tool":"walk","app":"text","version":"1","words":"Go north"}`. Preserve the
+player's spelling and whitespace. Never send credentials in a note. Even without a note,
+the server records the operation and returns its per-game `Clockgrove-Call-Sequence`.
+Sequences start at one and include reads and refusals. The trace id matches `traceresponse`.
+
+For words the client could not interpret, send the note with `POST /calls` and `{}`.
+This returns `{sequence}` and records `not-understood` without changing the turn or journal.
+After answering, send `POST /calls/{sequence}/complete` with a body like this one.
+
+```json
+{
+  "answerBytes": 28,
+  "elapsedMs": 21,
+  "modelCalls": [{
+    "feature": "parse", "requestedModel": "a", "servedModel": "b",
+    "inputTokens": 12, "outputTokens": 2, "costUsd": null,
+    "latencyMs": 15, "firstTextMs": 10
+  }]
+}
+```
+
+Measure elapsed time from receiving the call through answering. Omit `modelCalls` if unused.
+Use null for unknown cost or unavailable time to first text. Send no prompts or answers.
+Completion returns `{sequence}` once. A repeat returns 409 and an unknown call returns 404.
+Completion and inspection create no player calls.
+
+The linked world owner with `runtime:world-inspect` can request
+`GET /calls?after=0&limit=50` with the owner's bearer credential. Player access returns 403.
+Each successful read is audited. The response contains `calls` ordered by increasing
+`sequence` strictly after the cursor. Pass the last returned sequence as the next cursor.
+The example shows the defaults. The maximum limit is 100.
+
+Each record carries the note fields, `sequence`, `wordLength` in UTF-16 code units,
+`traceId`, and the completion fields. Without conversation access, present words become
+`redacted` and retain their original length. Missing scalars are null and missing lists
+are empty. The `outcome` is `started`, `ok`, `won`, `not-understood` or a refusal or error
+code. A refusal names its `rule`. An action that wins by matching a direct event has
+`rule` set to `win`. The first new journal entry gives `journalPosition`,
+an action's decimal position gives its string `commandId`, and `points` lists awarded ids.
+Neither inspection nor call completion refreshes the game. Call records and their read
+audit expire with it.
+
 ## Storage and limits
 
 Malformed bodies return 400 and bodies over 8 KiB return 413. The simulator allows 256
 active turns. Local storage allows 1,024 games per world. Starting another game at
-capacity returns 409 `world-full`. A competing update may return 409 `game-changed`.
-Read the game again before deciding what to do next.
+capacity returns 409 `world-full`. The server serializes competing updates and assigns
+each call its sequence number in the same transaction as the game update.
 
 The server keeps the complete journal from turn 0 until the game expires or the operator retires
 the world's private games. A single turn can award many points, so the server imposes
@@ -113,5 +158,5 @@ resolved pack path, content hash, seed option and game rules. Restart with the s
 pack, rules and seed to resume. The shared world's temporary database is independent.
 
 Keep the world's private `games.sqlite` directory secure. It contains the guest signing key
-and the journals used to resume play after the server stops. To retire all games and their
+and private conversation records alongside the journals used to resume play after the server stops. To retire all games and their
 credentials together, stop the server and remove that world's private directory.
