@@ -7,34 +7,53 @@ import { buildViews } from "./build-views.mjs";
 
 const output = process.argv[2];
 const browserStart = launchBrowser(output);
-const [[overheadWeb, sideOnWeb], browser] = await Promise.all([
-  buildViews(output),
+async function startPage() {
+  const context = await (await browserStart).newContext();
+  // A stuck step must fail inside the journey's 30 s and name its locator.
+  context.setDefaultTimeout(15_000);
+  return context.newPage();
+}
+
+async function loadViews() {
+  const [overhead, sideOn] = await buildViews(output);
+  const assets = new Map();
+  await Promise.all(
+    ["/", "/app.js", "/pack/artifact.json", "/pack/presentation.json", "/pack/map.json"].map(
+      async (name) => {
+        const type =
+          name === "/"
+            ? "text/html"
+            : name.endsWith(".js")
+              ? "text/javascript"
+              : "application/json";
+        const file = name === "/" ? "index.html" : name.slice(1);
+        const first = await readFile(path.join(overhead, file));
+        // buildViews copies the same app and HTML to both views. Only the packs differ.
+        const second = name.startsWith("/pack/") ? await readFile(path.join(sideOn, file)) : first;
+        assets.set(`/overhead${name}`, { type, bytes: first });
+        assets.set(`/side-on${name}`, { type, bytes: second });
+      },
+    ),
+  );
+  return assets;
+}
+
+const [assets, browser, win, lose, side] = await Promise.all([
+  loadViews(),
   browserStart,
+  startPage(),
+  startPage(),
+  startPage(),
 ]).catch(async (error) => {
   await browserStart.then((started) => started.close()).catch(() => {});
   throw error;
 });
-const server = createServer(async (request, response) => {
-  try {
-    const { pathname } = new URL(request.url, "http://localhost");
-    const match = /^\/(overhead|side-on)(\/.*)$/u.exec(pathname);
-    if (!match) return void response.writeHead(404).end();
-    const [, view, name] = match;
-    const dist = view === "overhead" ? overheadWeb : sideOnWeb;
-    const file = path.resolve(dist, `.${name === "/" ? "/index.html" : name}`);
-    if (!file.startsWith(`${dist}/`)) return void response.writeHead(403).end();
-    response.setHeader(
-      "content-type",
-      file.endsWith(".js")
-        ? "text/javascript"
-        : file.endsWith(".json")
-          ? "application/json"
-          : "text/html",
-    );
-    response.end(await readFile(file));
-  } catch {
-    response.writeHead(404).end();
-  }
+const server = createServer((request, response) => {
+  const asset = assets.get(request.url);
+  if (!asset) return void response.writeHead(404).end();
+  response.setHeader("content-type", asset.type);
+  response.setHeader("cache-control", "private, immutable, max-age=30");
+  response.end(asset.bytes);
 });
 try {
   await new Promise((resolve, reject) => {
@@ -42,12 +61,9 @@ try {
     server.listen(0, "127.0.0.1", resolve);
   });
   const origin = `http://127.0.0.1:${server.address().port}`;
-  async function playOverhead(outcome) {
-    const context = await browser.newContext();
-    // Every page waits at most 15 s, so a stuck step fails inside the test's 30 s and names its locator.
-    context.setDefaultTimeout(15_000);
+  async function playOverhead(outcome, page) {
+    const context = page.context();
     try {
-      const page = await context.newPage();
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
       await page.goto(`${origin}/overhead/`);
@@ -152,17 +168,19 @@ try {
       await context.close();
     }
   }
-  await Promise.all([playOverhead("win"), playOverhead("lose"), playSideOn(origin)]);
+  await Promise.all([
+    playOverhead("win", win),
+    playOverhead("lose", lose),
+    playSideOn(origin, side),
+  ]);
 } finally {
   server.closeAllConnections();
   await Promise.all([browser.close(), new Promise((resolve) => server.close(resolve))]);
 }
 
-async function playSideOn(origin) {
-  const context = await browser.newContext();
-  context.setDefaultTimeout(15_000);
+async function playSideOn(origin, page) {
+  const context = page.context();
   try {
-    const page = await context.newPage();
     await page.goto(`${origin}/side-on/`);
     await page.waitForFunction(() => Boolean(window.gameTarget));
     const activate = async (name, key) => {

@@ -5,19 +5,21 @@ import {
   createPrivateGameWorld,
   type GameAction,
   type GameAnswer,
-  type GameEvent,
   type PrivateGameDefinition,
 } from "@clockgrove/simulator";
 import { SignJWT } from "jose";
 import { withRequestTrace } from "../src/request-trace.js";
 import {
   type IdentityLinkResolver,
+  type IssuedToken,
   type TrustedIssuerSetting,
   TrustedIssuers,
   trustedIssuersFromSettings,
 } from "../src/trusted-issuers.js";
 import { callNote, callRecord, completion, page } from "./private-game-calls.js";
 import { openGameStore } from "./private-game-store.js";
+
+import { gameJournal, playerAnswer, playerRefusal, scorePoints } from "./private-game-view.js";
 
 const guest = {
   kind: "shared-key",
@@ -132,16 +134,17 @@ function action(value: unknown): GameAction | undefined {
   }
 }
 
-function publicEvent(event: GameEvent) {
-  if (event.kind === "action") return { kind: event.kind, action: event.action };
-  if (event.kind === "hearing")
-    return {
-      kind: event.kind,
-      cause: event.cause,
-      text: event.hearing.text,
-      change: event.hearing.kind,
-    };
-  return event;
+function viewerId({ issuer, subject }: IssuedToken) {
+  return createHash("sha256").update(JSON.stringify({ issuer, subject })).digest("hex");
+}
+
+function denied() {
+  return json({ error: "authorization_refused" }, 403);
+}
+
+function explain(refusal: NonNullable<GameAnswer["refusal"]>, inspect: boolean) {
+  const { code, reason } = refusal;
+  return inspect ? { code, reason, rule: rules.get(code) } : playerRefusal(refusal);
 }
 
 function json(value: unknown, status = 200) {
@@ -160,13 +163,33 @@ export function openPrivateGames(options: {
   const keys = { ...options.keys, [guest.issuer]: store.key };
   type InspectOwner = (
     identity: VerifiedExternalIdentity,
+    token: IssuedToken,
   ) => Promise<{ principalId: string; conversation: boolean } | undefined>;
+
+  async function ledger(
+    request: Request,
+    verifier: TrustedIssuers,
+    ownerPrincipal: (token: IssuedToken) => string | undefined,
+  ): Promise<Response> {
+    const credential = /^Bearer (\S+)$/iu.exec(request.headers.get("authorization") ?? "")?.[1];
+    const verified = credential && (await verifier.verifyToken(credential).catch(() => undefined));
+    if (verified && verified.callerKind !== "service") {
+      const viewer = viewerId(verified);
+      if (verified.issuer === guest.issuer || (!ownerPrincipal(verified) && store.plays(viewer))) {
+        store.audit(viewer, null, new URL(request.url).pathname, "deny");
+        return denied();
+      }
+    }
+    // The ordinary runtime still authenticates and authorizes every other caller.
+    return new Response(null, { status: 204 });
+  }
+
   async function handle(
     request: Request,
     verifier: TrustedIssuers,
     inspectOwner: InspectOwner,
   ): Promise<Response> {
-    const path = new URL(request.url).pathname;
+    const { pathname: path, searchParams } = new URL(request.url);
     const start = request.method === "POST" && path === "/v1/private-games";
     const route = /^\/v1\/private-games\/([^/]+)(?:\/([^/]+))?$/u.exec(path);
     const complete =
@@ -197,14 +220,20 @@ export function openPrivateGames(options: {
         .sign(Buffer.from(store.key, "base64url"));
     }
     const credential = token ?? /^Bearer (\S+)$/iu.exec(auth ?? "")?.[1];
+    if (!credential) return json({ error: "invalid-token" }, 401);
+    const verified = await verifier.verifyToken(credential).catch(() => undefined);
+    const player = verified && verified.callerKind !== "service" ? verified : undefined;
+    const linked =
+      read && player && (await verifier.authenticate(credential).catch(() => undefined));
+    const viewer =
+      player && linked && linked.callerKind !== "service" && (await inspectOwner(linked, player));
     const missing = () => json({ error: "unknown-game" }, 404);
     if (read && operation === "calls" && id) {
-      if (!credential) return json({ error: "invalid-token" }, 401);
-      const identity = await verifier.authenticate(credential).catch(() => undefined);
-      const viewer =
-        identity && identity.callerKind !== "service" && (await inspectOwner(identity));
-      if (!viewer) return json({ error: "forbidden" }, 403);
-      const cursor = page(new URL(request.url).searchParams);
+      if (!viewer) {
+        if (player) store.audit(viewerId(player), id, operation, "deny");
+        return json({ error: "forbidden" }, 403);
+      }
+      const cursor = page(searchParams);
       if (!cursor) return json({ error: "invalid-page" }, 400);
       const calls = store.inspect(
         id,
@@ -215,12 +244,11 @@ export function openPrivateGames(options: {
       );
       return calls ? json({ calls }) : missing();
     }
-    const verified = credential && (await verifier.verifyToken(credential).catch(() => undefined));
-    if (!verified || verified.callerKind === "service")
-      return json({ error: "invalid-token" }, 401);
-    const identity = { issuer: verified.issuer, subject: verified.subject };
-    const owner = createHash("sha256").update(JSON.stringify(identity)).digest("hex");
+    if (!player) return json({ error: "invalid-token" }, 401);
+    const identity = { issuer: player.issuer, subject: player.subject };
+    const owner = viewerId(player);
     const issuer = { issue: () => ({ gameId: randomUUID(), guestId: owner }) };
+    const inspect = !!viewer;
     let text: string | undefined | null;
     try {
       text = await body(request);
@@ -279,74 +307,98 @@ export function openPrivateGames(options: {
           journal,
           identity.issuer === guest.issuer,
           callRecord(note, "started", 0, journal),
-          json({ answer, identity, token }),
+          json({ answer: playerAnswer(answer), identity, token }),
         ) ?? json({ error: "world-full" }, 409)
       );
     }
-    return (
-      store.play(id, owner, (saved) => {
-        if (error || !note)
-          return {
-            response: invalid(),
-            call: callRecord(
-              note ?? { tool: operation, app: null, version: null, words: null },
-              error ?? "invalid-call",
-            ),
-          };
-        if (operation === "calls") return { call: callRecord(note, "not-understood") };
-        const ok = (data: unknown) => ({ response: json(data), call: callRecord(note, "ok") });
-        const game = world.resume(issuer, saved.journal);
-        let answer: GameAnswer;
-        switch (operation) {
-          case "answer":
-            return ok(game.read());
-          case "score":
-            return ok({ score: game.read().score });
-          case "why-score":
-            return ok({
-              points: game
-                .why()
-                .map((point) =>
-                  "soundId" in point.event
-                    ? { ...point, event: { kind: point.event.kind } }
-                    : point,
-                ),
-            });
-          case "journal":
-            return ok({ journal: saved.journal.map(publicEvent) });
-          case "why":
-            return ok({
-              refusal: saved.refusal && { ...saved.refusal, rule: rules.get(saved.refusal.code) },
-            });
-          case "undo":
-            answer = game.undo();
-            break;
-          case "start-over":
-          case "restart":
-            answer = game.startOver();
-            break;
-          default:
-            if (!input) throw new Error("Missing validated action");
-            answer = game.act(input);
-        }
-        if (answer.refusal && !rules.has(answer.refusal.code))
-          throw new Error("Unknown refusal code");
-        const journal = game.snapshot().journal;
-        const { win } = options.definition;
-        const directWin = operation === "act" && answer.outcome === "won" && win && "kind" in win;
+    const result = store.play(id, owner, inspect, (saved) => {
+      if (error || !note)
         return {
-          response: json(answer),
+          response: invalid(),
           call: callRecord(
-            note,
-            answer.refusal?.code ?? (answer.outcome === "won" ? "won" : "ok"),
-            saved.journal.length,
-            journal,
-            answer.refusal ? rules.get(answer.refusal.code) : directWin ? "win" : null,
+            note ?? { tool: operation, app: null, version: null, words: null },
+            error ?? "invalid-call",
           ),
-          next: { journal, refusal: answer.refusal ?? null },
         };
-      }) ?? missing()
-    );
+      if (operation === "calls") return { call: callRecord(note, "not-understood") };
+      const result = (data: unknown, status = 200, outcome = "ok") => ({
+        response: json(data, status),
+        call: callRecord(note, outcome),
+      });
+      const game = world.resume(issuer, saved.journal);
+      let answer: GameAnswer;
+      switch (operation) {
+        case "answer":
+          return result(inspect ? game.read() : playerAnswer(game.read()));
+        case "score":
+          return result({ score: game.read().score });
+        case "why-score":
+          return result({ points: scorePoints(game, inspect) });
+        case "journal":
+          return result({
+            journal: gameJournal(game, inspect),
+            refusals: saved.refusals.map((r) => explain(r, inspect)),
+          });
+        case "why": {
+          if (!searchParams.size)
+            return result({ refusal: saved.refusal && explain(saved.refusal, inspect) });
+          const index = searchParams.get("event") ?? searchParams.get("refusal");
+          if (searchParams.size !== 1 || !index || !/^[1-9]\d*$/u.test(index))
+            return result({ error: "invalid-query" }, 400, "invalid-query");
+          const offset = Number(index) - 1;
+          const missing = () => result({ error: "unknown-event" }, 404, "unknown-event");
+          if (searchParams.has("refusal")) {
+            const refusal = saved.refusals[offset];
+            return refusal ? result({ refusal: explain(refusal, inspect) }) : missing();
+          }
+          const journal = gameJournal(game, inspect);
+          const event = journal[offset];
+          if (!event) return missing();
+          const entry = saved.journal[offset];
+          const cause =
+            entry?.kind === "undo"
+              ? entry.action
+              : entry && "cause" in entry
+                ? entry.cause
+                : undefined;
+          return result({ event, cause: cause ? journal[cause - 1] : undefined });
+        }
+        case "undo":
+          answer = game.undo();
+          break;
+        case "start-over":
+        case "restart":
+          answer = game.startOver();
+          break;
+        default:
+          if (!input) throw new Error("Missing validated action");
+          answer = game.act(input);
+      }
+      if (answer.refusal && !rules.has(answer.refusal.code))
+        throw new Error("Unknown refusal code");
+      const journal = game.snapshot().journal;
+      const { win } = options.definition;
+      const directWin = operation === "act" && answer.outcome === "won" && win && "kind" in win;
+      return {
+        response: json(playerAnswer(answer)),
+        call: callRecord(
+          note,
+          answer.refusal?.code ?? (answer.outcome === "won" ? "won" : "ok"),
+          saved.journal.length,
+          journal,
+          answer.refusal ? rules.get(answer.refusal.code) : directWin ? "win" : null,
+        ),
+        next: {
+          journal,
+          refusal: answer.refusal ?? null,
+        },
+      };
+    });
+    if (read) {
+      store.audit(owner, id, operation, result ? "allow" : "deny");
+      return result ?? denied();
+    }
+    return result ?? missing();
   }
   return {
     issuers,
@@ -357,8 +409,12 @@ export function openPrivateGames(options: {
         trustedIssuersFromSettings(JSON.stringify(issuers), JSON.stringify(keys), "local"),
         resolveIdentity,
       );
-      return (request: Request) =>
-        withRequestTrace(request, () => handle(request, verifier, inspectOwner));
+      return {
+        fetch: (request: Request) =>
+          withRequestTrace(request, () => handle(request, verifier, inspectOwner)),
+        ledger: (request: Request, ownerPrincipal: Parameters<typeof ledger>[2]) =>
+          ledger(request, verifier, ownerPrincipal),
+      };
     },
   };
 }

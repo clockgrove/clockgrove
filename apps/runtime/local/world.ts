@@ -34,8 +34,11 @@ import { pathExists } from "../../../packages/simulator/cli/input.js";
 import { applyMigrations, psqlQuery, withDisposableDatabase } from "../../../scripts/database/lib.mjs";
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import { ownedSubprocess } from "../../../scripts/lib/subprocess.mjs";
-import { HyperdrivePostgreSqlClient } from "../src/hyperdrive-postgres.js";
-import type { TrustedIssuerSetting } from "../src/trusted-issuers.js";
+import {
+  HyperdrivePostgreSqlClient,
+  withHyperdrivePostgreSqlClient,
+} from "../src/hyperdrive-postgres.js";
+import type { IssuedToken, TrustedIssuerSetting } from "../src/trusted-issuers.js";
 import {
   literal,
   localWorldPrincipalRows,
@@ -47,6 +50,7 @@ import {
 import { mcpFixtureEndpoints } from "./mcp-fixture.js";
 import type { openPrivateGames } from "./private-games.js";
 import { readScenario, runScenario } from "./scenario.js";
+import { localSpend } from "./spend.js";
 import { createTestIssuer } from "./test-issuer.js";
 import {
   isReferenceShowcase,
@@ -74,6 +78,9 @@ const EXTERNAL_EFFECTS_QUEUE = "local-external-effects";
 const EXTERNAL_EFFECTS_RETRIES = 30;
 
 export interface LocalWorldOptions {
+  readonly spendCapMicrousd?: number;
+  /** Loopback stand-in for gateway journeys. Never set by a pack or CLI argument. */
+  readonly gatewayOrigin?: string;
   /** The pack directory. */
   readonly pack: string;
   /** Persistent root for private games, independent of the disposable shared database. */
@@ -113,6 +120,7 @@ export interface LocalWorldOptions {
 
 /** What a client needs to connect, printed as the ready line. */
 export interface LocalWorldReady {
+  readonly spendCapMicrousd?: number;
   readonly event: "clockgrove.world.ready";
   readonly version: 1;
   readonly origin: string;
@@ -248,7 +256,12 @@ export async function runLocalWorld(
   options: LocalWorldOptions,
   ready: (line: LocalWorldReady) => void,
   stop: Promise<void>,
+  gatewayKey = process.env.VERCEL_AI_GATEWAY_API_KEY,
 ): Promise<void> {
+  const key = gatewayKey?.trim();
+  const cap = options.spendCapMicrousd;
+  if (key && (cap === undefined || !Number.isSafeInteger(cap) || cap <= 0))
+    throw new Error("VERCEL_AI_GATEWAY_API_KEY requires --spend-cap <dollars>");
   const testOwner = options.testOwner;
   let games: ReturnType<typeof openPrivateGames> | undefined;
   const owner = await mkdtemp(path.join(tmpdir(), "clockgrove-world-"));
@@ -390,6 +403,10 @@ export async function runLocalWorld(
         );
         const entry = await bundling;
         const bindings = await runtimeBindings(pack);
+        const spend =
+          key && cap !== undefined
+            ? localSpend(key, cap, credentials.owner, options.gatewayOrigin)
+            : undefined;
         await fixture.withLoopbackTransport(async (port) => {
           const managementUrl = connection(
             fixture.environment,
@@ -397,47 +414,48 @@ export async function runLocalWorld(
             "clockgrove_management_reader",
           );
           const worldUrl = connection(fixture.environment, port, "clockgrove_world_reader");
-          async function management<T>(read: (reader: PostgreSqlManagementReaders) => Promise<T>) {
-            const db = new HyperdrivePostgreSqlClient(managementUrl);
-            try {
-              return await read(new PostgreSqlManagementReaders(db));
-            } finally {
-              await db.close();
-            }
+          function management<T>(read: (reader: PostgreSqlManagementReaders) => Promise<T>) {
+            return withHyperdrivePostgreSqlClient(managementUrl, (client) =>
+              read(new PostgreSqlManagementReaders(client)),
+            );
           }
+          const ownerPrincipal = (token: IssuedToken) =>
+            token.issuer === issuer.issuer && token.subject === "local-owner"
+              ? "principal-runtime"
+              : token.issuer === testOwner?.issuer.issuer && token.subject === testOwner.subject
+                ? TEST_OWNER_PRINCIPAL
+                : undefined;
           const privateGames = games?.bind(
             (provider, subject) =>
               management((reader) => reader.resolveIdentity(provider, subject)),
-            async (identity) => {
-              const principalId = await management((reader) => reader.resolvePrincipal(identity));
-              if (principalId !== "principal-runtime" && principalId !== TEST_OWNER_PRINCIPAL)
-                return;
-              const db = new HyperdrivePostgreSqlClient(worldUrl);
-              try {
-                const member = await new PostgreSqlWorldAuthorizationReader(db).resolveWorld(
-                  principalId,
-                  {
+            async (identity, token) => {
+              const expected = ownerPrincipal(token);
+              if (!expected) return undefined;
+              const principal = await management((reader) => reader.resolvePrincipal(identity));
+              if (!principal || principal !== expected) return undefined;
+              // A game spans the entire pack. A grant limited to one room cannot inspect it.
+              return withHyperdrivePostgreSqlClient(worldUrl, async (client) => {
+                const memberships = new PostgreSqlWorldAuthorizationReader(client);
+                let conversation = options.privateGameOwnerConversation !== false;
+                for (const spaceId of spaces) {
+                  const membership = await memberships.resolveWorld(principal, {
                     tenantId: decodeOpaqueId(scope.tenantId, "TenantId"),
                     worldId: decodeOpaqueId(scope.worldId, "WorldId"),
                     timelineId: decodeOpaqueId(scope.timelineId, "TimelineId"),
-                    spaceId: decodeOpaqueId(firstSpace, "SpaceId"),
-                  },
-                );
-                if (
-                  !member ||
-                  !("grants" in member) ||
-                  !member.grants.some((grant) => grant === "runtime:world-inspect")
-                )
-                  return;
-                return {
-                  principalId,
-                  conversation:
-                    member.privacyCeiling?.allowedCategories.includes("conversation") === true &&
-                    options.privateGameOwnerConversation !== false,
-                };
-              } finally {
-                await db.close();
-              }
+                    spaceId: decodeOpaqueId(spaceId, "SpaceId"),
+                  });
+                  if (
+                    !membership ||
+                    membership.banned ||
+                    !membership.grants.some((grant) => grant === "runtime:world-inspect") ||
+                    !membership.privacyCeiling.allowedCategories.includes("operator_evidence")
+                  )
+                    return undefined;
+                  conversation &&=
+                    membership.privacyCeiling.allowedCategories.includes("conversation");
+                }
+                return { principalId: principal, conversation };
+              });
             },
           );
           const runtime = new Miniflare(
@@ -466,7 +484,14 @@ export async function runLocalWorld(
                 ACTOR_AGENT_DO: { className: "ActorAgentDO", useSQLite: true },
               },
               serviceBindings: {
-                ...(privateGames ? { PRIVATE_GAMES: privateGames } : {}),
+                ...(spend ? { LOCAL_SPEND: spend } : {}),
+                ...(privateGames
+                  ? {
+                      PRIVATE_GAMES: privateGames.fetch,
+                      PRIVATE_LEDGER_ACCESS: (request: Request) =>
+                        privateGames.ledger(request, ownerPrincipal),
+                    }
+                  : {}),
                 PROVISIONING_ENTRY: {
                   name: "clockgrove-world",
                   entrypoint: "WorldProvisioningEntrypoint",
@@ -540,6 +565,7 @@ export async function runLocalWorld(
                     },
               bindings: {
                 ...bindings,
+                ...(spend ? { VERCEL_AI_GATEWAY_API_KEY: randomBytes(32).toString("hex") } : {}),
                 MANAGEMENT_DATABASE_URL: managementUrl,
                 WORLD_AUTHORIZATION_DATABASE_URL: worldUrl,
                 MCP_SECRET_DATABASE_URL: mcpSecretConnection(fixture.environment, port),
@@ -594,6 +620,7 @@ export async function runLocalWorld(
             }
             ready({
               event: "clockgrove.world.ready",
+              ...(spend && cap !== undefined ? { spendCapMicrousd: cap } : {}),
               version: 1,
               origin,
               scene: scene.toString(),

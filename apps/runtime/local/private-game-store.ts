@@ -15,7 +15,8 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 interface RecordState {
   journal: GameEvent[];
-  refusal: GameAnswer["refusal"] | null;
+  refusal: NonNullable<GameAnswer["refusal"]> | null;
+  refusals: NonNullable<GameAnswer["refusal"]>[];
 }
 
 export function openGameStore(directory: string, now: () => number) {
@@ -23,6 +24,10 @@ export function openGameStore(directory: string, now: () => number) {
   const db = new DatabaseSync(join(directory, "games.sqlite"));
   db.exec(`
     CREATE TABLE IF NOT EXISTS issuer (id INTEGER PRIMARY KEY CHECK (id = 1), key TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS read_audit (
+      recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      viewer TEXT NOT NULL, game_id TEXT, operation TEXT NOT NULL, decision TEXT NOT NULL
+    ) STRICT;
     CREATE TABLE IF NOT EXISTS games (
       id TEXT PRIMARY KEY, owner TEXT NOT NULL, state TEXT NOT NULL,
       lifetime_ms INTEGER NOT NULL, expires_at INTEGER NOT NULL
@@ -38,12 +43,18 @@ export function openGameStore(directory: string, now: () => number) {
       page_size INTEGER NOT NULL, conversation INTEGER NOT NULL
     ) STRICT;
     CREATE INDEX IF NOT EXISTS game_call_audit_game ON game_call_audit(game_id);
+    CREATE INDEX IF NOT EXISTS games_owner ON games(owner);
   `);
   db.prepare("INSERT OR IGNORE INTO issuer VALUES (1, ?)").run(
     randomBytes(32).toString("base64url"),
   );
   const key = db.prepare("SELECT key FROM issuer WHERE id = 1").get()?.key;
   if (typeof key !== "string") throw new Error("Missing guest issuer key");
+  const inspectGame = db.prepare("SELECT state FROM games WHERE id = ?");
+  const plays = db.prepare("SELECT 1 FROM games WHERE owner = ? LIMIT 1");
+  const audit = db.prepare(
+    "INSERT INTO read_audit(viewer,game_id,operation,decision) VALUES(?,?,?,?)",
+  );
   const retire = db.prepare("DELETE FROM games WHERE expires_at <= ?");
   // Serialize retirement with both refresh and the capacity check across server processes.
   function access<T>(run: (time: number) => T): T {
@@ -79,7 +90,7 @@ export function openGameStore(directory: string, now: () => number) {
     response.headers.set("Clockgrove-Call-Sequence", String(sequence));
     return response;
   }
-  const change = db.prepare("UPDATE games SET state = ? WHERE id = ?");
+  const change = db.prepare("UPDATE games SET state = ? WHERE id = ? AND owner = ? AND state = ?");
   const owns = db.prepare("SELECT 1 FROM games WHERE id = ? AND owner = ?");
   const finish = db.prepare(
     "UPDATE game_calls SET completion = ? WHERE game_id = ? AND sequence = ? AND completion IS NULL",
@@ -88,10 +99,14 @@ export function openGameStore(directory: string, now: () => number) {
   const inspect = db.prepare(
     "SELECT sequence, record, completion FROM game_calls WHERE game_id = ? AND sequence > ? ORDER BY sequence LIMIT ?",
   );
-  const audit = db.prepare("INSERT INTO game_call_audit VALUES (?, ?, ?, ?, ?, ?)");
+  const callAudit = db.prepare("INSERT INTO game_call_audit VALUES (?, ?, ?, ?, ?, ?)");
   return {
     key,
     close: () => db.close(),
+    plays: (viewer: string) => access(() => !!plays.get(viewer)),
+    audit(viewer: string, gameId: string | null, operation: string, decision: "allow" | "deny") {
+      audit.run(viewer, gameId, operation, decision);
+    },
     create(
       id: string,
       owner: string,
@@ -101,7 +116,7 @@ export function openGameStore(directory: string, now: () => number) {
       response: Response,
     ) {
       const lifetime = (guest ? 14 : 365) * DAY_MS;
-      const state = JSON.stringify({ journal, refusal: null });
+      const state = JSON.stringify({ journal, refusal: null, refusals: [] });
       return access((time) => {
         if (!insert.run(id, owner, state, lifetime, time + lifetime, MAX_GAMES).changes) return;
         return log(id, call, response);
@@ -110,13 +125,31 @@ export function openGameStore(directory: string, now: () => number) {
     play(
       id: string,
       owner: string,
-      run: (saved: RecordState) => { response?: Response; call: Call; next?: RecordState },
-    ) {
+      inspector: boolean,
+      run: (saved: RecordState) => {
+        response?: Response;
+        call: Call;
+        next?: Omit<RecordState, "refusals">;
+      },
+    ): Response | undefined {
       return access((time) => {
-        const prior = load.get(time, id, owner)?.state;
+        const player = load.get(time, id, owner);
+        const prior = (player ?? (inspector ? inspectGame.get(id) : undefined))?.state;
         if (typeof prior !== "string") return;
-        const { response, call, next } = run(JSON.parse(prior));
-        if (next) change.run(JSON.stringify(next), id);
+        const state: RecordState = JSON.parse(prior);
+        // Games saved before refusal history tracked only the latest refusal.
+        state.refusals ??= state.refusal ? [state.refusal] : [];
+        const { response, call, next } = run(state);
+        if (!player) return response;
+        if (next) {
+          const refusals = next.refusal ? [...state.refusals, next.refusal] : state.refusals;
+          const updated = JSON.stringify({ ...next, refusals });
+          if (change.run(updated, id, owner, prior).changes !== 1)
+            return Response.json(
+              { error: "game-changed" },
+              { status: 409, headers: { "cache-control": "no-store" } },
+            );
+        }
         return log(id, call, response);
       });
     },
@@ -144,7 +177,7 @@ export function openGameStore(directory: string, now: () => number) {
             words: conversation || call.words === null ? call.words : "redacted",
           };
         });
-        audit.run(id, principal, time, after, limit, Number(conversation));
+        callAudit.run(id, principal, time, after, limit, Number(conversation));
         return calls;
       });
     },

@@ -468,6 +468,51 @@ describe("model gateway with the scripted provider", () => {
   };
   const mood = z.object({ mood: z.enum(["calm", "curious"]) });
 
+  it("keeps unknown cost for a textless refusal with incomplete usage", async () => {
+    const budget = new InMemoryModelBudget(() => 2_000);
+    const records: ModelCallRecord[] = [];
+    const gateway = createModelGateway({
+      aliases: [alias],
+      adapters: {
+        scripted: {
+          async *stream() {
+            yield {
+              kind: "finish",
+              finishReason: "content-filter",
+              inputTokens: 3,
+              outputTokens: null,
+              reportedCostUsd: null,
+              responseModel: "scripted-v1",
+            };
+          },
+        },
+      },
+      budget,
+      accounting: { record: (record) => void records.push(record) },
+    });
+    const { record } = await gateway.stream({
+      alias: alias.alias,
+      callId: "filtered",
+      attribution,
+      ...ask,
+    });
+    expect(records).toMatchObject([
+      {
+        attempts: [
+          {
+            outcome: "refused",
+            firstByteMs: null,
+            inputTokens: 3,
+            outputTokens: null,
+            costMicrousd: null,
+          },
+        ],
+        costMicrousd: null,
+      },
+    ]);
+    expect(budget.spentMicrousd("tenant-a/world-a")).toBe(record.reservedMicrousd);
+  });
+
   it("validates structured output, refuses over budget and survives a down provider", async () => {
     const records: ModelCallRecord[] = [];
     const scripted = new ScriptedModelProvider({

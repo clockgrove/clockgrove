@@ -26,6 +26,7 @@ fixtureIt(
         "command_receipt",
         "run_receipt",
         "run_search",
+        "model_call_search",
         "world_journal",
         "event_why",
         "decision_counterfactual",

@@ -21,20 +21,19 @@ receive both. Provider payloads, request hashes and accounting records exclude t
 Attribution names tenant, world and actor, with optional session, run, principal and persona.
 Shared consolidation uses `actorId: null`, a family, space or world `audience`, and the world system principal.
 
-Outcomes include accounting and either `completed` with a value or `failed` with `code`
-and `retryable`. Provider faults return failures. Caller errors (unknown aliases) throw.
-Gateway creation rejects routes lacking adapters.
+Outcomes carry accounting plus a `completed` value or `failed` code and `retryable` flag.
+Provider faults resolve. Unknown aliases and missing adapters throw at call and creation respectively.
 
 | Code | When |
 | --- | --- |
-| `unavailable` | Every route failed: missing credential, open breaker, HTTP error, connection error. |
-| `timeout` | Last route timed out. |
-| `rate_limited` | Last route returned 429. |
-| `request_rejected` | A 4xx other than 401, 402, 403, 408 and 429 (a refused schema, an over-long prompt). |
-| `refused` | The model declined (`content-filter` finish). |
+| `unavailable` | All routes failed (credentials, breakers, HTTP, connectivity). |
+| `timeout` | Final route timed out. |
+| `rate_limited` | Final route returned 429. |
+| `request_rejected` | 4xx except 401, 402, 403, 408 and 429. |
+| `refused` | Model declined (`content-filter`). |
 | `invalid_output` | Invalid JSON or schema mismatch. |
-| `input_too_large` | Measured input exceeds the alias's `maxInputTokens`; no route was called. The outcome carries `inputTokens` and `maxInputTokens`. |
-| `budget_exceeded` | The reservation was refused before any route, or `admitFallback` refused the next route. |
+| `input_too_large` | Returned `inputTokens` exceeds `maxInputTokens`. No attempt. |
+| `budget_exceeded` | Reservation or `admitFallback` denied. |
 | `cancelled` | Caller aborted. |
 
 ## Aliases and routes
@@ -94,8 +93,8 @@ The SDK makes no retries (`maxRetries: 0`); every retry or fallback is the gatew
 each fallback route the gateway asks it with that route's worst case (`routeCostCeilingMicrousd`:
 measured input × input price + `maxOutputTokens` × output price). If it answers false, the call ends
 `budget_exceeded` (not retryable), decision `budget_refused`, with the attempts already made. If it
-rejects, the gateway records the attempts (decision `exhausted`) and rethrows, so a caller's error is
-never reported as a spent budget.
+rejects, the gateway records the attempts (decision `exhausted`), passes that record to the optional
+`onAdmissionError` observer and rethrows the original error even if the observer fails.
 
 **Breakers** (`src/breaker.ts`), one per route, in memory:
 
@@ -131,8 +130,8 @@ production alias reserves 100,480 microdollars. `costCeilingMicrousd(alias)` is 
 limit.
 
 A refused reservation ends the call `budget_exceeded` before any provider call. Afterwards the
-summed cost of the attempts settles the reservation. A route that streamed text and ended without
-usage (timeout, cancellation, mid-stream error) billed an unknown amount: `costMicrousd` is `null` and
+summed cost of the attempts settles the reservation. If a route streams text, completes or refuses
+without full usage, even for a textless response, `costMicrousd` is `null` and
 the whole reservation stays spent. Nothing in a prompt can change a reservation or a breaker.
 `InMemoryModelBudget` is the in-memory ledger.
 
@@ -171,6 +170,15 @@ route tried gets it; nothing is sent without one; it enters no record. Vercel AI
 send `gateway.user`, `openai.safetyIdentifier` and `anthropic.metadata.userId`; direct Anthropic
 routes only the last; embedding and transcription requests send it as `gateway.user`. A throwing
 resolver rejects the call. A provider block (`refused`) is never retried.
+
+## Visitor referee
+
+`proposeVisitorReferee(gateway, request, signal?)` uses `generateObject` once without fallback.
+Supply alias, call ID and authenticated tenant, world, principal, persona and current space
+(audience, null actor). Only action, tool and target descriptions enter the user message.
+The kernel checks `value.proposal` against the pair and pack permissions.
+Accept only `{"kind":"none"}` or `{"kind":"mark","grade":2}` (grades 1–3).
+Explain failures and no-ops plainly. Always retain `record`, including invalid replies' charges and unknown costs (`null`).
 
 ## Decide
 
@@ -213,18 +221,14 @@ wake triage (`WAKE_TRIAGE_CONFIG`) and moderation and prompt-injection judging
 
 ## Tests
 
-`pnpm test` runs `test/model-gateway.journey.test.ts` and `test/decide.journey.test.ts` offline. They
-drive the real `AiSdkRouteAdapter` against a local HTTP server speaking the Anthropic Messages streaming
-protocol, and the `ScriptedModelProvider`, covering streaming with accounting, structured output with
-the adapter's JSON schema, timeouts before and after first bytes, no fallback after a mid-stream
-overload, breaker trips, fallback, input and budget refusals, every route down, and the key appearing
-only in the request header.
+Offline `pnpm test` journeys exercise the SDK against local Anthropic Messages HTTP
+and scripted routes for accounting, streaming, structured output, referee attribution,
+timeouts, fallback, breakers, refusals and credential isolation.
 
-`test/production-route.journey.test.ts` sends one bounded request through a production alias and prints
-its accounting record. When Vercel AI Gateway reports its charge, the pinned price must agree within 10%.
-It runs only with `CLOCKGROVE_MODEL_LIVE=1` and a provider key, through
-`pnpm --filter @clockgrove/model-gateway test:live`. Turbo's strict environment mode strips both from
-`pnpm test`, where it always skips.
+`pnpm --filter @clockgrove/model-gateway test:live` requires `CLOCKGROVE_MODEL_LIVE=1`
+and a provider key (both stripped by Turbo during `pnpm test`).
+`test/production-route.journey.test.ts` prints one bounded production call's receipt.
+Pinned pricing must match any reported Vercel AI Gateway charge within 10%.
 
 ## Transcription
 

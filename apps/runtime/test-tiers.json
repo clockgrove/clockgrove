@@ -412,6 +412,12 @@
     "claim": "Dev world scenarios run to a recorded run with the expected step sequence",
     "reason": "Nightly (question 2): it proves a developer command (dev:world) end to end, our own tooling, not the product."
   },
+  "test/dev-world-spend.journey.postgres.test.ts": {
+    "tier": 2,
+    "seconds": 25,
+    "claim": "A local world refuses uncapped paid play and shares one cent across real actor turns, including unknown usage.",
+    "reason": "Nightly developer command journey provisions a disposable PostgreSQL cluster and Worker with a loopback gateway."
+  },
   "test/dev-world.journey.postgres.test.ts": {
     "tier": 2,
     "seconds": 35.3,
@@ -948,6 +954,11 @@
     "tier": 0,
     "seconds": 6,
     "claim": "The native journal links to scoped rule decisions, receipts and bounded child firings without disclosing foreign IDs"
+  },
+  "test/model-calls.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 7.8,
+    "claim": "A scripted Talk fallback retains both routes and unknown costs through audited, paged operator reads by trace, run, command and time window."
   },
   "test/runs.journey.postgres.test.ts": {
     "tier": 1,

@@ -36,6 +36,7 @@ fixtureIt(
           "command_receipt",
           "run_receipt",
           "run_search",
+          "model_call_search",
           "world_journal",
           "event_why",
           "decision_counterfactual",
@@ -75,6 +76,11 @@ fixtureIt(
         expect(
           await call("command_receipt", { schemaVersion: 1, ...owner.scope, commandId }),
         ).toEqual({ ok: false, status: 403, code: "authorization_refused" });
+        expect(await call("model_call_search", scope)).toEqual({
+          ok: false,
+          status: 403,
+          code: "authorization_refused",
+        });
         expect(await call("world_journal", { schemaVersion: 1, ...owner.scope })).toEqual({
           ok: false,
           status: 403,
@@ -122,7 +128,7 @@ fixtureIt(
               ...scope,
               sessionId: session,
               messageId: "mcp-server-fixture",
-              text: "private-mcp-server-canary",
+              text: "fixture:breaker private-mcp-server-canary",
             })
           ).status,
         ).toBe(200);
@@ -145,6 +151,25 @@ fixtureIt(
           value: { runs: expect.arrayContaining([expect.objectContaining({ runId })]) },
           debugger: `${world}?debugger=runs`,
         });
+        const calls = await call("model_call_search", { ...scope, runId });
+        expect(calls).toMatchObject({
+          ok: true,
+          status: 200,
+          value: {
+            calls: [
+              {
+                runId,
+                feature: "talk",
+                attempts: [
+                  { routeId: "native.breaker.primary", responseModel: "scripted-overload" },
+                ],
+              },
+            ],
+            nextCursor: null,
+          },
+          debugger: run.debugger,
+        });
+        expect(JSON.stringify(calls)).not.toContain("private-mcp-server-canary");
         credential = "outsider-session-token";
         expect(await call("world_directory", { version: 1 })).toEqual({
           ok: true,
