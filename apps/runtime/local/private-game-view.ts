@@ -1,0 +1,53 @@
+import type { createPrivateGameWorld, GameAnswer } from "@clockgrove/simulator";
+
+type Game = ReturnType<ReturnType<typeof createPrivateGameWorld>["resume"]>;
+
+export function playerAnswer(answer: GameAnswer) {
+  const { look } = answer;
+  return {
+    gameId: answer.gameId,
+    guestId: answer.guestId,
+    turn: answer.turn,
+    score: answer.score,
+    outcome: answer.outcome,
+    inventory: answer.inventory,
+    sounds: answer.sounds,
+    changes: answer.changes,
+    found: answer.found,
+    refusal: answer.refusal,
+    look: look.ok
+      ? {
+          ok: true,
+          name: look.name,
+          description: look.description,
+          exits: look.exits.map(({ name }) => ({ name })),
+          entities: look.entities.map(({ id, name, description }) => ({ id, name, description })),
+        }
+      : look,
+  };
+}
+
+export function gameJournal(game: Game, owner: boolean) {
+  return game.history().map(({ entry, place }) => {
+    const { kind } = entry;
+    switch (kind) {
+      case "action":
+        return { kind, action: entry.action, place };
+      case "hearing":
+        return { kind, cause: entry.cause, text: entry.hearing.text, change: entry.hearing.kind };
+      case "point":
+        return owner ? entry : { kind, cause: entry.cause };
+      case "started":
+      case "undo":
+      case "start-over":
+        return { ...entry, place };
+    }
+  });
+}
+
+export function scorePoints(game: Game, owner: boolean) {
+  return game.why().map(({ id, cause, event }) => {
+    if (!owner) return { cause, event: { kind: event.kind } };
+    return { id, cause, event: "soundId" in event ? { kind: event.kind } : event };
+  });
+}
