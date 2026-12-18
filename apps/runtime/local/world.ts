@@ -500,7 +500,7 @@ export async function runLocalWorld(
                     },
               bindings: {
                 ...bindings,
-                ...(spend ? { VERCEL_AI_GATEWAY_API_KEY: "local-gateway" } : {}),
+                ...(spend ? { VERCEL_AI_GATEWAY_API_KEY: randomBytes(32).toString("hex") } : {}),
                 MANAGEMENT_DATABASE_URL: connection(
                   fixture.environment,
                   port,
