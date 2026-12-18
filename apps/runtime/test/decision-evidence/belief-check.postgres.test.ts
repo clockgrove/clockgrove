@@ -88,7 +88,9 @@ async function traceFallbacks(owner: NativeWorldOwner) {
   ).toBe([...ids][1]);
 }
 
-async function meals(owner: NativeWorldOwner, traced = false) {
+async function meals(owner: NativeWorldOwner, traced = false, recover = false) {
+  const recoveryTrace = "1234567890abcdef1234567890abcdef";
+  const query = new URLSearchParams(owner.scope);
   let ordinal = 0;
   const eat = async (quantity: number) =>
     owner.submit(
@@ -110,7 +112,11 @@ async function meals(owner: NativeWorldOwner, traced = false) {
       },
       {},
       undefined,
-      traced ? { traceparent } : undefined,
+      recover
+        ? { traceparent: traceparent.replace(traceId, recoveryTrace) }
+        : traced
+          ? { traceparent }
+          : undefined,
     );
   let at = BigInt(await owner.sql("SELECT max(simulation_time) FROM clockgrove.events"));
   let meal = await eat(1);
@@ -125,11 +131,19 @@ async function meals(owner: NativeWorldOwner, traced = false) {
   }
   expect(meal.status, JSON.stringify(meal.body)).toBe(200);
   await settle(owner);
+  if (recover) await owner.request(`/scene/perception-fault?${query}&on=true`, null);
   let emptied = await eat(8);
   for (let quantity = 7; emptied.status !== 200 && quantity > 0; quantity -= 1)
     emptied = await eat(quantity);
   expect(emptied.status, JSON.stringify(emptied.body)).toBe(200);
   await settle(owner);
+  if (recover) {
+    await owner.request(`/scene/perception-fault?${query}&on=false`, null);
+    const call = `native-belief-check-called ${recoveryTrace} meal-${ordinal - 1}`;
+    expect(owner.logs().some((line) => line.includes(call))).toBe(false);
+    await advancePastMeal(owner);
+    await expect.poll(() => owner.logs().filter((line) => line.includes(call))).toHaveLength(1);
+  }
   if (traced) {
     const id = `meal-${ordinal - 1}`;
     expect(emptied.traceresponse).toMatch(
@@ -270,6 +284,8 @@ it.skipIf(!isNativeWorldOwnerChild())(
           expect(await evidence(owner)).toEqual(records);
           expect(calls()).toHaveLength(1);
           await traceFallbacks(owner);
+          await owner.reset();
+          expect(await meals(owner, false, true)).toEqual(advanced);
         },
         { ruleExecution: "on" },
       );

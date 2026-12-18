@@ -19,6 +19,7 @@ import {
   type PostgreSqlClient,
   PostgreSqlJournal,
   withClientTransaction,
+  withTrace,
 } from "@clockgrove/persistence";
 import { now } from "./clock.js";
 import { gatewayShadowDecider } from "./decision-shadow.js";
@@ -60,19 +61,32 @@ export async function recordBeliefChecks(
     principalId: decodeOpaqueId(`system:world:${scope.worldId}`, "PrincipalId"),
     privacyCeiling: { version: 1, allowedCategories: ["operator_evidence"] },
   } as const;
-  const spaceId = await withClient((client) =>
+  const origins = await withClient((client) =>
     withClientTransaction(client, { authorization }, async () => {
       const route = await client.query(
-        `SELECT s.space_id FROM clockgrove.streams s
+        `SELECT s.space_id, r.command_id, r.trace_id FROM clockgrove.streams s
            JOIN clockgrove.timelines t USING (tenant_id, world_id, timeline_id)
+           JOIN clockgrove.command_receipts r ON r.tenant_id = s.tenant_id
+            AND r.command_id = ANY($6::text[])
+            AND r.target_address->>'worldId' = s.world_id
+            AND r.target_address->>'timelineId' = s.timeline_id
           WHERE s.tenant_id = $1 AND s.world_id = $2 AND s.timeline_id = $3
             AND s.partition_id = $4 AND s.stream_id = $5 AND t.kind = 'live'`,
-        [scope.tenantId, scope.worldId, scope.timelineId, scope.partitionId, scope.streamId],
+        [
+          scope.tenantId,
+          scope.worldId,
+          scope.timelineId,
+          scope.partitionId,
+          scope.streamId,
+          subjects.slice(0, policy.maxCalls).map((subject) => subject.commandId),
+        ],
       );
-      return (route.rows[0] as { space_id: string } | undefined)?.space_id;
+      return route.rows as readonly { space_id: string; command_id: string; trace_id: string }[];
     }),
   );
+  const spaceId = origins[0]?.space_id;
   if (spaceId === undefined) return;
+  const traces = new Map(origins.map((row) => [row.command_id, row.trace_id]));
   const credential = env.VERCEL_AI_GATEWAY_API_KEY;
   if (adapter === undefined && !credential)
     throw new Error("the belief check shadow has no decision route");
@@ -97,13 +111,18 @@ export async function recordBeliefChecks(
   await runBeliefCheckShadow(
     subjects,
     policy,
-    (subject) =>
-      gatewayShadowDecider(gateway, {
+    (subject) => {
+      const commandId = subject.commandId;
+      const traceId = traces.get(commandId);
+      if (traceId === undefined) throw new Error("missing belief check receipt");
+      const decider = gatewayShadowDecider(gateway, {
         tenantId: scope.tenantId,
         worldId: scope.worldId,
         actorId: subject.objectId,
         principalId: authorization.principalId,
-      }),
+      });
+      return { pick: (request) => withTrace({ traceId, commandId }, () => decider.pick(request)) };
+    },
     (record) =>
       withClient((client) => {
         const raw = new PostgreSqlJournal(client);
