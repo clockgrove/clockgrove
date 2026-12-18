@@ -185,6 +185,24 @@ it("packed create bin scaffolds a real checked world and stores committed art in
     expect(await readFile(path.join(world, ".github/workflows/check.yml"), "utf8")).toContain(
       "npm run check",
     );
+    const manifest = JSON.parse(run("git", ["show", "HEAD:package.json"], world));
+    expect(manifest.dependencies["@clockgrove/world-toolchain"]).toBe("0.4.0");
+    expect(manifest.clockgrove).toMatchObject({
+      creatorVersion: "0.5.0",
+      protocolVersion: 1,
+      version: "0.4.0",
+    });
+    const lock = JSON.parse(run("git", ["show", "HEAD:package-lock.json"], world));
+    const archive = await readFile(path.join(world, ".clockgrove/toolchain.tgz"));
+    expect(lock.packages["node_modules/@clockgrove/world-toolchain"]).toMatchObject({
+      version: "0.4.0",
+      resolved:
+        "https://registry.npmjs.org/@clockgrove/world-toolchain/-/world-toolchain-0.4.0.tgz",
+      integrity: `sha512-${createHash("sha512").update(archive).digest("base64")}`,
+    });
+    const clean = { npm_config_cache: path.join(scratch, "world-cache") };
+    run("npm", ["cache", "add", ".clockgrove/toolchain.tgz"], world, clean);
+    run("npm", ["ci", "--ignore-scripts", "--no-audit", "--no-fund"], world, clean);
     expect(run("npm", ["run", "check"], world)).toContain("Quest replay passed: 17 steps");
     expect(run("git", ["status", "--porcelain"], world).trim()).toBe("");
     expect(run("git", ["ls-files", ".clockgrove"], world).trim().split("\n")).toEqual([
