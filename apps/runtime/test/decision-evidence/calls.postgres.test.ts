@@ -1,0 +1,150 @@
+import { createHash } from "node:crypto";
+import { MODERATION_CATEGORY_CODES, type ShadowDecider } from "@clockgrove/application";
+import { decodeConversationSession } from "@clockgrove/contracts";
+import { expect, it, vi } from "vitest";
+import {
+  isNativeWorldOwnerChild,
+  runNativeWorldOwnerProcess,
+  withNativeWorldOwner,
+} from "../world-owner/native-harness.js";
+
+const file = "apps/runtime/test/decision-evidence/calls.postgres.test.ts";
+const wake = { type: "choice", label: "full_turn", confidence: 0.91 };
+const moderation = { type: "choice", label: "allow_clean", confidence: 0.83 };
+const answers = Object.fromEntries(
+  MODERATION_CATEGORY_CODES.map((code) => [
+    code,
+    { type: "boolean", label: "false", confidence: 0.72 },
+  ]),
+);
+
+it("audits and retires encrypted wake and moderation calls at all three inspection ceilings", async () => {
+  if (!isNativeWorldOwnerChild()) {
+    vi.stubEnv("WAKE_TRIAGE_CONFIG", "{}");
+    vi.stubEnv(
+      "NATIVE_WAKE_TRIAGE_SCRIPT",
+      JSON.stringify([{ kind: "answer", answer: wake, costUsd: 0.0001 }]),
+    );
+    vi.stubEnv(
+      "MODERATION_SHADOW_CONFIG",
+      JSON.stringify({ modelAlias: "moderation.test", model: "scripted" }),
+    );
+    vi.stubEnv(
+      "NATIVE_MODERATION_SHADOW_SCRIPT",
+      JSON.stringify([{ kind: "answer", answer: moderation, answers, costUsd: 0.0001 }]),
+    );
+    try {
+      await runNativeWorldOwnerProcess(file, "fixture/reference");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    return;
+  }
+  await withNativeWorldOwner(async (owner) => {
+    const actorId = "fixture.keeper";
+    const post = (path: string, fields: object) =>
+      owner.request(`/v1/runtime/${path}`, { version: 1, ...owner.scope, ...fields });
+    const ceiling = (...categories: string[]) =>
+      owner.sql(`UPDATE clockgrove.world_memberships
+      SET privacy_ceiling = '${JSON.stringify({ version: 1, allowedCategories: ["public_scene", "operator_evidence", ...categories] })}'`);
+    await owner.sql(`UPDATE clockgrove.world_memberships SET grants = grants ||
+      ARRAY['runtime:world-observe','runtime:actor-govern','runtime:world-inspect']`);
+    await ceiling("conversation", "private_cognition");
+    const secret = "Keeper gathers twilight acorns.";
+    expect(
+      (
+        await post("actor-documents/change", {
+          actorId,
+          changeSetId: "cs-1",
+          operations: [{ op: "create", path: "identity.md", content: secret }],
+        })
+      ).status,
+    ).toBe(200);
+    const { sessionId } = decodeConversationSession(
+      (await post("conversations/create", { actorId })).body,
+    );
+    const text = "How many squirrels visited today?";
+    expect((await post("talk", { sessionId, messageId: "visit", text })).status).toBe(200);
+
+    // The scripted owner captures inputs before the gateway adapter constructs its questions.
+    const captured = async (op: string) => {
+      const result = await owner.request("/actor-agent", { scope: owner.scope, actorId, op });
+      expect(result.body).toHaveLength(1);
+      return (result.body as Parameters<ShadowDecider["pick"]>[0][])[0]!;
+    };
+    const triage = await captured("triage-requests");
+    const inbound = await captured("moderation-requests");
+    expect(triage.state).toContain(secret);
+    expect(inbound.state).toBe(JSON.stringify({ message: text }));
+    const calls = [
+      [triage, "wake.triage", "private_cognition", wake, {}],
+      [inbound, "moderation.test", "conversation", moderation, answers],
+    ] as const;
+    expect(
+      await owner.sql(`SELECT count(*) FROM clockgrove.decision_calls d JOIN clockgrove.artifact_references a
+      USING(tenant_id,artifact_id,privacy_class)
+      WHERE a.encryption='aes-256-gcm-v1' AND a.inline_content IS NOT NULL
+        AND position(convert_to('${text}','UTF8') in a.inline_content)=0
+        AND position(convert_to('${secret}','UTF8') in a.inline_content)=0
+        AND to_jsonb(d)::text NOT LIKE '%${text}%'
+        AND to_jsonb(d)::text NOT LIKE '%${secret}%'
+        AND NOT (to_jsonb(d) ?| ARRAY['answer','answers','label','confidence','score','request'])`),
+    ).toBe("2");
+    const search = async () => {
+      const result = await post("model-calls/search", { feature: "decision" });
+      expect(result.status).toBe(200);
+      return (
+        result.body as {
+          calls: { callId: string; requestSha256: string; privacyClass: string; text: unknown }[];
+        }
+      ).calls;
+    };
+    const audits = () =>
+      owner.sql(
+        `SELECT string_agg(decision || ':' || reason_code, ',' ORDER BY access_id) FROM clockgrove.inspector_accesses WHERE subject='agent-runs'`,
+      );
+    for (const [level, categories] of [
+      [],
+      ["conversation"],
+      ["conversation", "private_cognition"],
+    ].entries()) {
+      await ceiling(...categories);
+      const rows = await search();
+      expect(rows).toHaveLength(2);
+      expect(await audits()).toBe(
+        Array(level + 1)
+          .fill("allow:served")
+          .join(","),
+      );
+      for (const [input, alias, privacyClass, answer, named] of calls) {
+        const row = rows.find((r) => r.callId === input.callId)!;
+        expect(row.privacyClass).toBe(privacyClass);
+        if (!categories.includes(privacyClass)) {
+          expect(row.text).toBe("redacted");
+          expect(JSON.stringify(row)).not.toContain(text);
+          expect(JSON.stringify(row)).not.toContain(secret);
+          expect(row).not.toHaveProperty("label");
+          expect(row).not.toHaveProperty("confidence");
+          continue;
+        }
+        const payload = row.text as { request: string };
+        const questions = Object.entries(input.questions ?? {}).map(([key, instructions]) => [
+          key,
+          { type: "boolean", instructions },
+        ]);
+        expect(JSON.parse(payload.request)).toEqual([
+          alias,
+          `${alias}@1`,
+          input.state,
+          { type: "choice", options: input.options, instructions: input.instructions },
+          ...(questions.length ? [Object.fromEntries(questions)] : []),
+        ]);
+        expect(createHash("sha256").update(payload.request).digest("hex")).toBe(row.requestSha256);
+        expect(payload).toEqual({ request: payload.request, answer, answers: named });
+      }
+    }
+    expect((await post("conversations/delete", { sessionId })).status).toBe(200);
+    expect(await search()).toEqual([]);
+    expect(await audits()).toBe(Array(4).fill("allow:served").join(","));
+  });
+}, 60_000);

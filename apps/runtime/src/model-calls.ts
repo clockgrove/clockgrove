@@ -14,6 +14,7 @@ const search = z.strictObject({
   worldId: id,
   timelineId: id,
   spaceId: id,
+  feature: z.literal("decision").optional(),
   traceId: id.optional(),
   commandId: id.optional(),
   runId: id.optional(),

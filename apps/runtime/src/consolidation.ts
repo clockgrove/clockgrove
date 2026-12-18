@@ -1,4 +1,5 @@
 import {
+  type ArtifactStore,
   type ConsolidationCadenceCommit,
   type ConsolidationJobRecord,
   type ConsolidationJobScope,
@@ -45,7 +46,8 @@ import {
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { now } from "./clock.js";
-import { gatewayShadowDecider } from "./decision-shadow.js";
+import { storeDecisionEvidence } from "./decision-evidence.js";
+import { type DecisionRecorder, gatewayShadowDecider } from "./decision-shadow.js";
 import { currentWakeCapabilities } from "./mcp-actor-capabilities.js";
 import { modelSafetyIdentifier } from "./model-safety-identifier.js";
 import { consolidationWorkflowInstanceId } from "./routing.js";
@@ -165,6 +167,7 @@ function deciderFor(
   env: ConsolidationEnvironment,
   policy: ConsolidationPolicy,
   job: ConsolidationJobScope,
+  recordDecision: DecisionRecorder,
   adapter?: DecisionAdapter,
 ): Required<Pick<ConsolidationPorts, "decider" | "modelVersion">> {
   const model = env.CONSOLIDATION_MODEL;
@@ -193,12 +196,16 @@ function deciderFor(
   });
   return {
     modelVersion: model,
-    decider: gatewayShadowDecider(gateway, {
-      tenantId: job.tenantId,
-      worldId: job.worldId,
-      actorId: job.actorId,
-      principalId: systemAuthorization(job).principalId,
-    }),
+    decider: gatewayShadowDecider(
+      gateway,
+      {
+        tenantId: job.tenantId,
+        worldId: job.worldId,
+        actorId: job.actorId,
+        principalId: systemAuthorization(job).principalId,
+      },
+      recordDecision,
+    ),
   };
 }
 
@@ -216,6 +223,7 @@ export function withConsolidationPorts<T>(
   scope: ConsolidationJobScope,
   adapter: DecisionAdapter | undefined,
   operation: (ports: ConsolidationPorts) => Promise<T>,
+  privateArtifacts?: (client: PostgreSqlClient) => Promise<ArtifactStore>,
 ): Promise<T> {
   return connect(async (client) => {
     const installed = await policies(client, scope);
@@ -237,7 +245,26 @@ export function withConsolidationPorts<T>(
         ? consolidationSummaryRoute(summaryGateway, summaryAttribution(scope))
         : undefined,
       store: consolidationStoreFor(client, env.PROVIDER_ENVIRONMENT),
-      ...deciderFor(env, installed.policy, scope, adapter),
+      ...deciderFor(
+        env,
+        installed.policy,
+        scope,
+        async (request, outcome) => {
+          if (!privateArtifacts) throw new Error("consolidation requires private artifacts");
+          const { tenantId, worldId, timelineId, spaceId } = scope;
+          await storeDecisionEvidence(
+            client,
+            await privateArtifacts(client),
+            systemAuthorization(scope),
+            decodeBrowserScope({ tenantId, worldId, timelineId, spaceId }),
+            null,
+            "private_cognition",
+            request,
+            outcome,
+          );
+        },
+        adapter,
+      ),
     });
   });
 }

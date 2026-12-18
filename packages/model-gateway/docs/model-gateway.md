@@ -210,6 +210,9 @@ with no streaming, structured output or fallback chain.
   `outputTokens` (0 when not called, null when unknown). Cost is the reported cost, else tokens × the
   configured price, else null. `decisionAlias` has no price unless `priceUsdPerMTok` is given; an explicit
   zero price is zero. Unknown cost settles the full ceiling.
+- **Request evidence.** `decisionRequestText` serializes the alias, policy version, state, primary
+  question and optional named questions as a JSON array. The gateway hashes its UTF-8 bytes.
+  The runtime keeps this string and the typed answers in [encrypted decision evidence](../../../docs/protocols/runs.md).
 - **Scripted decider.** `ScriptedDecider` answers from a per-route script of `answer`, `http` or `refusal`
   steps. Script exhaustion returns `unavailable` with zero cost.
   See the [offline compiler route](../../../docs/protocols/authoring-workflow.md#offline-compiler-route).

@@ -25,6 +25,7 @@ import {
   PostgreSqlRunReader,
   withClientTransaction,
 } from "@clockgrove/persistence";
+import { searchDecisionCalls } from "./decision-evidence.js";
 import { INSPECT_GRANT } from "./inspector.js";
 import { type ModelCallSearch, searchModelCalls } from "./model-calls.js";
 import { compareUtilityDraft } from "./utility-counterfactual.js";
@@ -57,7 +58,7 @@ export class PostgreSqlRunInspector {
   private readonly reader: PostgreSqlRunReader;
   constructor(
     private readonly client: PostgreSqlClient,
-    artifacts: ArtifactStore,
+    private readonly artifacts: ArtifactStore,
   ) {
     this.audit = new PostgreSqlInspectorAudit(client);
     this.reader = new PostgreSqlRunReader(client, artifacts);
@@ -174,6 +175,10 @@ export class PostgreSqlRunInspector {
   }
 
   modelCalls(input: ModelCallSearch, context: TrustedExecutionContext) {
+    if (input.feature === "decision")
+      return this.read(input, context, (authorization) =>
+        searchDecisionCalls(this.client, this.artifacts, authorization, input),
+      );
     return this.read(input, context, (authorization) =>
       withClientTransaction(this.client, { authorization }, () =>
         searchModelCalls(this.client, input),

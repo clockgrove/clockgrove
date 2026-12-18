@@ -1,6 +1,16 @@
 import type { ShadowDecider } from "@clockgrove/application";
-import type { ModelAttribution, ModelGateway } from "@clockgrove/model-gateway";
+import type {
+  DecisionOutcome,
+  DecisionRequest,
+  ModelAttribution,
+  ModelGateway,
+} from "@clockgrove/model-gateway";
 import { modelTrace } from "./traced-model-gateway.js";
+
+export type DecisionRecorder = (
+  request: DecisionRequest,
+  outcome: DecisionOutcome,
+) => Promise<void>;
 
 /**
  * Adapts the ModelGateway `decide` port to the application's shadow decider. Every call is
@@ -12,10 +22,11 @@ import { modelTrace } from "./traced-model-gateway.js";
 export function gatewayShadowDecider(
   gateway: Pick<ModelGateway, "decide">,
   attribution: Extract<ModelAttribution, { readonly actorId: string }>,
+  recordDecision?: DecisionRecorder,
 ): ShadowDecider {
   return {
     async pick(request) {
-      const outcome = await gateway.decide({
+      const decision: DecisionRequest = {
         alias: request.alias,
         callId: request.callId,
         attribution: { ...attribution, ...modelTrace() },
@@ -39,7 +50,9 @@ export function gatewayShadowDecider(
           ? {}
           : { maxOutputTokens: request.maxOutputTokens }),
         ...(request.maxInputBytes === undefined ? {} : { maxInputBytes: request.maxInputBytes }),
-      });
+      };
+      const outcome = await gateway.decide(decision);
+      await recordDecision?.(decision, outcome);
       const { record } = outcome;
       const accounting = {
         model: record.model,

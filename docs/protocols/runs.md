@@ -115,6 +115,15 @@ Both searches return newest first, `limit` 1–100 (default 100).
   a time window `[fromMs,toMs)` in Unix milliseconds. It returns `{calls,nextCursor}`. To continue,
   repeat the filters and pass a non-null `nextCursor` unchanged as `cursor`. Descending call ID breaks ties.
 
+Set `feature` to `decision` on model-call search to select bounded decisions. The same filters
+apply, with an opaque receipt ID breaking time ties because a retried call can reuse a call ID.
+Each result carries `requestSha256` and `privacyClass`. Its `text` is `"redacted"` unless the caller
+also holds `conversation` and, for private context, `private_cognition`. An authorized read returns
+`text.request`, the exact UTF-8 JSON string hashed by the gateway (alias, policy version, state,
+primary question and optional named questions), `text.answer` (null on failure) and `text.answers`
+by name. The encrypted payload retires with its conversation session like a Talk prompt.
+Belief and consolidation checks without a session stay with their world evidence.
+
 Talk records retain call, trace, command, tenant, world, session, run and actor IDs,
 `recordedAtMs`, feature, alias, decision, route attempts (requested `model`, reported
 `responseModel`, outcome, HTTP status, latency, time to first text in `firstByteMs`,

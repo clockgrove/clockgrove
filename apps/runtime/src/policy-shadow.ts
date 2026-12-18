@@ -30,7 +30,7 @@ import {
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { now } from "./clock.js";
-import { gatewayShadowDecider } from "./decision-shadow.js";
+import { type DecisionRecorder, gatewayShadowDecider } from "./decision-shadow.js";
 import { modelSafetyIdentifier } from "./model-safety-identifier.js";
 import type { PolicyWakeResult } from "./policy-wakes.js";
 import type { RuntimeScope } from "./types.js";
@@ -46,6 +46,7 @@ export function policyShadowDecider(
     readonly RUNTIME_SIGNING_SECRET?: string;
   },
   fiber: TurnFiber,
+  recordDecision?: DecisionRecorder,
 ): ShadowDecider | undefined {
   if (!environment.VERCEL_AI_GATEWAY_API_KEY) return undefined;
   const defaults = wakeTriagePolicy("{}")!;
@@ -66,13 +67,17 @@ export function policyShadowDecider(
     safetyIdentifier: modelSafetyIdentifier(environment.RUNTIME_SIGNING_SECRET),
     now,
   });
-  return gatewayShadowDecider(gateway, {
-    tenantId: fiber.scope.tenantId,
-    worldId: fiber.scope.worldId,
-    actorId: fiber.actorId,
-    principalId: fiber.principalId,
-    personaId: fiber.personaId,
-  });
+  return gatewayShadowDecider(
+    gateway,
+    {
+      tenantId: fiber.scope.tenantId,
+      worldId: fiber.scope.worldId,
+      actorId: fiber.actorId,
+      principalId: fiber.principalId,
+      personaId: fiber.personaId,
+    },
+    recordDecision,
+  );
 }
 
 /** Stable activation-derived sampling makes retries choose the same cohort. */
