@@ -557,6 +557,7 @@ async function shipDependency(name, resolver, destination, inputs, ancestors = n
       const relative = path.relative(source, file).split(path.sep);
       // These dependencies are private to the compiled Assetgrove CLI.
       if (/\.(?:map|[cm]?ts)$/u.test(file) || relative.includes("node_modules")) return false;
+      if (name === "jsonc-parser" && relative[0] === "lib" && relative[1] === "esm") return false;
       if (name === "colorjs.io" && relative[0] === "src" && file.endsWith(".js")) return false;
       return (
         name !== "colorjs.io" ||
@@ -566,6 +567,14 @@ async function shipDependency(name, resolver, destination, inputs, ancestors = n
       );
     },
   });
+  if (name === "jsonc-parser") {
+    // Node resolves the CLI's bare import through main (UMD). Only bundlers use module.
+    delete manifest.module;
+    delete manifest.typings;
+    delete manifest.scripts;
+    delete manifest.devDependencies;
+    await writeFile(path.join(target, "package.json"), `${JSON.stringify(manifest, null, 2)}\n`);
+  }
   if (name === "colorjs.io") {
     // One split graph keeps the class and mutable registries shared by every ESM entry.
     await build({

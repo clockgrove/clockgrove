@@ -61,51 +61,39 @@ Call the returned function when the player leaves. To switch worlds, disconnect 
 
 ## Receive the feed
 
-`changed(status, livingScene, projection)` sees only committed projections: a snapshot, or a patch starting at the last applied revision. Out-of-order patches are buffered until contiguous; a partial patch is never published. `status` is a `SceneStreamStatus`:
-
-- `connecting`: a socket is opening; no scene yet.
-- `ready`: the projection is committed and current.
-- `recovering`: a gap or lost connection is being repaired; the last committed scene is kept.
-- `unavailable`: reconnection gave up; call `connect()` to retry.
-- `authorization_lost`: the runtime refused the credential or the observe grant.
-- a `SceneCompatibilityCode` (for example `unsupported_protocol_version`): final; the projection is discarded and the client retired.
-
-The pure reducer is `initialConvergence(scope)` and `reduceProjection(state, action)` (`src/convergence.ts`). It has no socket, clock or network; it returns recovery requests for the caller to send. `applyScenePatch`, `livingSceneOf` and `sameSceneScope` (`src/scene-patch.ts`) are exported for consumers that apply patches themselves.
+Use the callback's status to decide what to show. While `connecting`, wait for the first snapshot. When the status is `ready`, render the scene. Each revision includes all the changes through that point, even when updates arrive out of order.
 
 ## Recover after a dropped connection
 
-- A close, back-pressure, a lost server ledger or a rejoin reconnects on a fresh socket with jittered exponential backoff (`SCENE_RECONNECT`: 1 s first delay, doubling over 5 attempts, each cut by up to half at random). The new socket resumes from the last applied revision. An applied projection resets the count; the sixth loss in a row is `unavailable`.
-- A socket is replaced without backoff, using a fresh token, 5 s before its token's authentication expires (the ticket answer's `authenticationExpiresInMs`), and at once on `disconnect/authentication_expired`. The scene is kept, `recovering` until the new socket delivers.
-- A patch gap is repaired on the current socket (`SCENE_RECOVERY`: at most 4 buffered patches and a 64-revision gap, 1 s to wait for reordered predecessors). The client requests a backfill; 30 s without progress escalates to a snapshot request, and a stalled snapshot request to a reconnect.
-- A server older than the client (a deployment swap) is waited out: the scene is discarded and the client reconnects without an attempt cap, the delay capped at `SCENE_OLDER_SERVER_MAX_DELAY_MS` (16 s).
-- A newer or unknown version is final at once, reported as its `SceneCompatibilityCode`.
+While `recovering`, keep the last scene visible and show a reconnecting indicator. The SDK tries to resume automatically. If it reports `unavailable`, offer a retry button that calls `client.connect()`. For `authorization_lost`, check the player's credentials and access to the space before reconnecting.
 
 ## Local scene state
 
-`reduceSceneState(state, event)` (`src/scene-state.ts`) retains one `SceneStateProjection` from `emptyScene` across sign-in, sign-out and scope changes. Replacements increment intent; dropping older-intent or foreign-scope events prevents slow sockets overwriting the current world.
+If players can switch spaces or accounts, use `reduceSceneState` with `emptyScene` to keep late updates from a previous connection out of the current view.
 
 ## Telemetry
 
-`ClientTelemetry` (`src/telemetry.ts`), `{ measure(name, category, value) }`, optionally receives reducer latency, scene recovery and socket errors; otherwise nothing is measured.
+To monitor scene latency, recovery and socket errors, pass a `ClientTelemetry` object with a `measure(name, category, value)` method as the fourth argument to `SceneProjectionClient`.
 
 ## Send a command
 
-`WorldClient(origin, { fetch?, telemetry? })` (`src/world-client.ts`) holds the runtime's HTTP reads and commands. Every request is a `POST` with a fresh bearer token; the provider is called once per request. A command takes a `WorldAccess`: the credential provider, the observed scope and optional hooks:
+Use the same origin, decoded scope and credential provider as your scene connection. For example, to speak to an actor, pass its ID from the current scene.
 
-- `unauthorized`: called on a 401, except 401 `issuer-unavailable` (an issuer outage).
-- `worldModeRefused`: called when the world's mode (paused, read-only) refused the request.
-- `live`: whether the access is still current.
+```js
+import { WorldClient } from "@clockgrove/client";
 
-- **Commands** (`influence`, `say`, the conversation calls) answer a typed receipt or `{ refused }`: the server's error code or one of `CLIENT_RESULT_CODES`, `not_signed_in` (nothing sent: no access, or no token), `runtime_unavailable` (no answer) or `invalid_answer` (undecodable answer). Only a transport failure or a 5xx counts as `failed` in the `interaction_outcome` measurement.
-- **Change the viewed space** (`changeViewedSpace`) answers a `FollowDisposition`: `"changed"` when accepted, `"denied"` on a 401, a 403 or no token, or `"failed"` on a transport failure, 401 `issuer-unavailable` or any other answer. It never calls `unauthorized`.
-- **Reads** (`readDirectory`, `readWorldStatus`, `readWorldReadiness`, `readEntity`, `readWhy`, `readFlashback`, `readMarks`, `readViewTrace`) take an `AbortSignal` and throw `ApiRefusal` with the HTTP status and the answer's `reason` (else its `error` code). A transport or decoding failure or a 401 `issuer-unavailable` is 503; no token is 401. An answer about another scope, entity, zone or journal entry than the one asked for is refused as 403.
-- **Talk** (`ConversationTurns`, `src/turns.ts`) streams a turn as NDJSON. Deltas go to `onProvisional` for display only. A stream that ends without a receipt or refusal is resent under the same message id, at most 3 times, after reading the turn's durable status. A tool or approval wait polls that status once a second for up to 180 s. The turn in flight is kept in a `PendingTurnStore` (in memory by default; a browser host can pass `sessionStorage`), so `resumeTurn` settles it after a reload.
+const world = new WorldClient(origin);
+const receipt = await world.say({ scope, credential }, actorId, "Good morning");
+if ("refused" in receipt) console.log(receipt.refused);
+```
 
-`tasks <applicationRunId>` reads existing authoring workflow state/deadline/evidence under `runtime:world-author`, without transitions. Quote opaque IDs containing whitespace/escapes with `JSON.stringify(runId)`; refusals allow subsequent commands. SDK exports: `decodeAuthoringWorkflowRequest`, `decodeAuthoringWorkflowView`, `decodeAuthoringWorkflowSnapshot`, `WorldClient.readAuthoringWorkflow`.
+Check for a refusal before showing a command as successful. For reads such as `readWorldStatus`, catch `ApiRefusal` to handle HTTP errors. If you stream a conversation with `ConversationTurns`, display provisional text while waiting for the final receipt.
 
 ## Published package
 
-The npm package ships ES modules and TypeScript declarations with no runtime dependencies. Before 1.0, minor releases may change the API. Check the protocol supported by your world before upgrading.
+The package includes TypeScript declarations and has no runtime dependencies. Use ES module imports or `require("@clockgrove/client")` in Node.js. For CommonJS projects using TypeScript, set `"module": "NodeNext"` in `tsconfig.json` so TypeScript follows Node's module resolution rules.
+
+Before 1.0, minor releases may change the API. Check the protocol supported by your world before upgrading.
 
 - [Scene protocol](https://github.com/clockgrove/clockgrove/blob/main/docs/protocols/scene-protocol.md) and [realtime projection](https://github.com/clockgrove/clockgrove/blob/main/docs/protocols/realtime-projection.md)
 - [create-clockgrove](https://www.npmjs.com/package/create-clockgrove) starts a new world from a brief.
