@@ -20,7 +20,7 @@ import { ownedSubprocess } from "../lib/subprocess.mjs";
 import { digest, root } from "./evidence.mjs";
 import { REAL_PROVIDER, wave5HostedQualification } from "./qualify-wave5-hosted.mjs";
 
-import { pilotEvidence } from "./rubric-pilot-evidence.mjs";
+import { pilotRow } from "./rubric-pilot-evidence.mjs";
 
 const MANIFEST_FILE = "wave5-manifest.json";
 const MATRIX = "scripts/ci/qualify-wave5-scenarios.json";
@@ -113,7 +113,7 @@ const comparisonDomains = {
 const candidate = { commit: git("rev-parse", "HEAD"), clean: git("status", "--porcelain") === "" };
 
 const hostedQualification = await wave5HostedQualification(candidate, values["hosted-evidence"]);
-const pilot = await pilotEvidence(candidate.commit, values["pilot-evidence"]);
+const pilot = await pilotRow(candidate.commit, values["pilot-evidence"]);
 const pendingHosted = hostedQualification.filter(({ status }) => status === "pending");
 
 // Schema, policy, model and tool versions, read from their sources of truth.
@@ -512,16 +512,7 @@ const observabilityStatus =
       : "partial"
     : "missing";
 
-const humanItems = [
-  {
-    item: "conversation-usefulness rubric pilot (Kirk’s three recorded real-route conversations with two blind model judges, scored against #19)",
-    rubric: "the rubric approved by Kirk on 2026-11-07, issue 19",
-    status: pilot ? "passed" : "pending",
-    owner: "Kirk",
-    ownerIssue: 3,
-    evidence: pilot,
-  },
-];
+const humanItems = [pilot];
 
 // §20: each literal item with the rows that prove it.
 const rowStatus = (ids) => {

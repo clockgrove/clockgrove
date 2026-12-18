@@ -105,12 +105,21 @@ Validation recomputes each exit disposition and rejects unsupported claims.
 
 Approve both Qualification runs (#1344).
 
-[Kirk’s rubric pilot commands](../../scripts/ci/rubric-pilot-evidence.mjs)
-
 1. During `qualify:wave5:start:staging`, wait for “Wave 5 ready for redeploy”. Redeploy the same commit while the socket remains open.
 2. After start succeeds, `qualify:wave5:staging` checks its PostgreSQL checkpoint and a beacon.master conversation. Both rows await passing `--hosted-evidence`.
 
 Locally (unset `CLOCKGROVE_CLOUD_ENVIRONMENT`, pass `--out <dir>`), both report `hosted only` and exit 1.
+
+#### Scripted rubric pilot
+
+From the deployed checkout, set `CLOCKGROVE_STAGING_OWNER_TOKEN`, `VERCEL_AI_GATEWAY_API_KEY` and `CLOCKGROVE_STAGING_DEPLOY` (receipt JSON with `commit`, decimal string `runId` and UTC `completedAt`). Choose one available Gateway model each from openai/gpt-, google/gemini- and anthropic/claude-. The last judge resolves disputed items. Set `PILOT` to a new directory outside the checkout.
+
+```sh
+node scripts/ci/run-rubric-pilot.mjs --out "$PILOT" --judge "$FIRST" --judge "$SECOND" --judge "$THIRD"
+pnpm run qualify:wave5 --pilot-evidence "$PILOT/scored-1.json" --pilot-evidence "$PILOT/scored-2.json" --pilot-evidence "$PILOT/scored-3.json"
+```
+
+This spends Gateway credits, runs three [Talk scripts](../../scripts/ci/scripted-rubric-pilot.mjs) with `beacon.pilot` that can change staging, and sends blinded dialogue and selected evidence to judges. Keep the records and scores private until manifest digests are checked, then delete the directory, including partial runs.
 
 ### CI
 
