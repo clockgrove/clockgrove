@@ -14,9 +14,16 @@ export async function configureReferee(
   worldId: string,
   settings: { readonly enabled: boolean; readonly limitMicrousd: number },
 ): Promise<void> {
-  if (authorization.callerKind !== "person" || authorization.authentication?.method !== "issuer-token")
+  if (
+    authorization.callerKind !== "person" ||
+    authorization.authentication?.method !== "issuer-token"
+  )
     throw new AuthorizationRefusedError("Referee configuration requires a person.");
-  if (typeof settings.enabled !== "boolean" || !Number.isSafeInteger(settings.limitMicrousd) || settings.limitMicrousd < 0)
+  if (
+    typeof settings.enabled !== "boolean" ||
+    !Number.isSafeInteger(settings.limitMicrousd) ||
+    settings.limitMicrousd < 0
+  )
     throw new RangeError("Invalid referee settings.");
   await withClientTransaction(client, { authorization }, async () => {
     await client.query("SELECT clockgrove.configure_referee($1,$2,$3,$4)", [
@@ -44,8 +51,13 @@ export async function reserveRefereeModelCall(
   visitor: RefereeVisitor,
   ceilingMicrousd: number,
 ): Promise<boolean> {
-  if (authorization.callerKind !== "person" || authorization.authentication?.method !== "issuer-token"
-    || !Number.isSafeInteger(ceilingMicrousd) || ceilingMicrousd <= 0) return false;
+  if (
+    authorization.callerKind !== "person" ||
+    authorization.authentication?.method !== "issuer-token" ||
+    !Number.isSafeInteger(ceilingMicrousd) ||
+    ceilingMicrousd <= 0
+  )
+    return false;
   if (joinsWorldCommandGroup(client))
     throw new Error("a referee reservation must commit on its own client");
   return withClientTransaction(client, { authorization }, async () => {
