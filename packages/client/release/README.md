@@ -1,6 +1,6 @@
 # @clockgrove/client
 
-The dependency-free [Clockgrove](https://github.com/clockgrove/clockgrove) SDK maintains a committed scene across reconnects, sends commands and Talk turns, and accesses owner APIs (runs, effect approvals, MCP grants, usage, world modes). It includes protocol types and decoders and requires native `WebSocket` and `fetch` in browsers or Node 22+.
+The dependency-free [Clockgrove](https://github.com/clockgrove/clockgrove) SDK handles committed scenes, reconnection, commands, Talk, owner APIs and protocol decoding. Requires browser or Node 22+ `WebSocket` and `fetch`.
 
 ## Install
 
@@ -8,7 +8,7 @@ The dependency-free [Clockgrove](https://github.com/clockgrove/clockgrove) SDK m
 npm install @clockgrove/client
 ```
 
-ES modules with TypeScript declarations. Include `DOM` or `@types/node` for `WebSocket`, `fetch` and `AbortSignal`.
+ESM with TypeScript declarations. Include `DOM` or `@types/node`.
 
 ## Example
 
@@ -24,10 +24,8 @@ import {
 
 const origin = "https://world.example";
 declare const game: { token(): Promise<string> }; // your sign-in
-// The SDK requests fresh tokens on connect, reconnect, each request and ticket renewal
-// (within 5 s of expiry). It handles ticket exchange and retries.
+// Return fresh tokens for connections, reconnects, requests and ticket renewals (within 5 s of expiry). The SDK handles exchange and retries.
 const credential = () => game.token();
-// Decode branded scope IDs.
 const scope = decodeBrowserScope({
   tenantId: "t1",
   worldId: "w1",
@@ -35,7 +33,6 @@ const scope = decodeBrowserScope({
   spaceId: "yard",
 });
 
-// Only committed scenes reach the callback.
 const scene = new SceneProjectionClient(
   scope,
   () => sceneSocket(scope, credential, origin),
@@ -47,7 +44,7 @@ const world = new WorldClient(origin);
 const receipt = await world.say({ credential, scope }, decodeOpaqueId("beacon.master", "ObjectId"), "Good morning");
 if ("refused" in receipt) console.log("refused:", receipt.refused);
 
-// Submit once a movable object settles locally.
+// Submit after local settlement.
 const answer = await world.interact({ credential, scope }, "/v1/runtime/scene", {});
 if (answer.status !== 200) throw new Error(answer.refused);
 const observed = decodeLivingScene(answer.body);
@@ -75,7 +72,7 @@ scene.disconnect();
 
 Settlement requires `runtime:world-move-object`. Use current partition epochs (decimal strings)
 and frame. Coordinates are signed decimal integer strings (`"200"` means 0.2 m at three
-fractional digits in meters). Retry the same settlement unchanged if the outcome is unknown.
+fractional digits in meters). Retry uncertain settlements unchanged.
 Scene poses remain authoritative.
 
 [Scene protocol, HTTP API and conformance suite](https://github.com/clockgrove/clockgrove/tree/main/packages/client#readme)

@@ -7,14 +7,14 @@
 
 ## Overview
 
-A **scene** projects one timeline’s space via snapshot and ordered patches. Only the world grants visibility. Say, Influence and viewed-space commands use HTTP. Frames must be UTF-8 JSON text. Diagnostic correlation IDs reject outer whitespace.
+A **scene** projects one timeline’s space via snapshot and ordered patches. Only the world grants visibility. Say, Influence and viewed-space commands use HTTP. Send UTF-8 JSON text frames. Diagnostic correlation IDs reject outer whitespace.
 
 ## Value conventions
 
 - **ID:** non-empty string, no outer whitespace. Opaque: compare, never parse.
 - **Revision:** unbounded canonical unsigned decimal string (`"0"`, `"25"`). Examples exceed
   2^53. Use uint64 or bigint, never double.
-- **Simulation time:** simulated milliseconds since timeline start, in revision form at world clock speed.
+- **Simulation time:** milliseconds since timeline start at world speed, revision format.
 - **Signed decimal:** string, canonical decimal, optional `-`. Coordinates, origins, gravity,
   transforms.
 - **Timestamp:** RFC 3339 UTC ending in `Z`, optionally 1–9 fractional digits
@@ -39,14 +39,13 @@ For stable errors, validate versions before shape. Absent versions are missing f
 - `unsupported_projection_version`: `projectionVersion` is not 2.
 - `unsupported_client_version`: `clientVersion` is not 1.
 
-See [Reconnect and recovery](#reconnect-and-recovery).
+[Recovery](#reconnect-and-recovery)
 
 ## Connecting
 
-SDK HTTP calls forward W3C `traceparent` unchanged or generate one per call.
-`(await call.withTrace()).traceId` and `ApiRefusal.traceId` report the last
-`traceresponse` ID (`undefined` if unavailable or invalid), including decoding
-and validation refusals. `sceneSocket` traces ticket exchange separately from messages.
+SDK HTTP calls forward or generate W3C `traceparent`.
+`(await call.withTrace()).traceId` and `ApiRefusal.traceId` expose the latest
+`traceresponse` ID (`undefined` if unavailable or invalid), including decoding and validation refusals. `sceneSocket` traces ticket exchange separately from messages.
 
 Exchange tokens for per-connection tickets. Browsers cannot set WebSocket headers.
 
