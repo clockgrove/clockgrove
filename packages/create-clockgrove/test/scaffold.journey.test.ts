@@ -265,10 +265,14 @@ if (process.argv[1] === ${JSON.stringify(path.join(world, ".clockgrove/check.mjs
       ).rejects.toThrow('"path":"view.dimension"'),
     );
     const created = await creation;
-    // Compare the concurrently replayed inputs with the final commit, including vendored archives.
-    run("git", [`--work-tree=${fresh}`, "diff", "--exit-code", "HEAD", "--", ...inputs], world);
+    const replayFiles = [...inputs, "artifact.json"];
+    run(
+      "git",
+      [`--work-tree=${fresh}`, "diff", "--exit-code", "HEAD", "--", ...replayFiles],
+      world,
+    );
     expect(
-      run("git", [`--work-tree=${fresh}`, "ls-files", "--others", "--", ...inputs], world),
+      run("git", [`--work-tree=${fresh}`, "ls-files", "--others", "--", ...replayFiles], world),
     ).toBe("");
     expect(created.stdout).toContain("World created and quest replay passed");
     expect(created.stdout).toContain("Published private world: https://github.com/octocat/world\n");
