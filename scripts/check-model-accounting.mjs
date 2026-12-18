@@ -27,24 +27,58 @@ function discards(node) {
   );
 }
 
-function callback(node, checker) {
-  if (ts.isMethodDeclaration(node)) return node;
-  const shorthand = ts.isShorthandPropertyAssignment(node);
-  const expression = shorthand ? node.name : ts.skipOuterExpressions(node.initializer);
-  if (!ts.isIdentifier(expression)) return expression;
-  const symbol = shorthand
-    ? checker.getShorthandAssignmentValueSymbol(node)
-    : checker.getSymbolAtLocation(expression);
-  const declaration = symbol?.valueDeclaration;
-  if (declaration && ts.isVariableDeclaration(declaration) && declaration.initializer)
-    return ts.skipOuterExpressions(declaration.initializer);
-  return declaration;
+function resolveValue(node, checker, seen = new Set()) {
+  if (!node || seen.has(node)) return;
+  seen.add(node);
+  if (ts.isShorthandPropertyAssignment(node))
+    return resolveValue(
+      checker.getShorthandAssignmentValueSymbol(node)?.valueDeclaration,
+      checker,
+      seen,
+    );
+  if (
+    ts.isVariableDeclaration(node) ||
+    ts.isPropertyAssignment(node) ||
+    ts.isPropertyDeclaration(node)
+  )
+    return resolveValue(node.initializer, checker, seen);
+  const value = ts.skipOuterExpressions(node);
+  if (!ts.isIdentifier(value) && !ts.isPropertyAccessExpression(value)) return value;
+  const symbol = checker.getSymbolAtLocation(value);
+  const target = symbol?.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
+  return resolveValue(target?.valueDeclaration, checker, seen);
+}
+
+function propertyValue(node, name, checker) {
+  const property = checker.getTypeAtLocation(node).getProperty(name);
+  return resolveValue(property?.valueDeclaration, checker);
+}
+
+function recordsDecisions(options, checker) {
+  const sink = propertyValue(options, "accounting", checker);
+  if (!sink) return false;
+  // A factory's declared ModelAccountingSink type makes recordDecision optional.
+  const hasCallback = (value) =>
+    Boolean(value && propertyValue(value, "recordDecision", checker)?.body);
+  if (ts.isCallExpression(sink)) {
+    const body = checker.getResolvedSignature(sink)?.declaration?.body;
+    if (!body) return false;
+    if (!ts.isBlock(body)) return hasCallback(resolveValue(body, checker));
+    const results = [];
+    ts.forEachReturnStatement(body, (statement) => {
+      results.push(resolveValue(statement.expression, checker));
+    });
+    return results.length > 0 && results.every(hasCallback);
+  }
+  return hasCallback(sink);
 }
 
 function accountingProblems(files) {
   const options = { noLib: true, noResolve: true, types: [], allowJs: true };
   const host = ts.createCompilerHost(options, true);
   const sources = new Map(files);
+  host.fileExists = (name) => sources.has(path.relative(".", name));
+  host.directoryExists = () => true;
   host.getSourceFile = (name) => {
     const source = sources.get(name);
     if (source !== undefined)
@@ -55,6 +89,16 @@ function accountingProblems(files) {
   const problems = [];
   function visit(node) {
     if (
+      ts.isObjectLiteralExpression(node) &&
+      checker.getTypeAtLocation(node).getProperty("decisionAliases") &&
+      !recordsDecisions(node, checker)
+    ) {
+      const tree = node.getSourceFile();
+      const line = tree.getLineAndCharacterOfPosition(node.getStart()).line + 1;
+      problems.push(`${tree.fileName}:${line}: decisionAliases requires recordDecision`);
+    }
+    if (
+      ts.isPropertyDeclaration(node) ||
       ts.isPropertyAssignment(node) ||
       ts.isShorthandPropertyAssignment(node) ||
       ts.isMethodDeclaration(node)
@@ -63,7 +107,7 @@ function accountingProblems(files) {
         ? node.name.expression.text
         : node.name.text;
       if (name === "record" || name === "recordDecision" || name === "accounting") {
-        const value = callback(node, checker);
+        const value = resolveValue(node, checker);
         const tree = node.getSourceFile();
         const discarded =
           name === "accounting"
@@ -101,6 +145,21 @@ export async function checkModelAccounting(root) {
     const record = (row) => void row;
     createModelGateway({ accounting: { record, recordDecision: ignore } });
     const discarded = { record: () => false };
+    class Sink {
+      record = () => undefined;
+      recordDecision = async row => { void row; };
+    }
+    const accounting = collected;
+    const options = { decisionAliases: [alias], accounting };
+    createModelGateway(options);
+    createModelGateway({ decisionAliases: [alias], accounting: { record: save } });
+    createModelGateway({ decisionAliases: [alias], accounting: { recordDecision: undefined } });
+    function factory() { if (enabled) return collected; return good; }
+    createModelGateway({ decisionAliases: [alias], accounting: factory() });
+    const save = row => records.push(row);
+    const good = { record: save, recordDecision: save };
+    createModelGateway({ decisionAliases: [alias], accounting: good });
+    createModelGateway({ accounting: collected });
     `,
       ],
     ]),
@@ -112,6 +171,12 @@ export async function checkModelAccounting(root) {
       `${file}:10: record discards model accounting`,
       `${file}:10: recordDecision discards model accounting`,
       `${file}:11: record discards model accounting`,
+      `${file}:13: record discards model accounting`,
+      `${file}:14: recordDecision discards model accounting`,
+      `${file}:17: decisionAliases requires recordDecision`,
+      `${file}:19: decisionAliases requires recordDecision`,
+      `${file}:20: decisionAliases requires recordDecision`,
+      `${file}:22: decisionAliases requires recordDecision`,
     ],
   );
   const files = await sourceFiles(root, (name) => name.startsWith("apps/runtime/src/"));
