@@ -120,6 +120,16 @@ it("packed create bin scaffolds a real checked world and stores committed art in
       });
     const toolchain = path.resolve(path.dirname(await realpath(bin)), "../toolchain.tgz");
     const clean = { ...env, npm_config_cache: path.join(scratch, "world-cache") };
+    const look = path.join(scratch, "look.json");
+    await writeFile(look, JSON.stringify({ perspectiveDescription: "Fixture look override" }));
+    const failed = path.join(scratch, "failed-world");
+    const refusal = await bootstrap(failed);
+    const failedConfig = path.join(scratch, "failed-settings.json");
+    const failedSettings = JSON.stringify({
+      format: "assetgrove-settings/2",
+      stateDir: path.join(scratch, "failed-state"),
+    });
+    await writeFile(failedConfig, failedSettings);
     const created = await together(
       cli(
         [
@@ -152,6 +162,13 @@ it("packed create bin scaffolds a real checked world and stores committed art in
           GIT_CONFIG_VALUE_0: sharedHooks,
         },
       ),
+      expect(
+        cli(["--brief", brief, "--look", look, "--dir", failed, "--author", "Fixture author"], {
+          ...refusal.env,
+          ASSETGROVE_CONFIG: failedConfig,
+          PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH: path.join(scratch, "missing-chromium"),
+        }),
+      ).rejects.toThrow("Quest replay failed while loading the world; no screenshot was captured"),
       exec("npm", ["cache", "add", toolchain], { cwd: scratch, env: clean, timeout: 30_000 }),
     );
     expect(created.stdout).toContain("World created and quest replay passed");
@@ -217,23 +234,12 @@ it("packed create bin scaffolds a real checked world and stores committed art in
       resolved: "https://registry.npmjs.org/clockgrove/-/clockgrove-0.4.0.tgz",
       integrity: `sha512-${createHash("sha512").update(archive).digest("base64")}`,
     });
-    const look = path.join(scratch, "look.json");
-    await writeFile(look, JSON.stringify({ perspectiveDescription: "Fixture look override" }));
-    const failed = path.join(scratch, "failed-world");
-    const refusal = await bootstrap(failed);
-    await together(
-      exec("npm", ["ci", "--ignore-scripts", "--no-audit", "--no-fund"], {
-        cwd: world,
-        env: clean,
-        timeout: 30_000,
-      }),
-      expect(
-        cli(["--brief", brief, "--look", look, "--dir", failed, "--author", "Fixture author"], {
-          ...refusal.env,
-          PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH: path.join(scratch, "missing-chromium"),
-        }),
-      ).rejects.toThrow("Quest replay failed while loading the world; no screenshot was captured"),
-    );
+    await exec("npm", ["ci", "--ignore-scripts", "--no-audit", "--no-fund"], {
+      cwd: world,
+      env: clean,
+      timeout: 30_000,
+    });
+    expect(await readFile(failedConfig, "utf8")).toBe(failedSettings);
     expect(() => run("git", ["rev-parse", "--verify", "HEAD"], failed)).toThrow();
     expect(
       await readFile(path.join(failed, ".assetgrove/art-direction/BIBLE.md"), "utf8"),

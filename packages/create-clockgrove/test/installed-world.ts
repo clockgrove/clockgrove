@@ -92,7 +92,14 @@ if (args[0] === "pack") {
   }
   fs.copyFileSync(path.join(__dirname, "package-lock.json"), "package-lock.json");
   const modules = path.join(__dirname, "node_modules");
-  require("node:child_process").execFileSync("cp", ["-a", modules, "node_modules"], {timeout: 30000});
+  if (process.env.WRITABLE_MODULES === "true") {
+    require("node:child_process").execFileSync("cp", ["-a", modules, "node_modules"], {timeout: 30000});
+  } else {
+    // Git's node_modules/ ignore rule requires a real directory.
+    fs.mkdirSync("node_modules");
+    for (const name of fs.readdirSync(modules))
+      fs.symlinkSync(path.join(modules, name), path.join("node_modules", name));
+  }
 }
 `,
       { mode: 0o755 },
@@ -105,7 +112,7 @@ if (args[0] === "pack") {
   }
 }
 
-export async function bootstrap(world: string) {
+export async function bootstrap(world: string, writable = false) {
   const { inject } = await import("vitest");
   const { bin, directory } = inject("worldBootstrap");
   return {
@@ -113,6 +120,7 @@ export async function bootstrap(world: string) {
     env: {
       PATH: `${directory}:${process.env.PATH}`,
       BOOTSTRAP_WORLD: world,
+      WRITABLE_MODULES: String(writable),
     },
   };
 }

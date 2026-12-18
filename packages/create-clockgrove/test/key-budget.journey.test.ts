@@ -36,7 +36,7 @@ it("packed world preserves the budget and resolves the saved key recipe for the 
       }),
     );
     const world = path.join(scratch, "world");
-    const { bin, env: bootstrapEnv } = await bootstrap(world);
+    const { bin, env: bootstrapEnv } = await bootstrap(world, true);
     expect(
       run(
         process.execPath,
