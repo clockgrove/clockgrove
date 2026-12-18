@@ -81,6 +81,8 @@ export interface LocalWorldOptions {
   readonly spendCapMicrousd?: number;
   /** Loopback stand-in for gateway journeys. Never set by a pack or CLI argument. */
   readonly gatewayOrigin?: string;
+  /** Prebuilt local Worker shared by journeys that start multiple isolated worlds. */
+  readonly workerScript?: string;
   /** The pack directory. */
   readonly pack: string;
   /** Persistent root for private games, independent of the disposable shared database. */
@@ -191,8 +193,9 @@ function adminConnection(environment: Readonly<Record<string, string>>): string 
   return url.toString();
 }
 
-/** Bundles the production Worker into `output` and names its one entry file. */
-async function bundleWorker(owner: string, output: string): Promise<string> {
+/** Bundle the local Worker under the caller's temporary directory and return its entry path. */
+export async function bundleLocalWorker(owner: string): Promise<string> {
+  const output = path.join(owner, "bundle");
   const config = path.join(owner, "wrangler.json");
   await writeFile(
     config,
@@ -230,7 +233,7 @@ async function bundleWorker(owner: string, output: string): Promise<string> {
   const entries = (await readdir(output)).filter((name) => name.endsWith(".js"));
   if (entries.length !== 1 || entries[0] === undefined)
     throw new Error(`the Worker bundle has ${entries.length} entries`);
-  return entries[0];
+  return path.join(output, entries[0]);
 }
 
 /** The pack's `runtime.json` (model and approver), when it has one. */
@@ -265,9 +268,11 @@ export async function runLocalWorld(
   const testOwner = options.testOwner;
   let games: ReturnType<typeof openPrivateGames> | undefined;
   const owner = await mkdtemp(path.join(tmpdir(), "clockgrove-world-"));
-  const output = standalone ? import.meta.dirname : path.join(owner, "bundle");
+  const script =
+    options.workerScript ??
+    (standalone ? path.join(import.meta.dirname, "world-entry.js") : undefined);
   // The Worker bundles while the cluster starts; a failed bundle is reported where it is awaited.
-  const bundling = standalone ? Promise.resolve("world-entry.js") : bundleWorker(owner, output);
+  const bundling = script ? Promise.resolve(script) : bundleLocalWorker(owner);
   bundling.catch(() => undefined);
   try {
     const pack = await realpath(options.pack);
@@ -464,9 +469,9 @@ export async function runLocalWorld(
               host: "127.0.0.1",
               port: options.port,
               rootPath: owner,
-              modulesRoot: output,
+              modulesRoot: path.dirname(entry),
               modules: true,
-              scriptPath: path.join(output, entry),
+              scriptPath: entry,
               compatibilityDate: COMPATIBILITY_DATE,
               compatibilityFlags: COMPATIBILITY_FLAGS,
               resourcePersistencePath: path.join(owner, "storage"),

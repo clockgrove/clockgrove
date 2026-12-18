@@ -2,12 +2,23 @@ import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it } from "vitest";
 import { writeLighthouseGame } from "../../../packages/simulator/test/fixtures/winnability.js";
 import { TEST_ISSUER } from "../local/test-issuer.js";
-import { type LocalWorldReady, runLocalWorld } from "../local/world.js";
+import { bundleLocalWorker, type LocalWorldReady, runLocalWorld } from "../local/world.js";
 
 const browser = "https://play.example";
+
+// Only the compiled code is shared. Each start still provisions a fresh runtime and database.
+let bundleDirectory: string;
+let workerScript: string;
+beforeAll(async () => {
+  bundleDirectory = await mkdtemp(join(tmpdir(), "private-worker-"));
+  workerScript = await bundleLocalWorker(bundleDirectory);
+});
+afterAll(async () => {
+  if (bundleDirectory) await rm(bundleDirectory, { recursive: true, force: true });
+});
 
 async function serve<T>(
   pack: string,
@@ -20,6 +31,7 @@ async function serve<T>(
   const running = runLocalWorld(
     {
       pack,
+      workerScript,
       clientOrigins: [browser],
       privateGameDirectory: join(pack, "state"),
       privateGameNow,
