@@ -41,14 +41,15 @@ it("records only the proposed weaker mark even when a strike would break the tar
       useCondition: { opened: true },
     }),
   ]);
-  const result = decideVisitorReferee(
-    policy,
-    { state, possessions: [] },
-    visitor,
-    pair,
-    cause,
-    scratch,
-  );
+  const current: MobilityState = { state, possessions: [] };
+  expect(
+    decideVisitorReferee(policy, current, visitor, pair, cause, { ...scratch, grade: 3 }),
+  ).toEqual({
+    changed: false,
+    state,
+    reason: "A mark that deep would break the target.",
+  });
+  const result = decideVisitorReferee(policy, current, visitor, pair, cause, scratch);
   if (!result.changed) throw new Error(result.reason);
   const condition = { opened: true, mark: 1, damageEventId: "scratch" };
   const physical = { ...pair, spaceId, condition } as const;

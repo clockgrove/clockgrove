@@ -41,7 +41,8 @@ value leaves the state unchanged with a reason. The only effect proposal is
 invalidate it.
 
 A permitted strike with this tool on this target sets the maximum grade. The
-referee can strengthen a mark without breaking even a fragile target. It cannot
+referee refuses grade 3 when the strike would break the target. It can still
+apply a weaker grade that strengthens the existing mark. It cannot
 replace a stronger mark or change any other property. Record the resulting
 condition and its event ID. Use `replayVisitorReferee` with the recorded physical
 transition for replay, without the visitor's private identity or another proposal.

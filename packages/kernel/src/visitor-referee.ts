@@ -55,6 +55,8 @@ export function decideVisitorReferee(
   if (mark <= (previous?.mark ?? 0)) return unchanged("The existing mark is at least that strong.");
   if (mark > (limit.transition.condition.mark ?? 0))
     return unchanged("The tool cannot leave a mark that strong.");
+  if (mark === 3 && limit.transition.condition.broken)
+    return unchanged("A mark that deep would break the target.");
   const transition: RefereeTransition = {
     personaId: visitor.personaId,
     spaceId: limit.transition.spaceId,
