@@ -193,10 +193,12 @@ New journal results carry `receiptVersion: 2`, including refusals. Exact retries
 `decodeCommandReceipt(value, binding, path?)` decodes a version-1 `CommandReceipt`. It decodes
 `target` with the supplied `ActorTargetBinding` and requires `tenantId` to equal the target's
 tenant. Fields: `provenance`, `tenantId`, `commandId`, `requestHash`, `status`, `target`, optional
-`attribution`, `actionId`, `correlationId`, optional `causationId`, `expected` (optional stream
+`attribution`, `actionId`, `correlationId`, `traceId`, optional `causationId`, `expected` (optional stream
 sequence, partition revision and routing epoch), optional `authorityDecisionId`,
 `committedEventIds`, optional `result`, `createdAt`, `committedAt` and `failedAt`.
 
+- `traceId` is the nonzero, 32-character lowercase hexadecimal W3C trace id of the first write.
+  Retries keep the stored id. Trace headers are excluded from command identity.
 - An `attributed` receipt has `attribution` and `actionId` (equal to
   `attribution.causalRootActionId`), and has `authorityDecisionId` exactly when not `pending`.
 - A `legacy-wave0` receipt has no `attribution`, `actionId` or `authorityDecisionId`; status and

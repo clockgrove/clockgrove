@@ -137,6 +137,7 @@ export const commandReceipts = clockgrove.table(
     attribution: jsonb("attribution"),
     actionId: text("action_id"),
     correlationId: text("correlation_id"),
+    traceId: text("trace_id").notNull(),
     causationId: text("causation_id"),
     expected: jsonb("expected"),
     authorityDecisionId: text("authority_decision_id"),

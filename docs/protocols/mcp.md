@@ -51,7 +51,8 @@ privacy. Tenant/world/timeline identifiers are untrusted scope, never authority.
 `command_submit` takes the same strict version-1 envelope as `/v1/runtime/commands` and returns
 the ordinary receipt (committed, kernel-refused or denied). Boundary failures use fixed error
 categories. Command identity includes the MCP client identity, so another client's token cannot
-adopt an earlier receipt.
+adopt an earlier receipt. The hosted `command_receipt` read returns the original command's
+`receipt.traceId` through the causal inspector, even when that read uses a different trace.
 
 Client identity is `<issuer>#<client>`: the verifying issuer, joined with the token's `azp` (else
 `client_id`) when that is 1 to 128 printable characters. The command owner seals
