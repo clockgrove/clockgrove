@@ -82,6 +82,7 @@ export * from "./postgres-visitor-moderation.js";
 export {
   currentVisitorAnchor,
   currentVisitorInventory,
+  currentVisitorSenses,
   currentVisitorTransition,
   currentVisitorView,
   replayVisitorAnchor,

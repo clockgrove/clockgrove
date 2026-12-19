@@ -4,8 +4,10 @@ import {
   decodeVisitorTransition,
   foldVisitorTransition,
   type RuntimeAuthorizationContext,
+  replayVisitorSenses,
   type VisitorHoldings,
   visitorPossession,
+  visitorSoundChanges,
   type WorldPartitionScope,
 } from "@clockgrove/application";
 import {
@@ -120,10 +122,92 @@ async function readPossessions(
     .filter((p) => p !== null);
 }
 
+/** Restrict the temporary evidence ceiling to a trusted query in the visitor transaction. */
+export async function withVisitorEvidence<T>(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  query: () => Promise<T>,
+) {
+  const setCeiling = "SELECT set_config('app.privacy_ceiling', $1, true)";
+  await client.query(setCeiling, [
+    JSON.stringify({ version: 1, allowedCategories: ["public_scene", "operator_evidence"] }),
+  ]);
+  const result = await query();
+  // A failed query aborts the enclosing transaction and rolls back the local setting.
+  await client.query(setCeiling, [JSON.stringify(authorization.privacyCeiling)]);
+  return result;
+}
+
+type HistoryValues = ReturnType<typeof historyValues>;
+
+async function readSenses(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: VisitorScope,
+  values: HistoryValues,
+  through?: bigint,
+) {
+  const { rows } = await withVisitorEvidence(client, authorization, () =>
+    client.query(
+      `SELECT schema_version AS "schemaVersion", event_id AS "eventId", command_id AS "commandId",
+              event_type AS type, privacy_class AS "privacyClass", attribution, payload,
+              payload_hash AS "payloadHash"
+       ${lineage} AND ($8::bigint IS NULL OR partition_sequence<=$8)
+       AND event_type IN ('VisitorTransition','visitor.sense','visitor.hearing')
+       ORDER BY partition_sequence`,
+      [...values.slice(0, 7), through?.toString() ?? null],
+    ),
+  );
+  const visitor = { ...scope, principalId: authorization.principalId };
+  const replay = replayVisitorSenses(visitor, rows as Parameters<typeof replayVisitorSenses>[1]);
+  return { senses: replay.senses, soundChanges: visitorSoundChanges(replay, visitor) };
+}
+
+/** Replay personal memory, shared flames and listener-only changes at the hydrated journal cut. */
+export function currentVisitorSenses(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: VisitorScope,
+  through: bigint,
+) {
+  return withClientTransaction(client, { authorization }, async () => {
+    const { values } = await authorizeReader(client, authorization, scope);
+    return readSenses(client, authorization, scope, values, through);
+  });
+}
+
+async function readListeners(
+  client: PostgreSqlClient,
+  values: HistoryValues,
+  roles: readonly string[],
+) {
+  const identity = "principal_id, attribution->>'worldMembershipId', attribution->>'personaId'";
+  const { rows } = await client.query(
+    `SELECT principal_id, attribution->>'worldMembershipId' AS membership_id,
+            attribution->>'personaId' AS persona_id, payload, payload_hash AS "payloadHash"
+       FROM (
+         SELECT DISTINCT ON (${identity}) event_id,principal_id,attribution,payload,payload_hash
+         ${lineage} AND event_type='VisitorTransition'
+         ORDER BY ${identity}, partition_sequence DESC
+       ) latest WHERE clockgrove.visitor_authorized($1,$2,$3,$4,$5,$8,$9,$10,event_id)`,
+    [...values, roles],
+  );
+  return rows.map((row) => {
+    const anchor = row as Record<string, unknown>;
+    return {
+      principalId: decodeOpaqueId(anchor.principal_id, "PrincipalId"),
+      worldMembershipId: decodeOpaqueId(anchor.membership_id, "WorldMembershipId"),
+      personaId: decodeOpaqueId(anchor.persona_id, "WorldPersonaId"),
+      spaceId: decodeVisitorTransition(row).spaceId,
+    };
+  });
+}
+
 /** Called before the owner switch, while begin_command holds the route lock. */
 export async function lockedVisitorAnchor(
   client: PostgreSqlClient,
   scope: VisitorScope,
+  authorization: RuntimeAuthorizationContext,
   roles: readonly string[],
   payload: unknown,
 ) {
@@ -163,6 +247,8 @@ export async function lockedVisitorAnchor(
   }
   return {
     visitorAnchor,
+    visitorSenses: (await readSenses(client, authorization, scope, values)).senses,
+    visitorListeners: await readListeners(client, values, roles),
     holdings: {
       possessions,
       presentPersonas: presentRecipient ? [presentRecipient.recipientPersonaId] : [],

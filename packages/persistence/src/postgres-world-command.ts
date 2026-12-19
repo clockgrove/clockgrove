@@ -42,6 +42,8 @@ import {
   NO_METRICS,
   PartitionStateIntegrityError,
   recordMetric,
+  VISITOR_HEARING,
+  VISITOR_SENSE,
 } from "@clockgrove/application";
 
 import {
@@ -68,7 +70,7 @@ import {
   installAuthorization,
   withClientTransaction,
 } from "./postgres-transaction.js";
-import { lockedVisitorAnchor, possessionsAt } from "./postgres-visitors.js";
+import { lockedVisitorAnchor, possessionsAt, withVisitorEvidence } from "./postgres-visitors.js";
 import { writeWorldGraphInTransaction } from "./postgres-world-graph.js";
 import { sha256Hex } from "./r2-bucket.js";
 
@@ -435,6 +437,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               worldMembershipId,
               personaId,
             },
+            request.authorization,
             request.authorityDecision.inputs.roles,
             request.command.payload,
           );
@@ -736,10 +739,17 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             ],
           );
         }
-        const appended = await this.client.query(
-          `SELECT clockgrove.append_command($1::jsonb, $2::text) AS result`,
-          [encodeAppend(request, append), appendStage],
-        );
+        const appendCommand = () =>
+          this.client.query(`SELECT clockgrove.append_command($1::jsonb, $2::text) AS result`, [
+            encodeAppend(request, append),
+            appendStage,
+          ]);
+        const privateVisitorFacts =
+          isVisitorCommand(request.command.type) &&
+          append.events.some(({ type }) => type === VISITOR_SENSE || type === VISITOR_HEARING);
+        const appended = privateVisitorFacts
+          ? await withVisitorEvidence(this.client, request.authorization, appendCommand)
+          : await appendCommand();
         written = append;
         // The graph the committed events project, in this transaction, as the world's system
         // principal (issue 543); the caller's authorization is restored after it.

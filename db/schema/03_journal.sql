@@ -80,7 +80,7 @@ BEGIN
       v_visitor_decision IS NULL OR v_outcome <> 'rejected' OR v_denial NOT IN ('entry-denied','not-joined','policy-denied','unavailable','anchored','space-only',
       'invalid-input','invalid-crossing','wrong-placement','not-held','inaccessible','full','gift-refused','absent','group','unknown-target',
       'unknown-use','same-object','tool-unreachable','target-unreachable','tool-unsupported','target-unsupported',
-      'missing-physics','unusable','already-opened')
+      'missing-physics','unusable','already-opened','too-dark','not-light')
   ) THEN
     RAISE EXCEPTION 'invalid visitor denial' USING ERRCODE = '22023';
   END IF;
@@ -407,7 +407,10 @@ BEGIN
 
   -- Persist the complete stable response and the decision reference before the caller commits.
   committed_result := jsonb_build_object(
-    'receiptVersion', 2, 'value', p_request->'stableResult', 'events', committed_events,
+    'receiptVersion', 2, 'value', p_request->'stableResult', 'events',
+    CASE WHEN v_visitor_decision IS NULL THEN committed_events ELSE
+      jsonb_path_query_array(committed_events, '$[*] ? (@.type != "visitor.sense" && @.type != "visitor.hearing")')
+    END,
     'projectionDelta', p_request->'projectionDelta'
   );
   UPDATE clockgrove.command_receipts AS receipt
