@@ -5,6 +5,9 @@ import { join, resolve } from "node:path";
 import { expect, it } from "vitest";
 import { installRuntime } from "./installed-runtime.js";
 
+// Node 26's permission model also gates sockets (`--allow-net`); Node 24 has no such flag.
+const NET = process.allowedNodeEnvironmentFlags.has("--allow-net") ? ["--allow-net"] : [];
+
 it("installed pack check replays fixture goldens in Node and workerd and rejects a changed reference", async () => {
   const scratch = await mkdtemp(join(tmpdir(), "toolchain-conformance-"));
   const root = resolve(import.meta.dirname, "../../..");
@@ -20,6 +23,7 @@ it("installed pack check replays fixture goldens in Node and workerd and rejects
           `--allow-fs-read=${scratch}`,
           `--allow-fs-write=${scratch}`,
           "--allow-child-process",
+          ...NET,
           join(scratch, "node_modules/.bin/clockgrove"),
           "pack",
           "check",
