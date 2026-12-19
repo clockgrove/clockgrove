@@ -153,10 +153,12 @@ try {
 
 async function notices(inputs) {
   const packages = new Map();
+  const visited = new Set();
   for (const input of inputs) {
     if (!input.includes("node_modules/")) continue;
     let directory = path.dirname(path.resolve(root, input));
-    while (directory !== path.dirname(directory)) {
+    while (directory !== path.dirname(directory) && !visited.has(directory)) {
+      visited.add(directory);
       try {
         const manifest = JSON.parse(await readFile(path.join(directory, "package.json"), "utf8"));
         if (manifest.name) {

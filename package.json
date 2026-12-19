@@ -5,7 +5,7 @@
   "license": "MIT",
   "type": "module",
   "engines": {
-    "node": "24.21.0"
+    "node": "26.15.0"
   },
   "packageManager": "pnpm@12.9.1",
   "scripts": {
@@ -104,21 +104,21 @@
   "devDependencies": {
     "@arethetypeswrong/cli": "0.18.6",
     "@biomejs/biome": "2.6.10",
-    "@types/node": "26.6.11",
+    "@types/node": "26.6.12",
     "@typescript/native": "npm:typescript@7.0.2",
     "ajv": "8.20.0",
-    "dependency-cruiser": "18.9.0",
+    "dependency-cruiser": "18.9.1",
     "esbuild": "0.28.2",
     "libpg-query": "18.3.0",
     "marked": "18.4.2",
     "parse-srcset": "1.0.2",
     "parse5": "8.1.1",
-    "playwright": "1.65.0",
+    "playwright": "1.66.0",
     "publint": "0.3.25",
-    "turbo": "2.11.13",
+    "turbo": "2.11.14",
     "typescript": "npm:@typescript/typescript6@6.0.2",
     "vitest": "5.1.2",
-    "wrangler": "4.171.0",
+    "wrangler": "4.173.1",
     "yaml": "2.9.1",
     "zod": "4.6.7"
   }
