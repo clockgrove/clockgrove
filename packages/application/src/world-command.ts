@@ -73,6 +73,7 @@ import {
   RULE_CONTROL_CHANGED,
   VISITOR_MOBILITY,
   VISITOR_REFEREE,
+  VISITOR_SENSE,
   VISITOR_SPEECH,
   VISITOR_TRANSITION,
   VISITOR_USE,
@@ -116,12 +117,17 @@ import {
   witnessedSpeech,
   witnessedVisit,
 } from "./visitor-command.js";
-import { movePossessions, type VisitorHoldings } from "./visitor-mobility.js";
+import {
+  movePossessions,
+  resolveVisitorOperands,
+  type VisitorHoldings,
+} from "./visitor-mobility.js";
 import {
   prepareVisitorReferee,
   publicVisitorRefereePayload,
   settleVisitorReferee,
 } from "./visitor-referee.js";
+import { settlePhysicalSounds, settleVisitorSenses } from "./visitor-senses.js";
 import type { VisitorUsePayload } from "./visitor-use.js";
 import type { EncodedWorldContinuation, WorldContinuationRecord } from "./world-continuation.js";
 import { continuationCommandId, encodeWorldContinuation } from "./world-continuation.js";
@@ -164,6 +170,8 @@ export const TRUSTED_COMMAND_ISSUED_AT = "1970-01-01T00:00:00.000Z";
 /** The partition state `begin` locked for this command, decoded and verified. */
 export interface LockedPartitionState {
   readonly warningActHash?: string;
+  readonly visitorSenses?: Settlement["senses"];
+  readonly visitorListeners?: Settlement["listeners"];
   readonly refereeDecision?: { prepared: PreparedReferee; answer: RefereeAnswer };
   readonly holdings?: VisitorHoldings;
   readonly visitorAnchor?: SpaceId | null;
@@ -287,6 +295,7 @@ export interface WorldCommandJournal {
     learning?: WorldLearningRead,
     changesetId?: string,
     previewStep?: PreviewRunFence,
+    visitorPolicy?: InstalledVisitorPolicy["policy"],
   ): Promise<JournalExecuteResult>;
 }
 
@@ -467,6 +476,8 @@ export type WorldCommandValue =
       stateHash: string;
       visitorSpaceId?: SpaceId;
       inventory?: readonly string[];
+      found?: SenseResult["found"];
+      soundChanges?: SenseResult["changes"];
       clockPolicy?: TimelineClockPolicy;
     }>
   | Readonly<{
@@ -789,7 +800,7 @@ async function runWorldCommand(
           request.previewRoots,
           visit && anchor !== undefined && ports.visitors
             ? {
-                run: () => visit(anchor),
+                run: (state, senses) => visit(anchor, { state, senses }),
                 installed: ports.visitors,
                 speechPolicy,
                 referee: ports.referee,
@@ -819,6 +830,7 @@ async function runWorldCommand(
       learning,
       changesetId,
       request.previewStep,
+      visit ? ports.visitors?.policy : placementPolicy,
     );
   const result = await execute().catch(async (error: unknown) => {
     if (!(error instanceof RefereePrepared) || !ports.referee || !ports.journal.recordRefereeAnswer)
@@ -909,12 +921,26 @@ function controlEventId(request: JournalExecuteRequest) {
   return decodeOpaqueId(`${request.command.commandId}:event:0`, "EventId");
 }
 
+type Settlement = Parameters<typeof settleVisitorSenses>[0];
+type SenseResult = Extract<ReturnType<typeof settleVisitorSenses>, { ok: true }>;
+
+function visitorRefusal({ code, reason }: { code: string; reason: string }): WorldCommandAppend {
+  return {
+    outcome: "rejected",
+    visitorDenial: code,
+    events: [],
+    projectionDelta: null,
+    stableResult: { status: "refused", refusal: { code, path: "payload", reason } },
+  };
+}
+
 function appendControl(
   request: JournalExecuteRequest,
   locked: LockedPartitionState,
   type:
     | typeof CLOCK_POLICY_CHANGED
     | typeof RULE_CONTROL_CHANGED
+    | typeof VISITOR_SENSE
     | typeof VISITOR_TRANSITION
     | typeof VISITOR_REFEREE
     | typeof VISITOR_USE
@@ -924,48 +950,41 @@ function appendControl(
   visitorSpaceId?: SpaceId,
   simulationTime = locked.document.state.simulationTime,
   movement?: Extract<ReturnType<typeof movePossessions>, { ok: true }>,
+  settlement?: Omit<Settlement, "firstEventIndex">,
 ): WorldCommandAppend {
   const route = request.route;
   if (route === undefined) throw new TypeError("control command route required");
-  const events: JournalEventDraft[] =
-    payload === null
-      ? []
-      : [
-          {
-            schemaVersion: 2,
-            eventId: controlEventId(request),
-            type,
-            ...route,
-            simulationTime,
-            correlationId: request.command.context.correlationId,
-            attribution: {
-              ...request.command.attribution,
-              authorityDecisionId: request.authorityDecision.authorityDecisionId,
-            },
-            ...(request.command.attribution.principalId === undefined
-              ? {}
-              : { principalId: request.command.attribution.principalId }),
-            policyVersions:
-              clockPolicy === undefined ? {} : { clock: clockPolicy.version.toString() },
-            privacyClass: KERNEL_EVENT_PRIVACY_CLASS,
-            payloadHash: computePayloadHash(payload),
-            payload,
-          },
-        ];
+  const envelope = {
+    ...route,
+    simulationTime,
+    correlationId: request.command.context.correlationId,
+    attribution: {
+      ...request.command.attribution,
+      authorityDecisionId: request.authorityDecision.authorityDecisionId,
+    },
+    ...(request.command.attribution.principalId === undefined
+      ? {}
+      : { principalId: request.command.attribution.principalId }),
+    policyVersions: clockPolicy === undefined ? {} : { clock: clockPolicy.version.toString() },
+  };
+  const events: JournalEventDraft[] = [];
+  if (payload !== null)
+    events.push({
+      ...envelope,
+      schemaVersion: 2,
+      eventId: controlEventId(request),
+      type,
+      privacyClass: KERNEL_EVENT_PRIVACY_CLASS,
+      payloadHash: computePayloadHash(payload),
+      payload,
+    });
   if (movement) {
     const payload = movement.payload;
     events.push({
+      ...envelope,
       schemaVersion: 2,
       eventId: decodeOpaqueId(`${request.command.commandId}:event:${events.length}`, "EventId"),
       type: VISITOR_MOBILITY,
-      ...route,
-      simulationTime,
-      correlationId: request.command.context.correlationId,
-      attribution: {
-        ...request.command.attribution,
-        authorityDecisionId: request.authorityDecision.authorityDecisionId,
-      },
-      principalId: request.authorization.principalId,
       policyVersions: Object.fromEntries(
         payload.versions.map((v) => [v.policyId, v.policyVersion]),
       ),
@@ -973,6 +992,13 @@ function appendControl(
       payloadHash: computePayloadHash(payload),
       payload,
     });
+  }
+  // The public receipt must not reveal how many other visitors heard the act.
+  const eventCount = events.length;
+  const sensory = settlement && settleVisitorSenses({ ...settlement, firstEventIndex: eventCount });
+  if (sensory) {
+    if (!sensory.ok) return visitorRefusal(sensory);
+    for (const draft of sensory.events) events.push({ ...envelope, ...draft });
   }
   verifyJournalRequest({ ...request, events }, JOURNAL_EVENT_REGISTRY);
   const state = encodePartitionState(
@@ -993,7 +1019,9 @@ function appendControl(
       revision: state.revision.toString(),
       simulationTime: simulationTime.toString(),
       complete: locked.continuation === undefined,
-      eventCount: events.length,
+      eventCount,
+      ...(sensory?.found.length ? { found: sensory.found } : {}),
+      ...(sensory?.changes.length ? { soundChanges: sensory.changes } : {}),
       ...(visitorSpaceId === undefined ? {} : { visitorSpaceId }),
       ...(movement ? { inventory: movement.inventory } : {}),
       stateHash: state.stateHash,
@@ -1110,7 +1138,10 @@ function runKernel(
   visit?: {
     referee: WorldCommandPorts["referee"];
     decision: { prepared: PreparedReferee; answer: RefereeAnswer } | undefined;
-    run: () => ReturnType<ReturnType<typeof visitorAction>>;
+    run: (
+      state: WorldState,
+      senses: Settlement["senses"],
+    ) => ReturnType<ReturnType<typeof visitorAction>>;
     installed: InstalledVisitorPolicy;
     speechPolicy: WorldPerceptionPolicy | undefined;
   },
@@ -1222,11 +1253,14 @@ function runKernel(
     moved = true;
   }
   if (visit) {
-    const result = visit.run();
+    const senses = locked.visitorSenses ?? emptyVisitorSenses;
+    const result = visit.run(state, senses);
     if (!result.ok)
       return {
         outcome: "rejected",
         ...(result.code === "entry-denied" ||
+        result.code === "too-dark" ||
+        command.type === VISITOR_SENSE ||
         command.type === VISITOR_MOBILITY ||
         command.type === VISITOR_USE ||
         command.type === VISITOR_REFEREE
@@ -1280,17 +1314,54 @@ function runKernel(
         state.simulationTime,
       );
     }
+    const { policy } = visit.installed;
+    const { spaceId } = result;
+    const principalId = request.authorization.principalId;
+    const personaId = authorityDecision.inputs.personaId!;
+    const worldMembershipId = authorityDecision.inputs.worldMembershipId!;
+    const current = { state, possessions: holdings?.possessions ?? [] };
+    const listenerAnchors = locked.visitorListeners ?? [];
+    const listeners =
+      result.transition?.kind === "moved"
+        ? listenerAnchors.map((listener) =>
+            listener.personaId === personaId &&
+            listener.principalId === principalId &&
+            listener.worldMembershipId === worldMembershipId
+              ? { ...listener, spaceId }
+              : listener,
+          )
+        : listenerAnchors;
+    const settlement = {
+      policy,
+      current,
+      senses,
+      principalId,
+      personaId,
+      worldMembershipId,
+      spaceId,
+      commandId: command.commandId,
+      listeners,
+    };
+    if (result.sense)
+      return appendControl(
+        request,
+        locked,
+        VISITOR_SENSE,
+        null,
+        undefined,
+        spaceId,
+        state.simulationTime,
+        undefined,
+        { ...settlement, action: result.sense },
+      );
     const carry =
       result.transition?.kind === "moved" &&
       holdings &&
       visitorInventory(holdings.possessions, authorityDecision.inputs.personaId!).length > 0;
-    const action = result.action ?? (carry ? result.spaceId : undefined);
-    if ((action || result.objectUse || result.referee) && (!holdings || !locked.visitorAnchor))
+    const input = result.action ?? result.objectUse;
+    if ((carry || input || result.referee) && (!holdings || !locked.visitorAnchor))
       throw new TypeError("visitor inventory unavailable");
-    if (
-      (action || result.objectUse || result.referee) &&
-      command.expected.partitionRevision === undefined
-    )
+    if ((carry || input || result.referee) && command.expected.partitionRevision === undefined)
       return {
         outcome: "rejected",
         visitorDenial: "invalid-input",
@@ -1301,24 +1372,15 @@ function runKernel(
           refusal: { code: "invalid-input", path: "command.expected.partitionRevision" },
         },
       };
-    if (result.referee || result.objectUse) {
-      const context = {
-        policy: visit.installed.policy,
-        current: { state, possessions: holdings!.possessions },
-        visitor: {
-          senses: emptyVisitorSenses,
-          spaceId: result.spaceId,
-          personaId: authorityDecision.inputs.personaId!,
-          principalId: request.authorization.principalId,
-        },
-      };
-      const refuse = (code: string, reason: string): WorldCommandAppend => ({
-        outcome: "rejected",
-        visitorDenial: code,
-        events: [],
-        projectionDelta: null,
-        stableResult: { status: "refused", refusal: { code, path: "payload", reason } },
-      });
+    const resolved =
+      input && resolveVisitorOperands(policy, current, { spaceId, personaId, senses }, input);
+    if (resolved && !resolved.ok) return visitorRefusal(resolved);
+    const action = resolved?.input ?? (carry ? spaceId : undefined);
+    const isUse = action && typeof action !== "string" && "toolId" in action;
+    if (result.referee || isUse) {
+      const context = { policy, current, visitor: { senses, spaceId, personaId, principalId } };
+      const refuse = (code: string, reason: string) => visitorRefusal({ code, reason });
+      let targetId: PreparedReferee["pair"]["targetId"];
       const confirmed = result.confirmCommandId !== undefined;
       const actHash = () =>
         sha256Hex(
@@ -1371,13 +1433,15 @@ function runKernel(
       const eventId = controlEventId(request);
       if (result.referee) {
         if (!visit.decision) {
-          if (!visit.referee)
-            return refuse("unavailable", "The referee is unavailable for this action.");
           const resolve = (operand: string) =>
             resolveVisitorTarget(context.policy, context.current, context.visitor, operand);
           const tool = resolve(result.referee.toolId);
-          if (!tool.ok) return refuse(tool.code, tool.reason);
           const target = resolve(result.referee.targetId);
+          if (!target.ok && target.code === "group") return refuse(target.code, target.reason);
+          if (!tool.ok && tool.code === "group") return refuse(tool.code, tool.reason);
+          if (!visit.referee)
+            return refuse("unavailable", "The referee is unavailable for this action.");
+          if (!tool.ok) return refuse(tool.code, tool.reason);
           if (!target.ok) return refuse(target.code, target.reason);
           const prepared = prepareVisitorReferee(
             context,
@@ -1397,6 +1461,7 @@ function runKernel(
           if (refused) return { ...refused, referee: settled.evidence };
         }
         const payload = publicVisitorRefereePayload(settled);
+        targetId = prepared.pair.targetId;
         next = settled.state;
         append = {
           ...appendControl(
@@ -1407,17 +1472,23 @@ function runKernel(
               ? { ...payload, outcome: { ...payload.outcome, confirmed: true } }
               : payload,
             undefined,
-            result.spaceId,
+            spaceId,
+            next.simulationTime,
+            undefined,
+            settled.outcome.changed
+              ? { ...settlement, action: { kind: "referee", after: next } }
+              : undefined,
           ),
           referee: settled.evidence,
         };
         if (!settled.outcome.changed) return append;
-      } else {
+      } else if (isUse) {
+        targetId = action.targetId;
         const settled = decideVisitorUse(
           context.policy,
           context.current,
           context.visitor,
-          result.objectUse!,
+          action,
           eventId,
         );
         if (!settled.ok) return refuse(settled.code, settled.reason);
@@ -1437,9 +1508,12 @@ function runKernel(
           VISITOR_USE,
           payload,
           undefined,
-          result.spaceId,
+          spaceId,
+          next.simulationTime,
+          undefined,
+          { ...settlement, action: { kind: "use", after: next } },
         );
-      }
+      } else throw new TypeError("Missing visitor use action");
       if (!perception) return append;
       try {
         return {
@@ -1451,7 +1525,7 @@ function runKernel(
               {
                 eventId: append.events[0]!.eventId,
                 commandId: command.commandId,
-                targetId: visit.decision?.prepared.pair.targetId ?? result.objectUse!.targetId,
+                targetId,
                 spaceId: result.spaceId,
               },
               perception.policy,
@@ -1476,6 +1550,7 @@ function runKernel(
           authorityDecision.inputs,
           locked.visitorAnchor!,
           action,
+          senses,
         )
       : undefined;
     if (movement && !movement.ok)
@@ -1499,6 +1574,17 @@ function runKernel(
       result.spaceId,
       state.simulationTime,
       movement,
+      result.transition?.kind === "moved"
+        ? {
+            ...settlement,
+            action: { kind: "move", transition: result.transition, after: movement?.next ?? state },
+          }
+        : movement && result.action
+          ? {
+              ...settlement,
+              action: { kind: result.action.kind, after: movement.next },
+            }
+          : undefined,
     );
   }
   const input = inputOf(kernelCommand, state);
@@ -1566,7 +1652,38 @@ function runKernel(
     for (const channel of Object.keys(dispatchCounts) as (keyof typeof dispatchCounts)[])
       dispatchCounts[channel] += prefix.previewDispatchIntents[channel];
 
-  verifyJournalRequest({ ...request, events }, JOURNAL_EVENT_REGISTRY);
+  const sensory =
+    placementPolicy?.standingSounds?.length && events.length
+      ? settlePhysicalSounds({
+          policy: placementPolicy,
+          current: { state, possessions: locked.holdings?.possessions ?? [] },
+          senses: locked.visitorSenses ?? emptyVisitorSenses,
+          listeners: locked.visitorListeners ?? [],
+          commandId: command.commandId,
+          firstEventIndex: events.length,
+          principalId: request.authorization.principalId,
+          ...(authorityDecision.inputs.personaId && authorityDecision.inputs.worldMembershipId
+            ? {
+                personaId: authorityDecision.inputs.personaId,
+                worldMembershipId: authorityDecision.inputs.worldMembershipId,
+              }
+            : {}),
+          action: {
+            kind:
+              command.type === "containment.put"
+                ? "placeInContainer"
+                : command.type === "containment.remove"
+                  ? "removeFromContainer"
+                  : "referee",
+            after: result.state,
+          },
+        })
+      : undefined;
+  if (sensory && !sensory.ok) throw new TypeError("Physical sound settlement failed");
+  const journalEvents = sensory?.events.length
+    ? [...events, ...sensory.events.map((draft) => ({ ...events[events.length - 1]!, ...draft }))]
+    : events;
+  verifyJournalRequest({ ...request, events: journalEvents }, JOURNAL_EVENT_REGISTRY);
   // Private cognition is fixed at birth and stored apart (`partition_cognition`), so the state written
   // below never carries it; a kernel that changed it would lose that change, which is a defect.
   if (
@@ -1594,7 +1711,7 @@ function runKernel(
         });
   return {
     outcome: "committed",
-    events,
+    events: journalEvents,
     dispatches,
     stableResult: {
       status: "committed",
@@ -1602,6 +1719,7 @@ function runKernel(
       simulationTime: next.simulationTime.toString(),
       complete: result.complete,
       eventCount: events.length,
+      ...(sensory?.changes.length ? { soundChanges: sensory.changes } : {}),
       stateHash: next.stateHash,
     },
     projectionDelta: {

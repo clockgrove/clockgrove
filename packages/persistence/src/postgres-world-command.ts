@@ -4,6 +4,7 @@ import type {
   EncodedScheduleItem,
   EncodedWorldContinuation,
   EventlessContinuationCommit,
+  InstalledVisitorPolicy,
   JournalExecuteRequest,
   JournalExecuteResult,
   JournalPostCommitNotifier,
@@ -43,6 +44,8 @@ import {
   PartitionStateIntegrityError,
   RefereePrepared,
   recordMetric,
+  VISITOR_HEARING,
+  VISITOR_SENSE,
 } from "@clockgrove/application";
 
 import {
@@ -69,7 +72,12 @@ import {
   installAuthorization,
   withClientTransaction,
 } from "./postgres-transaction.js";
-import { lockedVisitorAnchor, possessionsAt } from "./postgres-visitors.js";
+import {
+  lockedPhysicalSounds,
+  lockedVisitorAnchor,
+  possessionsAt,
+  withVisitorEvidence,
+} from "./postgres-visitors.js";
 import { writeWorldGraphInTransaction } from "./postgres-world-graph.js";
 import { sha256Hex } from "./r2-bucket.js";
 
@@ -283,6 +291,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
     learning?: WorldLearningRead,
     changesetId?: string,
     previewStep?: import("@clockgrove/application").PreviewRunFence,
+    visitorPolicy?: InstalledVisitorPolicy["policy"],
   ): Promise<JournalExecuteResult> {
     const stage = this.testHooks.failureStage;
     const appendStage = stage === undefined || stage === "after-kernel" ? null : stage;
@@ -458,10 +467,21 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               worldMembershipId,
               personaId,
             },
+            request.authorization,
             request.authorityDecision.inputs.roles,
             request.command.payload,
+            visitorPolicy,
           );
         }
+        const physicalSounds =
+          !visitor && visitorPolicy?.standingSounds?.length
+            ? await lockedPhysicalSounds(
+                this.client,
+                { ...key, worldId: request.command.target.worldId, spaceId: route.spaceId },
+                request.authorization,
+                physicalBranch,
+              )
+            : undefined;
         const schedules = await readPendingSchedules(this.client, key);
         const continuation = await readContinuation(this.client, key);
         const clockPolicy = await readTimelineClockPolicy(this.client, key);
@@ -715,6 +735,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                 : {}),
               ...locked,
               ...visitor,
+              ...physicalSounds,
               ...(physicalBranch ? { physicalBranch: true } : {}),
               ...(changesetId !== undefined
                 ? { branchAuthoringAuthorized: true, branchPriorRule }
@@ -817,10 +838,17 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             ],
           );
         }
-        const appended = await this.client.query(
-          `SELECT clockgrove.append_command($1::jsonb, $2::text) AS result`,
-          [encodeAppend(request, append), appendStage],
+        const appendCommand = () =>
+          this.client.query(`SELECT clockgrove.append_command($1::jsonb, $2::text) AS result`, [
+            encodeAppend(request, append),
+            appendStage,
+          ]);
+        const privateVisitorFacts = append.events.some(
+          ({ type }) => type === VISITOR_SENSE || type === VISITOR_HEARING,
         );
+        const appended = privateVisitorFacts
+          ? await withVisitorEvidence(this.client, request.authorization, appendCommand)
+          : await appendCommand();
         written = append;
         // The graph the committed events project, in this transaction, as the world's system
         // principal (issue 543); the caller's authorization is restored after it.
