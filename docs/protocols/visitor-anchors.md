@@ -20,6 +20,15 @@ denial records a rejected receipt with a reason and leaves the anchor untouched.
 `replayVisitorAnchor` folds that same scoped history through an inclusive partition sequence.
 It checks payload hashes and continuity without consulting today's exit map.
 
+## Visitor command context
+
+Before each command the SDK sends `POST /v1/runtime/visitors/context` with the bearer
+credential and `{version: 1, tenantId, worldId, timelineId, spaceId}`. An issuer-authenticated
+person with the world-command grant and `public_scene` access receives that scope and
+version plus their own `principalId`, `worldMembershipId`, `personaId` and the current
+`routingEpoch` and `authorityEpoch` as decimal strings. This read works before joining.
+The command owner independently stamps the authenticated attribution on submission.
+
 ## Room speech
 
 After joining, send `visitor.say` or `visitor.emote` with `{schemaVersion: 1, text: string}`.
