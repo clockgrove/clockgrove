@@ -4,7 +4,7 @@ import { recordedResponse, scenarios } from "./referee-scenarios.js";
 import { advanceCommand } from "./world-fixture.js";
 import { runNativeWorldOwnerJourney } from "./world-owner/native-harness.js";
 
-const qualify = process.env.npm_lifecycle_event === "qualify:referee";
+const qualify = process.env.CLOCKGROVE_QUALIFY_REFEREE === "1";
 const key = qualify && process.env.VERCEL_AI_GATEWAY_API_KEY;
 
 // Give operator calls the native harness deadline. Recorded runs use the normal tier limit.
@@ -89,8 +89,8 @@ it(
             expect(receipt.costMicrousd).toBe(1400);
           }
           if (qualify)
-            console.log(
-              JSON.stringify({ action, decision: outcome, costMicrousd: receipt.costMicrousd }),
+            process.stdout.write(
+              `${JSON.stringify({ action, decision: outcome, costMicrousd: receipt.costMicrousd })}\n`,
             );
         }
       },

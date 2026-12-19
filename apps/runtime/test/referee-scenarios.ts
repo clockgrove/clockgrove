@@ -22,7 +22,7 @@ export const scenarios = [
   },
 ] as const;
 
-export function recordedResponse(delta: string) {
+export function recordedResponse(delta: string): Response {
   const parts = [
     { type: "text-start", id: "t" },
     { type: "text-delta", id: "t", delta },
