@@ -40,28 +40,38 @@ const encoder = new TextEncoder();
 function talkArtifact(callId: string) {
   return decodeOpaqueId(`talk-call:${sha256Hex(encoder.encode(callId))}`, "ArtifactId");
 }
-type Prompt = { partition_id: string; prompt_privacy_class: "conversation" | "private_cognition" };
+export type TalkStep = {
+  step: number;
+  partition_id: string;
+  input_privacy_class: "conversation" | "private_cognition";
+};
+
+export async function runningTalkStep(
+  client: PostgreSqlClient,
+  scope: BrowserScope,
+  runId: string,
+): Promise<TalkStep | undefined> {
+  const result = await client.query(
+    `SELECT r.partition_id,m.step,m.input_privacy_class FROM clockgrove.agent_runs r
+      JOIN clockgrove.run_steps m USING (tenant_id,run_id,session_id)
+      WHERE r.tenant_id=$1 AND r.world_id=$2 AND r.timeline_id=$3 AND r.space_id=$4 AND r.run_id=$5
+        AND m.kind='model_attempt' AND m.status='running'`,
+    [scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId, runId],
+  );
+  const row = result.rows[0] as TalkStep | undefined;
+  return result.rows.length === 1 && row?.input_privacy_class ? row : undefined;
+}
 
 export async function storeTalkSource(
-  client: PostgreSqlClient,
   artifacts: ArtifactStore,
   authorization: RuntimeAuthorizationContext,
   scope: BrowserScope,
-  runId: string,
+  row: TalkStep,
   record: ModelCallRecord,
   { alias, system, messages }: TalkRequest,
   answer: unknown,
 ) {
-  const result = await withClientTransaction(client, { authorization }, () =>
-    client.query(
-      `SELECT partition_id, prompt_privacy_class FROM clockgrove.agent_runs
-      WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND space_id=$4 AND run_id=$5`,
-      [scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId, runId],
-    ),
-  );
-  const row = result.rows[0] as Prompt | undefined;
-  if (!row) throw new Error("Talk run unavailable");
-  const privacyClass = row.prompt_privacy_class;
+  const privacyClass = row.input_privacy_class;
   // As for the run prompt, additional authority is local to the actor's encrypted write.
   const ceiling = authorization.privacyCeiling;
   await artifacts.put(
@@ -152,9 +162,11 @@ export async function loadRerunSource(
     }
     const result = await withClientTransaction(client, { authorization }, () =>
       client.query(
-        `SELECT r.partition_id,r.prompt_privacy_class,c.evidence,s.state,
+        `SELECT r.partition_id,m.step,m.input_privacy_class,c.evidence,s.state,
         clockgrove.runtime_conversation_participant(c.tenant_id,c.session_id) AS participant
         FROM clockgrove.model_calls c JOIN clockgrove.agent_runs r USING(tenant_id,world_id,run_id)
+        JOIN clockgrove.run_steps m ON m.tenant_id=c.tenant_id AND m.run_id=c.run_id
+          AND m.session_id=c.session_id AND m.kind='model_attempt' AND m.step::text=c.evidence->>'modelStep'
         LEFT JOIN clockgrove.conversation_sessions s ON s.tenant_id=c.tenant_id AND s.session_id=c.session_id
         WHERE c.tenant_id=$1 AND c.world_id=$2 AND r.timeline_id=$3 AND r.space_id=$4
           AND c.call_id=$5 AND c.evidence IS NOT NULL`,
@@ -162,14 +174,14 @@ export async function loadRerunSource(
       ),
     );
     const row = result.rows[0] as
-      | (Prompt & {
+      | (TalkStep & {
           participant: boolean;
           state: string | null;
           evidence: Pick<ModelCallRecord, "requestSha256" | "costMicrousd" | "attempts">;
         })
       | undefined;
     if (!row) return null;
-    if (!row.participant || !allowed.includes(row.prompt_privacy_class))
+    if (!row.participant || !allowed.includes(row.input_privacy_class))
       throw new AuthorizationRefusedError("Talk text refused");
     if (!row.state || row.state === "deleted") return null;
     const content = await artifacts.get(authorization, {
@@ -181,7 +193,7 @@ export async function loadRerunSource(
       new TextDecoder().decode(content.bytes),
     ) as { request: TalkRequest; answer: unknown; requestSha256: string };
     if (
-      content.ref.privacyClass !== row.prompt_privacy_class ||
+      content.ref.privacyClass !== row.input_privacy_class ||
       requestSha256 !== row.evidence.requestSha256
     )
       throw new Error("Talk evidence mismatch");
