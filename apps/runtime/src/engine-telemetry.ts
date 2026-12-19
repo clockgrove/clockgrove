@@ -402,3 +402,38 @@ export function observeGateway(feature: string, gateway: ModelGateway): ModelGat
 export function engineGateway(feature: string, options: ModelGatewayOptions): ModelGateway {
   return observeGateway(feature, createModelGateway(options));
 }
+
+export function observePrivateCalls(
+  worldId: string,
+  calls: readonly { costUsd: number | null }[],
+  microdollars: (usd: number) => number | string,
+  host: EngineHost,
+): void {
+  background(async (post) => {
+    const time = now();
+    const labels = { "clockgrove.world.id": worldId };
+    const { metrics, sum } = instruments(labels, time, time);
+    let unknown = 0;
+    let cost = 0n;
+    for (const call of calls) {
+      if (call.costUsd === null) unknown++;
+      else cost += BigInt(microdollars(call.costUsd));
+    }
+    const known = calls.length - unknown;
+    // Submitted USD totals can exceed the OTLP signed integer range.
+    if (known && cost <= 9223372036854775807n)
+      sum("clockgrove.model.cost_microusd", cost, "{microdollar}");
+    for (const missing of [false, true]) {
+      const count = missing ? unknown : known;
+      if (!count) continue;
+      const batch = instruments(
+        { ...labels, "clockgrove.cost.unknown": String(missing) },
+        time,
+        time,
+      );
+      batch.sum("clockgrove.model.calls", count);
+      metrics.push(...batch.metrics);
+    }
+    await send(post, null, metrics);
+  }, host);
+}

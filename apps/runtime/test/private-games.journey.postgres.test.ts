@@ -445,6 +445,22 @@ it("keeps the denying mobility policy visible only to the world owner", async ({
     });
     expect(taken.status).toBe(200);
     await taken.json();
+    const model = {
+      requestedModel: "client-model",
+      servedModel: "client-model",
+      feature: "parse",
+      inputTokens: 2,
+      outputTokens: 1,
+      latencyMs: 3,
+      firstTextMs: null,
+    };
+    const result = {
+      answerBytes: 10,
+      elapsedMs: 12,
+      modelCalls: [0.0000015, null, 0.0000025].map((costUsd) => ({ ...model, costUsd })),
+    };
+    await call(origin, `${id}/calls/2/complete`, token, result);
+    await call(origin, `${id}/calls/2/complete`, token, result, 409);
     await act({ kind: "move", exit: "north" });
     await act({ kind: "move", exit: "up" });
     const refusal = { code: "policy-denied", reason: "Visitors cannot drop carried objects here." };
@@ -461,9 +477,26 @@ it("keeps the denying mobility policy visible only to the world owner", async ({
     });
     return scope.worldId;
   });
-  const starts = bodies
-    .flatMap((body) => JSON.parse(body).resourceMetrics?.[0].scopeMetrics[0].metrics ?? [])
-    .filter((metric) => metric.name === "clockgrove.games.started");
+  const metrics = bodies.flatMap(
+    (body) => JSON.parse(body).resourceMetrics?.[0].scopeMetrics[0].metrics ?? [],
+  );
+  const world = { key: "clockgrove.world.id", value: { stringValue: worldId } };
+  const points = (name: string) =>
+    metrics.filter((metric) => metric.name === name).flatMap((metric) => metric.sum.dataPoints);
+  expect(points("clockgrove.model.cost_microusd")).toMatchObject([
+    { asInt: "5", attributes: [world] },
+  ]);
+  expect(points("clockgrove.model.calls")).toMatchObject(
+    ["2", "1"].map((asInt) => ({
+      asInt,
+      attributes: [
+        world,
+        { key: "clockgrove.cost.unknown", value: { stringValue: String(asInt === "1") } },
+      ],
+    })),
+  );
+  expect(bodies.join("")).not.toContain("client-model");
+  const starts = metrics.filter((metric) => metric.name === "clockgrove.games.started");
   expect(starts.map((metric) => metric.sum)).toMatchObject([
     {
       aggregationTemporality: 1,
