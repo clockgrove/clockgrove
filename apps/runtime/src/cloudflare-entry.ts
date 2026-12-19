@@ -21,8 +21,6 @@ import {
   freeTextRefusal,
   type IdentityLinkPort,
   ingestionSystemAuthorization,
-  JOURNAL_EVENT_REGISTRY,
-  JournalRangeReader,
   JournalRouteNotFoundError,
   type LifecycleWorkflowEnvelope,
   type McpReadEvidence,
@@ -89,7 +87,6 @@ import {
   PostgreSqlIngestionStore,
   PostgreSqlInspectorAudit,
   PostgreSqlJournal,
-  PostgreSqlJournalRangeSource,
   PostgreSqlLifecycleWorkflowStore,
   PostgreSqlManagementReaders,
   PostgreSqlMcpReadAdmission,
@@ -190,7 +187,12 @@ import {
 } from "./observation.js";
 import type { OwnerActivation } from "./owner-activation.js";
 import type { SpaceDO as PortableSpaceDO } from "./owners.js";
-import { hintPassDeadline, recordCommittedPerceptions, recoverDeathPages } from "./perceptions.js";
+import {
+  hintPassDeadline,
+  physicalRecoveryReader,
+  recordCommittedPerceptions,
+  recoverDeathPages,
+} from "./perceptions.js";
 import {
   type PolicyBindingRetireRequest,
   type PolicyBindingsRequest,
@@ -3697,11 +3699,7 @@ export async function sweepPartitionSnapshots(
         counts.deferred += 1;
         continue;
       }
-      // Events are read under the partition's own authority, whose ceiling covers its snapshot class.
-      const events = new JournalRangeReader(
-        new PostgreSqlJournalRangeSource(client, authorization),
-        JOURNAL_EVENT_REGISTRY,
-      );
+      const events = physicalRecoveryReader(client, authorization);
       const ports = { ...shared, events };
       try {
         const outcome = await maintainPartitionSnapshot(authorization, scope, ports, logger);

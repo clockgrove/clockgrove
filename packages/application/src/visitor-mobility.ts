@@ -10,9 +10,16 @@ import {
 import { createWorldState, type WorldState } from "@clockgrove/domain";
 import {
   decideVisitorMobility,
+  type decideVisitorUse,
   type MobilityAction,
+  type MobilityState,
   type Possession,
+  resolveVisitorTarget,
+  type VisitorMap,
+  type VisitorObserver,
+  visitorDark,
   visitorInventory,
+  visitorItem,
 } from "@clockgrove/kernel";
 import { computePayloadHash } from "./journal-verification.js";
 import { PartitionStateIntegrityError } from "./partition-state.js";
@@ -92,6 +99,48 @@ export function visitorPossession(event: {
   return { objectId: action.objectId, holder };
 }
 
+type ObjectUse = Parameters<typeof decideVisitorUse>[3];
+
+/** Resolve both public operands before ownership checks, giving a lit group precedence. */
+export function resolveVisitorOperands(
+  policy: VisitorMap,
+  current: MobilityState,
+  visitor: VisitorObserver & { spaceId: SpaceId },
+  input: LocalAction | ObjectUse,
+) {
+  if (!policy.entities.some((item) => item.discoverBy || item.group))
+    return { ok: true, input } as const;
+  const first = resolveVisitorTarget(
+    policy,
+    current,
+    visitor,
+    "toolId" in input ? input.toolId : input.objectId,
+  );
+  const other =
+    "targetId" in input
+      ? input.targetId
+      : "containerId" in input
+        ? input.containerId
+        : input.kind === "give" && input.recipient.kind === "character"
+          ? input.recipient.objectId
+          : undefined;
+  const second =
+    other === undefined ? undefined : resolveVisitorTarget(policy, current, visitor, other);
+  if (second && !second.ok && second.code === "group") return second;
+  if (!first.ok) return first;
+  if (second && !second.ok) return second;
+  const objectId = first.objectId;
+  const resolved: LocalAction | ObjectUse =
+    "toolId" in input
+      ? { ...input, toolId: objectId, targetId: second!.objectId }
+      : "containerId" in input
+        ? { ...input, objectId, containerId: second!.objectId }
+        : input.kind === "give" && input.recipient.kind === "character"
+          ? { ...input, objectId, recipient: { kind: "character", objectId: second!.objectId } }
+          : { ...input, objectId };
+  return { ok: true, input: resolved } as const;
+}
+
 export function movePossessions(
   installed: InstalledVisitorPolicy,
   state: WorldState,
@@ -99,6 +148,7 @@ export function movePossessions(
   inputs: AuthorityDecisionInputs,
   spaceId: SpaceId,
   action: LocalAction | SpaceId,
+  senses: VisitorObserver["senses"],
 ) {
   const definitions = installed.spaceDefinitions;
   const personaId = inputs.personaId!;
@@ -119,17 +169,33 @@ export function movePossessions(
   const result = decideVisitorMobility(
     { ...installed.policy, spaceDefinitions: definitions },
     { state, possessions: holdings.possessions },
-    { spaceId, personaId, roles: inputs.roles, presentPersonas: holdings.presentPersonas },
+    { spaceId, personaId, senses, roles: inputs.roles, presentPersonas: holdings.presentPersonas },
     resolved,
   );
   const evidence = { kind: resolved.kind, objectIds: result.objectIds, versions: result.versions };
   if (!result.ok) return { ...result, evidence };
   const next = createWorldState({ ...result.state, revision: state.revision + 1n });
+  const policy = installed.policy;
+  const lit = !visitorDark(
+    policy,
+    resolved.kind === "crossSpace" ? resolved.spaceId : spaceId,
+    next,
+    senses,
+  );
+  const items = new Map(policy.entities.map((item) => [item.id, item]));
+  const inventory = new Set(
+    visitorInventory(result.possessions, personaId).flatMap((id) => {
+      const item = items.get(id);
+      if (!item?.discoverBy && !item?.group) return [id];
+      const view = visitorItem(policy, { personaId, senses }, item, lit);
+      return view ? [view.id] : [];
+    }),
+  );
   return {
     ok: true as const,
     evidence,
     next,
-    inventory: visitorInventory(result.possessions, personaId),
+    inventory: [...inventory],
     payload: {
       action: resolved,
       witnesses:

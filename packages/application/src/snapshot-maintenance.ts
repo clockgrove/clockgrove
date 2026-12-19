@@ -3,7 +3,7 @@ import { JournalReadIntegrityError } from "./journal-reader.js";
 import { type PartitionIntegrityCheck, type RuntimeLogger, runtimeLogRecord } from "./logging.js";
 import { recordMetric } from "./metrics.js";
 import {
-  type PartitionReplayPorts,
+  type PhysicalPartitionReplayPorts,
   ReplayIntegrityError,
   verifyPartitionReplay,
 } from "./partition-replay.js";
@@ -51,7 +51,7 @@ function integrityCheck(error: unknown): IntegrityFailure | undefined {
 export async function maintainPartitionSnapshot(
   authorization: RuntimeAuthorizationContext,
   scope: WorldPartitionScope,
-  ports: PartitionReplayPorts & PartitionSnapshotPorts,
+  ports: PhysicalPartitionReplayPorts & PartitionSnapshotPorts,
   logger: RuntimeLogger,
 ): Promise<PartitionMaintenance> {
   const verification = (label: "verified" | "mismatch" | IntegrityFailure) =>

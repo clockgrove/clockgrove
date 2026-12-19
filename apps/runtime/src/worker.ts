@@ -323,11 +323,13 @@ import { UsageSigningUnavailableError } from "./usage-webhooks.js";
 import type { ClientViewInput } from "./view-trace.js";
 import { VISITOR_DENIED } from "./visitors.js";
 import {
+  authorizeVisitorReceipt,
   decodeWorldCommandInput,
   isBranchPhysicalCommand,
   type PrepareBuiltOptions,
   type PreparedBuiltCommand,
   type PreparedCommandFields,
+  privateVisitorReceipt,
   runtimeFailureClass,
   runtimeFailureDetail,
   unplacedDenial,
@@ -1786,7 +1788,8 @@ export class RuntimeWorker {
       if (!prepared.tenantMember) throw new AuthorizationRefusedError("tenant membership required");
       const physicalBranch =
         options.physicalCommand === true && input.scope.timelineId.startsWith("branch:");
-      if (prepared.stored !== undefined && options.authorizeFirst !== true)
+      const privateRetry = prepared.stored !== undefined && privateVisitorReceipt(prepared.stored);
+      if (prepared.stored !== undefined && !privateRetry && options.authorizeFirst !== true)
         return answer(prepared.stored, "replayed", decoded.prepared?.storedPersonaId);
       if (!prepared.ready) return refusal(note, "world_not_ready", 409);
       let context: TrustedContext;
@@ -1804,6 +1807,7 @@ export class RuntimeWorker {
         if (
           error instanceof AuthorizationRefusedError &&
           error.denial !== undefined &&
+          !privateRetry &&
           options.recordDenial !== false
         ) {
           note.authorization = "denied";
@@ -1838,8 +1842,10 @@ export class RuntimeWorker {
         throw new AuthorizationRefusedError("an actor or system identity never grants a purchase");
       note.authorization = "authorized";
       if (decoded.refused !== undefined) return refusal(note, decoded.refused, 409);
-      if (prepared.stored !== undefined)
+      if (prepared.stored !== undefined) {
+        authorizeVisitorReceipt(prepared.stored, context);
         return answer(prepared.stored, "replayed", decoded.prepared?.storedPersonaId);
+      }
       // Operators can control the clock and rule execution in any world mode.
       if (
         prepared.mode !== undefined &&

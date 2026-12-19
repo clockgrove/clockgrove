@@ -179,6 +179,35 @@ export const decodePrivateGameStart = fields(
 );
 export type PrivateGameStart = ReturnType<typeof decodePrivateGameStart>;
 
+function costQuantity(value: unknown, path: string) {
+  if (typeof value !== "string") return nonNegativeInteger(value, path);
+  if (!/^[1-9]\d*$/u.test(value) || Number.isSafeInteger(Number(value)))
+    throw new ContractDecodeError(path, "expected decimal integer above the safe range");
+  return value;
+}
+
+export const decodePrivateGameSummary = fields({
+  gameId: string,
+  startedAtMs: nonNegativeInteger,
+  lastActiveAtMs: nonNegativeInteger,
+  turn: nonNegativeInteger,
+  status: choice("playing", "won", "ended"),
+  playerPseudonym: string,
+  cost: fields({ knownCostMicrousd: costQuantity, unknownCalls: costQuantity }),
+});
+export type PrivateGameSummary = ReturnType<typeof decodePrivateGameSummary>;
+
+export const decodePrivateGameList = fields({
+  games: list(decodePrivateGameSummary),
+  nextCursor: (v: unknown, p: string) => (v === null ? null : string(v, p)),
+});
+export type PrivateGameList = ReturnType<typeof decodePrivateGameList>;
+
+export interface PrivateGameListOptions {
+  readonly cursor?: string;
+  readonly limit?: number;
+}
+
 export const decodePrivateGameScore = fields(score);
 export type PrivateGameScore = ReturnType<typeof decodePrivateGameScore>;
 const explanation = fields(refusal, { rule: string });
@@ -304,6 +333,16 @@ export class PrivateGameClient {
     );
   }
 
+  list(
+    token: string,
+    { cursor, limit }: PrivateGameListOptions = {},
+    options?: TraceOptions,
+  ): Traced<PrivateGameList> {
+    const params = new URLSearchParams();
+    if (cursor !== undefined) params.set("cursor", string(cursor, "cursor"));
+    if (limit !== undefined) params.set("limit", String(nonNegativeInteger(limit, "limit")));
+    return this.request(options, params.size ? `?${params}` : "", token, decodePrivateGameList);
+  }
   start(token?: string, options?: TraceOptions): Traced<PrivateGameStart> {
     return this.request(options, "", token, decodePrivateGameStart, "POST");
   }

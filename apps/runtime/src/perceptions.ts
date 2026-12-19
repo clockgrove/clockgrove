@@ -15,12 +15,31 @@ import {
   type PostgreSqlDispatchStore,
   PostgreSqlJournalRangeSource,
   PostgreSqlPerceptionStore,
+  PostgreSqlRuleReplayReader,
   PostgreSqlSnapshotStore,
   PostgreSqlWorldProvisioningStore,
   withClientTransaction,
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { HINT_PASS_DEADLINE_MS, PostgreSqlCommandOwner } from "./world-commands.js";
+
+/** Only the scoped system reader may cross private positions, which arrive without payloads. */
+export function physicalRecoveryReader(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+) {
+  const prefix = "system:world:";
+  return authorization.principalId.startsWith(prefix)
+    ? new PostgreSqlRuleReplayReader(
+        client,
+        authorization,
+        authorization.principalId.slice(prefix.length),
+      )
+    : new JournalRangeReader(
+        new PostgreSqlJournalRangeSource(client, authorization),
+        JOURNAL_EVENT_REGISTRY,
+      );
+}
 
 /** The same fork-aware replay composition serves recovery and exact cognitive rebuilds. */
 export function perceptionReplayPorts(
@@ -42,10 +61,7 @@ export function perceptionReplayPorts(
     artifacts,
     birth: new PostgreSqlWorldProvisioningStore(client),
     decodeResource,
-    events: new JournalRangeReader(
-      new PostgreSqlJournalRangeSource(client, authorization),
-      JOURNAL_EVENT_REGISTRY,
-    ),
+    events: physicalRecoveryReader(client, authorization),
   };
 }
 

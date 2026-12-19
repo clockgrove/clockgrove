@@ -1,8 +1,8 @@
-import { randomBytes } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { GameAnswer, GameEvent } from "@clockgrove/simulator";
+import { type GameAnswer, type GameEvent, SCENARIO_LIMITS } from "@clockgrove/simulator";
 
 import { type CostRow, costTotals } from "../src/cost-totals.js";
 import type { callRecord, completion } from "./private-game-calls.js";
@@ -26,6 +26,11 @@ const MAX_GAMES = 1024;
 // Issue 1537 measures inactivity in elapsed days from the player's latest request.
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+function status({ outcome, turn }: GameAnswer) {
+  if (outcome === "won") return "won";
+  return turn >= SCENARIO_LIMITS.steps ? "ended" : "playing";
+}
+
 interface RecordState {
   journal: GameEvent[];
   refusal: NonNullable<GameAnswer["refusal"]> | null;
@@ -43,7 +48,8 @@ export function openGameStore(directory: string, now: () => number) {
     ) STRICT;
     CREATE TABLE IF NOT EXISTS games (
       id TEXT PRIMARY KEY, owner TEXT NOT NULL, state TEXT NOT NULL,
-      lifetime_ms INTEGER NOT NULL, expires_at INTEGER NOT NULL
+      lifetime_ms INTEGER NOT NULL, expires_at INTEGER NOT NULL,
+      started_at INTEGER NOT NULL, turn INTEGER NOT NULL, status TEXT NOT NULL
     ) STRICT;
     CREATE TABLE IF NOT EXISTS game_calls (
       game_id TEXT NOT NULL REFERENCES games(id) ON DELETE CASCADE,
@@ -88,8 +94,13 @@ export function openGameStore(directory: string, now: () => number) {
     WHERE id = ? AND owner = ? RETURNING state
   `);
   const insert = db.prepare(`
-    INSERT INTO games (id, owner, state, lifetime_ms, expires_at)
-    SELECT ?, ?, ?, ?, ? WHERE (SELECT count(*) FROM games) < ?
+    INSERT INTO games (id, owner, state, lifetime_ms, expires_at, started_at, turn, status)
+    SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE (SELECT count(*) FROM games) < ?
+  `);
+  const summaries = db.prepare(`
+    SELECT id, owner, started_at, expires_at - lifetime_ms AS active_at, turn, status
+    FROM games WHERE (? IS NULL OR (expires_at - lifetime_ms, id) < (?, ?))
+    ORDER BY active_at DESC, id DESC LIMIT ?
   `);
   const append = db.prepare(`
     INSERT INTO game_calls (game_id, sequence, record)
@@ -103,7 +114,9 @@ export function openGameStore(directory: string, now: () => number) {
     response.headers.set("Clockgrove-Call-Sequence", String(sequence));
     return response;
   }
-  const change = db.prepare("UPDATE games SET state = ? WHERE id = ? AND owner = ? AND state = ?");
+  const change = db.prepare(
+    "UPDATE games SET state = ?, turn = ?, status = ? WHERE id = ? AND owner = ? AND state = ?",
+  );
   const owns = db.prepare("SELECT 1 FROM games WHERE id = ? AND owner = ?");
   const finish = db.prepare(
     "UPDATE game_calls SET completion = ?, completed_at = ? WHERE game_id = ? AND sequence = ? AND completion IS NULL",
@@ -155,17 +168,31 @@ export function openGameStore(directory: string, now: () => number) {
       audit.run(viewer, gameId, operation, decision);
     },
     create(
-      id: string,
+      answer: GameAnswer,
       owner: string,
       journal: GameEvent[],
       guest: boolean,
       call: Call,
       response: Response,
     ) {
+      const id = answer.gameId;
       const lifetime = (guest ? 14 : 365) * DAY_MS;
       const state = JSON.stringify({ journal, refusal: null, refusals: [] });
       return access((time) => {
-        if (!insert.run(id, owner, state, lifetime, time + lifetime, MAX_GAMES).changes) return;
+        if (
+          !insert.run(
+            id,
+            owner,
+            state,
+            lifetime,
+            time + lifetime,
+            time,
+            answer.turn,
+            status(answer),
+            MAX_GAMES,
+          ).changes
+        )
+          return;
         return log(id, call, response);
       });
     },
@@ -182,7 +209,7 @@ export function openGameStore(directory: string, now: () => number) {
       run: (saved: RecordState) => {
         response?: Response;
         call: Call;
-        next?: Omit<RecordState, "refusals">;
+        next?: { answer: GameAnswer; journal: GameEvent[] };
       },
     ): Response | undefined {
       return access((time) => {
@@ -195,9 +222,11 @@ export function openGameStore(directory: string, now: () => number) {
         const { response, call, next } = run(state);
         if (!player) return response;
         if (next) {
-          const refusals = next.refusal ? [...state.refusals, next.refusal] : state.refusals;
-          const updated = JSON.stringify({ ...next, refusals });
-          if (change.run(updated, id, owner, prior).changes !== 1)
+          const { answer, journal } = next;
+          const refusal = answer.refusal ?? null;
+          const refusals = refusal ? [...state.refusals, refusal] : state.refusals;
+          const updated = JSON.stringify({ journal, refusal, refusals });
+          if (change.run(updated, answer.turn, status(answer), id, owner, prior).changes !== 1)
             return Response.json(
               { error: "game-changed" },
               { status: 409, headers: { "cache-control": "no-store" } },
@@ -212,6 +241,34 @@ export function openGameStore(directory: string, now: () => number) {
         if (!value) return "invalid-completion";
         if (finish.run(JSON.stringify(value), time, id, sequence).changes) return "ok";
         return exists.get(id, sequence) ? "call-completed" : "unknown-call";
+      });
+    },
+    list(viewer: string, limit: number, cursor?: { time: number; id: string }) {
+      return access(() => {
+        audit.run(viewer, null, "list", "allow");
+        const time = cursor?.time ?? null;
+        const rows = summaries.all(time, time, cursor?.id ?? null, limit + 1);
+        const games = rows.slice(0, limit).map((row) => {
+          const gameId = String(row.id);
+          const totals = costTotals(costRows(gameId), "world");
+          if (!("total" in totals)) throw new Error("Expected per-game total");
+          const { knownCostMicrousd, unknownCalls } = totals.total;
+          return {
+            gameId,
+            startedAtMs: Number(row.started_at),
+            lastActiveAtMs: Number(row.active_at),
+            turn: Number(row.turn),
+            status: String(row.status),
+            playerPseudonym: createHmac("sha256", Buffer.from(key, "base64url"))
+              .update(`private-game-player:${String(row.owner)}`)
+              .digest("hex"),
+            cost: { knownCostMicrousd, unknownCalls },
+          };
+        });
+        const last = games.at(-1);
+        const nextCursor =
+          rows.length > limit && last ? `${last.lastActiveAtMs}.${last.gameId}` : null;
+        return { games, nextCursor };
       });
     },
     costs(target: string | Window, viewer: string) {

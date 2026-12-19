@@ -42,7 +42,7 @@ import {
   VISITOR_USE,
   WORLD_KERNEL_EVENT_TYPES,
 } from "./event-registry.js";
-import type { PartitionReplayPorts } from "./partition-replay.js";
+import type { PhysicalPartitionReplayPorts } from "./partition-replay.js";
 import { replayToSequence } from "./partition-replay.js";
 import { plainValue } from "./partition-state.js";
 import type { RuntimeAuthorizationContext } from "./persistence.js";
@@ -127,7 +127,7 @@ export interface PerceptionReplayBaseline {
   sources(from: bigint, to: bigint): Promise<readonly PhysicalSource[]>;
 }
 
-export type PerceptionReplayPorts = PartitionReplayPorts &
+export type PerceptionReplayPorts = PhysicalPartitionReplayPorts &
   PartitionSnapshotPorts & {
     readonly guideReadings?: NonNullable<PerceptionStorePort["guideReadings"]>;
     readonly perceptionBaseline?: (
@@ -603,14 +603,15 @@ type PhysicalSource =
 export function physicalSources(
   page: readonly {
     readonly eventId: string;
-    readonly commandId: string;
+    readonly commandId?: string;
     readonly type: string;
     readonly privacyClass?: string;
-    readonly payload: unknown;
+    readonly payload?: unknown;
   }[],
 ): PhysicalSource[] {
   const sources: PhysicalSource[] = [];
   for (const event of page) {
+    if (event.commandId === undefined) continue;
     if (event.type === VISITOR_MOBILITY) sources.push({ mobility: event.payload });
     else if (event.type === VISITOR_REFEREE && event.privacyClass === "public_scene")
       sources.push({

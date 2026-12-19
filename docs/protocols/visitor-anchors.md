@@ -318,4 +318,27 @@ Use `visitorSoundChanges` for the authorized visitor’s feed and Why. It return
 the recorded text, kind, event ID, causing command ID and act, omitting the
 sound's internal ID, room and identities. The application journey in
 `packages/application/test/visitor-senses.journey.test.ts` proves reconstruction.
-Hosted command dispatch and storage integration are separate from this contract.
+
+### Hosted commands and storage
+
+The `visitor.sense` command takes `{ schemaVersion: 1, action }`. The action is
+`{ kind: "listen" }`, `{ kind: "touch" }`, `{ kind: "light", target }` or
+`{ kind: "extinguish", target }`, where `target` is a public name or handle.
+The optional `found` list pairs each new handle with its name. Optional
+`soundChanges` lists only changes heard by the acting visitor.
+
+Under the command lock, the visitor adapter selects the last transition per
+principal, membership and persona and checks each listener with `visitor_authorized`.
+The application adjusts the moving listener’s room before settling the act.
+The historical reader checks the requesting visitor under their own ceiling.
+The locked step replays personal transitions, discoveries and shared flames.
+The historical reader also verifies and projects `visitor.hearing` records in
+partition order, limiting parent history to the fork cut and historical reads to
+the requested sequence. Flames are shared. Discoveries, crossings and projected
+sound changes belong to the authenticated identity.
+
+Only the scoped history query and the append containing private visitor facts
+use a transaction-local evidence ceiling. The adapter restores the caller’s
+ceiling after each query and rolls back on failure. The journal retains every
+event and the receipt retains every canonical ID. Visitor responses and exact
+retries omit private envelopes, including hearings caused for other listeners.
