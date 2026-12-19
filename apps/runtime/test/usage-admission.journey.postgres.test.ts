@@ -104,12 +104,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         });
 
         expect((await talk("m1")).serviceOutcome).toBeUndefined();
-        const refused = await talk("m2");
-        expect([refused.serviceOutcome, refused.text]).toEqual([
-          "usage_refused",
-          "Usage refused: usage_budget_exhausted. No model was called.",
-        ]);
-        const points = () =>
+        const points = (): { name: string; asInt: string }[] =>
           snapshots.flatMap((body) =>
             JSON.parse(body).resourceMetrics[0].scopeMetrics[0].metrics.map(
               ({ name, gauge }: { name: string; gauge: { dataPoints: object[] } }) => ({
@@ -142,6 +137,29 @@ it.skipIf(!isNativeWorldOwnerChild())(
             }),
           ]),
         );
+        // A higher tally for another player must survive this player's next admission.
+        await owner.sql(
+          `INSERT INTO clockgrove.usage_tallies
+             (tenant_id, world_id, scope, subject_id, category, period, period_start,
+              calls, input_tokens, output_tokens)
+           SELECT tenant_id, world_id, scope, 'principal-outsider', category, period, period_start,
+                  2, 0, 0 FROM clockgrove.usage_tallies WHERE scope = 'player'`,
+        );
+        snapshots.length = 0;
+        const refused = await talk("m2");
+        expect([refused.serviceOutcome, refused.text]).toEqual([
+          "usage_refused",
+          "Usage refused: usage_budget_exhausted. No model was called.",
+        ]);
+        await expect
+          .poll(
+            () =>
+              points()
+                .filter(({ name }) => name.endsWith(".use"))
+                .map(({ asInt }) => asInt),
+            { timeout: 30_000 },
+          )
+          .toEqual(["2", "2"]);
         expect(
           await owner.sql(
             `SELECT s.outcome_code || '|' || s.summary FROM clockgrove.run_steps s

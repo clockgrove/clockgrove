@@ -184,7 +184,8 @@ BEGIN
   ) AND why IS NULL AND NOT clockgrove.admit_preview_activity(t,f.world_id,f.timeline_id) THEN
     why := 'branch_stopped';
   END IF;
-  budget_snapshots := '[]'::jsonb;
+  budget_snapshots := CASE WHEN why IS NULL
+    THEN clockgrove.usage_budget_snapshots(t, f.world_id, cat) ELSE '[]'::jsonb END;
   FOR b IN
     SELECT u.scope, u.quantity, u.period, u.max_quantity, u.acknowledged_at
       FROM clockgrove.usage_budgets u
@@ -207,14 +208,9 @@ BEGIN
       unknown_at := CASE b.quantity WHEN 'calls' THEN y.calls_unknown_at
         WHEN 'inputTokens' THEN y.input_tokens_unknown_at ELSE y.output_tokens_unknown_at END;
     END IF;
-    budget_snapshots := budget_snapshots || jsonb_build_object(
-      'scope', b.scope, 'quantity', b.quantity, 'period', b.period,
-      'limit', b.max_quantity::text, 'use', used::text);
-    -- Keep the first refusal while sampling the remaining active budgets.
-    IF why IS NOT NULL THEN CONTINUE; END IF;
     IF unknown_at > b.acknowledged_at THEN
       why := 'usage_budget_unknown';
-      CONTINUE;
+      EXIT;
     END IF;
     held := 0;
     IF b.quantity = 'calls' THEN
@@ -225,7 +221,7 @@ BEGIN
          AND CASE b.scope WHEN 'world' THEN true
            WHEN 'player' THEN v.principal_id = f.principal_id ELSE v.session_id = sess END;
     END IF;
-    IF used + held + 1 > b.max_quantity THEN why := 'usage_budget_exhausted'; END IF;
+    IF used + held + 1 > b.max_quantity THEN why := 'usage_budget_exhausted'; EXIT; END IF;
   END LOOP;
   SELECT h.* INTO hook FROM clockgrove.usage_admission_hooks h
    WHERE h.tenant_id = t AND h.world_id = f.world_id AND h.timeline_id = f.timeline_id
@@ -276,6 +272,7 @@ DECLARE
   o bigint := CASE WHEN NEW.category = 'tool_call' THEN 0
     ELSE (NEW.quantities->>'outputTokens')::bigint END;
   seen timestamptz := clock_timestamp();
+  snapshots jsonb;
 BEGIN
   PERFORM clockgrove.usage_admission_lock(NEW.tenant_id, NEW.world_id);
   DELETE FROM clockgrove.usage_reservations r
@@ -312,6 +309,15 @@ BEGIN
                   coalesce(EXCLUDED.input_tokens_unknown_at, u.input_tokens_unknown_at),
                 output_tokens_unknown_at =
                   coalesce(EXCLUDED.output_tokens_unknown_at, u.output_tokens_unknown_at);
+  IF FOUND THEN
+    snapshots := clockgrove.usage_budget_snapshots(NEW.tenant_id, NEW.world_id, NEW.category);
+    IF snapshots <> '[]'::jsonb THEN
+      -- Only the settling connection receives this notice. Export waits for COMMIT.
+      RAISE NOTICE 'usage budgets' USING ERRCODE = 'CGUB1', DETAIL = jsonb_build_object(
+        'admission', jsonb_build_object('worldId', NEW.world_id, 'category', NEW.category),
+        'budgetSnapshots', snapshots)::text;
+    END IF;
+  END IF;
   RETURN NULL;
 END $$;
 
@@ -599,6 +605,41 @@ CREATE FUNCTION clockgrove.usage_admission_lock(t text, w text) RETURNS void
     || jsonb_build_array(t, w)::text, 0));
 $$;
 
+-- World and player usage counts across spaces. A session belongs to exactly one space.
+-- Rank complete pairs before removing subject and space, so a quieter player cannot
+-- replace another's warning and the use always has its own limit.
+CREATE FUNCTION clockgrove.usage_budget_snapshots(t text, w text, cat text) RETURNS jsonb
+    LANGUAGE sql STABLE
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+  WITH pairs AS (
+    SELECT b.scope, b.quantity, b.period, b.max_quantity,
+           coalesce(max(CASE b.quantity WHEN 'calls' THEN x.calls
+             WHEN 'inputTokens' THEN x.input_tokens ELSE x.output_tokens END), 0) AS used
+      FROM clockgrove.usage_budgets b
+      LEFT JOIN clockgrove.usage_tallies x
+        ON x.tenant_id = b.tenant_id AND x.world_id = b.world_id AND x.category = b.category
+       AND x.scope = b.scope AND x.period = b.period
+       AND x.period_start = CASE b.period WHEN 'day'
+         THEN (statement_timestamp() AT TIME ZONE 'UTC')::date ELSE DATE '1970-01-01' END
+       AND (b.scope <> 'session' OR EXISTS (
+         SELECT 1 FROM clockgrove.conversation_sessions s
+          WHERE s.tenant_id = b.tenant_id AND s.session_id = x.subject_id
+            AND s.timeline_id = b.timeline_id AND s.space_id = b.space_id))
+     WHERE b.tenant_id = t AND b.world_id = w AND b.category = cat
+       AND b.max_quantity IS NOT NULL
+     GROUP BY b.scope, b.quantity, b.period, b.max_quantity
+  ), peak AS (
+    SELECT DISTINCT ON (scope, quantity, period) * FROM pairs
+     ORDER BY scope, quantity, period, (max_quantity = 0 AND used > 0) DESC,
+              used::numeric / nullif(max_quantity, 0) DESC NULLS LAST, max_quantity
+  )
+  SELECT coalesce(jsonb_agg(jsonb_build_object(
+    'scope', scope, 'quantity', quantity, 'period', period,
+    'limit', max_quantity::text, 'use', used::text) ORDER BY scope, quantity, period), '[]'::jsonb)
+    FROM peak
+$$;
+
 CREATE FUNCTION clockgrove.usage_feed_lock(t text, w text, tl text) RETURNS void
     LANGUAGE sql
     SET search_path TO 'pg_catalog', 'clockgrove'
@@ -807,6 +848,8 @@ CREATE INDEX usage_events_space_feed ON clockgrove.usage_events USING btree (ten
 
 CREATE INDEX usage_reservations_world ON clockgrove.usage_reservations USING btree (tenant_id, world_id, category);
 
+CREATE INDEX usage_tallies_period ON clockgrove.usage_tallies USING btree (tenant_id, world_id, category, scope, period, period_start);
+
 CREATE CONSTRAINT TRIGGER actor_reply_shadow_usage AFTER INSERT ON clockgrove.actor_reply_shadow DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION clockgrove.record_shadow_usage();
 
 CREATE CONSTRAINT TRIGGER delivery_sink_receipts_usage AFTER INSERT ON clockgrove.delivery_sink_receipts DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION clockgrove.record_delivery_usage();
@@ -903,6 +946,8 @@ GRANT ALL ON FUNCTION clockgrove.set_usage_budget(t text, w text, tl text, s tex
 REVOKE ALL ON FUNCTION clockgrove.shadow_usage_quantities(decision jsonb) FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION clockgrove.usage_admission_lock(t text, w text) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION clockgrove.usage_budget_snapshots(t text, w text, cat text) FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION clockgrove.usage_feed_lock(t text, w text, tl text) FROM PUBLIC;
 
