@@ -107,6 +107,31 @@ The anchor is read through the sequence covered by the loaded partition state.
 A missing or inaccessible location (409) returns `ok: false`, `code` and `reason`.
 An authorization refusal (403) returns `error` and `reason`.
 
+Before submitting a visitor command, send `POST /v1/runtime/visitors/context` with
+the same credential, grants and observation request as look. A successful JSON
+response echoes `version: 1` and the four scope IDs and returns the caller's
+`worldMembershipId` and `personaId`, plus `routingEpoch`, `authorityEpoch` and
+`partitionRevision` as decimal strings. Both epochs follow the partition's
+routing epoch. Use the revision for `expected.partitionRevision` when moving.
+The read reserves nothing. The owner checks the command against current authority
+and partition state when it arrives.
+
+In `@clockgrove/client`, call `WorldClient.joinVisitor(access)` and keep the same
+scope for `moveVisitor(access, exit)`, `sayVisitor(access, text)`,
+`emoteVisitor(access, text)` and `whisperVisitor(access, personaId, text)`.
+Each call reads the context before submitting a fresh command. The SDK sets
+`requireVisitorIdentity: true` on the outer command request. The worker compares
+the command attribution's membership and persona with the submitting caller's
+authorized IDs. A mismatch returns 403 `authorization_refused` before execution.
+Requests without this flag retain server-supplied attribution.
+
+Check `VisitorCommandResult.status`. A `"committed"` result is a `VisitorReceipt`
+with `visitorSpaceId`. A `"refused"` result carries `refusal.code` and
+`refusal.reason`. A `world_mode_refused` reason can be `null`. For `"failed"`, inspect `refused` because the client could
+not decode a decision. `decodeVisitorCommandResult` and `decodeVisitorReceipt`
+accept canonical response bodies. `decodeVisitorRefusal` accepts a
+`{ code, reason }` object.
+
 ## Visitor map
 
 Send `POST /v1/runtime/visitors/map` with the same credential, grants and observation
