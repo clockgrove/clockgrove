@@ -1086,8 +1086,15 @@ export class RuntimeWorker {
       );
     if (request.method === "POST" && url.pathname === "/v1/runtime/model-calls/rerun")
       return this.answer("causal_chain_inspection_answered", (note) =>
-        // Use the counterfactual inspector's body limit for edited system text.
-        this.runRead(request, note, decodeModelRerun, this.bindings.runs?.rerun, true, 64 * 1024),
+        // Bound decoded JSON memory while allowing a manifest and inline provisioning byte arrays.
+        this.runRead(
+          request,
+          note,
+          decodeModelRerun,
+          this.bindings.runs?.rerun,
+          true,
+          8 * 1024 * 1024,
+        ),
       );
     if (request.method === "POST" && url.pathname === "/v1/runtime/model-calls/rerun-budget")
       return this.answer("causal_chain_inspection_answered", (note) =>
