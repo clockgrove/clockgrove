@@ -65,10 +65,11 @@ export async function queryModelCosts(
       throw new ModelCostAccessRefused("world inspection refused");
     allowed.add(spaceId);
   }
-  // Each invocation owns one cost, even when fallback routes report multiple token counts.
+  // A Talk step surrounds the gateway call, including settlement. Match within that interval
+  // before windowing: one run may have several steps, and model_calls counts route attempts.
   const { rows } = await withClientTransaction(client, { authorization }, () =>
     client.query(
-      `WITH calls AS (
+      `WITH settled AS (
        SELECT c.actor_id, c.evidence, c.recorded_at
        FROM clockgrove.model_calls c JOIN clockgrove.agent_runs r USING (tenant_id,world_id,run_id)
        WHERE c.tenant_id=$1 AND c.world_id=$2 AND r.timeline_id=$3 AND r.space_id=ANY($4::text[])
@@ -76,20 +77,35 @@ export async function queryModelCosts(
        UNION ALL
        SELECT actor_id,evidence,recorded_at FROM clockgrove.feature_model_calls
        WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND space_id=ANY($4::text[])
+     ), calls AS (
+       SELECT actor_id, recorded_at, evidence->>'feature' AS feature,
+         (evidence->>'costMicrousd')::numeric AS cost, tokens.*
+       FROM settled CROSS JOIN LATERAL (
+         SELECT sum((a->>'inputTokens')::numeric) AS input,sum((a->>'outputTokens')::numeric) AS output,
+           sum((a->>'cachedInputTokens')::numeric) AS cached,sum((a->>'cacheWriteInputTokens')::numeric) AS written,
+           sum((a->>'reasoningTokens')::numeric) AS reasoning
+         FROM jsonb_array_elements(evidence->'attempts') a
+       ) tokens
+       UNION ALL
+       SELECT r.actor_id,s.ended_at,'talk',s.cost_microusd,s.input_tokens,s.output_tokens,
+         s.cached_input_tokens,s.cache_write_input_tokens,s.reasoning_tokens
+       FROM clockgrove.run_steps s JOIN clockgrove.agent_runs r USING (tenant_id,run_id)
+       WHERE r.tenant_id=$1 AND r.world_id=$2 AND r.timeline_id=$3 AND r.space_id=ANY($4::text[])
+         AND s.kind='model_attempt' AND s.ended_at IS NOT NULL AND s.model_calls>0
+         AND NOT EXISTS (
+           SELECT 1 FROM clockgrove.model_calls c
+           WHERE c.tenant_id=s.tenant_id AND c.run_id=s.run_id AND c.evidence IS NOT NULL
+             AND c.recorded_at BETWEEN s.started_at AND s.ended_at
+         )
      )
      SELECT CASE WHEN $7 THEN to_char(recorded_at AT TIME ZONE 'UTC','YYYY-MM-DD') ELSE '' END AS day,
-       actor_id AS "actorId",evidence->>'feature' AS feature,
-       count(*)::text AS calls,count(*) FILTER (WHERE evidence->>'costMicrousd' IS NULL)::text AS "unknownCalls",
-       coalesce(sum((evidence->>'costMicrousd')::numeric),0)::text AS "knownCostMicrousd",
+       actor_id AS "actorId",feature,
+       count(*)::text AS calls,count(*) FILTER (WHERE cost IS NULL)::text AS "unknownCalls",
+       coalesce(sum(cost),0)::text AS "knownCostMicrousd",
        coalesce(sum(input),0)::text AS "inputTokens",coalesce(sum(output),0)::text AS "outputTokens",
        coalesce(sum(cached),0)::text AS "cachedInputTokens",coalesce(sum(written),0)::text AS "cacheWriteInputTokens",
        coalesce(sum(reasoning),0)::text AS "reasoningTokens"
-     FROM calls CROSS JOIN LATERAL (
-       SELECT sum((a->>'inputTokens')::numeric) AS input,sum((a->>'outputTokens')::numeric) AS output,
-         sum((a->>'cachedInputTokens')::numeric) AS cached,sum((a->>'cacheWriteInputTokens')::numeric) AS written,
-         sum((a->>'reasoningTokens')::numeric) AS reasoning
-       FROM jsonb_array_elements(evidence->'attempts') a
-     ) tokens
+     FROM calls
      WHERE recorded_at>=to_timestamp($5::double precision/1000) AND recorded_at<to_timestamp($6::double precision/1000)
      GROUP BY 1,2,3`,
       [tenantId, worldId, timelineId, [...allowed], fromMs, toMs, groupBy === "day"],

@@ -177,6 +177,21 @@ it.skipIf(!isNativeWorldOwnerChild())(
 
       await owner.sql(`UPDATE clockgrove.world_memberships SET privacy_ceiling =
         '{"version":1,"allowedCategories":["public_scene","conversation","operator_evidence"]}'`);
+      await owner.sql(`CREATE FUNCTION clockgrove.reject_settlement() RETURNS trigger
+        LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'interrupted settlement'; END $$;
+        CREATE TRIGGER reject_settlement BEFORE UPDATE OF evidence ON clockgrove.model_calls
+        FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_settlement()`);
+      await talk("unsettled", "fixture:breaker fallback");
+      await owner.sql("DROP TRIGGER reject_settlement ON clockgrove.model_calls");
+      expect(
+        await owner.sql("SELECT count(*) FROM clockgrove.model_calls WHERE evidence IS NULL"),
+      ).toBe("1");
+      const recovered = { ...combined, calls: 3, knownCostMicrousd: 26 };
+      expect((await costs("world", 8_640_000_000_000_000)).body).toEqual({
+        total: recovered,
+        byActor: [{ actorId, ...recovered }],
+        byFeature: [{ feature: "talk", ...recovered }],
+      });
       const agent = (op: string) =>
         owner.request("/actor-agent", { scope: owner.scope, actorId, op });
       const turn = { ...scope, sessionId, messageId: "cancel" };
