@@ -284,6 +284,7 @@ export interface WorldCommandJournal {
     learning?: WorldLearningRead,
     changesetId?: string,
     previewStep?: PreviewRunFence,
+    visitorPolicy?: InstalledVisitorPolicy["policy"],
   ): Promise<JournalExecuteResult>;
 }
 
@@ -792,6 +793,7 @@ async function runWorldCommand(
     learning,
     changesetId,
     request.previewStep,
+    visit ? ports.visitors?.policy : undefined,
   );
   return {
     commandId: command.commandId,

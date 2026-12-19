@@ -82,23 +82,6 @@ The kernel call runs while the transaction is idle, so the idle bound (the Worke
 
 ID `trusted:advance:<timelineId>:<partitionId>:<revision>:<targetTime>`, expected revision `<revision>`, budget `DUE_WORK_ADVANCE_BUDGET` (16 inputs, 4096 events). A stale revision re-reads and retries; trusted IDs make a retry append nothing twice.
 
-### Visitor senses
-
-Under the command lock, the visitor adapter selects the last transition per
-principal, membership and persona and checks each listener with `visitor_authorized`.
-The application adjusts the moving listener’s room before settling the act.
-The historical reader checks the requesting visitor under their own ceiling.
-Both paths replay verified transitions, `visitor.sense` and `visitor.hearing` in
-partition order, limiting parent history to the fork cut and historical reads to
-the requested sequence. Flames are shared. Discoveries, crossings and projected
-sound changes belong to the authenticated identity.
-
-Only the scoped history query and the append containing private visitor facts
-use a transaction-local evidence ceiling. The adapter restores the caller’s
-ceiling after each query and rolls back on failure. The journal retains every
-event and the receipt retains every canonical ID. Visitor responses and exact
-retries omit private envelopes, including hearings caused for other listeners.
-
 ## Dispatch delivery
 
 `sweepDispatches` (`packages/application/src/dispatch.ts`) claims one tenant channel's due rows under RLS and publishes each as a `QueueEnvelope` with `messageId = dispatchId` and `attemptHint = attempt`. It settles each:

@@ -3,6 +3,7 @@ import {
   decodeVisitorSpeech,
   decodeVisitorTransition,
   foldVisitorTransition,
+  type InstalledVisitorPolicy,
   type RuntimeAuthorizationContext,
   replayVisitorSenses,
   type VisitorHoldings,
@@ -132,10 +133,14 @@ export async function withVisitorEvidence<T>(
   await client.query(setCeiling, [
     JSON.stringify({ version: 1, allowedCategories: ["public_scene", "operator_evidence"] }),
   ]);
-  const result = await query();
-  // A failed query aborts the enclosing transaction and rolls back the local setting.
-  await client.query(setCeiling, [JSON.stringify(authorization.privacyCeiling)]);
-  return result;
+  try {
+    return await query();
+  } finally {
+    // An aborted transaction refuses the reset and discards the local setting on rollback.
+    await client
+      .query(setCeiling, [JSON.stringify(authorization.privacyCeiling)])
+      .catch(() => undefined);
+  }
 }
 
 type HistoryValues = ReturnType<typeof historyValues>;
@@ -152,10 +157,15 @@ async function readSenses(
       `SELECT schema_version AS "schemaVersion", event_id AS "eventId", command_id AS "commandId",
               event_type AS type, privacy_class AS "privacyClass", attribution, payload,
               payload_hash AS "payloadHash"
-       ${lineage} AND ($8::bigint IS NULL OR partition_sequence<=$8)
-       AND event_type IN ('VisitorTransition','visitor.sense','visitor.hearing')
+       ${lineage} AND event_type IN ('VisitorTransition','visitor.sense','visitor.hearing')
+       AND CASE WHEN $10::bigint IS NOT NULL THEN partition_sequence<=$10
+                ELSE (event_type='visitor.sense' AND payload->>'kind'='light-changed')
+                  OR (event_type IN ('VisitorTransition','visitor.sense')
+                      AND principal_id=clockgrove.runtime_principal_id()
+                      AND attribution->>'worldMembershipId'=$8 AND attribution->>'personaId'=$9)
+           END
        ORDER BY partition_sequence`,
-      [...values.slice(0, 7), through?.toString() ?? null],
+      [...values, through?.toString() ?? null],
     ),
   );
   const visitor = { ...scope, principalId: authorization.principalId };
@@ -210,6 +220,7 @@ export async function lockedVisitorAnchor(
   authorization: RuntimeAuthorizationContext,
   roles: readonly string[],
   payload: unknown,
+  policy?: InstalledVisitorPolicy["policy"],
 ) {
   const { values, cut } = await authorize(client, scope, roles);
   const { rows } = await client.query(
@@ -245,10 +256,17 @@ export async function lockedVisitorAnchor(
       };
     }
   }
+  const sounds = policy?.standingSounds?.length;
+  const needsSenses =
+    sounds ||
+    policy?.spaces.some((room) => room.dark) ||
+    policy?.entities.some((item) => item.light || item.discoverBy || item.group);
   return {
     visitorAnchor,
-    visitorSenses: (await readSenses(client, authorization, scope, values)).senses,
-    visitorListeners: await readListeners(client, values, roles),
+    ...(needsSenses
+      ? { visitorSenses: (await readSenses(client, authorization, scope, values)).senses }
+      : {}),
+    ...(sounds ? { visitorListeners: await readListeners(client, values, roles) } : {}),
     holdings: {
       possessions,
       presentPersonas: presentRecipient ? [presentRecipient.recipientPersonaId] : [],

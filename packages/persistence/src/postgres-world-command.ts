@@ -4,6 +4,7 @@ import type {
   EncodedScheduleItem,
   EncodedWorldContinuation,
   EventlessContinuationCommit,
+  InstalledVisitorPolicy,
   JournalExecuteRequest,
   JournalExecuteResult,
   JournalPostCommitNotifier,
@@ -262,6 +263,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
     learning?: WorldLearningRead,
     changesetId?: string,
     previewStep?: import("@clockgrove/application").PreviewRunFence,
+    visitorPolicy?: InstalledVisitorPolicy["policy"],
   ): Promise<JournalExecuteResult> {
     const stage = this.testHooks.failureStage;
     const appendStage = stage === undefined || stage === "after-kernel" ? null : stage;
@@ -440,6 +442,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             request.authorization,
             request.authorityDecision.inputs.roles,
             request.command.payload,
+            visitorPolicy,
           );
         }
         const schedules = await readPendingSchedules(this.client, key);

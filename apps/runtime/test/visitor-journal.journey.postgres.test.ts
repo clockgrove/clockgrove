@@ -256,8 +256,13 @@ it("settles private hearings with the act and replays each listener at the reque
       inventory: ["visitor-object-9"],
     });
     const lamp = "beacon.hammer";
-    await submit("pick", pickup(lamp), 1n);
-    await submit("drop", { kind: "drop", objectId: lamp }, 2n);
+    const holding = { inventory: ["visitor-object-9", lamp] };
+    const dropped = { inventory: ["visitor-object-9"] };
+    const drop = { kind: "drop", objectId: lamp };
+    expect((await submit("pick", pickup(lamp), 1n)).value).toMatchObject(holding);
+    expect((await submit("drop", drop, 2n)).value).toMatchObject(dropped);
+    expect((await submit("reclaim-dark", pickup(lamp), 3n)).value).toMatchObject(holding);
+    expect((await submit("set-down", drop, 4n)).value).toMatchObject(dropped);
     const light = () => sense("ignite", { kind: "light", target: lamp });
     const lit = await light();
     const stop = {
@@ -268,10 +273,17 @@ it("settles private hearings with the act and replays each listener at the reque
       eventId: "ignite:event:2",
     };
     expect(lit).toMatchObject({ events: [], value: { eventCount: 0, soundChanges: [stop] } });
-    expect((await submit("group", pickup("Chair"), 3n)).value).toMatchObject({
+    expect((await submit("group", pickup("Chair"), 5n)).value).toMatchObject({
       refusal: { code: "group", reason: "You cannot tell the glasses apart in the light." },
     });
-    const carried = await submit("reclaim", pickup(lamp), 3n);
+    const carried = await submit("reclaim", pickup(lamp), 5n);
+    expect(carried.value).toMatchObject(holding);
+    expect((await submit("out", "north", 6n)).value).toMatchObject({
+      visitorSpaceId: "beacon.gallery",
+    });
+    expect((await submit("back", "south", 7n)).value).toMatchObject({
+      visitorSpaceId: "beacon.hall",
+    });
     const resume = {
       kind: "sound-returned",
       text: "The hum returns.",
@@ -281,6 +293,9 @@ it("settles private hearings with the act and replays each listener at the reque
     };
     expect((await sense("snuff", { kind: "extinguish", target: lamp })).value).toMatchObject({
       soundChanges: [resume],
+    });
+    expect((await submit("remember", "north", 8n)).value).toMatchObject({
+      visitorSpaceId: "beacon.gallery",
     });
     expect(await light()).toEqual(lit);
     const end = BigInt(await sql("SELECT max(partition_sequence) FROM clockgrove.events"));
@@ -301,7 +316,26 @@ it("settles private hearings with the act and replays each listener at the reque
         soundChanges: [stop],
       });
       expect(await read(identity, end)).toEqual({
-        senses: { burning: [], discoveries, crossings: [] },
+        senses: {
+          burning: [],
+          discoveries,
+          crossings: [
+            {
+              kind: "moved",
+              personaId: "reader-persona",
+              fromSpaceId: "beacon.hall",
+              spaceId: "beacon.gallery",
+              exit: "north",
+            },
+            {
+              kind: "moved",
+              personaId: "reader-persona",
+              fromSpaceId: "beacon.gallery",
+              spaceId: "beacon.hall",
+              exit: "south",
+            },
+          ],
+        },
         soundChanges: [stop, resume],
       });
       expect(await read(alice, end)).toEqual({
