@@ -50,6 +50,20 @@ input.once("line", async line => {
 Look for `ready`, a revision and an entity count. Press Ctrl-C to stop.
 Keep the ready line private. In a deployed app, supply a fresh player token on each connection.
 
+## Test a client in any language
+
+After installation, run all scenarios or select names with `--only`:
+
+```sh
+npm exec -- clockgrove-conformance -- python3 adapter.py
+npm exec -- clockgrove-conformance --only connect-resumes-and-snapshot-makes-ready,in-order-patch-commits -- python3 adapter.py
+```
+
+Each scenario starts a fresh [adapter process](https://github.com/clockgrove/clockgrove/blob/main/packages/client/conformance/README.md#adapter-protocol).
+Read actions from stdin and write client events to stdout as NDJSON (one JSON object per line).
+End each action with `{"type":"done"}` after settling or `{"type":"error","message":"…"}` on failure.
+Log to stderr. Exit when stdin closes.
+
 ## What's in the box
 
 - Scene snapshots, patches and automatic reconnection.
