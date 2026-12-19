@@ -5,7 +5,7 @@ import type {
   ModelAttribution,
   ModelGateway,
 } from "@clockgrove/model-gateway";
-import { modelTrace } from "./traced-model-gateway.js";
+import { featureCallId, modelTrace } from "./traced-model-gateway.js";
 
 export type DecisionRecorder = (
   request: DecisionRequest,
@@ -38,14 +38,15 @@ export function gatewayShadowDecider(
   gateway: Pick<ModelGateway, "decide">,
   attribution: Extract<ModelAttribution, { readonly actorId: string }>,
   recordDecision?: DecisionRecorder,
+  trace = modelTrace,
 ): ShadowDecider {
   return {
     async pick(request) {
       const decision: DecisionRequest = {
         alias: request.alias,
         ...(request.promptVersion === undefined ? {} : { promptVersion: request.promptVersion }),
-        callId: request.callId,
-        attribution: { ...attribution, ...modelTrace() },
+        callId: featureCallId(request.callId),
+        attribution: { ...attribution, ...trace() },
         state: request.state,
         question: {
           type: "choice",

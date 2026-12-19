@@ -24,6 +24,7 @@ import {
 } from "./check-env-examples.mjs";
 import { checkFaultMatrix } from "./check-fault-matrix.mjs";
 import { checkMembershipInForce } from "./check-membership-in-force.mjs";
+import { checkModelAccounting } from "./check-model-accounting.mjs";
 import { checkRetention } from "./check-retention.mjs";
 import { checkRuntimeClock } from "./check-runtime-clock.mjs";
 import { checkRuntimeCommands } from "./check-runtime-commands.mjs";
@@ -97,6 +98,7 @@ async function assertCompilerResolution() {
   for (const consumer of [
     import.meta.url,
     new URL("../infra/check-configuration.mjs", import.meta.url),
+    new URL("./check-model-accounting.mjs", import.meta.url),
     new URL("./contract-vocabulary.mjs", import.meta.url),
     import.meta.resolve("dependency-cruiser"),
   ]) {
@@ -1264,6 +1266,7 @@ await checkMembershipInForce(repositoryRoot);
 await checkFaultMatrix(repositoryRoot);
 await checkRuntimeCommands(repositoryRoot);
 await checkScriptTestFiles(repositoryRoot);
+await checkModelAccounting(repositoryRoot);
 await checkRuntimeClock(repositoryRoot);
 await checkBrowserTests(repositoryRoot);
 await checkTestTimeouts(repositoryRoot);

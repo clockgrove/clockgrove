@@ -3,10 +3,12 @@ import {
   createModelGateway,
   InMemoryModelBudget,
   productionAliases,
+  type RouteAdapter,
   z,
 } from "@clockgrove/model-gateway";
 import { type PostgreSqlClient, withClientTransaction } from "@clockgrove/persistence";
 import { now } from "./clock.js";
+import { type FeatureConnection, featureAccounting } from "./model-accounting.js";
 import { modelSafetyIdentifier } from "./model-safety-identifier.js";
 import type { QualificationOwner } from "./qualification.js";
 import { modelTrace } from "./traced-model-gateway.js";
@@ -38,6 +40,8 @@ export async function qualifyDemo(
         readonly RUNTIME_SIGNING_SECRET?: string;
       }
     | undefined,
+  connect: FeatureConnection,
+  adapter?: RouteAdapter,
 ) {
   const [alias] = productionAliases("keeper.conversation", "keeper.pilot");
   const primary = alias?.routes[0];
@@ -48,16 +52,19 @@ export async function qualifyDemo(
   // Its own binding: a bound VERCEL_AI_GATEWAY_API_KEY would route every live actor to the model and
   // end the scripted staging probes.
   const key = bindings.QUALIFICATION_DEMO_GATEWAY_KEY;
-  if (!key || !bindings.RUNTIME_SIGNING_SECRET) throw new Error("Missing demo bindings");
+  if ((!adapter && !key) || !bindings.RUNTIME_SIGNING_SECRET)
+    throw new Error("Missing demo bindings");
   const gateway = createModelGateway({
     aliases: [{ ...alias, routes: [primary] }],
     adapters: {
-      "vercel-ai-gateway": new AiSdkRouteAdapter((reference) =>
-        reference === "VERCEL_AI_GATEWAY_API_KEY" ? key : undefined,
-      ),
+      "vercel-ai-gateway":
+        adapter ??
+        new AiSdkRouteAdapter((reference) =>
+          reference === "VERCEL_AI_GATEWAY_API_KEY" ? key : undefined,
+        ),
     },
     budget,
-    accounting: { record: () => undefined },
+    accounting: featureAccounting(connect, scope, "qualification-demo"),
     safetyIdentifier: modelSafetyIdentifier(bindings.RUNTIME_SIGNING_SECRET),
     now,
   });

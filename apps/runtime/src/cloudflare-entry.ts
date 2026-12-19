@@ -1,7 +1,6 @@
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import type {
   BeliefCheckSubject,
-  IngestionPorts,
   IngestionWorkflowEnvelope,
   Journal,
   JournalExecuteResult,
@@ -155,7 +154,11 @@ import { handleEffectEndpoint, isEffectRoute } from "./effect-endpoint.js";
 import { capturedObservationPorts } from "./external-observations.js";
 import { PostgreSqlFlashbackReader } from "./flashback.js";
 import { PostgreSqlFlashbackMarksReader } from "./flashback-marks.js";
-import { recordSourceGraphRefusal, runSourceGraphExtraction } from "./graph-extraction.js";
+import {
+  type RuntimeIngestionPorts,
+  recordSourceGraphRefusal,
+  runSourceGraphExtraction,
+} from "./graph-extraction.js";
 import { PostgreSqlGraphInspector } from "./graph-inspector.js";
 import { createHostedMcpNetwork, isHostedMcpNetwork } from "./hosted-mcp.js";
 import {
@@ -314,8 +317,8 @@ export function physicalCommandRoute(
   });
 }
 
-/** A consolidation hint or workflow attempt owns one independent connection. */
-export function consolidationConnection(
+/** Open an independent Hyperdrive connection for each database operation. */
+export function runtimeConnection(
   env: Pick<RuntimeEnvironment, "HYPERDRIVE">,
 ): ConsolidationConnection {
   return (operation) =>
@@ -1150,7 +1153,7 @@ export function withIngestionPorts<T>(
     | "WORLD_AUTHORIZATION_DATABASE_URL"
     | "WORLD_DO"
   >,
-  operation: (ports: IngestionPorts) => Promise<T>,
+  operation: (ports: RuntimeIngestionPorts) => Promise<T>,
 ): Promise<T> {
   const session = artifactSession(env, true);
   if (session === undefined) throw new Error("ingestion requires ARTIFACT_KEYRING");
@@ -1168,8 +1171,8 @@ export function withIngestionPorts<T>(
           undefined,
           env.RUNTIME_SIGNING_SECRET,
         ),
-      graphRefusal: (record, policyVersion) =>
-        recordSourceGraphRefusal(client, record, policyVersion),
+      graphRefusal: (record, policyVersion, pending) =>
+        recordSourceGraphRefusal(client, record, policyVersion, pending),
       audioDuration: validateIngestionAudio,
       transcription: env.VERCEL_AI_GATEWAY_API_KEY
         ? principalTranscription(
@@ -2575,7 +2578,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
                 env.HYPERDRIVE?.connectionString ?? "",
                 (client) => qualifyScenario(request, client, owner.scope.tenantId),
               )
-            : await qualifyDemo(owner, staging ? env : undefined);
+            : await qualifyDemo(owner, staging ? env : undefined, runtimeConnection(env));
           return Response.json(
             { candidate, version, ...result },
             { headers: { "cache-control": "no-store" } },

@@ -338,7 +338,7 @@ it("charges an unknown cost against the point's spend budget and reports a share
           "vercel-ai-gateway": new ScriptedDecider({ [definition.route.id]: steps }),
         },
         budget: new InMemoryModelBudget(() => budgetMicrousd),
-        accounting: { record: () => undefined },
+        accounting: { record: () => undefined, recordDecision: () => undefined },
       }),
       { tenantId: "t", worldId: "w", actorId: "shadow" },
     );

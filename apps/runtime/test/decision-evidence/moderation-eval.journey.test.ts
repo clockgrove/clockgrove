@@ -312,7 +312,7 @@ it("sends the policy's output cap with the crisis-referral call, so an alias all
       decisionAliases: [alias],
       decisionAdapters: { "vercel-ai-gateway": provider },
       budget: new InMemoryModelBudget(() => 10_000_000),
-      accounting: { record: () => undefined },
+      accounting: { record: () => undefined, recordDecision: () => undefined },
     }),
     { tenantId: "t", worldId: "w", actorId: "a" },
   );
@@ -374,7 +374,7 @@ it("prices the crisis-referral worst case over the complete decision input the g
         ],
         decisionAdapters: { "vercel-ai-gateway": provider },
         budget: new InMemoryModelBudget(() => 10_000_000),
-        accounting: { record: () => undefined },
+        accounting: { record: () => undefined, recordDecision: () => undefined },
       }),
       { tenantId: "t", worldId: "w", actorId: "a" },
     );
@@ -456,7 +456,7 @@ it("bounds the crisis-referral call by the exact provider-facing request body, s
             "vercel-ai-gateway": new AiSdkDecisionAdapter(() => "local test credential"),
           },
           budget: new InMemoryModelBudget(() => 10_000_000),
-          accounting: { record: () => undefined },
+          accounting: { record: () => undefined, recordDecision: () => undefined },
         }),
         { tenantId: "t", worldId: "w", actorId: "a" },
       );

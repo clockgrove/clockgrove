@@ -5,7 +5,7 @@ import {
   type ModelGateway,
   z,
 } from "@clockgrove/model-gateway";
-import { modelTrace } from "./traced-model-gateway.js";
+import { featureCallId, modelTrace } from "./traced-model-gateway.js";
 
 /** Provider-neutral structured gateway adapter; source attribution is added by the application decoder. */
 export function graphExtractionRoute(options: {
@@ -20,7 +20,7 @@ export function graphExtractionRoute(options: {
     if (options.gateway.inspect(options.alias).routes.length === 0) return undefined;
     const result = await options.gateway.generateObject({
       alias: options.alias,
-      callId: options.callId,
+      callId: featureCallId(options.callId),
       attribution: { ...options.attribution, ...modelTrace() },
       system:
         "Extract attributed claims and identity mentions from the supplied text. Return proposals with page-local UTF-8 byte spans and confidence in basis points. Claims describe what this source asserts, including false assertions. Never supply source attribution or extractor metadata.",
@@ -62,6 +62,7 @@ import {
   type GraphExtractionPolicy,
   type GraphExtractionRecord,
   type GraphExtractionScope,
+  type IngestionPorts,
   type IngestionRequestRecord,
   ingestionSystemAuthorization,
   MODERATION_POLICY_VERSION,
@@ -72,6 +73,7 @@ import {
   createModelGateway,
   InMemoryModelBudget,
   type ModelAliasDefinition,
+  type RouteAdapter,
 } from "@clockgrove/model-gateway";
 import {
   commitGraphExtraction,
@@ -81,12 +83,44 @@ import {
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { now } from "./clock.js";
+import {
+  appendFeatureCall,
+  type FeatureCallEntry,
+  type FeatureConnection,
+  featureAccounting,
+  PendingGraphRefusalAccounting,
+} from "./model-accounting.js";
 import { modelSafetyIdentifier } from "./model-safety-identifier.js";
 
 export interface InstalledGraphExtractionPolicy extends GraphExtractionPolicy {
   readonly type: "clockgrove.graph-extraction-policy";
   readonly alias: ModelAliasDefinition;
   readonly budgetMicrousd: number;
+}
+
+/** Compose the pack's route and budget for both extraction and contradiction checks. */
+export function graphExtractionGateway(
+  connect: FeatureConnection,
+  scope: Pick<GraphExtractionScope, "tenantId" | "worldId" | "timelineId" | "spaceId">,
+  policy: Pick<InstalledGraphExtractionPolicy, "alias" | "budgetMicrousd">,
+  credential?: string,
+  signingSecret?: string,
+  adapter?: RouteAdapter,
+): ModelGateway {
+  return createModelGateway({
+    aliases: [policy.alias],
+    adapters: {
+      "vercel-ai-gateway":
+        adapter ??
+        new AiSdkRouteAdapter((reference) =>
+          reference === "VERCEL_AI_GATEWAY_API_KEY" ? credential : undefined,
+        ),
+    },
+    budget: new InMemoryModelBudget(() => policy.budgetMicrousd),
+    accounting: featureAccounting(connect, scope, "graph-extraction"),
+    safetyIdentifier: modelSafetyIdentifier(signingSecret),
+    now,
+  });
 }
 
 /** The pack opts in; missing policy or unavailable model routes never suppress lexical indexing. */
@@ -97,6 +131,7 @@ export async function runSourceGraphExtraction(
   credential?: string,
   gatewayOverride?: ModelGateway,
   signingSecret?: string,
+  adapter?: RouteAdapter,
 ): Promise<void> {
   const authorization = graphAuthorization(record);
   const installed = await new PostgreSqlWorldOwnerReader(client).installedResources(
@@ -149,18 +184,14 @@ export async function runSourceGraphExtraction(
   };
   const gateway =
     gatewayOverride ??
-    createModelGateway({
-      aliases: [policy.alias],
-      adapters: {
-        "vercel-ai-gateway": new AiSdkRouteAdapter((reference) =>
-          reference === "VERCEL_AI_GATEWAY_API_KEY" ? credential : undefined,
-        ),
-      },
-      budget: new InMemoryModelBudget(() => policy.budgetMicrousd),
-      accounting: { record: () => undefined },
-      safetyIdentifier: modelSafetyIdentifier(signingSecret),
-      now,
-    });
+    graphExtractionGateway(
+      (operation) => operation(client),
+      scope,
+      policy,
+      credential,
+      signingSecret,
+      adapter,
+    );
   // A provider refusal is terminal (issue 270): its marker and its `provider_block` case, against
   // the submitting principal, commit together, so no retry or restarted Workflow asks a provider
   // again and no marker stands without its case. If that write fails, the refusal leaves this step
@@ -170,7 +201,7 @@ export async function runSourceGraphExtraction(
   const policyVersion = MODERATION_POLICY_VERSION.test(policy.alias.policyVersion)
     ? policy.alias.policyVersion
     : null;
-  const refused = async () => {
+  const refused = async (pending?: FeatureCallEntry) => {
     try {
       await recordSourceGraphRefusal(client, record, policyVersion);
     } catch {
@@ -180,8 +211,9 @@ export async function runSourceGraphExtraction(
           code: "provider-block-case-open-failed",
         }),
       );
-      throw new UnrecordedGraphProviderRefusal(policyVersion);
+      throw new UnrecordedGraphProviderRefusal(policyVersion, pending);
     }
+    if (pending) throw new UnrecordedGraphProviderRefusal(policyVersion, pending);
   };
   try {
     await extractGraphProposals(
@@ -201,7 +233,8 @@ export async function runSourceGraphExtraction(
           attribution: {
             tenantId: record.tenantId,
             worldId: record.worldId,
-            actorId: authorization.principalId,
+            actorId: null,
+            audience: { kind: "space", id: record.spaceId },
             principalId: record.principalId,
           },
           refused,
@@ -222,6 +255,7 @@ export async function runSourceGraphExtraction(
   } catch (error) {
     // A provider refusal is terminal (issue 270): once its case is opened the step ends without
     // error, so the Workflow step's retries never ask the provider again for this content.
+    if (error instanceof PendingGraphRefusalAccounting) return refused(error.entry);
     if (error instanceof GraphProviderRefusal) return;
     throw error;
   }
@@ -339,12 +373,13 @@ async function graphContradictions(
       }
       const outcome = await gateway.generateObject({
         alias: policy.alias.alias,
-        callId: `graph-contradictions:${scope.sourceId}:${cursor}:${batch}`,
+        callId: featureCallId(`graph-contradictions:${scope.sourceId}:${cursor}:${batch}`),
         attribution: {
           ...modelTrace(),
           tenantId: scope.tenantId,
           worldId: scope.worldId,
-          actorId: scope.authorization.principalId,
+          actorId: null,
+          audience: { kind: "space", id: scope.spaceId },
           principalId: submitter,
         },
         system,
@@ -388,14 +423,26 @@ class GraphProviderRefusal extends Error {
 }
 
 /**
- * A provider refused a source's graph call, but its refusal and case are not yet recorded: the
+ * A provider refused a source's graph call, but its case or accounting is still pending. The
  * Workflow ends the model step with this outcome and records it in a retried step of its own.
  */
 export class UnrecordedGraphProviderRefusal extends Error {
-  constructor(readonly policyVersion: string | null) {
+  constructor(
+    readonly policyVersion: string | null,
+    readonly pending?: FeatureCallEntry,
+  ) {
     super("graph provider refusal not yet recorded");
     this.name = "UnrecordedGraphProviderRefusal";
   }
+}
+
+/** The recording step can also finish a failed operator accounting write. */
+export interface RuntimeIngestionPorts extends IngestionPorts {
+  readonly graphRefusal?: (
+    record: IngestionRequestRecord,
+    policyVersion: string | null,
+    pending?: FeatureCallEntry,
+  ) => Promise<void>;
 }
 
 /**
@@ -406,6 +453,7 @@ export async function recordSourceGraphRefusal(
   client: PostgreSqlClient,
   record: IngestionRequestRecord,
   policyVersion: string | null,
+  pending?: FeatureCallEntry,
 ): Promise<void> {
   await withClientTransaction(client, { authorization: graphAuthorization(record) }, async () => {
     await client.query("SELECT clockgrove.graph_provider_refusal($1,$2,true)", [
@@ -418,6 +466,7 @@ export async function recordSourceGraphRefusal(
       policyVersion,
     ]);
   });
+  if (pending) await appendFeatureCall((operation) => operation(client), record, pending);
 }
 
 /** The world's ingestion system authority, admitted to the public scene it extracts into. */

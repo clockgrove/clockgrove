@@ -486,6 +486,75 @@ it("ingests text, gates attributed claims, journals contradictions and replays w
           `SELECT content FROM clockgrove.ingestion_chunks WHERE request_id='${requestId}'`,
         ),
       ).toBe(text);
+      // Accounting runs before the gateway returns the refusal. Only database work can retry.
+      for (const phase of ["extraction", "contradictions"]) {
+        await sql("DELETE FROM clockgrove.moderation_cases");
+        await sql("DELETE FROM clockgrove.graph_provider_refusals");
+        const provider = new ScriptedModelProvider({
+          "fixture-graph": [
+            ...(phase === "contradictions"
+              ? [
+                  {
+                    kind: "reply" as const,
+                    chunks: [JSON.stringify(outputs)],
+                    inputTokens: 10,
+                    outputTokens: 10,
+                  },
+                ]
+              : []),
+            {
+              kind: "reply",
+              chunks: [],
+              inputTokens: 1,
+              outputTokens: 0,
+              finishReason: "content-filter",
+            },
+          ],
+        });
+        const failingAccounting = new Proxy(client, {
+          get(target, property, receiver) {
+            if (property !== "query") return Reflect.get(target, property, receiver);
+            return (query: string, values?: unknown[]) =>
+              query.includes("INSERT INTO clockgrove.feature_model_calls") &&
+              values?.some(
+                (value) => typeof value === "string" && value.includes('"outcome":"refused"'),
+              )
+                ? Promise.reject(new Error("accounting unavailable"))
+                : target.query(query, values);
+          },
+        });
+        const record = (await store.read(auth, envelope))!;
+        const refusal = await runSourceGraphExtraction(
+          failingAccounting,
+          record,
+          [{ text }],
+          undefined,
+          undefined,
+          undefined,
+          provider,
+        ).catch((error: unknown) => error);
+        if (!(refusal instanceof UnrecordedGraphProviderRefusal)) throw refusal;
+        expect(refusal.pending).toBeDefined();
+        expect(JSON.stringify(refusal.pending)).not.toContain(text);
+        expect(await sql("SELECT count(*) FROM clockgrove.graph_provider_refusals")).toBe("1");
+        expect(await sql("SELECT kind FROM clockgrove.moderation_cases")).toBe("provider_block");
+        await runSourceGraphExtraction(
+          client,
+          record,
+          [{ text }],
+          undefined,
+          undefined,
+          undefined,
+          provider,
+        );
+        expect(provider.calls).toHaveLength(phase === "extraction" ? 1 : 2);
+        for (let replay = 0; replay < 2; replay++)
+          await recordSourceGraphRefusal(client, record, refusal.policyVersion, refusal.pending);
+        expect(
+          await sql(`SELECT count(*) FROM clockgrove.feature_model_calls
+          WHERE call_id LIKE 'graph-${phase}:${requestId}%' AND evidence->'attempts'->0->>'outcome'='refused'`),
+        ).toBe("1");
+      }
       // The answering journey below reuses the same source, so its refusal is cleared first.
       await sql("DELETE FROM clockgrove.graph_provider_refusals");
       enabled = true;
