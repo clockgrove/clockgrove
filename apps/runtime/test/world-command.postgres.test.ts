@@ -457,7 +457,7 @@ it("binds private discoveries to the original membership and persona on exact re
     const scope = { tenantId, worldId, timelineId, spaceId: route.spaceId };
     const input = {
       scope,
-      epochs: { routingEpoch: 1n, authorityEpoch: 1n },
+      epochs: { routingEpoch: 0n, authorityEpoch: 0n },
       command: {
         ...advanceCommand(provisioned.world, "discover", 0n, null),
         type: "visitor.sense",

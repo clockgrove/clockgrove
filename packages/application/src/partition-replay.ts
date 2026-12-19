@@ -31,7 +31,9 @@ const KERNEL_EVENT_TYPES: ReadonlySet<string> = new Set(WORLD_KERNEL_EVENT_TYPES
 
 export type PhysicalReplayPosition = Pick<StoredEvent, "partitionSequence" | "eventId" | "type">;
 export type PhysicalReplayEvent = PhysicalReplayPosition &
-  Partial<Pick<StoredEvent, "commandId" | "payload" | "ruleFiringId" | "privacyClass">>;
+  Partial<Pick<StoredEvent, "commandId" | "payload" | "ruleFiringId">> & {
+    readonly privacyClass?: string;
+  };
 
 /** A physical replay may consume position-only markers for nonphysical journal entries. */
 export interface PhysicalReplayReader {
