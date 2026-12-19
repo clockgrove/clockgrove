@@ -604,14 +604,14 @@ export class ActorAgentDO extends ProductionActorAgentDO {
         return this.preparedFallback(
           args[2].endsWith("unknown"),
           args[2].endsWith("hold"),
-          args[2].endsWith("lead"),
+          args[2].endsWith("tell"),
         )(...args);
       if (args[2] === "fixture:breaker recover") breakerClockSkewMs += 31_000;
       return prepare(...args);
     };
   }
 
-  private preparedFallback(unknown: boolean, hold: boolean, lead: boolean): PreparedResponder {
+  private preparedFallback(unknown: boolean, hold: boolean, tell: boolean): PreparedResponder {
     const pause = () =>
       new Promise<void>((resolve) => {
         this.held = resolve;
@@ -638,13 +638,14 @@ export class ActorAgentDO extends ProductionActorAgentDO {
         }
         if (hold) await pause();
         elapsed += 23;
-        const command = lead
+        const command = tell
           ? {
               capability: "world.command",
               input: {
-                type: "social.lead",
-                recipientId: "fixture.companion",
-                destinationId: "fixture.den",
+                type: "social.tell",
+                recipientId: "fixture.keeper",
+                subjectId: "fixture.porch",
+                relation: "shelters",
               },
             }
           : unknown

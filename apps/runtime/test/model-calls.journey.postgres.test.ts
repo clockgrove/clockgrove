@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { decodeConversationSession, decodeTalkReceipt } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
+import { advanceCommand } from "./world-fixture.js";
 import {
   isNativeWorldOwnerChild,
   runNativeWorldOwnerProcess,
@@ -196,12 +197,41 @@ it.skipIf(!isNativeWorldOwnerChild())(
           (
             await owner.request("/v1/runtime/conversations/create", {
               ...scope,
-              actorId: "fixture.dependent",
+              actorId: "fixture.companion",
             })
           ).body,
         );
+        const revision = BigInt(
+          await owner.sql("SELECT revision::text FROM clockgrove.partition_states"),
+        );
+        const move = {
+          ...advanceCommand(owner.world, "visit-keeper", 0n, revision),
+          type: "movement.start",
+          payload: {
+            schemaVersion: 1,
+            objectId: "fixture.companion",
+            destination: {
+              kind: "pose",
+              pose: {
+                coordinates: [15000n, 8000n],
+                frameId: "frame-grove",
+                frameVersion: 1,
+              },
+            },
+            unitsPerSecond: 1000n,
+          },
+        };
+        expect((await owner.submit(move, {}, "local-reader-session")).status).toBe(200);
+        const metrics = (from = 0) =>
+          bodies
+            .slice(from)
+            .flatMap((body) => JSON.parse(body).resourceMetrics?.[0].scopeMetrics[0].metrics ?? []);
+        await expect
+          .poll(() => metrics().map((metric) => metric.name), { timeout: 30_000 })
+          .toContain("clockgrove.commands");
+        const afterMove = bodies.length;
         const traceId = "aabbccddeeff00112233445566778899";
-        const text = "fixture:breaker fallback Aria Verne guest-fixture-419 lead";
+        const text = "fixture:breaker fallback Aria Verne guest-fixture-419 tell";
         const result = await owner.request(
           "/v1/runtime/talk",
           { ...scope, sessionId, messageId: "private-message-419", text },
@@ -220,10 +250,6 @@ it.skipIf(!isNativeWorldOwnerChild())(
           bodies
             .flatMap((body) => JSON.parse(body).resourceSpans?.[0].scopeSpans[0].spans ?? [])
             .filter((span) => span.traceId === traceId);
-        const metrics = () =>
-          bodies.flatMap(
-            (body) => JSON.parse(body).resourceMetrics?.[0].scopeMetrics[0].metrics ?? [],
-          );
         await expect
           .poll(() => trace().map((span) => span.name), { timeout: 30_000 })
           .toEqual(
@@ -266,7 +292,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
           text: "fixture:breaker overload",
         });
         await expect
-          .poll(() => metrics().map((metric) => metric.name), { timeout: 30_000 })
+          .poll(() => metrics(afterMove).map((metric) => metric.name), { timeout: 30_000 })
           .toEqual(
             expect.arrayContaining([
               "clockgrove.command.duration",
@@ -275,7 +301,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
             ]),
           );
         const values: Record<string, number> = {};
-        for (const metric of metrics()) {
+        for (const metric of metrics(afterMove)) {
           const data = metric.sum ?? metric.histogram;
           expect(data.aggregationTemporality).toBe(1);
           for (const point of data.dataPoints) {
