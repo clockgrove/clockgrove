@@ -7,13 +7,11 @@ import {
   type RuntimeMetricPoint,
 } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
-// biome-ignore format: @ts-expect-error covers only the next line.
 // @ts-expect-error -- repository-local qualification helper has no declarations.
 import { calibrate, hostBound } from "../../../../packages/testkit/src/host-calibration.mjs";
-import {
-  NATIVE_SOAK_MEASURES,
-  startNativeSoak,
-} from "../../../../packages/testkit/src/soak/native.mjs";
+// biome-ignore format: @ts-expect-error covers only the next line.
+// @ts-expect-error -- repository-local qualification helper has no declarations.
+import { NATIVE_SOAK_MEASURES, startNativeSoak } from "../../../../packages/testkit/src/soak/native.mjs";
 // @ts-expect-error -- repository-local qualification helper has no declarations.
 import { validateSoakReport } from "../../../../packages/testkit/src/soak/report.mjs";
 import { applyBranchChangeset } from "../../src/branch-changesets.js";
