@@ -1,4 +1,6 @@
 import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -410,12 +412,38 @@ it("keeps the denying mobility policy visible only to the world owner", async ({
     { points: [], win: { kind: "moved", spaceId: "beacon.hall" } },
     "cyclic",
   );
+  const bodies: string[] = [];
+  const receiver = createServer(async (request, response) => {
+    let body = "";
+    for await (const chunk of request.setEncoding("utf8")) body += chunk;
+    bodies.push(body);
+    response.end("{}");
+  });
+  await new Promise<void>((done) => receiver.listen(0, "127.0.0.1", done));
+  onTestFinished(async () => {
+    vi.unstubAllEnvs();
+    await receiver[Symbol.asyncDispose]();
+  });
+  vi.stubEnv(
+    "TELEMETRY_OTLP_ENDPOINT",
+    `http://127.0.0.1:${(receiver.address() as AddressInfo).port}`,
+  );
+  const traceId = "1334567890abcdef1234567890abcdef";
   await serve(pack, async ({ origin, owner }) => {
     const { answer, token } = await call(origin, "", undefined, {});
     const id = `/${answer.gameId}`;
     const act = (action: object) => call(origin, `${id}/act`, token, action);
     const objectId = "beacon.hammer";
-    await act({ kind: "take", objectId });
+    const taken = await fetch(`${origin}/v1/private-games${id}/act`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${token}`,
+        traceparent: `00-${traceId}-123456789abcdef0-01`,
+      },
+      body: JSON.stringify({ kind: "take", objectId }),
+    });
+    expect(taken.status).toBe(200);
+    await taken.json();
     await act({ kind: "move", exit: "north" });
     await act({ kind: "move", exit: "up" });
     const refusal = { code: "policy-denied", reason: "Visitors cannot drop carried objects here." };
@@ -431,6 +459,20 @@ it("keeps the denying mobility policy visible only to the world owner", async ({
       },
     });
   });
+  const spans = bodies
+    .filter((body) => body.includes(traceId))
+    .map((body) => JSON.parse(body).resourceSpans[0].scopeSpans[0].spans[0]);
+  expect(spans).toHaveLength(2);
+  const request = spans.find((span) => span.name === "clockgrove.request");
+  expect(request).toMatchObject({ traceId, parentSpanId: "123456789abcdef0" });
+  expect(spans).toContainEqual(
+    expect.objectContaining({
+      name: "clockgrove.command",
+      traceId,
+      parentSpanId: request.spanId,
+    }),
+  );
+  expect(bodies.join("")).not.toContain("beacon.hammer");
 }, 240_000);
 
 it("retains the journal and controls after a win fills 1024 events", async ({ onTestFinished }) => {

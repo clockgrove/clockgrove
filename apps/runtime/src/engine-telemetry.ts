@@ -20,6 +20,11 @@ export interface EngineEnvironment extends OtlpTelemetryEnvironment {
   readonly TELEMETRY_PSEUDONYM_KEY?: string;
 }
 
+export interface EngineHost {
+  readonly environment: EngineEnvironment;
+  readonly retain: (work: Promise<unknown>) => void;
+}
+
 let environment: EngineEnvironment = {};
 let retain: (work: Promise<unknown>) => void;
 
@@ -43,10 +48,10 @@ const scope = { name: "clockgrove.engine" };
 type Labels = Record<string, string>;
 type Post = NonNullable<ReturnType<typeof otlpExporter>>;
 
-function background(work: (post: Post) => Promise<void>): void {
+function background(work: (post: Post) => Promise<void>, host?: EngineHost): void {
   try {
-    const post = otlpExporter(environment);
-    if (post) retain(work(post).catch(() => undefined));
+    const post = otlpExporter(host?.environment ?? environment);
+    if (post) (host?.retain ?? retain)(work(post).catch(() => undefined));
   } catch {
     // A malformed binding or failed export cannot affect an owner or a paid call.
   }
@@ -100,7 +105,7 @@ async function send(post: Post, span: object, metrics: object[]) {
   await Promise.all(requests.map(async (request) => (await request).body?.cancel()));
 }
 
-export function engineSpan(event: EngineSpan): void {
+export function engineSpan(event: EngineSpan, host?: EngineHost): void {
   background(async (post) => {
     const end = Math.max(event.startMs, now());
     const labels = {
@@ -127,7 +132,7 @@ export function engineSpan(event: EngineSpan): void {
       },
       metrics,
     );
-  });
+  }, host);
 }
 
 type Call = ModelCallRecord | DecisionCallRecord;
