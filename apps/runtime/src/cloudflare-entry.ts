@@ -264,6 +264,7 @@ import type { RuntimeScope } from "./types.js";
 import { PostgreSqlUsageInspector } from "./usage.js";
 import { sweepUsageWebhooks } from "./usage-webhooks.js";
 import { PostgreSqlClientViewInspector } from "./view-trace.js";
+import type { refereeModel } from "./visitor-referee.js";
 import { type RuntimeOwnerBindings, RuntimeWorker } from "./worker.js";
 import type { WorkflowShellInput } from "./workflows.js";
 import {
@@ -288,9 +289,18 @@ export function withCommandOwner<T>(
   metrics: RuntimeMetrics = NO_METRICS,
   notifier?: JournalPostCommitNotifier,
   activation?: OwnerActivation,
+  model?: ReturnType<typeof refereeModel>,
 ): Promise<T> {
   return withHyperdrivePostgreSqlClient(connectionString, (client) =>
-    operation(new PostgreSqlCommandOwner(activation?.counted(client) ?? client, metrics, notifier)),
+    operation(
+      new PostgreSqlCommandOwner(
+        activation?.counted(client) ?? client,
+        metrics,
+        notifier,
+        undefined,
+        model,
+      ),
+    ),
   );
 }
 
@@ -2839,6 +2849,16 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
       ...(journalPages === undefined ? {} : { journalPages }),
       ...(graphTraversal === undefined ? {} : { graphTraversal }),
       ...(usageWebhooks === undefined ? {} : { usageWebhooks }),
+      refereeBudgets: {
+        inspect: (input, context) =>
+          withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
+            new PostgreSqlUsageInspector(client).setReferee(input, context),
+          ),
+        deny: (input, principalId, denial, correlationId) =>
+          withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
+            new PostgreSqlUsageInspector(client).deny(input, principalId, denial, correlationId),
+          ),
+      },
       ...(usageBudgets === undefined ? {} : { usageBudgets }),
       ...(usageAdmissionHooks === undefined ? {} : { usageAdmissionHooks }),
       ...(worldModes === undefined ? {} : { worldModes }),
@@ -3165,6 +3185,13 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
             await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
           return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
             owner.look(scope, context),
+          );
+        },
+        visitorContext: async (scope, context) => {
+          if (scope.timelineId.startsWith("branch:"))
+            await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
+          return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
+            owner.visitorContext(scope, context),
           );
         },
         visitorMap: async (scope, context) => {

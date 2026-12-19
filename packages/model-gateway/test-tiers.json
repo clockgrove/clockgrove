@@ -23,5 +23,10 @@
     "tier": 0,
     "seconds": 0.1,
     "claim": "Request-keyed scripted structured routes return pinned JSON through gateway schema validation and zero-cost accounting without model access"
+  },
+  "test/reconcile.journey.test.ts": {
+    "tier": 0,
+    "seconds": 1,
+    "claim": "The daily CLI reconciles provider reports and fails above ten percent"
   }
 }

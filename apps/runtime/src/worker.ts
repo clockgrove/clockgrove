@@ -420,6 +420,10 @@ export interface RuntimeOwnerBindings {
       scope: RuntimeScope,
       context: TrustedContext,
     ): ReturnType<import("./world-commands.js").PostgreSqlCommandOwner["look"]>;
+    visitorContext?(
+      scope: RuntimeScope,
+      context: TrustedContext,
+    ): ReturnType<import("./world-commands.js").PostgreSqlCommandOwner["visitorContext"]>;
     visitorMap?(
       scope: RuntimeScope,
       context: TrustedContext,
@@ -495,6 +499,10 @@ export interface RuntimeOwnerBindings {
   readonly graphTraversal?: AuditedPort<GraphTraversalInput, GraphTraversal>;
   /** Registers the caller's scoped usage webhook. */
   readonly usageWebhooks?: AuditedPort<UsageWebhookRequest, UsageWebhookRegistration>;
+  readonly refereeBudgets?: AuditedPort<
+    ReturnType<typeof decodeRefereeBudget>,
+    { enabled: boolean; limitMicrousd: number }
+  >;
   /** Sets a budget of the caller's space (0084); needs `runtime:world-operate`. */
   readonly usageBudgets?: AuditedPort<UsageBudgetRequest, UsageBudgetList>;
   /** Registers the space's scoped admission hook. */
@@ -988,6 +996,10 @@ export class RuntimeWorker {
       return this.answer("scene_observation_answered", (note) =>
         this.visitorRead(request, note, "look"),
       );
+    if (request.method === "POST" && url.pathname === "/v1/runtime/visitors/context")
+      return this.answer("scene_observation_answered", (note) =>
+        this.visitorRead(request, note, "visitorContext"),
+      );
     if (request.method === "POST" && url.pathname === "/v1/runtime/visitors/map")
       return this.answer("scene_observation_answered", (note) =>
         this.visitorRead(request, note, "visitorMap"),
@@ -1074,8 +1086,15 @@ export class RuntimeWorker {
       );
     if (request.method === "POST" && url.pathname === "/v1/runtime/model-calls/rerun")
       return this.answer("causal_chain_inspection_answered", (note) =>
-        // Use the counterfactual inspector's body limit for edited system text.
-        this.runRead(request, note, decodeModelRerun, this.bindings.runs?.rerun, true, 64 * 1024),
+        // Bound decoded JSON memory while allowing a manifest and inline provisioning byte arrays.
+        this.runRead(
+          request,
+          note,
+          decodeModelRerun,
+          this.bindings.runs?.rerun,
+          true,
+          8 * 1024 * 1024,
+        ),
       );
     if (request.method === "POST" && url.pathname === "/v1/runtime/model-calls/rerun-budget")
       return this.answer("causal_chain_inspection_answered", (note) =>
@@ -1121,6 +1140,10 @@ export class RuntimeWorker {
           this.bindings.usageWebhooks,
           "usage-callback",
         ),
+      );
+    if (request.method === "POST" && url.pathname === "/v1/runtime/usage/referee")
+      return this.answer("causal_chain_inspection_answered", (note) =>
+        this.runRead(request, note, decodeRefereeBudget, this.bindings.refereeBudgets),
       );
     if (request.method === "POST" && url.pathname === "/v1/runtime/usage/budget")
       return this.answer("causal_chain_inspection_answered", (note) =>
@@ -1497,7 +1520,7 @@ export class RuntimeWorker {
   private async visitorRead(
     request: Request,
     note: RequestNote,
-    kind: "look" | "visitorMap",
+    kind: "look" | "visitorMap" | "visitorContext",
   ): Promise<Response> {
     try {
       const identified = await this.authenticator.identify(request.clone());
@@ -1511,10 +1534,10 @@ export class RuntimeWorker {
         "command",
       );
       note.authorization = "authorized";
-      if (kind === "visitorMap") {
-        const map = this.bindings.worldCommands?.visitorMap;
-        if (!map) throw new WorldOwnerUnavailableError();
-        const result = await map(scope, context);
+      if (kind !== "look") {
+        const read = this.bindings.worldCommands?.[kind];
+        if (!read) throw new WorldOwnerUnavailableError();
+        const result = await read(scope, context);
         note.outcome = "read";
         return jsonResponse(result, 200);
       }
@@ -1801,6 +1824,14 @@ export class RuntimeWorker {
         throw error;
       }
       note.operator = holdsOperateGrant(context);
+      if (
+        input.requireVisitorIdentity &&
+        (!context.worldMembershipId ||
+          !context.personaId ||
+          input.command.attribution.worldMembershipId !== context.worldMembershipId ||
+          input.command.attribution.personaId !== context.personaId)
+      )
+        throw new AuthorizationRefusedError(VISITOR_DENIED);
       if (input.mcpClientId !== undefined && context.personaId === undefined)
         throw new AuthorizationRefusedError("world persona required");
       if (options.grant === PURCHASE_GRANT && !mayHoldPurchaseGrant(context))
@@ -3617,6 +3648,24 @@ function worldResult(
   if (result.value.status === "committed") note.revision = result.value.revision;
   const receipt = visitor ? visitorReceipt(result) : result;
   return jsonResponse(encodeCanonicalNode(receipt), worldResultStatus(result));
+}
+
+function decodeRefereeBudget(value: unknown) {
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    throw new ContractDecodeError("referee", "expected settings");
+  const { version, enabled, limitMicrousd, ...scope } = value as Record<string, unknown>;
+  if (
+    version !== 1 ||
+    typeof enabled !== "boolean" ||
+    typeof limitMicrousd !== "number" ||
+    !Number.isSafeInteger(limitMicrousd) ||
+    limitMicrousd < 0
+  )
+    throw new ContractDecodeError(
+      "referee",
+      "expected version 1, enabled and a nonnegative integer limitMicrousd",
+    );
+  return { scope: decodeBrowserScope(scope), enabled, limitMicrousd };
 }
 
 function visitorReceipt(result: WorldCommandResult) {

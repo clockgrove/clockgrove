@@ -35,6 +35,7 @@ import type { RerunSource } from "./rerun-source.js";
 import { wakeTriagePolicy } from "./wake-triage.js";
 
 export interface RerunEnvironment {
+  readonly WORLD_PACK_LIMITS?: string;
   readonly WORLD_MODEL_CONFIG?: string;
   readonly WAKE_TRIAGE_CONFIG?: string;
   readonly MODERATION_SHADOW_CONFIG?: string;
@@ -138,10 +139,15 @@ async function decisionRoute(
   source: RerunSource,
   alias: string,
   env: RerunEnvironment,
+  consolidationAlias: string | undefined,
 ) {
   if (source.feature !== "decision") return;
   const model =
-    alias === source.request.alias ? source.model : await alternateModel(client, scope, alias, env);
+    alias === source.request.alias
+      ? source.model
+      : alias === consolidationAlias
+        ? env.CONSOLIDATION_MODEL
+        : await alternateModel(client, scope, alias, env);
   if (!model) return;
   // A play policy's reservation can be lower than the provider's bill. Only a
   // guaranteed per-call tariff or an adapter's own bound admits a preview.
@@ -168,11 +174,16 @@ export async function sampleReruns(
   authorization: RuntimeAuthorizationContext,
   scope: BrowserScope,
   source: RerunSource,
-  input: { count: number; alias?: string | undefined; system?: string | undefined },
+  input: {
+    count: number;
+    alias?: string | undefined;
+    system?: string | undefined;
+    consolidationAlias?: string | undefined;
+  },
   env: RerunEnvironment,
 ) {
   const alias = input.alias ?? source.request.alias;
-  const decision = await decisionRoute(client, scope, source, alias, env);
+  const decision = await decisionRoute(client, scope, source, alias, env, input.consolidationAlias);
   const talk =
     source.feature === "talk"
       ? actorModelConfiguration(env.WORLD_MODEL_CONFIG).aliases.find((a) => a.alias === alias)

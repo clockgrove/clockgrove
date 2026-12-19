@@ -9,7 +9,7 @@ if (process.argv.includes("--mcp")) {
   const world = path.resolve(path.dirname(process.argv[1]), "..");
   process.chdir(world);
   const { main } = await import(
-    pathToFileURL(path.join(world, "node_modules/@clockgrove/assetgrove/dist/cli/main.js"))
+    pathToFileURL(path.join(world, "node_modules/@clockgrove/assetgrove/dist/cli/main.js")).href
   );
   process.exitCode = await main(["mcp"]);
 } else {

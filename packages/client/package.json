@@ -1,6 +1,6 @@
 {
   "name": "@clockgrove/client",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Connect apps and games to a running Clockgrove world.",
   "keywords": [
     "clockgrove",
@@ -22,7 +22,7 @@
     "url": "https://github.com/clockgrove/clockgrove/issues"
   },
   "engines": {
-    "node": ">=24.21.0"
+    "node": ">=24.0.0"
   },
   "type": "module",
   "exports": {
@@ -32,7 +32,7 @@
     }
   },
   "scripts": {
-    "check": "tsc --noEmit --project tsconfig.json",
+    "check": "tsc --noEmit --project tsconfig.json && tsc --project tsconfig.node24.json",
     "test": "vitest run --config vitest.config.ts",
     "release:pack": "node release/pack.mjs",
     "release:verify": "node release/verify.mjs",
