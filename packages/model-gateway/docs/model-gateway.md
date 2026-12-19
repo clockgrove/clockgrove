@@ -180,12 +180,13 @@ resolver rejects the call. A provider block (`refused`) is never retried.
 
 `proposeVisitorReferee(gateway,request,signal?)` calls `generateObject` once without fallback.
 Attribute alias, call ID, authenticated tenant/world/principal/persona, space audience and null actor.
-Send only action/tool/target. The kernel checks `value.proposal` (none or mark grades 1–3)
-against pack permissions. Explain refusals. Keep failed receipts and nullable costs.
+Send only action/tool/target. The kernel enforces
+pack permissions on `value.proposal` (none or mark 1–3). Explain refusals.
+Retain failure receipts and nullable costs.
 
-`planVisitorRefereeCall(gateway,alias,request)` returns `undefined` for missing primary, alias mismatch
-or oversized input. Before one `send(signal?)`, commit the trusted primary’s `ceilingMicrousd`
-(input including schema plus full reply), rounded up to at least one micro-USD.
+`planVisitorRefereeCall(gateway,alias,request)` returns `undefined` for absent primary, mismatched
+alias or oversized input. Before one `send(signal?)`, commit primary-route
+`ceilingMicrousd` (schema-inclusive input plus maximum reply, rounded up, minimum 1).
 
 ## Decide
 
