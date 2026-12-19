@@ -1,0 +1,79 @@
+import {
+  AuthorizationRefusedError,
+  type RuntimeAuthorizationContext,
+} from "@clockgrove/application";
+import {
+  joinsWorldCommandGroup,
+  type PostgreSqlClient,
+  withClientTransaction,
+} from "./postgres-transaction.js";
+
+export async function configureReferee(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  worldId: string,
+  settings: { readonly enabled: boolean; readonly limitMicrousd: number },
+): Promise<void> {
+  if (
+    authorization.callerKind !== "person" ||
+    authorization.authentication?.method !== "issuer-token"
+  )
+    throw new AuthorizationRefusedError("Referee configuration requires a person.");
+  if (
+    typeof settings.enabled !== "boolean" ||
+    !Number.isSafeInteger(settings.limitMicrousd) ||
+    settings.limitMicrousd < 0
+  )
+    throw new RangeError("Invalid referee settings.");
+  await withClientTransaction(client, { authorization }, async () => {
+    await client.query("SELECT clockgrove.configure_referee($1,$2,$3,$4)", [
+      authorization.tenantId,
+      worldId,
+      settings.enabled,
+      settings.limitMicrousd,
+    ]);
+  });
+}
+
+export interface RefereeVisitor {
+  readonly worldId: string;
+  readonly timelineId: string;
+  readonly partitionId: string;
+  readonly spaceId: string;
+  readonly worldMembershipId: string;
+  readonly personaId: string;
+}
+
+/** Commit the gateway ceiling before dispatch. Even an interrupted call consumes its ceiling. */
+export async function reserveRefereeModelCall(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  visitor: RefereeVisitor,
+  ceilingMicrousd: number,
+): Promise<boolean> {
+  if (
+    authorization.callerKind !== "person" ||
+    authorization.authentication?.method !== "issuer-token" ||
+    !Number.isSafeInteger(ceilingMicrousd) ||
+    ceilingMicrousd <= 0
+  )
+    return false;
+  if (joinsWorldCommandGroup(client))
+    throw new Error("a referee reservation must commit on its own client");
+  return withClientTransaction(client, { authorization }, async () => {
+    const { rows } = await client.query(
+      "SELECT clockgrove.reserve_referee_model_call($1,$2,$3,$4,$5,$6,$7,$8) AS admitted",
+      [
+        authorization.tenantId,
+        visitor.worldId,
+        visitor.timelineId,
+        visitor.partitionId,
+        visitor.spaceId,
+        visitor.worldMembershipId,
+        visitor.personaId,
+        ceilingMicrousd,
+      ],
+    );
+    return (rows[0] as { admitted: boolean } | undefined)?.admitted === true;
+  });
+}
