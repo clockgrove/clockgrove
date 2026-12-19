@@ -172,7 +172,7 @@ Save the game ID and secret guest token to resume. Trusted visitors can use `sta
 
 ## Conformance suite
 
-[Test any client](conformance/README.md) against fixture-world scenarios with `node packages/client/conformance/cli.mjs -- <adapter command>`. Each PR tests this SDK.
+Run [`clockgrove-conformance` from npm](release/README.md#test-a-client-in-any-language) or [from source](conformance/README.md) with `node packages/client/conformance/cli.mjs -- <adapter command>`. PRs test this SDK.
 
 ## Plain-text client
 
