@@ -64,19 +64,17 @@ interface ModelCall {
   costUsd: number | null;
   latencyMs: number;
   firstTextMs: number | null;
-  input?: { privacyClass: ProtectedPayload["privacyClass"]; text: string };
+  input: { privacyClass: ProtectedPayload["privacyClass"]; text: string };
 }
 
 function modelCall(value: unknown): value is ModelCall {
-  if (!record(value)) return false;
+  if (!record(value) || Object.keys(value).length !== 9) return false;
   const { input } = value;
-  if (Object.keys(value).length !== (input === undefined ? 8 : 9)) return false;
   if (
-    input !== undefined &&
-    (!record(input) ||
-      Object.keys(input).length !== 2 ||
-      (input.privacyClass !== "conversation" && input.privacyClass !== "private_cognition") ||
-      !name(input.text))
+    !record(input) ||
+    Object.keys(input).length !== 2 ||
+    (input.privacyClass !== "conversation" && input.privacyClass !== "private_cognition") ||
+    !name(input.text)
   )
     return false;
   const {
@@ -133,17 +131,13 @@ export function page(params: URLSearchParams) {
   return undefined;
 }
 
-export function promptEntry(value: unknown) {
-  if (!record(value) || Object.keys(value).length !== 1 || !record(value.entry)) return;
-  const { gameId, callId } = value.entry;
-  if (
-    Object.keys(value.entry).length !== 2 ||
-    typeof gameId !== "string" ||
-    !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/u.test(gameId) ||
-    typeof callId !== "string" ||
-    !/^[1-9]\d*\.[1-9]\d*$/u.test(callId)
-  )
-    return;
+export function promptEntry(runId: unknown) {
+  if (typeof runId !== "string") return;
+  const match =
+    /^private:([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}):([1-9]\d*\.[1-9]\d*)$/u.exec(runId);
+  if (!match) return;
+  const [, gameId, callId] = match;
+  if (!gameId || !callId) return;
   const [sequence, ordinal] = callId.split(".");
   if (!Number.isSafeInteger(Number(sequence)) || !Number.isSafeInteger(Number(ordinal))) return;
   return { gameId, callId };

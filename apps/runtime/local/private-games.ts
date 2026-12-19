@@ -1,6 +1,11 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { VerifiedExternalIdentity } from "@clockgrove/application";
-import { decodeOpaqueId } from "@clockgrove/contracts";
+import {
+  decodeOpaqueId,
+  decodeRunInspectRequest,
+  type RunInspectRequest,
+  type RunWalk,
+} from "@clockgrove/contracts";
 import { currentTrace, freshTraceId, withTrace } from "@clockgrove/persistence";
 import {
   createPrivateGameWorld,
@@ -77,15 +82,17 @@ const rules = new Map(
 
 // The longest request names only two objects. Leave room for long public handles.
 const MAX_BODY = 8 * 1024;
-async function body(request: Request) {
+// Reserve room for multiple 8 KiB gateway decisions, JSON escaping and receipt metadata.
+const MAX_COMPLETION = 1024 * 1024;
+async function body(request: Request, limit = MAX_BODY) {
   const reader = request.body?.getReader();
   if (!reader) return "";
-  const bytes = new Uint8Array(MAX_BODY);
+  const bytes = new Uint8Array(limit);
   let length = 0;
   for (;;) {
     const { done, value } = await reader.read();
     if (done) return new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, length));
-    if (length + value.length > MAX_BODY) {
+    if (length + value.length > limit) {
       await reader.cancel();
       return undefined;
     }
@@ -200,6 +207,7 @@ function json(value: unknown, status = 200) {
 
 export function openPrivateGames(options: {
   scope: { tenantId: string; worldId: string; timelineId: string };
+  spaces: readonly string[];
   definition: PrivateGameDefinition;
   worldId: string;
   telemetry: EngineEnvironment;
@@ -260,30 +268,51 @@ export function openPrivateGames(options: {
     verifier: TrustedIssuers,
     inspectOwner: InspectOwner,
   ): Promise<Response> {
-    // Shared run selectors are flat. Leave those requests to the runtime inspector.
+    // Leave shared run IDs and other selectors to the runtime inspector.
     const value: unknown = await body(request)
       .then((text) => text && JSON.parse(text))
       .catch(() => undefined);
-    if (!value || typeof value !== "object" || !("entry" in value))
+    if (
+      !value ||
+      typeof value !== "object" ||
+      !("runId" in value) ||
+      typeof value.runId !== "string" ||
+      !value.runId.startsWith("private:")
+    )
       return new Response(null, { status: 204 });
     return withRequestTrace(
       request,
       async () => {
-        const entry = promptEntry(value);
+        let input: RunInspectRequest | undefined;
+        try {
+          input = decodeRunInspectRequest(value);
+        } catch {
+          input = undefined;
+        }
         const bearer = /^Bearer (\S+)$/iu.exec(request.headers.get("authorization") ?? "")?.[1];
         const token = bearer && (await verifier.verifyToken(bearer).catch(() => undefined));
         const actor = token ? viewerId(token) : "anonymous";
-        if (!entry) {
+        const entry = input && "runId" in input.entry && promptEntry(input.entry.runId);
+        if (!input || !entry) {
           store.audit(actor, null, "prompt", "deny");
-          return json({ error: "invalid-entry" }, 400);
+          return json({ error: "invalid_inspection_request" }, 400);
         }
+        const { tenantId, worldId, timelineId, spaceId } = input.scope;
         const ceiling =
-          bearer && token && token.callerKind !== "service"
+          tenantId === options.scope.tenantId &&
+          worldId === options.scope.worldId &&
+          timelineId === options.scope.timelineId &&
+          options.spaces.includes(spaceId) &&
+          bearer &&
+          token &&
+          token.callerKind !== "service"
             ? await inspector(verifier, inspectOwner, bearer, token)
             : undefined;
         const run = store.prompt(entry, actor, ceiling);
         if (!ceiling) return denied();
-        return run ? json({ entry, runs: [run] }) : json({ error: "run_not_found" }, 404);
+        return run
+          ? json({ entry: input.entry, runs: [run] } satisfies RunWalk)
+          : json({ error: "run_not_found" }, 404);
       },
       host,
     );
@@ -426,7 +455,7 @@ export function openPrivateGames(options: {
     const inspect = !!viewer;
     let text: string | undefined | null;
     try {
-      text = await body(request);
+      text = await body(request, complete ? MAX_COMPLETION : MAX_BODY);
     } catch {
       text = null;
     }

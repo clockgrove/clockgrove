@@ -147,6 +147,13 @@ or the journal. The complete set of codes is as follows.
 
 ## Client calls
 
+The client exports `playPrivateGameTurn({origin, gameId, token, note, decide, answer})`.
+Return an action from `decide(call)` and reply text from `answer(gameAnswer, call)`.
+Await each `call({feature, privacyClass, request, requestedModel, execute})` in order.
+It captures the prompt or JSON-serializes a decision before passing that text to
+`execute`, which returns the model value and usage. The helper completes the call
+and returns `{answer, text}`.
+
 On any player request, optionally send `Clockgrove-Call` with base64url-encoded UTF-8 JSON
 such as `{"tool":"walk","app":"text","version":"1","words":"Go north"}`. Preserve the
 player's spelling and whitespace. Never send credentials in a note. Even without a note,
@@ -172,10 +179,10 @@ After answering, send `POST /calls/{sequence}/complete` with a body like this on
 
 Measure elapsed time from receiving the call through answering. Omit `modelCalls` if unused.
 Use null for unknown cost or unavailable time to first text. For every model feature,
-include the exact prompt or serialized decision request in `input.text` when available.
-Classify it as `private_cognition` if it includes private actor material and
-`conversation` otherwise. Only the player supplies these records. The engine cannot
-verify their content or classification. Omit `input` for metrics alone. Never send answers.
+capture the exact prompt or serialized decision request in `input.text` at invocation.
+Set `input.privacyClass` to `private_cognition` for private actor material and
+`conversation` otherwise. Missing input returns 400. Only the player supplies these
+records. The engine cannot verify their content or classification. Never send answers.
 Completion returns `{sequence}` once. A repeat returns 409 and an unknown call returns 404.
 Completion and inspection create no player calls.
 
@@ -197,7 +204,7 @@ audit expire with it.
 
 ## Opening a model request
 
-The calls list omits model inputs. A model record with stored input carries a `callId`
+The calls list omits model inputs. Each model record carries a `callId`
 such as `2.1` for the first model call in player call 2. Both positions start at one.
 Use the linked owner's bearer header with [run inspection](runs.md#inspector-api).
 
@@ -206,10 +213,11 @@ POST /v1/runtime/runs/inspect
 Content-Type: application/json
 Authorization: Bearer <owner credential>
 
-{"entry":{"gameId":"cba66b11-fab5-4200-95da-8a586205c2c6","callId":"2.1"}}
+{"version":1,"tenantId":"local","worldId":"lighthouse","timelineId":"main","spaceId":"beacon.gallery","runId":"private:cba66b11-fab5-4200-95da-8a586205c2c6:2.1"}
 ```
 
-The response echoes `entry` and contains one element in `runs` with `prompt`
+Set `runId` to `private:<gameId>:<callId>`. The response echoes `{runId}` in `entry`
+and contains one run with `prompt`
 (`artifactId` equal to the call ID, `privacyClass` and `text`), `wordLength` from the
 player note and `withheldReason`. The last field is null when text is visible.
 The owner needs `runtime:world-inspect` and `operator_evidence` in every space.
@@ -222,7 +230,8 @@ Each lookup records the viewer digest, game ID, `prompt:<callId>` and decision
 
 ## Storage and limits
 
-Malformed bodies return 400 and bodies over 8 KiB return 413. The simulator allows 256
+Malformed bodies return 400. Completions allow 1 MiB for multiple escaped model
+requests and metrics. Other bodies allow 8 KiB. Excess returns 413. The simulator allows 256
 active turns. Local storage allows 1,024 games per world. Starting or copying a game at
 capacity returns 409 `world-full`. The server serializes competing updates and assigns
 each call its sequence number in the same transaction as the game update.

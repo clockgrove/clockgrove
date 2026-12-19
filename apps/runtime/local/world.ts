@@ -333,6 +333,7 @@ export async function runLocalWorld(
       const { openPrivateGames } = await import("./private-games.js");
       games = openPrivateGames({
         scope,
+        spaces,
         telemetry,
         worldId: scope.worldId,
         definition: {

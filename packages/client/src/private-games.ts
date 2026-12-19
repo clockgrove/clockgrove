@@ -1,10 +1,12 @@
 import {
   array,
+  type BrowserScope,
   ContractDecodeError,
+  decodeBrowserScope,
+  decodeRunWalk,
   exactKeys,
   literal,
   nonNegativeInteger,
-  type ProtectedPayload,
   record,
   string,
 } from "@clockgrove/contracts/client";
@@ -297,24 +299,20 @@ export type PrivateGameEventWhy = ReturnType<typeof decodePrivateGameEventWhy>;
 export type PrivateGameJournal = ReturnType<typeof decodePrivateGameJournal>;
 
 const inspectPath = "/v1/runtime/runs/inspect";
-const promptEntry = fields({ gameId: string, callId: string });
-const privacyClass = choice("conversation", "private_cognition");
-const promptRun = fields({
-  prompt: fields({
-    artifactId: string,
-    privacyClass,
-    text: (v: unknown, p: string) => (v === null ? null : string(v, p)),
-  }) satisfies Decode<ProtectedPayload>,
-  withheldReason: (v: unknown, p: string) => (v === null ? null : privacyClass(v, p)),
-  wordLength: (v: unknown, p: string) => (v === null ? null : nonNegativeInteger(v, p)),
-});
-const promptResponse = fields({ entry: promptEntry, runs: list(promptRun) });
-
 /** A private inspection selects exactly one call in the game. */
 export function decodePrivateGamePrompt(value: unknown, path = "privateGame") {
-  const { entry, runs } = promptResponse(value, path);
+  const { entry, runs } = decodeRunWalk(value);
   const [run] = runs;
-  if (runs.length !== 1 || !run || run.prompt.artifactId !== entry.callId)
+  if (
+    !("runId" in entry) ||
+    runs.length !== 1 ||
+    !run?.prompt ||
+    run.activation !== "private_game_call" ||
+    run.runId !== entry.runId ||
+    entry.runId !== `private:${run.sessionId}:${run.prompt.artifactId}` ||
+    run.wordLength === undefined ||
+    run.withheldReason === undefined
+  )
     throw new ContractDecodeError(path, "expected one run for the selected call");
   if ((run.prompt.text === null) !== (run.withheldReason !== null))
     throw new ContractDecodeError(path, "expected a reason only for withheld content");
@@ -340,7 +338,7 @@ export class PrivateGameClient {
     token: string | undefined,
     decode: Decode<T>,
     method = "GET",
-    body?: PrivateGameAction | { entry: PrivateGamePrompt["entry"] },
+    body?: PrivateGameAction | (BrowserScope & { version: 1; runId: string }),
   ): Traced<T> {
     return traced(
       options,
@@ -363,15 +361,26 @@ export class PrivateGameClient {
 
   /** Read one model request under the linked owner's content ceiling. */
   inspectPrompt(
+    scope: BrowserScope,
     gameId: string,
     callId: string,
     credential: string,
     options?: TraceOptions,
   ): Traced<PrivateGamePrompt> {
-    const entry = promptEntry({ gameId, callId });
-    return this.request(options, inspectPath, credential, decodePrivateGamePrompt, "POST", {
-      entry,
-    });
+    const runId = `private:${string(gameId, "gameId")}:${string(callId, "callId")}`;
+    return this.request(
+      options,
+      inspectPath,
+      credential,
+      (value, path) => {
+        const result = decodePrivateGamePrompt(value, path);
+        if (result.entry.runId !== runId)
+          throw new ContractDecodeError(path, "unexpected private call");
+        return result;
+      },
+      "POST",
+      { version: 1, ...decodeBrowserScope(scope), runId },
+    );
   }
 
   list(

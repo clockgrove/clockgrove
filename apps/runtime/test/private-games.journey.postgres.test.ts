@@ -91,17 +91,23 @@ async function playWithNotes({ origin, owner, player }: localWorld.LocalWorldRea
     latencyMs: 15,
     firstTextMs: 10,
   };
-  const completion = { answerBytes: 28, elapsedMs: 21, modelCalls: [model] };
-  await send("parse", "  quoi ? 🐝", "not-understood", calls, {}, token, completion);
+  const timing = { answerBytes: 28, elapsedMs: 21 };
+  const input = { privacyClass: "conversation", text: "Parse:  quoi ? 🐝" };
+  const completion = { ...timing, modelCalls: [{ ...model, input }] };
+  await send("parse", "  quoi ? 🐝", "not-understood", calls, {}, token, {
+    ...timing,
+    modelCalls: [{ ...model, callId: "2.1" }],
+  });
   const complete = `${calls}/2/complete`;
   await call(origin, complete, player.credential, completion, 404);
   await call(
     origin,
     complete,
     token,
-    { ...completion, modelCalls: [{ ...model, prompt: "hidden" }] },
+    { ...completion, modelCalls: [{ ...model, input, prompt: "hidden" }] },
     400,
   );
+  await call(origin, complete, token, { ...timing, modelCalls: [model] }, 400);
   await call(origin, complete, token, completion);
   await call(origin, complete, token, { ...completion, answerBytes: 0 }, 409);
   await send("walk", "Up", "no-exit", `${id}/act`, { kind: "move", exit: "up" }, token, {
@@ -446,6 +452,7 @@ it("keeps the denying mobility policy visible only to the world owner", async ({
     expect(taken.status).toBe(200);
     await taken.json();
     const model = {
+      input: { privacyClass: "conversation", text: "Parse the action" },
       requestedModel: "client-model",
       servedModel: "client-model",
       feature: "parse",
@@ -616,12 +623,17 @@ it("retires guest and signed-in games from the last player read or action", asyn
       await call(origin, `${game}/calls/2/complete`, token, {
         answerBytes: 30,
         elapsedMs: 56,
-        modelCalls,
+        modelCalls: modelCalls.map((receipt) => ({
+          ...receipt,
+          input: { privacyClass: "conversation", text: receipt.feature },
+        })),
       });
       const {
         calls: [record],
       } = await call(origin, `${game}/calls?after=1`, owner.credential);
-      expect(record.modelCalls).toEqual(modelCalls);
+      expect(record.modelCalls).toEqual(
+        modelCalls.map((receipt, index) => ({ ...receipt, callId: `2.${index + 1}` })),
+      );
       const total = {
         knownCostMicrousd: 42,
         calls: 3,

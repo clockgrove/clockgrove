@@ -2,6 +2,7 @@ import { createHmac, randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import type { RunView } from "@clockgrove/contracts";
 import { type GameAnswer, type GameEvent, SCENARIO_LIMITS } from "@clockgrove/simulator";
 
 import { type CostRow, costTotals } from "../src/cost-totals.js";
@@ -123,7 +124,7 @@ export function openGameStore(directory: string, now: () => number) {
   );
   const exists = db.prepare("SELECT 1 FROM game_calls WHERE game_id = ? AND sequence = ?");
   const prompt = db.prepare(
-    "SELECT record, completion FROM game_calls WHERE game_id = ? AND sequence = ?",
+    "SELECT record, completion, completed_at, owner FROM game_calls JOIN games ON games.id = game_id WHERE game_id = ? AND sequence = ?",
   );
   const inspect = db.prepare(
     "SELECT sequence, record, completion FROM game_calls WHERE game_id = ? AND sequence > ? ORDER BY sequence LIMIT ?",
@@ -295,14 +296,14 @@ export function openGameStore(directory: string, now: () => number) {
         const { gameId, callId } = entry;
         const [sequence, ordinal] = callId.split(".").map(Number);
         const row = ceiling && prompt.get(gameId, sequence!);
-        const input = row?.completion
-          ? completion(JSON.parse(String(row.completion)))?.modelCalls[ordinal! - 1]?.input
+        const model = row?.completion
+          ? completion(JSON.parse(String(row.completion)))?.modelCalls[ordinal! - 1]
           : undefined;
-        if (!row || !input || !ceiling) {
+        if (!row || !model?.input || !ceiling) {
           audit.run(viewer, gameId, `prompt:${callId}`, "deny");
           return;
         }
-        const { privacyClass, text } = input;
+        const { privacyClass, text } = model.input;
         const withheldReason = !ceiling.conversation
           ? "conversation"
           : privacyClass === "private_cognition" && !ceiling.privateCognition
@@ -310,11 +311,35 @@ export function openGameStore(directory: string, now: () => number) {
             : null;
         audit.run(viewer, gameId, `prompt:${callId}`, withheldReason ? "withheld" : "allow");
         const { wordLength }: Call = JSON.parse(String(row.record));
+        const runId = `private:${gameId}:${callId}`;
+        // The client reports one atomic receipt. Only its completion time is authoritative.
+        const receiptTime = new Date(Number(row.completed_at)).toISOString();
         return {
+          runId,
+          sessionId: gameId,
+          actorId: "private-game",
+          principalId: String(row.owner),
+          personaId: "private-game",
+          activation: "private_game_call",
+          inputMessageId: String(sequence),
+          parentRunId: null,
+          parentStep: null,
+          rootRunId: runId,
+          model: model.servedModel,
+          promptVersion: "1",
+          inputRevision: sequence!,
+          status: "completed",
+          outcomeCode: null,
+          turn: sequence!,
+          summary: model.feature,
+          stepCount: 0,
+          steps: [],
+          startedAt: receiptTime,
+          endedAt: receiptTime,
           prompt: { artifactId: callId, privacyClass, text: withheldReason ? null : text },
           withheldReason,
           wordLength,
-        };
+        } satisfies RunView;
       });
     },
     inspect(id: string, principal: string, conversation: boolean, after: number, limit: number) {
@@ -331,9 +356,10 @@ export function openGameStore(directory: string, now: () => number) {
             sequence: row.sequence,
             ...call,
             ...result,
-            modelCalls: result.modelCalls.map(({ input, ...metrics }, index) =>
-              input ? { ...metrics, callId: `${row.sequence}.${index + 1}` } : metrics,
-            ),
+            modelCalls: result.modelCalls.map(({ input: _input, ...metrics }, index) => ({
+              ...metrics,
+              callId: `${row.sequence}.${index + 1}`,
+            })),
             words: conversation || call.words === null ? call.words : "redacted",
           };
         });
