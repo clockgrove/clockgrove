@@ -135,9 +135,6 @@ Concurrent transactions on one `PostgreSqlClient` mix authorization settings.
 - Adapters use `withClientTransaction` (`packages/persistence/src/postgres-transaction.ts`). It rejects concurrent and nested transactions with `ConcurrentClientTransactionError` before SQL. Never send `BEGIN` directly.
 
 Live owners call `configureReferee` per world (default off). Before inference, `reserveRefereeModelCall` permanently debits the gateway ceiling in microdollars from `referee_budgets`. Reconfiguration preserves cumulative spend.
-A pending command receipt holds the private referee dispatch and, before settlement,
-its answer. Exact retries reuse that answer. The original expected revision remains
-on the receipt. The kernel settles a changed scene as a no-op.
 
 ## Journal tables
 
