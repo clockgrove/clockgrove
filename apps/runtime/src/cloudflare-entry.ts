@@ -2969,7 +2969,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
               client,
               composeWorldOwnerReader(env, client),
               composeArtifactStore(env, client),
-              authentication.physicalReadWorld ?? authentication.world,
+              dependencies.authentication.physicalReadWorld ?? dependencies.authentication.world,
             ).read(scope, context, readThroughEventId, afterEventId),
           ),
         marks: (request, context) =>
