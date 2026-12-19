@@ -189,18 +189,19 @@ it.skipIf(!isNativeWorldOwnerChild())(
       await withNativeWorldOwner(async (owner) => {
         const scope = { version: 1, ...owner.scope };
         await owner.sql(`UPDATE clockgrove.world_memberships
-          SET grants = array_append(grants, 'runtime:world-observe'),
+          SET grants = ARRAY(SELECT DISTINCT unnest(grants || ARRAY['runtime:world-observe','runtime:world-command'])),
+          persona_id = 'persona-caretaker',
           privacy_ceiling = '{"version":1,"allowedCategories":["public_scene","conversation"]}'`);
         const { sessionId } = decodeConversationSession(
           (
             await owner.request("/v1/runtime/conversations/create", {
               ...scope,
-              actorId: "fixture.keeper",
+              actorId: "fixture.dependent",
             })
           ).body,
         );
         const traceId = "aabbccddeeff00112233445566778899";
-        const text = "fixture:breaker fallback Aria Verne guest-fixture-419 offer";
+        const text = "fixture:breaker fallback Aria Verne guest-fixture-419 lead";
         const result = await owner.request(
           "/v1/runtime/talk",
           { ...scope, sessionId, messageId: "private-message-419", text },
@@ -211,7 +212,10 @@ it.skipIf(!isNativeWorldOwnerChild())(
         expect(result.status).toBe(200);
         const receipt = decodeTalkReceipt(result.body);
         expect(receipt.reply.text).toContain("Private fallback answer");
-        expect(receipt.command?.commandId).toBeTruthy();
+        expect(receipt.command).toMatchObject({
+          status: "committed",
+          commandId: expect.any(String),
+        });
         const trace = () =>
           bodies
             .flatMap((body) => JSON.parse(body).resourceSpans?.[0].scopeSpans[0].spans ?? [])
@@ -315,7 +319,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
       });
       for (const body of bodies) {
         expect(body).not.toMatch(
-          /fixture:breaker|Caretaker message:|Private fallback answer|Aria Verne|guest-fixture-419|principal-runtime|private-message-419/u,
+          /fixture:breaker|Caretaker message:|You may propose at most one world command|Private fallback answer|Aria Verne|guest-fixture-419|principal-runtime|private-message-419/u,
         );
       }
     } finally {
