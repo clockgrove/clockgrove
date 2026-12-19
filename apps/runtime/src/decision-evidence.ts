@@ -190,6 +190,7 @@ export async function searchDecisionCalls(
     partitionId: string;
     privacyClass: Privacy;
     model: string;
+    policyVersion: string;
     requestSha256: string;
     recordedAt: string;
   }[];

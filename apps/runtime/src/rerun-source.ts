@@ -30,6 +30,8 @@ export type RerunSource =
   | { feature: "talk"; request: TalkRequest; original: Original }
   | {
       feature: "decision";
+      model: string;
+      policyVersion: string;
       request: Omit<DecisionRequest, "callId" | "attribution">;
       original: Original;
     };
@@ -125,6 +127,8 @@ export async function loadRerunSource(
       const promptVersion = typeof extra === "string" ? extra : version;
       return {
         feature,
+        model: row.model,
+        policyVersion: row.policyVersion,
         request: {
           alias,
           state,
