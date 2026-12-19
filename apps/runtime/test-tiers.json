@@ -1098,6 +1098,11 @@
     "claim": "Every ended model step becomes one usage event a developer can query by player and window",
     "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
   },
+  "test/visitor-client.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 10,
+    "claim": "A packed client joins, speaks, walks three places and reads its own map and refusals in a local world."
+  },
   "test/visitor-journal.journey.postgres.test.ts": {
     "tier": 0,
     "seconds": 2,
@@ -1373,6 +1378,11 @@
     "seconds": 5,
     "claim": "Durable authoring store serializes revision-fenced exact retries and refuses illegal transitions under native PostgreSQL authority."
   },
+  "test/pack-rerun.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 4.9,
+    "claim": "A candidate pack changes a historical Talk preview while world history and installed resources stay identical and refused previews spend nothing."
+  },
   "test/pack-upgrade.journey.postgres.test.ts": {
     "tier": 0,
     "seconds": 10,
@@ -1442,6 +1452,11 @@
     "tier": 0,
     "seconds": 10,
     "claim": "Only pilot Talk reaches the gateway, grants decide yard commands and exhausted spend prevents dispatch."
+  },
+  "test/referee.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 2,
+    "claim": "Ten fixture actions through the recorded referee gateway have exact local effects and receipt costs."
   },
   "test/referee-budget.postgres.test.ts": {
     "tier": 0,

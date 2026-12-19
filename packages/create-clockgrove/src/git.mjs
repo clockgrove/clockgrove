@@ -29,6 +29,11 @@ export function gitEnvironment(environment = process.env) {
     ),
   );
 }
+/**
+ * @param {string} directory
+ * @param {string[]} args
+ * @param {{ env?: NodeJS.ProcessEnv, input?: string | Buffer, encoding?: BufferEncoding | null }} [options]
+ */
 export function git(directory, args, { env = gitEnvironment(), input, encoding = "utf8" } = {}) {
   try {
     return execFileSync("git", args, {

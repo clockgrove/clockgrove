@@ -63,7 +63,7 @@ function crossing(
   return { kind, fromSpaceId, spaceId, exit, personaId };
 }
 
-function sameVisitor(a: Attribution, b: Visitor) {
+function sameVisitor(a: Attribution, b: Attribution) {
   return (
     a.personaId === b.personaId &&
     a.principalId === b.principalId &&
@@ -91,7 +91,20 @@ type Settlement = Visitor & {
 
 /** Complete an authorized act with the locked before-state and post-act listener anchors. */
 export function settleVisitorSenses(input: Settlement) {
-  const { policy, current, commandId, personaId, spaceId, listeners, action } = input;
+  return settle(input);
+}
+
+type PhysicalSettlement = Omit<Settlement, keyof Visitor | "spaceId" | "action"> &
+  Attribution & {
+    readonly action: { readonly kind: Exclude<PhysicalAct, "move">; readonly after: WorldState };
+  };
+
+export function settlePhysicalSounds(input: PhysicalSettlement) {
+  return settle(input);
+}
+
+function settle(input: Settlement | PhysicalSettlement) {
+  const { policy, current, commandId, listeners, action } = input;
   let senses = input.senses;
   const events: Draft[] = [];
   const hearings: Evidence[] = [];
@@ -115,8 +128,10 @@ export function settleVisitorSenses(input: Settlement) {
   if ("after" in action) {
     after = action.after;
     if (action.kind === "move")
-      senses = replayVisitorSense(senses, crossing(action.transition, personaId));
+      senses = replayVisitorSense(senses, crossing(action.transition, input.personaId!));
   } else {
+    if (!("spaceId" in input)) throw new TypeError("Missing visitor anchor");
+    const { personaId, spaceId } = input;
     const result = decideVisitorSense(policy, current, { personaId, spaceId, senses }, action);
     if (!result.ok) return result;
     found.push(...result.found);
@@ -241,17 +256,19 @@ function decodePrivateFact(row: RecordRow): Sense | Hearing {
 }
 
 /** Fold scoped visitor records in partition order. Keep hearing evidence addressable by event ID. */
-export function replayVisitorSenses(visitor: Visitor, rows: readonly RecordRow[]) {
+export function replayVisitorSenses(visitor: Visitor | undefined, rows: readonly RecordRow[]) {
   let senses = emptyVisitorSenses;
   const hearings: Evidence[] = [];
   for (const row of rows) {
-    decodeOpaqueId(row.attribution.principalId, "PrincipalId");
-    decodeOpaqueId(row.attribution.worldMembershipId, "WorldMembershipId");
-    decodeOpaqueId(row.attribution.personaId, "WorldPersonaId");
+    if (row.type !== VISITOR_HEARING) {
+      decodeOpaqueId(row.attribution.principalId, "PrincipalId");
+      decodeOpaqueId(row.attribution.worldMembershipId, "WorldMembershipId");
+      decodeOpaqueId(row.attribution.personaId, "WorldPersonaId");
+    }
     if (row.type === VISITOR_TRANSITION) {
       if (row.schemaVersion !== 2) return malformed();
       const transition = decodeVisitorTransition(row);
-      if (transition.kind === "moved" && sameVisitor(row.attribution, visitor)) {
+      if (transition.kind === "moved" && visitor && sameVisitor(row.attribution, visitor)) {
         senses = replayVisitorSense(senses, crossing(transition, visitor.personaId));
       }
       continue;
@@ -259,7 +276,7 @@ export function replayVisitorSenses(visitor: Visitor, rows: readonly RecordRow[]
     const fact = decodePrivateFact(row);
     if ("commandId" in fact)
       hearings.push({ ...fact, eventId: decodeOpaqueId(row.eventId, "EventId") });
-    else if (fact.kind === "light-changed" || sameVisitor(row.attribution, visitor))
+    else if (fact.kind === "light-changed" || (visitor && sameVisitor(row.attribution, visitor)))
       senses = replayVisitorSense(senses, fact);
   }
   return { senses, hearings };
@@ -268,7 +285,7 @@ export function replayVisitorSenses(visitor: Visitor, rows: readonly RecordRow[]
 /** The same listener-only projection serves command answers, the feed and historical Why. */
 export function visitorSoundChanges(
   history: { readonly hearings: readonly Evidence[] },
-  visitor: Visitor,
+  visitor: Attribution,
 ) {
   return history.hearings
     .filter((h) => sameVisitor(h, visitor))

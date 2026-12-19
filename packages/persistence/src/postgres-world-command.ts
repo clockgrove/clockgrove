@@ -4,6 +4,7 @@ import type {
   EncodedScheduleItem,
   EncodedWorldContinuation,
   EventlessContinuationCommit,
+  InstalledVisitorPolicy,
   JournalExecuteRequest,
   JournalExecuteResult,
   JournalPostCommitNotifier,
@@ -41,7 +42,10 @@ import {
   LEARNED_READ_LIMIT,
   NO_METRICS,
   PartitionStateIntegrityError,
+  RefereePrepared,
   recordMetric,
+  VISITOR_HEARING,
+  VISITOR_SENSE,
 } from "@clockgrove/application";
 
 import {
@@ -68,7 +72,12 @@ import {
   installAuthorization,
   withClientTransaction,
 } from "./postgres-transaction.js";
-import { lockedVisitorAnchor, possessionsAt } from "./postgres-visitors.js";
+import {
+  lockedPhysicalSounds,
+  lockedVisitorAnchor,
+  possessionsAt,
+  withVisitorEvidence,
+} from "./postgres-visitors.js";
 import { writeWorldGraphInTransaction } from "./postgres-world-graph.js";
 import { sha256Hex } from "./r2-bucket.js";
 
@@ -216,6 +225,7 @@ function encodeAppend(request: JournalExecuteRequest, append: WorldCommandAppend
     outcome: append.outcome,
     visitorDenial: append.visitorDenial,
     mobility: append.mobility,
+    referee: append.referee,
     events: append.events,
     dispatches: append.dispatches ?? [],
     stableResult: append.stableResult,
@@ -254,12 +264,34 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
     private readonly metrics: RuntimeMetrics = NO_METRICS,
   ) {}
 
+  async recordRefereeAnswer(
+    request: JournalExecuteRequest,
+    answer: NonNullable<LockedPartitionState["refereeDecision"]>["answer"],
+  ) {
+    await withClientTransaction(this.client, { authorization: request.authorization }, async () => {
+      const saved = await this.client.query(
+        `UPDATE clockgrove.command_receipts SET referee_answer=$4::jsonb
+          WHERE tenant_id=$1 AND command_id=$2 AND command_bytes=$3 AND status='pending'
+            AND referee_dispatch->>'principalId'=clockgrove.runtime_principal_id()
+            AND referee_answer IS NULL RETURNING command_id`,
+        [
+          request.authorization.tenantId,
+          request.command.commandId,
+          request.commandBytes,
+          JSON.stringify(answer),
+        ],
+      );
+      if (!saved.rows.length) throw new Error("Missing referee dispatch");
+    });
+  }
+
   async executeWorldCommand(
     request: JournalExecuteRequest,
     step: WorldCommandStep,
     learning?: WorldLearningRead,
     changesetId?: string,
     previewStep?: import("@clockgrove/application").PreviewRunFence,
+    visitorPolicy?: InstalledVisitorPolicy["policy"],
   ): Promise<JournalExecuteResult> {
     const stage = this.testHooks.failureStage;
     const appendStage = stage === undefined || stage === "after-kernel" ? null : stage;
@@ -280,7 +312,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
     let learnedFailure: LearnedReadFailure | undefined;
     const family = commandFamily(request.command);
     try {
-      result = await withClientTransaction(this.client, {}, async () => {
+      const completed = await withClientTransaction(this.client, {}, async () => {
         await this.client.query(
           `SELECT set_config('lock_timeout', $1, true),
                   set_config('statement_timeout', $2, true),
@@ -435,10 +467,21 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               worldMembershipId,
               personaId,
             },
+            request.authorization,
             request.authorityDecision.inputs.roles,
             request.command.payload,
+            visitorPolicy,
           );
         }
+        const physicalSounds =
+          !visitor && visitorPolicy?.standingSounds?.length
+            ? await lockedPhysicalSounds(
+                this.client,
+                { ...key, worldId: request.command.target.worldId, spaceId: route.spaceId },
+                request.authorization,
+                physicalBranch,
+              )
+            : undefined;
         const schedules = await readPendingSchedules(this.client, key);
         const continuation = await readContinuation(this.client, key);
         const clockPolicy = await readTimelineClockPolicy(this.client, key);
@@ -653,25 +696,41 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             };
           }
           const stepStarted = Date.now();
-          const stepped = step({
-            ...locked,
-            ...visitor,
-            ...(physicalBranch ? { physicalBranch: true } : {}),
-            ...(changesetId !== undefined
-              ? { branchAuthoringAuthorized: true, branchPriorRule }
-              : {}),
-            ...(!physicalBranch &&
-            request.authorityDecision.inputs.promotion &&
-            /^world\.(?:environment|resource)\.seed$|^world\.(?:entity|component|relationship|portal|space|schedule|policy-reference|asset-binding)\.(?:create|update|remove)$|^world\.rule\.(?:put|remove)$|^world\.space\.move$/u.test(
-              request.command.type,
-            )
-              ? { livePromotionAuthorized: true as const, branchPriorRule }
-              : {}),
-            policyProposalAuthorized,
-            clockPolicy,
-            ...(witnessedLead ? { witnessedLead } : {}),
-            ...(learned === undefined || learned === "malformed-row" ? {} : { learned }),
-          });
+          const saved = opened.referee ? record(opened.referee, "referee decision") : undefined;
+          let stepped: WorldCommandAppend;
+          try {
+            stepped = step({
+              ...(saved
+                ? {
+                    refereeDecision: {
+                      prepared: decodeCanonicalNode(saved.prepared),
+                      answer: saved.answer,
+                    } as NonNullable<LockedPartitionState["refereeDecision"]>,
+                  }
+                : {}),
+              ...locked,
+              ...visitor,
+              ...physicalSounds,
+              ...(physicalBranch ? { physicalBranch: true } : {}),
+              ...(changesetId !== undefined
+                ? { branchAuthoringAuthorized: true, branchPriorRule }
+                : {}),
+              ...(!physicalBranch &&
+              request.authorityDecision.inputs.promotion &&
+              /^world\.(?:environment|resource)\.seed$|^world\.(?:entity|component|relationship|portal|space|schedule|policy-reference|asset-binding)\.(?:create|update|remove)$|^world\.rule\.(?:put|remove)$|^world\.space\.move$/u.test(
+                request.command.type,
+              )
+                ? { livePromotionAuthorized: true as const, branchPriorRule }
+                : {}),
+              policyProposalAuthorized,
+              clockPolicy,
+              ...(witnessedLead ? { witnessedLead } : {}),
+              ...(learned === undefined || learned === "malformed-row" ? {} : { learned }),
+            });
+          } catch (error) {
+            if (!(error instanceof RefereePrepared)) throw error;
+            return error;
+          }
           if (
             locked.continuation !== undefined &&
             stepped.outcome === "committed" &&
@@ -695,6 +754,24 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             );
           return stepped;
         });
+        if (append instanceof RefereePrepared) {
+          const claim = await this.client.query(
+            `UPDATE clockgrove.command_receipts SET referee_dispatch=$3::jsonb
+              WHERE tenant_id=$1 AND command_id=$2 AND status='pending' AND referee_dispatch IS NULL
+              RETURNING command_id`,
+            [
+              request.authorization.tenantId,
+              request.command.commandId,
+              JSON.stringify({
+                route: request.route,
+                principalId: request.authorization.principalId,
+                prepared: encodeCanonicalNode(append.prepared),
+              }),
+            ],
+          );
+          if (!claim.rows.length) throw new Error("Referee dispatch already claimed");
+          return append;
+        }
         if (
           !physicalBranch &&
           request.command.type === "actor.policy-propose" &&
@@ -736,10 +813,17 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             ],
           );
         }
-        const appended = await this.client.query(
-          `SELECT clockgrove.append_command($1::jsonb, $2::text) AS result`,
-          [encodeAppend(request, append), appendStage],
+        const appendCommand = () =>
+          this.client.query(`SELECT clockgrove.append_command($1::jsonb, $2::text) AS result`, [
+            encodeAppend(request, append),
+            appendStage,
+          ]);
+        const privateVisitorFacts = append.events.some(
+          ({ type }) => type === VISITOR_SENSE || type === VISITOR_HEARING,
         );
+        const appended = privateVisitorFacts
+          ? await withVisitorEvidence(this.client, request.authorization, appendCommand)
+          : await appendCommand();
         written = append;
         // The graph the committed events project, in this transaction, as the world's system
         // principal (issue 543); the caller's authorization is restored after it.
@@ -769,6 +853,8 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
         }
         return decodeResult(appended.rows[0]);
       });
+      if (completed instanceof RefereePrepared) throw completed;
+      result = completed;
     } catch (error) {
       const mapped = mapDatabaseError(error, request);
       // An alarm, catch-up or due-work command answers no request, so no `*_answered` record carries

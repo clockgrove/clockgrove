@@ -3,9 +3,12 @@ import {
   decodeVisitorSpeech,
   decodeVisitorTransition,
   foldVisitorTransition,
+  type InstalledVisitorPolicy,
   type RuntimeAuthorizationContext,
+  replayVisitorSenses,
   type VisitorHoldings,
   visitorPossession,
+  visitorSoundChanges,
   type WorldPartitionScope,
 } from "@clockgrove/application";
 import {
@@ -120,12 +123,128 @@ async function readPossessions(
     .filter((p) => p !== null);
 }
 
+/** Restrict the temporary evidence ceiling to a trusted query in the visitor transaction. */
+export async function withVisitorEvidence<T>(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  query: () => Promise<T>,
+) {
+  const setCeiling = "SELECT set_config('app.privacy_ceiling', $1, true)";
+  await client.query(setCeiling, [
+    JSON.stringify({ version: 1, allowedCategories: ["public_scene", "operator_evidence"] }),
+  ]);
+  // A failed query propagates to transaction rollback, which discards the local setting.
+  const result = await query();
+  await client.query(setCeiling, [JSON.stringify(authorization.privacyCeiling)]);
+  return result;
+}
+
+type HistoryValues = ReturnType<typeof historyValues>;
+
+async function readSenses(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: VisitorScope | undefined,
+  values: HistoryValues,
+  through?: bigint,
+) {
+  const { rows } = await withVisitorEvidence(client, authorization, () =>
+    client.query(
+      `SELECT schema_version AS "schemaVersion", event_id AS "eventId", command_id AS "commandId",
+              event_type AS type, privacy_class AS "privacyClass", attribution, payload,
+              payload_hash AS "payloadHash"
+       ${lineage} AND event_type IN ('VisitorTransition','visitor.sense','visitor.hearing')
+       AND CASE WHEN $10::bigint IS NOT NULL THEN partition_sequence<=$10
+                ELSE (event_type='visitor.sense' AND payload->>'kind'='light-changed')
+                  OR (event_type IN ('VisitorTransition','visitor.sense')
+                      AND principal_id=clockgrove.runtime_principal_id()
+                      AND attribution->>'worldMembershipId'=$8 AND attribution->>'personaId'=$9)
+           END
+       ORDER BY partition_sequence`,
+      [...values, through?.toString() ?? null],
+    ),
+  );
+  const visitor = scope && { ...scope, principalId: authorization.principalId };
+  const replay = replayVisitorSenses(visitor, rows as Parameters<typeof replayVisitorSenses>[1]);
+  return {
+    senses: replay.senses,
+    soundChanges: visitor ? visitorSoundChanges(replay, visitor) : [],
+  };
+}
+
+/** Replay personal memory, shared flames and listener-only changes at the hydrated journal cut. */
+export function currentVisitorSenses(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: VisitorScope,
+  through: bigint,
+) {
+  return withClientTransaction(client, { authorization }, async () => {
+    const { values } = await authorizeReader(client, authorization, scope);
+    return readSenses(client, authorization, scope, values, through);
+  });
+}
+
+async function readListeners(
+  client: PostgreSqlClient,
+  values: HistoryValues,
+  roles: readonly string[],
+) {
+  const identity = "principal_id, attribution->>'worldMembershipId', attribution->>'personaId'";
+  const { rows } = await client.query(
+    `SELECT principal_id, attribution->>'worldMembershipId' AS membership_id,
+            attribution->>'personaId' AS persona_id, payload, payload_hash AS "payloadHash"
+       FROM (
+         SELECT DISTINCT ON (${identity}) event_id,principal_id,attribution,payload,payload_hash
+         ${lineage} AND event_type='VisitorTransition'
+         ORDER BY ${identity}, partition_sequence DESC
+       ) latest WHERE clockgrove.visitor_authorized($1,$2,$3,$4,$5,$8,$9,$10,event_id)`,
+    [...values, roles],
+  );
+  return rows.map((row) => {
+    const anchor = row as Record<string, unknown>;
+    return {
+      principalId: decodeOpaqueId(anchor.principal_id, "PrincipalId"),
+      worldMembershipId: decodeOpaqueId(anchor.membership_id, "WorldMembershipId"),
+      personaId: decodeOpaqueId(anchor.persona_id, "WorldPersonaId"),
+      spaceId: decodeVisitorTransition(row).spaceId,
+    };
+  });
+}
+
+/** An open physical command needs only shared flames and authorized hearing recipients. */
+export async function lockedPhysicalSounds(
+  client: PostgreSqlClient,
+  scope: Route,
+  authorization: RuntimeAuthorizationContext,
+  physicalBranch: boolean,
+) {
+  const cut = physicalBranch ? await parentCut(client, scope) : undefined;
+  const values = [
+    scope.tenantId,
+    scope.worldId,
+    scope.timelineId,
+    scope.partitionId,
+    scope.spaceId,
+    cut?.parent ?? null,
+    cut?.sequence ?? null,
+    null,
+    null,
+  ];
+  return {
+    visitorSenses: (await readSenses(client, authorization, undefined, values)).senses,
+    visitorListeners: await readListeners(client, values, []),
+  };
+}
+
 /** Called before the owner switch, while begin_command holds the route lock. */
 export async function lockedVisitorAnchor(
   client: PostgreSqlClient,
   scope: VisitorScope,
+  authorization: RuntimeAuthorizationContext,
   roles: readonly string[],
   payload: unknown,
+  policy?: InstalledVisitorPolicy["policy"],
 ) {
   const { values, cut } = await authorize(client, scope, roles);
   const { rows } = await client.query(
@@ -161,8 +280,17 @@ export async function lockedVisitorAnchor(
       };
     }
   }
+  const sounds = policy?.standingSounds?.length;
+  const needsSenses =
+    sounds ||
+    policy?.spaces.some((room) => room.dark) ||
+    policy?.entities.some((item) => item.light || item.discoverBy || item.group);
   return {
     visitorAnchor,
+    ...(needsSenses
+      ? { visitorSenses: (await readSenses(client, authorization, scope, values)).senses }
+      : {}),
+    ...(sounds ? { visitorListeners: await readListeners(client, values, roles) } : {}),
     holdings: {
       possessions,
       presentPersonas: presentRecipient ? [presentRecipient.recipientPersonaId] : [],

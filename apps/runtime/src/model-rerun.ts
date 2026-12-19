@@ -19,6 +19,7 @@ const rerun = scoped.extend({
   callId: id,
   count: z.number().int().min(1).max(20), // Issue 1547
   alias: id.optional(),
+  pack: z.unknown().optional(),
   system: z
     .string()
     .refine((value) => !value.includes("\0"))
@@ -34,7 +35,13 @@ export function decodeModelRerun(value: unknown) {
     timelineId,
     spaceId,
     ...input
-  } = rerun.parse(value);
+  } = rerun
+    .refine(
+      ({ pack: _pack, ...fields }) =>
+        new TextEncoder().encode(JSON.stringify(fields)).byteLength <= 64 * 1024,
+      "non-pack fields exceed the counterfactual inspector limit",
+    )
+    .parse(value);
   const scope = decodeBrowserScope({ tenantId, worldId, timelineId, spaceId });
   assertIdLengths([...Object.values(scope), input.callId, ...(input.alias ? [input.alias] : [])]);
   return { scope, ...input };

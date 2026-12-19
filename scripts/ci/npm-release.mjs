@@ -1,23 +1,52 @@
+// Releases @clockgrove/client, clockgrove and create-clockgrove from main (docs/runbooks/release.md).
+//   build <dir>    pack each package, keep those whose contents differ from npm's latest release,
+//                  give each the next version and record them in <dir>/release.json
+//   publish <dir>  verify and publish what build recorded, then wait until npm serves it
+//   dry-run <dir>  pack at the source versions and preview each npm publish (pull requests)
+// Only this script sets released versions; the source manifests keep 0.0.0.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
-import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, join, relative, resolve } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 
 const client = "@clockgrove/client";
 const tools = "clockgrove";
 const generator = "create-clockgrove";
+/** Release order: the generator embeds the toolchain, so the toolchain is decided first. */
+const PACKAGES = [
+  [client, "packages/client"],
+  [tools, "packages/world-toolchain"],
+  [generator, "packages/create-clockgrove"],
+];
 const registry = "https://registry.npmjs.org";
 const stable = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/u;
+const compare = (a, b) => a.localeCompare(b, "en", { numeric: true });
 
 export function isNewRelease(version, versions) {
   assert.match(version, stable);
   return Object.keys(versions).every(
-    (published) =>
-      !stable.test(published) || version.localeCompare(published, "en", { numeric: true }) > 0,
+    (published) => !stable.test(published) || compare(version, published) > 0,
   );
+}
+
+/** The highest stable version on npm, or undefined before the first release. */
+export function latestRelease(versions) {
+  return Object.keys(versions)
+    .filter((version) => stable.test(version))
+    .sort(compare)
+    .at(-1);
+}
+
+/** Before 1.0 any change may break a caller, so every release raises the minor version. */
+export function nextRelease(versions) {
+  const latest = latestRelease(versions);
+  if (!latest) return "0.1.0";
+  const [major, minor] = latest.split(".").map(Number);
+  assert.equal(major, 0, `${latest}: releases after 1.0 need their own versioning rule`);
+  return `0.${minor + 1}.0`;
 }
 
 export function registryPackageUrl(name) {
@@ -44,20 +73,100 @@ async function digest(file) {
     .digest("hex");
 }
 
-async function verify(file, name, version, scratch, toolchain) {
-  const checksum = `${await digest(file)}  ${basename(file)}\n`;
-  assert.equal(await readFile(`${file}.sha256`, "utf8"), checksum);
-  const manifest = JSON.parse(
+const archiveName = (name, version) => `${name.replace("@", "").replace("/", "-")}-${version}.tgz`;
+
+function manifestOf(file) {
+  return JSON.parse(
     execFileSync("tar", ["-xzOf", file, "package/package.json"], { encoding: "utf8" }),
   );
+}
+
+/** Downloads a published archive into its own new directory under scratch. */
+async function publishedArchive(name, version, scratch) {
+  const directory = join(scratch, `npm-${archiveName(name, version)}`);
+  await mkdir(directory, { recursive: true });
+  const archive = execFileSync(
+    "npm",
+    ["pack", `${name}@${version}`, "--silent", "--ignore-scripts", "--registry", registry],
+    { cwd: directory, encoding: "utf8" },
+  ).trim();
+  return join(directory, archive);
+}
+
+async function files(directory) {
+  const entries = await readdir(directory, { recursive: true, withFileTypes: true });
+  return entries
+    .filter((entry) => entry.isFile())
+    .map((entry) => relative(directory, join(entry.parentPath, entry.name)))
+    .sort();
+}
+
+/**
+ * Whether two archives hold the same release apart from what each release stamps: the version
+ * and the toolchain's source revision in the top manifest. Nested archives compare by contents,
+ * since npm versions order their entries differently. Exported for its regression test.
+ */
+export async function sameContents(left, right, scratch, stamped = true) {
+  const trees = [];
+  for (const archive of [left, right]) {
+    const directory = await mkdtemp(join(scratch, "contents-"));
+    execFileSync("tar", ["-xzf", archive, "-C", directory]);
+    trees.push(directory);
+  }
+  const [a, b] = await Promise.all(trees.map(files));
+  if (JSON.stringify(a) !== JSON.stringify(b)) return false;
+  for (const path of a) {
+    const [x, y] = trees.map((tree) => join(tree, path));
+    if (path.endsWith(".tgz")) {
+      if (!(await sameContents(x, y, scratch, false))) return false;
+      continue;
+    }
+    const [p, q] = await Promise.all([readFile(x), readFile(y)]);
+    if (stamped && path === "package/package.json") {
+      const [m, n] = [p, q].map((text) => {
+        const { version, clockgroveRevision, ...rest } = JSON.parse(text);
+        return JSON.stringify(rest);
+      });
+      if (m !== n) return false;
+    } else if (!p.equals(q)) return false;
+  }
+  return true;
+}
+
+/** Sets the version in the checkout's manifest; the build job's checkout is discarded after. */
+async function stamp(directory, version) {
+  const file = join(directory, "package.json");
+  const manifest = JSON.parse(await readFile(file, "utf8"));
+  manifest.version = version;
+  await writeFile(file, `${JSON.stringify(manifest, null, 2)}\n`);
+}
+
+function pack(name, directory, output, toolchain) {
+  execFileSync(
+    process.execPath,
+    [join(directory, "release/pack.mjs"), output, ...(name === generator ? [toolchain] : [])],
+    { stdio: "inherit" },
+  );
+}
+
+async function verify(file, name, version, toolchain) {
+  const checksum = `${await digest(file)}  ${basename(file)}\n`;
+  assert.equal(await readFile(`${file}.sha256`, "utf8"), checksum);
+  const manifest = manifestOf(file);
   assert.equal(manifest.name, name);
   assert.equal(manifest.version, version);
   assert.equal(manifest.private, undefined);
   assert.equal(manifest.repository.url, "git+https://github.com/clockgrove/clockgrove.git");
   if (name === generator) {
-    execFileSync("tar", ["-xzf", file, "-C", scratch, "package/toolchain.tgz"]);
+    assert.equal(manifest.dependencies[tools], manifestOf(toolchain).version);
     assert.equal(
-      await digest(join(scratch, "package/toolchain.tgz")),
+      createHash("sha256")
+        .update(
+          execFileSync("tar", ["-xzOf", file, "package/toolchain.tgz"], {
+            maxBuffer: 1024 * 1024 * 1024,
+          }),
+        )
+        .digest("hex"),
       await digest(toolchain),
       "The generator must embed the exact toolchain published on npm",
     );
@@ -65,84 +174,116 @@ async function verify(file, name, version, scratch, toolchain) {
   return manifest;
 }
 
-function publishedToolchain(version, scratch) {
-  const archive = execFileSync(
+function npmPublish(file, preview) {
+  execFileSync(
     "npm",
-    ["pack", `${tools}@${version}`, "--silent", "--ignore-scripts", "--registry", registry],
-    { cwd: scratch, encoding: "utf8" },
-  ).trim();
-  return join(scratch, archive);
+    [
+      "publish",
+      ...(preview ? ["--dry-run", "--offline"] : ["--provenance"]),
+      "--access",
+      "public",
+      "--ignore-scripts",
+      "--registry",
+      registry,
+      file,
+    ],
+    { stdio: "inherit" },
+  );
 }
 
-async function release(mode, output, scratch) {
-  const preview = mode === "dry-run";
-  const publishing = mode === "publish";
-  let ready = false;
+async function dryRun(output) {
   let toolchain;
-  let toolVersion;
-  for (const [name, directory] of [
-    [client, "packages/client"],
-    [tools, "packages/world-toolchain"],
-    [generator, "packages/create-clockgrove"],
-  ]) {
-    const source = JSON.parse(await readFile(join(directory, "package.json"), "utf8"));
-    assert.equal(source.name, name);
-    const version = source.version;
-    assert.match(version, stable);
-    if (name === tools) toolVersion = version;
-    const file = join(output, `${name.replace("@", "").replace("/", "-")}-${version}.tgz`);
-    if (publishing && !existsSync(file)) continue;
-    if (!preview && !isNewRelease(version, await publishedVersions(name))) {
-      console.log(`Skipping ${name}@${version}: no version increase`);
+  for (const [name, directory] of PACKAGES) {
+    const { version } = JSON.parse(await readFile(join(directory, "package.json"), "utf8"));
+    const file = join(output, archiveName(name, version));
+    pack(name, directory, output, toolchain);
+    if (name === generator)
+      await writeFile(`${file}.sha256`, `${await digest(file)}  ${basename(file)}\n`);
+    if (name === client)
+      execFileSync(process.execPath, ["packages/client/release/verify.mjs", file], {
+        stdio: "inherit",
+      });
+    const manifest = await verify(file, name, version, toolchain);
+    // The publish job receives only the verified archives and installs no dependencies.
+    const { checkPage } = await import("./npm-page.mjs");
+    checkPage(file, manifest, directory);
+    if (name === client) execFileSync("node_modules/.bin/attw", [file], { stdio: "inherit" });
+    if (name === tools) toolchain = file;
+    npmPublish(file, true);
+  }
+}
+
+async function build(output, scratch) {
+  const staged = [];
+  let toolchain;
+  for (const [name, directory] of PACKAGES) {
+    const versions = await publishedVersions(name);
+    const latest = latestRelease(versions);
+    const version = nextRelease(versions);
+    await stamp(directory, version);
+    const file = join(output, archiveName(name, version));
+    pack(name, directory, output, toolchain);
+    if (name === generator)
+      await writeFile(`${file}.sha256`, `${await digest(file)}  ${basename(file)}\n`);
+    const previous = latest && (await publishedArchive(name, latest, scratch));
+    if (previous && (await sameContents(file, previous, scratch))) {
+      console.log(`${name}@${latest} on npm already holds this build`);
+      await stamp(directory, latest);
+      await rm(file);
+      await rm(`${file}.sha256`);
+      if (name === tools) toolchain = previous;
       continue;
     }
-    // A generator-only release must preserve the registry digest in generated lockfiles.
-    if (name === generator) toolchain ??= publishedToolchain(toolVersion, scratch);
-    if (!publishing) {
-      execFileSync(
-        process.execPath,
-        [join(directory, "release/pack.mjs"), output, ...(name === generator ? [toolchain] : [])],
-        { stdio: "inherit" },
-      );
-      if (name === generator) {
-        await writeFile(`${file}.sha256`, `${await digest(file)}  ${basename(file)}\n`);
-      }
-      if (name === client)
-        execFileSync(process.execPath, ["packages/client/release/verify.mjs", file], {
-          stdio: "inherit",
-        });
-    }
-    const manifest = await verify(file, name, version, scratch, toolchain);
-    if (preview) {
-      // The publish job receives only the verified archives and installs no dependencies.
-      const { checkPage } = await import("./npm-page.mjs");
-      checkPage(file, manifest, directory);
-      if (name === client) execFileSync("node_modules/.bin/attw", [file], { stdio: "inherit" });
-    }
-    if (name === client && !preview)
+    if (name === client) {
+      execFileSync(process.execPath, ["packages/client/release/verify.mjs", file], {
+        stdio: "inherit",
+      });
       execFileSync(process.execPath, ["packages/client/release/check.mjs", file], {
         stdio: "inherit",
       });
-    if (name === tools) toolchain = file;
-    if (preview || publishing) {
-      execFileSync(
-        "npm",
-        [
-          "publish",
-          ...(preview ? ["--dry-run", "--offline"] : ["--provenance"]),
-          "--access",
-          "public",
-          "--ignore-scripts",
-          "--registry",
-          registry,
-          file,
-        ],
-        { stdio: "inherit" },
-      );
     }
-    ready = true;
+    await verify(file, name, version, toolchain);
+    if (name === tools) toolchain = file;
+    console.log(`${name}@${version} will be published (npm's latest is ${latest ?? "none"})`);
+    staged.push({ name, version, file: basename(file) });
   }
-  if (mode === "build" && ready) await appendFile(process.env.GITHUB_OUTPUT, "ready=true\n");
+  await writeFile(join(output, "release.json"), `${JSON.stringify(staged, null, 2)}\n`);
+  if (staged.length) await appendFile(process.env.GITHUB_OUTPUT, "ready=true\n");
+}
+
+async function publish(output, scratch) {
+  const staged = JSON.parse(await readFile(join(output, "release.json"), "utf8"));
+  assert.ok(staged.length > 0);
+  let toolchain;
+  for (const { name, version, file: archive } of staged) {
+    assert.ok(
+      PACKAGES.some(([known]) => known === name),
+      `${name} is not released here`,
+    );
+    const file = join(output, archive);
+    if (name === generator)
+      toolchain ??= await publishedArchive(tools, manifestOf(file).dependencies[tools], scratch);
+    await verify(file, name, version, toolchain);
+    assert.ok(
+      isNewRelease(version, await publishedVersions(name)),
+      `${name}@${version} is not new`,
+    );
+    if (name === client)
+      execFileSync(process.execPath, ["packages/client/release/check.mjs", file], {
+        stdio: "inherit",
+      });
+    npmPublish(file, false);
+    if (name === tools) toolchain = file;
+  }
+  // The next run's build reads npm; hold this run's concurrency group until npm serves every
+  // version published here, so that build never decides against a stale listing.
+  for (const { name, version } of staged) {
+    while (!Object.hasOwn(await publishedVersions(name), version)) {
+      console.log(`Waiting for npm to list ${name}@${version}`);
+      await sleep(15_000);
+    }
+    console.log(`npm lists ${name}@${version}`);
+  }
 }
 
 if (import.meta.main) {
@@ -152,7 +293,9 @@ if (import.meta.main) {
   if (mode !== "publish") await mkdir(output, { recursive: true });
   const scratch = await mkdtemp(join(tmpdir(), "npm-release-"));
   try {
-    await release(mode, output, scratch);
+    if (mode === "dry-run") await dryRun(output);
+    else if (mode === "build") await build(output, scratch);
+    else await publish(output, scratch);
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }

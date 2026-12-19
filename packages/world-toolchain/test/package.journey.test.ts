@@ -31,7 +31,11 @@ it("packed toolchain builds the real fixture and standalone web target outside t
     const manifest = JSON.parse(await readFile(path.join(installed, "package.json"), "utf8"));
     expect(manifest.name).toBe("clockgrove");
     expect(Object.keys(manifest.bin).sort()).toEqual(["clockgrove", "clockgrove-web"]);
-    expect(manifest.version).toBe("0.5.1");
+    // The release run sets the published version; the archive under test carries the source one.
+    expect(manifest.version).toBe(
+      JSON.parse(await readFile(path.join(root, "packages/world-toolchain/package.json"), "utf8"))
+        .version,
+    );
     expect(manifest.clockgroveProtocolVersion).toBe(1);
     expect(manifest.private).toBeUndefined();
     expect(manifest.dependencies).toBeUndefined();

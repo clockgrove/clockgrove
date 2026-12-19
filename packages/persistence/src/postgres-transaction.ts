@@ -231,7 +231,7 @@ class PostgreSqlAuthorizedTransaction implements AuthorizedPersistenceTransactio
   ): Promise<AuthorityDecision | undefined> {
     const result = await this.client.query(
       `SELECT authority_decision_id, outcome, tenant_id, world_id, timeline_id, command_id,
-              action_id, attribution, inputs, reason_code,
+              action_id, attribution, inputs - 'referee' AS inputs, reason_code,
               to_char(decided_at AT TIME ZONE 'UTC', ${ISO_UTC}) AS decided_at
          FROM clockgrove.authority_decisions
         WHERE tenant_id = $1 AND authority_decision_id = $2`,

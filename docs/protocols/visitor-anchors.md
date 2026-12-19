@@ -107,6 +107,31 @@ The anchor is read through the sequence covered by the loaded partition state.
 A missing or inaccessible location (409) returns `ok: false`, `code` and `reason`.
 An authorization refusal (403) returns `error` and `reason`.
 
+Before submitting a visitor command, send `POST /v1/runtime/visitors/context` with
+the same credential, grants and observation request as look. A successful JSON
+response echoes `version: 1` and the four scope IDs and returns the caller's
+`worldMembershipId` and `personaId`, plus `routingEpoch`, `authorityEpoch` and
+`partitionRevision` as decimal strings. Both epochs follow the partition's
+routing epoch. Use the revision for `expected.partitionRevision` when moving.
+The read reserves nothing. The owner checks the command against current authority
+and partition state when it arrives.
+
+In `@clockgrove/client`, call `WorldClient.joinVisitor(access)` and keep the same
+scope for `moveVisitor(access, exit)`, `sayVisitor(access, text)`,
+`emoteVisitor(access, text)` and `whisperVisitor(access, personaId, text)`.
+Each call reads the context before submitting a fresh command. The SDK sets
+`requireVisitorIdentity: true` on the outer command request. The worker compares
+the command attribution's membership and persona with the submitting caller's
+authorized IDs. A mismatch returns 403 `authorization_refused` before execution.
+Requests without this flag retain server-supplied attribution.
+
+Check `VisitorCommandResult.status`. A `"committed"` result is a `VisitorReceipt`
+with `visitorSpaceId`. A `"refused"` result carries `refusal.code` and
+`refusal.reason`. A `world_mode_refused` reason can be `null`. For `"failed"`, inspect `refused` because the client could
+not decode a decision. `decodeVisitorCommandResult` and `decodeVisitorReceipt`
+accept canonical response bodies. `decodeVisitorRefusal` accepts a
+`{ code, reason }` object.
+
 ## Visitor map
 
 Send `POST /v1/runtime/visitors/map` with the same credential, grants and observation
@@ -226,7 +251,42 @@ Keep the action, canonical pair and gateway receipt private, including unknown
 costs as null. The player-facing outcome carries the interpreted AI disclosure,
 a plain explanation and, for a change, the mark grade. Replay takes the recorded
 effect alone, including its revision and simulation time. It never asks a model
-or recalculates force. This application API does not expose a visitor command.
+or recalculates force.
+
+For a free-text action that the client cannot map to a declared use, send
+`visitor.referee` over the authenticated world command route. Include
+`expected.partitionRevision` and a payload with `schemaVersion: 1`, `action`,
+`toolId` and `targetId`. The owner resolves both public names or handles under
+lock and commits the prepared command before reserving spend and calling the model.
+Settlement takes the locks again and writes the decision with private evidence
+in the authority decision's inputs. A disabled, unavailable or exhausted route
+refuses the action without a model decision. An exact retry resumes a saved answer
+or reads the terminal receipt. A dispatch without a saved answer stays pending
+and cannot spend again.
+
+## Referee budget
+
+An authenticated person who owns the live world can send `POST /v1/runtime/usage/referee`
+with a Bearer issuer token and JSON fields `version: 1`, `tenantId`, `worldId`, `timelineId`,
+`spaceId`, `enabled` (boolean) and `limitMicrousd` (nonnegative safe integer).
+The scoped membership needs `runtime:world-inspect`, `runtime:world-operate` and
+the `operator_evidence` ceiling. Success returns `enabled` and `limitMicrousd`.
+The visitor referee defaults to off. Its allowance applies across
+the world. Each call reserves its maximum cost in micro-USD before dispatch, counting
+at least one unit even for free routes. Changing settings preserves accumulated spend.
+
+## Qualifying the visitor referee
+
+With the [PostgreSQL toolchain](../runbooks/development.md#tools) installed, run
+`pnpm run qualify:referee`. It submits ten actions through the native Worker in a disposable
+fixture world. Each output row gives the action, AI decision and journaled cost in micro-USD.
+With `VERCEL_AI_GATEWAY_API_KEY` unset it uses recorded gateway replies and checks exact outcomes
+and costs. The ordinary runtime test always uses those recordings.
+
+For the post-merge live run, supply `VERCEL_AI_GATEWAY_API_KEY` through the operator environment
+and run the same command. This sends the fixture prompts to Vercel AI Gateway and incurs charges
+against the fixture's one-dollar model allowance. Live decisions may vary. The journey checks
+that every call completes with a cost and that only the local desk can gain a mark.
 
 ## Private visitor senses and hearing
 
@@ -258,4 +318,27 @@ Use `visitorSoundChanges` for the authorized visitor’s feed and Why. It return
 the recorded text, kind, event ID, causing command ID and act, omitting the
 sound's internal ID, room and identities. The application journey in
 `packages/application/test/visitor-senses.journey.test.ts` proves reconstruction.
-Hosted command dispatch and storage integration are separate from this contract.
+
+### Hosted commands and storage
+
+The `visitor.sense` command takes `{ schemaVersion: 1, action }`. The action is
+`{ kind: "listen" }`, `{ kind: "touch" }`, `{ kind: "light", target }` or
+`{ kind: "extinguish", target }`, where `target` is a public name or handle.
+The optional `found` list pairs each new handle with its name. Optional
+`soundChanges` lists only changes heard by the acting visitor.
+
+Under the command lock, the visitor adapter selects the last transition per
+principal, membership and persona and checks each listener with `visitor_authorized`.
+The application adjusts the moving listener’s room before settling the act.
+The historical reader checks the requesting visitor under their own ceiling.
+The locked step replays personal transitions, discoveries and shared flames.
+The historical reader also verifies and projects `visitor.hearing` records in
+partition order, limiting parent history to the fork cut and historical reads to
+the requested sequence. Flames are shared. Discoveries, crossings and projected
+sound changes belong to the authenticated identity.
+
+Only the scoped history query and the append containing private visitor facts
+use a transaction-local evidence ceiling. The adapter restores the caller’s
+ceiling after each query and rolls back on failure. The journal retains every
+event and the receipt retains every canonical ID. Visitor responses and exact
+retries omit private envelopes, including hearings caused for other listeners.

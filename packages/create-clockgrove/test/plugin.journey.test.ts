@@ -41,10 +41,18 @@ it("packed plugin installs each harness layout with real bundled tools and prese
     ]);
     const installed = path.join(scratch, "node_modules/create-clockgrove");
     const manifest = JSON.parse(await readFile(path.join(installed, "package.json"), "utf8"));
+    // The release run sets the published versions; the archive under test carries the source ones.
+    const sourceVersion = async (directory: string) =>
+      JSON.parse(
+        await readFile(
+          path.resolve(import.meta.dirname, "../..", directory, "package.json"),
+          "utf8",
+        ),
+      ).version as string;
     expect(manifest).toMatchObject({
       name: "create-clockgrove",
-      version: "0.5.2",
-      dependencies: { clockgrove: "0.5.1" },
+      version: await sourceVersion("create-clockgrove"),
+      dependencies: { clockgrove: await sourceVersion("world-toolchain") },
     });
     const toolchain = JSON.parse(
       await readFile(path.join(installed, "node_modules/clockgrove/package.json"), "utf8"),

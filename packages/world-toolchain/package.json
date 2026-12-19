@@ -1,6 +1,6 @@
 {
   "name": "clockgrove",
-  "version": "0.5.1",
+  "version": "0.0.0",
   "private": true,
   "description": "Use the Clockgrove command-line tool to make, test and run worlds locally.",
   "keywords": [
@@ -23,11 +23,11 @@
     "url": "https://github.com/clockgrove/clockgrove/issues"
   },
   "engines": {
-    "node": ">=24.21.0"
+    "node": ">=24.0.0"
   },
   "type": "module",
   "scripts": {
-    "check": "tsc --noEmit --project tsconfig.json",
+    "check": "tsc --noEmit --project tsconfig.json && tsc --project tsconfig.node24.json && node release/check-host.mjs",
     "test": "vitest run --config vitest.config.ts",
     "release:pack": "node release/pack.mjs"
   },

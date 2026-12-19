@@ -1673,9 +1673,11 @@ const rerunDecisionAdapter: DecisionAdapter & { maxCostMicrousd: number } = {
     };
   },
 };
+let previewMessages: readonly unknown[] = [];
 const rerunRouteAdapter: RouteAdapter = {
   async *stream(call) {
     previewDispatches.push(call.system);
+    previewMessages = call.messages;
     yield { kind: "text", text: JSON.stringify({ reply: "Preview only", command: null }) };
     yield {
       kind: "finish",
@@ -1878,6 +1880,7 @@ export default {
   async fetch(request: Request, env: NativeEnvironment): Promise<Response> {
     bootClock(env);
     const pathname = new URL(request.url).pathname;
+    if (pathname === "/test/preview-messages") return Response.json(previewMessages);
     if (pathname === "/test/preview-dispatches") return Response.json(previewDispatches);
     if (pathname === "/v1/runtime/model-calls/rerun") {
       const scripted = { ...env, rerunDecisionAdapter, rerunRouteAdapter };

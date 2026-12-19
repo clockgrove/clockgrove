@@ -1,6 +1,6 @@
 {
   "name": "create-clockgrove",
-  "version": "0.5.2",
+  "version": "0.0.0",
   "private": true,
   "description": "Start a new Clockgrove world from a brief and play it in your browser.",
   "keywords": [
@@ -23,11 +23,11 @@
     "url": "https://github.com/clockgrove/clockgrove/issues"
   },
   "engines": {
-    "node": ">=24.21.0"
+    "node": ">=24.0.0"
   },
   "type": "module",
   "scripts": {
-    "check": "tsc --noEmit --project tsconfig.json && node plugin/skills/make-a-world/scripts/capabilities.mjs check",
+    "check": "tsc --noEmit --project tsconfig.json && tsc --project tsconfig.node24.json && node plugin/skills/make-a-world/scripts/capabilities.mjs check",
     "test": "node test/run.mjs",
     "release:pack": "node release/pack.mjs",
     "qualify:skill": "node src/qualify-skill.mjs"

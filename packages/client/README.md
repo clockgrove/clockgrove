@@ -2,6 +2,8 @@
 
 This SDK handles scene sockets, snapshot and patch convergence, recovery, HTTP commands and reads, private games and Talk turns. It re-exports its sole package dependency, `@clockgrove/contracts/client`, including types and decoders. Browser and Node clients use platform `WebSocket` and `fetch` without DOM or framework types. See [settings](../../docs/protocols/settings.md), the [scene wire contract](../../docs/protocols/scene-protocol.md) and [realtime projection design](../../docs/protocols/realtime-projection.md).
 
+Requires Node.js 24 or newer.
+
 ## Connect
 
 The SDK stores no token. Supply a `CredentialProvider` (`src/credentials.ts`) such as `() => game.token()`. It supplies fresh tokens on scene connections, reconnections, HTTP requests (including Talk resends) and ticket renewal within 5 s of expiry (`TICKET_RENEW_MARGIN_MS`). Measuring `expiresInMs` from exchange send time avoids device clock skew.
@@ -96,9 +98,10 @@ if ("refused" in receipt) console.log(receipt.refused); // e.g. "world_mode_refu
 ```
 
 - **Commands** (`influence`, `say`, conversation calls) return typed receipts or `{ refused }` carrying server errors or `CLIENT_RESULT_CODES` values. These include `not_signed_in` (no access/token, nothing sent), `runtime_unavailable` (no answer) and `invalid_answer` (undecodable). Only transport failures and 5xx count as `failed` in `interaction_outcome`.
+- [Shared visitor commands](../../docs/protocols/visitor-anchors.md)
 - **`changeViewedSpace`** returns a `FollowDisposition` of `"changed"` on acceptance, `"denied"` for missing tokens or 401/403, otherwise `"failed"` (including transport failures and 401 `issuer-unavailable`). It never calls `unauthorized`.
 - **Reads** (`readDirectory`, `readWorldStatus`, `readWorldReadiness`, `readEntity`, `readWhy`, `readFlashback`, `readMarks`, `readViewTrace`) take an `AbortSignal` and throw `ApiRefusal` with HTTP status and `reason` (fallback `error`). Transport/decoding failures and 401 `issuer-unavailable` map to 503, missing tokens to 401, mismatched scopes, entities, zones or journal entries to 403.
-- **Talk** (`ConversationTurns`, `src/turns.ts`) streams a turn as NDJSON. Deltas go to `onProvisional` for display only. A stream that ends without a receipt or refusal is resent under the same message id, at most 3 times, after reading the turn's durable status. A tool or approval wait polls that status once a second for up to 180 s. The turn in flight is kept in a `PendingTurnStore` (in memory by default; a browser host can pass `sessionStorage`), so `resumeTurn` settles it after a reload.
+- **Talk** (`ConversationTurns`, `src/turns.ts`) streams a turn as NDJSON. Deltas go to `onProvisional` for display only. If the stream ends without a receipt or refusal, the client reads durable turn status and retries up to 3 times with the same message id. A tool or approval wait polls that status once a second for up to 180 s. `PendingTurnStore` keeps the pending turn in memory by default. Browser hosts can pass `sessionStorage` so `resumeTurn` settles it after reload.
 
 `tasks <applicationRunId>` reads existing authoring workflow state/deadline/evidence under `runtime:world-author`, without transitions. Quote opaque IDs containing whitespace/escapes with `JSON.stringify(runId)`; refusals allow subsequent commands. SDK exports: `decodeAuthoringWorkflowRequest`, `decodeAuthoringWorkflowView`, `decodeAuthoringWorkflowSnapshot`, `WorldClient.readAuthoringWorkflow`.
 
@@ -170,7 +173,7 @@ Save the game ID and secret guest token to resume. Trusted visitors can use `sta
 
 ## Conformance suite
 
-[Test any client](conformance/README.md) against fixture-world scenarios with `node packages/client/conformance/cli.mjs -- <adapter command>`. Each PR tests this SDK.
+Run [`clockgrove-conformance` from npm](release/README.md#test-a-client-in-any-language) or [from source](conformance/README.md) with `node packages/client/conformance/cli.mjs -- <adapter command>`. PRs test this SDK.
 
 ## Plain-text client
 

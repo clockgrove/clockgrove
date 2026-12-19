@@ -1,0 +1,37 @@
+name: Reconcile daily model usage
+
+on:
+  schedule:
+    # Allow six hours for report ingestion and avoid the top of the hour.
+    - cron: "17 6 * * *"
+
+permissions:
+  contents: read
+
+jobs:
+  reconcile:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up repository Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.0
+          package-manager-cache: false
+
+      - name: Install the locked dependencies
+        run: corepack enable && pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Compare yesterday's UTC totals with provider reports
+        env:
+          CLOCKGROVE_RUNTIME_ORIGIN: ${{ vars.CLOCKGROVE_RUNTIME_ORIGIN }}
+          CLOCKGROVE_SCOPES: ${{ vars.CLOCKGROVE_SCOPES }}
+          CLOCKGROVE_READ_TOKEN: ${{ secrets.CLOCKGROVE_READ_TOKEN }}
+          VERCEL_AI_GATEWAY_API_KEY: ${{ secrets.VERCEL_AI_GATEWAY_API_KEY }}
+          ANTHROPIC_ADMIN_API_KEY: ${{ secrets.ANTHROPIC_ADMIN_API_KEY }}
+        run: node packages/model-gateway/reconcile.mjs "$(date -u --date=yesterday +%F)"

@@ -685,6 +685,42 @@ it("retires guest and signed-in games from the last player read or action", asyn
         { game_id: acted.gameId, decision: "allow" },
         ...Array(3).fill({ game_id: null, decision: "allow" }),
       ]);
+      const list = () => call(origin, "", owner.credential);
+      await call(origin, "", undefined, undefined, 401);
+      expect(await call(origin, "", token, undefined, 403)).toEqual({ error: "forbidden" });
+      await call(origin, "?cursor=bad", owner.credential, undefined, 400);
+      const page = await list();
+      const guest = page.games[0].playerPseudonym;
+      const member = page.games.find(
+        (row: { gameId: string }) => row.gameId === signed.gameId,
+      ).playerPseudonym;
+      expect(guest).toMatch(/^[a-f0-9]{64}$/u);
+      expect(guest).not.toBe(answer.guestId);
+      expect(member).not.toBe(guest);
+      expect(member).not.toBe(signed.guestId);
+      expect(member).not.toBe(player.principalId);
+      const active = [read.gameId, acted.gameId].sort().reverse();
+      const idle = [answer.gameId, signed.gameId].sort().reverse();
+      expect(page).toEqual({
+        games: [...active, ...idle].map((gameId) => ({
+          gameId,
+          startedAtMs: 0,
+          lastActiveAtMs: active.includes(gameId) ? now : 0,
+          turn: gameId === acted.gameId ? 1 : 0,
+          status: gameId === acted.gameId ? "won" : "playing",
+          playerPseudonym: gameId === signed.gameId ? member : guest,
+          cost:
+            gameId === acted.gameId
+              ? { knownCostMicrousd: 42, unknownCalls: 1 }
+              : { knownCostMicrousd: 0, unknownCalls: 0 },
+        })),
+        nextCursor: null,
+      });
+      expect(
+        db
+          .prepare("SELECT game_id, decision FROM read_audit WHERE operation='list' ORDER BY rowid")
+          .all(),
+      ).toEqual(["deny", "deny", "deny", "allow"].map((decision) => ({ game_id: null, decision })));
       now = 13 * day + 23 * hour;
       const complete = `/${answer.gameId}/calls/1/complete`;
       const timing = { answerBytes: 48, elapsedMs: 11 };
@@ -744,6 +780,7 @@ it("retires guest and signed-in games from the last player read or action", asyn
         denied,
       );
       stored();
+      expect(await list()).toEqual({ games: [], nextCursor: null });
     },
     () => now,
   );
