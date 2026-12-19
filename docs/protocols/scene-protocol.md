@@ -191,6 +191,12 @@ Cognitive and interpreted entities offer Talk until death. Actors and canonical 
 Why’s optional [`visitorUse`](visitor-anchors.md#visitor-use-and-physical-condition)
 requires a matching public journal citation.
 
+Why’s optional `visitorReferee` reports the outcome of a `public_scene` `visitor.referee` event.
+Its `eventId` must match a `public_scene` journal citation in `grounding.citations`. Every outcome
+includes the engine’s `reason` and `disclosure` with `voiceMode: "interpreted"` and
+`text: "AI referee decision"`. When `changed` is true, `mark` gives the resulting grade (1, 2 or 3).
+When `changed` is false, `mark` is absent. Visitor text, principal identity and model receipts stay private.
+
 ### Private cognition
 
 `{ref, kind, actorId, targetObjectId, value}` identifies a distinct `belief` or `memory`, its projected holder, target object and integer value.
@@ -297,7 +303,9 @@ copies and treat the stream as broken.
   and expire two seconds after commit.
 
 The persona feed resolves live `visitor.use` sounds from target to listener anchor,
-independently of projection visibility, omitting participant IDs.
+independently of projection visibility, omitting participant IDs. A public `visitor.referee`
+event can produce the same `visitor.use` sound only when it changes a mark. The sound uses
+the referee event ID as its source and follows the same listener rules.
 
 From arrival, display for at most `expiresAt` minus `sentAt` on the client clock, regardless of skew.
 For that full lifetime, ignore matching keys without extending it. Keep keys across reconnects.
