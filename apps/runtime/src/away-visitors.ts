@@ -139,6 +139,7 @@ export async function awayVisitors(
     for (let start = 0; start < positions.length; ) {
       const after = positions[start]! - 1n;
       let head = positions[start++]!;
+      const nextCandidate = start;
       while (
         start < positions.length &&
         positions[start]! - after <= BigInt(FLASHBACK_BOUNDS.catchUpEvents)
@@ -157,7 +158,11 @@ export async function awayVisitors(
           ...(artifacts ? { artifacts } : {}),
         },
       )) {
-        if (!entry) break;
+        if (!entry) {
+          // A snapshot later in this window may cover the next candidate.
+          start = nextCandidate;
+          break;
+        }
         const { event, state } = entry;
         const match = pending.get(event.eventId);
         if (!match) continue;
