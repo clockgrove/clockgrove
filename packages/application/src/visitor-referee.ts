@@ -182,6 +182,12 @@ export function settleVisitorReferee(
   } as const;
 }
 
+/** Public scene record. The action and gateway receipt stay in private evidence. */
+export type VisitorRefereePayload = Pick<
+  ReturnType<typeof settleVisitorReferee>,
+  "effect" | "outcome"
+>;
+
 export function replayRecordedReferee(
   state: WorldState,
   effect: RecordedRefereeEffect,

@@ -1,4 +1,5 @@
 import type {
+  CommandId,
   EventId,
   ObjectId,
   PrincipalId,
@@ -9,9 +10,15 @@ import { createWorldState } from "@clockgrove/domain";
 import { emptyVisitorSenses, type VisitorMap } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
 import {
+  JOURNAL_EVENT_REGISTRY,
+  physicalSources,
   prepareVisitorReferee,
+  rebuildActorCognition,
+  replayPartition,
   replayRecordedReferee,
   settleVisitorReferee,
+  VISITOR_REFEREE,
+  type VisitorRefereePayload,
 } from "../src/index.js";
 
 const spaceId = "room" as SpaceId;
@@ -60,7 +67,7 @@ const state = createWorldState({
       gravity: { kind: "constant-vector", vector: [0n, -9800n] },
     },
   ],
-  entities: ["hammer", "desk"].map((objectId) => ({
+  entities: ["hammer", "desk", "witness"].map((objectId) => ({
     objectId,
     spaceId,
     archetypeId: "fixture.object@1",
@@ -166,4 +173,94 @@ it("refuses inaccessible operands, mismatched receipts and stale or unsupported 
     simulationTime: 50n as typeof state.simulationTime,
   });
   expect(replayRecordedReferee(earlier, denied.effect)).toEqual(denied.state);
+});
+
+it("recovers a silent refusal and a single audible mark from the public journal", async () => {
+  expect(JOURNAL_EVENT_REGISTRY.entries).toContainEqual({
+    type: "visitor.referee",
+    schemaVersion: 2,
+  });
+  const prepared = prepareVisitorReferee(context, call, pair);
+  if (!prepared.ok) throw new Error(prepared.reason);
+  const page = [null, reply.value.proposal].map((proposal, index) => {
+    const id = index === 0 ? ("refusal" as EventId) : eventId;
+    const { effect, outcome } = settleVisitorReferee(
+      context,
+      prepared,
+      { ...reply, value: { proposal } },
+      id,
+    );
+    return {
+      partitionSequence: BigInt(index + 1),
+      eventId: id,
+      commandId: `command-${id}` as CommandId,
+      privacyClass: "public_scene",
+      type: VISITOR_REFEREE,
+      payload: { effect, outcome } satisfies VisitorRefereePayload,
+    };
+  });
+  const start = {
+    state: createWorldState({ ...state, simulationTime: 50n as typeof state.simulationTime }),
+    coveredPartitionSequence: 0n,
+  };
+  const replayed = await replayPartition(state, start, 2n, {
+    events: { readPartition: async () => page },
+    birth: {
+      readBirth: async () => {
+        throw new Error("unexpected birth read");
+      },
+    },
+    decodeResource: () => {
+      throw new Error("unexpected resource read");
+    },
+  });
+  expect(replayed.state.revision).toBe(8n);
+  expect(replayed.state.entities.find(({ objectId }) => objectId === "desk")?.useCondition).toEqual(
+    { mark: 1, damageEventId: "decision" },
+  );
+  expect(
+    physicalSources(page.map((entry) => ({ ...entry, privacyClass: "conversation" }))),
+  ).toEqual([]);
+  const rebuilt = await rebuildActorCognition(
+    {} as never,
+    state,
+    {
+      policyVersion: "senses@1",
+      actors: ["witness"],
+      modality: "sight",
+      modalities: {},
+      policy: {
+        version: 3,
+        modalities: [{ modality: "sound", range: 1 }],
+        viewers: [],
+        subscribers: [],
+        attention: [],
+        occlusions: [],
+        access: [],
+      },
+    },
+    "witness",
+    2n,
+    {
+      snapshots: { readCommitted: async () => ({ coveredPartitionSequence: 2n }) },
+      perceptionBaseline: async () => ({
+        ...start,
+        perceptionSequence: 0n,
+        drafts: [],
+        sources: async () => physicalSources(page),
+      }),
+    } as never,
+  );
+  expect(rebuilt.drafts).toMatchObject([
+    {
+      type: "PerceptionRecorded",
+      simulationTime: 100n,
+      payload: {
+        sourceEventId: "decision",
+        sourceEventType: "visitor.use",
+        modality: "sound",
+      },
+    },
+    { type: "EpisodeRecorded" },
+  ]);
 });
