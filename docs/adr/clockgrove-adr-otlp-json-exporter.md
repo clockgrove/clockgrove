@@ -46,16 +46,45 @@ A `chat` span records the configured `gen_ai.request.model`, reported `gen_ai.re
 `gen_ai.usage.input_tokens` and `gen_ai.usage.output_tokens` when known. Never export messages,
 prompts, completions, names or request bodies.
 
-Build totals from delta metrics. Dimensions are limited to `clockgrove.world.id`,
+Build totals from delta sums. Command and model metrics use subsets of `clockgrove.world.id`,
 `clockgrove.feature`, `gen_ai.request.model` (final route) and `clockgrove.outcome`.
 Token kinds use distinct counters to avoid an extra dimension. Missing observations are
 omitted. Counts sum reported usage across attempts, including partial reporting.
 
 - Sums include `clockgrove.commands`, `clockgrove.model.calls`, `clockgrove.model.failures`
-  and `clockgrove.model.cost_microusd` (microdollars).
+  and `clockgrove.model.cost_microusd` (microdollars). The call count adds
+  `clockgrove.cost.unknown` and, for routed calls, the requested `clockgrove.alias` and
+  `clockgrove.fallback`. Both flags are strings (`true` or `false`).
+- `clockgrove.games.started` counts successful new private games by `clockgrove.world.id` alone.
+- Settled private game completions contribute model calls and known costs. Calls, costs and
+  starts also emit gauges named by appending `.event` to each sum name, with identical labels
+  and values. Rules use `sum_over_time` to include isolated samples without a counter baseline.
+  Events sharing a series and millisecond can coalesce in Prometheus.
+- Admission and settlement sample unitless gauges `clockgrove.budget.<quantity>.<period>.limit` and
+  `clockgrove.budget.<quantity>.<period>.use`. The name identifies the quantity (`calls`,
+  `input_tokens` or `output_tokens`) and period (UTC `day` or `total`). Only
+  `clockgrove.world.id`, `clockgrove.scope` and `clockgrove.category` label the points.
+  Each series reports the highest active utilization with its corresponding limit.
 - `clockgrove.model.tokens.` counters end in `input`, `output`, `cached_input`,
   `cache_write_input` and `reasoning`. The last three are subsets. The
   `gen_ai.client.token.usage` histogram observes input plus output when both are reported.
 - Duration histograms use seconds. `clockgrove.command.duration` measures command work,
   `gen_ai.client.operation.duration` sums attempt latency and
   `clockgrove.model.time_to_first_text` includes prior attempts.
+
+## Grafana Cloud engine alerts
+
+The stack owner installs [mimirtool](https://grafana.com/docs/mimir/latest/manage/tools/mimirtool/)
+and exports the stack's Metrics Authentication Settings URL as `MIMIR_ADDRESS`, its Prometheus
+user ID as both `MIMIR_API_USER` and `MIMIR_TENANT_ID`, and a Cloud access policy token with
+Rules read and write access as `MIMIR_API_KEY`. Load the
+[Prometheus rules](../../ops/grafana/alerts.yml) with the
+[runtime command](../runbooks/runtime.md#engine-telemetry). This replaces the `clockgrove-engine` group in the filename-derived `alerts` namespace.
+Use Grafana Cloud's default OTLP name conversion and cumulative counters from engine deltas.
+Route these data source-managed alerts through the stack's notification policy.
+
+- Budget use above 80% is evaluated on admission and settlement snapshots for the current period.
+- Known model cost per game started over 24 hours is compared per world with the preceding
+  seven days. More than twice that mean alerts. Both windows need game starts.
+- Unknown cost above 5% of a world's model calls in an hour and fallback service above
+  half of an alias's calls in 15 minutes alert independently.

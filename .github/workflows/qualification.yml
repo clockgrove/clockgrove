@@ -843,10 +843,10 @@ jobs:
   # A dispatch naming one hosted command (owner decision 2026-12-15; issues 730, 737, 951, 731
   # and 3) runs it alone against the staging deploy of worlds/fixture, once the staging
   # environment's required reviewer approves. Never scheduled and never a Qualification pass.
-  # scripts/ci/hosted-qualification.mjs checks the command before anything else runs, refuses
-  # unless staging's last successful deploy is main's head and that head is the checked-out
-  # candidate, and writes the hosted-evidence record this job retains. The job reads only the
-  # secrets and variable of the deploy job's cloud-suite step, and restores no cache. Decision: 120
+  # scripts/ci/hosted-qualification.mjs checks the command and runs the deployed commit
+  # from main with the deploy job's cloud-suite inputs. Only the rubric pilot receives the
+  # Gateway key and public recipient certificate. The job restores no cache and retains
+  # hosted evidence. Decision: 120
   # minutes, as wave7-local, the longest one-command qualification job; the command itself gets
   # 110, so its evidence is still retained. The load curves' local bound is 10 minutes on the
   # reference host; hosted, every request also crosses the network to Cloudflare and Neon.
@@ -882,6 +882,8 @@ jobs:
       - name: Run the hosted command against the live staging deploy
         env:
           HOSTED: ${{ inputs.hosted }}
+          VERCEL_AI_GATEWAY_API_KEY: ${{ inputs.hosted == 'qualify:wave5:pilot:staging' && secrets.AI_GATEWAY_API_KEY || '' }}
+          PILOT_RECIPIENT_CERT: ${{ inputs.hosted == 'qualify:wave5:pilot:staging' && vars.PILOT_RECIPIENT_CERT || '' }}
           GITHUB_TOKEN: ${{ github.token }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
