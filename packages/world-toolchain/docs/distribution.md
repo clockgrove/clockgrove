@@ -4,7 +4,7 @@
 variants of the web game target. It stages a publishable manifest, README, MIT licence, executable
 CLI files and browser assets in a temporary directory. It writes one npm tarball and SHA-256
 sidecar to the caller's output directory, then removes staging. The packed manifest records the
-exact source Git revision as `clockgroveRevision`. Version 0.5.0 declares scene protocol 1
+exact source Git revision as `clockgroveRevision`. Version 0.5.1 declares scene protocol 1
 in `clockgroveProtocolVersion`. The scene projection has a separate version.
 
 Consumers pin the version. Exported `./clockgrove` and `./web` resolve to executable files; callers
@@ -34,6 +34,10 @@ same Wrangler peer as conformance and PostgreSQL 18 with pgvector 0.8.6 or later
 `PATH`. Use `--port 0` for a free loopback port, `--seed` for repeatable play, `--scenario`
 for a named starting state and `--hours` for the lifetime (default four hours).
 Repeat `--client-origin` for browser origins or `--safety-rule` for additional safety rules.
+
+The owner can add `--grant-player-move-object` at startup to let the local player
+settle objects in every space for this run. The grant is off by default.
+See [object settlement](../../../docs/protocols/runtime-world-commands.md#authority-and-readiness).
 
 To use your own Vercel AI Gateway account, set `VERCEL_AI_GATEWAY_API_KEY` in the environment
 and run `clockgrove world dev --pack <directory> --spend-cap 1.50` for a $1.50 session limit.
