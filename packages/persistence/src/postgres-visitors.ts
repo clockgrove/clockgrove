@@ -133,14 +133,10 @@ export async function withVisitorEvidence<T>(
   await client.query(setCeiling, [
     JSON.stringify({ version: 1, allowedCategories: ["public_scene", "operator_evidence"] }),
   ]);
-  try {
-    return await query();
-  } finally {
-    // An aborted transaction refuses the reset and discards the local setting on rollback.
-    await client
-      .query(setCeiling, [JSON.stringify(authorization.privacyCeiling)])
-      .catch(() => undefined);
-  }
+  // A failed query propagates to transaction rollback, which discards the local setting.
+  const result = await query();
+  await client.query(setCeiling, [JSON.stringify(authorization.privacyCeiling)]);
+  return result;
 }
 
 type HistoryValues = ReturnType<typeof historyValues>;
@@ -148,7 +144,7 @@ type HistoryValues = ReturnType<typeof historyValues>;
 async function readSenses(
   client: PostgreSqlClient,
   authorization: RuntimeAuthorizationContext,
-  scope: VisitorScope,
+  scope: VisitorScope | undefined,
   values: HistoryValues,
   through?: bigint,
 ) {
@@ -168,9 +164,12 @@ async function readSenses(
       [...values, through?.toString() ?? null],
     ),
   );
-  const visitor = { ...scope, principalId: authorization.principalId };
+  const visitor = scope && { ...scope, principalId: authorization.principalId };
   const replay = replayVisitorSenses(visitor, rows as Parameters<typeof replayVisitorSenses>[1]);
-  return { senses: replay.senses, soundChanges: visitorSoundChanges(replay, visitor) };
+  return {
+    senses: replay.senses,
+    soundChanges: visitor ? visitorSoundChanges(replay, visitor) : [],
+  };
 }
 
 /** Replay personal memory, shared flames and listener-only changes at the hydrated journal cut. */
@@ -211,6 +210,31 @@ async function readListeners(
       spaceId: decodeVisitorTransition(row).spaceId,
     };
   });
+}
+
+/** An open physical command needs only shared flames and authorized hearing recipients. */
+export async function lockedPhysicalSounds(
+  client: PostgreSqlClient,
+  scope: Route,
+  authorization: RuntimeAuthorizationContext,
+  physicalBranch: boolean,
+) {
+  const cut = physicalBranch ? await parentCut(client, scope) : undefined;
+  const values = [
+    scope.tenantId,
+    scope.worldId,
+    scope.timelineId,
+    scope.partitionId,
+    scope.spaceId,
+    cut?.parent ?? null,
+    cut?.sequence ?? null,
+    null,
+    null,
+  ];
+  return {
+    visitorSenses: (await readSenses(client, authorization, undefined, values)).senses,
+    visitorListeners: await readListeners(client, values, []),
+  };
 }
 
 /** Called before the owner switch, while begin_command holds the route lock. */

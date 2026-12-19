@@ -8,7 +8,7 @@ import {
   replayToSequence,
   verifyPartitionReplay,
 } from "@clockgrove/application";
-import { decodeOpaqueId, decodePrivacyCeiling } from "@clockgrove/contracts";
+import { decodeOpaqueId } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import {
   currentVisitorInventory,
@@ -32,6 +32,7 @@ import { expect, it } from "vitest";
 import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";
 import { installedChangesetCatalog } from "../src/authoring-catalog.js";
 import { applyBranchChangeset } from "../src/branch-changesets.js";
+import { perceptionReplayPorts } from "../src/perceptions.js";
 import { type RulePassState, recordCommittedRuleFirings } from "../src/rule-firings.js";
 import { sceneHistory } from "../src/scene-perception-history.js";
 import { describeRoom, readScenePerceptions } from "../src/scene-perceptions.js";
@@ -347,23 +348,55 @@ it("settles private hearings with the act and replays each listener at the reque
       });
       const verifier = {
         ...authorization,
-        privacyCeiling: decodePrivacyCeiling({
-          version: 1,
-          allowedCategories: ["public_scene", "operator_evidence"],
-        }),
+        principalId: decodeOpaqueId(`system:world:${scope.worldId}`, "PrincipalId"),
       };
-      const replay = await verifyPartitionReplay(verifier, scope, "exact", {
-        snapshots: new PostgreSqlSnapshotStore(client),
-        artifacts: new PostgreSqlArtifactStore(client),
-        events: new JournalRangeReader(
-          new PostgreSqlJournalRangeSource(client, verifier),
-          JOURNAL_EVENT_REGISTRY,
-        ),
-        birth: new PostgreSqlWorldProvisioningStore(client),
-        decodeResource,
-      });
+      const replay = await verifyPartitionReplay(
+        verifier,
+        scope,
+        "exact",
+        perceptionReplayPorts(client, new PostgreSqlArtifactStore(client), verifier),
+      );
       expect(replay.mismatches).toEqual([]);
     });
+  });
+});
+
+it("journals the return of a sound when a physical command covers a loose flame", async () => {
+  await withDisposableDatabase(async (fixture: DatabaseFixture) => {
+    const { submit, identity, sql } = await visitorFixture(fixture, "dark");
+    await submit("join");
+    const objectId = "beacon.hammer";
+    await submit(
+      "ignite",
+      { action: { kind: "light", target: objectId } },
+      null,
+      identity,
+      "visitor.sense",
+    );
+    const covered = await submit(
+      "cover",
+      { objectId, containerId: "beacon.chest" },
+      0n,
+      identity,
+      "containment.put",
+    );
+    expect(covered.value).toMatchObject({
+      eventCount: 1,
+      soundChanges: [
+        {
+          kind: "sound-returned",
+          text: "The hum returns.",
+          cause: "cover",
+          act: "placeInContainer",
+          eventId: "cover:event:1",
+        },
+      ],
+    });
+    expect(
+      await sql(
+        "SELECT event_id FROM clockgrove.events WHERE command_id='cover' AND event_type='visitor.hearing'",
+      ),
+    ).toBe("cover:event:1");
   });
 });
 

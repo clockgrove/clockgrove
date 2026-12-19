@@ -545,6 +545,16 @@ BEGIN
     RAISE EXCEPTION 'command ID reused with different bytes' USING ERRCODE = 'CG001';
   END IF;
   IF stored_receipt.status IN ('committed', 'rejected') THEN
+    -- Another request can commit after the worker's preparation read.
+    IF v_aggregate AND (stored_receipt.result->'value') ?| ARRAY['found','soundChanges'] AND (
+      v_outcome <> 'allow' OR v_attribution->>'personaId' IS NULL
+      OR v_attribution->>'worldMembershipId' IS NULL
+      OR stored_receipt.attribution->>'principalId' IS DISTINCT FROM v_attribution->>'principalId'
+      OR stored_receipt.attribution->>'worldMembershipId' IS DISTINCT FROM v_attribution->>'worldMembershipId'
+      OR stored_receipt.attribution->>'personaId' IS DISTINCT FROM v_attribution->>'personaId'
+    ) THEN
+      RAISE EXCEPTION 'command ID reused by another visitor' USING ERRCODE = 'CG001';
+    END IF;
     RETURN jsonb_build_object('status', 'decided', 'result', stored_receipt.result);
   END IF;
   IF stored_receipt.status = 'failed' THEN
@@ -1729,7 +1739,15 @@ RETURNS boolean LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO pg_cat
       ) ELSE false END
       AND privacy_ceiling->'allowedCategories' ? 'public_scene'
   )
-  SELECT EXISTS (SELECT 1 FROM valid WHERE is_sender)
+  SELECT (EXISTS (SELECT 1 FROM valid WHERE is_sender)
+    OR (membership IS NULL AND persona IS NULL AND recipient_event IS NOT NULL AND EXISTS (
+      SELECT 1 FROM (SELECT nullif(current_setting('app.journal_command', true), '')::jsonb AS cmd) opened
+      JOIN clockgrove.authority_decisions d ON d.tenant_id=t AND d.world_id=w AND d.timeline_id=tl
+        AND d.command_id=cmd->>'commandId' AND d.authority_decision_id=cmd->>'authorityDecisionId'
+      WHERE d.outcome='allow' AND cmd#>>'{route,partitionId}'=p AND cmd#>>'{route,spaceId}'=s
+        AND d.inputs->>'principalId'=clockgrove.runtime_principal_id()
+        AND cmd->>'basisRevision' IS NOT NULL
+    )))
     AND (recipient_event IS NULL OR EXISTS (SELECT 1 FROM valid WHERE NOT is_sender))
 $$;
 REVOKE ALL ON FUNCTION clockgrove.visitor_authorized(text,text,text,text,text,text,text,text[],text) FROM PUBLIC;

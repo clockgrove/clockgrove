@@ -120,7 +120,7 @@ import {
   resolveVisitorOperands,
   type VisitorHoldings,
 } from "./visitor-mobility.js";
-import { settleVisitorSenses } from "./visitor-senses.js";
+import { settlePhysicalSounds, settleVisitorSenses } from "./visitor-senses.js";
 import type { VisitorUsePayload } from "./visitor-use.js";
 import type { EncodedWorldContinuation, WorldContinuationRecord } from "./world-continuation.js";
 import { continuationCommandId, encodeWorldContinuation } from "./world-continuation.js";
@@ -793,7 +793,7 @@ async function runWorldCommand(
     learning,
     changesetId,
     request.previewStep,
-    visit ? ports.visitors?.policy : undefined,
+    visit ? ports.visitors?.policy : placementPolicy,
   );
   return {
     commandId: command.commandId,
@@ -1487,7 +1487,38 @@ function runKernel(
     for (const channel of Object.keys(dispatchCounts) as (keyof typeof dispatchCounts)[])
       dispatchCounts[channel] += prefix.previewDispatchIntents[channel];
 
-  verifyJournalRequest({ ...request, events }, JOURNAL_EVENT_REGISTRY);
+  const sensory =
+    placementPolicy?.standingSounds?.length && events.length
+      ? settlePhysicalSounds({
+          policy: placementPolicy,
+          current: { state, possessions: locked.holdings?.possessions ?? [] },
+          senses: locked.visitorSenses ?? emptyVisitorSenses,
+          listeners: locked.visitorListeners ?? [],
+          commandId: command.commandId,
+          firstEventIndex: events.length,
+          principalId: request.authorization.principalId,
+          ...(authorityDecision.inputs.personaId && authorityDecision.inputs.worldMembershipId
+            ? {
+                personaId: authorityDecision.inputs.personaId,
+                worldMembershipId: authorityDecision.inputs.worldMembershipId,
+              }
+            : {}),
+          action: {
+            kind:
+              command.type === "containment.put"
+                ? "placeInContainer"
+                : command.type === "containment.remove"
+                  ? "removeFromContainer"
+                  : "referee",
+            after: result.state,
+          },
+        })
+      : undefined;
+  if (sensory && !sensory.ok) throw new TypeError("Physical sound settlement failed");
+  const journalEvents = sensory?.events.length
+    ? [...events, ...sensory.events.map((draft) => ({ ...events[events.length - 1]!, ...draft }))]
+    : events;
+  verifyJournalRequest({ ...request, events: journalEvents }, JOURNAL_EVENT_REGISTRY);
   // Private cognition is fixed at birth and stored apart (`partition_cognition`), so the state written
   // below never carries it; a kernel that changed it would lose that change, which is a defect.
   if (
@@ -1515,7 +1546,7 @@ function runKernel(
         });
   return {
     outcome: "committed",
-    events,
+    events: journalEvents,
     dispatches,
     stableResult: {
       status: "committed",
@@ -1523,6 +1554,7 @@ function runKernel(
       simulationTime: next.simulationTime.toString(),
       complete: result.complete,
       eventCount: events.length,
+      ...(sensory?.changes.length ? { soundChanges: sensory.changes } : {}),
       stateHash: next.stateHash,
     },
     projectionDelta: {

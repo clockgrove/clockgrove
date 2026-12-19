@@ -71,7 +71,12 @@ import {
   installAuthorization,
   withClientTransaction,
 } from "./postgres-transaction.js";
-import { lockedVisitorAnchor, possessionsAt, withVisitorEvidence } from "./postgres-visitors.js";
+import {
+  lockedPhysicalSounds,
+  lockedVisitorAnchor,
+  possessionsAt,
+  withVisitorEvidence,
+} from "./postgres-visitors.js";
 import { writeWorldGraphInTransaction } from "./postgres-world-graph.js";
 import { sha256Hex } from "./r2-bucket.js";
 
@@ -445,6 +450,15 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             visitorPolicy,
           );
         }
+        const physicalSounds =
+          !visitor && visitorPolicy?.standingSounds?.length
+            ? await lockedPhysicalSounds(
+                this.client,
+                { ...key, worldId: request.command.target.worldId, spaceId: route.spaceId },
+                request.authorization,
+                physicalBranch,
+              )
+            : undefined;
         const schedules = await readPendingSchedules(this.client, key);
         const continuation = await readContinuation(this.client, key);
         const clockPolicy = await readTimelineClockPolicy(this.client, key);
@@ -662,6 +676,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           const stepped = step({
             ...locked,
             ...visitor,
+            ...physicalSounds,
             ...(physicalBranch ? { physicalBranch: true } : {}),
             ...(changesetId !== undefined
               ? { branchAuthoringAuthorized: true, branchPriorRule }
@@ -747,9 +762,9 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             encodeAppend(request, append),
             appendStage,
           ]);
-        const privateVisitorFacts =
-          isVisitorCommand(request.command.type) &&
-          append.events.some(({ type }) => type === VISITOR_SENSE || type === VISITOR_HEARING);
+        const privateVisitorFacts = append.events.some(
+          ({ type }) => type === VISITOR_SENSE || type === VISITOR_HEARING,
+        );
         const appended = privateVisitorFacts
           ? await withVisitorEvidence(this.client, request.authorization, appendCommand)
           : await appendCommand();

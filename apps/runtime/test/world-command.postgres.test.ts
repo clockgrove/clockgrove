@@ -8,6 +8,7 @@ import {
   ruleFiringCommand,
 } from "@clockgrove/application";
 import { CommandIdempotencyInvariantError, decodeRuleFiringId } from "@clockgrove/contracts";
+import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import { canonicalBytes, executeWorldKernel } from "@clockgrove/kernel";
 import {
   type PostgreSqlClient,
@@ -22,7 +23,9 @@ import {
   withDisposableDatabase,
   // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 } from "../../../scripts/database/lib.mjs";
-import { PostgreSqlCommandOwner } from "../src/world-commands.js";
+import { authorizeVisitorReceipt, PostgreSqlCommandOwner } from "../src/world-commands.js";
+import { testPlayerCaller } from "./trusted-context.js";
+import { visitorFixture } from "./visitor-fixture.js";
 import {
   advanceCommand,
   commandCounts,
@@ -441,4 +444,60 @@ describe("world commands through the kernel inside the canonical journal transac
       expect(await commandCounts(truth, "command-on-corrupt")).toBe("0|0|0");
     });
   }, 120_000);
+});
+
+it("binds private discoveries to the original membership and persona on exact retries", async () => {
+  await withDisposableDatabase(async (fixture: DatabaseFixture) => {
+    const { submit, identity, provisioned, target, route, authorization } = await visitorFixture(
+      fixture,
+      "dark",
+    );
+    await submit("join");
+    const { tenantId, worldId, timelineId } = target;
+    const scope = { tenantId, worldId, timelineId, spaceId: route.spaceId };
+    const input = {
+      scope,
+      epochs: { routingEpoch: 1n, authorityEpoch: 1n },
+      command: {
+        ...advanceCommand(provisioned.world, "discover", 0n, null),
+        type: "visitor.sense",
+        payload: { schemaVersion: 1, action: { kind: "listen" } },
+      },
+    };
+    const visitor = (change: { personaId?: string; worldMembershipId?: string }) =>
+      constructTrustedExecutionContext({
+        version: 1,
+        ...scope,
+        ...identity,
+        ...change,
+        ...testPlayerCaller,
+        roles: ["member"],
+        grants: ["runtime:world-command"],
+        privacyCeiling: authorization.privacyCeiling,
+        correlationId: "discover",
+        requestId: "discover",
+        codeVersion: "test",
+        protocolVersion: 1,
+      });
+    await withClient(fixture.environment, async (client) => {
+      const owner = new PostgreSqlCommandOwner(client);
+      const first = await owner.submit(input, visitor({}));
+      expect(first.value).toMatchObject({ found: [{ id: "visitor-object-9", name: "Axe" }] });
+      const stored = await owner.stored(input, identity.principalId);
+      if (!stored) throw new Error("missing discovery receipt");
+      authorizeVisitorReceipt(stored, visitor({}));
+      for (const change of [
+        { personaId: "other-persona" },
+        { worldMembershipId: "other-membership" },
+      ]) {
+        const other = visitor(change);
+        expect(() => authorizeVisitorReceipt(stored, other)).toThrow(
+          "You do not have permission to visit this world.",
+        );
+        await expect(owner.submit(input, other)).rejects.toBeInstanceOf(
+          CommandIdempotencyInvariantError,
+        );
+      }
+    });
+  });
 });
