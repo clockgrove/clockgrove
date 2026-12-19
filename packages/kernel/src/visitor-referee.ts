@@ -1,5 +1,10 @@
 import type { EventId, ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
-import { applyLifecycleDeath, type WorldState } from "@clockgrove/domain";
+import {
+  applyLifecycleDeath,
+  type LifecyclePolicy,
+  lifecycleForKind,
+  type WorldState,
+} from "@clockgrove/domain";
 import type { MobilityState } from "./mobility.js";
 import type { VisitorSenses } from "./visitor-senses.js";
 import { decideVisitorUse, replayVisitorUse, type VisitorUseTransition } from "./visitor-use.js";
@@ -7,20 +12,41 @@ import type { VisitorMap } from "./visitors.js";
 
 export type RefereeTransition = Omit<VisitorUseTransition, "use"> & { readonly killed?: true };
 
-export function replayVisitorReferee(
+type RecordedTransition = Omit<RefereeTransition, "personaId" | "toolId"> &
+  Partial<Pick<RefereeTransition, "toolId">>;
+
+export function replayVisitorRefereeStrike(
   state: WorldState,
-  transition: Omit<RefereeTransition, "personaId" | "toolId"> &
-    Partial<Pick<RefereeTransition, "toolId">>,
+  transition: RecordedTransition,
 ): WorldState {
   // The use reducer applies a recorded condition without computing strike damage.
   const next = replayVisitorUse(state, { ...transition, use: "strike" });
   if (!transition.killed) return next;
-  const target = next.wellbeing?.entries.find((e) => e.objectId === transition.targetId);
-  if (!target) throw new Error("Missing wellbeing for recorded referee death.");
+  const wellbeing = next.wellbeing;
+  if (!wellbeing?.entries.some((e) => e.objectId === transition.targetId))
+    throw new Error("Missing wellbeing for recorded referee death.");
+  return {
+    ...next,
+    wellbeing: {
+      entries: wellbeing.entries.map((entry) =>
+        entry.objectId === transition.targetId
+          ? { ...entry, health: 0, healthRemainder: 0n }
+          : entry,
+      ),
+    },
+  };
+}
+
+export function replayVisitorReferee(
+  state: WorldState,
+  transition: RecordedTransition,
+): WorldState {
+  const next = replayVisitorRefereeStrike(state, transition);
+  if (!transition.killed) return next;
   return applyLifecycleDeath(next, {
-    objectId: target.objectId,
+    objectId: transition.targetId,
     cause: "health",
-    health: target.health,
+    health: 0,
   });
 }
 
@@ -53,6 +79,7 @@ export function decideVisitorReferee(
   pair: { readonly toolId: ObjectId; readonly targetId: ObjectId },
   eventId: EventId,
   proposal: unknown,
+  lifecycle?: LifecyclePolicy,
 ) {
   const unchanged = (reason: string) => ({ changed: false, reason, state: current.state }) as const;
   const destructive =
@@ -79,6 +106,8 @@ export function decideVisitorReferee(
     if (
       !(rule?.irreversible || rule?.irreversibleUses?.includes("strike")) ||
       !target?.needs ||
+      !lifecycle ||
+      !lifecycleForKind(lifecycle, target.archetypeId) ||
       target.lifecycle?.status !== "active" ||
       target.movement?.status === "active" ||
       current.state.surfaces?.carried.some((row) => row.objectId === targetId) ||
@@ -89,8 +118,7 @@ export function decideVisitorReferee(
   }
   if (!destructive && mark <= (previous?.mark ?? 0))
     return unchanged("The existing mark is at least that strong.");
-  if (mark > (limit.transition.condition.mark ?? 0))
-    return unchanged("The tool cannot leave a mark that strong.");
+  if (mark > (limit.grade ?? 0)) return unchanged("The tool cannot leave a mark that strong.");
   if (!destructive && mark === 3 && limit.transition.condition.broken)
     return unchanged("A mark that deep would break the target.");
   const transition: RefereeTransition = {

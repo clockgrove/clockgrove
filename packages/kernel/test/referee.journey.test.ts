@@ -137,7 +137,8 @@ it("rejects gold, teleportation and edits outside the allowed local mark", async
 });
 
 it("replays a lethal ruling only for a marked living strike target", async () => {
-  const { state } = await lifeWorld(FOUNDERS_SPEC);
+  const { state, template } = await lifeWorld(FOUNDERS_SPEC);
+  const lifecycle = template.pack.pack.policy.lifecycle!;
   const target = state.entities.find((e) => e.objectId === "b-resident")!;
   const spaceId = target.spaceId;
   const pair = { toolId: "a-resident" as ObjectId, targetId: target.objectId };
@@ -151,7 +152,7 @@ it("replays a lethal ruling only for a marked living strike target", async () =>
     },
     possessions: [],
   };
-  const decide = (irreversible: boolean) =>
+  const decide = (irreversible: boolean, snapshot: MobilityState = current, policy = lifecycle) =>
     decideVisitorReferee(
       {
         entrySpaceId: spaceId,
@@ -161,17 +162,43 @@ it("replays a lethal ruling only for a marked living strike target", async () =>
           { ...desk, id: pair.targetId, irreversible },
         ],
       },
-      current,
+      snapshot,
       { ...visitor, spaceId },
       pair,
       cause,
       { kind: "kill" },
+      policy,
     );
   expect(decide(false).changed).toBe(false);
+  expect(
+    decide(true, current, {
+      ...lifecycle,
+      kinds: lifecycle.kinds.map((kind) => ({ ...kind, archetypes: ["other"] })),
+    }),
+  ).toMatchObject({ changed: false, reason: "This strike cannot end the target's life." });
+  expect(
+    decide(true, {
+      ...current,
+      state: {
+        ...current.state,
+        entities: current.state.entities.map((e) =>
+          e.objectId === pair.toolId
+            ? { ...e, physics: { ...physics, mass: 100 } }
+            : e.objectId === pair.targetId
+              ? { ...e, useCondition: { mark: 3 } }
+              : e,
+        ),
+      },
+    }),
+  ).toMatchObject({ changed: false, reason: "The tool cannot leave a mark that strong." });
   const ruling = decide(true);
   if (!ruling.changed) throw new Error(ruling.reason);
   expect(ruling.transition.killed).toBe(true);
   const after = replayVisitorReferee(current.state, ruling.transition);
+  expect(after.wellbeing?.entries.find((e) => e.objectId === target.objectId)).toMatchObject({
+    health: 0,
+    healthRemainder: 0n,
+  });
   expect(after.entities.find((e) => e.objectId === target.objectId)?.lifecycle).toEqual({
     status: "dead",
   });
