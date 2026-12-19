@@ -35,6 +35,10 @@ same Wrangler peer as conformance and PostgreSQL 18 with pgvector 0.8.6 or later
 for a named starting state and `--hours` for the lifetime (default four hours).
 Repeat `--client-origin` for browser origins or `--safety-rule` for additional safety rules.
 
+The disposable CLI owner has the full `owner` role in the local world. This lets you set
+the preview budget, moderate conversations and register usage webhooks. Running a local
+world grants no roles in hosted worlds.
+
 Local Talk turns, including scenario turns, record a scripted `wake.triage` shadow decision.
 Owners can [preview the recorded decision](../../../docs/protocols/model-costs.md#preview-a-recorded-model-call)
 using its call ID. Each sample costs 12 synthetic microdollars against the separate preview
