@@ -1,15 +1,18 @@
 // Lets Node run the client's TypeScript sources directly: resolves the repository's `./x.js` imports
-// to `./x.ts` and strips types; the conformance CLI and the plain-text client load it. A copy of
+// to `./x.ts` and compiles them; the conformance CLI and the plain-text client load it. A copy of
 // packages/simulator/cli/typescript-hooks.mjs, which this package does not depend on.
 import { readFileSync } from "node:fs";
-import { registerHooks, stripTypeScriptTypes } from "node:module";
+import { registerHooks } from "node:module";
 import { fileURLToPath } from "node:url";
+import { transformSync } from "esbuild";
 
-// Every adapter process would otherwise print the same experimental-feature warning to stderr.
-const emitWarning = process.emitWarning;
-process.emitWarning = (warning, ...rest) => {
-  if (!String(warning).includes("stripTypeScriptTypes"))
-    emitWarning.call(process, warning, ...rest);
+// Node 26 strips types only; esbuild also compiles the parameter properties the sources use.
+const TRANSFORM = {
+  loader: "ts",
+  format: "esm",
+  target: "esnext", // keeps import attributes (`with { type: "json" }`) as written
+  sourcemap: "inline",
+  tsconfigRaw: { compilerOptions: { useDefineForClassFields: true, verbatimModuleSyntax: true } },
 };
 
 registerHooks({
@@ -29,10 +32,10 @@ registerHooks({
   },
   load(url, context, nextLoad) {
     if (!url.startsWith("file:") || !url.endsWith(".ts")) return nextLoad(url, context);
-    const source = readFileSync(fileURLToPath(url), "utf8");
+    const file = fileURLToPath(url);
     return {
       format: "module",
-      source: stripTypeScriptTypes(source, { mode: "transform" }),
+      source: transformSync(readFileSync(file, "utf8"), { ...TRANSFORM, sourcefile: file }).code,
       shortCircuit: true,
     };
   },

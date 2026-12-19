@@ -125,7 +125,7 @@ jobs:
       - name: Set up repository Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24.21.0
+          node-version: 26.15.0
           package-manager-cache: false
       - name: Start the shared 30-minute long-run clock
         id: plan
@@ -330,7 +330,7 @@ jobs:
       - name: Set up repository Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24.21.0
+          node-version: 26.15.0
           package-manager-cache: false
       - name: Install the locked dependencies
         run: corepack enable && pnpm install --frozen-lockfile --ignore-scripts
@@ -710,7 +710,7 @@ jobs:
       - name: Set up repository Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24.21.0
+          node-version: 26.15.0
           package-manager-cache: false
 
       - name: Install the locked dependencies
@@ -867,7 +867,7 @@ jobs:
       - name: Set up repository Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24.21.0
+          node-version: 26.15.0
           package-manager-cache: false
       - name: Check the hosted command against its pattern and package.json
         env:

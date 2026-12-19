@@ -1,0 +1,71 @@
+import type { RuntimeAuthorizationContext } from "@clockgrove/application";
+import {
+  type ModelAliasDefinition,
+  type ModelGateway,
+  planVisitorRefereeCall,
+  type VisitorRefereeRequest,
+} from "@clockgrove/model-gateway";
+import {
+  type PostgreSqlClient,
+  type RefereeVisitor,
+  reserveRefereeModelCall,
+} from "@clockgrove/persistence";
+import { type ActorModelKeys, actorGateway, actorModelConfiguration } from "./actor-model.js";
+
+interface RefereeModel {
+  readonly gateway: ModelGateway;
+  readonly alias: ModelAliasDefinition;
+}
+
+export function refereeModel(keys: ActorModelKeys): RefereeModel | undefined {
+  const gateway = actorGateway(keys);
+  if (!gateway) return undefined;
+  const configuration = actorModelConfiguration(keys.WORLD_MODEL_CONFIG);
+  const alias = configuration.aliases.find((item) => item.alias === configuration.alias);
+  const primary = alias?.routes[0];
+  if (!alias || !primary) return undefined;
+  // A referee call cannot fall back to another route with a different credential.
+  if (
+    (primary.provider === "vercel-ai-gateway" &&
+      primary.credential === "VERCEL_AI_GATEWAY_API_KEY" &&
+      keys.VERCEL_AI_GATEWAY_API_KEY) ||
+    (primary.provider === "anthropic" &&
+      primary.credential === "ANTHROPIC_API_KEY" &&
+      keys.ANTHROPIC_API_KEY)
+  )
+    return { gateway, alias };
+  return undefined;
+}
+
+/** The command owner supplies the prepared request and a separate reservation client. */
+export async function dispatchVisitorReferee(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  visitor: RefereeVisitor,
+  prepared: {
+    readonly request: VisitorRefereeRequest;
+    readonly timelineId: string;
+    readonly partitionId: string;
+  },
+  model: RefereeModel | undefined,
+  signal?: AbortSignal,
+) {
+  const { request } = prepared;
+  if (
+    authorization.tenantId !== request.tenantId ||
+    authorization.principalId !== request.principalId ||
+    visitor.worldId !== request.worldId ||
+    visitor.timelineId !== prepared.timelineId ||
+    visitor.partitionId !== prepared.partitionId ||
+    visitor.spaceId !== request.spaceId ||
+    visitor.personaId !== request.personaId
+  )
+    return { ok: false, reason: "This action is outside your current visit." } as const;
+  const call = model && planVisitorRefereeCall(model.gateway, model.alias, request);
+  if (!call) return { ok: false, reason: "The referee is unavailable for this action." } as const;
+  // As for actor steps, count even a free route against the owner's limit.
+  const ceiling = Math.max(1, Math.ceil(call.ceilingMicrousd));
+  if (!(await reserveRefereeModelCall(client, authorization, visitor, ceiling)))
+    return { ok: false, reason: "The referee is off or has no budget for this action." } as const;
+  return { ok: true, reply: await call.send(signal) } as const;
+}
