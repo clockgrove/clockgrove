@@ -226,4 +226,13 @@ Keep the action, canonical pair and gateway receipt private, including unknown
 costs as null. The player-facing outcome carries the interpreted AI disclosure,
 a plain explanation and, for a change, the mark grade. Replay takes the recorded
 effect alone, including its revision and simulation time. It never asks a model
-or recalculates force. This application API does not expose a visitor command.
+or recalculates force.
+
+For a free-text action that the client cannot map to a declared use, send
+`visitor.referee` over the authenticated world command route. Include
+`expected.partitionRevision` and a payload with `schemaVersion: 1`, `action`,
+`toolId` and `targetId`. The owner checks the command and local pair under
+lock, releases the locks, reserves world spend and calls the configured model.
+Settlement takes the locks again and writes the decision with private evidence
+in the authority decision's inputs. A disabled, unavailable or exhausted route
+refuses the action without a model decision. An exact retry reads the receipt.

@@ -127,6 +127,7 @@ import {
   RuntimeRouteNotFoundError,
   type RuntimeScope,
 } from "./types.js";
+import { dispatchVisitorReferee, type refereeModel } from "./visitor-referee.js";
 import { installedVisitors, VISITOR_DENIED, visitorPlaces, visitorPolicyOf } from "./visitors.js";
 
 export interface WorldCommandInput {
@@ -382,6 +383,7 @@ export class PostgreSqlCommandOwner {
     private readonly metrics: RuntimeMetrics = NO_METRICS,
     private readonly notifier?: JournalPostCommitNotifier,
     readonly reader = new PostgreSqlWorldOwnerReader(client),
+    private readonly model?: ReturnType<typeof refereeModel>,
   ) {}
   private async visitorRead(scope: RuntimeScope, context: TrustedExecutionContext) {
     assertWorldCommandContext(context, scope);
@@ -1182,6 +1184,29 @@ export class PostgreSqlCommandOwner {
           this.metrics,
         ),
         ...this.behaviorPorts(authorization, input.scope),
+        ...(command.type === "visitor.referee" &&
+        this.model &&
+        context.worldMembershipId &&
+        context.personaId
+          ? {
+              referee: {
+                alias: this.model.alias.alias,
+                dispatch: (prepared) =>
+                  dispatchVisitorReferee(
+                    this.client,
+                    authorization,
+                    {
+                      ...input.scope,
+                      partitionId: canonical.partitionId,
+                      worldMembershipId: context.worldMembershipId!,
+                      personaId: context.personaId!,
+                    },
+                    prepared,
+                    this.model,
+                  ),
+              },
+            }
+          : {}),
         ...(isVisitorCommand(command.type)
           ? {
               visitors: installedVisitors(

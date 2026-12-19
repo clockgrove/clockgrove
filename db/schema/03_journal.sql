@@ -91,7 +91,10 @@ BEGIN
     ) VALUES (
       v_tenant, v_decision_id, v_command_id, CASE WHEN v_denial IS NULL THEN 'allow' ELSE 'deny' END,
       v_world, v_timeline, v_visitor_decision->>'actionId', v_visitor_decision->'attribution',
-      ((v_visitor_decision->'inputs') - 'mobility') || CASE WHEN p_request ? 'mobility'
+      ((v_visitor_decision->'inputs') - 'mobility' - 'referee')
+        || CASE WHEN p_request ? 'referee'
+          THEN jsonb_build_object('referee', p_request->'referee') ELSE '{}'::jsonb END
+        || CASE WHEN p_request ? 'mobility'
         THEN jsonb_build_object('mobility', p_request->'mobility') ELSE '{}'::jsonb END, v_denial
     );
   END IF;

@@ -40,6 +40,7 @@ import {
   cognitionTime,
   createDeterministicIdSource,
   decideVisitorUse,
+  emptyVisitorSenses,
   executeWorldKernel,
   learningOn,
   perceiveVisitorUse,
@@ -70,6 +71,7 @@ import {
   JOURNAL_EVENT_REGISTRY,
   RULE_CONTROL_CHANGED,
   VISITOR_MOBILITY,
+  VISITOR_REFEREE,
   VISITOR_SPEECH,
   VISITOR_TRANSITION,
   VISITOR_USE,
@@ -114,6 +116,11 @@ import {
   witnessedVisit,
 } from "./visitor-command.js";
 import { movePossessions, type VisitorHoldings } from "./visitor-mobility.js";
+import {
+  prepareVisitorReferee,
+  publicVisitorRefereePayload,
+  settleVisitorReferee,
+} from "./visitor-referee.js";
 import type { VisitorUsePayload } from "./visitor-use.js";
 import type { EncodedWorldContinuation, WorldContinuationRecord } from "./world-continuation.js";
 import { continuationCommandId, encodeWorldContinuation } from "./world-continuation.js";
@@ -218,6 +225,7 @@ export interface WorldCommandAppend {
   readonly clockPolicy?: TimelineClockPolicy;
   readonly outcome: "committed" | "rejected";
   readonly visitorDenial?: string;
+  readonly referee?: ReturnType<typeof settleVisitorReferee>["evidence"];
   readonly mobility?: AuthorityDecisionInputs["mobility"];
   readonly events: readonly JournalEventDraft[];
   /** Outbox intent written with the events; absent means none. A rejected outcome carries none. */
@@ -357,7 +365,21 @@ export interface WorldPerceptionSource {
   }): Promise<RelationshipPolicy | undefined>;
 }
 
+type PreparedReferee = Parameters<typeof settleVisitorReferee>[1];
+type RefereeAnswer =
+  | { readonly ok: false; readonly reason: string }
+  | { readonly ok: true; readonly reply: Parameters<typeof settleVisitorReferee>[2] };
+class RefereePrepared extends Error {
+  constructor(readonly prepared: PreparedReferee) {
+    super("Referee prepared");
+  }
+}
+
 export interface WorldCommandPorts {
+  readonly referee?: {
+    readonly alias: string;
+    dispatch(prepared: PreparedReferee): Promise<RefereeAnswer>;
+  };
   readonly visitors?: InstalledVisitorPolicy;
   readonly branchAuthoringDefinitions?: WorldKernelInput["branchAuthoringDefinitions"];
   readonly journal: WorldCommandJournal;
@@ -648,7 +670,7 @@ async function runWorldCommand(
       ? (ports.visitors?.policy ?? (await ports.behavior.visitorPolicyFor?.()))
       : undefined;
   const perception =
-    (visit === undefined || command.type === VISITOR_USE) &&
+    (visit === undefined || command.type === VISITOR_USE || command.type === VISITOR_REFEREE) &&
     behavior !== undefined &&
     ports.perception !== undefined
       ? await ports.perception.policyFor(worldScope)
@@ -701,89 +723,125 @@ async function runWorldCommand(
     request.clockCommand === undefined && (learners.length > 0 || lead)
       ? { actorIds: learners, ...(lead ? { lead } : {}) }
       : undefined;
-  const result = await ports.journal.executeWorldCommand(
-    journalRequest,
-    (locked) => {
-      if (
-        changesetId !== undefined &&
-        (!locked.physicalBranch || !locked.branchAuthoringAuthorized)
-      )
-        throw new TrustedCommandIdRefusedError(command.commandId);
-      if (request.previewStep && (!locked.physicalBranch || locked.clockPolicy?.running !== false))
-        throw new BranchRefusedError("branch_clock_running");
-      const anchor = locked.visitorAnchor;
-      if (visit) {
-        if (anchor === undefined || !ports.visitors)
-          throw new TypeError("visitor action requires an authorized anchor");
-        if (locked.packContentHash !== ports.visitors.contentHash)
-          throw new WorldBehaviorMismatchError(locked.packContentHash, ports.visitors.contentHash);
-      }
-      if (request.clockCommand !== undefined) {
-        if (request.trustedWallTime === undefined)
-          throw new TypeError("trusted clock wall time required");
-        return runClock(journalRequest, request.clockCommand, request.trustedWallTime(), locked);
-      }
-      if (ruleControl !== undefined) {
-        return appendControl(journalRequest, locked, RULE_CONTROL_CHANGED, ruleControl);
-      }
-      if (behavior === undefined) throw new TypeError("a denied command never runs the kernel");
-      const folded: FoldedLearned =
-        learning === undefined || beliefs === undefined || locked.learned === undefined
-          ? {}
-          : foldLearned(learning.actorIds, locked.learned, beliefs);
-      const append = runKernel(
-        journalRequest,
-        behavior,
-        kernel,
-        locked,
-        request.runAt,
-        perception === undefined
-          ? undefined
-          : {
-              policy: perception,
-              ...(beliefs === undefined ? {} : { beliefs }),
-              ...(relationships === undefined ? {} : { relationships }),
+  // The preflight runs the same authorization, deduplication and revision checks as settlement.
+  // Roll it back before contacting the model so no partition lock spans a network call.
+  const execute = (decision?: { prepared: PreparedReferee; answer: RefereeAnswer }) =>
+    ports.journal.executeWorldCommand(
+      decision?.answer.ok
+        ? {
+            ...journalRequest,
+            command: { ...command, expected: withoutPartitionRevision(command.expected) },
+          }
+        : journalRequest,
+      (locked) => {
+        if (
+          changesetId !== undefined &&
+          (!locked.physicalBranch || !locked.branchAuthoringAuthorized)
+        )
+          throw new TrustedCommandIdRefusedError(command.commandId);
+        if (
+          request.previewStep &&
+          (!locked.physicalBranch || locked.clockPolicy?.running !== false)
+        )
+          throw new BranchRefusedError("branch_clock_running");
+        const anchor = locked.visitorAnchor;
+        if (visit) {
+          if (anchor === undefined || !ports.visitors)
+            throw new TypeError("visitor action requires an authorized anchor");
+          if (locked.packContentHash !== ports.visitors.contentHash)
+            throw new WorldBehaviorMismatchError(
+              locked.packContentHash,
+              ports.visitors.contentHash,
+            );
+        }
+        if (request.clockCommand !== undefined) {
+          if (request.trustedWallTime === undefined)
+            throw new TypeError("trusted clock wall time required");
+          return runClock(journalRequest, request.clockCommand, request.trustedWallTime(), locked);
+        }
+        if (ruleControl !== undefined) {
+          return appendControl(journalRequest, locked, RULE_CONTROL_CHANGED, ruleControl);
+        }
+        if (behavior === undefined) throw new TypeError("a denied command never runs the kernel");
+        const folded: FoldedLearned =
+          learning === undefined || beliefs === undefined || locked.learned === undefined
+            ? {}
+            : foldLearned(learning.actorIds, locked.learned, beliefs);
+        const append = runKernel(
+          journalRequest,
+          behavior,
+          kernel,
+          locked,
+          request.runAt,
+          perception === undefined
+            ? undefined
+            : {
+                policy: perception,
+                ...(beliefs === undefined ? {} : { beliefs }),
+                ...(relationships === undefined ? {} : { relationships }),
+              },
+          folded.cognition,
+          request.ruleFiringId,
+          ports.branchAuthoringDefinitions,
+          request.previewStep !== undefined || request.previewAccounting === true,
+          request.previewPrefix,
+          request.previewStartRevision,
+          request.previewRoots,
+          visit && anchor !== undefined && ports.visitors
+            ? {
+                run: () => visit(anchor),
+                installed: ports.visitors,
+                speechPolicy,
+                referee: ports.referee,
+                decision,
+              }
+            : undefined,
+          placementPolicy,
+        );
+        if (request.previewStep && append.continuation) {
+          return {
+            outcome: "rejected",
+            events: [],
+            stableResult: {
+              status: "refused",
+              refusal: {
+                code: "preview_step_budget",
+                path: "payload",
+              },
             },
-        folded.cognition,
-        request.ruleFiringId,
-        ports.branchAuthoringDefinitions,
-        request.previewStep !== undefined || request.previewAccounting === true,
-        request.previewPrefix,
-        request.previewStartRevision,
-        request.previewRoots,
-        visit && anchor !== undefined && ports.visitors
-          ? { run: () => visit(anchor), installed: ports.visitors, speechPolicy }
-          : undefined,
-        placementPolicy,
-      );
-      if (request.previewStep && append.continuation) {
-        return {
-          outcome: "rejected",
-          events: [],
-          stableResult: {
-            status: "refused",
-            refusal: {
-              code: "preview_step_budget",
-              path: "payload",
-            },
-          },
-          projectionDelta: null,
-        };
-      }
-      return folded.failure === undefined
-        ? append
-        : { ...append, learnedReadFailure: folded.failure };
-    },
-    learning,
-    changesetId,
-    request.previewStep,
-  );
+            projectionDelta: null,
+          };
+        }
+        return folded.failure === undefined
+          ? append
+          : { ...append, learnedReadFailure: folded.failure };
+      },
+      learning,
+      changesetId,
+      request.previewStep,
+    );
+  const result = await execute().catch(async (error: unknown) => {
+    if (!(error instanceof RefereePrepared) || !ports.referee) throw error;
+    return execute({
+      prepared: error.prepared,
+      answer: await ports.referee.dispatch(error.prepared),
+    });
+  });
   return {
     commandId: command.commandId,
     outcome: result.outcome === "rejected" ? "rejected" : "committed",
     value: restoreWorldCommandValue(result.value),
     events: result.events,
   };
+}
+
+// A revision change after inference must journal the paid no-op. Settlement compares
+// the prepared revision under lock before allowing any physical effect.
+function withoutPartitionRevision({
+  partitionRevision: _revision,
+  ...rest
+}: WorldCommandRequest["command"]["expected"]) {
+  return rest;
 }
 
 type FoldedLearned = Readonly<{ cognition?: LearnedCognition; failure?: LearnedReadFailure }>;
@@ -862,6 +920,7 @@ function appendControl(
     | typeof CLOCK_POLICY_CHANGED
     | typeof RULE_CONTROL_CHANGED
     | typeof VISITOR_TRANSITION
+    | typeof VISITOR_REFEREE
     | typeof VISITOR_USE
     | typeof VISITOR_SPEECH,
   payload: object | null,
@@ -946,7 +1005,9 @@ function appendControl(
     },
     ...(movement ? { mobility: movement.evidence } : {}),
     projectionDelta:
-      movement || type === VISITOR_USE
+      movement ||
+      type === VISITOR_USE ||
+      (type === VISITOR_REFEREE && locked.revision.toString() !== state.revision.toString())
         ? { fromRevision: locked.revision.toString(), toRevision: state.revision.toString() }
         : null,
   };
@@ -1051,6 +1112,8 @@ function runKernel(
   previewStartRevision?: string,
   previewRoots?: readonly CommandId[],
   visit?: {
+    referee: WorldCommandPorts["referee"];
+    decision: { prepared: PreparedReferee; answer: RefereeAnswer } | undefined;
     run: () => ReturnType<ReturnType<typeof visitorAction>>;
     installed: InstalledVisitorPolicy;
     speechPolicy: WorldPerceptionPolicy | undefined;
@@ -1169,7 +1232,8 @@ function runKernel(
         outcome: "rejected",
         ...(result.code === "entry-denied" ||
         command.type === VISITOR_MOBILITY ||
-        command.type === VISITOR_USE
+        command.type === VISITOR_USE ||
+        command.type === VISITOR_REFEREE
           ? { visitorDenial: result.code }
           : {}),
         events: [],
@@ -1225,9 +1289,12 @@ function runKernel(
       holdings &&
       visitorInventory(holdings.possessions, authorityDecision.inputs.personaId!).length > 0;
     const action = result.action ?? (carry ? result.spaceId : undefined);
-    if ((action || result.objectUse) && (!holdings || !locked.visitorAnchor))
+    if ((action || result.objectUse || result.referee) && (!holdings || !locked.visitorAnchor))
       throw new TypeError("visitor inventory unavailable");
-    if ((action || result.objectUse) && command.expected.partitionRevision === undefined)
+    if (
+      (action || result.objectUse || result.referee) &&
+      command.expected.partitionRevision === undefined
+    )
       return {
         outcome: "rejected",
         visitorDenial: "invalid-input",
@@ -1238,41 +1305,81 @@ function runKernel(
           refusal: { code: "invalid-input", path: "command.expected.partitionRevision" },
         },
       };
-    if (result.objectUse) {
-      const settled = decideVisitorUse(
-        visit.installed.policy,
-        { state, possessions: holdings!.possessions },
-        { spaceId: result.spaceId, personaId: authorityDecision.inputs.personaId! },
-        result.objectUse,
-        controlEventId(request),
-      );
-      if (!settled.ok)
-        return {
-          outcome: "rejected",
-          visitorDenial: settled.code,
-          events: [],
-          projectionDelta: null,
-          stableResult: {
-            status: "refused",
-            refusal: { code: settled.code, path: "payload", reason: settled.reason },
-          },
-        };
-      const next = createWorldState({ ...settled.state, revision: state.revision + 1n });
-      // The journal envelope already attributes this action to the authenticated persona.
-      const { personaId: _persona, ...facts } = settled.transition;
-      const payload: VisitorUsePayload = {
-        ...facts,
-        revision: next.revision.toString(),
-        simulationTime: next.simulationTime.toString(),
+    if (result.referee || result.objectUse) {
+      const context = {
+        policy: visit.installed.policy,
+        current: { state, possessions: holdings!.possessions },
+        visitor: {
+          senses: emptyVisitorSenses,
+          spaceId: result.spaceId,
+          personaId: authorityDecision.inputs.personaId!,
+          principalId: request.authorization.principalId,
+        },
       };
-      const append = appendControl(
-        request,
-        { ...locked, document: { ...locked.document, state: next } },
-        VISITOR_USE,
-        payload,
-        undefined,
-        result.spaceId,
-      );
+      const refuse = (code: string, reason: string): WorldCommandAppend => ({
+        outcome: "rejected",
+        visitorDenial: code,
+        events: [],
+        projectionDelta: null,
+        stableResult: { status: "refused", refusal: { code, path: "payload", reason } },
+      });
+      let next: WorldState;
+      let append: WorldCommandAppend;
+      const eventId = controlEventId(request);
+      if (result.referee) {
+        if (!visit.referee)
+          return refuse("unavailable", "The referee is unavailable for this action.");
+        if (!visit.decision) {
+          const prepared = prepareVisitorReferee(
+            context,
+            { alias: visit.referee.alias, action: result.referee.action, callId: eventId },
+            result.referee,
+          );
+          if (!prepared.ok)
+            return refuse("code" in prepared ? prepared.code : "invalid-input", prepared.reason);
+          throw new RefereePrepared(prepared);
+        }
+        const { prepared, answer } = visit.decision;
+        if (!answer.ok) return refuse("unavailable", answer.reason);
+        const settled = settleVisitorReferee(context, prepared, answer.reply, eventId);
+        next = settled.state;
+        append = {
+          ...appendControl(
+            request,
+            { ...locked, document: { ...locked.document, state: next } },
+            VISITOR_REFEREE,
+            publicVisitorRefereePayload(settled),
+            undefined,
+            result.spaceId,
+          ),
+          referee: settled.evidence,
+        };
+        if (!settled.outcome.changed) return append;
+      } else {
+        const settled = decideVisitorUse(
+          context.policy,
+          context.current,
+          context.visitor,
+          result.objectUse!,
+          eventId,
+        );
+        if (!settled.ok) return refuse(settled.code, settled.reason);
+        next = createWorldState({ ...settled.state, revision: state.revision + 1n });
+        const { personaId: _persona, ...facts } = settled.transition;
+        const payload: VisitorUsePayload = {
+          ...facts,
+          revision: next.revision.toString(),
+          simulationTime: next.simulationTime.toString(),
+        };
+        append = appendControl(
+          request,
+          { ...locked, document: { ...locked.document, state: next } },
+          VISITOR_USE,
+          payload,
+          undefined,
+          result.spaceId,
+        );
+      }
       if (!perception) return append;
       try {
         return {
@@ -1284,8 +1391,8 @@ function runKernel(
               {
                 eventId: append.events[0]!.eventId,
                 commandId: command.commandId,
-                targetId: payload.targetId,
-                spaceId: payload.spaceId,
+                targetId: (result.referee ?? result.objectUse!).targetId,
+                spaceId: result.spaceId,
               },
               perception.policy,
               { seekingFood: perception.relationships?.relationships === true },

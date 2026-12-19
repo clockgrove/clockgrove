@@ -1,4 +1,5 @@
 /// <reference path="./cloudflare-adapter-types.d.ts" />
+
 import { DurableObject, WorkflowEntrypoint } from "cloudflare:workers";
 import { NonRetryableError } from "cloudflare:workflows";
 import {
@@ -286,6 +287,7 @@ import type {
 } from "./types.js";
 import { RuntimeRouteKeyMismatchError } from "./types.js";
 import { type AdmissionAnswer, admitSpend, admittedShadowDecider } from "./usage-admission.js";
+import { refereeModel } from "./visitor-referee.js";
 import { shadowActorWake, wakeTriageDecider, wakeTriagePolicy } from "./wake-triage.js";
 import { qualifyAttachment } from "./wave5-attachment.js";
 import * as workflows from "./workflows.js";
@@ -1557,6 +1559,9 @@ export class SpaceDO extends OwnerAdapter {
       journal ? (this.activation ?? this.metrics) : undefined,
       journal ? this.committed(typeof journal === "boolean" ? undefined : journal) : undefined,
       this.activation,
+      typeof journal === "object" && journal.command.type === "visitor.referee"
+        ? refereeModel(this.environment)
+        : undefined,
     );
   }
   /** Each hint only schedules its work; one failing never skips the other. */

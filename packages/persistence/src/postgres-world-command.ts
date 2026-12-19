@@ -216,6 +216,7 @@ function encodeAppend(request: JournalExecuteRequest, append: WorldCommandAppend
     outcome: append.outcome,
     visitorDenial: append.visitorDenial,
     mobility: append.mobility,
+    referee: append.referee,
     events: append.events,
     dispatches: append.dispatches ?? [],
     stableResult: append.stableResult,

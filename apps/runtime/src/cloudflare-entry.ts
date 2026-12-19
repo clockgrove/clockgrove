@@ -263,6 +263,7 @@ import type { RuntimeScope } from "./types.js";
 import { PostgreSqlUsageInspector } from "./usage.js";
 import { sweepUsageWebhooks } from "./usage-webhooks.js";
 import { PostgreSqlClientViewInspector } from "./view-trace.js";
+import type { refereeModel } from "./visitor-referee.js";
 import { type RuntimeOwnerBindings, RuntimeWorker } from "./worker.js";
 import type { WorkflowShellInput } from "./workflows.js";
 import {
@@ -287,9 +288,18 @@ export function withCommandOwner<T>(
   metrics: RuntimeMetrics = NO_METRICS,
   notifier?: JournalPostCommitNotifier,
   activation?: OwnerActivation,
+  model?: ReturnType<typeof refereeModel>,
 ): Promise<T> {
   return withHyperdrivePostgreSqlClient(connectionString, (client) =>
-    operation(new PostgreSqlCommandOwner(activation?.counted(client) ?? client, metrics, notifier)),
+    operation(
+      new PostgreSqlCommandOwner(
+        activation?.counted(client) ?? client,
+        metrics,
+        notifier,
+        undefined,
+        model,
+      ),
+    ),
   );
 }
 
