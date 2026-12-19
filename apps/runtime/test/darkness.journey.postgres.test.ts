@@ -58,7 +58,9 @@ it("replays personal discoveries and hearing evidence after shared light changes
       expect(result.status, JSON.stringify(result.body)).toBe(200);
       return result.body;
     };
-    const describe = async (credential?: string) => {
+    const connect = async (credential?: string) => {
+      const projections: string[] = [];
+      const hearings: string[] = [];
       const exchanged = await owner.request(CONNECTION_TICKET_ROUTE, owner.scope, credential);
       const { ticket } = decodeConnectionTicket(exchanged.body);
       const url = new URL("/v1/projection", (await owner.origin()).replace(/^http/u, "ws"));
@@ -75,24 +77,35 @@ it("replays personal discoveries and hearing evidence after shared light changes
           const wire = JSON.parse(String(data));
           if (wire.lane) {
             const frame = decodeObserverSceneMessage(wire);
-            if (frame.type !== "snapshot" || frame.projectionRevision === undefined) return;
+            if (frame.type === "cue" || frame.projectionRevision === undefined) return;
+            projections.push(String(data));
             send({
               protocolVersion: 1,
               type: "ack",
               revision: frame.projectionRevision,
               connectionVersion: 1,
             });
-            send({ protocolVersion: 1, type: "describe_space" });
+            if (frame.type === "snapshot") send({ protocolVersion: 1, type: "describe_space" });
             return;
           }
           const control = decodeSceneServerControl(wire);
           if (control.type === "space_description") room = control;
+          if (control.type === "perception") {
+            if (control.resolverVersion === "visitor-hearing@1") hearings.push(control.description);
+            send({ protocolVersion: 1, type: "perception_ack", cursor: control.cursor });
+          }
         });
         await expect.poll(() => room).toBeDefined();
-        return room;
-      } finally {
+        return { socket, room, projections, hearings };
+      } catch (error) {
         socket.close();
+        throw error;
       }
+    };
+    const describe = async (credential?: string) => {
+      const scene = await connect(credential);
+      scene.socket.close();
+      return scene.room;
     };
     const submit = async (
       key: string,
@@ -124,9 +137,14 @@ it("replays personal discoveries and hearing evidence after shared light changes
       exits: [],
       entities: [],
       inventory: [],
+      sounds: ["A low hum."],
       soundChanges: [],
     };
     expect(await look()).toEqual(dark);
+    const map = await owner.request("/v1/runtime/visitors/map", { version: 1, ...owner.scope });
+    expect(map.body).toHaveProperty("places", [
+      { spaceId: "beacon.hall", name: "Darkness", exits: [] },
+    ]);
     expect(await submit("lost", "move", { exit: "north" }, 409)).toHaveProperty("value.refusal", {
       code: "too-dark",
       path: "payload",
@@ -142,10 +160,9 @@ it("replays personal discoveries and hearing evidence after shared light changes
       },
     );
     const axe = { id: "visitor-object-9", name: "Axe" };
-    expect(await submit("hear", "sense", { action: { kind: "listen" } })).toHaveProperty(
-      "value.found",
-      [axe],
-    );
+    const heard = await submit("hear", "sense", { action: { kind: "listen" } });
+    expect(heard).toHaveProperty("value.found", [axe]);
+    expect(heard).toHaveProperty("value.sounds", ["A low hum."]);
     expect(await describe()).toMatchObject({
       name: "Darkness",
       description: "It is too dark to see.",
@@ -154,68 +171,81 @@ it("replays personal discoveries and hearing evidence after shared light changes
     });
     const target = "beacon.hammer";
     const ignite = () => submit("ignite", "sense", { action: { kind: "light", target } });
-    const lit = await ignite();
-    const stop = {
-      kind: "sound-stopped",
-      text: "The hum stops.",
-      cause: "ignite",
-      act: "light",
-      eventId: "ignite:event:2",
-    };
-    expect(lit).toMatchObject({ events: [], value: { soundChanges: [stop] } });
-    const view = await look();
-    expect(view).toMatchObject({ name: "Lighthouse hall", soundChanges: [stop] });
-    expect(view).toHaveProperty(
-      "entities",
-      expect.arrayContaining([
-        { ...axe, description: "A sharp axe with a red head." },
+    const listener = await connect(guest);
+    try {
+      const hidden = /Axe|visitor-object-9|beacon\.axe/iu;
+      expect(listener.projections[0]).not.toMatch(hidden);
+      const lit = await ignite();
+      const silence = "The hum stops. Why? light (ignite).";
+      await expect.poll(() => listener.hearings).toEqual([silence]);
+      const stop = {
+        kind: "sound-stopped",
+        text: "The hum stops.",
+        cause: "ignite",
+        act: "light",
+        eventId: "ignite:event:2",
+      };
+      expect(lit).toMatchObject({ events: [], value: { soundChanges: [stop] } });
+      const view = await look();
+      expect(view).toMatchObject({ name: "Lighthouse hall", sounds: [], soundChanges: [stop] });
+      expect(view).toHaveProperty(
+        "entities",
+        expect.arrayContaining([
+          { ...axe, description: "A sharp axe with a red head." },
+          {
+            id: "visitor-group-7",
+            name: "glasses",
+            description: "You cannot tell the glasses apart in the light.",
+          },
+        ]),
+      );
+      expect(await describe()).toMatchObject({
+        name: "Lighthouse hall",
+        entities: expect.arrayContaining([expect.objectContaining(axe)]),
+      });
+      const guestRoom = await describe(guest);
+      expect(guestRoom).toMatchObject({ name: "Lighthouse hall" });
+      expect(JSON.stringify(guestRoom)).not.toMatch(/Axe|visitor-object-9|beacon\.axe/);
+      const guestStop = { ...stop, eventId: "ignite:event:1" };
+      const guestView = await look(guest);
+      expect(guestView).toMatchObject({ name: "Lighthouse hall", soundChanges: [guestStop] });
+      expect(JSON.stringify(guestView)).not.toMatch(
+        /Axe|visitor-object-9|beacon\.axe|persona-runtime/,
+      );
+      expect(await submit("group", "mobility", pickup("Chair"), 409, 0n)).toHaveProperty(
+        "value.refusal",
         {
-          id: "visitor-group-7",
-          name: "glasses",
-          description: "You cannot tell the glasses apart in the light.",
+          code: "group",
+          path: "payload",
+          reason: "You cannot tell the glasses apart in the light.",
         },
-      ]),
-    );
-    expect(await describe()).toMatchObject({
-      name: "Lighthouse hall",
-      entities: expect.arrayContaining([expect.objectContaining(axe)]),
-    });
-    const guestRoom = await describe(guest);
-    expect(guestRoom).toMatchObject({ name: "Lighthouse hall" });
-    expect(JSON.stringify(guestRoom)).not.toMatch(/Axe|visitor-object-9|beacon\.axe/);
-    const guestStop = { ...stop, eventId: "ignite:event:1" };
-    const guestView = await look(guest);
-    expect(guestView).toMatchObject({ name: "Lighthouse hall", soundChanges: [guestStop] });
-    expect(JSON.stringify(guestView)).not.toMatch(
-      /Axe|visitor-object-9|beacon\.axe|persona-runtime/,
-    );
-    expect(await submit("group", "mobility", pickup("Chair"), 409, 0n)).toHaveProperty(
-      "value.refusal",
-      {
-        code: "group",
-        path: "payload",
-        reason: "You cannot tell the glasses apart in the light.",
-      },
-    );
-    expect(await submit("take", "mobility", pickup(axe.id), 200, 0n)).toHaveProperty(
-      "value.inventory",
-      [axe.id],
-    );
-    const resume = {
-      kind: "sound-returned",
-      text: "The hum returns.",
-      cause: "snuff",
-      act: "extinguish",
-      eventId: "snuff:event:2",
-    };
-    expect(
-      await submit("snuff", "sense", { action: { kind: "extinguish", target } }),
-    ).toMatchObject({ events: [], value: { soundChanges: [resume] } });
-    expect(await ignite()).toEqual(lit);
-    expect(await look()).toEqual({ ...dark, inventory: [axe.id], soundChanges: [stop, resume] });
-    expect(await look(guest)).toEqual({
-      ...dark,
-      soundChanges: [guestStop, { ...resume, eventId: "snuff:event:1" }],
-    });
+      );
+      expect(await submit("take", "mobility", pickup(axe.id), 200, 0n)).toHaveProperty(
+        "value.inventory",
+        [axe.id],
+      );
+      const resume = {
+        kind: "sound-returned",
+        text: "The hum returns.",
+        cause: "snuff",
+        act: "extinguish",
+        eventId: "snuff:event:2",
+      };
+      expect(
+        await submit("snuff", "sense", { action: { kind: "extinguish", target } }),
+      ).toMatchObject({ events: [], value: { soundChanges: [resume] } });
+      await expect
+        .poll(() => listener.hearings)
+        .toEqual([silence, "The hum returns. Why? extinguish (snuff)."]);
+      expect(listener.projections.join("")).not.toMatch(hidden);
+      expect(await ignite()).toEqual(lit);
+      expect(await look()).toEqual({ ...dark, inventory: [axe.id], soundChanges: [stop, resume] });
+      expect(await look(guest)).toEqual({
+        ...dark,
+        soundChanges: [guestStop, { ...resume, eventId: "snuff:event:1" }],
+      });
+    } finally {
+      listener.socket.close();
+    }
   });
 });

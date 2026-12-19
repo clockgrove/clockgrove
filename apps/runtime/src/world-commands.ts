@@ -84,10 +84,13 @@ import {
   WORLD_COMMAND_DEFINITIONS,
 } from "@clockgrove/domain";
 import {
+  audibleStandingSounds,
+  burningSpaces,
   emptyVisitorSenses,
   executeWorldKernel,
   lookAsVisitor,
   sha256Hex,
+  visitorDark,
   worldContinuousAt,
 } from "@clockgrove/kernel";
 import {
@@ -303,7 +306,8 @@ const privateRecipients = new WeakMap<
 export function privateVisitorReceipt(result: WorldCommandResult): boolean {
   const { value } = result;
   return (
-    value.status === "committed" && (value.found !== undefined || value.soundChanges !== undefined)
+    value.status === "committed" &&
+    (value.found !== undefined || value.soundChanges !== undefined || value.sounds !== undefined)
   );
 }
 
@@ -478,7 +482,14 @@ export class PostgreSqlCommandOwner {
       visitor,
       state.coveredHeadSequence,
     );
-    return { version: 1, ...scope, places: visitorPlaces(installed.policy, route) };
+    const { policy } = installed;
+    const history = policy.spaces.some((room) => room.dark && route.has(room.id))
+      ? await currentVisitorSenses(this.client, authorization, visitor, state.coveredHeadSequence)
+      : undefined;
+    const places = visitorPlaces(policy, route, (spaceId) =>
+      visitorDark(policy, spaceId, state.document.state, history?.senses),
+    );
+    return { version: 1, ...scope, places };
   }
 
   async look(
@@ -487,6 +498,7 @@ export class PostgreSqlCommandOwner {
   ): Promise<
     ReturnType<typeof lookAsVisitor> & {
       readonly inventory?: readonly string[];
+      readonly sounds?: readonly string[];
       readonly soundChanges?: Awaited<ReturnType<typeof currentVisitorSenses>>["soundChanges"];
     }
   > {
@@ -516,7 +528,14 @@ export class PostgreSqlCommandOwner {
           observer,
         ),
       }),
-      ...(history && { soundChanges: history.soundChanges }),
+      ...(history && {
+        sounds: audibleStandingSounds(
+          policy,
+          view.spaceId,
+          new Set(burningSpaces(state.document.state, history.senses)),
+        ),
+        soundChanges: history.soundChanges,
+      }),
     };
   }
 

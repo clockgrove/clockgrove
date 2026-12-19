@@ -58,6 +58,7 @@ export interface SceneSocket {
   close(code: number, reason: string): void;
 }
 export interface SceneReadResult {
+  readonly sensory?: true;
   /** Public cut only. A persona read uses its own authorization against the shared cut. */
   readonly stored?: HydratedWorldOwner;
   readonly projection: SceneProjection;
@@ -375,6 +376,9 @@ export class SceneDelivery<A extends SceneAuthority = SceneAuthority> {
     if (read === undefined) {
       read = this.read(attachment, authority, from);
       turn.reads.set(key, read);
+    } else if ((await read).sensory) {
+      // Matching grants do not imply matching discoveries.
+      read = this.read(attachment, authority, from);
     }
     return { authority, result: await read };
   }
