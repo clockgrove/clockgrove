@@ -1,86 +1,70 @@
+<img src="https://raw.githubusercontent.com/clockgrove/clockgrove/main/assets/brand/clockgrove/web/icon-192.png" width="80" height="80" alt="Clockgrove">
+
 # @clockgrove/client
 
-The dependency-free [Clockgrove](https://github.com/clockgrove/clockgrove) SDK handles committed scenes, reconnection, commands, Talk, owner APIs and protocol decoding. Requires browser or Node 22+ `WebSocket` and `fetch`.
+Connect apps and games to a running Clockgrove world.
 
-## Install
+## Quick start
+
+Watch a local world's scene change in real time. In a new directory, run:
 
 ```sh
 npm install @clockgrove/client
 ```
 
-ESM with TypeScript declarations. Include `DOM` or `@types/node`.
-
-## Example
+Save this as `watch.mts`:
 
 ```ts
-import {
-  decodeBrowserScope,
-  decodeLivingScene,
-  decodeOpaqueId,
-  SceneProjectionClient,
-  sceneSocket,
-  WorldClient,
-} from "@clockgrove/client";
+import { decodeBrowserScope, SceneProjectionClient, sceneSocket } from "@clockgrove/client";
 
-const origin = "https://world.example";
-declare const game: { token(): Promise<string> }; // your sign-in
-// Return fresh tokens for connections, reconnects, requests and ticket renewals (within 5 s of expiry). The SDK handles exchange and retries.
-const credential = () => game.token();
-const scope = decodeBrowserScope({
-  tenantId: "t1",
-  worldId: "w1",
-  timelineId: "main",
-  spaceId: "yard",
-});
-
-const scene = new SceneProjectionClient(
-  scope,
-  () => sceneSocket(scope, credential, origin),
-  (status, living) => console.log(status, living?.revision, living?.entities.length),
-);
-await scene.connect();
-
-const world = new WorldClient(origin);
-const receipt = await world.say({ credential, scope }, decodeOpaqueId("beacon.master", "ObjectId"), "Good morning");
-if ("refused" in receipt) console.log("refused:", receipt.refused);
-
-// Submit after local settlement.
-const answer = await world.interact({ credential, scope }, "/v1/runtime/scene", {});
-if (answer.status !== 200) throw new Error(answer.refused);
-const observed = decodeLivingScene(answer.body);
-const settlement = {
-  expectedRevision: BigInt(observed.revision),
-  commandId: decodeOpaqueId(crypto.randomUUID(), "CommandId"),
-  issuedAt: new Date().toISOString(),
-  routingEpoch: "1",
-  authorityEpoch: "1",
-  objectId: decodeOpaqueId("crate", "ObjectId"),
-  pose: {
-    frameId: decodeOpaqueId("yard-frame", "SpatialFrameId"),
-    frameVersion: 1,
-    coordinates: ["200", "0", "0"],
-  },
-};
-const move = await world.moveObjectWithinSpace({ credential, scope }, settlement);
-if (move.status === "committed") console.log(move.revision);
-else if (move.status === "denied") console.warn(move.reasonCode);
-else if (move.status === "refused") console.warn(move.refusal);
-else console.warn(move.refused, move.reason);
-
-scene.disconnect();
+export async function watch(ready: {
+  origin: string;
+  scope: unknown;
+  player: { credential: string };
+}) {
+  const scope = decodeBrowserScope(ready.scope);
+  const scene = new SceneProjectionClient(
+    scope,
+    () => sceneSocket(scope, async () => ready.player.credential, ready.origin),
+    (status, view) => console.log(status, view?.revision, view?.entities.length),
+  );
+  await scene.connect();
+  return scene;
+}
 ```
 
-Settlement requires `runtime:world-move-object`. Use current partition epochs (decimal strings)
-and frame. Coordinates are signed decimal integer strings (`"200"` means 0.2 m at three
-fractional digits in meters). Retry uncertain settlements unchanged.
-Scene poses remain authoritative.
+Start [a local world](https://github.com/clockgrove/clockgrove/blob/main/packages/world-toolchain/docs/distribution.md#local-play).
+Run this command, paste its `clockgrove.world.ready` JSON line and press Enter:
 
-[Scene protocol, HTTP API and conformance suite](https://github.com/clockgrove/clockgrove/tree/main/packages/client#readme)
+```sh
+node --input-type=module -e '
+import { createInterface } from "node:readline";
+import { watch } from "./watch.mts";
+const input = createInterface({ input: process.stdin });
+input.once("line", async line => {
+  input.close();
+  await watch(JSON.parse(line));
+});'
+```
 
-## Trace a request
+Look for `ready`, a revision and an entity count. Press Ctrl-C to stop.
+Keep the ready line private. In a deployed app, supply a fresh player token on each connection.
 
-HTTP calls forward W3C `{ traceparent }` in final options or generate one. Read `receipt.traceId` or await `call.withTrace()` for `{ value, traceId }`. Missing, inaccessible or invalid `traceresponse` yields `undefined` for the ID.
+## What's in the box
 
-## Licence
+- Scene snapshots, patches and automatic reconnection.
+- HTTP commands, conversations, private games and owner APIs.
+- Dependency-free ES modules with TypeScript declarations and protocol decoders.
 
-MIT
+## Requirements
+
+Node.js 24.21.0 or newer for this example. Browser apps need WebSocket and fetch.
+No Git, Git LFS or Chromium installation is required for the SDK.
+
+## Stability
+
+Before 1.0, APIs can change between minor releases.
+
+[SDK documentation](https://github.com/clockgrove/clockgrove/tree/main/packages/client#readme) ·
+[clockgrove](https://www.npmjs.com/package/clockgrove) ·
+[create-clockgrove](https://www.npmjs.com/package/create-clockgrove)

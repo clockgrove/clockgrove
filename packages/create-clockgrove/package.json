@@ -2,17 +2,30 @@
   "name": "create-clockgrove",
   "version": "0.5.1",
   "private": true,
+  "description": "Start a new Clockgrove world from a brief and play it in your browser.",
+  "keywords": [
+    "clockgrove",
+    "scaffolding",
+    "starter",
+    "world-building",
+    "game-development",
+    "simulation"
+  ],
+  "author": "Clockgrove",
+  "license": "MIT",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/clockgrove/clockgrove.git",
     "directory": "packages/create-clockgrove"
   },
-  "license": "MIT",
-  "type": "module",
-  "description": "Create a verified Clockgrove world repository from a brief.",
+  "homepage": "https://github.com/clockgrove/clockgrove/tree/main/packages/create-clockgrove#readme",
+  "bugs": {
+    "url": "https://github.com/clockgrove/clockgrove/issues"
+  },
   "engines": {
     "node": ">=24.21.0"
   },
+  "type": "module",
   "scripts": {
     "check": "tsc --noEmit --project tsconfig.json && node plugin/skills/make-a-world/scripts/capabilities.mjs check",
     "test": "node test/run.mjs",
