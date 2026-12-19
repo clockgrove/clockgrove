@@ -73,7 +73,8 @@ async function pack(work) {
         declaration: true,
         declarationMap: false,
         sourceMap: false,
-        // The SDK uses the platform WebSocket, fetch and AbortSignal, as browsers and Node 22+ do.
+        // Keep the shared browser and Node 24 build independent of the engine’s target.
+        target: "ES2024",
         lib: ["ES2024", "DOM"],
         types: [],
         paths: {},
