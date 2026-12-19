@@ -91,7 +91,10 @@ BEGIN
     ) VALUES (
       v_tenant, v_decision_id, v_command_id, CASE WHEN v_denial IS NULL THEN 'allow' ELSE 'deny' END,
       v_world, v_timeline, v_visitor_decision->>'actionId', v_visitor_decision->'attribution',
-      ((v_visitor_decision->'inputs') - 'mobility') || CASE WHEN p_request ? 'mobility'
+      ((v_visitor_decision->'inputs') - 'mobility' - 'referee')
+        || CASE WHEN p_request ? 'referee'
+          THEN jsonb_build_object('referee', p_request->'referee') ELSE '{}'::jsonb END
+        || CASE WHEN p_request ? 'mobility'
         THEN jsonb_build_object('mobility', p_request->'mobility') ELSE '{}'::jsonb END, v_denial
     );
   END IF;
@@ -542,6 +545,17 @@ BEGIN
   IF stored_receipt.status IN ('committed', 'rejected') THEN
     RETURN jsonb_build_object('status', 'decided', 'result', stored_receipt.result);
   END IF;
+  IF stored_receipt.referee_dispatch IS NOT NULL THEN
+    IF NOT v_visitor OR v_outcome <> 'allow'
+       OR stored_receipt.attribution IS DISTINCT FROM v_attribution
+       OR stored_receipt.referee_dispatch->'route' IS DISTINCT FROM p_request->'route'
+       OR stored_receipt.referee_dispatch->>'principalId' IS DISTINCT FROM clockgrove.runtime_principal_id() THEN
+      RAISE EXCEPTION 'referee dispatch scope mismatch' USING ERRCODE = '42501';
+    END IF;
+    IF stored_receipt.referee_answer IS NULL THEN
+      RAISE EXCEPTION 'referee dispatch pending' USING ERRCODE = '55P03';
+    END IF;
+  END IF;
   IF stored_receipt.status = 'failed' THEN
     RAISE EXCEPTION 'command receipt failed' USING ERRCODE = 'CG008';
   END IF;
@@ -675,7 +689,8 @@ BEGIN
     RAISE EXCEPTION 'stream revision conflict' USING ERRCODE = 'CG002',
       DETAIL = (p_request#>>'{expected,streamSequence}') || ':' || actual_stream;
   END IF;
-  IF p_request#>'{expected,partitionRevision}' IS NOT NULL
+  -- A paid answer must settle even on a changed scene. The kernel then records a no-op.
+  IF stored_receipt.referee_dispatch IS NULL AND p_request#>'{expected,partitionRevision}' IS NOT NULL
      AND (p_request#>>'{expected,partitionRevision}')::bigint IS DISTINCT FROM actual_revision THEN
     RAISE EXCEPTION 'partition revision conflict' USING ERRCODE = 'CG003',
       DETAIL = (p_request#>>'{expected,partitionRevision}') || ':' || actual_revision;
@@ -693,7 +708,10 @@ BEGIN
     'route', p_request->'route', 'partitions', v_partitions, 'streams', v_streams,
     'basisRevision', CASE WHEN v_aggregate THEN to_jsonb(stored_state.revision::text) ELSE NULL END
   )::text, true);
-  RETURN jsonb_build_object('status', 'begun', 'aggregate', aggregate);
+  RETURN jsonb_build_object('status', 'begun', 'aggregate', aggregate,
+    'referee', CASE WHEN stored_receipt.referee_dispatch IS NOT NULL THEN
+      jsonb_build_object('prepared', stored_receipt.referee_dispatch->'prepared', 'answer', stored_receipt.referee_answer)
+    END);
 END;
 $$;
 
@@ -823,6 +841,10 @@ BEGIN
     OR (OLD.authority_decision_id IS NOT NULL
       AND NEW.authority_decision_id IS DISTINCT FROM OLD.authority_decision_id) THEN
     RAISE EXCEPTION 'command receipt identity is immutable' USING ERRCODE = 'CG006';
+  END IF;
+  IF (OLD.referee_dispatch IS NOT NULL AND NEW.referee_dispatch IS DISTINCT FROM OLD.referee_dispatch)
+     OR (OLD.referee_answer IS NOT NULL AND NEW.referee_answer IS DISTINCT FROM OLD.referee_answer) THEN
+    RAISE EXCEPTION 'referee evidence is immutable' USING ERRCODE = 'CG006';
   END IF;
   IF OLD.status <> 'pending' THEN
     RAISE EXCEPTION 'command receipt is terminal' USING ERRCODE = 'CG006';
@@ -1066,6 +1088,8 @@ CREATE TABLE clockgrove.command_receipts (
     command_id text NOT NULL,
     request_hash text NOT NULL,
     command_bytes bytea NOT NULL,
+    referee_dispatch jsonb,
+    referee_answer jsonb,
     target_address jsonb NOT NULL,
     status text NOT NULL,
     canonical_event_ids text[] DEFAULT '{}'::text[] NOT NULL,

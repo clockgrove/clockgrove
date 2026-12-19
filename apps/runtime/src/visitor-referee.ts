@@ -41,7 +41,7 @@ export function refereeModel(keys: ActorModelKeys): RefereeModel | undefined {
 export async function dispatchVisitorReferee(
   client: PostgreSqlClient,
   authorization: RuntimeAuthorizationContext,
-  visitor: RefereeVisitor,
+  visitor: RefereeVisitor & { readonly anchor?: string },
   prepared: {
     readonly request: VisitorRefereeRequest;
     readonly timelineId: string;
@@ -57,7 +57,8 @@ export async function dispatchVisitorReferee(
     visitor.worldId !== request.worldId ||
     visitor.timelineId !== prepared.timelineId ||
     visitor.partitionId !== prepared.partitionId ||
-    visitor.spaceId !== request.spaceId ||
+    // Membership belongs to the routed partition. The visitor can move among its pack spaces.
+    (visitor.anchor ?? visitor.spaceId) !== request.spaceId ||
     visitor.personaId !== request.personaId
   )
     return { ok: false, reason: "This action is outside your current visit." } as const;

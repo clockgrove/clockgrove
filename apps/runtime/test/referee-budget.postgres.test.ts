@@ -16,6 +16,7 @@ import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";
 import { dispatchVisitorReferee } from "../src/visitor-referee.js";
 import { visitorFixture } from "./visitor-fixture.js";
 import { type DatabaseFixture, withClient } from "./world-fixture.js";
+import { runNativeWorldOwnerJourney } from "./world-owner/native-harness.js";
 
 it("limits concurrent referee reservations to the live world's owner allowance", async () => {
   await withDisposableDatabase(async (fixture: DatabaseFixture) => {
@@ -190,3 +191,52 @@ it("limits concurrent referee reservations to the live world's owner allowance",
     await expect(configure(true, 12)).rejects.toMatchObject({ code: "42501" });
   });
 }, 30_000);
+
+it("lets only a live world owner configure the referee through the Worker", async () => {
+  await runNativeWorldOwnerJourney("fixture+visitors", async (owner) => {
+    const set = (enabled: boolean, limitMicrousd: number) =>
+      owner.request("/v1/runtime/usage/referee", {
+        version: 1,
+        ...owner.scope,
+        enabled,
+        limitMicrousd,
+      });
+    await owner.sql(`UPDATE clockgrove.world_memberships SET roles=ARRAY['member'],
+      grants=ARRAY['runtime:world-inspect','runtime:world-operate'],
+      privacy_ceiling='{"version":1,"allowedCategories":["public_scene","operator_evidence"]}'
+      WHERE principal_id='principal-runtime'`);
+    expect((await set(true, 70)).status).toBe(403);
+    expect(await owner.sql("SELECT count(*) FROM clockgrove.referee_budgets")).toBe("0");
+    await owner.sql(
+      "UPDATE clockgrove.world_memberships SET roles=ARRAY['owner'] WHERE principal_id='principal-runtime'",
+    );
+    expect((await set(true, -1)).status).toBe(400);
+    expect((await set(true, 70)).body).toEqual({ enabled: true, limitMicrousd: 70 });
+    expect((await set(false, 10)).body).toEqual({ enabled: false, limitMicrousd: 10 });
+    expect(
+      await owner.sql("SELECT limit_microusd FROM clockgrove.referee_budgets WHERE NOT enabled"),
+    ).toBe("10");
+    expect(
+      await owner.sql(`SELECT count(*) FROM clockgrove.inspector_accesses
+      WHERE subject='usage-budget' AND entry_id='referee' AND reason_code='served'`),
+    ).toBe("2");
+
+    // Exhaust the access window between admission and the served audit, as a competing request can.
+    await owner.sql(`CREATE FUNCTION public.exhaust_access_window() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        INSERT INTO clockgrove.inspector_accesses
+          (tenant_id,principal_id,world_id,timeline_id,space_id,decision,reason_code,subject,entry_id)
+        SELECT tenant_id,principal_id,world_id,timeline_id,space_id,'allow','served','usage-budget','other'
+        FROM (SELECT * FROM clockgrove.inspector_accesses WHERE entry_id='referee' LIMIT 1) a,
+          generate_series(1,300 - (SELECT count(*) FROM clockgrove.inspector_accesses
+            WHERE principal_id='principal-runtime'));
+        RETURN NEW;
+      END $$;
+      CREATE TRIGGER exhaust_window AFTER UPDATE ON clockgrove.referee_budgets
+      FOR EACH ROW EXECUTE FUNCTION public.exhaust_access_window()`);
+    expect((await set(true, 80)).status).toBe(429);
+    expect(
+      await owner.sql("SELECT limit_microusd FROM clockgrove.referee_budgets WHERE NOT enabled"),
+    ).toBe("10");
+  });
+});

@@ -81,3 +81,39 @@ The result has `status`:
 Retained Talk inputs and answers are encrypted and retire with the session.
 Preview responses never execute commands or tools. Only inspection, budget and
 model cost records change.
+
+## Daily reconciliation
+
+Run `node packages/model-gateway/reconcile.mjs YYYY-MM-DD` from the repository
+root after installing dependencies. The scheduled job runs at 06:17 UTC for the
+previous UTC date. Set these repository variables and secrets for that job.
+
+- `CLOCKGROVE_RUNTIME_ORIGIN` is the hosted HTTPS origin. `CLOCKGROVE_SCOPES`
+  is a JSON array of distinct objects with `tenantId`, `worldId`, `timelineId`
+  and `spaceId`. Include every space billed to the reporting accounts once.
+- `CLOCKGROVE_READ_TOKEN` is a bearer secret with `runtime:world-inspect` and
+  `operator_evidence` in each scope. The other secrets are
+  `VERCEL_AI_GATEWAY_API_KEY` with paid [Gateway reporting](https://vercel.com/changelog/custom-reporting-ai-gateway)
+  and `ANTHROPIC_ADMIN_API_KEY` for the [usage and cost reports](https://platform.claude.com/docs/en/manage-claude/usage-cost-api).
+
+The command pages through [recorded calls](runs.md#inspector-api) for that UTC
+day. It excludes routes skipped because credentials were missing or the circuit
+breaker was open. Each remaining attempt, including preview reruns, contributes
+input plus output tokens and known microdollars under its provider and requested model.
+Cache and reasoning counts are already included in engine totals. Use dedicated
+accounts without overlapping BYOK charges, since reports include unrelated
+account traffic too.
+
+Once per timeline, the command checks settled play calls across all configured
+spaces against the daily totals above. Both sides exclude preview reruns.
+A difference in call counts, unknown costs,
+input or output tokens, or known cost adds an `unattributed` row marked `UNKNOWN`.
+It shows daily totals minus settled evidence in tokens and known microdollars.
+This includes completed Talk steps without settled evidence, whose model is unknown.
+
+The table includes models seen on either side. Missing totals count as zero.
+`DRIFT` means tokens or cost differ by more than 10% of the provider total,
+including a positive engine total against zero. `UNKNOWN` marks incomplete
+attempts or unattributed usage and displays known sums only. Both return exit 1.
+A clean comparison returns 0. Invalid configuration, an inspector rate limit or a report failure
+returns 2. No model is called, and the report never updates the ledger.
