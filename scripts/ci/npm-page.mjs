@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { marked } from "marked";
+import parseSrcset from "parse-srcset";
 import { parseFragment } from "parse5";
-import { parseSrcset } from "srcset";
 
 const repository = "https://github.com/clockgrove/clockgrove";
 
