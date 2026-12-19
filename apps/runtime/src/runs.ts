@@ -5,6 +5,7 @@ import {
   FORK_AUTHOR_GRANT,
   NO_PRIVACY_CEILING,
   type RuntimeAuthorizationDenial,
+  type WorldAuthorizationPort,
 } from "@clockgrove/application";
 import type {
   BoundPolicyEvaluation,
@@ -28,6 +29,7 @@ import {
 import { searchDecisionCalls } from "./decision-evidence.js";
 import { INSPECT_GRANT } from "./inspector.js";
 import { type ModelCallPage, type ModelCallSearch, searchModelCalls } from "./model-calls.js";
+import { ModelCostAccessRefused, type ModelCostQuery, queryModelCosts } from "./model-costs.js";
 import { compareUtilityDraft } from "./utility-counterfactual.js";
 import { assertWorldCommandContext, worldAuthorization } from "./world-commands.js";
 
@@ -36,6 +38,7 @@ export const RUN_ROUTES = [
   "/v1/runtime/runs/inspect",
   "/v1/runtime/runs/search",
   "/v1/runtime/model-calls/search",
+  "/v1/runtime/model-costs/query",
   "/v1/runtime/why/counterfactual",
 ] as const;
 
@@ -174,6 +177,16 @@ export class PostgreSqlRunInspector {
     });
   }
 
+  modelCosts(
+    input: ModelCostQuery,
+    context: TrustedExecutionContext,
+    reader: WorldAuthorizationPort,
+  ) {
+    return this.read(input, context, (authorization) =>
+      queryModelCosts(this.client, reader, authorization, input),
+    );
+  }
+
   modelCalls(input: ModelCallSearch, context: TrustedExecutionContext): Promise<ModelCallPage> {
     if (input.feature === "decision")
       return this.read(input, context, (authorization) =>
@@ -231,10 +244,14 @@ export class PostgreSqlRunInspector {
       reasonCode = "served";
       return output;
     } catch (error) {
+      if (error instanceof ModelCostAccessRefused) reasonCode = "authority-mismatch";
       if (error instanceof RunNotFoundError) reasonCode = "not-found";
       throw error;
     } finally {
-      await this.audit.record(authorization, access(input, "allow", reasonCode));
+      await this.audit.record(
+        authorization,
+        access(input, reasonCode === "authority-mismatch" ? "deny" : "allow", reasonCode),
+      );
     }
   }
 }

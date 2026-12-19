@@ -133,6 +133,8 @@ Unavailable measurements and decision output hashes are null.
 Participants read/write their sessions’ runs. `operator_evidence` permits tenant-wide database
 reads. Routes restrict results to authorized worlds, timelines and spaces (the session-opening space for Talk).
 
+See [model cost totals](model-costs.md).
+
 ## Limits and retention
 
 | Limit | Value |

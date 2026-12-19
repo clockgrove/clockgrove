@@ -1299,7 +1299,14 @@ export async function retireModerationRecords(env: RuntimeEnvironment) {
  * closed as `inspector_unavailable`.
  */
 export function composeRunInspector(
-  env: Pick<RuntimeEnvironment, "ARTIFACT_KEYRING" | "ARTIFACTS_BUCKET" | "METRICS" | "HYPERDRIVE">,
+  env: Pick<
+    RuntimeEnvironment,
+    | "WORLD_AUTHORIZATION_DATABASE_URL"
+    | "ARTIFACT_KEYRING"
+    | "ARTIFACTS_BUCKET"
+    | "METRICS"
+    | "HYPERDRIVE"
+  >,
 ): RuntimeOwnerBindings["runs"] {
   const session = artifactSession(env);
   if (session === undefined) return undefined;
@@ -1314,6 +1321,26 @@ export function composeRunInspector(
       deny,
     },
     search: { inspect: (input, context) => inspector((runs) => runs.search(input, context)), deny },
+    modelCosts: {
+      inspect: (input, context) =>
+        inspector((runs) =>
+          runs.modelCosts(input, context, {
+            resolveWorld: (principal, scope, metadata) =>
+              authenticationRead(
+                env.WORLD_AUTHORIZATION_DATABASE_URL,
+                "clockgrove_world_reader",
+                (reader) =>
+                  new PostgreSqlWorldAuthorizationReader(reader).resolvePhysicalWorld(
+                    principal,
+                    scope,
+                    "read",
+                    metadata,
+                  ),
+              ),
+          }),
+        ),
+      deny,
+    },
     modelCalls: {
       inspect: (input, context) => inspector((runs) => runs.modelCalls(input, context)),
       deny,

@@ -182,6 +182,7 @@ function json(value: unknown, status = 200) {
 }
 
 export function openPrivateGames(options: {
+  scope: { tenantId: string; worldId: string; timelineId: string };
   definition: PrivateGameDefinition;
   worldId: string;
   telemetry: EngineEnvironment;
@@ -230,6 +231,8 @@ export function openPrivateGames(options: {
     inspectOwner: InspectOwner,
   ): Promise<Response> {
     const { pathname: path, searchParams } = new URL(request.url);
+    // Only the local Worker forwards this request after the runtime inspector admits it.
+    const worldCosts = request.method === "POST" && path === "/v1/runtime/model-costs/query";
     const start = request.method === "POST" && path === "/v1/private-games";
     const route = /^\/v1\/private-games\/([^/]+)(?:\/([^/]+))?$/u.exec(path);
     const complete =
@@ -239,14 +242,22 @@ export function openPrivateGames(options: {
     const operation = start ? "start" : (route?.[2] ?? "answer");
     const read =
       request.method === "GET" &&
-      ["answer", "why", "score", "why-score", "journal", "recap", "hint", "calls"].includes(
-        operation,
-      );
+      [
+        "answer",
+        "why",
+        "score",
+        "why-score",
+        "journal",
+        "recap",
+        "hint",
+        "calls",
+        "costs",
+      ].includes(operation);
     const copy = request.method === "POST" && operation === "copy";
     const write =
       request.method === "POST" &&
       ["act", "undo", "start-over", "restart", "calls"].includes(operation);
-    if (!start && !(id && (read || write || copy || complete)))
+    if (!start && !worldCosts && !(id && (read || write || copy || complete)))
       return json({ error: "unknown-route" }, 404);
 
     const auth = request.headers.get("authorization");
@@ -285,12 +296,35 @@ export function openPrivateGames(options: {
     if (!credential) return json({ error: "invalid-token" }, 401);
     const verified = await verifier.verifyToken(credential).catch(() => undefined);
     const player = verified && verified.callerKind !== "service" ? verified : undefined;
-    const viewer = read && player && (await inspector(credential, player));
+    const viewer = (read || worldCosts) && player && (await inspector(credential, player));
     const missing = () => json({ error: "unknown-game" }, 404);
-    if (read && operation === "calls" && id) {
+    if (worldCosts) {
+      const input = (await request.json()) as typeof options.scope & {
+        fromMs: number;
+        toMs: number;
+        groupBy: "world" | "day";
+      };
+      const { tenantId, worldId, timelineId } = options.scope;
+      if (
+        !player ||
+        !viewer ||
+        input.tenantId !== tenantId ||
+        input.worldId !== worldId ||
+        input.timelineId !== timelineId
+      ) {
+        if (player) store.audit(viewerId(player), null, "costs", "deny");
+        return denied();
+      }
+      return json(store.costs(input, viewerId(player)));
+    }
+    if (read && (operation === "calls" || operation === "costs") && id) {
       if (!player || !viewer) {
         if (player) store.denyInspection(id, viewerId(player), operation);
         return json({ error: "forbidden" }, 403);
+      }
+      if (operation === "costs") {
+        const result = store.costs(id, viewerId(player));
+        return result ? json(result) : missing();
       }
       const cursor = page(searchParams);
       if (!cursor) {

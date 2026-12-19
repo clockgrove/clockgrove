@@ -146,6 +146,34 @@ function journey(feature: string, invoke: (owner: NativeWorldOwner) => Promise<o
           );
         }
         expect(JSON.stringify(calls)).not.toContain("private fixture state");
+        if (feature === "qualification-demo") {
+          await owner.sql(`INSERT INTO clockgrove.world_memberships
+        (tenant_id, world_id, timeline_id, space_id, principal_id, membership_id, persona_id, roles, grants, privacy_ceiling, committed_at)
+        SELECT p.tenant_id,p.world_id,p.timeline_id,p.space_id,m.principal_id,'costs:'||p.space_id,
+          m.persona_id,m.roles,m.grants,m.privacy_ceiling,now()
+        FROM clockgrove.timeline_partitions p JOIN clockgrove.world_memberships m USING(tenant_id,world_id,timeline_id)
+        WHERE m.principal_id='principal-runtime' ON CONFLICT DO NOTHING`);
+          const costs = await owner.request("/v1/runtime/model-costs/query", {
+            version: 1,
+            ...owner.scope,
+            fromMs: 0,
+            toMs: Date.now() + 1,
+            groupBy: "world",
+          });
+          const total = {
+            knownCostMicrousd: 168,
+            calls: 1,
+            unknownCalls: 0,
+            lowerBound: false,
+            inputTokens: 17,
+            outputTokens: 5,
+          };
+          expect(costs.body).toMatchObject({
+            total,
+            byActor: [{ actorId: null, ...total }],
+            byFeature: [{ feature, ...total }],
+          });
+        }
       });
     },
     60_000,
