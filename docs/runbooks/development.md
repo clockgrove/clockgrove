@@ -65,7 +65,7 @@ Extend what the canonical scripts already run:
 
 ### Determinism boundary
 
-`scripts/check-determinism.mjs` checks the `src` of `packages/domain`, `kernel`, `world-pack-sdk` and `simulator`. It resolves every value reference with the TypeScript type checker, so aliases, destructuring and literal-key reads cannot hide a use. It refuses the wall clock (`Date`, `performance`, `Temporal`), entropy (`crypto`, `Math.random`), the environment (`process`, `Intl`, locale members), timers, I/O (`fetch`, `console`, storage, workers), `globalThis`, `eval` and `Function`, `WeakRef`, Node built-in imports, dynamic `import()` and `import.meta`. Type-only uses and local names that shadow a refused global pass. There is no suppression comment; an allowed use is a reviewed entry in the script naming its file and reason. Its own fixtures are in `packages/kernel/test/negative-boundaries/`.
+`scripts/check-determinism.mjs` checks `packages/{domain,kernel,world-pack-sdk,simulator}/src`. TypeScript resolves aliases, destructuring and literal keys, ignoring types and shadowed globals. Forbidden references include clocks (`Date`, `performance`, `Temporal`), entropy (`crypto`, `Math.random`), environment (`process`, `Intl`, locale methods), timers, I/O (`fetch`, `console`, storage, workers), `globalThis`, `eval`, `Function`, `WeakRef`, `FinalizationRegistry`, dynamic `import()`, `import.meta` and Node built-in imports. No suppression comments. Exceptions require reviewed script entries with reasons. Fixtures live in `packages/kernel/test/negative-boundaries/`.
 
 ### Other commands
 
@@ -76,9 +76,9 @@ Extend what the canonical scripts already run:
 | `pnpm run record:scene-messages` | Records the native runtime's scene frames into `packages/client/test/fixtures/scene-messages.json`, which `recorded-scene.journey.contract.test.ts` replays. Needs PostgreSQL. Rerun when the scene protocol changes; never edit the fixture by hand. |
 | `pnpm dev:world` | Runs a local world ([Local world](#local-world)). |
 
-Focused suites rerun files the canonical commands already run:
+Focused subsets of canonical suites:
 
-- Runtime: `test:runtime:interleaving`, `test:runtime:alarms`, `test:runtime:queues`, `test:runtime:workflows`, `test:runtime:recovery`, `verify:runtime-scenario-parity`. `scripts/check-runtime-commands.mjs` (in `pnpm check`) reads this list from `scripts/ci/wave3-runtime-commands.json`. It refuses a listed command with no script, a script naming no test file, and a file named by two scripts.
+- Runtime: `test:runtime:interleaving`, `test:runtime:alarms`, `test:runtime:queues`, `test:runtime:workflows`, `test:runtime:recovery`, `verify:runtime-scenario-parity`. `pnpm check` runs `scripts/check-runtime-commands.mjs` against `scripts/ci/wave3-runtime-commands.json`, rejecting missing scripts, empty suites and duplicate file assignments.
 - Projection and realtime: `test:projection`, `test:realtime`, `test:realtime:load`.
 - Conversations, models, capabilities and MCP: `test:conversations`, `test:cognition:fibers`, `test:model-gateway`, `test:capabilities`, `test:mcp`, `test:channels`, `test:security:mcp`, whose files `scripts/ci/qualify-wave5-scenarios.json` lists.
 
@@ -110,13 +110,22 @@ Approve each dispatch (#1344).
 
 Locally (unset `CLOCKGROVE_CLOUD_ENVIRONMENT`, pass `--out <dir>`), both report `hosted only` and exit 1.
 
-The rubric pilot spends Gateway credits and can change staging.
+The rubric pilot spends Gateway credits and can change staging. Set staging variable `PILOT_RECIPIENT_CERT` to the authorized operator’s public RSA certificate (PEM).
 
 ```sh
 gh workflow run qualification.yml --ref main -f hosted=qualify:wave5:pilot:staging
 ```
 
-Keep the downloaded artifact private. On the deployed commit, run `pnpm run qualify:wave5` with one `--pilot-evidence` per `out/pilot/scored-*.json`. See `out/pilot/summary.json`.
+Keep the private key outside Actions. Recover hosted evidence privately (OpenSSL 3):
+
+```sh
+dir=$(mktemp -d) || exit 1
+for i in 1 2 3; do
+  openssl cms -decrypt -binary -inform DER -inkey operator.key -in "out/pilot/scored-$i.json.cms" -out "$dir/scored-$i.json" || exit 1
+done
+```
+
+On the deployed commit, run `pnpm run qualify:wave5` with one `--pilot-evidence` per recovered file. Check digests against `out/pilot/summary.json`, then delete plaintext.
 
 ### CI
 

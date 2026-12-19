@@ -11,8 +11,10 @@
 // controls (null if undefined). It is descriptive. Average scores within one point and use the
 // median of three for larger differences. Offline tests replay staging and Gateway replies.
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { execFileSync } from "node:child_process";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
 import { parseArgs } from "node:util";
 import { createPilotJudge } from "./judge-rubric-pilot.mjs";
 import { checkScriptedConversations, pilotEvidence } from "./rubric-pilot-evidence.mjs";
@@ -54,10 +56,65 @@ export async function runRubricPilot(args, env, transport = fetch) {
   if (!(await credential())?.trim())
     throw new PilotCredentialError("Missing CLOCKGROVE_STAGING_OWNER_TOKEN");
   const deploy = JSON.parse(env.CLOCKGROVE_STAGING_DEPLOY);
-  const out = values.staging ? join(values.out, "pilot") : values.out;
-  await mkdir(out, { mode: 0o700 });
+  if (values.staging && !env.PILOT_RECIPIENT_CERT?.trim())
+    throw new PilotCredentialError("Missing PILOT_RECIPIENT_CERT");
+  const destination = values.staging ? join(values.out, "pilot") : values.out;
+  await mkdir(destination, { mode: 0o700 });
+  if (!values.staging)
+    return (
+      await score({ out: destination, models: values.judge, apiKey, transport, credential, deploy })
+    ).summary;
+
+  // The hosted job retains its entire output even on failure or timeout.
+  const out = await mkdtemp(join(tmpdir(), "rubric-"));
+  try {
+    const recipient = join(out, "recipient.pem");
+    await writeFile(recipient, env.PILOT_RECIPIENT_CERT, { mode: 0o600, flag: "wx" });
+    const encrypt = (input) =>
+      execFileSync(
+        "openssl",
+        [
+          "cms",
+          "-encrypt",
+          "-binary",
+          "-outform",
+          "DER",
+          "-aes-256-gcm",
+          "-recip",
+          recipient,
+          "-keyopt",
+          "rsa_padding_mode:oaep",
+          "-keyopt",
+          "rsa_oaep_md:sha256",
+        ],
+        { input, stdio: "pipe", timeout: 10000 },
+      );
+    try {
+      encrypt("preflight");
+    } catch {
+      throw new PilotCredentialError("Check PILOT_RECIPIENT_CERT and OpenSSL 3");
+    }
+    const { summary, files } = await score({
+      out,
+      models: stagingJudges,
+      apiKey,
+      transport,
+      credential,
+      deploy,
+    });
+    const publish = (name, data) =>
+      writeFile(join(destination, name), data, { flag: "wx", mode: 0o600 });
+    for (const file of files) await publish(`${basename(file)}.cms`, encrypt(await readFile(file)));
+    await publish("summary.json", `${JSON.stringify(summary)}\n`);
+    return summary;
+  } finally {
+    await rm(out, { recursive: true, force: true });
+  }
+}
+
+async function score({ out, models, apiKey, transport, credential, deploy }) {
   const judge = await createPilotJudge({
-    models: values.staging ? stagingJudges : values.judge,
+    models,
     apiKey,
     transport,
   });
@@ -74,13 +131,7 @@ export async function runRubricPilot(args, env, transport = fetch) {
     files.push(file);
   }
   const summary = { candidate: deploy.commit, evidence: await pilotEvidence(deploy.commit, files) };
-  if (values.staging) {
-    await writeFile(join(out, "summary.json"), `${JSON.stringify(summary)}\n`, {
-      flag: "wx",
-      mode: 0o600,
-    });
-  }
-  return summary;
+  return { summary, files };
 }
 
 if (import.meta.main) {

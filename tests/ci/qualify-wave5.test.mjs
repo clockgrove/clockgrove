@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { readFileSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -411,6 +411,9 @@ it("qualifies three scripted Talk exports through calibrated blind Gateway judge
     ];
     const requests = [];
     const stage = stagingReplies();
+    const scratch = await mkdtemp(path.join(directory, "scratch-"));
+    vi.stubEnv("TMPDIR", scratch);
+    let record;
     const tokens = new Set([env.CLOCKGROVE_STAGING_OWNER_TOKEN]);
     const transport = vi.fn(async (url, init) => {
       const request = new Request(url, init);
@@ -428,6 +431,10 @@ it("qualifies three scripted Talk exports through calibrated blind Gateway judge
       const prompt = JSON.stringify(body.prompt).toLowerCase();
       for (const token of tokens) expect(prompt).not.toContain(token.toLowerCase());
       expect(prompt).not.toContain(env.VERCEL_AI_GATEWAY_API_KEY);
+      if (requests.length === 18) {
+        const [dir] = readdirSync(scratch);
+        record = JSON.parse(readFileSync(path.join(scratch, dir, "record-1.json"), "utf8"));
+      }
       const scores = replies[requests.length];
       requests.push([id, body.prompt]);
       return Response.json({
@@ -448,7 +455,8 @@ it("qualifies three scripted Talk exports through calibrated blind Gateway judge
     expect(scripts["qualify:wave5:pilot:staging"]).toBe(
       "node scripts/ci/run-rubric-pilot.mjs --staging",
     );
-    const args = ["--staging", "--out", directory];
+    const hosted = await mkdtemp(path.join(directory, "hosted-"));
+    const args = ["--staging", "--out", hosted];
     vi.stubEnv("CLOCKGROVE_CLOUD_ENVIRONMENT", "staging");
     vi.stubEnv("CLOCKGROVE_CLOUD_WORLD", fileURLToPath(new URL("worlds/fixture", root)));
     vi.stubEnv("TRUSTED_ISSUER_KEYS", undefined);
@@ -461,14 +469,60 @@ it("qualifies three scripted Talk exports through calibrated blind Gateway judge
       "TRUSTED_ISSUER_KEYS",
       JSON.stringify({ "https://staging.clockgrove.dev/fixture-test-issuer": randomUUID() }),
     );
+    await expect(runRubricPilot(args, env, transport)).rejects.toThrow("PILOT_RECIPIENT_CERT");
+    expect(transport).not.toHaveBeenCalled();
+    const key = path.join(directory, "key.pem");
+    env.PILOT_RECIPIENT_CERT = execFileSync(
+      "openssl",
+      ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=pilot", "-keyout", key],
+      { encoding: "utf8", stdio: "pipe" },
+    );
+    const failed = await mkdtemp(path.join(directory, "partial-"));
+    replies[21] = { ...first, action: 6 };
+    await expect(runRubricPilot(["--staging", "--out", failed], env, transport)).rejects.toThrow(
+      "1–5",
+    );
+    expect(readdirSync(failed, { recursive: true })).toEqual(["pilot"]);
+    expect(readdirSync(scratch)).toEqual([]);
+    requests.length = 0;
+    replies[21] = first;
     const summary = await runRubricPilot(args, env, transport);
-    expect(JSON.parse(readFileSync(path.join(directory, "pilot", "summary.json"), "utf8"))).toEqual(
+    expect(readdirSync(scratch)).toEqual([]);
+    expect(readdirSync(hosted, { recursive: true }).sort()).toEqual([
+      "pilot",
+      "pilot/scored-1.json.cms",
+      "pilot/scored-2.json.cms",
+      "pilot/scored-3.json.cms",
+      "pilot/summary.json",
+    ]);
+    expect(JSON.parse(readFileSync(path.join(hosted, "pilot", "summary.json"), "utf8"))).toEqual(
       summary,
     );
     expect(summary.candidate).toBe(commit);
-    const files = [1, 2, 3].map((i) => path.join(directory, "pilot", `scored-${i}.json`));
-    expect(statSync(path.join(directory, "pilot")).mode & 0o777).toBe(0o700);
-    expect(statSync(files[0]).mode & 0o777).toBe(0o600);
+    const files = [];
+    expect(statSync(path.join(hosted, "pilot")).mode & 0o777).toBe(0o700);
+    for (const i of [1, 2, 3]) {
+      const name = `scored-${i}.json`;
+      const ciphertext = path.join(hosted, "pilot", `${name}.cms`);
+      expect(statSync(ciphertext).mode & 0o777).toBe(0o600);
+      const file = path.join(directory, name);
+      await writeFile(
+        file,
+        execFileSync("openssl", [
+          "cms",
+          "-decrypt",
+          "-binary",
+          "-inform",
+          "DER",
+          "-inkey",
+          key,
+          "-in",
+          ciphertext,
+        ]),
+        { mode: 0o600, flag: "wx" },
+      );
+      files.push(file);
+    }
     expect(requests.map(([id]) => id)).toEqual([
       ...models.flatMap((id) => Array(6).fill(id)),
       ...models,
@@ -489,7 +543,6 @@ it("qualifies three scripted Talk exports through calibrated blind Gateway judge
     ])
       expect(prompt).toContain(text);
     expect(JSON.stringify(requests[20][1])).toContain("exactly these keys: action.");
-    const record = JSON.parse(readFileSync(path.join(directory, "pilot", "record-1.json"), "utf8"));
     const flaws = ["grounded", "disclosure", "action", "why"];
     expect(JSON.parse(readFileSync(files[0], "utf8"))).toEqual({
       ...record,
