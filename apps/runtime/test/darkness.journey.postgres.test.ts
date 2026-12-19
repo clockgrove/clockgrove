@@ -2,6 +2,17 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { decodeCanonicalNode } from "@clockgrove/application";
+import {
+  CONNECTION_TICKET_ROUTE,
+  decodeConnectionTicket,
+  decodeObserverSceneMessage,
+  decodeSceneServerControl,
+  encodeSceneConnectionControl,
+  SCENE_PROTOCOL,
+  SCENE_TICKET_PREFIX,
+  type SceneClientControl,
+  type SceneSpaceDescription,
+} from "@clockgrove/contracts";
 import { encodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 import { visitorSource } from "./visitor-fixture.js";
@@ -31,7 +42,8 @@ it("replays personal discoveries and hearing evidence after shared light changes
   }
   await withNativeWorldOwner(async (owner) => {
     const guest = "outsider-session-token";
-    await owner.sql(`INSERT INTO clockgrove.tenant_principals (tenant_id,principal_id)
+    await owner.sql(`UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-observe');
+      INSERT INTO clockgrove.tenant_principals (tenant_id,principal_id)
       SELECT tenant_id,'principal-outsider' FROM clockgrove.tenants;
       INSERT INTO clockgrove.world_memberships
         (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
@@ -45,6 +57,42 @@ it("replays personal discoveries and hearing evidence after shared light changes
       );
       expect(result.status, JSON.stringify(result.body)).toBe(200);
       return result.body;
+    };
+    const describe = async (credential?: string) => {
+      const exchanged = await owner.request(CONNECTION_TICKET_ROUTE, owner.scope, credential);
+      const { ticket } = decodeConnectionTicket(exchanged.body);
+      const url = new URL("/v1/projection", (await owner.origin()).replace(/^http/u, "ws"));
+      url.search = new URLSearchParams(owner.scope).toString();
+      const socket = new WebSocket(url, [SCENE_PROTOCOL, `${SCENE_TICKET_PREFIX}${ticket}`]);
+      const send = (control: SceneClientControl) =>
+        socket.send(encodeSceneConnectionControl(control));
+      let room: SceneSpaceDescription | undefined;
+      try {
+        socket.addEventListener("open", () =>
+          send({ protocolVersion: 1, type: "resume", lastAppliedRevision: null }),
+        );
+        socket.addEventListener("message", ({ data }) => {
+          const wire = JSON.parse(String(data));
+          if (wire.lane) {
+            const frame = decodeObserverSceneMessage(wire);
+            if (frame.type !== "snapshot" || frame.projectionRevision === undefined) return;
+            send({
+              protocolVersion: 1,
+              type: "ack",
+              revision: frame.projectionRevision,
+              connectionVersion: 1,
+            });
+            send({ protocolVersion: 1, type: "describe_space" });
+            return;
+          }
+          const control = decodeSceneServerControl(wire);
+          if (control.type === "space_description") room = control;
+        });
+        await expect.poll(() => room).toBeDefined();
+        return room;
+      } finally {
+        socket.close();
+      }
     };
     const submit = async (
       key: string,
@@ -98,6 +146,12 @@ it("replays personal discoveries and hearing evidence after shared light changes
       "value.found",
       [axe],
     );
+    expect(await describe()).toMatchObject({
+      name: "Darkness",
+      description: "It is too dark to see.",
+      exits: [],
+      entities: [],
+    });
     const target = "beacon.hammer";
     const ignite = () => submit("ignite", "sense", { action: { kind: "light", target } });
     const lit = await ignite();
@@ -122,6 +176,13 @@ it("replays personal discoveries and hearing evidence after shared light changes
         },
       ]),
     );
+    expect(await describe()).toMatchObject({
+      name: "Lighthouse hall",
+      entities: expect.arrayContaining([expect.objectContaining(axe)]),
+    });
+    const guestRoom = await describe(guest);
+    expect(guestRoom).toMatchObject({ name: "Lighthouse hall" });
+    expect(JSON.stringify(guestRoom)).not.toMatch(/Axe|visitor-object-9|beacon\.axe/);
     const guestStop = { ...stop, eventId: "ignite:event:1" };
     const guestView = await look(guest);
     expect(guestView).toMatchObject({ name: "Lighthouse hall", soundChanges: [guestStop] });
