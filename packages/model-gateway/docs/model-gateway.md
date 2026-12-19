@@ -180,11 +180,9 @@ resolver rejects the call. A provider block (`refused`) is never retried.
 
 `proposeVisitorReferee(gateway,request,signal?)` calls `generateObject` once without fallback.
 Attribute alias, call ID, authenticated tenant/world/principal/persona, space audience and null actor.
-Send only action/tool/target. The kernel enforces
-pack permissions on `value.proposal` (none, mark 1–3, destroy or kill). Destroy and kill
-are proposals for explicit destructive actions and require visitor confirmation
-before settlement. Explain refusals.
-Retain failure receipts and nullable costs.
+Send only action/tool/target. Kernel checks `value.proposal` against pack policy.
+Beyond none/mark (1–3), destroy/kill require visitor confirmation.
+Explain refusals. Retain failure receipts and nullable costs.
 
 `planVisitorRefereeCall(gateway,alias,request)` returns `undefined` for absent primary, mismatched
 alias or oversized input. Before one `send(signal?)`, commit primary-route
