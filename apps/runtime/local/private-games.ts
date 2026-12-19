@@ -11,7 +11,12 @@ import {
 } from "@clockgrove/simulator";
 import { SignJWT } from "jose";
 import { now } from "../src/clock.js";
-import { type EngineEnvironment, type EngineHost, engineSpan } from "../src/engine-telemetry.js";
+import {
+  type EngineEnvironment,
+  type EngineHost,
+  engineSpan,
+  observePrivateCalls,
+} from "../src/engine-telemetry.js";
 import { withRequestTrace } from "../src/request-trace.js";
 import {
   type IdentityLinkResolver,
@@ -21,7 +26,7 @@ import {
   trustedIssuersFromSettings,
 } from "../src/trusted-issuers.js";
 import { callNote, callRecord, completion, page } from "./private-game-calls.js";
-import { openGameStore } from "./private-game-store.js";
+import { microdollars, openGameStore } from "./private-game-store.js";
 
 import {
   gameJournal,
@@ -360,7 +365,12 @@ export function openPrivateGames(options: {
         value = undefined;
       }
       const error = store.complete(id, owner, sequence, value);
-      if (error === "ok") return json({ sequence });
+      if (error === "ok") {
+        if (value?.modelCalls.length) {
+          observePrivateCalls(options.worldId, value.modelCalls, microdollars, host);
+        }
+        return json({ sequence });
+      }
       if (error === "invalid-completion")
         return text === undefined
           ? json({ error: "request-too-large" }, 413)
@@ -548,6 +558,7 @@ export function openPrivateGames(options: {
       engineSpan(
         {
           kind: "command",
+          gameStarted: start && outcome === "succeeded",
           name: "clockgrove.command",
           traceId: parent.traceId,
           parentSpanId: parent.spanId,

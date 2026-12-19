@@ -11,7 +11,7 @@ type Call = ReturnType<typeof callRecord>;
 
 // Client USD can exceed the safe integer range after scaling. Round the submitted
 // decimal once per call, even when its JSON representation uses an exponent.
-function microdollars(usd: number) {
+export function microdollars(usd: number) {
   const [amount, exponent] = String(usd).split("e");
   const [whole, fraction = ""] = amount!.split(".");
   const places = Number(exponent ?? 0) + 6 - fraction.length;

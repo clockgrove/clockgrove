@@ -17,6 +17,7 @@ import type {
   TurnStatus,
   UsageAdmissionRequestBody,
   UsageAdmissionSource,
+  UsageBudget,
   UsageRefusalCause,
   VoiceMode,
   WorldPersonaId,
@@ -80,6 +81,10 @@ export interface ConversationResponse {
 
 /** The answer of the budgets and the admission hook's registration, before the hook is asked. */
 export interface UsageAdmissionGrant {
+  readonly budgetSnapshots?: readonly (Pick<UsageBudget, "scope" | "quantity" | "period"> & {
+    readonly limit: string;
+    readonly use: string;
+  })[];
   readonly previewModel?: true;
   readonly decision: "admitted" | "refused";
   readonly cause: UsageRefusalCause | null;

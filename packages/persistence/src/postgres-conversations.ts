@@ -1441,6 +1441,9 @@ export class PostgreSqlConversationStore implements ConversationStore {
       return {
         decision: row.decision === "admitted" ? "admitted" : "refused",
         cause: nullable(row.cause) as UsageAdmissionGrant["cause"],
+        ...(Array.isArray(row.budget_snapshots) && row.budget_snapshots.length
+          ? { budgetSnapshots: row.budget_snapshots }
+          : {}),
         ...(row.preview_model === true ? { previewModel: true as const } : {}),
         hook:
           row.hook_id === null || row.hook_id === undefined
