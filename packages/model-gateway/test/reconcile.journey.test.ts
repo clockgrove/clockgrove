@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
 
@@ -102,9 +103,9 @@ function run(drift: boolean) {
       env: {
         CLOCKGROVE_RUNTIME_ORIGIN: "https://world.example",
         CLOCKGROVE_SCOPES: JSON.stringify([scope]),
-        CLOCKGROVE_READ_TOKEN: "read",
-        VERCEL_AI_GATEWAY_API_KEY: "gateway",
-        ANTHROPIC_ADMIN_API_KEY: "admin",
+        CLOCKGROVE_READ_TOKEN: randomUUID(),
+        VERCEL_AI_GATEWAY_API_KEY: randomUUID(),
+        ANTHROPIC_ADMIN_API_KEY: randomUUID(),
       },
     },
   );
