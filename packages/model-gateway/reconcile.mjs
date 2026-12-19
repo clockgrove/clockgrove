@@ -11,6 +11,7 @@ const count = z.int().nonnegative();
 const calls = z.object({
   calls: z.array(
     z.object({
+      feature: name,
       costMicrousd: count.nullable(),
       attempts: z.array(
         z.object({
@@ -128,17 +129,23 @@ async function engine(fromMs, toMs) {
     do {
       const page = calls.parse(await inspect("/v1/runtime/model-calls/search", ids, { cursor }));
       for (const call of page.calls) {
-        settled.calls++;
-        if (call.costMicrousd === null) settled.unknownCalls++;
-        else settled.knownCostMicrousd += BigInt(call.costMicrousd);
+        // Providers bill previews, but the daily play ledger excludes them.
+        const play = call.feature !== "rerun";
+        if (play) {
+          settled.calls++;
+          if (call.costMicrousd === null) settled.unknownCalls++;
+          else settled.knownCostMicrousd += BigInt(call.costMicrousd);
+        }
         for (const attempt of call.attempts) {
           if (
             attempt.outcome === "credential_missing" ||
             attempt.outcome === "skipped_breaker_open"
           )
             continue;
-          settled.inputTokens += BigInt(attempt.inputTokens ?? 0);
-          settled.outputTokens += BigInt(attempt.outputTokens ?? 0);
+          if (play) {
+            settled.inputTokens += BigInt(attempt.inputTokens ?? 0);
+            settled.outputTokens += BigInt(attempt.outputTokens ?? 0);
+          }
           const row = totals(attempt.provider, attempt.model);
           const { inputTokens, outputTokens, costMicrousd } = attempt;
           row.tokens += (inputTokens ?? 0) + (outputTokens ?? 0);

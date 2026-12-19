@@ -79,14 +79,15 @@ previous UTC date. Set these repository variables and secrets for that job.
 
 The command pages through [recorded calls](runs.md#inspector-api) for that UTC
 day. It excludes routes skipped because credentials were missing or the circuit
-breaker was open. Each remaining Talk or background attempt contributes input plus
-output tokens and known microdollars under its provider and requested model.
+breaker was open. Each remaining attempt, including preview reruns, contributes
+input plus output tokens and known microdollars under its provider and requested model.
 Cache and reasoning counts are already included in engine totals. Use dedicated
 accounts without overlapping BYOK charges, since reports include unrelated
 account traffic too.
 
-Once per timeline, the command checks settled calls across all configured spaces
-against the daily totals above. A difference in call counts, unknown costs,
+Once per timeline, the command checks settled play calls across all configured
+spaces against the daily totals above. Both sides exclude preview reruns.
+A difference in call counts, unknown costs,
 input or output tokens, or known cost adds an `unattributed` row marked `UNKNOWN`.
 It shows daily totals minus settled evidence in tokens and known microdollars.
 This includes completed Talk steps without settled evidence, whose model is unknown.

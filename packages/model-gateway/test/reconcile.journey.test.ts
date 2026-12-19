@@ -19,14 +19,15 @@ function run(drift: boolean, unsettled = false) {
     costMicrousd: null,
   }));
   const total = {
-    calls: unsettled ? 3 : 2,
+    calls: unsettled ? 2 : 1,
     unknownCalls: 0,
-    knownCostMicrousd: unsettled ? 1915 : drift ? 1901 : 1902,
-    inputTokens: unsettled ? 165 : drift ? 161 : 160,
-    outputTokens: unsettled ? 52 : 50,
+    knownCostMicrousd: unsettled ? 1815 : drift ? 1801 : 1802,
+    inputTokens: unsettled ? 155 : drift ? 151 : 150,
+    outputTokens: unsettled ? 42 : 40,
   };
   const calls = [
     {
+      feature: "talk",
       costMicrousd: drift ? 1801 : 1802,
       attempts: [
         {
@@ -54,6 +55,7 @@ function run(drift: boolean, unsettled = false) {
     {
       calls: [
         {
+          feature: "rerun",
           costMicrousd: 100,
           attempts: [
             ...skipped,
