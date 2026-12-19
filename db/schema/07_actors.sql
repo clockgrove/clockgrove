@@ -130,7 +130,9 @@ DECLARE
   anchor clockgrove.events%ROWTYPE;
   receipt clockgrove.command_receipts%ROWTYPE;
   batch_ids text[];
-  public_ids text[];
+  public_count bigint;
+  last_public bigint;
+  first_private bigint;
   has_death boolean;
   batch_valid boolean;
   principal text;
@@ -165,8 +167,9 @@ BEGIN
   END IF;
   -- The definer verifies every receipt ID, but only the public prefix is dispatched.
   SELECT array_agg(event.event_id ORDER BY event.partition_sequence),
-         array_agg(event.event_id ORDER BY event.partition_sequence)
-           FILTER (WHERE event.privacy_class = 'public_scene'),
+         count(*) FILTER (WHERE event.privacy_class = 'public_scene'),
+         max(event.partition_sequence) FILTER (WHERE event.privacy_class = 'public_scene'),
+         min(event.partition_sequence) FILTER (WHERE event.privacy_class <> 'public_scene'),
          bool_or(event.event_type = 'lifecycle.died'),
          bool_and(event.world_id = dispatch.world_id AND event.timeline_id = dispatch.timeline_id
            AND event.partition_id = dispatch.partition_id AND event.space_id = dispatch.space_id
@@ -174,17 +177,17 @@ BEGIN
            AND ((event.privacy_class = 'public_scene'
                  AND clockgrove.runtime_can_access(event.tenant_id, event.privacy_class))
                 OR (event.privacy_class = 'operator_evidence' AND event.event_type = 'visitor.hearing')))
-    INTO batch_ids, public_ids, has_death, batch_valid
+    INTO batch_ids, public_count, last_public, first_private, has_death, batch_valid
     FROM clockgrove.events AS event
    WHERE event.tenant_id = dispatch.tenant_id AND event.command_id = anchor.command_id;
   IF batch_valid IS DISTINCT FROM true
      OR batch_ids IS DISTINCT FROM receipt.canonical_event_ids
-     OR public_ids[1] IS DISTINCT FROM dispatch.event_id
-     OR public_ids IS DISTINCT FROM batch_ids[1:cardinality(public_ids)]
-     OR (cardinality(public_ids) <> cardinality(batch_ids) AND NOT has_death)
+     OR batch_ids[1] IS DISTINCT FROM dispatch.event_id
+     OR anchor.privacy_class IS DISTINCT FROM 'public_scene'
+     OR (first_private IS NOT NULL AND (NOT has_death OR first_private <= last_public))
      OR dispatch.dispatch_id IS DISTINCT FROM anchor.command_id || ':dispatch:world-reactions'
      OR dispatch.payload IS DISTINCT FROM jsonb_build_object(
-       'eventId', dispatch.event_id, 'eventCount', cardinality(public_ids)) THEN
+       'eventId', dispatch.event_id, 'eventCount', public_count) THEN
     RETURN 'invalid';
   END IF;
   -- The row lock serializes concurrent duplicates. A retry after COMMIT observes this same result;
