@@ -49,14 +49,22 @@ export async function sceneSenses(
   scope: Parameters<typeof currentVisitorSenses>[2],
   after: bigint,
   head: bigint,
+  onHearing?: Parameters<typeof currentVisitorSenses>[5],
 ) {
   let senses = emptyVisitorSenses;
   const changes: { sequence: bigint; senses: VisitorSenses }[] = [];
   try {
-    await currentVisitorSenses(client, authorization, scope, head, (sequence, value) => {
-      if (sequence <= after) senses = value;
-      else changes.push({ sequence, senses: value });
-    });
+    await currentVisitorSenses(
+      client,
+      authorization,
+      scope,
+      head,
+      (sequence, value) => {
+        if (sequence <= after) senses = value;
+        else changes.push({ sequence, senses: value });
+      },
+      onHearing,
+    );
   } catch (error) {
     // Scene observers without visitor authority cannot read private history.
     if (!(error instanceof AuthorizationRefusedError)) throw error;
@@ -86,6 +94,7 @@ export async function* sceneHistory(
   after: bigint,
   head: bigint,
   request: SceneFeedRequest,
+  onComplete?: (state: WorldState) => void,
 ) {
   const source = new PostgreSqlJournalRangeSource(client, authorization);
   const cached = request.start;
@@ -145,7 +154,7 @@ export async function* sceneHistory(
   }
   // Row-level security hides private entries. Their positions are holes in a public read,
   // so verify each visible envelope without requiring consecutive sequence numbers.
-  if (through >= head) return;
+  if (through >= head) return onComplete?.(state);
   const rows = await source.readPartitionRows(scope, { from: through + 1n, to: head });
   for (const bytes of rows.eventBytes) {
     const event: StoredEvent = decodeEventBytes(bytes, actorDecodeOptions(bytes));
@@ -185,4 +194,5 @@ export async function* sceneHistory(
       yield { state, event, kernelEvent: undefined };
     }
   }
+  onComplete?.(state);
 }

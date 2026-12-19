@@ -55,6 +55,7 @@ export function usesVisitorSenses(policy: InstalledVisitorPolicy["policy"]): boo
 export function visitorPlaces(
   policy: InstalledVisitorPolicy["policy"],
   route: ReadonlyMap<string, ReadonlySet<string>>,
+  isDark: (spaceId: string) => boolean,
 ) {
   const rooms = new Map(
     policy.spaces.filter((room) => room.denyEntry === undefined).map((room) => [room.id, room]),
@@ -62,6 +63,7 @@ export function visitorPlaces(
   return Array.from(route).flatMap(([spaceId, taken]) => {
     const room = rooms.get(spaceId);
     if (!room) return [];
+    if (isDark(spaceId)) return [{ spaceId, name: "Darkness", exits: [] }];
     return [
       {
         spaceId,

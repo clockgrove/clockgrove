@@ -336,7 +336,11 @@ export async function readScenePerceptions(
   const head = stored.coveredHeadSequence;
   const scope = { ...audience, partitionId: stored.partitionId };
   const visitorScope = { ...scope, worldMembershipId, personaId };
-  const readObserver = async (through: bigint, after = through) => {
+  const readObserver = async (
+    through: bigint,
+    after = through,
+    onHearing?: Parameters<typeof sceneSenses>[5],
+  ) => {
     if (!visitors || !usesVisitorSenses(visitors)) return () => undefined;
     const sensesAt = await sceneSenses(
       client,
@@ -348,6 +352,7 @@ export async function readScenePerceptions(
       visitorScope,
       after,
       through,
+      onHearing,
     );
     return (sequence: bigint): SceneVisitor => ({
       policy: visitors,
@@ -364,6 +369,27 @@ export async function readScenePerceptions(
   if (request.presence !== undefined) {
     const through = request.presenceThrough ?? head;
     const spaceId = await anchorAt(through);
+    let historical: WorldState | undefined;
+    if (through < head && visitors && usesVisitorSenses(visitors)) {
+      // Movement notifications may queue behind later transfers of a burning light.
+      for await (const entry of sceneHistory(
+        client,
+        authorization,
+        scope,
+        stored.packContentHash,
+        through,
+        through,
+        request,
+        (value) => {
+          historical = value;
+        },
+      )) {
+        if (!entry) break;
+      }
+      if (!historical)
+        return { frames: [], room: { spaceId, canSeeVisitors: false, inhabitants: [] } };
+    }
+    const state = historical ?? stored.document.state;
     const map = visitors ?? sceneLabels(state, spaceId);
     const place = map.spaces.find((entry) => entry.id === spaceId);
     if (!place || place.denyEntry !== undefined) return { frames: [] };
@@ -470,7 +496,46 @@ export async function readScenePerceptions(
       ? request.start.spaceId
       : await anchorAt(after);
   const observerId = `scene:${personaId}`;
-  const observerAt = await readObserver(head, after);
+  const hearings: {
+    sequence: bigint;
+    simulationTime: bigint;
+    description: string;
+    spaceId: SpaceId;
+  }[] = [];
+  const observerAt = await readObserver(
+    head,
+    after,
+    (sequence, simulationTime, change, spaceId) => {
+      if (sequence <= after) return;
+      const why = ` Why? ${change.act} (${change.cause}).`;
+      const suffix = why.length < 4096 ? why : ` Why? ${change.act}.`;
+      const available = 4096 - suffix.length;
+      const text =
+        change.text.length <= available
+          ? change.text
+          : `${change.text.slice(0, available - 1).replace(/[\uD800-\uDBFF]$/u, "")}…`;
+      hearings.push({ sequence, simulationTime, spaceId, description: text + suffix });
+    },
+  );
+  // Merge private evidence with public events before advancing the socket cursor.
+  let nextHearing = 0;
+  const hearThrough = (through: bigint) => {
+    while (nextHearing < hearings.length && hearings[nextHearing]!.sequence <= through) {
+      const { sequence, simulationTime, description, spaceId } = hearings[nextHearing++]!;
+      frames.push({
+        protocolVersion: 1,
+        type: "perception",
+        cursor: position(sequence),
+        resolverVersion: "visitor-hearing@1",
+        reasonCode: "direct-target",
+        modality: "sound",
+        simulationTime,
+        spaceId,
+        detailLevel: "full",
+        description,
+      });
+    }
+  };
   for await (const entry of sceneHistory(
     client,
     authorization,
@@ -482,9 +547,11 @@ export async function readScenePerceptions(
   )) {
     if (!entry) {
       if (!frames.length) frames.push(gap);
+      hearThrough(head);
       return finish(await anchorAt(head));
     }
     const { event, kernelEvent, state: at } = entry;
+    hearThrough(event.partitionSequence);
     const anchor = { observerId, spaceId, ceiling: "full" } as const;
     const visitor = observerAt(event.partitionSequence);
     const dark = visitor && visitorDark(visitor.policy, spaceId, at, visitor.senses);
@@ -596,5 +663,6 @@ export async function readScenePerceptions(
       ...(sensed.targetId === undefined ? {} : { targetId: sensed.targetId }),
     });
   }
+  hearThrough(head);
   return finish(spaceId);
 }
