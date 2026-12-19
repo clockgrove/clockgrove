@@ -44,6 +44,8 @@ it("replays personal discoveries and hearing evidence after shared light changes
         source.resources[entry.path] = resource;
         entry.sha256 = await sha256Hex(resource);
       }
+      source.manifest.expectedSeedProjectionHash =
+        "f5980efde0e7c8a50814953de66abca4a4ea65cdbe516c4d7c7ec1227f8a2857";
       await writeFile(join(pack, "manifest.json"), encodeResource(source.manifest));
       for (const [path, bytes] of Object.entries(source.resources)) {
         const file = join(pack, "resources", path);
