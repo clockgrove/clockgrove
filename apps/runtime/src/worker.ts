@@ -497,6 +497,10 @@ export interface RuntimeOwnerBindings {
   readonly graphTraversal?: AuditedPort<GraphTraversalInput, GraphTraversal>;
   /** Registers the caller's scoped usage webhook. */
   readonly usageWebhooks?: AuditedPort<UsageWebhookRequest, UsageWebhookRegistration>;
+  readonly refereeBudgets?: AuditedPort<
+    ReturnType<typeof decodeRefereeBudget>,
+    { enabled: boolean; limitMicrousd: number }
+  >;
   /** Sets a budget of the caller's space (0084); needs `runtime:world-operate`. */
   readonly usageBudgets?: AuditedPort<UsageBudgetRequest, UsageBudgetList>;
   /** Registers the space's scoped admission hook. */
@@ -1123,6 +1127,10 @@ export class RuntimeWorker {
           this.bindings.usageWebhooks,
           "usage-callback",
         ),
+      );
+    if (request.method === "POST" && url.pathname === "/v1/runtime/usage/referee")
+      return this.answer("causal_chain_inspection_answered", (note) =>
+        this.runRead(request, note, decodeRefereeBudget, this.bindings.refereeBudgets),
       );
     if (request.method === "POST" && url.pathname === "/v1/runtime/usage/budget")
       return this.answer("causal_chain_inspection_answered", (note) =>
@@ -3623,6 +3631,24 @@ function worldResult(
   if (result.value.status === "committed") note.revision = result.value.revision;
   const receipt = visitor ? visitorReceipt(result) : result;
   return jsonResponse(encodeCanonicalNode(receipt), worldResultStatus(result));
+}
+
+function decodeRefereeBudget(value: unknown) {
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    throw new ContractDecodeError("referee", "expected settings");
+  const { version, enabled, limitMicrousd, ...scope } = value as Record<string, unknown>;
+  if (
+    version !== 1 ||
+    typeof enabled !== "boolean" ||
+    typeof limitMicrousd !== "number" ||
+    !Number.isSafeInteger(limitMicrousd) ||
+    limitMicrousd < 0
+  )
+    throw new ContractDecodeError(
+      "referee",
+      "expected version 1, enabled and a nonnegative integer limitMicrousd",
+    );
+  return { scope: decodeBrowserScope(scope), enabled, limitMicrousd };
 }
 
 function visitorReceipt(result: WorldCommandResult) {

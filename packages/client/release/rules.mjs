@@ -7,6 +7,14 @@ import { fileURLToPath } from "node:url";
 
 export const PACKAGE_NAME = "@clockgrove/client";
 
+export const RUNNER = "dist/conformance.js";
+
+/** Only the standalone process adapter needs Node built-ins. */
+export function allowedImport(file, specifier) {
+  if (file === RUNNER) return specifier === "node:child_process" || specifier === "node:readline";
+  return specifier.startsWith("./") || specifier.startsWith("../");
+}
+
 /** Each module specifier a JavaScript file or declaration imports or re-exports. */
 export function importSpecifiers(text) {
   const pattern =

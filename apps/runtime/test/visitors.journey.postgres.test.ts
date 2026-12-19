@@ -4,6 +4,7 @@ import {
   decodeConnectionTicket,
   decodeConversationSession,
   decodeObserverSceneMessage,
+  decodeRecordedWhy,
   decodeSceneServerControl,
   encodeSceneConnectionControl,
   SCENE_PROTOCOL,
@@ -15,6 +16,7 @@ import { decodeBrowserScope, WorldClient } from "../../../packages/client/src/in
 import { advanceCommand, commandCounts } from "./world-fixture.js";
 import { configureAutonomousOwner } from "./world-owner/autonomous-parity.js";
 import { forkFixtureWorld } from "./world-owner/fork.js";
+import { expectHistoryReplayInert } from "./world-owner/history-replay.js";
 import { type NativeWorldOwner, runNativeWorldOwnerJourney } from "./world-owner/native-harness.js";
 
 it("visits the lighthouse through authenticated commands and looks after reconnecting", async () => {
@@ -408,4 +410,164 @@ it("visits the lighthouse through authenticated commands and looks after reconne
     await expect(map()).rejects.toMatchObject({ status: 403, reason });
   };
   await runNativeWorldOwnerJourney("fixture+visitors", journey, { pilotTransport });
+});
+
+it("settles unmodelled actions once, keeping the paid referee receipt private through Why and replay", async () => {
+  const prompts: string[] = [];
+  const modelTransport = async (request: Request) => {
+    prompts.push(await request.text());
+    const proposal = prompts.length === 1 ? { kind: "none" } : { kind: "mark", grade: 1 };
+    const parts = [
+      { type: "text-start", id: "t" },
+      { type: "text-delta", id: "t", delta: JSON.stringify({ proposal }) },
+      { type: "text-end", id: "t" },
+      {
+        type: "finish",
+        finishReason: { unified: "stop", raw: "stop" },
+        usage: {
+          inputTokens: { total: 100, noCache: 100, cacheRead: 0, cacheWrite: 0 },
+          outputTokens: { total: 50, text: 50, reasoning: 0 },
+        },
+      },
+    ];
+    return new Response(parts.map((part) => `data: ${JSON.stringify(part)}\n\n`).join(""), {
+      headers: { "content-type": "text/event-stream" },
+    });
+  };
+  await runNativeWorldOwnerJourney(
+    "fixture+visitors",
+    async (owner) => {
+      await owner.sql(
+        "UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-observe')",
+      );
+      expect(
+        (
+          await owner.submit({
+            ...advanceCommand(owner.world, "arrive", 0n, null),
+            type: "visitor.join",
+            payload: { schemaVersion: 1 },
+          })
+        ).status,
+      ).toBe(200);
+      const toolId = "beacon.hammer",
+        targetId = "beacon.desk";
+      const act = async (key: string, action: string, revision = 0n) => {
+        const result = await owner.submit({
+          ...advanceCommand(owner.world, key, 0n, revision),
+          type: "visitor.referee",
+          payload: { schemaVersion: 1, toolId, targetId, action },
+        });
+        expect(result.status, JSON.stringify(result.body)).toBe(
+          key === "off" || key === "spent" ? 409 : 200,
+        );
+        return decodeCanonicalNode(result.body);
+      };
+      const refusal = {
+        events: [],
+        value: { refusal: { reason: "The referee is off or has no budget for this action." } },
+      };
+      const action = "Loosen the desk drawer with the hammer";
+      expect(await act("off", action)).toMatchObject(refusal);
+      await owner.sql(
+        `INSERT INTO clockgrove.referee_budgets(tenant_id,world_id,enabled,limit_microusd) VALUES ('${owner.scope.tenantId}','${owner.scope.worldId}',true,1000000)`,
+      );
+      expect(await act("gold", "Make the desk turn to gold")).toMatchObject({
+        events: [
+          {
+            payload: {
+              effect: { transition: null, revision: "0" },
+              outcome: { changed: false, reason: "That action has no supported effect here." },
+            },
+          },
+        ],
+      });
+      for (const id of ["beacon.lamp", "beacon.nonexistent"]) {
+        const hidden = await owner.submit({
+          ...advanceCommand(owner.world, id, 0n, 0n),
+          type: "visitor.referee",
+          payload: { schemaVersion: 1, toolId, targetId: id, action },
+        });
+        expect(decodeCanonicalNode(hidden.body)).toMatchObject({
+          events: [],
+          value: {
+            refusal: { code: "unknown-target", reason: "Try listening or feeling around here." },
+          },
+        });
+      }
+      await owner.sql(`CREATE FUNCTION interrupt_drawer() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN RAISE EXCEPTION 'interrupt settlement' USING ERRCODE='55P03'; END; $$;
+        CREATE TRIGGER interrupt_drawer BEFORE UPDATE ON clockgrove.command_receipts
+        FOR EACH ROW WHEN (NEW.command_id='drawer' AND NEW.status='committed') EXECUTE FUNCTION interrupt_drawer()`);
+      const interrupted = await owner.submit({
+        ...advanceCommand(owner.world, "drawer", 0n, 0n),
+        type: "visitor.referee",
+        payload: { schemaVersion: 1, toolId, targetId, action },
+      });
+      expect(interrupted.status).toBeGreaterThanOrEqual(400);
+      expect(
+        await owner.sql(
+          "SELECT status FROM clockgrove.command_receipts WHERE command_id='drawer' AND referee_answer IS NOT NULL",
+        ),
+      ).toBe("pending");
+      const spend = await owner.sql("SELECT spent_microusd FROM clockgrove.referee_budgets");
+      await owner.sql("DROP TRIGGER interrupt_drawer ON clockgrove.command_receipts");
+      const result = await act("drawer", action);
+      expect(await owner.sql("SELECT spent_microusd FROM clockgrove.referee_budgets")).toBe(spend);
+      expect(
+        await owner.sql(
+          "SELECT expected->>'partitionRevision' FROM clockgrove.command_receipts WHERE command_id='drawer'",
+        ),
+      ).toBe("0");
+      const eventId = "drawer:event:0";
+      const outcome = {
+        changed: true,
+        reason: "The tool left a mark on the target.",
+        mark: 1,
+        disclosure: { voiceMode: "interpreted", text: "AI referee decision" },
+      };
+      expect(result).toMatchObject({
+        events: [
+          {
+            type: "visitor.referee",
+            eventId,
+            attribution: { personaId: "persona-runtime" },
+            payload: {
+              effect: {
+                revision: "1",
+                transition: { targetId, condition: { mark: 1, damageEventId: eventId } },
+              },
+              outcome,
+            },
+          },
+        ],
+      });
+      expect(await act("drawer", action)).toEqual(result);
+      const why = await owner.request("/v1/runtime/why", { version: 1, ...owner.scope, eventId });
+      expect(why.status, JSON.stringify(why.body)).toBe(200);
+      expect(decodeRecordedWhy(why.body).visitorReferee).toEqual({ eventId, ...outcome });
+      for (const secret of [action, toolId, "inputTokens"])
+        expect(JSON.stringify(why.body)).not.toContain(secret);
+      expect(
+        JSON.parse(
+          await owner.sql(
+            "SELECT inputs->'referee' FROM clockgrove.authority_decisions WHERE command_id='drawer'",
+          ),
+        ),
+      ).toMatchObject({
+        action,
+        pair: { toolId, targetId },
+        receipt: {
+          callId: eventId,
+          costMicrousd: 1400,
+          attempts: [{ model: "anthropic/claude-opus-5.5", inputTokens: 100, outputTokens: 50 }],
+        },
+      });
+      await owner.sql("UPDATE clockgrove.referee_budgets SET limit_microusd=spent_microusd");
+      expect(await act("spent", action, 1n)).toMatchObject(refusal);
+      await expectHistoryReplayInert(owner, async () => prompts.length);
+      expect(prompts).toHaveLength(2);
+      expect(prompts[1]).toContain(action);
+    },
+    { modelTransport },
+  );
 });
