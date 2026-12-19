@@ -17,11 +17,11 @@ export const participantScripts = [
   ],
 ];
 
-export async function runParticipant({ token, deploy, out, transport }) {
-  const { origin, scope, send, post } = await stagingPilot({ token, deploy, transport });
+export async function runParticipant({ credential, deploy, out, transport }) {
+  const { origin, scope, send, post } = await stagingPilot({ credential, deploy, transport });
   const { WorldClient } = await import("../../packages/client/src/index.ts");
   const client = new WorldClient(origin, { fetch: send });
-  const access = { scope, credential: async () => token };
+  const access = { scope, credential };
   const records = [];
   const sessions = new Set();
   for (const [index, script] of participantScripts.entries()) {

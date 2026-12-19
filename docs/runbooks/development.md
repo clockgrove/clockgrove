@@ -94,7 +94,7 @@ Focused suites rerun files the canonical commands already run:
 | `pnpm run qualify:wave2 [--qualification <dir>] [--wave2 <dir>] [--out <dir>]` | `wave2-evidence-manifest.json`; exit items: `scripts/ci/wave2-exit-checklist.json`. `test:db` and `test:long-run` write its inputs only when `CLOCKGROVE_WAVE2_EVIDENCE` names a directory. |
 | `pnpm run qualify:wave3:load-curves [<dir>]` | `wave3-load-curves.json`: the §19 load fixture alone, with a 10-minute wall-time bound ([runtime.md](runtime.md#runtime-budgets-and-load-curves)). |
 | `pnpm run qualify:wave3 [--qualification <dir>] [--load-curves <dir>] [--out <dir>]` | `wave3-evidence-manifest.json`; exit items: `scripts/ci/wave3-exit-checklist.json`. |
-| `pnpm run qualify:wave5 [--out <dir>] [--hosted-evidence <dir>]...` | `wave5-manifest.json`, default `.qualification/wave5-<ms>/`. Runs the suites in `scripts/ci/qualify-wave5-scenarios.json` and `test:db` on the fixture world with every live model switch and provider key cleared. |
+| `pnpm run qualify:wave5 [--out <dir>] [--hosted-evidence <dir>]...` | `wave5-manifest.json`, default `.qualification/wave5-<ms>/`. Runs `scripts/ci/qualify-wave5-scenarios.json` suites and `test:db` on worlds/fixture with live switches and provider keys cleared. |
 | `pnpm qualify:wave8:local [--out <dir>]` | Clean HEAD, fresh output. Nightly archives `wave8-local-evidence/wave8-manifest.json`. Dispatch `qualify:wave8:start:staging`, redeploy that HEAD, then dispatch `qualify:wave8:staging`. Hosted checks stay pending without paired artifacts (`--hosted-start-evidence <start-dir> --hosted-evidence <finish-dir>`). Invalid pairs fail. |
 
 Downstream, `clockgrove/raccoon-world` owns `test:visual`, `test:e2e:demo` and `test:world-pack:green-lake`. Pin the manifest’s commit for demo qualification.
@@ -103,14 +103,20 @@ Validation recomputes each exit disposition and rejects unsupported claims.
 
 ### Wave 5 on staging
 
-Approve both Qualification runs (#1344).
+Approve each dispatch (#1344).
 
-1. During `qualify:wave5:start:staging`, wait for “Wave 5 ready for redeploy”. Redeploy the same commit while the socket remains open.
-2. After start succeeds, `qualify:wave5:staging` checks its PostgreSQL checkpoint and a beacon.master conversation. Both rows await passing `--hosted-evidence`.
+1. During `qualify:wave5:start:staging`, redeploy the same commit at “Wave 5 ready for redeploy” with the socket open.
+2. After success, `qualify:wave5:staging` checks the PostgreSQL checkpoint and beacon.master conversation. Both require passing `--hosted-evidence`.
 
 Locally (unset `CLOCKGROVE_CLOUD_ENVIRONMENT`, pass `--out <dir>`), both report `hosted only` and exit 1.
 
-[Scripted rubric pilot commands](../../scripts/ci/run-rubric-pilot.mjs)
+The rubric pilot spends Gateway credits and can change staging.
+
+```sh
+gh workflow run qualification.yml --ref main -f hosted=qualify:wave5:pilot:staging
+```
+
+Keep the downloaded artifact private. On the deployed commit, run `pnpm run qualify:wave5` with one `--pilot-evidence` per `out/pilot/scored-*.json`. See `out/pilot/summary.json`.
 
 ### CI
 
@@ -131,7 +137,7 @@ Locally (unset `CLOCKGROVE_CLOUD_ENVIRONMENT`, pass `--out <dir>`), both report 
 
 #### Hosted qualification
 
-Dispatching Qualification with `hosted` naming one `qualify:<name>:staging` script runs it alone, after the `staging` environment's approval, on staging's last successful deploy, which main must contain, checked out in place. The `hosted-evidence-<run>-<attempt>` artifact holds the `out/` evidence, receipt and `hosted-evidence.json`, which manifests cite by run id and digest. `scripts/ci/hosted-qualification.mjs` holds the contract.
+After staging approval, [Qualification](../../scripts/ci/hosted-qualification.mjs) runs only the dispatched `hosted` script (`qualify:<name>:staging`) on staging’s last successful deploy (checked out from main). Manifests cite `hosted-evidence-<run>-<attempt>` (`out/`, receipt, `hosted-evidence.json`) by run ID and digest.
 
 ### Repository checks
 

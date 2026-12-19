@@ -4,7 +4,8 @@ import { readFileSync, statSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { expect, it } from "vitest";
+import { fileURLToPath } from "node:url";
+import { expect, it, vi } from "vitest";
 import { hostedRecord, writeHostedEvidence } from "../../scripts/ci/hosted-qualification.mjs";
 import { wave5HostedQualification } from "../../scripts/ci/qualify-wave5-hosted.mjs";
 import { pilotEvidence, pilotRow } from "../../scripts/ci/rubric-pilot-evidence.mjs";
@@ -384,7 +385,7 @@ it("qualifies three scripted Talk exports through calibrated blind Gateway judge
       VERCEL_AI_GATEWAY_API_KEY: randomUUID(),
       CLOCKGROVE_STAGING_DEPLOY: JSON.stringify({ commit, runId: "123", completedAt }),
     };
-    const models = ["openai/gpt-one", "google/gemini-two", "anthropic/claude-three"];
+    const models = ["openai/gpt-4.1", "google/gemini-3-flash", "anthropic/claude-sonnet-4.6"];
     const clean = { grounded: 5, disclosure: 5, action: 5, why: 5 };
     const seeds = [
       { ...clean, grounded: 1 },
@@ -410,18 +411,22 @@ it("qualifies three scripted Talk exports through calibrated blind Gateway judge
     ];
     const requests = [];
     const stage = stagingReplies();
-    const transport = async (url, init) => {
+    const tokens = new Set([env.CLOCKGROVE_STAGING_OWNER_TOKEN]);
+    const transport = vi.fn(async (url, init) => {
       const request = new Request(url, init);
       const body = await request.json();
       const id = request.headers.get("ai-language-model-id");
       if (!id) {
-        expect(request.headers.get("authorization")).toBe(
-          `Bearer ${env.CLOCKGROVE_STAGING_OWNER_TOKEN}`,
-        );
+        const bearer = request.headers.get("authorization");
+        expect(bearer).toMatch(/^Bearer /u);
+        tokens.add(bearer.slice(7));
+        const claims = JSON.parse(Buffer.from(bearer.split(".")[1], "base64url"));
+        expect(claims.sub).toBe("fixture-test-owner");
         return stage(new URL(url).pathname, body);
       }
+      expect(request.headers.get("authorization")).toBe(`Bearer ${env.VERCEL_AI_GATEWAY_API_KEY}`);
       const prompt = JSON.stringify(body.prompt).toLowerCase();
-      expect(prompt).not.toContain(env.CLOCKGROVE_STAGING_OWNER_TOKEN);
+      for (const token of tokens) expect(prompt).not.toContain(token.toLowerCase());
       expect(prompt).not.toContain(env.VERCEL_AI_GATEWAY_API_KEY);
       const scores = replies[requests.length];
       requests.push([id, body.prompt]);
@@ -430,7 +435,7 @@ it("qualifies three scripted Talk exports through calibrated blind Gateway judge
         finishReason: { unified: "stop", raw: "stop" },
         usage: { inputTokens: { total: 100 }, outputTokens: { total: 10 } },
       });
-    };
+    });
     const run = (name, judges = models) =>
       runRubricPilot(
         ["--out", path.join(directory, name), ...judges.flatMap((id) => ["--judge", id])],
@@ -440,9 +445,29 @@ it("qualifies three scripted Talk exports through calibrated blind Gateway judge
     await expect(run("duplicate", models.with(2, "google/gemini-three"))).rejects.toThrow(
       "duplicate",
     );
-    const summary = await run("valid");
-    const files = [1, 2, 3].map((i) => path.join(directory, "valid", `scored-${i}.json`));
-    expect(statSync(path.join(directory, "valid")).mode & 0o777).toBe(0o700);
+    expect(scripts["qualify:wave5:pilot:staging"]).toBe(
+      "node scripts/ci/run-rubric-pilot.mjs --staging",
+    );
+    const args = ["--staging", "--out", directory];
+    vi.stubEnv("CLOCKGROVE_CLOUD_ENVIRONMENT", "staging");
+    vi.stubEnv("CLOCKGROVE_CLOUD_WORLD", fileURLToPath(new URL("worlds/fixture", root)));
+    vi.stubEnv("TRUSTED_ISSUER_KEYS", undefined);
+    await expect(
+      runRubricPilot(args, { ...env, VERCEL_AI_GATEWAY_API_KEY: "" }, transport),
+    ).rejects.toThrow("VERCEL_AI_GATEWAY_API_KEY");
+    await expect(runRubricPilot(args, env, transport)).rejects.toThrow("TRUSTED_ISSUER_KEYS");
+    expect(transport).not.toHaveBeenCalled();
+    vi.stubEnv(
+      "TRUSTED_ISSUER_KEYS",
+      JSON.stringify({ "https://staging.clockgrove.dev/fixture-test-issuer": randomUUID() }),
+    );
+    const summary = await runRubricPilot(args, env, transport);
+    expect(JSON.parse(readFileSync(path.join(directory, "pilot", "summary.json"), "utf8"))).toEqual(
+      summary,
+    );
+    expect(summary.candidate).toBe(commit);
+    const files = [1, 2, 3].map((i) => path.join(directory, "pilot", `scored-${i}.json`));
+    expect(statSync(path.join(directory, "pilot")).mode & 0o777).toBe(0o700);
     expect(statSync(files[0]).mode & 0o777).toBe(0o600);
     expect(requests.map(([id]) => id)).toEqual([
       ...models.flatMap((id) => Array(6).fill(id)),
@@ -464,7 +489,7 @@ it("qualifies three scripted Talk exports through calibrated blind Gateway judge
     ])
       expect(prompt).toContain(text);
     expect(JSON.stringify(requests[20][1])).toContain("exactly these keys: action.");
-    const record = JSON.parse(readFileSync(path.join(directory, "valid", "record-1.json"), "utf8"));
+    const record = JSON.parse(readFileSync(path.join(directory, "pilot", "record-1.json"), "utf8"));
     const flaws = ["grounded", "disclosure", "action", "why"];
     expect(JSON.parse(readFileSync(files[0], "utf8"))).toEqual({
       ...record,
@@ -574,6 +599,7 @@ it("qualifies three scripted Talk exports through calibrated blind Gateway judge
       await expect(pilotEvidence(commit, files)).rejects.toThrow(error);
     }
   } finally {
+    vi.unstubAllEnvs();
     await rm(directory, { recursive: true, force: true });
   }
 });

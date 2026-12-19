@@ -1,11 +1,6 @@
-// Wave 5 rubric pilot (#1552). From the deployed checkout, set CLOCKGROVE_STAGING_OWNER_TOKEN,
-// VERCEL_AI_GATEWAY_API_KEY and CLOCKGROVE_STAGING_DEPLOY (receipt JSON with commit, decimal
-// string runId and UTC completedAt). Set PILOT to a new directory outside the checkout.
-// Set FIRST, SECOND and THIRD to available Gateway model IDs, one each from openai/gpt-,
-// google/gemini- and anthropic/claude-. The last judge resolves disputed items.
-//
-//   node scripts/ci/run-rubric-pilot.mjs --out "$PILOT" --judge "$FIRST" --judge "$SECOND" --judge "$THIRD"
-//   pnpm run qualify:wave5 --pilot-evidence "$PILOT/scored-1.json" --pilot-evidence "$PILOT/scored-2.json" --pilot-evidence "$PILOT/scored-3.json"
+// Wave 5 rubric pilot (#1552). Dispatch qualify:wave5:pilot:staging as in the development runbook.
+// For a direct run, pass --out <new directory> and three --judge IDs, with
+// CLOCKGROVE_STAGING_OWNER_TOKEN, VERCEL_AI_GATEWAY_API_KEY and CLOCKGROVE_STAGING_DEPLOY set.
 //
 // This spends Gateway credits, runs three Talk scripts with beacon.pilot that can change staging,
 // and sends blinded dialogue and selected evidence to judges. Keep records and scores private
@@ -22,23 +17,51 @@ import { parseArgs } from "node:util";
 import { createPilotJudge } from "./judge-rubric-pilot.mjs";
 import { checkScriptedConversations, pilotEvidence } from "./rubric-pilot-evidence.mjs";
 import { runParticipant } from "./scripted-rubric-pilot.mjs";
+import { stagingOwner } from "./staging-runtime.mjs";
+
+// The last judge resolves disputed items.
+const stagingJudges = ["openai/gpt-4.1", "google/gemini-3-flash", "anthropic/claude-sonnet-4.6"];
+
+class PilotCredentialError extends Error {}
+
+async function stagingCredential() {
+  try {
+    const { token } = await stagingOwner();
+    if (token?.trim()) return token;
+  } catch {
+    // The issuer's diagnostics can include secret material.
+  }
+  throw new PilotCredentialError("Missing staging owner token. Check TRUSTED_ISSUER_KEYS.");
+}
 
 export async function runRubricPilot(args, env, transport = fetch) {
   const { values } = parseArgs({
     args,
-    options: { out: { type: "string" }, judge: { type: "string", multiple: true } },
+    options: {
+      staging: { type: "boolean" },
+      out: { type: "string" },
+      judge: { type: "string", multiple: true },
+    },
   });
-  const token = env.CLOCKGROVE_STAGING_OWNER_TOKEN;
+  assert(values.out && !(values.staging && values.judge));
+  const apiKey = env.VERCEL_AI_GATEWAY_API_KEY;
+  if (!apiKey?.trim()) throw new PilotCredentialError("Missing VERCEL_AI_GATEWAY_API_KEY");
+  const credential = values.staging
+    ? stagingCredential
+    : async () => env.CLOCKGROVE_STAGING_OWNER_TOKEN;
+  // Check access before spending on calibration. The hosted token lasts only a minute,
+  // so mint again for each Talk and export request.
+  if (!(await credential())?.trim())
+    throw new PilotCredentialError("Missing CLOCKGROVE_STAGING_OWNER_TOKEN");
   const deploy = JSON.parse(env.CLOCKGROVE_STAGING_DEPLOY);
-  const out = values.out;
-  assert(token?.trim() && out);
+  const out = values.staging ? join(values.out, "pilot") : values.out;
   await mkdir(out, { mode: 0o700 });
   const judge = await createPilotJudge({
-    models: values.judge,
-    apiKey: env.VERCEL_AI_GATEWAY_API_KEY,
+    models: values.staging ? stagingJudges : values.judge,
+    apiKey,
     transport,
   });
-  const records = await runParticipant({ token, deploy, out, transport });
+  const records = await runParticipant({ credential, deploy, out, transport });
   checkScriptedConversations(records);
   const files = [];
   for (const [index, record] of records.entries()) {
@@ -50,16 +73,25 @@ export async function runRubricPilot(args, env, transport = fetch) {
     });
     files.push(file);
   }
-  return { candidate: deploy.commit, evidence: await pilotEvidence(deploy.commit, files) };
+  const summary = { candidate: deploy.commit, evidence: await pilotEvidence(deploy.commit, files) };
+  if (values.staging) {
+    await writeFile(join(out, "summary.json"), `${JSON.stringify(summary)}\n`, {
+      flag: "wx",
+      mode: 0o600,
+    });
+  }
+  return summary;
 }
 
 if (import.meta.main) {
   try {
     console.log(JSON.stringify(await runRubricPilot(process.argv.slice(2), process.env)));
-  } catch {
+  } catch (error) {
     // Assertion errors and provider diagnostics can contain private dialogue.
     console.error(
-      "Pilot failed. Check credentials, deployment, output directory and judge calibration.",
+      error instanceof PilotCredentialError
+        ? error.message
+        : "Pilot failed. Check credentials, deployment, output directory and judge calibration.",
     );
     process.exitCode = 1;
   }
