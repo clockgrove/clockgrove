@@ -5,6 +5,7 @@ import type {
   PrincipalId,
   SpaceId,
   StreamId,
+  WorldMembershipId,
   WorldPersonaId,
 } from "@clockgrove/contracts";
 import { createWorldState } from "@clockgrove/domain";
@@ -368,10 +369,32 @@ it("confirms a lethal blow, cancels the decision and replays death and successio
   });
   const marked = {
     ...policy,
-    entities: policy.entities.map((e) => ({ ...e, irreversible: true })),
+    entities: policy.entities.map((e) => ({ ...e, irreversible: true, light: e.id === objectId })),
+    standingSounds: [
+      {
+        id: "hum",
+        spaceId,
+        radius: 1,
+        silentWhenBurningIn: [spaceId],
+        description: "Humming.",
+        stopped: "Silence.",
+        returned: "It resumes.",
+      },
+    ],
+  };
+  const senses = { ...emptyVisitorSenses, burning: [objectId] };
+  const listener = {
+    personaId: "ben" as WorldPersonaId,
+    principalId: "other" as PrincipalId,
+    worldMembershipId: "other-member" as WorldMembershipId,
+    spaceId,
   };
   const prepared = prepareVisitorReferee(
-    { visitor, policy: marked, current: { state: living, possessions: [] } },
+    {
+      visitor: { ...visitor, senses },
+      policy: marked,
+      current: { state: living, possessions: [] },
+    },
     call,
     pair,
   );
@@ -475,6 +498,8 @@ it("confirms a lethal blow, cancels the decision and replays death and successio
               revision: living.revision,
               packContentHash: "pack",
               visitorAnchor: spaceId,
+              visitorSenses: senses,
+              visitorListeners: [listener],
               holdings: { possessions: [], presentPersonas: [] },
               ...(warningActHash && { warningActHash }),
               refereeDecision: {
@@ -499,10 +524,22 @@ it("confirms a lethal blow, cancels the decision and replays death and successio
     VISITOR_REFEREE,
     "lifecycle.died",
     "lifecycle.successor-intended",
+    "visitor.hearing",
   ]);
+  expect(committed.events.map((e) => e.eventId)).toEqual([
+    "confirm:event:0",
+    "confirm:event:1",
+    "confirm:event:2",
+    "confirm:event:3",
+  ]);
+  expect(committed.events[3]).toMatchObject({
+    privacyClass: "operator_evidence",
+    payload: { ...listener, kind: "sound-returned", act: "referee", soundId: "hum" },
+  });
+  expect(committed.stableResult).toMatchObject({ eventCount: 3 });
   expect(committed.events[1]?.payload).toMatchObject({ lifecycleActorId: objectId });
   expect(committed.dispatches).toMatchObject([
-    { channel: "world-reactions", eventId: "confirm:event:0" },
+    { channel: "world-reactions", eventId: "confirm:event:0", payload: { eventCount: 3 } },
   ]);
   expect(committed.schedules).toEqual({
     done: [{ scheduleId: "decision", idempotencyKey: "occurrence" }],
@@ -520,7 +557,7 @@ it("confirms a lethal blow, cancels the decision and replays death and successio
       state: createWorldState({ ...living, simulationTime: integratedAt }),
       coveredPartitionSequence: 0n,
     },
-    3n,
+    4n,
     {
       birth: { readBirth: unexpected },
       decodeResource: unexpected,

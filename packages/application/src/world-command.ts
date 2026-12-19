@@ -1045,6 +1045,7 @@ function appendControl(
     events.push(draftOf(request, event.attribution, event, events.length, lifecycle));
   // The public receipt must not reveal how many other visitors heard the act.
   const eventCount = events.length;
+  const dispatches = lifecycle.length ? worldReactionDispatches(request, events) : undefined;
   const sensory = settlement && settleVisitorSenses({ ...settlement, firstEventIndex: eventCount });
   if (sensory) {
     if (!sensory.ok) return visitorRefusal(sensory);
@@ -1059,7 +1060,7 @@ function appendControl(
     events,
     ...(clockPolicy === undefined ? {} : { clockPolicy }),
     state,
-    ...(lifecycle.length && { dispatches: worldReactionDispatches(request, events) }),
+    ...(dispatches && { dispatches }),
     schedules: lifecycle.length
       ? scheduleChanges(locked.schedules, state.schedules)
       : { done: [], put: [] },
