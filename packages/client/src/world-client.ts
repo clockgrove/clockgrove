@@ -578,7 +578,12 @@ export class WorldClient {
     );
   }
 
-  /** Authorized world-wide events since this member timeline cursor; no model dependency. */
+  /**
+   * Summarizes authorized events across the world since this member’s timeline cursor
+   * without a model. Includes other visitors’ arrivals, departures, moves, speech and
+   * emotes the member could perceive at the time, plus same-room whispers addressed
+   * to the member. Use each cited source’s scope and event ID with `readWhy`.
+   */
   readAwaySummary(
     credential: CredentialProvider,
     scope: BrowserScope,
