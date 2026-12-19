@@ -173,6 +173,18 @@ function viewerId({ issuer, subject }: IssuedToken) {
   return createHash("sha256").update(JSON.stringify({ issuer, subject })).digest("hex");
 }
 
+function listPage(params: URLSearchParams) {
+  const cursors = params.getAll("cursor");
+  if (cursors.length > 1 || params.has("after")) return;
+  params.delete("cursor");
+  const size = page(params);
+  if (!size) return;
+  if (cursors.length === 0) return { limit: size.limit };
+  const match = /^(0|[1-9]\d*)\.([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})$/u.exec(cursors[0]!);
+  if (!match || !Number.isSafeInteger(Number(match[1]))) return;
+  return { limit: size.limit, cursor: { time: Number(match[1]), id: match[2]! } };
+}
+
 function denied() {
   return json({ error: "authorization_refused" }, 403);
 }
@@ -238,6 +250,7 @@ export function openPrivateGames(options: {
     const { pathname: path, searchParams } = new URL(request.url);
     // Only the local Worker forwards this request after the runtime inspector admits it.
     const worldCosts = request.method === "POST" && path === "/v1/runtime/model-costs/query";
+    const list = request.method === "GET" && path === "/v1/private-games";
     const start = request.method === "POST" && path === "/v1/private-games";
     const route = /^\/v1\/private-games\/([^/]+)(?:\/([^/]+))?$/u.exec(path);
     const complete =
@@ -262,7 +275,7 @@ export function openPrivateGames(options: {
     const write =
       request.method === "POST" &&
       ["act", "undo", "start-over", "restart", "calls"].includes(operation);
-    if (!start && !worldCosts && !(id && (read || write || copy || complete)))
+    if (!start && !list && !worldCosts && !(id && (read || write || copy || complete)))
       return json({ error: "unknown-route" }, 404);
 
     const auth = request.headers.get("authorization");
@@ -298,11 +311,27 @@ export function openPrivateGames(options: {
         .sign(Buffer.from(store.key, "base64url"));
     }
     const credential = token ?? /^Bearer (\S+)$/iu.exec(auth ?? "")?.[1];
-    if (!credential) return json({ error: "invalid-token" }, 401);
+    if (!credential) {
+      if (list) store.audit("anonymous", null, "list", "deny");
+      return json({ error: "invalid-token" }, 401);
+    }
     const verified = await verifier.verifyToken(credential).catch(() => undefined);
     const player = verified && verified.callerKind !== "service" ? verified : undefined;
-    const viewer = (read || worldCosts) && player && (await inspector(credential, player));
+    const viewer = (read || list || worldCosts) && player && (await inspector(credential, player));
     const missing = () => json({ error: "unknown-game" }, 404);
+    if (list) {
+      const actor = verified ? viewerId(verified) : "anonymous";
+      if (!viewer) {
+        store.audit(actor, null, "list", "deny");
+        return json({ error: "forbidden" }, 403);
+      }
+      const input = listPage(searchParams);
+      if (!input) {
+        store.audit(actor, null, "list", "deny");
+        return json({ error: "invalid-page" }, 400);
+      }
+      return json(store.list(actor, input.limit, input.cursor));
+    }
     if (worldCosts) {
       const input = (await request.json()) as typeof options.scope & {
         fromMs: number;
@@ -442,7 +471,7 @@ export function openPrivateGames(options: {
         const journal = game.snapshot().journal;
         return (
           store.create(
-            answer.gameId,
+            answer,
             owner,
             journal,
             identity.issuer === guest.issuer,
@@ -533,10 +562,7 @@ export function openPrivateGames(options: {
             journal,
             answer.refusal ? rules.get(answer.refusal.code) : directWin ? "win" : null,
           ),
-          next: {
-            journal,
-            refusal: answer.refusal ?? null,
-          },
+          next: { journal, answer },
         };
       });
       if (read) {

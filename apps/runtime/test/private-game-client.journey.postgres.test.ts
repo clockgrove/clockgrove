@@ -27,9 +27,16 @@ const generated = await world.readDirectory(credential, signal);
 const client = new PrivateGameClient(process.argv[2]);
 const { answer, token } = await client.start();
 const game = [answer.gameId, token];
+const other = await client.start();
+const owner = await credential();
+const before = await client.list(owner);
 const refused = await client.act(...game, { kind: "move", exit: "up" });
 const why = await client.why(...game);
 const won = await client.act(...game, { kind: "move", exit: "north" });
+const all = await client.list(owner);
+const first = await client.list(owner, { limit: 1 });
+const last = await client.list(owner, { limit: 1, cursor: first.nextCursor });
+const denied = await client.list(token).catch(({ status, reason }) => [status, reason]);
 const { score } = await client.score(...game);
 const { points } = await client.whyScore(...game);
 const { journal } = await client.journal(...game);
@@ -40,6 +47,9 @@ const undo = await client.undo(...game);
 const over = await client.startOver(...game);
 const restart = await client.restart(...game);
 console.log(JSON.stringify({
+  ids: [answer.gameId, other.answer.gameId],
+  before: before.games.map(game => game.gameId),
+  all, first, last, denied,
   parents, traces: [supplied.traceId, generated.traceId],
   start: [answer.turn, answer.outcome], refusal: [refused.turn, why.refusal, past.refusal], event,
   result: [won.turn, won.outcome, score, current.turn], points,
@@ -76,10 +86,12 @@ it("wins the local lighthouse game using only the packed client", async ({ onTes
   const ready = Promise.withResolvers<LocalWorldReady>();
   const stop = Promise.withResolvers<void>();
   const observations: string[] = [];
+  let now = 0;
   const running = runLocalWorld(
     {
       pack,
       port: 0,
+      privateGameNow: () => ++now,
       privateGameDirectory: join(work, "state"),
       sessionMs: 5 * 60_000,
       onRuntimeLog(message) {
@@ -96,7 +108,24 @@ it("wins the local lighthouse game using only the packed client", async ({ onTes
       cwd: work,
       env: { ...process.env, LOCAL_OWNER: world.owner.credential },
     });
-    const output = JSON.parse(result.stdout);
+    const {
+      ids: [played, other],
+      before,
+      all,
+      first,
+      last,
+      denied,
+      ...output
+    } = JSON.parse(result.stdout);
+    expect(before).toEqual([other, played]);
+    expect(all.nextCursor).toBeNull();
+    expect(all.games).toMatchObject([
+      { gameId: played, turn: 1, status: "won" },
+      { gameId: other, turn: 0, status: "playing" },
+    ]);
+    expect(first).toEqual({ games: [all.games[0]], nextCursor: expect.any(String) });
+    expect(last).toEqual({ games: [all.games[1]], nextCursor: null });
+    expect(denied).toEqual([403, "forbidden"]);
     const generated = output.parents[1];
     expect(generated).toMatch(/^00-(?!0{32})[a-f0-9]{32}-(?!0{16})[a-f0-9]{16}-00$/u);
     const traces = [parent.slice(3, 35), generated.slice(3, 35)];
