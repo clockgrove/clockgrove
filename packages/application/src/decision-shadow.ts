@@ -110,6 +110,7 @@ export interface ShadowDecider {
   pick(
     request: Readonly<{
       alias: string;
+      promptVersion?: string;
       callId: string;
       state: string;
       options: Readonly<Record<string, string>>;
@@ -624,6 +625,7 @@ export async function runDecisionShadow(input: {
     ].sort(byFeatureName);
     const outcome = await decider.pick({
       alias: point.modelAlias,
+      promptVersion: "decision-shadow@1",
       callId: `${request.requestId}:${request.objectId}:${request.simulationTime}:${point.id}`,
       state: `Actor ${request.objectId}. State: ${describeFeatures(actorState) || "none recorded"}.\nCandidate actions, already valid in the world:\n${candidates.map((candidate) => `- ${candidate.key}: ${describe(candidate)}`).join("\n")}\nFeature scales:\n${featureLegend(shownNames)}`,
       options,
