@@ -853,6 +853,7 @@ export async function publicRecordedWhy(
     useEvent &&
     decodePublicVisitorUse({
       eventId: useEvent.eventId,
+      ...(payload?.confirmed === undefined ? {} : { confirmed: payload.confirmed }),
       use: payload?.use,
       toolId: payload?.toolId,
       targetId: payload?.targetId,

@@ -190,6 +190,8 @@ Cognitive and interpreted entities offer Talk until death. Actors and canonical 
 
 Optional Why fields [`visitorUse`](visitor-anchors.md#visitor-use-and-physical-condition) and
 `visitorReferee` each require a matching `public_scene` journal `eventId` in `grounding.citations`.
+Both may include `confirmed: true` when the visitor confirmed an irreversible act.
+For `visitorReferee`, confirmation requires `changed: true`.
 `visitorReferee` reports a public `visitor.referee` event’s `eventId`, engine `reason`, boolean
 `changed` and `disclosure` (`voiceMode: "interpreted"`, `text: "AI referee decision"`).
 Include `mark` (1–3) exactly when changed. Visitor text, principal identity and model receipts stay private.
