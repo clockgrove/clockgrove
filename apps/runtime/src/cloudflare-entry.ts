@@ -228,6 +228,7 @@ import {
   TypedQueueConsumer,
 } from "./queues.js";
 import { withRequestTrace } from "./request-trace.js";
+import type { RerunEnvironment } from "./rerun-model.js";
 import {
   composeResearch,
   type ResearchConfiguration,
@@ -1306,7 +1307,8 @@ export function composeRunInspector(
     | "ARTIFACTS_BUCKET"
     | "METRICS"
     | "HYPERDRIVE"
-  >,
+  > &
+    RerunEnvironment,
 ): RuntimeOwnerBindings["runs"] {
   const session = artifactSession(env);
   if (session === undefined) return undefined;
@@ -1339,6 +1341,14 @@ export function composeRunInspector(
               ),
           }),
         ),
+      deny,
+    },
+    rerun: {
+      inspect: (input, context) => inspector((runs) => runs.rerun(input, context, env)),
+      deny,
+    },
+    rerunBudget: {
+      inspect: (input, context) => inspector((runs) => runs.rerunBudget(input, context)),
       deny,
     },
     modelCalls: {
@@ -1599,6 +1609,7 @@ export interface RuntimeEnvironment {
   /** The world owner's approver of protected writes, `{"principal":…}` or `{"role":…}` (issue 359). */
   readonly WORLD_APPROVER?: string;
   readonly WAKE_TRIAGE_CONFIG?: string;
+  readonly RERUN_DECISION_CEILINGS?: string;
   /** Enables bounded belief checks after perception commits. */
   readonly BELIEF_CHECK_SHADOW_CONFIG?: string;
   /** The world owner's pack size raises, JSON such as `{"resources":2048}`; absent, the defaults. */

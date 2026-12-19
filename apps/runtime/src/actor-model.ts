@@ -49,6 +49,7 @@ import { MCP_READ_TURN_DEFAULTS, type TraceContext } from "@clockgrove/persisten
 import { now } from "./clock.js";
 import { observeGateway } from "./engine-telemetry.js";
 import { modelSafetyIdentifier } from "./model-safety-identifier.js";
+import type { TalkStep } from "./rerun-source.js";
 import { modelTrace } from "./traced-model-gateway.js";
 import type { BuiltCommandFields, WorldCommandInput } from "./world-commands.js";
 
@@ -265,7 +266,7 @@ export function describeScene(
 }
 
 // Decision: 4 KiB accommodates percent-encoded installation/candidate/version pins (256 bytes each).
-const OUTPUT = z.object({
+export const OUTPUT = z.object({
   reply: z.string().min(1).max(2000),
   command: z
     .object({
@@ -393,13 +394,16 @@ export interface ActorModelDeps {
     runId: string,
     callId: string,
     trace: TraceContext,
-  ) => Promise<void>;
+  ) => Promise<TalkStep | undefined>;
   readonly recordCall?: (
     participant: ConversationSessionParticipant,
     session: ConversationSession,
     runId: string,
     record: ModelCallRecord,
     trace: TraceContext,
+    request: Pick<ModelRequest, "alias" | "system" | "messages">,
+    answer: unknown,
+    step: TalkStep | undefined,
   ) => Promise<void>;
   /**
    * Records the breaker changes a step's model call caused on the run that made the call, before
@@ -576,8 +580,10 @@ export function actorPreparedResponder(deps: ActorModelDeps): PreparedResponder 
       reserveMicrousd,
       send: async (reserveFallback) => {
         const trace = modelTrace();
-        if (turn !== undefined)
-          await deps.bindCall?.(participant, session, turn.runId, request.callId, trace);
+        const step =
+          turn === undefined
+            ? undefined
+            : await deps.bindCall?.(participant, session, turn.runId, request.callId, trace);
         const response = await sendActorStep(
           deps,
           scene,
@@ -585,10 +591,19 @@ export function actorPreparedResponder(deps: ActorModelDeps): PreparedResponder 
           withheld,
           trace,
           reserveFallback,
-          async (record) => {
+          async (record, answer = null) => {
             if (turn === undefined) return;
             try {
-              await deps.recordCall?.(participant, session, turn.runId, record, trace);
+              await deps.recordCall?.(
+                participant,
+                session,
+                turn.runId,
+                record,
+                trace,
+                request,
+                answer,
+                step,
+              );
             } catch (error) {
               warnEvidenceFailure("model_call_evidence_not_recorded", record.callId, error);
             }
@@ -675,7 +690,7 @@ async function sendActorStep(
   withheld: number,
   trace: TraceContext,
   reserveFallback: ((microusd: number) => Promise<boolean>) | undefined,
-  recordEvidence: (record: ModelCallRecord) => Promise<void>,
+  recordEvidence: (record: ModelCallRecord, answer?: unknown) => Promise<void>,
 ): Promise<ConversationResponse> {
   let fallbackRefused = false;
   const outcome = await observeGateway("talk", deps.gateway).generateObject({
@@ -693,7 +708,7 @@ async function sendActorStep(
           onAdmissionError: recordEvidence,
         }),
   });
-  await recordEvidence(outcome.record);
+  await recordEvidence(outcome.record, outcome.status === "completed" ? outcome.value : null);
   if (outcome.status === "failed") {
     if (fallbackRefused)
       return {

@@ -267,6 +267,12 @@ import {
 } from "./mcp.js";
 import { decodeModelCallSearch, type ModelCallPage, type ModelCallSearch } from "./model-calls.js";
 import { decodeModelCostQuery, type ModelCostQuery } from "./model-costs.js";
+import {
+  decodeModelRerun,
+  decodeRerunBudget,
+  type ModelRerun,
+  type RerunBudget,
+} from "./model-rerun.js";
 import { EntitySelectionUnavailableError } from "./observation.js";
 import {
   AUTHORIZATION_REFUSED_RESULT,
@@ -482,6 +488,8 @@ export interface RuntimeOwnerBindings {
     readonly search: AuditedPort<RunSearchRequest, RunSearch>;
     readonly modelCosts?: AuditedPort<ModelCostQuery, CostTotals>;
     readonly modelCalls?: AuditedPort<ModelCallSearch, ModelCallPage>;
+    readonly rerun?: AuditedPort<ModelRerun, unknown>;
+    readonly rerunBudget?: AuditedPort<RerunBudget, unknown>;
   };
   /** Usage events by player and time window (0076), under the inspector's grant, limit and audit. */
   readonly usage?: AuditedPort<UsageQueryRequest, UsagePage>;
@@ -1071,6 +1079,22 @@ export class RuntimeWorker {
     if (request.method === "POST" && url.pathname === "/v1/runtime/model-costs/query")
       return this.answer("causal_chain_inspection_answered", (note) =>
         this.runRead(request, note, decodeModelCostQuery, this.bindings.runs?.modelCosts, true),
+      );
+    if (request.method === "POST" && url.pathname === "/v1/runtime/model-calls/rerun")
+      return this.answer("causal_chain_inspection_answered", (note) =>
+        // Use the counterfactual inspector's body limit for edited system text.
+        this.runRead(request, note, decodeModelRerun, this.bindings.runs?.rerun, true, 64 * 1024),
+      );
+    if (request.method === "POST" && url.pathname === "/v1/runtime/model-calls/rerun-budget")
+      return this.answer("causal_chain_inspection_answered", (note) =>
+        this.runRead(
+          request,
+          note,
+          decodeRerunBudget,
+          this.bindings.runs?.rerunBudget,
+          false,
+          64 * 1024,
+        ),
       );
     if (request.method === "POST" && url.pathname === "/v1/runtime/model-calls/search")
       return this.answer("causal_chain_inspection_answered", (note) =>
