@@ -1,6 +1,6 @@
 # @clockgrove/client
 
-This SDK handles scene sockets, snapshot and patch convergence, recovery, HTTP commands and reads, private games and Talk turns. It re-exports its sole package dependency, `@clockgrove/contracts/client`, including types and decoders. Browser and Node clients use platform `WebSocket` and `fetch` without DOM or framework types. See [settings](../../docs/protocols/settings.md), the [scene wire contract](../../docs/protocols/scene-protocol.md) and [realtime projection design](../../docs/protocols/realtime-projection.md).
+This SDK handles scene sockets, snapshot and patch convergence, recovery, HTTP commands and reads, private games and Talk turns. It re-exports its sole dependency, `@clockgrove/contracts/client`, including types and decoders. Browser and Node clients use platform `WebSocket` and `fetch` without DOM or framework types. See [settings](../../docs/protocols/settings.md), the [scene wire contract](../../docs/protocols/scene-protocol.md) and [realtime projection design](../../docs/protocols/realtime-projection.md).
 
 ## Connect
 
@@ -79,7 +79,7 @@ HTTP calls (including games and tickets) forward W3C `traceparent` unchanged or 
 
 ## Send a command
 
-`WorldClient(origin, { fetch?, telemetry? })` (`src/world-client.ts`) calls the credential provider once per HTTP `POST` for a fresh bearer token. Commands take `WorldAccess` (provider, observed scope and optional hooks).
+`WorldClient(origin, { fetch?, telemetry? })` (`src/world-client.ts`) requests one fresh bearer token per `POST`. Commands take `WorldAccess` (provider, observed scope and optional hooks).
 
 - `unauthorized` handles 401 except `issuer-unavailable` (issuer outage).
 - `worldModeRefused` handles paused or read-only refusals.
@@ -95,6 +95,7 @@ const receipt = await world.say(access, actorId, "Good morning");
 if ("refused" in receipt) console.log(receipt.refused); // e.g. "world_mode_refused"
 ```
 
+- **Visitors** use `await world.joinVisitor(access)`, then `moveVisitor(access, "north")`, `sayVisitor`, `emoteVisitor` or `whisperVisitor`. Check `ok` before reading `visitorSpaceId` or `code`/`reason`.
 - **Commands** (`influence`, `say`, conversation calls) return typed receipts or `{ refused }` carrying server errors or `CLIENT_RESULT_CODES` values. These include `not_signed_in` (no access/token, nothing sent), `runtime_unavailable` (no answer) and `invalid_answer` (undecodable). Only transport failures and 5xx count as `failed` in `interaction_outcome`.
 - **`changeViewedSpace`** returns a `FollowDisposition` of `"changed"` on acceptance, `"denied"` for missing tokens or 401/403, otherwise `"failed"` (including transport failures and 401 `issuer-unavailable`). It never calls `unauthorized`.
 - **Reads** (`readDirectory`, `readWorldStatus`, `readWorldReadiness`, `readEntity`, `readWhy`, `readFlashback`, `readMarks`, `readViewTrace`) take an `AbortSignal` and throw `ApiRefusal` with HTTP status and `reason` (fallback `error`). Transport/decoding failures and 401 `issuer-unavailable` map to 503, missing tokens to 401, mismatched scopes, entities, zones or journal entries to 403.
@@ -138,7 +139,7 @@ const world = spawn("node", [`${engine}/scripts/dev-world.mjs`, "--port", "0", "
 });
 const [line] = await once(createInterface({ input: world.stdout }), "line");
 const { origin, scope, owner, player } = JSON.parse(line);
-// The ready line's token lasts as long as the world, so the provider returns it each time.
+// The ready token lasts for this world.
 const credential = async () => player.credential;
 const scene = new SceneProjectionClient(scope, () => sceneSocket(scope, credential, origin), changed);
 await scene.connect();
@@ -151,19 +152,6 @@ world.kill("SIGTERM"); // wait for its exit (code 0) before starting the next wo
 - **Owner controls.** With `owner.credential`, an owner tool manages MCP servers (`POST {origin}/v1/runtime/mcp/<action>`) and effect approvals (`POST {origin}/v1/runtime/effects/<action>`). This package exports their request and answer shapes and decoders (`McpBindRequest`, `decodeMcpInstallationsAnswer`, `EffectDecisionRequest`, `decodeEffectApprovalsAnswer` and the rest, from `packages/contracts/src/owner-controls.ts`). The world reaches only its own deterministic MCP server, so tests need no network.
 - **Scenarios.** `--scenario <name>` starts the world in a state the pack names (`runs`, `grants`, `conversations`, `approvals`, `research` in the fixture world). See [local world scenarios](../../docs/runbooks/runtime.md#local-world-scenarios).
 - **Clock.** The world starts paused. The owner advances one space at a time with `POST {origin}/v1/runtime/clock/advance` and `{ ...scope, spanMs }`, or the repeat-safe `{ ...scope, throughMs }`; the watching `SceneProjectionClient` receives the patches. See [local world clock](../../docs/runbooks/runtime.md#local-world-clock).
-
-## Visit a shared world
-
-Call `await world.joinVisitor(access)` on a `WorldClient` with `access = { credential, scope }`.
-Use `moveVisitor(access, "north")`, `sayVisitor(access, text)`, `emoteVisitor(access, text)`
-or `whisperVisitor(access, recipientPersonaId, text)`. Each call reads the caller's
-membership, persona and current epochs before sending a fresh command.
-Moving the visitor changes the places in `readVisitorMap`. Changing the viewed space
-only moves the camera.
-
-A successful `VisitorCommandResult` has `ok: true` and `visitorSpaceId`. On failure
-read `code` and `reason`. A missing `commandId` means the client received no matching
-receipt. Use `decodeVisitorReceipt` and `decodeVisitorRefusal` for raw canonical responses.
 
 ## Play a private game
 
