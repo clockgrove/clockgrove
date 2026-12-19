@@ -210,6 +210,14 @@ const scheduledCatchUpAttempts: {
  */
 const metricPoints: unknown[] = [];
 const recordedMetrics = { writeDataPoint: (point: unknown) => void metricPoints.push(point) };
+/**
+ * Each `SpaceDO`'s runtime metric points, by object ID, until `/owner-metrics` drains them. They
+ * live in the isolate, not the instance: workerd evicts an owner after 10 seconds without a
+ * request, which a native soak day's snapshot sweep can outlast between the day's commands and
+ * its drain, and the production sink (Analytics Engine) has written every point by then. A runtime
+ * restart (`replace`) starts empty.
+ */
+const ownerMetricPoints = new Map<string, InMemoryRuntimeMetrics>();
 
 /** Existing store hooks interrupt actual native attempts, rather than simulating a Workflow. */
 export class NativeProvisioningStore extends PostgreSqlWorldProvisioningStore {
@@ -1589,7 +1597,14 @@ export class SpaceDO extends ProductionSpaceDO {
     }
     await super.reconcile(...reconciled);
   }
-  private readonly recorded = new InMemoryRuntimeMetrics();
+  /** This owner's points in the isolate, so an evicted incarnation's points reach the drain. */
+  private get recorded(): InMemoryRuntimeMetrics {
+    const id = this.state.id.toString();
+    let recorded = ownerMetricPoints.get(id);
+    if (recorded === undefined)
+      ownerMetricPoints.set(id, (recorded = new InMemoryRuntimeMetrics()));
+    return recorded;
+  }
   private readonly observed: RuntimeMetrics = {
     record: (point) => {
       if (point.name === "alarm_batch_ms" && (point.count ?? 0) > 0) this.advanced = true;
@@ -1599,7 +1614,7 @@ export class SpaceDO extends ProductionSpaceDO {
   protected override get metrics(): RuntimeMetrics {
     return this.observed;
   }
-  /** Drains the points this owner recorded since the last call. */
+  /** Drains the points this owner, in any incarnation, recorded since the last call. */
   async metricsTest() {
     return this.recorded.points.splice(0);
   }
