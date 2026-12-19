@@ -4,7 +4,7 @@
 
 | Tool | Version | Needed for |
 | --- | --- | --- |
-| Node | 24.21.0 | Everything (`mise.toml`, `package.json` `engines`) |
+| Node | 26.15.0 | Everything (`mise.toml`, `package.json` `engines`) |
 | pnpm | 12.9.1 | Everything (`packageManager`, through Corepack) |
 | PostgreSQL with pgvector | PostgreSQL 18 (any minor release) with pgvector 0.8.6 or later in 0.8, on `PATH` | `test:db`, `test:runtime`, `db:verify`, `dev:world`; see [database.md](database.md) |
 | Python 3 | any | `verify:docs` |
@@ -18,8 +18,8 @@
 - Verify and install in a clean checkout:
 
   ```bash
-  command -v node >/dev/null || { echo 'Node.js 24.21.0 LTS is required (nodejs.org or mise).' >&2; exit 1; }
-  node -e "if (process.versions.node !== '24.21.0') { console.error('Node.js 24.21.0 LTS is required; found ' + process.version); process.exit(1) }"
+  command -v node >/dev/null || { echo 'Node.js 26.15.0 LTS is required (nodejs.org or mise).' >&2; exit 1; }
+  node -e "if (process.versions.node !== '26.15.0') { console.error('Node.js 26.15.0 LTS is required; found ' + process.version); process.exit(1) }"
   command -v corepack >/dev/null || { echo 'Corepack is required.' >&2; exit 1; }
   command -v python3 >/dev/null || { echo 'Python 3 is required for verify:docs.' >&2; exit 1; }
   command -v git >/dev/null || { echo 'Git is required.' >&2; exit 1; }

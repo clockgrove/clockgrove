@@ -15,7 +15,7 @@ Clockgrove is an open-source engine for persistent worlds: places that keep time
 
 ## Quick start
 
-You need Linux, Git, and Node.js 24.21.0 with Corepack. `mise install` provides the Node.js and pnpm versions pinned in `mise.toml`.
+You need Linux, Git, and Node.js 26.15.0 with Corepack. `mise install` provides the Node.js and pnpm versions pinned in `mise.toml`.
 
 ```bash
 git clone https://github.com/clockgrove/clockgrove.git
