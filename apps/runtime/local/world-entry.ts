@@ -99,6 +99,7 @@ function compose(env: LocalEnvironment): Promise<void> {
 
 // Same synthetic tariff and usage as the native decision preview journey.
 const scriptedDecision: DecisionAdapter & { maxCostMicrousd: number } = {
+  scripted: true,
   maxCostMicrousd: 12,
   async decide() {
     return {
