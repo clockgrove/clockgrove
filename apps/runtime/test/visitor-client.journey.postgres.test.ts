@@ -15,6 +15,11 @@ const client = new WorldClient(process.argv[2]);
 const scope = JSON.parse(process.argv[3]);
 const player = { scope, credential: async () => process.env.LOCAL_PLAYER };
 const owner = { scope, credential: async () => process.env.LOCAL_OWNER };
+let calls = 0;
+const switched = await client.joinVisitor({
+  scope,
+  credential: async () => ++calls === 1 ? process.env.LOCAL_OWNER : process.env.LOCAL_PLAYER,
+});
 const before = await client.moveVisitor(player, "north");
 const host = await client.joinVisitor(owner);
 const join = await client.joinVisitor(player);
@@ -25,7 +30,7 @@ const whisper = await client.whisperVisitor(player, "persona-owner", "Follow me.
 const gallery = await client.moveVisitor(player, "north");
 const tower = await client.moveVisitor(player, "up");
 const { places } = await client.readVisitorMap(player.credential, scope, new AbortController().signal);
-console.log(JSON.stringify({ before, missing, host, join, say, emote, whisper, gallery, tower, places }));
+console.log(JSON.stringify({ switched, before, missing, host, join, say, emote, whisper, gallery, tower, places }));
 `;
 
 it("walks and speaks in a shared lighthouse using only the packed client", async ({
@@ -81,6 +86,13 @@ it("walks and speaks in a shared lighthouse using only the packed client", async
     const output = JSON.parse(result.stdout);
     const hall = { status: "committed", visitorSpaceId: "beacon.hall", eventCount: 1 };
     expect(output).toMatchObject({
+      switched: {
+        status: "refused",
+        refusal: {
+          code: "authorization_refused",
+          reason: "You do not have permission to visit this world.",
+        },
+      },
       before: {
         status: "refused",
         refusal: { code: "not-joined", reason: "Join as a visitor first." },
