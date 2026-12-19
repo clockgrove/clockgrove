@@ -151,6 +151,9 @@ describe("native physical-owner runtime metrics (Wave 3 §20)", () => {
           (await owner.submit({ ...pause, type: "PauseWorld", payload: { schemaVersion: 1 } }))
             .status,
         ).toBe(200);
+        // workerd evicts an owner idle for 10 seconds, as a native soak day's snapshot sweep can
+        // leave it before the day's drain: the evicted incarnation's points still reach the drain.
+        await owner.hibernateSpace();
         expect(await drain()).toEqual([
           ["owner_initializations", "rehydrated", 1],
           ...journal("clock", 1, 0, 0),
