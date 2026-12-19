@@ -1,5 +1,7 @@
 import { ContractDecodeError, w3cTraceparent } from "@clockgrove/contracts";
 import { currentTrace, freshTraceId, withTrace } from "@clockgrove/persistence";
+import { now } from "./clock.js";
+import { engineSpan } from "./engine-telemetry.js";
 
 function readParent(header: string | null) {
   if (header?.startsWith("00-")) {
@@ -7,6 +9,7 @@ function readParent(header: string | null) {
       const parent = w3cTraceparent(header, "traceparent");
       return {
         traceId: parent.slice(3, 35),
+        parentSpanId: parent.slice(36, 52),
         flags: Number.parseInt(parent.slice(-2), 16) & 1,
       };
     } catch (error) {
@@ -22,9 +25,23 @@ export async function withRequestTrace(
 ): Promise<Response> {
   // Hosted MCP dispatches an internal Worker request under the outer HTTP trace.
   if (currentTrace()) return work();
-  const { traceId, flags } = readParent(request.headers.get("traceparent"));
-  const response = await withTrace({ traceId }, work);
+  const { traceId, flags, parentSpanId } = readParent(request.headers.get("traceparent"));
   const spanId = freshTraceId().slice(-16);
+  const startMs = now();
+  let response: Response | undefined;
+  try {
+    response = await withTrace({ traceId, spanId }, work);
+  } finally {
+    engineSpan({
+      kind: "request",
+      name: "clockgrove.request",
+      traceId,
+      spanId,
+      parentSpanId,
+      startMs,
+      outcome: response && response.status < 400 ? "succeeded" : "failed",
+    });
+  }
   const value = `00-${traceId}-${spanId}-0${flags}`;
   // Owner responses have immutable headers. Carry the Workers socket across an upgrade.
   const init =

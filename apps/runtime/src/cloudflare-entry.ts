@@ -1,4 +1,4 @@
-import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
+import { DurableObject, WorkerEntrypoint, waitUntil, env as workerEnv } from "cloudflare:workers";
 import type {
   BeliefCheckSubject,
   IngestionWorkflowEnvelope,
@@ -151,6 +151,7 @@ import type { ConversationStores, TurnOwners } from "./conversations.js";
 import { clientOrigins, withCors } from "./cors.js";
 import { PostgreSqlDecisionCognitionInspector } from "./decision-cognition.js";
 import { handleEffectEndpoint, isEffectRoute } from "./effect-endpoint.js";
+import { installEngineTelemetry } from "./engine-telemetry.js";
 import { capturedObservationPorts } from "./external-observations.js";
 import { PostgreSqlFlashbackReader } from "./flashback.js";
 import { PostgreSqlFlashbackMarksReader } from "./flashback-marks.js";
@@ -273,6 +274,8 @@ import {
   worldAuthorization,
 } from "./world-commands.js";
 import { handleWorldMcpEndpoint, isWorldMcpRoute } from "./world-mcp-endpoint.js";
+
+installEngineTelemetry(workerEnv, waitUntil);
 
 /**
  * One invocation owns the connection for its reads and journal work, then closes it. Inside an owner
@@ -944,6 +947,7 @@ export function composeActivationOwners(
         actorId,
         wake,
         currentTrace()?.traceId,
+        currentTrace()?.spanId,
       ),
     inspect: async (scope, context, participant, actorId) =>
       (await owner(scope, actorId)).inspectActivations(scope, context, participant, actorId),
@@ -969,6 +973,7 @@ export function composeTurnOwners(
         actorId,
         request,
         currentTrace()?.traceId,
+        currentTrace()?.spanId,
       ),
     status: async (actorId, participant, context, request) =>
       (await owner(request.scope, actorId)).turnStatus(
@@ -978,6 +983,7 @@ export function composeTurnOwners(
         actorId,
         request,
         currentTrace()?.traceId,
+        currentTrace()?.spanId,
       ),
     cancel: async (actorId, participant, context, request) =>
       (await owner(request.scope, actorId)).cancelTurn(
@@ -987,6 +993,7 @@ export function composeTurnOwners(
         actorId,
         request,
         currentTrace()?.traceId,
+        currentTrace()?.spanId,
       ),
   };
 }
@@ -1218,6 +1225,7 @@ async function submitOwnedWorldCommand(
         context,
         undefined,
         currentTrace()?.traceId,
+        currentTrace()?.spanId,
       ),
     ),
   );
@@ -2058,6 +2066,7 @@ function composeGuardedResearch(
       await durableObject(env, env.ACTOR_AGENT_DO, route).toolCompleted(
         target,
         currentTrace()?.traceId,
+        currentTrace()?.spanId,
       );
     },
     adapter: { execute, executeWrite: execute },
@@ -2516,7 +2525,13 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
         // Called on the stub itself: an RPC method taken off its stub is not callable.
         return unwrapWorldCommandRpc(
           await callWorldOwner(() =>
-            stub.advanceLocalClock!(canonicalScope, context, target, currentTrace()?.traceId),
+            stub.advanceLocalClock!(
+              canonicalScope,
+              context,
+              target,
+              currentTrace()?.traceId,
+              currentTrace()?.spanId,
+            ),
           ),
         );
       },
@@ -2670,6 +2685,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
         await durableObject(env, env.ACTOR_AGENT_DO, route).toolCompleted(
           target,
           currentTrace()?.traceId,
+          currentTrace()?.spanId,
         );
       },
     });
@@ -3152,7 +3168,14 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           submitNoOp: async (context, input, disposition) =>
             unwrapWorldCommandRpc(
               await callWorldOwner(() =>
-                stub.submitNoOp(scope, context, input, disposition, currentTrace()?.traceId),
+                stub.submitNoOp(
+                  scope,
+                  context,
+                  input,
+                  disposition,
+                  currentTrace()?.traceId,
+                  currentTrace()?.spanId,
+                ),
               ),
             ),
         } as PortableSpaceDO;
