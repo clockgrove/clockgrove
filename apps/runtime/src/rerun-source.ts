@@ -17,7 +17,7 @@ import { type PostgreSqlClient, withClientTransaction } from "@clockgrove/persis
 import { searchDecisionCalls } from "./decision-evidence.js";
 
 type TalkRequest = Pick<ModelRequest, "alias" | "system" | "messages">;
-interface Original {
+export interface Original {
   answer: unknown;
   answers?: Readonly<Record<string, DecisionAnswer>>;
   model: string | null;
