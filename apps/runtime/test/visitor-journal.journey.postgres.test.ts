@@ -75,7 +75,7 @@ async function observeAsReader({
   return { scope, context };
 }
 
-it("recovers audible away speech after a snapshot despite an earlier replay gap", async () => {
+it("recovers audible away speech at and after a snapshot despite an earlier replay gap", async () => {
   await withDisposableDatabase(async (fixture: DatabaseFixture) => {
     const world = await visitorFixture(fixture, "sound");
     const { submit, sql, authorization, target, route } = world;
@@ -108,6 +108,11 @@ it("recovers audible away speech after a snapshot despite an earlier replay gap"
           category: "routine",
           text: "alice-persona said: After",
           sources: [{ ...scope, eventId: "after:event:0" }],
+        },
+        {
+          category: "routine",
+          text: "alice-persona said: Before",
+          sources: [{ ...scope, eventId: "before:event:0" }],
         },
       ]);
     });
