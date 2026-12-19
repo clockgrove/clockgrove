@@ -33,11 +33,13 @@ function catalogue(entries) {
   return byId;
 }
 
+/** @param {string[]} args */
 async function main([command, ...ids]) {
   const file = new URL("../references/capabilities.json", import.meta.url);
   const byId = catalogue(JSON.parse(await readFile(file, "utf8")));
   if (command === "check" && !ids.length) return;
   if (command !== "plan") throw new Error("Usage: capabilities.mjs check | plan [id ...]");
+  /** @type {{ declarations: object[], unsupported: object[] }} */
   const plan = { declarations: [], unsupported: [] };
   for (const id of new Set(ids)) {
     const entry = byId.get(id);

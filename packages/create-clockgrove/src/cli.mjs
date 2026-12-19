@@ -19,6 +19,13 @@ import { gitEnvironment } from "./git.mjs";
 const packageRoot = path.resolve(import.meta.dirname, "..");
 const require = createRequire(import.meta.url);
 const childEnv = gitEnvironment();
+/**
+ * @param {string} command
+ * @param {string[]} args
+ * @param {string} [cwd]
+ * @param {boolean} [inherit]
+ * @param {string} [input]
+ */
 const run = (command, args, cwd, inherit = false, input = undefined) => {
   try {
     return execFileSync(command, args, {
@@ -131,11 +138,11 @@ try {
       }
     };
     const identityMissing = !configured("user.name") || !configured("user.email");
-    if (identityMissing && !values.author?.trim())
-      throw new Error(
-        "Git has no complete identity; supply --author <name> to use a repository-local placeholder address.",
-      );
     if (identityMissing) {
+      if (!values.author?.trim())
+        throw new Error(
+          "Git has no complete identity; supply --author <name> to use a repository-local placeholder address.",
+        );
       run("git", ["config", "--local", "user.name", values.author.trim()], destination);
       run("git", ["config", "--local", "user.email", "world-author@users.invalid"], destination);
     }
