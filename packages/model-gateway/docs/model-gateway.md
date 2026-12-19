@@ -185,6 +185,12 @@ The kernel checks `value.proposal` against the pair and pack permissions.
 Accept only `{"kind":"none"}` or `{"kind":"mark","grade":2}` (grades 1–3).
 Explain failures and no-ops plainly. Always retain `record`, including invalid replies' charges and unknown costs (`null`).
 
+For a world allowance, use `planVisitorRefereeCall(gateway, alias, request)` with the gateway's
+trusted alias definition. A missing primary route, alias mismatch or oversized structured input
+returns `undefined` before spend. The plan prices the primary route for this exact input (including
+the schema) and a full reply. The runtime rounds `ceilingMicrousd` up to at least one micro-USD,
+commits the world reservation, then calls `send(signal?)` once. Retain the receipt even on failure.
+
 ## Decide
 
 `decide(request, signal?)` asks a bounded Choice, Score or Boolean question: the caller lists the options

@@ -1,5 +1,7 @@
 import { z } from "zod";
-import type { ModelGateway } from "./port.js";
+import { type ModelAliasDefinition, routeCostCeilingMicrousd } from "./aliases.js";
+import { inputTokenBound } from "./gateway.js";
+import type { ModelGateway, StructuredModelRequest } from "./port.js";
 
 const answer = z.strictObject({
   proposal: z.union([
@@ -33,6 +35,28 @@ export function proposeVisitorReferee(
   request: VisitorRefereeRequest,
   signal?: AbortSignal,
 ) {
+  return gateway.generateObject(structuredRequest(request), signal);
+}
+
+export function planVisitorRefereeCall(
+  gateway: ModelGateway,
+  alias: ModelAliasDefinition,
+  request: VisitorRefereeRequest,
+) {
+  const primary = alias.routes[0];
+  if (!primary || alias.alias !== request.alias) return undefined;
+  const prepared = structuredRequest(request);
+  const input = inputTokenBound(prepared, z.toJSONSchema(prepared.schema));
+  if (input > alias.maxInputTokens) return undefined;
+  return {
+    ceilingMicrousd: routeCostCeilingMicrousd(alias, primary, input),
+    send: (signal?: AbortSignal) => gateway.generateObject(prepared, signal),
+  };
+}
+
+function structuredRequest(
+  request: VisitorRefereeRequest,
+): StructuredModelRequest<z.infer<typeof answer>> {
   const {
     alias,
     callId,
@@ -45,23 +69,20 @@ export function proposeVisitorReferee(
     tool,
     target,
   } = request;
-  return gateway.generateObject(
-    {
-      alias,
-      callId,
-      attribution: {
-        tenantId,
-        worldId,
-        principalId,
-        personaId,
-        actorId: null,
-        audience: { kind: "space", id: spaceId },
-      },
-      system: instructions,
-      messages: [{ role: "user", text: JSON.stringify({ action, tool, target }) }],
-      schema: answer,
-      admitFallback: async () => false,
+  return {
+    alias,
+    callId,
+    attribution: {
+      tenantId,
+      worldId,
+      principalId,
+      personaId,
+      actorId: null,
+      audience: { kind: "space", id: spaceId },
     },
-    signal,
-  );
+    system: instructions,
+    messages: [{ role: "user", text: JSON.stringify({ action, tool, target }) }],
+    schema: answer,
+    admitFallback: async () => false,
+  };
 }
