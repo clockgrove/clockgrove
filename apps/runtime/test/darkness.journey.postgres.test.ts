@@ -280,7 +280,24 @@ it("replays personal discoveries and hearing evidence after shared light changes
       await expect
         .poll(() => listener.hearings)
         .toEqual([...silence, ...resume.map(({ text }) => `${text} Why? extinguish (snuff).`)]);
-      expect(listener.projections.join("")).not.toMatch(hidden);
+      const guestProjections = listener.projections.map((message) => {
+        const wire = JSON.parse(message);
+        const spatial = new Set<object>();
+        const collect = (frame: { axes: object }) => {
+          spatial.add(frame);
+          spatial.add(frame.axes);
+        };
+        if (wire.type === "snapshot") wire.payload.frames.forEach(collect);
+        else
+          for (const op of wire.payload.operations) if (op.op === "upsert_frame") collect(op.frame);
+        // The two spatial schema keys "axes" contain "Axe". Keep every value and other key.
+        return JSON.stringify(wire, (_, value) => {
+          if (!spatial.has(value)) return value;
+          const { axes, ...rest } = value;
+          return [rest, axes];
+        });
+      });
+      expect(guestProjections.join("")).not.toMatch(hidden);
       expect(await ignite()).toEqual(lit);
       expect(await look()).toEqual({
         ...dark,
