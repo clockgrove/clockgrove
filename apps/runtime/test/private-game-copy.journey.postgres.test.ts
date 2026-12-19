@@ -117,6 +117,10 @@ it("copies the gallery turn without touching the winning game", async ({ onTestF
       }
       expect(db.prepare("SELECT count(*) AS count FROM games").get()).toEqual({ count: 2 });
       now += 14 * day;
+      expect(await call(origin, `${id}/copy`, player.credential, { position: 2 }, 403)).toEqual(
+        denied,
+      );
+      expect(stored.get(fork.gameId)).toBeUndefined();
       expect(await call(origin, id, token, undefined, 403)).toEqual(denied);
       expect(stored.get(fork.gameId)).toBeUndefined();
     },

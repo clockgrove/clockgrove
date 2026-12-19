@@ -167,8 +167,8 @@ export function openGameStore(directory: string, now: () => number) {
         return exists.get(id, sequence) ? "call-completed" : "unknown-call";
       });
     },
-    denyInspection(id: string, viewer: string) {
-      access(() => audit.run(viewer, id, "calls", "deny"));
+    denyInspection(id: string, viewer: string, operation: "calls" | "copy") {
+      access(() => audit.run(viewer, id, operation, "deny"));
     },
     inspect(id: string, principal: string, conversation: boolean, after: number, limit: number) {
       return access((time) => {

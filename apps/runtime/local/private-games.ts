@@ -249,7 +249,11 @@ export function openPrivateGames(options: {
       if (!bearer) return json({ error: "invalid-token" }, 401);
       const caller = await verifier.verifyToken(bearer).catch(() => undefined);
       if (!caller || caller.callerKind === "service") return json({ error: "invalid-token" }, 401);
-      if (await inspector(bearer, caller)) source = store.inspectJournal(id);
+      if (!(await inspector(bearer, caller))) {
+        store.denyInspection(id, viewerId(caller), operation);
+        return denied();
+      }
+      source = store.inspectJournal(id);
       store.audit(viewerId(caller), id, operation, source ? "allow" : "deny");
       if (!source) return denied();
     }
@@ -272,12 +276,12 @@ export function openPrivateGames(options: {
     const missing = () => json({ error: "unknown-game" }, 404);
     if (read && operation === "calls" && id) {
       if (!player || !viewer) {
-        if (player) store.denyInspection(id, viewerId(player));
+        if (player) store.denyInspection(id, viewerId(player), operation);
         return json({ error: "forbidden" }, 403);
       }
       const cursor = page(searchParams);
       if (!cursor) {
-        store.denyInspection(id, viewerId(player));
+        store.denyInspection(id, viewerId(player), operation);
         return json({ error: "invalid-page" }, 400);
       }
       const calls = store.inspect(
