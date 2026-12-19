@@ -453,7 +453,9 @@ jobs:
     # Existing scenario/native supervisors allow 30+52 minutes, with bootstrap headroom.
     needs: [stale]
     if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.stale.outputs.qualify == 'true') && (github.event_name != 'workflow_dispatch' || !inputs.hosted && (inputs.only == 'all' || inputs.only == 'fixture-soak')) }}
-    runs-on: ${{ vars.QUALITY_RUNNER || 'ubuntu-26.04' }}
+    # The year-long soaks run against fixed wall-clock deadlines, and standard runners vary about
+    # 2x in speed (#1637), so both soaks run on the org's 4-core larger runner (Ubuntu 26.04).
+    runs-on: ubuntu-latest-m
     timeout-minutes: 100
     env:
       TURBO_FORCE: "true"
@@ -462,6 +464,8 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Record runner hardware
+        run: lscpu | grep -E 'Model name|^CPU\(s\)'; free -m | head -2
       - name: Set up pinned toolchain
         uses: ./.github/actions/toolchain
       - name: Install the locked dependencies
@@ -638,7 +642,8 @@ jobs:
   wave8-local:
     needs: [stale]
     if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.stale.outputs.qualify == 'true') && (github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'wave8-local') }}
-    runs-on: ${{ vars.QUALITY_RUNNER || 'ubuntu-26.04' }}
+    # Larger runner for the native soak's wall-clock deadline (see fixture-soak).
+    runs-on: ubuntu-latest-m
     # Allow 5 minutes after the 240-minute suite deadline to record failure,
     # plus the Wave 7 job’s 10 minutes for setup and upload.
     timeout-minutes: 255
@@ -649,6 +654,8 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Record runner hardware
+        run: lscpu | grep -E 'Model name|^CPU\(s\)'; free -m | head -2
       - name: Set up pinned toolchain
         uses: ./.github/actions/toolchain
 
