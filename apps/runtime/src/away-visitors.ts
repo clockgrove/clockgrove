@@ -153,6 +153,7 @@ export async function awayVisitors(
         after,
         head,
         {
+          firstEventIsVisitor: true,
           describe: false,
           cues: [],
           ...(artifacts ? { artifacts } : {}),
