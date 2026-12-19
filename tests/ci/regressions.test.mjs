@@ -40,7 +40,12 @@ import {
   validateNativeRecoveryProof,
 } from "../../scripts/ci/native-recovery.mjs";
 import { checkPage } from "../../scripts/ci/npm-page.mjs";
-import { isNewRelease, registryPackageUrl } from "../../scripts/ci/npm-release.mjs";
+import {
+  isNewRelease,
+  nextRelease,
+  registryPackageUrl,
+  sameContents,
+} from "../../scripts/ci/npm-release.mjs";
 import {
   CALIBRATION_REFERENCE_MS,
   fixtureEnvironment,
@@ -74,6 +79,33 @@ it("npm releases only first or raised stable versions, even across a decimal bou
   expect(isNewRelease("0.9.1", published)).toBe(false);
   expect(isNewRelease("0.9.0", published)).toBe(false);
 });
+
+it("npm releases raise the minor version only when contents beyond the stamped fields change", () =>
+  inTemporary("clockgrove-npm-release-", async (directory) => {
+    expect(nextRelease({})).toBe("0.1.0");
+    expect(nextRelease({ "0.9.1": {}, "0.10.0": {}, "0.11.0-rc.1": {} })).toBe("0.11.0");
+    const archive = async (name, manifest, body) => {
+      const tree = path.join(directory, name, "package");
+      await mkdir(tree, { recursive: true });
+      await writeFile(path.join(tree, "package.json"), JSON.stringify(manifest));
+      await writeFile(path.join(tree, "index.js"), body);
+      execFileSync("tar", ["-czf", `${tree}.tgz`, "-C", path.dirname(tree), "package"]);
+      return `${tree}.tgz`;
+    };
+    const released = await archive(
+      "released",
+      { name: "clockgrove", version: "0.7.0", clockgroveRevision: "a" },
+      "1",
+    );
+    const restamped = await archive(
+      "restamped",
+      { name: "clockgrove", version: "0.8.0", clockgroveRevision: "b" },
+      "1",
+    );
+    const changed = await archive("changed", { name: "clockgrove", version: "0.8.0" }, "2");
+    expect(await sameContents(restamped, released, directory)).toBe(true);
+    expect(await sameContents(changed, released, directory)).toBe(false);
+  }));
 
 it("npm releases reject relative srcset candidates despite an absolute fallback", () =>
   inTemporary("clockgrove-npm-page-", async (directory) => {
