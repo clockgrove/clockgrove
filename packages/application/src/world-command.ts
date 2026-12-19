@@ -1339,7 +1339,7 @@ function runKernel(
         return refuse("invalid-input", "This confirmation does not match the warned act.");
       const warning = (
         targetId: string,
-        effect: { readonly broken?: boolean; readonly consumed?: boolean },
+        effect: VisitorUsePayload["condition"],
         killed = false,
       ): WorldCommandAppend | undefined => {
         if (confirmed) return;
