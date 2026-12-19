@@ -38,6 +38,7 @@ export {
   optional,
   record,
   string,
+  w3cTraceparent,
 } from "./validation.js";
 export * from "./visitor-map.js";
 export * from "./world-modes.js";

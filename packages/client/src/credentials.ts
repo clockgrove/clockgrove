@@ -5,6 +5,7 @@ import {
   decodeConnectionTicket,
 } from "@clockgrove/contracts/client";
 import { SCENE_RECONNECT } from "./scene-stream.js";
+import { type CallTrace, type Traced, type TraceOptions, traceCall } from "./trace.js";
 import { ApiRefusal, refusalFrom, tokenFrom } from "./world-client.js";
 
 /**
@@ -32,6 +33,13 @@ export interface IssuedConnectionTicket extends ConnectionTicket {
   readonly sentAt: number;
 }
 
+interface TicketOptions extends TraceOptions {
+  readonly fetch?: typeof fetch;
+  // A monotonic clock in milliseconds; only differences between its readings are used.
+  readonly now?: () => number;
+  readonly signal?: AbortSignal;
+}
+
 /**
  * Exchanges a fresh token for a scene connection ticket of one scope. A transport failure, 429 or
  * 5xx (a 401 `issuer-unavailable` counts as 503) and a ticket about to expire are retried
@@ -42,16 +50,21 @@ export interface IssuedConnectionTicket extends ConnectionTicket {
  * the provider is still producing a token, throwing the signal's reason, and is passed to each
  * `fetch`.
  */
-export async function connectionTicket(
+export function connectionTicket(
   origin: string,
   scope: BrowserScope,
   credential: CredentialProvider,
-  options: {
-    readonly fetch?: typeof fetch;
-    // A monotonic clock in milliseconds; only differences between its readings are used.
-    readonly now?: () => number;
-    readonly signal?: AbortSignal;
-  } = {},
+  options: TicketOptions = {},
+): Traced<IssuedConnectionTicket> {
+  return traceCall(options, (trace) => exchangeTicket(origin, scope, credential, options, trace));
+}
+
+export async function exchangeTicket(
+  origin: string,
+  scope: BrowserScope,
+  credential: CredentialProvider,
+  options: TicketOptions,
+  trace: CallTrace,
 ): Promise<IssuedConnectionTicket> {
   const now = options.now ?? (() => performance.now());
   const { signal } = options;
@@ -65,7 +78,7 @@ export async function connectionTicket(
     signal?.throwIfAborted();
     const sentAt = now();
     try {
-      const response = await (options.fetch ?? globalThis.fetch)(
+      const response = await trace.send(
         new URL(CONNECTION_TICKET_ROUTE, origin),
         {
           method: "POST",
@@ -74,6 +87,7 @@ export async function connectionTicket(
           body: JSON.stringify({ tenantId, worldId, timelineId, spaceId }),
           ...(signal === undefined ? {} : { signal }),
         },
+        options.fetch,
       );
       status = response.status;
       if (response.ok) {
@@ -97,7 +111,7 @@ export async function connectionTicket(
     }
     const delay = TICKET_RETRY_DELAYS_MS[retry];
     if ((status !== 429 && status < 500) || delay === undefined)
-      throw new ApiRefusal(status, reason);
+      throw new ApiRefusal(status, reason, trace.traceId);
     if (wait) await pause(delay, signal);
   }
 }

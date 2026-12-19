@@ -7,24 +7,23 @@
 
 ## Overview
 
-A **scene** projects one timeline’s space through a snapshot and ordered patches. Only the world grants visibility. Say, Influence and viewed-space commands use HTTP. Frames must be UTF-8 JSON text. Diagnostic correlation IDs reject outer whitespace.
+A **scene** projects one timeline’s space via snapshot and ordered patches. Only the world grants visibility. Say, Influence and viewed-space commands use HTTP. Send UTF-8 JSON text frames. Diagnostic correlation IDs reject outer whitespace.
 
 ## Value conventions
 
 - **ID:** non-empty string, no outer whitespace. Opaque: compare, never parse.
 - **Revision:** unbounded canonical unsigned decimal string (`"0"`, `"25"`). Examples exceed
   2^53. Use uint64 or bigint, never double.
-- **Simulation time:** simulated milliseconds since timeline start, in revision form at world clock speed.
+- **Simulation time:** milliseconds since timeline start at world speed, revision format.
 - **Signed decimal:** string, canonical decimal, optional `-`. Coordinates, origins, gravity,
   transforms.
-- **Timestamp:** valid RFC 3339 UTC date-time ending in `Z`, optionally with 1–9 fractional digits
+- **Timestamp:** RFC 3339 UTC ending in `Z`, optionally 1–9 fractional digits
   (`2026-12-02T09:20:45.918Z`).
-- **Integer:** JSON integer within ±(2^53 − 1). **Basis points:** integer 0 to 10000 (100 %).
+- **Integer:** JSON integer within ±(2^53 − 1). **Basis points:** integer 0–10000 (100%).
 - **Colour:** `#rrggbb`, lowercase. **SHA-256:** 64 lowercase hex characters.
 
-Fields default to required. Omit absent optional fields unless `null` is specified.
-Decoders reject unknown fields, missing required fields, wrong types and empty strings.
-Clients should too.
+Fields default to required. Omit absent options unless explicitly nullable.
+Like decoders, clients should reject unknown fields, missing required fields, wrong types and empty strings.
 
 ## Versions and compatibility
 
@@ -33,18 +32,22 @@ Clients should too.
   and patch `set_compatibility`.
 - **Client** `1`: `compatibility.clientVersion`.
 
-New optional fields or operations within a projection version break older decoders.
-Decoders check versions before shape for stable errors; missing versions are missing fields.
+Adding optional fields or operations within versions breaks older decoders.
+For stable errors, validate versions before shape. Absent versions are missing fields.
 
 - `unsupported_protocol_version`: `protocolVersion` is not 1.
 - `unsupported_projection_version`: `projectionVersion` is not 2.
 - `unsupported_client_version`: `clientVersion` is not 1.
 
-See [Reconnect and recovery](#reconnect-and-recovery).
+[Recovery](#reconnect-and-recovery)
 
 ## Connecting
 
-Exchange your token for each connection’s ticket. Browsers cannot set WebSocket headers.
+SDK HTTP calls forward or generate W3C `traceparent`.
+`(await call.withTrace()).traceId` and `ApiRefusal.traceId` expose the latest
+`traceresponse` ID (`undefined` if unavailable or invalid), including decoding and validation refusals. `sceneSocket` traces ticket exchange separately from messages.
+
+Exchange tokens for per-connection tickets. Browsers cannot set WebSocket headers.
 
 ```
 POST /v1/connection-tickets
@@ -66,17 +69,17 @@ reconnects and replacements for tickets with ≤5 s remaining. Resume from the l
 with fresh credentials and ticket 5 s before token expiry or immediately upon
 `disconnect/authentication_expired`.
 
-Then open the WebSocket (`wss` for an `https` origin):
+Open WebSocket (`wss` over `https`):
 
 ```
 GET /v1/projection?tenantId=<id>&worldId=<id>&timelineId=<id>&spaceId=<id>
 Sec-WebSocket-Protocol: clockgrove.scene.v1, clockgrove.ticket.<ticket>
 ```
 
-- `tenantId`, `worldId`, `timelineId`, `spaceId`: the scope, required. `spaceId` is the camera's.
-- `selection`: optional object ID for detail beyond the space.
+- `tenantId`, `worldId`, `timelineId`, `spaceId`: required scope including camera space.
+- `selection`: optional object ID for additional detail.
 - `conversation=true`: optional, conversation-category detail.
-- `operator=true`: optional, the operator lane.
+- `operator=true`: optional operator lane.
 
 Reject unknown or repeated parameters and invalid values. Changing interest requires reconnection.
 
@@ -97,12 +100,11 @@ Unless the server selects `clockgrove.scene.v1`, close as unavailable. Require e
 Projection, transient and operator messages are envelopes:
 
 - `protocolVersion` (integer): `1`.
-- `messageId` (string): identity. Equal frames sent to several sockets share it.
+- `messageId` (string): shared across sockets receiving identical frames.
 - `lane`: `projection`, `transient` or `operator`. `type`: `snapshot` or `patch`; `cue`;
   `connections`.
 - `tenantId`, `worldId`, `timelineId`, `spaceId` (IDs): must equal the socket's scope.
-- `projectionRevision` (revision, optional): on projection messages, the snapshot's `revision` or
-  the patch's `toRevision`.
+- `projectionRevision` (revision, optional): on projections, snapshot `revision` or patch `toRevision`.
 - `sentAt` (timestamp): when sent.
 - `traceparent` (optional): W3C `traceparent`, lowercase hex, version not `ff`, non-zero IDs.
 - `payload` (object): below.

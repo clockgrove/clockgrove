@@ -70,6 +70,13 @@ import {
 import type { CredentialProvider } from "./credentials.js";
 import { sameSceneScope } from "./scene-patch.js";
 import { type ClientTelemetry, record } from "./telemetry.js";
+import {
+  type CallTrace,
+  responseTraceId,
+  type Traced,
+  type TraceOptions,
+  traceCall,
+} from "./trace.js";
 
 /**
  * A refused request: its status and, when the answer named one, its reason (a 401's
@@ -80,6 +87,7 @@ export class ApiRefusal extends Error {
   constructor(
     readonly status: number,
     readonly reason?: string,
+    readonly traceId?: string,
   ) {
     super(`Runtime request refused (${status})`);
   }
@@ -108,7 +116,7 @@ export async function refusalFrom(response: Response): Promise<ApiRefusal> {
   } catch {}
   const reason = refusalReason(json);
   const status = response.status === 401 && reason === ISSUER_UNAVAILABLE ? 503 : response.status;
-  return new ApiRefusal(status, reason);
+  return new ApiRefusal(status, reason, responseTraceId(response));
 }
 
 /**
@@ -349,8 +357,8 @@ export class WorldClient {
   ) {}
 
   // Resolved per request: a replaced global fetch is the one used.
-  private send(endpoint: string, init: RequestInit): Promise<Response> {
-    return (this.options.fetch ?? globalThis.fetch)(new URL(endpoint, this.origin), init);
+  private send(endpoint: string, init: RequestInit, trace: CallTrace): Promise<Response> {
+    return trace.send(new URL(endpoint, this.origin), init, this.options.fetch);
   }
 
   /** Records one interaction's outcome: accepted, refused by the server, or failed. */
@@ -364,25 +372,30 @@ export class WorldClient {
     body: object,
     signal: AbortSignal,
     decode: (value: unknown) => T,
+    trace: CallTrace,
   ): Promise<T> {
     // A read whose provider gives no token is refused as unauthenticated, before any request.
     const token = await tokenFrom(credential, signal);
     try {
-      const response = await this.send(endpoint, {
-        method: "POST",
-        signal,
-        cache: "no-store",
-        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-        body: JSON.stringify(body),
-      });
+      const response = await this.send(
+        endpoint,
+        {
+          method: "POST",
+          signal,
+          cache: "no-store",
+          headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+          body: JSON.stringify(body),
+        },
+        trace,
+      );
       if (!response.ok) throw await refusalFrom(response);
       return decode(await response.json());
     } catch (error) {
       record(this.options.telemetry, "client_errors", "query");
       // Callers retain only public status and reason, never transport or decoder diagnostics.
       throw error instanceof ApiRefusal
-        ? new ApiRefusal(error.status, error.reason)
-        : new ApiRefusal(503);
+        ? new ApiRefusal(error.status, error.reason, error.traceId)
+        : new ApiRefusal(503, undefined, trace.traceId);
     }
   }
 
@@ -392,76 +405,111 @@ export class WorldClient {
     request: BrowserScope & { readonly readThroughEventId?: EventId },
     signal: AbortSignal,
     decode: (value: unknown) => T,
+    trace: CallTrace,
   ): Promise<T> {
-    const value = await this.read(endpoint, credential, { version: 1, ...request }, signal, decode);
-    if (!sameSceneScope(request, value)) throw new ApiRefusal(403);
+    const value = await this.read(
+      endpoint,
+      credential,
+      { version: 1, ...request },
+      signal,
+      decode,
+      trace,
+    );
+    if (!sameSceneScope(request, value)) throw new ApiRefusal(403, undefined, trace.traceId);
     return value;
   }
 
-  async readResidentHistory(
+  readResidentHistory(
     credential: CredentialProvider,
     request: ResidentHistoryRequest,
     signal: AbortSignal,
+    options?: TraceOptions,
   ) {
-    const value = await this.readObservation(
-      "/v1/runtime/residents/history",
-      credential,
-      request,
-      signal,
-      decodeResidentHistory,
-    );
-    if (value.actorId !== request.actorId) throw new ApiRefusal(403);
-    return value;
+    return traceCall(options, async (trace) => {
+      const value = await this.readObservation(
+        "/v1/runtime/residents/history",
+        credential,
+        request,
+        signal,
+        decodeResidentHistory,
+        trace,
+      );
+      if (value.actorId !== request.actorId) throw new ApiRefusal(403, undefined, trace.traceId);
+      return value;
+    });
   }
-  readSettings(credential: CredentialProvider, scope: BrowserScope, signal: AbortSignal) {
-    return this.readObservation(
-      "/v1/runtime/settings",
-      credential,
-      scope,
-      signal,
-      decodeSettingsView,
+  readSettings(
+    credential: CredentialProvider,
+    scope: BrowserScope,
+    signal: AbortSignal,
+    options?: TraceOptions,
+  ) {
+    return traceCall(options, (trace) =>
+      this.readObservation(
+        "/v1/runtime/settings",
+        credential,
+        scope,
+        signal,
+        decodeSettingsView,
+        trace,
+      ),
     );
   }
-  async readDeliveryConsent(
+  readDeliveryConsent(
     credential: CredentialProvider,
     request: SettingsTargetRequest,
     signal: AbortSignal,
+    options?: TraceOptions,
   ) {
-    const value = await this.readObservation(
-      "/v1/runtime/settings/consent",
-      credential,
-      request,
-      signal,
-      decodeDeliveryConsentView,
-    );
-    if (value.actorId !== request.actorId || value.sessionId !== request.sessionId)
-      throw new ApiRefusal(403);
-    return value;
+    return traceCall(options, async (trace) => {
+      const value = await this.readObservation(
+        "/v1/runtime/settings/consent",
+        credential,
+        request,
+        signal,
+        decodeDeliveryConsentView,
+        trace,
+      );
+      if (value.actorId !== request.actorId || value.sessionId !== request.sessionId)
+        throw new ApiRefusal(403, undefined, trace.traceId);
+      return value;
+    });
   }
-  async readActorMute(
+  readActorMute(
     credential: CredentialProvider,
     request: SettingsTargetRequest,
     signal: AbortSignal,
+    options?: TraceOptions,
   ) {
-    const value = await this.readObservation(
-      "/v1/runtime/settings/mute",
-      credential,
-      request,
-      signal,
-      decodeActorMuteReadView,
-    );
-    if (value.actorId !== request.actorId || value.sessionId !== request.sessionId)
-      throw new ApiRefusal(403);
-    return value;
+    return traceCall(options, async (trace) => {
+      const value = await this.readObservation(
+        "/v1/runtime/settings/mute",
+        credential,
+        request,
+        signal,
+        decodeActorMuteReadView,
+        trace,
+      );
+      if (value.actorId !== request.actorId || value.sessionId !== request.sessionId)
+        throw new ApiRefusal(403, undefined, trace.traceId);
+      return value;
+    });
   }
 
-  readDirectory(credential: CredentialProvider, signal: AbortSignal): Promise<WorldDirectory> {
-    return this.read(
-      "/v1/runtime/world-directory",
-      credential,
-      { version: 1 },
-      signal,
-      decodeWorldDirectory,
+  readDirectory(
+    credential: CredentialProvider,
+    signal: AbortSignal,
+    options?: TraceOptions,
+  ): Traced<WorldDirectory> {
+    return traceCall(options, (trace) =>
+      this.read(
+        "/v1/runtime/world-directory",
+        credential,
+        { version: 1 },
+        signal,
+        decodeWorldDirectory,
+        trace,
+      ),
     );
   }
 
@@ -470,13 +518,17 @@ export class WorldClient {
     credential: CredentialProvider,
     scope: BrowserScope,
     signal: AbortSignal,
-  ): Promise<WorldStatus> {
-    return this.readObservation(
-      "/v1/runtime/world-status",
-      credential,
-      scope,
-      signal,
-      decodeWorldStatus,
+    options?: TraceOptions,
+  ): Traced<WorldStatus> {
+    return traceCall(options, (trace) =>
+      this.readObservation(
+        "/v1/runtime/world-status",
+        credential,
+        scope,
+        signal,
+        decodeWorldStatus,
+        trace,
+      ),
     );
   }
 
@@ -484,13 +536,17 @@ export class WorldClient {
     credential: CredentialProvider,
     scope: BrowserScope,
     signal: AbortSignal,
-  ): Promise<VisitorMapView> {
-    return this.readObservation(
-      "/v1/runtime/visitors/map",
-      credential,
-      scope,
-      signal,
-      decodeVisitorMap,
+    options?: TraceOptions,
+  ): Traced<VisitorMapView> {
+    return traceCall(options, (trace) =>
+      this.readObservation(
+        "/v1/runtime/visitors/map",
+        credential,
+        scope,
+        signal,
+        decodeVisitorMap,
+        trace,
+      ),
     );
   }
 
@@ -498,13 +554,17 @@ export class WorldClient {
     credential: CredentialProvider,
     scope: BrowserScope,
     signal: AbortSignal,
-  ): Promise<EcologyObservation> {
-    return this.readObservation(
-      "/v1/runtime/ecology",
-      credential,
-      scope,
-      signal,
-      decodeEcologyObservation,
+    options?: TraceOptions,
+  ): Traced<EcologyObservation> {
+    return traceCall(options, (trace) =>
+      this.readObservation(
+        "/v1/runtime/ecology",
+        credential,
+        scope,
+        signal,
+        decodeEcologyObservation,
+        trace,
+      ),
     );
   }
 
@@ -514,13 +574,17 @@ export class WorldClient {
     scope: BrowserScope,
     signal: AbortSignal,
     afterEventId?: EventId,
-  ): Promise<WorldAwaySummary> {
-    return this.readObservation(
-      "/v1/runtime/away-summary",
-      credential,
-      { ...scope, ...(afterEventId === undefined ? {} : { afterEventId }) },
-      signal,
-      decodeWorldAwaySummary,
+    options?: TraceOptions,
+  ): Traced<WorldAwaySummary> {
+    return traceCall(options, (trace) =>
+      this.readObservation(
+        "/v1/runtime/away-summary",
+        credential,
+        { ...scope, ...(afterEventId === undefined ? {} : { afterEventId }) },
+        signal,
+        decodeWorldAwaySummary,
+        trace,
+      ),
     );
   }
 
@@ -530,13 +594,17 @@ export class WorldClient {
     scope: BrowserScope,
     readThroughEventId: EventId,
     signal: AbortSignal,
-  ): Promise<WorldAwaySummary> {
-    return this.readObservation(
-      "/v1/runtime/away-summary/read",
-      credential,
-      { ...scope, readThroughEventId },
-      signal,
-      decodeWorldAwaySummary,
+    options?: TraceOptions,
+  ): Traced<WorldAwaySummary> {
+    return traceCall(options, (trace) =>
+      this.readObservation(
+        "/v1/runtime/away-summary/read",
+        credential,
+        { ...scope, readThroughEventId },
+        signal,
+        decodeWorldAwaySummary,
+        trace,
+      ),
     );
   }
 
@@ -544,214 +612,265 @@ export class WorldClient {
    * A routed world's readiness. The runtime answers a world that is not ready with 409
    * `world_not_ready` and its provisioning state; any other refusal is kept.
    */
-  async readWorldReadiness(
+  readWorldReadiness(
     credential: CredentialProvider,
     scope: BrowserScope,
     signal: AbortSignal,
-  ): Promise<WorldReadiness> {
-    const token = await tokenFrom(credential, signal);
-    let response: Response;
-    try {
-      response = await this.send("/v1/runtime/world-readiness", {
-        method: "POST",
-        signal,
-        cache: "no-store",
-        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-        body: JSON.stringify({ version: 1, ...scope }),
-      });
-    } catch {
-      record(this.options.telemetry, "client_errors", "query");
-      throw new ApiRefusal(503);
-    }
-    // A refusal (a world the principal may not observe, an expired session) is the arrival's
-    // answer, not a client error: it is returned unmeasured, as the directory's refusal is.
-    if (response.status !== 200 && response.status !== 409) throw await refusalFrom(response);
-    try {
-      return decodeWorldReadiness(await response.json());
-    } catch {
-      record(this.options.telemetry, "client_errors", "query");
-      throw new ApiRefusal(503);
-    }
+    options?: TraceOptions,
+  ): Traced<WorldReadiness> {
+    return traceCall<WorldReadiness>(options, async (trace) => {
+      const token = await tokenFrom(credential, signal);
+      let response: Response;
+      try {
+        response = await this.send(
+          "/v1/runtime/world-readiness",
+          {
+            method: "POST",
+            signal,
+            cache: "no-store",
+            headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+            body: JSON.stringify({ version: 1, ...scope }),
+          },
+          trace,
+        );
+      } catch {
+        record(this.options.telemetry, "client_errors", "query");
+        throw new ApiRefusal(503, undefined, trace.traceId);
+      }
+      // A refusal (a world the principal may not observe, an expired session) is the arrival's
+      // answer, not a client error: it is returned unmeasured, as the directory's refusal is.
+      if (response.status !== 200 && response.status !== 409) throw await refusalFrom(response);
+      try {
+        return decodeWorldReadiness(await response.json());
+      } catch {
+        record(this.options.telemetry, "client_errors", "query");
+        throw new ApiRefusal(503, undefined, trace.traceId);
+      }
+    });
   }
 
-  async startAuthoringWorkflow(
+  startAuthoringWorkflow(
     credential: CredentialProvider,
     request: StartAuthoringWorkflowRequest,
     signal: AbortSignal,
-  ): Promise<AuthoringWorkflowView> {
-    const value = await this.readObservation(
-      "/v1/runtime/authoring-workflow/start",
-      credential,
-      request,
-      signal,
-      decodeAuthoringWorkflowView,
-    );
-    if (value.snapshot.applicationRunId !== request.applicationRunId) throw new ApiRefusal(403);
-    return value;
+    options?: TraceOptions,
+  ): Traced<AuthoringWorkflowView> {
+    return traceCall<AuthoringWorkflowView>(options, async (trace) => {
+      const value = await this.readObservation(
+        "/v1/runtime/authoring-workflow/start",
+        credential,
+        request,
+        signal,
+        decodeAuthoringWorkflowView,
+        trace,
+      );
+      if (value.snapshot.applicationRunId !== request.applicationRunId)
+        throw new ApiRefusal(403, undefined, trace.traceId);
+      return value;
+    });
   }
 
-  async readAuthoringWorkflow(
+  readAuthoringWorkflow(
     credential: CredentialProvider,
     request: AuthoringWorkflowRequest,
     signal: AbortSignal,
-  ): Promise<AuthoringWorkflowView> {
-    const value = await this.readObservation(
-      "/v1/runtime/authoring-workflow",
-      credential,
-      request,
-      signal,
-      decodeAuthoringWorkflowView,
-    );
-    if (value.snapshot.applicationRunId !== request.applicationRunId) throw new ApiRefusal(403);
-    return value;
+    options?: TraceOptions,
+  ): Traced<AuthoringWorkflowView> {
+    return traceCall<AuthoringWorkflowView>(options, async (trace) => {
+      const value = await this.readObservation(
+        "/v1/runtime/authoring-workflow",
+        credential,
+        request,
+        signal,
+        decodeAuthoringWorkflowView,
+        trace,
+      );
+      if (value.snapshot.applicationRunId !== request.applicationRunId)
+        throw new ApiRefusal(403, undefined, trace.traceId);
+      return value;
+    });
   }
 
-  async readEntity(
+  readEntity(
     credential: CredentialProvider,
     request: EntityRequest,
     signal: AbortSignal,
-  ): Promise<EntitySelection> {
-    const value = await this.readObservation(
-      "/v1/runtime/entity",
-      credential,
-      request,
-      signal,
-      decodeEntitySelection,
-    );
-    if (value.objectId !== request.objectId) throw new ApiRefusal(403);
-    return value;
+    options?: TraceOptions,
+  ): Traced<EntitySelection> {
+    return traceCall<EntitySelection>(options, async (trace) => {
+      const value = await this.readObservation(
+        "/v1/runtime/entity",
+        credential,
+        request,
+        signal,
+        decodeEntitySelection,
+        trace,
+      );
+      if (value.objectId !== request.objectId) throw new ApiRefusal(403, undefined, trace.traceId);
+      return value;
+    });
   }
 
-  async readWhy(
+  readWhy(
     credential: CredentialProvider,
     request: RecordedWhyRequest,
     signal: AbortSignal,
-  ): Promise<RecordedWhy> {
-    const value = await this.readObservation(
-      "/v1/runtime/why",
-      credential,
-      request,
-      signal,
-      decodeRecordedWhy,
-    );
-    if (!answers(request, value)) throw new ApiRefusal(403);
-    return value;
+    options?: TraceOptions,
+  ): Traced<RecordedWhy> {
+    return traceCall<RecordedWhy>(options, async (trace) => {
+      const value = await this.readObservation(
+        "/v1/runtime/why",
+        credential,
+        request,
+        signal,
+        decodeRecordedWhy,
+        trace,
+      );
+      if (!answers(request, value)) throw new ApiRefusal(403, undefined, trace.traceId);
+      return value;
+    });
   }
 
-  async readFlashback(
+  readFlashback(
     credential: CredentialProvider,
     request: FlashbackRequest,
     signal: AbortSignal,
-  ): Promise<Flashback> {
-    const value = await this.readObservation(
-      "/v1/runtime/flashback",
-      credential,
-      request,
-      signal,
-      decodeFlashback,
-    );
-    if (!answersFlashback(request, value)) throw new ApiRefusal(403);
-    return value;
+    options?: TraceOptions,
+  ): Traced<Flashback> {
+    return traceCall<Flashback>(options, async (trace) => {
+      const value = await this.readObservation(
+        "/v1/runtime/flashback",
+        credential,
+        request,
+        signal,
+        decodeFlashback,
+        trace,
+      );
+      if (!answersFlashback(request, value)) throw new ApiRefusal(403, undefined, trace.traceId);
+      return value;
+    });
   }
 
   /** Marks of an entity, a region or a zone; an answer about another target is refused. */
-  async readMarks(
+  readMarks(
     credential: CredentialProvider,
     request: FlashbackMarksRequest,
     signal: AbortSignal,
-  ): Promise<FlashbackMarks> {
-    const value = await this.readObservation(
-      "/v1/runtime/flashback/marks",
-      credential,
-      request,
-      signal,
-      decodeFlashbackMarks,
-    );
-    const { target } = value;
-    const answered =
-      "objectId" in request
-        ? "objectId" in target && target.objectId === request.objectId
-        : "regionId" in request
-          ? "regionId" in target && target.regionId === request.regionId
-          : "zoneId" in target && target.zoneId === request.zoneId;
-    if (!answered) throw new ApiRefusal(403);
-    return value;
+    options?: TraceOptions,
+  ): Traced<FlashbackMarks> {
+    return traceCall<FlashbackMarks>(options, async (trace) => {
+      const value = await this.readObservation(
+        "/v1/runtime/flashback/marks",
+        credential,
+        request,
+        signal,
+        decodeFlashbackMarks,
+        trace,
+      );
+      const { target } = value;
+      const answered =
+        "objectId" in request
+          ? "objectId" in target && target.objectId === request.objectId
+          : "regionId" in request
+            ? "regionId" in target && target.regionId === request.regionId
+            : "zoneId" in target && target.zoneId === request.zoneId;
+      if (!answered) throw new ApiRefusal(403, undefined, trace.traceId);
+      return value;
+    });
   }
 
   readViewTrace(
     credential: CredentialProvider,
     request: ClientViewTraceRequest,
     signal: AbortSignal,
-  ): Promise<ClientViewTrace> {
-    return this.readObservation(
-      "/v1/runtime/view-trace",
-      credential,
-      request,
-      signal,
-      decodeClientViewTrace,
+    options?: TraceOptions,
+  ): Traced<ClientViewTrace> {
+    return traceCall(options, (trace) =>
+      this.readObservation(
+        "/v1/runtime/view-trace",
+        credential,
+        request,
+        signal,
+        decodeClientViewTrace,
+        trace,
+      ),
     );
   }
 
   /** A command's receipt status from its causal chain; "denied" without inspection authority. */
-  async inspectCommand(
+  inspectCommand(
     credential: CredentialProvider,
     scope: BrowserScope,
     commandId: string,
     signal: AbortSignal,
-  ): Promise<"denied" | "unavailable" | { readonly commandId: string; readonly status: string }> {
-    const token = await tokenFrom(credential, signal);
-    const response = await this.send("/v1/runtime/causal-chain", {
-      method: "POST",
-      signal,
-      cache: "no-store",
-      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-      body: JSON.stringify({ schemaVersion: 1, ...scope, commandId }),
+    options?: TraceOptions,
+  ): Traced<"denied" | "unavailable" | { readonly commandId: string; readonly status: string }> {
+    return traceCall<
+      "denied" | "unavailable" | { readonly commandId: string; readonly status: string }
+    >(options, async (trace) => {
+      const token = await tokenFrom(credential, signal);
+      const response = await this.send(
+        "/v1/runtime/causal-chain",
+        {
+          method: "POST",
+          signal,
+          cache: "no-store",
+          headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+          body: JSON.stringify({ schemaVersion: 1, ...scope, commandId }),
+        },
+        trace,
+      );
+      if (response.status === 403) return "denied";
+      if (!response.ok) return "unavailable";
+      const field = (node: unknown, key: string): unknown =>
+        Array.isArray(node) && node.length === 2 && node[0] === "record" && Array.isArray(node[1])
+          ? node[1].find(
+              (pair: unknown) => Array.isArray(pair) && pair.length === 2 && pair[0] === key,
+            )?.[1]
+          : undefined;
+      const text = (node: unknown): string | undefined =>
+        Array.isArray(node) &&
+        node.length === 2 &&
+        node[0] === "string" &&
+        typeof node[1] === "string"
+          ? node[1]
+          : undefined;
+      const receipt = field(await response.json(), "receipt");
+      const id = text(field(receipt, "commandId"));
+      const status = text(field(receipt, "status"));
+      return id === commandId &&
+        status !== undefined &&
+        COMMAND_RECEIPT_STATUSES.some((known) => known === status)
+        ? { commandId: id, status }
+        : "unavailable";
     });
-    if (response.status === 403) return "denied";
-    if (!response.ok) return "unavailable";
-    const field = (node: unknown, key: string): unknown =>
-      Array.isArray(node) && node.length === 2 && node[0] === "record" && Array.isArray(node[1])
-        ? node[1].find(
-            (pair: unknown) => Array.isArray(pair) && pair.length === 2 && pair[0] === key,
-          )?.[1]
-        : undefined;
-    const text = (node: unknown): string | undefined =>
-      Array.isArray(node) &&
-      node.length === 2 &&
-      node[0] === "string" &&
-      typeof node[1] === "string"
-        ? node[1]
-        : undefined;
-    const receipt = field(await response.json(), "receipt");
-    const id = text(field(receipt, "commandId"));
-    const status = text(field(receipt, "status"));
-    return id === commandId &&
-      status !== undefined &&
-      COMMAND_RECEIPT_STATUSES.some((known) => known === status)
-      ? { commandId: id, status }
-      : "unavailable";
   }
 
   /** One interaction under the access's scope; a transport failure is status 0. */
-  async interact(
+  interact(
     access: WorldAccess | undefined,
     endpoint: `/v1/runtime/${string}`,
     body: object,
     nestedScope = false,
-  ): Promise<RuntimeAnswer> {
-    if (!access) return { status: 0, body: undefined, refused: CLIENT_RESULT_CODES.notSignedIn };
-    const { scope } = access;
-    return this.postInteraction(
-      access,
-      endpoint,
-      nestedScope ? { version: 1, scope, ...body } : { version: 1, ...scope, ...body },
-    );
+    options?: TraceOptions,
+  ): Traced<RuntimeAnswer> {
+    return traceCall<RuntimeAnswer>(options, async (trace) => {
+      if (!access) return { status: 0, body: undefined, refused: CLIENT_RESULT_CODES.notSignedIn };
+      const { scope } = access;
+      return this.postInteraction(
+        access,
+        endpoint,
+        nestedScope ? { version: 1, scope, ...body } : { version: 1, ...scope, ...body },
+        trace,
+      );
+    });
   }
 
   private async postInteraction(
     access: WorldAccess,
     endpoint: `/v1/runtime/${string}`,
     body: object,
+    trace: CallTrace,
     signal?: AbortSignal,
   ): Promise<RuntimeAnswer> {
     let token: string;
@@ -762,13 +881,17 @@ export class WorldClient {
       return { status: 0, body: undefined, refused: CLIENT_RESULT_CODES.notSignedIn };
     }
     try {
-      const response = await this.send(endpoint, {
-        method: "POST",
-        cache: "no-store",
-        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-        ...(signal ? { signal } : {}),
-        body: JSON.stringify(body),
-      });
+      const response = await this.send(
+        endpoint,
+        {
+          method: "POST",
+          cache: "no-store",
+          headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+          ...(signal ? { signal } : {}),
+          body: JSON.stringify(body),
+        },
+        trace,
+      );
       const json: unknown = await response.json().catch(() => undefined);
       signal?.throwIfAborted();
       if (response.status === 401 && refusalReason(json) !== ISSUER_UNAVAILABLE)
@@ -783,341 +906,469 @@ export class WorldClient {
   }
 
   /** Report the final pose once physics settles. The runtime resolves the authenticated mover. */
-  async moveObjectWithinSpace(
+  moveObjectWithinSpace(
     access: WorldAccess | undefined,
     input: MoveObjectWithinSpaceInput,
     signal?: AbortSignal,
-  ): Promise<MoveObjectWithinSpaceResult> {
-    if (!access) return { status: "failed", refused: CLIENT_RESULT_CODES.notSignedIn };
-    const { tenantId, worldId, timelineId } = access.scope;
-    const { commandId, issuedAt, expectedRevision, objectId, pose } = input;
-    const command = encodeCanonicalNode({
-      schemaVersion: 1,
-      commandId,
-      type: "object.move_within_space",
-      target: { version: 1, tenantId, worldId, timelineId, kind: "world", id: worldId },
-      expected: { partitionRevision: expectedRevision },
-      issuedAt,
-      context: { version: 1, correlationId: `correlation-${commandId}`, requestId: commandId },
-      attribution: { effectiveActorId: "participant", causalRootActionId: `action-${commandId}` },
-      payload: { schemaVersion: 1, objectId, pose },
-    });
-    const answer = await this.postInteraction(
-      access,
-      "/v1/runtime/commands",
-      {
+    options?: TraceOptions,
+  ): Traced<MoveObjectWithinSpaceResult> {
+    return traceCall<MoveObjectWithinSpaceResult>(options, async (trace) => {
+      if (!access) return { status: "failed", refused: CLIENT_RESULT_CODES.notSignedIn };
+      const { tenantId, worldId, timelineId } = access.scope;
+      const { commandId, issuedAt, expectedRevision, objectId, pose } = input;
+      const command = encodeCanonicalNode({
         schemaVersion: 1,
-        ...access.scope,
-        routingEpoch: input.routingEpoch,
-        authorityEpoch: input.authorityEpoch,
-        command,
-      },
-      signal,
-    );
-    const result = tryDecode(
-      (body) => settlementResult(body, answer.status, commandId),
-      answer.body,
-    );
-    this.measureOutcome(answer.status, result?.status === "committed");
-    return result ?? { status: "failed", refused: answer.refused };
+        commandId,
+        type: "object.move_within_space",
+        target: { version: 1, tenantId, worldId, timelineId, kind: "world", id: worldId },
+        expected: { partitionRevision: expectedRevision },
+        issuedAt,
+        context: { version: 1, correlationId: `correlation-${commandId}`, requestId: commandId },
+        attribution: { effectiveActorId: "participant", causalRootActionId: `action-${commandId}` },
+        payload: { schemaVersion: 1, objectId, pose },
+      });
+      const answer = await this.postInteraction(
+        access,
+        "/v1/runtime/commands",
+        {
+          schemaVersion: 1,
+          ...access.scope,
+          routingEpoch: input.routingEpoch,
+          authorityEpoch: input.authorityEpoch,
+          command,
+        },
+        trace,
+        signal,
+      );
+      const result = tryDecode(
+        (body) => settlementResult(body, answer.status, commandId),
+        answer.body,
+      );
+      this.measureOutcome(answer.status, result?.status === "committed");
+      return result ?? { status: "failed", refused: answer.refused };
+    });
   }
 
   /** An interaction whose 200 answer decodes to `T`; anything else is its refusal. */
-  async call<T>(
+  call<T>(
     access: WorldAccess | undefined,
     endpoint: `/v1/runtime/${string}`,
     body: object,
     decode: (value: unknown) => T,
-  ): Promise<T | Refused> {
-    const answer = await this.interact(access, endpoint, body);
-    const value =
-      answer.status === 200 && answer.body !== undefined
-        ? tryDecode(decode, answer.body)
-        : undefined;
-    return value ?? refusedOf(answer);
+    options?: TraceOptions,
+  ): Traced<T | Refused> {
+    return traceCall<T | Refused>(options, async (trace) => {
+      const answer = await this.interact(access, endpoint, body, false, trace);
+      const value =
+        answer.status === 200 && answer.body !== undefined
+          ? tryDecode(decode, answer.body)
+          : undefined;
+      return value ?? refusedOf(answer);
+    });
   }
 
   /**
    * Asks the runtime to change the viewed space. A transport or server failure is "failed", not a
    * disposition: the server decided nothing. 401 or 403 is "denied".
    */
-  async changeViewedSpace(
+  changeViewedSpace(
     access: WorldAccess,
     targetSpaceId: SpaceId,
     selectedEntityId?: ObjectId,
-  ): Promise<FollowDisposition | "changed" | "failed" | "denied"> {
-    let token: string;
-    try {
-      token = await access.credential();
-    } catch {
-      return "denied";
-    }
-    let response: Response;
-    try {
-      response = await this.send("/v1/runtime/viewed-space", {
-        method: "POST",
-        cache: "no-store",
-        headers: {
-          authorization: `Bearer ${token}`,
-          "content-type": "application/json",
-        },
-        body: JSON.stringify({
-          type: "change_viewed_space",
-          requestId: crypto.randomUUID(),
-          scope: access.scope,
-          targetSpaceId,
-          ...(selectedEntityId ? { selectedEntityId } : {}),
-        }),
-      });
-    } catch {
-      return "failed";
-    }
-    if (response.status === 401 || response.status === 403) {
-      // The issuer's outage is a failure to retry, not a denial.
-      const { status } = await refusalFrom(response);
-      return status === 503 ? "failed" : "denied";
-    }
-    if (response.status === 204) return "changed";
-    try {
-      if (response.status !== 200) throw new ApiRefusal(response.status);
-      return decodeFollowDisposition(await response.json());
-    } catch {
-      return "failed";
-    }
+    options?: TraceOptions,
+  ): Traced<FollowDisposition | "changed" | "failed" | "denied"> {
+    return traceCall<FollowDisposition | "changed" | "failed" | "denied">(
+      options,
+      async (trace) => {
+        let token: string;
+        try {
+          token = await access.credential();
+        } catch {
+          return "denied";
+        }
+        let response: Response;
+        try {
+          response = await this.send(
+            "/v1/runtime/viewed-space",
+            {
+              method: "POST",
+              cache: "no-store",
+              headers: {
+                authorization: `Bearer ${token}`,
+                "content-type": "application/json",
+              },
+              body: JSON.stringify({
+                type: "change_viewed_space",
+                requestId: crypto.randomUUID(),
+                scope: access.scope,
+                targetSpaceId,
+                ...(selectedEntityId ? { selectedEntityId } : {}),
+              }),
+            },
+            trace,
+          );
+        } catch {
+          return "failed";
+        }
+        if (response.status === 401 || response.status === 403) {
+          // The issuer's outage is a failure to retry, not a denial.
+          const { status } = await refusalFrom(response);
+          return status === 503 ? "failed" : "denied";
+        }
+        if (response.status === 204) return "changed";
+        try {
+          if (response.status !== 200) throw new ApiRefusal(response.status);
+          return decodeFollowDisposition(await response.json());
+        } catch {
+          return "failed";
+        }
+      },
+    );
   }
 
   /**
    * Offers one unit of a resource as a typed Influence intent. The server resolves attribution; a
    * rejected receipt is still a receipt, while a body that is not one means refusal before intent.
    */
-  async influence(
+  influence(
     access: WorldAccess | undefined,
     objectId: ObjectId,
     resourceKind: string,
     expectedRevision: string | undefined,
-  ): Promise<InfluenceReceipt | Refused> {
-    const answer = await this.interact(access, "/v1/runtime/influence", {
-      intentId: crypto.randomUUID(),
-      objectId,
-      // The intent is proposed against the revision this observer saw.
-      expectedRevision,
-      resourceKind,
+    options?: TraceOptions,
+  ): Traced<InfluenceReceipt | Refused> {
+    return traceCall<InfluenceReceipt | Refused>(options, async (trace) => {
+      const answer = await this.interact(
+        access,
+        "/v1/runtime/influence",
+        {
+          intentId: crypto.randomUUID(),
+          objectId,
+          // The intent is proposed against the revision this observer saw.
+          expectedRevision,
+          resourceKind,
+        },
+        false,
+        trace,
+      );
+      const receipt =
+        answer.body === undefined ? undefined : tryDecode(decodeInfluenceReceipt, answer.body);
+      this.measureOutcome(answer.status, receipt?.status === "committed");
+      return receipt ?? { refused: answer.refused };
     });
-    const receipt =
-      answer.body === undefined ? undefined : tryDecode(decodeInfluenceReceipt, answer.body);
-    this.measureOutcome(answer.status, receipt?.status === "committed");
-    return receipt ?? { refused: answer.refused };
   }
 
   /** Transfer a unit of finite stock from the named donor to the addressed holder. */
-  async gift(
+  gift(
     access: WorldAccess | undefined,
     fromObjectId: ObjectId,
     objectId: ObjectId,
     resourceKind: "food" | "water",
     expectedRevision: string,
-  ): Promise<GiftReceipt | Refused> {
-    const answer = await this.interact(access, "/v1/runtime/gift", {
-      intentId: crypto.randomUUID(),
-      fromObjectId,
-      objectId,
-      expectedRevision,
-      resourceKind,
+    options?: TraceOptions,
+  ): Traced<GiftReceipt | Refused> {
+    return traceCall<GiftReceipt | Refused>(options, async (trace) => {
+      const answer = await this.interact(
+        access,
+        "/v1/runtime/gift",
+        {
+          intentId: crypto.randomUUID(),
+          fromObjectId,
+          objectId,
+          expectedRevision,
+          resourceKind,
+        },
+        false,
+        trace,
+      );
+      const receipt =
+        answer.body === undefined ? undefined : tryDecode(decodeGiftReceipt, answer.body);
+      this.measureOutcome(answer.status, receipt?.status === "committed");
+      return receipt ?? { refused: answer.refused };
     });
-    const receipt =
-      answer.body === undefined ? undefined : tryDecode(decodeGiftReceipt, answer.body);
-    this.measureOutcome(answer.status, receipt?.status === "committed");
-    return receipt ?? { refused: answer.refused };
   }
 
   /** An explicit public line: the only way an actor speaks aloud. */
-  async say(
+  say(
     access: WorldAccess | undefined,
     actorId: ObjectId,
     text: string,
-  ): Promise<SayReceipt | Refused> {
-    const answer = await this.interact(access, "/v1/runtime/say", {
-      messageId: crypto.randomUUID(),
-      actorId,
-      text,
+    options?: TraceOptions,
+  ): Traced<SayReceipt | Refused> {
+    return traceCall<SayReceipt | Refused>(options, async (trace) => {
+      const answer = await this.interact(
+        access,
+        "/v1/runtime/say",
+        {
+          messageId: crypto.randomUUID(),
+          actorId,
+          text,
+        },
+        false,
+        trace,
+      );
+      const receipt =
+        answer.status === 200 && answer.body !== undefined
+          ? tryDecode(decodeSayReceipt, answer.body)
+          : undefined;
+      this.measureOutcome(answer.status, receipt !== undefined);
+      return receipt ?? refusedOf(answer);
     });
-    const receipt =
-      answer.status === 200 && answer.body !== undefined
-        ? tryDecode(decodeSayReceipt, answer.body)
-        : undefined;
-    this.measureOutcome(answer.status, receipt !== undefined);
-    return receipt ?? refusedOf(answer);
   }
 
   /** Sends one Talk turn; streamed deltas and phases are reported, never kept. */
-  async streamTalk(
+  streamTalk(
     access: WorldAccess | undefined,
     turn: { readonly sessionId: string; readonly messageId: string; readonly text: string },
     onDelta: (text: string) => void,
     onPhase: (phase: string, callId?: string) => void,
-  ): Promise<TalkOutcome> {
-    if (!access) return { kind: "refused", status: 0, error: CLIENT_RESULT_CODES.notSignedIn };
-    let token: string;
-    try {
-      token = await access.credential();
-    } catch {
-      return { kind: "refused", status: 0, error: CLIENT_RESULT_CODES.notSignedIn };
-    }
-    try {
-      const response = await this.send("/v1/runtime/talk", {
-        method: "POST",
-        cache: "no-store",
-        headers: {
-          authorization: `Bearer ${token}`,
-          "content-type": "application/json",
-          accept: "application/x-ndjson",
-        },
-        body: JSON.stringify({ version: 1, ...access.scope, ...turn }),
-      });
-      if (!response.headers.get("content-type")?.includes("application/x-ndjson")) {
-        const json: unknown = await response.json().catch(() => undefined);
-        if (response.status === 401 && refusalReason(json) !== ISSUER_UNAVAILABLE)
-          access.unauthorized?.();
-        const receipt = response.status === 200 ? tryDecode(decodeTalkReceipt, json) : undefined;
-        if (receipt) return { kind: "receipt", status: 200, receipt };
-        const error = (json as { error?: unknown } | undefined)?.error;
-        if (error === "turn_interrupted") return { kind: "interrupted" };
-        if (error === "world_mode_refused") access.worldModeRefused?.();
-        const safety = safetyOf(json);
-        return {
-          kind: "refused",
-          status: response.status,
-          error: refusalOf(response.status, json),
-          ...(safety === undefined ? {} : { safety }),
-        };
+    options?: TraceOptions,
+  ): Traced<TalkOutcome> {
+    return traceCall<TalkOutcome>(options, async (trace) => {
+      if (!access) return { kind: "refused", status: 0, error: CLIENT_RESULT_CODES.notSignedIn };
+      let token: string;
+      try {
+        token = await access.credential();
+      } catch {
+        return { kind: "refused", status: 0, error: CLIENT_RESULT_CODES.notSignedIn };
       }
-      const reader = response.body?.getReader();
-      if (!reader) return { kind: "interrupted" };
-      const decoder = new TextDecoder();
-      let buffered = "";
-      const read = (line: string) => {
-        const frame = tryDecode(
-          (value) => decodeTalkStreamFrame(value),
-          (() => {
-            try {
-              return JSON.parse(line) as unknown;
-            } catch {
-              return undefined;
-            }
-          })(),
+      try {
+        const response = await this.send(
+          "/v1/runtime/talk",
+          {
+            method: "POST",
+            cache: "no-store",
+            headers: {
+              authorization: `Bearer ${token}`,
+              "content-type": "application/json",
+              accept: "application/x-ndjson",
+            },
+            body: JSON.stringify({ version: 1, ...access.scope, ...turn }),
+          },
+          trace,
         );
-        if (frame?.type === "delta") onDelta(frame.text);
-        if (frame?.type === "tool")
-          onPhase(
-            frame.status === "queued"
-              ? "tool_waiting"
-              : frame.status === "using"
-                ? "tool_using"
-                : "tool_completed",
-            frame.callId,
-          );
-        return frame;
-      };
-      for (;;) {
-        const { done, value } = await reader.read();
-        buffered += decoder.decode(value, { stream: !done });
-        const lines = buffered.split("\n");
-        buffered = lines.pop() ?? "";
-        for (const line of lines) {
-          const frame = line.trim() ? read(line) : undefined;
-          if (frame?.type === "receipt")
-            return { kind: "receipt", status: 200, receipt: frame.receipt };
-          if (frame?.type === "refused")
-            return { kind: "refused", status: frame.status, error: frame.error };
+        if (!response.headers.get("content-type")?.includes("application/x-ndjson")) {
+          const json: unknown = await response.json().catch(() => undefined);
+          if (response.status === 401 && refusalReason(json) !== ISSUER_UNAVAILABLE)
+            access.unauthorized?.();
+          const receipt = response.status === 200 ? tryDecode(decodeTalkReceipt, json) : undefined;
+          if (receipt) return { kind: "receipt", status: 200, receipt };
+          const error = (json as { error?: unknown } | undefined)?.error;
+          if (error === "turn_interrupted") return { kind: "interrupted" };
+          if (error === "world_mode_refused") access.worldModeRefused?.();
+          const safety = safetyOf(json);
+          return {
+            kind: "refused",
+            status: response.status,
+            error: refusalOf(response.status, json),
+            ...(safety === undefined ? {} : { safety }),
+          };
         }
-        if (done) return { kind: "interrupted" };
+        const reader = response.body?.getReader();
+        if (!reader) return { kind: "interrupted" };
+        const decoder = new TextDecoder();
+        let buffered = "";
+        const read = (line: string) => {
+          const frame = tryDecode(
+            (value) => decodeTalkStreamFrame(value),
+            (() => {
+              try {
+                return JSON.parse(line) as unknown;
+              } catch {
+                return undefined;
+              }
+            })(),
+          );
+          if (frame?.type === "delta") onDelta(frame.text);
+          if (frame?.type === "tool")
+            onPhase(
+              frame.status === "queued"
+                ? "tool_waiting"
+                : frame.status === "using"
+                  ? "tool_using"
+                  : "tool_completed",
+              frame.callId,
+            );
+          return frame;
+        };
+        for (;;) {
+          const { done, value } = await reader.read();
+          buffered += decoder.decode(value, { stream: !done });
+          const lines = buffered.split("\n");
+          buffered = lines.pop() ?? "";
+          for (const line of lines) {
+            const frame = line.trim() ? read(line) : undefined;
+            if (frame?.type === "receipt")
+              return { kind: "receipt", status: 200, receipt: frame.receipt };
+            if (frame?.type === "refused")
+              return { kind: "refused", status: frame.status, error: frame.error };
+          }
+          if (done) return { kind: "interrupted" };
+        }
+      } catch {
+        return { kind: "interrupted" };
       }
-    } catch {
-      return { kind: "interrupted" };
-    }
+    });
   }
 
-  turnStatus(access: WorldAccess | undefined, sessionId: string, messageId: string) {
+  turnStatus(
+    access: WorldAccess | undefined,
+    sessionId: string,
+    messageId: string,
+    options?: TraceOptions,
+  ) {
     return this.call(
       access,
       "/v1/runtime/turns/status",
       { sessionId, messageId },
       decodeTurnStatus,
+      options,
     );
   }
-  cancelTurn(access: WorldAccess | undefined, sessionId: string, messageId: string) {
+  cancelTurn(
+    access: WorldAccess | undefined,
+    sessionId: string,
+    messageId: string,
+    options?: TraceOptions,
+  ) {
     return this.call(
       access,
       "/v1/runtime/turns/cancel",
       { sessionId, messageId },
       decodeTurnStatus,
+      options,
     );
   }
-  listConversations(access: WorldAccess | undefined, actorId: ObjectId) {
-    return this.call(access, "/v1/runtime/conversations/list", { actorId }, decodeConversationList);
+  listConversations(access: WorldAccess | undefined, actorId: ObjectId, options?: TraceOptions) {
+    return this.call(
+      access,
+      "/v1/runtime/conversations/list",
+      { actorId },
+      decodeConversationList,
+      options,
+    );
   }
-  createConversation(access: WorldAccess | undefined, actorId: ObjectId, title?: string) {
+  createConversation(
+    access: WorldAccess | undefined,
+    actorId: ObjectId,
+    title?: string,
+    options?: TraceOptions,
+  ) {
     return this.call(
       access,
       "/v1/runtime/conversations/create",
       { actorId, ...(title ? { title } : {}) },
       decodeConversationSession,
+      options,
     );
   }
-  readConversation(access: WorldAccess | undefined, sessionId: string, afterSequence?: number) {
+  readConversation(
+    access: WorldAccess | undefined,
+    sessionId: string,
+    afterSequence?: number,
+    options?: TraceOptions,
+  ) {
     return this.call(
       access,
       "/v1/runtime/conversations/read",
       { sessionId, ...(afterSequence ? { afterSequence } : {}) },
       decodeConversationTranscript,
+      options,
     );
   }
   /** The session actor's offers; asking records each as shown (issue 329). */
-  showOffers(access: WorldAccess | undefined, sessionId: string) {
-    return this.call(access, "/v1/runtime/conversations/offers", { sessionId }, decodeOfferList);
+  showOffers(access: WorldAccess | undefined, sessionId: string, options?: TraceOptions) {
+    return this.call(
+      access,
+      "/v1/runtime/conversations/offers",
+      { sessionId },
+      decodeOfferList,
+      options,
+    );
   }
   /** Records the choice of an offer shown in the session; checkout stays the developer's. */
-  chooseOffer(access: WorldAccess | undefined, sessionId: string, offerId: string) {
+  chooseOffer(
+    access: WorldAccess | undefined,
+    sessionId: string,
+    offerId: string,
+    options?: TraceOptions,
+  ) {
     return this.call(
       access,
       "/v1/runtime/conversations/offers/choose",
       { sessionId, offerId },
       decodeOfferChoice,
+      options,
     );
   }
-  titleConversation(access: WorldAccess | undefined, sessionId: string, title: string) {
+  titleConversation(
+    access: WorldAccess | undefined,
+    sessionId: string,
+    title: string,
+    options?: TraceOptions,
+  ) {
     return this.call(
       access,
       "/v1/runtime/conversations/title",
       { sessionId, title },
       decodeConversationSession,
+      options,
     );
   }
-  archiveConversation(access: WorldAccess | undefined, sessionId: string, archived: boolean) {
+  archiveConversation(
+    access: WorldAccess | undefined,
+    sessionId: string,
+    archived: boolean,
+    options?: TraceOptions,
+  ) {
     return this.call(
       access,
       "/v1/runtime/conversations/archive",
       { sessionId, archived },
       decodeConversationSession,
+      options,
     );
   }
-  deleteConversation(access: WorldAccess | undefined, sessionId: string): Promise<true | Refused> {
-    return this.call(access, "/v1/runtime/conversations/delete", { sessionId }, (value) => {
-      if ((value as { deleted?: unknown } | null)?.deleted !== true) throw new Error("not deleted");
-      return true as const;
-    });
+  deleteConversation(
+    access: WorldAccess | undefined,
+    sessionId: string,
+    options?: TraceOptions,
+  ): Traced<true | Refused> {
+    return this.call(
+      access,
+      "/v1/runtime/conversations/delete",
+      { sessionId },
+      (value) => {
+        if ((value as { deleted?: unknown } | null)?.deleted !== true)
+          throw new Error("not deleted");
+        return true as const;
+      },
+      options,
+    );
   }
   /**
    * One page of the space's usage feed, oldest first after `after` (issue 329): the owner's
    * `runtime:world-inspect` and `operator_evidence`, which the server checks.
    */
-  async readUsage(access: WorldAccess | undefined, after?: string): Promise<UsagePage | Refused> {
-    const answer = await this.interact(access, "/v1/runtime/usage/query", {
-      limit: 100,
-      ...(after === undefined ? {} : { after }),
+  readUsage(
+    access: WorldAccess | undefined,
+    after?: string,
+    options?: TraceOptions,
+  ): Traced<UsagePage | Refused> {
+    return traceCall<UsagePage | Refused>(options, async (trace) => {
+      const answer = await this.interact(
+        access,
+        "/v1/runtime/usage/query",
+        {
+          limit: 100,
+          ...(after === undefined ? {} : { after }),
+        },
+        false,
+        trace,
+      );
+      const page = answer.body as UsagePage | undefined;
+      if (answer.status !== 200 || !Array.isArray(page?.events)) return { refused: answer.refused };
+      return page;
     });
-    const page = answer.body as UsagePage | undefined;
-    if (answer.status !== 200 || !Array.isArray(page?.events)) return { refused: answer.refused };
-    return page;
   }
 }
