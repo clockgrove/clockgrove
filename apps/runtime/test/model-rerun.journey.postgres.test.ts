@@ -11,7 +11,19 @@ const file = "apps/runtime/test/model-rerun.journey.postgres.test.ts";
 it("previews five private decisions and an alternate Talk alias without changing play", async () => {
   const wake = { type: "choice", label: "full_turn", confidence: 0.91 };
   if (!isNativeWorldOwnerChild()) {
-    vi.stubEnv("WAKE_TRIAGE_CONFIG", "{}");
+    vi.stubEnv("WAKE_TRIAGE_CONFIG", JSON.stringify({ maxCostMicrousd: 1 }));
+    vi.stubEnv(
+      "BELIEF_CHECK_SHADOW_CONFIG",
+      JSON.stringify({
+        policyVersion: "fixture-v1",
+        modelAlias: "fixture.belief-check",
+        model: "perplexity/pplx-decider-v1.2",
+        confidenceThreshold: 6500,
+        maxCalls: 1,
+        maxCostMicrousd: 100,
+        maxBatchMicrousd: 100,
+      }),
+    );
     vi.stubEnv(
       "NATIVE_WAKE_TRIAGE_SCRIPT",
       JSON.stringify([{ kind: "answer", answer: wake, costUsd: 0.0001 }]),
@@ -74,11 +86,21 @@ it("previews five private decisions and an alternate Talk alias without changing
         limitMicrousd,
       });
     expect((await rerun(decision)).body).toEqual({ status: "budget_refused" });
+    await budget(1);
+    expect((await rerun({ ...decision, count: 1 })).body).toEqual({ status: "budget_refused" });
+    expect(await owner.sql("SELECT charged_microusd FROM clockgrove.rerun_budgets")).toBe("0");
     await budget(10_000_000);
     await ceiling();
     expect((await rerun(talk)).status).toBe(403);
     await ceiling("conversation");
     expect((await rerun(decision)).status).toBe(403);
+    expect(
+      await owner.sql(`SELECT m.input_privacy_class || ':' || a.privacy_class
+      FROM clockgrove.model_calls c JOIN clockgrove.run_steps m USING(tenant_id,run_id)
+      JOIN clockgrove.artifact_references a ON a.tenant_id=c.tenant_id AND a.artifact_id LIKE 'talk-call:%'
+      WHERE m.kind='model_attempt' AND m.step::text=c.evidence->>'modelStep'`),
+    ).toBe("private_cognition:private_cognition");
+    expect((await rerun(talk)).status).toBe(403);
     await ceiling("conversation", "private_cognition");
     expect(await dispatches()).toEqual([]);
     await owner.sql(`INSERT INTO clockgrove.world_memberships
@@ -141,7 +163,7 @@ it("previews five private decisions and an alternate Talk alias without changing
       await owner.sql(
         "SELECT string_agg(decision,',' ORDER BY access_id) FROM clockgrove.inspector_accesses WHERE subject='agent-runs'",
       ),
-    ).toBe("allow,allow,deny,deny,allow,allow,allow");
+    ).toBe("allow,allow,allow,allow,deny,deny,deny,allow,allow,allow");
     expect(await costs("day")).toEqual(days);
     expect(await costs("world")).toMatchObject({
       byFeature: expect.arrayContaining([
@@ -150,8 +172,22 @@ it("previews five private decisions and an alternate Talk alias without changing
     });
     await budget(168);
     expect((await rerun(decision)).body).toEqual({ status: "budget_refused" });
+    await budget(180);
+    expect(
+      (await rerun({ ...decision, count: 1, alias: "fixture.belief-check" })).body,
+    ).toMatchObject({
+      status: "ok",
+      reruns: [{ ...sample, alias: "fixture.belief-check" }],
+    });
     expect((await post("conversations/delete", { sessionId })).status).toBe(200);
     expect((await rerun(decision)).body).toEqual({ status: "unavailable" });
-    expect(await dispatches()).toEqual([...Array(5).fill(state), talk.system]);
+    await owner.sql(`INSERT INTO clockgrove.inspector_accesses (tenant_id,principal_id,world_id,timeline_id,space_id,decision,reason_code,subject)
+      SELECT '${owner.scope.tenantId}', 'principal-runtime', '${owner.scope.worldId}', '${owner.scope.timelineId}', '${owner.scope.spaceId}', 'allow','served','client-view' FROM generate_series(1,300)`);
+    expect((await rerun(decision)).status).toBe(429);
+    expect(
+      await owner.sql(`SELECT count(*) FROM clockgrove.inspector_accesses
+      WHERE subject='agent-runs' AND entry_id='rerun' AND decision='deny' AND reason_code='rate-limited'`),
+    ).toBe("1");
+    expect(await dispatches()).toEqual([...Array(5).fill(state), talk.system, state]);
   });
 }, 60_000);

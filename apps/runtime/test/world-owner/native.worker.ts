@@ -1645,11 +1645,23 @@ export function observedMessageId(body: unknown): unknown {
 
 /** Only the local test bundle exposes inspection and trusted work; public traffic uses production. */
 const previewDispatches: string[] = [];
-const rerunDecisionAdapter: DecisionAdapter = {
+const rerunDecisionAdapter: DecisionAdapter & { maxCostMicrousd: number } = {
+  maxCostMicrousd: 12,
   async decide(call) {
     previewDispatches.push(call.state);
     return {
-      answer: { type: "choice", label: "full_turn", confidence: 0.82 },
+      answer: {
+        type: "choice",
+        label: call.questions?.novel ? "contradicts" : "full_turn",
+        confidence: 0.82,
+      },
+      ...(call.questions?.novel
+        ? {
+            answers: {
+              novel: { type: "boolean" as const, label: "true" as const, confidence: 0.76 },
+            },
+          }
+        : {}),
       inputTokens: 11,
       outputTokens: 2,
       reportedCostUsd: 0.000012,
