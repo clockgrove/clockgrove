@@ -24,16 +24,37 @@ import {
 
 export async function visitorFixture(
   fixture: DatabaseFixture,
-  variant?: "sight" | "sound" | "sensory-targets",
+  variant?: "sight" | "sound" | "sensory-targets" | "dark",
 ) {
   await applyMigrations(fixture.tools, fixture.environment);
   const source = await buildVisitorWorldSource(variant === "sight" || variant === "sound");
-  if (variant === "sensory-targets") {
+  if (variant === "sensory-targets" || variant === "dark") {
     const path = "policies/visitors.json";
     const visitors = parseVisitorPolicy(decodeResource(source.resources[path]!, path));
     const bytes = encodeResource({
       ...visitors,
+      ...(variant === "dark" && {
+        spaces: visitors.spaces.map((space) =>
+          space.id === "beacon.hall" ? { ...space, dark: true, lights: ["beacon.gallery"] } : space,
+        ),
+        standingSounds: [
+          {
+            id: "hum",
+            spaceId: "beacon.tower",
+            radius: 2,
+            silentWhenBurningIn: ["beacon.hall", "beacon.gallery"],
+            description: "A low hum.",
+            stopped: "The hum stops.",
+            returned: "The hum returns.",
+          },
+        ],
+      }),
       entities: visitors.entities.map((item) => {
+        if (variant === "dark") {
+          if (item.id === "beacon.hammer") return { ...item, light: true };
+          if (item.id === "beacon.axe-01") return { ...item, discoverBy: "listen" };
+          if (item.id === "beacon.chair") return { ...item, group: "glasses" };
+        }
         if (item.id === "beacon.glass") return { ...item, group: "glasses" };
         if (item.id === "beacon.desk") return { ...item, discoverBy: "touch" };
         return item;

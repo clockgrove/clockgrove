@@ -8,10 +8,11 @@ import {
   replayToSequence,
   verifyPartitionReplay,
 } from "@clockgrove/application";
-import { decodeOpaqueId } from "@clockgrove/contracts";
+import { decodeOpaqueId, decodePrivacyCeiling } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import {
   currentVisitorInventory,
+  currentVisitorSenses,
   PostgreSqlArtifactStore,
   PostgreSqlBranchTimelines,
   PostgreSqlJournalRangeSource,
@@ -220,23 +221,128 @@ it("journals sensory refusals for grouped and undiscovered visitor use targets",
   });
 });
 
+async function addAlice({ sql, target }: Awaited<ReturnType<typeof visitorFixture>>) {
+  const alice = {
+    principalId: decodeOpaqueId("alice", "PrincipalId"),
+    worldMembershipId: decodeOpaqueId("alice-member", "WorldMembershipId"),
+    personaId: decodeOpaqueId("alice-persona", "WorldPersonaId"),
+  };
+  await sql(`INSERT INTO clockgrove.tenant_principals(tenant_id,principal_id) VALUES ('${target.tenantId}','alice');
+    INSERT INTO clockgrove.world_memberships(tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
+    SELECT tenant_id,world_id,timeline_id,space_id,'alice','alice-member','alice-persona',roles,grants,privacy_ceiling,now() FROM clockgrove.world_memberships WHERE principal_id='reader'`);
+  return alice;
+}
+
+it("settles private hearings with the act and replays each listener at the requested cut", async () => {
+  await withDisposableDatabase(async (fixture: DatabaseFixture) => {
+    const world = await visitorFixture(fixture, "dark");
+    const { submit, identity, authorization, target, route, sql } = world;
+    const alice = await addAlice(world);
+    await submit("join");
+    await submit("alice-join", undefined, null, alice);
+    expect((await submit("lost", "north")).value).toMatchObject({
+      refusal: { code: "too-dark", reason: "It is too dark to find that way." },
+    });
+    const pickup = (objectId: string) => ({ kind: "pickup", objectId });
+    expect((await submit("guess", pickup("Axe"), 0n)).value).toMatchObject({
+      refusal: { code: "unknown-target", reason: "Try listening or feeling around here." },
+    });
+    const sense = (key: string, action: object) =>
+      submit(key, { action }, null, identity, "visitor.sense");
+    expect((await sense("hear", { kind: "listen" })).value).toMatchObject({
+      found: [{ id: "visitor-object-9", name: "Axe" }],
+    });
+    expect((await submit("take", pickup("visitor-object-9"), 0n)).value).toMatchObject({
+      inventory: ["visitor-object-9"],
+    });
+    const lamp = "beacon.hammer";
+    await submit("pick", pickup(lamp), 1n);
+    await submit("drop", { kind: "drop", objectId: lamp }, 2n);
+    const light = () => sense("ignite", { kind: "light", target: lamp });
+    const lit = await light();
+    const stop = {
+      kind: "sound-stopped",
+      text: "The hum stops.",
+      cause: "ignite",
+      act: "light",
+      eventId: "ignite:event:2",
+    };
+    expect(lit).toMatchObject({ events: [], value: { eventCount: 0, soundChanges: [stop] } });
+    expect((await submit("group", pickup("Chair"), 3n)).value).toMatchObject({
+      refusal: { code: "group", reason: "You cannot tell the glasses apart in the light." },
+    });
+    const carried = await submit("reclaim", pickup(lamp), 3n);
+    const resume = {
+      kind: "sound-returned",
+      text: "The hum returns.",
+      cause: "snuff",
+      act: "extinguish",
+      eventId: "snuff:event:2",
+    };
+    expect((await sense("snuff", { kind: "extinguish", target: lamp })).value).toMatchObject({
+      soundChanges: [resume],
+    });
+    expect(await light()).toEqual(lit);
+    const end = BigInt(await sql("SELECT max(partition_sequence) FROM clockgrove.events"));
+    await withClient(fixture.environment, async (client) => {
+      const scope = { ...target, ...route };
+      const read = (actor: typeof identity, through: bigint) =>
+        currentVisitorSenses(
+          client,
+          { ...authorization, principalId: actor.principalId },
+          { ...scope, ...actor },
+          through,
+        );
+      const discoveries = [
+        { kind: "discovered", personaId: "reader-persona", objectId: "beacon.axe-01" },
+      ];
+      expect(await read(identity, carried.events[0]!.partitionSequence)).toEqual({
+        senses: { burning: [lamp], discoveries, crossings: [] },
+        soundChanges: [stop],
+      });
+      expect(await read(identity, end)).toEqual({
+        senses: { burning: [], discoveries, crossings: [] },
+        soundChanges: [stop, resume],
+      });
+      expect(await read(alice, end)).toEqual({
+        senses: { burning: [], discoveries: [], crossings: [] },
+        soundChanges: [
+          { ...stop, eventId: "ignite:event:1" },
+          { ...resume, eventId: "snuff:event:1" },
+        ],
+      });
+      const verifier = {
+        ...authorization,
+        privacyCeiling: decodePrivacyCeiling({
+          version: 1,
+          allowedCategories: ["public_scene", "operator_evidence"],
+        }),
+      };
+      const replay = await verifyPartitionReplay(verifier, scope, "exact", {
+        snapshots: new PostgreSqlSnapshotStore(client),
+        artifacts: new PostgreSqlArtifactStore(client),
+        events: new JournalRangeReader(
+          new PostgreSqlJournalRangeSource(client, verifier),
+          JOURNAL_EVENT_REGISTRY,
+        ),
+        birth: new PostgreSqlWorldProvisioningStore(client),
+        decodeResource,
+      });
+      expect(replay.mismatches).toEqual([]);
+    });
+  });
+});
+
 it("journals pickup, carrying and drop under the installed policies and replays the physical cut", async () => {
   await withDisposableDatabase(async (fixture: DatabaseFixture) => {
-    const { sql, submit, authorization, target, route, identity, policy } =
-      await visitorFixture(fixture);
+    const world = await visitorFixture(fixture);
+    const { sql, submit, authorization, target, route, identity, policy } = world;
     await submit("join");
     const pickup = (objectId: string) => ({ kind: "pickup", objectId });
     expect((await submit("desk", pickup("beacon.desk"), 0n)).value).toMatchObject({
       refusal: { code: "anchored" },
     });
-    const alice = {
-      principalId: decodeOpaqueId("alice", "PrincipalId"),
-      worldMembershipId: decodeOpaqueId("alice-member", "WorldMembershipId"),
-      personaId: decodeOpaqueId("alice-persona", "WorldPersonaId"),
-    };
-    await sql(`INSERT INTO clockgrove.tenant_principals(tenant_id,principal_id) VALUES ('${target.tenantId}','alice');
-    INSERT INTO clockgrove.world_memberships(tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
-    SELECT tenant_id,world_id,timeline_id,space_id,'alice','alice-member','alice-persona',roles,grants,privacy_ceiling,now() FROM clockgrove.world_memberships WHERE principal_id='reader'`);
+    const alice = await addAlice(world);
     const missing = {
       refusal: { code: "invalid-input", path: "command.expected.partitionRevision" },
     };
