@@ -1256,6 +1256,10 @@ These four are required (the verified price); defaults: `crisis-referral@1`, thr
 deadline and cost per turn against the ceiling; `--live` needs `crisisPriceUsdPerMTok` and
 `crisisMaxOutputTokens` per model.
 
+### Engine telemetry
+
+The moderation endpoint also exports request traces and metrics. See [GenAI v1.37.0 fields](../adr/clockgrove-adr-otlp-json-exporter.md#engine-fields-and-metrics).
+
 ### Moderation telemetry
 
 Every inbound and reply judgement goes to one OTLP backend as contentless telemetry

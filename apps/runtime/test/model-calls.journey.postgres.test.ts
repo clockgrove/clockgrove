@@ -1,6 +1,9 @@
 import { createHash } from "node:crypto";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { decodeConversationSession, decodeTalkReceipt } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
+import { advanceCommand } from "./world-fixture.js";
 import {
   isNativeWorldOwnerChild,
   runNativeWorldOwnerProcess,
@@ -158,6 +161,198 @@ it.skipIf(!isNativeWorldOwnerChild())(
         await owner.sql("SELECT status FROM clockgrove.agent_runs WHERE input_message_id='cancel'"),
       ).toBe("cancelled");
     });
+  },
+  60_000,
+);
+
+const attributes = (values: { key: string; value: Record<string, string> }[]) =>
+  Object.fromEntries(values.map(({ key, value }) => [key, Object.values(value)[0]]));
+
+it.skipIf(!isNativeWorldOwnerChild())(
+  "exports one contentless trace for a scripted Talk command and independent delta metrics",
+  async () => {
+    const bodies: string[] = [];
+    const receiver = createServer((request, response) => {
+      let body = "";
+      request.setEncoding("utf8");
+      request.on("data", (chunk) => {
+        body += chunk;
+      });
+      request.on("end", () => {
+        bodies.push(body);
+        response.writeHead(200, { "content-type": "application/json" }).end("{}");
+      });
+    });
+    await new Promise<void>((done) => receiver.listen(0, "127.0.0.1", done));
+    process.env.TELEMETRY_OTLP_ENDPOINT = `http://127.0.0.1:${(receiver.address() as AddressInfo).port}`;
+    process.env.TELEMETRY_PSEUDONYM_KEY = "telemetry-pseudonym-test-key";
+    try {
+      await withNativeWorldOwner(async (owner) => {
+        const scope = { version: 1, ...owner.scope };
+        await owner.sql(`UPDATE clockgrove.world_memberships
+          SET grants = ARRAY(SELECT DISTINCT unnest(grants || ARRAY['runtime:world-observe','runtime:world-command'])),
+          persona_id = 'persona-caretaker',
+          privacy_ceiling = '{"version":1,"allowedCategories":["public_scene","conversation"]}'`);
+        const { sessionId } = decodeConversationSession(
+          (
+            await owner.request("/v1/runtime/conversations/create", {
+              ...scope,
+              actorId: "fixture.companion",
+            })
+          ).body,
+        );
+        const revision = BigInt(
+          await owner.sql("SELECT revision::text FROM clockgrove.partition_states"),
+        );
+        const move = {
+          ...advanceCommand(owner.world, "visit-keeper", 0n, revision),
+          type: "movement.start",
+          payload: {
+            schemaVersion: 1,
+            objectId: "fixture.companion",
+            destination: {
+              kind: "pose",
+              pose: {
+                coordinates: [15000n, 8000n],
+                frameId: "frame-grove",
+                frameVersion: 1,
+              },
+            },
+            unitsPerSecond: 1000n,
+          },
+        };
+        expect((await owner.submit(move, {}, "local-reader-session")).status).toBe(200);
+        const metrics = (from = 0) =>
+          bodies
+            .slice(from)
+            .flatMap((body) => JSON.parse(body).resourceMetrics?.[0].scopeMetrics[0].metrics ?? []);
+        await expect
+          .poll(() => metrics().map((metric) => metric.name), { timeout: 30_000 })
+          .toContain("clockgrove.commands");
+        const afterMove = bodies.length;
+        const traceId = "aabbccddeeff00112233445566778899";
+        const text = "fixture:breaker fallback Aria Verne guest-fixture-419 tell";
+        const result = await owner.request(
+          "/v1/runtime/talk",
+          { ...scope, sessionId, messageId: "private-message-419", text },
+          undefined,
+          undefined,
+          { traceparent: `00-${traceId}-1234567890abcdef-01` },
+        );
+        expect(result.status).toBe(200);
+        const receipt = decodeTalkReceipt(result.body);
+        expect(receipt.reply.text).toContain("Private fallback answer");
+        expect(receipt.command).toMatchObject({
+          status: "committed",
+          commandId: expect.any(String),
+        });
+        const trace = () =>
+          bodies
+            .flatMap((body) => JSON.parse(body).resourceSpans?.[0].scopeSpans[0].spans ?? [])
+            .filter((span) => span.traceId === traceId);
+        await expect
+          .poll(() => trace().map((span) => span.name), { timeout: 30_000 })
+          .toEqual(
+            expect.arrayContaining([
+              "clockgrove.request",
+              "clockgrove.command",
+              "clockgrove.pass.perception",
+              "chat fallback-pinned",
+            ]),
+          );
+        const spans = trace();
+        const span = (name: string) => {
+          const matches = spans.filter((entry) => entry.name === name);
+          expect(matches).toHaveLength(1);
+          return matches[0];
+        };
+        const requestId = result.traceresponse?.split("-")[2];
+        expect(requestId).toMatch(/^[a-f0-9]{16}$/u);
+        expect(span("clockgrove.request")).toMatchObject({
+          spanId: requestId,
+          parentSpanId: "1234567890abcdef",
+        });
+        expect(span("clockgrove.command").parentSpanId).toBe(requestId);
+        expect(span("clockgrove.pass.perception").parentSpanId).toBe(
+          span("clockgrove.command").spanId,
+        );
+        const call = span("chat fallback-pinned");
+        expect(call.parentSpanId).toBe(requestId);
+        expect(attributes(call.attributes)).toMatchObject({
+          "gen_ai.operation.name": "chat",
+          "gen_ai.request.model": "fallback-pinned",
+          "gen_ai.response.model": "fallback-served",
+          "gen_ai.usage.input_tokens": "41",
+          "gen_ai.usage.output_tokens": "13",
+        });
+        await owner.request("/v1/runtime/talk", {
+          ...scope,
+          sessionId,
+          messageId: "failure",
+          text: "fixture:breaker overload",
+        });
+        await expect
+          .poll(() => metrics(afterMove).map((metric) => metric.name), { timeout: 30_000 })
+          .toEqual(
+            expect.arrayContaining([
+              "clockgrove.command.duration",
+              "clockgrove.model.cost_microusd",
+              "clockgrove.model.failures",
+            ]),
+          );
+        const values: Record<string, number> = {};
+        for (const metric of metrics(afterMove)) {
+          const data = metric.sum ?? metric.histogram;
+          expect(data.aggregationTemporality).toBe(1);
+          for (const point of data.dataPoints) {
+            const labels = attributes(point.attributes);
+            expect(
+              Object.keys(labels).filter(
+                (key) =>
+                  ![
+                    "clockgrove.world.id",
+                    "clockgrove.feature",
+                    "clockgrove.outcome",
+                    "gen_ai.request.model",
+                  ].includes(key),
+              ),
+            ).toEqual([]);
+            expect(labels["clockgrove.world.id"]).toBe(scope.worldId);
+            if (
+              metric.name.startsWith("clockgrove.command") ||
+              labels["gen_ai.request.model"] === "fallback-pinned" ||
+              metric.name === "clockgrove.model.failures"
+            ) {
+              values[metric.name] = Number(point.asInt ?? point.sum);
+            }
+          }
+        }
+        expect(values).toMatchObject({
+          "clockgrove.commands": 1,
+          "clockgrove.command.duration": expect.any(Number),
+          "clockgrove.model.calls": 1,
+          "clockgrove.model.failures": 1,
+          "clockgrove.model.cost_microusd": 13,
+          "gen_ai.client.operation.duration": 0.048,
+          "clockgrove.model.time_to_first_text": 0.04,
+          "gen_ai.client.token.usage": 54,
+          "clockgrove.model.tokens.input": 41,
+          "clockgrove.model.tokens.output": 13,
+          "clockgrove.model.tokens.cached_input": 7,
+          "clockgrove.model.tokens.cache_write_input": 5,
+          "clockgrove.model.tokens.reasoning": 3,
+        });
+      });
+      for (const body of bodies) {
+        expect(body).not.toMatch(
+          /fixture:breaker|Caretaker message:|You may propose at most one world command|Private fallback answer|Aria Verne|guest-fixture-419|principal-runtime|private-message-419/u,
+        );
+      }
+    } finally {
+      delete process.env.TELEMETRY_OTLP_ENDPOINT;
+      delete process.env.TELEMETRY_PSEUDONYM_KEY;
+      receiver.close();
+    }
   },
   60_000,
 );

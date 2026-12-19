@@ -3,6 +3,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 export interface TraceContext {
   readonly traceId: string;
   readonly commandId?: string;
+  readonly spanId?: string | undefined;
 }
 
 const traces = new AsyncLocalStorage<TraceContext>();
