@@ -9,9 +9,10 @@
 import { createHash } from "node:crypto";
 import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, relative, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { importSpecifiers, npm, tsc } from "./rules.mjs";
+import { build } from "esbuild";
+import { allowedImport, importSpecifiers, npm, RUNNER, tsc } from "./rules.mjs";
 
 const packageDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const root = resolve(packageDir, "../..");
@@ -92,7 +93,31 @@ async function pack(work) {
   // Node 24 can require the same synchronous ESM graph, keeping class identities intact.
   await writeFile(join(target, "dist/index.cjs"), 'module.exports = require("./index.js");\n');
   await writeFile(join(target, "dist/index.d.cts"), 'export * from "./index.js";\n');
-  await refuseBareImports(join(target, "dist"));
+  await build({
+    absWorkingDir: join(packageDir, "conformance"),
+    entryPoints: ["main.ts"],
+    outfile: join(target, RUNNER),
+    bundle: true,
+    packages: "external",
+    platform: "node",
+    format: "esm",
+    target: "node24",
+    banner: { js: "#!/usr/bin/env node" },
+    plugins: [
+      {
+        name: "published-scenarios",
+        setup(builder) {
+          builder.onLoad({ filter: /[/\\]scenarios\.json$/ }, async ({ path }) => {
+            const suite = JSON.parse(await readFile(path, "utf8"));
+            // The recording provenance names a repository fixture path.
+            delete suite.source;
+            return { contents: JSON.stringify(suite), loader: "json" };
+          });
+        },
+      },
+    ],
+  });
+  await checkImports(target);
 
   const manifest = Object.fromEntries(
     PUBLISHED_FIELDS.filter((field) => source[field] !== undefined).map((field) => [
@@ -101,6 +126,7 @@ async function pack(work) {
     ]),
   );
   Object.assign(manifest, {
+    bin: { "clockgrove-conformance": RUNNER },
     sideEffects: false,
     types: "./dist/index.d.ts",
     exports: {
@@ -143,15 +169,13 @@ async function closure(entry) {
   return [...seen].sort();
 }
 
-/** The package has no runtime dependency: every built import must be relative. */
-async function refuseBareImports(directory) {
+async function checkImports(target) {
+  const directory = join(target, "dist");
   for (const entry of await readdir(directory, { withFileTypes: true, recursive: true })) {
     if (!entry.isFile()) continue;
     const file = join(entry.parentPath, entry.name);
+    const path = relative(target, file).split(sep).join("/");
     for (const specifier of importSpecifiers(await readFile(file, "utf8")))
-      if (!specifier.startsWith("./") && !specifier.startsWith("../"))
-        throw new Error(
-          `${relative(directory, file)} imports "${specifier}"; only relative imports are packed`,
-        );
+      if (!allowedImport(path, specifier)) throw new Error(`${path} imports "${specifier}"`);
   }
 }

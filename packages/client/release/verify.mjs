@@ -16,7 +16,15 @@ import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ENGINE_CONTRACTS, importSpecifiers, npm, PACKAGE_NAME, tsc } from "./rules.mjs";
+import {
+  allowedImport,
+  ENGINE_CONTRACTS,
+  importSpecifiers,
+  npm,
+  PACKAGE_NAME,
+  RUNNER,
+  tsc,
+} from "./rules.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "../../..");
@@ -58,7 +66,12 @@ async function verify() {
   const fixed = ["package/package.json", "package/README.md", "package/LICENSE"];
   for (const file of fixed) if (!files.includes(file)) fail(`${file} is missing`);
   const commonJs = ["package/dist/index.cjs", "package/dist/index.d.cts"];
-  for (const file of ["package/dist/index.js", "package/dist/index.d.ts", ...commonJs])
+  for (const file of [
+    "package/dist/index.js",
+    "package/dist/index.d.ts",
+    `package/${RUNNER}`,
+    ...commonJs,
+  ])
     if (!files.includes(file)) fail(`${file} is missing`);
   const engine = new RegExp(
     `^package/dist/protocol/(?:${ENGINE_CONTRACTS.join("|")})(?:/|\\.)`,
@@ -80,14 +93,18 @@ async function verify() {
     for (const leak of leaks) if (text.includes(leak)) fail(`${file} contains "${leak}"`);
     const source = sourcePaths.exec(text);
     if (source) fail(`${file} names the monorepo's "${source[0].trim()}"`);
+    const path = file.slice("package/".length);
+    if (path === RUNNER && !text.startsWith("#!/usr/bin/env node\n"))
+      fail(`${file} has no Node shebang`);
     for (const specifier of importSpecifiers(text))
-      if (!specifier.startsWith("./") && !specifier.startsWith("../"))
-        fail(`${file} imports "${specifier}"`);
+      if (!allowedImport(path, specifier)) fail(`${file} imports "${specifier}"`);
   }
 
   const manifest = JSON.parse(await readFile(join(unpacked, "package/package.json"), "utf8"));
   if (manifest.name !== PACKAGE_NAME) fail(`the manifest names ${manifest.name}`);
   if (!/^\d+\.\d+\.\d+$/u.test(manifest.version)) fail(`version ${manifest.version} is not x.y.z`);
+  if (manifest.bin?.["clockgrove-conformance"] !== RUNNER || Object.keys(manifest.bin).length !== 1)
+    fail("the manifest must expose only clockgrove-conformance");
   if (manifest.license !== "MIT") fail("the licence is not MIT");
   for (const field of ["repository", "homepage", "bugs", "description"])
     if (!manifest[field]) fail(`the manifest has no ${field}`);
