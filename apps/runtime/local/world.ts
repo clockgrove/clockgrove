@@ -236,7 +236,7 @@ function playerSettlementGrant(
       (tenant_id, authority_decision_id, command_id, outcome, world_id, timeline_id,
        action_id, attribution, inputs)
     SELECT DISTINCT tenant_id, ${decision}, ${command}, 'allow', world_id, timeline_id,
-           ${literal(actionId)}, ${literal(attribution)},
+           ${literal(actionId)}, ${literal(attribution)}::jsonb,
            jsonb_build_object('principalId', principal_id, 'roles', roles, 'grants', grants,
                               'privacyCeiling', privacy_ceiling)
     FROM clockgrove.world_memberships
