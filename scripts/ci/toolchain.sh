@@ -6,7 +6,7 @@
 #
 # Usage: scripts/ci/toolchain.sh [--check] component...
 #        scripts/ci/toolchain.sh --pgvector-key
-#   components: postgresql pgvector opentofu opentofu-providers
+#   components: postgresql pgvector opentofu opentofu-providers promtool
 #   --check     verify only; exit 1 when any component is missing or different.
 #   --pgvector-key  print the cache key of a staged pgvector build (see PGVECTOR_STAGE).
 # opentofu-providers fills a filesystem mirror of the providers that
@@ -25,6 +25,9 @@ PGVECTOR_SHA256='83d673c3b287cddbf3879f86215f043f2c2b56c69d37b2a77504910db1ed6e5
 OPENTOFU_VERSION='1.13.1'
 OPENTOFU_ARCHIVE_SHA256='8ccbc6f8ee21d2827715f3c6e08a9b3e0209b1e62057c05067ef117e047c1a80'
 OPENTOFU_BINARY_SHA256='a325c8c2f6834575e440b03c2ba67f94256072754ac7787fea718be6f01fef6a'
+PROMETHEUS_VERSION='3.5.0'
+PROMETHEUS_ARCHIVE_SHA256='e811827af26d822afb09a4f28314f61b618b12cff5369835a67f674d8b46f39a'
+PROMTOOL_BINARY_SHA256='e59210d5474e2c811a4460fb1593d708b94d58107ae62e9d44e88029bb7e5805'
 
 PG_CONFIG='/usr/lib/postgresql/18/bin/pg_config'
 # The pg_config --pkglibdir and --sharedir of the pinned package, so a staged build is checked
@@ -34,6 +37,7 @@ PG_SHAREDIR='/usr/share/postgresql/18'
 # Set by the main program: true when pgvector is requested and its staged build will be reused.
 STAGE_REUSED=false
 TOFU='/usr/local/bin/tofu'
+PROMTOOL='/usr/local/bin/promtool'
 # Records what was built from the verified pgvector source, so a later run can verify it.
 PGVECTOR_STAMP='/usr/local/share/clockgrove-toolchain/pgvector'
 SCRIPT_DIRECTORY="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -179,6 +183,21 @@ install_pgvector() {
   if $owned; then rm -rf "$stage"; fi
 }
 
+promtool_present() {
+  [[ -x "$PROMTOOL" ]] || return 1
+  [[ "$(sha256_of "$PROMTOOL")" == "$PROMTOOL_BINARY_SHA256" ]]
+}
+
+install_promtool() {
+  local directory release="prometheus-${PROMETHEUS_VERSION}.linux-amd64"
+  directory="$(mktemp -d)"
+  download "https://github.com/prometheus/prometheus/releases/download/v$PROMETHEUS_VERSION/$release.tar.gz" "$directory/$release.tar.gz"
+  verify_sha256 "$PROMETHEUS_ARCHIVE_SHA256" "$directory/$release.tar.gz"
+  tar -xzf "$directory/$release.tar.gz" -C "$directory" "$release/promtool"
+  as_root install -m 0755 "$directory/$release/promtool" "$PROMTOOL"
+  rm -rf "$directory"
+}
+
 opentofu_present() {
   [[ -x "$TOFU" ]] || return 1
   [[ "$(sha256_of "$TOFU")" == "$OPENTOFU_BINARY_SHA256" ]]
@@ -261,7 +280,7 @@ fi
 [[ $# -gt 0 ]] || usage
 for component in "$@"; do
   case "$component" in
-    postgresql | pgvector | opentofu | opentofu-providers) ;;
+    postgresql | pgvector | opentofu | opentofu-providers | promtool) ;;
     *) usage ;;
   esac
 done
