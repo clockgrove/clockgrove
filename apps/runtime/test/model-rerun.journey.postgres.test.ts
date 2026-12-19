@@ -59,6 +59,16 @@ it("previews five private decisions and an alternate Talk alias without changing
     const { sessionId } = decodeConversationSession(
       (await post("conversations/create", { actorId })).body,
     );
+    // Simulate a conversation-class run header at lookup while preserving the actual
+    // private model input and encrypted step artifacts produced during dispatch.
+    await owner.sql(`CREATE FUNCTION clockgrove.rerun_header() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        NEW.prompt_artifact_id := NULL;
+        NEW.prompt_privacy_class := 'conversation';
+        RETURN NEW;
+      END $$;
+      CREATE TRIGGER rerun_header BEFORE UPDATE ON clockgrove.agent_runs
+      FOR EACH ROW EXECUTE FUNCTION clockgrove.rerun_header()`);
     expect(
       (await post("talk", { sessionId, messageId: "first", text: "fixture:breaker fallback" }))
         .status,
@@ -89,17 +99,21 @@ it("previews five private decisions and an alternate Talk alias without changing
     await budget(1);
     expect((await rerun({ ...decision, count: 1 })).body).toEqual({ status: "budget_refused" });
     expect(await owner.sql("SELECT charged_microusd FROM clockgrove.rerun_budgets")).toBe("0");
+    await budget(59);
+    expect((await rerun(decision)).body).toEqual({ status: "budget_refused" });
+    expect(await dispatches()).toEqual([]);
+    expect(await owner.sql("SELECT charged_microusd FROM clockgrove.rerun_budgets")).toBe("0");
     await budget(10_000_000);
     await ceiling();
     expect((await rerun(talk)).status).toBe(403);
     await ceiling("conversation");
     expect((await rerun(decision)).status).toBe(403);
     expect(
-      await owner.sql(`SELECT m.input_privacy_class || ':' || a.privacy_class
-      FROM clockgrove.model_calls c JOIN clockgrove.run_steps m USING(tenant_id,run_id)
+      await owner.sql(`SELECT r.prompt_privacy_class || ':' || m.input_privacy_class || ':' || a.privacy_class
+      FROM clockgrove.model_calls c JOIN clockgrove.agent_runs r USING(tenant_id,run_id) JOIN clockgrove.run_steps m USING(tenant_id,run_id)
       JOIN clockgrove.artifact_references a ON a.tenant_id=c.tenant_id AND a.artifact_id LIKE 'talk-call:%'
       WHERE m.kind='model_attempt' AND m.step::text=c.evidence->>'modelStep'`),
-    ).toBe("private_cognition:private_cognition");
+    ).toBe("conversation:private_cognition:private_cognition");
     expect((await rerun(talk)).status).toBe(403);
     await ceiling("conversation", "private_cognition");
     expect(await dispatches()).toEqual([]);
@@ -163,7 +177,7 @@ it("previews five private decisions and an alternate Talk alias without changing
       await owner.sql(
         "SELECT string_agg(decision,',' ORDER BY access_id) FROM clockgrove.inspector_accesses WHERE subject='agent-runs'",
       ),
-    ).toBe("allow,allow,allow,allow,deny,deny,deny,allow,allow,allow");
+    ).toBe("allow,allow,allow,allow,allow,allow,deny,deny,deny,allow,allow,allow");
     expect(await costs("day")).toEqual(days);
     expect(await costs("world")).toMatchObject({
       byFeature: expect.arrayContaining([
@@ -179,15 +193,24 @@ it("previews five private decisions and an alternate Talk alias without changing
       status: "ok",
       reruns: [{ ...sample, alias: "fixture.belief-check" }],
     });
-    expect((await post("conversations/delete", { sessionId })).status).toBe(200);
-    expect((await rerun(decision)).body).toEqual({ status: "unavailable" });
+    await budget(10_000_000);
     await owner.sql(`INSERT INTO clockgrove.inspector_accesses (tenant_id,principal_id,world_id,timeline_id,space_id,decision,reason_code,subject)
-      SELECT '${owner.scope.tenantId}', 'principal-runtime', '${owner.scope.worldId}', '${owner.scope.timelineId}', '${owner.scope.spaceId}', 'allow','served','client-view' FROM generate_series(1,300)`);
+      SELECT '${owner.scope.tenantId}', 'principal-runtime', '${owner.scope.worldId}', '${owner.scope.timelineId}', 'fixture-rate-limit', 'allow','served','client-view' FROM generate_series(1,300)`);
     expect((await rerun(decision)).status).toBe(429);
+    expect((await rerun(talk)).status).toBe(429);
     expect(
       await owner.sql(`SELECT count(*) FROM clockgrove.inspector_accesses
       WHERE subject='agent-runs' AND entry_id='rerun' AND decision='deny' AND reason_code='rate-limited'`),
-    ).toBe("1");
-    expect(await dispatches()).toEqual([...Array(5).fill(state), talk.system, state]);
+    ).toBe("2");
+    expect(await dispatches()).toEqual([
+      ...Array(5).fill({ state, model: "perplexity/pplx-decider-v1.3" }),
+      talk.system,
+      { state, model: "perplexity/pplx-decider-v1.2" },
+    ]);
+    await owner.sql(
+      "DELETE FROM clockgrove.inspector_accesses WHERE subject='client-view' AND space_id='fixture-rate-limit'",
+    );
+    expect((await post("conversations/delete", { sessionId })).status).toBe(200);
+    expect((await rerun(decision)).body).toEqual({ status: "unavailable" });
   });
 }, 60_000);

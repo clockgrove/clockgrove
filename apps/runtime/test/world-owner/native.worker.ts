@@ -1644,11 +1644,11 @@ export function observedMessageId(body: unknown): unknown {
 }
 
 /** Only the local test bundle exposes inspection and trusted work; public traffic uses production. */
-const previewDispatches: string[] = [];
+const previewDispatches: (string | { state: string; model: string })[] = [];
 const rerunDecisionAdapter: DecisionAdapter & { maxCostMicrousd: number } = {
   maxCostMicrousd: 12,
   async decide(call) {
-    previewDispatches.push(call.state);
+    previewDispatches.push({ state: call.state, model: call.route.model });
     return {
       answer: {
         type: "choice",
@@ -1658,7 +1658,11 @@ const rerunDecisionAdapter: DecisionAdapter & { maxCostMicrousd: number } = {
       ...(call.questions?.novel
         ? {
             answers: {
-              novel: { type: "boolean" as const, label: "true" as const, confidence: 0.76 },
+              novel: {
+                type: "boolean" as const,
+                label: previewDispatches.length % 2 ? ("true" as const) : ("false" as const),
+                confidence: 0.76,
+              },
             },
           }
         : {}),

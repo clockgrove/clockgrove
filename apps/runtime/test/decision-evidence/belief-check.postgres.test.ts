@@ -330,8 +330,10 @@ it.skipIf(!isNativeWorldOwnerChild())(
           ).toMatchObject({
             status: "ok",
             frequencies: { contradicts: 5 },
-            namedFrequencies: { novel: { true: 5 } },
-            reruns: Array(5).fill({ answers: { novel: { label: "true", confidence: 0.76 } } }),
+            namedFrequencies: { novel: { true: 3, false: 2 } },
+            reruns: ["true", "false", "true", "false", "true"].map((label) => ({
+              answers: { novel: { label, confidence: 0.76 } },
+            })),
           });
           await owner.reset();
           expect(await meals(owner, false, true)).toEqual(advanced);
