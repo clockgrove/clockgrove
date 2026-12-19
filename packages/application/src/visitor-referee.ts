@@ -1,17 +1,19 @@
 import type { EventId, ObjectId, PrincipalId, SpaceId } from "@clockgrove/contracts";
-import { createWorldState, type WorldState } from "@clockgrove/domain";
+import { createWorldState, type LifecyclePolicy, type WorldState } from "@clockgrove/domain";
 import {
   decideVisitorReferee,
   decideVisitorUse,
   type MobilityState,
   type RefereeTransition,
   replayVisitorReferee,
+  replayVisitorRefereeStrike,
   type VisitorMap,
   type VisitorObserver,
 } from "@clockgrove/kernel";
 import { PartitionStateIntegrityError } from "./partition-state.js";
 
 interface Context {
+  readonly lifecycle?: LifecyclePolicy | undefined;
   readonly policy: VisitorMap;
   readonly current: MobilityState;
   readonly visitor: VisitorObserver & {
@@ -101,13 +103,14 @@ export function prepareVisitorReferee(
 type Prepared = Extract<ReturnType<typeof prepareVisitorReferee>, { ok: true }>;
 
 export interface RecordedRefereeEffect {
+  readonly lifecycleFollows?: true;
   readonly transition: Omit<RefereeTransition, "personaId"> | null;
   readonly revision: string;
   readonly simulationTime: string;
 }
 
 export function settleVisitorReferee(
-  { policy, current, visitor }: Context,
+  { policy, current, visitor, lifecycle }: Context,
   prepared: Prepared,
   reply: Reply,
   eventId: EventId,
@@ -161,6 +164,7 @@ export function settleVisitorReferee(
     pair,
     eventId,
     reply.value.proposal,
+    lifecycle,
   );
   if (!result.changed) return unchanged(result.reason);
   const { personaId: _persona, ...transition } = result.transition;
@@ -208,6 +212,7 @@ export function publicVisitorRefereePayload({
     effect: {
       revision,
       simulationTime,
+      ...(transition?.killed && { lifecycleFollows: true }),
       transition: transition && {
         spaceId: transition.spaceId,
         targetId: transition.targetId,
@@ -227,9 +232,11 @@ export function replayRecordedReferee(
   if (effect.revision !== revision.toString() || simulationTime < state.simulationTime)
     throw new PartitionStateIntegrityError("revision-mismatch");
   if (!effect.transition && simulationTime === state.simulationTime) return state;
+  const at = { ...state, simulationTime };
+  // Public journal entries carry the death in the following lifecycle event.
+  const apply = effect.lifecycleFollows ? replayVisitorRefereeStrike : replayVisitorReferee;
   return createWorldState({
-    ...(effect.transition ? replayVisitorReferee(state, effect.transition) : state),
+    ...(effect.transition ? apply(at, effect.transition) : at),
     revision,
-    simulationTime,
   });
 }
