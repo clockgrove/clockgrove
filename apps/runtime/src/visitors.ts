@@ -43,6 +43,15 @@ export function installedVisitors(installed: InstalledWorldResources): Installed
   throw new AuthorizationRefusedError(VISITOR_DENIED);
 }
 
+/** Ordinary maps need no private history read. */
+export function usesVisitorSenses(policy: InstalledVisitorPolicy["policy"]): boolean {
+  return Boolean(
+    policy.standingSounds?.length ||
+      policy.spaces.some((room) => room.dark) ||
+      policy.entities.some((item) => item.light || item.discoverBy || item.group),
+  );
+}
+
 export function visitorPlaces(
   policy: InstalledVisitorPolicy["policy"],
   route: ReadonlyMap<string, ReadonlySet<string>>,
