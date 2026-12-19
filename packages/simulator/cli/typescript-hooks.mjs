@@ -11,7 +11,7 @@ import { transformSync } from "esbuild";
 const TRANSFORM = {
   loader: "ts",
   format: "esm",
-  target: "es2024",
+  target: "esnext", // keeps import attributes (`with { type: "json" }`) as written
   sourcemap: "inline",
   tsconfigRaw: { compilerOptions: { useDefineForClassFields: true, verbatimModuleSyntax: true } },
 };
