@@ -507,6 +507,7 @@ it("settles unmodelled actions once, keeping the paid referee receipt private th
       });
       expect(await act("drawer", action)).toEqual(result);
       const why = await owner.request("/v1/runtime/why", { version: 1, ...owner.scope, eventId });
+      expect(why.status, JSON.stringify(why.body)).toBe(200);
       expect(decodeRecordedWhy(why.body).visitorReferee).toEqual({ eventId, ...outcome });
       for (const secret of [action, toolId, "inputTokens"])
         expect(JSON.stringify(why.body)).not.toContain(secret);
