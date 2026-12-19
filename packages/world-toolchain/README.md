@@ -1,13 +1,13 @@
 # World toolchain
 
-`clockgrove` 0.4.0 targets Clockgrove scene protocol 1. Its packed
+`clockgrove` 0.5.0 targets Clockgrove scene protocol 1. Its packed
 `package.json` records this as `"clockgroveProtocolVersion": 1`.
 
 From a world repository with a `world-brief.yaml`, install the staged tarball and run the
 local commands. Choose fresh output paths for the source pack and compiled artifact.
 
 ```sh
-npm install /path/to/output/clockgrove-0.4.0.tgz
+npm install /path/to/output/clockgrove-0.5.0.tgz
 npx --no-install clockgrove brief check --brief world-brief.yaml
 npx --no-install clockgrove pack from-brief --brief world-brief.yaml --out pack
 npx --no-install clockgrove pack build --pack pack --out artifact.json
@@ -49,6 +49,10 @@ executable directly so it receives shutdown signals.
 Read the single `clockgrove.world.ready` JSON line on stdout. Connect with
 `@clockgrove/client` using `sceneSocket(ready.scope, async () => ready.player.credential, ready.origin)`.
 Keep the credentials private. Ctrl-C or SIGTERM stops the loopback world and removes its shared data.
+
+To [inspect the world](docs/distribution.md#owner-inspection), connect an MCP client to
+`ready.mcpUrl` with `ready.owner.credential` as the bearer token. Start with `world_journal`
+and pass an event ID to `event_why` to see what caused it.
 
 For private games, run `clockgrove world dev` with a pack that declares a visitor policy.
 Send `POST /v1/private-games` to the ready origin. Save the returned `answer.gameId` and
