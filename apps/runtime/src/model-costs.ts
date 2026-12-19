@@ -77,6 +77,7 @@ export async function queryModelCosts(
        UNION ALL
        SELECT actor_id,evidence,recorded_at FROM clockgrove.feature_model_calls
        WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND space_id=ANY($4::text[])
+         AND (NOT $7 OR evidence->>'feature' <> 'rerun')
      ), calls AS (
        SELECT actor_id, recorded_at, evidence->>'feature' AS feature,
          (evidence->>'costMicrousd')::numeric AS cost, tokens.*

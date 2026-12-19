@@ -305,6 +305,36 @@ it.skipIf(!isNativeWorldOwnerChild())(
           expect(await evidence(owner)).toEqual(records);
           expect(calls()).toHaveLength(1);
           await traceFallbacks(owner);
+          await owner.sql(`UPDATE clockgrove.world_memberships SET roles=ARRAY['owner'],
+            grants=grants || ARRAY['runtime:world-inspect','runtime:world-observe'],
+            privacy_ceiling='{"version":1,"allowedCategories":["public_scene","operator_evidence","conversation","private_cognition"]}'
+            WHERE principal_id='principal-runtime'`);
+          const scope = { version: 1, ...owner.scope };
+          expect(
+            (
+              await owner.request("/v1/runtime/model-calls/rerun-budget", {
+                ...scope,
+                limitMicrousd: 60,
+              })
+            ).status,
+          ).toBe(200);
+          expect(
+            (
+              await owner.request("/v1/runtime/model-calls/rerun", {
+                ...scope,
+                feature: "decision",
+                count: 5,
+                callId: await owner.sql("SELECT call_id FROM clockgrove.decision_calls"),
+              })
+            ).body,
+          ).toMatchObject({
+            status: "ok",
+            frequencies: { contradicts: 5 },
+            namedFrequencies: { novel: { true: 3, false: 2 } },
+            reruns: ["true", "false", "true", "false", "true"].map((label) => ({
+              answers: { novel: { label, confidence: 0.76 } },
+            })),
+          });
           await owner.reset();
           expect(await meals(owner, false, true)).toEqual(advanced);
         },

@@ -3,6 +3,7 @@ import { type BrowserScope, decodeOpaqueId } from "@clockgrove/contracts";
 import { sha256Hex } from "@clockgrove/kernel";
 import {
   type DecisionAnswer,
+  type DecisionCallRecord,
   type DecisionOutcome,
   type DecisionRequest,
   decisionRequestText,
@@ -12,6 +13,11 @@ import type { ModelCallSearch } from "./model-calls.js";
 
 type Privacy = "conversation" | "private_cognition";
 interface DecisionText {
+  usage?: Pick<
+    DecisionCallRecord,
+    "responseModel" | "inputTokens" | "outputTokens" | "latencyMs" | "costMicrousd"
+  >;
+  limits?: Pick<DecisionRequest, "maxInputBytes" | "maxOutputTokens">;
   request: string;
   answer: DecisionAnswer | null;
   answers: Readonly<Record<string, DecisionAnswer>>;
@@ -53,7 +59,15 @@ export async function storeDecisionEvidence(
   if (!source) throw new Error("decision scope unavailable");
   const privacyClass =
     privacy === "prompt" ? (source.prompt_privacy_class ?? "private_cognition") : privacy;
+  const { responseModel, inputTokens, outputTokens, latencyMs, costMicrousd } = record;
   const text: DecisionText = {
+    usage: { responseModel, inputTokens, outputTokens, latencyMs, costMicrousd },
+    limits: {
+      ...(request.maxInputBytes === undefined ? {} : { maxInputBytes: request.maxInputBytes }),
+      ...(request.maxOutputTokens === undefined
+        ? {}
+        : { maxOutputTokens: request.maxOutputTokens }),
+    },
     request: decisionRequestText(request, record),
     answer: outcome.status === "completed" ? outcome.value : null,
     answers: outcome.status === "completed" ? (outcome.answers ?? {}) : {},
@@ -118,6 +132,7 @@ export async function searchDecisionCalls(
   artifacts: ArtifactStore,
   authorization: RuntimeAuthorizationContext,
   input: ModelCallSearch,
+  rerunCallId?: string,
 ) {
   const { scope, traceId, commandId, runId, fromMs, toMs, cursor, limit } = input;
   const result = await withClientTransaction(client, { authorization }, () =>
@@ -144,6 +159,7 @@ export async function searchDecisionCalls(
         AND ($8::double precision IS NULL OR recorded_at >= to_timestamp($8 / 1000))
         AND ($9::double precision IS NULL OR recorded_at < to_timestamp($9 / 1000))
         AND ($10::timestamptz IS NULL OR (recorded_at,artifact_id) < ($10,$11))
+        AND ($13::text IS NULL OR call_id=$13)
       ORDER BY recorded_at DESC,artifact_id DESC LIMIT $12`,
       [
         scope.tenantId,
@@ -158,6 +174,7 @@ export async function searchDecisionCalls(
         cursor?.recordedAt ?? null,
         cursor?.callId ?? null,
         limit + 1,
+        rerunCallId ?? null,
       ],
     ),
   );
@@ -172,6 +189,8 @@ export async function searchDecisionCalls(
     artifactId: string;
     partitionId: string;
     privacyClass: Privacy;
+    model: string;
+    policyVersion: string;
     requestSha256: string;
     recordedAt: string;
   }[];
@@ -194,7 +213,11 @@ export async function searchDecisionCalls(
       });
       if (content.ref.privacyClass !== entry.privacyClass)
         throw new Error("decision privacy mismatch");
-      text = JSON.parse(new TextDecoder().decode(content.bytes)) as DecisionText;
+      const stored = JSON.parse(new TextDecoder().decode(content.bytes)) as DecisionText;
+      text =
+        rerunCallId === undefined
+          ? { request: stored.request, answer: stored.answer, answers: stored.answers }
+          : stored;
     }
     calls.push({
       ...scope,

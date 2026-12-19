@@ -21,3 +21,44 @@ no call settled during that step, count the step once at its end time, using
 its cost and available token totals. Add only known microdollar costs. A null cost increments
 `unknownCalls` and makes `lowerBound` true. Reservations, run summaries and
 decision text receipts never contribute. Usage events remain separate.
+
+[Preview calls](#preview-a-recorded-model-call) appear as `rerun` in
+the world's `byFeature` breakdown. They have no game ID and contribute to
+neither game costs nor daily play totals. Their world-level spending limit
+is independent of play. The runtime reserves the batch before dispatch and
+returns unused funds after settlement.
+
+## Preview a recorded model call
+
+Use the [inspector scope](runs.md#inspector-api) for both POST requests. Each body is limited to 64 KiB.
+A world owner sets the world's cumulative preview limit with
+`/v1/runtime/model-calls/rerun-budget` and a nonnegative integer `limitMicrousd`.
+Updating the limit keeps previous spend. Zero disables further calls.
+
+For decisions, operators set the Worker binding `RERUN_DECISION_CEILINGS` to a
+JSON object mapping model IDs to provider-guaranteed maximum microdollars per
+call, including all questions. Omit models without a guaranteed bound. Those
+routes return `unavailable`. Each batch reserves the full bound per sample.
+A provider violating its bound stops the batch and leaves the reservation held.
+
+Send `/v1/runtime/model-calls/rerun` with `feature` (`talk` or `decision`), the
+recorded `callId` and an integer `count` from 1 through 20. Omit overrides to
+reuse the recorded request. Optional `alias` selects another model route.
+Optional `system` replaces Talk's system text or the primary decision question's
+instructions. This operation requires `conversation`, session participation when
+applicable and `private_cognition` for private prompts. The inspector audits access
+before dispatch. Missing rights return HTTP 403.
+
+The result has `status`:
+
+- `ok` returns `original` and ordered `reruns` with answer, model, tokens, cost
+  in microdollars and latency in milliseconds. Decisions include confidence and
+  primary label counts in `frequencies` and counts by question and label in
+  `namedFrequencies`, both across fresh samples.
+- `unavailable` covers requests whose source was retired or cannot be recovered.
+- `budget_refused` means no preview funds were available for the batch. Without
+  a configured limit the runtime calls no provider.
+
+Retained Talk inputs and answers are encrypted and retire with the session.
+Preview responses never execute commands or tools. Only inspection, budget and
+model cost records change.
