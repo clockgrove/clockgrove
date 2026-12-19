@@ -199,7 +199,26 @@ it("replays personal discoveries and hearing evidence after shared light changes
           },
         ]),
       );
-      expect(await describe()).toMatchObject({
+      const discovered = await connect();
+      discovered.socket.close();
+      const snapshot = decodeObserverSceneMessage(JSON.parse(discovered.projections[0]!));
+      if (snapshot.type !== "snapshot") throw new Error("Expected the lit scene snapshot");
+      expect(discovered.projections[0]).not.toMatch(/beacon\.(axe|glass|chair)/u);
+      expect(
+        snapshot.payload.interactions.filter(
+          ({ entityId }) => entityId === axe.id || entityId === "visitor-group-7",
+        ),
+      ).toEqual(
+        ["visitor-group-7", axe.id].map((entityId) => ({
+          entityId,
+          mode: "inspectable",
+          actions: [
+            { kind: "inspect", availability: "enabled" },
+            { kind: "history", availability: "enabled" },
+          ],
+        })),
+      );
+      expect(discovered.room).toMatchObject({
         name: "Lighthouse hall",
         entities: expect.arrayContaining([expect.objectContaining(axe)]),
       });

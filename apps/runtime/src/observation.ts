@@ -127,6 +127,46 @@ function sceneWeather(state: WorldState, policy?: WorldBehaviorPolicy): LivingSc
   };
 }
 
+interface SensoryProjection {
+  readonly entities: readonly WorldEntity[];
+  readonly publicIds: ReadonlyMap<ObjectId, ObjectId>;
+}
+
+function sensoryState(state: WorldState, { entities, publicIds }: SensoryProjection): WorldState {
+  return {
+    ...state,
+    entities: entities.map((entity) => {
+      const action = entity.selectedAction;
+      if (!action?.targetObjectId) return entity;
+      const targetObjectId = publicIds.get(action.targetObjectId);
+      return {
+        ...entity,
+        selectedAction: targetObjectId ? { ...action, targetObjectId } : { kind: action.kind },
+      };
+    }),
+    ...(state.ecology && {
+      ecology: {
+        ...state.ecology,
+        plants: state.ecology.plants.flatMap((plant) => {
+          const objectId = publicIds.get(plant.objectId);
+          return objectId ? [{ ...plant, objectId }] : [];
+        }),
+      },
+    }),
+    ...(state.scriptedCognition && {
+      scriptedCognition: {
+        ...state.scriptedCognition,
+        // Scripted refs can embed canonical names. Keep only unaliased endpoints.
+        entries: state.scriptedCognition.entries.filter(
+          (entry) =>
+            publicIds.get(entry.actorId) === entry.actorId &&
+            publicIds.get(entry.targetObjectId) === entry.targetObjectId,
+        ),
+      },
+    }),
+  };
+}
+
 /** Request-owned current-state reads. This projection never copies a world document to the wire. */
 export class PostgreSqlLivingSceneReader {
   constructor(private readonly reader: PostgreSqlWorldOwnerReader) {}
@@ -210,7 +250,7 @@ export class PostgreSqlLivingSceneReader {
     context: TrustedExecutionContext,
   ): Promise<{
     scene: LivingScene;
-    sensory?: true;
+    sensory?: SensoryProjection;
     stored: HydratedWorldOwner;
     authorization: RuntimeAuthorizationContext;
   }> {
@@ -254,6 +294,7 @@ export class PostgreSqlLivingSceneReader {
     );
     const items = new Map(policy.entities.map((item) => [item.id, item]));
     const labels = new Map<ObjectId, string>();
+    const publicIds = new Map<ObjectId, ObjectId>();
     const entities = state.entities.flatMap((entity) => {
       if (
         entity.spaceId !== scope.spaceId ||
@@ -266,6 +307,17 @@ export class PostgreSqlLivingSceneReader {
       const publicItem = item && visitorItem(policy, observer, item, true);
       if (!publicItem || !visible.has(publicItem.id) || labels.has(publicItem.id)) return [];
       labels.set(publicItem.id, publicItem.name);
+      // A group occupies a visible pose but has no individual capabilities or activity.
+      if (item?.group)
+        return [
+          {
+            objectId: publicItem.id,
+            archetypeId: "visitor-object",
+            spaceId: entity.spaceId,
+            pose: entity.pose,
+          },
+        ];
+      publicIds.set(entity.objectId, publicItem.id);
       return [
         {
           ...entity,
@@ -282,7 +334,7 @@ export class PostgreSqlLivingSceneReader {
         presentation: { ...entity.presentation, label: labels.get(entity.objectId)! },
       })),
     };
-    return { scene, stored, authorization, sensory: true };
+    return { scene, stored, authorization, sensory: { entities, publicIds } };
   }
 
   /** The scene's authority: the observe grant for `scope` and a public-scene privacy ceiling. */
@@ -1154,30 +1206,16 @@ export class PostgreSqlSceneStreamReader {
       state.surfaces !== undefined || state.environment !== undefined
         ? await scenePolicy(this.reader, authorization, attachment.audience)
         : undefined;
-    const visible = new Set(scene.entities.map((entity) => entity.objectId));
     const projection = sceneProjectionOf(
       stored,
-      sensory
-        ? {
-            ...state,
-            entities: state.entities.filter((entity) => visible.has(entity.objectId)),
-            ...(state.scriptedCognition && {
-              scriptedCognition: {
-                ...state.scriptedCognition,
-                entries: state.scriptedCognition.entries.filter((entry) =>
-                  visible.has(entry.targetObjectId),
-                ),
-              },
-            }),
-          }
-        : state,
+      sensory ? sensoryState(state, sensory) : state,
       scene,
       decision,
       stored.coveredHeadSequence,
       policy,
     );
     const snapshot = {
-      ...(sensory && { sensory }),
+      ...(sensory && { sensory: true as const }),
       projection,
       patch: null,
       authorityEpoch: stored.routingEpoch,
