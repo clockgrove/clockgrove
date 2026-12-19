@@ -1,0 +1,73 @@
+rule_files:
+  - alerts.yml
+evaluation_interval: 5m
+tests:
+  - name: Only the daily input budget exceeds 80 percent
+    input_series:
+      - series: 'clockgrove_budget_input_tokens_day_limit{clockgrove_world_id="yard",clockgrove_scope="player",clockgrove_category="model_call"}'
+        values: '100'
+      - series: 'clockgrove_budget_input_tokens_day_use{clockgrove_world_id="yard",clockgrove_scope="player",clockgrove_category="model_call"}'
+        values: '81'
+      - series: 'clockgrove_budget_calls_total_limit{clockgrove_world_id="yard",clockgrove_scope="player",clockgrove_category="model_call"}'
+        values: '10'
+      - series: 'clockgrove_budget_calls_total_use{clockgrove_world_id="yard",clockgrove_scope="player",clockgrove_category="model_call"}'
+        values: '8'
+    alert_rule_test:
+      - alertname: ClockgroveBudgetLow
+        eval_time: 0m
+        exp_alerts:
+          - exp_labels: {clockgrove_world_id: yard, clockgrove_scope: player, clockgrove_category: model_call, budget: input_tokens_day}
+            exp_annotations:
+              summary: Budget input_tokens_day over 80% in yard
+
+  - name: Only yard exceeds twice the preceding week's cost per start
+    interval: 1h
+    input_series:
+      - series: 'clockgrove_model_cost_microusd_total{clockgrove_world_id="yard"}'
+        values: '0+10x168 1722+42x23'
+      - series: 'clockgrove_games_started_total{clockgrove_world_id="yard"}'
+        values: '0+1x168 170+2x23'
+      - series: 'clockgrove_model_cost_microusd_total{clockgrove_world_id="port"}'
+        values: '0+10x168 1720+40x23'
+      - series: 'clockgrove_games_started_total{clockgrove_world_id="port"}'
+        values: '0+1x168 170+2x23'
+      - series: 'clockgrove_model_cost_microusd_total{clockgrove_world_id="idle"}'
+        values: '0+10x192'
+      - series: 'clockgrove_games_started_total{clockgrove_world_id="idle"}'
+        values: '0+1x168 168+0x23'
+    alert_rule_test:
+      - alertname: ClockgroveCostPerGameJump
+        eval_time: 8d
+        exp_alerts:
+          - exp_labels: {clockgrove_world_id: yard}
+            exp_annotations:
+              summary: Cost per game in yard more than doubled
+
+  - name: Unknown cost at 6 and 5 percent, fallback at 60 and 50 percent
+    interval: 1m
+    input_series:
+      - series: 'clockgrove_model_calls_total{clockgrove_world_id="yard",clockgrove_alias="pilot",clockgrove_cost_unknown="true",clockgrove_fallback="true"}'
+        values: '0+6x60'
+      - series: 'clockgrove_model_calls_total{clockgrove_world_id="yard",clockgrove_alias="pilot",clockgrove_fallback="true"}'
+        values: '0+54x60'
+      - series: 'clockgrove_model_calls_total{clockgrove_world_id="yard",clockgrove_alias="pilot"}'
+        values: '0+40x60'
+      - series: 'clockgrove_model_calls_total{clockgrove_world_id="port",clockgrove_alias="guard",clockgrove_cost_unknown="true"}'
+        values: '0+5x60'
+      - series: 'clockgrove_model_calls_total{clockgrove_world_id="port",clockgrove_alias="guard"}'
+        values: '0+45x60'
+      - series: 'clockgrove_model_calls_total{clockgrove_world_id="port",clockgrove_alias="guard",clockgrove_fallback="true"}'
+        values: '0+50x60'
+    alert_rule_test:
+      - alertname: ClockgroveUnknownCost
+        eval_time: 1h
+        exp_alerts:
+          - exp_labels: {clockgrove_world_id: yard}
+            exp_annotations:
+              summary: Over 5% of model calls in yard lack cost
+      - alertname: ClockgroveFallbackMajority
+        eval_time: 1h
+        exp_alerts:
+          - exp_labels: {clockgrove_alias: pilot}
+            exp_annotations:
+              summary: Fallback served most calls for pilot

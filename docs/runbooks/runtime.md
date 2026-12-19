@@ -1260,6 +1260,28 @@ deadline and cost per turn against the ceiling; `--live` needs `crisisPriceUsdPe
 
 The moderation endpoint also exports request traces and metrics. See [GenAI v1.37.0 fields](../adr/clockgrove-adr-otlp-json-exporter.md#engine-fields-and-metrics).
 
+### Grafana Cloud engine alerts
+
+The stack owner installs [mimirtool](https://grafana.com/docs/mimir/latest/manage/tools/mimirtool/)
+and exports the stack's Metrics Authentication Settings URL as `MIMIR_ADDRESS`, its Prometheus
+user ID as both `MIMIR_API_USER` and `MIMIR_TENANT_ID`, and a Cloud access policy token with
+Rules read and write access as `MIMIR_API_KEY`. From the repository root, load the
+[Prometheus rules](../../ops/grafana/alerts.yml) into the stack:
+
+```sh
+mimirtool rules load ops/grafana/alerts.yml
+```
+
+This replaces the `clockgrove-engine` group in the filename-derived `alerts` namespace.
+Use Grafana Cloud's default OTLP name conversion and cumulative counters from engine deltas.
+Route these data source-managed alerts through the stack's notification policy.
+
+- Budget use above 80% is evaluated on admission snapshots for the current period.
+- Known model cost per game started over 24 hours is compared per world with the preceding
+  seven days. More than twice that mean alerts. Both windows need game starts.
+- Unknown cost above 5% of a world's model calls in an hour and fallback service above
+  half of an alias's calls in 15 minutes alert independently.
+
 ### Moderation telemetry
 
 Every inbound and reply judgement goes to one OTLP backend as contentless telemetry

@@ -46,13 +46,22 @@ A `chat` span records the configured `gen_ai.request.model`, reported `gen_ai.re
 `gen_ai.usage.input_tokens` and `gen_ai.usage.output_tokens` when known. Never export messages,
 prompts, completions, names or request bodies.
 
-Build totals from delta metrics. Dimensions are limited to `clockgrove.world.id`,
+Build totals from delta sums. Command and model metrics use subsets of `clockgrove.world.id`,
 `clockgrove.feature`, `gen_ai.request.model` (final route) and `clockgrove.outcome`.
 Token kinds use distinct counters to avoid an extra dimension. Missing observations are
 omitted. Counts sum reported usage across attempts, including partial reporting.
 
 - Sums include `clockgrove.commands`, `clockgrove.model.calls`, `clockgrove.model.failures`
-  and `clockgrove.model.cost_microusd` (microdollars).
+  and `clockgrove.model.cost_microusd` (microdollars). Only `clockgrove.model.calls` adds
+  `clockgrove.cost.unknown` and, for routed calls, the requested `clockgrove.alias` and
+  `clockgrove.fallback`. Both flags are strings (`true` or `false`).
+- `clockgrove.games.started` counts successful new private games by `clockgrove.world.id` alone.
+- Usage admission samples unitless gauges `clockgrove.budget.<quantity>.<period>.limit` and
+  `clockgrove.budget.<quantity>.<period>.use`. The name identifies the quantity (`calls`,
+  `input_tokens` or `output_tokens`) and period (UTC `day` or `total`). Only
+  `clockgrove.world.id`, `clockgrove.scope` and `clockgrove.category` label the points.
+  Player and session budgets report the current subject's tally. The next subject in the
+  same series replaces that snapshot.
 - `clockgrove.model.tokens.` counters end in `input`, `output`, `cached_input`,
   `cache_write_input` and `reasoning`. The last three are subsets. The
   `gen_ai.client.token.usage` histogram observes input plus output when both are reported.
