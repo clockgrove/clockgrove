@@ -3,8 +3,8 @@ import {
   decodeVisitorSpeech,
   decodeVisitorTransition,
   installedWorldBehaviorPack,
+  VISITOR_TRANSITION,
   VISITOR_USE,
-  type VisitorUsePayload,
 } from "@clockgrove/application";
 import type {
   SceneConnectionAttachment,
@@ -46,7 +46,7 @@ import {
 } from "@clockgrove/world-pack-sdk";
 import { now } from "./clock.js";
 import { OBSERVE_GRANT } from "./inspector.js";
-import type { SceneCueHint } from "./scene-cues.js";
+import { type SceneCueHint, visitorSoundTarget } from "./scene-cues.js";
 import type { SceneFeedRequest, SceneFeedResult } from "./scene-feed.js";
 import { sceneHistory } from "./scene-perception-history.js";
 import { sceneSurfaces } from "./scene-surfaces.js";
@@ -458,7 +458,7 @@ export async function readScenePerceptions(
       });
       continue;
     }
-    if (!kernelEvent && event.type !== VISITOR_USE) {
+    if (event.type === VISITOR_TRANSITION) {
       if (
         event.principalId === principalId &&
         event.attribution.personaId === personaId &&
@@ -478,8 +478,8 @@ export async function readScenePerceptions(
       if (
         !source &&
         (cue.kind !== "sound" ||
-          cue.reference !== VISITOR_USE ||
-          cue.objectId !== (event.payload as VisitorUsePayload).targetId)
+          cue.reference !== event.type ||
+          cue.objectId !== visitorSoundTarget(event))
       )
         continue;
       const modality = ["sound", "footstep", "splash"].includes(cue.kind) ? "sound" : "sight";

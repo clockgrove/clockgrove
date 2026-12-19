@@ -1,17 +1,27 @@
 import type {
+  CommandId,
   EventId,
   ObjectId,
   PrincipalId,
   SpaceId,
+  StreamId,
   WorldPersonaId,
 } from "@clockgrove/contracts";
 import { createWorldState } from "@clockgrove/domain";
 import { emptyVisitorSenses, type VisitorMap } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
 import {
+  encodePartitionState,
+  JOURNAL_EVENT_REGISTRY,
+  JournalRangeReader,
+  physicalSources,
   prepareVisitorReferee,
+  publicVisitorRefereePayload,
+  rebuildActorCognition,
+  replayPartition,
   replayRecordedReferee,
   settleVisitorReferee,
+  VISITOR_REFEREE,
 } from "../src/index.js";
 
 const spaceId = "room" as SpaceId;
@@ -60,7 +70,7 @@ const state = createWorldState({
       gravity: { kind: "constant-vector", vector: [0n, -9800n] },
     },
   ],
-  entities: ["hammer", "desk"].map((objectId) => ({
+  entities: ["hammer", "desk", "witness"].map((objectId) => ({
     objectId,
     spaceId,
     archetypeId: "fixture.object@1",
@@ -166,4 +176,136 @@ it("refuses inaccessible operands, mismatched receipts and stale or unsupported 
     simulationTime: 50n as typeof state.simulationTime,
   });
   expect(replayRecordedReferee(earlier, denied.effect)).toEqual(denied.state);
+});
+
+it("recovers a silent refusal and a single audible mark from the public journal", async () => {
+  expect(JOURNAL_EVENT_REGISTRY.entries).toContainEqual({
+    type: "visitor.referee",
+    schemaVersion: 2,
+  });
+  const prepared = prepareVisitorReferee(context, call, pair);
+  if (!prepared.ok) throw new Error(prepared.reason);
+  const page = [null, reply.value.proposal].map((proposal, index) => {
+    const id = index === 0 ? ("refusal" as EventId) : eventId;
+    const decision = settleVisitorReferee(context, prepared, { ...reply, value: { proposal } }, id);
+    return {
+      partitionSequence: BigInt(index + 1),
+      eventId: id,
+      commandId: `command-${id}` as CommandId,
+      privacyClass: "public_scene",
+      type: VISITOR_REFEREE,
+      payload: publicVisitorRefereePayload(decision),
+    };
+  });
+  expect(JSON.parse(JSON.stringify(page[1]?.payload))).toEqual({
+    effect: {
+      revision: "8",
+      simulationTime: "100",
+      transition: {
+        targetId: "desk",
+        spaceId: "room",
+        condition: { mark: 1, damageEventId: "decision" },
+      },
+    },
+    outcome: {
+      changed: true,
+      reason: "The tool left a mark on the target.",
+      mark: 1,
+      disclosure: { voiceMode: "interpreted", text: "AI referee decision" },
+    },
+  });
+  const start = {
+    state: createWorldState({ ...state, simulationTime: 50n as typeof state.simulationTime }),
+    coveredPartitionSequence: 0n,
+  };
+  function unexpected(): never {
+    throw new Error("Unexpected I/O during replay from a fork baseline");
+  }
+  const recovery = {
+    birth: { readBirth: unexpected },
+    decodeResource: unexpected,
+  };
+  const replayed = await replayPartition(state, start, 2n, {
+    ...recovery,
+    events: { readPartition: async () => page },
+  });
+  expect(replayed.state.revision).toBe(8n);
+  expect(replayed.state.entities.find(({ objectId }) => objectId === "desk")?.useCondition).toEqual(
+    { mark: 1, damageEventId: "decision" },
+  );
+  expect(
+    physicalSources(page.map((entry) => ({ ...entry, privacyClass: "conversation" }))),
+  ).toEqual([]);
+  const rebuilt = await rebuildActorCognition(
+    {
+      tenantId: state.tenantId,
+      principalId: visitor.principalId,
+      privacyCeiling: { version: 1, allowedCategories: ["public_scene", "private_cognition"] },
+    },
+    state,
+    {
+      policyVersion: "senses@1",
+      actors: ["witness"],
+      modality: "sight",
+      modalities: {},
+      policy: {
+        version: 3,
+        modalities: [{ modality: "sound", range: 1 }],
+        viewers: [],
+        subscribers: [],
+        attention: [],
+        occlusions: [],
+        access: [],
+      },
+    },
+    "witness",
+    2n,
+    {
+      ...recovery,
+      artifacts: { put: unexpected, get: unexpected },
+      events: new JournalRangeReader(
+        { readPartitionRows: unexpected, readStreamRows: unexpected },
+        JOURNAL_EVENT_REGISTRY,
+      ),
+      snapshots: {
+        record: unexpected,
+        list: unexpected,
+        readCognition: unexpected,
+        readCommitted: async () => ({
+          scope: { ...state, spaceId },
+          streamId: "scene" as StreamId,
+          coveredPartitionSequence: 2n,
+          coveredStreamSequence: 2n,
+          continuationOpen: false,
+          packContentHash: "pack",
+          stored: encodePartitionState({
+            state: replayed.state,
+            randomState: '[1,["array",[]]]',
+            schedules: [],
+          }),
+        }),
+      },
+      perceptionBaseline: async () => ({
+        ...start,
+        parentTimelineId: "parent",
+        replay: unexpected,
+        historyAtCut: unexpected,
+        perceptionSequence: 0n,
+        drafts: [],
+        sources: async () => physicalSources(page),
+      }),
+    },
+  );
+  expect(rebuilt.drafts).toMatchObject([
+    {
+      type: "PerceptionRecorded",
+      simulationTime: 100n,
+      payload: {
+        sourceEventId: "decision",
+        sourceEventType: "visitor.use",
+        modality: "sound",
+      },
+    },
+    { type: "EpisodeRecorded" },
+  ]);
 });

@@ -134,8 +134,8 @@ surface hosts and named mark actors. Interactions, movements and activities each
 
 ### Hierarchy
 
-Visible spaces `{spaceId, label, parentSpaceId?}` have display labels, use distinct IDs and
-include the projected `spaceId`. Every parent chain reaches a root without cycles.
+Visible spaces `{spaceId, label, parentSpaceId?}` require display labels, distinct IDs,
+the projected space and acyclic parent chains reaching roots.
 [Nested spaces](realtime-projection.md#viewed-spaces-and-follow-decisions) are regions within their parents.
 
 ### Frames and poses
@@ -172,7 +172,7 @@ Render entities, movement and activity with pack assets. Snapshots and patches o
 
 ### Interactions
 
-An interaction is `{entityId, mode, actions}`. Show the mode's disclosure:
+For `{entityId, mode, actions}`, disclose:
 
 - `inspectable`: "Inspection from world evidence"
 - `reactive`: "Deterministic/reactive object"
@@ -188,8 +188,11 @@ once. Unsupported capabilities are absent. `reason` is
 `conversation_not_permitted` when a world safety rule refuses the viewer's free text.
 Cognitive and interpreted entities offer Talk until death. Actors and canonical entities offer Why.
 
-Why’s optional [`visitorUse`](visitor-anchors.md#visitor-use-and-physical-condition)
-requires a matching public journal citation.
+Optional Why fields [`visitorUse`](visitor-anchors.md#visitor-use-and-physical-condition) and
+`visitorReferee` each require a matching `public_scene` journal `eventId` in `grounding.citations`.
+`visitorReferee` reports a public `visitor.referee` event’s `eventId`, engine `reason`, boolean
+`changed` and `disclosure` (`voiceMode: "interpreted"`, `text: "AI referee decision"`).
+Include `mark` (1–3) exactly when changed. Visitor text, principal identity and model receipts stay private.
 
 ### Private cognition
 
@@ -275,12 +278,11 @@ An operation has `op` and exactly its listed field:
 | `set_routes`, `set_movements`, `set_activities` | `routes`, `movements`, `activities` | Replace the list. |
 | `set_surfaces` | `surfaces`, or `null` | Replace; `null` removes. |
 
-Another `op` is a decode error. Every `set_compatibility` is checked before the patch's shape.
+Reject unknown `op` values. Check every `set_compatibility` before patch shape.
 
-Patch a copy. Set `revision` to `toRevision`. For removed entities, drop private cognition,
-movements, activities and hosted zones. Null their mark actor references and omit emptied
-movement and activity lists. Validate the complete snapshot before display. Discard invalid
-copies and treat the stream as broken.
+Patch a copy, setting `revision` to `toRevision`. Drop removed entities’ private cognition,
+movements, activities and hosted zones. Null their mark actor references. Omit emptied
+movement and activity lists. Validate the complete snapshot before display. Discard invalid copies and treat the stream as broken.
 
 ## Transient cue
 
@@ -296,30 +298,29 @@ copies and treat the stream as broken.
 - Runtime cues supply both optional fields, use `<sourceEventId>:<kind>` as `dedupeKey`
   and expire two seconds after commit.
 
-The persona feed resolves live `visitor.use` sounds from target to listener anchor,
-independently of projection visibility, omitting participant IDs.
+The persona feed resolves live `visitor.use` sounds from target to listener anchor regardless
+of projection visibility, omitting participant IDs. Public `visitor.referee` events qualify only
+for changed marks, using their event IDs as sound sources.
 
-From arrival, display for at most `expiresAt` minus `sentAt` on the client clock, regardless of skew.
-For that full lifetime, ignore matching keys without extending it. Keep keys across reconnects.
-Clear them on scene discard (final status or client disconnect).
+Display at most `expiresAt` minus `sentAt` from client arrival, regardless of skew.
+Ignore duplicates throughout that interval without extending it. Retain keys across reconnects
+until scene discard (final status or client disconnect).
 
-The pack's [asset manifest](../../packages/world-pack-sdk/docs/source-and-compatibility.md) maps
-`kind` through `cueBindings` to an effect asset, a sound asset or both. Clients handle rendering
-and positioned playback.
+Pack [manifest](../../packages/world-pack-sdk/docs/source-and-compatibility.md)
+`cueBindings` map `kind` to effects, sounds or both. Clients render and position playback.
 
 ## Operator lane
 
-`lane: "operator"`, `type: "connections"`, only to a socket that asked `operator=true` and holds
-`runtime:world-inspect`. The payload is `{connections}`: each `{principalId, acknowledgedRevision
-(revision or null), connectionVersion (non-negative integer)}`. No projection. An observer-only
-client may treat it as malformed.
+`lane: "operator"`, `type: "connections"` requires both `operator=true` and `runtime:world-inspect`.
+`{connections}` lists `{principalId, acknowledgedRevision, connectionVersion}` (revision or null,
+non-negative version integer). No projection. Observer-only clients may consider this malformed.
 
 ## Server controls
 
 ### Perceptions and space descriptions
 
-The server derives each persona and anchor from the authenticated connection. Visitors observe
-their current room and caretakers their authorized view. These controls have no projection revision.
+Authenticated connections determine persona and anchor. Visitors observe their room, caretakers
+their authorized view. Controls lack projection revisions.
 
 - `perception`: opaque `cursor`, `resolverVersion`, inclusion `reasonCode`, `modality`,
   `detailLevel`, observer’s `spaceId`, `simulationTime` (SDK bigint), nonblank English
@@ -331,10 +332,10 @@ their current room and caretakers their authorized view. These controls have no 
   and visible `entities` (`id`, `name`, `description`, a list of public `visibleState` strings).
 - [Live presence](perception-feed.md#live-presence) delivers `who_is_here_result` and `presence`.
 
-The sixth `SceneProjectionClient` argument receives perceptions, gaps and descriptions synchronously. Normal
-return acknowledges a perception. If the callback throws, even a `SceneCompatibilityError`,
-reconnect resumes after the previous acknowledgement. `describeSpace()` reports whether it sent the request.
-Native delivery uses the [persona feed](perception-feed.md). Loopback lacks personas.
+`SceneProjectionClient` argument six synchronously receives perceptions, gaps and descriptions.
+Returning acknowledges a perception. Any exception (including `SceneCompatibilityError`) resumes
+replay after the previous acknowledgement on reconnect. `describeSpace()` reports request
+transmission. Native delivery uses the [persona feed](perception-feed.md). Loopback lacks personas.
 
 ### Recovery and disconnect
 

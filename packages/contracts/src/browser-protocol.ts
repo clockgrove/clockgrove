@@ -1574,6 +1574,38 @@ export function decodePublicVisitorUse(value: unknown): PublicVisitorUse {
   };
 }
 
+export type PublicVisitorReferee = {
+  readonly eventId: EventId;
+  readonly reason: string;
+  readonly disclosure: { readonly voiceMode: "interpreted"; readonly text: "AI referee decision" };
+} & ({ readonly changed: false } | { readonly changed: true; readonly mark: 1 | 2 | 3 });
+
+export function decodePublicVisitorReferee(value: unknown): PublicVisitorReferee {
+  const path = "why.visitorReferee";
+  const v = record(value, path);
+  exactKeys(
+    v,
+    ["eventId", "changed", "reason", "disclosure"],
+    v.changed === true ? ["mark"] : [],
+    path,
+  );
+  const disclosure = record(v.disclosure, `${path}.disclosure`);
+  exactKeys(disclosure, ["voiceMode", "text"], [], `${path}.disclosure`);
+  const outcome = {
+    eventId: decodeOpaqueId(v.eventId, "EventId", `${path}.eventId`),
+    reason: string(v.reason, `${path}.reason`),
+    disclosure: {
+      voiceMode: literal(disclosure.voiceMode, ["interpreted"], `${path}.disclosure.voiceMode`),
+      text: literal(disclosure.text, ["AI referee decision"], `${path}.disclosure.text`),
+    },
+  };
+  if (v.changed === false) return { ...outcome, changed: false };
+  if (v.changed !== true) throw new ContractDecodeError(`${path}.changed`, "expected a boolean");
+  if (v.mark !== 1 && v.mark !== 2 && v.mark !== 3)
+    throw new ContractDecodeError(`${path}.mark`, "expected a mark grade from 1 to 3");
+  return { ...outcome, changed: true, mark: v.mark };
+}
+
 interface RecordedWhyBase extends BrowserScope {
   readonly grounding: AnswerGrounding;
   readonly version: 1;
@@ -1586,6 +1618,7 @@ interface RecordedWhyBase extends BrowserScope {
   readonly traces: PublicDecisionEvidence;
   readonly resourceCauses?: readonly PublicResourceCause[];
   readonly visitorUse?: PublicVisitorUse;
+  readonly visitorReferee?: PublicVisitorReferee;
   readonly schedules: readonly PublicScheduledAction[];
   readonly links: PublicCausalLinks;
 }
@@ -1825,7 +1858,7 @@ export function decodeRecordedWhy(value: unknown): RecordedWhy {
       "schedules",
       "links",
     ],
-    ["resourceCauses", "visitorUse", "channel", "counterfactual"],
+    ["resourceCauses", "visitorUse", "visitorReferee", "channel", "counterfactual"],
     "why",
   );
   const evidence = decodeEvidenceLabels(v.evidence, RECORDED_WHY_EVIDENCE, "why.evidence");
@@ -1871,22 +1904,27 @@ export function decodeRecordedWhy(value: unknown): RecordedWhy {
   exactKeys(links, ["parents", "children"], [], "why.links");
   const grounding = groundedRead(v.grounding, request, ["canonical"]);
   const visitorUse = v.visitorUse === undefined ? undefined : decodePublicVisitorUse(v.visitorUse);
-  if (
-    visitorUse &&
-    !grounding.citations.some(
-      (citation) =>
-        citation.kind === "journal_event" &&
-        citation.privacyClass === "public_scene" &&
-        citation.eventId === visitorUse.eventId,
+  const visitorReferee =
+    v.visitorReferee === undefined ? undefined : decodePublicVisitorReferee(v.visitorReferee);
+  for (const [field, outcome] of Object.entries({ visitorUse, visitorReferee })) {
+    if (
+      outcome &&
+      !grounding.citations.some(
+        (citation) =>
+          citation.kind === "journal_event" &&
+          citation.privacyClass === "public_scene" &&
+          citation.eventId === outcome.eventId,
+      )
     )
-  )
-    throw new ContractDecodeError("why.visitorUse", "missing public event citation");
+      throw new ContractDecodeError(`why.${field}`, "missing public event citation");
+  }
   return {
     ...request,
     ...disclosure,
     evidence,
     grounding,
     ...(visitorUse && { visitorUse }),
+    ...(visitorReferee && { visitorReferee }),
     entry,
     commandId: decodeOpaqueId(v.commandId, "CommandId"),
     schedules,

@@ -34,6 +34,7 @@ import {
   decodeCounterfactualWhy,
   decodeOpaqueId,
   decodePublicRoutineDraft,
+  decodePublicVisitorReferee,
   decodePublicVisitorUse,
   type EventId,
   type PrincipalId,
@@ -43,6 +44,7 @@ import {
   type QueueEnvelope,
   RECORDED_WHY_EVIDENCE,
   type RecordedWhy,
+  record,
   type SceneConnectionMetadata,
   type TimelineId,
 } from "@clockgrove/contracts";
@@ -855,6 +857,15 @@ export async function publicRecordedWhy(
       toolId: payload?.toolId,
       targetId: payload?.targetId,
     });
+  const refereeEvent = view.events.find(
+    (event) => event.type === "visitor.referee" && event.privacyClass === "public_scene",
+  );
+  const visitorReferee =
+    refereeEvent &&
+    decodePublicVisitorReferee({
+      ...record(record(refereeEvent.payload, "visitor.referee").outcome, "visitor.referee.outcome"),
+      eventId: refereeEvent.eventId,
+    });
   const links: {
     parents: RecordedWhy["links"]["parents"];
     children: RecordedWhy["links"]["children"];
@@ -925,6 +936,7 @@ export async function publicRecordedWhy(
     ...(channel === undefined ? {} : { channel }),
     traces,
     ...(visitorUse && { visitorUse }),
+    ...(visitorReferee && { visitorReferee }),
     ...(includeResourceCauses ? { resourceCauses: publicResourceCauses(view) } : {}),
     schedules,
     links,

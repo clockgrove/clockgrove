@@ -36,13 +36,19 @@ import {
   observedBelief,
 } from "./belief-check-shadow.js";
 import { decodeCanonicalNode } from "./canonical-node.js";
-import { VISITOR_MOBILITY, VISITOR_USE, WORLD_KERNEL_EVENT_TYPES } from "./event-registry.js";
+import {
+  VISITOR_MOBILITY,
+  VISITOR_REFEREE,
+  VISITOR_USE,
+  WORLD_KERNEL_EVENT_TYPES,
+} from "./event-registry.js";
 import type { PartitionReplayPorts } from "./partition-replay.js";
 import { replayToSequence } from "./partition-replay.js";
 import { plainValue } from "./partition-state.js";
 import type { RuntimeAuthorizationContext } from "./persistence.js";
 import type { PartitionSnapshotPorts } from "./snapshots.js";
 import { replayMobility } from "./visitor-mobility.js";
+import { replayRecordedReferee, type VisitorRefereePayload } from "./visitor-referee.js";
 import { replayRecordedUse, type VisitorUsePayload } from "./visitor-use.js";
 import type { WorldPartitionScope } from "./world-command.js";
 
@@ -587,6 +593,11 @@ export async function rebuildActorCognition(
 type PhysicalSource =
   | PerceptionSourceEvent
   | { readonly mobility: unknown }
+  | {
+      readonly referee: VisitorRefereePayload["effect"];
+      readonly eventId: string;
+      readonly commandId: string;
+    }
   | { readonly use: VisitorUsePayload; readonly eventId: string; readonly commandId: string };
 
 export function physicalSources(
@@ -594,12 +605,19 @@ export function physicalSources(
     readonly eventId: string;
     readonly commandId: string;
     readonly type: string;
+    readonly privacyClass?: string;
     readonly payload: unknown;
   }[],
 ): PhysicalSource[] {
   const sources: PhysicalSource[] = [];
   for (const event of page) {
     if (event.type === VISITOR_MOBILITY) sources.push({ mobility: event.payload });
+    else if (event.type === VISITOR_REFEREE && event.privacyClass === "public_scene")
+      sources.push({
+        referee: (event.payload as VisitorRefereePayload).effect,
+        eventId: event.eventId,
+        commandId: event.commandId,
+      });
     else if (event.type === VISITOR_USE)
       sources.push({
         use: event.payload as VisitorUsePayload,
@@ -641,17 +659,22 @@ function perceivePage(
     if ("mobility" in source) {
       flush();
       state = replayMobility(state, source.mobility);
-    } else if ("use" in source) {
+    } else if ("use" in source || "referee" in source) {
       flush();
-      state = replayRecordedUse(state, source.use);
+      state =
+        "use" in source
+          ? replayRecordedUse(state, source.use)
+          : replayRecordedReferee(state, source.referee);
+      const use = "use" in source ? source.use : source.referee.transition;
+      if (!use) continue;
       perceptions.push(
         ...perceiveVisitorUse(
           state,
           {
             commandId: source.commandId,
             eventId: source.eventId,
-            targetId: source.use.targetId,
-            spaceId: source.use.spaceId,
+            targetId: use.targetId,
+            spaceId: use.spaceId,
           },
           policy,
           options,

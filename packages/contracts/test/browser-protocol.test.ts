@@ -577,6 +577,37 @@ it("preserves immutable recorded Why evidence and distinguishes absent, redacted
     ...why,
     grounding: { ...why.grounding, groundedRevision: 0n },
   });
+  const citation = { kind: "journal_event", eventId: "referee", privacyClass: "public_scene" };
+  const cited = { ...why, grounding: { ...why.grounding, citations: [citation] } };
+  const decision = {
+    eventId: citation.eventId,
+    disclosure: { voiceMode: "interpreted", text: "AI referee decision" },
+    changed: false,
+    reason: "The tool cannot leave a mark that strong.",
+  };
+  const marked = {
+    ...decision,
+    changed: true,
+    mark: 2,
+    reason: "The tool left a mark on the target.",
+  };
+  for (const visitorReferee of [decision, marked]) {
+    expect(decodeRecordedWhy({ ...cited, visitorReferee }).visitorReferee).toEqual(visitorReferee);
+    expect(() => decodeRecordedWhy({ ...why, visitorReferee })).toThrow(ContractDecodeError);
+  }
+  for (const visitorReferee of [
+    { ...decision, eventId: "another" },
+    { ...decision, mark: 1 },
+    { ...decision, changed: true },
+    { ...marked, mark: 4 },
+    { ...decision, disclosure: { ...decision.disclosure, voiceMode: "canonical" } },
+    { ...decision, disclosure: { ...decision.disclosure, text: "Decision" } },
+    { ...decision, action: "private" },
+    { ...marked, principalId: "private" },
+    { ...marked, disclosure: { ...marked.disclosure, receipt: {} } },
+  ]) {
+    expect(() => decodeRecordedWhy({ ...cited, visitorReferee })).toThrow(ContractDecodeError);
+  }
   const retained = {
     kind: "routine",
     decision: {
