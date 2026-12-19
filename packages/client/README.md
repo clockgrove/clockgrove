@@ -152,6 +152,19 @@ world.kill("SIGTERM"); // wait for its exit (code 0) before starting the next wo
 - **Scenarios.** `--scenario <name>` starts the world in a state the pack names (`runs`, `grants`, `conversations`, `approvals`, `research` in the fixture world). See [local world scenarios](../../docs/runbooks/runtime.md#local-world-scenarios).
 - **Clock.** The world starts paused. The owner advances one space at a time with `POST {origin}/v1/runtime/clock/advance` and `{ ...scope, spanMs }`, or the repeat-safe `{ ...scope, throughMs }`; the watching `SceneProjectionClient` receives the patches. See [local world clock](../../docs/runbooks/runtime.md#local-world-clock).
 
+## Visit a shared world
+
+Call `await world.joinVisitor(access)` on a `WorldClient` with `access = { credential, scope }`.
+Use `moveVisitor(access, "north")`, `sayVisitor(access, text)`, `emoteVisitor(access, text)`
+or `whisperVisitor(access, recipientPersonaId, text)`. Each call reads the caller's
+membership, persona and current epochs before sending a fresh command.
+Moving the visitor changes the places in `readVisitorMap`. Changing the viewed space
+only moves the camera.
+
+A successful `VisitorCommandResult` has `ok: true` and `visitorSpaceId`. On failure
+read `code` and `reason`. A missing `commandId` means the client received no matching
+receipt. Use `decodeVisitorReceipt` and `decodeVisitorRefusal` for raw canonical responses.
+
 ## Play a private game
 
 ```ts

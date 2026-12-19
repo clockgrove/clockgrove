@@ -44,6 +44,14 @@ export {
   type TurnSettled,
 } from "./turns.js";
 export {
+  decodeVisitorReceipt,
+  decodeVisitorRefusal,
+  type VisitorCommandFailure,
+  type VisitorCommandResult,
+  type VisitorReceipt,
+  type VisitorRefusal,
+} from "./visitor-commands.js";
+export {
   ApiRefusal,
   CLIENT_RESULT_CODES,
   type MoveObjectWithinSpaceInput,

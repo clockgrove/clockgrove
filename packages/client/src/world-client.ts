@@ -23,6 +23,7 @@ import {
   decodeInfluenceReceipt,
   decodeOfferChoice,
   decodeOfferList,
+  decodeOpaqueId,
   record as decodeRecord,
   decodeRecordedWhy,
   decodeResidentHistory,
@@ -77,6 +78,13 @@ import {
   type TraceOptions,
   traceCall,
 } from "./trace.js";
+import {
+  buildVisitorCommand,
+  decodeVisitorReceipt,
+  decodeVisitorRefusal,
+  type VisitorCommandFailure,
+  type VisitorCommandResult,
+} from "./visitor-commands.js";
 
 /**
  * A refused request: its status and, when the answer named one, its reason (a 401's
@@ -903,6 +911,80 @@ export class WorldClient {
       signal?.throwIfAborted();
       return { status: 0, body: undefined, refused: CLIENT_RESULT_CODES.runtimeUnavailable };
     }
+  }
+
+  joinVisitor(access: WorldAccess, options?: TraceOptions) {
+    return this.visitorCommand(access, "visitor.join", {}, options);
+  }
+
+  moveVisitor(access: WorldAccess, exit: string, options?: TraceOptions) {
+    return this.visitorCommand(access, "visitor.move", { exit }, options);
+  }
+
+  sayVisitor(access: WorldAccess, text: string, options?: TraceOptions) {
+    return this.visitorCommand(access, "visitor.say", { text }, options);
+  }
+
+  emoteVisitor(access: WorldAccess, text: string, options?: TraceOptions) {
+    return this.visitorCommand(access, "visitor.emote", { text }, options);
+  }
+
+  whisperVisitor(
+    access: WorldAccess,
+    recipientPersonaId: string,
+    text: string,
+    options?: TraceOptions,
+  ) {
+    return this.visitorCommand(
+      access,
+      "visitor.whisper",
+      {
+        text,
+        recipient: { kind: "persona", personaId: recipientPersonaId },
+      },
+      options,
+    );
+  }
+
+  private visitorCommand(
+    access: WorldAccess,
+    type: string,
+    payload: object,
+    options?: TraceOptions,
+  ): Traced<VisitorCommandResult> {
+    return traceCall<VisitorCommandResult>(options, async (trace) => {
+      const failure = (answer: RuntimeAnswer): VisitorCommandFailure => {
+        this.measureOutcome(answer.status, false);
+        return {
+          ok: false,
+          code: answer.refused,
+          reason: refusalReason(answer.body) ?? answer.refused,
+        };
+      };
+      const context = await this.postInteraction(
+        access,
+        "/v1/runtime/visitors/context",
+        { version: 1, ...access.scope },
+        trace,
+      );
+      if (context.status !== 200) return failure(context);
+      const commandId = decodeOpaqueId(crypto.randomUUID(), "CommandId");
+      const command = tryDecode(
+        (body) => buildVisitorCommand(body, access.scope, commandId, type, payload),
+        context.body,
+      );
+      if (!command) return failure(context);
+      const answer = await this.postInteraction(access, "/v1/runtime/commands", command, trace);
+      const result =
+        answer.status === 200
+          ? tryDecode(decodeVisitorReceipt, answer.body)
+          : answer.status === 403 || answer.status === 409
+            ? tryDecode(decodeVisitorRefusal, answer.body)
+            : undefined;
+      if (result?.commandId !== commandId) return failure(answer);
+      this.measureOutcome(answer.status, result.ok);
+      return result;
+    });
   }
 
   /** Report the final pose once physics settles. The runtime resolves the authenticated mover. */

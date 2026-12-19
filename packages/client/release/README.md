@@ -77,6 +77,19 @@ Scene poses remain authoritative.
 
 [Scene protocol, HTTP API and conformance suite](https://github.com/clockgrove/clockgrove/tree/main/packages/client#readme)
 
+## Visit a shared world
+
+Call `await world.joinVisitor(access)` on a `WorldClient` with `access = { credential, scope }`.
+Use `moveVisitor(access, "north")`, `sayVisitor(access, text)`, `emoteVisitor(access, text)`
+or `whisperVisitor(access, recipientPersonaId, text)`. Each call reads the caller's
+membership, persona and current epochs before sending a fresh command.
+Moving the visitor changes the places in `readVisitorMap`. Changing the viewed space
+only moves the camera.
+
+A successful `VisitorCommandResult` has `ok: true` and `visitorSpaceId`. On failure
+read `code` and `reason`. A missing `commandId` means the client received no matching
+receipt. Use `decodeVisitorReceipt` and `decodeVisitorRefusal` for raw canonical responses.
+
 ## Trace a request
 
 HTTP calls forward W3C `{ traceparent }` in final options or generate one. Read `receipt.traceId` or await `call.withTrace()` for `{ value, traceId }`. Missing, inaccessible or invalid `traceresponse` yields `undefined` for the ID.
