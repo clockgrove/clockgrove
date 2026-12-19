@@ -27,6 +27,7 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 const SAFETY_RULE_NAMES = ["adults-only-free-text-chat"];
 const usage = `Usage: ${standalone ? "clockgrove world dev --pack <pack-directory>" : "pnpm dev:world [--pack <pack-directory>]"} [--seed <text>] [--port <port>] [--hours <hours>] [--spend-cap <dollars>]
                      [--scenario <name>] [--client-origin <origin>]... [--safety-rule <name>]...
+                     [--grant-player-move-object]
 
   --pack      a world pack directory${standalone ? "" : " (default: worlds/fixture/reference, the fixture world)"}
   --seed      reseeds the pack's random streams; the same pack and seed start the same world
@@ -38,6 +39,8 @@ const usage = `Usage: ${standalone ? "clockgrove world dev --pack <pack-director
   --client-origin
               a browser page's exact origin (http://localhost:5173) whose scripts may read the
               world's answers (CORS); repeat it for more. A native client needs none.
+  --grant-player-move-object
+              let the local player settle movable objects in all spaces for this run
   --safety-rule
               a safety rule the world enables (${SAFETY_RULE_NAMES.join(", ")}); repeat it for
               more. A request it covers is refused unless the token carries the claim it needs.
@@ -61,6 +64,7 @@ async function launch() {
         "spend-cap": { type: "string" },
         scenario: { type: "string" },
         "client-origin": { type: "string", multiple: true },
+        "grant-player-move-object": { type: "boolean" },
         "safety-rule": { type: "string", multiple: true },
         help: { type: "boolean", short: "h" },
       },
@@ -133,6 +137,7 @@ async function launch() {
       spendCapMicrousd,
       clientOrigins,
       safetyRules,
+      grantPlayerMoveObject: values["grant-player-move-object"],
       seed: values.seed,
       scenario: values.scenario,
       port,

@@ -13,7 +13,12 @@ import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { provisionWorld } from "@clockgrove/application";
-import { decodeOpaqueId, decodePrivacyCeiling } from "@clockgrove/contracts";
+import {
+  constructActorAddress,
+  decodeActorTargetBinding,
+  decodeOpaqueId,
+  decodePrivacyCeiling,
+} from "@clockgrove/contracts";
 import { sha256Hex } from "@clockgrove/kernel";
 import {
   PostgreSqlManagementReaders,
@@ -101,6 +106,8 @@ export interface LocalWorldOptions {
   readonly clientOrigins?: readonly string[] | undefined;
   /** The safety rules the world enables (`SAFETY_RULES`); none when absent. */
   readonly safetyRules?: readonly string[] | undefined;
+  /** The local owner opts in at startup, outside the pack and the participant API. */
+  readonly grantPlayerMoveObject?: boolean | undefined;
   /** How long the world and its credentials last. */
   readonly sessionMs: number;
   /**
@@ -177,6 +184,70 @@ function mcpSecretConnection(environment: Readonly<Record<string, string>>, port
   const url = new URL(connection(environment, port, "clockgrove_admin"));
   url.searchParams.set("options", "-c role=clockgrove_mcp_secrets");
   return url.toString();
+}
+
+/** A single owner action covers all of the player's memberships in this disposable world. */
+function playerSettlementGrant(
+  { tenantId, worldId, timelineId }: Omit<LocalWorldReady["scope"], "spaceId">,
+  spaces: readonly string[],
+) {
+  const scope = { tenantId, worldId, timelineId };
+  const target = constructActorAddress(
+    decodeActorTargetBinding({ ...scope, kind: "world", id: worldId }),
+  );
+  const owner = "principal-runtime";
+  const grantee = "principal-player";
+  const grant = "runtime:world-move-object";
+  const audit = JSON.stringify({
+    event: "clockgrove.local.grant",
+    owner,
+    grantee,
+    scope,
+    spaces,
+    grant,
+  });
+  const commandId = "local-grant-player-move-object";
+  const actionId = `action:${commandId}`;
+  const attribution = JSON.stringify({
+    principalId: owner,
+    effectiveActorId: owner,
+    causalRootActionId: actionId,
+  });
+  const tenant = literal(tenantId);
+  const world = literal(worldId);
+  const timeline = literal(timelineId);
+  const command = literal(commandId);
+  const decision = literal(`decision:${commandId}`);
+  const sql = `
+    INSERT INTO clockgrove.command_receipts
+      (tenant_id, command_id, request_hash, command_bytes, target_address, status, provenance,
+       attribution, action_id, correlation_id, expected)
+    SELECT ${tenant}, ${command}, 'sha256:' || encode(sha256(bytes), 'hex'), bytes,
+           ${literal(JSON.stringify(target))}, 'pending', 'attributed', ${literal(attribution)},
+           ${literal(actionId)}, ${command}, '{}'
+    FROM (SELECT convert_to(${literal(audit)}, 'UTF8') AS bytes) request;
+    WITH granted AS (
+      UPDATE clockgrove.world_memberships SET grants=array_append(grants, ${literal(grant)})
+      WHERE tenant_id=${tenant} AND world_id=${world} AND timeline_id=${timeline}
+        AND principal_id=${literal(grantee)}
+      RETURNING space_id
+    )
+    INSERT INTO clockgrove.authority_decisions
+      (tenant_id, authority_decision_id, command_id, outcome, world_id, timeline_id,
+       action_id, attribution, inputs)
+    SELECT DISTINCT tenant_id, ${decision}, ${command}, 'allow', world_id, timeline_id,
+           ${literal(actionId)}, ${literal(attribution)},
+           jsonb_build_object('principalId', principal_id, 'roles', roles, 'grants', grants,
+                              'privacyCeiling', privacy_ceiling)
+    FROM clockgrove.world_memberships
+    WHERE tenant_id=${tenant} AND world_id=${world} AND timeline_id=${timeline}
+      AND principal_id=${literal(owner)} AND (SELECT count(*) FROM granted)=${spaces.length};
+    UPDATE clockgrove.command_receipts
+    SET status='committed', authority_decision_id=${decision}, committed_at=statement_timestamp(),
+        result=convert_from(command_bytes, 'UTF8')::jsonb
+    WHERE tenant_id=${tenant} AND command_id=${command}
+    RETURNING convert_from(command_bytes, 'UTF8');`;
+  return { sql, audit };
 }
 
 /** The admin connection the provisioning store writes through (scripts/database/lib.mjs modes). */
@@ -395,10 +466,15 @@ export async function runLocalWorld(
         } finally {
           await client.close();
         }
-        await sql(
+        const grant = options.grantPlayerMoveObject
+          ? playerSettlementGrant(scope, spaces)
+          : undefined;
+        // psql executes this single --command in one transaction, including the grant's receipt.
+        const provisioned = await sql(
           [
             "UPDATE clockgrove.timeline_partitions SET routing_epoch=1;",
             localWorldPrincipalRows(issuer.issuer, scope, spaces, showcase),
+            grant?.sql,
             ...(testOwner === undefined
               ? []
               : [
@@ -415,6 +491,11 @@ export async function runLocalWorld(
                 ]),
           ].join("\n"),
         );
+        if (grant) {
+          if (!provisioned.split("\n").includes(grant.audit))
+            throw new Error("missing local grant receipt");
+          process.stderr.write(`${grant.audit}\n`);
+        }
         const entry = await bundling;
         const bindings = await runtimeBindings(pack);
         const spend =
