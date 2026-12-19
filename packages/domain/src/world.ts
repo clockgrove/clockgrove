@@ -2006,39 +2006,7 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
       });
     }
     case "lifecycle.died": {
-      const { lifecycle, entry } = requireLifecycleEntry(state, event.payload.objectId);
-      const entity = requireEntity(state, event.payload.objectId);
-      if (entry.death !== null || entity.lifecycle?.status === "dead" || entity.needs === undefined)
-        throw new DomainValidationError("event.objectId", "only a living needs actor dies");
-      if (event.payload.cause !== "lifespan" && event.payload.cause !== "health")
-        throw new DomainValidationError("event.cause", "unsupported cause of death");
-      requireBasisPoints(event.payload.health, "event.health");
-      return createWorldState({
-        ...advanced,
-        entities: state.entities.map((candidate) =>
-          candidate === entity
-            ? { ...candidate, lifecycle: { status: "dead" as const } }
-            : candidate,
-        ),
-        lifecycle: {
-          ...lifecycle,
-          entries: lifecycle.entries.map((candidate) =>
-            candidate === entry
-              ? {
-                  ...candidate,
-                  gestation: null,
-                  death: {
-                    diedAt: event.simulationTime,
-                    cause: event.payload.cause,
-                    ...(state.successorPolicy !== undefined
-                      ? { authoredSuccessorRule: state.successorPolicy?.rule ?? null }
-                      : {}),
-                  },
-                }
-              : candidate,
-          ),
-        },
-      });
+      return applyLifecycleDeath(advanced, event.payload);
     }
     case "lifecycle.successor-intended": {
       const { entry } = requireLifecycleEntry(state, event.payload.objectId);
@@ -2054,6 +2022,44 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
     default:
       return unsupportedEvent(event);
   }
+}
+
+/** The enclosing journal event owns the revision and simulation time. */
+export function applyLifecycleDeath(
+  state: WorldState,
+  payload: Extract<LifecycleEventData, { type: "lifecycle.died" }>["payload"],
+): WorldState {
+  const { lifecycle, entry } = requireLifecycleEntry(state, payload.objectId);
+  const entity = requireEntity(state, payload.objectId);
+  if (entry.death !== null || entity.lifecycle?.status === "dead" || entity.needs === undefined)
+    throw new DomainValidationError("event.objectId", "only a living needs actor dies");
+  if (payload.cause !== "lifespan" && payload.cause !== "health")
+    throw new DomainValidationError("event.cause", "unsupported cause of death");
+  requireBasisPoints(payload.health, "event.health");
+  return createWorldState({
+    ...state,
+    entities: state.entities.map((candidate) =>
+      candidate === entity ? { ...candidate, lifecycle: { status: "dead" as const } } : candidate,
+    ),
+    lifecycle: {
+      ...lifecycle,
+      entries: lifecycle.entries.map((candidate) =>
+        candidate === entry
+          ? {
+              ...candidate,
+              gestation: null,
+              death: {
+                diedAt: state.simulationTime,
+                cause: payload.cause,
+                ...(state.successorPolicy !== undefined
+                  ? { authoredSuccessorRule: state.successorPolicy?.rule ?? null }
+                  : {}),
+              },
+            }
+          : candidate,
+      ),
+    },
+  });
 }
 
 function requireLifecycleEntry(

@@ -46,6 +46,7 @@ import {
   perceiveVisitorUse,
   perceptionIdOf,
   RULE_FIRING_ID_PREFIX,
+  requestSuccessorIntent,
   resolveVisitorTarget,
   restoreNamedRandomState,
   serializeNamedRandomState,
@@ -138,7 +139,7 @@ import {
   worldGraphEntities,
 } from "./world-graph.js";
 import type { WorldCommandPerceptions, WorldPerceptionPolicy } from "./world-perception.js";
-import { perceiveWorldCognition } from "./world-perception.js";
+import { perceivePage, perceiveWorldCognition, physicalSources } from "./world-perception.js";
 
 /**
  * The deterministic-ID stream of a world command's kernel call. It is the Wave 1 simulator's scenario
@@ -169,6 +170,7 @@ export const TRUSTED_COMMAND_ISSUED_AT = "1970-01-01T00:00:00.000Z";
 
 /** The partition state `begin` locked for this command, decoded and verified. */
 export interface LockedPartitionState {
+  readonly warningActHash?: string;
   readonly visitorSenses?: Settlement["senses"];
   readonly visitorListeners?: Settlement["listeners"];
   readonly refereeDecision?: { prepared: PreparedReferee; answer: RefereeAnswer };
@@ -933,6 +935,52 @@ function visitorRefusal({ code, reason }: { code: string; reason: string }): Wor
   };
 }
 
+function refereeDeathEvents(
+  state: WorldState,
+  objectId: PreparedReferee["pair"]["targetId"],
+  commandId: CommandId,
+  attribution: AttributionEnvelope,
+  behavior: WorldBehaviorPack,
+): WorldSemanticEvent[] {
+  const { tenantId, worldId, timelineId, partitionId, simulationTime } = state;
+  function scope(offset: number) {
+    const eventIndex = Number(state.revision) + offset;
+    if (!Number.isSafeInteger(eventIndex)) throw new RangeError("Event index exhausted");
+    return {
+      schemaVersion: 1 as const,
+      tenantId,
+      worldId,
+      timelineId,
+      partitionId,
+      simulationTime,
+      attribution,
+      commandId,
+      eventIndex,
+      eventId: createDeterministicIdSource({
+        commandId,
+        eventIndex,
+        randomStream: WORLD_COMMAND_ID_STREAM,
+      }).next("EventId"),
+      policyVersions: { routine: behavior.policy.version },
+    };
+  }
+  const events: WorldSemanticEvent[] = [
+    {
+      ...scope(0),
+      type: "lifecycle.died",
+      payload: { objectId, cause: "health", health: 0 },
+    },
+  ];
+  const intent = requestSuccessorIntent(state, behavior.policy, objectId);
+  if ("successorId" in intent)
+    events.push({
+      ...scope(1),
+      type: "lifecycle.successor-intended",
+      payload: { objectId, successorId: intent.successorId, rule: intent.rule },
+    });
+  return events;
+}
+
 function appendControl(
   request: JournalExecuteRequest,
   locked: LockedPartitionState,
@@ -950,6 +998,7 @@ function appendControl(
   simulationTime = locked.document.state.simulationTime,
   movement?: Extract<ReturnType<typeof movePossessions>, { ok: true }>,
   settlement?: Omit<Settlement, "firstEventIndex">,
+  lifecycle: readonly WorldSemanticEvent[] = [],
 ): WorldCommandAppend {
   const route = request.route;
   if (route === undefined) throw new TypeError("control command route required");
@@ -992,6 +1041,8 @@ function appendControl(
       payload,
     });
   }
+  for (const event of lifecycle)
+    events.push(draftOf(request, event.attribution, event, events.length, lifecycle));
   // The public receipt must not reveal how many other visitors heard the act.
   const eventCount = events.length;
   const sensory = settlement && settleVisitorSenses({ ...settlement, firstEventIndex: eventCount });
@@ -1008,7 +1059,10 @@ function appendControl(
     events,
     ...(clockPolicy === undefined ? {} : { clockPolicy }),
     state,
-    schedules: { done: [], put: [] },
+    ...(lifecycle.length && { dispatches: worldReactionDispatches(request, events) }),
+    schedules: lifecycle.length
+      ? scheduleChanges(locked.schedules, state.schedules)
+      : { done: [], put: [] },
     continuation:
       locked.continuation === undefined
         ? null
@@ -1377,9 +1431,61 @@ function runKernel(
     const action = resolved?.input ?? (carry ? spaceId : undefined);
     const isUse = action && typeof action !== "string" && "toolId" in action;
     if (result.referee || isUse) {
-      const context = { policy, current, visitor: { senses, spaceId, personaId, principalId } };
+      const context = {
+        policy,
+        current,
+        lifecycle: behavior.policy.lifecycle,
+        visitor: { senses, spaceId, personaId, principalId },
+      };
       const refuse = (code: string, reason: string) => visitorRefusal({ code, reason });
       let targetId: PreparedReferee["pair"]["targetId"];
+      const confirmed = result.confirmCommandId !== undefined;
+      const actHash = () =>
+        sha256Hex(
+          canonicalBytes({
+            target: command.target,
+            partitionId: state.partitionId,
+            revision: state.revision,
+            spaceId: result.spaceId,
+            policy: visit.installed.contentHash,
+            principalId: context.visitor.principalId,
+            personaId: context.visitor.personaId,
+            membership: authorityDecision.inputs.worldMembershipId,
+            type: command.type,
+            act: result.objectUse ?? result.referee,
+          }),
+        );
+      if (confirmed && (locked.warningActHash !== actHash() || (result.referee && !visit.decision)))
+        return refuse("invalid-input", "This confirmation does not match the warned act.");
+      const warning = (
+        targetId: string,
+        effect: VisitorUsePayload["condition"],
+        killed = false,
+      ): WorldCommandAppend | undefined => {
+        if (confirmed) return;
+        const target = context.policy.entities.find((item) => item.id === targetId)!;
+        if (
+          !killed &&
+          !(result.referee && effect.broken) &&
+          !target.irreversible &&
+          !target.irreversibleUses?.some((use) => use === (result.objectUse?.use ?? "strike"))
+        )
+          return;
+        const verb = effect.broken ? "break" : effect.consumed ? "consume" : "change";
+        const reason = killed
+          ? `This will end ${target.name}’s life.`
+          : `This will permanently ${verb} ${target.name}.`;
+        return {
+          outcome: "rejected",
+          visitorDenial: "policy-denied",
+          events: [],
+          projectionDelta: null,
+          stableResult: {
+            status: "refused",
+            refusal: { code: "confirmation-required", path: "payload", reason, actHash: actHash() },
+          },
+        };
+      };
       let next: WorldState;
       let append: WorldCommandAppend;
       const eventId = controlEventId(request);
@@ -1407,14 +1513,40 @@ function runKernel(
         const { prepared, answer } = visit.decision;
         if (!answer.ok) return refuse("unavailable", answer.reason);
         const settled = settleVisitorReferee(context, prepared, answer.reply, eventId);
+        const transition = settled.effect.transition;
+        if (transition) {
+          const refused = warning(transition.targetId, transition.condition, transition.killed);
+          if (refused) return { ...refused, referee: settled.evidence };
+        }
+        const payload = publicVisitorRefereePayload(settled);
         targetId = prepared.pair.targetId;
-        next = settled.state;
+        const lifecycle = transition?.killed
+          ? refereeDeathEvents(
+              settled.state,
+              transition.targetId,
+              command.commandId,
+              attribution,
+              behavior,
+            )
+          : [];
+        next = lifecycle.length
+          ? createWorldState({
+              ...settled.state,
+              revision: settled.state.revision + BigInt(lifecycle.length),
+            })
+          : settled.state;
+        // Death ends both the actor's decisions and any outstanding region dwells.
+        const remaining = transition?.killed
+          ? schedules.filter((item) => item.payload.objectId !== transition.targetId)
+          : schedules;
         append = {
           ...appendControl(
             request,
-            { ...locked, document: { ...locked.document, state: next } },
+            { ...locked, document: { ...locked.document, state: next, schedules: remaining } },
             VISITOR_REFEREE,
-            publicVisitorRefereePayload(settled),
+            confirmed && transition
+              ? { ...payload, outcome: { ...payload.outcome, confirmed: true } }
+              : payload,
             undefined,
             spaceId,
             next.simulationTime,
@@ -1422,10 +1554,22 @@ function runKernel(
             settled.outcome.changed
               ? { ...settlement, action: { kind: "referee", after: next } }
               : undefined,
+            lifecycle,
           ),
           referee: settled.evidence,
         };
-        if (!settled.outcome.changed) return append;
+        if (!settled.outcome.changed || append.outcome === "rejected") return append;
+        if (lifecycle.length && perception)
+          return {
+            ...append,
+            perceptions: commandPerceptions(
+              perception,
+              state,
+              next,
+              append.events,
+              command.commandId,
+            ),
+          };
       } else if (isUse) {
         targetId = action.targetId;
         const settled = decideVisitorUse(
@@ -1436,9 +1580,12 @@ function runKernel(
           eventId,
         );
         if (!settled.ok) return refuse(settled.code, settled.reason);
+        const refused = warning(settled.transition.targetId, settled.transition.condition);
+        if (refused) return refused;
         next = createWorldState({ ...settled.state, revision: state.revision + 1n });
         const { personaId: _persona, ...facts } = settled.transition;
         const payload: VisitorUsePayload = {
+          ...(confirmed && { confirmed: true }),
           ...facts,
           revision: next.revision.toString(),
           simulationTime: next.simulationTime.toString(),
@@ -1734,18 +1881,27 @@ function commandPerceptions(
   commandId: CommandId,
 ): WorldCommandPerceptions {
   try {
-    const folded = perceiveWorldCognition(
-      before,
-      events.map((draft) => ({
-        eventId: draft.eventId,
-        commandId,
-        kernelEvent: decodeCanonicalNode(
-          (draft.payload as { kernelEvent: never }).kernelEvent,
-        ) as never,
-      })),
-      declared.policy,
-      { seekingFood: declared.relationships?.relationships === true },
-    );
+    const options = { seekingFood: declared.relationships?.relationships === true };
+    const folded =
+      events[0]?.type === VISITOR_REFEREE
+        ? perceivePage(
+            before,
+            physicalSources(events.map((draft) => ({ ...draft, commandId }))),
+            declared.policy,
+            options,
+          )
+        : perceiveWorldCognition(
+            before,
+            events.map((draft) => ({
+              eventId: draft.eventId,
+              commandId,
+              kernelEvent: decodeCanonicalNode(
+                (draft.payload as { kernelEvent: never }).kernelEvent,
+              ) as never,
+            })),
+            declared.policy,
+            options,
+          );
     if (folded.state.revision !== after.revision) return declared;
     return {
       ...declared,

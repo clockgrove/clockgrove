@@ -51,6 +51,12 @@ For example, a hammer with `"toolUses": ["strike", "pry"]` can match a desk with
 `"targetUses": ["strike", "pry"]` and `"visitorUses": ["strike"]` for a visitor
 strike. The desk still denies prying.
 
+Set `"irreversible": true` on a target to require confirmation for all its
+uses, or list a subset of `targetUses` in `irreversibleUses` (for example,
+`["consume"]`). Neither grants a use. The referee treats a mark as a strike.
+Destruction always requires confirmation. A lethal strike also requires an
+irreversible strike target with a living lifecycle entry.
+
 ## Event descriptions
 
 Optional `eventPhrasing` lists records with a unique event `type` and plain English `text`.

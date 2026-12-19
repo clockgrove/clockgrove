@@ -11,7 +11,9 @@ import { createWorldState } from "@clockgrove/domain";
 import { emptyVisitorSenses, type VisitorMap } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
 import {
+  decodePartitionState,
   encodePartitionState,
+  executeWorldCommand,
   JOURNAL_EVENT_REGISTRY,
   JournalRangeReader,
   physicalSources,
@@ -22,7 +24,10 @@ import {
   replayRecordedReferee,
   settleVisitorReferee,
   VISITOR_REFEREE,
+  type WorldCommandAppend,
 } from "../src/index.js";
+
+import { FIXTURE_SCOPE, fixtureRequest } from "./journal-request-fixture.js";
 
 const spaceId = "room" as SpaceId;
 const visitor = {
@@ -308,4 +313,225 @@ it("recovers a silent refusal and a single audible mark from the public journal"
     },
     { type: "EpisodeRecorded" },
   ]);
+});
+
+it("confirms a lethal blow, cancels the decision and replays death and succession at earned time", async () => {
+  const { targetId: objectId } = pair;
+  const integratedAt = 0n as typeof state.simulationTime;
+  const living = createWorldState({
+    ...state,
+    entities: state.entities.map((e) =>
+      e.objectId === objectId
+        ? {
+            ...e,
+            lifecycle: { status: "active" },
+            needs: {
+              hunger: 0,
+              wetness: 0,
+              hungerRemainder: 0n,
+              wetnessRemainder: 0n,
+              integratedAt,
+            },
+          }
+        : { ...e, physics: { ...e.physics!, mass: 800 } },
+    ),
+    wellbeing: {
+      entries: [
+        {
+          objectId,
+          thirst: 0,
+          thirstRemainder: 0n,
+          health: 10000,
+          healthRemainder: 0n,
+          comfort: "comfortable",
+          integratedAt,
+        },
+      ],
+    },
+    lifecycle: {
+      households: ["family"],
+      entries: [
+        {
+          objectId,
+          householdId: "family",
+          parentIds: [],
+          generation: 0,
+          bornAt: 0n,
+          stageIndex: 0,
+          conceptions: 0,
+          lastBirthAt: null,
+          gestation: null,
+          death: null,
+        },
+      ],
+    },
+  });
+  const marked = {
+    ...policy,
+    entities: policy.entities.map((e) => ({ ...e, irreversible: true })),
+  };
+  const prepared = prepareVisitorReferee(
+    { visitor, policy: marked, current: { state: living, possessions: [] } },
+    call,
+    pair,
+  );
+  if (!prepared.ok) throw new Error(prepared.reason);
+  const document = {
+    state: living,
+    randomState: "untouched",
+    schedules: [
+      {
+        id: "decision",
+        kind: "world.decision",
+        payload: { objectId, schemaVersion: 1 },
+        idempotencyKey: "occurrence",
+        dueAt: 200n,
+        priority: 1,
+        tieBreakKey: "desk",
+        payloadVersion: 1,
+        tenantId: state.tenantId,
+        worldId: state.worldId,
+        timelineId: state.timelineId,
+        ownerPartitionId: state.partitionId,
+        catchUpClass: "exact",
+      } as never,
+    ],
+  };
+  const accepted = prepared;
+  async function act(warningActHash?: string) {
+    const request = fixtureRequest(
+      {
+        ...FIXTURE_SCOPE,
+        tenantId: state.tenantId,
+        worldId: state.worldId,
+        timelineId: state.timelineId,
+        partitionId: state.partitionId,
+        principalId: visitor.principalId,
+        spaceId,
+      },
+      warningActHash ? "confirm" : "warn",
+      [],
+    );
+    const identity = {
+      principalId: visitor.principalId,
+      personaId: visitor.personaId,
+      worldMembershipId: "member",
+    };
+    const caller = { callerKind: "person", authentication: { method: "issuer-token" } };
+    let append!: WorldCommandAppend;
+    await executeWorldCommand(
+      {
+        ...request,
+        authorization: { ...request.authorization, ...caller },
+        authorityDecision: {
+          ...request.authorityDecision,
+          inputs: {
+            ...request.authorityDecision.inputs,
+            ...caller,
+            ...identity,
+            grants: ["runtime:world-command"],
+          },
+        },
+        command: {
+          ...request.command,
+          type: VISITOR_REFEREE,
+          expected: { partitionRevision: living.revision },
+          attribution: {
+            ...request.command.attribution,
+            ...identity,
+            effectiveActorId: visitor.personaId,
+          },
+          payload: {
+            schemaVersion: 1,
+            ...pair,
+            action: call.action,
+            ...(warningActHash && { confirmCommandId: "warn" }),
+          },
+        },
+      } as never,
+      {
+        visitors: { policy: marked, contentHash: "pack" },
+        behavior: {
+          behaviorFor: async () =>
+            ({
+              contentHash: "pack",
+              policy: {
+                version: "1",
+                lifecycle: {
+                  schemaVersion: 2,
+                  kinds: [
+                    { archetypes: ["fixture.object@1"], successorRule: "heir", deathHealth: 0 },
+                  ],
+                },
+              },
+            }) as never,
+        },
+        journal: {
+          async executeWorldCommand(_, step) {
+            append = step({
+              document,
+              schedules: encodePartitionState(document).schedules,
+              coveredHeadSequence: 0n,
+              revision: living.revision,
+              packContentHash: "pack",
+              visitorAnchor: spaceId,
+              holdings: { possessions: [], presentPersonas: [] },
+              ...(warningActHash && { warningActHash }),
+              refereeDecision: {
+                prepared: accepted,
+                answer: { ok: true, reply: { ...reply, value: { proposal: { kind: "kill" } } } },
+              },
+            });
+            return { value: append.stableResult, events: [], projectionDelta: null };
+          },
+        },
+      },
+    );
+    return append;
+  }
+  const warning = await act();
+  expect(warning.events).toEqual([]);
+  expect(warning.stableResult).toMatchObject({ refusal: { code: "confirmation-required" } });
+  const committed = await act(
+    (warning.stableResult as { refusal: { actHash: string } }).refusal.actHash,
+  );
+  expect(committed.events.map((e) => e.type)).toEqual([
+    VISITOR_REFEREE,
+    "lifecycle.died",
+    "lifecycle.successor-intended",
+  ]);
+  expect(committed.events[1]?.payload).toMatchObject({ lifecycleActorId: objectId });
+  expect(committed.dispatches).toMatchObject([
+    { channel: "world-reactions", eventId: "confirm:event:0" },
+  ]);
+  expect(committed.schedules).toEqual({
+    done: [{ scheduleId: "decision", idempotencyKey: "occurrence" }],
+    put: [],
+  });
+  const live = decodePartitionState(committed.state!);
+  expect(live.schedules).toEqual([]);
+  expect(live.state.lifecycle?.entries[0]?.death).toEqual({ cause: "health", diedAt: 100n });
+  const unexpected = (): never => {
+    throw new Error("Unexpected replay I/O");
+  };
+  const replayed = await replayPartition(
+    living,
+    {
+      state: createWorldState({ ...living, simulationTime: integratedAt }),
+      coveredPartitionSequence: 0n,
+    },
+    3n,
+    {
+      birth: { readBirth: unexpected },
+      decodeResource: unexpected,
+      events: {
+        readPartition: async () =>
+          committed.events.map((event, index) => ({
+            ...event,
+            partitionSequence: BigInt(index + 1),
+          })),
+      },
+    },
+  );
+  expect(replayed.state).toEqual(live.state);
 });

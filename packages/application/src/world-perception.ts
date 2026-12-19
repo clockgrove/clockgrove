@@ -637,7 +637,7 @@ export function physicalSources(
   return sources;
 }
 
-function perceivePage(
+export function perceivePage(
   initial: WorldState,
   sources: readonly PhysicalSource[],
   policy: WorldPerceptionPolicy,
