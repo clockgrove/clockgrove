@@ -22,6 +22,7 @@ import type {
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import {
+  configureReferee,
   type InspectorAccess,
   type PostgreSqlClient,
   PostgreSqlInspectorAudit,
@@ -59,6 +60,7 @@ export const USAGE_ROUTES = [
   "/v1/runtime/usage/query",
   "/v1/runtime/usage/webhook",
   "/v1/runtime/usage/budget",
+  "/v1/runtime/usage/referee",
   "/v1/runtime/usage/admission-hook",
   "/v1/runtime/world-mode",
   "/v1/runtime/previews/activity",
@@ -77,7 +79,7 @@ export class PostgreSqlUsageInspector {
   private readonly reader: PostgreSqlUsageReader;
   private readonly webhooks: PostgreSqlUsageWebhooks;
   private readonly admission: PostgreSqlUsageAdmission;
-  constructor(client: PostgreSqlClient) {
+  constructor(private readonly client: PostgreSqlClient) {
     this.admission = new PostgreSqlUsageAdmission(client);
     this.webhooks = new PostgreSqlUsageWebhooks(client);
     this.audit = new PostgreSqlInspectorAudit(client);
@@ -127,6 +129,23 @@ export class PostgreSqlUsageInspector {
       await this.audit.record(authorization, access(input, "allow", "failed", target));
       throw error;
     }
+  }
+
+  async setReferee(
+    input: {
+      readonly scope: UsageQueryRequest["scope"];
+      readonly enabled: boolean;
+      readonly limitMicrousd: number;
+    },
+    context: TrustedExecutionContext,
+  ) {
+    const target: AuditTarget = { subject: "usage-budget", entryId: "referee" };
+    const authorization = await this.admitted(input, context, [INSPECT_GRANT, OPERATE_GRANT]);
+    await this.refusedAsDenied(input, authorization, target, () =>
+      configureReferee(this.client, authorization, input.scope.worldId, input),
+    );
+    await this.audit.record(authorization, access(input, "allow", "served", target));
+    return { enabled: input.enabled, limitMicrousd: input.limitMicrousd };
   }
 
   /** Sets one budget of the space (`usage-budget` audit) and lists them all. */

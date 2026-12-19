@@ -2838,6 +2838,16 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
       ...(journalPages === undefined ? {} : { journalPages }),
       ...(graphTraversal === undefined ? {} : { graphTraversal }),
       ...(usageWebhooks === undefined ? {} : { usageWebhooks }),
+      refereeBudgets: {
+        inspect: (input, context) =>
+          withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
+            new PostgreSqlUsageInspector(client).setReferee(input, context),
+          ),
+        deny: (input, principalId, denial, correlationId) =>
+          withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
+            new PostgreSqlUsageInspector(client).deny(input, principalId, denial, correlationId),
+          ),
+      },
       ...(usageBudgets === undefined ? {} : { usageBudgets }),
       ...(usageAdmissionHooks === undefined ? {} : { usageAdmissionHooks }),
       ...(worldModes === undefined ? {} : { worldModes }),
