@@ -481,7 +481,43 @@ it("settles unmodelled actions once, keeping the paid referee receipt private th
           },
         ],
       });
+      for (const id of ["beacon.lamp", "beacon.nonexistent"]) {
+        const hidden = await owner.submit({
+          ...advanceCommand(owner.world, id, 0n, 0n),
+          type: "visitor.referee",
+          payload: { schemaVersion: 1, toolId, targetId: id, action },
+        });
+        expect(decodeCanonicalNode(hidden.body)).toMatchObject({
+          events: [],
+          value: {
+            refusal: { code: "unknown-target", reason: "Try listening or feeling around here." },
+          },
+        });
+      }
+      await owner.sql(`CREATE FUNCTION interrupt_drawer() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN RAISE EXCEPTION 'interrupt settlement' USING ERRCODE='55P03'; END; $$;
+        CREATE TRIGGER interrupt_drawer BEFORE UPDATE ON clockgrove.command_receipts
+        FOR EACH ROW WHEN (NEW.command_id='drawer' AND NEW.status='committed') EXECUTE FUNCTION interrupt_drawer()`);
+      const interrupted = await owner.submit({
+        ...advanceCommand(owner.world, "drawer", 0n, 0n),
+        type: "visitor.referee",
+        payload: { schemaVersion: 1, toolId, targetId, action },
+      });
+      expect(interrupted.status).toBeGreaterThanOrEqual(400);
+      expect(
+        await owner.sql(
+          "SELECT status FROM clockgrove.command_receipts WHERE command_id='drawer' AND referee_answer IS NOT NULL",
+        ),
+      ).toBe("pending");
+      const spend = await owner.sql("SELECT spent_microusd FROM clockgrove.referee_budgets");
+      await owner.sql("DROP TRIGGER interrupt_drawer ON clockgrove.command_receipts");
       const result = await act("drawer", action);
+      expect(await owner.sql("SELECT spent_microusd FROM clockgrove.referee_budgets")).toBe(spend);
+      expect(
+        await owner.sql(
+          "SELECT expected->>'partitionRevision' FROM clockgrove.command_receipts WHERE command_id='drawer'",
+        ),
+      ).toBe("0");
       const eventId = "drawer:event:0";
       const outcome = {
         changed: true,

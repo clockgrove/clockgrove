@@ -46,6 +46,7 @@ import {
   perceiveVisitorUse,
   perceptionIdOf,
   RULE_FIRING_ID_PREFIX,
+  resolveVisitorTarget,
   restoreNamedRandomState,
   serializeNamedRandomState,
   sha256Hex,
@@ -162,6 +163,7 @@ export const TRUSTED_COMMAND_ISSUED_AT = "1970-01-01T00:00:00.000Z";
 
 /** The partition state `begin` locked for this command, decoded and verified. */
 export interface LockedPartitionState {
+  readonly refereeDecision?: { prepared: PreparedReferee; answer: RefereeAnswer };
   readonly holdings?: VisitorHoldings;
   readonly visitorAnchor?: SpaceId | null;
   /** A preview branch keeps cognition in timeline-local rows rather than the physical document. */
@@ -277,6 +279,7 @@ export type WorldCommandStep = (locked: LockedPartitionState) => WorldCommandApp
  * that is already decided, or denied, returns its stored outcome and `step` is not called.
  */
 export interface WorldCommandJournal {
+  recordRefereeAnswer?(request: JournalExecuteRequest, answer: RefereeAnswer): Promise<void>;
   executeWorldCommand(
     request: JournalExecuteRequest,
     step: WorldCommandStep,
@@ -369,7 +372,7 @@ type PreparedReferee = Parameters<typeof settleVisitorReferee>[1];
 type RefereeAnswer =
   | { readonly ok: false; readonly reason: string }
   | { readonly ok: true; readonly reply: Parameters<typeof settleVisitorReferee>[2] };
-class RefereePrepared extends Error {
+export class RefereePrepared extends Error {
   constructor(
     readonly prepared: PreparedReferee,
     readonly anchor: SpaceId,
@@ -726,16 +729,9 @@ async function runWorldCommand(
     request.clockCommand === undefined && (learners.length > 0 || lead)
       ? { actorIds: learners, ...(lead ? { lead } : {}) }
       : undefined;
-  // The preflight runs the same authorization, deduplication and revision checks as settlement.
-  // Roll it back before contacting the model so no partition lock spans a network call.
-  const execute = (decision?: { prepared: PreparedReferee; answer: RefereeAnswer }) =>
+  const execute = () =>
     ports.journal.executeWorldCommand(
-      decision?.answer.ok
-        ? {
-            ...journalRequest,
-            command: { ...command, expected: withoutPartitionRevision(command.expected) },
-          }
-        : journalRequest,
+      journalRequest,
       (locked) => {
         if (
           changesetId !== undefined &&
@@ -796,7 +792,7 @@ async function runWorldCommand(
                 installed: ports.visitors,
                 speechPolicy,
                 referee: ports.referee,
-                decision,
+                decision: locked.refereeDecision,
               }
             : undefined,
           placementPolicy,
@@ -824,15 +820,16 @@ async function runWorldCommand(
       request.previewStep,
     );
   const result = await execute().catch(async (error: unknown) => {
-    if (!(error instanceof RefereePrepared) || !ports.referee) throw error;
-    return execute({
-      prepared: error.prepared,
-      // Spend follows the journal route. Settlement still checks the kernel birth partition.
-      answer: await ports.referee.dispatch(
-        { ...error.prepared, partitionId: request.route.partitionId },
-        error.anchor,
-      ),
-    });
+    if (!(error instanceof RefereePrepared) || !ports.referee || !ports.journal.recordRefereeAnswer)
+      throw error;
+    // The committed pending receipt owns the call. Persist the answer before reacquiring
+    // partition locks so a settlement conflict can resume without repeating inference.
+    const answer = await ports.referee.dispatch(
+      { ...error.prepared, partitionId: request.route.partitionId },
+      error.anchor,
+    );
+    await ports.journal.recordRefereeAnswer(journalRequest, answer);
+    return execute();
   });
   return {
     commandId: command.commandId,
@@ -840,15 +837,6 @@ async function runWorldCommand(
     value: restoreWorldCommandValue(result.value),
     events: result.events,
   };
-}
-
-// A revision change after inference must journal the paid no-op. Settlement compares
-// the prepared revision under lock before allowing any physical effect.
-function withoutPartitionRevision({
-  partitionRevision: _revision,
-  ...rest
-}: WorldCommandRequest["command"]["expected"]) {
-  return rest;
 }
 
 type FoldedLearned = Readonly<{ cognition?: LearnedCognition; failure?: LearnedReadFailure }>;
@@ -1334,13 +1322,19 @@ function runKernel(
       let append: WorldCommandAppend;
       const eventId = controlEventId(request);
       if (result.referee) {
-        if (!visit.referee)
-          return refuse("unavailable", "The referee is unavailable for this action.");
         if (!visit.decision) {
+          if (!visit.referee)
+            return refuse("unavailable", "The referee is unavailable for this action.");
+          const resolve = (operand: string) =>
+            resolveVisitorTarget(context.policy, context.current, context.visitor, operand);
+          const tool = resolve(result.referee.toolId);
+          if (!tool.ok) return refuse(tool.code, tool.reason);
+          const target = resolve(result.referee.targetId);
+          if (!target.ok) return refuse(target.code, target.reason);
           const prepared = prepareVisitorReferee(
             context,
             { alias: visit.referee.alias, action: result.referee.action, callId: eventId },
-            result.referee,
+            { toolId: tool.objectId, targetId: target.objectId },
           );
           if (!prepared.ok)
             return refuse("code" in prepared ? prepared.code : "invalid-input", prepared.reason);
@@ -1398,7 +1392,7 @@ function runKernel(
               {
                 eventId: append.events[0]!.eventId,
                 commandId: command.commandId,
-                targetId: (result.referee ?? result.objectUse!).targetId,
+                targetId: visit.decision?.prepared.pair.targetId ?? result.objectUse!.targetId,
                 spaceId: result.spaceId,
               },
               perception.policy,

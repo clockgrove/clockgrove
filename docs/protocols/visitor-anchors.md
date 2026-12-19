@@ -231,11 +231,13 @@ or recalculates force.
 For a free-text action that the client cannot map to a declared use, send
 `visitor.referee` over the authenticated world command route. Include
 `expected.partitionRevision` and a payload with `schemaVersion: 1`, `action`,
-`toolId` and `targetId`. The owner checks the command and local pair under
-lock, releases the locks, reserves world spend and calls the configured model.
+`toolId` and `targetId`. The owner resolves both public names or handles under
+lock and commits the prepared command before reserving spend and calling the model.
 Settlement takes the locks again and writes the decision with private evidence
 in the authority decision's inputs. A disabled, unavailable or exhausted route
-refuses the action without a model decision. An exact retry reads the receipt.
+refuses the action without a model decision. An exact retry resumes a saved answer
+or reads the terminal receipt. A dispatch without a saved answer stays pending
+and cannot spend again.
 
 ## Referee budget
 
