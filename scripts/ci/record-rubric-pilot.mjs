@@ -133,8 +133,7 @@ export async function recordPilot({ post, sessionId, deploy, out }) {
   return record;
 }
 
-export async function stagingPilot({ token, deploy, transport = fetch }) {
-  assert(token);
+export async function stagingPilot({ credential, deploy, transport = fetch }) {
   checkCompletedAt(deploy);
   await import("../../packages/simulator/cli/typescript-hooks.mjs");
   const { readWorld, readWorldEnvironment } = await import("../world/repository.mjs");
@@ -155,7 +154,10 @@ export async function stagingPilot({ token, deploy, transport = fetch }) {
   const post = async (route, fields) => {
     const response = await send(new URL(`/v1/runtime/${route}`, origin), {
       method: "POST",
-      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      headers: {
+        authorization: `Bearer ${await credential()}`,
+        "content-type": "application/json",
+      },
       body: JSON.stringify({ version: 1, ...scope, ...fields }),
     });
     assert(response.ok, `${route} failed`);
@@ -171,7 +173,7 @@ async function main() {
   const token = process.env.CLOCKGROVE_STAGING_OWNER_TOKEN;
   assert(token && values.session && values.out);
   const deploy = JSON.parse(process.env.CLOCKGROVE_STAGING_DEPLOY);
-  const { post } = await stagingPilot({ token, deploy });
+  const { post } = await stagingPilot({ credential: async () => token, deploy });
   await recordPilot({ post, sessionId: values.session, deploy, out: values.out });
 }
 
