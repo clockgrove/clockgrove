@@ -65,7 +65,7 @@ function instruments(labels: Labels, startMs: number, endMs: number) {
     startTimeUnixNano: nanos(startMs),
     timeUnixNano: nanos(endMs),
   };
-  function sum(name: string, value: number | null | undefined, unit = "1") {
+  function sum(name: string, value: number | bigint | null | undefined, unit = "1") {
     if (value == null) return;
     metrics.push({
       name,
@@ -76,6 +76,25 @@ function instruments(labels: Labels, startMs: number, endMs: number) {
         dataPoints: [{ ...point, asInt: String(value) }],
       },
     });
+    // Window sums must include even a series with just one event and no counter baseline.
+    if (
+      name === "clockgrove.model.calls" ||
+      name === "clockgrove.model.cost_microusd" ||
+      name === "clockgrove.games.started"
+    ) {
+      metrics.push({
+        name: `${name}.event`,
+        gauge: {
+          dataPoints: [
+            {
+              attributes: point.attributes,
+              timeUnixNano: point.timeUnixNano,
+              asInt: String(value),
+            },
+          ],
+        },
+      });
+    }
   }
   function histogram(name: string, value: number, unit = "s") {
     // One observation per delta. OTLP permits a single bucket with no explicit bounds.
@@ -108,7 +127,12 @@ async function send(post: Post, span: object | null, metrics: object[]) {
   await Promise.all(requests.map(async (request) => (await request).body?.cancel()));
 }
 
-export function observeBudgets({ admission, budgetSnapshots }: UsageAdmissionGrant): void {
+export function observeBudgets({
+  admission,
+  budgetSnapshots,
+}: Pick<UsageAdmissionGrant, "budgetSnapshots"> & {
+  admission: Pick<UsageAdmissionGrant["admission"], "worldId" | "category">;
+}): void {
   if (!budgetSnapshots) return;
   background(async (post) => {
     const timeUnixNano = nanos(now());

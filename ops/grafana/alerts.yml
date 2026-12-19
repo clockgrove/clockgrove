@@ -12,24 +12,24 @@ groups:
           summary: 'Budget {{ $labels.budget }} over 80% in {{ $labels.clockgrove_world_id }}'
       - alert: ClockgroveCostPerGameJump
         expr: |
-          sum by (clockgrove_world_id) (increase(clockgrove_model_cost_microusd_total{clockgrove_world_id!=""}[24h]))
-          / (sum by (clockgrove_world_id) (increase(clockgrove_games_started_total[24h])) > 0)
+          sum by (clockgrove_world_id) (sum_over_time(clockgrove_model_cost_microusd_event{clockgrove_world_id!=""}[24h]))
+          / (sum by (clockgrove_world_id) (sum_over_time(clockgrove_games_started_event[24h])) > 0)
           > 2 *
-          sum by (clockgrove_world_id) (increase(clockgrove_model_cost_microusd_total{clockgrove_world_id!=""}[7d] offset 24h))
-          / (sum by (clockgrove_world_id) (increase(clockgrove_games_started_total[7d] offset 24h)) > 0)
+          sum by (clockgrove_world_id) (sum_over_time(clockgrove_model_cost_microusd_event{clockgrove_world_id!=""}[7d] offset 24h))
+          / (sum by (clockgrove_world_id) (sum_over_time(clockgrove_games_started_event[7d] offset 24h)) > 0)
         annotations:
           summary: 'Cost per game in {{ $labels.clockgrove_world_id }} more than doubled'
       - alert: ClockgroveUnknownCost
         expr: |
-          sum by (clockgrove_world_id) (increase(clockgrove_model_calls_total{clockgrove_world_id!="", clockgrove_cost_unknown="true"}[1h]))
+          sum by (clockgrove_world_id) (sum_over_time(clockgrove_model_calls_event{clockgrove_world_id!="", clockgrove_cost_unknown="true"}[1h]))
           > 0.05 *
-          sum by (clockgrove_world_id) (increase(clockgrove_model_calls_total{clockgrove_world_id!=""}[1h]))
+          sum by (clockgrove_world_id) (sum_over_time(clockgrove_model_calls_event{clockgrove_world_id!=""}[1h]))
         annotations:
           summary: 'Over 5% of model calls in {{ $labels.clockgrove_world_id }} lack cost'
       - alert: ClockgroveFallbackMajority
         expr: |
-          sum by (clockgrove_alias) (increase(clockgrove_model_calls_total{clockgrove_alias!="", clockgrove_fallback="true"}[15m]))
+          sum by (clockgrove_alias) (sum_over_time(clockgrove_model_calls_event{clockgrove_alias!="", clockgrove_fallback="true"}[15m]))
           > 0.5 *
-          sum by (clockgrove_alias) (increase(clockgrove_model_calls_total{clockgrove_alias!=""}[15m]))
+          sum by (clockgrove_alias) (sum_over_time(clockgrove_model_calls_event{clockgrove_alias!=""}[15m]))
         annotations:
           summary: 'Fallback served most calls for {{ $labels.clockgrove_alias }}'

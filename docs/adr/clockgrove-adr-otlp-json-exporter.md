@@ -52,16 +52,19 @@ Token kinds use distinct counters to avoid an extra dimension. Missing observati
 omitted. Counts sum reported usage across attempts, including partial reporting.
 
 - Sums include `clockgrove.commands`, `clockgrove.model.calls`, `clockgrove.model.failures`
-  and `clockgrove.model.cost_microusd` (microdollars). Only `clockgrove.model.calls` adds
+  and `clockgrove.model.cost_microusd` (microdollars). The call count adds
   `clockgrove.cost.unknown` and, for routed calls, the requested `clockgrove.alias` and
   `clockgrove.fallback`. Both flags are strings (`true` or `false`).
 - `clockgrove.games.started` counts successful new private games by `clockgrove.world.id` alone.
-- Usage admission samples unitless gauges `clockgrove.budget.<quantity>.<period>.limit` and
+- Settled private game completions contribute model calls and known costs. Calls, costs and
+  starts also emit gauges named by appending `.event` to each sum name, with identical labels
+  and values. Rules use `sum_over_time` to include isolated samples without a counter baseline.
+  Events sharing a series and millisecond can coalesce in Prometheus.
+- Admission and settlement sample unitless gauges `clockgrove.budget.<quantity>.<period>.limit` and
   `clockgrove.budget.<quantity>.<period>.use`. The name identifies the quantity (`calls`,
   `input_tokens` or `output_tokens`) and period (UTC `day` or `total`). Only
   `clockgrove.world.id`, `clockgrove.scope` and `clockgrove.category` label the points.
-  Player and session budgets report the current subject's tally. The next subject in the
-  same series replaces that snapshot.
+  Each series reports the highest active utilization with its corresponding limit.
 - `clockgrove.model.tokens.` counters end in `input`, `output`, `cached_input`,
   `cache_write_input` and `reasoning`. The last three are subsets. The
   `gen_ai.client.token.usage` histogram observes input plus output when both are reported.
@@ -80,7 +83,7 @@ Rules read and write access as `MIMIR_API_KEY`. Load the
 Use Grafana Cloud's default OTLP name conversion and cumulative counters from engine deltas.
 Route these data source-managed alerts through the stack's notification policy.
 
-- Budget use above 80% is evaluated on admission snapshots for the current period.
+- Budget use above 80% is evaluated on admission and settlement snapshots for the current period.
 - Known model cost per game started over 24 hours is compared per world with the preceding
   seven days. More than twice that mean alerts. Both windows need game starts.
 - Unknown cost above 5% of a world's model calls in an hour and fallback service above
