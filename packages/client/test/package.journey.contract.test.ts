@@ -2,9 +2,11 @@ import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, expect, it } from "vitest";
+import suite from "../conformance/scenarios.json" with { type: "json" };
 
 // The release workflow's own commands (docs/runbooks/release.md): pack the tarball, verify it
 // (checksum, contents, an offline install and a consumer outside the workspace), then the
@@ -58,6 +60,47 @@ it("packs a tarball that installs and runs a client outside the workspace", asyn
     1,
     expect.stringMatching(/^verify: checksum [0-9a-f]{64} does not match/u),
   ]);
+});
+
+it("runs the installed conformance suite and names a selected adapter failure", async () => {
+  const cwd = join(work, "consumer");
+  const root = fileURLToPath(new URL("../../../", import.meta.url));
+  expect(relative(root, cwd)).toMatch(/^\.\.\//u);
+  await mkdir(cwd);
+  await run(
+    "npm",
+    [
+      "install",
+      "--offline",
+      "--no-audit",
+      "--no-fund",
+      "--ignore-scripts",
+      `--cache=${join(work, "npm-cache")}`,
+      tarball,
+    ],
+    { cwd },
+  );
+  const cli = join(cwd, "node_modules/.bin/clockgrove-conformance");
+  const adapter = fileURLToPath(new URL("../conformance/sdk-stdio.mjs", import.meta.url));
+  const { stdout } = await run(cli, ["--", process.execPath, adapter], { cwd });
+  expect(stdout.trim().split("\n")).toEqual([
+    ...suite.scenarios.map(({ name }) => `pass ${name}`),
+    `${suite.scenarios.length} passed, 0 failed`,
+  ]);
+
+  const args = [
+    "--only",
+    "say-round-trip",
+    "--",
+    process.execPath,
+    "-e",
+    "process.stdin.once('data', () => process.exit(7))",
+  ];
+  await expect(run(cli, args, { cwd })).rejects.toMatchObject({
+    code: 1,
+    stdout:
+      "FAIL say-round-trip: step 1 (connect): adapter process exited (code 7)\n0 passed, 1 failed\n",
+  });
 });
 
 it("refuses a version already on the registry and any other package", async () => {

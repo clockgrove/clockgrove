@@ -27,7 +27,7 @@ export interface Original {
 }
 
 export type RerunSource =
-  | { feature: "talk"; request: TalkRequest; original: Original }
+  | { feature: "talk"; runId: string; request: TalkRequest; original: Original }
   | {
       feature: "decision";
       model: string;
@@ -162,7 +162,7 @@ export async function loadRerunSource(
     }
     const result = await withClientTransaction(client, { authorization }, () =>
       client.query(
-        `SELECT r.partition_id,m.step,m.input_privacy_class,c.evidence,s.state,
+        `SELECT r.run_id,r.partition_id,m.step,m.input_privacy_class,c.evidence,s.state,
         clockgrove.runtime_conversation_participant(c.tenant_id,c.session_id) AS participant
         FROM clockgrove.model_calls c JOIN clockgrove.agent_runs r USING(tenant_id,world_id,run_id)
         JOIN clockgrove.run_steps m ON m.tenant_id=c.tenant_id AND m.run_id=c.run_id
@@ -175,6 +175,7 @@ export async function loadRerunSource(
     );
     const row = result.rows[0] as
       | (TalkStep & {
+          run_id: string;
           participant: boolean;
           state: string | null;
           evidence: Pick<ModelCallRecord, "requestSha256" | "costMicrousd" | "attempts">;
@@ -206,6 +207,7 @@ export async function loadRerunSource(
       );
     return {
       feature,
+      runId: row.run_id,
       request,
       original: {
         answer,

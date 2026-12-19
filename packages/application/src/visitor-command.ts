@@ -17,7 +17,7 @@ import {
   type WorldPerceptionPolicy,
 } from "@clockgrove/kernel";
 import { AuthorizationRefusedError } from "./authentication.js";
-import { VISITOR_USE } from "./event-registry.js";
+import { VISITOR_REFEREE, VISITOR_USE } from "./event-registry.js";
 import type { StoredEvent } from "./journal-reader.js";
 import { computePayloadHash } from "./journal-verification.js";
 import { PartitionStateIntegrityError } from "./partition-state.js";
@@ -74,6 +74,7 @@ function speechRecipient(value: unknown) {
 export function isVisitorCommand(type: string) {
   return (
     type === VISITOR_USE ||
+    type === VISITOR_REFEREE ||
     speechKind(type) !== undefined ||
     type === "visitor.mobility" ||
     type === "visitor.join" ||
@@ -86,6 +87,11 @@ export function visitorAction(
   request: WorldCommandRequest,
   installed?: InstalledVisitorPolicy,
 ): (anchor: SpaceId | null) => ReturnType<typeof decideVisitorAction> & {
+  readonly referee?: {
+    readonly action: string;
+    readonly toolId: import("@clockgrove/contracts").ObjectId;
+    readonly targetId: import("@clockgrove/contracts").ObjectId;
+  };
   readonly objectUse?: Parameters<typeof decideVisitorUse>[3];
   readonly action?: ReturnType<typeof decodeLocalAction>;
   readonly speech?: Speech;
@@ -146,6 +152,24 @@ export function visitorAction(
         anchor === null
           ? { ok: false, code: "not-joined", reason: "Join as a visitor first." }
           : { ok: true, spaceId: anchor, transition: null, speech };
+    }
+    if (
+      command.type === VISITOR_REFEREE &&
+      Object.keys(payload).length === 4 &&
+      "toolId" in payload &&
+      "targetId" in payload &&
+      "action" in payload &&
+      validSpeechText(payload.action)
+    ) {
+      const referee = {
+        action: payload.action,
+        toolId: decodeOpaqueId(payload.toolId, "ObjectId"),
+        targetId: decodeOpaqueId(payload.targetId, "ObjectId"),
+      };
+      return (anchor) =>
+        anchor === null
+          ? { ok: false, code: "not-joined", reason: "Join as a visitor first." }
+          : { ok: true, spaceId: anchor, transition: null, referee };
     }
     if (
       command.type === VISITOR_USE &&

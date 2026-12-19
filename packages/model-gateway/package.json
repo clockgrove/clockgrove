@@ -20,6 +20,7 @@
   },
   "dependencies": {
     "@ai-sdk/anthropic": "4.0.119",
+    "@anthropic-ai/sdk": "1.22.0",
     "ai": "7.1.4",
     "zod": "4.6.7"
   }

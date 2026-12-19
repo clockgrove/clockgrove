@@ -1,3 +1,4 @@
+import { encodeProvisioningSource } from "@clockgrove/application";
 import { decodeConversationSession } from "@clockgrove/contracts";
 import { expect, it, vi } from "vitest";
 import {
@@ -77,6 +78,10 @@ it("previews five private decisions and an alternate Talk alias without changing
       feature: "decision",
       count: 5,
       callId: await owner.sql("SELECT call_id FROM clockgrove.decision_calls"),
+    };
+    const pack = {
+      artifact: owner.world.artifact,
+      source: encodeProvisioningSource(owner.world.source),
     };
     const talk = {
       feature: "talk",
@@ -193,6 +198,29 @@ it("previews five private decisions and an alternate Talk alias without changing
       status: "ok",
       reruns: [{ ...sample, alias: "fixture.belief-check" }],
     });
+    await budget(192);
+    expect(
+      (
+        await rerun({
+          ...decision,
+          pack,
+          count: 1,
+          alias: "fixture.belief-check",
+          system: "Select the best wake.",
+        })
+      ).body,
+    ).toMatchObject({
+      status: "ok",
+      requestDiff: {
+        alias: { before: "wake.triage", after: "fixture.belief-check" },
+        system: {
+          before: expect.stringContaining("Judge this wake"),
+          after: "Select the best wake.",
+        },
+      },
+      reruns: [{ ...sample, alias: "fixture.belief-check" }],
+    });
+    expect(await bytes()).toBe(before);
     await budget(10_000_000);
     await owner.sql(`INSERT INTO clockgrove.inspector_accesses (tenant_id,principal_id,world_id,timeline_id,space_id,decision,reason_code,subject)
       SELECT '${owner.scope.tenantId}', 'principal-runtime', '${owner.scope.worldId}', '${owner.scope.timelineId}', 'fixture-rate-limit', 'allow','served','client-view' FROM generate_series(1,300)`);
@@ -205,6 +233,7 @@ it("previews five private decisions and an alternate Talk alias without changing
     expect(await dispatches()).toEqual([
       ...Array(5).fill({ state, model: "perplexity/pplx-decider-v1.3" }),
       talk.system,
+      { state, model: "perplexity/pplx-decider-v1.2" },
       { state, model: "perplexity/pplx-decider-v1.2" },
     ]);
     await owner.sql(

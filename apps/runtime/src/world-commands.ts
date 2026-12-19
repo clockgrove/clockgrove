@@ -127,6 +127,7 @@ import {
   RuntimeRouteNotFoundError,
   type RuntimeScope,
 } from "./types.js";
+import { dispatchVisitorReferee, type refereeModel } from "./visitor-referee.js";
 import { installedVisitors, VISITOR_DENIED, visitorPlaces, visitorPolicyOf } from "./visitors.js";
 
 export interface WorldCommandInput {
@@ -134,6 +135,7 @@ export interface WorldCommandInput {
   readonly previewStep?: import("@clockgrove/application").PreviewRunFence;
   /** Set by the captured observation workflow; the public transport decoder excludes it. */
   readonly capturedWeather?: true;
+  readonly requireVisitorIdentity?: true;
   readonly effect?: SceneCueKind;
   /** Verified credential client; set only by the trusted MCP composition, never the HTTP decoder. */
   readonly mcpClientId?: string;
@@ -161,6 +163,7 @@ export function decodeWorldCommandInput(value: unknown): WorldCommandInput {
   if ("effect" in input && effect === undefined)
     throw new ContractDecodeError("effect", "unknown scene cue kind");
   const keys = [
+    ...(input.requireVisitorIdentity === true ? ["requireVisitorIdentity"] : []),
     ...(effect === undefined ? [] : ["effect"]),
     "schemaVersion",
     "tenantId",
@@ -204,6 +207,8 @@ export function decodeWorldCommandInput(value: unknown): WorldCommandInput {
   );
   if (JSON.stringify(encodeCanonicalNode(command)) !== JSON.stringify(input.command))
     throw new CanonicalNodeError("command node is not canonical");
+  if (input.requireVisitorIdentity === true && !isVisitorCommand(command.type))
+    throw new ContractDecodeError("requireVisitorIdentity", "expected a visitor command");
   if (isTrustedId(command.commandId))
     throw new ContractDecodeError("command.commandId", "reserved for trusted commands");
   // Only the purchase route builds a purchase's command (`POST /v1/runtime/purchases`).
@@ -239,6 +244,7 @@ export function decodeWorldCommandInput(value: unknown): WorldCommandInput {
       authorityEpoch: BigInt(input.authorityEpoch),
     },
     command,
+    ...(input.requireVisitorIdentity === true ? { requireVisitorIdentity: true } : {}),
     ...(effect === undefined ? {} : { effect }),
     ...(isClockCommand(command.type)
       ? { clockCommand: decodeClockCommand(command.type, command.payload) }
@@ -382,6 +388,7 @@ export class PostgreSqlCommandOwner {
     private readonly metrics: RuntimeMetrics = NO_METRICS,
     private readonly notifier?: JournalPostCommitNotifier,
     readonly reader = new PostgreSqlWorldOwnerReader(client),
+    private readonly model?: ReturnType<typeof refereeModel>,
   ) {}
   private async visitorRead(scope: RuntimeScope, context: TrustedExecutionContext) {
     assertWorldCommandContext(context, scope);
@@ -399,6 +406,30 @@ export class PostgreSqlCommandOwner {
       state,
       installed,
       visitor: { ...scope, partitionId: state.partitionId, worldMembershipId, personaId },
+    };
+  }
+
+  async visitorContext(scope: RuntimeScope, context: TrustedExecutionContext) {
+    assertWorldCommandContext(context, scope);
+    const { worldMembershipId, personaId } = context;
+    if (
+      context.callerKind !== "person" ||
+      !context.privacyCeiling.allowedCategories.includes("public_scene") ||
+      !worldMembershipId ||
+      !personaId
+    )
+      throw new AuthorizationRefusedError(VISITOR_DENIED);
+    const authorization = worldAuthorization(context);
+    const route = await this.reader.route(authorization, scope);
+    const revision = await this.reader.revision(authorization, scope);
+    return {
+      version: 1,
+      ...scope,
+      worldMembershipId,
+      personaId,
+      routingEpoch: route.routingEpoch.toString(),
+      authorityEpoch: route.routingEpoch.toString(),
+      partitionRevision: revision.toString(),
     };
   }
 
@@ -1182,6 +1213,30 @@ export class PostgreSqlCommandOwner {
           this.metrics,
         ),
         ...this.behaviorPorts(authorization, input.scope),
+        ...(command.type === "visitor.referee" &&
+        this.model &&
+        context.worldMembershipId &&
+        context.personaId
+          ? {
+              referee: {
+                alias: this.model.alias.alias,
+                dispatch: (prepared, anchor) =>
+                  dispatchVisitorReferee(
+                    this.client,
+                    authorization,
+                    {
+                      ...input.scope,
+                      anchor,
+                      partitionId: canonical.partitionId,
+                      worldMembershipId: context.worldMembershipId!,
+                      personaId: context.personaId!,
+                    },
+                    prepared,
+                    this.model,
+                  ),
+              },
+            }
+          : {}),
         ...(isVisitorCommand(command.type)
           ? {
               visitors: installedVisitors(
