@@ -171,6 +171,8 @@ Save the game ID and secret guest token to resume. Trusted visitors can use `sta
 
 [Players see only their perceptions](../../docs/protocols/private-games.md). For `whyEvent(gameId, token, position)` and `whyRefusal(gameId, token, position)`, positions start at 1 in `journal` and `refusals` respectively. `PrivateGameAnswer` includes refusal codes and reasons. HTTP errors throw `ApiRefusal`.
 
+Pass `{ call: { tool, app, version, words } }` as the last option on a player request such as `act`. The result's `callSequence` identifies the recorded call. For words you could not interpret, use `const { sequence } = await games.recordCall(gameId, token, note)` with the same note fields. Keep credentials out of notes. After answering, use `games.completeCall(gameId, token, sequence, { answerBytes, elapsedMs, modelCalls })`. The owner reads [client calls](../../docs/protocols/private-games.md#client-calls) with `games.calls(gameId, ownerToken, { after, limit })`, passing the last sequence as the next `after`.
+
 ## Conformance suite
 
 Run [`clockgrove-conformance` from npm](release/README.md#test-a-client-in-any-language) or [from source](conformance/README.md) with `node packages/client/conformance/cli.mjs -- <adapter command>`. PRs test this SDK.
