@@ -40,6 +40,13 @@ npx clockgrove world dev --pack pack --port 0
 
 The `clockgrove.world.ready` JSON line contains the origin, scope and player credential
 for your client. Keep it private. Press Ctrl-C to stop the world.
+
+To test object settlement, start the world as its owner with
+`npx clockgrove world dev --pack pack --port 0 --grant-player-move-object`.
+This grants `runtime:world-move-object` only to `player` for this run. Use
+`player.credential` to send the settled pose against the observed scene revision.
+Without the flag, the runtime refuses the settle with `runtime-grant-missing`.
+
 For [owner inspection](https://github.com/clockgrove/clockgrove/blob/main/packages/world-toolchain/docs/distribution.md#owner-inspection),
 connect an MCP client to `ready.mcpUrl` with `ready.owner.credential`. Start with
 `world_journal` and pass an event ID to `event_why` to see what caused it.

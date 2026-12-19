@@ -154,6 +154,13 @@ workspace grants and `runtime:no-op` never grant physical mutation.
 event recording the authenticated persona or, absent one, principal.
 `physics.settlement@1` flags immovable targets at `payload.objectId` and out-of-bounds poses at `payload.pose`.
 
+For local play, the owner can start `clockgrove world dev --pack pack --grant-player-move-object`.
+Only the ready line's `player` gains `runtime:world-move-object`, in every space for this run.
+The grant is off by default. Startup records the owner's decision and prints a
+`clockgrove.local.grant` audit confirmation on stderr. Use `player.credential` to submit
+`object.move_within_space` against the observed scene revision. Other connected clients
+see the committed pose in their scene stream.
+
 Principals outside the named tenant get no world data or readiness. A tenant member gets
 `409 {"error":"world_not_ready"}` before the world is ready.
 
