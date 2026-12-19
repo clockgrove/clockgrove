@@ -21,3 +21,80 @@ no call settled during that step, count the step once at its end time, using
 its cost and available token totals. Add only known microdollar costs. A null cost increments
 `unknownCalls` and makes `lowerBound` true. Reservations, run summaries and
 decision text receipts never contribute. Usage events remain separate.
+
+[Preview calls](#preview-a-recorded-model-call) appear as `rerun` in
+the world's `byFeature` breakdown. They have no game ID and contribute to
+neither game costs nor daily play totals. Their world-level spending limit
+is independent of play. The runtime reserves the batch before dispatch and
+returns unused funds after settlement.
+
+## Preview a recorded model call
+
+Use the [inspector scope](runs.md#inspector-api) for both POST requests. Each body is limited to 64 KiB.
+A world owner sets the world's cumulative preview limit with
+`/v1/runtime/model-calls/rerun-budget` and a nonnegative integer `limitMicrousd`.
+Updating the limit keeps previous spend. Zero disables further calls.
+
+For decisions, operators set the Worker binding `RERUN_DECISION_CEILINGS` to a
+JSON object mapping model IDs to provider-guaranteed maximum microdollars per
+call, including all questions. Omit models without a guaranteed bound. Those
+routes return `unavailable`. Each batch reserves the full bound per sample.
+A provider violating its bound stops the batch and leaves the reservation held.
+
+Send `/v1/runtime/model-calls/rerun` with `feature` (`talk` or `decision`), the
+recorded `callId` and an integer `count` from 1 through 20. Omit overrides to
+reuse the recorded request. Optional `alias` selects another model route.
+Optional `system` replaces Talk's system text or the primary decision question's
+instructions. This operation requires `conversation`, session participation when
+applicable and `private_cognition` for private prompts. The inspector audits access
+before dispatch. Missing rights return HTTP 403.
+
+The result has `status`:
+
+- `ok` returns `original` and ordered `reruns` with answer, model, tokens, cost
+  in microdollars and latency in milliseconds. Decisions include confidence and
+  primary label counts in `frequencies` and counts by question and label in
+  `namedFrequencies`, both across fresh samples.
+- `unavailable` covers requests whose source was retired or cannot be recovered.
+- `budget_refused` means no preview funds were available for the batch. Without
+  a configured limit the runtime calls no provider.
+
+Retained Talk inputs and answers are encrypted and retire with the session.
+Preview responses never execute commands or tools. Only inspection, budget and
+model cost records change.
+
+## Daily reconciliation
+
+Run `node packages/model-gateway/reconcile.mjs YYYY-MM-DD` from the repository
+root after installing dependencies. The scheduled job runs at 06:17 UTC for the
+previous UTC date. Set these repository variables and secrets for that job.
+
+- `CLOCKGROVE_RUNTIME_ORIGIN` is the hosted HTTPS origin. `CLOCKGROVE_SCOPES`
+  is a JSON array of distinct objects with `tenantId`, `worldId`, `timelineId`
+  and `spaceId`. Include every space billed to the reporting accounts once.
+- `CLOCKGROVE_READ_TOKEN` is a bearer secret with `runtime:world-inspect` and
+  `operator_evidence` in each scope. The other secrets are
+  `VERCEL_AI_GATEWAY_API_KEY` with paid [Gateway reporting](https://vercel.com/changelog/custom-reporting-ai-gateway)
+  and `ANTHROPIC_ADMIN_API_KEY` for the [usage and cost reports](https://platform.claude.com/docs/en/manage-claude/usage-cost-api).
+
+The command pages through [recorded calls](runs.md#inspector-api) for that UTC
+day. It excludes routes skipped because credentials were missing or the circuit
+breaker was open. Each remaining attempt, including preview reruns, contributes
+input plus output tokens and known microdollars under its provider and requested model.
+Cache and reasoning counts are already included in engine totals. Use dedicated
+accounts without overlapping BYOK charges, since reports include unrelated
+account traffic too.
+
+Once per timeline, the command checks settled play calls across all configured
+spaces against the daily totals above. Both sides exclude preview reruns.
+A difference in call counts, unknown costs,
+input or output tokens, or known cost adds an `unattributed` row marked `UNKNOWN`.
+It shows daily totals minus settled evidence in tokens and known microdollars.
+This includes completed Talk steps without settled evidence, whose model is unknown.
+
+The table includes models seen on either side. Missing totals count as zero.
+`DRIFT` means tokens or cost differ by more than 10% of the provider total,
+including a positive engine total against zero. `UNKNOWN` marks incomplete
+attempts or unattributed usage and displays known sums only. Both return exit 1.
+A clean comparison returns 0. Invalid configuration, an inspector rate limit or a report failure
+returns 2. No model is called, and the report never updates the ledger.

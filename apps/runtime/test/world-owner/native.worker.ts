@@ -1644,6 +1644,50 @@ export function observedMessageId(body: unknown): unknown {
 }
 
 /** Only the local test bundle exposes inspection and trusted work; public traffic uses production. */
+const previewDispatches: (string | { state: string; model: string })[] = [];
+const rerunDecisionAdapter: DecisionAdapter & { maxCostMicrousd: number } = {
+  maxCostMicrousd: 12,
+  async decide(call) {
+    previewDispatches.push({ state: call.state, model: call.route.model });
+    return {
+      answer: {
+        type: "choice",
+        label: call.questions?.novel ? "contradicts" : "full_turn",
+        confidence: 0.82,
+      },
+      ...(call.questions?.novel
+        ? {
+            answers: {
+              novel: {
+                type: "boolean" as const,
+                label: previewDispatches.length % 2 ? ("true" as const) : ("false" as const),
+                confidence: 0.76,
+              },
+            },
+          }
+        : {}),
+      inputTokens: 11,
+      outputTokens: 2,
+      reportedCostUsd: 0.000012,
+      responseModel: "decision-preview",
+    };
+  },
+};
+const rerunRouteAdapter: RouteAdapter = {
+  async *stream(call) {
+    previewDispatches.push(call.system);
+    yield { kind: "text", text: JSON.stringify({ reply: "Preview only", command: null }) };
+    yield {
+      kind: "finish",
+      finishReason: "stop",
+      inputTokens: 12,
+      outputTokens: 3,
+      reportedCostUsd: 0.000015,
+      responseModel: "talk-preview",
+    };
+  },
+};
+
 export default {
   async scheduled(controller: { readonly cron: string }, env: NativeEnvironment) {
     bootClock(env);
@@ -1834,6 +1878,11 @@ export default {
   async fetch(request: Request, env: NativeEnvironment): Promise<Response> {
     bootClock(env);
     const pathname = new URL(request.url).pathname;
+    if (pathname === "/test/preview-dispatches") return Response.json(previewDispatches);
+    if (pathname === "/v1/runtime/model-calls/rerun") {
+      const scripted = { ...env, rerunDecisionAdapter, rerunRouteAdapter };
+      return worker.fetch(request, scripted);
+    }
     if (pathname === "/test/ingestion-retry") {
       const body = (await request.json()) as { scope: unknown; op: "arm" | "inspect" | "clear" };
       const scope = decodeBrowserScope(body.scope);

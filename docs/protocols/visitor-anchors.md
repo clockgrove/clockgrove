@@ -107,6 +107,31 @@ The anchor is read through the sequence covered by the loaded partition state.
 A missing or inaccessible location (409) returns `ok: false`, `code` and `reason`.
 An authorization refusal (403) returns `error` and `reason`.
 
+Before submitting a visitor command, send `POST /v1/runtime/visitors/context` with
+the same credential, grants and observation request as look. A successful JSON
+response echoes `version: 1` and the four scope IDs and returns the caller's
+`worldMembershipId` and `personaId`, plus `routingEpoch`, `authorityEpoch` and
+`partitionRevision` as decimal strings. Both epochs follow the partition's
+routing epoch. Use the revision for `expected.partitionRevision` when moving.
+The read reserves nothing. The owner checks the command against current authority
+and partition state when it arrives.
+
+In `@clockgrove/client`, call `WorldClient.joinVisitor(access)` and keep the same
+scope for `moveVisitor(access, exit)`, `sayVisitor(access, text)`,
+`emoteVisitor(access, text)` and `whisperVisitor(access, personaId, text)`.
+Each call reads the context before submitting a fresh command. The SDK sets
+`requireVisitorIdentity: true` on the outer command request. The worker compares
+the command attribution's membership and persona with the submitting caller's
+authorized IDs. A mismatch returns 403 `authorization_refused` before execution.
+Requests without this flag retain server-supplied attribution.
+
+Check `VisitorCommandResult.status`. A `"committed"` result is a `VisitorReceipt`
+with `visitorSpaceId`. A `"refused"` result carries `refusal.code` and
+`refusal.reason`. A `world_mode_refused` reason can be `null`. For `"failed"`, inspect `refused` because the client could
+not decode a decision. `decodeVisitorCommandResult` and `decodeVisitorReceipt`
+accept canonical response bodies. `decodeVisitorRefusal` accepts a
+`{ code, reason }` object.
+
 ## Visitor map
 
 Send `POST /v1/runtime/visitors/map` with the same credential, grants and observation
@@ -226,4 +251,58 @@ Keep the action, canonical pair and gateway receipt private, including unknown
 costs as null. The player-facing outcome carries the interpreted AI disclosure,
 a plain explanation and, for a change, the mark grade. Replay takes the recorded
 effect alone, including its revision and simulation time. It never asks a model
-or recalculates force. This application API does not expose a visitor command.
+or recalculates force.
+
+For a free-text action that the client cannot map to a declared use, send
+`visitor.referee` over the authenticated world command route. Include
+`expected.partitionRevision` and a payload with `schemaVersion: 1`, `action`,
+`toolId` and `targetId`. The owner resolves both public names or handles under
+lock and commits the prepared command before reserving spend and calling the model.
+Settlement takes the locks again and writes the decision with private evidence
+in the authority decision's inputs. A disabled, unavailable or exhausted route
+refuses the action without a model decision. An exact retry resumes a saved answer
+or reads the terminal receipt. A dispatch without a saved answer stays pending
+and cannot spend again.
+
+## Referee budget
+
+An authenticated person who owns the live world can send `POST /v1/runtime/usage/referee`
+with a Bearer issuer token and JSON fields `version: 1`, `tenantId`, `worldId`, `timelineId`,
+`spaceId`, `enabled` (boolean) and `limitMicrousd` (nonnegative safe integer).
+The scoped membership needs `runtime:world-inspect`, `runtime:world-operate` and
+the `operator_evidence` ceiling. Success returns `enabled` and `limitMicrousd`.
+The visitor referee defaults to off. Its allowance applies across
+the world. Each call reserves its maximum cost in micro-USD before dispatch, counting
+at least one unit even for free routes. Changing settings preserves accumulated spend.
+
+## Private visitor senses and hearing
+
+The application contract in `settleVisitorSenses` takes the authenticated principal,
+membership and persona, installed map, locked world, possessions, that visitor’s
+senses and one authorized post-act anchor per distinct visitor identity. For a physical act the owner supplies the accepted final world and, on
+movement, the named crossing. A refusal produces no drafts. A successful listen
+or touch returns the visitor's new names and public handles. The command answer
+includes only the acting visitor's sound changes.
+
+The owner appends the returned version 2 drafts after the other events of the same
+command in the same transaction. Each uses the next command event index, the
+command's attribution, causal root action and authority decision. A retry reads
+the existing receipt. Each discovery or flame change produces one `visitor.sense`.
+The existing `VisitorTransition` records passage memory. Comparing exposed flames
+across the complete act produces one `visitor.hearing` per changed sound and
+in-range listener, in policy order and then by the serialized tuple of persona,
+principal and membership. Its payload identifies the hearing principal, membership,
+persona and room, while envelope attribution stays with the actor. The hearing's
+event ID can be cited by later rules.
+
+Both private types are `operator_evidence` and unavailable to actor subscriptions.
+The trusted reader supplies the three event types in partition order through the
+authorized timeline cut to `replayVisitorSenses` with the authenticated identity.
+Replay checks private payload hashes and folds crossings and discoveries only for
+that principal, membership and persona. Burning lights are shared. The trusted
+reader retains all hearings for citation without rerunning decisions or delivery.
+Use `visitorSoundChanges` for the authorized visitor’s feed and Why. It returns
+the recorded text, kind, event ID, causing command ID and act, omitting the
+sound's internal ID, room and identities. The application journey in
+`packages/application/test/visitor-senses.journey.test.ts` proves reconstruction.
+Hosted command dispatch and storage integration are separate from this contract.

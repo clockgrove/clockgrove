@@ -292,7 +292,7 @@ if (process.argv[1] === ${JSON.stringify(path.join(world, ".clockgrove/check.mjs
       const manifest = JSON.parse(run("git", ["show", "HEAD:package.json"], world));
       expect(manifest.dependencies.clockgrove).toBe("0.6.0");
       expect(manifest.clockgrove).toMatchObject({
-        creatorVersion: "0.5.1",
+        creatorVersion: "0.6.0",
         protocolVersion: 1,
         version: "0.6.0",
       });

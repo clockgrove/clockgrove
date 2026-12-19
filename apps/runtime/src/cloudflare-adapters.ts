@@ -1,4 +1,5 @@
 /// <reference path="./cloudflare-adapter-types.d.ts" />
+
 import { DurableObject, WorkflowEntrypoint } from "cloudflare:workers";
 import { NonRetryableError } from "cloudflare:workflows";
 import {
@@ -269,6 +270,7 @@ import {
   SERVICE_PROBE,
   serviceVersion,
 } from "./qualification-services.js";
+import { runningTalkStep, storeTalkSource } from "./rerun-source.js";
 import { runtimeRouteName } from "./routing.js";
 import type { RulePassState, RulePassTarget } from "./rule-firings.js";
 import { type SceneAuthorityFacts, sceneAuthorityFacts } from "./scene-audience.js";
@@ -286,6 +288,7 @@ import type {
 } from "./types.js";
 import { RuntimeRouteKeyMismatchError } from "./types.js";
 import { type AdmissionAnswer, admitSpend, admittedShadowDecider } from "./usage-admission.js";
+import { refereeModel } from "./visitor-referee.js";
 import { shadowActorWake, wakeTriageDecider, wakeTriagePolicy } from "./wake-triage.js";
 import { qualifyAttachment } from "./wave5-attachment.js";
 import * as workflows from "./workflows.js";
@@ -1557,6 +1560,9 @@ export class SpaceDO extends OwnerAdapter {
       journal ? (this.activation ?? this.metrics) : undefined,
       journal ? this.committed(typeof journal === "boolean" ? undefined : journal) : undefined,
       this.activation,
+      typeof journal === "object" && journal.command.type === "visitor.referee"
+        ? refereeModel(this.environment)
+        : undefined,
     );
   }
   /** Each hint only schedules its work; one failing never skips the other. */
@@ -3850,7 +3856,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
         const context = this.#talkContexts.get(participant);
         if (context === undefined) return;
         const authorization = { ...worldAuthorization(context), personaId: participant.personaId };
-        await withActorCapabilityClient(this.environment, (client) =>
+        return withActorCapabilityClient(this.environment, (client) =>
           withClientTransaction(client, { authorization }, async () => {
             const recorder = new PostgreSqlRunRecorder(client);
             await recorder.bindModelCall(
@@ -3862,10 +3868,11 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
               callId,
               trace,
             );
+            return runningTalkStep(client, session.scope, runId);
           }),
         );
       },
-      recordCall: async (participant, session, runId, record) => {
+      recordCall: async (participant, session, runId, record, _trace, request, answer, step) => {
         const context = this.#talkContexts.get(participant);
         if (context === undefined) return;
         const authorization = { ...worldAuthorization(context), personaId: participant.personaId };
@@ -3879,6 +3886,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
               record.callId,
               {
                 feature: "talk",
+                modelStep: step?.step,
                 alias: record.alias,
                 decision: record.decision,
                 attempts: record.attempts.map((a) => ({
@@ -3904,6 +3912,18 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
               },
             );
           }),
+        );
+        if (!step) return;
+        await withActorCapabilityClient(this.environment, async (client) =>
+          storeTalkSource(
+            await composePrivateArtifactStore(this.environment, client),
+            authorization,
+            session.scope,
+            step,
+            record,
+            request,
+            answer,
+          ),
         );
       },
       breakerTransitions: async (participant, session, runId, record) => {

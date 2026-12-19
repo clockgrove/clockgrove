@@ -1,7 +1,9 @@
 import {
   AuthorizationRefusedError,
+  InspectorRateLimitedError,
   type RuntimeAuthorizationContext,
 } from "@clockgrove/application";
+import type { BrowserScope } from "@clockgrove/contracts";
 import {
   joinsWorldCommandGroup,
   type PostgreSqlClient,
@@ -11,7 +13,7 @@ import {
 export async function configureReferee(
   client: PostgreSqlClient,
   authorization: RuntimeAuthorizationContext,
-  worldId: string,
+  scope: string | BrowserScope,
   settings: { readonly enabled: boolean; readonly limitMicrousd: number },
 ): Promise<void> {
   if (
@@ -28,10 +30,18 @@ export async function configureReferee(
   await withClientTransaction(client, { authorization }, async () => {
     await client.query("SELECT clockgrove.configure_referee($1,$2,$3,$4)", [
       authorization.tenantId,
-      worldId,
+      typeof scope === "string" ? scope : scope.worldId,
       settings.enabled,
       settings.limitMicrousd,
     ]);
+    if (typeof scope !== "string")
+      await client.query(
+        "SELECT clockgrove.record_inspector_access($1,$2,$3,NULL,'allow','served','usage-budget','referee')",
+        [scope.worldId, scope.timelineId, scope.spaceId],
+      );
+  }).catch((error: unknown) => {
+    if ((error as { code?: unknown }).code === "CG013") throw new InspectorRateLimitedError();
+    throw error;
   });
 }
 

@@ -50,6 +50,20 @@ input.once("line", async line => {
 Look for `ready`, a revision and an entity count. Press Ctrl-C to stop.
 Keep the ready line private. In a deployed app, supply a fresh player token on each connection.
 
+## Test a client in any language
+
+Run all scenarios or select by name with `--only`:
+
+```sh
+npm exec -- clockgrove-conformance -- python3 adapter.py
+npm exec -- clockgrove-conformance --only connect-resumes-and-snapshot-makes-ready,in-order-patch-commits -- python3 adapter.py
+```
+
+Each scenario starts a fresh [adapter process](https://github.com/clockgrove/clockgrove/blob/main/packages/client/conformance/README.md#adapter-protocol).
+Use NDJSON (one JSON object per line) for stdin actions and stdout events.
+End each action with `{"type":"done"}` after settling or `{"type":"error","message":"…"}` on failure.
+Log to stderr. Exit when stdin closes.
+
 ## What's in the box
 
 - Scene snapshots, patches and automatic reconnection.
@@ -58,7 +72,7 @@ Keep the ready line private. In a deployed app, supply a fresh player token on e
 
 ## Requirements
 
-Node.js 24.21.0 or newer for this example. Browser apps need WebSocket and fetch.
+The SDK requires Node.js 24 or newer when running on Node. Browser apps need WebSocket and fetch.
 No Git, Git LFS or Chromium installation is required for the SDK.
 
 ## Stability

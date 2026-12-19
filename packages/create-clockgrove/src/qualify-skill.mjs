@@ -361,7 +361,7 @@ async function run(command, cwd, environment, evidence, name, deadline) {
     });
     const timer = setTimeout(() => {
       if (process.platform === "win32") child.kill("SIGKILL");
-      else process.kill(-child.pid, "SIGKILL");
+      else if (child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
     }, remaining);
     child.stdout.on("data", (chunk) => {
       stdout += chunk;

@@ -5,6 +5,7 @@ import {
   type UsagePage,
 } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
+import { decodeBrowserScope, WorldClient } from "../../../packages/client/src/index.js";
 import { advanceCommand } from "./world-fixture.js";
 import {
   isNativeWorldOwnerChild,
@@ -160,6 +161,18 @@ it.skipIf(!isNativeWorldOwnerChild())(
       // Paused: shown, and refused the same way; the owner's clock controls are still admitted.
       expect((await setMode("paused", null)).status).toBe(200);
       expect((await status()).mode).toEqual({ mode: "paused", reason: null });
+      const client = new WorldClient("http://local.test", {
+        fetch: (input, init) => owner.fetch(new Request(input, init)),
+      });
+      expect(
+        await client.joinVisitor({
+          scope: decodeBrowserScope(owner.scope),
+          credential: owner.token,
+        }),
+      ).toMatchObject({
+        status: "refused",
+        refusal: { code: "world_mode_refused", reason: null },
+      });
       expect((await talk("m3")).status).toBe(409);
       expect((await command()).status).toBe(409);
       expect([await clock("mode-pause", "PauseWorld"), (await status()).clock.runState]).toEqual([

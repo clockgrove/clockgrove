@@ -8,7 +8,7 @@ const screenshots = path.join(process.cwd(), "replay-screenshots");
 await mkdir(screenshots, { recursive: true });
 const server = createServer(async (request, response) => {
   try {
-    const name = new URL(request.url, "http://localhost").pathname;
+    const name = new URL(/** @type {string} */ (request.url), "http://localhost").pathname;
     const file = path.resolve(dist, `.${name === "/" ? "/index.html" : name}`);
     if (!file.startsWith(`${dist}${path.sep}`)) return void response.writeHead(403).end();
     response.setHeader(
@@ -24,10 +24,12 @@ const server = createServer(async (request, response) => {
     response.writeHead(404).end();
   }
 });
-await new Promise((resolve, reject) => {
-  server.once("error", reject);
-  server.listen(0, "127.0.0.1", resolve);
-});
+await /** @type {Promise<void>} */ (
+  new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  })
+);
 let browser;
 let page;
 // Names where a failure happened: a real 1-based scenario step, or the stage around the steps.
@@ -41,7 +43,8 @@ try {
   const reportPageErrors = () => {
     if (errors.length) throw new Error(errors.join("\n"));
   };
-  await page.goto(`http://127.0.0.1:${server.address().port}/`);
+  const address = /** @type {import("node:net").AddressInfo} */ (server.address());
+  await page.goto(`http://127.0.0.1:${address.port}/`);
   await page.waitForFunction(() => Boolean(window.gameTarget));
   reportPageErrors();
   const steps = await page.evaluate(() => window.gameTarget.pack.scenario.steps.length);

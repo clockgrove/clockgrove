@@ -975,6 +975,11 @@
     "seconds": 7.8,
     "claim": "A scripted Talk fallback retains both routes and unknown costs through audited, paged operator reads by trace, run, command and time window."
   },
+  "test/model-rerun.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 3.1,
+    "claim": "Owners compare private decisions and Talk previews with audited access and separate costs while preserving world history."
+  },
   "test/runs.journey.postgres.test.ts": {
     "tier": 1,
     "seconds": 5.7,
@@ -1092,6 +1097,11 @@
     "seconds": 2.2,
     "claim": "Every ended model step becomes one usage event a developer can query by player and window",
     "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
+  },
+  "test/visitor-client.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 10,
+    "claim": "A packed client joins, speaks, walks three places and reads its own map and refusals in a local world."
   },
   "test/visitor-journal.journey.postgres.test.ts": {
     "tier": 0,
