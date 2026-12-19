@@ -35,6 +35,11 @@ same Wrangler peer as conformance and PostgreSQL 18 with pgvector 0.8.6 or later
 for a named starting state and `--hours` for the lifetime (default four hours).
 Repeat `--client-origin` for browser origins or `--safety-rule` for additional safety rules.
 
+Local Talk turns, including scenario turns, record a scripted `wake.triage` shadow decision.
+Owners can [preview the recorded decision](../../../docs/protocols/model-costs.md#preview-a-recorded-model-call)
+using its call ID. Each sample costs 12 synthetic microdollars against the separate preview
+budget. The decision stays scripted even when Talk uses a gateway key.
+
 To use your own Vercel AI Gateway account, set `VERCEL_AI_GATEWAY_API_KEY` in the environment
 and run `clockgrove world dev --pack <directory> --spend-cap 1.50` for a $1.50 session limit.
 A key requires a positive dollar cap with up to six decimal places.

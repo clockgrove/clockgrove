@@ -2586,6 +2586,9 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
       new PostgreSqlWakeTriage(client).report(participant, scope as BrowserScope),
     );
   }
+  protected triageAdapter(): DecisionAdapter | undefined {
+    return undefined;
+  }
   protected triageDecider(
     policy: WakeTriagePolicy,
     fiber: TurnFiber,
@@ -2596,7 +2599,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
       policy,
       fiber,
       this.shadowAccounting(),
-      undefined,
+      this.triageAdapter(),
       recordDecision,
     );
   }
