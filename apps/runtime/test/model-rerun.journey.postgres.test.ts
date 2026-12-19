@@ -60,7 +60,7 @@ it("previews five private decisions and an alternate Talk alias without changing
       feature: "talk",
       count: 1,
       callId: await owner.sql("SELECT call_id FROM clockgrove.model_calls"),
-      alias: "actor.conversation",
+      alias: "keeper.conversation",
       system: "Edited preview instructions",
     };
     const [{ state }] = (
@@ -127,7 +127,7 @@ it("previews five private decisions and an alternate Talk alias without changing
       },
       reruns: [
         {
-          alias: "actor.conversation",
+          alias: "keeper.conversation",
           answer: { reply: "Preview only" },
           model: "talk-preview",
           tokens: { inputTokens: 12, outputTokens: 3 },
