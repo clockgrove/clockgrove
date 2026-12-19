@@ -14,7 +14,7 @@ import {
 const file = "apps/runtime/test/pack-rerun.journey.postgres.test.ts";
 const fixture = "fixture/reference+personality";
 
-async function changedPack(world: TestWorld) {
+async function changedPack(world: TestWorld, change: "style" | "no-spaces") {
   const source = rewriteFixture(
     { ...world.source, dependencyArtifacts: [] },
     {
@@ -28,6 +28,18 @@ async function changedPack(world: TestWorld) {
       },
     },
   );
+  if (change === "no-spaces") {
+    const clock = "policies/clock.json";
+    for (const key of ["spaces", "actors", "archetypes", "traits", "rules", "cognitiveSeeds"]) {
+      source.manifest[key] = [];
+    }
+    source.manifest.policies = (source.manifest.policies as { path: string }[]).filter(
+      ({ path }) => path === clock,
+    );
+    for (const path of Object.keys(source.resources)) {
+      if (path !== clock) delete source.resources[path];
+    }
+  }
   const projection = await previewSeedProjection(source, {
     sha256: async (bytes) => sha256Hex(bytes),
   });
@@ -64,7 +76,7 @@ it("rebuilds a past Talk with the candidate keeper style without installing or s
       (SELECT jsonb_agg(a ORDER BY a.pack_id) FROM clockgrove_birth.pack_artifacts a),
       (SELECT jsonb_agg(p ORDER BY p.path) FROM clockgrove_birth.pack_artifact_resources p))::text`);
     const before = await bytes();
-    const pack = await changedPack(owner.world);
+    const pack = await changedPack(owner.world, "style");
     const rerun = (candidate: object) =>
       post("model-calls/rerun", {
         feature: "talk",
@@ -91,6 +103,10 @@ it("rebuilds a past Talk with the candidate keeper style without installing or s
     expect((await rerun({ ...pack, artifact: owner.world.artifact })).body).toMatchObject({
       status: "invalid_pack",
       refusal: { code: "ARTIFACT_MISMATCH" },
+    });
+    expect((await rerun(await changedPack(owner.world, "no-spaces"))).body).toMatchObject({
+      status: "invalid_pack",
+      refusal: { code: "NO_SPACES" },
     });
     expect((await owner.request("/test/preview-dispatches", {})).body).toEqual([]);
     const charged = () => owner.sql("SELECT charged_microusd FROM clockgrove.rerun_budgets");

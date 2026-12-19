@@ -27,5 +27,7 @@ export async function validateRerunPack(
   if (!seeded.ok) return seeded;
   if (seeded.birth.world.worldId !== worldId)
     return { ok: false, refusal: { code: "PACK_ID_MISMATCH" } } as const;
+  if (seeded.birth.spaces.length === 0)
+    return { ok: false, refusal: { code: "NO_SPACES" } } as const;
   return seeded;
 }
