@@ -142,9 +142,8 @@ export class PostgreSqlUsageInspector {
     const target: AuditTarget = { subject: "usage-budget", entryId: "referee" };
     const authorization = await this.admitted(input, context, [INSPECT_GRANT, OPERATE_GRANT]);
     await this.refusedAsDenied(input, authorization, target, () =>
-      configureReferee(this.client, authorization, input.scope.worldId, input),
+      configureReferee(this.client, authorization, input.scope, input),
     );
-    await this.audit.record(authorization, access(input, "allow", "served", target));
     return { enabled: input.enabled, limitMicrousd: input.limitMicrousd };
   }
 

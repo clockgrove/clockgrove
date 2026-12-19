@@ -216,5 +216,27 @@ it("lets only a live world owner configure the referee through the Worker", asyn
     expect(
       await owner.sql("SELECT limit_microusd FROM clockgrove.referee_budgets WHERE NOT enabled"),
     ).toBe("10");
+    expect(
+      await owner.sql(`SELECT count(*) FROM clockgrove.inspector_accesses
+      WHERE subject='usage-budget' AND entry_id='referee' AND reason_code='served'`),
+    ).toBe("2");
+
+    // Exhaust the access window between admission and the served audit, as a competing request can.
+    await owner.sql(`CREATE FUNCTION public.exhaust_access_window() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        INSERT INTO clockgrove.inspector_accesses
+          (tenant_id,principal_id,world_id,timeline_id,space_id,decision,reason_code,subject,entry_id)
+        SELECT tenant_id,principal_id,world_id,timeline_id,space_id,'allow','served','usage-budget','other'
+        FROM (SELECT * FROM clockgrove.inspector_accesses WHERE entry_id='referee' LIMIT 1) a,
+          generate_series(1,300 - (SELECT count(*) FROM clockgrove.inspector_accesses
+            WHERE principal_id='principal-runtime'));
+        RETURN NEW;
+      END $$;
+      CREATE TRIGGER exhaust_window AFTER UPDATE ON clockgrove.referee_budgets
+      FOR EACH ROW EXECUTE FUNCTION public.exhaust_access_window()`);
+    expect((await set(true, 80)).status).toBe(429);
+    expect(
+      await owner.sql("SELECT limit_microusd FROM clockgrove.referee_budgets WHERE NOT enabled"),
+    ).toBe("10");
   });
 });
