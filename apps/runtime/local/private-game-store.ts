@@ -55,7 +55,7 @@ export function openGameStore(directory: string, now: () => number) {
     CREATE TABLE IF NOT EXISTS game_calls (
       game_id TEXT NOT NULL REFERENCES games(id) ON DELETE CASCADE,
       sequence INTEGER NOT NULL, record TEXT NOT NULL, completion TEXT, completed_at INTEGER,
-      PRIMARY KEY (game_id, sequence)
+      action_id TEXT, UNIQUE (game_id, action_id), PRIMARY KEY (game_id, sequence)
     ) STRICT;
     CREATE TABLE IF NOT EXISTS game_call_audit (
       game_id TEXT NOT NULL REFERENCES games(id) ON DELETE CASCADE,
@@ -104,12 +104,15 @@ export function openGameStore(directory: string, now: () => number) {
     ORDER BY active_at DESC, id DESC LIMIT ?
   `);
   const append = db.prepare(`
-    INSERT INTO game_calls (game_id, sequence, record)
-    SELECT ?, coalesce(max(sequence), 0) + 1, ? FROM game_calls WHERE game_id = ?
+    INSERT INTO game_calls (game_id, sequence, record, action_id)
+    SELECT ?, coalesce(max(sequence), 0) + 1, ?, ? FROM game_calls WHERE game_id = ?
     RETURNING sequence
   `);
-  function log(id: string, call: Call, response?: Response) {
-    const sequence = append.get(id, JSON.stringify(call), id)?.sequence;
+  const actionSequence = db.prepare(
+    "SELECT sequence FROM game_calls WHERE game_id = ? AND action_id = ?",
+  );
+  function log(id: string, call: Call, response?: Response, actionId: string | null = null) {
+    const sequence = append.get(id, JSON.stringify(call), actionId, id)?.sequence;
     if (typeof sequence !== "number") throw new Error("Missing call sequence");
     response ??= Response.json({ sequence }, { headers: { "cache-control": "no-store" } });
     response.headers.set("Clockgrove-Call-Sequence", String(sequence));
@@ -210,6 +213,7 @@ export function openGameStore(directory: string, now: () => number) {
       id: string,
       owner: string,
       inspector: boolean,
+      actionId: string | null,
       run: (saved: RecordState) => {
         response?: Response;
         call: Call;
@@ -220,6 +224,11 @@ export function openGameStore(directory: string, now: () => number) {
         const player = load.get(time, id, owner);
         const prior = (player ?? (inspector ? inspectGame.get(id) : undefined))?.state;
         if (typeof prior !== "string") return;
+        if (actionId && actionSequence.get(id, actionId))
+          return Response.json(
+            { error: "duplicate-action" },
+            { status: 409, headers: { "cache-control": "no-store" } },
+          );
         const state: RecordState = JSON.parse(prior);
         // Games saved before refusal history tracked only the latest refusal.
         state.refusals ??= state.refusal ? [state.refusal] : [];
@@ -236,14 +245,22 @@ export function openGameStore(directory: string, now: () => number) {
               { status: 409, headers: { "cache-control": "no-store" } },
             );
         }
-        return log(id, call, response);
+        return log(id, call, response, actionId);
       });
     },
-    complete(id: string, owner: string, sequence: number, value: ReturnType<typeof completion>) {
+    complete(
+      id: string,
+      owner: string,
+      target: string | number,
+      value: ReturnType<typeof completion>,
+    ) {
       return access((time) => {
         if (!owns.get(id, owner)) return "unknown-game";
         if (!value) return "invalid-completion";
-        if (finish.run(JSON.stringify(value), time, id, sequence).changes) return "ok";
+        const sequence =
+          typeof target === "number" ? target : actionSequence.get(id, target)?.sequence;
+        if (typeof sequence !== "number") return "unknown-call";
+        if (finish.run(JSON.stringify(value), time, id, sequence).changes) return sequence;
         return exists.get(id, sequence) ? "call-completed" : "unknown-call";
       });
     },

@@ -133,20 +133,26 @@ export async function playPrivateGameTurn(
       finished.resolve();
     }
   };
-  let sequence: string | null = null;
+  let decisionFailed = true;
+  let target: string | null = null;
   const client = new PrivateGameClient(origin, async (url, init) => {
-    const response = await fetch(url, {
+    const action = new URL(url instanceof Request ? url.url : url);
+    const actionId = crypto.randomUUID();
+    action.searchParams.set("actionId", actionId);
+    // A transport failure may hide a committed action. Complete by its unique ID in that case.
+    target = actionId;
+    const response = await fetch(action, {
       ...init,
       headers: { ...init?.headers, "Clockgrove-Call": header },
     });
-    sequence = response.headers.get("Clockgrove-Call-Sequence");
+    target = response.headers.get("Clockgrove-Call-Sequence") ?? (response.ok ? actionId : null);
     return response;
   });
   let text = "";
   try {
     const action = await turn.decide(call);
+    decisionFailed = false;
     const answer = await client.act(gameId, token, action);
-    if (!sequence) throw new Error("Missing private game sequence");
     text = await turn.answer(answer, call);
     return { answer, text };
   } finally {
@@ -156,7 +162,7 @@ export async function playPrivateGameTurn(
   }
 
   async function complete() {
-    if (!sequence && modelCalls.length) {
+    if (decisionFailed && modelCalls.length) {
       // An unsuccessful decision still incurred a call, recorded as not understood.
       const response = await fetch(calls, {
         method: "POST",
@@ -164,11 +170,11 @@ export async function playPrivateGameTurn(
         body: "{}",
       });
       if (!response.ok) throw await refusalFrom(response);
-      sequence = response.headers.get("Clockgrove-Call-Sequence");
-      if (!sequence) throw new Error("Missing private game sequence");
+      target = response.headers.get("Clockgrove-Call-Sequence");
+      if (!target) throw new Error("Missing private game sequence");
     }
-    if (sequence) {
-      const response = await fetch(`${calls}/${sequence}/complete`, {
+    if (target) {
+      const response = await fetch(`${calls}/${target}/complete`, {
         method: "POST",
         headers,
         body: JSON.stringify({

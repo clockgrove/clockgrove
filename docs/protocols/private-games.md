@@ -160,6 +160,14 @@ player's spelling and whitespace. Never send credentials in a note. Even without
 the server records the operation and returns its per-game `Clockgrove-Call-Sequence`.
 Sequences start at one and include reads and refusals. The trace id matches `traceresponse`.
 
+The helper sends a fresh lowercase UUID v4 as `?actionId=` on each `POST /act`.
+The game stores it with the action in the same transaction. Reuse in the same game
+returns 409 `duplicate-action`. If the response is lost, the player can submit
+`POST /calls/{actionId}/complete` once in place of the sequence form. The server
+resolves the original sequence within that game before writing the receipt, returning
+404 if no action committed. The helper propagates the transport failure after
+completion. It never replays the action or interprets a lost response as a failed decision.
+
 For words the client could not interpret, send the note with `POST /calls` and `{}`.
 This returns `{sequence}` and records `not-understood` without changing the turn or journal.
 After answering, send `POST /calls/{sequence}/complete` with a body like this one.

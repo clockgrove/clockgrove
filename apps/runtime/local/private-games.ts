@@ -82,6 +82,7 @@ const rules = new Map(
 
 // The longest request names only two objects. Leave room for long public handles.
 const MAX_BODY = 8 * 1024;
+const ACTION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 // Reserve room for multiple 8 KiB gateway decisions, JSON escaping and receipt metadata.
 const MAX_COMPLETION = 1024 * 1024;
 async function body(request: Request, limit = MAX_BODY) {
@@ -331,7 +332,7 @@ export function openPrivateGames(options: {
     const route = /^\/v1\/private-games\/([^/]+)(?:\/([^/]+))?$/u.exec(path);
     const complete =
       request.method === "POST" &&
-      /^\/v1\/private-games\/([^/]+)\/calls\/([1-9]\d*)\/complete$/u.exec(path);
+      /^\/v1\/private-games\/([^/]+)\/calls\/([1-9]\d*|[0-9a-f-]{36})\/complete$/u.exec(path);
     const id = complete ? complete[1] : route?.[1];
     const operation = start ? "start" : (route?.[2] ?? "answer");
     const read =
@@ -460,20 +461,22 @@ export function openPrivateGames(options: {
       text = null;
     }
     if (complete && id) {
-      const sequence = Number(complete[2]);
+      const target = ACTION_ID.test(complete[2]!) ? complete[2]! : Number(complete[2]);
       let value: ReturnType<typeof completion>;
       try {
-        if (text && Number.isSafeInteger(sequence)) value = completion(JSON.parse(text));
+        if (text && (typeof target === "string" || Number.isSafeInteger(target)))
+          value = completion(JSON.parse(text));
       } catch {
         value = undefined;
       }
-      const error = store.complete(id, owner, sequence, value);
-      if (error === "ok") {
+      const result = store.complete(id, owner, target, value);
+      if (typeof result === "number") {
         if (value?.modelCalls.length) {
           observePrivateCalls(options.worldId, value.modelCalls, microdollars, host);
         }
-        return json({ sequence });
+        return json({ sequence: result });
       }
+      const error = result;
       if (error === "invalid-completion")
         return text === undefined
           ? json({ error: "request-too-large" }, 413)
@@ -554,7 +557,10 @@ export function openPrivateGames(options: {
           ) ?? json({ error: "world-full" }, 409)
         );
       }
-      const result = store.play(id, owner, inspect, (saved) => {
+      const actionId = operation === "act" ? searchParams.get("actionId") : null;
+      if (actionId !== null && !ACTION_ID.test(actionId))
+        return json({ error: "invalid-action-id" }, 400);
+      const result = store.play(id, owner, inspect, actionId, (saved) => {
         if (error || !note)
           return {
             response: invalid(),

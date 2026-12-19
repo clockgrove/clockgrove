@@ -11,7 +11,7 @@ import { type LocalWorldReady, runLocalWorld } from "../local/world.js";
 const run = promisify(execFile);
 const parent = "00-11223344556677889900aabbccddeeff-0123456789abcdef-01";
 const player = `
-import { PrivateGameClient, WorldClient } from "@clockgrove/client";
+import { PrivateGameClient, WorldClient, playPrivateGameTurn } from "@clockgrove/client";
 const parents = [];
 const world = new WorldClient(process.argv[2], {
   fetch(input, init) {
@@ -46,7 +46,33 @@ const current = await client.current(...game);
 const undo = await client.undo(...game);
 const over = await client.startOver(...game);
 const restart = await client.restart(...game);
+const gameId = other.answer.gameId;
+const lost = await playPrivateGameTurn({
+  origin: process.argv[2], gameId, token: other.token,
+  note: {tool: "move", app: "text", version: "1", words: "north"},
+  async decide(call) {
+    return call({feature: "decision", requestedModel: "fixture", privacyClass: "conversation",
+      request: {exit: "north"}, execute: async () => ({
+        servedModel: "fixture", inputTokens: 2, outputTokens: 1,
+        costUsd: null, latencyMs: 1, firstTextMs: null, value: {kind: "move", exit: "north"}
+      })});
+  },
+  async answer() { throw new Error("unexpected answer"); },
+  async fetch(url, init) {
+    const response = await fetch(url, init);
+    if (new URL(url).pathname.endsWith("/act") && response.ok) {
+      await response.text();
+      await client.current(gameId, other.token);
+      throw new Error("lost action response");
+    }
+    return response;
+  }
+}).catch(error => error.message);
+const page = await fetch(process.argv[2] + "/v1/private-games/" + gameId + "/calls?after=1",
+  {headers: {authorization: "Bearer " + owner}});
+const {calls} = await page.json();
 console.log(JSON.stringify({
+  lost, receipts: calls.map(c => [c.sequence, c.outcome, c.modelCalls.map(m => m.callId)]),
   ids: [answer.gameId, other.answer.gameId],
   before: before.games.map(game => game.gameId),
   all, first, last, denied,
@@ -134,6 +160,11 @@ it("wins the local lighthouse game using only the packed client", async ({ onTes
       observations.map((line) => /traceId["']?:\s*["']([0-9a-f]{32})["']/u.exec(line)?.[1]),
     ).toEqual(traces);
     expect(output).toEqual({
+      lost: "lost action response",
+      receipts: [
+        [2, "won", ["2.1"]],
+        [3, "ok", []],
+      ],
       parents: [parent, generated],
       traces,
       start: [0, "playing"],
