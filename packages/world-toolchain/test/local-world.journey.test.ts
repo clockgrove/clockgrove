@@ -36,8 +36,8 @@ const play = `
 
 const playGame = `
   import { readFileSync } from "node:fs";
-  import { PrivateGameClient } from "@clockgrove/client";
-  const { origin } = JSON.parse(readFileSync(0, "utf8"));
+  import { PrivateGameClient, WorldClient } from "@clockgrove/client";
+  const { origin, scope, player } = JSON.parse(readFileSync(0, "utf8"));
   const game = (tool, words, traceId) => new PrivateGameClient(origin, (url, init) => {
     const headers = new Headers(init.headers);
     const note = { app: "journey", version: "1", tool, words };
@@ -49,7 +49,21 @@ const playGame = `
   const move = (exit, trace) => game("walk", "Go " + exit, trace).act(answer.gameId, token, { kind: "move", exit });
   const north = await move("north", "2".repeat(32));
   const up = await move("up", "3".repeat(32));
-  console.log(JSON.stringify({ answer, north, up }));
+  const world = new WorldClient(origin);
+  const credential = async () => player.credential;
+  const access = { scope, credential };
+  const visitor = {
+    before: await world.moveVisitor(access, "north"),
+    joined: await world.joinVisitor(access),
+    missing: await world.moveVisitor(access, "west"),
+    said: await world.sayVisitor(access, "Hello"),
+    gestured: await world.emoteVisitor(access, "waves"),
+    whispered: await world.whisperVisitor(access, "missing-persona", "Hello"),
+    gallery: await world.moveVisitor(access, "north"),
+    tower: await world.moveVisitor(access, "up"),
+    map: await world.readVisitorMap(credential, scope, new AbortController().signal),
+  };
+  console.log(JSON.stringify({ answer, north, up, visitor }));
 `;
 
 // Only replace the external provider. The installed gateway must still meter and record the turn.
@@ -123,7 +137,7 @@ it("plays the installed local world through the packed client and shuts down cle
     await writeLighthouseGame(
       join(scratch, "game"),
       { win: { kind: "moved", spaceId: "beacon.tower" } },
-      "forward",
+      "cyclic",
     );
     const provider = join(scratch, "provider.mjs");
     await writeFile(provider, gateway);
@@ -252,7 +266,41 @@ it("plays the installed local world through the packed client and shuts down cle
         env,
         input: line,
       });
-      const { answer, north, up } = JSON.parse(result);
+      const { answer, north, up, visitor } = JSON.parse(result);
+      const hall = { ok: true, visitorSpaceId: "beacon.hall" };
+      expect(visitor).toMatchObject({
+        before: { ok: false, code: "not-joined", reason: "Join as a visitor first." },
+        joined: hall,
+        missing: { ok: false, code: "no-exit", reason: "There is no such exit here." },
+        said: hall,
+        gestured: hall,
+        whispered: { ok: false, code: "absent", reason: "Recipient unavailable." },
+        gallery: { ok: true, visitorSpaceId: "beacon.gallery" },
+        tower: { ok: true, visitorSpaceId: "beacon.tower" },
+      });
+      expect(visitor.map.places).toEqual([
+        {
+          spaceId: "beacon.hall",
+          name: "Lighthouse hall",
+          exits: [
+            { name: "north", taken: true, to: "beacon.gallery" },
+            { name: "east", taken: false },
+          ],
+        },
+        {
+          spaceId: "beacon.gallery",
+          name: "Chart gallery",
+          exits: [
+            { name: "south", taken: false, to: "beacon.hall" },
+            { name: "up", taken: true, to: "beacon.tower" },
+          ],
+        },
+        {
+          spaceId: "beacon.tower",
+          name: "Lantern room",
+          exits: [{ name: "down", taken: false, to: "beacon.gallery" }],
+        },
+      ]);
       expect(answer.turn).toBe(0);
       expect(north).toMatchObject({ turn: 1, outcome: "playing" });
       expect(up).toMatchObject({
