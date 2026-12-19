@@ -145,24 +145,19 @@ integrating every actor and plant.
 | `surface.repair` | `runtime:world-repair` |
 | `purchase.grant`, `purchase.refund` | Built only by `POST /v1/runtime/purchases` under `runtime:world-purchase` ([purchase grants](usage.md#purchase-grants)) |
 
-All need committed participation in the world. No grant implies another. This route refuses both
-purchase types and the `purchase:` and `purchase-refund:` command IDs. Workspace administration,
-workspace grants and `runtime:no-op` never grant physical mutation.
+All require committed world participation. Grants are independent. This route refuses both
+purchase types and `purchase:` and `purchase-refund:` command IDs. Workspace administration,
+workspace grants and `runtime:no-op` never authorize physical mutation.
 
 [Object settlement](../../packages/kernel/docs/spatial-movement.md#settled-objects) requires
-`runtime:world-move-object` (`runtime-grant-missing` otherwise). Why cites the `object.settled`
-event recording the authenticated persona or, absent one, principal.
+`runtime:world-move-object` (`runtime-grant-missing` otherwise). Locally, owners opt in with
+`clockgrove world dev --pack pack --grant-player-move-object` (only `player`, all spaces,
+one run, audited as `clockgrove.local.grant` on stderr).
+Why cites `object.settled`, recording the authenticated persona or, absent one, principal.
 `physics.settlement@1` flags immovable targets at `payload.objectId` and out-of-bounds poses at `payload.pose`.
 
-For local play, the owner can start `clockgrove world dev --pack pack --grant-player-move-object`.
-Only the ready line's `player` gains `runtime:world-move-object`, in every space for this run.
-The grant is off by default. Startup records the owner's decision and prints a
-`clockgrove.local.grant` audit confirmation on stderr. Use `player.credential` to submit
-`object.move_within_space` against the observed scene revision. Other connected clients
-see the committed pose in their scene stream.
-
-Principals outside the named tenant get no world data or readiness. A tenant member gets
-`409 {"error":"world_not_ready"}` before the world is ready.
+Nonmembers of the tenant receive no world data or readiness. Until ready, members receive
+`409 {"error":"world_not_ready"}`.
 
 ## Result and retry identity
 

@@ -241,13 +241,13 @@ pnpm dev:world [--pack <pack-directory>] [--seed <text>] [--port <port>] [--hour
 
 | Option | Effect |
 | --- | --- |
-| `--seed <text>` | Reseeds every random stream the pack declares ([random streams](../../packages/kernel/docs/random-streams.md)). The same pack and seed start the same world. Without it the pack's own seeds are used. |
+| `--seed <text>` | Reseeds every random stream the pack declares ([random streams](../../packages/kernel/docs/random-streams.md)). Reproducible per pack and seed. Defaults to pack seeds. |
 | `--port <port>` | Loopback port, default 8787. `0` picks a free one. |
 | `--spend-cap <dollars>` | Required with `VERCEL_AI_GATEWAY_API_KEY`. See [session spend](../../packages/world-toolchain/docs/distribution.md#session-spend). |
 | `--hours <hours>` | Run and credential lifetime, default 4, at most 596. |
 | `--scenario <name>` | Starts in `<pack>/local-scenarios/<name>.json`, reached through ordinary requests before the ready line. An unknown name exits 2 and lists the scenarios ([runtime runbook](runtime.md#local-world-scenarios)). |
 | `--client-origin <origin>` | An exact browser origin, such as `http://localhost:5173`, allowed to read answers through CORS (`CLIENT_ORIGINS`). Repeatable. Native clients need none. Anything but an exact origin exits 2. |
-| `--grant-player-move-object` | The owner grants `runtime:world-move-object` to `player` in every space for this run. Off by default. |
+| `--grant-player-move-object` | Grants `player` `runtime:world-move-object` across spaces for this run. |
 | `--safety-rule <name>` | Enables a safety rule (`SAFETY_RULES`), such as `adults-only-free-text-chat`. Repeatable; an unknown name exits 2 ([runtime runbook](runtime.md#trusted-token-issuers)). The owner token carries `age_verified` true and the player token does not, so the player is refused naming `ageVerified`. |
 
 **The ready line.** When the world accepts connections, the command prints one JSON line on stdout, its only stdout output. Progress and runtime logs go to stderr.
