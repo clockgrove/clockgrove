@@ -37,15 +37,22 @@ previous UTC date. Set these repository variables and secrets for that job.
   and `ANTHROPIC_ADMIN_API_KEY` for the [usage and cost reports](https://platform.claude.com/docs/en/manage-claude/usage-cost-api).
 
 The command pages through [recorded calls](runs.md#inspector-api) for that UTC
-day. Each settled Talk or background route attempt contributes input plus output
-tokens and known microdollars under its provider and requested model. Cache and
-reasoning counts are already included in engine totals. Steps without settled
-evidence lack model attribution. Use dedicated accounts without overlapping
-BYOK charges, since reports include unrelated account traffic too.
+day. It excludes routes skipped because credentials were missing or the circuit
+breaker was open. Each remaining Talk or background attempt contributes input plus
+output tokens and known microdollars under its provider and requested model.
+Cache and reasoning counts are already included in engine totals. Use dedicated
+accounts without overlapping BYOK charges, since reports include unrelated
+account traffic too.
+
+Once per timeline, the command checks settled calls across all configured spaces
+against the daily totals above. A difference in call counts, unknown costs,
+input or output tokens, or known cost adds an `unattributed` row marked `UNKNOWN`.
+It shows daily totals minus settled evidence in tokens and known microdollars.
+This includes completed Talk steps without settled evidence, whose model is unknown.
 
 The table includes models seen on either side. Missing totals count as zero.
 `DRIFT` means tokens or cost differ by more than 10% of the provider total,
 including a positive engine total against zero. `UNKNOWN` marks incomplete
-attempts and displays known sums only. Both return exit 1. A clean comparison
-returns 0. Invalid configuration, an inspector rate limit or a report failure
+attempts or unattributed usage and displays known sums only. Both return exit 1.
+A clean comparison returns 0. Invalid configuration, an inspector rate limit or a report failure
 returns 2. No model is called, and the report never updates the ledger.

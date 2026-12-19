@@ -9,11 +9,28 @@ const day = "2026-02-28";
 const fromMs = Date.UTC(2026, 1, 28);
 const toMs = Date.UTC(2026, 2, 1);
 
-function run(drift: boolean) {
+function run(drift: boolean, unsettled = false) {
+  const skipped = ["credential_missing", "skipped_breaker_open"].map((outcome) => ({
+    outcome,
+    provider: "vercel-ai-gateway",
+    model: "anthropic/claude-sonnet-4-6",
+    inputTokens: null,
+    outputTokens: null,
+    costMicrousd: null,
+  }));
+  const total = {
+    calls: unsettled ? 3 : 2,
+    unknownCalls: 0,
+    knownCostMicrousd: unsettled ? 1915 : drift ? 1901 : 1902,
+    inputTokens: unsettled ? 165 : drift ? 161 : 160,
+    outputTokens: unsettled ? 52 : 50,
+  };
   const calls = [
     {
+      costMicrousd: drift ? 1801 : 1802,
       attempts: [
         {
+          outcome: "unavailable",
           provider: "vercel-ai-gateway",
           model: "openai/gpt-5",
           inputTokens: drift ? 81 : 80,
@@ -21,6 +38,7 @@ function run(drift: boolean) {
           costMicrousd: 900,
         },
         {
+          outcome: "completed",
           provider: "anthropic",
           model: "claude-sonnet-4-6",
           inputTokens: 70,
@@ -36,8 +54,11 @@ function run(drift: boolean) {
     {
       calls: [
         {
+          costMicrousd: 100,
           attempts: [
+            ...skipped,
             {
+              outcome: "completed",
               provider: "anthropic",
               model: "claude-sonnet-4-6",
               inputTokens: 10,
@@ -87,6 +108,7 @@ function run(drift: boolean) {
     globalThis.fetch = async (url, options) => {
       const {origin, pathname, searchParams} = new URL(url);
       console.error(JSON.stringify([origin + pathname, options.method, options.body ? JSON.parse(options.body) : Object.fromEntries(searchParams)]));
+      if (pathname === "/v1/runtime/model-costs/query") return Response.json(${JSON.stringify({ days: [{ day, total }] })});
       return Response.json(responses.shift());
     };
   `;
@@ -128,6 +150,7 @@ test("daily report accepts exactly ten percent and flags token and cost drift in
   ).toEqual([
     [engine, "POST", body],
     [engine, "POST", { ...body, cursor }],
+    ["https://world.example/v1/runtime/model-costs/query", "POST", { ...body, groupBy: "day" }],
     [
       "https://ai-gateway.vercel.sh/v1/report",
       "GET",
@@ -151,6 +174,9 @@ test("daily report accepts exactly ten percent and flags token and cost drift in
     header +
       "anthropic\tclaude-sonnet-4-6\t100\t1002\t100\t1113\tOK\nvercel-ai-gateway\topenai/gpt-5\t110\t900\t100\t1000\tOK\n",
   );
+  const incomplete = run(false, true);
+  expect(incomplete.status).toBe(1);
+  expect(incomplete.stdout).toBe(normal.stdout + "unknown\tunattributed\t7\t13\t-\t-\tUNKNOWN\n");
   const drift = run(true);
   expect(drift.status).toBe(1);
   expect(drift.stdout).toBe(

@@ -11,10 +11,12 @@ const count = z.int().nonnegative();
 const calls = z.object({
   calls: z.array(
     z.object({
+      costMicrousd: count.nullable(),
       attempts: z.array(
         z.object({
           provider: z.enum(["anthropic", "vercel-ai-gateway"]),
           model: name,
+          outcome: name,
           inputTokens: count.nullable(),
           outputTokens: count.nullable(),
           costMicrousd: count.nullable(),
@@ -25,6 +27,23 @@ const calls = z.object({
   nextCursor: z
     .object({ recordedAt: name, callId: name, invocationId: name.optional() })
     .nullable(),
+});
+const quantity = z.union([count, z.string().regex(/^\d+$/u)]).transform(BigInt);
+const daily = z.object({
+  days: z
+    .array(
+      z.object({
+        day: z.iso.date(),
+        total: z.object({
+          calls: quantity,
+          unknownCalls: quantity,
+          knownCostMicrousd: quantity,
+          inputTokens: quantity,
+          outputTokens: quantity,
+        }),
+      }),
+    )
+    .max(1),
 });
 const report = z.object({
   data: z.array(z.object({ results: z.array(z.object({}).passthrough()) })),
@@ -77,22 +96,49 @@ async function engine(fromMs, toMs) {
     .array(scope)
     .min(1)
     .parse(JSON.parse(required("CLOCKGROVE_SCOPES")));
+  async function inspect(path, ids, options) {
+    const response = await read(new URL(path, origin), {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ version: 1, ...ids, fromMs, toMs, ...options }),
+    });
+    if (!response.ok) throw new Error();
+    return response.json();
+  }
+
   const seen = new Set();
+  const timelines = new Map();
   for (const ids of scopes) {
     const id = JSON.stringify(ids);
     if (seen.has(id)) throw new Error();
     seen.add(id);
+    // Call search covers one space, while daily totals span the whole timeline.
+    const key = JSON.stringify([ids.tenantId, ids.worldId, ids.timelineId]);
+    if (!timelines.has(key))
+      timelines.set(key, {
+        ids,
+        calls: 0n,
+        unknownCalls: 0n,
+        knownCostMicrousd: 0n,
+        inputTokens: 0n,
+        outputTokens: 0n,
+      });
+    const settled = timelines.get(key);
     let cursor;
     do {
-      const response = await read(new URL("/v1/runtime/model-calls/search", origin), {
-        method: "POST",
-        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-        body: JSON.stringify({ version: 1, ...ids, fromMs, toMs, cursor }),
-      });
-      if (!response.ok) throw new Error();
-      const page = calls.parse(await response.json());
+      const page = calls.parse(await inspect("/v1/runtime/model-calls/search", ids, { cursor }));
       for (const call of page.calls) {
+        settled.calls++;
+        if (call.costMicrousd === null) settled.unknownCalls++;
+        else settled.knownCostMicrousd += BigInt(call.costMicrousd);
         for (const attempt of call.attempts) {
+          if (
+            attempt.outcome === "credential_missing" ||
+            attempt.outcome === "skipped_breaker_open"
+          )
+            continue;
+          settled.inputTokens += BigInt(attempt.inputTokens ?? 0);
+          settled.outputTokens += BigInt(attempt.outputTokens ?? 0);
           const row = totals(attempt.provider, attempt.model);
           const { inputTokens, outputTokens, costMicrousd } = attempt;
           row.tokens += (inputTokens ?? 0) + (outputTokens ?? 0);
@@ -103,6 +149,27 @@ async function engine(fromMs, toMs) {
       cursor = page.nextCursor;
     } while (cursor);
   }
+
+  const remainder = { tokens: 0n, microusd: 0n, incomplete: false };
+  for (const settled of timelines.values()) {
+    const { days } = daily.parse(
+      await inspect("/v1/runtime/model-costs/query", settled.ids, { groupBy: "day" }),
+    );
+    if (days.length && Date.parse(days[0].day) !== fromMs) throw new Error();
+    const total = days[0]?.total;
+    const input = (total?.inputTokens ?? 0n) - settled.inputTokens;
+    const output = (total?.outputTokens ?? 0n) - settled.outputTokens;
+    const cost = (total?.knownCostMicrousd ?? 0n) - settled.knownCostMicrousd;
+    remainder.tokens += input + output;
+    remainder.microusd += cost;
+    remainder.incomplete ||=
+      input !== 0n ||
+      output !== 0n ||
+      cost !== 0n ||
+      (total?.calls ?? 0n) !== settled.calls ||
+      (total?.unknownCalls ?? 0n) !== settled.unknownCalls;
+  }
+  return remainder;
 }
 
 async function gateway(day) {
@@ -190,7 +257,7 @@ function differs(actual, reported) {
   return difference * 10n > reported;
 }
 
-function print(day) {
+function print(day, remainder) {
   console.log(
     `${day} UTC\nprovider\tmodel\tengine_tokens\tengine_microUSD\treport_tokens\treport_microUSD\tstatus`,
   );
@@ -204,6 +271,14 @@ function print(day) {
     console.log([key, tokens, microusd, reportedTokens, price, status].join("\t"));
     if (status !== "OK") process.exitCode = 1;
   }
+  if (remainder.incomplete) {
+    console.log(
+      ["unknown", "unattributed", remainder.tokens, remainder.microusd, "-", "-", "UNKNOWN"].join(
+        "\t",
+      ),
+    );
+    process.exitCode = 1;
+  }
 }
 
 let stage = "date (expected YYYY-MM-DD)";
@@ -212,13 +287,13 @@ try {
   const start = Date.parse(day);
   const end = start + 86_400_000;
   stage = "hosted world";
-  await engine(start, end);
+  const remainder = await engine(start, end);
   stage = "Vercel AI Gateway";
   await gateway(day);
   stage = "Anthropic";
   await anthropic(start, end);
   stage = "daily totals";
-  print(day);
+  print(day, remainder);
 } catch {
   console.error(`Reconciliation failed at ${stage}`);
   process.exitCode = 2;
