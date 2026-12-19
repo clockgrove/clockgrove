@@ -1,0 +1,251 @@
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { decodeCanonicalNode } from "@clockgrove/application";
+import {
+  CONNECTION_TICKET_ROUTE,
+  decodeConnectionTicket,
+  decodeObserverSceneMessage,
+  decodeSceneServerControl,
+  encodeSceneConnectionControl,
+  SCENE_PROTOCOL,
+  SCENE_TICKET_PREFIX,
+  type SceneClientControl,
+  type SceneSpaceDescription,
+} from "@clockgrove/contracts";
+import { encodeResource } from "@clockgrove/world-pack-sdk";
+import { expect, it } from "vitest";
+import { visitorSource } from "./visitor-fixture.js";
+import { advanceCommand } from "./world-fixture.js";
+import {
+  isNativeWorldOwnerChild,
+  runNativeWorldOwnerProcess,
+  withNativeWorldOwner,
+} from "./world-owner/native-harness.js";
+
+it("replays personal discoveries and hearing evidence after shared light changes", async () => {
+  if (!isNativeWorldOwnerChild()) {
+    const pack = await mkdtemp(join(tmpdir(), "darkness-"));
+    try {
+      const source = await visitorSource("dark");
+      await writeFile(join(pack, "manifest.json"), encodeResource(source.manifest));
+      for (const [path, bytes] of Object.entries(source.resources)) {
+        const file = join(pack, "resources", path);
+        await mkdir(dirname(file), { recursive: true });
+        await writeFile(file, bytes);
+      }
+      await runNativeWorldOwnerProcess("apps/runtime/test/darkness.journey.postgres.test.ts", pack);
+    } finally {
+      await rm(pack, { recursive: true, force: true });
+    }
+    return;
+  }
+  await withNativeWorldOwner(async (owner) => {
+    const guest = "outsider-session-token";
+    await owner.sql(`UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-observe');
+      INSERT INTO clockgrove.tenant_principals (tenant_id,principal_id)
+      SELECT tenant_id,'principal-outsider' FROM clockgrove.tenants;
+      INSERT INTO clockgrove.world_memberships
+        (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
+        SELECT tenant_id,world_id,timeline_id,space_id,'principal-outsider','membership-outsider','persona-outsider',
+          roles,grants,privacy_ceiling,now() FROM clockgrove.world_memberships WHERE principal_id='principal-runtime'`);
+    const look = async (credential?: string) => {
+      const result = await owner.request(
+        "/v1/runtime/visitors/look",
+        { version: 1, ...owner.scope },
+        credential,
+      );
+      expect(result.status, JSON.stringify(result.body)).toBe(200);
+      return result.body;
+    };
+    const connect = async (credential?: string) => {
+      const projections: string[] = [];
+      const hearings: string[] = [];
+      const exchanged = await owner.request(CONNECTION_TICKET_ROUTE, owner.scope, credential);
+      const { ticket } = decodeConnectionTicket(exchanged.body);
+      const url = new URL("/v1/projection", (await owner.origin()).replace(/^http/u, "ws"));
+      url.search = new URLSearchParams(owner.scope).toString();
+      const socket = new WebSocket(url, [SCENE_PROTOCOL, `${SCENE_TICKET_PREFIX}${ticket}`]);
+      const send = (control: SceneClientControl) =>
+        socket.send(encodeSceneConnectionControl(control));
+      let room: SceneSpaceDescription | undefined;
+      try {
+        socket.addEventListener("open", () =>
+          send({ protocolVersion: 1, type: "resume", lastAppliedRevision: null }),
+        );
+        socket.addEventListener("message", ({ data }) => {
+          const wire = JSON.parse(String(data));
+          if (wire.lane) {
+            const frame = decodeObserverSceneMessage(wire);
+            if (frame.type === "cue" || frame.projectionRevision === undefined) return;
+            projections.push(String(data));
+            send({
+              protocolVersion: 1,
+              type: "ack",
+              revision: frame.projectionRevision,
+              connectionVersion: 1,
+            });
+            if (frame.type === "snapshot") send({ protocolVersion: 1, type: "describe_space" });
+            return;
+          }
+          const control = decodeSceneServerControl(wire);
+          if (control.type === "space_description") room = control;
+          if (control.type === "perception") {
+            if (control.resolverVersion === "visitor-hearing@1") hearings.push(control.description);
+            send({ protocolVersion: 1, type: "perception_ack", cursor: control.cursor });
+          }
+        });
+        await expect.poll(() => room).toBeDefined();
+        return { socket, room, projections, hearings };
+      } catch (error) {
+        socket.close();
+        throw error;
+      }
+    };
+    const describe = async (credential?: string) => {
+      const scene = await connect(credential);
+      scene.socket.close();
+      return scene.room;
+    };
+    const submit = async (
+      key: string,
+      type: string,
+      fields: object,
+      status = 200,
+      revision: bigint | null = null,
+      credential?: string,
+    ) => {
+      const result = await owner.submit(
+        {
+          ...advanceCommand(owner.world, key, 0n, revision),
+          type: `visitor.${type}`,
+          payload: { schemaVersion: 1, ...fields },
+        },
+        {},
+        credential,
+      );
+      expect(result.status, JSON.stringify(result.body)).toBe(status);
+      return decodeCanonicalNode(result.body);
+    };
+    await submit("join", "join", {});
+    await submit("guest-join", "join", {}, 200, null, guest);
+    const dark = {
+      ok: true,
+      spaceId: "beacon.hall",
+      name: "Darkness",
+      description: "It is too dark to see.",
+      exits: [],
+      entities: [],
+      inventory: [],
+      sounds: ["A low hum."],
+      soundChanges: [],
+    };
+    expect(await look()).toEqual(dark);
+    const map = await owner.request("/v1/runtime/visitors/map", { version: 1, ...owner.scope });
+    expect(map.body).toHaveProperty("places", [
+      { spaceId: "beacon.hall", name: "Darkness", exits: [] },
+    ]);
+    expect(await submit("lost", "move", { exit: "north" }, 409)).toHaveProperty("value.refusal", {
+      code: "too-dark",
+      path: "payload",
+      reason: "It is too dark to find that way.",
+    });
+    const pickup = (objectId: string) => ({ action: { kind: "pickup", objectId } });
+    expect(await submit("guess", "mobility", pickup("Axe"), 409, 0n)).toHaveProperty(
+      "value.refusal",
+      {
+        code: "unknown-target",
+        path: "payload",
+        reason: "Try listening or feeling around here.",
+      },
+    );
+    const axe = { id: "visitor-object-9", name: "Axe" };
+    const heard = await submit("hear", "sense", { action: { kind: "listen" } });
+    expect(heard).toHaveProperty("value.found", [axe]);
+    expect(heard).toHaveProperty("value.sounds", ["A low hum."]);
+    expect(await describe()).toMatchObject({
+      name: "Darkness",
+      description: "It is too dark to see.",
+      exits: [],
+      entities: [],
+    });
+    const target = "beacon.hammer";
+    const ignite = () => submit("ignite", "sense", { action: { kind: "light", target } });
+    const listener = await connect(guest);
+    try {
+      const hidden = /Axe|visitor-object-9|beacon\.axe/iu;
+      expect(listener.projections[0]).not.toMatch(hidden);
+      const lit = await ignite();
+      const silence = "The hum stops. Why? light (ignite).";
+      await expect.poll(() => listener.hearings).toEqual([silence]);
+      const stop = {
+        kind: "sound-stopped",
+        text: "The hum stops.",
+        cause: "ignite",
+        act: "light",
+        eventId: "ignite:event:2",
+      };
+      expect(lit).toMatchObject({ events: [], value: { soundChanges: [stop] } });
+      const view = await look();
+      expect(view).toMatchObject({ name: "Lighthouse hall", sounds: [], soundChanges: [stop] });
+      expect(view).toHaveProperty(
+        "entities",
+        expect.arrayContaining([
+          { ...axe, description: "A sharp axe with a red head." },
+          {
+            id: "visitor-group-7",
+            name: "glasses",
+            description: "You cannot tell the glasses apart in the light.",
+          },
+        ]),
+      );
+      expect(await describe()).toMatchObject({
+        name: "Lighthouse hall",
+        entities: expect.arrayContaining([expect.objectContaining(axe)]),
+      });
+      const guestRoom = await describe(guest);
+      expect(guestRoom).toMatchObject({ name: "Lighthouse hall" });
+      expect(JSON.stringify(guestRoom)).not.toMatch(/Axe|visitor-object-9|beacon\.axe/);
+      const guestStop = { ...stop, eventId: "ignite:event:1" };
+      const guestView = await look(guest);
+      expect(guestView).toMatchObject({ name: "Lighthouse hall", soundChanges: [guestStop] });
+      expect(JSON.stringify(guestView)).not.toMatch(
+        /Axe|visitor-object-9|beacon\.axe|persona-runtime/,
+      );
+      expect(await submit("group", "mobility", pickup("Chair"), 409, 0n)).toHaveProperty(
+        "value.refusal",
+        {
+          code: "group",
+          path: "payload",
+          reason: "You cannot tell the glasses apart in the light.",
+        },
+      );
+      expect(await submit("take", "mobility", pickup(axe.id), 200, 0n)).toHaveProperty(
+        "value.inventory",
+        [axe.id],
+      );
+      const resume = {
+        kind: "sound-returned",
+        text: "The hum returns.",
+        cause: "snuff",
+        act: "extinguish",
+        eventId: "snuff:event:2",
+      };
+      expect(
+        await submit("snuff", "sense", { action: { kind: "extinguish", target } }),
+      ).toMatchObject({ events: [], value: { soundChanges: [resume] } });
+      await expect
+        .poll(() => listener.hearings)
+        .toEqual([silence, "The hum returns. Why? extinguish (snuff)."]);
+      expect(listener.projections.join("")).not.toMatch(hidden);
+      expect(await ignite()).toEqual(lit);
+      expect(await look()).toEqual({ ...dark, inventory: [axe.id], soundChanges: [stop, resume] });
+      expect(await look(guest)).toEqual({
+        ...dark,
+        soundChanges: [guestStop, { ...resume, eventId: "snuff:event:1" }],
+      });
+    } finally {
+      listener.socket.close();
+    }
+  });
+});

@@ -56,6 +56,7 @@ import {
   type WorldState,
   worldEventFeedCategory,
 } from "@clockgrove/domain";
+import { canonicalBytes, lookAsVisitor, sha256Hex, visitorItem } from "@clockgrove/kernel";
 import {
   type HydratedWorldOwner,
   type PostgreSqlBranchTimelines,
@@ -91,6 +92,7 @@ import {
   sceneHierarchyOf,
 } from "./scene-navigation.js";
 import { sceneSurfaces } from "./scene-surfaces.js";
+import { usesVisitorSenses, visitorPolicyOf } from "./visitors.js";
 import { assertWorldCommandContext, PostgreSqlCommandOwner } from "./world-commands.js";
 
 async function scenePolicy(
@@ -152,9 +154,9 @@ export class PostgreSqlLivingSceneReader {
     scope: BrowserScope,
     context: TrustedExecutionContext,
   ): Promise<EcologyObservation> {
-    const { stored, authorization } = await this.hydrateObserved(scope, context);
+    const { stored, authorization, scene } = await this.observeCanonical(scope, context);
     const state = stored.document.state;
-    const visible = new Set(livingSceneOf(scope, state).entities.map((entity) => entity.objectId));
+    const visible = new Set(scene.entities.map((entity) => entity.objectId));
     const installed = await this.reader.installedResources(authorization, scope, "policies");
     const configured = installed.resources.some((resource) => {
       const value = decodeResource(resource.content, resource.path);
@@ -208,11 +210,79 @@ export class PostgreSqlLivingSceneReader {
     context: TrustedExecutionContext,
   ): Promise<{
     scene: LivingScene;
+    sensory?: true;
     stored: HydratedWorldOwner;
     authorization: RuntimeAuthorizationContext;
   }> {
     const { stored, authorization } = await this.hydrateObserved(scope, context);
-    return { scene: livingSceneOf(scope, stored.document.state), stored, authorization };
+    const state = stored.document.state;
+    if (stored.packContentHash === undefined)
+      return { scene: livingSceneOf(scope, state), stored, authorization };
+    const installed = await this.reader.installedResources(authorization, scope, [
+      "policies",
+      "archetypes",
+    ]);
+    if (stored.packContentHash !== installed.contentHash)
+      throw new AuthorizationRefusedError("scene pack changed");
+    const policy = visitorPolicyOf(
+      installed.resources
+        .filter((r) => r.kind === "policies")
+        .map((r) => decodeResource(r.content, r.path)),
+    );
+    if (!policy || !usesVisitorSenses(policy))
+      return { scene: livingSceneOf(scope, state), stored, authorization };
+
+    const { worldMembershipId, personaId, callerKind, authentication } = context;
+    const { senses, anchor, possessions } =
+      (worldMembershipId && personaId
+        ? await this.reader
+            .sceneVisitor(
+              { ...authorization, callerKind, authentication },
+              { ...scope, partitionId: stored.partitionId, worldMembershipId, personaId },
+              stored.coveredHeadSequence,
+            )
+            .catch((error: unknown) => {
+              if (error instanceof AuthorizationRefusedError) return undefined;
+              throw error;
+            })
+        : undefined) ?? {};
+    const observer = personaId && senses ? { personaId, senses } : undefined;
+    const view = lookAsVisitor(policy, anchor ?? scope.spaceId, state, possessions, observer);
+    const held = new Set(possessions?.map((item) => item.objectId));
+    const visible = new Set(
+      view.ok && view.spaceId === scope.spaceId ? view.entities.map((item) => item.id) : [],
+    );
+    const items = new Map(policy.entities.map((item) => [item.id, item]));
+    const labels = new Map<ObjectId, string>();
+    const entities = state.entities.flatMap((entity) => {
+      if (
+        entity.spaceId !== scope.spaceId ||
+        entity.containment?.containerId ||
+        (entity.lifecycle && entity.lifecycle.status !== "active") ||
+        held.has(entity.objectId)
+      )
+        return [];
+      const item = items.get(entity.objectId);
+      const publicItem = item && visitorItem(policy, observer, item, true);
+      if (!publicItem || !visible.has(publicItem.id) || labels.has(publicItem.id)) return [];
+      labels.set(publicItem.id, publicItem.name);
+      return [
+        {
+          ...entity,
+          objectId: publicItem.id,
+          archetypeId: publicItem.id === entity.objectId ? entity.archetypeId : "visitor-object",
+        },
+      ];
+    });
+    const physical = livingSceneOf(scope, { ...state, entities });
+    const scene = {
+      ...physical,
+      entities: physical.entities.map((entity) => ({
+        ...entity,
+        presentation: { ...entity.presentation, label: labels.get(entity.objectId)! },
+      })),
+    };
+    return { scene, stored, authorization, sensory: true };
   }
 
   /** The scene's authority: the observe grant for `scope` and a public-scene privacy ceiling. */
@@ -1045,11 +1115,20 @@ export class PostgreSqlSceneStreamReader {
   ): Promise<SceneReadResult> {
     if (attachment.principalId !== context.principalId)
       throw new AuthorizationRefusedError("scene principal refused");
-    const { scene, stored, authorization } = await new PostgreSqlLivingSceneReader(
+    const { scene, stored, authorization, sensory } = await new PostgreSqlLivingSceneReader(
       this.reader,
     ).observeCanonical(attachment.audience, context);
     // Decided before serialization: the projection holds only what this audience allows.
-    const decision = decideSceneAudience(stored.document.state, attachment.audience, facts);
+    const audience = decideSceneAudience(stored.document.state, attachment.audience, facts);
+    // Discovery and light can change visibility without changing the physical revision.
+    const decision = sensory
+      ? {
+          ...audience,
+          hash: sha256Hex(
+            canonicalBytes([audience.hash, scene.entities.map((entity) => entity.objectId)]),
+          ),
+        }
+      : audience;
     const audienceHash = decision.hash;
     // The state was read under the scene's public ceiling (the trusted context's). An audience
     // allowed private cognition gets the partition's private record, read under the categories the
@@ -1075,22 +1154,42 @@ export class PostgreSqlSceneStreamReader {
       state.surfaces !== undefined || state.environment !== undefined
         ? await scenePolicy(this.reader, authorization, attachment.audience)
         : undefined;
+    const visible = new Set(scene.entities.map((entity) => entity.objectId));
     const projection = sceneProjectionOf(
       stored,
-      state,
+      sensory
+        ? {
+            ...state,
+            entities: state.entities.filter((entity) => visible.has(entity.objectId)),
+            ...(state.scriptedCognition && {
+              scriptedCognition: {
+                ...state.scriptedCognition,
+                entries: state.scriptedCognition.entries.filter((entry) =>
+                  visible.has(entry.targetObjectId),
+                ),
+              },
+            }),
+          }
+        : state,
       scene,
       decision,
       stored.coveredHeadSequence,
       policy,
     );
     const snapshot = {
+      ...(sensory && { sensory }),
       projection,
       patch: null,
       authorityEpoch: stored.routingEpoch,
       decision,
       stored,
     };
-    if (fromRevision === null || fromRevision < 0n || fromRevision >= projection.revision)
+    if (
+      sensory ||
+      fromRevision === null ||
+      fromRevision < 0n ||
+      fromRevision >= projection.revision
+    )
       return snapshot;
     const count = projection.revision - fromRevision;
     // Engineering decision: reuse issue 651's 64-item due-work input window (DUE_WORK_ADVANCE_BUDGET

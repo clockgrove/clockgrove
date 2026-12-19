@@ -140,6 +140,20 @@ export async function withVisitorEvidence<T>(
 }
 
 type HistoryValues = ReturnType<typeof historyValues>;
+type SenseChange = (
+  sequence: bigint,
+  senses: ReturnType<typeof replayVisitorSenses>["senses"],
+) => void;
+type HearingChange = (
+  sequence: bigint,
+  simulationTime: bigint,
+  change: ReturnType<typeof visitorSoundChanges>[number],
+  spaceId: SpaceId,
+) => void;
+type SenseRow = Parameters<typeof replayVisitorSenses>[1][number] & {
+  sequence: string;
+  simulationTime: string;
+};
 
 async function readSenses(
   client: PostgreSqlClient,
@@ -147,10 +161,13 @@ async function readSenses(
   scope: VisitorScope | undefined,
   values: HistoryValues,
   through?: bigint,
+  onChange?: SenseChange,
+  onHearing?: HearingChange,
 ) {
   const { rows } = await withVisitorEvidence(client, authorization, () =>
     client.query(
-      `SELECT schema_version AS "schemaVersion", event_id AS "eventId", command_id AS "commandId",
+      `SELECT partition_sequence::text AS sequence, simulation_time::text AS "simulationTime", schema_version AS "schemaVersion",
+              event_id AS "eventId", command_id AS "commandId",
               event_type AS type, privacy_class AS "privacyClass", attribution, payload,
               payload_hash AS "payloadHash"
        ${lineage} AND event_type IN ('VisitorTransition','visitor.sense','visitor.hearing')
@@ -165,11 +182,25 @@ async function readSenses(
     ),
   );
   const visitor = scope && { ...scope, principalId: authorization.principalId };
-  const replay = replayVisitorSenses(visitor, rows as Parameters<typeof replayVisitorSenses>[1]);
-  return {
-    senses: replay.senses,
-    soundChanges: visitor ? visitorSoundChanges(replay, visitor) : [],
-  };
+  const replay = replayVisitorSenses(visitor, rows as SenseRow[], (row, senses) =>
+    onChange?.(BigInt(row.sequence), senses),
+  );
+  const soundChanges = visitor ? visitorSoundChanges(replay, visitor) : [];
+  if (onHearing && soundChanges.length) {
+    const personal = new Map(soundChanges.map((change) => [change.eventId, change]));
+    const positions = new Map(
+      (rows as SenseRow[])
+        .filter((row) => personal.has(row.eventId))
+        .map((row) => [row.eventId, row]),
+    );
+    for (const { eventId, spaceId } of replay.hearings) {
+      const change = personal.get(eventId);
+      const row = positions.get(eventId);
+      if (change && row)
+        onHearing(BigInt(row.sequence), BigInt(row.simulationTime), change, spaceId);
+    }
+  }
+  return { senses: replay.senses, soundChanges };
 }
 
 /** Replay personal memory, shared flames and listener-only changes at the hydrated journal cut. */
@@ -178,10 +209,12 @@ export function currentVisitorSenses(
   authorization: RuntimeAuthorizationContext,
   scope: VisitorScope,
   through: bigint,
+  onChange?: SenseChange,
+  onHearing?: HearingChange,
 ) {
   return withClientTransaction(client, { authorization }, async () => {
     const { values } = await authorizeReader(client, authorization, scope);
-    return readSenses(client, authorization, scope, values, through);
+    return readSenses(client, authorization, scope, values, through, onChange, onHearing);
   });
 }
 
