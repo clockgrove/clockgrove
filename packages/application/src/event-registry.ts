@@ -44,6 +44,7 @@ export const JOURNAL_EVENT_REGISTRY = createEventTypeRegistry([
     "WakeTriageRecorded",
     "GraphExtractionRecorded",
     "McpInstallationChanged",
+    "McpBindingChanged",
     "McpReadRequested",
     "ModerationShadowRecorded",
     CLOCK_POLICY_CHANGED,
