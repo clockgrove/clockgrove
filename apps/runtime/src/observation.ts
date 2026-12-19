@@ -10,6 +10,8 @@ import {
   PartitionStateIntegrityError,
   type RuntimeAuthorizationContext,
   type StoredEvent,
+  VISITOR_REFEREE,
+  VISITOR_USE,
 } from "@clockgrove/application";
 import {
   type BrowserScope,
@@ -80,6 +82,7 @@ import {
   type SceneAudienceDecision,
   type SceneAuthorityFacts,
 } from "./scene-audience.js";
+import { visitorSoundTarget } from "./scene-cues.js";
 import { type SceneReadResult, scenePatchOperations } from "./scene-delivery.js";
 import {
   connectionScopeOf,
@@ -259,16 +262,9 @@ export function kernelPayloadOf(event: StoredEvent): object | undefined {
 }
 
 function entityHistoryPayloadOf(event: StoredEvent): object | undefined {
-  if (event.type !== "visitor.use") return kernelPayloadOf(event);
-  const { payload } = event;
-  if (
-    event.privacyClass !== "public_scene" ||
-    typeof payload !== "object" ||
-    payload === null ||
-    !("targetId" in payload)
-  )
-    return undefined;
-  return { objectId: payload.targetId };
+  if (event.type !== VISITOR_USE && event.type !== VISITOR_REFEREE) return kernelPayloadOf(event);
+  const objectId = visitorSoundTarget(event);
+  return objectId === undefined ? undefined : { objectId };
 }
 
 /**

@@ -1861,6 +1861,7 @@ BEGIN
       jsonb_build_object('partitionSequence',e.partition_sequence::text,'eventId',e.event_id,'type',e.event_type)
       || CASE WHEN e.privacy_class = 'public_scene' AND e.event_type = ANY (ARRAY[
         'visitor.mobility',
+        'visitor.referee',
         'visitor.use',
         'asset.bound',
         'asset.rebound',

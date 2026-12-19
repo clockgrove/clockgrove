@@ -1,7 +1,10 @@
 import {
   decodeCanonicalNode,
   type JournalExecuteResult,
+  type StoredEvent,
+  VISITOR_REFEREE,
   VISITOR_USE,
+  type VisitorRefereePayload,
   type VisitorUsePayload,
 } from "@clockgrove/application";
 import type {
@@ -46,6 +49,15 @@ function subjectOf({ type, payload }: WorldSemanticEvent): ObjectId | undefined 
   return undefined;
 }
 
+/** Only public physical changes can identify a visitor sound source. */
+export function visitorSoundTarget(event: StoredEvent): ObjectId | undefined {
+  if (event.privacyClass !== "public_scene") return undefined;
+  if (event.type === VISITOR_REFEREE)
+    return (event.payload as VisitorRefereePayload).effect.transition?.targetId;
+  if (event.type === VISITOR_USE) return (event.payload as VisitorUsePayload)?.targetId;
+  return undefined;
+}
+
 export function collectSceneCues(
   pending: SceneCueHint[],
   limit: number,
@@ -67,8 +79,8 @@ export function collectSceneCues(
         ? effect
         : undefined;
     const weather = event.type === "weather.changed" || event.type === "weather.transitioned";
-    const automatic =
-      event.type === VISITOR_USE ? "sound" : weather ? "particle" : movementKind(event.type);
+    const target = visitorSoundTarget(event);
+    const automatic = target ? "sound" : weather ? "particle" : movementKind(event.type);
     if (!automatic && !declared) continue;
     const add = (kind: SceneCueKind, objectId?: ObjectId, pose?: LivingPose) => {
       if (pending.length >= limit) return;
@@ -82,8 +94,8 @@ export function collectSceneCues(
         expiresAt,
       });
     };
-    if (event.type === VISITOR_USE) {
-      add("sound", (event.payload as VisitorUsePayload).targetId);
+    if (target) {
+      add("sound", target);
       continue;
     }
     if (weather) {

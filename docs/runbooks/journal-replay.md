@@ -172,6 +172,7 @@ A partition replays from its stored birth (`packages/application/src/partition-r
 
 - `replayBirth` reads the birth (`readBirth`), rebuilds it (`reconstructBirthState`) and requires the stored `seedProjectionHash`, else `ReplayIntegrityError("birth")`.
 - `replayPartition` reads events after the start in pages of 2,000, skips provisioning events and folds kernel events with `replayWorldEvents`. A domain refusal is `ReplayIntegrityError("replay-threw")`; a partition ending before the target is `ReplayIntegrityError("truncated")`. Range-read errors propagate.
+- A public `visitor.referee` event records `{effect, outcome}`. Partition replay, rule recovery and scene history apply the recorded effect without calling the model. A null transition preserves the revision and restores simulation time silently. A changed mark uses the `visitor.use` sound perception under the usual visibility rules. Its cue retains the referee event ID and `visitor.referee` reference.
 
 `verifyPartitionReplay(authorization, scope, mode, ports)` fixes its target from one read of the committed row. It runs a full replay from birth and one from the latest snapshot plus the suffix. Mode `diagnostic` also pauses the full replay at every snapshot to compare its `state_hash`. Disagreements go in `mismatches` (`full-vs-live`, `snapshot-vs-live`, `checkpoint:<snapshotId>`) with `verified: false`. A corrupt birth, event or snapshot throws its typed error.
 
