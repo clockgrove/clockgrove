@@ -318,18 +318,16 @@ sentence citing the event:
 
 ### Away summaries
 
-`readAwaySummary` posts scope to `/v1/runtime/away-summary`: “Summary of events”, pack-ranked `deterministic-grouping`, citing authorized events and Why/flashback scopes.
+POST `/v1/runtime/away-summary` (`readAwaySummary`, scope) returns “Summary of events”, pack-ranked `deterministic-grouping` with Why/flashback citations.
 
-Pages cover ≤100 authorized settled public events. Pass `nextAfterEventId` as `afterEventId` even after nonmaterial pages. Continuations require authorized settled unread events.
+Snapshot ≤100 authorized settled public events. Continue even empty pages via `nextAfterEventId` → `afterEventId` (authorized, settled, unread). Recheck requested/contributing scopes together before delivery.
 
-Other visitors’ joins, arrivals and departures are movement items. Repeated movements of the same kind by one visitor in one room group their citations on that page. Say, emote and whisper appear individually as routine items. The reader’s room at each event and the scene’s full-detail sight or sound rules determine what appears. A whisper requires the same room and an exact match on the recipient’s principal, membership and persona. A move describes only the visible side of the crossing.
+Other visitors require event-time co-location and full-detail sight/sound. Group visible movement (join/arrival/departure) per visitor/room/kind/page. List say, emote and whisper individually as routine. Same-room whispers require exact recipient principal/membership/persona instead of sensory checks.
 
-Pending (at page end), broken and expired promises need attention. Kept promises remain history. Each cites its on-page events.
+Promises cite page events. Page-end pending, broken/expired need attention, kept remain history.
 
-Intervals span cursor (initially genesis/fork) and visible page times, including lagging spaces. Empty endpoints coincide.
+Intervals span cursor (initially genesis/fork) and visible times including lagging spaces. Empty endpoints coincide.
 
-One page snapshot, then delivery rechecks requested and contributing scopes together.
-
-`markSummaryRead` posts `readThroughEventId` to `/v1/runtime/away-summary/read`. Only acknowledgement advances member/world/timeline cursors, accepting any unread authorized receipt across pages.
+Only `markSummaryRead` advances member/world/timeline cursors. POST any authorized unread `readThroughEventId` across pages to `/v1/runtime/away-summary/read`.
 
 [Ecology observation](ecology-observation.md) reads public weather, resources, vegetation and envelope status.
