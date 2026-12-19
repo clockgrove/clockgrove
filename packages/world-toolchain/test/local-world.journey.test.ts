@@ -1,11 +1,12 @@
-import { execFileSync, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { cp, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
+import { promisify } from "node:util";
 import { expect, it } from "vitest";
-import { writeLighthouseGame } from "../../simulator/test/fixtures/winnability.js";
 import { installRuntime } from "./installed-runtime.js";
 
 // Node 26's permission model also gates sockets (`--allow-net`); Node 24 has no such flag.
@@ -33,6 +34,47 @@ const play = `
     client.disconnect();
   }
 `;
+
+async function prepareShowcase(sample: string) {
+  await cp(resolve(import.meta.dirname, "../../../worlds/fixture/reference"), sample, {
+    recursive: true,
+  });
+  const manifestPath = join(sample, "manifest.json");
+  const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+  const path = "policies/visitors.json";
+  const policy = JSON.stringify({
+    type: "clockgrove.visitor-policy",
+    schemaVersion: 1,
+    entrySpaceId: "fixture.neighborhood",
+    spaces: [
+      {
+        id: "fixture.neighborhood",
+        name: "Neighborhood",
+        description: "A stair leads north to the store.",
+        exits: [{ name: "north", to: "fixture.zz-household-store" }],
+      },
+      {
+        id: "fixture.zz-household-store",
+        name: "Store",
+        description: "Climb back up to the neighborhood.",
+        exits: [{ name: "up", to: "fixture.neighborhood" }],
+      },
+    ],
+    entities: [],
+  });
+  await writeFile(join(sample, "resources", path), policy);
+  manifest.policies.push({
+    id: "fixture.visitors",
+    version: 1,
+    path,
+    sha256: createHash("sha256").update(policy).digest("hex"),
+  });
+  await writeFile(manifestPath, JSON.stringify(manifest));
+  await writeFile(
+    join(sample, "game.json"),
+    JSON.stringify({ win: { kind: "moved", spaceId: "fixture.neighborhood" } }),
+  );
+}
 
 const playGame = `
   import { readFileSync } from "node:fs";
@@ -113,18 +155,7 @@ it("plays the installed local world through the packed client and shuts down cle
   const scratch = await mkdtemp(join(tmpdir(), "installed-world-"));
   try {
     const options = await installRuntime(scratch, true);
-    await cp(
-      resolve(import.meta.dirname, "../../../worlds/fixture/reference"),
-      join(scratch, "sample"),
-      {
-        recursive: true,
-      },
-    );
-    await writeLighthouseGame(
-      join(scratch, "game"),
-      { win: { kind: "moved", spaceId: "beacon.tower" } },
-      "forward",
-    );
+    await prepareShowcase(join(scratch, "sample"));
     const provider = join(scratch, "provider.mjs");
     await writeFile(provider, gateway);
     const postgres = execFileSync("pg_config", ["--bindir"], options).trim();
@@ -136,55 +167,111 @@ it("plays the installed local world through the packed client and shuts down cle
       // Restrict the launcher and its Node child to the installation and PostgreSQL tools.
       NODE_OPTIONS: `--permission --allow-fs-read="${scratch}" --allow-fs-write="${scratch}" --allow-fs-read="${postgres}" --allow-child-process ${NET.join(" ")}`,
     };
-    async function serve(pack: string, args: string[], visit: (line: string) => Promise<void>) {
-      const world = spawn(
-        process.execPath,
-        ["node_modules/.bin/clockgrove", "world", "dev", "--pack", pack, ...args, "--port", "0"],
-        {
-          cwd: scratch,
-          env: {
-            ...env,
-            XDG_STATE_HOME: join(scratch, `${pack}-state`),
-            ...(pack === "sample" && {
-              VERCEL_AI_GATEWAY_API_KEY: crypto.randomUUID(),
-              NODE_OPTIONS: `${env.NODE_OPTIONS} --import="${provider}"`,
-            }),
-          },
-          timeout: options.timeout,
+    // A named seed makes the CLI compute the projection hash for the extended pack.
+    const world = spawn(
+      process.execPath,
+      [
+        "node_modules/.bin/clockgrove",
+        "world",
+        "dev",
+        "--pack",
+        "sample",
+        "--scenario",
+        "showcase",
+        "--seed",
+        "showcase",
+        "--spend-cap",
+        "1.50",
+        "--port",
+        "0",
+      ],
+      {
+        cwd: scratch,
+        env: {
+          ...env,
+          VERCEL_AI_GATEWAY_API_KEY: crypto.randomUUID(),
+          NODE_OPTIONS: `${env.NODE_OPTIONS} --import="${provider}"`,
         },
-      );
-      const exited = once(world, "close");
-      let logs = "";
-      world.stderr.setEncoding("utf8").on("data", (text) => {
-        logs += text;
+        timeout: options.timeout,
+      },
+    );
+    const exited = once(world, "close");
+    let logs = "";
+    world.stderr.setEncoding("utf8").on("data", (text) => {
+      logs += text;
+    });
+    try {
+      const lines = createInterface({ input: world.stdout });
+      const { value } = await lines[Symbol.asyncIterator]().next();
+      if (!value) throw new Error(`World exited before ready: ${logs}`);
+      const ready = JSON.parse(value);
+      const read = await inspection(value);
+      const runClient = async (script: string) => {
+        const pending = promisify(execFile)(
+          process.execPath,
+          ["--input-type=module", "-e", script],
+          {
+            ...options,
+            env,
+          },
+        );
+        pending.child.stdin?.end(value);
+        return (await pending).stdout;
+      };
+      const game = Promise.resolve().then(async () => {
+        const result = await runClient(playGame);
+        const { answer, north, up } = JSON.parse(result);
+        expect(answer.turn).toBe(0);
+        expect(north).toMatchObject({ turn: 1, outcome: "playing", look: { name: "Store" } });
+        expect(up).toMatchObject({
+          turn: 2,
+          outcome: "won",
+          look: { name: "Neighborhood" },
+        });
+        const note = { app: "journey", version: "1" };
+        expect(await read("game_client_calls", { gameId: answer.gameId })).toMatchObject({
+          calls: [
+            {
+              ...note,
+              sequence: 1,
+              tool: "begin",
+              words: "Play",
+              traceId: "1".repeat(32),
+              outcome: "started",
+              journalPosition: 1,
+            },
+            {
+              ...note,
+              sequence: 2,
+              tool: "walk",
+              words: "Go north",
+              traceId: "2".repeat(32),
+              outcome: "ok",
+              journalPosition: 2,
+              commandId: "2",
+            },
+            {
+              ...note,
+              sequence: 3,
+              tool: "walk",
+              words: "Go up",
+              traceId: "3".repeat(32),
+              outcome: "won",
+              journalPosition: 3,
+              commandId: "3",
+              rule: "win",
+            },
+          ],
+        });
       });
-      try {
-        const lines = createInterface({ input: world.stdout });
-        const { value } = await lines[Symbol.asyncIterator]().next();
-        if (!value) throw new Error(`World exited before ready: ${logs}`);
-        await visit(value);
-      } finally {
-        world.kill("SIGTERM");
-        await exited;
-      }
-      expect(world.exitCode, logs).toBe(0);
-    }
-    const showcase = serve(
-      "sample",
-      ["--scenario", "showcase", "--spend-cap", "1.50"],
-      async (value) => {
-        const ready = JSON.parse(value);
+      const showcase = Promise.resolve().then(async () => {
         expect(ready.event).toBe("clockgrove.world.ready");
         expect(ready.pack.id).toBe("clockgrove.fixture-hall");
         expect(ready.scenario).toBe("showcase");
         expect(ready.author).toBeUndefined();
         expect(ready.guide).toBeUndefined();
         expect(ready.investigator).toBeUndefined();
-        const result = execFileSync(process.execPath, ["--input-type=module", "-e", play], {
-          ...options,
-          env,
-          input: value,
-        });
+        const result = await runClient(play);
         expect(JSON.parse(result)).toMatchObject({
           spaceId: "fixture.neighborhood",
           receipt: {
@@ -196,7 +283,6 @@ it("plays the installed local world through the packed client and shuts down cle
             attribution: { principalId: "principal-player" },
           },
         });
-        const read = await inspection(value);
         const scope = { version: 1, ...ready.scope };
         const traceId = "abcd1234".repeat(4);
         const post = async (path: string, fields: object) => {
@@ -244,62 +330,15 @@ it("plays the installed local world through the packed client and shuts down cle
         expect(await read("event_why", { ...scope, eventId: event.eventId })).toMatchObject({
           commandId: event.commandId,
         });
-      },
-    );
-    const game = serve("game", [], async (line) => {
-      const result = execFileSync(process.execPath, ["--input-type=module", "-e", playGame], {
-        ...options,
-        env,
-        input: line,
       });
-      const { answer, north, up } = JSON.parse(result);
-      expect(answer.turn).toBe(0);
-      expect(north).toMatchObject({ turn: 1, outcome: "playing" });
-      expect(up).toMatchObject({
-        turn: 2,
-        outcome: "won",
-        look: { name: "Lantern room" },
-      });
-      const read = await inspection(line);
-      const note = { app: "journey", version: "1" };
-      expect(await read("game_client_calls", { gameId: answer.gameId })).toMatchObject({
-        calls: [
-          {
-            ...note,
-            sequence: 1,
-            tool: "begin",
-            words: "Play",
-            traceId: "1".repeat(32),
-            outcome: "started",
-            journalPosition: 1,
-          },
-          {
-            ...note,
-            sequence: 2,
-            tool: "walk",
-            words: "Go north",
-            traceId: "2".repeat(32),
-            outcome: "ok",
-            journalPosition: 2,
-            commandId: "2",
-          },
-          {
-            ...note,
-            sequence: 3,
-            tool: "walk",
-            words: "Go up",
-            traceId: "3".repeat(32),
-            outcome: "won",
-            journalPosition: 3,
-            commandId: "3",
-            rule: "win",
-          },
-        ],
-      });
-    });
-    for (const visit of await Promise.allSettled([showcase, game])) {
-      if (visit.status === "rejected") throw visit.reason;
+      for (const visit of await Promise.allSettled([showcase, game])) {
+        if (visit.status === "rejected") throw visit.reason;
+      }
+    } finally {
+      world.kill("SIGTERM");
+      await exited;
     }
+    expect(world.exitCode, logs).toBe(0);
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
