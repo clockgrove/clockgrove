@@ -1,7 +1,7 @@
 # Scaffolding
 
-The 0.7.0 scaffolder pins the version of the [toolchain](../../world-toolchain/docs/distribution.md)
-it bundles, 0.7.0. Both staged manifests declare `clockgroveProtocolVersion` 1 for the engine's
+The 0.7.1 scaffolder pins the version of the [toolchain](../../world-toolchain/docs/distribution.md)
+it bundles, 0.7.1. Both staged manifests declare `clockgroveProtocolVersion` 1 for the engine's
 scene protocol.
 
 The CLI validates the brief through the bundled Clockgrove toolchain before creating a destination.
@@ -16,7 +16,7 @@ hooks directories remain untouched. The scaffold verifies the repository root be
 The generated repository includes the source brief, generated pack, web builder, headless quest
 check and CI workflow. Its manifest records the generator version, toolchain version,
 source revision and tarball SHA-256. The generator runs once. The world's direct dependency
-is `"clockgrove": "0.7.0"`. Scripts resolve it locally.
+is `"clockgrove": "0.7.1"`. Scripts resolve it locally.
 
 After npm has installed the generator, scaffolding uses the bundled toolchain offline and
 retains `.clockgrove/toolchain.tgz` in the world. The committed lockfile points to the npm

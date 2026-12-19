@@ -1,6 +1,6 @@
 {
   "name": "@clockgrove/client",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "description": "Connect apps and games to a running Clockgrove world.",
   "keywords": [
     "clockgrove",
