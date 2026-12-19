@@ -605,7 +605,7 @@ export function physicalSources(
     readonly eventId: string;
     readonly commandId: string;
     readonly type: string;
-    readonly privacyClass: string;
+    readonly privacyClass?: string;
     readonly payload: unknown;
   }[],
 ): PhysicalSource[] {

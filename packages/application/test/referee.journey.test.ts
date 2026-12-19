@@ -4,13 +4,16 @@ import type {
   ObjectId,
   PrincipalId,
   SpaceId,
+  StreamId,
   WorldPersonaId,
 } from "@clockgrove/contracts";
 import { createWorldState } from "@clockgrove/domain";
 import { emptyVisitorSenses, type VisitorMap } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
 import {
+  encodePartitionState,
   JOURNAL_EVENT_REGISTRY,
+  JournalRangeReader,
   physicalSources,
   prepareVisitorReferee,
   rebuildActorCognition,
@@ -203,16 +206,16 @@ it("recovers a silent refusal and a single audible mark from the public journal"
     state: createWorldState({ ...state, simulationTime: 50n as typeof state.simulationTime }),
     coveredPartitionSequence: 0n,
   };
+  function unexpected(): never {
+    throw new Error("Unexpected I/O during replay from a fork baseline");
+  }
+  const recovery = {
+    birth: { readBirth: unexpected },
+    decodeResource: unexpected,
+  };
   const replayed = await replayPartition(state, start, 2n, {
+    ...recovery,
     events: { readPartition: async () => page },
-    birth: {
-      readBirth: async () => {
-        throw new Error("unexpected birth read");
-      },
-    },
-    decodeResource: () => {
-      throw new Error("unexpected resource read");
-    },
   });
   expect(replayed.state.revision).toBe(8n);
   expect(replayed.state.entities.find(({ objectId }) => objectId === "desk")?.useCondition).toEqual(
@@ -222,7 +225,11 @@ it("recovers a silent refusal and a single audible mark from the public journal"
     physicalSources(page.map((entry) => ({ ...entry, privacyClass: "conversation" }))),
   ).toEqual([]);
   const rebuilt = await rebuildActorCognition(
-    {} as never,
+    {
+      tenantId: state.tenantId,
+      principalId: visitor.principalId,
+      privacyCeiling: { version: 1, allowedCategories: ["public_scene", "private_cognition"] },
+    },
     state,
     {
       policyVersion: "senses@1",
@@ -242,14 +249,40 @@ it("recovers a silent refusal and a single audible mark from the public journal"
     "witness",
     2n,
     {
-      snapshots: { readCommitted: async () => ({ coveredPartitionSequence: 2n }) },
+      ...recovery,
+      artifacts: { put: unexpected, get: unexpected },
+      events: new JournalRangeReader(
+        { readPartitionRows: unexpected, readStreamRows: unexpected },
+        JOURNAL_EVENT_REGISTRY,
+      ),
+      snapshots: {
+        record: unexpected,
+        list: unexpected,
+        readCognition: unexpected,
+        readCommitted: async () => ({
+          scope: { ...state, spaceId },
+          streamId: "scene" as StreamId,
+          coveredPartitionSequence: 2n,
+          coveredStreamSequence: 2n,
+          continuationOpen: false,
+          packContentHash: "pack",
+          stored: encodePartitionState({
+            state: replayed.state,
+            randomState: '[1,["array",[]]]',
+            schedules: [],
+          }),
+        }),
+      },
       perceptionBaseline: async () => ({
         ...start,
+        parentTimelineId: "parent",
+        replay: unexpected,
+        historyAtCut: unexpected,
         perceptionSequence: 0n,
         drafts: [],
         sources: async () => physicalSources(page),
       }),
-    } as never,
+    },
   );
   expect(rebuilt.drafts).toMatchObject([
     {
