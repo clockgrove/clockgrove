@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import {
   chmod,
   copyFile,
+  cp,
   mkdir,
   mkdtemp,
   readdir,
@@ -89,6 +90,9 @@ try {
     path.join(root, "templates/game-target/index.html"),
     path.join(stage, "web/index.html"),
   );
+  await cp(path.join(root, "worlds/fixture/reference"), path.join(stage, "examples/reference"), {
+    recursive: true,
+  });
   await copyFile(path.join(root, "LICENSE"), path.join(stage, "LICENSE"));
   await copyFile(path.join(directory, "README.md"), path.join(stage, "README.md"));
   const published = Object.fromEntries(
@@ -118,7 +122,7 @@ try {
     },
     clockgroveRevision: revision,
     clockgroveProtocolVersion: SCENE_PROTOCOL_VERSION,
-    files: ["bin", "db/schema", "web", "THIRD_PARTY_NOTICES.txt"],
+    files: ["bin", "db/schema", "examples/reference", "web", "THIRD_PARTY_NOTICES.txt"],
   });
   await writeFile(path.join(stage, "THIRD_PARTY_NOTICES.txt"), await notices(inputs));
   await writeFile(path.join(stage, "package.json"), `${JSON.stringify(published, null, 2)}\n`);
