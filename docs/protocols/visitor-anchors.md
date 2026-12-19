@@ -275,6 +275,19 @@ The visitor referee defaults to off. Its allowance applies across
 the world. Each call reserves its maximum cost in micro-USD before dispatch, counting
 at least one unit even for free routes. Changing settings preserves accumulated spend.
 
+## Qualifying the visitor referee
+
+With the [PostgreSQL toolchain](../runbooks/development.md#tools) installed, run
+`pnpm run qualify:referee`. It submits ten actions through the native Worker in a disposable
+fixture world. Each output row gives the action, AI decision and journaled cost in micro-USD.
+With `VERCEL_AI_GATEWAY_API_KEY` unset it uses recorded gateway replies and checks exact outcomes
+and costs. The ordinary runtime test always uses those recordings.
+
+For the post-merge live run, supply `VERCEL_AI_GATEWAY_API_KEY` through the operator environment
+and run the same command. This sends the fixture prompts to Vercel AI Gateway and incurs charges
+against the fixture's one-dollar model allowance. Live decisions may vary. The journey checks
+that every call completes with a cost and that only the local desk can gain a mark.
+
 ## Private visitor senses and hearing
 
 The application contract in `settleVisitorSenses` takes the authenticated principal,
