@@ -52,6 +52,7 @@ export interface MaterialFeedCandidate {
   readonly simTimeMs: bigint;
   readonly category: WorldFeedCategory;
   readonly eventType: string;
+  readonly visitorMovement?: string;
   readonly objectId: ObjectId | null;
   readonly text: string;
   readonly signals: MaterialitySignals;
@@ -94,10 +95,11 @@ export function rankMaterialFeed(
   for (const candidate of [...candidates].sort(compare)) {
     const value = score(policy, candidate.signals);
     const key =
-      (candidate.category === "movement" || candidate.category === "resource") &&
+      candidate.visitorMovement ??
+      ((candidate.category === "movement" || candidate.category === "resource") &&
       candidate.objectId !== null
         ? JSON.stringify([candidate.category, candidate.eventType, candidate.objectId])
-        : undefined;
+        : undefined);
     const prior = key === undefined ? undefined : repetitive.get(key);
     if (prior !== undefined) {
       prior.events.push(candidate);

@@ -322,6 +322,8 @@ sentence citing the event:
 
 Pages cover ≤100 authorized settled public events. Pass `nextAfterEventId` as `afterEventId` even after nonmaterial pages. Continuations require authorized settled unread events.
 
+Other visitors’ joins, arrivals and departures are movement items. Repeated movements of the same kind by one visitor in one room group their citations on that page. Say, emote and whisper appear individually as routine items. The reader’s room at each event and the scene’s full-detail sight or sound rules determine what appears. A whisper requires the same room and an exact match on the recipient’s principal, membership and persona. A move describes only the visible side of the crossing.
+
 Pending (at page end), broken and expired promises need attention. Kept promises remain history. Each cites its on-page events.
 
 Intervals span cursor (initially genesis/fork) and visible page times, including lagging spaces. Empty endpoints coincide.

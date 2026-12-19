@@ -7,12 +7,15 @@ import {
   VISITOR_USE,
 } from "@clockgrove/application";
 import type {
+  PrincipalId,
   SceneConnectionAttachment,
   SceneCueKind,
   ScenePerception,
   ScenePerceptionGap,
   SceneSpaceDescription,
   SpaceId,
+  WorldMembershipId,
+  WorldPersonaId,
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import { fixedPoint, type WorldBehaviorPolicy, type WorldState } from "@clockgrove/domain";
@@ -169,6 +172,37 @@ function hasFullDetail(result: ReturnType<typeof senseSubject>, observerId: stri
     result.value.perceptions.some(
       (item) => item.observerId === observerId && item.detailLevel === "full",
     )
+  );
+}
+
+export function visitorSpeechAt(
+  speech: ReturnType<typeof decodeVisitorSpeech>,
+  spaceId: SpaceId,
+  listener: {
+    principalId: PrincipalId;
+    personaId: WorldPersonaId;
+    worldMembershipId: WorldMembershipId;
+  },
+) {
+  return (
+    speech.spaceId === spaceId &&
+    (speech.kind !== "whisper" ||
+      (speech.recipientPersonaId === listener.personaId &&
+        speech.recipientPrincipalId === listener.principalId &&
+        speech.recipientWorldMembershipId === listener.worldMembershipId))
+  );
+}
+
+export function perceivesVisitor(
+  state: WorldState,
+  policy: WorldPerceptionPolicy,
+  anchor: PerceptionAnchor,
+  eventId: string,
+  modality: "sight" | "sound",
+) {
+  return hasFullDetail(
+    senseSubject(state, policy, anchor, undefined, eventId, modality),
+    anchor.observerId,
   );
 }
 
@@ -427,22 +461,20 @@ export async function readScenePerceptions(
     const anchor = { observerId, spaceId, ceiling: "full" } as const;
     if (event.type === "VisitorSpeech") {
       const speech = decodeVisitorSpeech(event);
-      const { kind, spaceId: room, text } = speech;
+      const { kind, text } = speech;
       const speakerPersonaId = event.attribution.personaId;
       if (
         !speakerPersonaId ||
-        room !== spaceId ||
-        (kind === "whisper" &&
-          (speech.recipientPersonaId !== personaId ||
-            speech.recipientPrincipalId !== principalId ||
-            speech.recipientWorldMembershipId !== worldMembershipId))
+        !visitorSpeechAt(speech, spaceId, { principalId, personaId, worldMembershipId })
       )
         continue;
       const modality = kind === "emote" ? "sight" : "sound";
-      if (kind !== "whisper" && policy) {
-        const result = senseSubject(at, policy, anchor, undefined, event.eventId, modality);
-        if (!hasFullDetail(result, observerId)) continue;
-      }
+      if (
+        kind !== "whisper" &&
+        policy &&
+        !perceivesVisitor(at, policy, anchor, event.eventId, modality)
+      )
+        continue;
       frames.push({
         protocolVersion: 1,
         type: "perception",

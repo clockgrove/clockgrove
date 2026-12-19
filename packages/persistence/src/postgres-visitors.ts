@@ -483,6 +483,33 @@ export function sceneVisitorAnchor(
   });
 }
 
+/** Summary pages follow transaction order, which need not match the order of room changes. */
+export function sceneVisitorAnchors(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: VisitorScope,
+  positions: readonly bigint[],
+) {
+  return withClientTransaction(client, { authorization }, async () => {
+    const cut = await parentCut(client, scope, false);
+    const { rows } = await client.query(
+      `SELECT requested.position::text AS position, visit.*
+         FROM unnest($10::bigint[]) AS requested(position)
+         CROSS JOIN LATERAL (
+           ${history} AND partition_sequence<=requested.position
+           ORDER BY partition_sequence DESC LIMIT 1
+         ) AS visit`,
+      [...historyValues(scope, cut), positions.map(String)],
+    );
+    return new Map(
+      rows.map((row) => [
+        BigInt((row as { position: string }).position),
+        decodeVisitorTransition(row).spaceId,
+      ]),
+    );
+  });
+}
+
 /** Match the public room snapshot even if a carry or drop has since committed. */
 export function scenePossessions(
   client: PostgreSqlClient,
