@@ -1,13 +1,13 @@
 # World toolchain
 
-`clockgrove` 0.5.0 targets Clockgrove scene protocol 1. Its packed
+`clockgrove` 0.6.0 targets Clockgrove scene protocol 1. Its packed
 `package.json` records this as `"clockgroveProtocolVersion": 1`.
 
 From a world repository with a `world-brief.yaml`, install the staged tarball and run the
 local commands. Choose fresh output paths for the source pack and compiled artifact.
 
 ```sh
-npm install /path/to/output/clockgrove-0.5.0.tgz
+npm install /path/to/output/clockgrove-0.6.0.tgz
 npx --no-install clockgrove brief check --brief world-brief.yaml
 npx --no-install clockgrove pack from-brief --brief world-brief.yaml --out pack
 npx --no-install clockgrove pack build --pack pack --out artifact.json
