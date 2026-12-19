@@ -35,7 +35,7 @@
     "music-metadata": "13.3.0",
     "pg": "8.23.1",
     "standardwebhooks": "1.4.2",
-    "unpdf": "2.2.3",
+    "unpdf": "3.0.0",
     "strtok3": "10.8.0"
   },
   "devDependencies": {
