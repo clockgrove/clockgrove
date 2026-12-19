@@ -11,7 +11,7 @@ import { type LocalWorldReady, runLocalWorld } from "../local/world.js";
 const run = promisify(execFile);
 const parent = "00-11223344556677889900aabbccddeeff-0123456789abcdef-01";
 const player = `
-import { PrivateGameClient, WorldClient } from "@clockgrove/client";
+import { ApiRefusal, PrivateGameClient, WorldClient } from "@clockgrove/client";
 const parents = [];
 const world = new WorldClient(process.argv[2], {
   fetch(input, init) {
@@ -32,7 +32,22 @@ const owner = await credential();
 const before = await client.list(owner);
 const refused = await client.act(...game, { kind: "move", exit: "up" });
 const why = await client.why(...game);
-const won = await client.act(...game, { kind: "move", exit: "north" });
+const note = { app: "text", version: "1" };
+const unknown = await client.recordCall(...game, { ...note, tool: "parse", words: " 🐝?" });
+const parsed = await client.completeCall(...game, unknown.sequence, {
+  answerBytes: 28, elapsedMs: 21.5,
+  modelCalls: [{
+    feature: "parse", requestedModel: "a", servedModel: "b",
+    inputTokens: 12, outputTokens: 2, costUsd: null, latencyMs: 15, firstTextMs: 10
+  }]
+});
+const won = await client.act(...game, { kind: "move", exit: "north" }, {
+  call: { ...note, tool: "walk", words: "Go north" }
+});
+const walked = await client.completeCall(...game, won.callSequence, { answerBytes: 10, elapsedMs: 3 });
+const page = await client.calls(answer.gameId, owner, { after: 3, limit: 1 });
+const next = await client.calls(answer.gameId, owner, { after: page.calls[0].sequence });
+const forbidden = await client.calls(...game).catch(error => [error instanceof ApiRefusal, error.status, error.reason]);
 const all = await client.list(owner);
 const first = await client.list(owner, { limit: 1 });
 const last = await client.list(owner, { limit: 1, cursor: first.nextCursor });
@@ -50,6 +65,8 @@ console.log(JSON.stringify({
   ids: [answer.gameId, other.answer.gameId],
   before: before.games.map(game => game.gameId),
   all, first, last, denied,
+  callTraces: [unknown.traceId, won.traceId],
+  completed: [parsed, walked], page, next, forbidden,
   parents, traces: [supplied.traceId, generated.traceId],
   start: [answer.turn, answer.outcome], refusal: [refused.turn, why.refusal, past.refusal], event,
   result: [won.turn, won.outcome, score, current.turn], points,
@@ -115,6 +132,7 @@ it("wins the local lighthouse game using only the packed client", async ({ onTes
       first,
       last,
       denied,
+      callTraces,
       ...output
     } = JSON.parse(result.stdout);
     expect(before).toEqual([other, played]);
@@ -133,7 +151,67 @@ it("wins the local lighthouse game using only the packed client", async ({ onTes
     expect(
       observations.map((line) => /traceId["']?:\s*["']([0-9a-f]{32})["']/u.exec(line)?.[1]),
     ).toEqual(traces);
+    expect(callTraces).toEqual([
+      expect.stringMatching(/^[a-f0-9]{32}$/u),
+      expect.stringMatching(/^[a-f0-9]{32}$/u),
+    ]);
+    expect(callTraces[0]).not.toBe(callTraces[1]);
     expect(output).toEqual({
+      completed: [{ sequence: 4 }, { sequence: 5 }],
+      forbidden: [true, 403, "forbidden"],
+      page: {
+        calls: [
+          {
+            sequence: 4,
+            traceId: callTraces[0],
+            app: "text",
+            version: "1",
+            tool: "parse",
+            words: " 🐝?",
+            wordLength: 4,
+            outcome: "not-understood",
+            commandId: null,
+            journalPosition: null,
+            rule: null,
+            points: [],
+            answerBytes: 28,
+            elapsedMs: 21.5,
+            modelCalls: [
+              {
+                feature: "parse",
+                requestedModel: "a",
+                servedModel: "b",
+                inputTokens: 12,
+                outputTokens: 2,
+                costUsd: null,
+                latencyMs: 15,
+                firstTextMs: 10,
+              },
+            ],
+          },
+        ],
+      },
+      next: {
+        calls: [
+          {
+            sequence: 5,
+            traceId: callTraces[1],
+            app: "text",
+            version: "1",
+            tool: "walk",
+            words: "Go north",
+            wordLength: 8,
+            outcome: "won",
+            commandId: "2",
+            journalPosition: 2,
+            rule: null,
+            points: ["charts"],
+            answerBytes: 10,
+            elapsedMs: 3,
+            modelCalls: [],
+          },
+        ],
+      },
       parents: [parent, generated],
       traces,
       start: [0, "playing"],
