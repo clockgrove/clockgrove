@@ -1,14 +1,14 @@
 # AI content disclosure policy
 
-How Clockgrove tells players which content AI made. It uses Steam's two categories ([PC Gamer report](https://www.pcgamer.com/software/ai/steam-updates-ai-disclosure-form-to-specify-that-its-focused-on-ai-generated-content-that-is-consumed-by-players-not-efficiency-tools-used-behind-the-scenes/)): content made before shipping, and content a model makes while the game runs. It covers what players see, hear or read, and points at the plans that build each disclosure without changing their acceptance.
+Clockgrove follows Steam’s two disclosure categories for player-facing AI content ([PC Gamer report](https://www.pcgamer.com/software/ai/steam-updates-ai-disclosure-form-to-specify-that-its-focused-on-ai-generated-content-that-is-consumed-by-players-not-efficiency-tools-used-behind-the-scenes/)). The linked plans retain their acceptance criteria.
 
 ## Pre-generated content
 
 Assets made with AI before shipping: sprites, art, audio, text.
 
-- **Who discloses.** The engine refers to assets by id only and holds no asset files, provenance or review. The client that draws the world owns its assets, so it discloses its AI-made ones.
+- **Who discloses.** Clients own and disclose their AI-made assets. The engine holds only asset IDs, no files, provenance or reviews.
 - **Per asset.** An asset records how it was made as an [IPTC Digital Source Type](https://cv.iptc.org/newscodes/digitalsourcetype/) (`trainedAlgorithmicMedia`, `compositeWithTrainedAlgorithmicMedia` or `digitalCreation`), in its provenance record and embedded in the file's XMP, so any tool or store can read it. Assetgrove writes it.
-- **Review.** AI-made assets go through the same human review as any other asset: a named reviewer approves each one before it ships. Assetgrove never approves an asset.
+- **Review.** Every asset, AI-made or otherwise, requires a named human reviewer’s approval before shipping. Assetgrove never approves assets.
 
 ## Live-generated content
 

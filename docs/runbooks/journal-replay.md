@@ -166,22 +166,20 @@ The format is v1 (`packages/application/src/snapshots.ts`), pinned by the golden
 
 ## Replay and acceleration metadata
 
-Replay reads `event_bytes` in journal-position order through `decodeEventBytes`, which admits only envelope version 2.
+Partition replay (`packages/application/src/partition-replay.ts`) decodes `event_bytes` in journal-position order with `decodeEventBytes` (v2 only).
 
-A partition replays from its stored birth (`packages/application/src/partition-replay.ts`):
+- `replayBirth` calls `readBirth` and `reconstructBirthState`, requiring the stored `seedProjectionHash` or throwing `ReplayIntegrityError("birth")`.
+- `replayPartition` pages through subsequent events (2,000/page), skipping provisioning and folding kernel events with `replayWorldEvents`. Domain refusal raises `ReplayIntegrityError("replay-threw")`, premature end `ReplayIntegrityError("truncated")`. Range-read errors propagate.
+- Partition replay, rule recovery and scene history apply public `visitor.referee` effects (`{effect, outcome}`) without model calls. Null transitions silently restore simulation time at unchanged revision. Changed marks use `visitor.use` sound under normal visibility rules, retaining the referee event ID and `visitor.referee` cue reference.
 
-- `replayBirth` reads the birth (`readBirth`), rebuilds it (`reconstructBirthState`) and requires the stored `seedProjectionHash`, else `ReplayIntegrityError("birth")`.
-- `replayPartition` reads events after the start in pages of 2,000, skips provisioning events and folds kernel events with `replayWorldEvents`. A domain refusal is `ReplayIntegrityError("replay-threw")`; a partition ending before the target is `ReplayIntegrityError("truncated")`. Range-read errors propagate.
-- A public `visitor.referee` event records `{effect, outcome}`. Partition replay, rule recovery and scene history apply the recorded effect without calling the model. A null transition preserves the revision and restores simulation time silently. A changed mark uses the `visitor.use` sound perception under the usual visibility rules. Its cue retains the referee event ID and `visitor.referee` reference.
-
-`verifyPartitionReplay(authorization, scope, mode, ports)` fixes its target from one read of the committed row. It runs a full replay from birth and one from the latest snapshot plus the suffix. Mode `diagnostic` also pauses the full replay at every snapshot to compare its `state_hash`. Disagreements go in `mismatches` (`full-vs-live`, `snapshot-vs-live`, `checkpoint:<snapshotId>`) with `verified: false`. A corrupt birth, event or snapshot throws its typed error.
+`verifyPartitionReplay(authorization, scope, mode, ports)` reads the committed target once and replays from birth and the latest snapshot. During full replay, `diagnostic` also checks each snapshot’s `state_hash`. Differences yield `verified: false` and `mismatches` (`full-vs-live`, `snapshot-vs-live`, `checkpoint:<snapshotId>`). Corrupt births, events or snapshots raise typed errors.
 
 ## Replay bundle
 
-A replay bundle (`packages/application/src/replay-bundle.ts`) carries one partition's public events out of PostgreSQL, to verify with no database. v1 is hashed and **unsigned**.
+`packages/application/src/replay-bundle.ts` exports one partition’s public PostgreSQL events for offline verification. v1 is hashed and **unsigned**.
 
-- **Format v1:** canonical bytes of `{ kind: "clockgrove.replay-bundle", version: 1, manifest, birth, events }`. The manifest records scope, head, compatibility set, privacy classes, expected final state hash and each section's SHA-256; its hash is the bundle ID. Bundle bytes differ between databases; the final state hash does not.
-- **Export:** `exportReplayBundle(authorization, scope, ports)` reads under the caller's authorization and writes nothing. A ceiling that hides events leaves a gap, so the bundle never verifies.
+- **Format v1:** canonical bytes of `{ kind: "clockgrove.replay-bundle", version: 1, manifest, birth, events }`. The manifest records scope, head, compatibility set, privacy classes, expected final state hash and per-section SHA-256. Its hash identifies the bundle. Only bundle bytes vary across databases, never the final state hash.
+- **Export:** `exportReplayBundle(authorization, scope, ports)` is read-only under caller authorization. Gaps from privacy ceilings prevent verification.
 - **Verify:** `verifyReplayBundle(bytes, { decodeResource })` checks format, section hashes and compatibility, replays over in-memory ports, and requires the final hash and privacy classes. Failures are `ReplayBundleIntegrityError` (`malformed`, `section-hash`, `final-state`, `privacy`) or `ReplayBundleIncompatibleError(field)`.
 - **Authenticity:** a hash proves integrity, not origin. Compare `finalStateHash` with an independent reference, such as the golden.
 
