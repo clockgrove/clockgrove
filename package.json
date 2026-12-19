@@ -102,19 +102,23 @@
     "test:a11y": "vitest run --root packages/client --config vitest.config.ts test/text-client.journey.contract.test.ts && pnpm run test:runtime --maxWorkers=1 apps/runtime/test/text-screens.journey.postgres.test.ts apps/runtime/test/text-home.journey.postgres.test.ts apps/runtime/test/text-residents.journey.postgres.test.ts apps/runtime/test/text-ecology.journey.postgres.test.ts apps/runtime/test/text-journal.journey.postgres.test.ts apps/runtime/test/text-tasks.journey.postgres.test.ts apps/runtime/test/text-settings.journey.postgres.test.ts"
   },
   "devDependencies": {
+    "@arethetypeswrong/cli": "0.18.6",
     "@biomejs/biome": "2.6.10",
     "@types/node": "26.6.11",
     "@typescript/native": "npm:typescript@7.0.2",
     "ajv": "8.20.0",
     "dependency-cruiser": "18.9.0",
+    "esbuild": "0.28.2",
     "libpg-query": "18.3.0",
+    "marked": "18.4.2",
+    "parse5": "8.1.1",
+    "playwright": "1.65.0",
+    "publint": "0.3.25",
     "turbo": "2.11.13",
     "typescript": "npm:@typescript/typescript6@6.0.2",
     "vitest": "5.1.2",
     "wrangler": "4.171.0",
     "yaml": "2.9.1",
-    "zod": "4.6.7",
-    "playwright": "1.65.0",
-    "esbuild": "0.28.2"
+    "zod": "4.6.7"
   }
 }
