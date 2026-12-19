@@ -5,6 +5,7 @@ import {
   createPrivateGameWorld,
   type GameAction,
   type GameAnswer,
+  type GameEvent,
   type PrivateGameDefinition,
 } from "@clockgrove/simulator";
 import { SignJWT } from "jose";
@@ -19,7 +20,13 @@ import {
 import { callNote, callRecord, completion, page } from "./private-game-calls.js";
 import { openGameStore } from "./private-game-store.js";
 
-import { gameJournal, playerAnswer, playerRefusal, scorePoints } from "./private-game-view.js";
+import {
+  gameJournal,
+  playerAnswer,
+  playerHint,
+  playerRefusal,
+  scorePoints,
+} from "./private-game-view.js";
 
 const guest = {
   kind: "shared-key",
@@ -134,6 +141,26 @@ function action(value: unknown): GameAction | undefined {
   }
 }
 
+function replayPrefix(
+  game: ReturnType<ReturnType<typeof createPrivateGameWorld>["start"]>,
+  journal: readonly GameEvent[],
+) {
+  // Replay inputs only. Each turn regenerates its hearings and awards for the new guest.
+  for (const entry of journal) {
+    switch (entry.kind) {
+      case "action":
+        if (game.act(entry.action).refusal) throw new Error("Inconsistent game journal");
+        break;
+      case "undo":
+        game.undo();
+        break;
+      case "start-over":
+        game.startOver();
+        break;
+    }
+  }
+}
+
 function viewerId({ issuer, subject }: IssuedToken) {
   return createHash("sha256").update(JSON.stringify({ issuer, subject })).digest("hex");
 }
@@ -199,16 +226,38 @@ export function openPrivateGames(options: {
     const operation = start ? "start" : (route?.[2] ?? "answer");
     const read =
       request.method === "GET" &&
-      ["answer", "why", "score", "why-score", "journal", "calls"].includes(operation);
+      ["answer", "why", "score", "why-score", "journal", "recap", "hint", "calls"].includes(
+        operation,
+      );
+    const copy = request.method === "POST" && operation === "copy";
     const write =
       request.method === "POST" &&
       ["act", "undo", "start-over", "restart", "calls"].includes(operation);
-    if (!start && !(id && (read || write || complete)))
+    if (!start && !(id && (read || write || copy || complete)))
       return json({ error: "unknown-route" }, 404);
 
     const auth = request.headers.get("authorization");
+    async function inspector(credential: string, player: IssuedToken) {
+      const linked = await verifier.authenticate(credential).catch(() => undefined);
+      if (linked && linked.callerKind !== "service") return inspectOwner(linked, player);
+      return undefined;
+    }
     let token: string | undefined;
-    if (start && auth === null) {
+    let source: GameEvent[] | undefined;
+    if (copy && id) {
+      const bearer = /^Bearer (\S+)$/iu.exec(auth ?? "")?.[1];
+      if (!bearer) return json({ error: "invalid-token" }, 401);
+      const caller = await verifier.verifyToken(bearer).catch(() => undefined);
+      if (!caller || caller.callerKind === "service") return json({ error: "invalid-token" }, 401);
+      if (!(await inspector(bearer, caller))) {
+        store.denyInspection(id, viewerId(caller), operation);
+        return denied();
+      }
+      source = store.inspectJournal(id);
+      store.audit(viewerId(caller), id, operation, source ? "allow" : "deny");
+      if (!source) return denied();
+    }
+    if (source || (start && auth === null)) {
       // A local guest can resume over a long campaign without a refresh service.
       token = await new SignJWT({})
         .setProtectedHeader({ alg: "HS256" })
@@ -223,19 +272,16 @@ export function openPrivateGames(options: {
     if (!credential) return json({ error: "invalid-token" }, 401);
     const verified = await verifier.verifyToken(credential).catch(() => undefined);
     const player = verified && verified.callerKind !== "service" ? verified : undefined;
-    const linked =
-      read && player && (await verifier.authenticate(credential).catch(() => undefined));
-    const viewer =
-      player && linked && linked.callerKind !== "service" && (await inspectOwner(linked, player));
+    const viewer = read && player && (await inspector(credential, player));
     const missing = () => json({ error: "unknown-game" }, 404);
     if (read && operation === "calls" && id) {
       if (!player || !viewer) {
-        if (player) store.denyInspection(id, viewerId(player));
+        if (player) store.denyInspection(id, viewerId(player), operation);
         return json({ error: "forbidden" }, 403);
       }
       const cursor = page(searchParams);
       if (!cursor) {
-        store.denyInspection(id, viewerId(player));
+        store.denyInspection(id, viewerId(player), operation);
         return json({ error: "invalid-page" }, 400);
       }
       const calls = store.inspect(
@@ -285,7 +331,29 @@ export function openPrivateGames(options: {
       if (!note) return "invalid-call";
       if (text === null) return "invalid-body";
       if (text === undefined) return "request-too-large";
-      if (operation === "act") {
+      if (source) {
+        let value: unknown;
+        try {
+          value = JSON.parse(text);
+        } catch {
+          return "invalid-body";
+        }
+        if (
+          !value ||
+          typeof value !== "object" ||
+          Object.keys(value).length !== 1 ||
+          !("position" in value) ||
+          typeof value.position !== "number" ||
+          !Number.isInteger(value.position)
+        )
+          return "invalid-body";
+        const { position } = value;
+        if (position < 1 || position > source.length) return "unknown-event";
+        // Include all consequences of the selected action.
+        let end = position;
+        while (source[end]?.kind === "hearing" || source[end]?.kind === "point") end++;
+        source = source.slice(0, end);
+      } else if (operation === "act") {
         try {
           input = action(JSON.parse(text));
           if (!input) return "invalid-action";
@@ -296,11 +364,21 @@ export function openPrivateGames(options: {
       return undefined;
     }
     const error = validate();
+    if (error === "unknown-event") return json({ error }, 404);
     const invalid = () => json({ error }, error === "request-too-large" ? 413 : 400);
     const world = createPrivateGameWorld(options.definition, issuer);
-    if (!id) {
+    if (!id || copy) {
       if (!note || error) return invalid();
       const game = world.start(issuer);
+      if (source) {
+        // Validate facts under the recorded identity before regenerating them for the guest.
+        try {
+          world.replay(source);
+        } catch {
+          return json({ error: "durable_state_corrupt" }, 500);
+        }
+        replayPrefix(game, source);
+      }
       const answer = game.read();
       const journal = game.snapshot().journal;
       return (
@@ -333,6 +411,10 @@ export function openPrivateGames(options: {
       switch (operation) {
         case "answer":
           return result(inspect ? game.read() : playerAnswer(game.read()));
+        case "hint":
+          return result({ hint: playerHint(playerAnswer(game.read())) });
+        case "recap":
+          return result({ journal: gameJournal(game, false) });
         case "score":
           return result({ score: game.read().score });
         case "why-score":

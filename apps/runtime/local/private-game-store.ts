@@ -122,6 +122,12 @@ export function openGameStore(directory: string, now: () => number) {
         return log(id, call, response);
       });
     },
+    inspectJournal(id: string) {
+      const prior = access(() => inspectGame.get(id)?.state);
+      if (typeof prior !== "string") return undefined;
+      const state: RecordState = JSON.parse(prior);
+      return state.journal;
+    },
     play(
       id: string,
       owner: string,
@@ -161,8 +167,8 @@ export function openGameStore(directory: string, now: () => number) {
         return exists.get(id, sequence) ? "call-completed" : "unknown-call";
       });
     },
-    denyInspection(id: string, viewer: string) {
-      access(() => audit.run(viewer, id, "calls", "deny"));
+    denyInspection(id: string, viewer: string, operation: "calls" | "copy") {
+      access(() => audit.run(viewer, id, operation, "deny"));
     },
     inspect(id: string, principal: string, conversation: boolean, after: number, limit: number) {
       return access((time) => {

@@ -2,74 +2,36 @@ import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { beforeAll, expect, it, vi } from "vitest";
 import { writeLighthouseGame } from "../../../packages/simulator/test/fixtures/winnability.js";
 import { TEST_ISSUER } from "../local/test-issuer.js";
-import { bundleLocalWorker, type LocalWorldReady, runLocalWorld } from "../local/world.js";
-
-const browser = "https://play.example";
+import * as localWorld from "../local/world.js";
+import { browser, call, serve } from "./private-game-http.js";
 
 // Only the compiled code is shared. Each start still provisions a fresh runtime and database.
-let bundleDirectory: string;
+const { runLocalWorld } = localWorld;
 let workerScript: string;
+function withWorker(privateGameOwnerConversation = true): typeof runLocalWorld {
+  return (options, ...args) =>
+    runLocalWorld({ ...options, workerScript, privateGameOwnerConversation }, ...args);
+}
+
 beforeAll(async () => {
-  bundleDirectory = await mkdtemp(join(tmpdir(), "private-worker-"));
-  workerScript = await bundleLocalWorker(bundleDirectory);
-});
-afterAll(async () => {
-  if (bundleDirectory) await rm(bundleDirectory, { recursive: true, force: true });
-});
-
-async function serve<T>(
-  pack: string,
-  play: (line: LocalWorldReady) => Promise<T>,
-  privateGameNow = Date.now,
-  privateGameOwnerConversation = true,
-) {
-  const stop = Promise.withResolvers<void>();
-  const ready = Promise.withResolvers<LocalWorldReady>();
-  const running = runLocalWorld(
-    {
-      pack,
-      workerScript,
-      clientOrigins: [browser],
-      privateGameDirectory: join(pack, "state"),
-      privateGameNow,
-      privateGameOwnerConversation,
-      spendCapMicrousd: 10_000,
-      port: 0,
-      sessionMs: 5 * 60_000,
-    },
-    ready.resolve,
-    stop.promise,
-    "fixture-gateway-key",
-  );
+  const directory = await mkdtemp(join(tmpdir(), "private-worker-"));
   try {
-    return await play(
-      await Promise.race([
-        ready.promise,
-        running.then(() => {
-          throw new Error("Stopped before ready");
-        }),
-      ]),
-    );
-  } finally {
-    stop.resolve();
-    await running;
+    workerScript = await localWorld.bundleLocalWorker(directory);
+    const runtime = vi.spyOn(localWorld, "runLocalWorld").mockImplementation(withWorker());
+    return async () => {
+      runtime.mockRestore();
+      await rm(directory, { recursive: true, force: true });
+    };
+  } catch (error) {
+    await rm(directory, { recursive: true, force: true });
+    throw error;
   }
-}
+});
 
-async function call(origin: string, path: string, token?: string, body?: object, status = 200) {
-  const response = await fetch(`${origin}/v1/private-games${path}`, {
-    method: body ? "POST" : "GET",
-    ...(token ? { headers: { authorization: `Bearer ${token}` } } : {}),
-    ...(body ? { body: JSON.stringify(body) } : {}),
-  });
-  expect(response.status).toBe(status);
-  return JSON.parse(await response.text());
-}
-
-async function playWithNotes({ origin, owner, player }: LocalWorldReady) {
+async function playWithNotes({ origin, owner, player }: localWorld.LocalWorldReady) {
   const records: object[] = [];
   async function send(
     tool: string,
@@ -393,53 +355,49 @@ it("isolates guest and visitor games, explains refusals and resumes a scored gam
     }
     return { ...guest, calls: await playWithNotes(world) };
   });
-  await serve(
-    pack,
-    async ({ origin, owner }) => {
-      expect(await call(origin, `${calls}?after=1&limit=1`, owner.credential)).toMatchObject({
-        calls: [{ sequence: 2, words: "redacted", wordLength: 11 }],
-      });
-      const read = (suffix: string) => call(origin, `/${answer.gameId}${suffix}`, token);
-      const post = (op: string, body = {}) => call(origin, `/${answer.gameId}/${op}`, token, body);
-      expect(await read("/score")).toEqual({ score: 1 });
-      expect(await read("/why-score")).toEqual({
-        points: [{ cause: 7, event: { kind: "moved" } }],
-      });
-      const unknown = { code: "unknown-target", reason: "Try listening or feeling around here." };
-      expect(await read("/journal")).toEqual({
-        refusals: [
-          { code: "no-exit", reason: "There is no such exit here." },
-          { code: "not-held", reason: "You are not carrying that object." },
-          { code: "same-object", reason: "Choose a different target." },
-          unknown,
-          unknown,
-        ],
-        journal: [
-          {
-            kind: "started",
-            gameId: answer.gameId,
-            guestId: answer.guestId,
-            place: "Lighthouse hall",
-          },
-          ...[
-            { kind: "listen" },
-            { kind: "touch" },
-            { kind: "pickup", objectId: "beacon.hammer" },
-            { kind: "put", objectId: "beacon.hammer", containerId: "beacon.chest" },
-          ].map((action) => ({ kind: "action", action, place: "Lighthouse hall" })),
-          { kind: "start-over", place: "Lighthouse hall" },
-          { kind: "action", action: north, place: "Chart gallery" },
-          { kind: "point", cause: 7 },
-        ],
-      });
-      expect(await read("")).toMatchObject({ turn: 1, score: 1, outcome: "won" });
-      expect(await post("undo")).toEqual(answer);
-      expect(await post("act", north)).toMatchObject({ turn: 1, outcome: "won" });
-      expect(await post("restart")).toEqual(answer);
-    },
-    Date.now,
-    false,
-  );
+  vi.mocked(localWorld.runLocalWorld).mockImplementationOnce(withWorker(false));
+  await serve(pack, async ({ origin, owner }) => {
+    expect(await call(origin, `${calls}?after=1&limit=1`, owner.credential)).toMatchObject({
+      calls: [{ sequence: 2, words: "redacted", wordLength: 11 }],
+    });
+    const read = (suffix: string) => call(origin, `/${answer.gameId}${suffix}`, token);
+    const post = (op: string, body = {}) => call(origin, `/${answer.gameId}/${op}`, token, body);
+    expect(await read("/score")).toEqual({ score: 1 });
+    expect(await read("/why-score")).toEqual({
+      points: [{ cause: 7, event: { kind: "moved" } }],
+    });
+    const unknown = { code: "unknown-target", reason: "Try listening or feeling around here." };
+    expect(await read("/journal")).toEqual({
+      refusals: [
+        { code: "no-exit", reason: "There is no such exit here." },
+        { code: "not-held", reason: "You are not carrying that object." },
+        { code: "same-object", reason: "Choose a different target." },
+        unknown,
+        unknown,
+      ],
+      journal: [
+        {
+          kind: "started",
+          gameId: answer.gameId,
+          guestId: answer.guestId,
+          place: "Lighthouse hall",
+        },
+        ...[
+          { kind: "listen" },
+          { kind: "touch" },
+          { kind: "pickup", objectId: "beacon.hammer" },
+          { kind: "put", objectId: "beacon.hammer", containerId: "beacon.chest" },
+        ].map((action) => ({ kind: "action", action, place: "Lighthouse hall" })),
+        { kind: "start-over", place: "Lighthouse hall" },
+        { kind: "action", action: north, place: "Chart gallery" },
+        { kind: "point", cause: 7 },
+      ],
+    });
+    expect(await read("")).toMatchObject({ turn: 1, score: 1, outcome: "won" });
+    expect(await post("undo")).toEqual(answer);
+    expect(await post("act", north)).toMatchObject({ turn: 1, outcome: "won" });
+    expect(await post("restart")).toEqual(answer);
+  });
 }, 240_000);
 
 it("keeps the denying mobility policy visible only to the world owner", async ({
