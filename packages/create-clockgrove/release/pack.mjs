@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { execFileSync } from "node:child_process";
+import { statSync } from "node:fs";
 import {
   access,
   chmod,
@@ -442,7 +443,6 @@ try {
     "make-a-world-install": "bin/install-skill.mjs",
     assetgrove: "bin/assetgrove.mjs",
     "assetgrove-prices": "bin/assetgrove-prices.mjs",
-    clockgrove: "bin/clockgrove.mjs",
   };
   source.files = [
     "bin",
@@ -556,7 +556,21 @@ async function shipDependency(name, resolver, destination, inputs, ancestors = n
     recursive: true,
     filter: (file) => {
       const relative = path.relative(source, file).split(path.sep);
-      if (file.endsWith(".map") || relative.includes("node_modules")) return false;
+      if (
+        relative.some((part) =>
+          ["node_modules", "test", "tests", "fixtures", "scripts"].includes(part),
+        )
+      )
+        return false;
+      // These are private CLI dependencies. Keep executable modules, codecs and notices.
+      if (
+        !statSync(file).isDirectory() &&
+        !/^(?:package\.json|licen[sc]e\b.*|notice\b.*|third_party_notices\b.*|.*\.(?:[cm]?js|wasm))$/iu.test(
+          path.basename(file),
+        )
+      )
+        return false;
+      if (name === "jsonc-parser" && relative[0] === "lib" && relative[1] === "esm") return false;
       if (name === "colorjs.io" && relative[0] === "src" && file.endsWith(".js")) return false;
       return (
         name !== "colorjs.io" ||
@@ -566,6 +580,11 @@ async function shipDependency(name, resolver, destination, inputs, ancestors = n
       );
     },
   });
+  if (name === "jsonc-parser") {
+    // Node loads the UMD main entry. The module field targets bundlers.
+    delete manifest.module;
+    await writeFile(path.join(target, "package.json"), `${JSON.stringify(manifest, null, 2)}\n`);
+  }
   if (name === "colorjs.io") {
     // One split graph keeps the class and mutable registries shared by every ESM entry.
     await build({

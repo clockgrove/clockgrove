@@ -2,7 +2,13 @@
 
 <img src="assets/brand/clockgrove/web/icon-192.png" width="96" height="96" alt="Clockgrove mark: tree rings with a twig and a leafy branch for clock hands">
 
-Clockgrove is an open-source engine for persistent worlds: places that keep time, change while nobody watches, remember what happened, and can say why. It is a library and toolchain you embed and run in your own cloud account, not a hosted service. Each world lives in its own repository and pins a Clockgrove commit.
+Clockgrove is an open-source engine for persistent worlds: places that keep time, change while nobody watches, remember what happened, and can say why. It is a library and toolchain you embed and run in your own cloud account, not a hosted service. Each world lives in its own repository. The generator pins the Clockgrove toolchain from npm in the world's package manifest and lockfile. On a fresh clone, run `npm ci --ignore-scripts` to install it.
+
+## Clockgrove on npm
+
+- [create-clockgrove](https://www.npmjs.com/package/create-clockgrove) starts a new world from a brief and gives you a playable browser game.
+- [clockgrove](https://www.npmjs.com/package/clockgrove) is the command-line tool for making, testing and running worlds locally.
+- [@clockgrove/client](https://www.npmjs.com/package/@clockgrove/client) connects apps and games to a running world.
 
 ## How it works
 
@@ -14,6 +20,8 @@ Clockgrove is an open-source engine for persistent worlds: places that keep time
 - The runtime runs a world on Cloudflare Workers, or in workerd locally. Clients connect through the scene protocol with a client SDK.
 
 ## Quick start
+
+To run the engine from source, set up a local checkout.
 
 You need Linux, Git, and Node.js 26.15.0 with Corepack. `mise install` provides the Node.js and pnpm versions pinned in `mise.toml`.
 
@@ -60,7 +68,7 @@ CLOCKGROVE_CREDENTIAL=<player credential> pnpm text-client --tenant <id> --world
 
 - [Documentation index](docs/clockgrove-documentation-index.md): authority order, fixed decisions, terms, and a map of every document.
 - [Protocols](docs/protocols/): wire and cross-package contracts, such as the [scene protocol](docs/protocols/scene-protocol.md).
-- [World inputs](docs/protocols/world-presentation.md): building a world in its own repository against a pinned commit.
+- [World inputs](docs/protocols/world-presentation.md): world files, art and asset identifiers.
 - [Development runbook](docs/runbooks/development.md): tools, checks, and the [local world](docs/runbooks/development.md#local-world) with its options.
 - [Testing runbook](docs/runbooks/testing.md): test rules and the test budget.
 - [Database](docs/runbooks/database.md), [journal and replay](docs/runbooks/journal-replay.md), [runtime](docs/runbooks/runtime.md) and [infrastructure](docs/runbooks/infrastructure.md) runbooks.

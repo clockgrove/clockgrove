@@ -161,8 +161,10 @@ copies the skill without granting tools or executing harness hooks. The installe
 `references/installed-tools.json` maps tool names to single-executable absolute argument arrays;
 the executable package wrappers invoke Node through their installed shebangs. This lets harness
 permissions name each exact tool rather than granting an absolute Node interpreter every script.
-The agent reads it before invoking the packaged tools. The global npm bins expose the same CLI
-entry points, including the release's exact Assetgrove dependency and Clockgrove toolchain.
+The agent reads it before invoking the packaged tools. The skill runs the bundled Clockgrove toolchain
+through its private wrapper. For the global `clockgrove` command, install the CLI alongside the
+generator with `npm install --global clockgrove create-clockgrove`. The generator also exposes
+`assetgrove` and `assetgrove-prices` from its bundled Assetgrove release.
 
 Discovery layouts follow the official [Claude plugin reference](https://code.claude.com/docs/en/plugins/overview),
 [Codex skill locations](https://developers.openai.com/codex/skills) and

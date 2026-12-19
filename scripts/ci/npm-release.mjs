@@ -62,6 +62,7 @@ async function verify(file, name, version, scratch, toolchain) {
       "The generator must embed the exact toolchain published on npm",
     );
   }
+  return manifest;
 }
 
 function publishedToolchain(version, scratch) {
@@ -111,7 +112,13 @@ async function release(mode, output, scratch) {
           stdio: "inherit",
         });
     }
-    await verify(file, name, version, scratch, toolchain);
+    const manifest = await verify(file, name, version, scratch, toolchain);
+    if (preview) {
+      // The publish job receives only the verified archives and installs no dependencies.
+      const { checkPage } = await import("./npm-page.mjs");
+      checkPage(file, manifest, directory);
+      if (name === client) execFileSync("node_modules/.bin/attw", [file], { stdio: "inherit" });
+    }
     if (name === client && !preview)
       execFileSync(process.execPath, ["packages/client/release/check.mjs", file], {
         stdio: "inherit",

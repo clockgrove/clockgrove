@@ -1,13 +1,16 @@
 {
   "name": "@clockgrove/client",
   "version": "0.6.0",
-  "description": "Connect to a Clockgrove world: the scene feed, commands, conversations and the owner APIs, with their protocol types and decoders.",
+  "description": "Connect apps and games to a running Clockgrove world.",
   "keywords": [
     "clockgrove",
     "sdk",
+    "typescript",
     "websocket",
+    "game-development",
     "simulation"
   ],
+  "author": "Clockgrove",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -19,7 +22,7 @@
     "url": "https://github.com/clockgrove/clockgrove/issues"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=24.21.0"
   },
   "type": "module",
   "exports": {

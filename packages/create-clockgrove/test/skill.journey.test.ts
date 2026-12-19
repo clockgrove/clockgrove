@@ -5,11 +5,10 @@ import path from "node:path";
 import { expect, it } from "vitest";
 
 it("world-local session CLI persists triggered offers, one reminder and actual use across sessions", async () => {
-  const world = await mkdtemp(path.join(process.env.TMPDIR ?? tmpdir(), "skill-world-"));
-  const helper = path.resolve(
-    import.meta.dirname,
-    "../plugin/skills/make-a-world/scripts/session.mjs",
-  );
+  const scratch = await mkdtemp(path.join(process.env.TMPDIR ?? tmpdir(), "skill-test-"));
+  const skill = path.join(scratch, ".agents/skills/make-a-world");
+  const helper = path.join(skill, "scripts/session.mjs");
+  const world = await mkdtemp(path.join(scratch, "skill-world-"));
   const run = (...args: string[]) =>
     execFileSync(process.execPath, [helper, ...args], { cwd: world, encoding: "utf8" });
   const file = path.join(world, ".clockgrove/make-a-world.json");
@@ -20,11 +19,7 @@ it("world-local session CLI persists triggered offers, one reminder and actual u
     expect(await readFile(file, "utf8")).toBe(before);
   };
   try {
-    const brief = path.resolve(
-      import.meta.dirname,
-      "../plugin/skills/make-a-world/references/brief.yaml",
-    );
-    const checked = JSON.parse(
+    const { commands } = JSON.parse(
       execFileSync(
         "npm",
         [
@@ -34,18 +29,23 @@ it("world-local session CLI persists triggered offers, one reminder and actual u
           "--package",
           process.env.SCAFFOLD_TEST_TARBALL!,
           "--",
-          "clockgrove",
-          "brief",
-          "check",
-          "--brief",
-          brief,
+          "make-a-world-install",
+          "--harness",
+          "codex",
         ],
         {
-          cwd: world,
+          cwd: scratch,
           encoding: "utf8",
           env: { ...process.env, npm_config_cache: process.env.SCAFFOLD_TEST_NPM_CACHE! },
         },
       ),
+    );
+    const brief = path.join(skill, "references/brief.yaml");
+    const checked = JSON.parse(
+      execFileSync(commands.clockgrove[0], ["brief", "check", "--brief", brief], {
+        cwd: world,
+        encoding: "utf8",
+      }),
     );
     expect(checked.result.brief.name).toBe("Lantern garden");
     expect(checked.result.brief.quest).toEqual([
@@ -141,6 +141,6 @@ it("world-local session CLI persists triggered offers, one reminder and actual u
       "",
     );
   } finally {
-    await rm(world, { recursive: true, force: true });
+    await rm(scratch, { recursive: true, force: true });
   }
 });

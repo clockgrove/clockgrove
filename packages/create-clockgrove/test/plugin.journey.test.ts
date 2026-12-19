@@ -40,11 +40,18 @@ it("packed plugin installs each harness layout with real bundled tools and prese
       process.env.SCAFFOLD_TEST_TARBALL!,
     ]);
     const installed = path.join(scratch, "node_modules/create-clockgrove");
-    expect(JSON.parse(await readFile(path.join(installed, "package.json"), "utf8"))).toMatchObject({
+    const manifest = JSON.parse(await readFile(path.join(installed, "package.json"), "utf8"));
+    expect(manifest).toMatchObject({
       name: "create-clockgrove",
       version: "0.5.1",
       dependencies: { clockgrove: "0.5.0" },
     });
+    const toolchain = JSON.parse(
+      await readFile(path.join(installed, "node_modules/clockgrove/package.json"), "utf8"),
+    );
+    expect(Object.keys(manifest.bin).filter((name) => Object.hasOwn(toolchain.bin, name))).toEqual(
+      [],
+    );
     expect(run("npm", ["create", "clockgrove", "--", "--help"])).toContain("--brief");
     const original = await readFile(
       path.join(installed, "plugin/skills/make-a-world/SKILL.md"),
@@ -149,7 +156,9 @@ it("packed plugin installs each harness layout with real bundled tools and prese
     ).toBe(true);
     const brief = path.resolve(import.meta.dirname, "../../../worlds/fixture/world-brief.yaml");
     expect(
-      JSON.parse(bin("clockgrove", ["brief", "check", "--brief", brief])).result.brief.name,
+      JSON.parse(
+        run(path.join(installed, "bin/clockgrove.mjs"), ["brief", "check", "--brief", brief]),
+      ).result.brief.name,
     ).toBe("Fixture lighthouse hall");
     for (const [harness, location] of [
       ["claude", ".clockgrove/make-a-world/plugin/skills/make-a-world"],
@@ -167,6 +176,7 @@ it("packed plugin installs each harness layout with real bundled tools and prese
       for (const name of ["create-clockgrove", "assetgrove", "assetgrove-prices", "clockgrove"]) {
         expect(tools[name]).toHaveLength(1);
       }
+      expect(tools.clockgrove).toEqual([path.join(installed, "bin/clockgrove.mjs")]);
       expect(run(tools.assetgrove[0], ["--help"])).toContain("init");
       if (harness === "claude")
         expect(result.launch).toEqual([
