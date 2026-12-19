@@ -58,7 +58,7 @@ Keep the ready line private. In a deployed app, supply a fresh player token on e
 
 ## Requirements
 
-Node.js 24.21.0 or newer for this example. Browser apps need WebSocket and fetch.
+The SDK requires Node.js 24 or newer when running on Node. Browser apps need WebSocket and fetch.
 No Git, Git LFS or Chromium installation is required for the SDK.
 
 ## Stability

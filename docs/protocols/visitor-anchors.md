@@ -252,3 +252,35 @@ costs as null. The player-facing outcome carries the interpreted AI disclosure,
 a plain explanation and, for a change, the mark grade. Replay takes the recorded
 effect alone, including its revision and simulation time. It never asks a model
 or recalculates force. This application API does not expose a visitor command.
+
+## Private visitor senses and hearing
+
+The application contract in `settleVisitorSenses` takes the authenticated principal,
+membership and persona, installed map, locked world, possessions, that visitor’s
+senses and one authorized post-act anchor per distinct visitor identity. For a physical act the owner supplies the accepted final world and, on
+movement, the named crossing. A refusal produces no drafts. A successful listen
+or touch returns the visitor's new names and public handles. The command answer
+includes only the acting visitor's sound changes.
+
+The owner appends the returned version 2 drafts after the other events of the same
+command in the same transaction. Each uses the next command event index, the
+command's attribution, causal root action and authority decision. A retry reads
+the existing receipt. Each discovery or flame change produces one `visitor.sense`.
+The existing `VisitorTransition` records passage memory. Comparing exposed flames
+across the complete act produces one `visitor.hearing` per changed sound and
+in-range listener, in policy order and then by the serialized tuple of persona,
+principal and membership. Its payload identifies the hearing principal, membership,
+persona and room, while envelope attribution stays with the actor. The hearing's
+event ID can be cited by later rules.
+
+Both private types are `operator_evidence` and unavailable to actor subscriptions.
+The trusted reader supplies the three event types in partition order through the
+authorized timeline cut to `replayVisitorSenses` with the authenticated identity.
+Replay checks private payload hashes and folds crossings and discoveries only for
+that principal, membership and persona. Burning lights are shared. The trusted
+reader retains all hearings for citation without rerunning decisions or delivery.
+Use `visitorSoundChanges` for the authorized visitor’s feed and Why. It returns
+the recorded text, kind, event ID, causing command ID and act, omitting the
+sound's internal ID, room and identities. The application journey in
+`packages/application/test/visitor-senses.journey.test.ts` proves reconstruction.
+Hosted command dispatch and storage integration are separate from this contract.

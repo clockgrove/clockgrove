@@ -45,6 +45,8 @@ assert.equal(
 );
 const file = path.join(root, "world-notes/requests.json");
 const [command, id] = process.argv.slice(2);
+/** @typedef {{ id: string, notified: boolean, worldIssue: string | null, upstream: string | null, capability?: string }} WorldRequest */
+/** @type {{ format: string, requests: WorldRequest[] }} */
 let record = { format: "world-requests/1", requests: [] };
 try {
   record = JSON.parse(await readFile(file, "utf8"));
@@ -182,9 +184,9 @@ async function execute() {
       assert(["open", "closed"].includes(payload.state), "Invalid issue state");
       result = { notice: null };
       if (payload.state === "closed" && payload.state_reason === "completed" && !request.notified) {
+        const upstream = request.upstream;
         const alreadyNotified = record.requests.some(
-          (item) =>
-            item.notified && item.upstream?.toLowerCase() === request.upstream.toLowerCase(),
+          (item) => item.notified && item.upstream?.toLowerCase() === upstream.toLowerCase(),
         );
         request.notified = true;
         if (!alreadyNotified)

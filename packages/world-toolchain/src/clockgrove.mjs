@@ -41,15 +41,19 @@ async function worldCommands() {
     import("../../simulator/cli/commands/brief.ts"),
     import("../../simulator/cli/commands/pack.ts"),
   ]);
+  const check = BRIEF_COMMANDS.get("brief check");
+  const build = PACK_COMMANDS.get("pack build");
+  if (!check || !build) throw new Error("Missing world check commands");
   return new Map([
     [
       "world check",
       {
         options: ["--brief", "--pack", "--out"],
+        /** @param {import("../../simulator/cli/args.ts").Options} options */
         async run(options) {
-          const checked = await BRIEF_COMMANDS.get("brief check").run(options);
+          const checked = await check.run(options);
           if (checked.status !== "ok") return checked;
-          return PACK_COMMANDS.get("pack build").run(options);
+          return build.run(options);
         },
       },
     ],

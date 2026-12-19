@@ -40,6 +40,7 @@ export function withoutSubprocessCancellation(operation) {
 // (`inherit` returns no output). Like `inherit`, echoed output keeps no more than that tail in
 // memory and is not counted against `maxBuffer`.
 // With `tee`, accepted output is also forwarded as it arrives, retaining normal capture and size limits.
+/** @param {{cwd?: string, env?: NodeJS.ProcessEnv, input?: string | Buffer, inherit?: boolean, echo?: boolean, tee?: boolean, echoTail?: number, timeoutMs?: number, killGraceMs?: number, maxBuffer?: number, signal?: AbortSignal, stopSignal?: NodeJS.Signals}} options */
 export async function ownedSubprocess(executable, args, options = {}) {
   const {
     cwd,
@@ -84,7 +85,7 @@ export async function ownedSubprocess(executable, args, options = {}) {
         if (process.platform === "win32") child.kill(signalName);
         else process.kill(-child.pid, signalName);
       } catch (cause) {
-        if (cause.code !== "ESRCH") error ??= cause;
+        if (/** @type {NodeJS.ErrnoException} */ (cause).code !== "ESRCH") error ??= cause;
       }
     };
     const cancel = (code = "ETIMEDOUT") => {
@@ -123,7 +124,7 @@ export async function ownedSubprocess(executable, args, options = {}) {
       error ??= cause;
     });
     child.stdin?.on("error", (cause) => {
-      if (cause.code !== "EPIPE") error ??= cause;
+      if (/** @type {NodeJS.ErrnoException} */ (cause).code !== "EPIPE") error ??= cause;
     });
     child.on("close", async (status, childSignal) => {
       clearTimeout(timer);
@@ -145,7 +146,7 @@ export async function ownedSubprocess(executable, args, options = {}) {
         stderr: echo ? stderr.slice(-echoTail) : stderr,
       });
     });
-    if (input !== undefined) child.stdin.end(input);
+    if (input !== undefined) /** @type {import("node:stream").Writable} */ (child.stdin).end(input);
   });
 }
 

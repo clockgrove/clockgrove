@@ -5,7 +5,7 @@ import { pathToFileURL } from "node:url";
 const require = createRequire(import.meta.url);
 const assetgrove = path.dirname(require.resolve("@clockgrove/assetgrove/package.json"));
 const { run, createRunContext, initCommand, parseCommandLine, runCommand, resultDocument } =
-  await import(pathToFileURL(path.join(assetgrove, "dist/cli/main.js")));
+  await import(pathToFileURL(path.join(assetgrove, "dist/cli/main.js")).href);
 
 async function initialize() {
   let doctorOutput = "";

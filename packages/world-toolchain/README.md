@@ -46,7 +46,7 @@ connect an MCP client to `ready.mcpUrl` with `ready.owner.credential`. Start wit
 
 ## Requirements
 
-Node.js 24.21.0 or newer and curl for the example download. The CLI needs no Git, Git LFS
+Node.js 24 or newer and curl for the example download. The CLI needs no Git, Git LFS
 or Chromium installation. Both `pack check` and `world dev` need Wrangler and a workerd-compatible
 machine. For `world dev`, put PostgreSQL 18 with pgvector 0.8.6 or later in the 0.8 series on `PATH`.
 

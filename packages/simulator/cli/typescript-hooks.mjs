@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { transformSync } from "esbuild";
 
 // Node 26 strips types only; esbuild also compiles the parameter properties the sources use.
+/** @type {import("esbuild").TransformOptions} */
 const TRANSFORM = {
   loader: "ts",
   format: "esm",

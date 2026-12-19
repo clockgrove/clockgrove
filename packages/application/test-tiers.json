@@ -39,6 +39,11 @@
     "seconds": 0,
     "claim": "The timeline clock installs paused, keeps earned backlog through pauses and clamps backwards server time"
   },
+  "test/visitor-senses.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.1,
+    "claim": "Replays private discoveries and passages and attributes each listener’s hearing to the act moving a flame"
+  },
   "test/world-command-authorization.test.ts": {
     "tier": 0,
     "seconds": 0,
