@@ -35,6 +35,12 @@ A world owner sets the world's cumulative preview limit with
 `/v1/runtime/model-calls/rerun-budget` and a nonnegative integer `limitMicrousd`.
 Updating the limit keeps previous spend. Zero disables further calls.
 
+For decisions, operators set the Worker binding `RERUN_DECISION_CEILINGS` to a
+JSON object mapping model IDs to provider-guaranteed maximum microdollars per
+call, including all questions. Omit models without a guaranteed bound. Those
+routes return `unavailable`. Each batch reserves the full bound per sample.
+A provider violating its bound stops the batch and leaves the reservation held.
+
 Send `/v1/runtime/model-calls/rerun` with `feature` (`talk` or `decision`), the
 recorded `callId` and an integer `count` from 1 through 20. Omit overrides to
 reuse the recorded request. Optional `alias` selects another model route.
@@ -47,7 +53,8 @@ The result has `status`:
 
 - `ok` returns `original` and ordered `reruns` with answer, model, tokens, cost
   in microdollars and latency in milliseconds. Decisions include confidence and
-  `frequencies` across fresh samples.
+  primary label counts in `frequencies` and counts by question and label in
+  `namedFrequencies`, both across fresh samples.
 - `unavailable` covers requests whose source was retired or cannot be recovered.
 - `budget_refused` means no preview funds were available for the batch. Without
   a configured limit the runtime calls no provider.

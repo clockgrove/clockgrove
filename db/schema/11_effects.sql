@@ -787,7 +787,8 @@ BEGIN
   END IF;
   UPDATE clockgrove.rerun_budgets SET charged_microusd=charged_microusd+charge
     WHERE tenant_id=t AND world_id=w
-      AND (settling OR (charge>0 AND charge<=limit_microusd-charged_microusd));
+      AND CASE WHEN settling THEN charge<0 AND charge>=-charged_microusd
+               ELSE charge>0 AND charge<=limit_microusd-charged_microusd END;
   RETURN FOUND;
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.charge_reruns(text,text,bigint,boolean) FROM PUBLIC;

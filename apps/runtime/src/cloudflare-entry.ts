@@ -1609,6 +1609,7 @@ export interface RuntimeEnvironment {
   /** The world owner's approver of protected writes, `{"principal":…}` or `{"role":…}` (issue 359). */
   readonly WORLD_APPROVER?: string;
   readonly WAKE_TRIAGE_CONFIG?: string;
+  readonly RERUN_DECISION_CEILINGS?: string;
   /** Enables bounded belief checks after perception commits. */
   readonly BELIEF_CHECK_SHADOW_CONFIG?: string;
   /** The world owner's pack size raises, JSON such as `{"resources":2048}`; absent, the defaults. */

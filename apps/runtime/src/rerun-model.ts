@@ -1,5 +1,6 @@
 import {
   AuthorizationRefusedError,
+  crisisReferralPolicy,
   type RuntimeAuthorizationContext,
 } from "@clockgrove/application";
 import { type BrowserScope, decodeOpaqueId } from "@clockgrove/contracts";
@@ -22,11 +23,14 @@ import {
   withClientTransaction,
 } from "@clockgrove/persistence";
 import { actorModelConfiguration, OUTPUT } from "./actor-model.js";
+import { beliefCheckShadowConfig } from "./belief-check-shadow.js";
 import { now } from "./clock.js";
+import { consolidationPolicies } from "./consolidation.js";
 import { engineGateway } from "./engine-telemetry.js";
 import { featureAccounting } from "./model-accounting.js";
 import { modelSafetyIdentifier } from "./model-safety-identifier.js";
-import { moderationShadowPolicy } from "./moderation-shadow.js";
+import { actorReplyShadowPolicy, moderationShadowPolicy } from "./moderation-shadow.js";
+import { POLICY_SHADOW_MODEL } from "./policy-shadow.js";
 import type { RerunSource } from "./rerun-source.js";
 import { wakeTriagePolicy } from "./wake-triage.js";
 
@@ -37,7 +41,12 @@ export interface RerunEnvironment {
   readonly VERCEL_AI_GATEWAY_API_KEY?: string;
   readonly ANTHROPIC_API_KEY?: string;
   readonly RUNTIME_SIGNING_SECRET?: string;
-  readonly rerunDecisionAdapter?: DecisionAdapter;
+  readonly BELIEF_CHECK_SHADOW_CONFIG?: string;
+  readonly CRISIS_REFERRAL_CONFIG?: string;
+  readonly ACTOR_REPLY_SHADOW_CONFIG?: string;
+  readonly CONSOLIDATION_MODEL?: string;
+  readonly RERUN_DECISION_CEILINGS?: string;
+  readonly rerunDecisionAdapter?: DecisionAdapter & { readonly maxCostMicrousd: number };
   readonly rerunRouteAdapter?: RouteAdapter;
 }
 
@@ -98,21 +107,57 @@ function talkMetrics({ attempts, costMicrousd }: ModelCallRecord) {
   };
 }
 
-function decisionRoute(source: RerunSource, alias: string, env: RerunEnvironment) {
-  if (source.feature !== "decision") return;
+async function alternateModel(
+  client: PostgreSqlClient,
+  scope: BrowserScope,
+  alias: string,
+  env: RerunEnvironment,
+) {
   const policy = [
     wakeTriagePolicy(env.WAKE_TRIAGE_CONFIG),
     moderationShadowPolicy(env.MODERATION_SHADOW_CONFIG),
+    actorReplyShadowPolicy(env.ACTOR_REPLY_SHADOW_CONFIG),
+    crisisReferralPolicy(env.CRISIS_REFERRAL_CONFIG),
+    env.BELIEF_CHECK_SHADOW_CONFIG === undefined
+      ? undefined
+      : beliefCheckShadowConfig.parse(JSON.parse(env.BELIEF_CHECK_SHADOW_CONFIG)),
+    { modelAlias: "policy.shadow", model: POLICY_SHADOW_MODEL },
   ].find((p) => p?.modelAlias === alias);
-  const model = alias === source.request.alias ? source.model : policy?.model;
+  if (policy) return policy.model;
+  if (
+    env.CONSOLIDATION_MODEL &&
+    (await consolidationPolicies(client, scope))?.policy.modelAlias === alias
+  )
+    return env.CONSOLIDATION_MODEL;
+}
+
+async function decisionRoute(
+  client: PostgreSqlClient,
+  scope: BrowserScope,
+  source: RerunSource,
+  alias: string,
+  env: RerunEnvironment,
+) {
+  if (source.feature !== "decision") return;
+  const model =
+    alias === source.request.alias ? source.model : await alternateModel(client, scope, alias, env);
   if (!model) return;
+  // A play policy's reservation can be lower than the provider's bill. Only a
+  // guaranteed per-call tariff or an adapter's own bound admits a preview.
+  const maxCostMicrousd =
+    env.rerunDecisionAdapter === undefined
+      ? z
+          .record(z.string(), z.number().int().positive())
+          .parse(JSON.parse(env.RERUN_DECISION_CEILINGS ?? "{}"))[model]
+      : env.rerunDecisionAdapter.maxCostMicrousd;
+  if (!maxCostMicrousd || !Number.isSafeInteger(maxCostMicrousd) || maxCostMicrousd < 1) return;
   const route = decisionAlias({
     alias,
     model,
     ...(source.request.maxInputBytes === undefined
       ? {}
       : { maxInputBytes: source.request.maxInputBytes }),
-    ...(policy?.model === model ? { maxCostMicrousd: policy.maxCostMicrousd } : {}),
+    maxCostMicrousd,
   });
   return alias === source.request.alias ? { ...route, policyVersion: source.policyVersion } : route;
 }
@@ -126,7 +171,7 @@ export async function sampleReruns(
   env: RerunEnvironment,
 ) {
   const alias = input.alias ?? source.request.alias;
-  const decision = decisionRoute(source, alias, env);
+  const decision = await decisionRoute(client, scope, source, alias, env);
   const talk =
     source.feature === "talk"
       ? actorModelConfiguration(env.WORLD_MODEL_CONFIG).aliases.find((a) => a.alias === alias)
@@ -190,7 +235,13 @@ export async function sampleReruns(
   };
   const reruns = [];
   const labels = new Map<string, number>();
+  const named = new Map<string, Map<string, number>>();
   let spent = 0;
+  function settleSample(cost: number | null) {
+    if (cost !== null && (!Number.isSafeInteger(cost) || cost < 0 || cost > ceiling))
+      throw new Error("rerun provider violated its cost bound");
+    spent += cost ?? ceiling;
+  }
   for (let index = 0; index < input.count; index++) {
     const callId = crypto.randomUUID();
     if (request) {
@@ -205,7 +256,7 @@ export async function sampleReruns(
         answer: outcome.status === "completed" ? outcome.value : null,
         ...talkMetrics(outcome.record),
       });
-      spent += outcome.record.costMicrousd ?? ceiling;
+      settleSample(outcome.record.costMicrousd);
     } else if (source.feature === "decision") {
       const question = source.request.question;
       const outcome = await gateway.decide({
@@ -219,7 +270,15 @@ export async function sampleReruns(
       const { model, responseModel, inputTokens, outputTokens, costMicrousd, latencyMs } =
         outcome.record;
       const answer = outcome.status === "completed" ? outcome.value : null;
-      if (answer) labels.set(answer.label, (labels.get(answer.label) ?? 0) + 1);
+      if (outcome.status === "completed") {
+        const { label } = outcome.value;
+        labels.set(label, (labels.get(label) ?? 0) + 1);
+        for (const [name, result] of Object.entries(outcome.answers ?? {})) {
+          const counts = named.get(name) ?? new Map<string, number>();
+          counts.set(result.label, (counts.get(result.label) ?? 0) + 1);
+          named.set(name, counts);
+        }
+      }
       reruns.push({
         alias,
         answer,
@@ -229,7 +288,7 @@ export async function sampleReruns(
         costMicrousd,
         latencyMs,
       });
-      spent += costMicrousd ?? ceiling;
+      settleSample(costMicrousd);
     }
   }
   if (spent !== held && !(await charge(client, scope, spent - held, true)))
@@ -238,6 +297,13 @@ export async function sampleReruns(
     status: "ok",
     original: source.original,
     reruns,
-    ...(decision ? { frequencies: Object.fromEntries(labels) } : {}),
+    ...(decision
+      ? {
+          frequencies: Object.fromEntries(labels),
+          namedFrequencies: Object.fromEntries(
+            Array.from(named, ([name, counts]) => [name, Object.fromEntries(counts)]),
+          ),
+        }
+      : {}),
   } as const;
 }
