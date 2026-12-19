@@ -151,7 +151,7 @@ import type { ConversationStores, TurnOwners } from "./conversations.js";
 import { clientOrigins, withCors } from "./cors.js";
 import { PostgreSqlDecisionCognitionInspector } from "./decision-cognition.js";
 import { handleEffectEndpoint, isEffectRoute } from "./effect-endpoint.js";
-import { installEngineTelemetry } from "./engine-telemetry.js";
+import { installEngineTelemetry, observeAdapter } from "./engine-telemetry.js";
 import { capturedObservationPorts } from "./external-observations.js";
 import { PostgreSqlFlashbackReader } from "./flashback.js";
 import { PostgreSqlFlashbackMarksReader } from "./flashback-marks.js";
@@ -1181,14 +1181,23 @@ export function withIngestionPorts<T>(
       graphRefusal: (record, policyVersion, pending) =>
         recordSourceGraphRefusal(client, record, policyVersion, pending),
       audioDuration: validateIngestionAudio,
-      transcription: env.VERCEL_AI_GATEWAY_API_KEY
-        ? principalTranscription(
-            new AiSdkTranscriptionAdapter((reference) =>
-              reference === "VERCEL_AI_GATEWAY_API_KEY" ? env.VERCEL_AI_GATEWAY_API_KEY : undefined,
-            ),
-            env.RUNTIME_SIGNING_SECRET,
-          )
-        : scriptedVoiceMemo,
+      transcription: {
+        transcribe: (request) =>
+          env.VERCEL_AI_GATEWAY_API_KEY
+            ? observeAdapter("transcription", "elevenlabs/scribe-v2", () =>
+                principalTranscription(
+                  new AiSdkTranscriptionAdapter((reference) =>
+                    reference === "VERCEL_AI_GATEWAY_API_KEY"
+                      ? env.VERCEL_AI_GATEWAY_API_KEY
+                      : undefined,
+                  ),
+                  env.RUNTIME_SIGNING_SECRET,
+                ).transcribe(request),
+              )
+            : observeAdapter("transcription", "scripted-transcription", () =>
+                scriptedVoiceMemo.transcribe(request),
+              ),
+      },
       externalObservations: capturedObservationPorts(client, {
         withOwner: (callback) => withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", callback),
         worldAuthority: {
@@ -3947,7 +3956,7 @@ export function worldReactionConsumers(env: RuntimeEnvironment): RuntimeQueueCon
           new PostgreSqlCognitiveEmbeddings(client).index(
             embeddingSystemAuthorization(item.tenantId, item.worldId),
             item,
-            memoryEmbeddingRoute(env),
+            memoryEmbeddingRoute(env, item.worldId),
             new AbortController().signal,
           ),
         ),
@@ -4022,6 +4031,7 @@ function embeddingSystemAuthorization(
 
 function memoryEmbeddingRoute(
   env: Pick<RuntimeEnvironment, "VERCEL_AI_GATEWAY_API_KEY">,
+  worldId?: string,
 ): CognitiveEmbeddingRoute {
   const adapter = env.VERCEL_AI_GATEWAY_API_KEY
     ? new AiSdkEmbeddingAdapter((reference) =>
@@ -4030,15 +4040,21 @@ function memoryEmbeddingRoute(
     : offlineEmbeddings;
   return {
     ...adapter.route,
-    embed: ({ text, signal, safetyIdentifier }) =>
-      adapter.embed({
-        text,
-        ...(safetyIdentifier === undefined ? {} : { safetyIdentifier }),
-        signal: AbortSignal.any([
-          signal,
-          AbortSignal.timeout(WORLD_COMMAND_TIMEOUTS.statementTimeoutMs),
-        ]),
-      }),
+    embed: ({ text, signal, safetyIdentifier }) => {
+      const invoke = () =>
+        adapter.embed({
+          text,
+          ...(safetyIdentifier === undefined ? {} : { safetyIdentifier }),
+          signal: AbortSignal.any([
+            signal,
+            AbortSignal.timeout(WORLD_COMMAND_TIMEOUTS.statementTimeoutMs),
+          ]),
+        });
+      // The offline route counts SHA-256 word buckets without a model call.
+      return adapter === offlineEmbeddings
+        ? invoke()
+        : observeAdapter("embeddings", adapter.route.model, invoke, worldId);
+    },
   };
 }
 

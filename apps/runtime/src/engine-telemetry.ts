@@ -137,12 +137,60 @@ export function engineSpan(event: EngineSpan, host?: EngineHost): void {
 
 type Call = ModelCallRecord | DecisionCallRecord;
 
-function modelCall(feature: string, traceId: string | undefined, record: Call, failed: boolean) {
+interface AdapterCall {
+  operation: "embeddings" | "transcription";
+  model: string;
+  responseModel: string | undefined;
+  worldId: string | undefined;
+  latencyMs: number;
+  inputTokens: number | null;
+  outputTokens: null;
+  costMicrousd: null;
+}
+
+export async function observeAdapter<T extends { model: string; inputTokens?: number | null }>(
+  operation: AdapterCall["operation"],
+  model: string,
+  invoke: () => Promise<T>,
+  worldId?: string,
+): Promise<T> {
+  const start = now();
+  let result: T | undefined;
+  try {
+    result = await invoke();
+    return result;
+  } finally {
+    modelCall(
+      operation === "embeddings" ? "memory.embedding" : "ingestion.transcription",
+      undefined,
+      {
+        operation,
+        model,
+        responseModel: result?.model,
+        worldId,
+        latencyMs: Math.max(0, now() - start),
+        inputTokens: result?.inputTokens ?? null,
+        outputTokens: null,
+        costMicrousd: null,
+      },
+      result === undefined,
+    );
+  }
+}
+
+function modelCall(
+  feature: string,
+  traceId: string | undefined,
+  record: Call | AdapterCall,
+  failed: boolean,
+) {
   background(async (post) => {
     const trace = currentTrace();
     const id = traceId ?? trace?.traceId ?? freshTraceId();
     const end = now();
-    const { tenantId, worldId, principalId } = record.attribution;
+    const operation = "operation" in record ? record.operation : "chat";
+    const attribution = "attribution" in record ? record.attribution : undefined;
+    const worldId = "worldId" in record ? record.worldId : record.attribution.worldId;
     const attempts = "attempts" in record ? record.attempts : [];
     const last = attempts.at(-1);
     const route = "attempts" in record ? last : record;
@@ -175,7 +223,7 @@ function modelCall(feature: string, traceId: string | undefined, record: Call, f
       duration += attempt.latencyMs;
     }
     const labels = {
-      "clockgrove.world.id": worldId,
+      ...(worldId === undefined ? {} : { "clockgrove.world.id": worldId }),
       "clockgrove.feature": feature,
       "clockgrove.outcome": failed ? "failed" : "succeeded",
       ...(model ? { "gen_ai.request.model": model } : {}),
@@ -186,8 +234,8 @@ function modelCall(feature: string, traceId: string | undefined, record: Call, f
     sum("clockgrove.model.cost_microusd", record.costMicrousd, "{microdollar}");
     histogram("gen_ai.client.operation.duration", duration / 1000);
     if (firstText !== undefined) histogram("clockgrove.model.time_to_first_text", firstText / 1000);
-    if (input != null && output != null)
-      histogram("gen_ai.client.token.usage", input + output, "{token}");
+    if (input != null && (output != null || operation === "embeddings"))
+      histogram("gen_ai.client.token.usage", input + (output ?? 0), "{token}");
     sum("clockgrove.model.tokens.input", input, "{token}");
     sum("clockgrove.model.tokens.output", output, "{token}");
     sum("clockgrove.model.tokens.cached_input", reported("cachedInputTokens"), "{token}");
@@ -195,12 +243,12 @@ function modelCall(feature: string, traceId: string | undefined, record: Call, f
     sum("clockgrove.model.tokens.reasoning", reported("reasoningTokens"), "{token}");
 
     const pseudonym =
-      principalId &&
+      attribution?.principalId &&
       (await principalPseudonym(
         environment.TELEMETRY_PSEUDONYM_KEY,
-        tenantId,
-        worldId,
-        principalId,
+        attribution.tenantId,
+        attribution.worldId,
+        attribution.principalId,
       ));
     await send(
       post,
@@ -208,14 +256,16 @@ function modelCall(feature: string, traceId: string | undefined, record: Call, f
         traceId: id,
         spanId: freshTraceId().slice(-16),
         parentSpanId: trace?.traceId === id ? trace.spanId : undefined,
-        name: model ? `chat ${model}` : "chat",
+        name: model ? `${operation} ${model}` : operation,
         kind: 3,
         startTimeUnixNano: nanos(end - duration),
         endTimeUnixNano: nanos(end),
         attributes: keyValues({
           ...labels,
-          "gen_ai.operation.name": "chat",
-          ...(last || "providerCalled" in record
+          "gen_ai.operation.name": operation,
+          ...(last ||
+          "providerCalled" in record ||
+          ("operation" in record && !model?.startsWith("scripted"))
             ? { "gen_ai.provider.name": last?.provider ?? "vercel-ai-gateway" }
             : {}),
           ...(route?.responseModel ? { "gen_ai.response.model": route.responseModel } : {}),
