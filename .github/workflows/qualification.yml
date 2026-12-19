@@ -639,7 +639,7 @@ jobs:
 
   wave8-local:
     needs: [stale]
-    if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.stale.outputs.qualify == 'true') && (github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'wave8-local') }}
+    if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.stale.outputs.qualify == 'true') && (github.event_name != 'workflow_dispatch' || !inputs.hosted && (inputs.only == 'all' || inputs.only == 'wave8-local')) }}
     runs-on: ${{ vars.QUALITY_RUNNER || 'ubuntu-26.04' }}
     # Allow 5 minutes after the 240-minute suite deadline to record failure,
     # plus the Wave 7 job’s 10 minutes for setup and upload.
