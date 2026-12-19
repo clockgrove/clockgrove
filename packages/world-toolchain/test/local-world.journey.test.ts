@@ -352,6 +352,17 @@ it("plays the installed local world through the packed client and shuts down cle
               decision: "primary",
               attempts: [{ inputTokens: 100, outputTokens: 50 }],
             },
+            {
+              runId,
+              sessionId,
+              traceId,
+              actorId,
+              alias,
+              feature: "wake-triage",
+              decision: "completed",
+              label: "full_turn",
+              attempts: [{ provider: "scripted", inputTokens: 11, outputTokens: 2 }],
+            },
           ],
         });
         const journal = await read("world_journal", { schemaVersion: 1, ...ready.scope });
@@ -370,7 +381,8 @@ it("plays the installed local world through the packed client and shuts down cle
           latencyMs: expect.any(Number),
         };
         await budget(24);
-        expect(await preview(2)).toMatchObject({
+        const comparison = await preview(2);
+        expect(comparison).toMatchObject({
           status: "ok",
           original: sample,
           reruns: [
@@ -378,8 +390,8 @@ it("plays the installed local world through the packed client and shuts down cle
             { ...sample, alias },
           ],
           frequencies: { full_turn: 2 },
-          namedFrequencies: {},
         });
+        expect(comparison.namedFrequencies).toEqual({});
         // The previous 24 microdollars remain charged, leaving one less than a sample.
         await budget(35);
         expect(await preview(1)).toEqual({ status: "budget_refused" });
