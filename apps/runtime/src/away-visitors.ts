@@ -6,6 +6,7 @@ import {
   type StoredEvent,
   VISITOR_SPEECH,
   VISITOR_TRANSITION,
+  type WorldAuthorizationPort,
 } from "@clockgrove/application";
 import {
   type BrowserScope,
@@ -13,11 +14,11 @@ import {
   FLASHBACK_BOUNDS,
   type SpaceId,
 } from "@clockgrove/contracts";
+import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import { perceptionPolicyOf } from "@clockgrove/kernel";
 import {
   type InstalledWorldResources,
   type PostgreSqlClient,
-  PostgreSqlWorldAuthorizationReader,
   sceneVisitorAnchors,
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
@@ -39,6 +40,8 @@ export async function awayVisitors(
   rows: readonly { event: StoredEvent; spaceId: SpaceId }[],
   installed: InstalledWorldResources,
   artifacts: ArtifactStore | undefined,
+  context: TrustedExecutionContext,
+  memberships: WorldAuthorizationPort | undefined,
 ) {
   const lines = new Map<EventId, VisitorLine>();
   const visits = rows.filter(
@@ -55,14 +58,21 @@ export async function awayVisitors(
       value: decodeResource(content, path),
     })),
   );
-  const memberships = new PostgreSqlWorldAuthorizationReader(client);
   for (const group of Map.groupBy(visits, ({ event, spaceId }) =>
     JSON.stringify([event.partitionId, spaceId]),
   ).values()) {
     const first = group[0]!;
     const route = { ...scope, spaceId: first.spaceId, partitionId: first.event.partitionId };
-    const member = await memberships.resolveWorld(authorization.principalId, route);
-    if (!member || member.banned) continue;
+    const member =
+      route.spaceId === scope.spaceId
+        ? {
+            principalId: context.principalId,
+            personaId: context.personaId,
+            membershipId: context.worldMembershipId,
+            banned: false,
+          }
+        : await memberships?.resolveWorld(authorization.principalId, route);
+    if (!member || member.banned || !member.personaId || !member.membershipId) continue;
     const listener = {
       principalId: member.principalId,
       personaId: member.personaId,

@@ -13,6 +13,7 @@ import {
   type StoredEvent,
   VISITOR_REFEREE,
   VISITOR_USE,
+  type WorldAuthorizationPort,
 } from "@clockgrove/application";
 import {
   type BrowserScope,
@@ -588,6 +589,7 @@ export class PostgreSqlAwaySummaryReader {
     private readonly client: PostgreSqlClient,
     private readonly reader = new PostgreSqlWorldOwnerReader(client),
     private readonly artifacts?: ArtifactStore,
+    private readonly memberships?: WorldAuthorizationPort,
   ) {}
 
   async read(
@@ -656,6 +658,8 @@ export class PostgreSqlAwaySummaryReader {
       rows,
       installed,
       this.artifacts,
+      context,
+      this.memberships,
     );
     const sources = new Map(
       rows.map(({ event, spaceId }) => [
