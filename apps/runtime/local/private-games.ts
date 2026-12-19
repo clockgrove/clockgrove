@@ -548,6 +548,7 @@ export function openPrivateGames(options: {
       engineSpan(
         {
           kind: "command",
+          gameStarted: start && outcome === "succeeded",
           name: "clockgrove.command",
           traceId: parent.traceId,
           parentSpanId: parent.spanId,

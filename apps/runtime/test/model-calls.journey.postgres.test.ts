@@ -376,10 +376,23 @@ it.skipIf(!isNativeWorldOwnerChild())(
                     "clockgrove.feature",
                     "clockgrove.outcome",
                     "gen_ai.request.model",
+                    ...(metric.name === "clockgrove.model.calls"
+                      ? ["clockgrove.alias", "clockgrove.cost.unknown", "clockgrove.fallback"]
+                      : []),
                   ].includes(key),
               ),
             ).toEqual([]);
             expect(labels["clockgrove.world.id"]).toBe(scope.worldId);
+            if (
+              metric.name === "clockgrove.model.calls" &&
+              labels["gen_ai.request.model"] === "fallback-pinned"
+            ) {
+              expect(labels).toMatchObject({
+                "clockgrove.alias": "actor.pilot",
+                "clockgrove.cost.unknown": "false",
+                "clockgrove.fallback": "true",
+              });
+            }
             if (
               metric.name.startsWith("clockgrove.command") ||
               labels["gen_ai.request.model"] === "fallback-pinned" ||

@@ -53,12 +53,18 @@ it.skipIf(!isNativeWorldOwnerChild())(
   "refuses a model call before it is sent when a budget is spent or the developer's hook says no",
   async () => {
     const requests: { body: string; headers: Record<string, string> }[] = [];
+    const snapshots: string[] = [];
     let signing = "";
     const hook = createServer((request, response) => {
       const chunks: Buffer[] = [];
       request.on("data", (chunk: Buffer) => chunks.push(chunk));
       request.on("end", () => {
         const body = Buffer.concat(chunks).toString();
+        if (request.url === "/v1/metrics" || request.url === "/v1/traces") {
+          if (body.includes("clockgrove.budget.")) snapshots.push(body);
+          response.end("{}");
+          return;
+        }
         const headers = request.headers as Record<string, string>;
         try {
           new Webhook(signing).verify(body, headers);
@@ -71,6 +77,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
     });
     await new Promise<void>((done) => hook.listen(0, "127.0.0.1", done));
     process.env.NATIVE_USAGE_ADMISSION_ORIGIN = `http://127.0.0.1:${(hook.address() as AddressInfo).port}`;
+    process.env.TELEMETRY_OTLP_ENDPOINT = process.env.NATIVE_USAGE_ADMISSION_ORIGIN;
     try {
       await withNativeWorldOwner(async (owner) => {
         const post = (path: string, fields: object, credential = MEMBER) =>
@@ -102,6 +109,41 @@ it.skipIf(!isNativeWorldOwnerChild())(
           "usage_refused",
           "Usage refused: usage_budget_exhausted. No model was called.",
         ]);
+        const points = () =>
+          snapshots.flatMap((body) =>
+            JSON.parse(body).resourceMetrics[0].scopeMetrics[0].metrics.map(
+              ({ name, gauge }: { name: string; gauge: { dataPoints: object[] } }) => ({
+                name,
+                ...gauge.dataPoints[0],
+              }),
+            ),
+          );
+        const attributes = [
+          { key: "clockgrove.world.id", value: { stringValue: owner.scope.worldId } },
+          { key: "clockgrove.scope", value: { stringValue: "player" } },
+          { key: "clockgrove.category", value: { stringValue: "model_call" } },
+        ];
+        await expect
+          .poll(points, { timeout: 30_000 })
+          .toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({
+                name: "clockgrove.budget.calls.day.limit",
+                attributes,
+                asInt: "1",
+              }),
+              expect.objectContaining({
+                name: "clockgrove.budget.calls.day.use",
+                attributes,
+                asInt: "0",
+              }),
+              expect.objectContaining({
+                name: "clockgrove.budget.calls.day.use",
+                attributes,
+                asInt: "1",
+              }),
+            ]),
+          );
         expect(
           await owner.sql(
             `SELECT s.outcome_code || '|' || s.summary FROM clockgrove.run_steps s
@@ -164,6 +206,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         });
       });
     } finally {
+      delete process.env.TELEMETRY_OTLP_ENDPOINT;
       hook.close();
     }
   },

@@ -430,7 +430,7 @@ it("keeps the denying mobility policy visible only to the world owner", async ({
     `http://127.0.0.1:${(receiver.address() as AddressInfo).port}`,
   );
   const traceId = "1334567890abcdef1234567890abcdef";
-  await serve(pack, async ({ origin, owner }) => {
+  const worldId = await serve(pack, async ({ origin, owner, scope }) => {
     const { answer, token } = await call(origin, "", undefined, {});
     const id = `/${answer.gameId}`;
     const act = (action: object) => call(origin, `${id}/act`, token, action);
@@ -459,7 +459,23 @@ it("keeps the denying mobility policy visible only to the world owner", async ({
         rule: "Visitor action policy",
       },
     });
+    return scope.worldId;
   });
+  const starts = bodies
+    .flatMap((body) => JSON.parse(body).resourceMetrics?.[0].scopeMetrics[0].metrics ?? [])
+    .filter((metric) => metric.name === "clockgrove.games.started");
+  expect(starts.map((metric) => metric.sum)).toMatchObject([
+    {
+      aggregationTemporality: 1,
+      isMonotonic: true,
+      dataPoints: [
+        {
+          asInt: "1",
+          attributes: [{ key: "clockgrove.world.id", value: { stringValue: worldId } }],
+        },
+      ],
+    },
+  ]);
   const spans = bodies
     .filter((body) => body.includes(traceId))
     .map((body) => JSON.parse(body).resourceSpans[0].scopeSpans[0].spans[0]);

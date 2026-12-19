@@ -1,4 +1,4 @@
-import { principalPseudonym } from "@clockgrove/application";
+import { principalPseudonym, type UsageAdmissionGrant } from "@clockgrove/application";
 import {
   createModelGateway,
   type DecisionCallRecord,
@@ -42,6 +42,7 @@ interface EngineSpan {
   outcome: string;
   worldId?: string | undefined;
   kind: "request" | "command" | "pass";
+  gameStarted?: boolean;
 }
 
 const scope = { name: "clockgrove.engine" };
@@ -90,12 +91,14 @@ function instruments(labels: Labels, startMs: number, endMs: number) {
   return { metrics, sum, histogram };
 }
 
-async function send(post: Post, span: object, metrics: object[]) {
-  const requests = [
-    post("/v1/traces", {
-      resourceSpans: [{ resource: RESOURCE, scopeSpans: [{ scope, spans: [span] }] }],
-    }),
-  ];
+async function send(post: Post, span: object | null, metrics: object[]) {
+  const requests = [];
+  if (span)
+    requests.push(
+      post("/v1/traces", {
+        resourceSpans: [{ resource: RESOURCE, scopeSpans: [{ scope, spans: [span] }] }],
+      }),
+    );
   if (metrics.length)
     requests.push(
       post("/v1/metrics", {
@@ -103,6 +106,40 @@ async function send(post: Post, span: object, metrics: object[]) {
       }),
     );
   await Promise.all(requests.map(async (request) => (await request).body?.cancel()));
+}
+
+export function observeBudgets({ admission, budgetSnapshots }: UsageAdmissionGrant): void {
+  if (!budgetSnapshots) return;
+  background(async (post) => {
+    const timeUnixNano = nanos(now());
+    const quantities = {
+      calls: "calls",
+      inputTokens: "input_tokens",
+      outputTokens: "output_tokens",
+    };
+    const gauges = new Map<
+      string,
+      { attributes: ReturnType<typeof keyValues>; timeUnixNano: string; asInt: string }[]
+    >();
+    for (const budget of budgetSnapshots) {
+      const attributes = keyValues({
+        "clockgrove.world.id": admission.worldId,
+        "clockgrove.scope": budget.scope,
+        "clockgrove.category": admission.category,
+      });
+      for (const field of ["limit", "use"] as const) {
+        const name = `clockgrove.budget.${quantities[budget.quantity]}.${budget.period}.${field}`;
+        const points = gauges.get(name) ?? [];
+        points.push({ attributes, timeUnixNano, asInt: budget[field] });
+        gauges.set(name, points);
+      }
+    }
+    await send(
+      post,
+      null,
+      Array.from(gauges, ([name, dataPoints]) => ({ name, gauge: { dataPoints } })),
+    );
+  });
 }
 
 export function engineSpan(event: EngineSpan, host?: EngineHost): void {
@@ -115,6 +152,11 @@ export function engineSpan(event: EngineSpan, host?: EngineHost): void {
     const { metrics, sum, histogram } = instruments(labels, event.startMs, end);
     if (event.kind === "command") {
       sum("clockgrove.commands", 1);
+      if (event.gameStarted && event.worldId) {
+        const games = instruments({ "clockgrove.world.id": event.worldId }, event.startMs, end);
+        games.sum("clockgrove.games.started", 1);
+        metrics.push(...games.metrics);
+      }
       histogram("clockgrove.command.duration", (end - event.startMs) / 1000);
     }
     await send(
@@ -229,7 +271,22 @@ function modelCall(
       ...(model ? { "gen_ai.request.model": model } : {}),
     };
     const { metrics, sum, histogram } = instruments(labels, end - duration, end);
-    sum("clockgrove.model.calls", 1);
+    const calls = instruments(
+      {
+        ...labels,
+        "clockgrove.cost.unknown": String(record.costMicrousd === null),
+        ...("alias" in record
+          ? {
+              "clockgrove.alias": record.alias,
+              "clockgrove.fallback": String("decision" in record && record.decision === "fallback"),
+            }
+          : {}),
+      },
+      end - duration,
+      end,
+    );
+    calls.sum("clockgrove.model.calls", 1);
+    metrics.push(...calls.metrics);
     if (failed) sum("clockgrove.model.failures", 1);
     sum("clockgrove.model.cost_microusd", record.costMicrousd, "{microdollar}");
     histogram("gen_ai.client.operation.duration", duration / 1000);

@@ -72,7 +72,7 @@ END $$;
 REVOKE ALL ON FUNCTION clockgrove.require_paired_fixture(text,text,text,text,text,text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.require_paired_fixture(text,text,text,text,text,text,text) TO clockgrove_runtime;
 
-CREATE FUNCTION clockgrove.admit_usage(t text, sess text, msg text, cat text, res text, src text, preview_provider_withheld boolean DEFAULT false, audit_paired_provider boolean DEFAULT false) RETURNS TABLE(decision text, cause text, hook_id text, hook_url text, world_id text, timeline_id text, space_id text, principal_id text, persona_id text, actor_id text, run_id text, resource text, preview_model boolean)
+CREATE FUNCTION clockgrove.admit_usage(t text, sess text, msg text, cat text, res text, src text, preview_provider_withheld boolean DEFAULT false, audit_paired_provider boolean DEFAULT false) RETURNS TABLE(decision text, cause text, hook_id text, hook_url text, world_id text, timeline_id text, space_id text, principal_id text, persona_id text, actor_id text, run_id text, resource text, preview_model boolean, budget_snapshots jsonb)
     LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'clockgrove'
     AS $$
@@ -121,12 +121,12 @@ BEGIN
       -- A retry reuses this reservation, subject to the current branch activity gate.
       IF NOT clockgrove.admit_preview_activity(t,f.world_id,f.timeline_id) THEN
         RETURN QUERY SELECT 'refused'::text,'branch_stopped'::text,NULL::text,NULL::text,f.world_id,
-          f.timeline_id,sp,f.principal_id,f.persona_id,f.actor_id,f.run_id,res,true;
+          f.timeline_id,sp,f.principal_id,f.persona_id,f.actor_id,f.run_id,res,true,NULL::jsonb;
         RETURN;
       END IF;
       RETURN QUERY SELECT CASE WHEN f.preview_fixture_admission='admitted' THEN 'admitted' ELSE 'refused' END,
         nullif(f.preview_fixture_admission,'admitted'), NULL::text,NULL::text,f.world_id,f.timeline_id,sp,
-        f.principal_id,f.persona_id,f.actor_id,f.run_id,res,true;
+        f.principal_id,f.persona_id,f.actor_id,f.run_id,res,true,NULL::jsonb;
       RETURN;
     END IF;
   END IF;
@@ -175,7 +175,7 @@ BEGIN
     END IF;
     RETURN QUERY SELECT CASE WHEN why IS NULL THEN 'admitted' ELSE 'refused' END, why,
       NULL::text, NULL::text, f.world_id, f.timeline_id, sp, f.principal_id, f.persona_id,
-      f.actor_id, f.run_id, res, true;
+      f.actor_id, f.run_id, res, true, NULL::jsonb;
     RETURN;
   END IF;
   IF cat = 'tool_call' AND NOT EXISTS (
@@ -184,6 +184,7 @@ BEGIN
   ) AND why IS NULL AND NOT clockgrove.admit_preview_activity(t,f.world_id,f.timeline_id) THEN
     why := 'branch_stopped';
   END IF;
+  budget_snapshots := '[]'::jsonb;
   FOR b IN
     SELECT u.scope, u.quantity, u.period, u.max_quantity, u.acknowledged_at
       FROM clockgrove.usage_budgets u
@@ -194,6 +195,7 @@ BEGIN
   LOOP
     subject := CASE b.scope WHEN 'world' THEN '' WHEN 'player' THEN f.principal_id ELSE sess END;
     used := 0;
+    unknown_at := NULL;
     SELECT * INTO y FROM clockgrove.usage_tallies x
      WHERE x.tenant_id = t AND x.world_id = f.world_id AND x.scope = b.scope
        AND x.subject_id = subject AND x.category = cat AND x.period = b.period
@@ -204,7 +206,15 @@ BEGIN
         ELSE y.output_tokens END;
       unknown_at := CASE b.quantity WHEN 'calls' THEN y.calls_unknown_at
         WHEN 'inputTokens' THEN y.input_tokens_unknown_at ELSE y.output_tokens_unknown_at END;
-      IF unknown_at > b.acknowledged_at THEN why := 'usage_budget_unknown'; EXIT; END IF;
+    END IF;
+    budget_snapshots := budget_snapshots || jsonb_build_object(
+      'scope', b.scope, 'quantity', b.quantity, 'period', b.period,
+      'limit', b.max_quantity::text, 'use', used::text);
+    -- Keep the first refusal while sampling the remaining active budgets.
+    IF why IS NOT NULL THEN CONTINUE; END IF;
+    IF unknown_at > b.acknowledged_at THEN
+      why := 'usage_budget_unknown';
+      CONTINUE;
     END IF;
     held := 0;
     IF b.quantity = 'calls' THEN
@@ -215,7 +225,7 @@ BEGIN
          AND CASE b.scope WHEN 'world' THEN true
            WHEN 'player' THEN v.principal_id = f.principal_id ELSE v.session_id = sess END;
     END IF;
-    IF used + held + 1 > b.max_quantity THEN why := 'usage_budget_exhausted'; EXIT; END IF;
+    IF used + held + 1 > b.max_quantity THEN why := 'usage_budget_exhausted'; END IF;
   END LOOP;
   SELECT h.* INTO hook FROM clockgrove.usage_admission_hooks h
    WHERE h.tenant_id = t AND h.world_id = f.world_id AND h.timeline_id = f.timeline_id
@@ -251,7 +261,7 @@ BEGIN
   IF why IS NOT NULL THEN hook := NULL; END IF;
   RETURN QUERY SELECT CASE WHEN why IS NULL THEN 'admitted' ELSE 'refused' END, why,
     hook.hook_id, hook.url, f.world_id, f.timeline_id, sp, f.principal_id, f.persona_id,
-    f.actor_id, f.run_id, res, false;
+    f.actor_id, f.run_id, res, false, budget_snapshots;
 END $$;
 
 CREATE FUNCTION clockgrove.capture_usage_admission() RETURNS trigger
