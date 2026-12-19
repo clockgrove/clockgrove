@@ -44,7 +44,7 @@ it("packed plugin installs each harness layout with real bundled tools and prese
     expect(manifest).toMatchObject({
       name: "create-clockgrove",
       version: "0.5.1",
-      dependencies: { clockgrove: "0.5.0" },
+      dependencies: { clockgrove: "0.6.0" },
     });
     const toolchain = JSON.parse(
       await readFile(path.join(installed, "node_modules/clockgrove/package.json"), "utf8"),
