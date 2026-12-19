@@ -456,7 +456,14 @@ export class SceneDelivery<A extends SceneAuthority = SceneAuthority> {
   }
 
   async acknowledgePerception(socket: SceneSocket, cursor: string): Promise<void> {
-    if (this.intents.get(socket)?.feed.acknowledge(cursor)) await this.publish(socket);
+    const intent = this.intents.get(socket);
+    if (intent === undefined) {
+      if (this.fresh.has(socket) || this.retired.has(socket)) return;
+      // After hibernation only the attachment can confirm the last delivered page boundary.
+      const stored = decodeSceneConnectionAttachment(socket.deserializeAttachment());
+      if (stored.perceptionCursor !== cursor) return;
+    } else if (!intent.feed.acknowledge(cursor)) return;
+    await this.publish(socket);
   }
 
   async whoIsHere(socket: SceneSocket, residents: readonly SceneSocket[]): Promise<void> {
