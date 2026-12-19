@@ -570,6 +570,7 @@ async function shipDependency(name, resolver, destination, inputs, ancestors = n
         )
       )
         return false;
+      if (name === "jsonc-parser" && relative[0] === "lib" && relative[1] === "esm") return false;
       if (name === "colorjs.io" && relative[0] === "src" && file.endsWith(".js")) return false;
       return (
         name !== "colorjs.io" ||
@@ -579,6 +580,11 @@ async function shipDependency(name, resolver, destination, inputs, ancestors = n
       );
     },
   });
+  if (name === "jsonc-parser") {
+    // Node loads the UMD main entry. The module field targets bundlers.
+    delete manifest.module;
+    await writeFile(path.join(target, "package.json"), `${JSON.stringify(manifest, null, 2)}\n`);
+  }
   if (name === "colorjs.io") {
     // One split graph keeps the class and mutable registries shared by every ESM entry.
     await build({
