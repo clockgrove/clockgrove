@@ -1,4 +1,5 @@
 import {
+  createPartitionSnapshot,
   decodeForkRequest,
   executeWorldCommand,
   JOURNAL_EVENT_REGISTRY,
@@ -8,7 +9,7 @@ import {
   replayToSequence,
   verifyPartitionReplay,
 } from "@clockgrove/application";
-import { decodeOpaqueId } from "@clockgrove/contracts";
+import { decodeOpaqueId, FLASHBACK_BOUNDS } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import {
   currentVisitorInventory,
@@ -32,6 +33,7 @@ import { expect, it } from "vitest";
 import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";
 import { installedChangesetCatalog } from "../src/authoring-catalog.js";
 import { applyBranchChangeset } from "../src/branch-changesets.js";
+import { PostgreSqlAwaySummaryReader } from "../src/observation.js";
 import { perceptionReplayPorts } from "../src/perceptions.js";
 import { type RulePassState, recordCommittedRuleFirings } from "../src/rule-firings.js";
 import { sceneHistory } from "../src/scene-perception-history.js";
@@ -45,34 +47,82 @@ import {
   withClient,
 } from "./world-fixture.js";
 
+async function observeAsReader({
+  sql,
+  target,
+  route,
+  identity,
+  authorization,
+}: Awaited<ReturnType<typeof visitorFixture>>) {
+  await sql(
+    "UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-observe') WHERE principal_id='reader'",
+  );
+  const { tenantId, worldId, timelineId } = target;
+  const scope = { tenantId, worldId, timelineId, spaceId: route.spaceId };
+  const context = constructTrustedExecutionContext({
+    version: 1,
+    ...scope,
+    ...identity,
+    ...testPlayerCaller,
+    roles: ["member"],
+    grants: ["runtime:world-command", "runtime:world-observe"],
+    privacyCeiling: authorization.privacyCeiling,
+    correlationId: "speech",
+    requestId: "speech",
+    codeVersion: "test",
+    protocolVersion: 1,
+  });
+  return { scope, context };
+}
+
+it("recovers audible away speech after a snapshot despite an earlier replay gap", async () => {
+  await withDisposableDatabase(async (fixture: DatabaseFixture) => {
+    const world = await visitorFixture(fixture, "sound");
+    const { submit, sql, authorization, target, route } = world;
+    const alice = await addAlice(world);
+    const { scope, context } = await observeAsReader(world);
+    await submit("join");
+    // Place the other visitor’s actions beyond birth replay without generating thousands of unrelated events.
+    const head = FLASHBACK_BOUNDS.catchUpEvents + 1;
+    await sql(`UPDATE clockgrove.timeline_partitions SET head_sequence=${head};
+      UPDATE clockgrove.partition_states SET covered_head_sequence=${head}`);
+    await submit("alice-join", undefined, null, alice);
+    await submit("before", { text: "Before" }, null, alice, "visitor.say");
+    await withClient(fixture.environment, async (client) => {
+      const artifacts = new PostgreSqlArtifactStore(client);
+      await createPartitionSnapshot(
+        authorization,
+        { ...target, ...route },
+        {
+          snapshots: new PostgreSqlSnapshotStore(client),
+          artifacts,
+        },
+      );
+      await submit("after", { text: "After" }, null, alice, "visitor.say");
+      const reader = new PostgreSqlAwaySummaryReader(client, undefined, artifacts);
+      const summary = await reader.read(scope, context);
+      expect(
+        summary.items.map(({ category, text, sources }) => ({ category, text, sources })),
+      ).toEqual([
+        {
+          category: "routine",
+          text: "alice-persona said: After",
+          sources: [{ ...scope, eventId: "after:event:0" }],
+        },
+      ]);
+    });
+  });
+});
+
 it.each([
   ["sight", "emote"],
   ["sound", "say"],
 ] as const)("delivers only %s speech to an anchored listener on replay", async (modality, kind) => {
   await withDisposableDatabase(async (fixture: DatabaseFixture) => {
-    const { submit, authorization, target, route, identity, sql } = await visitorFixture(
-      fixture,
-      modality,
-    );
+    const world = await visitorFixture(fixture, modality);
+    const { submit, identity } = world;
     await submit("join");
-    await sql(
-      "UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-observe') WHERE principal_id='reader'",
-    );
-    const { tenantId, worldId, timelineId } = target;
-    const scope = { tenantId, worldId, timelineId, spaceId: route.spaceId };
-    const context = constructTrustedExecutionContext({
-      version: 1,
-      ...scope,
-      ...identity,
-      ...testPlayerCaller,
-      roles: ["member"],
-      grants: ["runtime:world-command", "runtime:world-observe"],
-      privacyCeiling: authorization.privacyCeiling,
-      correlationId: "speech",
-      requestId: "speech",
-      codeVersion: "test",
-      protocolVersion: 1,
-    });
+    const { scope, context } = await observeAsReader(world);
     const read = (cursor?: string) =>
       withClient(fixture.environment, (client) =>
         readScenePerceptions(
