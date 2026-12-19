@@ -52,7 +52,7 @@ Keep the ready line private. In a deployed app, supply a fresh player token on e
 
 ## Test a client in any language
 
-After installation, run all scenarios or select names with `--only`:
+Run all scenarios or select by name with `--only`:
 
 ```sh
 npm exec -- clockgrove-conformance -- python3 adapter.py
@@ -60,7 +60,7 @@ npm exec -- clockgrove-conformance --only connect-resumes-and-snapshot-makes-rea
 ```
 
 Each scenario starts a fresh [adapter process](https://github.com/clockgrove/clockgrove/blob/main/packages/client/conformance/README.md#adapter-protocol).
-Read actions from stdin and write client events to stdout as NDJSON (one JSON object per line).
+Use NDJSON (one JSON object per line) for stdin actions and stdout events.
 End each action with `{"type":"done"}` after settling or `{"type":"error","message":"…"}` on failure.
 Log to stderr. Exit when stdin closes.
 
