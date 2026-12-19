@@ -235,17 +235,17 @@ it("packed create bin scaffolds a real checked world and stores committed art in
       "npm run check",
     );
     const manifest = JSON.parse(run("git", ["show", "HEAD:package.json"], world));
-    expect(manifest.dependencies.clockgrove).toBe("0.4.0");
+    expect(manifest.dependencies.clockgrove).toBe("0.5.0");
     expect(manifest.clockgrove).toMatchObject({
       creatorVersion: "0.5.1",
       protocolVersion: 1,
-      version: "0.4.0",
+      version: "0.5.0",
     });
     const lock = JSON.parse(run("git", ["show", "HEAD:package-lock.json"], world));
     const archive = await readFile(path.join(world, ".clockgrove/toolchain.tgz"));
     expect(lock.packages["node_modules/clockgrove"]).toMatchObject({
-      version: "0.4.0",
-      resolved: "https://registry.npmjs.org/clockgrove/-/clockgrove-0.4.0.tgz",
+      version: "0.5.0",
+      resolved: "https://registry.npmjs.org/clockgrove/-/clockgrove-0.5.0.tgz",
       integrity: `sha512-${createHash("sha512").update(archive).digest("base64")}`,
     });
     const clean = { npm_config_cache: path.join(scratch, "world-cache") };

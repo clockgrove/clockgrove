@@ -1,4 +1,5 @@
 import { decodeCanonicalNode } from "@clockgrove/application";
+import type { PrincipalId } from "@clockgrove/contracts";
 import { decodeWorldCommandInput } from "./world-commands.js";
 import {
   WORLD_MCP_READ_MAX_ARGUMENT_BYTES,
@@ -6,6 +7,8 @@ import {
 } from "./world-mcp-reads.js";
 
 export interface WorldMcpApplication extends WorldMcpReadApplication {
+  readonly owner?: PrincipalId;
+  readonly games?: WorldMcpReadApplication;
   /** Bound by the endpoint to this request's verified credential client, never MCP client metadata. */
   submitCommand?(request: Request): Promise<Response>;
 }

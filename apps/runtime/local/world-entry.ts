@@ -6,6 +6,7 @@
 // server (./mcp-fixture.ts). Hosted activation stays refused: the operator composes only under
 // PROVIDER_ENVIRONMENT=local.
 import { env as workerEnv } from "cloudflare:workers";
+import { decodeOpaqueId } from "@clockgrove/contracts";
 import { installLocalSpend } from "@clockgrove/model-gateway";
 import { WebCryptoKeyring } from "@clockgrove/persistence";
 import worker, {
@@ -18,6 +19,7 @@ import { clientOrigins, withCors } from "../src/cors.js";
 import { type CostTotals, mergeCostTotals } from "../src/cost-totals.js";
 import { withHyperdrivePostgreSqlClient } from "../src/hyperdrive-postgres.js";
 import { researchArtifactStore } from "../src/research.js";
+import { isWorldMcpRoute } from "../src/world-mcp-endpoint.js";
 import { mcpFixtureNetwork, mcpFixtureOAuthClient } from "./mcp-fixture.js";
 
 export * from "../src/cloudflare-entry.js";
@@ -32,6 +34,7 @@ declare module "cloudflare:workers" {
 if (workerEnv.LOCAL_SPEND) installLocalSpend(workerEnv.LOCAL_SPEND);
 
 type LocalEnvironment = RuntimeEnvironment & {
+  readonly LOCAL_ORIGIN: { fetch(url: string): Promise<Response> };
   readonly PRIVATE_LEDGER_ACCESS?: { fetch(request: Request): Promise<Response> };
   readonly LOCAL_SPEND?: SpendBinding;
   readonly PRIVATE_GAMES?: { fetch(request: Request): Promise<Response> };
@@ -70,6 +73,8 @@ function compose(env: LocalEnvironment): Promise<void> {
       const keyring = WebCryptoKeyring.fromJson(env.ARTIFACT_KEYRING ?? "");
       injectRuntimeComposition(() => ({
         ...supplied,
+        worldMcpOwner: decodeOpaqueId("principal-runtime", "PrincipalId"),
+        ...(env.PRIVATE_GAMES && { worldMcpGames: env.PRIVATE_GAMES }),
         mcpConfiguration: {
           secretDatabaseUrl: env.MCP_SECRET_DATABASE_URL,
           credentialKeyring: { activeVersion: "local-run", keys: new Map([["local-run", key]]) },
@@ -162,6 +167,10 @@ export default {
       const headers = new Headers(engine.headers);
       headers.delete("content-length");
       return Response.json(totals, { headers });
+    }
+    if (isWorldMcpRoute(pathname)) {
+      const origin = await env.LOCAL_ORIGIN.fetch("https://local/origin");
+      return worker.fetch(request, { ...env, RUNTIME_ORIGIN: await origin.text() });
     }
     return worker.fetch(request, env);
   },

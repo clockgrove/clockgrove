@@ -21,7 +21,7 @@ from the world root. The repository is private; `main` and its LFS objects are p
 Build the independently installable npm package with `pnpm --filter create-clockgrove release:pack -- <output>`.
 The resulting tarball exposes the bin used by `npm create clockgrove` after registry release.
 The generated world records `create-clockgrove` 0.5.1 and pins its dependency on
-`clockgrove` to exactly 0.4.0. The generator bundles the toolchain for offline
+`clockgrove` to exactly 0.5.0. The generator bundles the toolchain for offline
 setup. A fresh clone uses `npm ci --ignore-scripts` to install the locked npm release, then
 `npm run check` with Chromium installed. No engine checkout or `CLOCKGROVE_COMMIT` is required.
 Both packages target scene protocol 1, recorded as

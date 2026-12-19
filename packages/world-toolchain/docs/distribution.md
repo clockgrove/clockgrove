@@ -4,7 +4,7 @@
 variants of the web game target. It stages a publishable manifest, README, MIT licence, executable
 CLI files and browser assets in a temporary directory. It writes one npm tarball and SHA-256
 sidecar to the caller's output directory, then removes staging. The packed manifest records the
-exact source Git revision as `clockgroveRevision`. Version 0.4.0 declares scene protocol 1
+exact source Git revision as `clockgroveRevision`. Version 0.5.0 declares scene protocol 1
 in `clockgroveProtocolVersion`. The scene projection has a separate version.
 
 Consumers pin the version. Exported `./clockgrove` and `./web` resolve to executable files; callers
@@ -42,6 +42,18 @@ A key requires a positive dollar cap with up to six decimal places.
 Wait for the `clockgrove.world.ready` JSON line on stdout. Give the player only their own
 credential. The [client SDK](../../client/README.md) uses `origin` and `scope` from that line.
 Send SIGTERM and wait for exit code 0 to finish cleanup. Diagnostics go to stderr.
+
+### Owner inspection
+
+Use the ready line’s `mcpUrl` for the local [world MCP server](../../../docs/protocols/mcp.md).
+Send `Authorization: Bearer <owner.credential>` on each request. The player credential
+receives HTTP 403 for every inspection tool.
+
+- Read `world_journal` and use `event_why` to follow an event’s causes.
+- Find a run with `run_search` and read its receipt with `run_receipt`.
+- Filter `model_call_search` by `traceId` to see the model calls for one trace.
+- Pass the private game’s `gameId` to `game_client_calls` to read client calls and notes.
+  Use `after` and `limit` to page through the records.
 
 ### Session spend
 

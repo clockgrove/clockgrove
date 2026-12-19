@@ -43,7 +43,7 @@ it("packed plugin installs each harness layout with real bundled tools and prese
     expect(JSON.parse(await readFile(path.join(installed, "package.json"), "utf8"))).toMatchObject({
       name: "create-clockgrove",
       version: "0.5.1",
-      dependencies: { clockgrove: "0.4.0" },
+      dependencies: { clockgrove: "0.5.0" },
     });
     expect(run("npm", ["create", "clockgrove", "--", "--help"])).toContain("--brief");
     const original = await readFile(

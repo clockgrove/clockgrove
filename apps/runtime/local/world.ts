@@ -126,6 +126,7 @@ export interface LocalWorldReady {
   readonly event: "clockgrove.world.ready";
   readonly version: 1;
   readonly origin: string;
+  readonly mcpUrl: string;
   readonly scene: string;
   readonly scope: {
     readonly tenantId: string;
@@ -464,6 +465,8 @@ export async function runLocalWorld(
               });
             },
           );
+          // Miniflare resolves port zero only after startup. Never trust the request Host as our origin.
+          let origin: string;
           const runtime = new Miniflare(
             convertV4MiniflareOptions({
               name: "clockgrove-world",
@@ -490,6 +493,7 @@ export async function runLocalWorld(
                 ACTOR_AGENT_DO: { className: "ActorAgentDO", useSQLite: true },
               },
               serviceBindings: {
+                LOCAL_ORIGIN: () => new Response(origin),
                 ...(spend ? { LOCAL_SPEND: spend } : {}),
                 ...(privateGames
                   ? {
@@ -601,7 +605,7 @@ export async function runLocalWorld(
             }),
           );
           try {
-            const origin = new URL((await runtime.ready) as URL).origin;
+            origin = new URL((await runtime.ready) as URL).origin;
             const scene = new URL("/v1/projection", origin);
             scene.protocol = "ws:";
             const worldScope = {
@@ -629,6 +633,7 @@ export async function runLocalWorld(
               ...(spend && cap !== undefined ? { spendCapMicrousd: cap } : {}),
               version: 1,
               origin,
+              mcpUrl: new URL("/mcp", origin).toString(),
               scene: scene.toString(),
               scope: worldScope,
               spaces,

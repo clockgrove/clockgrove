@@ -1799,6 +1799,9 @@ export interface RuntimeComposition {
   >;
   /** The world MCP resource; absent, `/mcp` answers `mcp_unavailable`. */
   readonly worldMcpResourceURL?: string | undefined;
+  /** Local worlds restrict the entire endpoint to their owner. */
+  readonly worldMcpOwner?: PrincipalId;
+  readonly worldMcpGames?: { fetch(request: Request): Promise<Response> };
   /** Management's identity links; absent, `IDENTITY_LINK_ROUTE` answers 503. */
   readonly identityLinking?: IdentityLinkPort | undefined;
   readonly journal: Journal;
@@ -3207,6 +3210,8 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
         }),
       application: (clientId) => ({
         fetch: (input: Request) => worker.fetch(input),
+        ...(dependencies.worldMcpOwner && { owner: dependencies.worldMcpOwner }),
+        ...(dependencies.worldMcpGames && { games: dependencies.worldMcpGames }),
         submitCommand: (input: Request) => worker.fetchMcpCommand(input, clientId),
       }),
     });
