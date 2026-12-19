@@ -1,19 +1,9 @@
 import { execFile } from "node:child_process";
 import { cpSync, existsSync } from "node:fs";
-import {
-  mkdir,
-  mkdtemp,
-  readFile,
-  realpath,
-  rename,
-  rm,
-  symlink,
-  writeFile,
-} from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import type { TestProject } from "vitest/node";
 
@@ -72,8 +62,8 @@ export async function setup(project: TestProject) {
   return () => rm(scratch, { recursive: true, force: true });
 }
 
-// The first measured consumer builds the artifact. Publish its path atomically
-// so other workers cannot use a partial archive or installation.
+// Files run sequentially. The first measured consumer builds the artifact,
+// and only a completed build publishes a path for the next file.
 async function sharedPath(
   name: string,
   build: (scratch: string, local: boolean) => Promise<string>,
@@ -82,26 +72,11 @@ async function sharedPath(
   const { scratch, local } = inject("runtimeInstall");
   const directory = join(scratch, name);
   const ready = join(directory, "ready");
-  const failed = join(directory, "failed");
-  if (!(await mkdir(directory, { recursive: true }))) {
-    const deadline = performance.now() + optionsFor(scratch).timeout;
-    while (!existsSync(ready)) {
-      if (existsSync(failed)) throw new Error(`Shared ${name} failed in another worker`);
-      if (performance.now() >= deadline) throw new Error(`Timed out waiting for ${name}`);
-      await delay(25);
-    }
-    return readFile(ready, "utf8");
-  }
-  try {
-    const result = await build(directory, local);
-    const pending = join(directory, "pending");
-    await writeFile(pending, result);
-    await rename(pending, ready);
-    return result;
-  } catch (error) {
-    await writeFile(failed, "");
-    throw error;
-  }
+  if (existsSync(ready)) return readFile(ready, "utf8");
+  await mkdir(directory);
+  const result = await build(directory, local);
+  await writeFile(ready, result);
+  return result;
 }
 
 async function pack(name: string, scratch: string) {

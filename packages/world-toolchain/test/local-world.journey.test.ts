@@ -1,10 +1,11 @@
-import { execFileSync, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
+import { promisify } from "node:util";
 import { expect, it } from "vitest";
 import { installRuntime } from "./installed-runtime.js";
 
@@ -202,12 +203,20 @@ it("plays the installed local world through the packed client and shuts down cle
       if (!value) throw new Error(`World exited before ready: ${logs}`);
       const ready = JSON.parse(value);
       const read = await inspection(value);
+      const runClient = async (script: string) => {
+        const pending = promisify(execFile)(
+          process.execPath,
+          ["--input-type=module", "-e", script],
+          {
+            ...options,
+            env,
+          },
+        );
+        pending.child.stdin?.end(value);
+        return (await pending).stdout;
+      };
       const game = Promise.resolve().then(async () => {
-        const result = execFileSync(process.execPath, ["--input-type=module", "-e", playGame], {
-          ...options,
-          env,
-          input: value,
-        });
+        const result = await runClient(playGame);
         const { answer, north, up } = JSON.parse(result);
         expect(answer.turn).toBe(0);
         expect(north).toMatchObject({ turn: 1, outcome: "playing", look: { name: "Store" } });
@@ -259,11 +268,7 @@ it("plays the installed local world through the packed client and shuts down cle
         expect(ready.author).toBeUndefined();
         expect(ready.guide).toBeUndefined();
         expect(ready.investigator).toBeUndefined();
-        const result = execFileSync(process.execPath, ["--input-type=module", "-e", play], {
-          ...options,
-          env,
-          input: value,
-        });
+        const result = await runClient(play);
         expect(JSON.parse(result)).toMatchObject({
           spaceId: "fixture.neighborhood",
           receipt: {
