@@ -1,5 +1,5 @@
 // Lets Node run the client's TypeScript sources directly: resolves the repository's `./x.js` imports
-// to `./x.ts` and compiles TypeScript; the conformance CLI and the plain-text client load it. A copy of
+// to `./x.ts` and compiles them; the conformance CLI and the plain-text client load it. A copy of
 // packages/simulator/cli/typescript-hooks.mjs, which this package does not depend on.
 import { readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
