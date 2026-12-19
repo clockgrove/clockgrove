@@ -274,9 +274,15 @@ it("plays the installed local world through the packed client and shuts down cle
         expect(ready.event).toBe("clockgrove.world.ready");
         expect(ready.pack.id).toBe("clockgrove.fixture-hall");
         expect(ready.scenario).toBe("showcase");
-        expect(ready.author).toBeUndefined();
-        expect(ready.guide).toBeUndefined();
-        expect(ready.investigator).toBeUndefined();
+        for (const role of ["author", "guide", "investigator"]) {
+          if (edited) {
+            expect(ready[role] === undefined, role).toBe(true);
+          } else {
+            expect(ready[role]?.principalId).toBe(`principal-product-${role}`);
+            expect(typeof ready[role].credential).toBe("string");
+            expect(ready[role].credential.length).toBeGreaterThan(0);
+          }
+        }
         const result = await runClient(play);
         expect(JSON.parse(result)).toMatchObject({
           spaceId: "fixture.neighborhood",
