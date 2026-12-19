@@ -31,3 +31,31 @@ cross isolates without a shared buffer. Delta points stand on their own even whe
 is lost. The [runtime runbook](../runbooks/runtime.md#engine-telemetry) pins the GenAI
 conventions and documents the restricted dimensions. Reconsider an SDK if the runtime
 gains a collector with a lifetime independent of Worker requests.
+
+## Engine fields and metrics
+
+Scope `clockgrove.engine` sends spans and metric points with the same endpoint, timeout and
+drop policy as moderation. Each logical gateway call includes its fallback attempts. Only
+the existing per-world HMAC can identify a principal on a model span, and only when the
+pseudonym key is bound.
+
+The pin is OpenTelemetry semantic conventions **v1.37.0**, Development
+([GenAI spans](https://github.com/open-telemetry/semantic-conventions/blob/v1.37.0/docs/gen-ai/gen-ai-spans.md),
+[GenAI metrics](https://github.com/open-telemetry/semantic-conventions/blob/v1.37.0/docs/gen-ai/gen-ai-metrics.md)).
+A `chat` span records the configured `gen_ai.request.model`, reported `gen_ai.response.model`,
+`gen_ai.usage.input_tokens` and `gen_ai.usage.output_tokens` when known. Never export messages,
+prompts, completions, names or request bodies.
+
+Build totals from delta metrics. Dimensions are limited to `clockgrove.world.id`,
+`clockgrove.feature`, `gen_ai.request.model` (final route) and `clockgrove.outcome`.
+Token kinds use distinct counters to avoid an extra dimension. Missing observations are
+omitted. Counts sum reported usage across attempts, including partial reporting.
+
+- Sums include `clockgrove.commands`, `clockgrove.model.calls`, `clockgrove.model.failures`
+  and `clockgrove.model.cost_microusd` (microdollars).
+- `clockgrove.model.tokens.` counters end in `input`, `output`, `cached_input`,
+  `cache_write_input` and `reasoning`. The last three are subsets. The
+  `gen_ai.client.token.usage` histogram observes input plus output when both are reported.
+- Duration histograms use seconds. `clockgrove.command.duration` measures command work,
+  `gen_ai.client.operation.duration` sums attempt latency and
+  `clockgrove.model.time_to_first_text` includes prior attempts.

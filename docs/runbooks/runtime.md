@@ -1258,33 +1258,7 @@ deadline and cost per turn against the ceiling; `--live` needs `crisisPriceUsdPe
 
 ### Engine telemetry
 
-Set the same optional endpoint and headers as [moderation telemetry](#moderation-telemetry).
-Without the endpoint there is no export. Scope `clockgrove.engine` sends OTLP/HTTP JSON to
-`/v1/traces` and `/v1/metrics` under the same timeout and drop policy. Look up a request by
-the trace ID in `traceresponse`. Command, post-commit pass and model spans share the trace.
-Each logical gateway call includes its fallback attempts. Only the existing per-world HMAC
-can identify a principal on a model span, and only when the pseudonym key is bound.
-
-The pin is OpenTelemetry semantic conventions **v1.37.0**, Development
-([GenAI spans](https://github.com/open-telemetry/semantic-conventions/blob/v1.37.0/docs/gen-ai/gen-ai-spans.md),
-[GenAI metrics](https://github.com/open-telemetry/semantic-conventions/blob/v1.37.0/docs/gen-ai/gen-ai-metrics.md)).
-A `chat` span records the configured `gen_ai.request.model`, reported `gen_ai.response.model`,
-`gen_ai.usage.input_tokens` and `gen_ai.usage.output_tokens` when known. Never export messages,
-prompts, completions, names or request bodies.
-
-Build totals from delta metrics. Dimensions are limited to `clockgrove.world.id`,
-`clockgrove.feature`, `gen_ai.request.model` (final route) and `clockgrove.outcome`.
-Token kinds use distinct counters to avoid an extra dimension. Missing observations are
-omitted. Counts sum reported usage across attempts, including partial reporting.
-
-- Sums include `clockgrove.commands`, `clockgrove.model.calls`, `clockgrove.model.failures`
-  and `clockgrove.model.cost_microusd` (microdollars).
-- `clockgrove.model.tokens.` counters end in `input`, `output`, `cached_input`,
-  `cache_write_input` and `reasoning`. The last three are subsets. The
-  `gen_ai.client.token.usage` histogram observes input plus output when both are reported.
-- Duration histograms use seconds. `clockgrove.command.duration` measures command work,
-  `gen_ai.client.operation.duration` sums attempt latency and
-  `clockgrove.model.time_to_first_text` includes prior attempts.
+The moderation endpoint also exports request traces and metrics. See [GenAI v1.37.0 fields](../adr/clockgrove-adr-otlp-json-exporter.md#engine-fields-and-metrics).
 
 ### Moderation telemetry
 
