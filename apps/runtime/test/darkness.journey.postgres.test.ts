@@ -216,6 +216,11 @@ it("replays personal discoveries and hearing evidence after shared light changes
         snapshot.payload.interactions.filter(
           ({ entityId }) => entityId === axe.id || entityId === "visitor-group-7",
         ),
+        JSON.stringify({
+          space: snapshot.payload.spaceId,
+          ids: snapshot.payload.entities.map((e) => e.objectId),
+          cards: snapshot.payload.interactions,
+        }),
       ).toEqual(
         ["visitor-group-7", axe.id].map((entityId) => ({
           entityId,
