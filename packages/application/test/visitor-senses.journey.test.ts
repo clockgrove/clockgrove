@@ -2,8 +2,10 @@ import {
   type CommandId,
   type EventId,
   type ObjectId,
+  type PrincipalId,
   resolveEventType,
   type SpaceId,
+  type WorldMembershipId,
   type WorldPersonaId,
 } from "@clockgrove/contracts";
 import { createWorldState } from "@clockgrove/domain";
@@ -123,22 +125,28 @@ it("rebuilds personal discoveries, passage memory and each hearing of a carried 
   }
   let current: MobilityState = { state, possessions: [] };
   let senses = emptyVisitorSenses;
-  const listeners = new Map([
-    [cal, far],
-    [ben, well],
-    [ada, gate],
-  ]);
+  const identity = (personaId: WorldPersonaId, member: string, principal = member) => ({
+    personaId,
+    principalId: principal as PrincipalId,
+    worldMembershipId: member as WorldMembershipId,
+  });
+  const actor = identity(ada, "a");
+  const second = identity(ada, "b", "a");
+  const distant = identity(ada, "c");
+  const other = identity(ben, "d");
+  const outside = identity(cal, "e");
+  let anchor = gate;
   const journal: Parameters<typeof replayVisitorSenses>[1][number][] = [];
   const visitor = () => ({
-    personaId: ada,
+    ...actor,
     senses,
-    spaceId: listeners.get(ada)!,
+    spaceId: anchor,
     roles: [],
     presentPersonas: [],
   });
   function act(id: string, action: Parameters<typeof settleVisitorSenses>[0]["action"]) {
     const commandId = id as CommandId;
-    const attribution = { personaId: ada };
+    const attribution = actor;
     const before = visitor();
     if (action.kind === "move") {
       const payload = witnessedVisit(action.transition, current.state);
@@ -152,7 +160,7 @@ it("rebuilds personal discoveries, passage memory and each hearing of a carried 
         payload,
         payloadHash: computePayloadHash(payload),
       });
-      listeners.set(ada, action.transition.spaceId);
+      anchor = action.transition.spaceId;
     }
     const result = settleVisitorSenses({
       policy,
@@ -160,7 +168,13 @@ it("rebuilds personal discoveries, passage memory and each hearing of a carried 
       ...before,
       commandId,
       action,
-      listeners,
+      listeners: [
+        { ...outside, spaceId: far },
+        { ...other, spaceId: well },
+        { ...second, spaceId: well },
+        { ...actor, spaceId: anchor },
+        { ...distant, spaceId: far },
+      ],
       firstEventIndex: action.kind === "move" ? 2 : 0,
     });
     if (!result.ok) throw new Error(result.reason);
@@ -184,6 +198,13 @@ it("rebuilds personal discoveries, passage memory and each hearing of a carried 
     reason: "Try listening or feeling around here.",
   });
   expect(act("burn", { kind: "light", target: "lamp" }).answer).toEqual([]);
+  const unseen = replayVisitorSenses(second, journal).senses;
+  expect(unseen.burning).toEqual(["lamp"]);
+  expect(resolveVisitorTarget(policy, current, { ...visitor(), senses: unseen }, "Bell")).toEqual({
+    ok: false,
+    code: "unknown-target",
+    reason: "Try listening or feeling around here.",
+  });
   const pickup = decideVisitorMobility(policy, current, visitor(), {
     kind: "pickup",
     objectId: "lamp" as ObjectId,
@@ -222,7 +243,7 @@ it("rebuilds personal discoveries, passage memory and each hearing of a carried 
     eventId: "snuff:event:1",
   };
   expect(act("snuff", { kind: "extinguish", target: "lamp" }).answer).toEqual([resume]);
-  const history = replayVisitorSenses(emptyVisitorSenses, JSON.parse(JSON.stringify(journal)));
+  const history = replayVisitorSenses(actor, JSON.parse(JSON.stringify(journal)));
   expect(history.senses).toEqual(senses);
   expect(history.senses).toEqual({
     burning: [],
@@ -232,12 +253,12 @@ it("rebuilds personal discoveries, passage memory and each hearing of a carried 
     ],
     crossings: [{ kind: "moved", fromSpaceId: gate, spaceId: cave, exit: "down", personaId: ada }],
   });
-  const back = (personaId: WorldPersonaId) =>
+  const back = (personaId: WorldPersonaId, memory = history.senses) =>
     decideVisitorAction(
       policy,
       cave,
       { kind: "move", exit: "up" },
-      { personaId, senses: history.senses, state: current.state },
+      { personaId, senses: memory, state: current.state },
     );
   expect(back(ada)).toEqual({
     ok: true,
@@ -249,34 +270,43 @@ it("rebuilds personal discoveries, passage memory and each hearing of a carried 
     code: "too-dark",
     reason: "It is too dark to find that way.",
   });
-  expect(visitorSoundChanges(history, ada)).toEqual([stop, resume]);
-  expect(visitorSoundChanges(history, ben)).toEqual([
+  expect(back(ada, replayVisitorSenses(second, journal).senses)).toEqual({
+    ok: false,
+    code: "too-dark",
+    reason: "It is too dark to find that way.",
+  });
+  expect(visitorSoundChanges(history, actor)).toEqual([stop, resume]);
+  expect(visitorSoundChanges(history, distant)).toEqual([]);
+  expect(visitorSoundChanges(history, identity(ada, "a", "another"))).toEqual([]);
+  expect(visitorSoundChanges(history, second)).toEqual([
     { ...stop, eventId: "descend:event:3" },
     { ...resume, eventId: "snuff:event:2" },
   ]);
-  expect(visitorSoundChanges(history, cal)).toEqual([]);
-  expect(history.hearings[1]).toEqual({
+  expect(visitorSoundChanges(history, other)).toEqual([
+    { ...stop, eventId: "descend:event:4" },
+    { ...resume, eventId: "snuff:event:3" },
+  ]);
+  expect(visitorSoundChanges(history, outside)).toEqual([]);
+  expect(history.hearings[2]).toEqual({
     kind: "sound-stopped",
     text: "Silence.",
     soundId: "secret-hum",
     personaId: "ben",
+    principalId: "d",
+    worldMembershipId: "d",
     spaceId: "well",
     commandId: "descend",
     act: "move",
-    eventId: "descend:event:3",
+    eventId: "descend:event:4",
   });
   const forged = { kind: "discovered", personaId: ben, objectId: "secret-id" };
   expect(() =>
-    replayVisitorSenses(emptyVisitorSenses, [
+    replayVisitorSenses(actor, [
       { ...journal[0]!, payload: forged, payloadHash: computePayloadHash(forged) },
     ]),
   ).toThrow();
+  expect(() => replayVisitorSenses(actor, [{ ...journal[0]!, payloadHash: "wrong" }])).toThrow();
   expect(() =>
-    replayVisitorSenses(emptyVisitorSenses, [{ ...journal[0]!, payloadHash: "wrong" }]),
-  ).toThrow();
-  expect(() =>
-    replayVisitorSenses(emptyVisitorSenses, [
-      { ...journal.at(-1)!, commandId: "other" as CommandId },
-    ]),
+    replayVisitorSenses(actor, [{ ...journal.at(-1)!, commandId: "other" as CommandId }]),
   ).toThrow();
 });

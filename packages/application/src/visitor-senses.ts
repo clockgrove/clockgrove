@@ -10,6 +10,7 @@ import type { WorldState } from "@clockgrove/domain";
 import {
   burningSpaces,
   decideVisitorSense,
+  emptyVisitorSenses,
   type MobilityState,
   replayVisitorSense,
   type SoundHearing,
@@ -40,7 +41,13 @@ const physicalActs = [
 type PhysicalAct = (typeof physicalActs)[number];
 type Act = SenseAction["kind"] | PhysicalAct;
 type Sense = Exclude<VisitorSenseFact, { kind: "moved" }>;
-type Hearing = SoundHearing & { readonly act: Act };
+type Attribution = Pick<
+  StoredEvent["attribution"],
+  "principalId" | "worldMembershipId" | "personaId"
+>;
+type Visitor = Required<Attribution>;
+type Listener = Visitor & { readonly spaceId: SpaceId };
+type Hearing = SoundHearing & Visitor & { readonly act: Act };
 type Draft = Pick<
   JournalEventDraft<typeof VISITOR_SENSE | typeof VISITOR_HEARING, Sense | Hearing>,
   "schemaVersion" | "eventId" | "type" | "privacyClass" | "payload" | "payloadHash"
@@ -56,14 +63,21 @@ function crossing(
   return { kind, fromSpaceId, spaceId, exit, personaId };
 }
 
-type Settlement = {
+function sameVisitor(a: Attribution, b: Visitor) {
+  return (
+    a.personaId === b.personaId &&
+    a.principalId === b.principalId &&
+    a.worldMembershipId === b.worldMembershipId
+  );
+}
+
+type Settlement = Visitor & {
   readonly policy: VisitorMap;
   readonly current: MobilityState;
   readonly senses: VisitorSenses;
   readonly commandId: CommandId;
-  readonly personaId: WorldPersonaId;
   readonly spaceId: SpaceId;
-  readonly listeners: ReadonlyMap<WorldPersonaId, SpaceId>;
+  readonly listeners: readonly Listener[];
   readonly firstEventIndex: number;
   readonly action:
     | SenseAction
@@ -113,14 +127,31 @@ export function settleVisitorSenses(input: Settlement) {
     }
   }
   if (policy.standingSounds?.length) {
+    // The kernel keys its room lookup by persona. Give each authenticated anchor
+    // a distinct local key and restore the real recipient before recording it.
+    const recipients = new Map<WorldPersonaId, Visitor>();
+    const rooms = new Map<WorldPersonaId, SpaceId>();
+    for (const { personaId, principalId, worldMembershipId, spaceId } of listeners) {
+      const key = decodeOpaqueId(
+        JSON.stringify([personaId, principalId, worldMembershipId]),
+        "WorldPersonaId",
+      );
+      if (rooms.has(key)) throw new TypeError("Duplicate visitor anchor");
+      recipients.set(key, { personaId, principalId, worldMembershipId });
+      rooms.set(key, spaceId);
+    }
     for (const hearing of standingSoundChanges(
       policy,
       commandId,
-      listeners,
+      rooms,
       new Set(burningSpaces(current.state, input.senses)),
       new Set(burningSpaces(after, senses)),
     )) {
-      append(VISITOR_HEARING, { ...hearing, act: action.kind });
+      append(VISITOR_HEARING, {
+        ...hearing,
+        ...recipients.get(hearing.personaId)!,
+        act: action.kind,
+      });
     }
   }
   return {
@@ -128,14 +159,14 @@ export function settleVisitorSenses(input: Settlement) {
     events,
     senses,
     found,
-    changes: visitorSoundChanges({ hearings }, personaId),
+    changes: visitorSoundChanges({ hearings }, input),
   } as const;
 }
 
 type RecordRow = Pick<
   StoredEvent,
   "schemaVersion" | "eventId" | "commandId" | "type" | "privacyClass" | "payloadHash" | "payload"
-> & { readonly attribution: Pick<StoredEvent["attribution"], "personaId"> };
+> & { readonly attribution: Attribution };
 
 function malformed(): never {
   throw new PartitionStateIntegrityError("malformed-document");
@@ -163,7 +194,7 @@ function decodePrivateFact(row: RecordRow): Sense | Hearing {
     computePayloadHash(payload) !== row.payloadHash
   )
     return malformed();
-  const actorId = decodeOpaqueId(row.attribution.personaId, "WorldPersonaId");
+  const actorId = row.attribution.personaId;
   const personaId = decodeOpaqueId(payload.personaId, "WorldPersonaId");
   const count = Object.keys(payload).length;
   if (row.type === VISITOR_SENSE && personaId === actorId && "objectId" in payload) {
@@ -180,7 +211,9 @@ function decodePrivateFact(row: RecordRow): Sense | Hearing {
   }
   if (
     row.type === VISITOR_HEARING &&
-    count === 7 &&
+    count === 9 &&
+    "principalId" in payload &&
+    "worldMembershipId" in payload &&
     (payload.kind === "sound-stopped" || payload.kind === "sound-returned") &&
     "spaceId" in payload &&
     "soundId" in payload &&
@@ -195,6 +228,8 @@ function decodePrivateFact(row: RecordRow): Sense | Hearing {
     return {
       kind: payload.kind,
       personaId,
+      principalId: decodeOpaqueId(payload.principalId, "PrincipalId"),
+      worldMembershipId: decodeOpaqueId(payload.worldMembershipId, "WorldMembershipId"),
       spaceId: decodeOpaqueId(payload.spaceId, "SpaceId"),
       soundId: payload.soundId,
       commandId: decodeOpaqueId(payload.commandId, "CommandId"),
@@ -206,25 +241,26 @@ function decodePrivateFact(row: RecordRow): Sense | Hearing {
 }
 
 /** Fold scoped visitor records in partition order. Keep hearing evidence addressable by event ID. */
-export function replayVisitorSenses(initial: VisitorSenses, rows: readonly RecordRow[]) {
-  let senses = initial;
+export function replayVisitorSenses(visitor: Visitor, rows: readonly RecordRow[]) {
+  let senses = emptyVisitorSenses;
   const hearings: Evidence[] = [];
   for (const row of rows) {
+    decodeOpaqueId(row.attribution.principalId, "PrincipalId");
+    decodeOpaqueId(row.attribution.worldMembershipId, "WorldMembershipId");
+    decodeOpaqueId(row.attribution.personaId, "WorldPersonaId");
     if (row.type === VISITOR_TRANSITION) {
       if (row.schemaVersion !== 2) return malformed();
       const transition = decodeVisitorTransition(row);
-      if (transition.kind === "moved") {
-        senses = replayVisitorSense(
-          senses,
-          crossing(transition, decodeOpaqueId(row.attribution.personaId, "WorldPersonaId")),
-        );
+      if (transition.kind === "moved" && sameVisitor(row.attribution, visitor)) {
+        senses = replayVisitorSense(senses, crossing(transition, visitor.personaId));
       }
       continue;
     }
     const fact = decodePrivateFact(row);
     if ("commandId" in fact)
       hearings.push({ ...fact, eventId: decodeOpaqueId(row.eventId, "EventId") });
-    else senses = replayVisitorSense(senses, fact);
+    else if (fact.kind === "light-changed" || sameVisitor(row.attribution, visitor))
+      senses = replayVisitorSense(senses, fact);
   }
   return { senses, hearings };
 }
@@ -232,10 +268,10 @@ export function replayVisitorSenses(initial: VisitorSenses, rows: readonly Recor
 /** The same listener-only projection serves command answers, the feed and historical Why. */
 export function visitorSoundChanges(
   history: { readonly hearings: readonly Evidence[] },
-  personaId: WorldPersonaId,
+  visitor: Visitor,
 ) {
   return history.hearings
-    .filter((h) => h.personaId === personaId)
+    .filter((h) => sameVisitor(h, visitor))
     .map(({ kind, text, commandId, act, eventId }) => ({
       kind,
       text,
