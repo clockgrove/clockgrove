@@ -186,6 +186,7 @@ export async function judgeWake(input: {
     try {
       const result = await input.decider.pick({
         alias: policy.modelAlias,
+        promptVersion: policy.policyVersion,
         callId: subject.requestId,
         ...wakeTriageQuestion(input.subject),
       });

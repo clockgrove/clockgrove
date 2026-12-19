@@ -1,6 +1,8 @@
 import { type BeliefCheckShadowRecord, beliefCheckShadowReport } from "@clockgrove/application";
-import type { ScriptedDecisionStep } from "@clockgrove/model-gateway";
+import { ScriptedDecider, type ScriptedDecisionStep } from "@clockgrove/model-gateway";
 import { expect, it, vi } from "vitest";
+import { recordBeliefChecks } from "../../src/belief-check-shadow.js";
+import { composePrivateArtifactStore } from "../../src/cloudflare-entry.js";
 import { advanceCommand } from "../world-fixture.js";
 import {
   inspectNativeWorldOwner,
@@ -256,6 +258,25 @@ it.skipIf(!isNativeWorldOwnerChild())(
             )
             .toEqual({ count: 1, calls: 1, errors: [] });
           const records = await evidence(owner);
+          const unavailable = new ScriptedDecider({});
+          const route = JSON.parse(
+            await owner.sql(
+              `SELECT json_build_object('partitionId', partition_id, 'streamId', stream_id)
+             FROM clockgrove.events WHERE event_type='DecisionShadowRecorded'
+             AND payload->>'pointId'='belief-check'`,
+            ),
+          );
+          await expect(
+            recordBeliefChecks(
+              owner.withSqlClient,
+              { BELIEF_CHECK_SHADOW_CONFIG: process.env.BELIEF_CHECK_SHADOW_CONFIG! },
+              { ...owner.scope, ...route },
+              records,
+              (client) => composePrivateArtifactStore({}, client),
+              unavailable,
+            ),
+          ).rejects.toThrow("private artifact keyring unavailable");
+          expect(unavailable.calls).toEqual([]);
           expect(records[0]).toMatchObject({
             objectId: "fixture.keeper",
             features: {

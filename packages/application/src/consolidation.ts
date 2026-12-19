@@ -504,6 +504,7 @@ async function judge(
   try {
     result = await decider.pick({
       alias: policy.modelAlias,
+      promptVersion: "consolidation-evidence@1",
       callId,
       state: question(belief, episode),
       options: OPTIONS,

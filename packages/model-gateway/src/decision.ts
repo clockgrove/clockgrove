@@ -14,6 +14,8 @@ export type DecisionQuestion =
 
 export interface DecisionRequest {
   readonly alias: string;
+  /** Producer's versioned prompt name, independent of the gateway routing policy. */
+  readonly promptVersion?: string;
   /** Caller-chosen attempt identity, repeated in the call record. */
   readonly callId: string;
   readonly attribution: ModelAttribution;

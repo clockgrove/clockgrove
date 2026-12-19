@@ -1,4 +1,5 @@
 import {
+  type ArtifactStore,
   type BeliefCheckSubject,
   type DecisionShadowScope,
   JOURNAL_EVENT_REGISTRY,
@@ -6,7 +7,7 @@ import {
   runBeliefCheckShadow,
   VerifiedJournal,
 } from "@clockgrove/application";
-import { decodeOpaqueId } from "@clockgrove/contracts";
+import { decodeBrowserScope, decodeOpaqueId } from "@clockgrove/contracts";
 import {
   AiSdkDecisionAdapter,
   createModelGateway,
@@ -22,6 +23,7 @@ import {
   withTrace,
 } from "@clockgrove/persistence";
 import { now } from "./clock.js";
+import { storeDecisionEvidence } from "./decision-evidence.js";
 import { gatewayShadowDecider } from "./decision-shadow.js";
 import { modelSafetyIdentifier } from "./model-safety-identifier.js";
 
@@ -52,6 +54,7 @@ export async function recordBeliefChecks(
   env: BeliefCheckEnvironment,
   scope: BeliefCheckRoute,
   subjects: readonly BeliefCheckSubject[],
+  privateArtifacts: (client: PostgreSqlClient) => Promise<ArtifactStore>,
   adapter?: DecisionAdapter,
 ): Promise<void> {
   if (env.BELIEF_CHECK_SHADOW_CONFIG === undefined || subjects.length === 0) return;
@@ -61,8 +64,9 @@ export async function recordBeliefChecks(
     principalId: decodeOpaqueId(`system:world:${scope.worldId}`, "PrincipalId"),
     privacyCeiling: { version: 1, allowedCategories: ["operator_evidence"] },
   } as const;
-  const origins = await withClient((client) =>
-    withClientTransaction(client, { authorization }, async () => {
+  const origins = await withClient(async (client) => {
+    await privateArtifacts(client);
+    return withClientTransaction(client, { authorization }, async () => {
       const route = await client.query(
         `SELECT s.space_id, r.command_id, r.trace_id FROM clockgrove.streams s
            JOIN clockgrove.timelines t USING (tenant_id, world_id, timeline_id)
@@ -82,8 +86,8 @@ export async function recordBeliefChecks(
         ],
       );
       return route.rows as readonly { space_id: string; command_id: string; trace_id: string }[];
-    }),
-  );
+    });
+  });
   const spaceId = origins[0]?.space_id;
   if (spaceId === undefined) return;
   const traces = new Map(origins.map((row) => [row.command_id, row.trace_id]));
@@ -115,12 +119,34 @@ export async function recordBeliefChecks(
       const commandId = subject.commandId;
       const traceId = traces.get(commandId);
       if (traceId === undefined) throw new Error("missing belief check receipt");
-      const decider = gatewayShadowDecider(gateway, {
-        tenantId: scope.tenantId,
-        worldId: scope.worldId,
-        actorId: subject.objectId,
-        principalId: authorization.principalId,
-      });
+      const decider = gatewayShadowDecider(
+        gateway,
+        {
+          tenantId: scope.tenantId,
+          worldId: scope.worldId,
+          actorId: subject.objectId,
+          principalId: authorization.principalId,
+        },
+        (request, outcome, artifactId) =>
+          withClient(async (client) => {
+            const { tenantId, worldId, timelineId, partitionId } = scope;
+            await storeDecisionEvidence(
+              client,
+              await privateArtifacts(client),
+              {
+                ...authorization,
+                privacyCeiling: { version: 1, allowedCategories: ["private_cognition"] },
+              },
+              decodeBrowserScope({ tenantId, worldId, timelineId, spaceId }),
+              null,
+              "private_cognition",
+              request,
+              outcome,
+              artifactId,
+              partitionId,
+            );
+          }),
+      );
       return { pick: (request) => withTrace({ traceId, commandId }, () => decider.pick(request)) };
     },
     (record) =>
