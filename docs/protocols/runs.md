@@ -73,12 +73,9 @@ run limit is refused before its prompt is stored.
 
 ## Inspector API
 
-For [private games](private-games.md#opening-a-model-request), the local
-`/v1/runtime/runs/inspect` endpoint accepts `{entry:{gameId,callId}}` and a bearer
-header. Its `{entry,runs}` response holds one protected prompt with the withholding
-reason and player word length. The private game store audits these reads.
+For private games, see [opening a model request](private-games.md#opening-a-model-request).
 
-For shared worlds, POST v1 with tenant, world, timeline, space and bearer in the body. Requires `runtime:world-inspect` and
+POST v1 with tenant, world, timeline, space and bearer in the body. Requires `runtime:world-inspect` and
 `operator_evidence` (`403 authorization_refused`). All reads share the inspector limit
 (`429 inspection_rate_limited`) and audit (`inspector_accesses`, subject `agent-runs`).
 Missing `ARTIFACT_KEYRING` returns `503 inspector_unavailable`.
