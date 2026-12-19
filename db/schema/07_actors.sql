@@ -169,7 +169,8 @@ BEGIN
   SELECT array_agg(event.event_id ORDER BY event.partition_sequence),
          count(*) FILTER (WHERE event.privacy_class = 'public_scene'),
          max(event.partition_sequence) FILTER (WHERE event.privacy_class = 'public_scene'),
-         min(event.partition_sequence) FILTER (WHERE event.privacy_class <> 'public_scene'),
+         (array_agg(event.partition_sequence ORDER BY event.partition_sequence)
+           FILTER (WHERE event.privacy_class <> 'public_scene'))[1],
          bool_or(event.event_type = 'lifecycle.died'),
          bool_and(event.world_id = dispatch.world_id AND event.timeline_id = dispatch.timeline_id
            AND event.partition_id = dispatch.partition_id AND event.space_id = dispatch.space_id
