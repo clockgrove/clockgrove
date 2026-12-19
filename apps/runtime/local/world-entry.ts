@@ -15,6 +15,7 @@ import worker, {
   type RuntimeEnvironment,
 } from "../src/cloudflare-entry.js";
 import { clientOrigins, withCors } from "../src/cors.js";
+import { type CostTotals, mergeCostTotals } from "../src/cost-totals.js";
 import { withHyperdrivePostgreSqlClient } from "../src/hyperdrive-postgres.js";
 import { researchArtifactStore } from "../src/research.js";
 import { mcpFixtureNetwork, mcpFixtureOAuthClient } from "./mcp-fixture.js";
@@ -108,6 +109,7 @@ const ledgerReads = new Set([
   "/v1/runtime/context/inspect",
   "/v1/runtime/decision-cognition",
   "/v1/runtime/usage/query",
+  "/v1/runtime/model-costs/query",
 ]);
 
 export default {
@@ -146,6 +148,21 @@ export default {
       return response;
     }
     await compose(env);
+    if (games && request.method === "POST" && pathname === "/v1/runtime/model-costs/query") {
+      const privateRequest = request.clone();
+      const engine = await worker.fetch(request, env);
+      if (!engine.ok) return engine;
+      const clients = await games.fetch(privateRequest);
+      if (!clients.ok)
+        return withCors(request, clientOrigins(env.CLIENT_ORIGINS), async () => clients);
+      const totals = mergeCostTotals(
+        (await engine.json()) as CostTotals,
+        (await clients.json()) as CostTotals,
+      );
+      const headers = new Headers(engine.headers);
+      headers.delete("content-length");
+      return Response.json(totals, { headers });
+    }
     return worker.fetch(request, env);
   },
 };

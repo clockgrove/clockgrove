@@ -201,6 +201,7 @@ it("isolates guest and visitor games, explains refusals and resumes a scored gam
       "context/inspect": { sessionId: "session", turn: 1 },
       "decision-cognition": { commandId: "move", draftIndex: 1 },
       "usage/query": {},
+      "model-costs/query": { groupBy: "world", fromMs: 0, toMs: 1 },
     };
     const reads = ["answer", "score", "why-score", "journal", "why"];
     const [root] = await readdir(join(pack, "state"));
@@ -484,7 +485,7 @@ it("retires guest and signed-in games from the last player read or action", asyn
   let now = 0;
   await serve(
     pack,
-    async ({ origin, player, owner }) => {
+    async ({ origin, player, owner, scope: world }) => {
       const { answer, token } = await call(origin, "", undefined, {});
       const read = (await call(origin, "", token, {})).answer;
       const acted = (await call(origin, "", token, {})).answer;
@@ -506,6 +507,93 @@ it("retires guest and signed-in games from the last player read or action", asyn
       expect(await call(origin, `/${acted.gameId}/calls?after=1`, owner.credential)).toMatchObject({
         calls: [{ sequence: 2, outcome: "won", rule: "win", points: [] }],
       });
+      const model = {
+        requestedModel: "a",
+        servedModel: "b",
+        inputTokens: 12,
+        outputTokens: 2,
+        latencyMs: 15,
+        firstTextMs: null,
+        feature: "parse",
+      };
+      const modelCalls = [
+        { ...model, costUsd: 0.000025 },
+        { ...model, costUsd: null },
+        { ...model, feature: "reply", costUsd: 0.000017 },
+      ];
+      const game = `/${acted.gameId}`;
+      await call(origin, `${game}/calls/2/complete`, token, {
+        answerBytes: 30,
+        elapsedMs: 56,
+        modelCalls,
+      });
+      const {
+        calls: [record],
+      } = await call(origin, `${game}/calls?after=1`, owner.credential);
+      expect(record.modelCalls).toEqual(modelCalls);
+      const total = {
+        knownCostMicrousd: 42,
+        calls: 3,
+        unknownCalls: 1,
+        lowerBound: true,
+        inputTokens: 36,
+        outputTokens: 6,
+        cachedInputTokens: 0,
+        cacheWriteInputTokens: 0,
+        reasoningTokens: 0,
+      };
+      const costs = {
+        total,
+        byActor: [{ actorId: null, ...total }],
+        byFeature: [
+          {
+            ...total,
+            feature: "parse",
+            knownCostMicrousd: 25,
+            calls: 2,
+            inputTokens: 24,
+            outputTokens: 4,
+          },
+          {
+            ...total,
+            feature: "reply",
+            knownCostMicrousd: 17,
+            calls: 1,
+            unknownCalls: 0,
+            lowerBound: false,
+            inputTokens: 12,
+            outputTokens: 2,
+          },
+        ],
+      };
+      await call(origin, `${game}/costs`, token, undefined, 403);
+      expect(await call(origin, `${game}/costs`, owner.credential)).toEqual(costs);
+      async function query(groupBy: string, fromMs = now) {
+        const response = await fetch(`${origin}/v1/runtime/model-costs/query`, {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${owner.credential}`,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ version: 1, ...world, fromMs, toMs: fromMs + 1, groupBy }),
+        });
+        expect(response.status).toBe(200);
+        return response.json();
+      }
+      expect(await query("world")).toEqual(costs);
+      expect(await query("day")).toEqual({ days: [{ day: "1970-01-11", ...costs }] });
+      expect(await query("day", now - 1)).toEqual({ days: [] });
+      expect(
+        db
+          .prepare(
+            "SELECT game_id, decision FROM read_audit WHERE operation='costs' ORDER BY rowid",
+          )
+          .all(),
+      ).toEqual([
+        { game_id: acted.gameId, decision: "deny" },
+        { game_id: acted.gameId, decision: "allow" },
+        ...Array(3).fill({ game_id: null, decision: "allow" }),
+      ]);
       now = 13 * day + 23 * hour;
       const complete = `/${answer.gameId}/calls/1/complete`;
       const timing = { answerBytes: 48, elapsedMs: 11 };

@@ -4,9 +4,22 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { GameAnswer, GameEvent } from "@clockgrove/simulator";
 
+import { type CostRow, costTotals } from "../src/cost-totals.js";
 import type { callRecord, completion } from "./private-game-calls.js";
 
 type Call = ReturnType<typeof callRecord>;
+
+// Client USD can exceed the safe integer range after scaling. Round the submitted
+// decimal once per call, even when its JSON representation uses an exponent.
+function microdollars(usd: number) {
+  const [amount, exponent] = String(usd).split("e");
+  const [whole, fraction = ""] = amount!.split(".");
+  const places = Number(exponent ?? 0) + 6 - fraction.length;
+  const digits = BigInt(whole + fraction);
+  const unit = 10n ** BigInt(Math.abs(places));
+  const rounded = places >= 0 ? digits * unit : (digits + unit / 2n) / unit;
+  return rounded <= Number.MAX_SAFE_INTEGER ? Number(rounded) : rounded.toString();
+}
 
 // Local policy limits abandoned games because guests can start them without an account.
 const MAX_GAMES = 1024;
@@ -34,7 +47,7 @@ export function openGameStore(directory: string, now: () => number) {
     ) STRICT;
     CREATE TABLE IF NOT EXISTS game_calls (
       game_id TEXT NOT NULL REFERENCES games(id) ON DELETE CASCADE,
-      sequence INTEGER NOT NULL, record TEXT NOT NULL, completion TEXT,
+      sequence INTEGER NOT NULL, record TEXT NOT NULL, completion TEXT, completed_at INTEGER,
       PRIMARY KEY (game_id, sequence)
     ) STRICT;
     CREATE TABLE IF NOT EXISTS game_call_audit (
@@ -93,12 +106,46 @@ export function openGameStore(directory: string, now: () => number) {
   const change = db.prepare("UPDATE games SET state = ? WHERE id = ? AND owner = ? AND state = ?");
   const owns = db.prepare("SELECT 1 FROM games WHERE id = ? AND owner = ?");
   const finish = db.prepare(
-    "UPDATE game_calls SET completion = ? WHERE game_id = ? AND sequence = ? AND completion IS NULL",
+    "UPDATE game_calls SET completion = ?, completed_at = ? WHERE game_id = ? AND sequence = ? AND completion IS NULL",
   );
   const exists = db.prepare("SELECT 1 FROM game_calls WHERE game_id = ? AND sequence = ?");
   const inspect = db.prepare(
     "SELECT sequence, record, completion FROM game_calls WHERE game_id = ? AND sequence > ? ORDER BY sequence LIMIT ?",
   );
+  const completions = db.prepare(
+    "SELECT completed_at, completion FROM game_calls WHERE completed_at >= ? AND completed_at < ?",
+  );
+  const gameCompletions = db.prepare(
+    "SELECT completed_at, completion FROM game_calls WHERE game_id = ? AND completed_at IS NOT NULL",
+  );
+
+  type Window = { fromMs: number; toMs: number; groupBy: "world" | "day" };
+  function* costRows(target: string | Window): Generator<CostRow> {
+    const records =
+      typeof target === "string"
+        ? gameCompletions.iterate(target)
+        : completions.iterate(target.fromMs, target.toMs);
+    for (const record of records) {
+      const day = new Date(Number(record.completed_at)).toISOString().split("T")[0]!;
+      const { modelCalls } = JSON.parse(String(record.completion));
+      for (const call of modelCalls) {
+        yield {
+          day,
+          actorId: null,
+          feature: call.feature,
+          knownCostMicrousd: call.costUsd === null ? 0 : microdollars(call.costUsd),
+          calls: 1,
+          unknownCalls: call.costUsd === null ? 1 : 0,
+          inputTokens: call.inputTokens,
+          outputTokens: call.outputTokens,
+          cachedInputTokens: 0,
+          cacheWriteInputTokens: 0,
+          reasoningTokens: 0,
+        };
+      }
+    }
+  }
+
   const callAudit = db.prepare("INSERT INTO game_call_audit VALUES (?, ?, ?, ?, ?, ?)");
   return {
     key,
@@ -160,14 +207,23 @@ export function openGameStore(directory: string, now: () => number) {
       });
     },
     complete(id: string, owner: string, sequence: number, value: ReturnType<typeof completion>) {
-      return access(() => {
+      return access((time) => {
         if (!owns.get(id, owner)) return "unknown-game";
         if (!value) return "invalid-completion";
-        if (finish.run(JSON.stringify(value), id, sequence).changes) return "ok";
+        if (finish.run(JSON.stringify(value), time, id, sequence).changes) return "ok";
         return exists.get(id, sequence) ? "call-completed" : "unknown-call";
       });
     },
-    denyInspection(id: string, viewer: string, operation: "calls" | "copy") {
+    costs(target: string | Window, viewer: string) {
+      return access(() => {
+        const id = typeof target === "string" ? target : null;
+        const found = id === null || !!inspectGame.get(id);
+        audit.run(viewer, id, "costs", found ? "allow" : "deny");
+        if (!found) return;
+        return costTotals(costRows(target), typeof target === "string" ? "world" : target.groupBy);
+      });
+    },
+    denyInspection(id: string, viewer: string, operation: "calls" | "copy" | "costs") {
       access(() => audit.run(viewer, id, operation, "deny"));
     },
     inspect(id: string, principal: string, conversation: boolean, after: number, limit: number) {
