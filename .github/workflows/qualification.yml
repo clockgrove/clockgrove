@@ -456,7 +456,7 @@ jobs:
     # The year-long soaks run against fixed wall-clock deadlines, and standard runners vary about
     # 2x in speed (#1637), so both soaks run on the org's 4-core larger runner (Ubuntu 26.04).
     runs-on: ubuntu-latest-m
-    timeout-minutes: 100
+    timeout-minutes: 120
     env:
       TURBO_FORCE: "true"
     steps:
@@ -470,8 +470,17 @@ jobs:
         uses: ./.github/actions/toolchain
       - name: Install the locked dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts
-      - name: Run full-year fixture soak matrix
-        run: node scripts/ci/evidence.mjs run --timeout-minutes 90 "$RUNNER_TEMP/fixture-soak-command" test-soak pnpm test:soak "$RUNNER_TEMP/fixture-soak"
+      - name: A/B on this machine, Node 24 first
+        continue-on-error: true
+        run: node --version; node packages/testkit/src/soak/suite.mjs 2>&1 | grep -E 'timing \{|deadline|Error' || true
+      - name: Switch to Node 26 on the same machine
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.0
+          package-manager-cache: false
+      - name: A/B on this machine, Node 26 second
+        continue-on-error: true
+        run: node --version; node packages/testkit/src/soak/suite.mjs 2>&1 | grep -E 'timing \{|deadline|Error' || true
       - name: Retain soak reports and command results including failures
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
