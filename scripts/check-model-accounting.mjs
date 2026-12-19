@@ -57,6 +57,14 @@ function discardsCallback(node, checker, seen = new Set()) {
       discardsCallback(value.whenTrue, checker, seen) ||
       discardsCallback(value.whenFalse, checker, seen)
     );
+  if (
+    ts.isBinaryExpression(value) &&
+    (value.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken ||
+      value.operatorToken.kind === ts.SyntaxKind.BarBarToken)
+  )
+    return (
+      discardsCallback(value.left, checker, seen) || discardsCallback(value.right, checker, seen)
+    );
   return value.body && discards(value.body);
 }
 
@@ -139,6 +147,9 @@ export async function checkModelAccounting(root) {
     createModelGateway({ accounting: { recordDecision: adapter ? () => undefined : store.recordDecision! } });
     createModelGateway({ accounting: { record: choice } });
     createModelGateway({ accounting: { recordDecision: adapter ? save : store.recordDecision! } });
+    createModelGateway({ accounting: { recordDecision: save ?? (() => undefined) } });
+    createModelGateway({ accounting: { record: ignore || save } });
+    createModelGateway({ accounting: { record: save || store.recordDecision, recordDecision: store.recordDecision ?? save } });
     `,
       ],
     ]),
@@ -156,6 +167,8 @@ export async function checkModelAccounting(root) {
       `${file}:22: record discards model accounting`,
       `${file}:25: recordDecision discards model accounting`,
       `${file}:26: record discards model accounting`,
+      `${file}:28: recordDecision discards model accounting`,
+      `${file}:29: record discards model accounting`,
     ],
   );
   const files = await sourceFiles(root, (name) => name.startsWith("apps/runtime/src/"));
