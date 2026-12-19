@@ -524,9 +524,9 @@ Identical retries replay stored receipts.
 
 ### Say
 
-`POST /v1/runtime/say` makes an actor speak a scripted public line; it is not private Talk. Body:
-`version` `1`, the four scope IDs, `messageId` (1 to 1024 UTF-8 bytes, no outer whitespace, fresh),
-`actorId` (must declare a conversation mode), `text` (not blank, at most 1024 UTF-8 bytes), and
+`POST /v1/runtime/say` scripts public actor speech. Body:
+`version` `1`, four scope IDs, `messageId` (1–1024 UTF-8 bytes, no outer whitespace, fresh),
+`actorId` (requires declared conversation mode), `text` (nonblank, ≤1024 UTF-8 bytes), and
 optional `channel`, `threadId`, `ingress` (for channel adapters).
 
 `200` answers `{type: "public_say", speech, attribution, audience?}`:
@@ -534,19 +534,17 @@ optional `channel`, `threadId`, `ingress` (for channel adapters).
 - `speech`: `{type: "public_speech", messageId, scope, speakerId, text, sentAt}`. `text` is the
   actor's scripted line, never the caller's words.
 - `attribution`: the caller's `{principalId, personaId}`.
-- `audience`: `{resolverVersion, observers}`, only observers that hear it. `resolverVersion` is
-  opaque (such as `clockgrove-audience-resolver@3`). Each observer is `{observerId, reason,
+- `audience`: `{resolverVersion, observers}`, hearing observers only. Opaque `resolverVersion` (e.g. `clockgrove-audience-resolver@3`). Each observer is `{observerId, reason,
   detailLevel}`: an actor or viewer; `direct-target`, `event-actor`, `containing-space`,
   `space-contents`, `nearby-peer`, `ancestor-space` or `explicit-subscriber`; `full` or `reduced`
   (by privacy policy). The list may be empty.
 
-Nothing is stored and no other observer receives the speech. Other values are `invalid_answer`.
+No storage or wider delivery. Other values are `invalid_answer`.
 
 ### Conversations and Talk (summary)
 
-Specified in [private conversations](conversations.md). Bodies are
-`{version: 1, tenantId, worldId, timelineId, spaceId, ...fields}`; a `200` decodes to the result,
-anything else is an error code. Routes under `/v1/runtime/`:
+[Private conversations](conversations.md) under `/v1/runtime/` accept
+`{version: 1, tenantId, worldId, timelineId, spaceId, ...fields}`. Expect `200` or an error code.
 
 - `talk` (`sessionId`, `messageId`, `text`): a talk receipt, or with
   `accept: application/x-ndjson` a stream of `delta`, `tool`, `receipt` and `refused` lines. A
@@ -569,6 +567,11 @@ Bodies: `{version: 1, tenantId, worldId, timelineId, spaceId, ...}`. Validate th
 `world-directory` (`{version: 1}`; per space), `world-readiness`, `world-status`,
 `away-summary`, `away-summary/read`, `entity`, `why`, `flashback`, `flashback/marks`, `view-trace`.
 Why/flashback accept journal identifiers without a shorter byte limit.
+
+`WorldClient.joinVisitor`, `moveVisitor`, `sayVisitor`, `emoteVisitor` and `whisperVisitor` read
+[attribution and epochs](visitor-anchors.md#visitor-command-context) via `POST /v1/runtime/visitors/context`
+before `POST /v1/runtime/commands`. Receipts return `ok: true` with `visitorSpaceId`
+or `ok: false` with the engine's `code` and `reason`.
 
 `WorldClient.readVisitorMap` calls `POST /v1/runtime/visitors/map` for the
 [visitor map](visitor-anchors.md#visitor-map) of entered places and perceived exits.
