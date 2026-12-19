@@ -163,9 +163,18 @@ it("exports each moderation judgement as contentless OTLP logs, counters and Gen
         decodeTalkReceipt(talk.body);
       }
       // Three inbound and three reply judgements, each one log, one metrics and one trace export.
-      await expect.poll(() => received.length, { timeout: 30_000 }).toBe(18);
+      const moderation = () =>
+        received.filter(({ body }) => {
+          const data = JSON.parse(String(body));
+          const group =
+            data.resourceSpans?.[0].scopeSpans ??
+            data.resourceMetrics?.[0].scopeMetrics ??
+            data.resourceLogs[0].scopeLogs;
+          return group[0].scope.name !== "clockgrove.engine";
+        });
+      await expect.poll(() => moderation().length, { timeout: 30_000 }).toBe(18);
       const bodies = (path: string) =>
-        received
+        moderation()
           .filter((entry) => entry.path === path)
           .map((entry) => JSON.parse(String(entry.body)));
       const pseudonym = createHmac("sha256", KEY)
@@ -346,6 +355,8 @@ it("exports each moderation judgement as contentless OTLP logs, counters and Gen
     other.close();
     expect(exports).toHaveLength(1);
     expect(elsewhere).toEqual([]);
+    otlpTelemetrySink({}, (work) => exports.push(work)).emit(event);
+    expect(exports).toHaveLength(1);
     // Malformed headers export nothing: a pair without a name or `=`, a bad escape, a CR.
     for (const headers of ["Authorization", "=x", "a=%E0%A4%A", "a=b%0Dc"])
       otlpTelemetrySink(
