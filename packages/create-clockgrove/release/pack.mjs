@@ -366,7 +366,8 @@ try {
   );
   const dependencyInputs = [];
   assetManifest.dependencies = {};
-  for (const specifier of new Set([...externalImports, ...runtimeImports])) {
+  // Sorted, so the staged manifest is byte-identical across builds (the release compares builds).
+  for (const specifier of [...new Set([...externalImports, ...runtimeImports])].sort()) {
     if (isBuiltin(specifier)) continue;
     const name = packageName(specifier);
     const manifest = await shipDependency(
