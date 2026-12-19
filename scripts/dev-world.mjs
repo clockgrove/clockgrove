@@ -185,6 +185,7 @@ async function child(options) {
   // The launcher owns the signals; this process stops when asked over IPC or when it goes away.
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => undefined);
   let stopping = false;
+  /** @type {Promise<void>} */
   const stop = new Promise((resolve) => {
     const settle = () => {
       stopping = true;

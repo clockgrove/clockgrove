@@ -6,7 +6,7 @@ Start a new Clockgrove world from a brief and play it in your browser.
 
 ## Quick start
 
-Start in an empty directory with Node.js 24.21.0 or newer, Git and Git LFS.
+Start in an empty directory with Node.js 24 or newer, Git and Git LFS.
 Download a [lighthouse adventure](https://github.com/clockgrove/clockgrove/blob/main/worlds/fixture/world-brief.yaml)
 as your starting point. The generator uses Chromium to play through the quest before committing your world.
 
@@ -49,7 +49,7 @@ find its tools. Installation refuses to overwrite an existing skill.
 
 ## Requirements
 
-Node.js 24.21.0 or newer, Git, Git LFS and Chromium. To use your own Chromium,
+Node.js 24 or newer, Git, Git LFS and Chromium. To use your own Chromium,
 set `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`. The example uses curl for the download.
 Local generation needs no API key or GitHub account.
 

@@ -3,6 +3,7 @@ import { copyFile, mkdir, realpath } from "node:fs/promises";
 import path from "node:path";
 
 const args = process.argv.slice(2);
+/** @param {string} name */
 const value = (name) => {
   const index = args.indexOf(name);
   if (index < 0 || !args[index + 1]) throw new Error(`Missing ${name}`);
@@ -11,6 +12,8 @@ const value = (name) => {
 const out = value("--out");
 const pack = value("--pack");
 const artifact = value("--artifact");
+/** @param {string} file
+ * @returns {Promise<string>} */
 const canonical = async (file) => {
   try {
     return await realpath(file);
@@ -21,6 +24,8 @@ const canonical = async (file) => {
     return path.join(await canonical(parent), path.basename(file));
   }
 };
+/** @param {string} parent
+ * @param {string} child */
 const contains = (parent, child) => {
   const relative = path.relative(parent, child);
   return (

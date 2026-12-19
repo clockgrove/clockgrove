@@ -99,7 +99,8 @@ export function needsOwnDatabaseServer(reason) {
  * `settings` adds server settings as `name=value` strings, such as preloaded libraries.
  * `template` names a database state `build` makes from a fresh database; the shared server builds it
  * once per run and copies it after, an own server builds it for this call.
- */
+ * @param {(fixture: object) => unknown} operation
+ * @param {{deadlineMs?: number, maxConnections?: number, settings?: string[], template?: {build: Function}}} options */
 export async function withDisposableDatabase(
   operation,
   { deadlineMs = 5 * 60_000, maxConnections, settings = [], template } = {},
@@ -170,6 +171,7 @@ export function databaseTransport(environment = process.env) {
  * `stop()` stops the server and removes the directory. The shared test server and an own server both
  * start here.
  */
+/** @param {{maxConnections?: number | undefined, settings?: string[]}} options */
 export async function startPostgresCluster({ maxConnections, settings = [] } = {}) {
   const transport = databaseTransport();
   const tools = await discoverPostgresTools();
@@ -405,6 +407,7 @@ async function bootstrapRolesAndDatabase(tools, environment, password) {
  * schema is dropped and the baseline applied in the same transaction, so a failure keeps the old
  * one. Returns `"recreated"` then, otherwise `"created"`, `"unchanged"` or `"claimed"`.
  */
+/** @param {{recreateOtherSchema?: boolean}} options */
 export async function applyMigrations(tools, environment, options = {}) {
   const schemaDirectory = path.join(repositoryRoot, "db/schema");
   const files = (await readdir(schemaDirectory)).filter((name) => name.endsWith(".sql")).sort();
@@ -511,6 +514,7 @@ export async function psql(tools, environment, sql, extraArguments = []) {
   });
 }
 
+/** @param {{viaStdin?: boolean}} options */
 export async function psqlQuery(tools, environment, sql, options = {}) {
   const { viaStdin = false, ...execution } = options;
   return capture(
@@ -526,6 +530,7 @@ export async function psqlQuery(tools, environment, sql, options = {}) {
   );
 }
 
+/** @param {{environment?: NodeJS.ProcessEnv, input?: string, timeoutMs?: number}} options */
 export async function run(executable, arguments_, options = {}) {
   const result = await ownedSubprocess(executable, arguments_, {
     ...options,
@@ -535,6 +540,7 @@ export async function run(executable, arguments_, options = {}) {
   assertCommandResult(executable, result);
 }
 
+/** @param {{environment?: NodeJS.ProcessEnv, input?: string, timeoutMs?: number}} options */
 async function capture(executable, arguments_, options = {}) {
   const result = await ownedSubprocess(executable, arguments_, {
     ...options,
