@@ -1,8 +1,17 @@
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { cpSync, existsSync } from "node:fs";
-import { mkdir, readFile, realpath, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { promisify } from "node:util";
+import type { TestProject } from "vitest/node";
+
+declare module "vitest" {
+  export interface ProvidedContext {
+    runtimeInstall: string;
+  }
+}
 
 // Copy the public peer's installed dependency graph so offline CI needs neither a
 // registry nor a link back into the engine checkout.
@@ -35,22 +44,39 @@ async function copyWrangler(scratch: string) {
   await copy("wrangler", import.meta.url, scratch);
 }
 
-export async function installRuntime(scratch: string, withClient = false) {
-  const root = resolve(import.meta.dirname, "../../..");
-  const options = {
+function optionsFor(scratch: string) {
+  return {
     cwd: scratch,
     env: { ...process.env, NODE_PATH: "", TMPDIR: scratch },
     encoding: "utf8",
     timeout: 30_000,
   } as const;
-  const pack = (name: string) =>
-    execFileSync(
-      process.execPath,
-      [join(root, "packages", name, "release/pack.mjs"), scratch],
-      options,
-    ).trim();
-  await writeFile(join(scratch, "package.json"), '{"private":true}');
-  execFileSync(
+}
+
+// Only the scratch directory is shared before the per-file timer starts.
+export async function setup(project: TestProject) {
+  const scratch = await mkdtemp(join(tmpdir(), "toolchain-install-"));
+  project.provide("runtimeInstall", scratch);
+  return () => rm(scratch, { recursive: true, force: true });
+}
+
+async function pack(name: string, scratch: string) {
+  const script = resolve(import.meta.dirname, "../..", name, "release/pack.mjs");
+  const result = await promisify(execFile)(
+    process.execPath,
+    [script, scratch],
+    optionsFor(scratch),
+  );
+  return result.stdout.trim();
+}
+
+const standaloneManifest = '{"private":true,"type":"module"}\n';
+
+async function install(name: string, directory: string) {
+  await mkdir(directory);
+  await writeFile(join(directory, "package.json"), standaloneManifest);
+  const tarball = await pack(name, directory);
+  await promisify(execFile)(
     "npm",
     [
       "install",
@@ -59,12 +85,45 @@ export async function installRuntime(scratch: string, withClient = false) {
       "--no-audit",
       "--no-fund",
       "--cache",
-      join(scratch, "cache"),
-      pack("world-toolchain"),
-      ...(withClient ? [pack("client")] : []),
+      join(directory, "cache"),
+      tarball,
     ],
-    options,
+    optionsFor(directory),
   );
-  await copyWrangler(scratch);
-  return options;
+}
+
+export async function installToolchain(scratch: string) {
+  const { inject } = await import("vitest");
+  const directory = join(inject("runtimeInstall"), "toolchain");
+  // Files run sequentially. Only publish the clean install after npm succeeds.
+  const ready = join(directory, "ready");
+  if (!existsSync(ready)) {
+    await install("world-toolchain", directory);
+    await writeFile(ready, "");
+  }
+  await writeFile(join(scratch, "package.json"), standaloneManifest);
+  cpSync(join(directory, "node_modules"), join(scratch, "node_modules"), {
+    recursive: true,
+    verbatimSymlinks: true,
+  });
+}
+
+async function installClient(scratch: string) {
+  const directory = join(scratch, "client-install");
+  await install("client", directory);
+  cpSync(
+    join(directory, "node_modules/@clockgrove/client"),
+    join(scratch, "node_modules/@clockgrove/client"),
+    { recursive: true },
+  );
+  await rm(directory, { recursive: true, force: true });
+}
+
+export async function installRuntime(scratch: string, withClient = false) {
+  const pending = [installToolchain(scratch), copyWrangler(scratch)];
+  if (withClient) pending.push(installClient(scratch));
+  for (const result of await Promise.allSettled(pending)) {
+    if (result.status === "rejected") throw result.reason;
+  }
+  return optionsFor(scratch);
 }
