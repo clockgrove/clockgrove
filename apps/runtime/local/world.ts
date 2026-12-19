@@ -266,6 +266,11 @@ export async function runLocalWorld(
   const cap = options.spendCapMicrousd;
   if (key && (cap === undefined || !Number.isSafeInteger(cap) || cap <= 0))
     throw new Error("VERCEL_AI_GATEWAY_API_KEY requires --spend-cap <dollars>");
+  const telemetry = Object.fromEntries(
+    ["TELEMETRY_OTLP_ENDPOINT", "TELEMETRY_OTLP_HEADERS", "TELEMETRY_PSEUDONYM_KEY"].flatMap(
+      (key) => (process.env[key] === undefined ? [] : [[key, process.env[key]]]),
+    ),
+  );
   const testOwner = options.testOwner;
   let games: ReturnType<typeof openPrivateGames> | undefined;
   const owner = await mkdtemp(path.join(tmpdir(), "clockgrove-world-"));
@@ -328,6 +333,8 @@ export async function runLocalWorld(
       const { openPrivateGames } = await import("./private-games.js");
       games = openPrivateGames({
         scope,
+        telemetry,
+        worldId: scope.worldId,
         definition: {
           ...rules,
           state: birth.state,
@@ -575,6 +582,7 @@ export async function runLocalWorld(
                     },
               bindings: {
                 ...bindings,
+                ...telemetry,
                 ...(spend ? { VERCEL_AI_GATEWAY_API_KEY: randomBytes(32).toString("hex") } : {}),
                 MANAGEMENT_DATABASE_URL: managementUrl,
                 WORLD_AUTHORIZATION_DATABASE_URL: worldUrl,
@@ -692,7 +700,7 @@ export async function runLocalWorld(
       { deadlineMs: options.sessionMs + 5 * 60_000 },
     );
   } finally {
-    games?.close();
+    await games?.close();
     // wrangler writes into the directory until it exits.
     await bundling.catch(() => undefined);
     await rm(owner, { recursive: true, force: true });

@@ -18,7 +18,6 @@ import {
 } from "@clockgrove/kernel";
 import {
   AiSdkDecisionAdapter,
-  createModelGateway,
   type DecisionAdapter,
   decisionAlias,
   InMemoryModelBudget,
@@ -32,6 +31,7 @@ import {
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { now } from "./clock.js";
 import { type DecisionRecorder, gatewayShadowDecider } from "./decision-shadow.js";
+import { engineGateway } from "./engine-telemetry.js";
 import { type FeatureConnection, featureAccounting } from "./model-accounting.js";
 import { modelSafetyIdentifier } from "./model-safety-identifier.js";
 import type { PolicyWakeResult } from "./policy-wakes.js";
@@ -59,7 +59,7 @@ export function policyShadowDecider(
     model: POLICY_SHADOW_MODEL,
     maxCostMicrousd: defaults.maxCostMicrousd,
   });
-  const gateway = createModelGateway({
+  const gateway = engineGateway("policy-shadow", {
     aliases: [],
     adapters: {},
     decisionAliases: [alias],

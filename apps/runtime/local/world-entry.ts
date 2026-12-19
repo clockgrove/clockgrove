@@ -27,7 +27,9 @@ export * from "../src/cloudflare-entry.js";
 type SpendBinding = { fetch(request: Request): Promise<Response> };
 
 declare module "cloudflare:workers" {
-  export const env: { readonly LOCAL_SPEND?: SpendBinding };
+  interface WorkerBindings {
+    readonly LOCAL_SPEND?: SpendBinding;
+  }
 }
 
 // Each isolate, including one woken by an alarm without an HTTP request, shares the host account.

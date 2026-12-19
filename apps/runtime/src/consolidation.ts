@@ -29,7 +29,6 @@ import {
 import {
   AiSdkDecisionAdapter,
   AiSdkRouteAdapter,
-  createModelGateway,
   type DecisionAdapter,
   decisionAlias,
   InMemoryModelBudget,
@@ -49,6 +48,7 @@ import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { now } from "./clock.js";
 import { storeDecisionEvidence } from "./decision-evidence.js";
 import { type DecisionRecorder, gatewayShadowDecider } from "./decision-shadow.js";
+import { engineGateway } from "./engine-telemetry.js";
 import { currentWakeCapabilities } from "./mcp-actor-capabilities.js";
 import { featureAccounting } from "./model-accounting.js";
 import { modelSafetyIdentifier } from "./model-safety-identifier.js";
@@ -185,7 +185,7 @@ async function deciderFor(
   const cost = Math.min(1000, Math.floor(policy.jobCeilingMicrousd / (4 * policy.maxDecisions)));
   if (!model || (adapter === undefined && !credential) || cost < 1)
     return { decider: undefined, modelVersion: "none" };
-  const gateway = createModelGateway({
+  const gateway = engineGateway("consolidation", {
     aliases: [],
     adapters: {},
     decisionAliases: [decisionAlias({ alias: policy.modelAlias, model, maxCostMicrousd: cost })],
@@ -234,7 +234,7 @@ export function withConsolidationPorts<T>(
     const installed = await policies(client, scope);
     if (installed === undefined) throw new Error("consolidation requires a live timeline");
     const summaryAlias = productionAliases("consolidation.summary", "unused")[0]!;
-    const summaryGateway = createModelGateway({
+    const summaryGateway = engineGateway("consolidation", {
       aliases: [{ ...summaryAlias, routes: [summaryAlias.routes[0]!], maxOutputTokens: 256 }],
       adapters: {
         "vercel-ai-gateway":

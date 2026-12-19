@@ -1,4 +1,4 @@
-import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
+import { DurableObject, WorkerEntrypoint, waitUntil, env as workerEnv } from "cloudflare:workers";
 import type {
   BeliefCheckSubject,
   IngestionWorkflowEnvelope,
@@ -151,6 +151,7 @@ import type { ConversationStores, TurnOwners } from "./conversations.js";
 import { clientOrigins, withCors } from "./cors.js";
 import { PostgreSqlDecisionCognitionInspector } from "./decision-cognition.js";
 import { handleEffectEndpoint, isEffectRoute } from "./effect-endpoint.js";
+import { installEngineTelemetry, observeAdapter } from "./engine-telemetry.js";
 import { capturedObservationPorts } from "./external-observations.js";
 import { PostgreSqlFlashbackReader } from "./flashback.js";
 import { PostgreSqlFlashbackMarksReader } from "./flashback-marks.js";
@@ -273,6 +274,8 @@ import {
   worldAuthorization,
 } from "./world-commands.js";
 import { handleWorldMcpEndpoint, isWorldMcpRoute } from "./world-mcp-endpoint.js";
+
+installEngineTelemetry(workerEnv, waitUntil);
 
 /**
  * One invocation owns the connection for its reads and journal work, then closes it. Inside an owner
@@ -944,6 +947,7 @@ export function composeActivationOwners(
         actorId,
         wake,
         currentTrace()?.traceId,
+        currentTrace()?.spanId,
       ),
     inspect: async (scope, context, participant, actorId) =>
       (await owner(scope, actorId)).inspectActivations(scope, context, participant, actorId),
@@ -969,6 +973,7 @@ export function composeTurnOwners(
         actorId,
         request,
         currentTrace()?.traceId,
+        currentTrace()?.spanId,
       ),
     status: async (actorId, participant, context, request) =>
       (await owner(request.scope, actorId)).turnStatus(
@@ -978,6 +983,7 @@ export function composeTurnOwners(
         actorId,
         request,
         currentTrace()?.traceId,
+        currentTrace()?.spanId,
       ),
     cancel: async (actorId, participant, context, request) =>
       (await owner(request.scope, actorId)).cancelTurn(
@@ -987,6 +993,7 @@ export function composeTurnOwners(
         actorId,
         request,
         currentTrace()?.traceId,
+        currentTrace()?.spanId,
       ),
   };
 }
@@ -1174,14 +1181,23 @@ export function withIngestionPorts<T>(
       graphRefusal: (record, policyVersion, pending) =>
         recordSourceGraphRefusal(client, record, policyVersion, pending),
       audioDuration: validateIngestionAudio,
-      transcription: env.VERCEL_AI_GATEWAY_API_KEY
-        ? principalTranscription(
-            new AiSdkTranscriptionAdapter((reference) =>
-              reference === "VERCEL_AI_GATEWAY_API_KEY" ? env.VERCEL_AI_GATEWAY_API_KEY : undefined,
-            ),
-            env.RUNTIME_SIGNING_SECRET,
-          )
-        : scriptedVoiceMemo,
+      transcription: {
+        transcribe: (request) =>
+          env.VERCEL_AI_GATEWAY_API_KEY
+            ? observeAdapter("transcription", "elevenlabs/scribe-v2", () =>
+                principalTranscription(
+                  new AiSdkTranscriptionAdapter((reference) =>
+                    reference === "VERCEL_AI_GATEWAY_API_KEY"
+                      ? env.VERCEL_AI_GATEWAY_API_KEY
+                      : undefined,
+                  ),
+                  env.RUNTIME_SIGNING_SECRET,
+                ).transcribe(request),
+              )
+            : observeAdapter("transcription", "scripted-transcription", () =>
+                scriptedVoiceMemo.transcribe(request),
+              ),
+      },
       externalObservations: capturedObservationPorts(client, {
         withOwner: (callback) => withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", callback),
         worldAuthority: {
@@ -1218,6 +1234,7 @@ async function submitOwnedWorldCommand(
         context,
         undefined,
         currentTrace()?.traceId,
+        currentTrace()?.spanId,
       ),
     ),
   );
@@ -2085,6 +2102,7 @@ function composeGuardedResearch(
       await durableObject(env, env.ACTOR_AGENT_DO, route).toolCompleted(
         target,
         currentTrace()?.traceId,
+        currentTrace()?.spanId,
       );
     },
     adapter: { execute, executeWrite: execute },
@@ -2543,7 +2561,13 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
         // Called on the stub itself: an RPC method taken off its stub is not callable.
         return unwrapWorldCommandRpc(
           await callWorldOwner(() =>
-            stub.advanceLocalClock!(canonicalScope, context, target, currentTrace()?.traceId),
+            stub.advanceLocalClock!(
+              canonicalScope,
+              context,
+              target,
+              currentTrace()?.traceId,
+              currentTrace()?.spanId,
+            ),
           ),
         );
       },
@@ -2697,6 +2721,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
         await durableObject(env, env.ACTOR_AGENT_DO, route).toolCompleted(
           target,
           currentTrace()?.traceId,
+          currentTrace()?.spanId,
         );
       },
     });
@@ -3179,7 +3204,14 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           submitNoOp: async (context, input, disposition) =>
             unwrapWorldCommandRpc(
               await callWorldOwner(() =>
-                stub.submitNoOp(scope, context, input, disposition, currentTrace()?.traceId),
+                stub.submitNoOp(
+                  scope,
+                  context,
+                  input,
+                  disposition,
+                  currentTrace()?.traceId,
+                  currentTrace()?.spanId,
+                ),
               ),
             ),
         } as PortableSpaceDO;
@@ -3951,7 +3983,7 @@ export function worldReactionConsumers(env: RuntimeEnvironment): RuntimeQueueCon
           new PostgreSqlCognitiveEmbeddings(client).index(
             embeddingSystemAuthorization(item.tenantId, item.worldId),
             item,
-            memoryEmbeddingRoute(env),
+            memoryEmbeddingRoute(env, item.worldId),
             new AbortController().signal,
           ),
         ),
@@ -4026,6 +4058,7 @@ function embeddingSystemAuthorization(
 
 function memoryEmbeddingRoute(
   env: Pick<RuntimeEnvironment, "VERCEL_AI_GATEWAY_API_KEY">,
+  worldId?: string,
 ): CognitiveEmbeddingRoute {
   const adapter = env.VERCEL_AI_GATEWAY_API_KEY
     ? new AiSdkEmbeddingAdapter((reference) =>
@@ -4034,15 +4067,21 @@ function memoryEmbeddingRoute(
     : offlineEmbeddings;
   return {
     ...adapter.route,
-    embed: ({ text, signal, safetyIdentifier }) =>
-      adapter.embed({
-        text,
-        ...(safetyIdentifier === undefined ? {} : { safetyIdentifier }),
-        signal: AbortSignal.any([
-          signal,
-          AbortSignal.timeout(WORLD_COMMAND_TIMEOUTS.statementTimeoutMs),
-        ]),
-      }),
+    embed: ({ text, signal, safetyIdentifier }) => {
+      const invoke = () =>
+        adapter.embed({
+          text,
+          ...(safetyIdentifier === undefined ? {} : { safetyIdentifier }),
+          signal: AbortSignal.any([
+            signal,
+            AbortSignal.timeout(WORLD_COMMAND_TIMEOUTS.statementTimeoutMs),
+          ]),
+        });
+      // The offline route counts SHA-256 word buckets without a model call.
+      return adapter === offlineEmbeddings
+        ? invoke()
+        : observeAdapter("embeddings", adapter.route.model, invoke, worldId);
+    },
   };
 }
 

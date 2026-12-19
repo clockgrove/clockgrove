@@ -1799,7 +1799,7 @@ export class RuntimeWorker {
       const submission = input;
       const result = await withTrace(
         {
-          traceId: currentTrace()?.traceId ?? freshTraceId(),
+          ...(currentTrace() ?? { traceId: freshTraceId() }),
           commandId: submission.command.commandId,
         },
         () => bindings.submit(submission, context),

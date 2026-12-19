@@ -16,3 +16,8 @@ export class NonRetryableError extends Error {
 }
 /** The Agents SDK's `Agent` base: node-side tests construct no actor owner. */
 export class Agent extends DurableObject {}
+
+export const env = {};
+export function waitUntil(work: Promise<unknown>): void {
+  void work;
+}

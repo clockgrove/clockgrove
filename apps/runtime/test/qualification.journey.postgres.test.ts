@@ -216,9 +216,28 @@ it("restricts fixture probes, refuses a corrupted R2 spill before rollback, fenc
       parentSpanId,
       spanId: expect.stringMatching(/^[a-f0-9]{16}$/u),
     };
-    expect(traces.map((body) => JSON.parse(body))).toMatchObject([
-      { resourceSpans: [{ scopeSpans: [{ spans: [span] }] }] },
-    ]);
+    const engineSpans: unknown[] = [];
+    const probes: unknown[] = [];
+    for (const body of traces) {
+      const envelope = JSON.parse(body);
+      const resources = envelope.resourceSpans;
+      const scopes = resources[0].scopeSpans;
+      const group = scopes[0];
+      if (
+        resources.length === 1 &&
+        scopes.length === 1 &&
+        group.scope.name === "clockgrove.engine" &&
+        group.spans.length === 1
+      ) {
+        engineSpans.push(group.spans[0]);
+      } else {
+        probes.push(envelope);
+      }
+    }
+    expect(engineSpans).toContainEqual(
+      expect.objectContaining({ name: "clockgrove.request", kind: 2 }),
+    );
+    expect(probes).toMatchObject([{ resourceSpans: [{ scopeSpans: [{ spans: [span] }] }] }]);
     expect(await routes("finish")).toEqual(failed);
     const before = await routes("start");
     expect(before).toMatchObject({

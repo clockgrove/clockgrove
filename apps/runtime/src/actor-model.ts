@@ -47,6 +47,7 @@ import {
 } from "@clockgrove/model-gateway";
 import { MCP_READ_TURN_DEFAULTS, type TraceContext } from "@clockgrove/persistence";
 import { now } from "./clock.js";
+import { observeGateway } from "./engine-telemetry.js";
 import { modelSafetyIdentifier } from "./model-safety-identifier.js";
 import { modelTrace } from "./traced-model-gateway.js";
 import type { BuiltCommandFields, WorldCommandInput } from "./world-commands.js";
@@ -677,7 +678,7 @@ async function sendActorStep(
   recordEvidence: (record: ModelCallRecord) => Promise<void>,
 ): Promise<ConversationResponse> {
   let fallbackRefused = false;
-  const outcome = await deps.gateway.generateObject({
+  const outcome = await observeGateway("talk", deps.gateway).generateObject({
     ...request,
     attribution: { ...request.attribution, ...trace },
     schema: OUTPUT,

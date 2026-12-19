@@ -604,13 +604,14 @@ export class ActorAgentDO extends ProductionActorAgentDO {
         return this.preparedFallback(
           args[2].endsWith("unknown"),
           args[2].endsWith("hold"),
+          args[2].endsWith("tell"),
         )(...args);
       if (args[2] === "fixture:breaker recover") breakerClockSkewMs += 31_000;
       return prepare(...args);
     };
   }
 
-  private preparedFallback(unknown: boolean, hold: boolean): PreparedResponder {
+  private preparedFallback(unknown: boolean, hold: boolean, tell: boolean): PreparedResponder {
     const pause = () =>
       new Promise<void>((resolve) => {
         this.held = resolve;
@@ -637,12 +638,22 @@ export class ActorAgentDO extends ProductionActorAgentDO {
         }
         if (hold) await pause();
         elapsed += 23;
-        const command = unknown
+        const command = tell
           ? {
               capability: "world.command",
-              input: { type: "resource.offer", objectId: "fixture.water-bowl", kind: "water" },
+              input: {
+                type: "social.tell",
+                recipientId: "fixture.keeper",
+                subjectId: "fixture.porch",
+                relation: "shelters",
+              },
             }
-          : null;
+          : unknown
+            ? {
+                capability: "world.command",
+                input: { type: "resource.offer", objectId: "fixture.water-bowl", kind: "water" },
+              }
+            : null;
         yield { kind: "text", text: JSON.stringify({ reply: "Private fallback answer", command }) };
         elapsed += 8;
         yield {

@@ -1,6 +1,5 @@
 import {
   AiSdkRouteAdapter,
-  createModelGateway,
   InMemoryModelBudget,
   productionAliases,
   type RouteAdapter,
@@ -8,6 +7,7 @@ import {
 } from "@clockgrove/model-gateway";
 import { type PostgreSqlClient, withClientTransaction } from "@clockgrove/persistence";
 import { now } from "./clock.js";
+import { engineGateway } from "./engine-telemetry.js";
 import { type FeatureConnection, featureAccounting } from "./model-accounting.js";
 import { modelSafetyIdentifier } from "./model-safety-identifier.js";
 import type { QualificationOwner } from "./qualification.js";
@@ -54,7 +54,7 @@ export async function qualifyDemo(
   const key = bindings.QUALIFICATION_DEMO_GATEWAY_KEY;
   if ((!adapter && !key) || !bindings.RUNTIME_SIGNING_SECRET)
     throw new Error("Missing demo bindings");
-  const gateway = createModelGateway({
+  const gateway = engineGateway("qualification-demo", {
     aliases: [{ ...alias, routes: [primary] }],
     adapters: {
       "vercel-ai-gateway":
