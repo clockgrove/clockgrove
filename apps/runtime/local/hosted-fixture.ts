@@ -43,6 +43,7 @@ export function principalRows(
   spaces: readonly string[],
   grants: readonly string[],
   ceiling: readonly string[],
+  roles: readonly string[] = ["world-member"],
 ): string {
   const privacy = JSON.stringify({ version: 1, allowedCategories: ceiling });
   return [
@@ -51,7 +52,7 @@ export function principalRows(
     `INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id) VALUES (${literal(scope.tenantId)}, ${literal(principalId)}) ON CONFLICT DO NOTHING;`,
     ...spaces.map(
       (spaceId, index) =>
-        `INSERT INTO clockgrove.world_memberships (tenant_id, world_id, timeline_id, space_id, principal_id, membership_id, persona_id, roles, grants, privacy_ceiling, committed_at) VALUES (${[scope.tenantId, scope.worldId, scope.timelineId, spaceId, principalId, `membership-${name}-${index}`, `persona-${name}`].map(literal).join(", ")}, ARRAY['world-member'], ARRAY[${grants.map(literal).join(",")}], ${literal(privacy)}, now());`,
+        `INSERT INTO clockgrove.world_memberships (tenant_id, world_id, timeline_id, space_id, principal_id, membership_id, persona_id, roles, grants, privacy_ceiling, committed_at) VALUES (${[scope.tenantId, scope.worldId, scope.timelineId, spaceId, principalId, `membership-${name}-${index}`, `persona-${name}`].map(literal).join(", ")}, ARRAY[${roles.map(literal).join(",")}], ARRAY[${grants.map(literal).join(",")}], ${literal(privacy)}, now());`,
     ),
   ].join("\n");
 }
@@ -73,6 +74,7 @@ export function localWorldPrincipalRows(
       spaces,
       showcase ? [...OWNER_GRANTS, "runtime:world-ingest"] : OWNER_GRANTS,
       OWNER_CEILING,
+      ["world-member", "owner"],
     ),
     principalRows(
       "player",
