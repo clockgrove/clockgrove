@@ -1191,12 +1191,13 @@ export class PostgreSqlCommandOwner {
           ? {
               referee: {
                 alias: this.model.alias.alias,
-                dispatch: (prepared) =>
+                dispatch: (prepared, anchor) =>
                   dispatchVisitorReferee(
                     this.client,
                     authorization,
                     {
                       ...input.scope,
+                      anchor,
                       partitionId: canonical.partitionId,
                       worldMembershipId: context.worldMembershipId!,
                       personaId: context.personaId!,

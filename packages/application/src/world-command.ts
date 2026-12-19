@@ -370,7 +370,10 @@ type RefereeAnswer =
   | { readonly ok: false; readonly reason: string }
   | { readonly ok: true; readonly reply: Parameters<typeof settleVisitorReferee>[2] };
 class RefereePrepared extends Error {
-  constructor(readonly prepared: PreparedReferee) {
+  constructor(
+    readonly prepared: PreparedReferee,
+    readonly anchor: SpaceId,
+  ) {
     super("Referee prepared");
   }
 }
@@ -378,7 +381,7 @@ class RefereePrepared extends Error {
 export interface WorldCommandPorts {
   readonly referee?: {
     readonly alias: string;
-    dispatch(prepared: PreparedReferee): Promise<RefereeAnswer>;
+    dispatch(prepared: PreparedReferee, anchor: SpaceId): Promise<RefereeAnswer>;
   };
   readonly visitors?: InstalledVisitorPolicy;
   readonly branchAuthoringDefinitions?: WorldKernelInput["branchAuthoringDefinitions"];
@@ -824,7 +827,7 @@ async function runWorldCommand(
     if (!(error instanceof RefereePrepared) || !ports.referee) throw error;
     return execute({
       prepared: error.prepared,
-      answer: await ports.referee.dispatch(error.prepared),
+      answer: await ports.referee.dispatch(error.prepared, error.anchor),
     });
   });
   return {
@@ -1337,7 +1340,7 @@ function runKernel(
           );
           if (!prepared.ok)
             return refuse("code" in prepared ? prepared.code : "invalid-input", prepared.reason);
-          throw new RefereePrepared(prepared);
+          throw new RefereePrepared(prepared, result.spaceId);
         }
         const { prepared, answer } = visit.decision;
         if (!answer.ok) return refuse("unavailable", answer.reason);
