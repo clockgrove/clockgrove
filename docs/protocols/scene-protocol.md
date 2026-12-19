@@ -572,8 +572,7 @@ Bodies: `{version: 1, tenantId, worldId, timelineId, spaceId, ...}`. Validate sc
 Why/flashback accept journal identifiers without a shorter byte limit.
 
 `WorldClient.readVisitorMap` (`POST /v1/runtime/visitors/map`) lists [entered places and perceived exits](visitor-anchors.md#visitor-map).
-[`WorldClient` visitor commands](visitor-anchors.md) (join, move, say, emote, whisper) first call `POST /v1/runtime/visitors/context`.
-Submission requires the same membership and persona. A world mode refusal preserves a nullable reason.
+[Visitor commands](visitor-anchors.md) bind identity from `POST /v1/runtime/visitors/context`.
 
 Recorded `why` decisions distinguish `selectionTier: "policy"` from `reflex` and `utility`. [Validated policy proposals](learning.md) cite private evaluation evidence without a model attempt.
 
