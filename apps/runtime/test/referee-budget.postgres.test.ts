@@ -1,5 +1,10 @@
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import {
+  createModelGateway,
+  InMemoryModelBudget,
+  ScriptedModelProvider,
+} from "@clockgrove/model-gateway";
+import {
   configureReferee,
   type RefereeVisitor,
   reserveRefereeModelCall,
@@ -8,6 +13,7 @@ import {
 import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";
+import { dispatchVisitorReferee } from "../src/visitor-referee.js";
 import { visitorFixture } from "./visitor-fixture.js";
 import { type DatabaseFixture, withClient } from "./world-fixture.js";
 
@@ -78,6 +84,106 @@ it("limits concurrent referee reservations to the live world's owner allowance",
     expect(await reserve(1)).toBe(false);
     await configure(true, 11);
     expect(await reserve(1)).toBe(true);
+
+    const alias = {
+      alias: "referee",
+      policyVersion: "fixture",
+      routes: [
+        {
+          id: "primary",
+          provider: "scripted",
+          model: "fixture@1",
+          credential: null,
+          priceUsdPerMTok: { input: 0, output: 5 },
+        },
+      ],
+      maxInputTokens: 4096,
+      maxOutputTokens: 64,
+      timeouts: { firstByteMs: 1000, idleMs: 1000, totalMs: 3000 },
+    } as const;
+    const reply = (text: string) =>
+      ({ kind: "reply", chunks: [text], inputTokens: 30, outputTokens: 8 }) as const;
+    const scripted = new ScriptedModelProvider({
+      primary: [reply('{"proposal":{"kind":"mark","grade":2}}'), reply("{}")],
+    });
+    const gateway = createModelGateway({
+      aliases: [alias],
+      adapters: { scripted },
+      budget: new InMemoryModelBudget(() => 1000),
+      accounting: { record: () => undefined },
+    });
+    const request = {
+      alias: alias.alias,
+      tenantId,
+      worldId,
+      principalId: authorization.principalId,
+      personaId: visitor.personaId,
+      spaceId: visitor.spaceId,
+      action: "Pry the drawer",
+      tool: "hammer",
+      target: "drawer",
+    };
+    const dispatch = (callId: string, overrides: Partial<typeof request> = {}) =>
+      withClient(fixture.environment, (client) =>
+        dispatchVisitorReferee(
+          client,
+          authorization,
+          visitor,
+          {
+            timelineId,
+            partitionId: visitor.partitionId,
+            request: { ...request, ...overrides, callId },
+          },
+          { gateway, alias },
+        ),
+      );
+    const denied = { ok: false, reason: "The referee is off or has no budget for this action." };
+    // Eleven already spent above. Each full 64-token reply reserves 320.
+    await configure(false, 331);
+    expect(await dispatch("off")).toEqual(denied);
+    await configure(true, 330);
+    expect(await dispatch("short")).toEqual(denied);
+    await configure(true, 331);
+    expect(await dispatch("foreign", { worldId: decodeOpaqueId("other", "WorldId") })).toEqual({
+      ok: false,
+      reason: "This action is outside your current visit.",
+    });
+    expect(await dispatch("oversized", { target: "x".repeat(4096) })).toEqual({
+      ok: false,
+      reason: "The referee is unavailable for this action.",
+    });
+    expect(scripted.calls).toHaveLength(0);
+    expect(await dispatch("mark")).toMatchObject({
+      ok: true,
+      reply: {
+        status: "completed",
+        value: { proposal: { kind: "mark", grade: 2 } },
+        record: {
+          callId: "mark",
+          costMicrousd: 40,
+          attribution: {
+            tenantId,
+            worldId,
+            principalId: "reader",
+            personaId: "reader-persona",
+            audience: { kind: "space", id: route.spaceId },
+          },
+          attempts: [{ model: "fixture@1", inputTokens: 30, outputTokens: 8 }],
+        },
+      },
+    });
+    expect(await dispatch("spent")).toEqual(denied);
+    expect(scripted.calls).toHaveLength(1);
+    await configure(true, 651);
+    expect(await dispatch("invalid")).toMatchObject({
+      ok: true,
+      reply: {
+        status: "failed",
+        code: "invalid_output",
+        record: { callId: "invalid", costMicrousd: 40 },
+      },
+    });
+    expect(scripted.calls).toHaveLength(2);
     await sql(
       "UPDATE clockgrove.world_memberships SET revoked_at=now() WHERE principal_id='owner'",
     );
