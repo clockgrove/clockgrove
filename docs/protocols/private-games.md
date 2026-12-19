@@ -30,6 +30,32 @@ access in that world, the server deletes expired games and their journals before
 the request. Inspection by another viewer does not extend the lifetime. Expired games
 receive the same responses as unknown games.
 
+## List retained games
+
+Send `GET /v1/private-games` with the linked world owner's bearer token. The same
+grants as the [model cost read](#model-costs) apply. A nonowner receives 403
+`forbidden`. A missing bearer token yields 401. Every attempt records a `list`
+entry in `read_audit` with no game ID. Listing never extends a game's lifetime.
+
+The response has `games` and `nextCursor`. Games appear in descending order of
+`lastActiveAtMs`, then descending `gameId` for ties. Each entry contains:
+
+- `gameId`, `startedAtMs` and `lastActiveAtMs`. Times are Unix milliseconds.
+  Activity follows the player's expiry refreshes described above.
+- `turn`, the active turn number, and `status`. A win gives `won`, reaching the
+  active turn limit without a win gives `ended`, and other games are `playing`.
+- `playerPseudonym`, stable for the same player within this world. The list
+  contains no principal IDs, guest IDs or player text.
+- `cost` with the game's accumulated `knownCostMicrousd` and `unknownCalls`
+  from [model costs](#model-costs). Each is an integer or a decimal string
+  for large values. The known cost is a lower bound when any costs are unknown.
+
+Omit `cursor` for the first page. Set `limit` to an integer from 1 to 100
+(default 50). Pass the opaque `nextCursor` as the next request's URL-encoded
+`cursor` until it is null. Each page reads live data after the previous page's
+last sort key. New activity can move a game ahead of that key, so restart from
+the first page to refresh the list. Invalid paging parameters yield 400.
+
 ## Copy a recorded game
 
 With the world owner's bearer token, send `POST /v1/private-games/{gameId}/copy` with
