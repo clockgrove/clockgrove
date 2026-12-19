@@ -238,8 +238,27 @@ jobs:
           include-hidden-files: true
           retention-days: 1
 
+  node24:
+    if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.QUALITY_RUNNER || 'ubuntu-26.04' }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/toolchain
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Install Chromium for the starter's quest replay
+        run: pnpm --filter @clockgrove/game-target exec playwright-core install --with-deps --only-shell chromium
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Test the client and run a world with the installed packages
+        run: node scripts/ci/node24.mjs
+
   quality:
-    needs: commands
+    needs: [commands, node24]
     if: ${{ always() && !cancelled() }}
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.QUALITY_RUNNER || 'ubuntu-26.04' }}
     timeout-minutes: 45
@@ -313,8 +332,12 @@ jobs:
       - name: Require every share to pass
         env:
           RESULT: ${{ needs.commands.result }}
+          NODE24: ${{ needs.node24.result }}
         run: |
           test "$RESULT" = success
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] || [ "$GITHUB_EVENT_NAME" = merge_group ]; then
+            test "$NODE24" = success
+          fi
           if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
             jq -e '.extensions.missingCommands - ["test:runtime"] == []' "$CI_EVIDENCE_DIR/evidence-manifest.json"
           fi
