@@ -12,6 +12,8 @@ export const WORLD_SEED_COMMAND_APPLIED = "WorldSeedCommandApplied";
 export const WORLD_PROJECTION_VERIFIED = "WorldProjectionVerified";
 export const WORLD_READY = "WorldReady";
 export const CLOCK_POLICY_CHANGED = "ClockPolicyChanged";
+export const VISITOR_SENSE = "visitor.sense";
+export const VISITOR_HEARING = "visitor.hearing";
 export const VISITOR_REFEREE = "visitor.referee";
 export const VISITOR_USE = "visitor.use";
 export const VISITOR_MOBILITY = "visitor.mobility";
@@ -50,6 +52,8 @@ export const JOURNAL_EVENT_REGISTRY = createEventTypeRegistry([
     "ModerationShadowRecorded",
     CLOCK_POLICY_CHANGED,
     RULE_CONTROL_CHANGED,
+    VISITOR_SENSE,
+    VISITOR_HEARING,
     VISITOR_MOBILITY,
     VISITOR_REFEREE,
     VISITOR_USE,
@@ -64,15 +68,17 @@ export const JOURNAL_EVENT_REGISTRY = createEventTypeRegistry([
 ]);
 
 /**
- * Every shared-journal type the registry holds, in UTF-16 order: what an actor may subscribe to (issue
- * 354). Private cognitive types are not subscribable.
+ * Actor subscription types in UTF-16 order. Private visitor and cognitive evidence stays out.
  */
 export const JOURNAL_EVENT_TYPES: readonly string[] = Object.freeze(
   [
     ...new Set(
       JOURNAL_EVENT_REGISTRY.entries
         .map((entry) => entry.type)
-        .filter((type) => !isCognitiveEventType(type)),
+        .filter(
+          (type) =>
+            !isCognitiveEventType(type) && type !== VISITOR_SENSE && type !== VISITOR_HEARING,
+        ),
     ),
   ].sort(compareUtf16),
 );

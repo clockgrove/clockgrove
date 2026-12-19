@@ -37,7 +37,7 @@ interface BeliefCheckEnvironment {
 }
 
 const micros = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
-const config = z
+export const beliefCheckShadowConfig = z
   .object({
     policyVersion: z.string().min(1),
     modelAlias: z.string().min(1),
@@ -59,7 +59,7 @@ export async function recordBeliefChecks(
   adapter?: DecisionAdapter,
 ): Promise<void> {
   if (env.BELIEF_CHECK_SHADOW_CONFIG === undefined || subjects.length === 0) return;
-  const policy = config.parse(JSON.parse(env.BELIEF_CHECK_SHADOW_CONFIG));
+  const policy = beliefCheckShadowConfig.parse(JSON.parse(env.BELIEF_CHECK_SHADOW_CONFIG));
   const authorization = {
     tenantId: decodeOpaqueId(scope.tenantId, "TenantId"),
     principalId: decodeOpaqueId(`system:world:${scope.worldId}`, "PrincipalId"),

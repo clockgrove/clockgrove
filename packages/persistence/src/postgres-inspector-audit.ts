@@ -7,6 +7,7 @@ import { withClientTransaction } from "./postgres-transaction.js";
 
 export type InspectorAccessReason =
   | "served"
+  | "rate-limited"
   | "not-found"
   | "failed"
   /** A cognition access whose ceiling withheld private fields. */
@@ -29,11 +30,11 @@ export type InspectorAccess = {
   readonly reasonCode: InspectorAccessReason;
 } & (
   | { readonly subject?: "causal-chain"; readonly commandId: string }
+  | { readonly subject: "agent-runs"; readonly commandId?: undefined; readonly entryId?: "rerun" }
   | {
       readonly subject:
         | "runtime-state"
         | "client-view"
-        | "agent-runs"
         | "usage-events"
         | "journal"
         | "context-manifest"

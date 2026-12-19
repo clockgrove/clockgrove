@@ -77,10 +77,13 @@ BEGIN
            AND recent.accessed_at > statement_timestamp() - interval '1 hour'
          LIMIT 300
       ) AS window_rows) >= 300 THEN
-    IF access_decision = 'deny' THEN
+    IF access_decision IS DISTINCT FROM 'deny' THEN
+      RAISE EXCEPTION 'inspector access rate limit reached' USING ERRCODE = 'CG013';
+    END IF;
+    -- Rerun denials remain auditable even when inspection is rate limited.
+    IF access_subject IS DISTINCT FROM 'agent-runs' OR access_entry_id IS DISTINCT FROM 'rerun' THEN
       RETURN;
     END IF;
-    RAISE EXCEPTION 'inspector access rate limit reached' USING ERRCODE = 'CG013';
   END IF;
   INSERT INTO clockgrove.inspector_accesses (
     tenant_id, principal_id, world_id, timeline_id, space_id, command_id, decision, reason_code,
@@ -204,11 +207,11 @@ CREATE TABLE clockgrove.inspector_accesses (
     CONSTRAINT inspector_accesses_decision_check CHECK ((decision = ANY (ARRAY['allow'::text, 'deny'::text]))),
     CONSTRAINT inspector_accesses_entry_id_check CHECK (((octet_length(entry_id) >= 1) AND ((subject = 'event'::text) OR (octet_length(entry_id) <= 2100)))),
     CONSTRAINT inspector_accesses_principal_id_check CHECK (((octet_length(principal_id) >= 1) AND (octet_length(principal_id) <= 1024))),
-    CONSTRAINT inspector_accesses_reason_code_check CHECK ((((decision = 'allow'::text) AND (reason_code = ANY (ARRAY['served'::text, 'not-found'::text, 'failed'::text, 'withheld'::text]))) OR ((decision = 'deny'::text) AND (reason_code = ANY (ARRAY['world-participation-absent'::text, 'runtime-grant-missing'::text, 'authority-mismatch'::text, 'preview_credential_denied'::text]))))),
+    CONSTRAINT inspector_accesses_reason_code_check CHECK ((decision = 'deny' AND subject = 'agent-runs' AND entry_id IS NOT DISTINCT FROM 'rerun' AND reason_code = 'rate-limited') OR ((((decision = 'allow'::text) AND (reason_code = ANY (ARRAY['served'::text, 'not-found'::text, 'failed'::text, 'withheld'::text]))) OR ((decision = 'deny'::text) AND (reason_code = ANY (ARRAY['world-participation-absent'::text, 'runtime-grant-missing'::text, 'authority-mismatch'::text, 'preview_credential_denied'::text])))))),
     CONSTRAINT inspector_accesses_space_id_check CHECK ((octet_length(space_id) >= 1)),
     CONSTRAINT inspector_accesses_subject_check CHECK ((subject = ANY (ARRAY['causal-chain'::text, 'runtime-state'::text, 'event'::text, 'scheduled-action'::text, 'client-view'::text, 'agent-runs'::text, 'context-manifest'::text, 'actor-documents'::text, 'usage-events'::text, 'actor-mute'::text, 'actor-policy-bindings'::text, 'actor-policy-retire'::text, 'journal'::text, 'usage-webhook'::text, 'usage-budget'::text, 'usage-admission-hook'::text, 'world-mode'::text, 'preview-activity'::text, 'installation-credential'::text, 'model-provider-credential'::text, 'effect-approval'::text, 'world-offer'::text, 'world-graph'::text, 'decision-cognition'::text, 'counterfactual-why'::text, 'preview-comparison'::text, 'actor-household'::text, 'rule-firing'::text, 'ingestion'::text]))),
     CONSTRAINT inspector_accesses_subject_command CHECK (((subject = 'causal-chain'::text) = (command_id IS NOT NULL))),
-    CONSTRAINT inspector_accesses_subject_entry CHECK (((subject = ANY (ARRAY['event'::text, 'scheduled-action'::text, 'usage-webhook'::text, 'usage-budget'::text, 'usage-admission-hook'::text, 'world-mode'::text, 'preview-activity'::text, 'world-offer'::text, 'world-graph'::text, 'decision-cognition'::text, 'counterfactual-why'::text, 'preview-comparison'::text, 'actor-household'::text, 'rule-firing'::text])) = (entry_id IS NOT NULL))),
+    CONSTRAINT inspector_accesses_subject_entry CHECK ((subject = 'agent-runs' AND entry_id = 'rerun') OR (((subject = ANY (ARRAY['event'::text, 'scheduled-action'::text, 'usage-webhook'::text, 'usage-budget'::text, 'usage-admission-hook'::text, 'world-mode'::text, 'preview-activity'::text, 'world-offer'::text, 'world-graph'::text, 'decision-cognition'::text, 'counterfactual-why'::text, 'preview-comparison'::text, 'actor-household'::text, 'rule-firing'::text])) = (entry_id IS NOT NULL)))),
     CONSTRAINT inspector_accesses_tenant_id_check CHECK ((octet_length(tenant_id) >= 1)),
     CONSTRAINT inspector_accesses_timeline_id_check CHECK ((octet_length(timeline_id) >= 1)),
     CONSTRAINT inspector_accesses_world_id_check CHECK ((octet_length(world_id) >= 1))
