@@ -3,6 +3,7 @@ import {
   AuthorizationRefusedError,
   decodeCanonicalDocument,
   FORK_AUTHOR_GRANT,
+  InspectorRateLimitedError,
   NO_PRIVACY_CEILING,
   type RuntimeAuthorizationDenial,
   type WorldAuthorizationPort,
@@ -218,6 +219,11 @@ export class PostgreSqlRunInspector {
         input.feature,
         input.callId,
       );
+    }).catch(async (error: unknown) => {
+      // Either admission or the serialized audit write can hit the shared limit.
+      if (error instanceof InspectorRateLimitedError)
+        await this.audit.record(worldAuthorization(context), access(input, "deny", "rate-limited"));
+      throw error;
     });
     if (source === null) return { status: "unavailable" } as const;
     return sampleReruns(this.client, worldAuthorization(context), input.scope, source, input, env);
@@ -304,5 +310,13 @@ function access(
   reasonCode: InspectorAccess["reasonCode"],
 ): InspectorAccess {
   const { worldId, timelineId, spaceId } = input.scope;
-  return { subject: "agent-runs", worldId, timelineId, spaceId, decision, reasonCode };
+  return {
+    subject: "agent-runs",
+    ...("callId" in input && "count" in input ? { entryId: "rerun" as const } : {}),
+    worldId,
+    timelineId,
+    spaceId,
+    decision,
+    reasonCode,
+  };
 }
