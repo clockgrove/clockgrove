@@ -1,6 +1,6 @@
 {
   "name": "clockgrove",
-  "version": "0.7.0",
+  "version": "0.0.0",
   "private": true,
   "description": "Use the Clockgrove command-line tool to make, test and run worlds locally.",
   "keywords": [
