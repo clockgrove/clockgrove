@@ -40,17 +40,23 @@ export async function rebuildTalk(
   // framing stay frozen at the model step, even across later turns and journal writes.
   const [line] = message.text.split("\n", 1);
   if (!line?.startsWith("{")) return null;
-  const { model, sessionId, caretakerMessages } = JSON.parse(line) as {
+  const { model, sessionId, caretakerMessages, withheld } = JSON.parse(line) as {
     model: string;
     sessionId: string;
     caretakerMessages: number;
+    withheld?: number;
   };
   const header = { model, sessionId, caretakerMessages };
-  if (renderPrompt(header, replay.context) !== line) return null;
+  // A successful empty retrieval and no retrieval have identical manifest entries.
+  // Only the former records a zero disclosure count in the prompt.
+  const render = (context: typeof replay.context) =>
+    renderPrompt(
+      header,
+      withheld === 0 && context.withheld === undefined ? { ...context, withheld: 0 } : context,
+    );
+  if (render(replay.context) !== line) return null;
   return {
     ...source.request,
-    messages: [
-      { ...message, text: renderPrompt(header, replay.rebuilt) + message.text.slice(line.length) },
-    ],
+    messages: [{ ...message, text: render(replay.rebuilt) + message.text.slice(line.length) }],
   };
 }
