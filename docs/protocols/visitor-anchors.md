@@ -236,3 +236,14 @@ lock, releases the locks, reserves world spend and calls the configured model.
 Settlement takes the locks again and writes the decision with private evidence
 in the authority decision's inputs. A disabled, unavailable or exhausted route
 refuses the action without a model decision. An exact retry reads the receipt.
+
+## Referee budget
+
+An authenticated person who owns the live world can send `POST /v1/runtime/usage/referee`
+with a Bearer issuer token and JSON fields `version: 1`, `tenantId`, `worldId`, `timelineId`,
+`spaceId`, `enabled` (boolean) and `limitMicrousd` (nonnegative safe integer).
+The scoped membership needs `runtime:world-inspect`, `runtime:world-operate` and
+the `operator_evidence` ceiling. Success returns `enabled` and `limitMicrousd`.
+The visitor referee defaults to off. Its allowance applies across
+the world. Each call reserves its maximum cost in micro-USD before dispatch, counting
+at least one unit even for free routes. Changing settings preserves accumulated spend.

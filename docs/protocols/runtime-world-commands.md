@@ -20,17 +20,6 @@ Caller attribution and context confer no authority. Only authorized proposals ca
 as the conversation's actor via `social.tell`, `social.teach`, `social.demonstrate`, `social.lead`, `social.invite`, `social.follow`, `social.wait`, `social.refuse`, `social.promise`, `social.promise-keep`, and `social.promise-break`. Raw envelopes are refused.
 [Tell command and evidence](../../packages/kernel/docs/tell.md)
 
-## Referee budget
-
-An authenticated person who owns the live world can send `POST /v1/runtime/usage/referee`
-with a Bearer issuer token and JSON fields `version: 1`, `tenantId`, `worldId`, `timelineId`,
-`spaceId`, `enabled` (boolean) and `limitMicrousd` (nonnegative safe integer).
-The scoped membership needs `runtime:world-inspect`, `runtime:world-operate` and
-the `operator_evidence` ceiling. Success returns `enabled` and `limitMicrousd`.
-The [visitor referee](visitor-anchors.md) defaults to off. Its allowance applies across
-the world. Each call reserves its maximum cost in micro-USD before dispatch, counting
-at least one unit even for free routes. Changing settings preserves accumulated spend.
-
 ## Route names and epochs
 
 Undecided commands require `routingEpoch` and `authorityEpoch` to match the partition's durable
