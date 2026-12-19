@@ -9,6 +9,9 @@ import { promisify } from "node:util";
 import { expect, it } from "vitest";
 import { installRuntime } from "./installed-runtime.js";
 
+// Node 26's permission model also gates sockets (`--allow-net`); Node 24 has no such flag.
+const NET = process.allowedNodeEnvironmentFlags.has("--allow-net") ? ["--allow-net"] : [];
+
 // Run under Node in the installed project so Vitest cannot resolve the workspace SDK.
 const play = `
   import { readFileSync } from "node:fs";
@@ -162,7 +165,7 @@ it("plays the installed local world through the packed client and shuts down cle
       XDG_STATE_HOME: scratch,
       PATH: `${postgres}:${process.env.PATH}`,
       // Restrict the launcher and its Node child to the installation and PostgreSQL tools.
-      NODE_OPTIONS: `--permission --allow-fs-read="${scratch}" --allow-fs-write="${scratch}" --allow-fs-read="${postgres}" --allow-child-process`,
+      NODE_OPTIONS: `--permission --allow-fs-read="${scratch}" --allow-fs-write="${scratch}" --allow-fs-read="${postgres}" --allow-child-process ${NET.join(" ")}`,
     };
     // A named seed makes the CLI compute the projection hash for the extended pack.
     const world = spawn(

@@ -1,9 +1,20 @@
-// Teaches Node's module loader the repository's `./x.js` -> `./x.ts` import convention and transforms
-// the TypeScript syntax Node's strip-only mode does not support. Importing this module registers the
-// hooks; the clockgrove executable and the Wave 1 long-run qualifier run the sources this way.
+// Teaches Node's module loader the repository's `./x.js` -> `./x.ts` import convention and compiles
+// its TypeScript, including syntax Node's strip-only mode does not support. Importing this module
+// registers the hooks; the clockgrove executable and the Wave 1 long-run qualifier run the sources
+// this way.
 import { readFileSync } from "node:fs";
-import { registerHooks, stripTypeScriptTypes } from "node:module";
+import { registerHooks } from "node:module";
 import { fileURLToPath } from "node:url";
+import { transformSync } from "esbuild";
+
+// Node 26 strips types only; esbuild also compiles the parameter properties the sources use.
+const TRANSFORM = {
+  loader: "ts",
+  format: "esm",
+  target: "esnext", // keeps import attributes (`with { type: "json" }`) as written
+  sourcemap: "inline",
+  tsconfigRaw: { compilerOptions: { useDefineForClassFields: true, verbatimModuleSyntax: true } },
+};
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
@@ -22,10 +33,10 @@ registerHooks({
   },
   load(url, context, nextLoad) {
     if (!url.startsWith("file:") || !url.endsWith(".ts")) return nextLoad(url, context);
-    const source = readFileSync(fileURLToPath(url), "utf8");
+    const file = fileURLToPath(url);
     return {
       format: "module",
-      source: stripTypeScriptTypes(source, { mode: "transform" }),
+      source: transformSync(readFileSync(file, "utf8"), { ...TRANSFORM, sourcefile: file }).code,
       shortCircuit: true,
     };
   },
