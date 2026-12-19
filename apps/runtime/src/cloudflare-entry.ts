@@ -1313,11 +1313,11 @@ export function composeRunInspector(
                 env.WORLD_AUTHORIZATION_DATABASE_URL,
                 "clockgrove_world_reader",
                 (reader) =>
-                  new PostgreSqlWorldAuthorizationReader(reader).resolveWorld(
+                  new PostgreSqlWorldAuthorizationReader(reader).resolvePhysicalWorld(
                     principal,
                     scope,
+                    "read",
                     metadata,
-                    "recorded-read",
                   ),
               ),
           }),

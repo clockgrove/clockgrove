@@ -43,6 +43,13 @@ it.skipIf(!isNativeWorldOwnerChild())(
       SET grants=ARRAY(SELECT DISTINCT unnest(grants || ARRAY['runtime:world-author','runtime:world-observe','runtime:world-inspect','runtime:world-operate'])),
           privacy_ceiling='{"version":1,"allowedCategories":["public_scene","private_cognition","conversation","operator_evidence"]}'
       WHERE principal_id='principal-runtime' AND timeline_id='${live}'`);
+        const otherSpace = await owner.sql(`INSERT INTO clockgrove.world_memberships
+          (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
+          SELECT p.tenant_id,p.world_id,p.timeline_id,p.space_id,m.principal_id,'cost-inspector',
+            m.persona_id,m.roles,ARRAY['runtime:world-inspect'],m.privacy_ceiling,now()
+          FROM clockgrove.timeline_partitions p JOIN clockgrove.world_memberships m USING(tenant_id,world_id,timeline_id)
+          WHERE m.principal_id='principal-runtime' AND m.space_id='${owner.scope.spaceId}'
+            AND p.space_id<>m.space_id LIMIT 1 RETURNING space_id`);
         const forkSession = () =>
           forkAsFixtureMember(owner, "branch-session", { modelCallLimit: 2 });
         const { branchTimelineId: branch, manifest } = await forkSession();
@@ -129,6 +136,21 @@ it.skipIf(!isNativeWorldOwnerChild())(
             `SELECT model_calls_admitted FROM clockgrove.timelines WHERE timeline_id='${branch}'`,
           ),
         ).toBe("2");
+        // The branch membership still grants inspection in the Talk space after live revocation.
+        const costs = () =>
+          post(branch, "/v1/runtime/model-costs/query", {
+            spaceId: otherSpace,
+            fromMs: 0,
+            toMs: 8_640_000_000_000_000,
+            groupBy: "world",
+          });
+        expect((await costs()).status).toBe(200);
+        const changeInspection = (expression: string) =>
+          owner.sql(`UPDATE clockgrove.world_memberships SET grants=${expression}
+            WHERE timeline_id='${live}' AND space_id='${owner.scope.spaceId}' AND principal_id='principal-runtime'`);
+        await changeInspection("array_remove(grants,'runtime:world-inspect')");
+        expect((await costs()).status).toBe(403);
+        await changeInspection("array_append(grants,'runtime:world-inspect')");
         expect(await runs(live, session.sessionId)).toBe("0");
         expect(await runs(live, original.sessionId)).toBe("1");
         expect(await runs(branch, original.sessionId)).toBe("0");
