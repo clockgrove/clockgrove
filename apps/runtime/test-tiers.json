@@ -866,6 +866,11 @@
     "seconds": 10,
     "claim": "A player importing only the packed client wins a private game on a running local world."
   },
+  "test/private-game-copy.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 5,
+    "claim": "A world owner copies a recorded journal turn into an isolated guest game with player-only reads and hints."
+  },
   "test/private-games.journey.postgres.test.ts": {
     "tier": 0,
     "seconds": 9,
@@ -959,6 +964,11 @@
     "tier": 0,
     "seconds": 6,
     "claim": "The native journal links to scoped rule decisions, receipts and bounded child firings without disclosing foreign IDs"
+  },
+  "test/feature-model-calls.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 11.1,
+    "claim": "Audited search shows every background feature call with trace, cost and outcome, including an autonomous consolidation refusal."
   },
   "test/model-calls.journey.postgres.test.ts": {
     "tier": 0,

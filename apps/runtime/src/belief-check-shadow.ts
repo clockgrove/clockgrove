@@ -25,6 +25,7 @@ import {
 import { now } from "./clock.js";
 import { storeDecisionEvidence } from "./decision-evidence.js";
 import { gatewayShadowDecider } from "./decision-shadow.js";
+import { featureAccounting } from "./model-accounting.js";
 import { modelSafetyIdentifier } from "./model-safety-identifier.js";
 
 export type BeliefCheckRoute = Omit<DecisionShadowScope, "authorization" | "spaceId">;
@@ -107,7 +108,7 @@ export async function recordBeliefChecks(
       "vercel-ai-gateway": adapter ?? new AiSdkDecisionAdapter(() => credential),
     },
     budget: new InMemoryModelBudget(() => policy.maxBatchMicrousd),
-    accounting: { record: () => undefined },
+    accounting: featureAccounting(withClient, { ...scope, spaceId }, "belief-check-shadow"),
     safetyIdentifier: modelSafetyIdentifier(env.RUNTIME_SIGNING_SECRET),
     now,
   });

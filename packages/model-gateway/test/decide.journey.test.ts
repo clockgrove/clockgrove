@@ -35,6 +35,24 @@ function gateway(decider: ScriptedDecider, records: DecisionCallRecord[]) {
 }
 
 describe("decide on the model gateway port", () => {
+  it("rejects decision aliases without a callable recordDecision at construction", () => {
+    class Sink {
+      record = vi.fn();
+    }
+    for (const accounting of [new Sink(), "settle-with-turn"] as const) {
+      expect(() =>
+        createModelGateway({
+          aliases: [],
+          adapters: {},
+          decisionAliases: [alias],
+          decisionAdapters: { "vercel-ai-gateway": new ScriptedDecider({}) },
+          budget: new InMemoryModelBudget(() => 2000),
+          accounting,
+        }),
+      ).toThrow("decision aliases require accounting.recordDecision");
+    }
+  });
+
   it("keeps unpriced token usage unknown through the HTTP adapter and distinguishes configured and reported costs", async () => {
     let calls = 0;
     const server = createServer((request, response) => {
@@ -154,7 +172,7 @@ describe("decide on the model gateway port", () => {
           "vercel-ai-gateway": new AiSdkDecisionAdapter(() => "local test credential"),
         },
         budget: new InMemoryModelBudget(() => 5000),
-        accounting: { record: () => undefined },
+        accounting: { record: () => undefined, recordDecision: () => undefined },
       });
       const request = {
         alias: "capped",
@@ -195,7 +213,8 @@ describe("decide on the model gateway port", () => {
         response.writeHead(200, { "content-type": "application/json" });
         response.end(
           JSON.stringify({
-            answers: bodies.length === 1 ? { q: choice, minor: named } : { q: choice },
+            model: "fixture-response",
+            answers: bodies.length === 2 ? { q: choice } : { q: choice, minor: named },
             usage: { inputTokens: 10, outputTokens: 2 },
             providerMetadata: { gateway: { cost: "0.000004" } },
           }),
@@ -218,14 +237,17 @@ describe("decide on the model gateway port", () => {
           "vercel-ai-gateway": new AiSdkDecisionAdapter(() => "local test credential"),
         },
         budget: new InMemoryModelBudget(() => 5000),
-        accounting: { record: () => undefined },
+        accounting: { record: () => undefined, recordDecision: () => undefined },
       });
-      const request = {
+      const single = {
         alias: "named",
-        callId: "n1",
         attribution,
         state: "resting",
         question,
+      } as const;
+      const request = {
+        ...single,
+        callId: "n1",
         questions: {
           minor: { type: "boolean", instructions: "Is the sender a minor?" },
         },
@@ -235,15 +257,40 @@ describe("decide on the model gateway port", () => {
         status: "completed",
         value: { label: "stay", confidence: 0.7 },
         answers: { minor: { type: "boolean", label: "true", confidence: 0.8 } },
-        record: { costMicrousd: 4 },
+        record: { costMicrousd: 4, responseModel: "fixture-response" },
       });
       expect(JSON.stringify(bodies[0])).toContain("Is the sender a minor?");
-      expect(await models.decide({ ...request, callId: "n2" })).toMatchObject({
+      const failed = {
         status: "failed",
         code: "unavailable",
-        record: { costMicrousd: 4 },
+        record: { outcome: "unavailable", label: "stay", confidence: 0.7, costMicrousd: 4 },
+      };
+      const invalidResponse = {
+        ...failed,
+        record: { ...failed.record, responseModel: "fixture-response" },
+      };
+      expect(await models.decide({ ...request, callId: "n2" })).toMatchObject(invalidResponse);
+      expect(await models.decide({ ...single, callId: "n3" })).toMatchObject(invalidResponse);
+      expect(bodies).toHaveLength(3);
+
+      const records: DecisionCallRecord[] = [];
+      const scripted = gateway(
+        new ScriptedDecider({
+          [alias.route.id]: [
+            {
+              kind: "answer",
+              answer: { type: "choice", label: "stay", confidence: 0.7 },
+              costUsd: 0.000004,
+            },
+          ],
+        }),
+        records,
+      );
+      expect(await scripted.decide({ ...request, alias: alias.alias })).toMatchObject(failed);
+      expect(records[0]).toMatchObject({
+        ...failed.record,
+        responseModel: "perplexity/pplx-decider-v1.2",
       });
-      expect(bodies).toHaveLength(2);
     } finally {
       server.closeAllConnections();
       await new Promise<void>((resolve, reject) =>
@@ -357,6 +404,7 @@ describe("decide on the model gateway port", () => {
         ["unavailable", null],
         ["unavailable", 0],
       ]);
+      expect(records.map((record) => record.responseModel)).toEqual(Array(9).fill(null));
       expect(records.map((record) => record.reservedMicrousd)).toEqual(Array(9).fill(1000));
       expect(index).toBe(8);
       // Settled: 9 + 1000 (unknown) + 5 + 0 + 0 + 0 + 0 + 1000 (unknown) + 0.

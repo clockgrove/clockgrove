@@ -7,6 +7,7 @@ import {
   record,
   string,
 } from "@clockgrove/contracts/client";
+import { type Traced, type TraceOptions, traced } from "./trace.js";
 import { refusalFrom } from "./world-client.js";
 
 type Decode<T> = (value: unknown, path: string) => T;
@@ -277,33 +278,43 @@ export class PrivateGameClient {
     private readonly fetch?: typeof globalThis.fetch,
   ) {}
 
-  private async request<T>(
+  private request<T>(
+    options: TraceOptions | undefined,
     path: string,
     token: string | undefined,
     decode: Decode<T>,
     method = "GET",
     action?: PrivateGameAction,
-  ): Promise<T> {
-    const response = await (this.fetch ?? globalThis.fetch)(
-      new URL(`/v1/private-games${path}`, this.origin),
-      {
-        method,
-        headers: {
-          ...(token !== undefined ? { authorization: `Bearer ${string(token, "token")}` } : {}),
-          ...(action ? { "content-type": "application/json" } : {}),
-        },
-        ...(action ? { body: JSON.stringify(action) } : {}),
+  ): Traced<T> {
+    return traced(
+      options,
+      async (send) => {
+        const response = await send(new URL(`/v1/private-games${path}`, this.origin), {
+          method,
+          headers: {
+            ...(token !== undefined ? { authorization: `Bearer ${string(token, "token")}` } : {}),
+            ...(action ? { "content-type": "application/json" } : {}),
+          },
+          ...(action ? { body: JSON.stringify(action) } : {}),
+        });
+        if (!response.ok) throw await refusalFrom(response);
+        return decode(await response.json(), "privateGame");
       },
+      this.fetch,
     );
-    if (!response.ok) throw await refusalFrom(response);
-    return decode(await response.json(), "privateGame");
   }
 
-  start(token?: string): Promise<PrivateGameStart> {
-    return this.request("", token, decodePrivateGameStart, "POST");
+  start(token?: string, options?: TraceOptions): Traced<PrivateGameStart> {
+    return this.request(options, "", token, decodePrivateGameStart, "POST");
   }
-  act(gameId: string, token: string, action: PrivateGameAction): Promise<PrivateGameAnswer> {
+  act(
+    gameId: string,
+    token: string,
+    action: PrivateGameAction,
+    options?: TraceOptions,
+  ): Traced<PrivateGameAnswer> {
     return this.request(
+      options,
       `${gamePath(gameId)}/act`,
       token,
       decodePrivateGameAnswer,
@@ -311,42 +322,72 @@ export class PrivateGameClient {
       decodePrivateGameAction(action),
     );
   }
-  current(gameId: string, token: string): Promise<PrivateGameAnswer> {
-    return this.request(gamePath(gameId), token, decodePrivateGameAnswer);
+  current(gameId: string, token: string, options?: TraceOptions): Traced<PrivateGameAnswer> {
+    return this.request(options, gamePath(gameId), token, decodePrivateGameAnswer);
   }
-  why(gameId: string, token: string): Promise<PrivateGameWhy> {
-    return this.request(`${gamePath(gameId)}/why`, token, decodePrivateGameWhy);
+  why(gameId: string, token: string, options?: TraceOptions): Traced<PrivateGameWhy> {
+    return this.request(options, `${gamePath(gameId)}/why`, token, decodePrivateGameWhy);
   }
-  whyEvent(gameId: string, token: string, position: number): Promise<PrivateGameEventWhy> {
+  whyEvent(
+    gameId: string,
+    token: string,
+    position: number,
+    options?: TraceOptions,
+  ): Traced<PrivateGameEventWhy> {
     return this.request(
+      options,
       `${gamePath(gameId)}/why?event=${nonNegativeInteger(position, "position")}`,
       token,
       decodePrivateGameEventWhy,
     );
   }
-  whyRefusal(gameId: string, token: string, position: number): Promise<PrivateGameWhy> {
+  whyRefusal(
+    gameId: string,
+    token: string,
+    position: number,
+    options?: TraceOptions,
+  ): Traced<PrivateGameWhy> {
     return this.request(
+      options,
       `${gamePath(gameId)}/why?refusal=${nonNegativeInteger(position, "position")}`,
       token,
       decodePrivateGameWhy,
     );
   }
-  score(gameId: string, token: string): Promise<PrivateGameScore> {
-    return this.request(`${gamePath(gameId)}/score`, token, decodePrivateGameScore);
+  score(gameId: string, token: string, options?: TraceOptions): Traced<PrivateGameScore> {
+    return this.request(options, `${gamePath(gameId)}/score`, token, decodePrivateGameScore);
   }
-  whyScore(gameId: string, token: string): Promise<PrivateGameWhyScore> {
-    return this.request(`${gamePath(gameId)}/why-score`, token, decodePrivateGameWhyScore);
+  whyScore(gameId: string, token: string, options?: TraceOptions): Traced<PrivateGameWhyScore> {
+    return this.request(options, `${gamePath(gameId)}/why-score`, token, decodePrivateGameWhyScore);
   }
-  journal(gameId: string, token: string): Promise<PrivateGameJournal> {
-    return this.request(`${gamePath(gameId)}/journal`, token, decodePrivateGameJournal);
+  journal(gameId: string, token: string, options?: TraceOptions): Traced<PrivateGameJournal> {
+    return this.request(options, `${gamePath(gameId)}/journal`, token, decodePrivateGameJournal);
   }
-  undo(gameId: string, token: string): Promise<PrivateGameAnswer> {
-    return this.request(`${gamePath(gameId)}/undo`, token, decodePrivateGameAnswer, "POST");
+  undo(gameId: string, token: string, options?: TraceOptions): Traced<PrivateGameAnswer> {
+    return this.request(
+      options,
+      `${gamePath(gameId)}/undo`,
+      token,
+      decodePrivateGameAnswer,
+      "POST",
+    );
   }
-  startOver(gameId: string, token: string): Promise<PrivateGameAnswer> {
-    return this.request(`${gamePath(gameId)}/start-over`, token, decodePrivateGameAnswer, "POST");
+  startOver(gameId: string, token: string, options?: TraceOptions): Traced<PrivateGameAnswer> {
+    return this.request(
+      options,
+      `${gamePath(gameId)}/start-over`,
+      token,
+      decodePrivateGameAnswer,
+      "POST",
+    );
   }
-  restart(gameId: string, token: string): Promise<PrivateGameAnswer> {
-    return this.request(`${gamePath(gameId)}/restart`, token, decodePrivateGameAnswer, "POST");
+  restart(gameId: string, token: string, options?: TraceOptions): Traced<PrivateGameAnswer> {
+    return this.request(
+      options,
+      `${gamePath(gameId)}/restart`,
+      token,
+      decodePrivateGameAnswer,
+      "POST",
+    );
   }
 }

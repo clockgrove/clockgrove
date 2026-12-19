@@ -191,11 +191,21 @@ export interface ModelRouteStatus {
 
 export type ProviderKind = "scripted" | "vercel-ai-gateway" | "anthropic";
 
+/** Local correlation and decision route details passed separately from the returned record. */
+export interface ModelAccountingContext extends Pick<ModelAttribution, "traceId" | "commandId"> {
+  readonly routeId?: string;
+  readonly provider?: ProviderKind;
+  readonly httpStatus?: number | null;
+}
+
 /** Accounting leaves the gateway through this port. */
 export interface ModelAccountingSink {
-  record(record: ModelCallRecord): void | Promise<void>;
+  record(record: ModelCallRecord, context?: ModelAccountingContext): void | Promise<void>;
   /** Decision calls are recorded here when the sink takes them. */
-  recordDecision?(record: DecisionCallRecord): void | Promise<void>;
+  recordDecision?(
+    record: DecisionCallRecord,
+    context?: ModelAccountingContext,
+  ): void | Promise<void>;
 }
 
 /** Spend is reserved before a call and settled after it, outside any prompt. */

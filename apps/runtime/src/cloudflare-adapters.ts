@@ -32,7 +32,6 @@ import {
   emitModerationJudgement,
   ForkRefusedError,
   INGESTION_STEP_RETRIES,
-  type IngestionPorts,
   type IngestionWorkflowEnvelope,
   type InternalGrantView,
   ingestionStepFor,
@@ -162,7 +161,6 @@ import {
   composePrivateArtifactStore,
   composeRuntime,
   composeWorldOwnerReader,
-  consolidationConnection,
   durableObject,
   hintPerceivers,
   type IngestionWorkflowParams,
@@ -179,6 +177,7 @@ import {
   recordPerceptionPass,
   recordRulePass,
   ruleExecutionEnabled,
+  runtimeConnection,
   runtimeLogger,
   TalkContexts,
   withActivations,
@@ -215,7 +214,7 @@ import {
 } from "./crisis-referral.js";
 import { storeDecisionEvidence } from "./decision-evidence.js";
 import { type DecisionRecorder, recordDecisionEvidence } from "./decision-shadow.js";
-import { UnrecordedGraphProviderRefusal } from "./graph-extraction.js";
+import { type RuntimeIngestionPorts, UnrecordedGraphProviderRefusal } from "./graph-extraction.js";
 import {
   INSPECT_GRANT,
   OBSERVE_GRANT,
@@ -234,6 +233,7 @@ import {
   SPACE_MAILBOX_BOUNDS,
 } from "./mailbox.js";
 import { readActorCommandPolicy, scopedActorCapabilities } from "./mcp-actor-capabilities.js";
+import { shadowAccountingConnection } from "./model-accounting.js";
 import {
   actorReplyShadowPolicy,
   moderationShadowDecider,
@@ -1580,7 +1580,7 @@ export class SpaceDO extends OwnerAdapter {
           await Promise.race([
             startDueConsolidation(
               this.environment,
-              consolidationConnection(this.environment),
+              runtimeConnection(this.environment),
               hint.commit,
               hint.actors,
               controller.signal,
@@ -2336,12 +2336,25 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     };
   }
 
+  private shadowAccounting() {
+    return shadowAccountingConnection(runtimeConnection(this.environment), (work) =>
+      this.objectState.waitUntil(work),
+    );
+  }
+
   protected moderationDecider(
     policy: ModerationShadowPolicy,
     fiber: TurnFiber,
     recordDecision: DecisionRecorder,
   ): ShadowDecider | undefined {
-    return moderationShadowDecider(this.modelBindings(), policy, fiber, recordDecision);
+    return moderationShadowDecider(
+      this.modelBindings(),
+      policy,
+      fiber,
+      this.shadowAccounting(),
+      undefined,
+      recordDecision,
+    );
   }
   /**
    * The live crisis-referral judge's decider (issue 268). Not usage-admitted: a spent budget must
@@ -2352,14 +2365,28 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     fiber: TurnFiber,
     recordDecision: DecisionRecorder,
   ): ShadowDecider | undefined {
-    return moderationShadowDecider(this.modelBindings(), policy, fiber, recordDecision);
+    return moderationShadowDecider(
+      this.modelBindings(),
+      policy,
+      fiber,
+      this.shadowAccounting(),
+      undefined,
+      recordDecision,
+    );
   }
   protected actorReplyDecider(
     policy: ModerationShadowPolicy,
     fiber: TurnFiber,
     recordDecision: DecisionRecorder,
   ): ShadowDecider | undefined {
-    return moderationShadowDecider(this.modelBindings(), policy, fiber, recordDecision);
+    return moderationShadowDecider(
+      this.modelBindings(),
+      policy,
+      fiber,
+      this.shadowAccounting(),
+      undefined,
+      recordDecision,
+    );
   }
   /**
    * Contentless telemetry: one structured log line per judged reply, never its text, and its
@@ -2476,7 +2503,14 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     fiber: TurnFiber,
     recordDecision: DecisionRecorder,
   ): ShadowDecider | undefined {
-    return wakeTriageDecider(this.modelBindings(), policy, fiber, recordDecision);
+    return wakeTriageDecider(
+      this.modelBindings(),
+      policy,
+      fiber,
+      this.shadowAccounting(),
+      undefined,
+      recordDecision,
+    );
   }
 
   async configureActivation(
@@ -4016,7 +4050,13 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     fiber: TurnFiber,
     recordDecision: DecisionRecorder,
   ): ShadowDecider | undefined {
-    return policyShadowDecider(this.modelBindings(), fiber, recordDecision);
+    return policyShadowDecider(
+      this.modelBindings(),
+      fiber,
+      this.shadowAccounting(),
+      undefined,
+      recordDecision,
+    );
   }
 
   private async resumeOwner(
@@ -4716,7 +4756,7 @@ export class IngestionWorkflow extends WorkflowEntrypoint<
   }
 
   /** One connection's ports for one step attempt. */
-  protected withPorts<T>(operation: (ports: IngestionPorts) => Promise<T>): Promise<T> {
+  protected withPorts<T>(operation: (ports: RuntimeIngestionPorts) => Promise<T>): Promise<T> {
     return withIngestionPorts(this.env, operation);
   }
 
@@ -4763,7 +4803,7 @@ export class IngestionWorkflow extends WorkflowEntrypoint<
                     return null;
                   } catch (error) {
                     if (error instanceof UnrecordedGraphProviderRefusal)
-                      return { policyVersion: error.policyVersion };
+                      return { policyVersion: error.policyVersion, pending: error.pending };
                     throw error;
                   }
                 }),
@@ -4776,7 +4816,7 @@ export class IngestionWorkflow extends WorkflowEntrypoint<
                     throw new NonRetryableError(
                       `ingestion request ${envelope.requestId} cannot record its graph refusal`,
                     );
-                  await ports.graphRefusal(record, refusal.policyVersion);
+                  await ports.graphRefusal(record, refusal.policyVersion, refusal.pending);
                 }),
               );
           } finally {
@@ -4844,7 +4884,7 @@ export class ConsolidationWorkflow extends WorkflowEntrypoint<
     return withTrace({ traceId: freshTraceId() }, async () => {
       const envelope = decodeConsolidationWorkflowEnvelope(event.payload);
       const workflow = new workflows.ConsolidationWorkflow();
-      const connect = consolidationConnection(this.env);
+      const connect = runtimeConnection(this.env);
       let state: ConsolidationJobState = "requested";
       for (const next of CONSOLIDATION_STEPS) {
         try {
@@ -4855,6 +4895,7 @@ export class ConsolidationWorkflow extends WorkflowEntrypoint<
               envelope,
               this.decisionAdapter(),
               async (ports) => (await workflow.step(envelope, ports, next)).state,
+              undefined,
               (client) => composePrivateArtifactStore(this.env, client),
             ),
           );

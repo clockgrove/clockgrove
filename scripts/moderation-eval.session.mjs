@@ -133,7 +133,7 @@ it("measures the labelled category and actor-reply sets on the configured decisi
               : new ScriptedDecider({ [decisionRoute.route.id]: [step] }),
           },
           budget,
-          accounting: { record: () => undefined },
+          accounting: { record: () => undefined, recordDecision: () => undefined },
         }),
         attribution,
       );

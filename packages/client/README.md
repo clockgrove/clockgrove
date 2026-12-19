@@ -57,7 +57,7 @@ To switch worlds, disconnect and create a `SceneProjectionClient` with hosted sc
 - `authorization_lost`: the runtime refused the credential or the observe grant.
 - a `SceneCompatibilityCode` (for example `unsupported_protocol_version`): final; the projection is discarded and the client retired.
 
-The pure reducer is `initialConvergence(scope)` and `reduceProjection(state, action)` (`src/convergence.ts`). It has no socket, clock or network; it returns recovery requests for the caller to send. `applyScenePatch`, `livingSceneOf` and `sameSceneScope` (`src/scene-patch.ts`) are exported for consumers that apply patches themselves.
+The pure reducer (`initialConvergence(scope)`, `reduceProjection(state, action)` in `src/convergence.ts`) returns recovery requests without sockets, clocks or network access. For manual patching, use `applyScenePatch`, `livingSceneOf` and `sameSceneScope` (`src/scene-patch.ts`).
 
 ## Recover after a dropped connection
 
@@ -74,6 +74,8 @@ The pure reducer is `initialConvergence(scope)` and `reduceProjection(state, act
 ## Telemetry
 
 `ClientTelemetry` (`src/telemetry.ts`), `{ measure(name, category, value) }`, optionally receives reducer latency, scene recovery and socket errors; otherwise nothing is measured.
+
+HTTP calls (including games and tickets) forward W3C `traceparent` unchanged or generate one. Try `const { value, traceId } = await world.say(access, actorId, "Hello", { traceparent }).withTrace()`. Object results and `ApiRefusal` expose `traceId` directly. Missing, invalid or inaccessible final `traceresponse` yields `undefined` for the ID.
 
 ## Send a command
 
@@ -176,10 +178,10 @@ Save the game ID and secret guest token to resume. Trusted visitors can use `sta
 
 ## Published package
 
-Only `@clockgrove/client` has a public workspace manifest. World tools share its workflow. In the workspace its `exports` point at the TypeScript sources.
+Only `@clockgrove/client` has a public workspace manifest. Its exports target TypeScript sources. World tools share its workflow.
 
-- `release/pack.mjs` builds the tarball: `src/` and the contracts modules the client entry reaches, compiled to `dist/` (JavaScript and declarations), plus `release/README.md` (the npm README), the MIT licence and a manifest with no dependencies.
-- `release/verify.mjs` checks the tarball's checksum and contents, installs it into an empty project outside the workspace and runs `release/consumer/client.ts` there. It also type-checks the npm README's one TypeScript example.
+- `release/pack.mjs` packages compiled client and reachable contracts modules (`dist/` JavaScript and declarations), `release/README.md`, MIT licence and dependency-free manifest.
+- `release/verify.mjs` verifies checksum and contents, installs outside the workspace in an empty project, runs `release/consumer/client.ts` and type-checks the npm README example.
 - `release/check.mjs` refuses a version already on the registry and any other package.
 
 CI publishes with provenance; see the [release runbook](../../docs/runbooks/release.md).

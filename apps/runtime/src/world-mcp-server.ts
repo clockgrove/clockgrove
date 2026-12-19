@@ -9,6 +9,7 @@ import {
   type WorldMcpOperationTool,
 } from "./world-mcp-operations.js";
 import {
+  readGameClientCalls,
   readWorldMcpTool,
   WORLD_MCP_READ_TOOLS,
   type WorldMcpReadTool,
@@ -108,7 +109,7 @@ const schemas: Record<WorldMcpReadTool, JsonSchemaType> = {
       runId: id,
       fromMs: { type: "integer", minimum: 0 },
       toMs: { type: "integer", minimum: 0 },
-      cursor: envelope({ recordedAt: id, callId: id }),
+      cursor: envelope({ recordedAt: id, callId: id, invocationId: id }, ["recordedAt", "callId"]),
       limit: { type: "integer", minimum: 1, maximum: MAX_RUN_SEARCH_PAGE },
     },
     Object.keys(scoped),
@@ -149,7 +150,7 @@ const readDescriptions: Partial<Record<WorldMcpReadTool, string>> = {
   decision_counterfactual:
     "Compare a retained utility draft or compiled policy decision and append a private receipt in the authorized child preview.",
   model_call_search:
-    "Inspect Talk model attempts, latency, tokens and costs by trace, command, run or time window. Pass nextCursor as cursor to continue.",
+    "Inspect Talk and background model attempts, latency, tokens and costs by trace, command, run or time window. Pass nextCursor as cursor to continue.",
   world_journal:
     "Read a page of the world journal under the existing inspector authority (runtime:world-inspect).",
   event_why:
@@ -272,6 +273,32 @@ export async function handleWorldMcpRequest(
               const text = JSON.stringify(
                 link === undefined ? result : { ...result, debugger: link },
               );
+              if (!result.ok) applicationErrorText = text;
+              return { content: [{ type: "text", text }], ...(!result.ok && { isError: true }) };
+            },
+          );
+        }
+        const games = application.games;
+        if (games) {
+          server.registerTool(
+            "game_client_calls",
+            {
+              inputSchema: fromJsonSchema(
+                envelope(
+                  {
+                    gameId: { type: "string", pattern: "^[a-f0-9-]{36}$" },
+                    after: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
+                    limit: { type: "integer", minimum: 1, maximum: 100 },
+                  },
+                  ["gameId"],
+                ),
+              ),
+              annotations: { readOnlyHint: true },
+              description: "Inspect a private game's client calls after a sequence number.",
+            },
+            async (args) => {
+              const result = await readGameClientCalls(games, args, credential);
+              const text = JSON.stringify(result);
               if (!result.ok) applicationErrorText = text;
               return { content: [{ type: "text", text }], ...(!result.ok && { isError: true }) };
             },

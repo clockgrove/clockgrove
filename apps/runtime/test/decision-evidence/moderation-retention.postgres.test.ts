@@ -134,7 +134,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         return sessionId;
       };
       const first = await talk(FIRST, "first");
-      await talk(SECOND, "second");
+      const second = await talk(SECOND, "second");
       await members(owner);
       const count = async (sql: string) => Number(await owner.sql(`SELECT count(*) ${sql}`));
       const caseOf = (kind: string) =>
@@ -236,11 +236,31 @@ it.skipIf(!isNativeWorldOwnerChild())(
 
         // Tier 1: deleting the conversation deletes its judgements in the same transaction, except
         // the one the case is anchored on while the case keeps its evidence.
+        // The native scripted decider omits accounting. Store a call per judged turn.
+        const recordCalls = (sessionId: string) =>
+          owner.sql(
+            `INSERT INTO clockgrove.feature_model_calls
+               (tenant_id,world_id,timeline_id,space_id,session_id,call_id,trace_id,evidence)
+             SELECT s.tenant_id,s.world_id,s.timeline_id,s.space_id,s.session_id,f.message_id,
+                    repeat('1',32),jsonb_build_object('feature','moderation-shadow',
+                    'requestSha256',repeat('a',64),'attempts','[]'::jsonb)
+               FROM clockgrove.conversation_sessions s
+               JOIN clockgrove.conversation_turn_fibers f USING (tenant_id,session_id)
+              WHERE s.session_id='${sessionId}'`,
+          );
+        await recordCalls(first);
+        await recordCalls(second);
+        const calls = (sessionId: string) =>
+          `FROM clockgrove.feature_model_calls WHERE session_id='${sessionId}' AND evidence->>'feature'='moderation-shadow'`;
+        expect(await count(calls(first))).toBe(FIRST.length);
         expect(await judgements(first)).toBe("first-0,first-1,first-2");
         expect((await post("/v1/runtime/conversations/delete", { sessionId: first })).status).toBe(
           200,
         );
         expect(await judgements(first)).toBe("first-1");
+        expect(await count(calls(first))).toBe(0);
+        expect(await count(calls(second))).toBe(SECOND.length);
+        await expect(recordCalls(first)).rejects.toThrow(/moderation call session unavailable/u);
         expect(await count(`FROM clockgrove.actor_reply_shadow WHERE session_id='${first}'`)).toBe(
           0,
         );

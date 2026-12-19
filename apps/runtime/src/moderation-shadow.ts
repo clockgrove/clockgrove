@@ -20,6 +20,7 @@ import { decodeOpaqueId } from "@clockgrove/contracts";
 import {
   AiSdkDecisionAdapter,
   createModelGateway,
+  type DecisionAdapter,
   decisionAlias,
   InMemoryModelBudget,
   z,
@@ -32,6 +33,7 @@ import {
 } from "@clockgrove/persistence";
 import { now } from "./clock.js";
 import { type DecisionRecorder, gatewayShadowDecider } from "./decision-shadow.js";
+import { type FeatureConnection, featureAccounting } from "./model-accounting.js";
 import { modelSafetyIdentifier } from "./model-safety-identifier.js";
 
 export function moderationShadowPolicy(
@@ -104,9 +106,11 @@ export function moderationShadowDecider(
   },
   policy: ModerationShadowPolicy,
   fiber: TurnFiber,
+  connect: FeatureConnection,
+  adapter?: DecisionAdapter,
   recordDecision?: DecisionRecorder,
 ): ShadowDecider | undefined {
-  if (!environment.VERCEL_AI_GATEWAY_API_KEY) return undefined;
+  if (!adapter && !environment.VERCEL_AI_GATEWAY_API_KEY) return undefined;
   const gateway = createModelGateway({
     aliases: [],
     adapters: {},
@@ -118,10 +122,11 @@ export function moderationShadowDecider(
       }),
     ],
     decisionAdapters: {
-      "vercel-ai-gateway": new AiSdkDecisionAdapter(() => environment.VERCEL_AI_GATEWAY_API_KEY),
+      "vercel-ai-gateway":
+        adapter ?? new AiSdkDecisionAdapter(() => environment.VERCEL_AI_GATEWAY_API_KEY),
     },
     budget: new InMemoryModelBudget(() => policy.maxCostMicrousd),
-    accounting: { record: () => undefined },
+    accounting: featureAccounting(connect, fiber.scope, "moderation-shadow"),
     safetyIdentifier: modelSafetyIdentifier(environment.RUNTIME_SIGNING_SECRET),
     now,
   });
@@ -130,6 +135,8 @@ export function moderationShadowDecider(
     {
       tenantId: fiber.scope.tenantId,
       worldId: fiber.scope.worldId,
+      sessionId: fiber.sessionId,
+      ...(fiber.runId === null ? {} : { runId: fiber.runId }),
       actorId: fiber.actorId,
       principalId: fiber.principalId,
       personaId: fiber.personaId,

@@ -2704,6 +2704,8 @@ BEGIN
      AND NOT EXISTS (SELECT 1 FROM clockgrove.moderation_cases mc
        WHERE mc.tenant_id=q.tenant_id AND mc.session_id=q.session_id AND mc.message_id=q.message_id
          AND mc.evidence_shredded_at IS NULL);
+  DELETE FROM clockgrove.feature_model_calls c
+   WHERE c.tenant_id=NEW.tenant_id AND c.session_id=NEW.session_id AND c.evidence->>'feature'='moderation-shadow';
   DELETE FROM clockgrove.actor_reply_shadow r WHERE r.tenant_id=NEW.tenant_id AND r.session_id=NEW.session_id;
   PERFORM set_config('clockgrove.moderation_retention', '', true);
   RETURN NULL;

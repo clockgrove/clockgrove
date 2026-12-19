@@ -1,7 +1,7 @@
 # Run and step evidence
 
-Each actor cognition attempt has a durable PostgreSQL run with ordered steps. Each
-[Talk turn claim](conversation-fibers.md) opens one run. Raw model text stays in protected artifacts. See [conversations](conversations.md).
+Each [Talk claim](conversation-fibers.md) opens a PostgreSQL cognition run with ordered steps.
+Protected artifacts hold raw model text. See [conversations](conversations.md).
 
 ## Runs and steps
 
@@ -15,23 +15,23 @@ A run (`clockgrove.agent_runs`, `db/schema/07_actors.sql`) records:
 - `status`, `outcomeCode`, the committed `turn`, a safe `summary`, `startedAt`, `endedAt`;
 - `prompt`, its protected model input.
 
-Steps (`run_steps`) start at 1. Each `kind` is `context_retrieval`, `model_attempt`,
-`policy_evaluation`, `policy_shadow`, `tool_proposal`, `approval`, `tool_execution`, `world_command_proposal`, `validation`, `commit` or
-`delivery`. Steps record `status`, `outcomeCode`, model/tool identity, protected `input` and `output`,
-resulting `commandId` ([causal chain](../runbooks/runtime.md)) or `outputMessageId`,
-`inputTokens`, `outputTokens` and `costMicrousd` (unknown values are `null`).
+Steps (`run_steps`) start at 1. Each records `kind`, `status`, `outcomeCode`, model/tool
+identity, protected `input` and `output`, resulting `commandId` ([causal chain](../runbooks/runtime.md))
+or `outputMessageId`, and `inputTokens`, `outputTokens`, `costMicrousd` (null when unknown).
 
-A Talk attempt without research has three to five steps:
+Talk without research records three to five steps in order.
 
-1. `context_retrieval`, written with the run and its context manifest
-   ([context assembly](context-assembly.md)).
-2. `model_attempt` takes the prompt artifact and produces the reply artifact using the route's
-   model or `scripted-fixture-v1` (cost `0`, tokens unknown). Resumes succeed with the checkpointed answer.
-3. Optional `validation` of proposed document changes records `succeeded` or `failed` with the refusal code.
-   [Skill](context-assembly.md#skills) failures are `skill_section_missing`,
-   `skill_citation_refused`, `skill_capability_not_granted`, `document_too_large` and
-   `version_limit_reached`. Proposed [capability](capabilities.md#evidence) calls add `world_command_proposal`.
-4. `commit` records the reply (`<messageId>:reply`) atomically with messages and turn.
+1. `context_retrieval` accompanies the run and [context manifest](context-assembly.md).
+2. `model_attempt` links prompt and reply artifacts for the route's model or
+   `scripted-fixture-v1` (zero cost, unknown tokens). Resumption succeeds with the checkpointed answer.
+3. Document proposals trigger `validation` (`succeeded` or `failed` with refusal code).
+   [Skill](context-assembly.md#skills) failures include `skill_section_missing`,
+   `skill_citation_refused`, `skill_capability_not_granted`, `document_too_large` or
+   `version_limit_reached`. [Capability calls](capabilities.md#evidence) trigger `world_command_proposal`.
+4. `commit` links the reply (`<messageId>:reply`) atomically with messages and turn.
+
+Other step kinds include `policy_evaluation`, `policy_shadow`, `tool_proposal`, `approval`,
+`tool_execution` and `delivery`.
 
 ## State machines
 
@@ -40,28 +40,22 @@ run:  running → completed | failed | cancelled | abandoned | superseded
 step: running → succeeded | failed | cancelled | abandoned | superseded
 ```
 
-SQL guards apply to every writer:
-
-- A run starts `running`; a finished run or step never changes (`CG020`).
-- A run completes only when all its steps have ended.
-- Any other disposition closes open steps with the same disposition.
-- Steps are added only to a running run, in order.
-- Nothing is deleted.
+Only `running` (initial) runs accept ordered steps. Completion requires closed steps.
+Other terminal states propagate to open steps. Finished rows are immutable (`CG020`). Nothing is deleted.
 
 | Disposition | When | `outcomeCode` |
 | --- | --- | --- |
 | `completed` | Its turn committed | none |
-| `failed` | A refusal after the run opened, such as the session closing before commit | the refusal code |
+| `failed` | Post-opening refusal (e.g. session closed before commit) | the refusal code |
 | `abandoned` | An unexpected error; the turn stays open for the next claim | `attempt_failed` |
-| `abandoned` | A later claim found it open: its owner was evicted or crashed | `owner_lost` |
+| `abandoned` | Reclaimed after owner eviction or crash | `owner_lost` |
 | `cancelled` | Its turn was cancelled before commit | `cancel_requested` |
 | `superseded` | Reserved; nothing produces it | none |
-| `running` | Its turn has not been claimed again since its owner was lost | none |
+| `running` | Awaiting reclaim after owner loss | none |
 
-A late commit of a closed run is refused (`CG020`) and rolls back with its messages. A claim after
-the turn committed opens no new run. A run whose owner lost local storage stays `running` until the
-participant's next call or a retry of the message
-([turn fibers](conversation-fibers.md#known-gaps)).
+Late commits roll back with their messages (`CG020`). Committed turns cannot reopen.
+After local storage loss, runs stay `running` until the participant calls again or retries
+the message ([turn fibers](conversation-fibers.md#known-gaps)).
 
 ## Protected payloads
 
@@ -107,8 +101,9 @@ Both searches return newest first, `limit` 1–100 (default 100).
 - `/v1/runtime/runs/search` filters by `actorId`, `sessionId`, `status`, returning `{runs}`
   without steps, artifact IDs or text.
 - `/v1/runtime/model-calls/search` intersects optional `traceId`, `commandId`, `runId` and
-  a time window `[fromMs,toMs)` in Unix milliseconds. It returns `{calls,nextCursor}`. To continue,
-  repeat the filters and pass a non-null `nextCursor` unchanged as `cursor`. Descending call ID breaks ties.
+  a time window `[fromMs,toMs)` in Unix milliseconds. Returns `{calls,nextCursor}`.
+  Reuse filters and non-null `nextCursor` as `cursor`. Ties sort by descending call ID,
+  then invocation UUID. Only background cursors include `invocationId`. Talk IDs are tenant-unique.
 
 Set `feature` to `decision` for bounded decisions. Opaque receipt IDs break ties.
 Results include `requestSha256`, `privacyClass` and `text`. Reading text requires session participation
@@ -127,8 +122,16 @@ Absent commands resolve from the run or checkpointed reply’s retry, otherwise 
 Calls bind before dispatch and settle despite cancellation. Evidence and breaker failures log
 `model_call_evidence_not_recorded` and `breaker_transitions_not_recorded` independently.
 
+The same search covers `wake-triage`, `moderation-shadow`, `belief-check-shadow`, `policy-shadow`,
+`consolidation`, `graph-extraction` and `qualification-demo`. The world system principal appends
+one immutable `clockgrove.feature_model_calls` row per invocation. Moderation rows expire
+with their session, others with their world. Missing actor/session/run IDs are null. Autonomous calls
+carry traces and null commands. Only Talk resolves proposals. Decisions add `label`,
+`confidence` and `providerCalled`, with outcome in `decision` and usage/latency on one route.
+Unavailable measurements and decision output hashes are null.
+
 Participants read/write their sessions’ runs. `operator_evidence` permits tenant-wide database
-reads. Routes restrict results to authorized worlds, timelines and session-opening spaces.
+reads. Routes restrict results to authorized worlds, timelines and spaces (the session-opening space for Talk).
 
 ## Limits and retention
 

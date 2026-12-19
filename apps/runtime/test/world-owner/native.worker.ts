@@ -841,7 +841,7 @@ export class ActorAgentDO extends ProductionActorAgentDO {
           decisionAliases: [alias],
           decisionAdapters: { "vercel-ai-gateway": decider },
           budget: new InMemoryModelBudget(() => alias.maxCostMicrousd),
-          accounting: { record: () => undefined },
+          accounting: { record: () => undefined, recordDecision: () => undefined },
         });
         return gatewayShadowDecider(
           gateway,
@@ -885,7 +885,7 @@ export class ActorAgentDO extends ProductionActorAgentDO {
           decisionAliases: [alias],
           decisionAdapters: { "vercel-ai-gateway": decider },
           budget: new InMemoryModelBudget(() => policy.maxCostMicrousd),
-          accounting: { record: () => undefined },
+          accounting: { record: () => undefined, recordDecision: () => undefined },
         });
         return gatewayShadowDecider(
           gateway,
@@ -930,7 +930,7 @@ export class ActorAgentDO extends ProductionActorAgentDO {
           decisionAliases: [alias],
           decisionAdapters: { "vercel-ai-gateway": decider },
           budget: new InMemoryModelBudget(() => policy.maxCostMicrousd),
-          accounting: { record: () => undefined },
+          accounting: { record: () => undefined, recordDecision: () => undefined },
         });
         return gatewayShadowDecider(
           gateway,
@@ -972,7 +972,7 @@ export class ActorAgentDO extends ProductionActorAgentDO {
             "vercel-ai-gateway": new ScriptedDecider({ [alias.route.id]: step ? [step] : [] }),
           },
           budget: new InMemoryModelBudget(() => policy.maxCostMicrousd),
-          accounting: { record: () => undefined },
+          accounting: { record: () => undefined, recordDecision: () => undefined },
         });
         return gatewayShadowDecider(
           gateway,
@@ -1020,7 +1020,7 @@ export class ActorAgentDO extends ProductionActorAgentDO {
           }),
         },
         budget: new InMemoryModelBudget(() => policy.maxCostMicrousd),
-        accounting: { record: () => undefined },
+        accounting: { record: () => undefined, recordDecision: () => undefined },
       }),
       { tenantId: fiber.scope.tenantId, worldId: fiber.scope.worldId, actorId: fiber.actorId },
       recordDecision,

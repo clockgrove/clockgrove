@@ -12,6 +12,6 @@
   "test/local-world.journey.test.ts": {
     "tier": 0,
     "seconds": 20,
-    "claim": "Installed local world serves a real scene and command to the packed client and shuts down cleanly"
+    "claim": "Installed local world serves the packed client, records private play and Talk, restricts MCP inspection to the owner and shuts down cleanly"
   }
 }

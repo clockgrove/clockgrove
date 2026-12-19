@@ -36,6 +36,7 @@ import {
   type ModelAttribution,
   type ModelGateway,
   productionAliases,
+  type RouteAdapter,
   z,
 } from "@clockgrove/model-gateway";
 import {
@@ -49,9 +50,10 @@ import { now } from "./clock.js";
 import { storeDecisionEvidence } from "./decision-evidence.js";
 import { type DecisionRecorder, gatewayShadowDecider } from "./decision-shadow.js";
 import { currentWakeCapabilities } from "./mcp-actor-capabilities.js";
+import { featureAccounting } from "./model-accounting.js";
 import { modelSafetyIdentifier } from "./model-safety-identifier.js";
 import { consolidationWorkflowInstanceId } from "./routing.js";
-import { modelTrace } from "./traced-model-gateway.js";
+import { consolidationTrace, featureCallId } from "./traced-model-gateway.js";
 
 export type ConsolidationWorkflowEnvelope = ConsolidationJobScope & {
   readonly version: 1;
@@ -167,7 +169,8 @@ async function deciderFor(
   env: ConsolidationEnvironment,
   policy: ConsolidationPolicy,
   job: ConsolidationJobScope,
-  prepareRecorder: () => Promise<DecisionRecorder>,
+  connect: ConsolidationConnection,
+  prepareRecorder: () => Promise<DecisionRecorder | undefined>,
   adapter?: DecisionAdapter,
 ): Promise<Required<Pick<ConsolidationPorts, "decider" | "modelVersion">>> {
   const model = env.CONSOLIDATION_MODEL;
@@ -190,7 +193,7 @@ async function deciderFor(
       "vercel-ai-gateway": adapter ?? new AiSdkDecisionAdapter(() => credential),
     },
     budget: new InMemoryModelBudget(() => policy.jobCeilingMicrousd),
-    accounting: { record: () => undefined },
+    accounting: featureAccounting(connect, job, "consolidation"),
     safetyIdentifier: modelSafetyIdentifier(env.RUNTIME_SIGNING_SECRET),
     now,
   });
@@ -205,6 +208,7 @@ async function deciderFor(
         principalId: systemAuthorization(job).principalId,
       },
       await prepareRecorder(),
+      consolidationTrace,
     ),
   };
 }
@@ -223,6 +227,7 @@ export function withConsolidationPorts<T>(
   scope: ConsolidationJobScope,
   adapter: DecisionAdapter | undefined,
   operation: (ports: ConsolidationPorts) => Promise<T>,
+  summaryAdapter?: RouteAdapter,
   privateArtifacts?: (client: PostgreSqlClient) => Promise<ArtifactStore>,
 ): Promise<T> {
   return connect(async (client) => {
@@ -231,25 +236,31 @@ export function withConsolidationPorts<T>(
     const summaryAlias = productionAliases("consolidation.summary", "unused")[0]!;
     const summaryGateway = createModelGateway({
       aliases: [{ ...summaryAlias, routes: [summaryAlias.routes[0]!], maxOutputTokens: 256 }],
-      adapters: { "vercel-ai-gateway": new AiSdkRouteAdapter(() => env.VERCEL_AI_GATEWAY_API_KEY) },
+      adapters: {
+        "vercel-ai-gateway":
+          summaryAdapter ?? new AiSdkRouteAdapter(() => env.VERCEL_AI_GATEWAY_API_KEY),
+      },
       budget: new InMemoryModelBudget(() =>
         Math.floor((installed.policy.jobCeilingMicrousd * 3) / 4),
       ),
-      accounting: { record: () => undefined },
+      accounting: featureAccounting(connect, scope, "consolidation"),
       safetyIdentifier: modelSafetyIdentifier(env.RUNTIME_SIGNING_SECRET),
       now,
     });
     return operation({
       ...installed,
-      summarize: env.VERCEL_AI_GATEWAY_API_KEY
-        ? consolidationSummaryRoute(summaryGateway, summaryAttribution(scope))
-        : undefined,
+      summarize:
+        summaryAdapter || env.VERCEL_AI_GATEWAY_API_KEY
+          ? consolidationSummaryRoute(summaryGateway, summaryAttribution(scope))
+          : undefined,
       store: consolidationStoreFor(client, env.PROVIDER_ENVIRONMENT),
       ...(await deciderFor(
         env,
         installed.policy,
         scope,
+        connect,
         async () => {
+          if (!privateArtifacts && adapter) return undefined;
           if (!privateArtifacts) throw new Error("consolidation requires private artifacts");
           const artifacts = await privateArtifacts(client);
           const { tenantId, worldId, timelineId, spaceId } = scope;
@@ -483,8 +494,8 @@ export function consolidationSummaryRoute(
       .strict();
     const result = await gateway.generateObject({
       alias: "consolidation.summary",
-      callId: `${job.consolidationId}:summary`,
-      attribution: { ...attribution, ...modelTrace() },
+      callId: featureCallId(`${job.consolidationId}:summary`),
+      attribution: { ...attribution, ...consolidationTrace() },
       system:
         (selectedKind === "field-guide"
           ? `Propose a field guide when the authorized evidence supports practical advice, otherwise return a cited summary. A field guide is for actor ${job.actorId} only. Include guide title, audience {kind: actor, actorId}, changes {what, why}, and confidence in basis points and contextual limits on every advice sentence. `

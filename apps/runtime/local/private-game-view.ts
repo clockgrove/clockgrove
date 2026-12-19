@@ -49,6 +49,11 @@ export function playerAnswer(answer: GameAnswer): PlayerAnswer {
   };
 }
 
+export function playerHint({ look, outcome }: PlayerAnswer) {
+  const exit = look.ok && look.exits[0];
+  return outcome === "playing" && exit ? { kind: "move", exit: exit.name } : null;
+}
+
 export function gameJournal(game: Game, owner: boolean) {
   return game.history().map(({ entry, place }) => {
     const { kind } = entry;

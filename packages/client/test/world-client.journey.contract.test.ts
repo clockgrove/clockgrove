@@ -1,3 +1,4 @@
+import { createServer } from "node:http";
 import {
   decodeBrowserScope,
   decodeWorldStatus,
@@ -5,6 +6,8 @@ import {
   type SpaceId,
 } from "@clockgrove/contracts";
 import { afterEach, expect, it, vi } from "vitest";
+import { connectionTicket } from "../src/credentials.js";
+import { PrivateGameClient } from "../src/private-games.js";
 import { ConversationTurns, memoryTurnStore } from "../src/turns.js";
 import { ApiRefusal, type WorldAccess, WorldClient } from "../src/world-client.js";
 
@@ -377,4 +380,71 @@ it("reuses a hydrated nonempty world status through the public decoder", async (
   const status = await client.readWorldStatus(observer, scope, signal);
   expect(status.feed[0]?.simTimeMs).toBe(8726460000n);
   expect(decodeWorldStatus(status)).toEqual(status);
+});
+
+it("sends per-call trace parents and reports the response trace even for a primitive", async () => {
+  const parents: (string | string[] | undefined)[] = [];
+  const id = "112233445566778899aabbccddeeff00";
+  const parent = "00-abcdef1234567890abcdef1234567890-1122334455667788-01";
+  const server = createServer((request, response) => {
+    parents.push(request.headers.traceparent);
+    response.setHeader("traceresponse", `00-${id}-1234567890abcdef-00`);
+    if (request.url === "/v1/private-games/game/score") response.end('{"score":1}');
+    else if (request.url === "/v1/runtime/flashback/marks")
+      response.end(JSON.stringify(marks({ regionId: "meadow" })));
+    else if (request.url === "/v1/runtime/world-readiness") response.end("{");
+    else if (request.url === "/v1/connection-tickets")
+      response.end(
+        JSON.stringify({
+          ticket: "t.a",
+          expiresAt: 1700000030000,
+          expiresInMs: 30000,
+          authenticationExpiresInMs: 60000,
+        }),
+      );
+    else response.end('{"deleted":true}');
+  });
+  await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
+  try {
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("missing port");
+    const client = new WorldClient(`http://127.0.0.1:${address.port}`);
+    const access = { credential: observer, scope };
+    const answer = await client.interact(
+      access,
+      "/v1/runtime/conversations/delete",
+      { sessionId: "s" },
+      false,
+      { traceparent: parent },
+    );
+    expect(answer.traceId).toBe(id);
+    expect(parents).toEqual([parent]);
+    for (const session of ["a", "b"]) {
+      expect(await client.deleteConversation(access, session).withTrace()).toEqual({
+        value: true,
+        traceId: id,
+      });
+      expect(parents.at(-1)).toMatch(/^00-(?!0{32})[0-9a-f]{32}-(?!0{16})[0-9a-f]{16}-00$/u);
+    }
+    expect(parents[1]).not.toBe(parents[2]);
+    const games = new PrivateGameClient(client.origin);
+    expect((await games.score("game", "token", { traceparent: parent })).traceId).toBe(id);
+    expect(
+      (await connectionTicket(client.origin, scope, observer, { traceparent: parent })).traceId,
+    ).toBe(id);
+    expect(parents.slice(3)).toEqual([parent, parent]);
+    await expect(
+      client.readMarks(observer, { version: 1, ...scope, regionId: "orchard" }, signal),
+    ).rejects.toMatchObject({ status: 403, traceId: id });
+    await expect(client.readDirectory(observer, signal)).rejects.toMatchObject({
+      status: 503,
+      traceId: id,
+    });
+    await expect(client.readWorldReadiness(observer, scope, signal)).rejects.toMatchObject({
+      status: 503,
+      traceId: id,
+    });
+  } finally {
+    server.close();
+  }
 });

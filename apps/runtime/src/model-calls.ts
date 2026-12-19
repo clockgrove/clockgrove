@@ -3,6 +3,7 @@ import { z } from "@clockgrove/model-gateway";
 import type { PostgreSqlClient } from "@clockgrove/persistence";
 import { assertIdLengths } from "./inspector.js";
 
+const talkInvocation = "00000000-0000-0000-0000-000000000000";
 const id = z
   .string()
   .min(1)
@@ -24,6 +25,7 @@ const search = z.strictObject({
     .strictObject({
       recordedAt: z.iso.datetime({ precision: 6 }).refine((stamp) => !stamp.startsWith("0000-")),
       callId: id,
+      invocationId: z.guid().optional(),
     })
     .optional(),
   limit: z.number().int().min(1).max(MAX_RUN_SEARCH_PAGE).default(MAX_RUN_SEARCH_PAGE),
@@ -56,11 +58,10 @@ export type ModelCallSearch = ReturnType<typeof decodeModelCallSearch>;
 export async function searchModelCalls(client: PostgreSqlClient, input: ModelCallSearch) {
   const { scope, traceId, commandId, runId, fromMs, toMs, cursor, limit } = input;
   const result = await client.query(
-    `SELECT c.tenant_id AS "tenantId", c.world_id AS "worldId", c.session_id AS "sessionId",
-            c.actor_id AS "actorId", c.run_id AS "runId", c.trace_id AS "traceId",
-            c.call_id AS "callId", c.evidence,
-            COALESCE(c.command_id, proposal.command_id) AS "commandId",
-            to_char(c.recorded_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "recordedAt"
+    `WITH calls AS (
+     SELECT c.tenant_id, c.world_id, c.session_id, c.actor_id, c.run_id, c.trace_id, c.call_id,
+            c.evidence, COALESCE(c.command_id, proposal.command_id) AS command_id, c.recorded_at,
+            '${talkInvocation}'::uuid AS invocation_id
        FROM clockgrove.model_calls c
        JOIN clockgrove.agent_runs r USING (tenant_id, world_id, run_id)
        LEFT JOIN LATERAL (
@@ -81,13 +82,25 @@ export async function searchModelCalls(client: PostgreSqlClient, input: ModelCal
           LIMIT 1
        ) proposal ON true
       WHERE c.evidence IS NOT NULL AND c.tenant_id = $1 AND c.world_id = $2 AND r.timeline_id = $3 AND r.space_id = $4
-        AND ($5::text IS NULL OR c.trace_id = $5)
-        AND ($6::text IS NULL OR COALESCE(c.command_id, proposal.command_id) = $6)
+      UNION ALL
+     SELECT tenant_id, world_id, session_id, actor_id, run_id, trace_id, call_id, evidence,
+            command_id, recorded_at, invocation_id
+       FROM clockgrove.feature_model_calls
+      WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND space_id = $4
+     )
+     SELECT c.tenant_id AS "tenantId", c.world_id AS "worldId", c.session_id AS "sessionId",
+            c.actor_id AS "actorId", c.run_id AS "runId", c.trace_id AS "traceId",
+            c.call_id AS "callId", c.evidence, c.command_id AS "commandId",
+            c.invocation_id AS "invocationId",
+            to_char(c.recorded_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "recordedAt"
+       FROM calls c
+      WHERE ($5::text IS NULL OR c.trace_id = $5)
+        AND ($6::text IS NULL OR c.command_id = $6)
         AND ($7::text IS NULL OR c.run_id = $7)
         AND ($8::double precision IS NULL OR c.recorded_at >= to_timestamp($8 / 1000))
         AND ($9::double precision IS NULL OR c.recorded_at < to_timestamp($9 / 1000))
-        AND ($10::timestamptz IS NULL OR (c.recorded_at,c.call_id) < ($10,$11))
-      ORDER BY c.recorded_at DESC,c.call_id DESC LIMIT $12`,
+        AND ($10::timestamptz IS NULL OR (c.recorded_at,c.call_id,c.invocation_id) < ($10,$11,$12))
+      ORDER BY c.recorded_at DESC,c.call_id DESC,c.invocation_id DESC LIMIT $13`,
     [
       scope.tenantId,
       scope.worldId,
@@ -100,6 +113,7 @@ export async function searchModelCalls(client: PostgreSqlClient, input: ModelCal
       toMs ?? null,
       cursor?.recordedAt ?? null,
       cursor?.callId ?? null,
+      cursor?.invocationId ?? talkInvocation,
       limit + 1,
     ],
   );
@@ -107,23 +121,30 @@ export async function searchModelCalls(client: PostgreSqlClient, input: ModelCal
   const rows = result.rows as readonly {
     tenantId: string;
     worldId: string;
-    sessionId: string;
-    actorId: string;
-    runId: string;
+    sessionId: string | null;
+    actorId: string | null;
+    runId: string | null;
     traceId: string;
     commandId: string | null;
     recordedAt: string;
     callId: string;
+    invocationId: string;
     evidence: Record<string, unknown>;
   }[];
   const last = rows.length > limit ? rows[limit - 1] : undefined;
   return {
-    calls: rows.slice(0, limit).map(({ recordedAt, evidence, ...identity }) => ({
+    calls: rows.slice(0, limit).map(({ recordedAt, evidence, invocationId: _id, ...identity }) => ({
       ...evidence,
       ...identity,
       recordedAtMs: Date.parse(recordedAt),
     })),
-    nextCursor: last ? { recordedAt: last.recordedAt, callId: last.callId } : null,
+    nextCursor: last
+      ? {
+          recordedAt: last.recordedAt,
+          callId: last.callId,
+          ...(last.invocationId === talkInvocation ? {} : { invocationId: last.invocationId }),
+        }
+      : null,
   };
 }
 
