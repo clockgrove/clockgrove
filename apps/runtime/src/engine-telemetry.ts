@@ -281,6 +281,18 @@ function modelCall(
 }
 
 export function observeGateway(feature: string, gateway: ModelGateway): ModelGateway {
+  function observeAdmission<T extends Parameters<ModelGateway["stream"]>[0]>(request: T): T {
+    if (!request.admitFallback) return request;
+    return {
+      ...request,
+      // A rejected admission delivers the settled record here and throws without an outcome.
+      async onAdmissionError(record: ModelCallRecord) {
+        modelCall(feature, request.attribution.traceId, record, true);
+        await request.onAdmissionError?.(record);
+      },
+    };
+  }
+
   async function observe<T extends { status: string; record: Call }>(
     traceId: string | undefined,
     pending: Promise<T>,
@@ -292,9 +304,15 @@ export function observeGateway(feature: string, gateway: ModelGateway): ModelGat
   return {
     inspect: gateway.inspect,
     stream: (request, signal, onText) =>
-      observe(request.attribution.traceId, gateway.stream(request, signal, onText)),
+      observe(
+        request.attribution.traceId,
+        gateway.stream(observeAdmission(request), signal, onText),
+      ),
     generateObject: (request, signal) =>
-      observe(request.attribution.traceId, gateway.generateObject(request, signal)),
+      observe(
+        request.attribution.traceId,
+        gateway.generateObject(observeAdmission(request), signal),
+      ),
     decide: (request, signal) =>
       observe(request.attribution.traceId, gateway.decide(request, signal)),
   };
