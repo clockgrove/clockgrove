@@ -24,7 +24,7 @@ export function checkPage(file, manifest, directory) {
   assert.equal(manifest.bugs?.url, `${repository}/issues`);
   assert.equal(manifest.license, "MIT");
   assert.match(manifest.author, /\bClockgrove\b/u);
-  assert.equal(manifest.engines?.node, ">=24.21.0");
+  assert.equal(manifest.engines?.node, ">=24.0.0");
 
   const readme = execFileSync("tar", ["-xzOf", file, "package/README.md"], { encoding: "utf8" });
   // Render first so reference links and inline HTML share one check and code examples stay inert.

@@ -15,7 +15,7 @@ declare module "vitest" {
 
 // Copy the public peer's installed dependency graph so offline CI needs neither a
 // registry nor a link back into the engine checkout.
-async function copyWrangler(scratch: string) {
+export async function copyWrangler(scratch: string) {
   const copies = new Map<string, string>();
   async function copy(name: string, from: string, into: string, optional = false) {
     const source = createRequire(from)

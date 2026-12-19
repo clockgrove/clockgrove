@@ -56,8 +56,9 @@ for (const offer of Object.values(state.offers)) {
 }
 if (command === "offer-trigger") {
   trigger = id;
-  id = Object.keys(triggers).find((key) => triggers[key] === trigger);
-  assert(id, "Unknown offer trigger");
+  const offerId = Object.keys(triggers).find((key) => triggers[key] === trigger);
+  assert(offerId, "Unknown offer trigger");
+  id = offerId;
   command = "offer";
 }
 let result;
