@@ -123,27 +123,25 @@ it.skipIf(!isNativeWorldOwnerChild())(
           { key: "clockgrove.scope", value: { stringValue: "player" } },
           { key: "clockgrove.category", value: { stringValue: "model_call" } },
         ];
-        await expect
-          .poll(points, { timeout: 30_000 })
-          .toEqual(
-            expect.arrayContaining([
-              expect.objectContaining({
-                name: "clockgrove.budget.calls.day.limit",
-                attributes,
-                asInt: "1",
-              }),
-              expect.objectContaining({
-                name: "clockgrove.budget.calls.day.use",
-                attributes,
-                asInt: "0",
-              }),
-              expect.objectContaining({
-                name: "clockgrove.budget.calls.day.use",
-                attributes,
-                asInt: "1",
-              }),
-            ]),
-          );
+        await expect.poll(points, { timeout: 30_000 }).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              name: "clockgrove.budget.calls.day.limit",
+              attributes,
+              asInt: "1",
+            }),
+            expect.objectContaining({
+              name: "clockgrove.budget.calls.day.use",
+              attributes,
+              asInt: "0",
+            }),
+            expect.objectContaining({
+              name: "clockgrove.budget.calls.day.use",
+              attributes,
+              asInt: "1",
+            }),
+          ]),
+        );
         expect(
           await owner.sql(
             `SELECT s.outcome_code || '|' || s.summary FROM clockgrove.run_steps s
