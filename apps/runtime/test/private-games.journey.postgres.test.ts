@@ -107,7 +107,9 @@ async function playWithNotes({ origin, owner, player }: localWorld.LocalWorldRea
     { ...completion, modelCalls: [{ ...model, input, prompt: "hidden" }] },
     400,
   );
-  await call(origin, complete, token, { ...timing, modelCalls: [model] }, 400);
+  expect(await call(origin, complete, token, { ...timing, modelCalls: [model] }, 400)).toEqual({
+    error: "invalid-completion",
+  });
   await call(origin, complete, token, completion);
   await call(origin, complete, token, { ...completion, answerBytes: 0 }, 409);
   await send("walk", "Up", "no-exit", `${id}/act`, { kind: "move", exit: "up" }, token, {

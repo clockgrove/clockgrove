@@ -177,12 +177,13 @@ After answering, send `POST /calls/{sequence}/complete` with a body like this on
 }
 ```
 
-Measure elapsed time from receiving the call through answering. Omit `modelCalls` if unused.
-Use null for unknown cost or unavailable time to first text. For every model feature,
-capture the exact prompt or serialized decision request in `input.text` at invocation.
+Measure elapsed time from receiving the call through answering. Timing alone is valid without `modelCalls`.
+Use null for unknown cost or unavailable time to first text. Every model receipt must
+include classified `input`. Missing input returns HTTP 400 `{"error":"invalid-completion"}`.
+Capture the exact prompt or serialized decision request in `input.text` at invocation.
 Set `input.privacyClass` to `private_cognition` for private actor material and
-`conversation` otherwise. Missing input returns 400. Only the player supplies these
-records. The engine cannot verify their content or classification. Never send answers.
+`conversation` otherwise. Only the player supplies these records. The engine cannot
+verify their content or classification. Never send answers.
 Completion returns `{sequence}` once. A repeat returns 409 and an unknown call returns 404.
 Completion and inspection create no player calls.
 
