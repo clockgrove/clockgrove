@@ -21,3 +21,9 @@ no call settled during that step, count the step once at its end time, using
 its cost and available token totals. Add only known microdollar costs. A null cost increments
 `unknownCalls` and makes `lowerBound` true. Reservations, run summaries and
 decision text receipts never contribute. Usage events remain separate.
+
+[Preview calls](runs.md#preview-a-recorded-model-call) appear as `rerun` in
+the world's `byFeature` breakdown. They have no game ID and contribute to
+neither game costs nor daily play totals. Their world-level spending limit
+is independent of play. The runtime reserves the batch before dispatch and
+returns unused funds after settlement.

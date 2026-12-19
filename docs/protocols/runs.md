@@ -135,6 +135,34 @@ reads. Routes restrict results to authorized worlds, timelines and spaces (the s
 
 See [model cost totals](model-costs.md).
 
+### Preview a recorded model call
+
+Use the inspector scope above for both POST requests. Each body is limited to 64 KiB.
+A world owner sets the world's cumulative preview limit with
+`/v1/runtime/model-calls/rerun-budget` and a nonnegative integer `limitMicrousd`.
+Updating the limit keeps previous spend. Zero disables further calls.
+
+Send `/v1/runtime/model-calls/rerun` with `feature` (`talk` or `decision`), the
+recorded `callId` and an integer `count` from 1 through 20. Omit overrides to
+reuse the recorded request. Optional `alias` selects another model route.
+Optional `system` replaces Talk's system text or the primary decision question's
+instructions. This operation requires `conversation`, session participation when
+applicable and `private_cognition` for private prompts. The inspector audits access
+before dispatch. Missing rights return HTTP 403.
+
+The result has `status`:
+
+- `ok` returns `original` and ordered `reruns` with answer, model, tokens, cost
+  in microdollars and latency in milliseconds. Decisions include confidence and
+  `frequencies` across fresh samples.
+- `unavailable` covers requests whose source was retired or cannot be recovered.
+- `budget_refused` means no preview funds were available for the batch. Without
+  a configured limit the runtime calls no provider.
+
+Retained Talk inputs and answers are encrypted and retire with the session.
+Preview responses never execute commands or tools. Only inspection, budget and
+[model cost](model-costs.md) records change.
+
 ## Limits and retention
 
 | Limit | Value |

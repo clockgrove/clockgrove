@@ -228,6 +228,7 @@ import {
   TypedQueueConsumer,
 } from "./queues.js";
 import { withRequestTrace } from "./request-trace.js";
+import type { RerunEnvironment } from "./rerun-model.js";
 import {
   composeResearch,
   type ResearchConfiguration,
@@ -1306,7 +1307,8 @@ export function composeRunInspector(
     | "ARTIFACTS_BUCKET"
     | "METRICS"
     | "HYPERDRIVE"
-  >,
+  > &
+    RerunEnvironment,
 ): RuntimeOwnerBindings["runs"] {
   const session = artifactSession(env);
   if (session === undefined) return undefined;
@@ -1339,6 +1341,14 @@ export function composeRunInspector(
               ),
           }),
         ),
+      deny,
+    },
+    rerun: {
+      inspect: (input, context) => inspector((runs) => runs.rerun(input, context, env)),
+      deny,
+    },
+    rerunBudget: {
+      inspect: (input, context) => inspector((runs) => runs.rerunBudget(input, context)),
       deny,
     },
     modelCalls: {
