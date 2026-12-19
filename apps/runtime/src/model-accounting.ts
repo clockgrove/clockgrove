@@ -19,12 +19,12 @@ export type FeatureConnection = (
 /** Neither a live referral deadline nor a provider-block case can depend on the insert. */
 export function shadowAccountingConnection(
   connect: FeatureConnection,
-  waitUntil: (work: Promise<void>) => void,
+  retainWrite: (work: Promise<void>) => void,
 ): FeatureConnection {
   return async (operation) => {
     const write = async () => connect(operation);
     // One database-only retry covers a lost connection, reusing the invocation ID even after commit.
-    waitUntil(write().catch(write));
+    retainWrite(write().catch(write));
   };
 }
 
