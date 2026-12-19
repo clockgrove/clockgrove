@@ -139,6 +139,12 @@ jobs:
         if: ${{ steps.queued.outputs.skip != 'true' && (matrix.share != 'checks' || github.event_name == 'workflow_dispatch' || steps.scope.outputs.infrastructure == 'true') }}
         uses: ./.github/actions/toolchain
 
+      - name: Test Grafana alert rules
+        if: ${{ matrix.share == 'checks' }}
+        run: |
+          scripts/ci/toolchain.sh promtool
+          promtool test rules ops/grafana/alerts.test.yml
+
       - name: Enable committed pnpm toolchain
         if: ${{ matrix.share == 'checks' && github.event_name != 'workflow_dispatch' }}
         run: corepack enable
