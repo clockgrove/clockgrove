@@ -178,18 +178,14 @@ resolver rejects the call. A provider block (`refused`) is never retried.
 
 ## Visitor referee
 
-`proposeVisitorReferee(gateway, request, signal?)` uses `generateObject` once without fallback.
-Supply alias, call ID and authenticated tenant, world, principal, persona and current space
-(audience, null actor). Only action, tool and target descriptions enter the user message.
-The kernel checks `value.proposal` against the pair and pack permissions.
-Accept only `{"kind":"none"}` or `{"kind":"mark","grade":2}` (grades 1–3).
-Explain failures and no-ops plainly. Always retain `record`, including invalid replies' charges and unknown costs (`null`).
+`proposeVisitorReferee(gateway,request,signal?)` calls `generateObject` once without fallback.
+Attribute alias, call ID, authenticated tenant/world/principal/persona, space audience and null actor.
+Send only action/tool/target. The kernel checks `value.proposal` (none or mark grades 1–3)
+against pack permissions. Explain refusals. Keep failed receipts and nullable costs.
 
-For a world allowance, use `planVisitorRefereeCall(gateway, alias, request)` with the gateway's
-trusted alias definition. A missing primary route, alias mismatch or oversized structured input
-returns `undefined` before spend. The plan prices the primary route for this exact input (including
-the schema) and a full reply. The runtime rounds `ceilingMicrousd` up to at least one micro-USD,
-commits the world reservation, then calls `send(signal?)` once. Retain the receipt even on failure.
+`planVisitorRefereeCall(gateway,alias,request)` returns `undefined` for missing primary, alias mismatch
+or oversized input. Before one `send(signal?)`, commit the trusted primary’s `ceilingMicrousd`
+(input including schema plus full reply), rounded up to at least one micro-USD.
 
 ## Decide
 
