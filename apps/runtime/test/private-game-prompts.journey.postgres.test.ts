@@ -5,8 +5,10 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { writeLighthouseGame } from "../../../packages/simulator/test/fixtures/winnability.js";
+// @ts-expect-error -- repository-local JavaScript helper has no declaration file.
+import * as database from "../../../scripts/database/lib.mjs";
 import { type LocalWorldReady, runLocalWorld } from "../local/world.js";
 
 const run = promisify(execFile);
@@ -85,6 +87,20 @@ it("audits private requests under the owner's current ceiling until game expiry"
   let now = 0;
   let conversation = true;
   const state = join(work, "state");
+  let sql!: (text: string) => Promise<string>;
+  const original = database.withDisposableDatabase;
+  const capture = vi
+    .spyOn(database, "withDisposableDatabase")
+    .mockImplementation((operation: (value: unknown) => Promise<unknown>, options: unknown) =>
+      original(
+        async (fixture: { tools: { psql: string }; environment: Record<string, string> }) => {
+          sql = (text) => database.psqlQuery(fixture.tools, fixture.environment, text);
+          return operation(fixture);
+        },
+        options,
+      ),
+    );
+  onTestFinished(() => capture.mockRestore());
   const running = runLocalWorld(
     {
       pack,
@@ -181,6 +197,20 @@ it("audits private requests under the owner's current ceiling until game expiry"
     now = 14 * day;
     expect(await invoke(gameId)).toEqual([404, "run_not_found"]);
     expect(evidence.all(gameId)).toEqual([]);
+    expect(
+      (
+        await sql(`SELECT string_agg(reason_code, ',' ORDER BY access_id)
+      FROM clockgrove.inspector_accesses WHERE subject='agent-runs'
+      AND principal_id='principal-runtime' AND decision='allow'`)
+      ).trim(),
+    ).toBe("served,served,served,served,not-found");
+    // Fill the remaining shared hourly allowance (02_authority.sql) with another subject.
+    await sql(`INSERT INTO clockgrove.inspector_accesses
+      (tenant_id, principal_id, world_id, timeline_id, space_id, decision, reason_code, subject)
+      SELECT tenant_id, principal_id, world_id, timeline_id, space_id, 'allow', 'served', 'client-view'
+      FROM (SELECT * FROM clockgrove.inspector_accesses WHERE subject='agent-runs' LIMIT 1) a
+      CROSS JOIN generate_series(1, 295)`);
+    expect(await invoke(gameId)).toEqual([429, "inspection_rate_limited"]);
     expect(
       db
         .prepare(

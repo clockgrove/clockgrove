@@ -53,6 +53,8 @@ import {
   decodeQueueEnvelope,
   type PrincipalId,
   type QueueEnvelope,
+  type RunInspectRequest,
+  type RunWalk,
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
 import type { DecisionAdapter } from "@clockgrove/model-gateway";
@@ -1321,6 +1323,7 @@ export function composeRunInspector(
     | "HYPERDRIVE"
   > &
     RerunEnvironment,
+  privateWalk?: Parameters<PostgreSqlRunInspector["walk"]>[2],
 ): RuntimeOwnerBindings["runs"] {
   const session = artifactSession(env);
   if (session === undefined) return undefined;
@@ -1329,7 +1332,10 @@ export function composeRunInspector(
   const deny: PostgreSqlRunInspector["deny"] = (input, principalId, denial, correlationId) =>
     inspector((runs) => runs.deny(input, principalId, denial, correlationId));
   return {
-    walk: { inspect: (input, context) => inspector((runs) => runs.walk(input, context)), deny },
+    walk: {
+      inspect: (input, context) => inspector((runs) => runs.walk(input, context, privateWalk)),
+      deny,
+    },
     counterfactual: {
       inspect: (input, context) => inspector((runs) => runs.counterfactual(input, context)),
       deny,
@@ -1842,6 +1848,7 @@ export interface RuntimeComposition {
   /** Local worlds restrict the entire endpoint to their owner. */
   readonly worldMcpOwner?: PrincipalId;
   readonly worldMcpGames?: { fetch(request: Request): Promise<Response> };
+  readonly privateRun?: (request: Request, input: RunInspectRequest) => Promise<RunWalk>;
   /** Management's identity links; absent, `IDENTITY_LINK_ROUTE` answers 503. */
   readonly identityLinking?: IdentityLinkPort | undefined;
   readonly journal: Journal;
@@ -2752,7 +2759,8 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
   const connection = env.HYPERDRIVE?.connectionString ?? "";
   const rules = safetyRules(env.SAFETY_RULES);
   const conversations = composeConversations(env);
-  const runs = composeRunInspector(env);
+  const { privateRun } = dependencies;
+  const runs = composeRunInspector(env, privateRun && ((input) => privateRun(request, input)));
   const usage = composeUsageInspector(env);
   const journalPages = composeJournalInspector(env);
   const graphTraversal = composeGraphInspector(env);
