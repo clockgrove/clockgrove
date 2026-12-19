@@ -257,7 +257,7 @@ describe("decide on the model gateway port", () => {
         status: "completed",
         value: { label: "stay", confidence: 0.7 },
         answers: { minor: { type: "boolean", label: "true", confidence: 0.8 } },
-        record: { costMicrousd: 4 },
+        record: { costMicrousd: 4, responseModel: "fixture-response" },
       });
       expect(JSON.stringify(bodies[0])).toContain("Is the sender a minor?");
       const failed = {
@@ -404,6 +404,7 @@ describe("decide on the model gateway port", () => {
         ["unavailable", null],
         ["unavailable", 0],
       ]);
+      expect(records.map((record) => record.responseModel)).toEqual(Array(9).fill(null));
       expect(records.map((record) => record.reservedMicrousd)).toEqual(Array(9).fill(1000));
       expect(index).toBe(8);
       // Settled: 9 + 1000 (unknown) + 5 + 0 + 0 + 0 + 0 + 1000 (unknown) + 0.

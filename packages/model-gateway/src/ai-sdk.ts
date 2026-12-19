@@ -168,7 +168,15 @@ export class AiSdkDecisionAdapter implements DecisionAdapter {
       supportedQuestionTypes: model.supportedQuestionTypes,
       doDecide: async (options) => {
         const raw = await model.doDecide(options);
-        responseModel = raw.response?.modelId ?? model.modelId;
+        // The SDK fills in modelId from the request when the provider omits its model.
+        const body = raw.response?.body;
+        responseModel =
+          typeof body === "object" &&
+          body !== null &&
+          "model" in body &&
+          typeof body.model === "string"
+            ? body.model
+            : null;
         const q = raw.answers.q;
         if (q?.type === question.type) {
           const answer = toAnswer(q);
@@ -242,7 +250,7 @@ export class AiSdkDecisionAdapter implements DecisionAdapter {
       inputTokens: billed.inputTokens,
       outputTokens: billed.outputTokens,
       reportedCostUsd: billed.reportedCostUsd,
-      responseModel: result.response.modelId ?? null,
+      responseModel,
     };
   }
 }
