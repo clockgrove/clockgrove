@@ -222,6 +222,7 @@ import {
   lastTalkFrame,
   type TurnOwners,
 } from "./conversations.js";
+import type { CostTotals } from "./cost-totals.js";
 import { DecisionNotFoundError } from "./decision-cognition.js";
 import { type DeliveryStores, deliveryConsentCall, previewInboxCall } from "./delivery-routes.js";
 import type { FlashbackInput } from "./flashback.js";
@@ -265,6 +266,7 @@ import {
   type McpRuntimePort,
 } from "./mcp.js";
 import { decodeModelCallSearch, type ModelCallPage, type ModelCallSearch } from "./model-calls.js";
+import { decodeModelCostQuery, type ModelCostQuery } from "./model-costs.js";
 import { EntitySelectionUnavailableError } from "./observation.js";
 import {
   AUTHORIZATION_REFUSED_RESULT,
@@ -474,6 +476,7 @@ export interface RuntimeOwnerBindings {
     readonly walk: AuditedPort<RunInspectRequest, RunWalk>;
     readonly counterfactual?: AuditedPort<DecisionCounterfactualRequest, unknown>;
     readonly search: AuditedPort<RunSearchRequest, RunSearch>;
+    readonly modelCosts?: AuditedPort<ModelCostQuery, CostTotals>;
     readonly modelCalls?: AuditedPort<ModelCallSearch, ModelCallPage>;
   };
   /** Usage events by player and time window (0076), under the inspector's grant, limit and audit. */
@@ -1056,6 +1059,10 @@ export class RuntimeWorker {
     if (request.method === "POST" && url.pathname === "/v1/runtime/runs/inspect")
       return this.answer("causal_chain_inspection_answered", (note) =>
         this.runRead(request, note, decodeRunInspectRequest, this.bindings.runs?.walk, true),
+      );
+    if (request.method === "POST" && url.pathname === "/v1/runtime/model-costs/query")
+      return this.answer("causal_chain_inspection_answered", (note) =>
+        this.runRead(request, note, decodeModelCostQuery, this.bindings.runs?.modelCosts, true),
       );
     if (request.method === "POST" && url.pathname === "/v1/runtime/model-calls/search")
       return this.answer("causal_chain_inspection_answered", (note) =>

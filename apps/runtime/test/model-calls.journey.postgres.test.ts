@@ -128,6 +128,53 @@ it.skipIf(!isNativeWorldOwnerChild())(
         ),
       ).toBe("deny,deny,allow,allow,allow,allow,allow,allow");
 
+      const costs = (groupBy: string, toMs: number) =>
+        owner.request("/v1/runtime/model-costs/query", {
+          ...scope,
+          fromMs: call.recordedAtMs,
+          toMs,
+          groupBy,
+        });
+      const end = second.calls[0]!.recordedAtMs;
+      expect((await costs("world", end + 1)).status).toBe(403);
+      await owner.sql(`INSERT INTO clockgrove.world_memberships
+        (tenant_id, world_id, timeline_id, space_id, principal_id, membership_id, persona_id, roles, grants, privacy_ceiling, committed_at)
+        SELECT p.tenant_id,p.world_id,p.timeline_id,p.space_id,m.principal_id,'costs:'||p.space_id,
+          m.persona_id,m.roles,m.grants,m.privacy_ceiling,now()
+        FROM clockgrove.timeline_partitions p JOIN clockgrove.world_memberships m USING(tenant_id,world_id,timeline_id)
+        WHERE m.principal_id='principal-runtime' ON CONFLICT DO NOTHING`);
+      const known = {
+        calls: 1,
+        knownCostMicrousd: 13,
+        lowerBound: false,
+        unknownCalls: 0,
+        inputTokens: 41,
+        outputTokens: 13,
+        cachedInputTokens: 7,
+        cacheWriteInputTokens: 5,
+        reasoningTokens: 3,
+      };
+      const combined = { ...known, calls: 2, lowerBound: true, unknownCalls: 1 };
+      expect((await costs("world", end + 1)).body).toEqual({
+        total: combined,
+        byActor: [{ actorId, ...combined }],
+        byFeature: [{ feature: "talk", ...combined }],
+      });
+      expect((await costs("day", end)).body).toEqual({
+        days: [
+          {
+            day: new Date(call.recordedAtMs).toISOString().slice(0, 10),
+            total: known,
+            byActor: [{ actorId, ...known }],
+            byFeature: [{ feature: "talk", ...known }],
+          },
+        ],
+      });
+      expect(
+        await owner.sql(`SELECT string_agg(decision,',' ORDER BY access_id) FROM
+        (SELECT * FROM clockgrove.inspector_accesses ORDER BY access_id DESC LIMIT 3) recent`),
+      ).toBe("deny,allow,allow");
+
       await owner.sql(`UPDATE clockgrove.world_memberships SET privacy_ceiling =
         '{"version":1,"allowedCategories":["public_scene","conversation","operator_evidence"]}'`);
       const agent = (op: string) =>
