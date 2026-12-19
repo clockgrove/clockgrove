@@ -143,14 +143,39 @@ export async function readWorldMcpTool(
   } catch {
     return { ok: false, status: 400, code: "invalid_tool_input" };
   }
+  return dispatchRead(application, path, credential, body);
+}
+
+/** Dispatch only to the bound private game service, which authorizes and audits each page. */
+export async function readGameClientCalls(
+  games: WorldMcpReadApplication,
+  args: unknown,
+  credential: string,
+): Promise<WorldMcpReadResult> {
+  if (typeof args !== "object" || args === null || Array.isArray(args))
+    return { ok: false, status: 400, code: "invalid_tool_input" };
+  const { gameId, after, limit } = args as Record<string, unknown>;
+  if (typeof gameId !== "string" || !/^[a-f0-9-]{36}$/u.test(gameId))
+    return { ok: false, status: 400, code: "invalid_tool_input" };
+  const page = new URLSearchParams();
+  if (after !== undefined) page.set("after", String(after));
+  if (limit !== undefined) page.set("limit", String(limit));
+  return dispatchRead(games, `/v1/private-games/${gameId}/calls?${page}`, credential);
+}
+
+async function dispatchRead(
+  application: WorldMcpReadApplication,
+  path: string,
+  credential: string,
+  body?: string,
+): Promise<WorldMcpReadResult> {
   if (typeof credential !== "string" || !/^\S+$/u.test(credential))
     return { ok: false, status: 401, code: "authentication_refused" };
   try {
     const response = await application.fetch(
       new Request(`https://world-mcp.internal${path}`, {
-        method: "POST",
+        ...(body !== undefined && { method: "POST", body }),
         headers: { "content-type": "application/json", authorization: `Bearer ${credential}` },
-        body,
       }),
     );
     if (response.ok) return { ok: true, status: response.status, value: await response.json() };
