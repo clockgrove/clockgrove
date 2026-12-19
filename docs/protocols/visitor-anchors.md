@@ -107,6 +107,15 @@ The anchor is read through the sequence covered by the loaded partition state.
 A missing or inaccessible location (409) returns `ok: false`, `code` and `reason`.
 An authorization refusal (403) returns `error` and `reason`.
 
+Before submitting a visitor command, send `POST /v1/runtime/visitors/context` with
+the same credential, grants and observation request as look. A successful JSON
+response echoes `version: 1` and the four scope IDs and returns the caller's
+`worldMembershipId` and `personaId`, plus `routingEpoch`, `authorityEpoch` and
+`partitionRevision` as decimal strings. Both epochs follow the partition's
+routing epoch. Use the revision for `expected.partitionRevision` when moving.
+The read reserves nothing. The owner checks the command against current authority
+and partition state when it arrives.
+
 ## Visitor map
 
 Send `POST /v1/runtime/visitors/map` with the same credential, grants and observation

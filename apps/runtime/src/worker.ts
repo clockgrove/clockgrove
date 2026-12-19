@@ -414,6 +414,10 @@ export interface RuntimeOwnerBindings {
       scope: RuntimeScope,
       context: TrustedContext,
     ): ReturnType<import("./world-commands.js").PostgreSqlCommandOwner["look"]>;
+    visitorContext?(
+      scope: RuntimeScope,
+      context: TrustedContext,
+    ): ReturnType<import("./world-commands.js").PostgreSqlCommandOwner["visitorContext"]>;
     visitorMap?(
       scope: RuntimeScope,
       context: TrustedContext,
@@ -980,6 +984,10 @@ export class RuntimeWorker {
       return this.answer("scene_observation_answered", (note) =>
         this.visitorRead(request, note, "look"),
       );
+    if (request.method === "POST" && url.pathname === "/v1/runtime/visitors/context")
+      return this.answer("scene_observation_answered", (note) =>
+        this.visitorRead(request, note, "visitorContext"),
+      );
     if (request.method === "POST" && url.pathname === "/v1/runtime/visitors/map")
       return this.answer("scene_observation_answered", (note) =>
         this.visitorRead(request, note, "visitorMap"),
@@ -1473,7 +1481,7 @@ export class RuntimeWorker {
   private async visitorRead(
     request: Request,
     note: RequestNote,
-    kind: "look" | "visitorMap",
+    kind: "look" | "visitorMap" | "visitorContext",
   ): Promise<Response> {
     try {
       const identified = await this.authenticator.identify(request.clone());
@@ -1487,10 +1495,10 @@ export class RuntimeWorker {
         "command",
       );
       note.authorization = "authorized";
-      if (kind === "visitorMap") {
-        const map = this.bindings.worldCommands?.visitorMap;
-        if (!map) throw new WorldOwnerUnavailableError();
-        const result = await map(scope, context);
+      if (kind !== "look") {
+        const read = this.bindings.worldCommands?.[kind];
+        if (!read) throw new WorldOwnerUnavailableError();
+        const result = await read(scope, context);
         note.outcome = "read";
         return jsonResponse(result, 200);
       }

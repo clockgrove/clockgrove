@@ -402,6 +402,30 @@ export class PostgreSqlCommandOwner {
     };
   }
 
+  async visitorContext(scope: RuntimeScope, context: TrustedExecutionContext) {
+    assertWorldCommandContext(context, scope);
+    const { worldMembershipId, personaId } = context;
+    if (
+      context.callerKind !== "person" ||
+      !context.privacyCeiling.allowedCategories.includes("public_scene") ||
+      !worldMembershipId ||
+      !personaId
+    )
+      throw new AuthorizationRefusedError(VISITOR_DENIED);
+    const authorization = worldAuthorization(context);
+    const route = await this.reader.route(authorization, scope);
+    const revision = await this.reader.revision(authorization, scope);
+    return {
+      version: 1,
+      ...scope,
+      worldMembershipId,
+      personaId,
+      routingEpoch: route.routingEpoch.toString(),
+      authorityEpoch: route.routingEpoch.toString(),
+      partitionRevision: revision.toString(),
+    };
+  }
+
   async visitorMap(scope: RuntimeScope, context: TrustedExecutionContext) {
     const { authorization, state, installed, visitor } = await this.visitorRead(scope, context);
     const route = await replayVisitorRoute(
