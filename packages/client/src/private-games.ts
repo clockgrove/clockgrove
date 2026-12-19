@@ -417,9 +417,15 @@ export class PrivateGameClient {
           },
           ...(body ? { body: JSON.stringify(body) } : {}),
         });
-        if (!response.ok) throw await refusalFrom(response);
-        const result = decode(await response.json(), "privateGame");
         const sequence = response.headers.get("Clockgrove-Call-Sequence");
+        if (!response.ok) {
+          const refusal = await refusalFrom(response);
+          const value = Number(sequence);
+          if (Number.isSafeInteger(value) && value > 0)
+            Object.defineProperty(refusal, "callSequence", { value });
+          throw refusal;
+        }
+        const result = decode(await response.json(), "privateGame");
         if (sequence !== null)
           Object.defineProperty(result, "callSequence", {
             value: positiveInteger(Number(sequence), "Clockgrove-Call-Sequence"),

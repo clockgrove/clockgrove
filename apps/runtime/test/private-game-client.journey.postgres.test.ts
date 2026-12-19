@@ -47,6 +47,10 @@ const won = await client.act(...game, { kind: "move", exit: "north" }, {
 const walked = await client.completeCall(...game, won.callSequence, { answerBytes: 10, elapsedMs: 3 });
 const page = await client.calls(answer.gameId, owner, { after: 3, limit: 1 });
 const next = await client.calls(answer.gameId, owner, { after: page.calls[0].sequence });
+const missing = await client.whyEvent(...game, 999).catch(async error => [
+  error instanceof ApiRefusal, error.status, error.reason,
+  await client.completeCall(...game, error.callSequence, { answerBytes: 13, elapsedMs: 2 })
+]);
 const forbidden = await client.calls(...game).catch(error => [error instanceof ApiRefusal, error.status, error.reason]);
 const all = await client.list(owner);
 const first = await client.list(owner, { limit: 1 });
@@ -66,7 +70,7 @@ console.log(JSON.stringify({
   before: before.games.map(game => game.gameId),
   all, first, last, denied,
   callTraces: [unknown.traceId, won.traceId],
-  completed: [parsed, walked], page, next, forbidden,
+  completed: [parsed, walked], page, next, missing, forbidden,
   parents, traces: [supplied.traceId, generated.traceId],
   start: [answer.turn, answer.outcome], refusal: [refused.turn, why.refusal, past.refusal], event,
   result: [won.turn, won.outcome, score, current.turn], points,
@@ -158,6 +162,7 @@ it("wins the local lighthouse game using only the packed client", async ({ onTes
     expect(callTraces[0]).not.toBe(callTraces[1]);
     expect(output).toEqual({
       completed: [{ sequence: 4 }, { sequence: 5 }],
+      missing: [true, 404, "unknown-event", { sequence: 6 }],
       forbidden: [true, 403, "forbidden"],
       page: {
         calls: [
