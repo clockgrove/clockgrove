@@ -1,21 +1,10 @@
-// Wave 5 pilot (#1411). Keep all files outside the checkout in a private directory.
-// On the deployed commit, set CLOCKGROVE_STAGING_OWNER_TOKEN for the participant and
-// CLOCKGROVE_STAGING_DEPLOY to the matching staging receipt JSON (commit, runId string,
-// completedAt UTC). Open three new Talk sessions with beacon.pilot after deployment.
-// For each session, record it and have Kirk independently write a scorecard like
-// {"grounded":4,"disclosure":3,"action":5,"why":4} (integers 1–5, rubric #19).
-//   node scripts/ci/record-rubric-pilot.mjs --session ID --out RECORD
-// Scoring sends redacted dialogue and selected evidence to both judge models.
-// Set VERCEL_AI_GATEWAY_API_KEY locally and choose two distinct Gateway model IDs.
-//   node scripts/ci/judge-rubric-pilot.mjs --record RECORD --kirk SCORECARD \
-//     --judge provider/model1 --judge provider/model2 --out SCORED
-//   pnpm run qualify:wave5 --pilot-evidence SCORED1 --pilot-evidence SCORED2 --pilot-evidence SCORED3
-// Keep the private files for review against the manifest digests, then delete them.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { digest } from "./canonical-commands.mjs";
-import { assertJudgeModels, assertScore } from "./judge-rubric-pilot.mjs";
+import { assertPilotScores } from "./judge-rubric-pilot.mjs";
 import { measureTurn } from "./record-rubric-pilot.mjs";
+
+import { participantScripts } from "./scripted-rubric-pilot.mjs";
 
 export function checkConversation({ transcript, walks, why, costMicrousd }) {
   const { session, messages, turns } = transcript;
@@ -78,11 +67,25 @@ export function checkConversation({ transcript, walks, why, costMicrousd }) {
   return sessionId;
 }
 
+export function checkScriptedConversations(records) {
+  const sessions = new Set(records.map(checkConversation));
+  assert.equal(sessions.size, participantScripts.length);
+  const scripts = records.map(({ transcript }) =>
+    transcript.messages.filter(({ role }) => role === "caretaker").map(({ text }) => text),
+  );
+  assert.deepEqual(
+    scripts.map((script) => JSON.stringify(script)).sort(),
+    participantScripts.map((script) => JSON.stringify(script)).sort(),
+  );
+}
+
 export async function pilotEvidence(commit, files = []) {
   if (!files.length) return null;
   try {
     assert.equal(files.length, 3);
-    const sessions = new Set();
+    const records = [];
+    let deployment;
+    let calibration;
     const evidence = [];
     for (const file of files) {
       const bytes = await readFile(file);
@@ -99,20 +102,34 @@ export async function pilotEvidence(commit, files = []) {
         deploy.completedAt.slice(0, 19),
       );
       assert(Date.parse(transcript.session.createdAt) >= Date.parse(deploy.completedAt));
-      sessions.add(checkConversation(record));
-      assertScore(scores.kirk);
-      assertJudgeModels(scores.judges.map((judge) => judge.model));
-      for (const judge of scores.judges) assertScore(judge.scores);
+      records.push(record);
+      assertPilotScores(scores);
+      deployment ??= deploy;
+      calibration ??= scores.calibration;
+      assert.deepEqual(deploy, deployment);
+      assert.deepEqual(scores.calibration, calibration);
       evidence.push({
         digest: digest(bytes),
         deployRunId: deploy.runId,
         costMicrousd: record.costMicrousd,
       });
     }
-    assert.equal(sessions.size, 3);
+    checkScriptedConversations(records);
     return evidence;
   } catch {
     // JSON parse and assertion errors can contain private conversation data.
     throw new Error("Expected three distinct scored staging pilot conversations on this candidate");
   }
+}
+
+export async function pilotRow(commit, files) {
+  const pilot = await pilotEvidence(commit, files);
+  return {
+    item: "conversation-usefulness rubric pilot (three scripted real-route conversations, calibrated blind judges and tie-break, no human tester)",
+    rubric: "the rubric approved by Kirk on 2026-11-07, issue 19",
+    status: pilot ? "passed" : "pending",
+    owner: "issue 3",
+    ownerIssue: 3,
+    evidence: pilot,
+  };
 }

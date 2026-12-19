@@ -126,7 +126,7 @@ Run `pnpm eval:memory --suite learning [--out file]` for the paired Wave 6 decis
 
 For Wave 5, commit or stash changes. With the [PostgreSQL toolchain](development.md#tools), run `pnpm run qualify:wave5 [--out <dir>] [--hosted-evidence <dir>]...` (nine §17 suites and `test:db`). Use fresh, empty output (default `.qualification/wave5-<ms>/`). Read `wave5-manifest.json` and `evidence/` (suite logs, scripted evals, §18 samples).
 
-Supply each downloaded artifact (`qualify:wave5:staging`, `qualify:wave5:mcp:staging`) with its own `--hosted-evidence`. Hosted rows otherwise stay pending ([staging evidence](development.md#wave-5-on-staging), issues 1344 and 731). Real providers and human review remain pending (issue 3). Never edit manifests.
+Pass `--hosted-evidence` per [staging artifact](development.md#wave-5-on-staging) (`qualify:wave5:staging`, `qualify:wave5:mcp:staging`) and `--pilot-evidence` per [scripted pilot](../../scripts/ci/run-rubric-pilot.mjs) file. Missing rows stay pending. Real providers remain separate (#3). Never edit manifests.
 
 A manifest proves a claim only from evidence run on its candidate:
 

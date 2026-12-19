@@ -8,6 +8,8 @@ const shared = {
   root: import.meta.dirname,
   resolve: {
     alias: {
+      "@clockgrove/contracts/client": new URL("../contracts/src/client.ts", import.meta.url)
+        .pathname,
       "@clockgrove/contracts/trusted": new URL("../contracts/src/trusted.ts", import.meta.url)
         .pathname,
       "@clockgrove/contracts": new URL("../contracts/src/index.ts", import.meta.url).pathname,

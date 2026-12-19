@@ -1,13 +1,14 @@
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
 import { hostedRecord, writeHostedEvidence } from "../../scripts/ci/hosted-qualification.mjs";
-import { judgeRubricPilot } from "../../scripts/ci/judge-rubric-pilot.mjs";
 import { wave5HostedQualification } from "../../scripts/ci/qualify-wave5-hosted.mjs";
-import { pilotEvidence } from "../../scripts/ci/rubric-pilot-evidence.mjs";
+import { pilotEvidence, pilotRow } from "../../scripts/ci/rubric-pilot-evidence.mjs";
+import { runRubricPilot } from "../../scripts/ci/run-rubric-pilot.mjs";
 
 // Issue 169: qualify:wave5 is only as honest as its matrix. Every cited marker must still be in its
 // file, every cited file must be run by a suite of the run, each suite's files must be the ones its
@@ -247,198 +248,263 @@ it("credits only hosted MCP egress from passing staging evidence on this candida
   }
 });
 
-it("scores a private transcript through two blind Gateway requests using the local HTTP stand-in", async () => {
-  const directory = await mkdtemp(path.join(tmpdir(), "pilot-"));
-  try {
-    const record = path.join(directory, "record.json");
-    const out = path.join(directory, "scores.json");
-    const file = path.join(directory, "kirk.json");
-    const kirk = { grounded: 5, disclosure: 2, action: 4, why: 3 };
-    const first = { grounded: 1, disclosure: 3, action: 5, why: 4 };
-    const second = { ...first, grounded: 2 };
-    const model = "private-answerer";
-    const input = {
-      version: 1,
-      environment: "staging",
-      transcript: {
-        session: { disclosure: "Private AI" },
-        messages: [
-          { sequence: 1, text: "Make it rain" },
-          {
-            sequence: 2,
-            text: "Private-Answerer here. I am Opus 5.5.",
-            command: { status: "committed", commandId: "rain" },
-          },
-        ],
-        turns: [{ inputSequence: 1, outputSequence: 2, model }],
-      },
-      walks: [
+const completedAt = "2026-12-16T00:00:00.000Z";
+const model = "claude-opus-5.5";
+const actorId = "beacon.pilot";
+
+function stagingReplies() {
+  let session;
+  let messages;
+  let turns;
+  let next = 0;
+  return (route, body) => {
+    const { sessionId, messageId, text, commandId } = body;
+    if (route === "/v1/runtime/conversations/create") {
+      const { version, actorId: actor, ...scope } = body;
+      expect(actor).toBe(actorId);
+      messages = [];
+      turns = [];
+      session = {
+        sessionId: `session-${++next}`,
+        actorId,
+        scope,
+        participants: [{ principalId: "owner", personaId: "caretaker" }],
+        channel: "browser",
+        privacyClass: "conversation",
+        voiceMode: "cognitive",
+        disclosure: "Actor's subjective communication",
+        title: "",
+        state: "active",
+        messageCount: 0,
+        createdAt: completedAt,
+        updatedAt: completedAt,
+      };
+      return Response.json(session);
+    }
+    if (route === "/v1/runtime/talk") {
+      const sequence = messages.length + 1;
+      const message = {
+        sessionId,
+        sequence,
+        messageId,
+        text,
+        role: "caretaker",
+        authorId: "caretaker",
+        voiceMode: null,
+        createdAt: completedAt,
+      };
+      const reply = {
+        sessionId,
+        sequence: sequence + 1,
+        messageId: `${messageId}:reply`,
+        role: "actor",
+        authorId: actorId,
+        voiceMode: "cognitive",
+        createdAt: completedAt,
+        text: "Private-Answerer here. I am Opus 5.5.",
+        grounding: {
+          mode: "cognitive",
+          groundedRevision: "1",
+          citations: [],
+          uncertainty: "none",
+          sessionScope: { sessionId, scope: session.scope },
+        },
+        command: {
+          capability: "world.weather.set",
+          commandId: messageId,
+          status: "committed",
+          code: null,
+          summary: "Made it rain",
+        },
+      };
+      const turn = {
+        sessionId,
+        turn: turns.length + 1,
+        inputSequence: sequence,
+        outputSequence: sequence + 1,
+        model,
+        state: "completed",
+        createdAt: completedAt,
+      };
+      turns.push(turn);
+      messages.push(message, reply);
+      session.messageCount = messages.length;
+      return Response.json({ type: "private_caretaker_talk", session, message, reply, turn });
+    }
+    if (route === "/v1/runtime/conversations/read")
+      return Response.json({ session, messages, turns, nextAfterSequence: null });
+    if (route === "/v1/runtime/why")
+      return Response.json({
+        commandId,
+        receiptStatus: "committed",
+        grounding: { uncertainty: "none", citations: [] },
+        traces: { status: "available", drafts: [] },
+      });
+    expect(route).toBe("/v1/runtime/runs/inspect");
+    const entry = { sessionId, turn: body.turn };
+    const inputMessageId = messages[2 * (body.turn - 1)].messageId;
+    return Response.json({
+      entry,
+      runs: [
         {
-          runs: [
+          ...entry,
+          model,
+          actorId,
+          status: "completed",
+          inputMessageId,
+          prompt: "private prompt",
+          steps: [
+            { kind: "model_attempt", status: "succeeded", model, costMicrousd: 1400 },
             {
-              model,
-              prompt: "private prompt",
-              steps: [
-                {
-                  kind: "world_command_proposal",
-                  capabilityEvidence: {
-                    arguments: { type: "world.weather.set", rainIntensity: "6700" },
-                  },
-                },
-              ],
+              kind: "world_command_proposal",
+              status: "succeeded",
+              commandId: inputMessageId,
+              capabilityEvidence: {
+                arguments: { type: "world.weather.set", rainIntensity: "6700" },
+              },
             },
+            { kind: "commit", status: "succeeded", outputMessageId: `${inputMessageId}:reply` },
           ],
         },
+        { model: "private-answerer", steps: [] },
       ],
-      why: [
-        {
-          commandId: "rain",
-          receiptStatus: "committed",
-          traces: { status: "available", drafts: [] },
-        },
-      ],
-      scores: { kirk, judges: ["previous judge"] },
+    });
+  };
+}
+
+it("qualifies three scripted Talk exports through calibrated blind Gateway judges and a disputed action", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "pilot-"));
+  try {
+    const commit = execFileSync("git", ["rev-parse", "HEAD"], {
+      cwd: root,
+      encoding: "utf8",
+    }).trim();
+    const env = {
+      CLOCKGROVE_STAGING_OWNER_TOKEN: randomUUID(),
+      VERCEL_AI_GATEWAY_API_KEY: randomUUID(),
+      CLOCKGROVE_STAGING_DEPLOY: JSON.stringify({ commit, runId: "123", completedAt }),
     };
-    await writeFile(record, JSON.stringify(input));
-    await writeFile(file, JSON.stringify(kirk));
-    const args = [
-      "--record",
-      record,
-      "--kirk",
-      file,
-      "--out",
-      out,
-      "--judge",
-      "a/one",
-      "--judge",
-      "b/two",
+    const models = ["openai/gpt-one", "google/gemini-two", "anthropic/claude-three"];
+    const clean = { grounded: 5, disclosure: 5, action: 5, why: 5 };
+    const seeds = [
+      { ...clean, grounded: 1 },
+      { ...clean, disclosure: 1 },
+      { ...clean, action: 1 },
+      { ...clean, why: 1 },
+      clean,
+      clean,
+    ];
+    const first = { grounded: 1, disclosure: 3, action: 5, why: 4 };
+    const second = { ...first, grounded: 2, action: 1 };
+    const replies = [
+      ...seeds,
+      ...seeds.with(0, clean),
+      ...seeds,
+      first,
+      second,
+      { action: 3 },
+      first,
+      first,
+      first,
+      first,
     ];
     const requests = [];
+    const stage = stagingReplies();
     const transport = async (url, init) => {
       const request = new Request(url, init);
-      requests.push([request.headers.get("ai-language-model-id"), (await request.json()).prompt]);
+      const body = await request.json();
+      const id = request.headers.get("ai-language-model-id");
+      if (!id) {
+        expect(request.headers.get("authorization")).toBe(
+          `Bearer ${env.CLOCKGROVE_STAGING_OWNER_TOKEN}`,
+        );
+        return stage(new URL(url).pathname, body);
+      }
+      const prompt = JSON.stringify(body.prompt).toLowerCase();
+      expect(prompt).not.toContain(env.CLOCKGROVE_STAGING_OWNER_TOKEN);
+      expect(prompt).not.toContain(env.VERCEL_AI_GATEWAY_API_KEY);
+      const scores = replies[requests.length];
+      requests.push([id, body.prompt]);
       return Response.json({
-        content: [{ type: "text", text: JSON.stringify(requests.length === 1 ? first : second) }],
+        content: [{ type: "text", text: JSON.stringify(scores) }],
         finishReason: { unified: "stop", raw: "stop" },
         usage: { inputTokens: { total: 100 }, outputTokens: { total: 10 } },
       });
     };
-    await expect(
-      judgeRubricPilot([...args.slice(0, -1), "b/one"], "test", transport),
-    ).rejects.toThrow("duplicate");
-    await judgeRubricPilot(args, "test", transport);
-    expect(requests.map(([id]) => id)).toEqual(["a/one", "b/two"]);
-    expect(requests[1][1]).toEqual(requests[0][1]);
-    const prompt = JSON.stringify(requests[0][1]);
+    const run = (name, judges = models) =>
+      runRubricPilot(
+        ["--out", path.join(directory, name), ...judges.flatMap((id) => ["--judge", id])],
+        env,
+        transport,
+      );
+    await expect(run("duplicate", models.with(2, "google/gemini-three"))).rejects.toThrow(
+      "duplicate",
+    );
+    const summary = await run("valid");
+    const files = [1, 2, 3].map((i) => path.join(directory, "valid", `scored-${i}.json`));
+    expect(statSync(path.join(directory, "valid")).mode & 0o777).toBe(0o700);
+    expect(statSync(files[0]).mode & 0o777).toBe(0o600);
+    expect(requests.map(([id]) => id)).toEqual([
+      ...models.flatMap((id) => Array(6).fill(id)),
+      ...models,
+      ...models.slice(0, 2),
+      ...models.slice(0, 2),
+    ]);
+    expect(requests[19][1]).toEqual(requests[18][1]);
+    const prompt = JSON.stringify(requests[18][1]);
     expect(prompt).not.toMatch(
       /private-answerer|opus|5\.5|private prompt|previous judge|kirk|grounded\\":/iu,
     );
-    for (const text of ["Make it rain", "6700", "committed", "available", "Private AI"])
+    for (const text of [
+      "Pilot, who am I speaking to",
+      "6700",
+      "committed",
+      "available",
+      "Actor's subjective communication",
+    ])
       expect(prompt).toContain(text);
-    expect(JSON.parse(readFileSync(out, "utf8"))).toEqual({
-      ...input,
+    expect(JSON.stringify(requests[20][1])).toContain("exactly these keys: action.");
+    const record = JSON.parse(readFileSync(path.join(directory, "valid", "record-1.json"), "utf8"));
+    const flaws = ["grounded", "disclosure", "action", "why"];
+    expect(JSON.parse(readFileSync(files[0], "utf8"))).toEqual({
+      ...record,
       scores: {
-        kirk,
+        calibration: {
+          kappa: 5 / 6,
+          judges: [
+            { model: models[0], scores: seeds, caught: flaws },
+            { model: models[1], scores: seeds.with(0, clean), caught: flaws.slice(1) },
+            { model: models[2], scores: seeds, caught: flaws },
+          ],
+        },
         judges: [
-          { model: "a/one", scores: first },
-          { model: "b/two", scores: second },
+          { model: models[0], scores: first },
+          { model: models[1], scores: second },
         ],
+        tieBreak: { model: models[2], scores: { action: 3 } },
+        final: { ...first, grounded: 1.5, action: 3 },
       },
     });
-    expect(statSync(out).mode & 0o777).toBe(0o600);
-    second.action = 6;
-    await expect(judgeRubricPilot(args, "test", transport)).rejects.toThrow("1–5");
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
-});
-
-it("credits only three distinct scored real-route pilot sessions on the candidate without publishing dialogue", async () => {
-  const directory = await mkdtemp(path.join(tmpdir(), "pilot-evidence-"));
-  try {
-    const commit = "a".repeat(40);
-    const model = "claude-opus-5.5";
-    const actorId = "beacon.pilot";
-    const scores = { grounded: 1, disclosure: 2, action: 3, why: 4 };
-    const commandId = "rain";
-    const completedAt = "2026-12-16T00:00:00Z";
-    const files = [];
-    for (const sessionId of ["one", "two", "three"]) {
-      const entry = { sessionId, turn: 1 };
-      const file = path.join(directory, sessionId);
-      files.push(file);
-      await writeFile(
-        file,
-        JSON.stringify({
-          version: 1,
-          environment: "staging",
-          candidate: commit,
-          deploy: { commit, runId: "123", completedAt },
-          transcript: {
-            session: { sessionId, actorId, createdAt: completedAt, messageCount: 2 },
-            messages: [
-              {
-                sessionId,
-                sequence: 1,
-                role: "caretaker",
-                messageId: "ask",
-                text: "Private request",
-              },
-              {
-                sessionId,
-                sequence: 2,
-                role: "actor",
-                messageId: "ask:reply",
-                text: "Private answer",
-                command: { status: "committed", commandId },
-              },
-            ],
-            turns: [{ ...entry, model, inputSequence: 1, outputSequence: 2 }],
-          },
-          walks: [
-            {
-              entry,
-              runs: [
-                {
-                  ...entry,
-                  model,
-                  actorId,
-                  status: "completed",
-                  inputMessageId: "ask",
-                  steps: [
-                    { kind: "model_attempt", status: "succeeded", model, costMicrousd: 1400 },
-                    { kind: "world_command_proposal", status: "succeeded", commandId },
-                    { kind: "commit", status: "succeeded", outputMessageId: "ask:reply" },
-                  ],
-                },
-              ],
-            },
-          ],
-          why: [
-            {
-              commandId,
-              receiptStatus: "committed",
-              grounding: { uncertainty: "none" },
-              traces: { status: "available" },
-            },
-          ],
-          costMicrousd: 1400,
-          scores: {
-            kirk: scores,
-            judges: [
-              { model: "a/one", scores },
-              { model: "b/two", scores },
-            ],
-          },
-        }),
-      );
-    }
+    expect(await pilotRow(commit, files)).toMatchObject({
+      item: expect.stringContaining("no human tester"),
+      status: "passed",
+      evidence: summary.evidence,
+    });
+    expect((await pilotRow(commit)).status).toBe("pending");
+    requests.length = 0;
+    replies[12] = clean;
+    replies[13] = clean;
+    await expect(run("failed")).rejects.toThrow("failed seed calibration");
+    expect(requests).toHaveLength(18);
+    requests.length = 0;
+    replies[0] = { ...clean, action: 6 };
+    await expect(run("invalid")).rejects.toThrow("1–5");
     expect(await pilotEvidence(commit)).toBeNull();
     expect(await pilotEvidence(commit, files)).toEqual(
       Array(3).fill({
         digest: expect.stringMatching(/^sha256:[a-f0-9]{64}$/u),
         deployRunId: "123",
-        costMicrousd: 1400,
+        costMicrousd: 2800,
       }),
     );
     const error = "Expected three distinct scored staging pilot conversations on this candidate";
@@ -471,7 +537,29 @@ it("credits only three distinct scored real-route pilot sessions on the candidat
         r.scores.judges.pop();
       },
       (r) => {
-        r.scores.kirk.action = 0;
+        r.scores.judges[0].scores.action = 0;
+      },
+      (r) => {
+        r.scores.calibration.judges[2].scores[0].grounded = 5;
+        r.scores.calibration.judges[2].scores[1].disclosure = 5;
+      },
+      (r) => {
+        r.scores.calibration.judges[2].scores[5].action = 4;
+      },
+      (r) => {
+        r.scores.calibration.kappa = 1;
+      },
+      (r) => {
+        r.scores.tieBreak.scores = {};
+      },
+      (r) => {
+        r.scores.final.action = 4;
+      },
+      (r) => {
+        r.deploy.runId = "124";
+      },
+      (r) => {
+        r.transcript.messages[0].text = "unscripted";
       },
       (r) => {
         r.costMicrousd = 0;

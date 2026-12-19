@@ -74,11 +74,15 @@ export function measureTurn(walk, turn, request, reply) {
   return { answering, cost, called };
 }
 
-export async function recordPilot({ post, sessionId, deploy, out }) {
-  const { completedAt } = deploy;
+function checkCompletedAt({ completedAt }) {
   assert(typeof completedAt === "string");
   assert.match(completedAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/u);
   assert.equal(new Date(completedAt).toISOString().slice(0, 19), completedAt.slice(0, 19));
+}
+
+export async function recordPilot({ post, sessionId, deploy, out }) {
+  checkCompletedAt(deploy);
+  const { completedAt } = deploy;
   const transcript = await readTranscript(post, sessionId);
   assert(
     Date.parse(transcript.session.createdAt) >= Date.parse(completedAt),
@@ -126,6 +130,38 @@ export async function recordPilot({ post, sessionId, deploy, out }) {
     costMicrousd,
   };
   await writeFile(out, `${JSON.stringify(record)}\n`, { flag: "wx", mode: 0o600 });
+  return record;
+}
+
+export async function stagingPilot({ token, deploy, transport = fetch }) {
+  assert(token);
+  checkCompletedAt(deploy);
+  await import("../../packages/simulator/cli/typescript-hooks.mjs");
+  const { readWorld, readWorldEnvironment } = await import("../world/repository.mjs");
+  const { worldScope } = await import("../../apps/runtime/local/world-pack.ts");
+  const world = await readWorld(fileURLToPath(new URL("../../worlds/fixture", import.meta.url)));
+  assert.equal(deploy.commit, world.clockgroveCommit);
+  assert(typeof deploy.runId === "string" && /^[1-9]\d*$/u.test(deploy.runId));
+  const { config } = await readWorldEnvironment(world, "staging");
+  const scope = await worldScope(world.directory);
+  const origin = `https://${config.domains.runtime}`;
+  const send = (url, init) =>
+    transport(url, {
+      ...init,
+      redirect: "error",
+      // Keep the recorder's 30-second deadline for each Talk and export request.
+      signal: AbortSignal.timeout(30_000),
+    });
+  const post = async (route, fields) => {
+    const response = await send(new URL(`/v1/runtime/${route}`, origin), {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ version: 1, ...scope, ...fields }),
+    });
+    assert(response.ok, `${route} failed`);
+    return response.json();
+  };
+  return { origin, scope, send, post };
 }
 
 async function main() {
@@ -135,26 +171,7 @@ async function main() {
   const token = process.env.CLOCKGROVE_STAGING_OWNER_TOKEN;
   assert(token && values.session && values.out);
   const deploy = JSON.parse(process.env.CLOCKGROVE_STAGING_DEPLOY);
-  await import("../../packages/simulator/cli/typescript-hooks.mjs");
-  const { readWorld, readWorldEnvironment } = await import("../world/repository.mjs");
-  const { worldScope } = await import("../../apps/runtime/local/world-pack.ts");
-  const world = await readWorld(fileURLToPath(new URL("../../worlds/fixture", import.meta.url)));
-  assert.equal(deploy.commit, world.clockgroveCommit);
-  assert(typeof deploy.runId === "string" && /^[1-9]\d*$/u.test(deploy.runId));
-  const { config } = await readWorldEnvironment(world, "staging");
-  const scope = await worldScope(world.directory);
-  const post = async (route, fields) => {
-    const response = await fetch(`https://${config.domains.runtime}/v1/runtime/${route}`, {
-      method: "POST",
-      redirect: "error",
-      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-      body: JSON.stringify({ version: 1, ...scope, ...fields }),
-      // Bound each interactive read to 30 seconds so a stalled endpoint stops the export.
-      signal: AbortSignal.timeout(30_000),
-    });
-    assert(response.ok, `${route} failed`);
-    return response.json();
-  };
+  const { post } = await stagingPilot({ token, deploy });
   await recordPilot({ post, sessionId: values.session, deploy, out: values.out });
 }
 

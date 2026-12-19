@@ -105,12 +105,12 @@ Validation recomputes each exit disposition and rejects unsupported claims.
 
 Approve both Qualification runs (#1344).
 
-[Kirk’s rubric pilot commands](../../scripts/ci/rubric-pilot-evidence.mjs)
-
 1. During `qualify:wave5:start:staging`, wait for “Wave 5 ready for redeploy”. Redeploy the same commit while the socket remains open.
 2. After start succeeds, `qualify:wave5:staging` checks its PostgreSQL checkpoint and a beacon.master conversation. Both rows await passing `--hosted-evidence`.
 
 Locally (unset `CLOCKGROVE_CLOUD_ENVIRONMENT`, pass `--out <dir>`), both report `hosted only` and exit 1.
+
+[Scripted rubric pilot commands](../../scripts/ci/run-rubric-pilot.mjs)
 
 ### CI
 
