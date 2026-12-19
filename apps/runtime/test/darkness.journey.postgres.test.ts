@@ -76,6 +76,7 @@ it("replays personal discoveries and hearing evidence after shared light changes
       expect(result.status, JSON.stringify(result.body)).toBe(200);
       return result.body;
     };
+    let acknowledgePage: (() => void) | undefined;
     const connect = async (credential?: string) => {
       const projections: string[] = [];
       const hearings: string[] = [];
@@ -109,8 +110,16 @@ it("replays personal discoveries and hearing evidence after shared light changes
           const control = decodeSceneServerControl(wire);
           if (control.type === "space_description") room = control;
           if (control.type === "perception") {
-            if (control.resolverVersion === "visitor-hearing@1") hearings.push(control.description);
-            send({ protocolVersion: 1, type: "perception_ack", cursor: control.cursor });
+            const acknowledge = () =>
+              send({ protocolVersion: 1, type: "perception_ack", cursor: control.cursor });
+            if (control.resolverVersion === "visitor-hearing@1") {
+              hearings.push(control.description);
+              if (credential === guest && hearings.length === 128) {
+                acknowledgePage = acknowledge;
+                return;
+              }
+            }
+            acknowledge();
           }
         });
         await expect.poll(() => room).toBeDefined();
@@ -208,6 +217,11 @@ it("replays personal discoveries and hearing evidence after shared light changes
         });
       const stop = changes(true, 2);
       const silence = stop.map(({ text }) => `${text} Why? light (ignite).`);
+      await expect.poll(() => listener.hearings).toEqual(silence.slice(0, 128));
+      // Lose the volatile delivery ledger between the full page and its acknowledgement.
+      const query = new URLSearchParams(owner.scope);
+      expect((await owner.request(`/scene/reset?${query}`, null)).body).toEqual({ reset: true });
+      acknowledgePage!();
       await expect.poll(() => listener.hearings).toEqual(silence);
       expect(lit).toMatchObject({ events: [], value: { soundChanges: stop } });
       const view = await look();
