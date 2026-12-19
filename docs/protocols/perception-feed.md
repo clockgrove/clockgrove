@@ -30,10 +30,17 @@ from the server's description.
 
 The socket attachment retains the last scanned position through hibernation. On a new connection,
 the SDK supplies its last accepted perception cursor. The server checks its scope and reads
-at most the latest 128 source events, sending `perception_gap` when the requested history
+public events from at most the latest 128 journal positions, sending `perception_gap` when the requested history
 is truncated. This bound allows twice the projection patch window while keeping replay finite.
 A `perception_ack` clears delivered records through that cursor. At most one recovery window
 of 128 unacknowledged records can be outstanding before backpressure forces a reconnect.
+
+Private `visitor-hearing@1` records use the authorized listener’s full cursor range through
+the observed head. A public gap does not truncate those hearings. For a batch containing
+hearings, the server stops at the same outstanding limit and resumes from the last sent
+cursor after the client acknowledges the page. Each continuation checks authority again
+and reads the journal without queueing unsent records on the socket.
+
 Transient cues apply only to live delivery and retain their expiration.
 
 ## Live presence

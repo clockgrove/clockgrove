@@ -455,8 +455,8 @@ export class SceneDelivery<A extends SceneAuthority = SceneAuthority> {
     );
   }
 
-  acknowledgePerception(socket: SceneSocket, cursor: string): void {
-    this.intents.get(socket)?.feed.acknowledge(cursor);
+  async acknowledgePerception(socket: SceneSocket, cursor: string): Promise<void> {
+    if (this.intents.get(socket)?.feed.acknowledge(cursor)) await this.publish(socket);
   }
 
   async whoIsHere(socket: SceneSocket, residents: readonly SceneSocket[]): Promise<void> {

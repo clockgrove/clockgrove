@@ -24,10 +24,12 @@ import {
 } from "./world-owner/native-harness.js";
 
 it("replays personal discoveries and hearing evidence after shared light changes", async () => {
+  // Two listeners, each with more than a full scene recovery window of changes in one act.
+  const sounds = Array.from({ length: 129 }, () => "A low hum.");
   if (!isNativeWorldOwnerChild()) {
     const pack = await mkdtemp(join(tmpdir(), "darkness-"));
     try {
-      const source = await visitorSource("dark");
+      const source = await visitorSource("dark", sounds.length);
       await writeFile(join(pack, "manifest.json"), encodeResource(source.manifest));
       for (const [path, bytes] of Object.entries(source.resources)) {
         const file = join(pack, "resources", path);
@@ -137,7 +139,7 @@ it("replays personal discoveries and hearing evidence after shared light changes
       exits: [],
       entities: [],
       inventory: [],
-      sounds: ["A low hum."],
+      sounds,
       soundChanges: [],
     };
     expect(await look()).toEqual(dark);
@@ -162,7 +164,7 @@ it("replays personal discoveries and hearing evidence after shared light changes
     const axe = { id: "visitor-object-9", name: "Axe" };
     const heard = await submit("hear", "sense", { action: { kind: "listen" } });
     expect(heard).toHaveProperty("value.found", [axe]);
-    expect(heard).toHaveProperty("value.sounds", ["A low hum."]);
+    expect(heard).toHaveProperty("value.sounds", sounds);
     expect(await describe()).toMatchObject({
       name: "Darkness",
       description: "It is too dark to see.",
@@ -176,18 +178,24 @@ it("replays personal discoveries and hearing evidence after shared light changes
       const hidden = /Axe|visitor-object-9|beacon\.axe/iu;
       expect(listener.projections[0]).not.toMatch(hidden);
       const lit = await ignite();
-      const silence = "The hum stops. Why? light (ignite).";
-      await expect.poll(() => listener.hearings).toEqual([silence]);
-      const stop = {
-        kind: "sound-stopped",
-        text: "The hum stops.",
-        cause: "ignite",
-        act: "light",
-        eventId: "ignite:event:2",
-      };
-      expect(lit).toMatchObject({ events: [], value: { soundChanges: [stop] } });
+      const changes = (stopped: boolean, first: number) =>
+        sounds.map((_, index) => {
+          const cause = stopped ? "ignite" : "snuff";
+          const subject = index ? `Tone ${index}` : "The hum";
+          return {
+            kind: stopped ? "sound-stopped" : "sound-returned",
+            text: `${subject} ${stopped ? "stops" : "returns"}.`,
+            cause,
+            act: stopped ? "light" : "extinguish",
+            eventId: `${cause}:event:${first + 2 * index}`,
+          };
+        });
+      const stop = changes(true, 2);
+      const silence = stop.map(({ text }) => `${text} Why? light (ignite).`);
+      await expect.poll(() => listener.hearings).toEqual(silence);
+      expect(lit).toMatchObject({ events: [], value: { soundChanges: stop } });
       const view = await look();
-      expect(view).toMatchObject({ name: "Lighthouse hall", sounds: [], soundChanges: [stop] });
+      expect(view).toMatchObject({ name: "Lighthouse hall", sounds: [], soundChanges: stop });
       expect(view).toHaveProperty(
         "entities",
         expect.arrayContaining([
@@ -225,9 +233,9 @@ it("replays personal discoveries and hearing evidence after shared light changes
       const guestRoom = await describe(guest);
       expect(guestRoom).toMatchObject({ name: "Lighthouse hall" });
       expect(JSON.stringify(guestRoom)).not.toMatch(/Axe|visitor-object-9|beacon\.axe/);
-      const guestStop = { ...stop, eventId: "ignite:event:1" };
+      const guestStop = changes(true, 1);
       const guestView = await look(guest);
-      expect(guestView).toMatchObject({ name: "Lighthouse hall", soundChanges: [guestStop] });
+      expect(guestView).toMatchObject({ name: "Lighthouse hall", soundChanges: guestStop });
       expect(JSON.stringify(guestView)).not.toMatch(
         /Axe|visitor-object-9|beacon\.axe|persona-runtime/,
       );
@@ -243,25 +251,23 @@ it("replays personal discoveries and hearing evidence after shared light changes
         "value.inventory",
         [axe.id],
       );
-      const resume = {
-        kind: "sound-returned",
-        text: "The hum returns.",
-        cause: "snuff",
-        act: "extinguish",
-        eventId: "snuff:event:2",
-      };
+      const resume = changes(false, 2);
       expect(
         await submit("snuff", "sense", { action: { kind: "extinguish", target } }),
-      ).toMatchObject({ events: [], value: { soundChanges: [resume] } });
+      ).toMatchObject({ events: [], value: { soundChanges: resume } });
       await expect
         .poll(() => listener.hearings)
-        .toEqual([silence, "The hum returns. Why? extinguish (snuff)."]);
+        .toEqual([...silence, ...resume.map(({ text }) => `${text} Why? extinguish (snuff).`)]);
       expect(listener.projections.join("")).not.toMatch(hidden);
       expect(await ignite()).toEqual(lit);
-      expect(await look()).toEqual({ ...dark, inventory: [axe.id], soundChanges: [stop, resume] });
+      expect(await look()).toEqual({
+        ...dark,
+        inventory: [axe.id],
+        soundChanges: [...stop, ...resume],
+      });
       expect(await look(guest)).toEqual({
         ...dark,
-        soundChanges: [guestStop, { ...resume, eventId: "snuff:event:1" }],
+        soundChanges: [...guestStop, ...changes(false, 1)],
       });
     } finally {
       listener.socket.close();

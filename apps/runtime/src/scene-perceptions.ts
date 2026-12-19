@@ -50,7 +50,7 @@ import {
 import { now } from "./clock.js";
 import { OBSERVE_GRANT } from "./inspector.js";
 import { type SceneCueHint, visitorSoundTarget } from "./scene-cues.js";
-import type { SceneFeedRequest, SceneFeedResult } from "./scene-feed.js";
+import { SCENE_FEED_WINDOW, type SceneFeedRequest, type SceneFeedResult } from "./scene-feed.js";
 import { sceneHistory, sceneSenses } from "./scene-perception-history.js";
 import { sceneSurfaces } from "./scene-surfaces.js";
 import { usesVisitorSenses } from "./visitors.js";
@@ -58,7 +58,7 @@ import { assertWorldCommandContext } from "./world-commands.js";
 
 export type { SceneFeedStart } from "./scene-perception-history.js";
 
-const windowSize = 128n;
+const windowSize = BigInt(SCENE_FEED_WINDOW);
 const speechDescriptions = {
   say: "A visitor speaks.",
   emote: "A visitor gestures.",
@@ -506,7 +506,9 @@ export async function readScenePerceptions(
     head,
     after,
     (sequence, simulationTime, change, spaceId) => {
-      if (sequence <= after) return;
+      // Public replay may have a gap, but these hearings already belong to this listener.
+      // One extra record tells the socket to resume after the page is acknowledged.
+      if (sequence <= previous || hearings.length > SCENE_FEED_WINDOW) return;
       const why = ` Why? ${change.act} (${change.cause}).`;
       const suffix = why.length < 4096 ? why : ` Why? ${change.act}.`;
       const available = 4096 - suffix.length;
