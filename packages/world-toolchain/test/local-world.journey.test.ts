@@ -71,28 +71,33 @@ const gateway = `
   };
 `;
 
-function inspection(line: string) {
+async function inspection(line: string) {
   const { origin, mcpUrl, owner, player } = JSON.parse(line);
   expect(mcpUrl).toBe(`${origin}/mcp`);
+  const request = (credential: string, method: string, params: object) =>
+    fetch(mcpUrl, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${credential}`,
+        accept: "application/json, text/event-stream",
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-11-25",
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+    });
+  const listing = await request(owner.credential, "tools/list", {});
+  expect(listing.status).toBe(200);
+  const { tools } = JSON.parse(await listing.text()).result;
+  const names = tools.map((tool: { name: string }) => tool.name);
+  const denied = async (name: string, args: object) => {
+    const response = await request(player.credential, "tools/call", { name, arguments: args });
+    expect(response.status, name).toBe(403);
+  };
+  for (const name of names) await denied(name, {});
   return async (name: string, args: object) => {
-    const call = (credential: string) =>
-      fetch(mcpUrl, {
-        method: "POST",
-        headers: {
-          authorization: `Bearer ${credential}`,
-          accept: "application/json, text/event-stream",
-          "content-type": "application/json",
-          "mcp-protocol-version": "2025-11-25",
-        },
-        body: JSON.stringify({
-          jsonrpc: "2.0",
-          id: 1,
-          method: "tools/call",
-          params: { name, arguments: args },
-        }),
-      });
-    expect((await call(player.credential)).status, name).toBe(403);
-    const response = await call(owner.credential);
+    expect(names).toContain(name);
+    await denied(name, args);
+    const response = await request(owner.credential, "tools/call", { name, arguments: args });
     expect(response.status, name).toBe(200);
     const rpc = JSON.parse(await response.text());
     const result = JSON.parse(rpc.result.content[0].text);
@@ -138,7 +143,7 @@ it("plays the installed local world through the packed client and shuts down cle
             ...env,
             XDG_STATE_HOME: join(scratch, `${pack}-state`),
             ...(pack === "sample" && {
-              VERCEL_AI_GATEWAY_API_KEY: "offline-journey-provider",
+              VERCEL_AI_GATEWAY_API_KEY: crypto.randomUUID(),
               NODE_OPTIONS: `${env.NODE_OPTIONS} --import="${provider}"`,
             }),
           },
@@ -188,15 +193,8 @@ it("plays the installed local world through the packed client and shuts down cle
             attribution: { principalId: "principal-player" },
           },
         });
-        const read = inspection(value);
+        const read = await inspection(value);
         const scope = { version: 1, ...ready.scope };
-        const journal = await read("world_journal", { schemaVersion: 1, ...ready.scope });
-        const event = journal.events.find((row: { type: string }) => row.type === "WorldReady");
-        expect(event).toMatchObject({ eventId: expect.any(String), commandId: expect.any(String) });
-        expect(await read("event_why", { ...scope, eventId: event.eventId })).toMatchObject({
-          commandId: event.commandId,
-        });
-
         const traceId = "abcd1234".repeat(4);
         const post = async (path: string, fields: object) => {
           const response = await fetch(`${ready.origin}/v1/runtime/${path}`, {
@@ -237,6 +235,12 @@ it("plays the installed local world through the packed client and shuts down cle
             },
           ],
         });
+        const journal = await read("world_journal", { schemaVersion: 1, ...ready.scope });
+        const event = journal.events.find((row: { type: string }) => row.type === "WorldReady");
+        expect(event).toMatchObject({ eventId: expect.any(String), commandId: expect.any(String) });
+        expect(await read("event_why", { ...scope, eventId: event.eventId })).toMatchObject({
+          commandId: event.commandId,
+        });
       },
     );
     const game = serve("game", [], async (line) => {
@@ -253,7 +257,7 @@ it("plays the installed local world through the packed client and shuts down cle
         outcome: "won",
         look: { name: "Lantern room" },
       });
-      const read = inspection(line);
+      const read = await inspection(line);
       const note = { app: "journey", version: "1" };
       expect(await read("game_client_calls", { gameId: answer.gameId })).toMatchObject({
         calls: [
