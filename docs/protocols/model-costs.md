@@ -22,8 +22,36 @@ its cost and available token totals. Add only known microdollar costs. A null co
 `unknownCalls` and makes `lowerBound` true. Reservations, run summaries and
 decision text receipts never contribute. Usage events remain separate.
 
-[Preview calls](runs.md#preview-a-recorded-model-call) appear as `rerun` in
+[Preview calls](#preview-a-recorded-model-call) appear as `rerun` in
 the world's `byFeature` breakdown. They have no game ID and contribute to
 neither game costs nor daily play totals. Their world-level spending limit
 is independent of play. The runtime reserves the batch before dispatch and
 returns unused funds after settlement.
+
+## Preview a recorded model call
+
+Use the [inspector scope](runs.md#inspector-api) for both POST requests. Each body is limited to 64 KiB.
+A world owner sets the world's cumulative preview limit with
+`/v1/runtime/model-calls/rerun-budget` and a nonnegative integer `limitMicrousd`.
+Updating the limit keeps previous spend. Zero disables further calls.
+
+Send `/v1/runtime/model-calls/rerun` with `feature` (`talk` or `decision`), the
+recorded `callId` and an integer `count` from 1 through 20. Omit overrides to
+reuse the recorded request. Optional `alias` selects another model route.
+Optional `system` replaces Talk's system text or the primary decision question's
+instructions. This operation requires `conversation`, session participation when
+applicable and `private_cognition` for private prompts. The inspector audits access
+before dispatch. Missing rights return HTTP 403.
+
+The result has `status`:
+
+- `ok` returns `original` and ordered `reruns` with answer, model, tokens, cost
+  in microdollars and latency in milliseconds. Decisions include confidence and
+  `frequencies` across fresh samples.
+- `unavailable` covers requests whose source was retired or cannot be recovered.
+- `budget_refused` means no preview funds were available for the batch. Without
+  a configured limit the runtime calls no provider.
+
+Retained Talk inputs and answers are encrypted and retire with the session.
+Preview responses never execute commands or tools. Only inspection, budget and
+model cost records change.
