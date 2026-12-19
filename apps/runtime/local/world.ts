@@ -81,12 +81,16 @@ export interface LocalWorldOptions {
   readonly spendCapMicrousd?: number;
   /** Loopback stand-in for gateway journeys. Never set by a pack or CLI argument. */
   readonly gatewayOrigin?: string;
+  /** Prebuilt local Worker shared by journeys that start multiple isolated worlds. */
+  readonly workerScript?: string;
   /** The pack directory. */
   readonly pack: string;
   /** Persistent root for private games, independent of the disposable shared database. */
   readonly privateGameDirectory?: string;
   /** Wall time in milliseconds for private game retention, independent of simulated turns. */
   readonly privateGameNow?: () => number;
+  /** Restrict owner inspection even when membership permits conversation. */
+  readonly privateGameOwnerConversation?: boolean;
   /** Reseeds every random stream the pack declares; the pack's own seeds when absent. */
   readonly seed?: string | undefined;
   /** The pack's local scenario (`local-scenarios/<name>.json`) run before the world is ready. */
@@ -189,8 +193,9 @@ function adminConnection(environment: Readonly<Record<string, string>>): string 
   return url.toString();
 }
 
-/** Bundles the production Worker into `output` and names its one entry file. */
-async function bundleWorker(owner: string, output: string): Promise<string> {
+/** Bundle the local Worker under the caller's temporary directory and return its entry path. */
+export async function bundleLocalWorker(owner: string): Promise<string> {
+  const output = path.join(owner, "bundle");
   const config = path.join(owner, "wrangler.json");
   await writeFile(
     config,
@@ -228,7 +233,7 @@ async function bundleWorker(owner: string, output: string): Promise<string> {
   const entries = (await readdir(output)).filter((name) => name.endsWith(".js"));
   if (entries.length !== 1 || entries[0] === undefined)
     throw new Error(`the Worker bundle has ${entries.length} entries`);
-  return entries[0];
+  return path.join(output, entries[0]);
 }
 
 /** The pack's `runtime.json` (model and approver), when it has one. */
@@ -263,9 +268,11 @@ export async function runLocalWorld(
   const testOwner = options.testOwner;
   let games: ReturnType<typeof openPrivateGames> | undefined;
   const owner = await mkdtemp(path.join(tmpdir(), "clockgrove-world-"));
-  const output = standalone ? import.meta.dirname : path.join(owner, "bundle");
+  const script =
+    options.workerScript ??
+    (standalone ? path.join(import.meta.dirname, "world-entry.js") : undefined);
   // The Worker bundles while the cluster starts; a failed bundle is reported where it is awaited.
-  const bundling = standalone ? Promise.resolve("world-entry.js") : bundleWorker(owner, output);
+  const bundling = script ? Promise.resolve(script) : bundleLocalWorker(owner);
   bundling.catch(() => undefined);
   try {
     const pack = await realpath(options.pack);
@@ -406,39 +413,35 @@ export async function runLocalWorld(
             ? localSpend(key, cap, credentials.owner, options.gatewayOrigin)
             : undefined;
         await fixture.withLoopbackTransport(async (port) => {
-          const privateGames = games;
+          const managementUrl = connection(
+            fixture.environment,
+            port,
+            "clockgrove_management_reader",
+          );
+          const worldUrl = connection(fixture.environment, port, "clockgrove_world_reader");
+          function management<T>(read: (reader: PostgreSqlManagementReaders) => Promise<T>) {
+            return withHyperdrivePostgreSqlClient(managementUrl, (client) =>
+              read(new PostgreSqlManagementReaders(client)),
+            );
+          }
           const ownerPrincipal = (token: IssuedToken) =>
             token.issuer === issuer.issuer && token.subject === "local-owner"
               ? "principal-runtime"
               : token.issuer === testOwner?.issuer.issuer && token.subject === testOwner.subject
                 ? TEST_OWNER_PRINCIPAL
                 : undefined;
-          const canInspect = async (token: IssuedToken) => {
-            const expected = ownerPrincipal(token);
-            if (!expected) return false;
-            const principal = await withHyperdrivePostgreSqlClient(
-              connection(fixture.environment, port, "clockgrove_management_reader"),
-              async (client) => {
-                const links = new PostgreSqlManagementReaders(client);
-                const externalIdentityId = await links.resolveIdentity(token.issuer, token.subject);
-                if (!externalIdentityId) return;
-                return links.resolvePrincipal({
-                  externalIdentityId,
-                  authentication: {
-                    issuer: token.issuer,
-                    authenticatedAt: token.issuedAt,
-                    expiresAt: token.expiresAt,
-                  },
-                  facts: {},
-                });
-              },
-            );
-            if (!principal || principal !== expected) return false;
-            // A game spans the entire pack. A grant limited to one room cannot inspect it.
-            return withHyperdrivePostgreSqlClient(
-              connection(fixture.environment, port, "clockgrove_world_reader"),
-              async (client) => {
+          const privateGames = games?.bind(
+            (provider, subject) =>
+              management((reader) => reader.resolveIdentity(provider, subject)),
+            async (identity, token) => {
+              const expected = ownerPrincipal(token);
+              if (!expected) return undefined;
+              const principal = await management((reader) => reader.resolvePrincipal(identity));
+              if (!principal || principal !== expected) return undefined;
+              // A game spans the entire pack. A grant limited to one room cannot inspect it.
+              return withHyperdrivePostgreSqlClient(worldUrl, async (client) => {
                 const memberships = new PostgreSqlWorldAuthorizationReader(client);
+                let conversation = options.privateGameOwnerConversation !== false;
                 for (const spaceId of spaces) {
                   const membership = await memberships.resolveWorld(principal, {
                     tenantId: decodeOpaqueId(scope.tenantId, "TenantId"),
@@ -452,21 +455,23 @@ export async function runLocalWorld(
                     !membership.grants.some((grant) => grant === "runtime:world-inspect") ||
                     !membership.privacyCeiling.allowedCategories.includes("operator_evidence")
                   )
-                    return false;
+                    return undefined;
+                  conversation &&=
+                    membership.privacyCeiling.allowedCategories.includes("conversation");
                 }
-                return true;
-              },
-            );
-          };
+                return { principalId: principal, conversation };
+              });
+            },
+          );
           const runtime = new Miniflare(
             convertV4MiniflareOptions({
               name: "clockgrove-world",
               host: "127.0.0.1",
               port: options.port,
               rootPath: owner,
-              modulesRoot: output,
+              modulesRoot: path.dirname(entry),
               modules: true,
-              scriptPath: path.join(output, entry),
+              scriptPath: entry,
               compatibilityDate: COMPATIBILITY_DATE,
               compatibilityFlags: COMPATIBILITY_FLAGS,
               resourcePersistencePath: path.join(owner, "storage"),
@@ -487,7 +492,7 @@ export async function runLocalWorld(
                 ...(spend ? { LOCAL_SPEND: spend } : {}),
                 ...(privateGames
                   ? {
-                      PRIVATE_GAMES: (request: Request) => privateGames.fetch(request, canInspect),
+                      PRIVATE_GAMES: privateGames.fetch,
                       PRIVATE_LEDGER_ACCESS: (request: Request) =>
                         privateGames.ledger(request, ownerPrincipal),
                     }
@@ -566,16 +571,8 @@ export async function runLocalWorld(
               bindings: {
                 ...bindings,
                 ...(spend ? { VERCEL_AI_GATEWAY_API_KEY: randomBytes(32).toString("hex") } : {}),
-                MANAGEMENT_DATABASE_URL: connection(
-                  fixture.environment,
-                  port,
-                  "clockgrove_management_reader",
-                ),
-                WORLD_AUTHORIZATION_DATABASE_URL: connection(
-                  fixture.environment,
-                  port,
-                  "clockgrove_world_reader",
-                ),
+                MANAGEMENT_DATABASE_URL: managementUrl,
+                WORLD_AUTHORIZATION_DATABASE_URL: worldUrl,
                 MCP_SECRET_DATABASE_URL: mcpSecretConnection(fixture.environment, port),
                 TRUSTED_ISSUERS: JSON.stringify(games?.issuers ?? issuers),
                 ...(games || testOwner

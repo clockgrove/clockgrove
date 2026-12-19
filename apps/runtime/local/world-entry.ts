@@ -135,8 +135,16 @@ export default {
           : Promise.resolve(new Response(null, { status: 405 })),
       );
     const games = env.PRIVATE_GAMES;
-    if (games && /^\/v1\/private-games(?:\/|$)/u.test(pathname))
-      return withCors(request, clientOrigins(env.CLIENT_ORIGINS), () => games.fetch(request));
+    if (games && /^\/v1\/private-games(?:\/|$)/u.test(pathname)) {
+      const response = await withCors(request, clientOrigins(env.CLIENT_ORIGINS), () =>
+        games.fetch(request),
+      );
+      if (response.headers.has("access-control-allow-headers"))
+        response.headers.append("access-control-allow-headers", "clockgrove-call");
+      if (response.headers.has("access-control-expose-headers"))
+        response.headers.append("access-control-expose-headers", "clockgrove-call-sequence");
+      return response;
+    }
     await compose(env);
     return worker.fetch(request, env);
   },
