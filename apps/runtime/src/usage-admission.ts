@@ -11,6 +11,7 @@ import {
 } from "@clockgrove/contracts";
 import { Webhook } from "standardwebhooks";
 import { now } from "./clock.js";
+import { observeBudgets } from "./engine-telemetry.js";
 import {
   configuredSigningSecret,
   type UsageSigningSecret,
@@ -57,6 +58,7 @@ export async function admitSpend(
       ? { admitted: false, cause: "preview_model_budget_exhausted" }
       : { admitted: true };
   }
+  if (grant.budgetSnapshots) observeBudgets(grant);
   if (grant.decision === "refused") return { admitted: false, cause: String(grant.cause) };
   if (grant.previewModel) {
     return {

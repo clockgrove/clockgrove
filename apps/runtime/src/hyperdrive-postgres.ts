@@ -1,11 +1,13 @@
 import { Socket } from "node:net";
 import type { PostgreSqlClient } from "@clockgrove/persistence";
 import { Client } from "pg";
+import { observeBudgets } from "./engine-telemetry.js";
 
 /** One operation owns one connection, including all authorization and transaction SQL. */
 export class HyperdrivePostgreSqlClient implements PostgreSqlClient {
   private readonly client: Client;
   private transactionOpen = false;
+  private readonly settlements = new Map<string, Parameters<typeof observeBudgets>[0]>();
   private closed = false;
   private connection: Promise<Client> | undefined;
   private connectionFailed = false;
@@ -33,6 +35,16 @@ export class HyperdrivePostgreSqlClient implements PostgreSqlClient {
     } else {
       this.client = new Client({ connectionString });
     }
+    this.client.on("notice", ({ code, detail }) => {
+      if (code !== "CGUB1" || !detail) return;
+      try {
+        const snapshot: Parameters<typeof observeBudgets>[0] = JSON.parse(detail);
+        const { worldId, category } = snapshot.admission;
+        this.settlements.set(JSON.stringify([worldId, category]), snapshot);
+      } catch {
+        // A diagnostic must never affect the transaction.
+      }
+    });
     // Keep ownership through end, including errors between awaited queries. Ending a clean session
     // is not part of its operation: the Workers socket's close can fail the pending read or the
     // close itself with an error pg forwards (it ignores only Node's ECONNRESET and EPIPE).
@@ -63,7 +75,13 @@ export class HyperdrivePostgreSqlClient implements PostgreSqlClient {
       const result = await this.client.query(text, [...values]);
       // Any opening form (`BEGIN READ ONLY`, an isolation level) opens the transaction too.
       if (/^BEGIN\b/u.test(text.trim())) this.transactionOpen = true;
-      if (/^(?:COMMIT|ROLLBACK)$/u.test(text.trim())) this.transactionOpen = false;
+      if (/^(?:COMMIT|ROLLBACK)$/u.test(text.trim())) {
+        this.transactionOpen = false;
+        if (result.command === "COMMIT") {
+          for (const snapshot of this.settlements.values()) observeBudgets(snapshot);
+        }
+        this.settlements.clear();
+      }
       this.assertConnectionHealthy();
       return { rows: result.rows };
     } catch (error) {

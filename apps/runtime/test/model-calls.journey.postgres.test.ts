@@ -364,8 +364,15 @@ it.skipIf(!isNativeWorldOwnerChild())(
           );
         const values: Record<string, number> = {};
         for (const metric of metrics(afterMove)) {
-          const data = metric.sum ?? metric.histogram;
-          expect(data.aggregationTemporality).toBe(1);
+          const event = [
+            "clockgrove.model.calls.event",
+            "clockgrove.model.cost_microusd.event",
+          ].includes(metric.name);
+          const data = event ? metric.gauge : (metric.sum ?? metric.histogram);
+          if (!event) expect(data.aggregationTemporality).toBe(1);
+          const calls =
+            metric.name === "clockgrove.model.calls" ||
+            metric.name === "clockgrove.model.calls.event";
           for (const point of data.dataPoints) {
             const labels = attributes(point.attributes);
             expect(
@@ -376,10 +383,20 @@ it.skipIf(!isNativeWorldOwnerChild())(
                     "clockgrove.feature",
                     "clockgrove.outcome",
                     "gen_ai.request.model",
+                    ...(calls
+                      ? ["clockgrove.alias", "clockgrove.cost.unknown", "clockgrove.fallback"]
+                      : []),
                   ].includes(key),
               ),
             ).toEqual([]);
             expect(labels["clockgrove.world.id"]).toBe(scope.worldId);
+            if (calls && labels["gen_ai.request.model"] === "fallback-pinned") {
+              expect(labels).toMatchObject({
+                "clockgrove.alias": "actor.pilot",
+                "clockgrove.cost.unknown": "false",
+                "clockgrove.fallback": "true",
+              });
+            }
             if (
               metric.name.startsWith("clockgrove.command") ||
               labels["gen_ai.request.model"] === "fallback-pinned" ||
@@ -393,8 +410,10 @@ it.skipIf(!isNativeWorldOwnerChild())(
           "clockgrove.commands": 1,
           "clockgrove.command.duration": expect.any(Number),
           "clockgrove.model.calls": 1,
+          "clockgrove.model.calls.event": 1,
           "clockgrove.model.failures": 1,
           "clockgrove.model.cost_microusd": 13,
+          "clockgrove.model.cost_microusd.event": 13,
           "gen_ai.client.operation.duration": 0.048,
           "clockgrove.model.time_to_first_text": 0.04,
           "gen_ai.client.token.usage": 54,

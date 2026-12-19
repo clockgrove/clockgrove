@@ -1,0 +1,35 @@
+# Thresholds and windows from Clockgrove #1545.
+groups:
+  - name: clockgrove-engine
+    rules:
+      - alert: ClockgroveBudgetLow
+        # Preserve the quantity and period across PromQL's removal of the metric name.
+        expr: |
+          label_replace({__name__=~"clockgrove_budget_.+_use"}, "budget", "$1", "__name__", "clockgrove_budget_(.+)_use")
+          > 0.8 *
+          label_replace({__name__=~"clockgrove_budget_.+_limit"}, "budget", "$1", "__name__", "clockgrove_budget_(.+)_limit")
+        annotations:
+          summary: 'Budget {{ $labels.budget }} over 80% in {{ $labels.clockgrove_world_id }}'
+      - alert: ClockgroveCostPerGameJump
+        expr: |
+          sum by (clockgrove_world_id) (sum_over_time(clockgrove_model_cost_microusd_event{clockgrove_world_id!=""}[24h]))
+          / (sum by (clockgrove_world_id) (sum_over_time(clockgrove_games_started_event[24h])) > 0)
+          > 2 *
+          sum by (clockgrove_world_id) (sum_over_time(clockgrove_model_cost_microusd_event{clockgrove_world_id!=""}[7d] offset 24h))
+          / (sum by (clockgrove_world_id) (sum_over_time(clockgrove_games_started_event[7d] offset 24h)) > 0)
+        annotations:
+          summary: 'Cost per game in {{ $labels.clockgrove_world_id }} more than doubled'
+      - alert: ClockgroveUnknownCost
+        expr: |
+          sum by (clockgrove_world_id) (sum_over_time(clockgrove_model_calls_event{clockgrove_world_id!="", clockgrove_cost_unknown="true"}[1h]))
+          > 0.05 *
+          sum by (clockgrove_world_id) (sum_over_time(clockgrove_model_calls_event{clockgrove_world_id!=""}[1h]))
+        annotations:
+          summary: 'Over 5% of model calls in {{ $labels.clockgrove_world_id }} lack cost'
+      - alert: ClockgroveFallbackMajority
+        expr: |
+          sum by (clockgrove_alias) (sum_over_time(clockgrove_model_calls_event{clockgrove_alias!="", clockgrove_fallback="true"}[15m]))
+          > 0.5 *
+          sum by (clockgrove_alias) (sum_over_time(clockgrove_model_calls_event{clockgrove_alias!=""}[15m]))
+        annotations:
+          summary: 'Fallback served most calls for {{ $labels.clockgrove_alias }}'

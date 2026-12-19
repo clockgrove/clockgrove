@@ -1,4 +1,4 @@
-import { principalPseudonym } from "@clockgrove/application";
+import { principalPseudonym, type UsageAdmissionGrant } from "@clockgrove/application";
 import {
   createModelGateway,
   type DecisionCallRecord,
@@ -42,6 +42,7 @@ interface EngineSpan {
   outcome: string;
   worldId?: string | undefined;
   kind: "request" | "command" | "pass";
+  gameStarted?: boolean;
 }
 
 const scope = { name: "clockgrove.engine" };
@@ -64,7 +65,7 @@ function instruments(labels: Labels, startMs: number, endMs: number) {
     startTimeUnixNano: nanos(startMs),
     timeUnixNano: nanos(endMs),
   };
-  function sum(name: string, value: number | null | undefined, unit = "1") {
+  function sum(name: string, value: number | bigint | null | undefined, unit = "1") {
     if (value == null) return;
     metrics.push({
       name,
@@ -75,6 +76,25 @@ function instruments(labels: Labels, startMs: number, endMs: number) {
         dataPoints: [{ ...point, asInt: String(value) }],
       },
     });
+    // Window sums must include even a series with just one event and no counter baseline.
+    if (
+      name === "clockgrove.model.calls" ||
+      name === "clockgrove.model.cost_microusd" ||
+      name === "clockgrove.games.started"
+    ) {
+      metrics.push({
+        name: `${name}.event`,
+        gauge: {
+          dataPoints: [
+            {
+              attributes: point.attributes,
+              timeUnixNano: point.timeUnixNano,
+              asInt: String(value),
+            },
+          ],
+        },
+      });
+    }
   }
   function histogram(name: string, value: number, unit = "s") {
     // One observation per delta. OTLP permits a single bucket with no explicit bounds.
@@ -90,12 +110,14 @@ function instruments(labels: Labels, startMs: number, endMs: number) {
   return { metrics, sum, histogram };
 }
 
-async function send(post: Post, span: object, metrics: object[]) {
-  const requests = [
-    post("/v1/traces", {
-      resourceSpans: [{ resource: RESOURCE, scopeSpans: [{ scope, spans: [span] }] }],
-    }),
-  ];
+async function send(post: Post, span: object | null, metrics: object[]) {
+  const requests = [];
+  if (span)
+    requests.push(
+      post("/v1/traces", {
+        resourceSpans: [{ resource: RESOURCE, scopeSpans: [{ scope, spans: [span] }] }],
+      }),
+    );
   if (metrics.length)
     requests.push(
       post("/v1/metrics", {
@@ -103,6 +125,45 @@ async function send(post: Post, span: object, metrics: object[]) {
       }),
     );
   await Promise.all(requests.map(async (request) => (await request).body?.cancel()));
+}
+
+export function observeBudgets({
+  admission,
+  budgetSnapshots,
+}: Pick<UsageAdmissionGrant, "budgetSnapshots"> & {
+  admission: Pick<UsageAdmissionGrant["admission"], "worldId" | "category">;
+}): void {
+  if (!budgetSnapshots) return;
+  background(async (post) => {
+    const timeUnixNano = nanos(now());
+    const quantities = {
+      calls: "calls",
+      inputTokens: "input_tokens",
+      outputTokens: "output_tokens",
+    };
+    const gauges = new Map<
+      string,
+      { attributes: ReturnType<typeof keyValues>; timeUnixNano: string; asInt: string }[]
+    >();
+    for (const budget of budgetSnapshots) {
+      const attributes = keyValues({
+        "clockgrove.world.id": admission.worldId,
+        "clockgrove.scope": budget.scope,
+        "clockgrove.category": admission.category,
+      });
+      for (const field of ["limit", "use"] as const) {
+        const name = `clockgrove.budget.${quantities[budget.quantity]}.${budget.period}.${field}`;
+        const points = gauges.get(name) ?? [];
+        points.push({ attributes, timeUnixNano, asInt: budget[field] });
+        gauges.set(name, points);
+      }
+    }
+    await send(
+      post,
+      null,
+      Array.from(gauges, ([name, dataPoints]) => ({ name, gauge: { dataPoints } })),
+    );
+  });
 }
 
 export function engineSpan(event: EngineSpan, host?: EngineHost): void {
@@ -115,6 +176,11 @@ export function engineSpan(event: EngineSpan, host?: EngineHost): void {
     const { metrics, sum, histogram } = instruments(labels, event.startMs, end);
     if (event.kind === "command") {
       sum("clockgrove.commands", 1);
+      if (event.gameStarted && event.worldId) {
+        const games = instruments({ "clockgrove.world.id": event.worldId }, event.startMs, end);
+        games.sum("clockgrove.games.started", 1);
+        metrics.push(...games.metrics);
+      }
       histogram("clockgrove.command.duration", (end - event.startMs) / 1000);
     }
     await send(
@@ -229,7 +295,22 @@ function modelCall(
       ...(model ? { "gen_ai.request.model": model } : {}),
     };
     const { metrics, sum, histogram } = instruments(labels, end - duration, end);
-    sum("clockgrove.model.calls", 1);
+    const calls = instruments(
+      {
+        ...labels,
+        "clockgrove.cost.unknown": String(record.costMicrousd === null),
+        ...("alias" in record
+          ? {
+              "clockgrove.alias": record.alias,
+              "clockgrove.fallback": String("decision" in record && record.decision === "fallback"),
+            }
+          : {}),
+      },
+      end - duration,
+      end,
+    );
+    calls.sum("clockgrove.model.calls", 1);
+    metrics.push(...calls.metrics);
     if (failed) sum("clockgrove.model.failures", 1);
     sum("clockgrove.model.cost_microusd", record.costMicrousd, "{microdollar}");
     histogram("gen_ai.client.operation.duration", duration / 1000);
@@ -320,4 +401,39 @@ export function observeGateway(feature: string, gateway: ModelGateway): ModelGat
 
 export function engineGateway(feature: string, options: ModelGatewayOptions): ModelGateway {
   return observeGateway(feature, createModelGateway(options));
+}
+
+export function observePrivateCalls(
+  worldId: string,
+  calls: readonly { costUsd: number | null }[],
+  microdollars: (usd: number) => number | string,
+  host: EngineHost,
+): void {
+  background(async (post) => {
+    const time = now();
+    const labels = { "clockgrove.world.id": worldId };
+    const { metrics, sum } = instruments(labels, time, time);
+    let unknown = 0;
+    let cost = 0n;
+    for (const call of calls) {
+      if (call.costUsd === null) unknown++;
+      else cost += BigInt(microdollars(call.costUsd));
+    }
+    const known = calls.length - unknown;
+    // Submitted USD totals can exceed the OTLP signed integer range.
+    if (known && cost <= 9223372036854775807n)
+      sum("clockgrove.model.cost_microusd", cost, "{microdollar}");
+    for (const missing of [false, true]) {
+      const count = missing ? unknown : known;
+      if (!count) continue;
+      const batch = instruments(
+        { ...labels, "clockgrove.cost.unknown": String(missing) },
+        time,
+        time,
+      );
+      batch.sum("clockgrove.model.calls", count);
+      metrics.push(...batch.metrics);
+    }
+    await send(post, null, metrics);
+  }, host);
 }
