@@ -15,7 +15,10 @@ declare const CLOCKGROVE_STANDALONE: boolean;
 export const standalone = typeof CLOCKGROVE_STANDALONE !== "undefined" && CLOCKGROVE_STANDALONE;
 
 /** The fixture world's pack. */
-export const FIXTURE_PACK = path.resolve(import.meta.dirname, "../../../worlds/fixture/reference");
+export const FIXTURE_PACK = path.resolve(
+  import.meta.dirname,
+  standalone ? "../../examples/reference" : "../../../worlds/fixture/reference",
+);
 
 /**
  * A refusal the world helpers raise themselves (here and in ./hosted-fixture.ts); its message names
@@ -41,7 +44,6 @@ interface RandomStreamDeclaration {
 }
 
 export async function isReferenceShowcase(pack: string, scenario?: string): Promise<boolean> {
-  if (standalone) return false;
   return scenario === "showcase" && (await realpath(pack)) === (await realpath(FIXTURE_PACK));
 }
 

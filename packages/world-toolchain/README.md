@@ -44,6 +44,23 @@ For [owner inspection](https://github.com/clockgrove/clockgrove/blob/main/packag
 connect an MCP client to `ready.mcpUrl` with `ready.owner.credential`. Start with
 `world_journal` and pass an event ID to `event_why` to see what caused it.
 
+### Test a client against the reference world
+
+With the same Wrangler peer installed, run the bundled fixture world to test scenes,
+talk to `fixture.keeper` and exercise client flows without an engine checkout.
+
+```sh
+npx clockgrove world dev --example reference --scenario showcase --port 0
+```
+
+Other starting states include `runs`, `grants` and `approvals`. To customize the world
+for a test, copy the pack from your project root, edit the copy and run it locally.
+
+```sh
+cp -R node_modules/clockgrove/examples/reference my-world
+npx clockgrove world dev --pack my-world --port 0
+```
+
 ## Requirements
 
 Node.js 24 or newer and curl for the example download. The CLI needs no Git, Git LFS

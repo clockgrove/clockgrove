@@ -25,10 +25,11 @@ const CHILD = "CLOCKGROVE_DEV_WORLD_CHILD";
 const root = fileURLToPath(new URL("../", import.meta.url));
 /** `SAFETY_RULES` in packages/application/src/safety-rules.ts. */
 const SAFETY_RULE_NAMES = ["adults-only-free-text-chat"];
-const usage = `Usage: ${standalone ? "clockgrove world dev --pack <pack-directory>" : "pnpm dev:world [--pack <pack-directory>]"} [--seed <text>] [--port <port>] [--hours <hours>] [--spend-cap <dollars>]
+const usage = `Usage: ${standalone ? "clockgrove world dev (--pack <pack-directory> | --example reference)" : "pnpm dev:world [--pack <pack-directory> | --example reference]"} [--seed <text>] [--port <port>] [--hours <hours>] [--spend-cap <dollars>]
                      [--scenario <name>] [--client-origin <origin>]... [--safety-rule <name>]...
 
   --pack      a world pack directory${standalone ? "" : " (default: worlds/fixture/reference, the fixture world)"}
+  --example   reference runs the fixture world for client development
   --seed      reseeds the pack's random streams; the same pack and seed start the same world
   --port      the loopback port the world listens on (default 8787; 0 picks a free one)
   --hours     how long the world and its credentials last (default 4)
@@ -55,6 +56,7 @@ async function launch() {
     const { values } = parseArgs({
       options: {
         pack: { type: "string" },
+        example: { type: "string" },
         seed: { type: "string" },
         port: { type: "string" },
         hours: { type: "string" },
@@ -85,8 +87,14 @@ async function launch() {
       )
         throw new Error("--spend-cap must be positive dollars with up to six decimal places");
     }
-    if (standalone && !values.pack) throw new Error("--pack is required");
-    const pack = path.resolve(values.pack ?? path.join(root, "worlds/fixture/reference"));
+    if (values.example !== undefined) {
+      if (values.pack !== undefined) throw new Error("Choose either --pack or --example");
+      if (values.example !== "reference") throw new Error("--example must be reference");
+    } else if (standalone && !values.pack) {
+      throw new Error("--pack or --example reference is required");
+    }
+    const reference = standalone ? "../examples/reference" : "worlds/fixture/reference";
+    const pack = path.resolve(values.pack ?? path.join(root, reference));
     if (!existsSync(path.join(pack, "manifest.json")) || !statSync(pack).isDirectory())
       throw new Error(`Not a world pack (no manifest.json): ${pack}`);
     const port = Number(values.port ?? 8787);

@@ -290,18 +290,18 @@ if (process.argv[1] === ${JSON.stringify(path.join(world, ".clockgrove/check.mjs
         "npm run check",
       );
       const manifest = JSON.parse(run("git", ["show", "HEAD:package.json"], world));
-      expect(manifest.dependencies.clockgrove).toBe("0.5.0");
+      expect(manifest.dependencies.clockgrove).toBe("0.5.1");
       expect(manifest.clockgrove).toMatchObject({
-        creatorVersion: "0.5.1",
+        creatorVersion: "0.5.2",
         protocolVersion: 1,
-        version: "0.5.0",
+        version: "0.5.1",
       });
       const lock = JSON.parse(run("git", ["show", "HEAD:package-lock.json"], world));
       const archive = await readFile(path.join(world, ".clockgrove/toolchain.tgz"));
       expect(archive.equals(await readFile(toolchain))).toBe(true);
       expect(lock.packages["node_modules/clockgrove"]).toMatchObject({
-        version: "0.5.0",
-        resolved: "https://registry.npmjs.org/clockgrove/-/clockgrove-0.5.0.tgz",
+        version: "0.5.1",
+        resolved: "https://registry.npmjs.org/clockgrove/-/clockgrove-0.5.1.tgz",
         integrity: `sha512-${createHash("sha512").update(archive).digest("base64")}`,
       });
       expect(await readFile(env.ASSETGROVE_CONFIG, "utf8")).toBe(
