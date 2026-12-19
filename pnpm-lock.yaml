@@ -209,6 +209,9 @@ importers:
       publint:
         specifier: 0.3.25
         version: 0.3.25
+      srcset:
+        specifier: 5.0.3
+        version: 5.0.3
       turbo:
         specifier: 2.11.13
         version: 2.11.13
@@ -3063,6 +3066,10 @@ packages:
     resolution: {integrity: sha512-UcjcJOWknrNkF6PLX83qcHM6KHgVKNkV62Y8a5uYDVv9ydGQVwAHMKqHdJje1VTWpljG0WYpCDhrCdAOYH4TWg==}
     engines: {node: '>= 10.x'}
 
+  srcset@5.0.3:
+    resolution: {integrity: sha512-AZswtOXIsu0LeHdo6YY7d0r2pCH2Rl1D8ae1utvXUX4GxG3RggsVUAOFX1r8RI4YHFMYb4g89+UBPBv3mNUU2g==}
+    engines: {node: ^12.20.0 || ^14.13.1 || >=16.0.0}
+
   standardwebhooks@1.4.2:
     resolution: {integrity: sha512-o+vfJtMhDfyEYh9d8qdPcr4OWN7uhru7CARM+sGaGtvc4c8+Sc/tCCFIsixuZK+lGFexM1TRXY4rAKUe7QUHbA==}
 
@@ -5587,6 +5594,8 @@ snapshots:
   spdx-license-ids@3.0.24: {}
 
   split2@4.2.0: {}
+
+  srcset@5.0.3: {}
 
   standardwebhooks@1.4.2: {}
 

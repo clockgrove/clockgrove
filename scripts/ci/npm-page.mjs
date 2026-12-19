@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { marked } from "marked";
 import { parseFragment } from "parse5";
+import { parseSrcset } from "srcset";
 
 const repository = "https://github.com/clockgrove/clockgrove";
 
@@ -31,14 +32,24 @@ export function checkPage(file, manifest, directory) {
   execFileSync("node_modules/.bin/publint", [file], { stdio: "inherit" });
 }
 
+function checkUrl(value, name) {
+  const url = URL.parse(value);
+  assert.ok(
+    url && ["https:", "http:"].includes(url.protocol),
+    `${name}: expected an absolute README URL, got "${value}"`,
+  );
+}
+
 function checkLinks(node, name) {
   for (const attribute of node.attrs ?? []) {
-    if (attribute.name !== "href" && attribute.name !== "src") continue;
-    const url = URL.parse(attribute.value);
-    assert.ok(
-      url && ["https:", "http:"].includes(url.protocol),
-      `${name}: expected an absolute README URL, got "${attribute.value}"`,
-    );
+    if (attribute.name === "href" || attribute.name === "src") {
+      checkUrl(attribute.value, name);
+    } else if (
+      attribute.name === "srcset" &&
+      (node.tagName === "source" || node.tagName === "img")
+    ) {
+      for (const candidate of parseSrcset(attribute.value)) checkUrl(candidate.url, name);
+    }
   }
   for (const child of node.childNodes ?? []) checkLinks(child, name);
 }
