@@ -6,14 +6,14 @@ Use the Clockgrove command-line tool to make, test and run worlds locally.
 
 ## Quick start
 
-In an empty directory, turn a [lighthouse adventure](https://github.com/clockgrove/clockgrove/blob/main/worlds/fixture/world-brief.yaml)
+In an empty directory, turn the [Lantern garden brief](https://github.com/clockgrove/clockgrove/blob/main/packages/create-clockgrove/plugin/skills/make-a-world/references/brief.yaml)
 into a playable world:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/clockgrove/clockgrove/main/worlds/fixture/world-brief.yaml
+curl -fsSLO https://raw.githubusercontent.com/clockgrove/clockgrove/main/packages/create-clockgrove/plugin/skills/make-a-world/references/brief.yaml
 npm install --save-dev clockgrove
-npx clockgrove brief check --brief world-brief.yaml
-npx clockgrove pack from-brief --brief world-brief.yaml --out pack
+npx clockgrove brief check --brief brief.yaml
+npx clockgrove pack from-brief --brief brief.yaml --out pack
 npx clockgrove pack build --pack pack --out artifact.json
 npx clockgrove-web --pack pack --artifact artifact.json --out web
 ```
@@ -31,7 +31,7 @@ and choose fresh output paths to build your own world.
 
 ### Run a local world
 
-Install the matching Wrangler peer and start a server on a free loopback port:
+From the same directory, install the matching Wrangler peer and serve the pack on a free loopback port:
 
 ```sh
 npm install --save-dev "wrangler@$(node -p "require('clockgrove/package.json').peerDependencies.wrangler")"
