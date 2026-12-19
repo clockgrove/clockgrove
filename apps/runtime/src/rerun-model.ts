@@ -129,6 +129,7 @@ async function alternateModel(
     (await consolidationPolicies(client, scope))?.policy.modelAlias === alias
   )
     return env.CONSOLIDATION_MODEL;
+  return undefined;
 }
 
 async function decisionRoute(
