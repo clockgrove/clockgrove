@@ -170,7 +170,11 @@ export function settleVisitorReferee(
     evidence,
     outcome: {
       changed: true,
-      reason: "The tool left a mark on the target.",
+      reason: transition.killed
+        ? "The blow ended the inhabitant’s life."
+        : transition.condition.broken
+          ? "The tool broke the target."
+          : "The tool left a mark on the target.",
       mark: transition.condition.mark,
       disclosure,
     },
@@ -182,7 +186,7 @@ export function settleVisitorReferee(
   } as const;
 }
 
-type PublicTransition = Pick<RefereeTransition, "spaceId" | "targetId" | "condition"> & {
+type PublicTransition = Pick<RefereeTransition, "spaceId" | "targetId" | "condition" | "killed"> & {
   readonly toolId?: never;
 };
 
@@ -190,7 +194,9 @@ export interface VisitorRefereePayload {
   readonly effect: Omit<RecordedRefereeEffect, "transition"> & {
     readonly transition: PublicTransition | null;
   };
-  readonly outcome: ReturnType<typeof settleVisitorReferee>["outcome"];
+  readonly outcome: ReturnType<typeof settleVisitorReferee>["outcome"] & {
+    readonly confirmed?: true;
+  };
 }
 
 export function publicVisitorRefereePayload({
@@ -206,6 +212,7 @@ export function publicVisitorRefereePayload({
         spaceId: transition.spaceId,
         targetId: transition.targetId,
         condition: transition.condition,
+        ...(transition.killed && { killed: transition.killed }),
       },
     },
   };

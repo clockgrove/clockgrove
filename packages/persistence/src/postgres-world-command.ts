@@ -676,10 +676,35 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             };
           }
           const stepStarted = Date.now();
-          const saved = opened.referee ? record(opened.referee, "referee decision") : undefined;
+          let saved = opened.referee ? record(opened.referee, "referee decision") : undefined;
+          let warningActHash: string | undefined;
+          const fields = request.command.payload;
+          if (
+            (request.command.type === "visitor.use" ||
+              request.command.type === "visitor.referee") &&
+            fields &&
+            typeof fields === "object" &&
+            "confirmCommandId" in fields &&
+            typeof fields.confirmCommandId === "string"
+          ) {
+            const warning = await this.client.query(
+              `SELECT result#>>'{value,refusal,actHash}' AS hash,
+                      referee_dispatch->'prepared' AS prepared, referee_answer AS answer
+                 FROM clockgrove.command_receipts
+                WHERE tenant_id=$1 AND command_id=$2 AND status='rejected'
+                  AND result#>>'{value,refusal,code}'='confirmation-required'`,
+              [request.authorization.tenantId, fields.confirmCommandId],
+            );
+            if (warning.rows.length) {
+              const row = record(warning.rows[0], "visitor warning");
+              if (typeof row.hash === "string") warningActHash = row.hash;
+              if (row.prepared && row.answer) saved = row;
+            }
+          }
           let stepped: WorldCommandAppend;
           try {
             stepped = step({
+              ...(warningActHash ? { warningActHash } : {}),
               ...(saved
                 ? {
                     refereeDecision: {

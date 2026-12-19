@@ -163,6 +163,7 @@ export const TRUSTED_COMMAND_ISSUED_AT = "1970-01-01T00:00:00.000Z";
 
 /** The partition state `begin` locked for this command, decoded and verified. */
 export interface LockedPartitionState {
+  readonly warningActHash?: string;
   readonly refereeDecision?: { prepared: PreparedReferee; answer: RefereeAnswer };
   readonly holdings?: VisitorHoldings;
   readonly visitorAnchor?: SpaceId | null;
@@ -1318,6 +1319,53 @@ function runKernel(
         projectionDelta: null,
         stableResult: { status: "refused", refusal: { code, path: "payload", reason } },
       });
+      const confirmed = result.confirmCommandId !== undefined;
+      const actHash = () =>
+        sha256Hex(
+          canonicalBytes({
+            target: command.target,
+            partitionId: state.partitionId,
+            revision: state.revision,
+            spaceId: result.spaceId,
+            policy: visit.installed.contentHash,
+            principalId: context.visitor.principalId,
+            personaId: context.visitor.personaId,
+            membership: authorityDecision.inputs.worldMembershipId,
+            type: command.type,
+            act: result.objectUse ?? result.referee,
+          }),
+        );
+      if (confirmed && (locked.warningActHash !== actHash() || (result.referee && !visit.decision)))
+        return refuse("invalid-input", "This confirmation does not match the warned act.");
+      const warning = (
+        targetId: string,
+        effect: { readonly broken?: boolean; readonly consumed?: boolean },
+        killed = false,
+      ): WorldCommandAppend | undefined => {
+        if (confirmed) return;
+        const target = context.policy.entities.find((item) => item.id === targetId)!;
+        if (
+          !killed &&
+          !(result.referee && effect.broken) &&
+          !target.irreversible &&
+          !target.irreversibleUses?.some((use) => use === (result.objectUse?.use ?? "strike"))
+        )
+          return;
+        const verb = effect.broken ? "break" : effect.consumed ? "consume" : "change";
+        const reason = killed
+          ? `This will end ${target.name}’s life.`
+          : `This will permanently ${verb} ${target.name}.`;
+        return {
+          outcome: "rejected",
+          visitorDenial: "policy-denied",
+          events: [],
+          projectionDelta: null,
+          stableResult: {
+            status: "refused",
+            refusal: { code: "confirmation-required", path: "payload", reason, actHash: actHash() },
+          },
+        };
+      };
       let next: WorldState;
       let append: WorldCommandAppend;
       const eventId = controlEventId(request);
@@ -1343,13 +1391,21 @@ function runKernel(
         const { prepared, answer } = visit.decision;
         if (!answer.ok) return refuse("unavailable", answer.reason);
         const settled = settleVisitorReferee(context, prepared, answer.reply, eventId);
+        const transition = settled.effect.transition;
+        if (transition) {
+          const refused = warning(transition.targetId, transition.condition, transition.killed);
+          if (refused) return { ...refused, referee: settled.evidence };
+        }
+        const payload = publicVisitorRefereePayload(settled);
         next = settled.state;
         append = {
           ...appendControl(
             request,
             { ...locked, document: { ...locked.document, state: next } },
             VISITOR_REFEREE,
-            publicVisitorRefereePayload(settled),
+            confirmed && transition
+              ? { ...payload, outcome: { ...payload.outcome, confirmed: true } }
+              : payload,
             undefined,
             result.spaceId,
           ),
@@ -1365,9 +1421,12 @@ function runKernel(
           eventId,
         );
         if (!settled.ok) return refuse(settled.code, settled.reason);
+        const refused = warning(settled.transition.targetId, settled.transition.condition);
+        if (refused) return refused;
         next = createWorldState({ ...settled.state, revision: state.revision + 1n });
         const { personaId: _persona, ...facts } = settled.transition;
         const payload: VisitorUsePayload = {
+          ...(confirmed && { confirmed: true }),
           ...facts,
           revision: next.revision.toString(),
           simulationTime: next.simulationTime.toString(),
