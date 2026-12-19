@@ -12,9 +12,21 @@ import {
   withClientTransaction,
 } from "@clockgrove/persistence";
 
-export type FeatureConnection = <T>(
-  operation: (client: PostgreSqlClient) => Promise<T>,
-) => Promise<T>;
+export type FeatureConnection = (
+  operation: (client: PostgreSqlClient) => Promise<void>,
+) => Promise<void>;
+
+/** Neither a live referral deadline nor a provider-block case can depend on the insert. */
+export function shadowAccountingConnection(
+  connect: FeatureConnection,
+  waitUntil: (work: Promise<void>) => void,
+): FeatureConnection {
+  return async (operation) => {
+    const write = async () => connect(operation);
+    // One database-only retry covers a lost connection, reusing the invocation ID even after commit.
+    waitUntil(write().catch(write));
+  };
+}
 
 interface FeatureScope {
   tenantId: string;

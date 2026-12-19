@@ -6,6 +6,7 @@ import {
   type DecisionAdapter,
   productionAliases,
   type RouteAdapter,
+  ScriptedDecider,
 } from "@clockgrove/model-gateway";
 import { withTrace } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
@@ -13,6 +14,7 @@ import { recordBeliefChecks } from "../src/belief-check-shadow.js";
 import { composePrivateArtifactStore } from "../src/cloudflare-entry.js";
 import { withConsolidationPorts } from "../src/consolidation.js";
 import { graphExtractionGateway, graphExtractionRoute } from "../src/graph-extraction.js";
+import { shadowAccountingConnection } from "../src/model-accounting.js";
 import { moderationShadowDecider, moderationShadowPolicy } from "../src/moderation-shadow.js";
 import { policyShadowDecider } from "../src/policy-shadow.js";
 import { qualifyDemo } from "../src/qualification-demo.js";
@@ -59,7 +61,7 @@ async function pick(
   callId = "fixture-decision",
 ) {
   if (!decider) throw new Error("missing decision route");
-  await decider.pick({
+  return decider.pick({
     alias,
     callId,
     state: "private fixture state",
@@ -183,17 +185,37 @@ journey("moderation-shadow", async (owner) => {
   )!;
   const subject = { ...fiber(owner), messageId: "é".repeat(512) };
   const id = `moderation:${subject.sessionId}:${subject.messageId}`;
-  await pick(
-    moderationShadowDecider(env, policy, subject, runtime(owner), adapter),
-    "fixture.moderation",
-    id,
+  const release = Promise.withResolvers<void>();
+  const pending: Promise<void>[] = [];
+  let writes = 0;
+  const connect = shadowAccountingConnection(
+    async (operation) => {
+      const attempt = ++writes;
+      await release.promise;
+      await runtime(owner)(operation);
+      if (attempt === 2) throw new Error("lost commit acknowledgement");
+    },
+    (work) => pending.push(work),
   );
+  const decide = (provider: DecisionAdapter, callId: string) =>
+    pick(
+      moderationShadowDecider(env, policy, subject, connect, provider),
+      "fixture.moderation",
+      callId,
+    );
+  expect(await decide(adapter, id)).toMatchObject({ status: "completed", label: "supports" });
+  const refusal = new ScriptedDecider({ [`vercel-ai-gateway/${model}`]: [{ kind: "refusal" }] });
+  expect(await decide(refusal, "refusal")).toMatchObject({ status: "failed", code: "refused" });
+  release.resolve();
+  await Promise.all(pending);
+  expect(writes).toBe(3);
   return [
     {
       ...turn,
       ...decision("fixture.moderation"),
       callId: `sha256:${sha256Hex(new TextEncoder().encode(id))}`,
     },
+    { ...turn, callId: "refusal", decision: "refused", providerCalled: true },
   ];
 });
 

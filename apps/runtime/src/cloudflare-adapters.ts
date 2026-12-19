@@ -233,6 +233,7 @@ import {
   SPACE_MAILBOX_BOUNDS,
 } from "./mailbox.js";
 import { readActorCommandPolicy, scopedActorCapabilities } from "./mcp-actor-capabilities.js";
+import { shadowAccountingConnection } from "./model-accounting.js";
 import {
   actorReplyShadowPolicy,
   moderationShadowDecider,
@@ -2335,6 +2336,12 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     };
   }
 
+  private shadowAccounting() {
+    return shadowAccountingConnection(runtimeConnection(this.environment), (work) =>
+      this.objectState.waitUntil(work),
+    );
+  }
+
   protected moderationDecider(
     policy: ModerationShadowPolicy,
     fiber: TurnFiber,
@@ -2344,7 +2351,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
       this.modelBindings(),
       policy,
       fiber,
-      runtimeConnection(this.environment),
+      this.shadowAccounting(),
       undefined,
       recordDecision,
     );
@@ -2362,7 +2369,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
       this.modelBindings(),
       policy,
       fiber,
-      runtimeConnection(this.environment),
+      this.shadowAccounting(),
       undefined,
       recordDecision,
     );
@@ -2376,7 +2383,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
       this.modelBindings(),
       policy,
       fiber,
-      runtimeConnection(this.environment),
+      this.shadowAccounting(),
       undefined,
       recordDecision,
     );
@@ -2500,7 +2507,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
       this.modelBindings(),
       policy,
       fiber,
-      runtimeConnection(this.environment),
+      this.shadowAccounting(),
       undefined,
       recordDecision,
     );
@@ -4046,7 +4053,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     return policyShadowDecider(
       this.modelBindings(),
       fiber,
-      runtimeConnection(this.environment),
+      this.shadowAccounting(),
       undefined,
       recordDecision,
     );
