@@ -72,7 +72,7 @@ export async function withOwnedPostgresWireBridge(
       greeting: undefined,
       opening: [],
       state: "active",
-      client: undefined,
+      client: /** @type {import("node:net").Socket | undefined} */ (undefined),
       status: 0x49,
       inFlight: 0,
       unsynced: false,
@@ -208,10 +208,12 @@ export async function withOwnedPostgresWireBridge(
   });
   server.maxConnections = connections;
   try {
-    await new Promise((resolve, reject) => {
-      server.once("error", reject);
-      server.listen({ host: "127.0.0.1", port: 0 }, resolve);
-    });
+    await /** @type {Promise<void>} */ (
+      new Promise((resolve, reject) => {
+        server.once("error", reject);
+        server.listen({ host: "127.0.0.1", port: 0 }, resolve);
+      })
+    );
     const address = server.address();
     assert(address && typeof address !== "string", "owned loopback endpoint missing");
     return await operation(address.port);
@@ -226,8 +228,10 @@ export async function withOwnedPostgresWireBridge(
     await Promise.all(ending);
     for (const socket of sockets) socket.destroy();
     if (server.listening)
-      await new Promise((resolve, reject) =>
-        server.close((error) => (error ? reject(error) : resolve())),
+      await /** @type {Promise<void>} */ (
+        new Promise((resolve, reject) =>
+          server.close((error) => (error ? reject(error) : resolve())),
+        )
       );
   }
 }

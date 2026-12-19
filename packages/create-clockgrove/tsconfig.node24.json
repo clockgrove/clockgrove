@@ -2,6 +2,7 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "noEmit": true,
+    "lib": ["ES2024", "DOM"],
     "types": ["node"],
     "allowJs": true,
     "checkJs": true,
@@ -15,5 +16,11 @@
     "declaration": false,
     "declarationMap": false
   },
-  "include": ["src/**/*.mjs", "src/**/*.d.ts"]
+  "include": [
+    "src/**/*.mjs",
+    "src/**/*.d.ts",
+    "plugin/**/*.mjs",
+    "../../templates/game-target/scripts/replay-world.mjs",
+    "../../templates/game-target/scripts/browser.mjs"
+  ]
 }
