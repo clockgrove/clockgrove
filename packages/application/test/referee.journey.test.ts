@@ -397,6 +397,7 @@ it("confirms a lethal blow, cancels the decision and replays death and successio
       } as never,
     ],
   };
+  const accepted = prepared;
   async function act(warningActHash?: string) {
     const request = fixtureRequest(
       {
@@ -477,7 +478,7 @@ it("confirms a lethal blow, cancels the decision and replays death and successio
               holdings: { possessions: [], presentPersonas: [] },
               ...(warningActHash && { warningActHash }),
               refereeDecision: {
-                prepared,
+                prepared: accepted,
                 answer: { ok: true, reply: { ...reply, value: { proposal: { kind: "kill" } } } },
               },
             });
