@@ -119,11 +119,15 @@ and partition state when it arrives.
 In `@clockgrove/client`, call `WorldClient.joinVisitor(access)` and keep the same
 scope for `moveVisitor(access, exit)`, `sayVisitor(access, text)`,
 `emoteVisitor(access, text)` and `whisperVisitor(access, personaId, text)`.
-Each call reads the context before submitting a fresh command.
+Each call reads the context before submitting a fresh command. The SDK sets
+`requireVisitorIdentity: true` on the outer command request. The worker compares
+the command attribution's membership and persona with the submitting caller's
+authorized IDs. A mismatch returns 403 `authorization_refused` before execution.
+Requests without this flag retain server-supplied attribution.
 
 Check `VisitorCommandResult.status`. A `"committed"` result is a `VisitorReceipt`
 with `visitorSpaceId`. A `"refused"` result carries `refusal.code` and
-`refusal.reason`. For `"failed"`, inspect `refused` because the client could
+`refusal.reason`. A `world_mode_refused` reason can be `null`. For `"failed"`, inspect `refused` because the client could
 not decode a decision. `decodeVisitorCommandResult` and `decodeVisitorReceipt`
 accept canonical response bodies. `decodeVisitorRefusal` accepts a
 `{ code, reason }` object.

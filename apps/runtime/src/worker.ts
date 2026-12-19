@@ -1809,6 +1809,14 @@ export class RuntimeWorker {
         throw error;
       }
       note.operator = holdsOperateGrant(context);
+      if (
+        input.requireVisitorIdentity &&
+        (!context.worldMembershipId ||
+          !context.personaId ||
+          input.command.attribution.worldMembershipId !== context.worldMembershipId ||
+          input.command.attribution.personaId !== context.personaId)
+      )
+        throw new AuthorizationRefusedError(VISITOR_DENIED);
       if (input.mcpClientId !== undefined && context.personaId === undefined)
         throw new AuthorizationRefusedError("world persona required");
       if (options.grant === PURCHASE_GRANT && !mayHoldPurchaseGrant(context))

@@ -25,7 +25,7 @@ export interface VisitorReceipt {
 
 export interface VisitorRefusal {
   readonly code: string;
-  readonly reason: string;
+  readonly reason: string | null;
 }
 
 export type VisitorCommandResult =
@@ -42,7 +42,9 @@ function decimal(value: unknown, path: string): string {
 
 export function decodeVisitorRefusal(value: unknown): VisitorRefusal {
   const refusal = record(value, "refusal");
-  return { code: string(refusal.code, "code"), reason: string(refusal.reason, "reason") };
+  const code = string(refusal.code, "code");
+  if (code === "world_mode_refused" && refusal.reason === null) return { code, reason: null };
+  return { code, reason: string(refusal.reason, "reason") };
 }
 
 /** Decode a canonical command response, optionally binding it to the submitted request. */
@@ -119,6 +121,7 @@ export function visitorRequest(scope: BrowserScope, context: unknown, action: Vi
     body: {
       schemaVersion: 1,
       ...scope,
+      requireVisitorIdentity: true,
       routingEpoch: decimal(source.routingEpoch, "routingEpoch"),
       authorityEpoch: decimal(source.authorityEpoch, "authorityEpoch"),
       command: encodeCanonicalNode({

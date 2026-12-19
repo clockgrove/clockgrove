@@ -79,6 +79,7 @@ import {
 } from "./trace.js";
 import {
   decodeVisitorCommandResult,
+  decodeVisitorRefusal,
   type VisitorAction,
   type VisitorCommandResult,
   visitorRequest,
@@ -973,12 +974,14 @@ export class WorldClient {
       if (result) return result;
       const reason = (answer.body as { reason?: unknown } | undefined)?.reason;
       if (
-        (answer.status === 403 ||
-          (answer.status === 409 && answer.refused === "world_mode_refused")) &&
-        typeof reason === "string" &&
-        answer.refused !== CLIENT_RESULT_CODES.invalidAnswer
-      )
-        return { status: "refused", refusal: { code: answer.refused, reason } };
+        (answer.status === 403 &&
+          typeof reason === "string" &&
+          answer.refused !== CLIENT_RESULT_CODES.invalidAnswer) ||
+        (answer.status === 409 && answer.refused === "world_mode_refused")
+      ) {
+        const refusal = tryDecode(decodeVisitorRefusal, { code: answer.refused, reason });
+        if (refusal) return { status: "refused", refusal };
+      }
       return { status: "failed", refused: answer.refused };
     });
   }

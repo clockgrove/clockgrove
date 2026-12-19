@@ -134,6 +134,7 @@ export interface WorldCommandInput {
   readonly previewStep?: import("@clockgrove/application").PreviewRunFence;
   /** Set by the captured observation workflow; the public transport decoder excludes it. */
   readonly capturedWeather?: true;
+  readonly requireVisitorIdentity?: true;
   readonly effect?: SceneCueKind;
   /** Verified credential client; set only by the trusted MCP composition, never the HTTP decoder. */
   readonly mcpClientId?: string;
@@ -161,6 +162,7 @@ export function decodeWorldCommandInput(value: unknown): WorldCommandInput {
   if ("effect" in input && effect === undefined)
     throw new ContractDecodeError("effect", "unknown scene cue kind");
   const keys = [
+    ...(input.requireVisitorIdentity === true ? ["requireVisitorIdentity"] : []),
     ...(effect === undefined ? [] : ["effect"]),
     "schemaVersion",
     "tenantId",
@@ -204,6 +206,8 @@ export function decodeWorldCommandInput(value: unknown): WorldCommandInput {
   );
   if (JSON.stringify(encodeCanonicalNode(command)) !== JSON.stringify(input.command))
     throw new CanonicalNodeError("command node is not canonical");
+  if (input.requireVisitorIdentity === true && !isVisitorCommand(command.type))
+    throw new ContractDecodeError("requireVisitorIdentity", "expected a visitor command");
   if (isTrustedId(command.commandId))
     throw new ContractDecodeError("command.commandId", "reserved for trusted commands");
   // Only the purchase route builds a purchase's command (`POST /v1/runtime/purchases`).
@@ -239,6 +243,7 @@ export function decodeWorldCommandInput(value: unknown): WorldCommandInput {
       authorityEpoch: BigInt(input.authorityEpoch),
     },
     command,
+    ...(input.requireVisitorIdentity === true ? { requireVisitorIdentity: true } : {}),
     ...(effect === undefined ? {} : { effect }),
     ...(isClockCommand(command.type)
       ? { clockCommand: decodeClockCommand(command.type, command.payload) }
