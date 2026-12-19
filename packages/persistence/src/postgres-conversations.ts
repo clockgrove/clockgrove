@@ -2194,6 +2194,15 @@ export class PostgreSqlConversationStore implements ConversationStore {
     scope: BrowserScope,
     manifest: ContextManifest,
   ): Promise<string | null> {
+    return (await this.replayContext(authorization, scope, manifest))?.context.manifestHash ?? null;
+  }
+
+  async replayContext(
+    authorization: RuntimeAuthorizationContext,
+    scope: BrowserScope,
+    manifest: ContextManifest,
+    preview?: { style: string | undefined },
+  ): Promise<{ context: AssembledContext; rebuilt?: AssembledContext } | null> {
     const reader = authorization as ConversationParticipant;
     const stored = await this.stored(reader, scope, manifest.sessionId);
     const input = await this.text(
@@ -2210,7 +2219,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
     );
     // The manifest does not name the rule it was decided under, so each rule is tried, newest
     // first: a manifest recorded before the shares (issue 359) reproduces under `whole_budget`.
-    let first: string | undefined;
+    let first: AssembledContext | undefined;
     for (const decisionRule of CONTEXT_DECISION_RULES) {
       const inputs = { ...recorded, decisionRule };
       const { messages, texts } = await this.transaction(reader, async () => ({
@@ -2239,11 +2248,45 @@ export class PostgreSqlConversationStore implements ConversationStore {
         (source) => this.source(reader, stored, messages, texts, source, async () => input),
         async (memory) => memoryText(memories, memory),
       );
-      if (context.manifestHash === manifest.manifestHash) return context.manifestHash;
-      first ??= context.manifestHash;
+      if (context.manifestHash !== manifest.manifestHash) {
+        first ??= context;
+        continue;
+      }
+      if (!preview) return { context };
+      const { personality: _original, ...base } = inputs;
+      const candidate = {
+        ...base,
+        ...(stored.row.voice_mode === "cognitive" && preview.style !== undefined
+          ? { personality: { actorId: manifest.actorId, communicationStyle: preview.style } }
+          : {}),
+      };
+      // Shortening the style can admit a previously excluded document or memory.
+      const documents = documentDecisions(candidate, tokens).filter(({ rule }) => rule === null);
+      const admitted = memoryDecisions(candidate, tokens).filter(({ rule }) => rule === null);
+      if (
+        ((documents.length || admitted.length) &&
+          !authorization.privacyCeiling.allowedCategories.includes("private_cognition")) ||
+        admitted.some(({ memory }) => !memories.has(memoryKey(memory)))
+      )
+        return null;
+      const contents = await this.transaction(reader, () =>
+        this.admittedTexts(scope.tenantId, candidate, tokens),
+      );
+      if (
+        documents.some(
+          ({ document }) => !contents.has(`${document.documentId}@${document.version}`),
+        )
+      )
+        return null;
+      const rebuilt = await assembleContext(
+        candidate,
+        (source) => this.source(reader, stored, messages, contents, source, async () => input),
+        async (memory) => memoryText(memories, memory),
+      );
+      return { context, rebuilt };
     }
     // Reproduced under no rule: answer the current rule's hash, which differs from the manifest's.
-    return first ?? null;
+    return first && !preview ? { context: first } : null;
   }
 
   /** The admitted documents' texts, keyed `documentId@version`, in one read. */

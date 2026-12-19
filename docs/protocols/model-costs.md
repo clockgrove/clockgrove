@@ -49,7 +49,22 @@ instructions. This operation requires `conversation`, session participation when
 applicable and `private_cognition` for private prompts. The inspector audits access
 before dispatch. Missing rights return HTTP 403.
 
+To try a changed pack on a recorded Talk call, include `pack: { artifact, source }`.
+Use the artifact reference from the build and encode its source with
+`encodeProvisioningSource(source)` (inline bytes). The JSON request may be up to
+8 MiB to accommodate these byte arrays. Other fields together retain the 64 KiB
+limit. The candidate must seed the same world id (pack id and version). It is
+never installed. Talk reassembles the recorded context with the candidate actor's
+communication style, keeping the recorded scene and catalog. Explicit `alias`
+and `system` overrides apply last. A successful pack preview includes
+`requestDiff` with `before` and `after` for each changed field (`alias`, `system`,
+`messages`). The same text permissions apply. Decisions lack Talk context and
+return `unavailable` when a pack is supplied.
+
 The result has `status`:
+
+- `invalid_pack` returns `refusal.code` from validation or `PACK_ID_MISMATCH` for
+  a different world, before any budget reservation or model dispatch.
 
 - `ok` returns `original` and ordered `reruns` with answer, model, tokens, cost
   in microdollars and latency in milliseconds. Decisions include confidence and

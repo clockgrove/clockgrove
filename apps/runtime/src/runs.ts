@@ -32,7 +32,9 @@ import { INSPECT_GRANT } from "./inspector.js";
 import { type ModelCallPage, type ModelCallSearch, searchModelCalls } from "./model-calls.js";
 import { type ModelCostQuery, queryModelCosts } from "./model-costs.js";
 import type { ModelRerun, RerunBudget } from "./model-rerun.js";
+import { rebuildTalk } from "./rebuild-talk.js";
 import { type RerunEnvironment, sampleReruns, setRerunBudget } from "./rerun-model.js";
+import { validateRerunPack } from "./rerun-pack.js";
 import { loadRerunSource } from "./rerun-source.js";
 import { compareUtilityDraft } from "./utility-counterfactual.js";
 import { assertWorldCommandContext, worldAuthorization } from "./world-commands.js";
@@ -226,7 +228,47 @@ export class PostgreSqlRunInspector {
       throw error;
     });
     if (source === null) return { status: "unavailable" } as const;
-    return sampleReruns(this.client, worldAuthorization(context), input.scope, source, input, env);
+    const authorization = worldAuthorization(context);
+    if (input.pack === undefined)
+      return sampleReruns(this.client, authorization, input.scope, source, input, env);
+    const candidate = await validateRerunPack(
+      input.pack,
+      input.scope.worldId,
+      env.WORLD_PACK_LIMITS,
+    );
+    if (!candidate.ok) return { status: "invalid_pack", refusal: candidate.refusal } as const;
+    if (source.feature !== "talk") return { status: "unavailable" } as const;
+    const rebuilt = await rebuildTalk(
+      this.client,
+      this.artifacts,
+      authorization,
+      input.scope,
+      source,
+      candidate.birth,
+    );
+    if (!rebuilt) return { status: "unavailable" } as const;
+    const request = {
+      ...rebuilt,
+      alias: input.alias ?? rebuilt.alias,
+      system: input.system ?? rebuilt.system,
+    };
+    const result = await sampleReruns(
+      this.client,
+      authorization,
+      input.scope,
+      { ...source, request },
+      input,
+      env,
+    );
+    if (result.status !== "ok") return result;
+    const requestDiff = Object.fromEntries(
+      (["alias", "system", "messages"] as const).flatMap((key) => {
+        const before = source.request[key];
+        const after = request[key];
+        return JSON.stringify(before) === JSON.stringify(after) ? [] : [[key, { before, after }]];
+      }),
+    );
+    return { requestDiff, ...result };
   }
 
   modelCalls(input: ModelCallSearch, context: TrustedExecutionContext): Promise<ModelCallPage> {

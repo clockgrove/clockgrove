@@ -35,6 +35,7 @@ import type { RerunSource } from "./rerun-source.js";
 import { wakeTriagePolicy } from "./wake-triage.js";
 
 export interface RerunEnvironment {
+  readonly WORLD_PACK_LIMITS?: string;
   readonly WORLD_MODEL_CONFIG?: string;
   readonly WAKE_TRIAGE_CONFIG?: string;
   readonly MODERATION_SHADOW_CONFIG?: string;
