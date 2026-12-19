@@ -134,7 +134,7 @@ function systemAuthorization(scope: Space): RuntimeAuthorizationContext {
   };
 }
 
-async function policies(client: PostgreSqlClient, scope: Space) {
+export async function consolidationPolicies(client: PostgreSqlClient, scope: Space) {
   const authorization = systemAuthorization(scope);
   const live = await withClientTransaction(client, { authorization }, async () => {
     const result = await client.query(
@@ -231,7 +231,7 @@ export function withConsolidationPorts<T>(
   privateArtifacts?: (client: PostgreSqlClient) => Promise<ArtifactStore>,
 ): Promise<T> {
   return connect(async (client) => {
-    const installed = await policies(client, scope);
+    const installed = await consolidationPolicies(client, scope);
     if (installed === undefined) throw new Error("consolidation requires a live timeline");
     const summaryAlias = productionAliases("consolidation.summary", "unused")[0]!;
     const summaryGateway = engineGateway("consolidation", {
@@ -347,7 +347,7 @@ export async function startDueConsolidation(
   const evidence = perceivers.filter((actor) => present.has(actor));
 
   const start = await connect(async (client) => {
-    const installed = await policies(client, scope);
+    const installed = await consolidationPolicies(client, scope);
     if (installed === undefined) return [];
     const { policy } = installed;
     const actorIds = evidence.filter((id) => consolidationOn(policy, id));

@@ -746,3 +746,50 @@ REVOKE ALL ON FUNCTION clockgrove.retire_session_decisions() FROM PUBLIC;
 CREATE TRIGGER conversation_sessions_retire_decisions AFTER UPDATE OF state ON clockgrove.conversation_sessions
   FOR EACH ROW WHEN (NEW.state = 'deleted' AND OLD.state <> 'deleted')
   EXECUTE FUNCTION clockgrove.retire_session_decisions();
+
+CREATE TABLE clockgrove.rerun_budgets (
+    tenant_id text NOT NULL,
+    world_id text NOT NULL,
+    limit_microusd bigint NOT NULL CHECK (limit_microusd BETWEEN 0 AND 9007199254740991),
+    charged_microusd bigint NOT NULL DEFAULT 0 CHECK (charged_microusd >= 0),
+    PRIMARY KEY (tenant_id,world_id),
+    FOREIGN KEY (tenant_id,world_id) REFERENCES clockgrove.worlds
+);
+ALTER TABLE clockgrove.rerun_budgets ENABLE ROW LEVEL SECURITY;
+ALTER TABLE clockgrove.rerun_budgets FORCE ROW LEVEL SECURITY;
+
+CREATE FUNCTION clockgrove.configure_reruns(t text,w text,tl text,s text,allowance bigint)
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+BEGIN
+  IF clockgrove.has_runtime_context(t) IS NOT TRUE OR NOT clockgrove.world_is_ready(t,w)
+    OR NOT EXISTS (
+      SELECT FROM clockgrove.world_memberships m
+      WHERE m.tenant_id=t AND m.world_id=w AND m.timeline_id=tl AND m.space_id=s
+        AND m.principal_id=clockgrove.runtime_principal_id() AND m.principal_id NOT LIKE 'system:%'
+        AND 'owner'=ANY(m.roles) AND NOT ('actor'=ANY(m.roles)) AND clockgrove.membership_in_force(m)
+      FOR SHARE OF m
+    ) THEN RETURN false;
+  END IF;
+  INSERT INTO clockgrove.rerun_budgets(tenant_id,world_id,limit_microusd)
+    VALUES (t,w,allowance)
+    ON CONFLICT (tenant_id,world_id) DO UPDATE SET limit_microusd=excluded.limit_microusd;
+  RETURN true;
+END $$;
+REVOKE ALL ON FUNCTION clockgrove.configure_reruns(text,text,text,text,bigint) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.configure_reruns(text,text,text,text,bigint) TO clockgrove_runtime;
+
+-- The world accounting principal reserves before dispatch. An interrupted batch keeps its hold.
+CREATE FUNCTION clockgrove.charge_reruns(t text,w text,charge bigint,settling boolean)
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+BEGIN
+  IF clockgrove.runtime_can_access(t,'operator_evidence') IS NOT TRUE
+    OR clockgrove.runtime_principal_id() IS DISTINCT FROM 'system:world:' || w THEN RETURN false;
+  END IF;
+  UPDATE clockgrove.rerun_budgets SET charged_microusd=charged_microusd+charge
+    WHERE tenant_id=t AND world_id=w
+      AND CASE WHEN settling THEN charge<0 AND charge>=-charged_microusd
+               ELSE charge>0 AND charge<=limit_microusd-charged_microusd END;
+  RETURN FOUND;
+END $$;
+REVOKE ALL ON FUNCTION clockgrove.charge_reruns(text,text,bigint,boolean) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.charge_reruns(text,text,bigint,boolean) TO clockgrove_runtime;

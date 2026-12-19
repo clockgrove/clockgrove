@@ -3,6 +3,7 @@ import {
   AuthorizationRefusedError,
   decodeCanonicalDocument,
   FORK_AUTHOR_GRANT,
+  InspectorRateLimitedError,
   NO_PRIVACY_CEILING,
   type RuntimeAuthorizationDenial,
   type WorldAuthorizationPort,
@@ -29,7 +30,10 @@ import {
 import { searchDecisionCalls } from "./decision-evidence.js";
 import { INSPECT_GRANT } from "./inspector.js";
 import { type ModelCallPage, type ModelCallSearch, searchModelCalls } from "./model-calls.js";
-import { ModelCostAccessRefused, type ModelCostQuery, queryModelCosts } from "./model-costs.js";
+import { type ModelCostQuery, queryModelCosts } from "./model-costs.js";
+import type { ModelRerun, RerunBudget } from "./model-rerun.js";
+import { type RerunEnvironment, sampleReruns, setRerunBudget } from "./rerun-model.js";
+import { loadRerunSource } from "./rerun-source.js";
 import { compareUtilityDraft } from "./utility-counterfactual.js";
 import { assertWorldCommandContext, worldAuthorization } from "./world-commands.js";
 
@@ -38,6 +42,8 @@ export const RUN_ROUTES = [
   "/v1/runtime/runs/inspect",
   "/v1/runtime/runs/search",
   "/v1/runtime/model-calls/search",
+  "/v1/runtime/model-calls/rerun",
+  "/v1/runtime/model-calls/rerun-budget",
   "/v1/runtime/model-costs/query",
   "/v1/runtime/why/counterfactual",
 ] as const;
@@ -187,6 +193,42 @@ export class PostgreSqlRunInspector {
     );
   }
 
+  rerunBudget(input: RerunBudget, context: TrustedExecutionContext) {
+    return this.read(input, context, async (authorization) => {
+      const roles = context.roles.map(String);
+      if (
+        !roles.includes("owner") ||
+        roles.includes("actor") ||
+        context.principalId.startsWith("system:")
+      )
+        throw new AuthorizationRefusedError("rerun budget requires a world owner");
+      return setRerunBudget(this.client, authorization, input.scope, input.limitMicrousd);
+    });
+  }
+
+  async rerun(input: ModelRerun, context: TrustedExecutionContext, env: RerunEnvironment) {
+    // Commit the inspection audit before sending any retained text to a provider.
+    const source = await this.read(input, context, async (authorization) => {
+      if (!context.privacyCeiling.allowedCategories.includes("conversation"))
+        throw new AuthorizationRefusedError("conversation access refused");
+      return loadRerunSource(
+        this.client,
+        this.artifacts,
+        authorization,
+        input.scope,
+        input.feature,
+        input.callId,
+      );
+    }).catch(async (error: unknown) => {
+      // Either admission or the serialized audit write can hit the shared limit.
+      if (error instanceof InspectorRateLimitedError)
+        await this.audit.record(worldAuthorization(context), access(input, "deny", "rate-limited"));
+      throw error;
+    });
+    if (source === null) return { status: "unavailable" } as const;
+    return sampleReruns(this.client, worldAuthorization(context), input.scope, source, input, env);
+  }
+
   modelCalls(input: ModelCallSearch, context: TrustedExecutionContext): Promise<ModelCallPage> {
     if (input.feature === "decision")
       return this.read(input, context, (authorization) =>
@@ -244,7 +286,7 @@ export class PostgreSqlRunInspector {
       reasonCode = "served";
       return output;
     } catch (error) {
-      if (error instanceof ModelCostAccessRefused) reasonCode = "authority-mismatch";
+      if (error instanceof AuthorizationRefusedError) reasonCode = "authority-mismatch";
       if (error instanceof RunNotFoundError) reasonCode = "not-found";
       throw error;
     } finally {
@@ -268,5 +310,13 @@ function access(
   reasonCode: InspectorAccess["reasonCode"],
 ): InspectorAccess {
   const { worldId, timelineId, spaceId } = input.scope;
-  return { subject: "agent-runs", worldId, timelineId, spaceId, decision, reasonCode };
+  return {
+    subject: "agent-runs",
+    ...("callId" in input && "count" in input ? { entryId: "rerun" as const } : {}),
+    worldId,
+    timelineId,
+    spaceId,
+    decision,
+    reasonCode,
+  };
 }

@@ -8,6 +8,7 @@ INSERT INTO clockgrove.worlds (tenant_id, world_id, lifecycle_status)
 VALUES ('tenant-a', 'world-a', 'ready'), ('tenant-b', 'world-b', 'ready');
 
 INSERT INTO clockgrove.referee_budgets VALUES ('tenant-b', 'world-b', false, 0);
+INSERT INTO clockgrove.rerun_budgets VALUES ('tenant-b', 'world-b', 0);
 INSERT INTO clockgrove.pilot_world_budgets VALUES ('tenant-b', 'world-b', 1);
 INSERT INTO clockgrove.pilot_turn_budgets VALUES ('tenant-b', 'session-b', 'message-b', 1);
 
