@@ -1,0 +1,250 @@
+import { principalPseudonym } from "@clockgrove/application";
+import {
+  createModelGateway,
+  type DecisionCallRecord,
+  type ModelCallRecord,
+  type ModelGateway,
+  type ModelGatewayOptions,
+} from "@clockgrove/model-gateway";
+import { currentTrace, freshTraceId } from "@clockgrove/persistence";
+import { now } from "./clock.js";
+import {
+  keyValues,
+  nanos,
+  type OtlpTelemetryEnvironment,
+  otlpExporter,
+  RESOURCE,
+} from "./otlp-telemetry-sink.js";
+
+export interface EngineEnvironment extends OtlpTelemetryEnvironment {
+  readonly TELEMETRY_PSEUDONYM_KEY?: string;
+}
+
+let environment: EngineEnvironment = {};
+let retain: (work: Promise<unknown>) => void;
+
+export function installEngineTelemetry(env: EngineEnvironment, waitUntil: typeof retain): void {
+  environment = env;
+  retain = waitUntil;
+}
+
+interface EngineSpan {
+  name: string;
+  traceId: string;
+  spanId: string;
+  parentSpanId?: string | undefined;
+  startMs: number;
+  outcome: string;
+  worldId?: string | undefined;
+  kind: "request" | "command" | "pass";
+}
+
+const scope = { name: "clockgrove.engine" };
+type Labels = Record<string, string>;
+type Post = NonNullable<ReturnType<typeof otlpExporter>>;
+
+function background(work: (post: Post) => Promise<void>): void {
+  try {
+    const post = otlpExporter(environment);
+    if (post) retain(work(post).catch(() => undefined));
+  } catch {
+    // A malformed binding or failed export cannot affect an owner or a paid call.
+  }
+}
+
+function instruments(labels: Labels, startMs: number, endMs: number) {
+  const metrics: object[] = [];
+  const point = {
+    attributes: keyValues(labels),
+    startTimeUnixNano: nanos(startMs),
+    timeUnixNano: nanos(endMs),
+  };
+  function sum(name: string, value: number | null | undefined, unit = "1") {
+    if (value == null) return;
+    metrics.push({
+      name,
+      unit,
+      sum: {
+        aggregationTemporality: 1,
+        isMonotonic: true,
+        dataPoints: [{ ...point, asInt: String(value) }],
+      },
+    });
+  }
+  function histogram(name: string, value: number, unit = "s") {
+    // One observation per delta. OTLP permits a single bucket with no explicit bounds.
+    metrics.push({
+      name,
+      unit,
+      histogram: {
+        aggregationTemporality: 1,
+        dataPoints: [{ ...point, count: "1", sum: value, bucketCounts: ["1"] }],
+      },
+    });
+  }
+  return { metrics, sum, histogram };
+}
+
+async function send(post: Post, span: object, metrics: object[]) {
+  const requests = [
+    post("/v1/traces", {
+      resourceSpans: [{ resource: RESOURCE, scopeSpans: [{ scope, spans: [span] }] }],
+    }),
+  ];
+  if (metrics.length)
+    requests.push(
+      post("/v1/metrics", {
+        resourceMetrics: [{ resource: RESOURCE, scopeMetrics: [{ scope, metrics }] }],
+      }),
+    );
+  await Promise.all(requests.map(async (request) => (await request).body?.cancel()));
+}
+
+export function engineSpan(event: EngineSpan): void {
+  background(async (post) => {
+    const end = Math.max(event.startMs, now());
+    const labels = {
+      ...(event.worldId === undefined ? {} : { "clockgrove.world.id": event.worldId }),
+      "clockgrove.outcome": event.outcome,
+    };
+    const { metrics, sum, histogram } = instruments(labels, event.startMs, end);
+    if (event.kind === "command") {
+      sum("clockgrove.commands", 1);
+      histogram("clockgrove.command.duration", (end - event.startMs) / 1000);
+    }
+    await send(
+      post,
+      {
+        traceId: event.traceId,
+        spanId: event.spanId,
+        parentSpanId: event.parentSpanId,
+        name: event.name,
+        kind: event.kind === "request" ? 2 : 1,
+        startTimeUnixNano: nanos(event.startMs),
+        endTimeUnixNano: nanos(end),
+        attributes: keyValues(labels),
+        status: event.outcome === "failed" ? { code: 2 } : {},
+      },
+      metrics,
+    );
+  });
+}
+
+type Call = ModelCallRecord | DecisionCallRecord;
+
+function modelCall(feature: string, traceId: string | undefined, record: Call, failed: boolean) {
+  background(async (post) => {
+    const trace = currentTrace();
+    const id = traceId ?? trace?.traceId ?? freshTraceId();
+    const end = now();
+    const { tenantId, worldId, principalId } = record.attribution;
+    const attempts = "attempts" in record ? record.attempts : [];
+    const last = attempts.at(-1);
+    const route = "attempts" in record ? last : record;
+    const model = route?.model;
+    // An unmetered attempt (e.g. a 503) must not suppress a fallback's reported usage.
+    function reported(
+      key:
+        | "inputTokens"
+        | "outputTokens"
+        | "cachedInputTokens"
+        | "cacheWriteInputTokens"
+        | "reasoningTokens",
+    ) {
+      if (!("attempts" in record))
+        return key === "inputTokens" || key === "outputTokens" ? record[key] : undefined;
+      let total: number | undefined;
+      for (const attempt of attempts) {
+        const value = attempt[key];
+        if (value != null) total = (total ?? 0) + value;
+      }
+      return total;
+    }
+    const input = reported("inputTokens");
+    const output = reported("outputTokens");
+    let duration = "latencyMs" in record ? record.latencyMs : 0;
+    let firstText: number | undefined;
+    for (const attempt of attempts) {
+      if (firstText === undefined && attempt.firstByteMs !== null)
+        firstText = duration + attempt.firstByteMs;
+      duration += attempt.latencyMs;
+    }
+    const labels = {
+      "clockgrove.world.id": worldId,
+      "clockgrove.feature": feature,
+      "clockgrove.outcome": failed ? "failed" : "succeeded",
+      ...(model ? { "gen_ai.request.model": model } : {}),
+    };
+    const { metrics, sum, histogram } = instruments(labels, end - duration, end);
+    sum("clockgrove.model.calls", 1);
+    if (failed) sum("clockgrove.model.failures", 1);
+    sum("clockgrove.model.cost_microusd", record.costMicrousd, "{microdollar}");
+    histogram("gen_ai.client.operation.duration", duration / 1000);
+    if (firstText !== undefined) histogram("clockgrove.model.time_to_first_text", firstText / 1000);
+    if (input != null && output != null)
+      histogram("gen_ai.client.token.usage", input + output, "{token}");
+    sum("clockgrove.model.tokens.input", input, "{token}");
+    sum("clockgrove.model.tokens.output", output, "{token}");
+    sum("clockgrove.model.tokens.cached_input", reported("cachedInputTokens"), "{token}");
+    sum("clockgrove.model.tokens.cache_write_input", reported("cacheWriteInputTokens"), "{token}");
+    sum("clockgrove.model.tokens.reasoning", reported("reasoningTokens"), "{token}");
+
+    const pseudonym =
+      principalId &&
+      (await principalPseudonym(
+        environment.TELEMETRY_PSEUDONYM_KEY,
+        tenantId,
+        worldId,
+        principalId,
+      ));
+    await send(
+      post,
+      {
+        traceId: id,
+        spanId: freshTraceId().slice(-16),
+        parentSpanId: trace?.traceId === id ? trace.spanId : undefined,
+        name: model ? `chat ${model}` : "chat",
+        kind: 3,
+        startTimeUnixNano: nanos(end - duration),
+        endTimeUnixNano: nanos(end),
+        attributes: keyValues({
+          ...labels,
+          "gen_ai.operation.name": "chat",
+          ...(last || "providerCalled" in record
+            ? { "gen_ai.provider.name": last?.provider ?? "vercel-ai-gateway" }
+            : {}),
+          ...(route?.responseModel ? { "gen_ai.response.model": route.responseModel } : {}),
+          ...(input == null ? {} : { "gen_ai.usage.input_tokens": input }),
+          ...(output == null ? {} : { "gen_ai.usage.output_tokens": output }),
+          ...(pseudonym ? { "principal.pseudonym": pseudonym } : {}),
+        }),
+        status: failed ? { code: 2 } : {},
+      },
+      metrics,
+    );
+  });
+}
+
+export function observeGateway(feature: string, gateway: ModelGateway): ModelGateway {
+  async function observe<T extends { status: string; record: Call }>(
+    traceId: string | undefined,
+    pending: Promise<T>,
+  ) {
+    const outcome = await pending;
+    modelCall(feature, traceId, outcome.record, outcome.status === "failed");
+    return outcome;
+  }
+  return {
+    inspect: gateway.inspect,
+    stream: (request, signal, onText) =>
+      observe(request.attribution.traceId, gateway.stream(request, signal, onText)),
+    generateObject: (request, signal) =>
+      observe(request.attribution.traceId, gateway.generateObject(request, signal)),
+    decide: (request, signal) =>
+      observe(request.attribution.traceId, gateway.decide(request, signal)),
+  };
+}
+
+export function engineGateway(feature: string, options: ModelGatewayOptions): ModelGateway {
+  return observeGateway(feature, createModelGateway(options));
+}

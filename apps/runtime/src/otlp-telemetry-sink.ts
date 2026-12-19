@@ -4,6 +4,7 @@ import {
   NO_TELEMETRY,
   type TelemetrySink,
 } from "@clockgrove/application";
+import { currentTrace } from "@clockgrove/persistence";
 import { now } from "./clock.js";
 
 export interface OtlpTelemetryEnvironment {
@@ -21,7 +22,7 @@ export const OTLP_TIMEOUT_MS = 10_000;
 /** The only decision route moderation judges use (`moderationShadowDecider`). */
 const PROVIDER = "vercel-ai-gateway";
 const SCOPE = { name: "clockgrove.moderation" };
-const RESOURCE = {
+export const RESOURCE = {
   attributes: [{ key: "service.name", value: { stringValue: "clockgrove-runtime" } }],
 };
 
@@ -50,9 +51,9 @@ const anyValue = (value: Value): AnyValue =>
             ? { intValue: String(value) }
             : { doubleValue: value }
           : { kvlistValue: { values: keyValues(value) } };
-const keyValues = (record: Readonly<Record<string, Value>>): KeyValue[] =>
+export const keyValues = (record: Readonly<Record<string, Value>>): KeyValue[] =>
   Object.entries(record).map(([key, value]) => ({ key, value: anyValue(value) }));
-const nanos = (ms: number) => (BigInt(Math.round(ms)) * 1_000_000n).toString();
+export const nanos = (ms: number) => (BigInt(Math.round(ms)) * 1_000_000n).toString();
 const randomHex = (bytes: number) =>
   Array.from(crypto.getRandomValues(new Uint8Array(bytes)), (byte) =>
     byte.toString(16).padStart(2, "0"),
@@ -84,6 +85,7 @@ function judgementAttributes(event: ModerationJudgementEvent): Record<string, Va
 
 /** The OTLP/HTTP JSON bodies of one judgement: one log record, its counter points and one span. */
 function otlpModerationBodies(event: ModerationJudgementEvent, nowMs: number) {
+  const trace = currentTrace();
   const start = nanos(nowMs - (event.latencyMs ?? 0));
   const end = nanos(nowMs);
   const attributes = judgementAttributes(event);
@@ -152,7 +154,8 @@ function otlpModerationBodies(event: ModerationJudgementEvent, nowMs: number) {
               scope: SCOPE,
               spans: [
                 {
-                  traceId: randomHex(16),
+                  traceId: trace?.traceId ?? randomHex(16),
+                  parentSpanId: trace?.spanId,
                   spanId: randomHex(8),
                   name: event.model === null ? "chat" : `chat ${event.model}`,
                   kind: 3, // CLIENT
@@ -201,7 +204,7 @@ function otlpHeaders(value: string | undefined): Headers {
   return headers;
 }
 
-function otlpExporter(environment: OtlpTelemetryEnvironment) {
+export function otlpExporter(environment: OtlpTelemetryEnvironment) {
   const base = environment.TELEMETRY_OTLP_ENDPOINT;
   if (!base) return undefined;
   let end = base.length;

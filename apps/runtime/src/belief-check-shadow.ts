@@ -10,7 +10,6 @@ import {
 import { decodeBrowserScope, decodeOpaqueId } from "@clockgrove/contracts";
 import {
   AiSdkDecisionAdapter,
-  createModelGateway,
   type DecisionAdapter,
   decisionAlias,
   InMemoryModelBudget,
@@ -25,6 +24,7 @@ import {
 import { now } from "./clock.js";
 import { storeDecisionEvidence } from "./decision-evidence.js";
 import { gatewayShadowDecider } from "./decision-shadow.js";
+import { engineGateway } from "./engine-telemetry.js";
 import { featureAccounting } from "./model-accounting.js";
 import { modelSafetyIdentifier } from "./model-safety-identifier.js";
 
@@ -100,7 +100,7 @@ export async function recordBeliefChecks(
     model: policy.model,
     maxCostMicrousd: policy.maxCostMicrousd,
   });
-  const gateway = createModelGateway({
+  const gateway = engineGateway("belief-check-shadow", {
     aliases: [],
     adapters: {},
     decisionAliases: [alias],

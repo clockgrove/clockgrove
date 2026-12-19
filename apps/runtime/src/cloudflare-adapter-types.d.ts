@@ -1,5 +1,8 @@
 /** Minimal built-in runtime declarations; provider tooling is deliberately deferred. */
 declare module "cloudflare:workers" {
+  export interface WorkerBindings {}
+  export const env: WorkerBindings & import("./engine-telemetry.js").EngineEnvironment;
+  export function waitUntil(work: Promise<unknown>): void;
   export class WorkerEntrypoint<Env = unknown> {
     constructor(ctx: unknown, env: Env);
     protected readonly env: Env;

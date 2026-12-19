@@ -5,6 +5,7 @@ import {
   type ModelGateway,
   z,
 } from "@clockgrove/model-gateway";
+import { engineGateway } from "./engine-telemetry.js";
 import { featureCallId, modelTrace } from "./traced-model-gateway.js";
 
 /** Provider-neutral structured gateway adapter; source attribution is added by the application decoder. */
@@ -70,7 +71,6 @@ import {
 import { decodeOpaqueId, GRAPH_MAX_SOURCE_PROPOSALS } from "@clockgrove/contracts";
 import {
   AiSdkRouteAdapter,
-  createModelGateway,
   InMemoryModelBudget,
   type ModelAliasDefinition,
   type RouteAdapter,
@@ -107,7 +107,7 @@ export function graphExtractionGateway(
   signingSecret?: string,
   adapter?: RouteAdapter,
 ): ModelGateway {
-  return createModelGateway({
+  return engineGateway("graph-extraction", {
     aliases: [policy.alias],
     adapters: {
       "vercel-ai-gateway":

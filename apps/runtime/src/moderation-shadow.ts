@@ -19,7 +19,6 @@ import {
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import {
   AiSdkDecisionAdapter,
-  createModelGateway,
   type DecisionAdapter,
   decisionAlias,
   InMemoryModelBudget,
@@ -33,6 +32,7 @@ import {
 } from "@clockgrove/persistence";
 import { now } from "./clock.js";
 import { type DecisionRecorder, gatewayShadowDecider } from "./decision-shadow.js";
+import { engineGateway } from "./engine-telemetry.js";
 import { type FeatureConnection, featureAccounting } from "./model-accounting.js";
 import { modelSafetyIdentifier } from "./model-safety-identifier.js";
 
@@ -111,7 +111,7 @@ export function moderationShadowDecider(
   recordDecision?: DecisionRecorder,
 ): ShadowDecider | undefined {
   if (!adapter && !environment.VERCEL_AI_GATEWAY_API_KEY) return undefined;
-  const gateway = createModelGateway({
+  const gateway = engineGateway("moderation-shadow", {
     aliases: [],
     adapters: {},
     decisionAliases: [

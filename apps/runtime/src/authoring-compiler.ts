@@ -14,6 +14,7 @@ import { type PostgreSqlClient, PostgreSqlWorldOwnerReader } from "@clockgrove/p
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { installedChangesetCatalog } from "./authoring-catalog.js";
 import { AUTHORING_OUTPUT_CONTRACT } from "./authoring-output-contract.js";
+import { observeGateway } from "./engine-telemetry.js";
 import { modelTrace } from "./traced-model-gateway.js";
 
 export const AUTHORING_COMPILER_VERSION = "world-changeset@1";
@@ -98,7 +99,7 @@ export async function compileAuthoringRequest(options: {
   });
   // Issue #536 permits exactly one retry after schema refusal; other failures return immediately.
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    const result = await gateway.generateObject({
+    const result = await observeGateway("authoring", gateway).generateObject({
       alias: options.alias,
       callId: `${options.runId}:compiler:${attempt}`,
       attribution: {

@@ -15,7 +15,6 @@ import { type DeclaredWakeRoutine, decodeOpaqueId } from "@clockgrove/contracts"
 import { compileSkillPolicy, evaluateCompiledPolicy } from "@clockgrove/kernel";
 import {
   AiSdkDecisionAdapter,
-  createModelGateway,
   type DecisionAdapter,
   decisionAlias,
   InMemoryModelBudget,
@@ -30,6 +29,7 @@ import {
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { now } from "./clock.js";
 import { type DecisionRecorder, gatewayShadowDecider } from "./decision-shadow.js";
+import { engineGateway } from "./engine-telemetry.js";
 import { type FeatureConnection, featureAccounting } from "./model-accounting.js";
 import { modelSafetyIdentifier } from "./model-safety-identifier.js";
 import { policyWakeInputSets } from "./policy-wakes.js";
@@ -91,7 +91,7 @@ export function wakeTriageDecider(
     model: policy.model,
     maxCostMicrousd: policy.maxCostMicrousd,
   });
-  const gateway = createModelGateway({
+  const gateway = engineGateway("wake-triage", {
     aliases: [],
     adapters: {},
     decisionAliases: [alias],
