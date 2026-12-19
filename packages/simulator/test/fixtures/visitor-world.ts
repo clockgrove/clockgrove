@@ -5,7 +5,7 @@ import { loadPack, WORLDS_ROOT } from "../conformance/pack-source.js";
 import { type FixtureSource, type Json, sha256Hex } from "./lamp-hall.js";
 
 /** Materialize the visitor variant without changing the original hall's conformance inputs. */
-export async function buildVisitorWorldSource(perceptions = false): Promise<FixtureSource> {
+export async function buildVisitorWorldSource(perceptions = false, irreversible = false): Promise<FixtureSource> {
   const directory = join(WORLDS_ROOT, "fixture");
   const { source } = await loadPack(directory);
   const { manifest, resources } = source;
@@ -26,6 +26,13 @@ export async function buildVisitorWorldSource(perceptions = false): Promise<Fixt
         { type: "containment.removed", text: "{target} drops {actor}. {actorDescription}" },
         { type: "containment.transferred", text: "A".repeat(4096) },
       ],
+    } : irreversible ? {
+      ...policy,
+      entities: policy.entities.map((entity) => {
+        if (entity.id === "beacon.desk") return { ...entity, irreversibleUses: ["strike"] };
+        if (entity.id === "beacon.chair") return { ...entity, visitorUses: ["strike"] };
+        return entity;
+      }),
     } : policy)),
   });
   if (perceptions) manifest.policies.push({
