@@ -269,6 +269,7 @@ import {
   SERVICE_PROBE,
   serviceVersion,
 } from "./qualification-services.js";
+import { storeTalkSource } from "./rerun-source.js";
 import { runtimeRouteName } from "./routing.js";
 import type { RulePassState, RulePassTarget } from "./rule-firings.js";
 import { type SceneAuthorityFacts, sceneAuthorityFacts } from "./scene-audience.js";
@@ -3865,7 +3866,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
           }),
         );
       },
-      recordCall: async (participant, session, runId, record) => {
+      recordCall: async (participant, session, runId, record, _trace, request, answer) => {
         const context = this.#talkContexts.get(participant);
         if (context === undefined) return;
         const authorization = { ...worldAuthorization(context), personaId: participant.personaId };
@@ -3904,6 +3905,18 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
               },
             );
           }),
+        );
+        await withActorCapabilityClient(this.environment, async (client) =>
+          storeTalkSource(
+            client,
+            await composePrivateArtifactStore(this.environment, client),
+            authorization,
+            session.scope,
+            runId,
+            record,
+            request,
+            answer,
+          ),
         );
       },
       breakerTransitions: async (participant, session, runId, record) => {

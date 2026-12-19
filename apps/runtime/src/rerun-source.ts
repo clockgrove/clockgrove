@@ -1,0 +1,207 @@
+import {
+  ArtifactNotFoundError,
+  type ArtifactStore,
+  ArtifactTombstonedError,
+  AuthorizationRefusedError,
+  type RuntimeAuthorizationContext,
+} from "@clockgrove/application";
+import { type BrowserScope, decodeOpaqueId } from "@clockgrove/contracts";
+import { sha256Hex } from "@clockgrove/kernel";
+import type {
+  DecisionAnswer,
+  DecisionRequest,
+  ModelCallRecord,
+  ModelRequest,
+} from "@clockgrove/model-gateway";
+import { type PostgreSqlClient, withClientTransaction } from "@clockgrove/persistence";
+import { searchDecisionCalls } from "./decision-evidence.js";
+
+type TalkRequest = Pick<ModelRequest, "alias" | "system" | "messages">;
+interface Original {
+  answer: unknown;
+  answers?: Readonly<Record<string, DecisionAnswer>>;
+  model: string | null;
+  tokens: { inputTokens: number | null; outputTokens: number | null };
+  costMicrousd: number | null;
+  latencyMs: number | null;
+}
+
+export type RerunSource =
+  | { feature: "talk"; request: TalkRequest; original: Original }
+  | {
+      feature: "decision";
+      request: Omit<DecisionRequest, "callId" | "attribution">;
+      original: Original;
+    };
+
+const encoder = new TextEncoder();
+function talkArtifact(callId: string) {
+  return decodeOpaqueId(`talk-call:${sha256Hex(encoder.encode(callId))}`, "ArtifactId");
+}
+type Prompt = { partition_id: string; prompt_privacy_class: "conversation" | "private_cognition" };
+
+export async function storeTalkSource(
+  client: PostgreSqlClient,
+  artifacts: ArtifactStore,
+  authorization: RuntimeAuthorizationContext,
+  scope: BrowserScope,
+  runId: string,
+  record: ModelCallRecord,
+  { alias, system, messages }: TalkRequest,
+  answer: unknown,
+) {
+  const result = await withClientTransaction(client, { authorization }, () =>
+    client.query(
+      `SELECT partition_id, prompt_privacy_class FROM clockgrove.agent_runs
+      WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND space_id=$4 AND run_id=$5`,
+      [scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId, runId],
+    ),
+  );
+  const row = result.rows[0] as Prompt | undefined;
+  if (!row) throw new Error("Talk run unavailable");
+  const privacyClass = row.prompt_privacy_class;
+  // As for the run prompt, additional authority is local to the actor's encrypted write.
+  const ceiling = authorization.privacyCeiling;
+  await artifacts.put(
+    {
+      ...authorization,
+      privacyCeiling: {
+        ...ceiling,
+        allowedCategories: [...new Set([...ceiling.allowedCategories, privacyClass])],
+      },
+    },
+    {
+      ...scope,
+      partitionId: decodeOpaqueId(row.partition_id, "PartitionId"),
+      artifactId: talkArtifact(record.callId),
+      privacyClass,
+      mediaType: "application/json",
+      retentionClass: "durable",
+      bytes: encoder.encode(
+        JSON.stringify({
+          request: { alias, system, messages },
+          answer,
+          requestSha256: record.requestSha256,
+        }),
+      ),
+    },
+  );
+}
+
+export async function loadRerunSource(
+  client: PostgreSqlClient,
+  artifacts: ArtifactStore,
+  authorization: RuntimeAuthorizationContext,
+  scope: BrowserScope,
+  feature: "talk" | "decision",
+  callId: string,
+): Promise<RerunSource | null> {
+  const allowed = authorization.privacyCeiling.allowedCategories;
+  if (!allowed.includes("conversation"))
+    throw new AuthorizationRefusedError("conversation refused");
+  try {
+    if (feature === "decision") {
+      const { calls, nextCursor } = await searchDecisionCalls(
+        client,
+        artifacts,
+        authorization,
+        { scope, limit: 1 },
+        callId,
+      );
+      const row = calls[0];
+      if (!row || nextCursor) return null;
+      if (row.text === "redacted") throw new AuthorizationRefusedError("decision text refused");
+      const { request, answer, answers, usage, limits } = row.text;
+      if (sha256Hex(encoder.encode(request)) !== row.requestSha256)
+        throw new Error("decision digest mismatch");
+      const [alias, , state, question, extra, version] = JSON.parse(request) as [
+        string,
+        string,
+        string,
+        DecisionRequest["question"],
+        (DecisionRequest["questions"] | string)?,
+        string?,
+      ];
+      const promptVersion = typeof extra === "string" ? extra : version;
+      return {
+        feature,
+        request: {
+          alias,
+          state,
+          question,
+          ...limits,
+          ...(typeof extra === "object" ? { questions: extra } : {}),
+          ...(promptVersion === undefined ? {} : { promptVersion }),
+        },
+        original: {
+          answer,
+          answers,
+          model: usage?.responseModel ?? row.model,
+          tokens: {
+            inputTokens: usage?.inputTokens ?? null,
+            outputTokens: usage?.outputTokens ?? null,
+          },
+          costMicrousd: usage?.costMicrousd ?? null,
+          latencyMs: usage?.latencyMs ?? null,
+        },
+      };
+    }
+    const result = await withClientTransaction(client, { authorization }, () =>
+      client.query(
+        `SELECT r.partition_id,r.prompt_privacy_class,c.evidence,s.state,
+        clockgrove.runtime_conversation_participant(c.tenant_id,c.session_id) AS participant
+        FROM clockgrove.model_calls c JOIN clockgrove.agent_runs r USING(tenant_id,world_id,run_id)
+        LEFT JOIN clockgrove.conversation_sessions s ON s.tenant_id=c.tenant_id AND s.session_id=c.session_id
+        WHERE c.tenant_id=$1 AND c.world_id=$2 AND r.timeline_id=$3 AND r.space_id=$4
+          AND c.call_id=$5 AND c.evidence IS NOT NULL`,
+        [scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId, callId],
+      ),
+    );
+    const row = result.rows[0] as
+      | (Prompt & {
+          participant: boolean;
+          state: string | null;
+          evidence: Pick<ModelCallRecord, "requestSha256" | "costMicrousd" | "attempts">;
+        })
+      | undefined;
+    if (!row) return null;
+    if (!row.participant || !allowed.includes(row.prompt_privacy_class))
+      throw new AuthorizationRefusedError("Talk text refused");
+    if (!row.state || row.state === "deleted") return null;
+    const content = await artifacts.get(authorization, {
+      ...scope,
+      partitionId: decodeOpaqueId(row.partition_id, "PartitionId"),
+      artifactId: talkArtifact(callId),
+    });
+    const { request, answer, requestSha256 } = JSON.parse(
+      new TextDecoder().decode(content.bytes),
+    ) as { request: TalkRequest; answer: unknown; requestSha256: string };
+    if (
+      content.ref.privacyClass !== row.prompt_privacy_class ||
+      requestSha256 !== row.evidence.requestSha256
+    )
+      throw new Error("Talk evidence mismatch");
+    const { attempts, costMicrousd } = row.evidence;
+    const served = attempts.at(-1);
+    const total = (key: "inputTokens" | "outputTokens" | "latencyMs") =>
+      attempts.reduce<number | null>(
+        (sum, a) => (a[key] === null ? sum : (sum ?? 0) + a[key]),
+        null,
+      );
+    return {
+      feature,
+      request,
+      original: {
+        answer,
+        model: served?.responseModel ?? served?.model ?? null,
+        tokens: { inputTokens: total("inputTokens"), outputTokens: total("outputTokens") },
+        costMicrousd,
+        latencyMs: total("latencyMs"),
+      },
+    };
+  } catch (error) {
+    if (error instanceof ArtifactNotFoundError || error instanceof ArtifactTombstonedError)
+      return null;
+    throw error;
+  }
+}

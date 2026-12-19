@@ -265,7 +265,7 @@ export function describeScene(
 }
 
 // Decision: 4 KiB accommodates percent-encoded installation/candidate/version pins (256 bytes each).
-const OUTPUT = z.object({
+export const OUTPUT = z.object({
   reply: z.string().min(1).max(2000),
   command: z
     .object({
@@ -400,6 +400,8 @@ export interface ActorModelDeps {
     runId: string,
     record: ModelCallRecord,
     trace: TraceContext,
+    request: Pick<ModelRequest, "alias" | "system" | "messages">,
+    answer: unknown,
   ) => Promise<void>;
   /**
    * Records the breaker changes a step's model call caused on the run that made the call, before
@@ -585,10 +587,18 @@ export function actorPreparedResponder(deps: ActorModelDeps): PreparedResponder 
           withheld,
           trace,
           reserveFallback,
-          async (record) => {
+          async (record, answer = null) => {
             if (turn === undefined) return;
             try {
-              await deps.recordCall?.(participant, session, turn.runId, record, trace);
+              await deps.recordCall?.(
+                participant,
+                session,
+                turn.runId,
+                record,
+                trace,
+                request,
+                answer,
+              );
             } catch (error) {
               warnEvidenceFailure("model_call_evidence_not_recorded", record.callId, error);
             }
@@ -675,7 +685,7 @@ async function sendActorStep(
   withheld: number,
   trace: TraceContext,
   reserveFallback: ((microusd: number) => Promise<boolean>) | undefined,
-  recordEvidence: (record: ModelCallRecord) => Promise<void>,
+  recordEvidence: (record: ModelCallRecord, answer?: unknown) => Promise<void>,
 ): Promise<ConversationResponse> {
   let fallbackRefused = false;
   const outcome = await observeGateway("talk", deps.gateway).generateObject({
@@ -693,7 +703,7 @@ async function sendActorStep(
           onAdmissionError: recordEvidence,
         }),
   });
-  await recordEvidence(outcome.record);
+  await recordEvidence(outcome.record, outcome.status === "completed" ? outcome.value : null);
   if (outcome.status === "failed") {
     if (fallbackRefused)
       return {
