@@ -226,7 +226,9 @@ export function openPrivateGames(options: {
     const operation = start ? "start" : (route?.[2] ?? "answer");
     const read =
       request.method === "GET" &&
-      ["answer", "why", "score", "why-score", "journal", "recap", "hint", "calls"].includes(operation);
+      ["answer", "why", "score", "why-score", "journal", "recap", "hint", "calls"].includes(
+        operation,
+      );
     const copy = request.method === "POST" && operation === "copy";
     const write =
       request.method === "POST" &&
