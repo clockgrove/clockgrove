@@ -23,9 +23,9 @@ export interface EngineEnvironment extends OtlpTelemetryEnvironment {
 let environment: EngineEnvironment = {};
 let retain: (work: Promise<unknown>) => void;
 
-export function installEngineTelemetry(env: EngineEnvironment, waitUntil: typeof retain): void {
+export function installEngineTelemetry(env: EngineEnvironment, schedule: typeof retain): void {
   environment = env;
-  retain = waitUntil;
+  retain = schedule;
 }
 
 interface EngineSpan {

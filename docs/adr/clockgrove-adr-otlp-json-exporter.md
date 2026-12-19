@@ -1,8 +1,8 @@
 # ADR: OTLP/HTTP JSON Exporter Written by the Runtime
 
 **Status:** Proposed  
-**Version:** 1.1  
-**Date:** December 18, 2026  
+**Version:** 1.1\
+**Date:** December 18, 2026\
 **Applies to:** implementation Wave 9 and later (the runtime's `TELEMETRY_OTLP_ENDPOINT` setting)  
 **Scope:** Contentless moderation and engine telemetry exported from the world runtime (issues 270 and 1543)
 
