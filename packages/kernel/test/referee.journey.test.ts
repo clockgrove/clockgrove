@@ -7,6 +7,7 @@ import {
   replayVisitorReferee,
   type VisitorMap,
 } from "../src/index.js";
+import { FOUNDERS_SPEC, lifeWorld } from "./lifecycle.scenario.js";
 import { mover, spatialFixture } from "./spatial.scenario.js";
 
 const spaceId = "zone" as SpaceId;
@@ -133,4 +134,48 @@ it("rejects gold, teleportation and edits outside the allowed local mark", async
     possessions: [],
   });
   expect(current).toEqual(before);
+});
+
+it("replays a lethal ruling only for a marked living strike target", async () => {
+  const { state } = await lifeWorld(FOUNDERS_SPEC);
+  const target = state.entities.find((e) => e.objectId === "b-resident")!;
+  const spaceId = target.spaceId;
+  const pair = { toolId: "a-resident" as ObjectId, targetId: target.objectId };
+  const current = {
+    state: {
+      ...state,
+      entities: state.entities.map((e) => ({
+        ...e,
+        physics: { ...physics, mass: 800 },
+      })),
+    },
+    possessions: [],
+  };
+  const decide = (irreversible: boolean) =>
+    decideVisitorReferee(
+      {
+        entrySpaceId: spaceId,
+        spaces: [{ ...label(spaceId), exits: [] }],
+        entities: [
+          { ...tool, id: pair.toolId },
+          { ...desk, id: pair.targetId, irreversible },
+        ],
+      },
+      current,
+      { ...visitor, spaceId },
+      pair,
+      cause,
+      { kind: "kill" },
+    );
+  expect(decide(false).changed).toBe(false);
+  const ruling = decide(true);
+  if (!ruling.changed) throw new Error(ruling.reason);
+  expect(ruling.transition.killed).toBe(true);
+  const after = replayVisitorReferee(current.state, ruling.transition);
+  expect(after.entities.find((e) => e.objectId === target.objectId)?.lifecycle).toEqual({
+    status: "dead",
+  });
+  expect(after.lifecycle?.entries.find((e) => e.objectId === target.objectId)?.death).toMatchObject(
+    { cause: "health", diedAt: 0n },
+  );
 });
