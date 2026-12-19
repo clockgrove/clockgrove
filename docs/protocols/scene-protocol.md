@@ -565,14 +565,14 @@ anything else is an error code. Routes under `/v1/runtime/`:
 
 ### Reads (summary)
 
-Bodies: `{version: 1, tenantId, worldId, timelineId, spaceId, ...}`. Validate the requested scope, entity and entry.
-[living-yard observation](living-yard-observation.md) defines routes under `/v1/runtime/`:
+Bodies: `{version: 1, tenantId, worldId, timelineId, spaceId, ...}`. Validate scope, entity and entry.
+[Observation routes](living-yard-observation.md) under `/v1/runtime/`:
 `world-directory` (`{version: 1}`; per space), `world-readiness`, `world-status`,
 `away-summary`, `away-summary/read`, `entity`, `why`, `flashback`, `flashback/marks`, `view-trace`.
 Why/flashback accept journal identifiers without a shorter byte limit.
 
-`WorldClient.readVisitorMap` calls `POST /v1/runtime/visitors/map` for the
-[visitor map](visitor-anchors.md#visitor-map) of entered places and perceived exits.
+`WorldClient.readVisitorMap` (`POST /v1/runtime/visitors/map`) lists [entered places and perceived exits](visitor-anchors.md#visitor-map).
+[Visitor commands](visitor-anchors.md) bind identity from `POST /v1/runtime/visitors/context`.
 
 Recorded `why` decisions distinguish `selectionTier: "policy"` from `reflex` and `utility`. [Validated policy proposals](learning.md) cite private evaluation evidence without a model attempt.
 

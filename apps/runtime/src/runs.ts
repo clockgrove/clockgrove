@@ -19,7 +19,12 @@ import type {
   RunWalk,
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
-import { canonicalBytes, replayPolicyCounterfactual, sha256Hex } from "@clockgrove/kernel";
+import {
+  canonicalBytes,
+  consolidationPolicyOf,
+  replayPolicyCounterfactual,
+  sha256Hex,
+} from "@clockgrove/kernel";
 import {
   type InspectorAccess,
   type PostgreSqlClient,
@@ -27,12 +32,15 @@ import {
   PostgreSqlRunReader,
   withClientTransaction,
 } from "@clockgrove/persistence";
+import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { searchDecisionCalls } from "./decision-evidence.js";
 import { INSPECT_GRANT } from "./inspector.js";
 import { type ModelCallPage, type ModelCallSearch, searchModelCalls } from "./model-calls.js";
 import { type ModelCostQuery, queryModelCosts } from "./model-costs.js";
 import type { ModelRerun, RerunBudget } from "./model-rerun.js";
+import { rebuildTalk } from "./rebuild-talk.js";
 import { type RerunEnvironment, sampleReruns, setRerunBudget } from "./rerun-model.js";
+import { validateRerunPack } from "./rerun-pack.js";
 import { loadRerunSource } from "./rerun-source.js";
 import { compareUtilityDraft } from "./utility-counterfactual.js";
 import { assertWorldCommandContext, worldAuthorization } from "./world-commands.js";
@@ -226,7 +234,79 @@ export class PostgreSqlRunInspector {
       throw error;
     });
     if (source === null) return { status: "unavailable" } as const;
-    return sampleReruns(this.client, worldAuthorization(context), input.scope, source, input, env);
+    const authorization = worldAuthorization(context);
+    if (input.pack === undefined)
+      return sampleReruns(this.client, authorization, input.scope, source, input, env);
+    const candidate = await validateRerunPack(
+      input.pack,
+      input.scope.worldId,
+      env.WORLD_PACK_LIMITS,
+    );
+    if (!candidate.ok) return { status: "invalid_pack", refusal: candidate.refusal } as const;
+    if (source.feature === "decision") {
+      const { request } = source;
+      const consolidationAlias =
+        request.promptVersion === "consolidation-evidence@1"
+          ? consolidationPolicyOf(
+              candidate.birth.resources
+                .filter(({ kind }) => kind === "policies")
+                .map(({ id, version, bytes, path }) => ({
+                  id,
+                  version,
+                  value: decodeResource(bytes, path),
+                })),
+            ).modelAlias
+          : undefined;
+      const alias = input.alias ?? consolidationAlias ?? request.alias;
+      const result = await sampleReruns(
+        this.client,
+        authorization,
+        input.scope,
+        source,
+        { ...input, alias, consolidationAlias },
+        env,
+      );
+      if (result.status !== "ok") return result;
+      const before = request.question.instructions ?? null;
+      const requestDiff = {
+        ...(alias === request.alias ? {} : { alias: { before: request.alias, after: alias } }),
+        ...(input.system === undefined || input.system === before
+          ? {}
+          : { system: { before, after: input.system } }),
+      };
+      return { requestDiff, ...result };
+    }
+    const rebuilt = await rebuildTalk(
+      this.client,
+      this.artifacts,
+      authorization,
+      input.scope,
+      source,
+      candidate.birth,
+    );
+    if (!rebuilt) return { status: "unavailable" } as const;
+    const request = {
+      ...rebuilt,
+      alias: input.alias ?? rebuilt.alias,
+      system: input.system ?? rebuilt.system,
+    };
+    const result = await sampleReruns(
+      this.client,
+      authorization,
+      input.scope,
+      { ...source, request },
+      input,
+      env,
+    );
+    if (result.status !== "ok") return result;
+    const requestDiff = Object.fromEntries(
+      (["alias", "system", "messages"] as const).flatMap((key) => {
+        const before = source.request[key];
+        const after = request[key];
+        return JSON.stringify(before) === JSON.stringify(after) ? [] : [[key, { before, after }]];
+      }),
+    );
+    return { requestDiff, ...result };
   }
 
   modelCalls(input: ModelCallSearch, context: TrustedExecutionContext): Promise<ModelCallPage> {

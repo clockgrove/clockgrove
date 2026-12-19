@@ -1,6 +1,6 @@
 {
   "name": "create-clockgrove",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "private": true,
   "description": "Start a new Clockgrove world from a brief and play it in your browser.",
   "keywords": [
