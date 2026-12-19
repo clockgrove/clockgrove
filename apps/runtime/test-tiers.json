@@ -1378,6 +1378,11 @@
     "seconds": 5,
     "claim": "Durable authoring store serializes revision-fenced exact retries and refuses illegal transitions under native PostgreSQL authority."
   },
+  "test/pack-rerun.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 4.9,
+    "claim": "A candidate pack changes a historical Talk preview while world history and installed resources stay identical and refused previews spend nothing."
+  },
   "test/pack-upgrade.journey.postgres.test.ts": {
     "tier": 0,
     "seconds": 10,

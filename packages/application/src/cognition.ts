@@ -853,6 +853,9 @@ export function recordedInputs(
     // The recorded history entries are the turn's window, whatever the world's window was.
     historyWindow: messages.length,
     recordedEmptyScopes,
+    ...(memories.some(({ memory }) => memory.withheldBy !== undefined) || excludedScopes.length
+      ? { declaresDisclosure: true }
+      : {}),
     ...(manifest.entries.some((entry) => entry.rule === "vector_unavailable")
       ? { vectorUnavailable: true }
       : {}),
