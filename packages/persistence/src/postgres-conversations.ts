@@ -31,6 +31,7 @@ import {
   renderPrompt,
   type SkillValidationContext,
   type StoredCommandProposal,
+  sourceHash,
   type TurnAcceptance,
   type TurnCommandRecord,
   type TurnFiber,
@@ -42,6 +43,7 @@ import {
   type UsageAdmissionGrant,
 } from "@clockgrove/application";
 import {
+  type ActorDisclosure,
   type BrowserScope,
   CANCELLABLE_TURN_PHASES,
   type ContextManifest,
@@ -76,6 +78,7 @@ import {
   type UsageAdmissionSource,
   VOICE_DISCLOSURES,
   type VoiceMode,
+  withholdingRule,
 } from "@clockgrove/contracts";
 import {
   PostgreSqlActorDocuments,
@@ -275,6 +278,30 @@ export async function openWakeSession(
     ],
   );
   return sessionId;
+}
+
+function scopedInputs(
+  inputs: ContextInputs,
+  disclosure: ActorDisclosure | undefined,
+): ContextInputs {
+  if (!disclosure) return inputs;
+  const scopes = disclosure.retrievalScopes;
+  if (!scopes) return { ...inputs, declaresDisclosure: true };
+  return {
+    ...inputs,
+    declaresDisclosure: true,
+    documents: inputs.documents.filter(
+      (document) =>
+        document.writeClass === "protected" ||
+        scopes.includes(
+          document.kind === "session_summary" ? "session" : (document.scope ?? "actor"),
+        ),
+    ),
+    messages: scopes.includes("session") ? inputs.messages : [],
+    excludedScopes: (
+      ["session", "actor", "relationship", "space", "neighbourhood", "world"] as const
+    ).filter((scope) => !scopes.includes(scope)),
+  };
 }
 
 /** The heading of a turn prompt's recorded tool results, after which the model answers or calls again. */
@@ -2100,39 +2127,23 @@ export class PostgreSqlConversationStore implements ConversationStore {
         stored.row.voice_mode === "cognitive"
           ? await this.disclosure(tenantId, request.scope.worldId, String(stored.row.actor_id))
           : undefined;
-      const inputs: ContextInputs = {
-        ...(personality === undefined ? {} : { personality }),
-        sessionId: request.sessionId,
-        inputMessageId: request.messageId,
-        inputRevision: count,
-        tokenBudget: this.contextTokenBudget,
-        historyWindow: this.historyWindow,
-        documents: (await this.documents.candidates(tenantId, request.sessionId)).filter(
-          (document) =>
-            document.writeClass === "protected" ||
-            disclosure?.retrievalScopes === undefined ||
-            disclosure.retrievalScopes.includes(
-              document.kind === "session_summary" ? "session" : (document.scope ?? "actor"),
-            ),
-        ),
-        messages: (disclosure?.retrievalScopes !== undefined &&
-        !disclosure.retrievalScopes.includes("session")
-          ? []
-          : messages
-        ).map((row) => ({
-          messageId: String(row.message_id),
-          sequence: Number(row.sequence),
-          role: row.role as "caretaker" | "actor",
-        })),
-        ...(disclosure === undefined ? {} : { declaresDisclosure: true }),
-        ...(disclosure?.retrievalScopes === undefined
-          ? {}
-          : {
-              excludedScopes: (
-                ["session", "actor", "relationship", "space", "neighbourhood", "world"] as const
-              ).filter((scope) => !disclosure.retrievalScopes!.includes(scope)),
-            }),
-      };
+      const inputs: ContextInputs = scopedInputs(
+        {
+          ...(personality === undefined ? {} : { personality }),
+          sessionId: request.sessionId,
+          inputMessageId: request.messageId,
+          inputRevision: count,
+          tokenBudget: this.contextTokenBudget,
+          historyWindow: this.historyWindow,
+          documents: await this.documents.candidates(tenantId, request.sessionId),
+          messages: messages.map((row) => ({
+            messageId: String(row.message_id),
+            sequence: Number(row.sequence),
+            role: row.role as "caretaker" | "actor",
+          })),
+        },
+        disclosure,
+      );
       const texts = await this.admittedTexts(tenantId, inputs, estimateTokens(text));
       // Only the memories that fit are read, after their metadata is decided (issue 486).
       const retrieval = await this.documents.retrieve(
@@ -2201,7 +2212,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
     authorization: RuntimeAuthorizationContext,
     scope: BrowserScope,
     manifest: ContextManifest,
-    preview?: { style: string | undefined },
+    preview?: { style: string | undefined; disclosure: ActorDisclosure | undefined },
   ): Promise<{ context: AssembledContext; rebuilt?: AssembledContext } | null> {
     const reader = authorization as ConversationParticipant;
     const stored = await this.stored(reader, scope, manifest.sessionId);
@@ -2211,9 +2222,20 @@ export class PostgreSqlConversationStore implements ConversationStore {
       `${manifest.sessionId}:message:${manifest.inputMessageId}`,
     );
     const recorded = recordedInputs(manifest);
-    const cited = Array.isArray(recorded.retrieved)
-      ? recorded.retrieved.filter(({ withheldBy }) => withheldBy === undefined)
-      : [];
+    const cognitive = stored.row.voice_mode === "cognitive";
+    const disclosure = cognitive ? preview?.disclosure : undefined;
+    const privateAccess =
+      authorization.privacyCeiling.allowedCategories.includes("private_cognition");
+    const inScope = (memory: MemoryCandidate) =>
+      disclosure?.retrievalScopes === undefined ||
+      disclosure.retrievalScopes.includes(memory.scope ?? "actor");
+    const cited =
+      recorded.retrieved && recorded.retrieved !== "unavailable"
+        ? recorded.retrieved.filter(
+            (memory) =>
+              memory.withheldBy === undefined || (preview && privateAccess && inScope(memory)),
+          )
+        : [];
     const memories = await this.transaction(reader, () =>
       this.documents.memories(scope.tenantId, manifest.sessionId, cited, true),
     );
@@ -2253,19 +2275,54 @@ export class PostgreSqlConversationStore implements ConversationStore {
         continue;
       }
       if (!preview) return { context };
-      const { personality: _original, ...base } = inputs;
-      const candidate = {
-        ...base,
-        ...(stored.row.voice_mode === "cognitive" && preview.style !== undefined
-          ? { personality: { actorId: manifest.actorId, communicationStyle: preview.style } }
-          : {}),
-      };
+      const {
+        personality: _original,
+        recordedEmptyScopes: _markers,
+        declaresDisclosure: _declared,
+        excludedScopes: _excluded,
+        retrieved,
+        ...base
+      } = inputs;
+      const candidates: MemoryCandidate[] = [];
+      if (retrieved && retrieved !== "unavailable") {
+        for (const memory of retrieved) {
+          if (!inScope(memory)) continue;
+          if (
+            memory.kind === "source" ||
+            (memory.withheldBy === undefined && !disclosure?.withhold.length)
+          ) {
+            candidates.push(memory);
+            continue;
+          }
+          // A withheld manifest entry carries zero tokens. Only its exact, readable revision
+          // can supply the candidate policy's selectors and the real admission cost.
+          const text = memories.get(memoryKey(memory));
+          if (!privateAccess || text === undefined || sourceHash(text) !== memory.sourceHash)
+            return null;
+          const withheldBy = disclosure && withholdingRule(disclosure, memory.kind, text);
+          const { withheldBy: _previous, ...identity } = memory;
+          candidates.push({
+            ...identity,
+            tokens: estimateTokens(text),
+            ...(withheldBy === undefined ? {} : { withheldBy }),
+          });
+        }
+      }
+      const candidate = scopedInputs(
+        {
+          ...base,
+          retrieved: retrieved === "unavailable" ? retrieved : candidates,
+          ...(cognitive && preview.style !== undefined
+            ? { personality: { actorId: manifest.actorId, communicationStyle: preview.style } }
+            : {}),
+        },
+        disclosure,
+      );
       // Shortening the style can admit a previously excluded document or memory.
       const documents = documentDecisions(candidate, tokens).filter(({ rule }) => rule === null);
       const admitted = memoryDecisions(candidate, tokens).filter(({ rule }) => rule === null);
       if (
-        ((documents.length || admitted.length) &&
-          !authorization.privacyCeiling.allowedCategories.includes("private_cognition")) ||
+        ((documents.length || admitted.length) && !privateAccess) ||
         admitted.some(({ memory }) => !memories.has(memoryKey(memory)))
       )
         return null;
