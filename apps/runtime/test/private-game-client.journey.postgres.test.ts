@@ -9,8 +9,21 @@ import { writeLighthouseGame } from "../../../packages/simulator/test/fixtures/w
 import { type LocalWorldReady, runLocalWorld } from "../local/world.js";
 
 const run = promisify(execFile);
+const parent = "00-11223344556677889900aabbccddeeff-0123456789abcdef-01";
 const player = `
-import { PrivateGameClient } from "@clockgrove/client";
+import { PrivateGameClient, WorldClient } from "@clockgrove/client";
+const parents = [];
+const world = new WorldClient(process.argv[2], {
+  fetch(input, init) {
+    const request = new Request(input, init);
+    parents.push(request.headers.get("traceparent"));
+    return fetch(request);
+  }
+});
+const credential = async () => process.env.LOCAL_OWNER;
+const { signal } = new AbortController();
+const supplied = await world.readDirectory(credential, signal, { traceparent: "${parent}" });
+const generated = await world.readDirectory(credential, signal);
 const client = new PrivateGameClient(process.argv[2]);
 const { answer, token } = await client.start();
 const game = [answer.gameId, token];
@@ -27,6 +40,7 @@ const undo = await client.undo(...game);
 const over = await client.startOver(...game);
 const restart = await client.restart(...game);
 console.log(JSON.stringify({
+  parents, traces: [supplied.traceId, generated.traceId],
   start: [answer.turn, answer.outcome], refusal: [refused.turn, why.refusal, past.refusal], event,
   result: [won.turn, won.outcome, score, current.turn], points,
   history: journal.map(entry => entry.kind), resets: [undo.turn, over.turn, restart.turn]
@@ -61,16 +75,38 @@ it("wins the local lighthouse game using only the packed client", async ({ onTes
 
   const ready = Promise.withResolvers<LocalWorldReady>();
   const stop = Promise.withResolvers<void>();
+  const observations: string[] = [];
   const running = runLocalWorld(
-    { pack, port: 0, privateGameDirectory: join(work, "state"), sessionMs: 5 * 60_000 },
+    {
+      pack,
+      port: 0,
+      privateGameDirectory: join(work, "state"),
+      sessionMs: 5 * 60_000,
+      onRuntimeLog(message) {
+        if (message.includes("scene_observation_answered")) observations.push(message);
+      },
+    },
     ready.resolve,
     stop.promise,
   );
   try {
     const world = await Promise.race([ready.promise, running]);
     if (!world) throw new Error("Local world stopped before ready");
-    const result = await run(process.execPath, [script, world.origin], { cwd: work });
-    expect(JSON.parse(result.stdout)).toEqual({
+    const result = await run(process.execPath, [script, world.origin], {
+      cwd: work,
+      env: { ...process.env, LOCAL_OWNER: world.owner.credential },
+    });
+    const output = JSON.parse(result.stdout);
+    const generated = output.parents[1];
+    expect(generated).toMatch(/^00-(?!0{32})[a-f0-9]{32}-(?!0{16})[a-f0-9]{16}-00$/u);
+    const traces = [parent.slice(3, 35), generated.slice(3, 35)];
+    expect(traces[1]).not.toBe(traces[0]);
+    expect(
+      observations.map((line) => /traceId["']?:\s*["']([0-9a-f]{32})["']/u.exec(line)?.[1]),
+    ).toEqual(traces);
+    expect(output).toEqual({
+      parents: [parent, generated],
+      traces,
       start: [0, "playing"],
       refusal: [
         0,
