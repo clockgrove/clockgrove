@@ -12,23 +12,22 @@ The **Client release** workflow (`.github/workflows/client-release.yml`) publish
 `@clockgrove/client`, `clockgrove` and `create-clockgrove`.
 Only staged tarballs go to npm. The world packages keep their workspace manifests private.
 
-### Cut a release
+### How a release happens
 
-1. Raise the affected package's stable semantic version in its `packages/<directory>/package.json`
-   in the same pull request as the change. Raise the generator too when updating its bundled
-   toolchain. Before 1.0 a breaking change raises the minor version.
-2. Review the **Quality** checks share's `npm publish --dry-run` output for each staged
-   name, version and file list. To reproduce locally, run
-   `node scripts/ci/npm-release.mjs dry-run "$(mktemp -d)"`.
-3. Merge to `main`. Each push starts **Client release**. The build compares package versions
-   against npm and skips versions already released or behind the registry. When nothing
-   advances, there is no deployment to approve. For recovery, use **Actions → Client release
-   → Run workflow** on `main` to repeat the comparison.
-4. Inspect the build's `release-tarballs` artifact and SHA-256 sidecars before approving
-   the `npm-release` deployment. The publish job checks archive identity, digests and registry
-   versions again, then runs `npm publish` with `--provenance --access public` using the job's
-   OIDC identity. Check each package page on npm for the version and provenance linking
-   to the workflow run and commit.
+Every push to `main` runs **Client release**, and nobody approves it:
+
+1. The build packs each package and compares its contents with npm's latest release of it,
+   ignoring the manifest's `version` and `clockgroveRevision`. Identical packages are skipped.
+   Each changed one gets the next version: before 1.0, npm's latest with the minor version
+   raised. The source manifests keep `0.0.0`. Never edit a package's version in a pull request.
+2. The publish job checks archive identity, digests and registry versions again. It then runs
+   `npm publish` with `--provenance --access public` using the job's OIDC identity. It holds
+   the `client-release` concurrency group until npm lists every version it published, so the
+   next run compares against them.
+3. Pull requests preview the packages in the **Quality** checks share with
+   `npm publish --dry-run` at the source versions. To reproduce locally, run
+   `node scripts/ci/npm-release.mjs dry-run "$(mktemp -d)"`. For recovery, use
+   **Actions → Client release → Run workflow** on `main`.
 
 The toolchain goes out before the generator. When both advance together, the generator
 embeds the same toolchain bytes that CI publishes. A generator-only release downloads the
@@ -37,10 +36,11 @@ retain the registry archive's integrity digest.
 
 ### One-time setup
 
-Restrict the GitHub `npm-release` environment to `main` and require owner approval.
+Restrict the GitHub `npm-release` environment to `main`, with no required reviewers. npm's trusted
+publisher names that environment.
 Only the publish job has `id-token: write`. Keep npm tokens out of GitHub.
 
-Configure trusted publishing separately for each package **before approving a release**.
+Configure trusted publishing separately for each package **before its first release**.
 The npm CLI requires the package to exist first (`npm help trust`). If a name is new,
 the owner must first register it on npm using a lower bootstrap version, such as `0.0.0`,
 under a separate tag. That registration lacks workflow provenance. Reserve the actual

@@ -20,6 +20,12 @@ import { expect, it } from "vitest";
 import { reuseBootstrap } from "./installed-world.js";
 import { writeServiceSeams } from "./service-seams.js";
 
+// The release run sets the published versions; the archives under test carry the source ones.
+const sourceVersion = async (directory: string) =>
+  JSON.parse(
+    await readFile(path.resolve(import.meta.dirname, "../..", directory, "package.json"), "utf8"),
+  ).version as string;
+
 // Wait for sibling processes before scratch cleanup, even when an assertion fails.
 async function together<T>(first: Promise<T>, ...others: Promise<unknown>[]) {
   for (const result of await Promise.allSettled([first, ...others])) {
@@ -290,18 +296,19 @@ if (process.argv[1] === ${JSON.stringify(path.join(world, ".clockgrove/check.mjs
         "npm run check",
       );
       const manifest = JSON.parse(run("git", ["show", "HEAD:package.json"], world));
-      expect(manifest.dependencies.clockgrove).toBe("0.7.0");
+      const toolchainVersion = await sourceVersion("world-toolchain");
+      expect(manifest.dependencies.clockgrove).toBe(toolchainVersion);
       expect(manifest.clockgrove).toMatchObject({
-        creatorVersion: "0.7.0",
+        creatorVersion: await sourceVersion("create-clockgrove"),
         protocolVersion: 1,
-        version: "0.7.0",
+        version: toolchainVersion,
       });
       const lock = JSON.parse(run("git", ["show", "HEAD:package-lock.json"], world));
       const archive = await readFile(path.join(world, ".clockgrove/toolchain.tgz"));
       expect(archive.equals(await readFile(toolchain))).toBe(true);
       expect(lock.packages["node_modules/clockgrove"]).toMatchObject({
-        version: "0.7.0",
-        resolved: "https://registry.npmjs.org/clockgrove/-/clockgrove-0.7.0.tgz",
+        version: toolchainVersion,
+        resolved: `https://registry.npmjs.org/clockgrove/-/clockgrove-${toolchainVersion}.tgz`,
         integrity: `sha512-${createHash("sha512").update(archive).digest("base64")}`,
       });
       expect(await readFile(env.ASSETGROVE_CONFIG, "utf8")).toBe(

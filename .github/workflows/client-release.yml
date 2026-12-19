@@ -1,7 +1,7 @@
 name: Client release
 
-# The three public tarballs share the trusted publisher and approval gate.
-# Runbook: docs/runbooks/release.md.
+# Every push to main publishes whichever of the three public packages changed, at the next version.
+# The npm-release environment names the trusted publisher. Runbook: docs/runbooks/release.md.
 on:
   push:
     branches: [main]
@@ -31,7 +31,7 @@ jobs:
           package-manager-cache: false
       - run: corepack enable
       - run: pnpm install --frozen-lockfile --ignore-scripts
-      - name: Stage newer npm packages
+      - name: Stage changed npm packages at their next versions
         id: pack
         run: node scripts/ci/npm-release.mjs build "$RUNNER_TEMP/release"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -39,6 +39,7 @@ jobs:
         with:
           name: release-tarballs
           path: |
+            ${{ runner.temp }}/release/release.json
             ${{ runner.temp }}/release/*.tgz
             ${{ runner.temp }}/release/*.tgz.sha256
           if-no-files-found: error
@@ -65,5 +66,5 @@ jobs:
         with:
           name: release-tarballs
           path: ${{ runner.temp }}/release
-      - name: Verify approved archives and publish with npm provenance
+      - name: Verify the staged archives, publish with npm provenance and wait for npm to list them
         run: node scripts/ci/npm-release.mjs publish "$RUNNER_TEMP/release"
