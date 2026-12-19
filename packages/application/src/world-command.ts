@@ -827,7 +827,11 @@ async function runWorldCommand(
     if (!(error instanceof RefereePrepared) || !ports.referee) throw error;
     return execute({
       prepared: error.prepared,
-      answer: await ports.referee.dispatch(error.prepared, error.anchor),
+      // Spend follows the journal route. Settlement still checks the kernel birth partition.
+      answer: await ports.referee.dispatch(
+        { ...error.prepared, partitionId: request.route.partitionId },
+        error.anchor,
+      ),
     });
   });
   return {
