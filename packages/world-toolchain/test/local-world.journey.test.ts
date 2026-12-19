@@ -1,12 +1,12 @@
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
-import { expect, it } from "vitest";
+import { expect, it, onTestFinished } from "vitest";
 import { installRuntime } from "./installed-runtime.js";
 
 // Node 26's permission model also gates sockets (`--allow-net`); Node 24 has no such flag.
@@ -35,10 +35,8 @@ const play = `
   }
 `;
 
-async function prepareShowcase(sample: string) {
-  await cp(resolve(import.meta.dirname, "../../../worlds/fixture/reference"), sample, {
-    recursive: true,
-  });
+async function prepareShowcase(reference: string, sample: string) {
+  await cp(reference, sample, { recursive: true });
   const manifestPath = join(sample, "manifest.json");
   const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
   const path = "policies/visitors.json";
@@ -153,47 +151,53 @@ async function inspection(line: string) {
 
 it("plays the installed local world through the packed client and shuts down cleanly", async () => {
   const scratch = await mkdtemp(join(tmpdir(), "installed-world-"));
-  try {
-    const options = await installRuntime(scratch, true);
-    await prepareShowcase(join(scratch, "sample"));
-    const provider = join(scratch, "provider.mjs");
-    await writeFile(provider, gateway);
-    const postgres = execFileSync("pg_config", ["--bindir"], options).trim();
-    const env = {
-      ...options.env,
-      VERCEL_AI_GATEWAY_API_KEY: "",
-      XDG_STATE_HOME: scratch,
-      PATH: `${postgres}:${process.env.PATH}`,
-      // Restrict the launcher and its Node child to the installation and PostgreSQL tools.
-      NODE_OPTIONS: `--permission --allow-fs-read="${scratch}" --allow-fs-write="${scratch}" --allow-fs-read="${postgres}" --allow-child-process ${NET.join(" ")}`,
-    };
-    // A named seed makes the CLI compute the projection hash for the extended pack.
+  onTestFinished(() => rm(scratch, { recursive: true, force: true }));
+  const options = await installRuntime(scratch, true);
+  const reference = join(scratch, "node_modules/clockgrove/examples/reference");
+  const source = resolve(import.meta.dirname, "../../../worlds/fixture/reference");
+  const files = await readdir(source, { recursive: true, withFileTypes: true });
+  for (const file of files) {
+    if (!file.isFile()) continue;
+    const path = relative(source, join(file.parentPath, file.name));
+    expect(
+      (await readFile(join(reference, path))).equals(await readFile(join(source, path))),
+      path,
+    ).toBe(true);
+  }
+  const postgres = execFileSync("pg_config", ["--bindir"], options).trim();
+  const env = {
+    ...options.env,
+    VERCEL_AI_GATEWAY_API_KEY: "",
+    XDG_STATE_HOME: scratch,
+    PATH: `${postgres}:${process.env.PATH}`,
+    // Restrict the launcher and its Node child to the installation and PostgreSQL tools.
+    NODE_OPTIONS: `--permission --allow-fs-read="${scratch}" --allow-fs-write="${scratch}" --allow-fs-read="${postgres}" --allow-child-process ${NET.join(" ")}`,
+  };
+  await playWorld(["--example", "reference"], env);
+  await prepareShowcase(reference, join(scratch, "sample"));
+  const provider = join(scratch, "provider.mjs");
+  await writeFile(provider, gateway);
+  // A named seed makes the CLI compute the projection hash for the extended pack.
+  await playWorld(["--pack", "sample", "--seed", "showcase", "--spend-cap", "1.50"], {
+    ...env,
+    VERCEL_AI_GATEWAY_API_KEY: crypto.randomUUID(),
+    NODE_OPTIONS: `${env.NODE_OPTIONS} --import="${provider}"`,
+  });
+
+  async function playWorld(args: string[], environment: NodeJS.ProcessEnv) {
     const world = spawn(
       process.execPath,
       [
         "node_modules/.bin/clockgrove",
         "world",
         "dev",
-        "--pack",
-        "sample",
+        ...args,
         "--scenario",
         "showcase",
-        "--seed",
-        "showcase",
-        "--spend-cap",
-        "1.50",
         "--port",
         "0",
       ],
-      {
-        cwd: scratch,
-        env: {
-          ...env,
-          VERCEL_AI_GATEWAY_API_KEY: crypto.randomUUID(),
-          NODE_OPTIONS: `${env.NODE_OPTIONS} --import="${provider}"`,
-        },
-        timeout: options.timeout,
-      },
+      { cwd: scratch, env: environment, timeout: options.timeout },
     );
     const exited = once(world, "close");
     let logs = "";
@@ -205,6 +209,7 @@ it("plays the installed local world through the packed client and shuts down cle
       const { value } = await lines[Symbol.asyncIterator]().next();
       if (!value) throw new Error(`World exited before ready: ${logs}`);
       const ready = JSON.parse(value);
+      const edited = args.includes("--pack");
       const read = await inspection(value);
       const runClient = async (script: string) => {
         const pending = promisify(execFile)(
@@ -219,6 +224,7 @@ it("plays the installed local world through the packed client and shuts down cle
         return (await pending).stdout;
       };
       const game = Promise.resolve().then(async () => {
+        if (!edited) return;
         const result = await runClient(playGame);
         const { answer, north, up } = JSON.parse(result);
         expect(answer.turn).toBe(0);
@@ -283,6 +289,7 @@ it("plays the installed local world through the packed client and shuts down cle
             attribution: { principalId: "principal-player" },
           },
         });
+        if (!edited) return;
         const scope = { version: 1, ...ready.scope };
         const traceId = "abcd1234".repeat(4);
         const post = async (path: string, fields: object) => {
@@ -326,7 +333,10 @@ it("plays the installed local world through the packed client and shuts down cle
         });
         const journal = await read("world_journal", { schemaVersion: 1, ...ready.scope });
         const event = journal.events.find((row: { type: string }) => row.type === "WorldReady");
-        expect(event).toMatchObject({ eventId: expect.any(String), commandId: expect.any(String) });
+        expect(event).toMatchObject({
+          eventId: expect.any(String),
+          commandId: expect.any(String),
+        });
         expect(await read("event_why", { ...scope, eventId: event.eventId })).toMatchObject({
           commandId: event.commandId,
         });
@@ -339,7 +349,5 @@ it("plays the installed local world through the packed client and shuts down cle
       await exited;
     }
     expect(world.exitCode, logs).toBe(0);
-  } finally {
-    await rm(scratch, { recursive: true, force: true });
   }
 });
