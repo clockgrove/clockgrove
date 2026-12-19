@@ -39,6 +39,23 @@ async function prepareShowcase(sample: string) {
   await cp(resolve(import.meta.dirname, "../../../worlds/fixture/reference"), sample, {
     recursive: true,
   });
+  const scenarioPath = join(sample, "local-scenarios/showcase.json");
+  const scenario = JSON.parse(await readFile(scenarioPath, "utf8"));
+  scenario.steps.push({
+    as: "owner",
+    post: "/v1/runtime/talk",
+    body: {
+      version: 1,
+      tenantId: `\${tenantId}`,
+      worldId: `\${worldId}`,
+      timelineId: `\${timelineId}`,
+      spaceId: `\${spaceId}`,
+      sessionId: `\${session}`,
+      messageId: "scenario-wake",
+      text: "Good evening",
+    },
+  });
+  await writeFile(scenarioPath, JSON.stringify(scenario));
   const manifestPath = join(sample, "manifest.json");
   const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
   const path = "policies/visitors.json";
@@ -299,6 +316,19 @@ it("plays the installed local world through the packed client and shuts down cle
           return JSON.parse(await response.text());
         };
         const actorId = "fixture.keeper";
+        const feature = "decision";
+        const alias = "wake.triage";
+        const answer = { type: "choice", label: "full_turn", confidence: 0.82 };
+        const { calls } = await post("model-calls/search", { feature });
+        expect(calls).toMatchObject([
+          {
+            feature,
+            actorId,
+            alias,
+            callId: expect.any(String),
+            text: { answer, request: expect.any(String) },
+          },
+        ]);
         const { sessionId } = await post("conversations/create", { actorId });
         expect(
           await post("talk", { sessionId, messageId: "inspection", text: "Hello" }),
@@ -325,6 +355,35 @@ it("plays the installed local world through the packed client and shuts down cle
           ],
         });
         const journal = await read("world_journal", { schemaVersion: 1, ...ready.scope });
+        const budget = async (limitMicrousd: number) =>
+          expect(await post("model-calls/rerun-budget", { limitMicrousd })).toEqual({
+            status: "ok",
+            limitMicrousd,
+          });
+        const preview = (count: number) =>
+          post("model-calls/rerun", { feature, callId: calls[0].callId, count });
+        const sample = {
+          answer,
+          model: "scripted/wake-triage",
+          tokens: { inputTokens: 11, outputTokens: 2 },
+          costMicrousd: 12,
+          latencyMs: expect.any(Number),
+        };
+        await budget(24);
+        expect(await preview(2)).toMatchObject({
+          status: "ok",
+          original: sample,
+          reruns: [
+            { ...sample, alias },
+            { ...sample, alias },
+          ],
+          frequencies: { full_turn: 2 },
+          namedFrequencies: {},
+        });
+        // The previous 24 microdollars remain charged, leaving one less than a sample.
+        await budget(35);
+        expect(await preview(1)).toEqual({ status: "budget_refused" });
+        expect(await read("world_journal", { schemaVersion: 1, ...ready.scope })).toEqual(journal);
         const event = journal.events.find((row: { type: string }) => row.type === "WorldReady");
         expect(event).toMatchObject({ eventId: expect.any(String), commandId: expect.any(String) });
         expect(await read("event_why", { ...scope, eventId: event.eventId })).toMatchObject({
