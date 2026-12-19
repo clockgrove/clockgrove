@@ -131,7 +131,7 @@ it("previews five private decisions and an alternate Talk alias without changing
           answer: { reply: "Preview only" },
           model: "talk-preview",
           tokens: { inputTokens: 12, outputTokens: 3 },
-          costMicrousd: 15,
+          costMicrousd: 108, // Reference route prices 12 input at 4 and 3 output at 20.
           latencyMs: expect.any(Number),
         },
       ],
@@ -145,10 +145,10 @@ it("previews five private decisions and an alternate Talk alias without changing
     expect(await costs("day")).toEqual(days);
     expect(await costs("world")).toMatchObject({
       byFeature: expect.arrayContaining([
-        expect.objectContaining({ feature: "rerun", calls: 6, knownCostMicrousd: 75 }),
+        expect.objectContaining({ feature: "rerun", calls: 6, knownCostMicrousd: 168 }),
       ]),
     });
-    await budget(75);
+    await budget(168);
     expect((await rerun(decision)).body).toEqual({ status: "budget_refused" });
     expect((await post("conversations/delete", { sessionId })).status).toBe(200);
     expect((await rerun(decision)).body).toEqual({ status: "unavailable" });
