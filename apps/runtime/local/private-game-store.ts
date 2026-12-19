@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { type GameAnswer, type GameEvent, SCENARIO_LIMITS } from "@clockgrove/simulator";
 
 import { type CostRow, costTotals } from "../src/cost-totals.js";
-import type { callRecord, completion } from "./private-game-calls.js";
+import { type callRecord, completion } from "./private-game-calls.js";
 
 type Call = ReturnType<typeof callRecord>;
 
@@ -122,6 +122,9 @@ export function openGameStore(directory: string, now: () => number) {
     "UPDATE game_calls SET completion = ?, completed_at = ? WHERE game_id = ? AND sequence = ? AND completion IS NULL",
   );
   const exists = db.prepare("SELECT 1 FROM game_calls WHERE game_id = ? AND sequence = ?");
+  const prompt = db.prepare(
+    "SELECT record, completion FROM game_calls WHERE game_id = ? AND sequence = ?",
+  );
   const inspect = db.prepare(
     "SELECT sequence, record, completion FROM game_calls WHERE game_id = ? AND sequence > ? ORDER BY sequence LIMIT ?",
   );
@@ -283,6 +286,37 @@ export function openGameStore(directory: string, now: () => number) {
     denyInspection(id: string, viewer: string, operation: "calls" | "copy" | "costs") {
       access(() => audit.run(viewer, id, operation, "deny"));
     },
+    prompt(
+      entry: { gameId: string; callId: string },
+      viewer: string,
+      ceiling: { conversation: boolean; privateCognition: boolean } | undefined,
+    ) {
+      return access(() => {
+        const { gameId, callId } = entry;
+        const [sequence, ordinal] = callId.split(".").map(Number);
+        const row = ceiling && prompt.get(gameId, sequence!);
+        const input = row?.completion
+          ? completion(JSON.parse(String(row.completion)))?.modelCalls[ordinal! - 1]?.input
+          : undefined;
+        if (!row || !input || !ceiling) {
+          audit.run(viewer, gameId, `prompt:${callId}`, "deny");
+          return;
+        }
+        const { privacyClass, text } = input;
+        const withheldReason = !ceiling.conversation
+          ? "conversation"
+          : privacyClass === "private_cognition" && !ceiling.privateCognition
+            ? "private_cognition"
+            : null;
+        audit.run(viewer, gameId, `prompt:${callId}`, withheldReason ? "withheld" : "allow");
+        const { wordLength }: Call = JSON.parse(String(row.record));
+        return {
+          prompt: { artifactId: callId, privacyClass, text: withheldReason ? null : text },
+          withheldReason,
+          wordLength,
+        };
+      });
+    },
     inspect(id: string, principal: string, conversation: boolean, after: number, limit: number) {
       return access((time) => {
         if (!db.prepare("SELECT 1 FROM games WHERE id = ?").get(id)) return;
@@ -291,11 +325,15 @@ export function openGameStore(directory: string, now: () => number) {
           const result =
             row.completion === null
               ? { answerBytes: null, elapsedMs: null, modelCalls: [] }
-              : JSON.parse(String(row.completion));
+              : completion(JSON.parse(String(row.completion)));
+          if (!result) throw new Error("Invalid stored private game completion");
           return {
             sequence: row.sequence,
             ...call,
             ...result,
+            modelCalls: result.modelCalls.map(({ input, ...metrics }, index) =>
+              input ? { ...metrics, callId: `${row.sequence}.${index + 1}` } : metrics,
+            ),
             words: conversation || call.words === null ? call.words : "redacted",
           };
         });

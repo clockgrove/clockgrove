@@ -4,6 +4,7 @@ import {
   exactKeys,
   literal,
   nonNegativeInteger,
+  type ProtectedPayload,
   record,
   string,
 } from "@clockgrove/contracts/client";
@@ -295,6 +296,32 @@ export const decodePrivateGameEventWhy = fields({ event: entry }, { cause: entry
 export type PrivateGameEventWhy = ReturnType<typeof decodePrivateGameEventWhy>;
 export type PrivateGameJournal = ReturnType<typeof decodePrivateGameJournal>;
 
+const inspectPath = "/v1/runtime/runs/inspect";
+const promptEntry = fields({ gameId: string, callId: string });
+const privacyClass = choice("conversation", "private_cognition");
+const promptRun = fields({
+  prompt: fields({
+    artifactId: string,
+    privacyClass,
+    text: (v: unknown, p: string) => (v === null ? null : string(v, p)),
+  }) satisfies Decode<ProtectedPayload>,
+  withheldReason: (v: unknown, p: string) => (v === null ? null : privacyClass(v, p)),
+  wordLength: (v: unknown, p: string) => (v === null ? null : nonNegativeInteger(v, p)),
+});
+const promptResponse = fields({ entry: promptEntry, runs: list(promptRun) });
+
+/** A private inspection selects exactly one call in the game. */
+export function decodePrivateGamePrompt(value: unknown, path = "privateGame") {
+  const { entry, runs } = promptResponse(value, path);
+  const [run] = runs;
+  if (runs.length !== 1 || !run || run.prompt.artifactId !== entry.callId)
+    throw new ContractDecodeError(path, "expected one run for the selected call");
+  if ((run.prompt.text === null) !== (run.withheldReason !== null))
+    throw new ContractDecodeError(path, "expected a reason only for withheld content");
+  return { entry, runs: [run] } as const;
+}
+export type PrivateGamePrompt = ReturnType<typeof decodePrivateGamePrompt>;
+
 function gamePath(gameId: string) {
   if (gameId === "." || gameId === "..")
     throw new ContractDecodeError("gameId", "invalid path segment");
@@ -313,24 +340,38 @@ export class PrivateGameClient {
     token: string | undefined,
     decode: Decode<T>,
     method = "GET",
-    action?: PrivateGameAction,
+    body?: PrivateGameAction | { entry: PrivateGamePrompt["entry"] },
   ): Traced<T> {
     return traced(
       options,
       async (send) => {
-        const response = await send(new URL(`/v1/private-games${path}`, this.origin), {
+        const route = path === inspectPath ? path : `/v1/private-games${path}`;
+        const response = await send(new URL(route, this.origin), {
           method,
           headers: {
             ...(token !== undefined ? { authorization: `Bearer ${string(token, "token")}` } : {}),
-            ...(action ? { "content-type": "application/json" } : {}),
+            ...(body ? { "content-type": "application/json" } : {}),
           },
-          ...(action ? { body: JSON.stringify(action) } : {}),
+          ...(body ? { body: JSON.stringify(body) } : {}),
         });
         if (!response.ok) throw await refusalFrom(response);
         return decode(await response.json(), "privateGame");
       },
       this.fetch,
     );
+  }
+
+  /** Read one model request under the linked owner's content ceiling. */
+  inspectPrompt(
+    gameId: string,
+    callId: string,
+    credential: string,
+    options?: TraceOptions,
+  ): Traced<PrivateGamePrompt> {
+    const entry = promptEntry({ gameId, callId });
+    return this.request(options, inspectPath, credential, decodePrivateGamePrompt, "POST", {
+      entry,
+    });
   }
 
   list(

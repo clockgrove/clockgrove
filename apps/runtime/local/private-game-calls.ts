@@ -1,3 +1,4 @@
+import type { ProtectedPayload } from "@clockgrove/contracts";
 import { currentTrace } from "@clockgrove/persistence";
 import type { GameEvent } from "@clockgrove/simulator";
 
@@ -50,12 +51,34 @@ function amount(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0;
 }
 
-function count(value: unknown) {
+function count(value: unknown): value is number {
   return amount(value) && Number.isSafeInteger(value);
 }
 
-function modelCall(value: unknown) {
-  if (!record(value) || Object.keys(value).length !== 8) return false;
+interface ModelCall {
+  feature: string;
+  requestedModel: string;
+  servedModel: string;
+  inputTokens: number;
+  outputTokens: number;
+  costUsd: number | null;
+  latencyMs: number;
+  firstTextMs: number | null;
+  input?: { privacyClass: ProtectedPayload["privacyClass"]; text: string };
+}
+
+function modelCall(value: unknown): value is ModelCall {
+  if (!record(value)) return false;
+  const { input } = value;
+  if (Object.keys(value).length !== (input === undefined ? 8 : 9)) return false;
+  if (
+    input !== undefined &&
+    (!record(input) ||
+      Object.keys(input).length !== 2 ||
+      (input.privacyClass !== "conversation" && input.privacyClass !== "private_cognition") ||
+      !name(input.text))
+  )
+    return false;
   const {
     feature,
     requestedModel,
@@ -108,4 +131,20 @@ export function page(params: URLSearchParams) {
   const limit = decimal(params.get("limit") ?? "50");
   if (after >= 0 && limit >= 1 && limit <= 100) return { after, limit };
   return undefined;
+}
+
+export function promptEntry(value: unknown) {
+  if (!record(value) || Object.keys(value).length !== 1 || !record(value.entry)) return;
+  const { gameId, callId } = value.entry;
+  if (
+    Object.keys(value.entry).length !== 2 ||
+    typeof gameId !== "string" ||
+    !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/u.test(gameId) ||
+    typeof callId !== "string" ||
+    !/^[1-9]\d*\.[1-9]\d*$/u.test(callId)
+  )
+    return;
+  const [sequence, ordinal] = callId.split(".");
+  if (!Number.isSafeInteger(Number(sequence)) || !Number.isSafeInteger(Number(ordinal))) return;
+  return { gameId, callId };
 }

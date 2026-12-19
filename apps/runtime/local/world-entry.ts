@@ -124,6 +124,12 @@ export default {
   async fetch(request: Request, env: LocalEnvironment): Promise<Response> {
     const { pathname } = new URL(request.url);
     const spend = pathname === "/v1/runtime/spend" ? env.LOCAL_SPEND : undefined;
+    const games = env.PRIVATE_GAMES;
+    if (games && request.method === "POST" && pathname === "/v1/runtime/runs/inspect") {
+      const response = await games.fetch(request.clone());
+      if (response.status !== 204)
+        return withCors(request, clientOrigins(env.CLIENT_ORIGINS), async () => response);
+    }
     const ledger = env.PRIVATE_LEDGER_ACCESS;
     if (
       ledger &&
@@ -143,7 +149,6 @@ export default {
           ? spend.fetch(new Request("https://spend/status", { headers: request.headers }))
           : Promise.resolve(new Response(null, { status: 405 })),
       );
-    const games = env.PRIVATE_GAMES;
     if (games && /^\/v1\/private-games(?:\/|$)/u.test(pathname)) {
       const response = await withCors(request, clientOrigins(env.CLIENT_ORIGINS), () =>
         games.fetch(request),

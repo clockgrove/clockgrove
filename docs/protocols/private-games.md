@@ -164,13 +164,18 @@ After answering, send `POST /calls/{sequence}/complete` with a body like this on
   "modelCalls": [{
     "feature": "parse", "requestedModel": "a", "servedModel": "b",
     "inputTokens": 12, "outputTokens": 2, "costUsd": null,
-    "latencyMs": 15, "firstTextMs": 10
+    "latencyMs": 15, "firstTextMs": 10,
+    "input": { "privacyClass": "conversation", "text": "Which exit did the visitor name?" }
   }]
 }
 ```
 
 Measure elapsed time from receiving the call through answering. Omit `modelCalls` if unused.
-Use null for unknown cost or unavailable time to first text. Send no prompts or answers.
+Use null for unknown cost or unavailable time to first text. For every model feature,
+include the exact prompt or serialized decision request in `input.text` when available.
+Classify it as `private_cognition` if it includes private actor material and
+`conversation` otherwise. Only the player supplies these records. The engine cannot
+verify their content or classification. Omit `input` for metrics alone. Never send answers.
 Completion returns `{sequence}` once. A repeat returns 409 and an unknown call returns 404.
 Completion and inspection create no player calls.
 
@@ -189,6 +194,31 @@ code. A refusal names its `rule`. An action that wins by matching a direct event
 an action's decimal position gives its string `commandId`, and `points` lists awarded ids.
 Neither inspection nor call completion refreshes the game. Call records and their read
 audit expire with it.
+
+## Opening a model request
+
+The calls list omits model inputs. A model record with stored input carries a `callId`
+such as `2.1` for the first model call in player call 2. Both positions start at one.
+Use the linked owner's bearer header with [run inspection](runs.md#inspector-api).
+
+```http
+POST /v1/runtime/runs/inspect
+Content-Type: application/json
+Authorization: Bearer <owner credential>
+
+{"entry":{"gameId":"cba66b11-fab5-4200-95da-8a586205c2c6","callId":"2.1"}}
+```
+
+The response echoes `entry` and contains one element in `runs` with `prompt`
+(`artifactId` equal to the call ID, `privacyClass` and `text`), `wordLength` from the
+player note and `withheldReason`. The last field is null when text is visible.
+The owner needs `runtime:world-inspect` and `operator_evidence` in every space.
+Without `conversation`, the server sets text to null and gives `conversation` as
+the reason. Private actor material also requires `private_cognition` in every space,
+with that category as the reason if missing. Other callers receive 403
+`authorization_refused`. Missing or expired requests return 404 `run_not_found`.
+Each lookup records the viewer digest, game ID, `prompt:<callId>` and decision
+(`allow`, `withheld` or `deny`) in `read_audit`. Inputs expire with the game.
 
 ## Storage and limits
 

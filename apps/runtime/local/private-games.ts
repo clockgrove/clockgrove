@@ -25,7 +25,7 @@ import {
   TrustedIssuers,
   trustedIssuersFromSettings,
 } from "../src/trusted-issuers.js";
-import { callNote, callRecord, completion, page } from "./private-game-calls.js";
+import { callNote, callRecord, completion, page, promptEntry } from "./private-game-calls.js";
 import { microdollars, openGameStore } from "./private-game-store.js";
 
 import {
@@ -222,7 +222,9 @@ export function openPrivateGames(options: {
   type InspectOwner = (
     identity: VerifiedExternalIdentity,
     token: IssuedToken,
-  ) => Promise<{ principalId: string; conversation: boolean } | undefined>;
+  ) => Promise<
+    { principalId: string; conversation: boolean; privateCognition: boolean } | undefined
+  >;
 
   async function ledger(
     request: Request,
@@ -240,6 +242,51 @@ export function openPrivateGames(options: {
     }
     // The ordinary runtime still authenticates and authorizes every other caller.
     return new Response(null, { status: 204 });
+  }
+
+  async function inspector(
+    verifier: TrustedIssuers,
+    inspectOwner: InspectOwner,
+    credential: string,
+    player: IssuedToken,
+  ) {
+    const linked = await verifier.authenticate(credential).catch(() => undefined);
+    if (linked && linked.callerKind !== "service") return inspectOwner(linked, player);
+    return undefined;
+  }
+
+  async function inspectRun(
+    request: Request,
+    verifier: TrustedIssuers,
+    inspectOwner: InspectOwner,
+  ) {
+    // Shared run selectors are flat. Leave those requests to the runtime inspector.
+    const value: unknown = await body(request)
+      .then((text) => text && JSON.parse(text))
+      .catch(() => undefined);
+    if (!value || typeof value !== "object" || !("entry" in value))
+      return new Response(null, { status: 204 });
+    return withRequestTrace(
+      request,
+      async () => {
+        const entry = promptEntry(value);
+        const bearer = /^Bearer (\S+)$/iu.exec(request.headers.get("authorization") ?? "")?.[1];
+        const token = bearer && (await verifier.verifyToken(bearer).catch(() => undefined));
+        const actor = token ? viewerId(token) : "anonymous";
+        if (!entry) {
+          store.audit(actor, null, "prompt", "deny");
+          return json({ error: "invalid-entry" }, 400);
+        }
+        const ceiling =
+          bearer && token && token.callerKind !== "service"
+            ? await inspector(verifier, inspectOwner, bearer, token)
+            : undefined;
+        const run = store.prompt(entry, actor, ceiling);
+        if (!ceiling) return denied();
+        return run ? json({ entry, runs: [run] }) : json({ error: "run_not_found" }, 404);
+      },
+      host,
+    );
   }
 
   async function handle(
@@ -279,11 +326,6 @@ export function openPrivateGames(options: {
       return json({ error: "unknown-route" }, 404);
 
     const auth = request.headers.get("authorization");
-    async function inspector(credential: string, player: IssuedToken) {
-      const linked = await verifier.authenticate(credential).catch(() => undefined);
-      if (linked && linked.callerKind !== "service") return inspectOwner(linked, player);
-      return undefined;
-    }
     let token: string | undefined;
     let source: GameEvent[] | undefined;
     if (copy && id) {
@@ -291,7 +333,7 @@ export function openPrivateGames(options: {
       if (!bearer) return json({ error: "invalid-token" }, 401);
       const caller = await verifier.verifyToken(bearer).catch(() => undefined);
       if (!caller || caller.callerKind === "service") return json({ error: "invalid-token" }, 401);
-      if (!(await inspector(bearer, caller))) {
+      if (!(await inspector(verifier, inspectOwner, bearer, caller))) {
         store.denyInspection(id, viewerId(caller), operation);
         return denied();
       }
@@ -317,7 +359,10 @@ export function openPrivateGames(options: {
     }
     const verified = await verifier.verifyToken(credential).catch(() => undefined);
     const player = verified && verified.callerKind !== "service" ? verified : undefined;
-    const viewer = (read || list || worldCosts) && player && (await inspector(credential, player));
+    const viewer =
+      (read || list || worldCosts) &&
+      player &&
+      (await inspector(verifier, inspectOwner, credential, player));
     const missing = () => json({ error: "unknown-game" }, 404);
     if (list) {
       const actor = verified ? viewerId(verified) : "anonymous";
@@ -611,7 +656,9 @@ export function openPrivateGames(options: {
       );
       return {
         fetch: (request: Request) =>
-          withRequestTrace(request, () => handle(request, verifier, inspectOwner), host),
+          request.method === "POST" && new URL(request.url).pathname === "/v1/runtime/runs/inspect"
+            ? inspectRun(request, verifier, inspectOwner)
+            : withRequestTrace(request, () => handle(request, verifier, inspectOwner), host),
         ledger: (request: Request, ownerPrincipal: Parameters<typeof ledger>[2]) =>
           ledger(request, verifier, ownerPrincipal),
       };
