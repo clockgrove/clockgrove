@@ -3,7 +3,7 @@ import {
   type WorldMcpAdmission,
   WorldMcpAdmissionRefusedError,
 } from "@clockgrove/application";
-import type { WorldMcpReadApplication } from "./world-mcp-reads.js";
+import type { WorldMcpApplication } from "./world-mcp-commands.js";
 import {
   boundedWorldMcpBody,
   handleWorldMcpRequest,
@@ -16,7 +16,7 @@ function refusal(status: number, message: string): Response {
 
 /** Internal only: public routing first verifies the bearer token with the trusted issuers. */
 export async function handleAdmittedWorldMcpRequest(
-  application: WorldMcpReadApplication,
+  application: WorldMcpApplication,
   admission: WorldMcpAdmission,
   request: Request,
 ): Promise<Response> {
@@ -24,6 +24,8 @@ export async function handleAdmittedWorldMcpRequest(
     const credential =
       /^Bearer (\S+)$/u.exec(request.headers.get("authorization") ?? "")?.[1] ?? "";
     const principalId = await admission.begin(credential);
+    if (application.owner !== undefined && principalId !== application.owner)
+      return refusal(403, "authorization_refused");
     let body = { text: "", byteLength: 0 };
     let invalidBody = false;
     try {
