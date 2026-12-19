@@ -766,6 +766,19 @@ records use `RuntimeOwnerBindings.journal`; bindings without one skip both.
   `space_not_found`; 500 `durable_state_corrupt` or `noop_command_failed`; 503 `owner_unavailable`.
   Owner refusals cross RPC as typed replies.
 
+## Qualifying the visitor referee
+
+With the [PostgreSQL toolchain](development.md#tools) installed, run
+`pnpm run qualify:referee`. It submits ten actions through the native Worker in a disposable
+fixture world. Each output row gives the action, AI decision and journaled cost in micro-USD.
+With `VERCEL_AI_GATEWAY_API_KEY` unset it uses recorded gateway replies and checks exact outcomes
+and costs. The ordinary runtime test always uses those recordings.
+
+For the post-merge live run, supply `VERCEL_AI_GATEWAY_API_KEY` through the operator environment
+and run the same command. This sends the fixture prompts to Vercel AI Gateway and incurs charges
+against the fixture's one-dollar model allowance. Live decisions may vary. The journey checks
+that every call completes with a cost and that only the local desk can gain a mark.
+
 ## Local recovery evidence
 
 `pnpm run test:runtime` proves destroyed runtime-local state rehydrates from PostgreSQL

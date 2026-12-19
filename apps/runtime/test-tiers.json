@@ -1443,6 +1443,11 @@
     "seconds": 10,
     "claim": "Only pilot Talk reaches the gateway, grants decide yard commands and exhausted spend prevents dispatch."
   },
+  "test/referee.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 2,
+    "claim": "Ten fixture actions through the recorded referee gateway have exact local effects and receipt costs."
+  },
   "test/referee-budget.postgres.test.ts": {
     "tier": 0,
     "seconds": 1,
