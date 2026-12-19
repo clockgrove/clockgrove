@@ -15,6 +15,7 @@ import {
 } from "@clockgrove/contracts";
 import { encodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
+import { sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
 import { visitorSource } from "./visitor-fixture.js";
 import { advanceCommand } from "./world-fixture.js";
 import {
@@ -30,6 +31,19 @@ it("replays personal discoveries and hearing evidence after shared light changes
     const pack = await mkdtemp(join(tmpdir(), "darkness-"));
     try {
       const source = await visitorSource("dark", sounds.length);
+      // The native harness observes the first space by ID. Put the hall before the gallery
+      // so the authorized physical snapshot and the visitor's entry room coincide.
+      const { spaces, actors, policies } = source.manifest;
+      for (const entry of [...spaces, ...actors, ...policies]) {
+        const bytes = source.resources[entry.path]!;
+        const text = new TextDecoder().decode(bytes);
+        const renamed = text.replaceAll('"beacon.gallery"', '"beacon.upper"');
+        if (renamed === text) continue;
+        if (entry.id === "beacon.gallery") entry.id = "beacon.upper";
+        const resource = new TextEncoder().encode(renamed);
+        source.resources[entry.path] = resource;
+        entry.sha256 = await sha256Hex(resource);
+      }
       await writeFile(join(pack, "manifest.json"), encodeResource(source.manifest));
       for (const [path, bytes] of Object.entries(source.resources)) {
         const file = join(pack, "resources", path);
@@ -211,6 +225,7 @@ it("replays personal discoveries and hearing evidence after shared light changes
       discovered.socket.close();
       const snapshot = decodeObserverSceneMessage(JSON.parse(discovered.projections[0]!));
       if (snapshot.type !== "snapshot") throw new Error("Expected the lit scene snapshot");
+      expect(snapshot.payload.spaceId).toBe("beacon.hall");
       expect(discovered.projections[0]).not.toMatch(/beacon\.(axe|glass|chair)/u);
       expect(
         snapshot.payload.interactions.filter(
