@@ -16,12 +16,12 @@ import {
   JournalRangeReader,
   physicalSources,
   prepareVisitorReferee,
+  publicVisitorRefereePayload,
   rebuildActorCognition,
   replayPartition,
   replayRecordedReferee,
   settleVisitorReferee,
   VISITOR_REFEREE,
-  type VisitorRefereePayload,
 } from "../src/index.js";
 
 const spaceId = "room" as SpaceId;
@@ -187,20 +187,32 @@ it("recovers a silent refusal and a single audible mark from the public journal"
   if (!prepared.ok) throw new Error(prepared.reason);
   const page = [null, reply.value.proposal].map((proposal, index) => {
     const id = index === 0 ? ("refusal" as EventId) : eventId;
-    const { effect, outcome } = settleVisitorReferee(
-      context,
-      prepared,
-      { ...reply, value: { proposal } },
-      id,
-    );
+    const decision = settleVisitorReferee(context, prepared, { ...reply, value: { proposal } }, id);
     return {
       partitionSequence: BigInt(index + 1),
       eventId: id,
       commandId: `command-${id}` as CommandId,
       privacyClass: "public_scene",
       type: VISITOR_REFEREE,
-      payload: { effect, outcome } satisfies VisitorRefereePayload,
+      payload: publicVisitorRefereePayload(decision),
     };
+  });
+  expect(JSON.parse(JSON.stringify(page[1]?.payload))).toEqual({
+    effect: {
+      revision: "8",
+      simulationTime: "100",
+      transition: {
+        targetId: "desk",
+        spaceId: "room",
+        condition: { mark: 1, damageEventId: "decision" },
+      },
+    },
+    outcome: {
+      changed: true,
+      reason: "The tool left a mark on the target.",
+      mark: 1,
+      disclosure: { voiceMode: "interpreted", text: "AI referee decision" },
+    },
   });
   const start = {
     state: createWorldState({ ...state, simulationTime: 50n as typeof state.simulationTime }),

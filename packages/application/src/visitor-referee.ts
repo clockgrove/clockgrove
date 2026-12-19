@@ -182,15 +182,38 @@ export function settleVisitorReferee(
   } as const;
 }
 
-/** Public scene record. The action and gateway receipt stay in private evidence. */
-export type VisitorRefereePayload = Pick<
-  ReturnType<typeof settleVisitorReferee>,
-  "effect" | "outcome"
->;
+type PublicTransition = Pick<RefereeTransition, "spaceId" | "targetId" | "condition"> & {
+  readonly toolId?: never;
+};
+
+export interface VisitorRefereePayload {
+  readonly effect: Omit<RecordedRefereeEffect, "transition"> & {
+    readonly transition: PublicTransition | null;
+  };
+  readonly outcome: ReturnType<typeof settleVisitorReferee>["outcome"];
+}
+
+export function publicVisitorRefereePayload({
+  effect: { revision, simulationTime, transition },
+  outcome,
+}: ReturnType<typeof settleVisitorReferee>): VisitorRefereePayload {
+  return {
+    outcome,
+    effect: {
+      revision,
+      simulationTime,
+      transition: transition && {
+        spaceId: transition.spaceId,
+        targetId: transition.targetId,
+        condition: transition.condition,
+      },
+    },
+  };
+}
 
 export function replayRecordedReferee(
   state: WorldState,
-  effect: RecordedRefereeEffect,
+  effect: RecordedRefereeEffect | VisitorRefereePayload["effect"],
 ): WorldState {
   const revision = effect.transition ? state.revision + 1n : state.revision;
   const simulationTime = BigInt(effect.simulationTime) as WorldState["simulationTime"];

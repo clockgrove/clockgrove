@@ -9,7 +9,8 @@ export type RefereeTransition = Omit<VisitorUseTransition, "use">;
 
 export function replayVisitorReferee(
   state: WorldState,
-  transition: Omit<RefereeTransition, "personaId">,
+  transition: Omit<RefereeTransition, "personaId" | "toolId"> &
+    Partial<Pick<RefereeTransition, "toolId">>,
 ): WorldState {
   // The use reducer applies a recorded condition without computing strike damage.
   return replayVisitorUse(state, { ...transition, use: "strike" });
