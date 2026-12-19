@@ -251,7 +251,29 @@ Keep the action, canonical pair and gateway receipt private, including unknown
 costs as null. The player-facing outcome carries the interpreted AI disclosure,
 a plain explanation and, for a change, the mark grade. Replay takes the recorded
 effect alone, including its revision and simulation time. It never asks a model
-or recalculates force. This application API does not expose a visitor command.
+or recalculates force.
+
+For a free-text action that the client cannot map to a declared use, send
+`visitor.referee` over the authenticated world command route. Include
+`expected.partitionRevision` and a payload with `schemaVersion: 1`, `action`,
+`toolId` and `targetId`. The owner resolves both public names or handles under
+lock and commits the prepared command before reserving spend and calling the model.
+Settlement takes the locks again and writes the decision with private evidence
+in the authority decision's inputs. A disabled, unavailable or exhausted route
+refuses the action without a model decision. An exact retry resumes a saved answer
+or reads the terminal receipt. A dispatch without a saved answer stays pending
+and cannot spend again.
+
+## Referee budget
+
+An authenticated person who owns the live world can send `POST /v1/runtime/usage/referee`
+with a Bearer issuer token and JSON fields `version: 1`, `tenantId`, `worldId`, `timelineId`,
+`spaceId`, `enabled` (boolean) and `limitMicrousd` (nonnegative safe integer).
+The scoped membership needs `runtime:world-inspect`, `runtime:world-operate` and
+the `operator_evidence` ceiling. Success returns `enabled` and `limitMicrousd`.
+The visitor referee defaults to off. Its allowance applies across
+the world. Each call reserves its maximum cost in micro-USD before dispatch, counting
+at least one unit even for free routes. Changing settings preserves accumulated spend.
 
 ## Private visitor senses and hearing
 
