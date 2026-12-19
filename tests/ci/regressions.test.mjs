@@ -39,6 +39,7 @@ import {
   installedNativeTools,
   validateNativeRecoveryProof,
 } from "../../scripts/ci/native-recovery.mjs";
+import { checkPage } from "../../scripts/ci/npm-page.mjs";
 import { isNewRelease, registryPackageUrl } from "../../scripts/ci/npm-release.mjs";
 import {
   CALIBRATION_REFERENCE_MS,
@@ -73,6 +74,25 @@ it("npm releases only first or raised stable versions, even across a decimal bou
   expect(isNewRelease("0.9.1", published)).toBe(false);
   expect(isNewRelease("0.9.0", published)).toBe(false);
 });
+
+it("npm releases reject relative srcset candidates despite an absolute fallback", () =>
+  inTemporary("clockgrove-npm-page-", async (directory) => {
+    const client = "packages/client";
+    const manifest = JSON.parse(await readFile(path.join(root, client, "package.json"), "utf8"));
+    const archive = path.join(directory, "client.tgz");
+    await mkdir(path.join(directory, "package"));
+    const url = "https://example.com/icon.png";
+    for (const image of [
+      `<source srcset="${url} 1x, ./dark.png 2x"><img src="${url}">`,
+      `<img src="${url}" srcset="${url} 1x, ./dark.png 2x">`,
+    ]) {
+      await writeFile(path.join(directory, "package/README.md"), `<picture>${image}</picture>`);
+      execFileSync("tar", ["-czf", archive, "package"], { cwd: directory });
+      expect(() => checkPage(archive, manifest, client)).toThrow(
+        '@clockgrove/client: expected an absolute README URL, got "./dark.png"',
+      );
+    }
+  }));
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const run = (command, args, cwd = root) =>
