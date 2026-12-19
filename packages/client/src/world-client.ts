@@ -77,6 +77,12 @@ import {
   type TraceOptions,
   traceCall,
 } from "./trace.js";
+import {
+  decodeVisitorCommandResult,
+  type VisitorAction,
+  type VisitorCommandResult,
+  visitorRequest,
+} from "./visitor-commands.js";
 
 /**
  * A refused request: its status and, when the answer named one, its reason (a 401's
@@ -903,6 +909,77 @@ export class WorldClient {
       signal?.throwIfAborted();
       return { status: 0, body: undefined, refused: CLIENT_RESULT_CODES.runtimeUnavailable };
     }
+  }
+
+  joinVisitor(access: WorldAccess, signal?: AbortSignal, options?: TraceOptions) {
+    return this.visit(access, { kind: "join" }, signal, options);
+  }
+
+  moveVisitor(access: WorldAccess, exit: string, signal?: AbortSignal, options?: TraceOptions) {
+    return this.visit(access, { kind: "move", exit }, signal, options);
+  }
+
+  sayVisitor(access: WorldAccess, text: string, signal?: AbortSignal, options?: TraceOptions) {
+    return this.visit(access, { kind: "say", text }, signal, options);
+  }
+
+  emoteVisitor(access: WorldAccess, text: string, signal?: AbortSignal, options?: TraceOptions) {
+    return this.visit(access, { kind: "emote", text }, signal, options);
+  }
+
+  whisperVisitor(
+    access: WorldAccess,
+    personaId: string,
+    text: string,
+    signal?: AbortSignal,
+    options?: TraceOptions,
+  ) {
+    return this.visit(
+      access,
+      { kind: "whisper", recipient: { kind: "persona", personaId }, text },
+      signal,
+      options,
+    );
+  }
+
+  private visit(
+    access: WorldAccess,
+    action: VisitorAction,
+    signal?: AbortSignal,
+    options?: TraceOptions,
+  ): Traced<VisitorCommandResult> {
+    return traceCall<VisitorCommandResult>(options, async (trace) => {
+      const context = await this.postInteraction(
+        access,
+        "/v1/runtime/visitors/context",
+        { version: 1, ...access.scope },
+        trace,
+        signal,
+      );
+      const request =
+        context.status === 200
+          ? tryDecode((body) => visitorRequest(access.scope, body, action), context.body)
+          : undefined;
+      const answer = request
+        ? await this.postInteraction(access, "/v1/runtime/commands", request.body, trace, signal)
+        : context;
+      const result =
+        request &&
+        tryDecode(
+          (body) => decodeVisitorCommandResult(body, request.commandId, answer.status),
+          answer.body,
+        );
+      this.measureOutcome(answer.status, result?.status === "committed");
+      if (result) return result;
+      const reason = (answer.body as { reason?: unknown } | undefined)?.reason;
+      if (
+        answer.status === 403 &&
+        typeof reason === "string" &&
+        answer.refused !== CLIENT_RESULT_CODES.invalidAnswer
+      )
+        return { status: "refused", refusal: { code: answer.refused, reason } };
+      return { status: "failed", refused: answer.refused };
+    });
   }
 
   /** Report the final pose once physics settles. The runtime resolves the authenticated mover. */
