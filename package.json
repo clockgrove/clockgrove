@@ -77,6 +77,7 @@
     "qualify:wave5:start:staging": "node scripts/ci/qualify-wave5-staging.mjs start",
     "qualify:wave5:staging": "node scripts/ci/qualify-wave5-staging.mjs finish",
     "qualify:wave5:mcp:staging": "node scripts/ci/qualify-wave5-mcp.mjs",
+    "qualify:wave5:pilot:staging": "node scripts/ci/run-rubric-pilot.mjs --staging",
     "qualify:wave5": "node scripts/ci/qualify-wave5.mjs",
     "dev:world": "node scripts/dev-world.mjs",
     "text-client": "node packages/client/bin/clockgrove-text.mjs",
