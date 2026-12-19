@@ -249,22 +249,23 @@ without NUL). Only a pair eligible for a local strike produces a gateway request
 The caller assigns a unique call ID and supplies the alias. Only the action and
 the two pack descriptions are prompt data.
 
-Keep the prepared context on the server. After inference, settle against the
-current partition and visitor. A receipt for a different call, world or visitor
-is an integrity failure. A changed revision or anchor, a failed call or a
-disallowed proposal leaves the state unchanged. A stronger non-breaking mark within
-the strike limit, a permitted destruction or a permitted lethal blow advances
-the revision. Its damage cause is the decision event ID. Treat referee effects
-as strikes for pack warnings. Destruction and death always require confirmation
-as above, even without a use-specific warning. Confirmation rechecks the saved
-ruling under lock without another inference. The confirmed referee outcome and
-Why’s `visitorReferee` carry `confirmed: true`.
+Keep the prepared context private. Reject receipts for another call, world or
+visitor. A changed revision or anchor, failed call or disallowed proposal leaves
+state unchanged. A stronger non-breaking mark within the strike limit, permitted
+destruction or lethal blow advances the revision. The decision event ID identifies
+the damage cause. Pack strike warnings apply. Destruction and death always require
+confirmation. Recheck the saved ruling under lock without another inference.
+The confirmed outcome and Why’s `visitorReferee` carry `confirmed: true`.
 
-Keep the action, canonical pair and gateway receipt private, including unknown
-costs as null. The player-facing outcome carries the interpreted AI disclosure,
-a plain explanation and, for a change, the mark grade. Replay takes the recorded
-effect alone, including its revision and simulation time. It never asks a model
-or recalculates force.
+A lethal blow requires a living target with an installed lifecycle kind. The pack
+must mark the target irreversible for strikes. The new strike must reach grade 3. At the
+recorded simulation time the confirmed strike reduces health to zero, then
+`lifecycle.died` records death. Cancel the actor’s decision and record
+`lifecycle.successor-intended` when configured. Replay applies the recorded
+strike and subsequent events in order without inference or force calculation.
+
+Keep the action, canonical pair and gateway receipt private, with unknown costs
+as null. Show the interpreted AI disclosure, explanation and any new mark grade.
 
 For a free-text action that the client cannot map to a declared use, send
 `visitor.referee` over the authenticated world command route. Include
