@@ -16,22 +16,47 @@ const NET = process.allowedNodeEnvironmentFlags.has("--allow-net") ? ["--allow-n
 const play = `
   import { readFileSync } from "node:fs";
   import { SceneProjectionClient, sceneSocket, WorldClient } from "@clockgrove/client";
-  const { origin, scope, player } = JSON.parse(readFileSync(0, "utf8"));
+  const { origin, scope, player, owner } = JSON.parse(readFileSync(0, "utf8"));
   const credential = async () => player.credential;
+  const observer = async () => owner.credential;
   const first = Promise.withResolvers();
+  const connected = Promise.withResolvers();
+  const changed = Promise.withResolvers();
   const client = new SceneProjectionClient(scope,
     () => sceneSocket(scope, credential, origin),
     (status, scene) => {
-      if (status === "ready") first.resolve(scene.spaceId);
+      if (status === "ready") first.resolve(scene);
       if (status === "unavailable") first.reject(new Error(status));
     });
+  const objectId = "fixture.trash-can";
+  const second = new SceneProjectionClient(scope,
+    () => sceneSocket(scope, observer, origin),
+    (status, scene) => {
+      if (status === "unavailable") connected.reject(new Error(status));
+      if (status !== "ready") return;
+      connected.resolve(scene);
+      if (scene.entities.find(entity => entity.objectId === objectId)?.pose?.coordinates[0] === "12500")
+        changed.resolve(scene);
+    });
   try {
-    await client.connect();
-    const spaceId = await first.promise;
-    const receipt = await new WorldClient(origin).say({ scope, credential }, "fixture.keeper", "Good morning");
-    console.log(JSON.stringify({ spaceId, receipt }));
+    await Promise.all([client.connect(), second.connect()]);
+    const [scene, before] = await Promise.all([first.promise, connected.promise]);
+    const world = new WorldClient(origin);
+    const settle = (credential, commandId) => world.moveObjectWithinSpace({ scope, credential }, {
+      commandId, issuedAt: new Date().toISOString(), expectedRevision: BigInt(scene.revision),
+      routingEpoch: "1", authorityEpoch: "1", objectId,
+      pose: { frameId: "frame-grove", frameVersion: 1, coordinates: ["12500", "11000"] },
+    });
+    const denied = await settle(observer, "ungranted");
+    const move = await settle(credential, "settle");
+    const after = move.status === "committed" ? await changed.promise : undefined;
+    const receipt = await world.say({ scope, credential }, "fixture.keeper", "Good morning");
+    console.log(JSON.stringify({ spaceId: scene.spaceId, receipt, denied, move,
+      initial: before.entities.find(entity => entity.objectId === objectId)?.pose,
+      revision: after?.revision, pose: after?.entities.find(entity => entity.objectId === objectId)?.pose }));
   } finally {
     client.disconnect();
+    second.disconnect();
   }
 `;
 
@@ -41,6 +66,20 @@ async function prepareShowcase(sample: string) {
   });
   const manifestPath = join(sample, "manifest.json");
   const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+  const physics = { type: "clockgrove.physics", version: 1 };
+  manifest.components.push(physics);
+  const food = manifest.archetypes.find(
+    (entry: { path: string }) => entry.path === "archetypes/food-source.json",
+  );
+  const foodPath = join(sample, "resources", food.path);
+  const archetype = JSON.parse(await readFile(foodPath, "utf8"));
+  archetype.components[physics.type] = {
+    ...physics,
+    state: { movable: true, mass: 450, material: "granite", shape: "sphere", breakable: false },
+  };
+  const bytes = JSON.stringify(archetype);
+  await writeFile(foodPath, bytes);
+  food.sha256 = createHash("sha256").update(bytes).digest("hex");
   const path = "policies/visitors.json";
   const policy = JSON.stringify({
     type: "clockgrove.visitor-policy",
@@ -176,6 +215,7 @@ it("plays the installed local world through the packed client and shuts down cle
         "dev",
         "--pack",
         "sample",
+        "--grant-player-move-object",
         "--scenario",
         "showcase",
         "--seed",
@@ -271,8 +311,25 @@ it("plays the installed local world through the packed client and shuts down cle
         expect(ready.author).toBeUndefined();
         expect(ready.guide).toBeUndefined();
         expect(ready.investigator).toBeUndefined();
-        const result = await runClient(play);
-        expect(JSON.parse(result)).toMatchObject({
+        const { tenantId, worldId, timelineId } = ready.scope;
+        const grants = logs.split("\n").filter((line) => line.includes("clockgrove.local.grant"));
+        expect(grants.map((line) => JSON.parse(line))).toEqual([
+          {
+            event: "clockgrove.local.grant",
+            owner: "principal-runtime",
+            grantee: "principal-player",
+            scope: { tenantId, worldId, timelineId },
+            spaces: ready.spaces,
+            grant: "runtime:world-move-object",
+          },
+        ]);
+        const result = JSON.parse(await runClient(play));
+        expect(result).toMatchObject({
+          denied: { status: "denied", reasonCode: "runtime-grant-missing" },
+          move: { status: "committed", commandId: "settle", eventCount: 1 },
+          initial: { coordinates: ["15000", "8000"] },
+          revision: result.move.revision,
+          pose: { frameId: "frame-grove", frameVersion: 1, coordinates: ["12500", "11000"] },
           spaceId: "fixture.neighborhood",
           receipt: {
             type: "public_say",
@@ -325,6 +382,15 @@ it("plays the installed local world through the packed client and shuts down cle
           ],
         });
         const journal = await read("world_journal", { schemaVersion: 1, ...ready.scope });
+        const settled = journal.events.find(
+          (row: { type: string }) => row.type === "object.settled",
+        );
+        expect(settled).toMatchObject({ commandId: "settle", eventId: expect.any(String) });
+        expect(await read("event_why", { ...scope, eventId: settled.eventId })).toMatchObject({
+          commandId: "settle",
+          receiptStatus: "committed",
+          grounding: { citations: [{ kind: "journal_event", eventId: settled.eventId }] },
+        });
         const event = journal.events.find((row: { type: string }) => row.type === "WorldReady");
         expect(event).toMatchObject({ eventId: expect.any(String), commandId: expect.any(String) });
         expect(await read("event_why", { ...scope, eventId: event.eventId })).toMatchObject({

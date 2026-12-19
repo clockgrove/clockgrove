@@ -12,6 +12,6 @@
   "test/local-world.journey.test.ts": {
     "tier": 0,
     "seconds": 20,
-    "claim": "Installed local world serves the packed client, records private play and Talk, restricts MCP inspection to the owner and shuts down cleanly"
+    "claim": "Installed local world audits a player grant, streams settled poses with Why, refuses ungranted moves, records private play and Talk, restricts MCP inspection to the owner and shuts down cleanly"
   }
 }
