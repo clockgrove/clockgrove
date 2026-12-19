@@ -116,6 +116,18 @@ routing epoch. Use the revision for `expected.partitionRevision` when moving.
 The read reserves nothing. The owner checks the command against current authority
 and partition state when it arrives.
 
+In `@clockgrove/client`, call `WorldClient.joinVisitor(access)` and keep the same
+scope for `moveVisitor(access, exit)`, `sayVisitor(access, text)`,
+`emoteVisitor(access, text)` and `whisperVisitor(access, personaId, text)`.
+Each call reads the context before submitting a fresh command.
+
+Check `VisitorCommandResult.status`. A `"committed"` result is a `VisitorReceipt`
+with `visitorSpaceId`. A `"refused"` result carries `refusal.code` and
+`refusal.reason`. For `"failed"`, inspect `refused` because the client could
+not decode a decision. `decodeVisitorCommandResult` and `decodeVisitorReceipt`
+accept canonical response bodies. `decodeVisitorRefusal` accepts a
+`{ code, reason }` object.
+
 ## Visitor map
 
 Send `POST /v1/runtime/visitors/map` with the same credential, grants and observation

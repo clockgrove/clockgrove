@@ -973,7 +973,8 @@ export class WorldClient {
       if (result) return result;
       const reason = (answer.body as { reason?: unknown } | undefined)?.reason;
       if (
-        answer.status === 403 &&
+        (answer.status === 403 ||
+          (answer.status === 409 && answer.refused === "world_mode_refused")) &&
         typeof reason === "string" &&
         answer.refused !== CLIENT_RESULT_CODES.invalidAnswer
       )
