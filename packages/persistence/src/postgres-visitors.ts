@@ -140,6 +140,11 @@ export async function withVisitorEvidence<T>(
 }
 
 type HistoryValues = ReturnType<typeof historyValues>;
+type SenseChange = (
+  sequence: bigint,
+  senses: ReturnType<typeof replayVisitorSenses>["senses"],
+) => void;
+type SenseRow = Parameters<typeof replayVisitorSenses>[1][number] & { sequence: string };
 
 async function readSenses(
   client: PostgreSqlClient,
@@ -147,10 +152,12 @@ async function readSenses(
   scope: VisitorScope | undefined,
   values: HistoryValues,
   through?: bigint,
+  onChange?: SenseChange,
 ) {
   const { rows } = await withVisitorEvidence(client, authorization, () =>
     client.query(
-      `SELECT schema_version AS "schemaVersion", event_id AS "eventId", command_id AS "commandId",
+      `SELECT partition_sequence::text AS sequence, schema_version AS "schemaVersion",
+              event_id AS "eventId", command_id AS "commandId",
               event_type AS type, privacy_class AS "privacyClass", attribution, payload,
               payload_hash AS "payloadHash"
        ${lineage} AND event_type IN ('VisitorTransition','visitor.sense','visitor.hearing')
@@ -165,7 +172,9 @@ async function readSenses(
     ),
   );
   const visitor = scope && { ...scope, principalId: authorization.principalId };
-  const replay = replayVisitorSenses(visitor, rows as Parameters<typeof replayVisitorSenses>[1]);
+  const replay = replayVisitorSenses(visitor, rows as SenseRow[], (row, senses) =>
+    onChange?.(BigInt(row.sequence), senses),
+  );
   return {
     senses: replay.senses,
     soundChanges: visitor ? visitorSoundChanges(replay, visitor) : [],
@@ -178,10 +187,11 @@ export function currentVisitorSenses(
   authorization: RuntimeAuthorizationContext,
   scope: VisitorScope,
   through: bigint,
+  onChange?: SenseChange,
 ) {
   return withClientTransaction(client, { authorization }, async () => {
     const { values } = await authorizeReader(client, authorization, scope);
-    return readSenses(client, authorization, scope, values, through);
+    return readSenses(client, authorization, scope, values, through, onChange);
   });
 }
 

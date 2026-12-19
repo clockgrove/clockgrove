@@ -1,4 +1,5 @@
 import {
+  AuthorizationRefusedError,
   actorDecodeOptions,
   computePayloadHash,
   decodeCanonicalNode,
@@ -29,7 +30,9 @@ import {
   type SpaceId,
 } from "@clockgrove/contracts";
 import { reduceWorldEvent, type WorldEvent, type WorldState } from "@clockgrove/domain";
+import { emptyVisitorSenses, type VisitorSenses } from "@clockgrove/kernel";
 import {
+  currentVisitorSenses,
   PostgreSqlBranchTimelines,
   type PostgreSqlClient,
   PostgreSqlJournalRangeSource,
@@ -38,6 +41,34 @@ import {
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import type { SceneFeedRequest } from "./scene-feed.js";
+
+/** Fold once, keeping the opening senses and changes within the ordered scene window. */
+export async function sceneSenses(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: Parameters<typeof currentVisitorSenses>[2],
+  after: bigint,
+  head: bigint,
+) {
+  let senses = emptyVisitorSenses;
+  const changes: { sequence: bigint; senses: VisitorSenses }[] = [];
+  try {
+    await currentVisitorSenses(client, authorization, scope, head, (sequence, value) => {
+      if (sequence <= after) senses = value;
+      else changes.push({ sequence, senses: value });
+    });
+  } catch (error) {
+    // Scene observers without visitor authority cannot read private history.
+    if (!(error instanceof AuthorizationRefusedError)) throw error;
+    return () => emptyVisitorSenses;
+  }
+  let next = 0;
+  return (through: bigint) => {
+    while (next < changes.length && changes[next]!.sequence <= through)
+      senses = changes[next++]!.senses;
+    return senses;
+  };
+}
 
 const physical = new Set<string>(WORLD_KERNEL_EVENT_TYPES);
 

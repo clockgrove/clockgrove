@@ -327,6 +327,14 @@ The `visitor.sense` command takes `{ schemaVersion: 1, action }`. The action is
 The optional `found` list pairs each new handle with its name. Optional
 `soundChanges` lists only changes heard by the acting visitor.
 
+In worlds with sensory rules, a successful hosted look includes `soundChanges`
+in journal order through the same sequence as the room and inventory. Each
+`{ kind, text, cause, act, eventId }` explains the change inline. The `cause`
+identifies the command, `act` names the action and `eventId` cites the private
+hearing. Reading the list leaves it intact. This grants no inspector access.
+In darkness look returns `Darkness`, `It is too dark to see.` and empty exits
+and entities. Inventory uses the same public handles and lit groups as movement.
+
 Under the command lock, the visitor adapter selects the last transition per
 principal, membership and persona and checks each listener with `visitor_authorized`.
 The application adjusts the moving listener’s room before settling the act.

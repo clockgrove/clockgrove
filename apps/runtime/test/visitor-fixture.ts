@@ -22,11 +22,10 @@ import {
   withClient,
 } from "./world-fixture.js";
 
-export async function visitorFixture(
-  fixture: DatabaseFixture,
-  variant?: "sight" | "sound" | "sensory-targets" | "dark",
-) {
-  await applyMigrations(fixture.tools, fixture.environment);
+type VisitorVariant = "sight" | "sound" | "sensory-targets" | "dark";
+
+/** Share the installed policy between direct journal and native Worker journeys. */
+export async function visitorSource(variant?: VisitorVariant) {
   const source = await buildVisitorWorldSource(variant === "sight" || variant === "sound");
   if (variant === "sensory-targets" || variant === "dark") {
     const path = "policies/visitors.json";
@@ -78,6 +77,12 @@ export async function visitorFixture(
     source.manifest.policies.find((entry: { path: string }) => entry.path === path).sha256 =
       await sha256Hex(bytes);
   }
+  return source;
+}
+
+export async function visitorFixture(fixture: DatabaseFixture, variant?: VisitorVariant) {
+  await applyMigrations(fixture.tools, fixture.environment);
+  const source = await visitorSource(variant);
   const packed = await packWorld(source);
   if (!packed.behavior) throw new Error("missing fixture behavior");
   const world = { ...packed, behavior: packed.behavior };
