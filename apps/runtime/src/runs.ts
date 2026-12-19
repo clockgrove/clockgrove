@@ -19,7 +19,12 @@ import type {
   RunWalk,
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
-import { canonicalBytes, replayPolicyCounterfactual, sha256Hex } from "@clockgrove/kernel";
+import {
+  canonicalBytes,
+  consolidationPolicyOf,
+  replayPolicyCounterfactual,
+  sha256Hex,
+} from "@clockgrove/kernel";
 import {
   type InspectorAccess,
   type PostgreSqlClient,
@@ -27,6 +32,7 @@ import {
   PostgreSqlRunReader,
   withClientTransaction,
 } from "@clockgrove/persistence";
+import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { searchDecisionCalls } from "./decision-evidence.js";
 import { INSPECT_GRANT } from "./inspector.js";
 import { type ModelCallPage, type ModelCallSearch, searchModelCalls } from "./model-calls.js";
@@ -237,7 +243,39 @@ export class PostgreSqlRunInspector {
       env.WORLD_PACK_LIMITS,
     );
     if (!candidate.ok) return { status: "invalid_pack", refusal: candidate.refusal } as const;
-    if (source.feature !== "talk") return { status: "unavailable" } as const;
+    if (source.feature === "decision") {
+      const { request } = source;
+      const consolidationAlias =
+        request.promptVersion === "consolidation-evidence@1"
+          ? consolidationPolicyOf(
+              candidate.birth.resources
+                .filter(({ kind }) => kind === "policies")
+                .map(({ id, version, bytes, path }) => ({
+                  id,
+                  version,
+                  value: decodeResource(bytes, path),
+                })),
+            ).modelAlias
+          : undefined;
+      const alias = input.alias ?? consolidationAlias ?? request.alias;
+      const result = await sampleReruns(
+        this.client,
+        authorization,
+        input.scope,
+        source,
+        { ...input, alias, consolidationAlias },
+        env,
+      );
+      if (result.status !== "ok") return result;
+      const before = request.question.instructions ?? null;
+      const requestDiff = {
+        ...(alias === request.alias ? {} : { alias: { before: request.alias, after: alias } }),
+        ...(input.system === undefined || input.system === before
+          ? {}
+          : { system: { before, after: input.system } }),
+      };
+      return { requestDiff, ...result };
+    }
     const rebuilt = await rebuildTalk(
       this.client,
       this.artifacts,
