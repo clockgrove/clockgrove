@@ -131,6 +131,7 @@ export class PostgreSqlRuleReplayReader implements PhysicalReplayReader {
           ...position,
           commandId: decodeOpaqueId(p.physical.commandId, "CommandId"),
           payload: event.payload,
+          privacyClass: event.privacyClass,
           ...(event.ruleFiringId === undefined
             ? {}
             : { ruleFiringId: decodeRuleFiringId(event.ruleFiringId) }),

@@ -7,7 +7,7 @@ import {
   type WorldPersonaId,
 } from "@clockgrove/contracts";
 import type { WorldState } from "@clockgrove/domain";
-import type { decideVisitorUse } from "@clockgrove/kernel";
+import type { decideVisitorSense, decideVisitorUse, VisitorSenses } from "@clockgrove/kernel";
 import {
   decideVisitorAction,
   replayVisitorTransition,
@@ -17,7 +17,7 @@ import {
   type WorldPerceptionPolicy,
 } from "@clockgrove/kernel";
 import { AuthorizationRefusedError } from "./authentication.js";
-import { VISITOR_REFEREE, VISITOR_USE } from "./event-registry.js";
+import { VISITOR_REFEREE, VISITOR_SENSE, VISITOR_USE } from "./event-registry.js";
 import type { StoredEvent } from "./journal-reader.js";
 import { computePayloadHash } from "./journal-verification.js";
 import { PartitionStateIntegrityError } from "./partition-state.js";
@@ -74,6 +74,7 @@ function speechRecipient(value: unknown) {
 export function isVisitorCommand(type: string) {
   return (
     type === VISITOR_USE ||
+    type === VISITOR_SENSE ||
     type === VISITOR_REFEREE ||
     speechKind(type) !== undefined ||
     type === "visitor.mobility" ||
@@ -82,11 +83,31 @@ export function isVisitorCommand(type: string) {
   );
 }
 
+function decodeSense(value: unknown): Parameters<typeof decideVisitorSense>[3] {
+  if (value && typeof value === "object" && "kind" in value) {
+    const { kind } = value;
+    const length = Object.keys(value).length;
+    if ((kind === "listen" || kind === "touch") && length === 1) return { kind };
+    if (
+      (kind === "light" || kind === "extinguish") &&
+      length === 2 &&
+      "target" in value &&
+      typeof value.target === "string"
+    )
+      return { kind, target: value.target };
+  }
+  throw new ContractDecodeError("command.payload.action", "expected a visitor sense action");
+}
+
 /** Only the authenticated persona may act. The journal also checks current membership under lock. */
 export function visitorAction(
   request: WorldCommandRequest,
   installed?: InstalledVisitorPolicy,
-): (anchor: SpaceId | null) => ReturnType<typeof decideVisitorAction> & {
+): (
+  anchor: SpaceId | null,
+  context?: { state: WorldState; senses: VisitorSenses },
+) => ReturnType<typeof decideVisitorAction> & {
+  readonly sense?: ReturnType<typeof decodeSense>;
   readonly referee?: {
     readonly action: string;
     readonly toolId: import("@clockgrove/contracts").ObjectId;
@@ -130,6 +151,17 @@ export function visitorAction(
     "schemaVersion" in payload &&
     payload.schemaVersion === 1
   ) {
+    if (
+      command.type === VISITOR_SENSE &&
+      "action" in payload &&
+      Object.keys(payload).length === 2
+    ) {
+      const sense = decodeSense(payload.action);
+      return (anchor) =>
+        anchor === null
+          ? { ok: false, code: "not-joined", reason: "Join as a visitor first." }
+          : { ok: true, spaceId: anchor, transition: null, sense };
+    }
     const kind = speechKind(command.type);
     if (
       kind &&
@@ -211,8 +243,13 @@ export function visitorAction(
       typeof payload.exit === "string"
     ) {
       const exit = payload.exit;
-      return (anchor: SpaceId | null) =>
-        decideVisitorAction(installed.policy, anchor, { kind: "move", exit });
+      return (anchor, context) =>
+        decideVisitorAction(
+          installed.policy,
+          anchor,
+          { kind: "move", exit },
+          context && { ...context, personaId: inputs.personaId! },
+        );
     }
   }
   throw new ContractDecodeError("command.payload", "expected a visitor action");

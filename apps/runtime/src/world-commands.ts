@@ -286,6 +286,35 @@ export interface PrepareBuiltOptions {
   readonly priorPrincipal?: true;
 }
 
+// Keep private receipt attribution local to preparation. It is never part of the wire result.
+const privateRecipients = new WeakMap<
+  WorldCommandResult,
+  CommandEnvelope<string, unknown>["attribution"]
+>();
+
+export function privateVisitorReceipt(result: WorldCommandResult): boolean {
+  const { value } = result;
+  return (
+    value.status === "committed" && (value.found !== undefined || value.soundChanges !== undefined)
+  );
+}
+
+export function authorizeVisitorReceipt(
+  result: WorldCommandResult,
+  context: TrustedExecutionContext,
+): void {
+  if (!privateVisitorReceipt(result)) return;
+  const recipient = privateRecipients.get(result);
+  if (
+    !context.worldMembershipId ||
+    !context.personaId ||
+    recipient?.principalId !== context.principalId ||
+    recipient.worldMembershipId !== context.worldMembershipId ||
+    recipient.personaId !== context.personaId
+  )
+    throw new AuthorizationRefusedError(VISITOR_DENIED);
+}
+
 export interface PreparedBuiltCommand {
   readonly tenantMember: boolean;
   readonly ready: boolean;
@@ -482,15 +511,15 @@ export class PostgreSqlCommandOwner {
       worldCommandBytes(input, principal),
     );
     if (stored === undefined) return undefined;
-    return {
-      result: {
-        commandId: input.command.commandId,
-        outcome: stored.status,
-        value: restoreWorldCommandValue(stored.result.value),
-        events: stored.result.events,
-      } satisfies WorldCommandResult,
-      personaId: stored.attribution?.personaId,
+    const result: WorldCommandResult = {
+      commandId: input.command.commandId,
+      outcome: stored.status,
+      value: restoreWorldCommandValue(stored.result.value),
+      events: stored.result.events,
     };
+    if (privateVisitorReceipt(result) && stored.attribution)
+      privateRecipients.set(result, stored.attribution);
+    return { result, personaId: stored.attribution?.personaId };
   }
   /**
    * Prepares a command the server builds (an Influence intent, issue 811) in this one connection:
