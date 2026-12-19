@@ -259,7 +259,7 @@ export function openPrivateGames(options: {
     request: Request,
     verifier: TrustedIssuers,
     inspectOwner: InspectOwner,
-  ) {
+  ): Promise<Response> {
     // Shared run selectors are flat. Leave those requests to the runtime inspector.
     const value: unknown = await body(request)
       .then((text) => text && JSON.parse(text))
