@@ -9,7 +9,7 @@ import type { TestProject } from "vitest/node";
 
 declare module "vitest" {
   export interface ProvidedContext {
-    runtimeInstall: { scratch: string; local: boolean };
+    runtimeInstall: string;
   }
 }
 
@@ -55,28 +55,9 @@ function optionsFor(scratch: string) {
 
 // Only the scratch directory is shared before the per-file timer starts.
 export async function setup(project: TestProject) {
-  const paths = project.vitest.state.getPaths();
-  const local = paths.includes(join(import.meta.dirname, "local-world.journey.test.ts"));
   const scratch = await mkdtemp(join(tmpdir(), "toolchain-install-"));
-  project.provide("runtimeInstall", { scratch, local });
+  project.provide("runtimeInstall", scratch);
   return () => rm(scratch, { recursive: true, force: true });
-}
-
-// Files run sequentially. The first measured consumer builds the artifact,
-// and only a completed build publishes a path for the next file.
-async function sharedPath(
-  name: string,
-  build: (scratch: string, local: boolean) => Promise<string>,
-) {
-  const { inject } = await import("vitest");
-  const { scratch, local } = inject("runtimeInstall");
-  const directory = join(scratch, name);
-  const ready = join(directory, "ready");
-  if (existsSync(ready)) return readFile(ready, "utf8");
-  await mkdir(directory);
-  const result = await build(directory, local);
-  await writeFile(ready, result);
-  return result;
 }
 
 async function pack(name: string, scratch: string) {
@@ -89,51 +70,60 @@ async function pack(name: string, scratch: string) {
   return result.stdout.trim();
 }
 
-export function packedToolchain() {
-  return sharedPath("toolchain", (scratch) => pack("world-toolchain", scratch));
+const standaloneManifest = '{"private":true,"type":"module"}\n';
+
+async function install(name: string, directory: string) {
+  await mkdir(directory);
+  await writeFile(join(directory, "package.json"), standaloneManifest);
+  const tarball = await pack(name, directory);
+  await promisify(execFile)(
+    "npm",
+    [
+      "install",
+      "--offline",
+      "--ignore-scripts",
+      "--no-audit",
+      "--no-fund",
+      "--cache",
+      join(directory, "cache"),
+      tarball,
+    ],
+    optionsFor(directory),
+  );
 }
 
-function sharedModules() {
-  return sharedPath("modules", async (scratch, local) => {
-    const options = optionsFor(scratch);
-    await writeFile(join(scratch, "package.json"), '{"private":true}');
-    const packages = [packedToolchain()];
-    if (local) packages.push(pack("client", scratch));
-    const packed = await Promise.allSettled(packages);
-    const tarballs = packed.map((result) => {
-      if (result.status === "rejected") throw result.reason;
-      return result.value;
-    });
-    await promisify(execFile)(
-      "npm",
-      [
-        "install",
-        "--offline",
-        "--ignore-scripts",
-        "--no-audit",
-        "--no-fund",
-        "--cache",
-        join(scratch, "cache"),
-        ...tarballs,
-      ],
-      options,
-    );
-    return join(scratch, "node_modules");
+export async function installToolchain(scratch: string) {
+  const { inject } = await import("vitest");
+  const directory = join(inject("runtimeInstall"), "toolchain");
+  // Files run sequentially. Only publish the clean install after npm succeeds.
+  const ready = join(directory, "ready");
+  if (!existsSync(ready)) {
+    await install("world-toolchain", directory);
+    await writeFile(ready, "");
+  }
+  await writeFile(join(scratch, "package.json"), standaloneManifest);
+  cpSync(join(directory, "node_modules"), join(scratch, "node_modules"), {
+    recursive: true,
+    verbatimSymlinks: true,
   });
+}
+
+async function installClient(scratch: string) {
+  const directory = join(scratch, "client-install");
+  await install("client", directory);
+  cpSync(
+    join(directory, "node_modules/@clockgrove/client"),
+    join(scratch, "node_modules/@clockgrove/client"),
+    { recursive: true },
+  );
+  await rm(directory, { recursive: true, force: true });
 }
 
 export async function installRuntime(scratch: string, withClient = false) {
-  await writeFile(join(scratch, "package.json"), '{"private":true}');
-  // Wrangler is a separate peer. Copy it while the release packages build.
-  const [installed, peer] = await Promise.allSettled([sharedModules(), copyWrangler(scratch)]);
-  if (installed.status === "rejected") throw installed.reason;
-  if (peer.status === "rejected") throw peer.reason;
-  const source = installed.value;
-  const client = join(source, "@clockgrove/client");
-  cpSync(source, join(scratch, "node_modules"), {
-    recursive: true,
-    verbatimSymlinks: true,
-    filter: (path) => withClient || path !== client,
-  });
+  const pending = [installToolchain(scratch), copyWrangler(scratch)];
+  if (withClient) pending.push(installClient(scratch));
+  for (const result of await Promise.allSettled(pending)) {
+    if (result.status === "rejected") throw result.reason;
+  }
   return optionsFor(scratch);
 }
