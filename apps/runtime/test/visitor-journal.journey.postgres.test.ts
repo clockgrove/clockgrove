@@ -214,11 +214,27 @@ it("journals sensory refusals for grouped and undiscovered visitor use targets",
         refusal: { code, reason },
       });
     }
+    const result = await submit(
+      "referee",
+      { toolId: "beacon.desk", targetId: "beacon.glass", action: "Strike the glass" },
+      0n,
+      identity,
+      "visitor.referee",
+    );
+    expect(result.events).toEqual([]);
+    expect(result.value).toEqual({
+      status: "refused",
+      refusal: {
+        code: "group",
+        path: "payload",
+        reason: "You cannot tell the glasses apart in the light.",
+      },
+    });
     expect(
       await sql(
         "SELECT command_id,reason_code FROM clockgrove.authority_decisions WHERE outcome='deny' ORDER BY command_id",
       ),
-    ).toBe("group|group\nunknown-target|unknown-target");
+    ).toBe("group|group\nreferee|group\nunknown-target|unknown-target");
   });
 });
 
@@ -277,6 +293,18 @@ it("settles private hearings with the act and replays each listener at the reque
     expect((await submit("group", pickup("Chair"), 5n)).value).toMatchObject({
       refusal: { code: "group", reason: "You cannot tell the glasses apart in the light." },
     });
+    for (const [toolId, code] of [
+      ["beacon.chair", "group"],
+      [lamp, "unavailable"],
+    ] as const) {
+      const input = { toolId, targetId: "beacon.desk", action: "Strike the desk" };
+      expect(
+        (await submit(`referee-${code}`, input, 5n, identity, "visitor.referee")).value,
+      ).toMatchObject({
+        status: "refused",
+        refusal: { code },
+      });
+    }
     const carried = await submit("reclaim", pickup(lamp), 5n);
     expect(carried.value).toMatchObject(holding);
     expect((await submit("out", "north", 6n)).value).toMatchObject({

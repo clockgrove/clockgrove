@@ -166,6 +166,14 @@ export async function visitorFixture(
         {
           journal: new PostgreSqlWorldCommandJournal(client),
           behavior: provisioned.behavior,
+          ...(variant === "sensory-targets" && {
+            referee: {
+              alias: "referee",
+              dispatch() {
+                throw new Error("A grouped target must be refused before referee dispatch.");
+              },
+            },
+          }),
           visitors: {
             policy,
             spaceDefinitions: validated.value.spaces,

@@ -1385,13 +1385,15 @@ function runKernel(
       const eventId = controlEventId(request);
       if (result.referee) {
         if (!visit.decision) {
-          if (!visit.referee)
-            return refuse("unavailable", "The referee is unavailable for this action.");
           const resolve = (operand: string) =>
             resolveVisitorTarget(context.policy, context.current, context.visitor, operand);
           const tool = resolve(result.referee.toolId);
-          if (!tool.ok) return refuse(tool.code, tool.reason);
           const target = resolve(result.referee.targetId);
+          if (!target.ok && target.code === "group") return refuse(target.code, target.reason);
+          if (!tool.ok && tool.code === "group") return refuse(tool.code, tool.reason);
+          if (!visit.referee)
+            return refuse("unavailable", "The referee is unavailable for this action.");
+          if (!tool.ok) return refuse(tool.code, tool.reason);
           if (!target.ok) return refuse(target.code, target.reason);
           const prepared = prepareVisitorReferee(
             context,
