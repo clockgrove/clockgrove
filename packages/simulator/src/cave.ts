@@ -13,7 +13,7 @@ export interface CaveState {
   readonly lit: boolean;
   readonly opened: readonly number[];
   readonly phase: number;
-  readonly homeDrops: number;
+  readonly homeDrops?: number;
   readonly collected: readonly string[];
   readonly won: boolean;
 }
@@ -135,7 +135,6 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
       lit: false,
       opened: [],
       phase: 0,
-      homeDrops: 0,
       collected: [],
       won: false,
     };
@@ -272,13 +271,13 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
   const learnedAfter = 3; // Three visitor drops, per the cave learning rule (#1512).
   const sounding = items.flatMap((item, i) => (item.sound ? [{ item, i }] : []));
   const trinkets = tinker.trinkets.map((id) => ({ id, i: index.get(id)! }));
-  function* advance(s: CaveState, m: Move) {
+  function* advance(s: CaveState, m: Move, observe = true) {
     const events: CaveEvent[] = m.event ? [m.event] : [];
     const visitors = m.move ? s.visitors.filter((v) => v.actor !== m.move!.actor) : s.visitors;
     const locations = m.item ? s.locations.with(m.item.index, m.item.to) : s.locations;
     const phase = (s.phase + 1) % tinker.route.length;
     const place = tinker.route[phase]!;
-    const homeDrops = m.drop ? Math.min(learnedAfter, s.homeDrops + 1) : s.homeDrops;
+    const homeDrops = observe ? Math.min(learnedAfter, (s.homeDrops ?? 0) + (m.drop ? 1 : 0)) : 0;
     if (homeDrops === learnedAfter) {
       const start = tinker.route[s.phase]!;
       const outward = path(start, home);
@@ -320,7 +319,7 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
     const state: CaveState = {
       visitors: m.move && m.move.place !== home ? [...visitors, m.move] : visitors,
       locations: after,
-      homeDrops,
+      ...(homeDrops && { homeDrops }),
       phase,
       lit: m.action === "light" || (s.lit && m.item?.index !== index.get(lightId)),
       collected: exchange ? [...s.collected, exchange.itemId] : s.collected,
@@ -364,7 +363,7 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
   }
   function* transitions(state: CaveState, actor = "solo", shared?: SharedProjection) {
     for (const m of menu(state, actor, shared).moves)
-      if (!m.reason) yield { action: m.action, state: fixed(advance(state, m)).state };
+      if (!m.reason) yield { action: m.action, state: fixed(advance(state, m, false)).state };
   }
   function actions(state: CaveState, actor = "solo") {
     return menu(state, actor)
