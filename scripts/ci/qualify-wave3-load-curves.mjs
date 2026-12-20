@@ -12,12 +12,16 @@
 // read from the §20 metrics and the `*_answered` records; the fixture adds no instrumentation to
 // the runtime.
 import { execFileSync } from "node:child_process";
-import { pbkdf2Sync } from "node:crypto";
 import { access, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  CALIBRATION_REFERENCE_MS,
+  calibrate,
+  hostBound,
+} from "../../packages/testkit/src/host-calibration.mjs";
 import { ownedSubprocess } from "../lib/subprocess.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -35,27 +39,11 @@ export const WALL_TIME_BOUND_MS = 600_000;
 export const WALL_TIME_BOUND_SOURCE =
   "decision: about 4x the slowest local run with the keepers sweep, 143.2 s, scaled by the host's calibration against the reference host (docs/runbooks/runtime.md#runtime-budgets-and-load-curves), until the first run of Qualification's wave3-load-curves job re-sources it";
 
-/**
- * Decision: the calibration's time on the reference host, the local development host class of the
- * 143.2 s run, measured 2026-11-17 as the best of ten runs (588 to 733 ms) on an AMD Ryzen 9 5900XT
- * 16-Core Processor (os.cpus()[0].model).
- */
-export const CALIBRATION_REFERENCE_MS = 590;
-
-/** A fixed single-thread CPU workload, timed in ms: the best of 3 runs, to reduce noise. */
-export function calibrate() {
-  let best = Number.POSITIVE_INFINITY;
-  for (let run = 0; run < 3; run += 1) {
-    const started = performance.now();
-    pbkdf2Sync("clockgrove-calibration", "clockgrove-salt", 5_000_000, 32, "sha256");
-    best = Math.min(best, performance.now() - started);
-  }
-  return Math.round(best);
-}
+export { CALIBRATION_REFERENCE_MS, calibrate };
 
 /** The wall-time bound for a host whose calibration took `calibrationMs`; a faster host keeps the base. */
 export function hostWallTimeBound(calibrationMs) {
-  return Math.round(WALL_TIME_BOUND_MS * Math.max(1, calibrationMs / CALIBRATION_REFERENCE_MS));
+  return hostBound(WALL_TIME_BOUND_MS, calibrationMs);
 }
 
 /** The host's bound, in ms, handed to the fixture; set by this command. */
