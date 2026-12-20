@@ -30,6 +30,7 @@ function status({ outcome, turn }: GameAnswer) {
 }
 
 export interface RecordState {
+  assists: boolean;
   journal: GameEvent[];
   refusal: NonNullable<GameAnswer["refusal"]> | null;
   refusals: NonNullable<GameAnswer["refusal"]>[];
@@ -238,7 +239,7 @@ export function openGameStore(db: GameSql, now: () => number) {
     ) {
       const id = answer.gameId;
       const lifetime = (guest ? 14 : 365) * DAY_MS;
-      const state = JSON.stringify({ journal, refusal: null, refusals: [] });
+      const state = JSON.stringify({ journal, refusal: null, refusals: [], assists: false });
       return access((time) => {
         if (
           !insert(
@@ -282,7 +283,7 @@ export function openGameStore(db: GameSql, now: () => number) {
       run: (saved: RecordState) => {
         response?: Response;
         call: Call;
-        next?: { answer: GameAnswer; journal: GameEvent[] };
+        next?: { answer: GameAnswer; journal: GameEvent[]; assists?: boolean };
       },
     ): Response | undefined {
       return access((time) => {
@@ -301,9 +302,11 @@ export function openGameStore(db: GameSql, now: () => number) {
         if (!player) return response;
         if (next) {
           const { answer, journal } = next;
-          const refusal = answer.refusal ?? null;
-          const refusals = refusal ? [...state.refusals, refusal] : state.refusals;
-          const updated = JSON.stringify({ journal, refusal, refusals });
+          const assists = next.assists ?? state.assists;
+          const refusal = next.assists === undefined ? (answer.refusal ?? null) : state.refusal;
+          const refusals =
+            next.assists === undefined && refusal ? [...state.refusals, refusal] : state.refusals;
+          const updated = JSON.stringify({ journal, refusal, refusals, assists });
           if (change(updated, answer.turn, status(answer), id, owner, prior).length !== 1)
             return Response.json(
               { error: "game-changed" },

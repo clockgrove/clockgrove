@@ -159,8 +159,40 @@ const refusal = coded(fields(refusalFields), ...refusalCodes);
 export type PrivateGameRefusal = ReturnType<typeof refusal>;
 
 const hintLevel = choice("nudge", "pointer", "answer");
-const hintRefusal = fields({ refusal });
+function flag(value: unknown, path: string) {
+  if (typeof value !== "boolean") throw new ContractDecodeError(path, "expected a boolean");
+  return value;
+}
+
+const assisted = {
+  assists(value: unknown, path: string): true {
+    if (value !== true) throw new ContractDecodeError(path, "expected true");
+    return value;
+  },
+};
+
+export const decodePrivateGameAssists = fields({ assists: flag });
+export type PrivateGameAssists = ReturnType<typeof decodePrivateGameAssists>;
+
+const assistsOff = fields({ refusal: fields({ code: choice("hints-off"), reason: string }) });
+const wayBack = fields({
+  ...assisted,
+  path: nullable(list(fields({ exit: string, place: string }))),
+});
+export function decodePrivateGameWayBack(value: unknown, path = "privateGame") {
+  return "refusal" in record(value, path) ? assistsOff(value, path) : wayBack(value, path);
+}
+export type PrivateGameWayBack = ReturnType<typeof decodePrivateGameWayBack>;
+
+const availableActions = fields({ ...assisted, actions: list(normalizedAction) });
+export function decodePrivateGameActions(value: unknown, path = "privateGame") {
+  return "refusal" in record(value, path) ? assistsOff(value, path) : availableActions(value, path);
+}
+export type PrivateGameActions = ReturnType<typeof decodePrivateGameActions>;
+
+const hintRefusal = fields({ refusal }, assisted);
 const hintAnswer = fields({
+  ...assisted,
   hint: fields({ level: hintLevel, cost: nonNegativeInteger, text: string }),
 });
 export function decodePrivateGameHint(value: unknown, path = "privateGame") {
@@ -192,7 +224,7 @@ function look(value: unknown, path: string) {
 
 const player = { gameId: string, guestId: string };
 const score = { score: integer };
-const scoreDetails = { maximumScore: positiveInteger, rank: string };
+const scoreDetails = { ...assisted, maximumScore: positiveInteger, rank: string };
 export const decodePrivateGameAnswer = fields(
   {
     ...player,
@@ -358,9 +390,12 @@ function callHeader(note: PrivateGameCallNote) {
 export const decodePrivateGameScore = fields(score, scoreDetails);
 export type PrivateGameScore = ReturnType<typeof decodePrivateGameScore>;
 const explanation = coded(fields(refusalFields, { rule: string }), ...refusalCodes);
-export const decodePrivateGameWhy = fields({
-  refusal: (value: unknown, path: string) => (value === null ? null : explanation(value, path)),
-});
+export const decodePrivateGameWhy = fields(
+  {
+    refusal: (value: unknown, path: string) => (value === null ? null : explanation(value, path)),
+  },
+  assisted,
+);
 export type PrivateGameWhy = ReturnType<typeof decodePrivateGameWhy>;
 
 const factKind = choice(
@@ -404,9 +439,12 @@ function scorePoint(value: unknown, path: string) {
   if ("id" in record(value, path)) return fields({ ...point, ...award, event: fact })(value, path);
   return fields({ ...point, event: fields({ kind: factKind }) })(value, path);
 }
-export const decodePrivateGameWhyScore = fields({
-  points: list(scorePoint),
-});
+export const decodePrivateGameWhyScore = fields(
+  {
+    points: list(scorePoint),
+  },
+  assisted,
+);
 export type PrivateGameWhyScore = ReturnType<typeof decodePrivateGameWhyScore>;
 
 const visit = { place: string };
@@ -460,11 +498,14 @@ function entry(value: unknown, path: string) {
       return fields({ kind: choice(kind) }, visit)(value, path);
   }
 }
-export const decodePrivateGameJournal = fields({
-  journal: list(entry),
-  refusals: list(explanation),
-});
-export const decodePrivateGameEventWhy = fields({ event: entry }, { cause: entry });
+export const decodePrivateGameJournal = fields(
+  {
+    journal: list(entry),
+    refusals: list(explanation),
+  },
+  assisted,
+);
+export const decodePrivateGameEventWhy = fields({ event: entry }, { ...assisted, cause: entry });
 export type PrivateGameEventWhy = ReturnType<typeof decodePrivateGameEventWhy>;
 export type PrivateGameJournal = ReturnType<typeof decodePrivateGameJournal>;
 
@@ -698,6 +739,44 @@ export class PrivateGameClient {
     options?: PrivateGamePlayerOptions,
   ): PlayerResult<PrivateGameWhyScore> {
     return this.request(options, `${gamePath(gameId)}/why-score`, token, decodePrivateGameWhyScore);
+  }
+  setAssists(
+    gameId: string,
+    token: string,
+    enabled: boolean,
+    options?: PrivateGamePlayerOptions,
+  ): PlayerResult<PrivateGameAssists> {
+    return this.request(
+      options,
+      `${gamePath(gameId)}/assists`,
+      token,
+      decodePrivateGameAssists,
+      "POST",
+      { enabled: flag(enabled, "enabled") },
+    );
+  }
+  wayBack(
+    gameId: string,
+    token: string,
+    place: string,
+    options?: PrivateGamePlayerOptions & { readonly occurrence?: number },
+  ): PlayerResult<PrivateGameWayBack> {
+    const params = new URLSearchParams({ place: string(place, "place") });
+    if (options?.occurrence !== undefined)
+      params.set("occurrence", String(positiveInteger(options.occurrence, "occurrence")));
+    return this.request(
+      options,
+      `${gamePath(gameId)}/way-back?${params}`,
+      token,
+      decodePrivateGameWayBack,
+    );
+  }
+  availableActions(
+    gameId: string,
+    token: string,
+    options?: PrivateGamePlayerOptions,
+  ): PlayerResult<PrivateGameActions> {
+    return this.request(options, `${gamePath(gameId)}/actions`, token, decodePrivateGameActions);
   }
   hint(
     gameId: string,

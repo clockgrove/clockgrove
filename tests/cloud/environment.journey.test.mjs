@@ -14,8 +14,8 @@
 // guest private game with no credential and plays one action; any other answers
 // `private-games-not-served`.
 // With a world (CLOCKGROVE_CLOUD_WORLD), its cloud check (scripts/world/cloud-check.mjs) confirms
-// queues, recovery, the database and limits, the rate-limiting rule held to OpenTofu's own
-// evaluation: for each of its environments on `local` and `ci`, for the deployed one otherwise.
+// queues, recovery, the database and limits, the Worker's rate-limiting binding included: for each
+// of its environments on `local` and `ci`, for the deployed one otherwise.
 //
 // Waits end on facts. Work that only waits on something else (the two OpenTofu plans, the world's
 // cloud check, the owner's token running out, the database's OpenTofu outputs) starts when the file
@@ -40,7 +40,6 @@ import { advanceCommand } from "../../apps/runtime/test/world-fixture.ts";
 import { root } from "../../scripts/ci/evidence.mjs";
 import { explainRuntimeFailure } from "../../scripts/ci/workers-logs.mjs";
 import {
-  evaluatedRateLimitRules,
   withEnvironmentDatabase,
   withEnvironmentPlans,
   zeroResource,
@@ -80,8 +79,7 @@ beforeAll(() => {
   if (checkedWorld !== undefined) cloudChecked = started(cloudCheck);
 });
 
-// The world's cloud check of each environment checked, and OpenTofu's own evaluation of its
-// rate-limiting rule.
+// The world's cloud check of each environment checked.
 async function cloudCheck() {
   const environments = zeroResource(target) ? await worldEnvironments(checkedWorld) : [target];
   const configs = await Promise.all(
@@ -90,10 +88,9 @@ async function cloudCheck() {
       config: (await readWorldEnvironment(checkedWorld, name)).config,
     })),
   );
-  const rules = await evaluatedRateLimitRules(configs);
   const reports = [];
   for (const { name } of configs) reports.push(await worldCloudCheck(checkedWorld, name));
-  return { environments, configs, rules, reports };
+  return { environments, configs, reports };
 }
 
 describe.runIf(!zeroResource(target))(`deployed ${target} runtime`, () => {
@@ -332,16 +329,18 @@ describe.runIf(!zeroResource(target))(`deployed ${target} runtime`, () => {
   );
 });
 
+// The fixture world's namespaces, the first four bytes of the SHA-256 of each environment's
+// resource prefix (`clockgrove-clockgrove-test-world--staging--`) modulo 2^31 - 1, plus one.
+const fixtureNamespaces = { staging: "816285449", development: "924139710" };
+
 const named = checkedWorld
   ? `world ${checkedWorld.id} ${checkedWorld.packVersion} at ${checkedWorld.clockgroveCommit}`
   : "no world";
 describe.runIf(checkedWorld !== undefined)(named, () => {
   it("confirms queues, recovery, the database and limits for each environment checked", async () => {
-    const { environments, configs, rules, reports } = await cloudChecked;
+    const { environments, configs, reports } = await cloudChecked;
     expect(environments).not.toEqual([]);
-    // The limits the report derives are held to OpenTofu's own evaluation of the world's
-    // configuration, the rule the zone's ruleset applies; a hosted run's no-change plan shows the
-    // applied environment is that configuration.
+    // A hosted run's no-change plan shows the applied environment is the configuration checked.
     for (const [index, { name: environment, config }] of configs.entries()) {
       const report = reports[index];
       expect(report.world).toEqual({ id: checkedWorld.id, packVersion: checkedWorld.packVersion });
@@ -359,8 +358,19 @@ describe.runIf(checkedWorld !== undefined)(named, () => {
         hyperdrive: config.resources.hyperdrive,
         database: config.resources.database.database,
       });
-      expect(report.limits.rateLimit).toEqual(rules[environment]);
+      expect(report.limits.requestLimit).toEqual({
+        name: "REQUEST_LIMIT",
+        namespace_id:
+          checkedWorld.id === "clockgrove.test-world"
+            ? fixtureNamespaces[environment]
+            : expect.stringMatching(/^[1-9][0-9]{0,9}$/u),
+        simple: { limit: config.budgets.requestsPerMinute, period: 60 },
+      });
+      expect(Number(report.limits.requestLimit.namespace_id)).toBeLessThan(2 ** 31);
     }
+    // Each environment counts its own requests: no two share a rate-limiting namespace.
+    const namespaces = reports.map(({ limits }) => limits.requestLimit.namespace_id);
+    expect(new Set(namespaces).size).toBe(namespaces.length);
   }, 600_000);
 });
 

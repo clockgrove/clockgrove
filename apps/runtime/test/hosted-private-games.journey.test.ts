@@ -15,6 +15,7 @@ import {
 } from "../local/world-pack.js";
 import { installRuntimeClock, offsetClock } from "../src/clock.js";
 import { PrivateGameHost, privateGameDefinitionKey } from "../src/hosted-private-games.js";
+import { ADMITTED_HEADER, admitPrivateGameRequest } from "../src/request-admission.js";
 import { guestGameProbe, privateGamesNotServed } from "./guest-game-probe.js";
 
 const require = createRequire(import.meta.url);
@@ -49,7 +50,7 @@ beforeAll(async () => {
   const { policy } = published.definition;
   definition = serializePrivateGameDefinition({
     ...published.definition,
-    policy: { ...policy, opening },
+    policy: { ...policy, opening, game: { ...policy.game, hints: { policy: "off" } } },
   });
   digest = createHash("sha256").update(definition).digest("hex");
   issuer = testIssuer;
@@ -182,8 +183,17 @@ it("serves a published private game to guests across restarts, and only on its o
   expect(kinds.at(-1)).toBe("undo");
   expect(journal.refusals).toEqual([refused.refusal]);
   expect((await call(`${id}/recap`, token)).journal).toHaveLength(kinds.length);
-  expect(await call(`${id}/hint`, token)).toHaveProperty("hint");
-  await call(`${id}/hint`, token, {}, 200, "hint");
+  expect(await call(`${id}/hint`, token)).toEqual({ hint: null });
+  expect(await call(`${id}/hint`, token, {}, 200, "hint")).toEqual({
+    refusal: { code: "hints-off", reason: "Assists are off." },
+  });
+  expect(await call(`${id}/assists`, token, { enabled: true })).toEqual({ assists: true });
+  expect(await call(`${id}/why`, token)).toEqual({ assists: true, refusal: refused.refusal });
+  expect(await call(`${id}/hint`, token)).toEqual({ assists: true, hint: null });
+  expect(await call(`${id}/hint`, token, {}, 200, "hint")).toEqual({
+    assists: true,
+    refusal: { code: "hints-off", reason: "Hints are off." },
+  });
   const restarted = await call(`${id}/restart`, token, {}, 200, "restart");
   expect(restarted).toMatchObject({ turn: 0, outcome: "playing" });
   expect(await call(`${id}/start-over`, token, {}, 200, "again")).toEqual(restarted);
@@ -315,4 +325,55 @@ it("retires a superseded definition's expired games at its alarm, with no reques
   } finally {
     installRuntimeClock(undefined);
   }
+});
+
+it("charges each guest behind one server its own request budget, verified in the game's object", async () => {
+  const origin = "https://guests.example";
+  const keys: string[] = [];
+  const limit = { limit: async ({ key }: { key: string }) => (keys.push(key), { success: true }) };
+  const host = new PrivateGameHost(
+    { storage: objectStorage() },
+    {
+      RUNTIME_ORIGIN: origin,
+      ASSETS_BUCKET: {
+        get: async (key) =>
+          key === privateGameDefinitionKey(digest)
+            ? { arrayBuffer: async () => new Uint8Array(definition).buffer }
+            : null,
+      },
+      REQUEST_LIMIT: limit,
+    },
+  );
+  // The entry's path: the world's trusted issuers accept no guest token (the guest issuer's key
+  // stays in the object), then the object is reached with the definition's digest. Every request
+  // comes from one hosted server's address.
+  const viaEntry = async (url: string, init: RequestInit) => {
+    const headers = new Headers(init.headers);
+    headers.set("cf-connecting-ip", "203.0.113.7");
+    const admitted = await admitPrivateGameRequest(
+      new Request(url, { ...init, headers }),
+      { RUNTIME_ORIGIN: origin, REQUEST_LIMIT: limit },
+      async () => {
+        throw new Error("not a trusted issuer's token");
+      },
+    );
+    if (admitted instanceof Response) return admitted;
+    admitted.headers.set("clockgrove-private-game-digest", digest);
+    return host.fetch(admitted);
+  };
+  const [a, b] = [await guestGameProbe(origin, viaEntry), await guestGameProbe(origin, viaEntry)];
+  expect(a.identity.subject).not.toBe(b.identity.subject);
+  const ip = `${origin} ip:203.0.113.7`;
+  const guest = (subject: string) => `${origin} sub:${origin}/private-games ${subject}`;
+  expect(keys).toContain(guest(a.identity.subject));
+  expect(keys).toContain(guest(b.identity.subject));
+  expect(
+    keys.every((key) => [ip, guest(a.identity.subject), guest(b.identity.subject)].includes(key)),
+  ).toBe(true);
+  // A token the game did not sign is charged to the address, even with a forged entry mark.
+  keys.length = 0;
+  await viaEntry(`${origin}/v1/private-games/none/journal`, {
+    headers: { authorization: "Bearer not-a-guest-token", [ADMITTED_HEADER]: "1" },
+  });
+  expect(keys).toEqual([ip]);
 });

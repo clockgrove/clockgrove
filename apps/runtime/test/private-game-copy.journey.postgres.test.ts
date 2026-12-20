@@ -33,7 +33,8 @@ it("copies the gallery turn without touching the winning game", async ({ onTestF
       await act(up);
       await act(north);
       expect(await act(up)).toMatchObject({ turn: 2, score: 1, outcome: "won" });
-      expect(await call(origin, `${path}/hint`, credential)).toEqual({ hint: null });
+      await call(origin, `${path}/assists`, credential, { enabled: true });
+      expect(await call(origin, `${path}/hint`, credential)).toEqual({ assists: true, hint: null });
       const snapshot = async () => {
         const response = await fetch(`${origin}/v1/private-games${path}`, {
           headers: { authorization: `Bearer ${credential}` },
@@ -75,7 +76,9 @@ it("copies the gallery turn without touching the winning game", async ({ onTestF
       const id = `/${fork.gameId}`;
       const read = (suffix: string) => call(origin, id + suffix, token);
       expect(await read("")).toEqual(fork);
-      expect(await read("/hint")).toEqual({ hint: up });
+      expect(await read("/hint")).toEqual({ hint: null });
+      await call(origin, `${id}/assists`, token, { enabled: true });
+      expect(await read("/hint")).toEqual({ assists: true, hint: up });
       const visit = { kind: "action", action: north, place: "Chart gallery" };
       const point = { kind: "point", cause: 2 };
       const journal = [
@@ -83,14 +86,15 @@ it("copies the gallery turn without touching the winning game", async ({ onTestF
         visit,
         point,
       ];
-      expect(await read("/journal")).toEqual({ journal, refusals: [] });
-      expect(await read("/recap")).toEqual({ journal });
-      expect(await read("/why?event=3")).toEqual({ event: point, cause: visit });
+      expect(await read("/journal")).toEqual({ assists: true, journal, refusals: [] });
+      expect(await read("/recap")).toEqual({ assists: true, journal });
+      expect(await read("/why?event=3")).toEqual({ assists: true, event: point, cause: visit });
       expect(await call(origin, path, token, undefined, 403)).toEqual(denied);
       expect(await call(origin, `${id}/copy`, token, { position: 1 }, 403)).toEqual(denied);
       expect(await call(origin, `${id}/undo`, token, {})).toMatchObject({ turn: 0, score: 0 });
-      expect(await read("/hint")).toEqual({ hint: north });
+      expect(await read("/hint")).toEqual({ assists: true, hint: north });
       expect(await read("/recap")).toEqual({
+        assists: true,
         journal: [...journal, { kind: "undo", action: 2, place: "Lighthouse hall" }],
       });
       expect(await call(origin, `${id}/act`, token, { kind: "listen" })).toMatchObject({

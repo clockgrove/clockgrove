@@ -4,7 +4,7 @@ import { cp, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { checkInfrastructure, expectedRateLimitRule } from "../infra/check-configuration.mjs";
+import { checkInfrastructure } from "../infra/check-configuration.mjs";
 import { maskedOutput } from "./check-secrets.mjs";
 import { deploymentRoleKeys } from "./ci/deployment-authority.mjs";
 import { isolatedTofu, offline } from "./lib/opentofu.mjs";
@@ -94,8 +94,8 @@ try {
         cwd: tofuDirectory,
         env: { ...offlineEnv, TMPDIR: ipc },
       });
-      // Each hosted environment's rate-limiting rule and database roles, evaluated by OpenTofu from its
-      // manifest with no state and HTTP refused. The rule must be the one its zone plan allows.
+      // Each hosted environment's database roles, evaluated by OpenTofu from its manifest with no
+      // state and HTTP refused.
       for (const { name: environment, config: manifest } of hosted) {
         const result = spawnSync(
           "tofu",
@@ -108,28 +108,22 @@ try {
           {
             cwd: tofuDirectory,
             env: { ...offlineEnv, TMPDIR: ipc },
-            input:
-              "jsonencode(local.rate_limit_rule)\njsonencode(local.api_roles)\njsonencode(local.restricted_roles)\n",
+            input: "jsonencode(local.api_roles)\njsonencode(local.restricted_roles)\n",
             encoding: "utf8",
           },
         );
         if (result.status !== 0) throw new Error(`tofu console failed (${result.status})`);
-        const [rule, apiRoles, restrictedRoles] = result.stdout
+        const [apiRoles, restrictedRoles] = result.stdout
           .trim()
           .split("\n")
           .map((line) => JSON.parse(JSON.parse(line)));
-        assert.deepEqual(
-          rule,
-          expectedRateLimitRule(manifest),
-          `${environment} rate-limiting rule must match its ${manifest.cloudflareZonePlan} zone`,
-        );
         // Only the migration role is a Neon API role (a neon_superuser member); the deploy's role SQL
         // creates exactly the others, from the passwords OpenTofu generates for them.
         const { migrations, ...restricted } = manifest.resources.database.roles;
         assert.deepEqual(apiRoles, { migrations }, `${environment} Neon API roles`);
         assert.deepEqual(restrictedRoles, restricted, `${environment} SQL-created roles`);
         assert.deepEqual(Object.keys(restricted).sort(), [...deploymentRoleKeys(manifest)].sort());
-        output.log(`${environment}: ${manifest.cloudflareZonePlan}-zone rate-limiting rule`);
+        output.log(`${environment}: database roles`);
       }
     });
     // A world's Wrangler file lives in the world, so its dry run builds Clockgrove's Worker entry.
