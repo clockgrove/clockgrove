@@ -87,10 +87,11 @@ threshold wins. Games without points return `score: 0` and omit both optional fi
 | --- | --- |
 | GET on the game itself | Current answer |
 | GET /score | `score` and optional `maximumScore` and `rank` |
-| GET /why-score | `{points}` with active awards, each giving its cause position and event kind |
+| GET /why-score | `{points}` with active awards and hint costs, each giving its cause position and event kind |
 | GET /journal | `{journal, refusals}` with turn-zero start and superseded history |
 | GET /recap | `{journal}` in the player's view |
 | GET /hint | `{hint}` with a `move` action for the first visible exit, or `null` after a win or if no exit is visible |
+| POST /hint | Send `{}` to request a pack hint. Returns `{hint: {level, text, cost}}` or `{refusal: {code, reason}}` |
 | GET /why | `{refusal}` with the last refusal's code and reason, or null |
 | GET /why?event=N | `{event, cause?}` with the selected journal entry and its cause where recorded |
 | GET /why?refusal=N | `{refusal}` for a past refusal, even after play continues |
@@ -110,7 +111,16 @@ A player's look lists exits by name. The player sees public handles for perceive
 and can follow a score's `cause` with `/why?event=N` to see the action that earned it.
 In a copy, the guest's reads, including `/why`, reflect only what the player perceived
 during replay and subsequent play. Even for the owner, `/recap` and `/hint` use only
-the player's view. A hint suggests an exit without consulting a solution.
+the player's view. The GET suggests an exit without consulting a solution.
+
+POST /hint follows the [pack policy](../../packages/world-pack-sdk/docs/visitors.md#single-player-game).
+It takes no turn. A missing or disabled policy returns `hints-off`. An exhausted route
+returns `no-hint`. Neither refusal changes the game. Hints escalate from `nudge` to
+`pointer` to `answer` and repeat the answer until progress. Each shown hint journals
+a `hint-request` and a `hint` with its level, text, cost and request position as
+`cause`. The score can go negative. The `/why-score` list includes
+`{cause, cost, event: {kind: "hint"}}` for each active deduction. Undo keeps deductions
+and starting over clears them.
 
 The owner's other reads also show internal space IDs, exit destinations, damage event IDs where
 present, point IDs and detailed score facts. Owner refusal explanations include `rule`.
