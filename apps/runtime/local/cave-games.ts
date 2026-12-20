@@ -71,7 +71,6 @@ export function openCaveGames(options: {
     token: string | undefined,
     start: boolean,
     command: string | undefined,
-    journal: boolean,
   ) {
     const time = now();
     db.prepare("DELETE FROM caves WHERE expires <= ?").run(time);
@@ -105,7 +104,6 @@ export function openCaveGames(options: {
     } else {
       db.prepare("UPDATE caves SET expires = ? WHERE board = ?").run(time + lifetime, board);
     }
-    if (journal) return reply({ journal: game.journal() });
     return reply({ gameId: id, actor, mode, view: visitor.view(), result, token });
   }
 
@@ -124,8 +122,7 @@ export function openCaveGames(options: {
         const root = "/v1/private-games/cave";
         const start = request.method === "POST" && path === root;
         const act = request.method === "POST" && path === `${root}/act`;
-        const journal = request.method === "GET" && path === `${root}/journal`;
-        if (!start && !act && !journal && !(request.method === "GET" && path === root))
+        if (!start && !act && !(request.method === "GET" && path === root))
           return reply({ error: "unknown-route" }, 404);
         const command = act ? await readCommand(request).catch(() => undefined) : undefined;
         if (act && !command) return reply({ error: "invalid-command" }, 400);
@@ -145,7 +142,7 @@ export function openCaveGames(options: {
         // Lock before reading so two servers cannot award the same treasure.
         db.exec("BEGIN IMMEDIATE");
         try {
-          const response = play(board, principal, token, start, command, journal);
+          const response = play(board, principal, token, start, command);
           db.exec("COMMIT");
           return response;
         } catch (error) {

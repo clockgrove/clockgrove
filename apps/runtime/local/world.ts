@@ -620,7 +620,7 @@ export async function runLocalWorld(
               serviceBindings: {
                 LOCAL_ORIGIN: () => new Response(origin),
                 ...(spend ? { LOCAL_SPEND: spend } : {}),
-                ...(caveFetch ? { PRIVATE_GAMES: caveFetch } : {}),
+                ...(caveFetch ? { CAVE_GAMES: caveFetch } : {}),
                 ...(privateGames
                   ? {
                       PRIVATE_GAMES: privateGames.fetch,

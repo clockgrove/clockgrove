@@ -24,9 +24,9 @@ private games. All paths are relative to `/v1/private-games/cave`.
 - Send `GET` to the root to resume. Send `POST /act` with e.g.
   `{"command":"take lantern"}`. Responses include `gameId`, `mode`, `actor` and
   `view`. Actions include `result`, either an accepted record or a refusal reason.
-- Send `GET /journal` for the board's accepted commands and character decisions.
-  Shared participants see each other's commands attributed to the linked principal.
-  Never include sensitive information in commands.
+
+The host journals accepted commands and character decisions under each visitor's
+identity. Only that visitor's view and action result are returned over HTTP.
 
 The local game directory stores cave journals separately by pack path, content
 hash and seed. One shared board and up to 1,024 private copies persist across

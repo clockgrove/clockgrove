@@ -1,6 +1,7 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { expect, it } from "vitest";
 import { bundleLocalWorker, type LocalWorldReady, runLocalWorld } from "../local/world.js";
 import { call } from "./private-game-http.js";
@@ -9,6 +10,7 @@ it("isolates private caves and journals one signed-in winner of a shared treasur
   const directory = await mkdtemp(join(tmpdir(), "cave-world-"));
   try {
     const workerScript = await bundleLocalWorker(directory);
+    const store = join(directory, "state");
     const pack = join(import.meta.dirname, "../../../examples/world-packs/bellwater");
     async function install(
       caveMode: "private" | "shared",
@@ -21,7 +23,7 @@ it("isolates private caves and journals one signed-in winner of a shared treasur
           pack,
           caveMode,
           workerScript,
-          privateGameDirectory: directory,
+          privateGameDirectory: store,
           port: 0,
           sessionMs: 5 * 60_000, // Same local session as private-game-http.ts.
         },
@@ -54,11 +56,11 @@ it("isolates private caves and journals one signed-in winner of a shared treasur
         (await call(origin, "/cave/act", other.token, { command: "take lantern" })).result.ok,
       ).toBe(true);
     });
-    let winner: string;
+    let winner = "";
     await install("shared", async ({ origin, owner, player }) => {
       await call(origin, "/cave", undefined, {}, 401);
       await call(origin, "/cave", guest, {}, 401);
-      await call(origin, "/cave/journal", undefined, undefined, 401);
+      await call(origin, "/cave/journal", owner.credential, undefined, 404);
       const people = [owner.credential, player.credential];
       for (const token of people) {
         await call(origin, "/cave", token, {});
@@ -79,17 +81,24 @@ it("isolates private caves and journals one signed-in winner of a shared treasur
       winner = race[0].result.ok ? "principal-runtime" : "principal-player";
     });
     await install("shared", async ({ origin, player }) => {
-      const { journal } = await call(origin, "/cave/journal", player.credential);
-      expect(journal.map((r: { actor: string; command: string }) => [r.actor, r.command])).toEqual([
-        ["principal-runtime", "go mouth"],
-        ["principal-runtime", "go seep"],
-        ["principal-runtime", "go choir"],
-        ["principal-player", "go mouth"],
-        ["principal-player", "go seep"],
-        ["principal-player", "go choir"],
-        [winner, "take tide bell"],
-      ]);
+      const { view } = await call(origin, "/cave", player.credential);
+      expect(view.place).toBe("bellwater.choir");
+      expect(view.inventory).toEqual(winner === "principal-player" ? ["tide bell"] : []);
     });
+    const [scope] = await readdir(store);
+    if (!scope) throw new Error("missing cave installation");
+    using db = new DatabaseSync(join(store, scope, "caves.sqlite"), { readOnly: true });
+    const row = db.prepare("SELECT journal FROM caves WHERE board = 'shared'").get();
+    const journal = JSON.parse(String(row?.journal));
+    expect(journal.map((r: { actor: string; command: string }) => [r.actor, r.command])).toEqual([
+      ["principal-runtime", "go mouth"],
+      ["principal-runtime", "go seep"],
+      ["principal-runtime", "go choir"],
+      ["principal-player", "go mouth"],
+      ["principal-player", "go seep"],
+      ["principal-player", "go choir"],
+      [winner, "take tide bell"],
+    ]);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
