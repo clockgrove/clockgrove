@@ -77,6 +77,7 @@ export function openCaveGames(options: {
     command: string | undefined,
     requestedTurn: string | null,
     choose: ((actor: string) => CaveChooser) | undefined,
+    stillAuthorized: (() => Promise<boolean>) | undefined,
   ) {
     const time = now();
     db.prepare("DELETE FROM caves WHERE expires <= ?").run(time);
@@ -98,6 +99,8 @@ export function openCaveGames(options: {
         : choose
           ? await visitor.actLive(command, choose(actor))
           : visitor.act(command);
+    if (command !== undefined && choose && stillAuthorized && !(await stillAuthorized()))
+      return reply({ error: "authorization_refused" }, 403);
     const changed = game.journalSize() !== records.length;
     const journal = changed ? game.journal() : records;
     const turn =
@@ -174,12 +177,14 @@ export function openCaveGames(options: {
           token ?? /^Bearer (\S+)$/iu.exec(request.headers.get("authorization") ?? "")?.[1];
         if (!bearer) return reply({ error: "invalid-token" }, 401);
         let principal: string | undefined;
+        let stillAuthorized: (() => Promise<boolean>) | undefined;
         if (shared) {
           const identity = await verifier.authenticate(bearer).catch(() => undefined);
           if (!identity || identity.callerKind === "service")
             return reply({ error: "invalid-token" }, 401);
           principal = await authorize(identity);
           if (!principal) return reply({ error: "authorization_refused" }, 403);
+          stillAuthorized = async () => (await authorize(identity)) === principal;
         }
         const board = shared ? "shared" : createHash("sha256").update(bearer).digest("hex");
         const requestedTurn =
@@ -188,8 +193,21 @@ export function openCaveGames(options: {
         const next = Promise.withResolvers<void>();
         active.set(board, next.promise);
         try {
-          await previous;
-          return await play(board, principal, token, start, command, requestedTurn, choose);
+          if (previous) {
+            await previous;
+            if (stillAuthorized && !(await stillAuthorized()))
+              return reply({ error: "authorization_refused" }, 403);
+          }
+          return await play(
+            board,
+            principal,
+            token,
+            start,
+            command,
+            requestedTurn,
+            choose,
+            stillAuthorized,
+          );
         } finally {
           next.resolve();
           if (active.get(board) === next.promise) active.delete(board);

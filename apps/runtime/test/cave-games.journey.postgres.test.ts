@@ -1,11 +1,16 @@
 import { once } from "node:events";
+import { mkdtempDisposableSync } from "node:fs";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { decodeOpaqueId } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
+import { openCaveGames } from "../local/cave-games.js";
+import { createTestIssuer } from "../local/test-issuer.js";
 import { bundleLocalWorker, type LocalWorldReady, runLocalWorld } from "../local/world.js";
+import { localWorldSource, privateGameDefinition } from "../local/world-pack.js";
 import { call } from "./private-game-http.js";
 
 it("isolates private caves and journals one signed-in winner of a shared treasure race across restarts", async () => {
@@ -171,5 +176,60 @@ it("isolates private caves and journals one signed-in winner of a shared treasur
     ]);
   } finally {
     await rm(directory, { recursive: true, force: true });
+  }
+});
+
+it("denies a live turn and a queued read when shared membership lapses during the choice", async () => {
+  using directory = mkdtempDisposableSync(join(tmpdir(), "cave-revocation-"));
+  const source = await localWorldSource(
+    join(import.meta.dirname, "../../../examples/world-packs/bellwater"),
+  );
+  const issuer = await createTestIssuer();
+  const games = openCaveGames({
+    mode: "shared",
+    directory: directory.path,
+    definition: (await privateGameDefinition(source))!.definition,
+    now: Date.now,
+    issuers: [issuer.setting],
+    keys: {},
+  });
+  try {
+    const choosing = Promise.withResolvers<void>();
+    const admitted = Promise.withResolvers<void>();
+    let active = true;
+    let waiting = false;
+    const handle = games.bind(
+      async () => decodeOpaqueId("identity-runtime", "ExternalIdentityId"),
+      async () => {
+        if (waiting) admitted.resolve();
+        return active ? "principal-runtime" : undefined;
+      },
+      () => async () => {
+        choosing.resolve();
+        await admitted.promise;
+        return null;
+      },
+    );
+    const headers = { authorization: `Bearer ${await issuer.mint("visitor")}` };
+    const root = "http://localhost/v1/private-games/cave";
+    expect((await handle(new Request(root, { method: "POST", headers }))).status).toBe(200);
+    const turn = handle(
+      new Request(`${root}/act`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ command: "wait" }),
+      }),
+    );
+    await choosing.promise;
+    waiting = true;
+    const read = handle(new Request(root, { headers }));
+    await admitted.promise;
+    active = false;
+    expect((await turn).status).toBe(403);
+    expect((await read).status).toBe(403);
+    active = true;
+    expect(await (await handle(new Request(root, { headers }))).json()).toMatchObject({ why: [] });
+  } finally {
+    games.close();
   }
 });
