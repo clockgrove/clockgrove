@@ -17,6 +17,22 @@ export class StagingRefusal extends Error {
   }
 }
 
+/**
+ * No run answered a turn the transcript holds: the status and outcome code of the run that took its
+ * input and of that run's last model attempt, none of which hold dialogue.
+ */
+export class UnansweredTurn extends Error {
+  name = "UnansweredTurn";
+  constructor(run) {
+    super("no run answered the turn");
+    const attempt = run?.steps.findLast((step) => step.kind === "model_attempt");
+    const state = (step) => `${step.status}:${step.outcomeCode ?? "none"}`;
+    this.code = run
+      ? [`run:${state(run)}`, ...(attempt ? [`attempt:${state(attempt)}`] : [])].join("/")
+      : "no_run";
+  }
+}
+
 async function readTranscript(post, sessionId) {
   const messages = [];
   const turns = [];
@@ -58,9 +74,10 @@ export function measureTurn(walk, turn, request, reply) {
           run.status === "failed" &&
           run.outcomeCode === "cost_budget_exhausted"),
   );
-  assert(
-    answering && answering.sessionId === turn.sessionId && answering.actorId === "beacon.pilot",
-  );
+  if (!answering) {
+    throw new UnansweredTurn(walk.runs.findLast((run) => run.inputMessageId === request.messageId));
+  }
+  assert(answering.sessionId === turn.sessionId && answering.actorId === "beacon.pilot");
   assert.equal(answering.model, turn.model);
   if (!called) {
     assert.equal(reply.command, undefined);
