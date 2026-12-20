@@ -198,7 +198,7 @@ it("blocks sight until a carried or dropped lamp lights this room and its named 
   act({ kind: "light", target: "lamp" });
   expect(look()).toMatchObject({
     name: "zone",
-    entities: [label("lamp"), { id: "visitor-group-3", name: "stones" }],
+    entities: [label("lamp"), { id: "visitor-group-3", name: "stones", description: "red" }],
   });
 });
 
