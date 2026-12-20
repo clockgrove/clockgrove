@@ -29,7 +29,9 @@ describe("runtime snapshots over the R2 artifact store", () => {
     async () => {
       await withNativeWorldOwner(async (owner) => {
         const { world, scope, sql } = owner;
-        const partitionId = await sql("SELECT partition_id FROM clockgrove.timeline_partitions");
+        const partitionId = await sql(
+          `SELECT partition_id FROM clockgrove.timeline_partitions WHERE space_id='${scope.spaceId}'`,
+        );
         // Every Analytics Engine point the composed metrics write, drained as the test goes.
         type Point = Record<"blobs" | "doubles" | "indexes", readonly (string | number)[]>;
         const seen: Point[] = [];

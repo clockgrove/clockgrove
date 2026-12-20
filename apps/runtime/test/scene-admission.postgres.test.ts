@@ -326,6 +326,8 @@ describe("native authenticated hibernatable scene admission", () => {
               },
               acknowledgedRevision: null,
               connectionVersion: 1,
+              // The fixture's visitor policy gives a present persona the hall's perceptions.
+              perceptionCursor: expect.any(String),
               // The join carries the ticket's Caller: a person, authenticated by an issuer's token.
               callerKind: "person",
               authentication: {

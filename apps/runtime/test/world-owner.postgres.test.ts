@@ -223,7 +223,11 @@ describe("authenticated native physical owner", () => {
         ).toBe("allow");
         const afterFirstInspection = await inspect();
         expect(afterFirstInspection.local.state.projectionRevision).toBe(
-          BigInt(await sql("SELECT head_sequence FROM clockgrove.timeline_partitions")),
+          BigInt(
+            await sql(
+              `SELECT head_sequence FROM clockgrove.timeline_partitions WHERE space_id='${scope.spaceId}'`,
+            ),
+          ),
         );
         expect(afterFirstInspection.local.state.projectionRevision).not.toBe(
           initial.local.state.projectionRevision,
@@ -412,7 +416,11 @@ describe("authenticated native physical owner", () => {
           body: { error: "world_command_conflict", kind: "routing-epoch" },
         });
         expect(await owner.durable()).toBe(decided);
-        expect(await sql("SELECT routing_epoch FROM clockgrove.timeline_partitions")).toBe("3");
+        expect(
+          await sql(
+            `SELECT routing_epoch FROM clockgrove.timeline_partitions WHERE space_id='${scope.spaceId}'`,
+          ),
+        ).toBe("3");
         await sql("UPDATE clockgrove.timeline_partitions SET routing_epoch=1");
 
         // Owner admission order spans the database await and a failed admission never strands its successor.

@@ -349,7 +349,7 @@ Append a migration after the existing tags, with the next tag number:
 { "tag": "v3", "new_sqlite_classes": ["PrivateGameDO"] }
 ```
 
-The fixture world's files in `worlds/fixture/deploy/wrangler/` show both. The binding is optional. Without it the world deploys as before and answers every private-games route 404 `private-games-not-served`. The configuration check refuses a binding whose migration is missing or not last.
+The fixture world's files in `worlds/fixture/deploy/wrangler/` show both, and its pack declares the visitor policy `beacon.visitors`, so staging serves its guest game. The binding is optional. Without it the world deploys as before and answers every private-games route 404 `private-games-not-served`. The configuration check refuses a binding whose migration is missing or not last.
 
 - **Publication.** When the pack declares a visitor policy, the deploy writes the game definition to the assets bucket (`resources.buckets.assets` of the [world's environment](../runbooks/infrastructure.md), bound as `ASSETS_BUCKET`) at `private-games/definition.json`. This is the "Wrangler private game publication" phase. When the pack declares none, the "Wrangler private game removal" phase deletes that object. A changed definition starts a fresh game store.
 - **Cloud check.** With a visitor policy and the binding, the world's cloud check starts a guest game without a credential and plays one action. Otherwise it expects `private-games-not-served`. The account-free report gives `privateGames.binding`.

@@ -4,10 +4,13 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { decodeJwt } from "jose";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { buildVisitorWorldSource } from "../../../packages/simulator/test/fixtures/visitor-world.js";
 import { createTestIssuer, TEST_ISSUER } from "../local/test-issuer.js";
 import { bundleLocalWorker } from "../local/world.js";
-import { privateGameDefinition, serializePrivateGameDefinition } from "../local/world-pack.js";
+import {
+  localWorldSource,
+  privateGameDefinition,
+  serializePrivateGameDefinition,
+} from "../local/world-pack.js";
 import { guestGameProbe, privateGamesNotServed } from "./guest-game-probe.js";
 
 const require = createRequire(import.meta.url);
@@ -16,6 +19,8 @@ const { Miniflare, convertV4MiniflareOptions } = runtimeRequire("miniflare");
 type World = InstanceType<typeof Miniflare>;
 
 const ENTRY = path.resolve(import.meta.dirname, "../src/cloudflare-entry.ts");
+// The pack the fixture world deploys to staging, whose visitor policy defines its private game.
+const FIXTURE_WORLD = path.resolve(import.meta.dirname, "../../../worlds/fixture");
 const DEFINITION_KEY = "private-games/definition.json";
 const note = (tool: string, words: string) =>
   Buffer.from(JSON.stringify({ tool, app: "text", version: "1", words })).toString("base64url");
@@ -31,10 +36,10 @@ beforeAll(async () => {
   owner = await mkdtemp(path.join(tmpdir(), "hosted-private-games-"));
   const [bundled, published, testIssuer] = await Promise.all([
     bundleLocalWorker(owner, ENTRY),
-    buildVisitorWorldSource().then((source) => privateGameDefinition(source)),
+    localWorldSource(FIXTURE_WORLD).then((source) => privateGameDefinition(source)),
     createTestIssuer(),
   ]);
-  if (!published) throw new Error("the visitor fixture defines no private game");
+  if (!published) throw new Error("the fixture world defines no private game");
   script = bundled;
   definition = serializePrivateGameDefinition(published.definition);
   issuer = testIssuer;
