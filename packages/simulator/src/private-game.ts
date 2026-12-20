@@ -25,8 +25,10 @@ import {
 } from "@clockgrove/kernel";
 import type { GameFact, PrivateGameRules } from "@clockgrove/world-pack-sdk";
 import { bytesEqual } from "./canonical-decode.js";
+import { type Hint, type HintResult, observations, selectHint } from "./hints.js";
 import { SCENARIO_LIMITS } from "./scenario/document.js";
 import { clonePlain } from "./scenario/support.js";
+import { shortestWalkthrough } from "./walkthrough.js";
 
 type SenseAction = Parameters<typeof decideVisitorSense>[3];
 
@@ -63,6 +65,8 @@ export interface GameIssuer {
 }
 
 export type GameEvent =
+  | { readonly kind: "hint-request" }
+  | ({ readonly kind: "hint"; readonly cause: number } & Hint)
   | ({ readonly kind: "started" } & Guest)
   | {
       readonly kind: "action";
@@ -169,12 +173,32 @@ export function createPrivateGameWorld(
     changes: [],
   };
 
-  function session({ gameId, guestId }: Guest) {
+  function session({ gameId, guestId }: Guest, turns: Turn[] = [origin]) {
     const personaId = decodeOpaqueId(guestId, "WorldPersonaId");
     decodeOpaqueId(gameId, "GameId");
     const journal: GameEvent[] = [{ kind: "started", gameId, guestId }];
     // Kernel transitions replace state, so prior turns can share unchanged entities.
-    const turns = [origin];
+    let seen = observations();
+    let level: Hint["level"] = "nudge";
+    let charges = 0;
+    const costs: { cause: number; cost: number }[] = [];
+    let route: GameAction[] | undefined;
+    function hint(): HintResult {
+      const result = selectHint(policy, seen, read(), current().earned, level, () => {
+        route ??= shortestWalkthrough(policy, () => session({ gameId, guestId }, [...turns]));
+        return route?.[0];
+      });
+      if ("refusal" in result) return result;
+      const { cost } = result.hint;
+      if (!Number.isSafeInteger(charges + cost))
+        return { refusal: { code: "no-hint", reason: "The hint cost exceeds the score range." } };
+      const cause = journal.push({ kind: "hint-request" });
+      journal.push({ kind: "hint", cause, ...result.hint });
+      costs.push({ cause, cost });
+      charges += cost;
+      level = level === "nudge" ? "pointer" : "answer";
+      return result;
+    }
     const current = () => turns[turns.length - 1]!;
     function publicId(id: string) {
       const { spaceId, state, senses } = current();
@@ -209,7 +233,7 @@ export function createPrivateGameWorld(
       changes?: Turn["changes"],
     ): GameAnswer {
       const { spaceId, state, possessions, outcome, earned, senses } = current();
-      const score = earned.reduce((sum, point) => sum + values.get(point.id)!, 0);
+      const score = earned.reduce((sum, point) => sum + values.get(point.id)!, 0) - charges;
       const rank = titles.find((title) => title.score <= score)?.title;
       return clonePlain({
         gameId,
@@ -239,6 +263,7 @@ export function createPrivateGameWorld(
     // Keep the view at each journal position, including visits later undone or reset.
     const places = new Map<number, string>();
     function remember(position: number, answer: GameAnswer) {
+      if (seen.record(answer)) level = "nudge";
       if (answer.look.ok) places.set(position, answer.look.name);
       return answer;
     }
@@ -413,14 +438,26 @@ export function createPrivateGameWorld(
         earned,
         outcome: won ? "won" : "playing",
       });
+      if (
+        earned.length > before.earned.length ||
+        (route?.[0] && bytesEqual(canonicalBytes(action), canonicalBytes(route[0])))
+      )
+        level = "nudge";
+      route = undefined;
       return remember(cause, read(undefined, found, changes));
     }
     function undo() {
+      route = undefined;
       const removed = turns.length > 1 ? turns.pop() : undefined;
       journal.push({ kind: "undo", action: removed?.action ?? null });
       return remember(journal.length, read());
     }
     function startOver() {
+      level = "nudge";
+      seen = observations();
+      charges = 0;
+      costs.length = 0;
+      route = undefined;
       turns.length = 1;
       journal.push({ kind: "start-over" });
       return remember(journal.length, read());
@@ -435,6 +472,8 @@ export function createPrivateGameWorld(
       undo,
       startOver,
       why,
+      hint,
+      hintCosts: () => clonePlain(costs),
       history: () =>
         journal.map((entry, index) => ({ entry: clonePlain(entry), place: places.get(index + 1) })),
       whySounds: () => clonePlain(turns.flatMap((turn) => turn.changes)),
@@ -450,6 +489,9 @@ export function createPrivateGameWorld(
       switch (entry.kind) {
         case "action":
           game.act(entry.action);
+          break;
+        case "hint-request":
+          game.hint();
           break;
         case "undo":
           game.undo();

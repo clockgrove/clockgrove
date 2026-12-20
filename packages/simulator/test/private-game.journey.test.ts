@@ -531,3 +531,46 @@ it("scores actions by weight and restores the previous rank on undo", async () =
     outcome: "won",
   });
 });
+
+it("guards authored subjects and wording and replays only genuine hints", async () => {
+  const { issuer, world } = await lighthouse((policy) => ({
+    ...policy,
+    game: {
+      points: [
+        { id: "carry", when: pickup },
+        { id: "climb", when: { kind: "moved", spaceId: "beacon.tower" } },
+      ],
+      hints: {
+        policy: "authored",
+        cost: 1,
+        points: [
+          {
+            point: "carry",
+            nudge: "Try a tool.",
+            pointer: "Go to beacon.tower.",
+            answer: "Take the hammer.",
+          },
+          { point: "climb", nudge: "Look up.", pointer: "Look higher.", answer: "Go up." },
+        ],
+      },
+    },
+  }));
+  const game = world.start(issuer);
+  const hidden = "Something you haven't found yet would help.";
+  expect(game.hint()).toEqual({ hint: { level: "nudge", text: "Try a tool.", cost: 1 } });
+  expect(game.hint()).toEqual({ hint: { level: "pointer", text: hidden, cost: 1 } });
+  expect(game.hint()).toEqual({ hint: { level: "answer", text: "Take the hammer.", cost: 1 } });
+  expect(game.act(pickup)).toMatchObject({ score: -2, turn: 1 });
+  expect(game.hint()).toEqual({ hint: { level: "nudge", text: hidden, cost: 1 } });
+  expect(game.undo().score).toBe(-4);
+  const snapshot = game.snapshot();
+  expect(world.replay(snapshot.journal)).toEqual(snapshot);
+  expect(() =>
+    world.replay(
+      snapshot.journal.map((entry) =>
+        entry.kind === "hint" ? { ...entry, text: "forged" } : entry,
+      ),
+    ),
+  ).toThrow("Inconsistent game journal");
+  expect(game.startOver().score).toBe(0);
+});
