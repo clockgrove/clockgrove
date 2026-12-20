@@ -1,3 +1,5 @@
+import { SCENE_TICKET_PREFIX } from "@clockgrove/contracts";
+
 /** The Workers Rate Limiting binding (`ratelimits` in Wrangler): one counter per key. */
 export interface RequestLimitBinding {
   limit(options: { key: string }): Promise<{ success: boolean }>;
@@ -39,6 +41,15 @@ export function refusePlainHttp(
 const bearerOf = (request: Request) =>
   /^Bearer\s+(\S+)$/iu.exec(request.headers.get("authorization") ?? "")?.[1];
 
+/** A scene upgrade's connection ticket, carried in `Sec-WebSocket-Protocol` alone. */
+const ticketOf = (request: Request) => {
+  const carriers = (request.headers.get("sec-websocket-protocol") ?? "")
+    .split(",")
+    .map((value) => value.trim())
+    .filter((value) => value.startsWith(SCENE_TICKET_PREFIX));
+  return carriers.length === 1 ? carriers[0]?.slice(SCENE_TICKET_PREFIX.length) : undefined;
+};
+
 /** The verified caller of `credential`, or undefined when `verify` does not accept it. */
 const callerOf = (credential: string | undefined, verify: CallerVerifier | undefined) =>
   credential === undefined || verify === undefined
@@ -57,7 +68,8 @@ const keyOf = (
 };
 
 /**
- * The caller's rate-limit key: a verified token's (issuer, subject), else the client IP, so a forged
+ * The caller's rate-limit key: a verified token's (issuer, subject), or, on a scene upgrade with no
+ * bearer, its verified connection ticket's (the same caller), else the client IP, so a forged
  * or invalid token is charged to its sender's address and never to the subject it names. Guest
  * tokens carry the guest as `sub`. Counters with the same namespace are shared across an account's
  * Workers, so every key is prefixed with this Worker's own runtime origin.
@@ -66,8 +78,12 @@ export async function requestLimitKey(
   request: Request,
   env: RequestAdmissionEnvironment,
   verify?: CallerVerifier,
+  verifyTicket?: CallerVerifier,
 ): Promise<string> {
-  return keyOf(request, env, await callerOf(bearerOf(request), verify));
+  const bearer = bearerOf(request);
+  const caller =
+    bearer !== undefined ? callerOf(bearer, verify) : callerOf(ticketOf(request), verifyTicket);
+  return keyOf(request, env, await caller);
 }
 
 async function charge(env: RequestAdmissionEnvironment, key: string) {
@@ -82,9 +98,10 @@ export async function admitRequest(
   request: Request,
   env: RequestAdmissionEnvironment,
   verify?: CallerVerifier,
+  verifyTicket?: CallerVerifier,
 ): Promise<Response | undefined> {
   if (env.REQUEST_LIMIT === undefined) return undefined;
-  return charge(env, await requestLimitKey(request, env, verify));
+  return charge(env, await requestLimitKey(request, env, verify, verifyTicket));
 }
 
 /**
@@ -118,13 +135,15 @@ export async function admitPrivateGameRequest(
 }
 
 /**
- * In a private game's Durable Object: charges a request the entry left unmarked to its verified
- * guest or player (the game's own verifier, guest issuer included), else to the client IP.
+ * Charges a private-game request the entry left unmarked: in its game's Durable Object, to its
+ * verified guest or player (the game's own verifier, guest issuer included), else to the client IP;
+ * with no verifier, where the request is answered before it reaches one (no game served, its
+ * definition not loaded), to the client IP.
  */
 export function admitDeferred(
   request: Request,
   env: RequestAdmissionEnvironment,
-  verify: CallerVerifier,
+  verify?: CallerVerifier,
 ): Promise<Response | undefined> {
   return request.headers.has(ADMITTED_HEADER)
     ? Promise.resolve(undefined)

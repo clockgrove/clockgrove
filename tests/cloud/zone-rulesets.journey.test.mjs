@@ -218,7 +218,8 @@ it("reviews a zone ruleset deletion as allowed only at routing, and no other del
       `zone ruleset deletion refused: ${address} holds rules this world did not write`,
     );
   // A Free zone's old rule counted the runtime API by path; the engine's own is deleted, recognised
-  // by its whole shape, and a rule only like it, or beside a tenant's, is refused.
+  // by its whole shape as the ruleset's only rule, and a rule only like it, or beside any other, is
+  // refused.
   const freeRule = {
     action: "block",
     expression: 'http.request.uri.path wildcard "/v1/*"',
@@ -253,6 +254,14 @@ it("reviews a zone ruleset deletion as allowed only at routing, and no other del
     [
       "cloudflare_ruleset.rate_limit[0]",
       [freeRule, { expression: 'http.host eq "shop.example.com"' }],
+    ],
+    [
+      "cloudflare_ruleset.rate_limit[0]",
+      [freeRule, { ...freeRule, ratelimit: { ...freeRule.ratelimit, requests_per_period: 5 } }],
+    ],
+    [
+      "cloudflare_ruleset.rate_limit[0]",
+      [freeRule, { expression: `http.host eq "${config.domains.runtime}"` }],
     ],
     ["cloudflare_ruleset.waf[0]", [freeRule]],
   ])

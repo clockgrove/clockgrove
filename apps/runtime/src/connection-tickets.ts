@@ -133,3 +133,27 @@ export async function verifyConnectionTicket(
     throw error;
   }
 }
+
+/**
+ * The caller a ticket was signed for (its token's issuer and subject), when its signature, issuer,
+ * audience and expiry hold, whatever scope it names: the request budget's key for a scene upgrade,
+ * which the scene route then verifies in full against the scope it asks for.
+ */
+export async function connectionTicketCaller(
+  secret: string,
+  ticket: string,
+  now = clockNow(),
+): Promise<{ readonly issuer: string; readonly subject: string }> {
+  if (ticket.length === 0 || ticket.length > MAX_TICKET_LENGTH)
+    throw new TokenRefusedError("invalid-ticket");
+  const { payload } = await jwtVerify(ticket, ticketKey(secret), {
+    algorithms: ["HS256"],
+    issuer: ISSUER,
+    audience: AUDIENCE,
+    typ: TYPE,
+    requiredClaims: ["sub", "exp", "iat", "jti"],
+    clockTolerance: 0,
+    currentDate: new Date(now),
+  });
+  return { issuer: decodeAuthentication(payload.auth).issuer, subject: String(payload.sub) };
+}

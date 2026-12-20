@@ -145,6 +145,7 @@ import {
 } from "./cloudflare-logs.js";
 import { type AnalyticsEngineDataset, analyticsEngineMetrics } from "./cloudflare-metrics.js";
 import { PostgreSqlCognitionInspector } from "./cognition.js";
+import { connectionTicketCaller } from "./connection-tickets.js";
 import type { ConsolidationConnection, ConsolidationWorkflowBinding } from "./consolidation.js";
 import type { ConversationStores, TurnOwners } from "./conversations.js";
 import { clientOrigins, withCors } from "./cors.js";
@@ -3349,6 +3350,12 @@ const verifyCaller =
   (credential) =>
     composeTrustedIssuers(env, async () => undefined).verifyToken(credential);
 
+/** A scene upgrade's caller check: its connection ticket, signed with the runtime's own secret. */
+const verifyTicketCaller =
+  (env: RuntimeEnvironment): CallerVerifier =>
+  (ticket) =>
+    connectionTicketCaller(env.RUNTIME_SIGNING_SECRET ?? "", ticket);
+
 export default {
   fetch(request: Request, env: RuntimeEnvironment): Promise<Response> {
     // Guest play needs neither PostgreSQL nor the runtime's own authentication, but is still held
@@ -3376,7 +3383,8 @@ export default {
           request,
           clientOrigins(env.CLIENT_ORIGINS),
           async () =>
-            (await admitRequest(request, env, verifyCaller(env))) ?? runtimeFetch(request, env),
+            (await admitRequest(request, env, verifyCaller(env), verifyTicketCaller(env))) ??
+            runtimeFetch(request, env),
         ),
     );
   },

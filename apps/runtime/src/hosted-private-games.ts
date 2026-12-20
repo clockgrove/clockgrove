@@ -60,7 +60,7 @@ async function forward(
 ) {
   const { RUNTIME_ORIGIN: origin, ASSETS_BUCKET: bucket, PRIVATE_GAME_DEFINITION: digest } = env;
   if (!stub || !origin || !bucket || !digest || !DIGEST.test(digest))
-    return json({ error: "private-games-not-served" }, 404);
+    return (await admitDeferred(request, env)) ?? json({ error: "private-games-not-served" }, 404);
   const headers = new Headers(request.headers);
   headers.set(DIGEST_HEADER, digest);
   return stub(digest).fetch(new Request(request, { headers }));
@@ -166,21 +166,27 @@ export class PrivateGameHost {
   }
 
   async fetch(request: Request): Promise<Response> {
+    // A request answered before its game's verifier is reached is charged to the client IP.
+    const unserved = async (response: Response) =>
+      (await admitDeferred(request, this.environment)) ?? response;
     const digest = request.headers.get(DIGEST_HEADER);
-    if (!digest) return json({ error: "private-games-not-served" }, 404);
+    if (!digest) return unserved(json({ error: "private-games-not-served" }, 404));
     this.served ??= this.open(digest);
     let served: Served | Response;
     try {
       served = await this.served;
     } catch (error) {
       this.served = undefined;
+      const refused = await admitDeferred(request, this.environment);
+      if (refused !== undefined) return refused;
       throw error;
     }
     if (served instanceof Response) {
       this.served = undefined;
-      return served;
+      return unserved(served);
     }
-    if (served.digest !== digest) return json({ error: "private-game-definition-mismatch" }, 503);
+    if (served.digest !== digest)
+      return unserved(json({ error: "private-game-definition-mismatch" }, 503));
     // A guest's token is verified only here, so its request budget is spent here too.
     const refused = await admitDeferred(request, this.environment, served.verify);
     if (refused !== undefined) return refused;

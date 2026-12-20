@@ -1,6 +1,7 @@
 import { SignJWT } from "jose";
 import { expect, it } from "vitest";
 import * as native from "../src/cloudflare-entry.js";
+import { PrivateGameHost } from "../src/hosted-private-games.js";
 
 const recordingLimit = (success: boolean) => {
   const keys: string[] = [];
@@ -117,4 +118,74 @@ it("passes an admitted request on to routing and answers an HTTPS CORS preflight
   });
   expect((await fetchWith(preflight, env)).status).toBe(204);
   expect(limit.keys).toEqual(["https://world.example.test ip:198.51.100.4"]);
+});
+
+// A scene upgrade's connection ticket, signed as the runtime signs one for a verified caller.
+const SIGNING_SECRET = "a-runtime-signing-secret-32-byte";
+const ticket = (subject: string, secret = SIGNING_SECRET) =>
+  new SignJWT({ auth: { issuer: GAME, authenticatedAt: 0, expiresAt: 4_102_444_800_000 } })
+    .setProtectedHeader({ alg: "HS256", typ: "clockgrove-ticket+jwt" })
+    .setIssuer("clockgrove:connection-ticket")
+    .setAudience("clockgrove:scene")
+    .setSubject(subject)
+    .setIssuedAt()
+    .setJti(crypto.randomUUID())
+    .setExpirationTime("1m")
+    .sign(new TextEncoder().encode(secret));
+
+it("counts each scene upgrade's verified ticket caller apart behind one IP, and an invalid ticket against the IP", async () => {
+  const limit = recordingLimit(false);
+  const env = { ...hosted(limit), RUNTIME_SIGNING_SECRET: SIGNING_SECRET };
+  const upgrade = (carrier: string) =>
+    fetchWith(
+      new Request(`${ORIGIN}/v1/scene`, {
+        headers: {
+          "cf-connecting-ip": "203.0.113.9",
+          upgrade: "websocket",
+          "sec-websocket-protocol": `clockgrove.scene.v1, clockgrove.ticket.${carrier}`,
+        },
+      }),
+      env,
+    );
+  const responses = [
+    await upgrade(await ticket("guest-a")),
+    await upgrade(await ticket("guest-b")),
+    await upgrade(await ticket("guest-a", "not-the-runtime-signing-secret!!")),
+    await upgrade("not-a-ticket"),
+  ];
+  expect(limit.keys).toEqual([
+    "https://world.example.test sub:https://game.example.test guest-a",
+    "https://world.example.test sub:https://game.example.test guest-b",
+    "https://world.example.test ip:203.0.113.9",
+    "https://world.example.test ip:203.0.113.9",
+  ]);
+  for (const response of responses)
+    expect(await answer(response)).toEqual([429, "60", { error: "rate_limited" }]);
+});
+
+it("charges a private-game request with an unverified bearer to the IP when no game can verify it", async () => {
+  const limit = recordingLimit(false);
+  const create = () =>
+    new Request(`${ORIGIN}/v1/private-games`, {
+      method: "POST",
+      headers: { "cf-connecting-ip": "203.0.113.9", authorization: "Bearer not-a-jwt" },
+    });
+  // A world serving no private games answers at its entry.
+  expect(await answer(await fetchWith(create(), hosted(limit)))).toEqual([
+    429,
+    "60",
+    { error: "rate_limited" },
+  ]);
+  // A game's object whose definition does not load answers before the game's verifier.
+  const host = new PrivateGameHost({ storage: {} as never }, {
+    ...hosted(limit),
+    PRIVATE_GAME_DEFINITION: "0".repeat(64),
+  } as never);
+  const request = create();
+  request.headers.set("clockgrove-private-game-digest", "0".repeat(64));
+  expect(await answer(await host.fetch(request))).toEqual([429, "60", { error: "rate_limited" }]);
+  expect(limit.keys).toEqual([
+    "https://world.example.test ip:203.0.113.9",
+    "https://world.example.test ip:203.0.113.9",
+  ]);
 });

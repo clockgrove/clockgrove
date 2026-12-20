@@ -212,13 +212,18 @@ function isFreeZoneRateLimit(rule) {
 export function assertOwnZoneRules(change, config) {
   if (!change.address.startsWith("cloudflare_ruleset.")) return;
   const host = `http.host eq "${config.domains.runtime}"`;
+  const rules = change.change.before?.rules ?? [];
+  // The Free zone's rule was the ruleset's only rule; beside any other, it is refused.
+  const freeZone =
+    change.address === "cloudflare_ruleset.rate_limit[0]" &&
+    rules.length === 1 &&
+    isFreeZoneRateLimit(rules[0]);
   const own = {
-    "cloudflare_ruleset.rate_limit[0]": (rule) =>
-      rule?.expression === host || isFreeZoneRateLimit(rule),
+    "cloudflare_ruleset.rate_limit[0]": (rule) => rule?.expression === host,
     "cloudflare_ruleset.waf[0]": (rule) => rule?.expression === `${host} and not ssl`,
   }[change.address];
   assert(
-    own && (change.change.before?.rules ?? []).every(own),
+    own && (freeZone || rules.every(own)),
     `zone ruleset deletion refused: ${change.address} holds rules this world did not write`,
   );
 }
