@@ -63,13 +63,9 @@ export function exploreShared(game: Cave, rules: Rules, home: string, hermitRoom
       }
       for (const place of places) {
         const start = { ...board, visitors: [{ actor, place }] };
-        for (const { state, action } of game.transitions(start, actor)) {
-          // Movement, talk and listen have wait's board effect. Lighting is
-          // location-independent. A new visitor can make any recall at home.
-          if (action === "listen" || action === "talk" || action.startsWith("go ")) continue;
-          if (action === "wait" && (i || place !== home)) continue;
-          if (action === "light" && place !== home) continue;
-          if (action.startsWith("recall ") && i !== holders) continue;
+        // Lighting is location-independent. A new visitor can make any recall at home.
+        const projection = { wait: i === 0 && place === home, recall: i === holders };
+        for (const { state } of game.transitions(start, actor, projection)) {
           if (holders > 1 && state.collected.length > board.collected.length)
             simultaneousExchanges++;
           visit(state);
