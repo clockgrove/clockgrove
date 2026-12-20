@@ -89,3 +89,29 @@ it("finds a sensory win from the installed visitor policy", async () => {
   expect(run.exitCode).toBe(0);
   expect(run.result).toEqual({ walkthrough: [{ kind: "listen" }] });
 });
+
+it("finds a win from every cave position including every confirmed death recovery", async () => {
+  const run = await runExecutable(["cave", "winnability"]);
+  expect(run.stderr).toBe("");
+  expect(run.exitCode).toBe(0);
+  expect(readEnvelope(run.stdout).result).toEqual({
+    positions: 3313,
+    deaths: { wait: 360, light: 162, extinguish: 135, "take stone": 45 },
+    recoveries: 119,
+    walkthrough: [
+      "take lantern",
+      "go mouth",
+      "go seep",
+      "go stairs",
+      "go ledge",
+      "light",
+      "go gallery",
+      "take stone",
+      "go ledge",
+      "go stairs",
+      "go seep",
+      "go mouth",
+      "go hut",
+    ],
+  });
+});

@@ -1,3 +1,11 @@
+import { canonicalSerialize } from "@clockgrove/kernel";
+import {
+  type CaveAction,
+  type CaveState,
+  caveActions,
+  caveTurn,
+  initialCaveState,
+} from "../src/cave.js";
 import {
   createPrivateGameWorld,
   type PrivateGameDefinition,
@@ -38,14 +46,7 @@ export function checkWinnability(definition: PrivateGameDefinition) {
     );
   }
 
-  // Multi-source reverse BFS assigns the minimum number of turns to any win.
-  for (const position of winning) {
-    for (const previous of position.previous) {
-      if (previous.remaining !== Infinity) continue;
-      previous.remaining = position.remaining + 1;
-      winning.push(previous);
-    }
-  }
+  assignDistances(winning);
   // A position is trapped when even its shortest arrival leaves too few turns to win from it.
   // Later arrivals through a cycle only waste turns the player chose to spend.
   const seen = new Set<Position>([start]);
@@ -64,4 +65,83 @@ export function checkWinnability(definition: PrivateGameDefinition) {
     for (const { target } of position.moves) seen.add(target);
   }
   return succeed({ walkthrough: first.route });
+}
+
+interface SearchPosition {
+  previous: SearchPosition[];
+  remaining: number;
+}
+
+function assignDistances(winning: SearchPosition[]) {
+  // Multi-source reverse BFS assigns the minimum number of turns to any win.
+  for (const position of winning) {
+    for (const previous of position.previous) {
+      if (previous.remaining !== Infinity) continue;
+      previous.remaining = position.remaining + 1;
+      winning.push(previous);
+    }
+  }
+}
+
+interface CavePosition extends SearchPosition {
+  state: CaveState;
+  route: CaveAction[];
+}
+
+/** Check all physical turns, including accepting every fatal confirmation. */
+export function checkCaveWinnability() {
+  const positions = new Map<string, CavePosition>();
+  const winning: CavePosition[] = [];
+  const deaths: Partial<Record<CaveAction, number>> = {};
+  const recoveries = new Set<CavePosition>();
+
+  function visit(state: CaveState, route: CaveAction[]) {
+    const key = canonicalSerialize(state);
+    const known = positions.get(key);
+    if (known) return known;
+    const position: CavePosition = {
+      state,
+      route,
+      previous: [],
+      remaining: state.won ? 0 : Infinity,
+    };
+    positions.set(key, position);
+    if (state.won) winning.push(position);
+    return position;
+  }
+
+  visit(initialCaveState(), []);
+  for (const position of positions.values()) {
+    for (const action of caveActions(position.state)) {
+      const turn = caveTurn(position.state, action)!;
+      const target = visit(turn.state, [...position.route, action]);
+      target.previous.push(position);
+      if (turn.events.some((event) => event.kind === "death")) {
+        deaths[action] = (deaths[action] ?? 0) + 1;
+        recoveries.add(target);
+      }
+    }
+  }
+
+  const first = winning[0];
+  if (!first)
+    return failed({
+      code: "UNREACHABLE_GOAL",
+      path: "cave",
+      message: "No route home with the stone.",
+    });
+  assignDistances(winning);
+  for (const { state, route, remaining } of positions.values()) {
+    if (remaining === Infinity)
+      return failed(
+        { code: "TRAPPED", path: "cave", message: "No winning continuation from this position." },
+        { state, route },
+      );
+  }
+  return succeed({
+    walkthrough: first.route,
+    positions: positions.size,
+    deaths,
+    recoveries: recoveries.size,
+  });
 }
