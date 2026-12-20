@@ -550,6 +550,7 @@ export function openPrivateGames(options: {
     let rejected = false;
     const play = () => {
       const world = createPrivateGameWorld(options.definition, issuer);
+      const { opening } = options.definition.policy;
       if (!id || copy) {
         if (!note || error) return invalid();
         const game = world.start(issuer);
@@ -571,7 +572,12 @@ export function openPrivateGames(options: {
             journal,
             identity.issuer === guest.issuer,
             callRecord(note, "started", 0, journal),
-            json({ answer: playerAnswer(answer), identity, token }),
+            json({
+              ...(!copy && opening && { opening }),
+              answer: playerAnswer(answer),
+              identity,
+              token,
+            }),
           ) ?? json({ error: "world-full" }, 409)
         );
       }
