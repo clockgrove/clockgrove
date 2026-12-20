@@ -150,18 +150,37 @@ const databaseLocale = "b C.UTF-8 C.UTF-8 C.UTF-8";
 /**
  * How clients reach the disposable cluster. `socket`: a Linux abstract Unix socket with trust
  * authentication and no TCP listener. `loopback`: a `127.0.0.1` TCP listener with no Unix socket and
- * SCRAM authentication by a per-run password, for sandboxes that refuse every `AF_UNIX` socket.
- * A non-empty `CLOCKGROVE_TEST_DB_TRANSPORT` wins; otherwise Pendulum's local mode
- * (`PENDULUM_LOCAL=1`) selects `loopback`; otherwise `socket`.
+ * SCRAM authentication by a per-run password, for machines where this process cannot listen on an
+ * abstract Unix socket: sandboxes and containers whose seccomp filter refuses every `AF_UNIX`
+ * socket, and systems other than Linux. A non-empty `CLOCKGROVE_TEST_DB_TRANSPORT` wins; otherwise
+ * `socket` when `canListenOnAbstractSocket` resolves true, else `loopback`.
  */
-export function databaseTransport(environment = process.env) {
+export async function databaseTransport(
+  environment = process.env,
+  canListenOnAbstractSocket = abstractUnixSocketAvailable,
+) {
   const explicit = environment.CLOCKGROVE_TEST_DB_TRANSPORT;
   if (explicit === "socket" || explicit === "loopback") return explicit;
   if (explicit !== undefined && explicit !== "")
     throw new Error(
       `CLOCKGROVE_TEST_DB_TRANSPORT must be "socket" or "loopback"; found ${JSON.stringify(explicit)}`,
     );
-  return environment.PENDULUM_LOCAL === "1" ? "loopback" : "socket";
+  return (await canListenOnAbstractSocket()) ? "socket" : "loopback";
+}
+
+/**
+ * Whether this process can listen on a Linux abstract Unix socket, as PostgreSQL in `socket` mode
+ * must. Its child processes inherit the same seccomp filter, so a refusal here is PostgreSQL's too.
+ */
+export async function abstractUnixSocketAvailable() {
+  if (process.platform !== "linux") return false;
+  return await new Promise((resolve) => {
+    const server = net.createServer();
+    server.once("error", () => resolve(false));
+    server.listen({ path: `\0clockgrove-probe-${process.pid}-${randomUUID()}` }, () =>
+      server.close(() => resolve(true)),
+    );
+  });
 }
 
 /**
@@ -173,7 +192,7 @@ export function databaseTransport(environment = process.env) {
  */
 /** @param {{maxConnections?: number | undefined, settings?: string[]}} options */
 export async function startPostgresCluster({ maxConnections, settings = [] } = {}) {
-  const transport = databaseTransport();
+  const transport = await databaseTransport();
   const tools = await discoverPostgresTools();
   const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), "clockgrove-postgres-"));
   const dataDirectory = path.join(temporaryRoot, "data");
@@ -614,12 +633,20 @@ export function assertSupportedPostgresVersion(version, source) {
   }
 }
 
+/** How a developer installs pgvector for their PostgreSQL 18 (docs/runbooks/database.md). */
+export const pgvectorInstall =
+  "Install it for PostgreSQL 18: on Debian or Ubuntu with the PGDG repository, apt-get install postgresql-18-pgvector; elsewhere, build it as https://github.com/pgvector/pgvector#installation says, with PG_CONFIG set to this PostgreSQL's pg_config.";
+
 // PGDG installs 1.0 and Neon hosts 0.8; the engine's vector, vector_norm and <=> behave alike on both.
 export function assertSupportedPgvectorVersion(version, source) {
   const [, line, patch] = /^(0\.8|1\.0)\.(\d+)$/u.exec(version) ?? [];
   if (line === undefined || (line === "0.8" && Number(patch) < 6)) {
-    throw new Error(
-      `${source} must be pgvector 1.0.x, or 0.8.6 or later in 0.8; found ${version || "none"}`,
+    // `prerequisite`: a missing tool, not a defect; `world dev` prints the message alone.
+    throw Object.assign(
+      new Error(
+        `${source} must be pgvector 1.0.x, or 0.8.6 or later in 0.8; found ${version || "none"}. ${pgvectorInstall}`,
+      ),
+      { prerequisite: true },
     );
   }
 }
@@ -762,7 +789,8 @@ export async function withDatabaseFailureLog(
   try {
     return await operation();
   } catch (error) {
-    await reportOnce();
+    // A missing prerequisite is the whole story; the server's log adds nothing to it.
+    if (error?.prerequisite !== true) await reportOnce();
     throw error;
   } finally {
     // Borrowers may close the cluster before their test asserts its accumulated results.

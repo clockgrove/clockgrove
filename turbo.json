@@ -60,7 +60,7 @@
         "!$TURBO_ROOT$/templates/**/dist/**"
       ],
       "outputs": [],
-      "env": ["CLOCKGROVE_TEST_TIER", "PENDULUM_LOCAL", "CLOCKGROVE_TEST_DB_TRANSPORT"],
+      "env": ["CLOCKGROVE_TEST_TIER", "CLOCKGROVE_TEST_DB_TRANSPORT"],
       "passThroughEnv": [
         "CI_EVIDENCE_DIR",
         "GITHUB_SHA",
@@ -86,7 +86,7 @@
         "!$TURBO_ROOT$/templates/**/dist/**"
       ],
       "outputs": [],
-      "env": ["CLOCKGROVE_TEST_TIER", "PENDULUM_LOCAL", "CLOCKGROVE_TEST_DB_TRANSPORT"],
+      "env": ["CLOCKGROVE_TEST_TIER", "CLOCKGROVE_TEST_DB_TRANSPORT"],
       "passThroughEnv": [
         "CI_EVIDENCE_DIR",
         "GITHUB_SHA",
@@ -178,7 +178,7 @@
         "!$TURBO_ROOT$/templates/**/dist/**"
       ],
       "outputs": [],
-      "env": ["CLOCKGROVE_TEST_TIER", "PENDULUM_LOCAL", "CLOCKGROVE_TEST_DB_TRANSPORT"],
+      "env": ["CLOCKGROVE_TEST_TIER", "CLOCKGROVE_TEST_DB_TRANSPORT"],
       "passThroughEnv": [
         "CI_EVIDENCE_DIR",
         "GITHUB_SHA",
@@ -259,7 +259,7 @@
       "dependsOn": ["check"],
       "cache": false,
       "outputs": [],
-      "env": ["CLOCKGROVE_TEST_TIER", "PENDULUM_LOCAL", "CLOCKGROVE_TEST_DB_TRANSPORT"]
+      "env": ["CLOCKGROVE_TEST_TIER", "CLOCKGROVE_TEST_DB_TRANSPORT"]
     },
     "test:long-run": {
       "dependsOn": ["check"],
@@ -375,7 +375,7 @@
         "$TURBO_ROOT$/LICENSES/**"
       ],
       "outputs": [],
-      "env": ["CLOCKGROVE_TEST_TIER", "PENDULUM_LOCAL", "CLOCKGROVE_TEST_DB_TRANSPORT"],
+      "env": ["CLOCKGROVE_TEST_TIER", "CLOCKGROVE_TEST_DB_TRANSPORT"],
       "passThroughEnv": [
         "CI_EVIDENCE_DIR",
         "GITHUB_SHA",
@@ -432,7 +432,6 @@
       "outputs": [],
       "env": [
         "CLOCKGROVE_TEST_TIER",
-        "PENDULUM_LOCAL",
         "CLOCKGROVE_TEST_DB_TRANSPORT",
         "PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH",
         "PLAYWRIGHT_BROWSERS_PATH"

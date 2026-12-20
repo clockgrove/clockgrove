@@ -80,7 +80,10 @@ npx clockgrove world dev --example fixture --port 0
 
 Node.js 24 or newer and curl for the example download. The CLI needs no Git, Git LFS
 or Chromium installation. Both `pack check` and `world dev` need Wrangler and a workerd-compatible
-machine. For `world dev`, put PostgreSQL 18 with pgvector 1.0.x or 0.8.6+ on `PATH`.
+machine. For `world dev`, put PostgreSQL 18 with pgvector 1.0.x or 0.8.6+ on `PATH`
+(Debian or Ubuntu with PGDG's repository: `apt-get install postgresql-18 postgresql-18-pgvector`).
+It needs no writable `/var/run/postgresql`, and where a sandbox refuses Unix sockets its
+PostgreSQL listens on a free `127.0.0.1` port instead.
 
 ## Stability
 

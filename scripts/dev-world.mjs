@@ -222,7 +222,9 @@ async function child(options) {
       startup.gatewayKey,
     );
   } catch (error) {
-    process.stderr.write(`${error.stack ?? error}\n`);
+    process.stderr.write(
+      `${error?.prerequisite === true ? error.message : (error.stack ?? error)}\n`,
+    );
     process.exit(1);
   }
   process.exit(0);
