@@ -642,9 +642,15 @@ export function openPrivateGames(options: {
             return result({ actions: game.availableActions() });
           case "way-back": {
             const place = searchParams.get("place");
-            if (!place || searchParams.size !== 1)
+            const value = searchParams.get("occurrence");
+            const occurrence = value === null ? undefined : Number(value);
+            if (
+              !place ||
+              searchParams.size !== (value === null ? 1 : 2) ||
+              (value !== null && (!/^[1-9]\d*$/u.test(value) || !Number.isSafeInteger(occurrence)))
+            )
               return result({ error: "invalid-query" }, 400, "invalid-query");
-            return result({ path: game.wayBack(place) });
+            return result({ path: game.wayBack(place, occurrence) });
           }
           case "hint": {
             if (read) {

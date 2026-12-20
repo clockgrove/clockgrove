@@ -689,9 +689,11 @@ export class PrivateGameClient {
     gameId: string,
     token: string,
     place: string,
-    options?: PrivateGamePlayerOptions,
+    options?: PrivateGamePlayerOptions & { readonly occurrence?: number },
   ): PlayerResult<PrivateGameWayBack> {
     const params = new URLSearchParams({ place: string(place, "place") });
+    if (options?.occurrence !== undefined)
+      params.set("occurrence", String(positiveInteger(options.occurrence, "occurrence")));
     return this.request(
       options,
       `${gamePath(gameId)}/way-back?${params}`,

@@ -1,23 +1,37 @@
-import type { SpaceId, WorldPersonaId } from "@clockgrove/contracts";
-import { type VisitorSenses, visitorDark, visitorItem } from "@clockgrove/kernel";
+import { decodeOpaqueId, type SpaceId, type WorldPersonaId } from "@clockgrove/contracts";
+import {
+  remembersVisitorExit,
+  type VisitorObserver,
+  type VisitorSenses,
+  visitorDark,
+  visitorItem,
+} from "@clockgrove/kernel";
 import type { GameAction, GameAnswer, PrivateGameDefinition } from "./private-game.js";
 
 type Look = Extract<GameAnswer["look"], { ok: true }>;
 type Step = { exit: string; place: string };
 
-export function visitedRooms() {
-  const rooms = new Map<SpaceId, Pick<Look, "name" | "exits">>();
-  function record(look: Look) {
-    rooms.set(look.spaceId, {
-      name: look.name,
-      exits: look.exits.map((exit) => ({ ...exit })),
-    });
+export function visitedRooms(policy: PrivateGameDefinition["policy"]) {
+  const rooms = new Map<SpaceId, { name: string; exits: Map<string, SpaceId> }>();
+  function record(look: Look, dark: boolean, visitor: VisitorObserver) {
+    const room = rooms.get(look.spaceId) ?? { name: look.name, exits: new Map<string, SpaceId>() };
+    if (!dark) room.name = look.name;
+    const source = policy.spaces.find(({ id }) => id === look.spaceId)!;
+    for (const exit of source.exits) {
+      if (!dark || remembersVisitorExit(policy, visitor, source, exit))
+        room.exits.set(exit.name, decodeOpaqueId(exit.to, "SpaceId"));
+    }
+    rooms.set(look.spaceId, room);
+    const crossing = visitor.senses.crossings.at(-1);
+    if (crossing?.spaceId === look.spaceId)
+      rooms.get(crossing.fromSpaceId)?.exits.set(crossing.exit, look.spaceId);
   }
 
-  function wayBack(from: SpaceId, place: string): Step[] | null {
+  function wayBack(from: SpaceId, place: string, occurrence?: number): Step[] | null {
     const matches = [...rooms].filter(([, room]) => room.name === place);
-    if (matches.length !== 1) return null;
-    const destination = matches[0]![0];
+    if (occurrence === undefined && matches.length !== 1) return null;
+    const destination = matches[(occurrence ?? 1) - 1]?.[0];
+    if (!destination) return null;
     const queue = [from];
     const via = new Map<SpaceId, { from: SpaceId; step: Step }>();
     for (const id of queue) {
@@ -30,7 +44,7 @@ export function visitedRooms() {
         }
         return path.reverse();
       }
-      for (const { name, to } of rooms.get(id)?.exits ?? []) {
+      for (const [name, to] of rooms.get(id)?.exits ?? []) {
         const next = rooms.get(to);
         if (!next || to === from || via.has(to)) continue;
         via.set(to, { from: id, step: { exit: name, place: next.name } });
@@ -40,12 +54,8 @@ export function visitedRooms() {
     return null;
   }
 
-  function exits(id: SpaceId, senses: VisitorSenses) {
-    const names = new Set(rooms.get(id)?.exits.map(({ name }) => name));
-    for (const crossing of senses.crossings) {
-      if (crossing.fromSpaceId === id) names.add(crossing.exit);
-    }
-    return names;
+  function exits(id: SpaceId) {
+    return new Set(rooms.get(id)?.exits.keys());
   }
   return { record, wayBack, exits };
 }

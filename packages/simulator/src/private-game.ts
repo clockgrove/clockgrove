@@ -187,7 +187,7 @@ export function createPrivateGameWorld(
     const journal: GameEvent[] = [{ kind: "started", gameId, guestId }];
     // Kernel transitions replace state, so prior turns can share unchanged entities.
     let seen = observations();
-    let rooms = visitedRooms();
+    let rooms = visitedRooms(policy);
     let level: Hint["level"] = "nudge";
     let charges = 0;
     const costs: { cause: number; cost: number }[] = [];
@@ -282,7 +282,10 @@ export function createPrivateGameWorld(
       if (answer.look.ok) {
         places.set(position, answer.look.name);
         const { spaceId, state, senses } = current();
-        if (!visitorDark(policy, spaceId, state, senses)) rooms.record(answer.look);
+        rooms.record(answer.look, visitorDark(policy, spaceId, state, senses), {
+          personaId,
+          senses,
+        });
       }
       return answer;
     }
@@ -541,7 +544,7 @@ export function createPrivateGameWorld(
     function startOver() {
       progress();
       seen = observations();
-      rooms = visitedRooms();
+      rooms = visitedRooms(policy);
       charges = 0;
       costs.length = 0;
       route = undefined;
@@ -560,12 +563,13 @@ export function createPrivateGameWorld(
       startOver,
       why,
       hint,
-      wayBack: (place: string) => rooms.wayBack(current().spaceId, place),
+      wayBack: (place: string, occurrence?: number) =>
+        rooms.wayBack(current().spaceId, place, occurrence),
       availableActions() {
         const { spaceId, state, senses } = current();
         return availableActions(
           read(),
-          rooms.exits(spaceId, senses),
+          rooms.exits(spaceId),
           seen.names,
           policy,
           state,

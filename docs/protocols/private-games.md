@@ -165,7 +165,10 @@ A world that explicitly sets its hint policy to `off` keeps GET /hint null and r
 POST /hint even after the player enables assists. These rules apply to local and hosted games.
 
 Use `wayBack(gameId, token, place)` and `availableActions(gameId, token)` on the same client.
-Routes follow public exits between rooms seen since the last restart, including visits later undone.
+For duplicate names, pass `{ occurrence: 2 }` as the fourth argument to `wayBack`
+(`&occurrence=2` over HTTP) to select the second distinct room with that name in first-visit order.
+Routes follow visible exits and remembered passages, including paired returns in darkness,
+between rooms visited since the last restart, including visits later undone.
 The path is empty here and null for unknown, ambiguous or unreachable names. A route describes
 the map even if a carried item prevents travel. Only the actions list checks current conditions.
 No assist uses a model or takes a turn.

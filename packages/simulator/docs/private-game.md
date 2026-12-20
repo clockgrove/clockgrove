@@ -155,7 +155,9 @@ Neither spends a turn or changes the journal.
 
 - `game.wayBack("Lighthouse hall")` returns the shortest list of `{ exit, place }` steps
   through rooms seen since start over, including visits later undone. It follows observed
-  exits in pack order, even if carrying an object now prevents travel. It returns an
+  exits and remembered passages, including paired returns in darkness, even if
+  carrying an object now prevents travel. Use `game.wayBack("Lighthouse hall", 2)`
+  for the second distinct room with that name in first-visit order. It returns an
   empty list here and `null` for an unknown, ambiguous or unreachable destination.
 - `game.availableActions()` returns accepted actions using visible exits, public item
   handles, local discoveries and inventory. After winning it returns an empty list.

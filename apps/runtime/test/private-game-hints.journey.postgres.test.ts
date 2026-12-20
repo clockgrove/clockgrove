@@ -66,6 +66,10 @@ it("charges only the player for visible steps of the lighthouse win without taki
       assists: true,
       path: [{ exit: "up", place: "Lantern room" }],
     });
+    expect(await client.wayBack(id, token, "Lantern room", { occurrence: 2 })).toEqual({
+      assists: true,
+      path: null,
+    });
     expect(await client.availableActions(id, token)).toEqual({
       assists: true,
       actions: [{ kind: "move", exit: "up" }, { kind: "listen" }, { kind: "touch" }],

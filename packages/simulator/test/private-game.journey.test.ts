@@ -715,6 +715,46 @@ it("routes through seen rooms after undo and takes the shortest visible exit aft
   expect(resumed.wayBack("Lantern room")).toBeNull();
 });
 
+it("remembers paired returns in darkness without revealing other exits", async () => {
+  const place = "Lighthouse hall";
+  const { issuer, world } = await lighthouse((policy) => ({
+    ...policy,
+    spaces: policy.spaces.map((room) => ({
+      ...room,
+      dark: room.id === "beacon.gallery",
+      exits: room.exits.map((exit) =>
+        ["north", "south"].includes(exit.name) ? { ...exit, name: "ladder" } : exit,
+      ),
+    })),
+  }));
+  const game = world.start(issuer);
+  const ladder = { kind: "move", exit: "ladder" } as const;
+  game.act(ladder);
+  expect(game.availableActions()).toEqual([ladder, { kind: "listen" }, { kind: "touch" }]);
+  expect(game.wayBack(place)).toEqual([{ exit: "ladder", place }]);
+  game.act(ladder);
+  game.act(ladder);
+  expect(game.wayBack(place)).toEqual([{ exit: "ladder", place }]);
+});
+
+it("selects each of two rooms with the same name after resume", async () => {
+  const place = "Lighthouse hall";
+  const { issuer, world } = await lighthouse((policy) => ({
+    ...policy,
+    spaces: policy.spaces.map((room) =>
+      room.id === "beacon.tower" ? { ...room, name: place } : room,
+    ),
+  }));
+  const game = world.start(issuer);
+  game.act(north);
+  game.act(up);
+  game.undo();
+  const resumed = world.resume(issuer, game.snapshot().journal);
+  expect(resumed.wayBack(place)).toBeNull();
+  expect(resumed.wayBack(place, 1)).toEqual([{ exit: "south", place }]);
+  expect(resumed.wayBack(place, 2)).toEqual([{ exit: "up", place }]);
+});
+
 it("offers only accepted commands on perceived targets without playing them", async () => {
   const { issuer, world } = await lighthouse((policy) => ({
     ...policy,
