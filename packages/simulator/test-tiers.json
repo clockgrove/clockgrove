@@ -1,4 +1,14 @@
 {
+  "test/cave-session.journey.test.ts": {
+    "tier": 0,
+    "seconds": 1,
+    "claim": "A cave visitor confirms irreversible choices, restores undo history and replays across death"
+  },
+  "test/cave.journey.test.ts": {
+    "tier": 0,
+    "seconds": 1,
+    "claim": "A cave visitor refills an empty lantern, escapes bad air and recovers the stone after death"
+  },
   "test/cli/winnability.journey.test.ts": {
     "tier": 0,
     "seconds": 1,

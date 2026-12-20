@@ -138,6 +138,14 @@ override a denial or the archetype ceiling. These bindings confer no object-use 
 ## Single-player game
 
 The visitor policy can include a `game` for [private play](../../simulator/docs/private-game.md).
+For a retrieval game, make `expedition` the only field of `game`. See the
+[fixture policy](../../simulator/test/fixtures/expedition/resources/policies/visitors.json).
+Name two distinct entities (`lightId`, `treasureId`) and two distinct spaces
+(`source`, `hazard`). Return the treasure to the entry space to win. The light
+and reservoir each hold `capacity` units (1–6 to bound exhaustive search).
+Supply the goal text in `goal`. The game combines `litWarning` or `darkWarning`
+with `retreat` on first exposure, then `urgent` on the next.
+
 For example, given a standing sound with id `signal`, this game awards two points
 when the player hears it stop and one for listening. Both awards are needed to win.
 

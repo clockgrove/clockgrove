@@ -1,5 +1,8 @@
+import { canonicalSerialize } from "@clockgrove/kernel";
 import {
   createPrivateGameWorld,
+  type ExpeditionAction,
+  type ExpeditionState,
   type PrivateGameDefinition,
   SCENARIO_LIMITS,
 } from "../src/index.js";
@@ -7,8 +10,8 @@ import { explore, type Position } from "../src/walkthrough.js";
 import { failed, succeed } from "./envelope.js";
 
 export function checkWinnability(definition: PrivateGameDefinition) {
-  const { win, points = [] } = definition.policy.game ?? {};
-  if (!win)
+  const { win, expedition, points = [] } = definition.policy.game ?? {};
+  if (!win && !expedition)
     return failed({
       code: "INVALID_GAME",
       path: "game.win",
@@ -16,6 +19,19 @@ export function checkWinnability(definition: PrivateGameDefinition) {
     });
   const issuer = { issue: () => ({ gameId: "game-check", guestId: "guest-check" }) };
   const world = createPrivateGameWorld(definition, issuer);
+  if (expedition) {
+    let game: ReturnType<typeof world.expedition>;
+    try {
+      game = world.expedition(issuer);
+    } catch {
+      return failed({
+        code: "INVALID_GAME",
+        path: "game.expedition",
+        message: "The visitor policy cannot run this expedition.",
+      });
+    }
+    return checkExpedition(game);
+  }
   const { start, winning, reached } = explore(
     definition.policy,
     () => world.start(issuer),
@@ -25,8 +41,8 @@ export function checkWinnability(definition: PrivateGameDefinition) {
   const goals = points.filter(({ id }) => !reached.has(id));
   const first = winning[0];
   if (!first || goals.length) {
-    if (!first && !("points" in win)) goals.push({ id: "win", when: win });
-    if (!goals.length && "points" in win)
+    if (!first && win && !("points" in win)) goals.push({ id: "win", when: win });
+    if (!goals.length && win && "points" in win)
       goals.push(...points.filter(({ id }) => win.points.includes(id)));
     return failed(
       {
@@ -38,14 +54,7 @@ export function checkWinnability(definition: PrivateGameDefinition) {
     );
   }
 
-  // Multi-source reverse BFS assigns the minimum number of turns to any win.
-  for (const position of winning) {
-    for (const previous of position.previous) {
-      if (previous.remaining !== Infinity) continue;
-      previous.remaining = position.remaining + 1;
-      winning.push(previous);
-    }
-  }
+  assignDistances(winning);
   // A position is trapped when even its shortest arrival leaves too few turns to win from it.
   // Later arrivals through a cycle only waste turns the player chose to spend.
   const seen = new Set<Position>([start]);
@@ -64,4 +73,89 @@ export function checkWinnability(definition: PrivateGameDefinition) {
     for (const { target } of position.moves) seen.add(target);
   }
   return succeed({ walkthrough: first.route });
+}
+
+interface SearchPosition {
+  previous: SearchPosition[];
+  remaining: number;
+}
+
+function assignDistances(winning: SearchPosition[]) {
+  // Multi-source reverse BFS assigns the minimum number of turns to any win.
+  for (const position of winning) {
+    for (const previous of position.previous) {
+      if (previous.remaining !== Infinity) continue;
+      previous.remaining = position.remaining + 1;
+      winning.push(previous);
+    }
+  }
+}
+
+interface ExpeditionPosition extends SearchPosition {
+  state: ExpeditionState;
+  route: ExpeditionAction[];
+}
+
+/** Check all physical turns, including accepting every fatal confirmation. */
+function checkExpedition(
+  game: ReturnType<ReturnType<typeof createPrivateGameWorld>["expedition"]>,
+) {
+  const positions = new Map<string, ExpeditionPosition>();
+  const winning: ExpeditionPosition[] = [];
+  const deaths: Partial<Record<ExpeditionAction, number>> = {};
+  const recoveries = new Set<ExpeditionPosition>();
+
+  function visit(state: ExpeditionState, route: ExpeditionAction[]) {
+    const key = canonicalSerialize(state);
+    const known = positions.get(key);
+    if (known) return known;
+    const position: ExpeditionPosition = {
+      state,
+      route,
+      previous: [],
+      remaining: state.won ? 0 : Infinity,
+    };
+    positions.set(key, position);
+    if (state.won) winning.push(position);
+    return position;
+  }
+
+  visit(game.initial(), []);
+  for (const position of positions.values()) {
+    for (const action of game.actions(position.state)) {
+      const turn = game.turn(position.state, action)!;
+      const target = visit(turn.state, [...position.route, action]);
+      target.previous.push(position);
+      if (turn.events.some((event) => event.kind === "death")) {
+        deaths[action] = (deaths[action] ?? 0) + 1;
+        recoveries.add(target);
+      }
+    }
+  }
+
+  const first = winning[0];
+  if (!first)
+    return failed({
+      code: "UNREACHABLE_GOAL",
+      path: "game.expedition",
+      message: "The expedition goal cannot be reached.",
+    });
+  assignDistances(winning);
+  for (const { state, route, remaining } of positions.values()) {
+    if (remaining === Infinity)
+      return failed(
+        {
+          code: "TRAPPED",
+          path: "game.expedition",
+          message: "No winning continuation from this position.",
+        },
+        { state, route },
+      );
+  }
+  return succeed({
+    walkthrough: first.route,
+    positions: positions.size,
+    deaths,
+    recoveries: recoveries.size,
+  });
 }

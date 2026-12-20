@@ -1,8 +1,6 @@
 # CLI
 
-`clockgrove` is the headless command line over the simulator library. It composes
-`validateWorldPack`/`buildWorldPack`, `seedGenesis`, `verifyGenesisBundle` and `runScenario`, and adds no
-world semantics. Its sources are in `packages/simulator/cli/`.
+`clockgrove` is the headless simulator CLI. It adds no world semantics.
 
 ## Invocation
 
@@ -105,7 +103,7 @@ byte-exact. `goldens/*.actual.json` review copies are ignored.
   scripted quest scenario and its conformance reference. It uses the same brief validation and
   field paths as `brief check`. An existing output directory exits 2 and is left unchanged.
   It generates no image, audio or voice asset and makes no paid calls.
-- [`pack winnability --pack <dir>`](private-game.md#check-winnability)
+- [`pack winnability --pack <dir>`](private-game.md#check-winnability) and [expeditions](private-game.md#expedition-winnability)
 - `pack validate --pack <dir>`: runs `validateWorldPack` and `lintWorldPack`. `result` is
   `{ packId, version, findings }`; lint `findings` are advisory and never change the exit code. An SDK
   refusal (for example `HASH_MISMATCH` with its manifest path) exits 1. A directory without a readable

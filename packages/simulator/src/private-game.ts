@@ -25,6 +25,8 @@ import {
 } from "@clockgrove/kernel";
 import type { GameFact, PrivateGameRules } from "@clockgrove/world-pack-sdk";
 import { bytesEqual } from "./canonical-decode.js";
+import { bindExpedition } from "./expedition.js";
+import { expeditionGames } from "./expedition-session.js";
 import { type Hint, type HintResult, observations, selectHint } from "./hints.js";
 import { SCENARIO_LIMITS } from "./scenario/document.js";
 import { clonePlain } from "./scenario/support.js";
@@ -174,6 +176,7 @@ export function createPrivateGameWorld(
   };
 
   function session({ gameId, guestId }: Guest, turns: Turn[] = [origin]) {
+    if (policy.game?.expedition) throw new Error("Use the expedition session for this game");
     const personaId = decodeOpaqueId(guestId, "WorldPersonaId");
     decodeOpaqueId(gameId, "GameId");
     const journal: GameEvent[] = [{ kind: "started", gameId, guestId }];
@@ -547,6 +550,10 @@ export function createPrivateGameWorld(
   }
 
   return {
+    expedition(issuer: GameIssuer) {
+      if (issuer !== trustedIssuer) throw new Error("Untrusted game issuer");
+      return expeditionGames(bindExpedition({ policy, state }, origin.spaceId), issuer);
+    },
     start(issuer: GameIssuer) {
       if (issuer !== trustedIssuer) throw new Error("Untrusted game issuer");
       return session(issuer.issue());

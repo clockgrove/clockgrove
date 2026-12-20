@@ -162,3 +162,59 @@ lists active deductions and their request positions. Scores can be negative.
 Undo keeps deductions and start-over clears them. A refusal has
 `{ refusal: { code, reason } }` with `hints-off` for disabled hints or `no-hint`
 when no further hint is available.
+
+## Play the humming stone cave
+
+Use the [fixture pack](../test/fixtures/expedition/manifest.json) to create a private
+world as above. For a policy with `game.expedition`, use the issuer to open its expedition
+instead of an ordinary session. Give each visitor a separate game.
+
+```ts
+const expedition = world.expedition(issuer);
+const game = expedition.start();
+game.act("take lantern");
+game.act("go mouth");
+game.act("save");
+const resumed = expedition.resume(game.journal());
+resumed.view().commands; // includes "go seep"
+```
+
+The pack places a light at the entry and a treasure at the hazard. Commands use item
+names and exit names. Both items must be visible and distinctly named. Use plain spaces
+and items without darkness, hidden items, sounds, state conditions, mobility or object
+uses. The hazard needs one safe approach with a return passage. Bring the treasure to
+the entry to win.
+
+Bring the humming stone from the gallery to the hut. Follow the mouth, seep, stairs and
+ledge to reach the gallery. Use `light` before `take stone`. The lantern burns one of six
+oil units per lit turn, including lighting. Use `extinguish` to conserve oil. At the seep,
+`refill` draws from a basin that collects one unit every two turns up to six. You can
+`wait` for oil and always retrace your steps in darkness.
+
+Show the visitor the goal, state, available commands and pending prompt from `view()`.
+Display the events returned by `act(command)` in order, including both bad air warnings.
+Leave with `go ledge` after the second warning or the next turn will be fatal.
+An unavailable command returns `undefined`. During a prompt only `confirm` and `cancel`
+work. Asking and cancelling cost no turns.
+
+Use `undo` to reverse a turn, even a win. One `save` holds the position and its undo
+history. Replacing it or using `restore` to abandon another position requires confirmation.
+Confirmed death drops carried items on the ledge, puts out the lantern and returns you
+to the hut with no save or undo history. You can save again there.
+
+Keep the complete in-memory journal with the trusted host until disposal. Undo and restore
+append records. Replay recomputes and checks each record, including control targets and
+pending prompts. It checks consistency only. A host with an earlier journal can start
+a separate game from it, so never accept visitor-supplied history as authority.
+
+## Expedition winnability
+
+`pack winnability --pack packages/simulator/test/fixtures/expedition` checks the same seeded game. It explores every
+reachable physical position, accepting every fatal turn. Cancelling, undoing and restoring
+only revisit positions. The check follows edges backwards from wins to verify that every
+position, including every return to the hut after death, has a route to victory.
+
+On success, `walkthrough` is a shortest winning route, `positions` counts distinct positions,
+`deaths` counts fatal transitions by action and `recoveries` counts distinct positions immediately
+after death. Exit 1 means no win exists (`UNREACHABLE_GOAL`) or a reachable position has no
+winning continuation (`TRAPPED`, with its `state` and a shortest `route` to it).
