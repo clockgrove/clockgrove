@@ -177,6 +177,7 @@ export function createPrivateGameWorld(
 
   function session({ gameId, guestId }: Guest, turns: Turn[] = [origin]) {
     if (policy.game?.expedition) throw new Error("Use the expedition session for this game");
+    if (policy.game?.cave) throw new Error("Use the cave session for this game");
     const personaId = decodeOpaqueId(guestId, "WorldPersonaId");
     decodeOpaqueId(gameId, "GameId");
     const journal: GameEvent[] = [{ kind: "started", gameId, guestId }];

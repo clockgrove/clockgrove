@@ -686,3 +686,55 @@ it("keeps a hints-off sentence naming the visible hall even when its words match
     refusal: { code: "hints-off", reason: "No hints in Beacon Hall." },
   });
 });
+
+it("refuses guarded caves on ordinary start, resume and replay", async () => {
+  const { world, issuer } = await lighthouse((policy) => ({
+    ...policy,
+    entities: policy.entities.map((entity) =>
+      entity.id === "beacon.lamp" ? { ...entity, light: true } : entity,
+    ),
+    game: {
+      cave: {
+        goal: "Bring back the glass.",
+        lightId: "beacon.lamp",
+        items: [
+          "beacon.lamp",
+          "beacon.hammer",
+          "beacon.glass",
+          "beacon.chair",
+          "beacon.axe-01",
+        ].map((id) => ({ id, weight: 1 })),
+        treasures: ["beacon.glass"],
+        guards: [
+          {
+            from: "beacon.hall",
+            exit: "north",
+            keyId: "beacon.hammer",
+            refusal: "Bring the hammer.",
+          },
+        ],
+        decisions: {
+          tinker: {
+            actorId: "beacon.master",
+            fixed: "collect",
+            route: ["beacon.hall", "beacon.gallery"],
+            choir: "beacon.gallery",
+            trinkets: ["beacon.chair"],
+          },
+          hermit: {
+            actorId: "beacon.pilot",
+            fixed: "request-fork",
+            forkId: "beacon.axe-01",
+            request: "Find the fork.",
+            clue: "Go north.",
+          },
+        },
+      },
+    },
+  }));
+  const history = [{ kind: "started", ...issuer.issue() }] as const;
+  const refusal = "Use the cave session for this game";
+  expect(() => world.start(issuer)).toThrow(refusal);
+  expect(() => world.resume(issuer, history)).toThrow(refusal);
+  expect(() => world.replay(history)).toThrow(refusal);
+});
