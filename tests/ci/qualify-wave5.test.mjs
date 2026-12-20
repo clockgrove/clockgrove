@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { expect, it, vi } from "vitest";
 import { hostedRecord, writeHostedEvidence } from "../../scripts/ci/hosted-qualification.mjs";
 import { wave5HostedQualification } from "../../scripts/ci/qualify-wave5-hosted.mjs";
+import { measureTurn } from "../../scripts/ci/record-rubric-pilot.mjs";
 import { pilotEvidence, pilotRow } from "../../scripts/ci/rubric-pilot-evidence.mjs";
 import { pilotFailure, runRubricPilot } from "../../scripts/ci/run-rubric-pilot.mjs";
 
@@ -742,4 +743,27 @@ it("names the failed pilot step and the error's kind, never its message", async 
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+it("names the outcome of a turn no run answered, without its dialogue", () => {
+  const attempt = { kind: "model_attempt", status: "failed", outcomeCode: "invalid_output" };
+  const run = {
+    inputMessageId: "m1",
+    turn: null,
+    status: "failed",
+    outcomeCode: "model_unavailable",
+    steps: [attempt],
+  };
+  const turn = { turn: 1, sessionId: "s1", model: "m" };
+  const failure = (runs) => {
+    try {
+      measureTurn({ runs }, turn, { messageId: "m1" }, {});
+    } catch (error) {
+      return pilotFailure(error);
+    }
+  };
+  expect(failure([run])).toMatch(
+    /^Pilot failed at setup: UnansweredTurn at scripts\/ci\/record-rubric-pilot\.mjs:\d+ code run:failed:model_unavailable\/attempt:failed:invalid_output\.$/u,
+  );
+  expect(failure([])).toMatch(/ code no_run\.$/u);
 });
