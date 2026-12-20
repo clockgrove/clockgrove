@@ -903,8 +903,8 @@
   },
   "test/cave-games.journey.postgres.test.ts": {
     "tier": 0,
-    "seconds": 9,
-    "claim": "Private cave games isolate inventories and one shared treasure race replays with signed-in player identities."
+    "seconds": 13,
+    "claim": "Private cave games isolate inventories, the packed client decodes daylight, lantern and dark, and one shared treasure race replays with signed-in player identities."
   },
   "test/private-games.journey.postgres.test.ts": {
     "tier": 0,

@@ -1,23 +1,61 @@
+import { execFile } from "node:child_process";
 import { once } from "node:events";
 import { mkdtempDisposableSync } from "node:fs";
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { promisify } from "node:util";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
-import { decodePrivateGameLight } from "../../../packages/client/src/index.js";
 import { openCaveGames } from "../local/cave-games.js";
 import { createTestIssuer } from "../local/test-issuer.js";
 import { bundleLocalWorker, type LocalWorldReady, runLocalWorld } from "../local/world.js";
 import { localWorldSource, privateGameDefinition } from "../local/world-pack.js";
 import { call } from "./private-game-http.js";
 
+const run = promisify(execFile);
+
+// Played under Node beside the packed client, so the light is decoded by what `@clockgrove/client` publishes.
+const lightPlayer = `
+import { decodePrivateGameLight } from "@clockgrove/client";
+const origin = process.argv[2];
+async function call(path, token, body) {
+  const response = await fetch(origin + "/v1/private-games" + path, {
+    method: body ? "POST" : "GET",
+    ...(token ? { headers: { authorization: "Bearer " + token } } : {}),
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  });
+  if (response.status !== 200) throw new Error(path + " answered " + response.status);
+  return response.json();
+}
+const seen = (view) => ({ place: view.place, light: decodePrivateGameLight(view.light) });
+const start = await call("/cave", undefined, {});
+const hut = seen(start.view);
+const refused = [];
+for (const command of ["take lantern", "take key", "go mouth", "go stairs", "go ledge",
+  "go gallery", "go span", "light", "go kiln"]) {
+  if (!(await call("/cave/act", start.token, { command })).result.ok) refused.push(command);
+}
+const carried = seen((await call("/cave", start.token)).view);
+const out = await call("/cave/act", start.token, { command: "extinguish" });
+if (!out.result.ok) refused.push("extinguish");
+console.log(JSON.stringify({ hut, carried, dark: seen(out.view), refused }));
+`;
+
 it("isolates private caves and journals one signed-in winner of a shared treasure race across restarts", async () => {
   const directory = await mkdtemp(join(tmpdir(), "cave-world-"));
   try {
     const workerScript = await bundleLocalWorker(directory);
+    const build = join(import.meta.dirname, "../../../packages/client/release/pack.mjs");
+    const { stdout: packed } = await run(process.execPath, [build, join(directory, "out")]);
+    const installed = join(directory, "node_modules/@clockgrove/client");
+    await mkdir(installed, { recursive: true });
+    const tarball = packed.trim().split("\n").at(-1) ?? "";
+    await run("tar", ["-xzf", tarball, "--strip-components=1", "-C", installed]);
+    const player = join(directory, "light.mjs");
+    await writeFile(player, lightPlayer);
     const store = join(directory, "state");
     const pack = join(import.meta.dirname, "../../../examples/world-packs/bellwater");
     async function install(
@@ -152,29 +190,13 @@ it("isolates private caves and journals one signed-in winner of a shared treasur
       expect(
         (await call(origin, "/cave/act", other.token, { command: "take lantern" })).result.ok,
       ).toBe(true);
-      const lit = await call(origin, "/cave", undefined, {});
-      expect(decodePrivateGameLight(lit.view.light)).toBe("daylight");
-      for (const command of [
-        "take lantern",
-        "take key",
-        "go mouth",
-        "go stairs",
-        "go ledge",
-        "go gallery",
-        "go span",
-        "light",
-        "go kiln",
-      ]) {
-        expect((await call(origin, "/cave/act", lit.token, { command })).result.ok).toBe(true);
-      }
-      expect((await call(origin, "/cave", lit.token)).view).toMatchObject({
-        place: "bellwater.kiln",
-        light: "lantern",
+      const { stdout } = await run(process.execPath, [player, origin], { cwd: directory });
+      expect(JSON.parse(stdout)).toEqual({
+        hut: { place: "bellwater.hut", light: "daylight" },
+        carried: { place: "bellwater.kiln", light: "lantern" },
+        dark: { place: "bellwater.kiln", light: "dark" },
+        refused: [],
       });
-      const dark = await call(origin, "/cave/act", lit.token, { command: "extinguish" });
-      expect(dark.result.ok).toBe(true);
-      expect(dark.view.place).toBe("bellwater.kiln");
-      expect(decodePrivateGameLight(dark.view.light)).toBe("dark");
     });
     let winner = "";
     await install("shared", async ({ origin, owner, player }) => {
