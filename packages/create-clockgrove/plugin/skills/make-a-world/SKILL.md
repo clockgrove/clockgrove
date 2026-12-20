@@ -1,6 +1,6 @@
 ---
 name: make-a-world
-description: Make a free playable Clockgrove world from an idea or a picture, then improve it one useful step at a time.
+description: Make a free playable text-first or visual Clockgrove world from an idea or a picture, then improve it one useful step at a time.
 ---
 
 # Make a world
@@ -68,6 +68,14 @@ draw each frame. Only consequential outcomes with their causes go through typed 
 If a requirement or component is unavailable, report the gap and leave that feature out.
 Check the resulting declarations against the plan, run `npm run check` in the world after
 changes and commit the verified edits before claiming success.
+
+## Text-first worlds
+
+When the person wants to explore through words, or the world already has a text draft,
+follow [text authoring](references/text.md) before writing or revising it. Keep the session,
+request and capability rules above. The text instructions take precedence over the visual
+default, web handoff and automatic budget tightening below. Every change must pass
+`clockgrove pack from-text` with its winnability check before calling the world ready.
 
 ## Reach version 0
 
@@ -161,10 +169,12 @@ the current small improvement, then require a published repository before the fi
    remains step 4, and step 6 recomputes the forecast with those confirmed settings.
    Sum those
    `forecastUsd` values and round up to whole USD. Suggest that amount and explain the arithmetic
-   in terms of their next steps, never a generic allowance. Set `.assetgrove/profile.json`'s
-   `spend.projectLimitUsd` to that amount (or the existing lower amount), preserving other fields;
-   commit it without confirmation because it can only tighten spending. Show the rounded
-   suggestion and reason. If a usable forecast is unavailable, stop this paid path; keep play free.
+   in terms of their next steps, never a generic allowance. If a usable forecast is unavailable,
+   stop this paid path and keep play free. Show the rounded suggestion and reason.
+   For text-first worlds, wait for the person's explicit yes before setting even a tighter budget.
+   For visual worlds no confirmation is needed because this can only tighten spending.
+   Set `.assetgrove/profile.json`'s `spend.projectLimitUsd` to the agreed amount (or the existing
+   lower amount), preserving other fields, and commit it.
 3. **Publish.** Offer a private backup with suggested `<world-slug>` repository name because it
    matches the world and protects their work. With their yes, help them sign in using their own
    terminal and run `create-clockgrove publish --github <owner>/<name>`. Verify success;
