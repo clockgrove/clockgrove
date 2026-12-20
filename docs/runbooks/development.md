@@ -241,7 +241,7 @@ pnpm dev:world [--pack <pack-directory>] [--seed <text>] [--port <port>] [--hour
 | `--grant-player-move-object` | Grants `player` `runtime:world-move-object` across spaces for this run. |
 | `--safety-rule <name>` | Enables a safety rule (`SAFETY_RULES`), such as `adults-only-free-text-chat`. Repeatable; an unknown name exits 2 ([runtime runbook](runtime.md#trusted-token-issuers)). The owner token carries `age_verified` true and the player token does not, so the player is refused naming `ageVerified`. |
 
-**The ready line.** When the world accepts connections, the command prints one JSON line on stdout, its only stdout output. Progress and runtime logs go to stderr.
+**The ready line.** Once listening, the command emits only one JSON line on stdout. Progress and runtime logs use stderr.
 
 ```json
 {"event":"clockgrove.world.ready","version":1,"origin":"http://127.0.0.1:8787","scene":"ws://127.0.0.1:8787/v1/projection","scope":{"tenantId":"…","worldId":"…","timelineId":"…","spaceId":"fixture.neighborhood"},"spaces":["fixture.neighborhood","fixture.zz-household-store"],"pack":{"id":"clockgrove.fixture-hall","version":"1.7.0","contentHash":"…"},"seed":null,"scenario":null,"clock":{"running":false,"advance":"http://127.0.0.1:8787/v1/runtime/clock/advance"},"owner":{"principalId":"principal-runtime","credential":"…"},"player":{"principalId":"principal-player","credential":"…"},"mcp":{"anonymous":"https://mcp.fixture.clockgrove.test/anonymous","static":{"url":"https://mcp.fixture.clockgrove.test/static","token":"local-mcp-fixture-token"},"oauth":{"url":"https://mcp.fixture.clockgrove.test/oauth","issuer":"https://mcp.fixture.clockgrove.test/issuer"}}}
