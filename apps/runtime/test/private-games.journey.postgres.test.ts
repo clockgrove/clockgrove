@@ -411,7 +411,9 @@ it("isolates guest and visitor games, explains refusals and resumes a scored gam
   });
 }, 240_000);
 
-it("saves a pack condition refusal without advancing the private game", async ({ onTestFinished }) => {
+it("saves a pack condition refusal without advancing the private game", async ({
+  onTestFinished,
+}) => {
   const pack = await mkdtemp(join(tmpdir(), "private-world-"));
   onTestFinished(() => rm(pack, { recursive: true, force: true }));
   const reason = "The desk can only be marked in darkness.";
