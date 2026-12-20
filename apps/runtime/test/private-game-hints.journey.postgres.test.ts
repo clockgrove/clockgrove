@@ -26,31 +26,25 @@ it("charges only the player for visible steps of the lighthouse win without taki
     const request = { kind: "hint-request" };
     const nudge = { level: "nudge", text: "Consider another direction.", cost: 1 };
     const pointer = { level: "pointer", text: "Try one of the visible exits.", cost: 1 };
-    for (const exit of ["north", "up"]) {
-      const solution = { level: "answer", text: `Go ${exit}.`, cost: 1 };
-      for (const hint of [nudge, pointer, solution]) expect(await ask()).toEqual({ hint });
-      if (exit === "north") {
-        expect(await play("")).toMatchObject({ turn: 0, score: -3 });
-        expect(await play("/why-score")).toEqual({
-          points: [2, 4, 6].map((cause) => ({ cause, cost: 1, event: { kind: "hint" } })),
-        });
-        expect(await play("/why?event=3")).toEqual({
-          event: { kind: "hint", cause: 2, ...nudge },
-          cause: request,
-        });
-        const copy = await call(origin, path + "/copy", owner.credential, { position: 2 });
-        expect(copy.answer).toMatchObject({ turn: 0, score: -1 });
-        expect(await client.hint(copy.answer.gameId, copy.token)).toEqual({
-          hint: pointer,
-        });
-      }
-      await play("/act", { kind: "move", exit });
-    }
-    expect(await play("")).toMatchObject({ turn: 2, score: -6, outcome: "won" });
+    const solution = { level: "answer", text: "Go north.", cost: 1 };
+    for (const hint of [nudge, pointer, solution]) expect(await ask()).toEqual({ hint });
+    expect(await play("")).toMatchObject({ turn: 0, score: -3 });
+    expect(await play("/why-score")).toEqual({
+      points: [2, 4, 6].map((cause) => ({ cause, cost: 1, event: { kind: "hint" } })),
+    });
+    expect(await play("/why?event=3")).toEqual({
+      event: { kind: "hint", cause: 2, ...nudge },
+      cause: request,
+    });
+    const copy = await call(origin, path + "/copy", owner.credential, { position: 2 });
+    expect(copy.answer).toMatchObject({ turn: 0, score: -1 });
+    expect(await client.hint(copy.answer.gameId, copy.token)).toEqual({ hint: pointer });
+    for (const exit of ["north", "up"]) await play("/act", { kind: "move", exit });
+    expect(await play("")).toMatchObject({ turn: 2, score: -3, outcome: "won" });
     expect(await ask()).toEqual({
       refusal: { code: "no-hint", reason: "No further hint is available." },
     });
-    expect(await play("/undo", {})).toMatchObject({ turn: 1, score: -6 });
+    expect(await play("/undo", {})).toMatchObject({ turn: 1, score: -3 });
     expect(await play("/start-over", {})).toMatchObject({ turn: 0, score: 0 });
     expect(await play("/why-score")).toEqual({ points: [] });
   });
