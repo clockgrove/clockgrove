@@ -174,7 +174,7 @@ export function caveGames(cave: ReturnType<typeof bindCave>, issuer: GameIssuer)
           if (progress.state.lit) burningLanterns.push(holder);
         return { ...own, burningLanterns, actions: [...own.actions, "why?"] };
       }
-        return { act, actLive, why, view };
+      return { act, actLive, why, view };
     }
 
     for (const record of history) {
