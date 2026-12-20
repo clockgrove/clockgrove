@@ -120,6 +120,7 @@ describe("decision-model shadow tier over PostgreSQL and the native owner", () =
         const pack = { ...world.behavior, policy: { ...world.behavior.policy, utility } };
         let initial: WorldKernelInput | undefined;
         let interruptSettlement = true;
+        let refuseAlternative = false;
         class DeclaredOwner extends PostgreSqlCommandOwner {
           override behaviorPorts(...args: Parameters<PostgreSqlCommandOwner["behaviorPorts"]>) {
             const ports = super.behaviorPorts(...args);
@@ -132,26 +133,39 @@ describe("decision-model shadow tier over PostgreSQL and the native owner", () =
                   interruptSettlement = false;
                   throw new Error("interrupted utility settlement");
                 }
+                // Constrain only the changed action trial to exercise the kernel refusal.
+                if (refuseAlternative && input.utilityAnswers?.[0] === "stay:") {
+                  refuseAlternative = false;
+                  if (
+                    input.input.kind !== "command" ||
+                    input.input.command.type !== "world.advance"
+                  )
+                    throw new Error("expected advance");
+                  const original = input.input.command;
+                  const command = { ...original, payload: { ...original.payload, maxEvents: 0 } };
+                  const trial = executeWorldKernel({
+                    ...input,
+                    input: { kind: "command", command },
+                  });
+                  expect(trial).toMatchObject({
+                    ok: false,
+                    error: { code: "invalid-input", path: "payload.maxEvents" },
+                  });
+                  return trial;
+                }
                 return executeWorldKernel(input);
               },
             };
           }
         }
-        const run = async (
-          key: string,
-          time: bigint,
-          commandOwner: DeclaredOwner,
-          maxEvents = 256,
-        ) => {
+        const run = async (key: string, time: bigint, commandOwner: DeclaredOwner) => {
           initial = undefined;
           const input = decodeWorldCommandInput({
             schemaVersion: 1,
             ...scope,
             routingEpoch: "1",
             authorityEpoch: "1",
-            command: encodeCanonicalNode(
-              advanceCommand(world, key, time, null, { maxInputs: 64, maxEvents }),
-            ),
+            command: encodeCanonicalNode(advanceCommand(world, key, time, null)),
           });
           if (interruptSettlement) {
             await expect(commandOwner.submit(input, context)).rejects.toThrow(
@@ -232,23 +246,25 @@ describe("decision-model shadow tier over PostgreSQL and the native owner", () =
             undefined,
             driverFor(bounded),
           );
-          const limited = (await run("limited", 1_000n, commands, 3)).utilityDecisions![0]!.record;
+          refuseAlternative = true;
+          const limited = (await run("limited", 160_000n, commands)).utilityDecisions![0]!.record;
+          expect(refuseAlternative).toBe(false);
           expect(limited.options).toContainEqual({ key: "stay:", description: "stay:" });
           expect(limited).toMatchObject({
             status: "invalid",
             modelChoice: null,
             choice: limited.fallback,
           });
-          expect(bounded.calls).toHaveLength(1);
+          expect(bounded.calls).toHaveLength(2);
           await sql(
             `INSERT INTO clockgrove.world_modes(tenant_id, world_id, timeline_id, space_id, mode, reason, principal_id)
              SELECT tenant_id, world_id, timeline_id, space_id, 'restricted', 'subscription_lapsed', principal_id
                FROM clockgrove.world_memberships WHERE principal_id='principal-runtime'`,
           );
-          const restricted = (await run("restricted", 160_000n, commands)).utilityDecisions![0]!
+          const restricted = (await run("restricted", 320_000n, commands)).utilityDecisions![0]!
             .record;
           expect(restricted).toMatchObject({ status: "unavailable", choice: restricted.fallback });
-          expect(bounded.calls).toHaveLength(1);
+          expect(bounded.calls).toHaveLength(2);
         });
       });
     },
