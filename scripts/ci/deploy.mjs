@@ -284,6 +284,14 @@ export function workerVariables(config, vars) {
 // version serving what it served.
 export const privateGameDefinitionKey = (digest) => `private-games/${digest}.json`;
 
+// The Worker's `PRIVATE_GAME_DEFINITION`: the published digest, or the empty string the Worker
+// refuses with `private-games-not-served` when the pack declares no visitor policy. It is always
+// written, never left out, so a world file with `keep_vars: true` cannot keep an earlier digest
+// serving a game after the policy is removed.
+export function privateGameVariables(vars, definition) {
+  return { ...vars, PRIVATE_GAME_DEFINITION: definition ?? "" };
+}
+
 export function privateGameDefinitionArguments(bucket, digest, file) {
   return [
     "r2",
@@ -997,10 +1005,8 @@ export async function runDeployment() {
         config.resources.buckets.assets,
         work,
       );
-      if (definition) {
-        output.log(`private game definition: ${definition}`);
-        wrangler.vars.PRIVATE_GAME_DEFINITION = definition;
-      } else delete wrangler.vars.PRIVATE_GAME_DEFINITION;
+      if (definition) output.log(`private game definition: ${definition}`);
+      wrangler.vars = privateGameVariables(wrangler.vars, definition);
       const wranglerFile = path.join(work, "wrangler.json");
       await writeFile(wranglerFile, JSON.stringify(wrangler));
       if (fixture) {

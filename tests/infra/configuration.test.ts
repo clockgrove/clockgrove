@@ -18,6 +18,7 @@ import {
   deploymentBounds,
   failedDeploymentStatus,
   mcpFixtureWorker,
+  privateGameVariables,
   providerMessage,
   provisionOptions,
   publishWorker,
@@ -117,6 +118,19 @@ it("publishes only the demo and pilot gateway bindings and only on fixture stagi
   expect(await gateway(root, "staging", key)).toEqual({});
   expect(await gateway(directory, "staging")).toEqual({});
   expect(await gateway(directory, "staging", "  ")).toEqual({});
+});
+
+it("always writes the private game definition, empty when the pack declares no visitor policy", () => {
+  const digest = "a".repeat(64);
+  expect(privateGameVariables({ OTHER: "kept" }, digest)).toEqual({
+    OTHER: "kept",
+    PRIVATE_GAME_DEFINITION: digest,
+  });
+  // A world file with keep_vars: true keeps any var the deploy leaves out, so an earlier digest is
+  // overwritten rather than omitted.
+  expect(privateGameVariables({ PRIVATE_GAME_DEFINITION: digest }, undefined)).toEqual({
+    PRIVATE_GAME_DEFINITION: "",
+  });
 });
 
 it("derives a stable MCP credential key only for the fixture staging world Worker", async () => {
