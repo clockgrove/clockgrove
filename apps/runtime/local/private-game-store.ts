@@ -33,27 +33,5 @@ export function openGameStore(directory: string, now: () => number) {
       }
     },
   };
-  const store = openStore(sql, now);
-  // Only enabled games have a row. Copies and existing saves start with assists off.
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS game_assists (
-      game_id TEXT PRIMARY KEY REFERENCES games(id) ON DELETE CASCADE
-    ) STRICT
-  `);
-  return {
-    ...store,
-    // Called inside play's transaction, alongside the call log and game update.
-    assists(id: string) {
-      return sql.query("SELECT 1 FROM game_assists WHERE game_id = ?", id).length > 0;
-    },
-    setAssists(id: string, enabled: boolean) {
-      sql.query(
-        enabled
-          ? "INSERT OR IGNORE INTO game_assists VALUES (?)"
-          : "DELETE FROM game_assists WHERE game_id = ?",
-        id,
-      );
-    },
-    close: () => db.close(),
-  };
+  return { ...openStore(sql, now), close: () => db.close() };
 }

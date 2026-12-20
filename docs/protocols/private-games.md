@@ -160,7 +160,9 @@ Hint costs still reduce that score.
 Assists start off for every game, including copies. Call `PrivateGameClient.setAssists(gameId, token, true)`
 to enable them. The setting survives undo, resume and restart. While enabled, every successful play
 response includes `assists: true`, including refusals. Pass `false` to turn them off. When off, GET /hint
-returns `{hint: null}` and POST /hint, /actions and /way-back refuse with `hints-off`.
+returns `{hint: null}` and POST /hint, GET /actions and GET /way-back refuse with `hints-off`.
+A world that explicitly sets its hint policy to `off` keeps GET /hint null and refuses
+POST /hint even after the player enables assists. These rules apply to local and hosted games.
 
 Use `wayBack(gameId, token, place)` and `availableActions(gameId, token)` on the same client.
 Routes follow public exits between rooms seen since the last restart, including visits later undone.
