@@ -167,8 +167,7 @@ const next = await games.act(answer.gameId, token, { kind: "move", exit: "north"
 if (next.refusal) console.log(await games.why(answer.gameId, token));
 ```
 
-Save the game ID and secret guest token for `current`, `score`, `whyScore`, `journal`, `undo`, `startOver` or `restart`. Trusted visitors use `start(token)`.
-`hint(gameId, token)` returns `{ hint: { level, cost, text } }`, escalating nudge → pointer → answer, or a typed `{ refusal }` with `hints-off` or `no-hint`.
+Save the game ID and secret guest token for `current`, `score`, `whyScore`, `hint`, `journal`, `undo`, `startOver` or `restart`. Trusted visitors use `start(token)`.
 
 [Players see only their perceptions](../../docs/protocols/private-games.md). `whyEvent(gameId, token, position)` and `whyRefusal(gameId, token, position)` use one-based `journal` and `refusals` positions respectively. `PrivateGameAnswer` includes refusal codes and reasons. HTTP errors throw `ApiRefusal`.
 
