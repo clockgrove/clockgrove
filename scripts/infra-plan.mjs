@@ -175,6 +175,9 @@ export const completedDeployVars = [
   "-var=preserve_public_activation=true",
 ];
 
+// Both providers refuse to configure without a token; this one is never sent (HTTP is refused).
+const unsentToken = "unused";
+
 /**
  * Plans a world's environment offline, in a new temporary workspace holding only its configuration:
  * no credentials, backend or HTTP, and no refresh, so placeholder tokens are never sent. `vars` are
@@ -200,7 +203,7 @@ export async function planWorldOffline({ scope, config, vars = completedDeployVa
         `-state=${state ?? path.join(temporary, "world.tfstate")}`,
         `-out=${plan}`,
       ],
-      options(false, { CLOUDFLARE_API_TOKEN: "unused", NEON_TOKEN: "unused" }),
+      options(false, { CLOUDFLARE_API_TOKEN: unsentToken, NEON_TOKEN: unsentToken }),
     );
     return JSON.parse(await tofu(["show", "-json", plan], options(false)));
   });
