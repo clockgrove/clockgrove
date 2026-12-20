@@ -1581,6 +1581,11 @@
     "seconds": 3,
     "claim": "Equal-state authored personality choices persist and match the scenario golden through the native owner"
   },
+  "test/request-admission.journey.test.ts": {
+    "tier": 0,
+    "seconds": 1,
+    "claim": "A hosted Worker refuses plain HTTP on every host with 403 https_required, and keys each request's budget by token subject, else client IP, refusing an exhausted one with 429 and retry-after 60."
+  },
   "test/request-correlation.postgres.test.ts": {
     "tier": 0,
     "seconds": 5,

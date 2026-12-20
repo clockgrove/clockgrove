@@ -151,6 +151,23 @@ export function verifyWrangler(config, manifest, surface, root, configPath) {
     assert(surface.exports.has(name), `${name} must be exported`);
   assert.equal(new Set(config.workflows.map(({ name }) => name)).size, config.workflows.length);
   assert.deepEqual(Object.keys(config.vars).sort(), [...surface.manifest.variables].sort());
+  // The deploy adds the Worker's one rate-limiting binding at publication, with a namespace derived
+  // from the (world, environment) pair (requestLimitBinding, scripts/ci/deployment-authority.mjs),
+  // as it adds Hyperdrive's id; a committed file declares none.
+  assert.deepEqual(surface.manifest.rateLimits, ["REQUEST_LIMIT"]);
+  assert.equal(
+    config.ratelimits,
+    undefined,
+    `${configPath}: ratelimits is added by the deploy at publication`,
+  );
+  // OpenTofu owns the Worker's one hostname binding (its route on the runtime host). A Wrangler
+  // route could claim another world's host in the same zone, so a committed file declares none.
+  for (const key of ["route", "routes"])
+    assert.equal(
+      config[key],
+      undefined,
+      `${configPath}: ${key} is refused; OpenTofu binds the Worker to its runtime host`,
+    );
   assert.deepEqual(
     config.queues.producers.map(({ binding }) => binding).sort(),
     [...surface.manifest.queues, ...surface.manifest.deadLetterQueues].sort(),
@@ -241,27 +258,6 @@ export async function checkWorldWrangler(world, manifest, wrangler, file, root =
       : wrangler;
   verifyWrangler(checked, manifest, surface, root, configPath);
   verifyWorkflowNames(wrangler, resourcePrefix(world.slug, manifest.environment), configPath);
-}
-
-// The zone's rate-limiting rule for an environment, as OpenTofu must choose it from the manifest's
-// zone plan. Cloudflare Free allows only the Path field and 10-second periods and timeouts
-// (https://developers.cloudflare.com/waf/rate-limiting-rules/#availability); Pro and up also allow
-// the Host field and 60-second periods.
-export function expectedRateLimitRule(manifest) {
-  const perMinute = manifest.budgets.requestsPerMinute;
-  return manifest.cloudflareZonePlan === "free"
-    ? {
-        expression: 'http.request.uri.path wildcard "/v1/*"',
-        period: 10,
-        requests: Math.ceil(perMinute / 6),
-        mitigation_timeout: 10,
-      }
-    : {
-        expression: `http.host eq "${manifest.domains.runtime}"`,
-        period: 60,
-        requests: perMinute,
-        mitigation_timeout: 60,
-      };
 }
 
 export const requiredSecrets = Object.fromEntries([

@@ -145,6 +145,7 @@ import {
 } from "./cloudflare-logs.js";
 import { type AnalyticsEngineDataset, analyticsEngineMetrics } from "./cloudflare-metrics.js";
 import { PostgreSqlCognitionInspector } from "./cognition.js";
+import { connectionTicketCaller } from "./connection-tickets.js";
 import type { ConsolidationConnection, ConsolidationWorkflowBinding } from "./consolidation.js";
 import type { ConversationStores, TurnOwners } from "./conversations.js";
 import { clientOrigins, withCors } from "./cors.js";
@@ -237,6 +238,13 @@ import {
   refusingRuntimeQueueConsumers,
   TypedQueueConsumer,
 } from "./queues.js";
+import {
+  admitPrivateGameRequest,
+  admitRequest,
+  type CallerVerifier,
+  type RequestLimitBinding,
+  refusePlainHttp,
+} from "./request-admission.js";
 import { withRequestTrace } from "./request-trace.js";
 import type { RerunEnvironment } from "./rerun-model.js";
 import {
@@ -1677,6 +1685,8 @@ export interface RuntimeEnvironment {
   /** Optional secret: a JSON object mapping each shared-key issuer to its base64url key. */
   readonly TRUSTED_ISSUER_KEYS?: string;
   readonly HYPERDRIVE?: HyperdriveBinding;
+  /** `budgets.requestsPerMinute` per caller (`request-admission.ts`); absent, nothing is limited. */
+  readonly REQUEST_LIMIT?: RequestLimitBinding;
   readonly METRICS?: AnalyticsEngineDataset;
   /** `resources.buckets.artifacts` of the environment; without it, spilling artifacts fail closed. */
   readonly ARTIFACTS_BUCKET?: R2BucketBinding;
@@ -1790,6 +1800,7 @@ function safetyRules(setting: string | undefined): readonly SafetyRuleName[] | "
 export const runtimeBindingManifest = {
   hyperdrive: ["HYPERDRIVE"],
   analyticsEngine: ["METRICS"],
+  rateLimits: ["REQUEST_LIMIT"],
   /** Binding to its `resources.buckets` key in `infra/environments/<env>.json`. */
   r2Buckets: { ARTIFACTS_BUCKET: "artifacts", ASSETS_BUCKET: "assets" },
   secrets: [
@@ -3330,19 +3341,51 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
   return worker.fetch(request);
 }
 
+/**
+ * The request budget's caller check: the world's trusted issuers verify the token as authentication
+ * does (signature, issuer, audience, expiry), with no identity link needed to count it.
+ */
+const verifyCaller =
+  (env: RuntimeEnvironment): CallerVerifier =>
+  (credential) =>
+    composeTrustedIssuers(env, async () => undefined).verifyToken(credential);
+
+/** A scene upgrade's caller check: its connection ticket, signed with the runtime's own secret. */
+const verifyTicketCaller =
+  (env: RuntimeEnvironment): CallerVerifier =>
+  (ticket) =>
+    connectionTicketCaller(env.RUNTIME_SIGNING_SECRET ?? "", ticket);
+
 export default {
   fetch(request: Request, env: RuntimeEnvironment): Promise<Response> {
-    // Guest play needs neither PostgreSQL nor the runtime's own authentication.
+    // Guest play needs neither PostgreSQL nor the runtime's own authentication, but is still held
+    // to HTTPS and the caller's request budget; a guest's is spent in its game's Durable Object,
+    // which alone holds the guest issuer's key.
     if (isPrivateGamesRoute(new URL(request.url).pathname)) {
       const games = env.PRIVATE_GAME_DO;
-      return servePrivateGames(
-        request,
-        env,
-        games && ((digest) => durableObject(env, games, digest)),
-      );
+      return (async () => {
+        const refused = refusePlainHttp(request, env);
+        if (refused !== undefined) return refused;
+        const admitted = await admitPrivateGameRequest(request, env, verifyCaller(env));
+        if (admitted instanceof Response) return admitted;
+        return servePrivateGames(
+          admitted,
+          env,
+          games && ((digest) => durableObject(env, games, digest)),
+        );
+      })();
     }
-    return withRequestTrace(request, () =>
-      withCors(request, clientOrigins(env.CLIENT_ORIGINS), () => runtimeFetch(request, env)),
+    return withRequestTrace(
+      request,
+      async () =>
+        refusePlainHttp(request, env) ??
+        withCors(
+          request,
+          clientOrigins(env.CLIENT_ORIGINS),
+          async () =>
+            (await admitRequest(request, env, verifyCaller(env), verifyTicketCaller(env))) ??
+            runtimeFetch(request, env),
+        ),
     );
   },
   async queue(batch: MessageBatch, env: RuntimeEnvironment): Promise<void> {
