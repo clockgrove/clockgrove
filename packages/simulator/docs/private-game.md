@@ -260,13 +260,21 @@ history and elapsed time cannot affect later moves. The only cache is home, so t
 number of possible item locations stays bounded even on a long route. Winning
 positions have no successors. The position count and shortest walkthrough describe solo play.
 
-The checker also proves a shared recovery strategy. A fresh visitor at home
-can recall all holdings and wait until the walk returns to phase zero. No
-other visitor then affects that visitor's moves. The checker searches for a
-winning route from each possible resulting board, including exchanges,
-items dropped at home, deposits and a returned fork. It ignores credit
-identity, optional silent trinkets and already-open passages, which can only
-help. It includes combinations that may never arise together. A refusal
+Shared search starts from the same seed. It keeps distinct inventories,
+numbering their holders by first item. Every holder and one empty-handed
+visitor can act. The latter covers any number of visitors without holdings.
+The checker allows each to be anywhere, so it includes extra combinations
+but cannot miss a reachable one. Travel, listening and conversation have
+the same board effect as waiting. It runs the actual turns at home, at loose
+items and where tools or the fork can be used, including each tinker step.
+The result reports shared board count (`shared.boards`), boards with multiple
+holders (`simultaneous`) and representative turns from those boards on which
+the tinker trades (`simultaneousExchanges`).
+
+From any such board a new visitor at home can recall each holding and wait
+for walk phase zero. The search includes these turns. It checks a solo winning
+continuation for every resulting board, ignoring credit identity, optional
+silent trinkets and already-open passages, which can only help. A refusal
 `UNPROVEN_RECOVERY` gives the conservative board where this strategy failed
 and does not claim it is a reachable trap.
 

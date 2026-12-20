@@ -9,6 +9,31 @@ The service starts from the seeded pack. The first visitor policy's optional `ga
 defines points, ranks and the win condition. Without a win condition, play is open-ended.
 Packs without a visitor policy serve only the existing shared routes.
 
+## Install a local cave
+
+Pass the [Bellwater pack](../../examples/world-packs/bellwater/README.md) to
+`runLocalWorld` with `caveMode: "private"` (default) or `caveMode: "shared"`.
+A pack declaring `game.cave` uses the following routes in place of ordinary
+private games. All paths are relative to `/v1/private-games/cave`.
+
+- Send `POST` to this root to start a private copy or join the shared board.
+  Private starts issue a fresh secret bearer `token`. Save it for subsequent
+  requests. Only its digest is stored. Shared requests, including joins, require
+  a signed-in personal bearer with a linked principal and active
+  `runtime:world-command` membership in every space. Guests cannot join.
+- Send `GET` to the root to resume. Send `POST /act` with e.g.
+  `{"command":"take lantern"}`. Responses include `gameId`, `mode`, `actor` and
+  `view`. Actions include `result`, either an accepted record or a refusal reason.
+
+The host journals accepted commands and character decisions under each visitor's
+identity. Only that visitor's view and action result are returned over HTTP.
+
+The local game directory stores cave journals separately by pack path, content
+hash and seed. One shared board and up to 1,024 private copies persist across
+server restarts. Access refreshes the board's inactivity interval (14 days for
+private copies, 365 days for shared play). Access also clears expired boards.
+Join again after expiry to begin a new game.
+
 ## Start and resume
 
 Send `POST /v1/private-games` with no body. The response contains `answer`, `identity`

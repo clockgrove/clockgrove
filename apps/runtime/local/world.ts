@@ -42,6 +42,7 @@ import {
   withHyperdrivePostgreSqlClient,
 } from "../src/hyperdrive-postgres.js";
 import type { IssuedToken, TrustedIssuerSetting } from "../src/trusted-issuers.js";
+import type { openCaveGames } from "./cave-games.js";
 import {
   literal,
   localWorldPrincipalRows,
@@ -93,6 +94,8 @@ export interface LocalWorldOptions {
   readonly pack: string;
   /** Persistent root for private games, independent of the disposable shared database. */
   readonly privateGameDirectory?: string;
+  /** Cave installations default to separate games for each visitor. */
+  readonly caveMode?: "private" | "shared";
   /** Wall time in milliseconds for private game retention, independent of simulated turns. */
   readonly privateGameNow?: () => number;
   /** Restrict owner inspection even when membership permits conversation. */
@@ -347,6 +350,7 @@ export async function runLocalWorld(
     ),
   );
   const testOwner = options.testOwner;
+  let caves: ReturnType<typeof openCaveGames> | undefined;
   let games: ReturnType<typeof openPrivateGames> | undefined;
   const owner = await mkdtemp(path.join(tmpdir(), "clockgrove-world-"));
   const script =
@@ -403,12 +407,7 @@ export async function runLocalWorld(
       const scopeKey = createHash("sha256")
         .update(JSON.stringify([pack, artifact.contentHash, options.seed]))
         .digest("hex");
-      const { openPrivateGames } = await import("./private-games.js");
-      games = openPrivateGames({
-        scope,
-        spaces,
-        telemetry,
-        worldId: scope.worldId,
+      const settings = {
         definition: {
           state: birth.state,
           policy: { ...parseVisitorPolicy(policy), spaceDefinitions: validated.value.spaces },
@@ -417,7 +416,14 @@ export async function runLocalWorld(
         now: options.privateGameNow ?? Date.now,
         issuers,
         keys,
-      });
+      };
+      if (settings.definition.policy.game?.cave) {
+        const { openCaveGames } = await import("./cave-games.js");
+        caves = openCaveGames({ ...settings, mode: options.caveMode ?? "private" });
+      } else {
+        const { openPrivateGames } = await import("./private-games.js");
+        games = openPrivateGames({ ...settings, scope, spaces, telemetry, worldId: scope.worldId });
+      }
       break;
     }
     const lifetime = { expiresIn: Math.ceil(options.sessionMs / 1000) };
@@ -522,6 +528,32 @@ export async function runLocalWorld(
               : token.issuer === testOwner?.issuer.issuer && token.subject === testOwner.subject
                 ? TEST_OWNER_PRINCIPAL
                 : undefined;
+          const caveFetch = caves?.bind(
+            (provider, subject) =>
+              management((reader) => reader.resolveIdentity(provider, subject)),
+            async (identity) => {
+              const principal = await management((reader) => reader.resolvePrincipal(identity));
+              if (!principal) return undefined;
+              return withHyperdrivePostgreSqlClient(worldUrl, async (client) => {
+                const memberships = new PostgreSqlWorldAuthorizationReader(client);
+                for (const spaceId of spaces) {
+                  const membership = await memberships.resolveWorld(principal, {
+                    tenantId: decodeOpaqueId(scope.tenantId, "TenantId"),
+                    worldId: decodeOpaqueId(scope.worldId, "WorldId"),
+                    timelineId: decodeOpaqueId(scope.timelineId, "TimelineId"),
+                    spaceId: decodeOpaqueId(spaceId, "SpaceId"),
+                  });
+                  if (
+                    !membership ||
+                    membership.banned ||
+                    !membership.grants.some((grant) => grant === "runtime:world-command")
+                  )
+                    return undefined;
+                }
+                return principal;
+              });
+            },
+          );
           const privateGames = games?.bind(
             (provider, subject) =>
               management((reader) => reader.resolveIdentity(provider, subject)),
@@ -588,6 +620,7 @@ export async function runLocalWorld(
               serviceBindings: {
                 LOCAL_ORIGIN: () => new Response(origin),
                 ...(spend ? { LOCAL_SPEND: spend } : {}),
+                ...(caveFetch ? { CAVE_GAMES: caveFetch } : {}),
                 ...(privateGames
                   ? {
                       PRIVATE_GAMES: privateGames.fetch,
@@ -787,6 +820,7 @@ export async function runLocalWorld(
       { deadlineMs: options.sessionMs + 5 * 60_000 },
     );
   } finally {
+    caves?.close();
     await games?.close();
     // wrangler writes into the directory until it exits.
     await bundling.catch(() => undefined);

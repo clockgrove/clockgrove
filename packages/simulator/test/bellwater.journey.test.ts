@@ -123,5 +123,8 @@ it("brings both Bellwater treasures home without models and replays the journey"
 it("finds a win from every reachable Bellwater position including tinker turns", async () => {
   const { run, envelope } = await invoke(["pack", "winnability", "--pack", pack]);
   expect(run.exitCode).toBe(0);
-  expect(envelope.result).toMatchObject({ positions: 45203 });
+  expect(envelope.result).toMatchObject({
+    positions: 45203,
+    shared: { boards: 178726, simultaneous: 156262, simultaneousExchanges: 26384 },
+  });
 });
