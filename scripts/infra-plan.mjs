@@ -18,6 +18,7 @@ import {
   deployScope,
   hostedTofuEnv,
   ownedInventory,
+  retainedZoneRulesets,
   roleConnections,
   scopeVars,
   stateStoreFor,
@@ -183,7 +184,8 @@ async function hostedPlans(scope, config, operation) {
       return operation(async () => {
         const plan = path.join(work, `plan-${++count}.tfplan`);
         // The full configuration of a completed deploy: every stage's resources, so an applied
-        // environment plans with no pending change.
+        // environment plans with no pending change but the deletion of old zone rulesets, the only
+        // deletion review allows here.
         await tofu(
           [
             "plan",
@@ -193,6 +195,7 @@ async function hostedPlans(scope, config, operation) {
             "-var=activation_stage=routing",
             "-var=preserve_bindings=true",
             "-var=preserve_public_activation=true",
+            `-var=retained_zone_rulesets=${JSON.stringify(retainedZoneRulesets(inventory))}`,
             `-out=${plan}`,
           ],
           options,

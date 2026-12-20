@@ -14,6 +14,16 @@ variable "activation_stage" {
     error_message = "Use provision, bindings or routing activation stage."
   }
 }
+# The zone rulesets this world's state already holds (from before its limits moved into the
+# Worker). Only those are kept, never created, and the routing stage deletes them.
+variable "retained_zone_rulesets" {
+  type    = list(string)
+  default = []
+  validation {
+    condition     = alltrue([for name in var.retained_zone_rulesets : contains(["rate_limit", "waf"], name)])
+    error_message = "Use rate_limit or waf retained zone rulesets."
+  }
+}
 variable "environment" {
   type    = string
   default = "local"
@@ -185,8 +195,11 @@ resource "cloudflare_workers_route" "runtime" {
   pattern = "${local.config.domains.runtime}/*"
   script  = local.config.resources.worker
 }
+# A world owns no zone-wide resources; its limits live in its Worker. These rulesets only stay
+# held, unchanged, by a state that has them until routing (after the Worker that carries the
+# limits is published) deletes them.
 resource "cloudflare_ruleset" "rate_limit" {
-  count   = local.count
+  count   = local.cloud && contains(var.retained_zone_rulesets, "rate_limit") && var.activation_stage != "routing" ? 1 : 0
   zone_id = local.config.safeIds.cloudflareZoneId
   name    = "${local.prefix}-rate-limit"
   kind    = "zone"
@@ -202,9 +215,12 @@ resource "cloudflare_ruleset" "rate_limit" {
       mitigation_timeout  = 60
     }
   }]
+  lifecycle {
+    ignore_changes = all
+  }
 }
 resource "cloudflare_ruleset" "waf" {
-  count   = local.count
+  count   = local.cloud && contains(var.retained_zone_rulesets, "waf") && var.activation_stage != "routing" ? 1 : 0
   zone_id = local.config.safeIds.cloudflareZoneId
   name    = "${local.prefix}-waf"
   kind    = "zone"
@@ -214,6 +230,9 @@ resource "cloudflare_ruleset" "waf" {
     expression = "http.host eq \"${local.config.domains.runtime}\" and not ssl"
     enabled    = true
   }]
+  lifecycle {
+    ignore_changes = all
+  }
 }
 output "hyperdrive_id" {
   value = local.cloud && (var.preserve_bindings || var.activation_stage != "provision") ? cloudflare_hyperdrive_config.world[0].id : null

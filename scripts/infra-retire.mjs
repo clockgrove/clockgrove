@@ -228,8 +228,9 @@ async function liveReleaseRuns(env, request) {
 }
 
 // Names from `names` still present in the environment's Cloudflare account and zone, and the Neon
-// project `project` if it still exists.
-async function remainingNames(names, project, config, env, cloudflare, request) {
+// project `project` if it still exists. Zone rulesets are listed only when the retired state held
+// one (`rulesets`), so retiring a world without them needs no ruleset permission.
+async function remainingNames(names, project, config, env, cloudflare, request, rulesets) {
   const wanted = new Set(names);
   const account = `accounts/${config.safeIds.cloudflareAccountId}`;
   const zone = `zones/${config.safeIds.cloudflareZoneId}`;
@@ -244,7 +245,7 @@ async function remainingNames(names, project, config, env, cloudflare, request) 
     ["AI Gateway", `${account}/ai-gateway/gateways`, "id"],
     ["Turnstile widget", `${account}/challenges/widgets`, "name"],
     ["Access service token", `${account}/access/service_tokens`, "name"],
-    ["zone ruleset", `${zone}/rulesets`, "name"],
+    ...(rulesets ? [["zone ruleset", `${zone}/rulesets`, "name"]] : []),
     ["Worker route to", `${zone}/workers/routes`, "script"],
   ])
     for (const item of await cloudflare.list(suffix, options))
@@ -492,6 +493,8 @@ export async function retire(target, commit, options = {}) {
       mainTf.replace(/^.*\bprevent_destroy\s*=\s*true.*\n/gmu, ""),
     );
     await writeFile(path.join(work, "backend.tf.json"), JSON.stringify(backend));
+    // Whether the retired state held a zone ruleset, from the reviewed destroy plan.
+    let rulesets = false;
     await withProviderIpc(work, async (ipc, anchor) => {
       const tofuEnv = hostedTofuEnv(env, ipc, anchor);
       const tofu = (label, args) => step(run, label, "tofu", args, { cwd: anchor, env: tofuEnv });
@@ -542,6 +545,7 @@ export async function retire(target, commit, options = {}) {
       await planDestroy();
       const proposed = await show();
       const destroyed = review(proposed);
+      rulesets = destroyed.some(({ address }) => address.startsWith("cloudflare_ruleset."));
       // This pair's state holds the commit's deployment: the plan deletes each of its buckets. An
       // empty or other state proves nothing of the Worker, Workflows and buckets deleted outside
       // OpenTofu, so retirement stops before them.
@@ -698,6 +702,7 @@ export async function retire(target, commit, options = {}) {
       env,
       cloudflare,
       request,
+      rulesets,
     );
     assert(left.length === 0, `still present after the retire: ${left.join(", ")}`);
     log(

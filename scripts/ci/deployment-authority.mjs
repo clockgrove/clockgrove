@@ -128,6 +128,14 @@ export function ownedInventory(state) {
   return resources.sort((a, b) => a.address.localeCompare(b.address));
 }
 
+// The zone rulesets a world's state still holds from before its limits moved into its Worker, as
+// the configuration's `retained_zone_rulesets` names them.
+export function retainedZoneRulesets(inventory) {
+  return inventory
+    .map((resource) => /^cloudflare_ruleset\.(rate_limit|waf)\[0\]$/u.exec(resource.address)?.[1])
+    .filter(Boolean);
+}
+
 export function deploymentRoleKeys(config) {
   return config.resources.database.roles.mcpSecrets
     ? [...restrictedRoleKeys, "mcpSecrets", "researchExecutor"]
@@ -179,13 +187,26 @@ export function verifyPlan(plan, config, stage, preservePublic) {
   assert(changes.length <= allowed.size, "infrastructure resource bound exceeded");
   for (const change of changes) {
     assert(allowed.has(change.address), "undeclared infrastructure resource");
-    assert(!change.change.actions.includes("delete"), "destructive infrastructure plan refused");
+    const ruleset = change.address.startsWith("cloudflare_ruleset.");
+    // A world's old zone rulesets are only ever kept or, once its Worker carrying the limits is
+    // published, deleted.
+    const deletable = ruleset && stage === "routing" && change.change.actions.join() === "delete";
     assert(
-      change.change.actions.every((action) =>
-        ["no-op", "create", "read", "update"].includes(action),
+      deletable || !change.change.actions.includes("delete"),
+      "destructive infrastructure plan refused",
+    );
+    assert(
+      change.change.actions.every(
+        (action) => ["no-op", "create", "read", "update"].includes(action) || deletable,
       ),
       "unreviewed infrastructure plan action refused",
     );
+    if (ruleset) {
+      assert(
+        change.change.actions.every((action) => ["no-op", "delete"].includes(action)),
+        "zone ruleset creation or change refused",
+      );
+    }
     if (stage === "provision" && change.address === "cloudflare_hyperdrive_config.world[0]") {
       assert(
         change.change.actions.every((action) => action === "no-op"),
