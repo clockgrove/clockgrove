@@ -92,7 +92,7 @@ The `<environment>.secrets.json` beside each manifest declares names and consume
 Follow these steps in order.
 
 1. **GitHub billing.** Keep a valid payment method on the organization. A billing lock refuses every Actions job. Leave `QUALITY_RUNNER` at `ubuntu-26.04` unless you choose a paid runner.
-2. **Cloudflare account and zone.** Put the IDs in `safeIds`, the plan in `cloudflareZonePlan`, and the domains, in the world's `deploy/environments/<environment>.json`. Use a zone no other application uses.
+2. **Cloudflare account and zone.** Put the IDs in `safeIds`, the plan in `cloudflareZonePlan`, and the domains, in the world's `deploy/environments/<environment>.json`. Use a zone no other application uses, or a [shared one](#sharing-a-zone-with-other-worlds).
 3. **Cloudflare Zero Trust.** Choose a team name and plan in the dashboard (Free suffices).
 3a. **workers.dev subdomain.** Register the account's `*.workers.dev` subdomain once (`https://dash.cloudflare.com/<account ID>/workers/onboarding`). Wrangler in CI will not publish a Worker with Workflows without one.
 3b. **Runtime host.** Use a first-level name, such as `staging.example.org`. Free Universal SSL skips deeper names.
@@ -110,7 +110,7 @@ Follow these steps in order.
    | Account | Workers Observability: Read | Cloud-suite failure logs and Wave 3 invocation checks |
    | Zone (the environment's zone) | DNS: Edit | The DNS record |
    | Zone | Workers Routes: Edit | Routing the zone to the Worker |
-   | Zone | Zone WAF: Edit | The rate-limit and firewall rules |
+   | Zone | Zone WAF: Edit | The rate-limit and firewall rules; not needed in a shared zone |
 
    Wave 3 staging measurements additionally require [Account Analytics Read](https://developers.cloudflare.com/analytics/graphql-api/getting-started/authentication/api-token-auth/).
 
@@ -118,6 +118,12 @@ Follow these steps in order.
 6. **Neon.** Create an organization API key (`NEON_API_KEY`). On Neon Free, keep retention at the Free maximum and compute within 2 CU. The config sets no suspend timeout; Free refuses one.
 7. **GitHub environment.** Create the environment with a required reviewer ([Staging sign-off](#staging-sign-off)). Add the secrets `CLOUDFLARE_API_TOKEN`, `NEON_API_KEY`, `RUNTIME_SIGNING_SECRET` (at least 32 characters, no surrounding white space), `INFRA_STATE_ACCESS_KEY_ID`, `INFRA_STATE_SECRET_ACCESS_KEY`, `ARTIFACT_KEYRING`, for staging `TRUSTED_ISSUER_KEYS`, and [telemetry](runtime.md#moderation-telemetry)'s `TELEMETRY_OTLP_ENDPOINT`, `TELEMETRY_OTLP_HEADERS`. Org `AI_GATEWAY_API_KEY` feeds staging's demo. Add the variable `INFRA_STATE_BUCKET`. The variables `REPOSITORY_DEPLOYMENT_ENABLED`, `OWNER_SETUP_READY` and `ACTIVATION_PREREQUISITES_READY` are no longer read; delete them if set.
 8. **First deploy.** [Cut a release candidate](release.md#release-candidates), then run **Guarded release** (or the world repository's caller) with `environment`, `candidate`, `quality_run_id` and `artifact_id`. Approve the waiting job. The deploy ends with `pnpm infra:plan` and `pnpm test:cloud` against what it published.
+
+### Sharing a zone with other worlds
+
+**Deploying a world into a shared zone.** Set `"sharedZone": true` in its `deploy/environments/<environment>.json`. The world then owns only its proxied CNAME (`domains.runtime` → `domains.dnsTarget`) and Worker route (`<host>/*`) in the zone, and no zone ruleset: Cloudflare allows one entry-point ruleset per phase per zone. Its Worker enforces its rules on its own host, on Free and paid plans alike: it refuses plain HTTP with 403, and past `budgets.requestsPerMinute` requests to `/v1/*` per client IP and Cloudflare location in a minute it answers 429 (the deploy's `REQUEST_BUDGET` rate-limit binding). No world's traffic counts against another's, and deploying, redeploying or retiring one leaves the others serving. Moving a world into a shared zone deletes its two rulesets on its next deploy, the one deletion the plan review allows. `pnpm world:deploy --plan` shows the `zone` section (host, DNS record, route, rulesets, request budget) without an account.
+
+**What the zone owner sets up once.** The zone in the account, with its plan; the `dnsTarget` record the worlds' CNAMEs point to; a distinct host for each world. Leave no zone ruleset of a former owner, and keep any rate-limit or firewall rule of their own off the worlds' hosts: on Free a rate-limit rule matches only the path, so it would count every world.
 
 ### When a deploy fails
 
