@@ -896,7 +896,7 @@ it("names a referee discovery in the dark and never offers a strike the shared w
     ruling: { changed: true, reason: "You discovered Hammer." },
   });
   const objectId = decodeOpaqueId("visitor-object-5", "ObjectId");
-  expect(game.act({ kind: "pickup", objectId }).inventory).toEqual([objectId]);
+  expect(game.act({ kind: "pickup", objectId }).inventory.map(({ id }) => id)).toEqual([objectId]);
 
   const lit = await lighthouse((policy) => ({
     ...policy,
