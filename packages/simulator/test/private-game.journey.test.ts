@@ -359,7 +359,7 @@ it("replays discoveries, remembered passages and a score caused by hearing the h
     sounds: [],
     score: 1,
   });
-  expect(JSON.stringify(lit)).not.toMatch(/axe|chair|desk/i);
+  expect(JSON.stringify(lit)).not.toMatch(/beacon\.(axe|chair|desk)|"(Axe|Chair|Desk)"/u);
   expect(game.snapshot().journal.slice(3)).toEqual([
     {
       kind: "hearing",

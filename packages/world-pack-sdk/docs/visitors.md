@@ -28,7 +28,7 @@ on either exit to the return exit's name. Each exit can have only one partner.
 Set `light: true` on an entity to make it a light source. Set `discoverBy` to
 `listen` or `touch` to withhold an individual identity until that visitor finds it.
 Give indistinguishable members the same collective `group` name, such as "stones".
-In light, requests for one member receive a collective answer. Policies using either
+In light, the group shows once, with its first member's description. Requests for one member receive a collective answer. Policies using either
 feature reserve the prefixes `visitor-object-` and `visitor-group-` in entity IDs,
 names and group names for generated handles. Keep private details out of public prose.
 
