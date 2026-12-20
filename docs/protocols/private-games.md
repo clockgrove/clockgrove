@@ -147,7 +147,8 @@ Use public handles for objects. All operands are strings.
 
 An accepted action advances exactly one turn. A legal request the game refuses still returns
 HTTP 200 with `refusal.code` and a sentence in `refusal.reason`. It appends to the refusal list without changing the turn
-or the journal. The complete set of codes is as follows.
+or the journal. A newer engine may add codes, so `@clockgrove/client` decodes a code it does not
+know as a refusal with its raw `code`, its `reason` and `unknownCode: true`. The codes are as follows.
 
 | Rule family | Codes |
 | --- | --- |
