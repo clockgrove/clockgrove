@@ -26,6 +26,44 @@ export interface CaveRecord {
   readonly decisions?: readonly LiveDecisionRecord[];
 }
 
+function explain(record: CaveRecord) {
+  const reasons: string[] = [];
+  const sources = {
+    picked: "Model choice",
+    invalid: "Invalid choice, using the fallback",
+    unavailable: "Model unavailable, using the fallback",
+    off: "Models off, using the fallback",
+  };
+  function decision(point: string) {
+    const d = record.decisions?.find((d) => d.pointId === point);
+    if (!d) return;
+    const option = d.options.find((o) => o.key === d.choice)!;
+    reasons.push(`${d.actorId} (${sources[d.status]}): ${option.description}`);
+  }
+  decision("visitor.meaning");
+  for (const event of record.events) {
+    switch (event.kind) {
+      case "speech":
+        decision("hermit.trust");
+        decision("hermit.secret");
+        break;
+      case "corner":
+        decision("tinker.corner");
+        break;
+      case "inspect":
+        reasons.push(
+          `${event.actorId} looked in ${event.place} first because visitors left things there three times.`,
+        );
+        break;
+      case "walk":
+        reasons.push(`${event.actorId} walked to ${event.place}, the next stop on his patrol.`);
+        decision("tinker.collect");
+        break;
+    }
+  }
+  return reasons;
+}
+
 /** Only the trusted host may open a board or bind an authenticated subject. */
 export function caveGames(cave: ReturnType<typeof bindCave>, issuer: GameIssuer) {
   function board(gameId: string, guestId: string | null, history: readonly CaveRecord[]) {
@@ -88,7 +126,11 @@ export function caveGames(cave: ReturnType<typeof bindCave>, issuer: GameIssuer)
         }
         return commit(command, step.value, decisions);
       }
-      return { act, actLive, view: () => cave.view(state, actor) };
+      function why(turn = records.length): readonly string[] {
+        const record = records[turn - 1];
+        return record ? explain(record) : [];
+      }
+      return { act, actLive, why, view: () => cave.view(state, actor) };
     }
 
     for (const record of history) {

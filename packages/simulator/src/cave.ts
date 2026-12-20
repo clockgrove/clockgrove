@@ -13,6 +13,7 @@ export interface CaveState {
   readonly lit: boolean;
   readonly opened: readonly number[];
   readonly phase: number;
+  readonly homeDrops: number;
   readonly collected: readonly string[];
   readonly won: boolean;
 }
@@ -21,6 +22,13 @@ export type CaveEvent =
   | Exchange
   | Corner
   | ReturnType<typeof answer>
+  | {
+      kind: "inspect";
+      actorId: string;
+      place: string;
+      route: readonly string[];
+      found: readonly string[];
+    }
   | { kind: "walk"; actorId: string; place: string }
   | { kind: "deposit"; itemId: string; actor: string }
   | { kind: "recall"; itemId: string; holder: string };
@@ -36,6 +44,7 @@ type Move = {
   move?: { actor: string; place: string };
   item?: { index: number; to: Location };
   open?: number;
+  drop?: boolean;
   event?: CaveEvent;
 };
 
@@ -126,6 +135,7 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
       lit: false,
       opened: [],
       phase: 0,
+      homeDrops: 0,
       collected: [],
       won: false,
     };
@@ -191,6 +201,7 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
           const i = index.get(id)!;
           moves.push({
             action: `drop ${name(id)}`,
+            drop: true,
             item: { index: i, to: { room: home } },
             message: `You leave the ${name(id)} at home.`,
           });
@@ -243,6 +254,22 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
     return step.value;
   }
 
+  function path(from: string, to: string) {
+    const previous = new Map<string, string>([[from, from]]);
+    for (const place of previous.keys()) {
+      if (place === to) {
+        const route = [to];
+        while (route.at(-1) !== from) route.push(previous.get(route.at(-1)!)!);
+        return route.reverse();
+      }
+      for (const exit of rooms.get(place)!.exits)
+        if (!previous.has(exit.to)) previous.set(exit.to, place);
+    }
+    return undefined;
+  }
+
+  // Home is the only drop site. Inspection changes observations, never solver positions.
+  const learnedAfter = 3; // Three visitor drops, per the cave learning rule (#1512).
   const sounding = items.flatMap((item, i) => (item.sound ? [{ item, i }] : []));
   const trinkets = tinker.trinkets.map((id) => ({ id, i: index.get(id)! }));
   function* advance(s: CaveState, m: Move) {
@@ -251,6 +278,20 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
     const locations = m.item ? s.locations.with(m.item.index, m.item.to) : s.locations;
     const phase = (s.phase + 1) % tinker.route.length;
     const place = tinker.route[phase]!;
+    const homeDrops = m.drop ? Math.min(learnedAfter, s.homeDrops + 1) : s.homeDrops;
+    if (homeDrops === learnedAfter) {
+      const start = tinker.route[s.phase]!;
+      const outward = path(start, home);
+      const back = path(home, start);
+      if (outward && back)
+        events.push({
+          kind: "inspect",
+          actorId: tinker.actorId,
+          place: home,
+          route: [...outward, ...back.slice(1)],
+          found: items.filter((_, i) => loose(locations[i]!, home)).map((item) => item.id),
+        });
+    }
     events.push({ kind: "walk", actorId: tinker.actorId, place });
     let exchange: Exchange | undefined;
     if (
@@ -279,6 +320,7 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
     const state: CaveState = {
       visitors: m.move && m.move.place !== home ? [...visitors, m.move] : visitors,
       locations: after,
+      homeDrops,
       phase,
       lit: m.action === "light" || (s.lit && m.item?.index !== index.get(lightId)),
       collected: exchange ? [...s.collected, exchange.itemId] : s.collected,
