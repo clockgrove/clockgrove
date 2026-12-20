@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
+import { decodePrivateGameLight } from "../../../packages/client/src/index.js";
 import { openCaveGames } from "../local/cave-games.js";
 import { createTestIssuer } from "../local/test-issuer.js";
 import { bundleLocalWorker, type LocalWorldReady, runLocalWorld } from "../local/world.js";
@@ -151,6 +152,29 @@ it("isolates private caves and journals one signed-in winner of a shared treasur
       expect(
         (await call(origin, "/cave/act", other.token, { command: "take lantern" })).result.ok,
       ).toBe(true);
+      const lit = await call(origin, "/cave", undefined, {});
+      expect(decodePrivateGameLight(lit.view.light)).toBe("daylight");
+      for (const command of [
+        "take lantern",
+        "take key",
+        "go mouth",
+        "go stairs",
+        "go ledge",
+        "go gallery",
+        "go span",
+        "light",
+        "go kiln",
+      ]) {
+        expect((await call(origin, "/cave/act", lit.token, { command })).result.ok).toBe(true);
+      }
+      expect((await call(origin, "/cave", lit.token)).view).toMatchObject({
+        place: "bellwater.kiln",
+        light: "lantern",
+      });
+      const dark = await call(origin, "/cave/act", lit.token, { command: "extinguish" });
+      expect(dark.result.ok).toBe(true);
+      expect(dark.view.place).toBe("bellwater.kiln");
+      expect(decodePrivateGameLight(dark.view.light)).toBe("dark");
     });
     let winner = "";
     await install("shared", async ({ origin, owner, player }) => {

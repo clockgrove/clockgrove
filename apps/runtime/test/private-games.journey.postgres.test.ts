@@ -169,7 +169,13 @@ it("isolates guest and visitor games, explains refusals and resumes a scored gam
       issuer: "urn:clockgrove:private-games",
       subject: expect.any(String),
     });
-    expect(guest.answer).toMatchObject({ turn: 0, score: 0, outcome: "playing", inventory: [] });
+    expect(guest.answer).toMatchObject({
+      turn: 0,
+      score: 0,
+      outcome: "playing",
+      inventory: [],
+      light: "daylight",
+    });
     const id = `/${guest.answer.gameId}`;
     const preflight = await fetch(`${games}${id}/act`, {
       method: "OPTIONS",
@@ -283,8 +289,8 @@ it("isolates guest and visitor games, explains refusals and resumes a scored gam
         turn: 0,
         refusal: { code: "unknown-target" },
       });
-    expect(await act({ kind: "listen" })).toMatchObject({ turn: 1 });
-    expect(await act({ kind: "touch" })).toMatchObject({ turn: 2 });
+    expect(await act({ kind: "listen" })).toMatchObject({ turn: 1, light: "daylight" });
+    expect(await act({ kind: "touch" })).toMatchObject({ turn: 2, light: "daylight" });
     const hammer = {
       id: objectId,
       name: "Hammer",
@@ -328,6 +334,7 @@ it("isolates guest and visitor games, explains refusals and resumes a scored gam
         ],
       });
       expect(current.inventory).toEqual(carried);
+      expect(current.light).toBe("daylight");
       const history = await read("/journal");
       const point = { kind: "point", cause };
       expect(history.journal.slice(-2)).toEqual([visit, point]);

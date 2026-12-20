@@ -54,6 +54,7 @@ export function playerAnswer(answer: GameAnswer): PlayerAnswer {
           entities: look.entities.map(({ id, name, description }) => ({ id, name, description })),
         }
       : look,
+    light: answer.light,
   };
 }
 
