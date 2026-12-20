@@ -35,6 +35,12 @@ same Wrangler peer as conformance and PostgreSQL 18 with pgvector 0.8.6 or later
 for a named starting state and `--hours` for the lifetime (default four hours).
 Repeat `--client-origin` for browser origins or `--safety-rule` for additional safety rules.
 
+`clockgrove world dev --example reference` selects the bundled copy of `worlds/fixture/reference`
+at `examples/reference` in the installed package. It accepts the same local play options,
+including `--scenario showcase`. Choose either `--example reference` or `--pack <directory>`.
+The example is a complete source pack. Copy the directory to make changes and pass the copy
+to `--pack`.
+
 To use your own Vercel AI Gateway account, set `VERCEL_AI_GATEWAY_API_KEY` in the environment
 and run `clockgrove world dev --pack <directory> --spend-cap 1.50` for a $1.50 session limit.
 A key requires a positive dollar cap with up to six decimal places.
