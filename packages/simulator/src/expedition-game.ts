@@ -1,0 +1,243 @@
+import { decodeOpaqueId, type SpaceId } from "@clockgrove/contracts";
+import { canonicalBytes, lookAsVisitor } from "@clockgrove/kernel";
+import { bytesEqual } from "./canonical-decode.js";
+import { bindExpedition, type ExpeditionAction, type ExpeditionEvent } from "./expedition.js";
+import { type ExpeditionCommand, expeditionGames } from "./expedition-session.js";
+import type {
+  GameAction,
+  GameAnswer,
+  GameEvent,
+  Guest,
+  PrivateGameDefinition,
+  PrivateGameSession,
+  Refusal,
+} from "./private-game.js";
+import { SCENARIO_LIMITS } from "./scenario/document.js";
+import { clonePlain } from "./scenario/support.js";
+
+/**
+ * An expedition in the private-game protocol's structured actions and answers. `move` goes
+ * through an exit, `pickup` takes the lamp or the treasure, `light` and `extinguish` tend the
+ * carried lamp, `use` with the lamp as tool and target refills it, and `wait` spends a turn.
+ * A fatal action answers `confirm` with the warning; repeating it confirms, anything else
+ * cancels. The journal records each structured action, so resume and replay rebuild the game.
+ */
+export function expeditionSessions(definition: PrivateGameDefinition, home: SpaceId) {
+  const { policy, state } = definition;
+  const rules = policy.game!.expedition!;
+  const bound = bindExpedition(definition, home);
+  const hazard = decodeOpaqueId(rules.hazard, "SpaceId");
+  const room = (space: SpaceId) => {
+    const look = lookAsVisitor(policy, space, state);
+    if (!look.ok) throw new Error(`Missing expedition space ${space}`);
+    return look;
+  };
+  const lamp = room(home).entities.find((entity) => entity.id === rules.lightId)!;
+  const treasure = room(hazard).entities.find((entity) => entity.id === rules.treasureId)!;
+  const issued = (guest: Guest) => ({ issue: () => guest });
+
+  function command(
+    action: GameAction,
+    available: readonly ExpeditionCommand[],
+  ): ExpeditionAction | Refusal {
+    const refused = (code: string, reason: string) => ({ code, reason });
+    switch (action.kind) {
+      case "move":
+        return available.includes(`go ${action.exit}`)
+          ? `go ${action.exit}`
+          : refused("no-exit", `There is no way ${action.exit} you can take now.`);
+      case "pickup": {
+        const thing = [lamp, treasure].find((entity) => entity.id === action.objectId);
+        return thing && available.includes(`take ${thing.name}`)
+          ? `take ${thing.name}`
+          : refused("unavailable", "You cannot take that now.");
+      }
+      case "light":
+      case "extinguish":
+        // Only the lamp lights: another target is refused, so it cannot confirm a warning.
+        if (action.target !== lamp.id) return refused("unusable", "That does not light.");
+        return available.includes(action.kind)
+          ? action.kind
+          : refused("not-held", `You cannot ${action.kind} the ${lamp.name} now.`);
+      case "use":
+        return action.toolId === lamp.id &&
+          action.targetId === lamp.id &&
+          available.includes("refill")
+          ? "refill"
+          : refused("unknown-use", `Only the ${lamp.name} refills, at the source.`);
+      case "wait":
+        return "wait";
+      case "referee":
+        return refused("referee-off", "The referee is off for this game.");
+      default:
+        return refused("policy-denied", "An expedition has no such action.");
+    }
+  }
+
+  function session(guest: Guest): PrivateGameSession {
+    const { gameId, guestId } = guest;
+    const games = expeditionGames(bound, issued(guest));
+    let game = games.start();
+    let last: readonly ExpeditionEvent[] = [];
+    const journal: GameEvent[] = [{ kind: "started", gameId, guestId }];
+    const places = new Map<number, string>();
+    // The journal positions of the actions undo can still take back, and the active turn
+    // before each: a control (a warning, a cancel, undo) is no turn.
+    const done: number[] = [];
+    const before: number[] = [];
+    let turn = 0;
+
+    function read(refusal?: Refusal, extra?: Partial<GameAnswer>): GameAnswer {
+      const { state: s, prompt } = game.view();
+      const look = room(s.place);
+      const here = (where: SpaceId | "carried") => where === s.place;
+      return clonePlain({
+        gameId,
+        guestId,
+        turn,
+        score: s.won ? 1 : 0,
+        maximumScore: 1,
+        outcome: s.won ? "won" : "playing",
+        look: {
+          ...look,
+          // The fixtures from the world, the lamp and the treasure where they are now.
+          entities: [
+            ...look.entities.filter((entity) => entity.id !== lamp.id && entity.id !== treasure.id),
+            ...(here(s.lamp) ? [lamp] : []),
+            ...(here(s.treasure) ? [treasure] : []),
+          ],
+        },
+        // Each carried thing as its look entry reads.
+        inventory: [
+          ...(s.lamp === "carried" ? [lamp] : []),
+          ...(s.treasure === "carried" ? [treasure] : []),
+        ].map(({ id, name, description }) => ({ id, name, description })),
+        people: [],
+        ...(last.length ? { sounds: sounds(last) } : {}),
+        ...extra,
+        ...(prompt && !refusal ? { refusal: { code: "confirm", reason: prompt.warning } } : {}),
+        ...(refusal ? { refusal: { code: refusal.code, reason: refusal.reason } } : {}),
+      });
+    }
+    function sounds(events: readonly ExpeditionEvent[]) {
+      return events.flatMap((event) =>
+        event.kind === "warning"
+          ? [event.message]
+          : event.kind === "death"
+            ? [`You die, drop everything on the ${bound.dropName} and wake at the start.`]
+            : [],
+      );
+    }
+    const remember = (answer: GameAnswer) => {
+      if (answer.look.ok) places.set(journal.length, answer.look.name);
+      return answer;
+    };
+    remember(read());
+
+    function act(action: GameAction): GameAnswer {
+      last = [];
+      const { state: s, prompt, commands } = game.view();
+      if (s.won) return read({ code: "won", reason: "The treasure is home." });
+      const limit = turn >= SCENARIO_LIMITS.steps;
+      const chosen = limit
+        ? { code: "turn-limit", reason: "Undo or start over to continue." }
+        : command(action, prompt ? bound.actions(s) : commands);
+      // The journal keeps its own copy of the action: the caller may reuse theirs.
+      const recorded = clonePlain(action);
+      // Any other action cancels a pending warning, a refused one too, and the journal
+      // keeps the cancel so resume and replay cancel it again.
+      const cancel = (refusal: Refusal) => {
+        journal.push({
+          kind: "action",
+          action: recorded,
+          event: { kind: "expedition", command: "cancel" },
+        });
+        return remember(read(refusal));
+      };
+      if (typeof chosen !== "string") {
+        if (!prompt) return read(chosen);
+        game.act("cancel");
+        return cancel(chosen);
+      }
+      const cancelled = prompt !== null && prompt.command !== chosen;
+      if (cancelled) game.act("cancel");
+      const record = game.act(prompt?.command === chosen ? "confirm" : chosen);
+      if (!record) {
+        const refusal = { code: "policy-denied", reason: "That is not possible now." };
+        return cancelled ? cancel(refusal) : read(refusal);
+      }
+      last = record.events;
+      const position = journal.push({
+        kind: "action",
+        action: recorded,
+        event: { kind: "expedition", command: chosen, ...(record.prompt ? { warned: true } : {}) },
+      });
+      // A warning is no turn; a death takes the undo history with it.
+      if (!record.prompt) {
+        if (record.events.some((event) => event.kind === "death")) {
+          done.length = 0;
+          before.length = 0;
+        } else {
+          done.push(position);
+          before.push(turn);
+        }
+        turn += 1;
+      }
+      return remember(read());
+    }
+    function undo(): GameAnswer {
+      last = [];
+      // Undo cancels a pending warning first, and the journal keeps that cancel.
+      const cancelled = game.view().prompt !== null;
+      if (cancelled) game.act("cancel");
+      if (!game.view().commands.includes("undo")) {
+        if (!cancelled) return read();
+        journal.push({ kind: "undo", action: null });
+        return remember(read());
+      }
+      game.act("undo");
+      turn = before.pop() ?? 0;
+      journal.push({ kind: "undo", action: done.pop() ?? null });
+      return remember(read());
+    }
+    function startOver(): GameAnswer {
+      last = [];
+      game = games.start();
+      done.length = 0;
+      before.length = 0;
+      turn = 0;
+      journal.push({ kind: "start-over" });
+      return remember(read());
+    }
+    return {
+      read: () => read(),
+      act: (action) => act(action),
+      undo,
+      startOver,
+      why: () => [],
+      hint: () => ({ refusal: { code: "hints-off", reason: "This expedition offers no hints." } }),
+      hintCosts: () => [],
+      history: () =>
+        journal.map((entry, index) => ({ entry: clonePlain(entry), place: places.get(index + 1) })),
+      whySounds: () => [],
+      snapshot: () => clonePlain({ ...read(), journal }),
+    };
+  }
+
+  /** Rebuild a game from its journal, refusing one whose recorded facts differ. */
+  function restore(history: readonly GameEvent[]): PrivateGameSession {
+    const start = history[0];
+    if (start?.kind !== "started") throw new Error("Missing game start");
+    const game = session({ gameId: start.gameId, guestId: start.guestId });
+    for (const entry of history) {
+      if (entry.kind === "action") game.act(entry.action);
+      else if (entry.kind === "undo") game.undo();
+      else if (entry.kind === "start-over") game.startOver();
+    }
+    if (!bytesEqual(canonicalBytes(history), canonicalBytes(game.snapshot().journal)))
+      throw new Error("Inconsistent game journal");
+    return game;
+  }
+
+  return { start: (guest: Guest) => session(guest), restore };
+}

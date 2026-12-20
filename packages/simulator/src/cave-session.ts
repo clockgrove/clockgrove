@@ -27,7 +27,8 @@ export interface CaveRecord {
   readonly decisions?: readonly LiveDecisionRecord[];
 }
 
-function explain(record: CaveRecord) {
+/** Each recorded choice and visible routine behind one turn's events, in order. */
+export function explain(record: Pick<CaveRecord, "events" | "decisions">) {
   const reasons: string[] = [];
   const sources = {
     picked: "Model choice",
@@ -54,6 +55,11 @@ function explain(record: CaveRecord) {
       case "inspect":
         reasons.push(
           `${event.actorId} looked in ${event.place} first because visitors left things there three times.`,
+        );
+        break;
+      case "renewal":
+        reasons.push(
+          `${event.actor}'s first accepted command on turn ${event.turn} renewed the treasures and puzzles under the ${event.rule} rule.`,
         );
         break;
       case "walk":
@@ -94,9 +100,12 @@ export function caveGames(cave: ReturnType<typeof bindCave>, issuer: GameIssuer)
           }
         );
       }
-      function* stepsFor(command: string): Generator<LiveDecisionPoint, CaveTurn, string> {
+      function present(): CaveState {
         const progress = personal?.get(actor)?.state;
-        const current = progress ? { ...progress, homeDrops: state.homeDrops ?? 0 } : state;
+        return progress ? { ...progress, homeDrops: state.homeDrops ?? 0 } : state;
+      }
+      function* stepsFor(command: string): Generator<LiveDecisionPoint, CaveTurn, string> {
+        const current = present();
         if (personal && normalize(command) === "why?") {
           const renewal = renewalForTurn()!;
           return {
@@ -178,7 +187,7 @@ export function caveGames(cave: ReturnType<typeof bindCave>, issuer: GameIssuer)
           if (progress.state.lit) burningLanterns.push(holder);
         return { ...own, burningLanterns, actions: [...own.actions, "why?"] };
       }
-      return { act, actLive, why, view };
+      return { act, actLive, why, view, state: () => structuredClone(present()) };
     }
 
     for (const record of history) {
@@ -190,7 +199,7 @@ export function caveGames(cave: ReturnType<typeof bindCave>, issuer: GameIssuer)
       }
     }
     return {
-      visitor: (id: string) => visitor(id),
+      visitor: (id: string, replay?: readonly LiveDecisionRecord[]) => visitor(id, replay),
       journalSize: () => records.length,
       journal: (): readonly CaveRecord[] => structuredClone(records),
     };
@@ -211,7 +220,8 @@ export function caveGames(cave: ReturnType<typeof bindCave>, issuer: GameIssuer)
   function shared(gameId: string, history: readonly CaveRecord[] = []) {
     const game = board(gameId, null, history);
     return {
-      visitor: (subject: SubjectId) => game.visitor(subject),
+      visitor: (subject: SubjectId, replay?: readonly LiveDecisionRecord[]) =>
+        game.visitor(subject, replay),
       journal: game.journal,
       journalSize: game.journalSize,
     };

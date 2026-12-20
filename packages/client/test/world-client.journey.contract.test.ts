@@ -8,7 +8,12 @@ import {
 } from "@clockgrove/contracts";
 import { afterEach, expect, it, vi } from "vitest";
 import { connectionTicket } from "../src/credentials.js";
-import { decodePrivateGameAnswer, PrivateGameClient } from "../src/private-games.js";
+import {
+  decodePrivateGameAction,
+  decodePrivateGameAnswer,
+  decodePrivateGamePerceptions,
+  PrivateGameClient,
+} from "../src/private-games.js";
 import { ConversationTurns, memoryTurnStore } from "../src/turns.js";
 import { ApiRefusal, type WorldAccess, WorldClient } from "../src/world-client.js";
 
@@ -454,7 +459,10 @@ it("decodes a refusal code newer than the client, the light and a carried thing 
   const reason = "Whatever hums here keeps quiet in the light. Try the dark.";
   const look = { ok: true, name: "Cave", description: "Dark.", exits: [], entities: [] };
   const hammer = { id: "visitor-object-9", name: "Hammer", description: "A heavy iron hammer." };
-  const base = { gameId: "game", guestId: "guest", score: 0, turn: 1, outcome: "playing", look };
+  const base = {
+    ...{ gameId: "game", guestId: "guest", score: 0, turn: 1, outcome: "playing", look },
+    people: [],
+  };
   const lit = { ...base, light: "lantern" };
   const answer = decodePrivateGameAnswer({
     ...lit,
@@ -471,4 +479,33 @@ it("decodes a refusal code newer than the client, the light and a carried thing 
     expect(() => decodePrivateGameAnswer({ ...base, light, inventory: [] })).toThrow(
       ContractDecodeError,
     );
+});
+
+it("decodes a shared board's recall action, common score, credit and burning lanterns", () => {
+  expect(decodePrivateGameAction({ kind: "recall", objectId: "bellwater.lantern" })).toEqual({
+    kind: "recall",
+    objectId: "bellwater.lantern",
+  });
+  const look = { ok: true, name: "Cave", description: "Dark.", exits: [], entities: [] };
+  const answer = decodePrivateGameAnswer({
+    ...{ gameId: "game", guestId: "guest", score: 1, turn: 2, outcome: "won", look },
+    light: "lantern",
+    inventory: [],
+    people: [],
+    mode: "shared",
+    credit: 0,
+    burningLanterns: ["principal-a"],
+  });
+  expect(answer).toMatchObject({ score: 1, credit: 0, burningLanterns: ["principal-a"] });
+});
+
+it("decodes a cave's deposit and an assisted game's perception feed", () => {
+  expect(decodePrivateGameAction({ kind: "deposit", objectId: "bellwater.bell" })).toEqual({
+    kind: "deposit",
+    objectId: "bellwater.bell",
+  });
+  expect(decodePrivateGamePerceptions({ perceptions: [], assists: true })).toEqual({
+    perceptions: [],
+    assists: true,
+  });
 });

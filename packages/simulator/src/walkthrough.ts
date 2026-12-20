@@ -1,10 +1,15 @@
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { canonicalSerialize, visitorDark, visitorItem } from "@clockgrove/kernel";
-import type { createPrivateGameWorld, GameAction, PrivateGameDefinition } from "./private-game.js";
+import {
+  type GameAction,
+  type GameSnapshot,
+  ordinarySnapshot,
+  type PrivateGameDefinition,
+  type PrivateGameSession,
+} from "./private-game.js";
 import { SCENARIO_LIMITS } from "./scenario/document.js";
 
-type Game = ReturnType<ReturnType<typeof createPrivateGameWorld>["start"]>;
-type Snapshot = ReturnType<Game["snapshot"]>;
+type Snapshot = GameSnapshot;
 
 function* actions(
   policy: PrivateGameDefinition["policy"],
@@ -70,7 +75,7 @@ export interface Position {
   remaining: number;
 }
 
-type Fork = () => Pick<Game, "act" | "undo" | "snapshot">;
+type Fork = () => Pick<PrivateGameSession, "act" | "undo" | "snapshot">;
 
 export function shortestWalkthrough(
   policy: PrivateGameDefinition["policy"],
@@ -116,16 +121,16 @@ export function explore(
   }
 
   // Map iteration picks up newly discovered positions in BFS order, so first arrival is shortest.
-  const initial = fork().snapshot();
+  const initial = ordinarySnapshot(fork().snapshot());
   const start = visit(initial, []);
   search: for (const position of positions.values()) {
     if (!position.remaining || initial.turn + position.route.length >= SCENARIO_LIMITS.steps)
       continue;
     const game = fork();
     for (const action of position.route) game.act(action);
-    for (const action of actions(policy, game.snapshot())) {
+    for (const action of actions(policy, ordinarySnapshot(game.snapshot()))) {
       if (game.act(action).refusal) continue;
-      const target = visit(game.snapshot(), [...position.route, action]);
+      const target = visit(ordinarySnapshot(game.snapshot()), [...position.route, action]);
       if (mode === "complete") {
         target.previous.push(position);
         position.moves.push({ action, target });

@@ -1,12 +1,26 @@
-import type { createPrivateGameWorld, GameAnswer } from "@clockgrove/simulator";
+import type { Narrator } from "@clockgrove/contracts";
+import type {
+  createPrivateGameWorld,
+  GameAction,
+  GameAnswer,
+  GameEvent,
+  PrivateGamePerception,
+} from "@clockgrove/simulator";
 
 type Game = ReturnType<ReturnType<typeof createPrivateGameWorld>["resume"]>;
 
 const disclosure = { voiceMode: "interpreted", text: "AI referee decision" } as const;
 
 type PlayerAnswer = {
-  [K in Exclude<keyof GameAnswer, "look" | "ruling">]: GameAnswer[K];
+  [K in Exclude<
+    keyof GameAnswer,
+    "look" | "speech" | "credit" | "burningLanterns" | "ruling"
+  >]: GameAnswer[K];
 } & {
+  speech?: NonNullable<GameAnswer["speech"]>;
+  credit?: number;
+  burningLanterns?: readonly string[];
+  narrator?: Narrator;
   ruling?: NonNullable<GameAnswer["ruling"]> & { disclosure: typeof disclosure };
   look:
     | Extract<GameAnswer["look"], { ok: false }>
@@ -31,9 +45,10 @@ export function playerScore({ score, maximumScore, rank }: GameAnswer) {
   return { score, maximumScore, rank };
 }
 
-export function playerAnswer(answer: GameAnswer): PlayerAnswer {
+export function playerAnswer(answer: GameAnswer, narrator?: Narrator): PlayerAnswer {
   const { look } = answer;
   return {
+    ...(narrator === undefined ? {} : { narrator }),
     gameId: answer.gameId,
     guestId: answer.guestId,
     turn: answer.turn,
@@ -43,7 +58,12 @@ export function playerAnswer(answer: GameAnswer): PlayerAnswer {
     sounds: answer.sounds,
     changes: answer.changes,
     found: answer.found,
+    explanations: answer.explanations,
+    ...(answer.credit === undefined ? {} : { credit: answer.credit }),
+    ...(answer.burningLanterns === undefined ? {} : { burningLanterns: answer.burningLanterns }),
     refusal: answer.refusal && playerRefusal(answer.refusal),
+    people: answer.people,
+    ...(answer.speech === undefined ? {} : { speech: answer.speech }),
     ...(answer.ruling && { ruling: { ...answer.ruling, disclosure } }),
     look: look.ok
       ? {
@@ -63,8 +83,38 @@ export function playerHint({ look, outcome }: PlayerAnswer) {
   return outcome === "playing" && exit ? { kind: "move", exit: exit.name } : null;
 }
 
-export function gameJournal(game: Game, owner: boolean) {
-  return game.history().map(({ entry, place }) => {
+/** The redaction mark private-game-store.ts gives words beyond a conversation ceiling. */
+const REDACTED = "redacted";
+
+/** Hide what the player said or asked about from a viewer without conversation access. */
+export function redactAction(action: GameAction): GameAction {
+  if (action.kind === "say") return { ...action, text: REDACTED };
+  if (action.kind === "talk" && action.topic !== undefined) return { ...action, topic: REDACTED };
+  // A referee action's free-text description is the player's words too, refused or ruled.
+  if (action.kind === "referee") return { ...action, action: REDACTED };
+  return action;
+}
+
+export function redactPerception(perception: PrivateGamePerception): PrivateGamePerception {
+  return perception.kind === "speech" && perception.speaker.kind === "visitor"
+    ? { ...perception, text: REDACTED }
+    : perception;
+}
+
+export function redactJournal(journal: readonly GameEvent[]): GameEvent[] {
+  return journal.map((entry) =>
+    entry.kind === "action"
+      ? { ...entry, action: redactAction(entry.action) }
+      : entry.kind === "perception"
+        ? { ...entry, perception: redactPerception(entry.perception) }
+        : entry,
+  );
+}
+
+/** `conversation: false` redacts the player's own words, as the calls route does. */
+export function gameJournal(game: Game, owner: boolean, conversation = true) {
+  return game.history().map(({ entry: raw, place }) => {
+    const entry = conversation ? raw : redactJournal([raw])[0]!;
     const { kind } = entry;
     switch (kind) {
       case "action": {
@@ -76,6 +126,8 @@ export function gameJournal(game: Game, owner: boolean) {
       }
       case "hearing":
         return { kind, cause: entry.cause, text: entry.hearing.text, change: entry.hearing.kind };
+      case "perception":
+        return { kind, cause: entry.cause, perception: entry.perception };
       case "hint-request":
       case "hint":
         return { ...entry };

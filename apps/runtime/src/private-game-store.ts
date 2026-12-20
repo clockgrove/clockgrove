@@ -258,6 +258,10 @@ export function openGameStore(db: GameSql, now: () => number) {
         return log(id, call, response);
       });
     },
+    /** Whether the game already stored a call under the action ID `actionId`. */
+    actionTaken(id: string, actionId: string): boolean {
+      return access(() => !!actionSequence(id, actionId));
+    },
     inspectJournal(id: string) {
       const prior = access(() => inspectGame(id)?.state);
       if (typeof prior !== "string") return undefined;

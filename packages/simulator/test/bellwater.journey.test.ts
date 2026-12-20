@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { decodeNarrator, selectNarratorVoice } from "@clockgrove/client";
+import { decodeOpaqueId } from "@clockgrove/contracts";
 import {
   buildWorldPack,
   decodeResource,
@@ -7,7 +8,12 @@ import {
   validateWorldPack,
 } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
-import { createPrivateGameWorld, createSimulatorPackPorts, seedGenesis } from "../src/index.js";
+import {
+  createPrivateGameWorld,
+  createSimulatorPackPorts,
+  type GameAction,
+  seedGenesis,
+} from "../src/index.js";
 import { invoke } from "./cli/helpers.js";
 import { loadPack, REPO_ROOT } from "./conformance/pack-source.js";
 import { sha256Hex } from "./fixtures/lamp-hall.js";
@@ -160,6 +166,91 @@ it("finds a win from every reachable Bellwater position including tinker turns",
     positions: 46667,
     shared: { boards: 178726, simultaneous: 156262, simultaneousExchanges: 27048 },
   });
+});
+
+it("plays Bellwater's structured session with guidance, guarded uses, points and live choices", async () => {
+  const { source } = await loadPack(join(REPO_ROOT, pack));
+  const ports = { sha256: sha256Hex };
+  const packPorts = createSimulatorPackPorts(ports);
+  const validated = await validateWorldPack(source, packPorts);
+  if (!validated.ok) throw new Error(JSON.stringify(validated.error));
+  const built = await buildWorldPack(source, packPorts);
+  if (!built.ok) throw new Error(JSON.stringify(built.error));
+  const seeded = await seedGenesis({ artifact: built.value.artifact, source }, ports);
+  if (!seeded.ok) throw new Error(JSON.stringify(seeded.error));
+  const path = "policies/visitors.json";
+  const policy = parseVisitorPolicy(decodeResource(source.resources[path]!, path));
+  const issuer = { issue: () => ({ gameId: "bellwater", guestId: "guest" }) };
+  const world = createPrivateGameWorld(
+    {
+      state: seeded.value.bundle.state,
+      policy: { ...policy, spaceDefinitions: validated.value.spaces },
+    },
+    issuer,
+  );
+  const game = world.start(issuer);
+  const ok = (action: GameAction) => {
+    const answer = game.act(action);
+    expect(answer.refusal).toBeUndefined();
+    return answer;
+  };
+  const go = (...exits: string[]) => {
+    for (const exit of exits) ok({ kind: "move", exit });
+  };
+  const take = (id: string) => ok({ kind: "pickup", objectId: decodeOpaqueId(id, "ObjectId") });
+  ok({ kind: "talk", characterId: "bellwater.hermit" });
+  take("bellwater.lantern");
+  go("mouth");
+  expect(ok({ kind: "listen" }).sounds).toEqual(["The choir sounds louder toward seep."]);
+  go("seep", "choir");
+  take("bellwater.fork");
+  take("bellwater.bell");
+  go("seep", "mouth", "hut");
+  ok({
+    kind: "give",
+    objectId: decodeOpaqueId("bellwater.fork", "ObjectId"),
+    characterId: "bellwater.hermit",
+  });
+  const cause = game.snapshot().journal.length + 1;
+  expect(
+    ok({ kind: "deposit", objectId: decodeOpaqueId("bellwater.bell", "ObjectId") }).score,
+  ).toBe(1);
+  expect(game.snapshot().journal.slice(cause - 1)).toContainEqual({
+    kind: "point",
+    id: "bellwater.bell",
+    cause,
+  });
+  take("bellwater.key");
+  go("mouth", "stairs", "ledge", "gallery", "span");
+  ok({ kind: "light", target: decodeOpaqueId("bellwater.lantern", "ObjectId") });
+  go("kiln", "well");
+  const lantern = decodeOpaqueId("bellwater.lantern", "ObjectId");
+  const latch = decodeOpaqueId("bellwater.latch", "ObjectId");
+  const before = game.snapshot().journal;
+  const unknown = decodeOpaqueId("wax latch", "ObjectId");
+  expect(
+    game.act({ kind: "use", toolId: lantern, targetId: unknown, use: "open" }).refusal?.code,
+  ).toBe("unknown-target");
+  expect(
+    game.act({ kind: "use", toolId: lantern, targetId: latch, use: "consume" }).refusal?.code,
+  ).toBe("target-unsupported");
+  expect(game.snapshot().journal).toEqual(before);
+  ok({ kind: "use", toolId: lantern, targetId: latch, use: "open" });
+  go("vault");
+
+  const live = world.start(issuer);
+  const talk: GameAction = { kind: "talk", characterId: "bellwater.hermit" };
+  const decisions = await live.decide!(talk, async (point) =>
+    point.pointId === "hermit.trust" ? "trust" : "pass",
+  );
+  const talked = live.act(talk, decisions);
+  expect(talked.speech?.[0]?.text).toMatch(/^I trust you[.]/u);
+  expect(talked.explanations?.[2]).toBe(
+    "bellwater.tinker (Model choice): Leave everything in place.",
+  );
+  const resumed = world.resume(issuer, live.snapshot().journal);
+  expect(resumed.explanations!(2)).toEqual(talked.explanations);
+  expect(resumed.snapshot()).toEqual(live.snapshot());
 });
 
 it("guarantees both treasures against the worst legal Bellwater decisions", async () => {
