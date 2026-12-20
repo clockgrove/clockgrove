@@ -270,9 +270,10 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
       return { ok: false, reason: move?.reason ?? "You cannot do that here." };
     return advance(state, move);
   }
-  function* transitions(state: CaveState, actor = "solo") {
+  function* transitions(state: CaveState, actor = "solo", include?: (action: string) => boolean) {
     for (const m of menu(state, actor).moves)
-      if (!m.reason) yield { action: m.action, state: advance(state, m).state };
+      if (!m.reason && (!include || include(m.action)))
+        yield { action: m.action, state: advance(state, m).state };
   }
   function actions(state: CaveState, actor = "solo") {
     return menu(state, actor)
