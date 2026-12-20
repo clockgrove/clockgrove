@@ -680,7 +680,7 @@ it("names the failed pilot step and the error's kind, never its message", async 
       [flaw]: 1,
     }));
     const calibration = [...seeds, clean, clean];
-    const secret = "Kirk said the larder code is 4471";
+    const dialogue = "Kirk said the larder code is 4471";
     let failJudge;
     let staging;
     const run = async (name) => {
@@ -692,7 +692,7 @@ it("names the failed pilot step and the error's kind, never its message", async 
         if (!request.headers.get("ai-language-model-id")) return staging(stage, url, body);
         if (++judged === failJudge)
           return Response.json(
-            { error: { type: "invalid_request_error", message: secret } },
+            { error: { type: "invalid_request_error", message: dialogue } },
             { status: 400 },
           );
         return Response.json({
@@ -724,14 +724,17 @@ it("names the failed pilot step and the error's kind, never its message", async 
     failJudge = undefined;
     staging = (stage, url, body) =>
       new URL(url).pathname === "/v1/runtime/talk"
-        ? Response.json({ error: "persona_required", detail: secret }, { status: 403 })
+        ? Response.json({ error: "persona_required", detail: dialogue }, { status: 403 })
         : stage(new URL(url).pathname, body);
     expect(await run("talk")).toBe(
       "Pilot failed at participant against staging: conversation 1 talk 1: StagingRefusal on talk code persona_required HTTP 403.",
     );
     // An assertion whose message quotes the dialogue: staging recorded other caretaker text.
     staging = (stage, url, body) =>
-      stage(new URL(url).pathname, body.text ? { ...body, text: `${secret}. ${body.text}` } : body);
+      stage(
+        new URL(url).pathname,
+        body.text ? { ...body, text: `${dialogue}. ${body.text}` } : body,
+      );
     expect(await run("dialogue")).toBe(
       "Pilot failed at scripted-conversation check: AssertionError code ERR_ASSERTION.",
     );
