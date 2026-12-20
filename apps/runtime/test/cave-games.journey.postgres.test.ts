@@ -181,7 +181,9 @@ it("isolates private caves and journals one signed-in winner of a shared treasur
         const other = await call(origin, "", undefined, {});
         const lantern = { kind: "pickup", objectId: "bellwater.lantern" };
         await call(origin, `/${id}/act`, guest, lantern);
-        expect((await call(origin, `/${id}`, guest)).inventory).toEqual(["bellwater.lantern"]);
+        expect((await call(origin, `/${id}`, guest)).inventory).toMatchObject([
+          { id: "bellwater.lantern" },
+        ]);
         const otherId = other.answer.gameId;
         expect((await call(origin, `/${otherId}`, other.token)).inventory).toEqual([]);
         expect(await call(origin, `/${otherId}/act`, other.token, lantern)).not.toHaveProperty(
@@ -270,7 +272,9 @@ it("isolates private caves and journals one signed-in winner of a shared treasur
     await install("shared", async ({ origin, player }) => {
       const answer = await call(origin, `/${boardId}`, player.credential);
       expect(answer.look.name).toBe("Choir of cups");
-      expect(answer.inventory).toEqual(winner === "principal-player" ? ["bellwater.bell"] : []);
+      expect(answer.inventory).toMatchObject(
+        winner === "principal-player" ? [{ id: "bellwater.bell" }] : [],
+      );
     });
     const [scope] = await readdir(store);
     if (!scope) throw new Error("missing cave installation");

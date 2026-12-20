@@ -193,13 +193,13 @@ it("starts, plays, resumes and replays an expedition pack through the packed cli
   const first = await serve(pack, work, (world) => play(world, "start"));
   expect(first.start).toMatchObject({ turn: 0, outcome: "playing", inventory: [], people: [] });
   expect(first.refused).toMatchObject({ code: "no-exit" });
-  expect(first.took).toMatchObject({ turn: 1, inventory: ["cave.lantern"] });
+  expect(first.took).toMatchObject({ turn: 1, inventory: [{ id: "cave.lantern" }] });
   // A restarted world resumes the stored expedition and replays it into an owner's copy.
   const later = await serve(pack, work, (world) =>
     play(world, "resume", JSON.stringify(first.game)),
   );
-  expect(later.resumed).toMatchObject({ turn: 1, inventory: ["cave.lantern"] });
-  expect(later.walked).toMatchObject({ turn: 2, inventory: ["cave.lantern"] });
+  expect(later.resumed).toMatchObject({ turn: 1, inventory: [{ id: "cave.lantern" }] });
+  expect(later.walked).toMatchObject({ turn: 2, inventory: [{ id: "cave.lantern" }] });
   expect(later.walked.look.name).not.toBe(first.took.look.name);
   expect(later.warned).toMatchObject({ turn: 7, refusal: { code: "confirm" } });
   expect(later.cancelled).toMatchObject({ turn: 7, refusal: { code: "no-exit" } });
@@ -217,7 +217,7 @@ it("starts, plays, resumes and replays an expedition pack through the packed cli
   // The owner's copy, made through the client, keeps the pending warning; waiting confirms it.
   expect(later.copy).toMatchObject({
     turn: 7,
-    inventory: ["cave.lantern"],
+    inventory: [{ id: "cave.lantern" }],
     refusal: { code: "confirm" },
   });
   expect(later.died).toMatchObject({ turn: 8, inventory: [] });

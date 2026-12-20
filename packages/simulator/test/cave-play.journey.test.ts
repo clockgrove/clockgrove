@@ -320,7 +320,7 @@ it("keeps a shared board's common score, recall and renewal reasons in structure
   expect(bob!.act(lantern).refusal?.code).toBe("unknown-target");
   const key = { kind: "recall", objectId: decodeOpaqueId("cave.key", "ObjectId") } as const;
   expect(bob!.act(key)).not.toHaveProperty("refusal");
-  expect(alice!.read()).toMatchObject({ look: { name: "hut" }, inventory: ["cave.stone"] });
+  expect(alice!.read()).toMatchObject({ look: { name: "hut" }, inventory: [{ id: "cave.stone" }] });
   const stone = decodeOpaqueId("cave.stone", "ObjectId");
   // Setting a treasure down at home banks nothing, and another member may take it up.
   alice!.act({ kind: "drop", objectId: stone });

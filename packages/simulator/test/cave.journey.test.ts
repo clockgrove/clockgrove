@@ -31,11 +31,11 @@ it("plays an expedition through the structured private-game protocol", () => {
   expect(game.act({ kind: "light", target: "lantern" }).refusal?.code).toBe("not-held");
   expect(game.act({ kind: "pickup", objectId: lantern })).toMatchObject({
     turn: 1,
-    inventory: [lantern],
+    inventory: [{ id: lantern }],
     look: { name: expect.any(String) },
   });
   expect(game.act({ kind: "light", target: "lantern" })).not.toHaveProperty("refusal");
-  expect(game.undo()).toMatchObject({ turn: 1, inventory: [lantern] });
+  expect(game.undo()).toMatchObject({ turn: 1, inventory: [{ id: lantern }] });
   for (const exit of ["mouth", "seep", "stairs", "ledge", "gallery"])
     expect(game.act({ kind: "move", exit })).not.toHaveProperty("refusal");
   expect(game.act({ kind: "wait" }).sounds).toEqual([expect.stringContaining("Leave now")]);
@@ -75,7 +75,7 @@ it("counts active turns, cancels a warning on any action and shows dropped thing
   const resumed = world.resume(issuer, game.snapshot().journal);
   for (const copy of [game, resumed]) {
     expect(copy.act({ kind: "wait" })).toMatchObject({ turn: 7, refusal: { code: "confirm" } });
-    expect(copy.undo()).toMatchObject({ turn: 6, inventory: [lantern] });
+    expect(copy.undo()).toMatchObject({ turn: 6, inventory: [{ id: lantern }] });
   }
   expect(world.replay(game.snapshot().journal)).toEqual(game.snapshot());
   // Death drops the lantern on the approach, where the room now shows it.
@@ -88,7 +88,9 @@ it("counts active turns, cancels a warning on any action and shows dropped thing
   const route = ["mouth", "seep", "stairs", "ledge"];
   const there = route.map((exit) => game.act({ kind: "move", exit })).at(-1)!;
   expect(there.look.ok && there.look.entities.map((e) => e.id)).toContain(lantern);
-  expect(game.act({ kind: "pickup", objectId: lantern })).toMatchObject({ inventory: [lantern] });
+  expect(game.act({ kind: "pickup", objectId: lantern })).toMatchObject({
+    inventory: [{ id: lantern }],
+  });
 });
 
 it("refuses an expedition's turn past the simulator's limit until undo", () => {

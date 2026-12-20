@@ -149,9 +149,15 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
           description: entity.description,
         })),
       },
+      // Each carried thing as its look entry reads.
       inventory: items
         .filter(({ id }) => holds(s, actor, id))
-        .map(({ id }) => decodeOpaqueId(id, "ObjectId")),
+        .map(({ id }) => entities.get(id)!)
+        .map((entity) => ({
+          id: decodeOpaqueId(entity.id, "ObjectId"),
+          name: entity.name,
+          description: entity.description,
+        })),
       people: present(s, where),
     };
   }
