@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { decodeNarrator, selectNarratorVoice } from "@clockgrove/client";
 import {
   buildWorldPack,
   decodeResource,
@@ -25,6 +26,20 @@ it("brings both Bellwater treasures home without models and replays the journey"
   if (!seeded.ok) throw new Error(JSON.stringify(seeded.error));
   const path = "policies/visitors.json";
   const policy = parseVisitorPolicy(decodeResource(source.resources[path]!, path));
+  const { narrator, ...withoutNarrator } = policy;
+  const offers = decodeNarrator(narrator);
+  const documentary = {
+    id: "documentary",
+    style:
+      "Formal British documentary commentary. Keep a measured pace and a dry wit. Let understatement do the work.",
+  };
+  expect(selectNarratorVoice(offers, "plain")).toEqual({
+    id: "plain",
+    style: "Use short, direct sentences and everyday words.",
+  });
+  expect(selectNarratorVoice(offers)).toEqual(documentary);
+  expect(selectNarratorVoice(offers, "unlisted")).toEqual(documentary);
+  expect(selectNarratorVoice(undefined)).toBeUndefined();
   expect(policy.game?.cave?.decisions).toMatchObject({
     tinker: { fixed: "collect" },
     hermit: { fixed: "request-fork" },
@@ -118,6 +133,17 @@ it("brings both Bellwater treasures home without models and replays the journey"
   const replay = cave.resume(game, journal);
   expect(replay.journal()).toEqual(journal);
   expect(replay.view()).toEqual(game.view());
+
+  const silent = createPrivateGameWorld(
+    {
+      state: seeded.value.bundle.state,
+      policy: { ...withoutNarrator, spaceDefinitions: validated.value.spaces },
+    },
+    issuer,
+  ).cave(issuer);
+  const unstyled = silent.resume(game, journal);
+  expect(unstyled.journal()).toEqual(journal);
+  expect(unstyled.view()).toEqual(game.view());
 });
 
 it("finds a win from every reachable Bellwater position including tinker turns", async () => {
