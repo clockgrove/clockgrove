@@ -179,17 +179,15 @@ resolver rejects the call. A provider block (`refused`) is never retried.
 ## Visitor referee
 
 `proposeVisitorReferee(gateway,request,signal?)` calls `generateObject` once without fallback.
-Attribute alias, call ID, authenticated tenant/world/principal/persona, space audience and null actor.
-Send action, tool and target. Conditional requests also send declared conditions as facts and
-the current offers. Their schema accepts only those exact offers (including local thing references
-for found and grades for marks) or none. Missing offers on a conditional request allow only none.
-The kernel checks `value.proposal` against pack policy.
-Beyond none/mark (1–3), destroy/kill require visitor confirmation.
-Explain refusals. Retain failure receipts and nullable costs.
+Attribute alias/callId, authenticated tenant/world/principal/persona, space audience, null actor.
+Send action/tool/target. Conditional requests add condition facts and exact offers
+(found/local-reference, mark/grade 1–3, destroy/kill). Schema permits only offers or none (none alone without offers).
+Kernel checks `value.proposal` against pack policy. Destroy/kill require visitor confirmation.
+Explain refusals. Retain failure receipts/nullable costs.
 
-`planVisitorRefereeCall(gateway,alias,request)` returns `undefined` for absent primary, mismatched
-alias or oversized input. Before one `send(signal?)`, commit primary-route
-`ceilingMicrousd` (schema-inclusive input plus maximum reply, rounded up, minimum 1).
+`planVisitorRefereeCall(gateway,alias,request)` returns `undefined` on missing primary, alias mismatch
+or oversize. Before one `send(signal?)`, commit primary
+`ceilingMicrousd=max(1,ceil(cost(input+schema,maxReply)))`.
 
 ## Decide
 
