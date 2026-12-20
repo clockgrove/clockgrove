@@ -50,6 +50,8 @@ it("sends positioned steps, declared effects, arrivals and weather once per comm
     const cues: SceneTransientCue[] = [];
     const perceptions: ScenePerception[] = [];
     let room: SceneSpaceDescription | undefined;
+    // Perception acknowledgements wait here while it is defined.
+    let held: string[] | undefined;
     socket.addEventListener("message", ({ data }) => {
       const wire = JSON.parse(String(data));
       frames.push(wire.type === "cue" ? wire.payload.dedupeKey : wire.type);
@@ -64,13 +66,13 @@ it("sends positioned steps, declared effects, arrivals and weather once per comm
         const record = decodeSceneServerControl(wire);
         if (record.type !== "perception") throw new Error("expected a perception");
         perceptions.push(record);
-        socket.send(
-          encodeSceneConnectionControl({
-            protocolVersion: 1,
-            type: "perception_ack",
-            cursor: record.cursor,
-          }),
-        );
+        const ack = encodeSceneConnectionControl({
+          protocolVersion: 1,
+          type: "perception_ack",
+          cursor: record.cursor,
+        });
+        if (held) held.push(ack);
+        else socket.send(ack);
         return;
       }
       const frame = decodeObserverSceneMessage(wire);
@@ -100,6 +102,7 @@ it("sends positioned steps, declared effects, arrivals and weather once per comm
     try {
       await expect.poll(() => frames).toContain("snapshot");
       const interaction = advanceCommand(owner.world, "cue-scratch", 0n, await revision());
+      held = [];
       const scratching = await owner.submit(
         {
           ...interaction,
@@ -126,7 +129,13 @@ it("sends positioned steps, declared effects, arrivals and weather once per comm
           return decodeSceneConnectionAttachment(rows[0]).acknowledgedRevision;
         })
         .toBe(scratched);
+      await expect.poll(() => held).toHaveLength(1);
       expect((await owner.request(`/scene/reset?${query}`, null)).body).toEqual({ reset: true });
+      // The scratch's complete page is acknowledged only after the memory loss. That starts no
+      // delivery, which the walk's fanout would find pending, dropping the walk's cues.
+      for (const ack of held ?? []) socket.send(ack);
+      held = undefined;
+      const restored = frames.length;
       const walk = {
         ...advanceCommand(owner.world, "cue-walk", 0n, await revision()),
         type: "movement.start",
@@ -153,6 +162,7 @@ it("sends positioned steps, declared effects, arrivals and weather once per comm
             expect.objectContaining({ kind: "splash" }),
           ]),
         });
+      expect(frames[restored], JSON.stringify(frames.slice(restored))).toBe("patch");
       const after = owner.clock.now();
       const scratch = await eventId("cue-scratch", "surface.interacted");
       expect(cues.shift()).toMatchObject({

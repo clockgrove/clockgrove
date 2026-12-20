@@ -89,14 +89,17 @@ export class SceneFeed {
     }
     this.start = this.more ? undefined : result.start;
     this.cursor = this.more ? this.outstanding.at(-1) : result.cursor;
-    const { perceptionCursor, ...stored } = decodeSceneConnectionAttachment(
+    const { perceptionCursor, morePerceptions, ...stored } = decodeSceneConnectionAttachment(
       socket.deserializeAttachment(),
     );
     // Hibernation preserves this ordered socket. A new socket has only the client's resume hint.
-    if (perceptionCursor !== this.cursor)
-      socket.serializeAttachment(
-        this.cursor === undefined ? stored : { ...stored, perceptionCursor: this.cursor },
-      );
+    // Only a cut page is continued by its acknowledgement after memory loss.
+    if (perceptionCursor !== this.cursor || (morePerceptions === true) !== this.more)
+      socket.serializeAttachment({
+        ...stored,
+        ...(this.cursor === undefined ? {} : { perceptionCursor: this.cursor }),
+        ...(this.more ? { morePerceptions: true as const } : {}),
+      });
     return true;
   }
 }

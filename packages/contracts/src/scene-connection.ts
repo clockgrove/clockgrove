@@ -153,6 +153,11 @@ export interface SceneConnectionAttachment extends SceneConnectionMetadata {
   readonly acknowledgedAudienceHash?: string;
   /** Last scanned position on this socket, retained while the owner hibernates. */
   readonly perceptionCursor?: string;
+  /**
+   * The page sent through `perceptionCursor` stopped at the outstanding limit with more records
+   * to read. After memory loss only its acknowledgement resumes the feed.
+   */
+  readonly morePerceptions?: true;
   /** One resident's last presence cut, used only to compare after hibernation. */
   readonly presence?: {
     readonly id: string;
@@ -223,6 +228,7 @@ export function decodeSceneConnectionAttachment(
     [
       "acknowledgedAudienceHash",
       "perceptionCursor",
+      "morePerceptions",
       "presence",
       "stalledSince",
       "callerKind",
@@ -235,6 +241,7 @@ export function decodeSceneConnectionAttachment(
     audience,
     acknowledgedAudienceHash,
     perceptionCursor,
+    morePerceptions,
     presence,
     stalledSince,
     callerKind,
@@ -242,6 +249,8 @@ export function decodeSceneConnectionAttachment(
     talkRefused,
     ...metadata
   } = v;
+  if (morePerceptions !== undefined && morePerceptions !== true)
+    throw new ContractDecodeError(`${path}.morePerceptions`, "expected true when present");
   if (talkRefused !== undefined && talkRefused !== true)
     throw new ContractDecodeError(`${path}.talkRefused`, "expected true when present");
   if (
@@ -263,6 +272,7 @@ export function decodeSceneConnectionAttachment(
     ...(perceptionCursor === undefined
       ? {}
       : { perceptionCursor: string(perceptionCursor, `${path}.perceptionCursor`) }),
+    ...(morePerceptions === undefined ? {} : { morePerceptions: true as const }),
     ...(presence === undefined
       ? {}
       : { presence: decodePresenceHint(presence, `${path}.presence`) }),

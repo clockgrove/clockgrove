@@ -39,7 +39,9 @@ Private `visitor-hearing@1` records use the authorized listener’s full cursor 
 the observed head. A public gap does not truncate those hearings. For a batch containing
 hearings, the server stops at the same outstanding limit and resumes from the last sent
 cursor after the client acknowledges the page. Each continuation checks authority again
-and reads the journal without queueing unsent records on the socket.
+and reads the journal without queueing unsent records on the socket. The attachment marks a
+cut page with `morePerceptions`, so after hibernation only that page's acknowledgement resumes
+the feed; acknowledging a complete page starts no delivery.
 
 Transient cues apply only to live delivery and retain their expiration.
 
