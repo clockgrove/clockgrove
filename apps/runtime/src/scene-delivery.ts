@@ -58,6 +58,7 @@ export interface SceneSocket {
   close(code: number, reason: string): void;
 }
 export interface SceneReadResult {
+  readonly sensory?: true;
   /** Public cut only. A persona read uses its own authorization against the shared cut. */
   readonly stored?: HydratedWorldOwner;
   readonly projection: SceneProjection;
@@ -375,6 +376,9 @@ export class SceneDelivery<A extends SceneAuthority = SceneAuthority> {
     if (read === undefined) {
       read = this.read(attachment, authority, from);
       turn.reads.set(key, read);
+    } else if ((await read).sensory) {
+      // Matching grants do not imply matching discoveries.
+      read = this.read(attachment, authority, from);
     }
     return { authority, result: await read };
   }
@@ -451,8 +455,15 @@ export class SceneDelivery<A extends SceneAuthority = SceneAuthority> {
     );
   }
 
-  acknowledgePerception(socket: SceneSocket, cursor: string): void {
-    this.intents.get(socket)?.feed.acknowledge(cursor);
+  async acknowledgePerception(socket: SceneSocket, cursor: string): Promise<void> {
+    const intent = this.intents.get(socket);
+    if (intent === undefined) {
+      if (this.fresh.has(socket) || this.retired.has(socket)) return;
+      // After hibernation only the attachment can confirm the last delivered page boundary.
+      const stored = decodeSceneConnectionAttachment(socket.deserializeAttachment());
+      if (stored.perceptionCursor !== cursor) return;
+    } else if (!intent.feed.acknowledge(cursor)) return;
+    await this.publish(socket);
   }
 
   async whoIsHere(socket: SceneSocket, residents: readonly SceneSocket[]): Promise<void> {

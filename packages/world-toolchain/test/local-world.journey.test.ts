@@ -1,12 +1,12 @@
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
-import { expect, it } from "vitest";
+import { expect, it, onTestFinished } from "vitest";
 import { installRuntime } from "./installed-runtime.js";
 
 // Node 26's permission model also gates sockets (`--allow-net`); Node 24 has no such flag.
@@ -16,31 +16,115 @@ const NET = process.allowedNodeEnvironmentFlags.has("--allow-net") ? ["--allow-n
 const play = `
   import { readFileSync } from "node:fs";
   import { SceneProjectionClient, sceneSocket, WorldClient } from "@clockgrove/client";
-  const { origin, scope, player } = JSON.parse(readFileSync(0, "utf8"));
+  const { origin, scope, player, owner } = JSON.parse(readFileSync(0, "utf8"));
   const credential = async () => player.credential;
+  const observer = async () => owner.credential;
   const first = Promise.withResolvers();
+  const connected = Promise.withResolvers();
+  const changed = Promise.withResolvers();
   const client = new SceneProjectionClient(scope,
     () => sceneSocket(scope, credential, origin),
     (status, scene) => {
-      if (status === "ready") first.resolve(scene.spaceId);
+      if (status === "ready") first.resolve(scene);
       if (status === "unavailable") first.reject(new Error(status));
     });
+  const objectId = "fixture.trash-can";
+  const second = new SceneProjectionClient(scope,
+    () => sceneSocket(scope, observer, origin),
+    (status, scene) => {
+      if (status === "unavailable") connected.reject(new Error(status));
+      if (status !== "ready") return;
+      connected.resolve(scene);
+      if (scene.entities.find(entity => entity.objectId === objectId)?.pose?.coordinates[0] === "12500")
+        changed.resolve(scene);
+    });
   try {
-    await client.connect();
-    const spaceId = await first.promise;
-    const receipt = await new WorldClient(origin).say({ scope, credential }, "fixture.keeper", "Good morning");
-    console.log(JSON.stringify({ spaceId, receipt }));
+    await Promise.all([client.connect(), second.connect()]);
+    const [scene, before] = await Promise.all([first.promise, connected.promise]);
+    const world = new WorldClient(origin);
+    const settle = (credential, commandId) => world.moveObjectWithinSpace({ scope, credential }, {
+      commandId, issuedAt: new Date().toISOString(), expectedRevision: BigInt(scene.revision),
+      routingEpoch: "1", authorityEpoch: "1", objectId,
+      pose: { frameId: "frame-grove", frameVersion: 1, coordinates: ["12500", "11000"] },
+    });
+    const denied = await settle(observer, "ungranted");
+    const move = await settle(credential, "settle");
+    const after = move.status === "committed" ? await changed.promise : undefined;
+    const receipt = await world.say({ scope, credential }, "fixture.keeper", "Good morning");
+    console.log(JSON.stringify({ spaceId: scene.spaceId, receipt, denied, move,
+      initial: before.entities.find(entity => entity.objectId === objectId)?.pose,
+      revision: after?.revision, pose: after?.entities.find(entity => entity.objectId === objectId)?.pose }));
   } finally {
     client.disconnect();
+    second.disconnect();
   }
 `;
 
-async function prepareShowcase(sample: string) {
-  await cp(resolve(import.meta.dirname, "../../../worlds/fixture/reference"), sample, {
-    recursive: true,
-  });
+const playWithMove = `
+  import { readFileSync } from "node:fs";
+  import { SceneProjectionClient, sceneSocket, WorldClient } from "@clockgrove/client";
+  const { origin, scope, player, owner } = JSON.parse(readFileSync(0, "utf8"));
+  const credential = async () => player.credential;
+  const observer = async () => owner.credential;
+  const first = Promise.withResolvers();
+  const connected = Promise.withResolvers();
+  const changed = Promise.withResolvers();
+  const client = new SceneProjectionClient(scope,
+    () => sceneSocket(scope, credential, origin),
+    (status, scene) => {
+      if (status === "ready") first.resolve(scene);
+      if (status === "unavailable") first.reject(new Error(status));
+    });
+  const objectId = "fixture.trash-can";
+  const second = new SceneProjectionClient(scope,
+    () => sceneSocket(scope, observer, origin),
+    (status, scene) => {
+      if (status === "unavailable") connected.reject(new Error(status));
+      if (status !== "ready") return;
+      connected.resolve(scene);
+      if (scene.entities.find(entity => entity.objectId === objectId)?.pose?.coordinates[0] === "12500")
+        changed.resolve(scene);
+    });
+  try {
+    await Promise.all([client.connect(), second.connect()]);
+    const [scene, before] = await Promise.all([first.promise, connected.promise]);
+    const world = new WorldClient(origin);
+    const settle = (credential, commandId) => world.moveObjectWithinSpace({ scope, credential }, {
+      commandId, issuedAt: new Date().toISOString(), expectedRevision: BigInt(scene.revision),
+      routingEpoch: "1", authorityEpoch: "1", objectId,
+      pose: { frameId: "frame-grove", frameVersion: 1, coordinates: ["12500", "11000"] },
+    });
+    const denied = await settle(observer, "ungranted");
+    const move = await settle(credential, "settle");
+    const after = move.status === "committed" ? await changed.promise : undefined;
+    const receipt = await world.say({ scope, credential }, "fixture.keeper", "Good morning");
+    console.log(JSON.stringify({ spaceId: scene.spaceId, receipt, denied, move,
+      initial: before.entities.find(entity => entity.objectId === objectId)?.pose,
+      revision: after?.revision, pose: after?.entities.find(entity => entity.objectId === objectId)?.pose }));
+  } finally {
+    client.disconnect();
+    second.disconnect();
+  }
+`;
+
+async function prepareShowcase(reference: string, sample: string) {
+  await cp(reference, sample, { recursive: true });
   const manifestPath = join(sample, "manifest.json");
   const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+  const physics = { type: "clockgrove.physics", version: 1 };
+  manifest.components.push(physics);
+  const food = manifest.archetypes.find(
+    (entry: { path: string }) => entry.path === "archetypes/food-source.json",
+  );
+  const foodPath = join(sample, "resources", food.path);
+  const archetype = JSON.parse(await readFile(foodPath, "utf8"));
+  archetype.components[physics.type] = {
+    ...physics,
+    state: { movable: true, mass: 450, material: "granite", shape: "sphere", breakable: false },
+  };
+  const bytes = JSON.stringify(archetype);
+  await writeFile(foodPath, bytes);
+  food.sha256 = createHash("sha256").update(bytes).digest("hex");
   const path = "policies/visitors.json";
   const policy = JSON.stringify({
     type: "clockgrove.visitor-policy",
@@ -153,47 +237,56 @@ async function inspection(line: string) {
 
 it("plays the installed local world through the packed client and shuts down cleanly", async () => {
   const scratch = await mkdtemp(join(tmpdir(), "installed-world-"));
-  try {
-    const options = await installRuntime(scratch, true);
-    await prepareShowcase(join(scratch, "sample"));
-    const provider = join(scratch, "provider.mjs");
-    await writeFile(provider, gateway);
-    const postgres = execFileSync("pg_config", ["--bindir"], options).trim();
-    const env = {
-      ...options.env,
-      VERCEL_AI_GATEWAY_API_KEY: "",
-      XDG_STATE_HOME: scratch,
-      PATH: `${postgres}:${process.env.PATH}`,
-      // Restrict the launcher and its Node child to the installation and PostgreSQL tools.
-      NODE_OPTIONS: `--permission --allow-fs-read="${scratch}" --allow-fs-write="${scratch}" --allow-fs-read="${postgres}" --allow-child-process ${NET.join(" ")}`,
-    };
-    // A named seed makes the CLI compute the projection hash for the extended pack.
+  onTestFinished(() => rm(scratch, { recursive: true, force: true }));
+  const options = await installRuntime(scratch, true);
+  const reference = join(scratch, "node_modules/clockgrove/examples/reference");
+  const source = resolve(import.meta.dirname, "../../../worlds/fixture/reference");
+  const files = await readdir(source, { recursive: true, withFileTypes: true });
+  for (const file of files) {
+    if (!file.isFile()) continue;
+    const path = relative(source, join(file.parentPath, file.name));
+    expect(
+      (await readFile(join(reference, path))).equals(await readFile(join(source, path))),
+      path,
+    ).toBe(true);
+  }
+  const postgres = execFileSync("pg_config", ["--bindir"], options).trim();
+  const env = {
+    ...options.env,
+    VERCEL_AI_GATEWAY_API_KEY: "",
+    XDG_STATE_HOME: scratch,
+    PATH: `${postgres}:${process.env.PATH}`,
+    // Restrict the launcher and its Node child to the installation and PostgreSQL tools.
+    NODE_OPTIONS: `--permission --allow-fs-read="${scratch}" --allow-fs-write="${scratch}" --allow-fs-read="${postgres}" --allow-child-process ${NET.join(" ")}`,
+  };
+  await playWorld(["--example", "reference"], env);
+  await prepareShowcase(reference, join(scratch, "sample"));
+  const provider = join(scratch, "provider.mjs");
+  await writeFile(provider, gateway);
+  // A named seed makes the CLI compute the projection hash for the extended pack.
+  await playWorld(
+    ["--pack", "sample", "--grant-player-move-object", "--seed", "showcase", "--spend-cap", "1.50"],
+    {
+      ...env,
+      VERCEL_AI_GATEWAY_API_KEY: crypto.randomUUID(),
+      NODE_OPTIONS: `${env.NODE_OPTIONS} --import="${provider}"`,
+    },
+  );
+
+  async function playWorld(args: string[], environment: NodeJS.ProcessEnv) {
     const world = spawn(
       process.execPath,
       [
         "node_modules/.bin/clockgrove",
         "world",
         "dev",
-        "--pack",
-        "sample",
+        ...args,
         "--scenario",
         "showcase",
-        "--seed",
-        "showcase",
-        "--spend-cap",
-        "1.50",
         "--port",
         "0",
       ],
-      {
-        cwd: scratch,
-        env: {
-          ...env,
-          VERCEL_AI_GATEWAY_API_KEY: crypto.randomUUID(),
-          NODE_OPTIONS: `${env.NODE_OPTIONS} --import="${provider}"`,
-        },
-        timeout: options.timeout,
-      },
+      { cwd: scratch, env: environment, timeout: options.timeout },
     );
     const exited = once(world, "close");
     let logs = "";
@@ -205,6 +298,7 @@ it("plays the installed local world through the packed client and shuts down cle
       const { value } = await lines[Symbol.asyncIterator]().next();
       if (!value) throw new Error(`World exited before ready: ${logs}`);
       const ready = JSON.parse(value);
+      const edited = args.includes("--pack");
       const read = await inspection(value);
       const runClient = async (script: string) => {
         const pending = promisify(execFile)(
@@ -219,6 +313,7 @@ it("plays the installed local world through the packed client and shuts down cle
         return (await pending).stdout;
       };
       const game = Promise.resolve().then(async () => {
+        if (!edited) return;
         const result = await runClient(playGame);
         const { answer, north, up } = JSON.parse(result);
         expect(answer.turn).toBe(0);
@@ -268,11 +363,17 @@ it("plays the installed local world through the packed client and shuts down cle
         expect(ready.event).toBe("clockgrove.world.ready");
         expect(ready.pack.id).toBe("clockgrove.fixture-hall");
         expect(ready.scenario).toBe("showcase");
-        expect(ready.author).toBeUndefined();
-        expect(ready.guide).toBeUndefined();
-        expect(ready.investigator).toBeUndefined();
-        const result = await runClient(play);
-        expect(JSON.parse(result)).toMatchObject({
+        for (const role of ["author", "guide", "investigator"]) {
+          if (edited) {
+            expect(ready[role] === undefined, role).toBe(true);
+          } else {
+            expect(ready[role]?.principalId).toBe(`principal-product-${role}`);
+            expect(typeof ready[role].credential).toBe("string");
+            expect(ready[role].credential.length).toBeGreaterThan(0);
+          }
+        }
+        const result = JSON.parse(await runClient(edited ? playWithMove : play));
+        expect(result).toMatchObject({
           spaceId: "fixture.neighborhood",
           receipt: {
             type: "public_say",
@@ -282,6 +383,26 @@ it("plays the installed local world through the packed client and shuts down cle
             },
             attribution: { principalId: "principal-player" },
           },
+        });
+        if (!edited) return;
+        const { tenantId, worldId, timelineId } = ready.scope;
+        const grants = logs.split("\n").filter((line) => line.includes("clockgrove.local.grant"));
+        expect(grants.map((line) => JSON.parse(line))).toEqual([
+          {
+            event: "clockgrove.local.grant",
+            owner: "principal-runtime",
+            grantee: "principal-player",
+            scope: { tenantId, worldId, timelineId },
+            spaces: ready.spaces,
+            grant: "runtime:world-move-object",
+          },
+        ]);
+        expect(result).toMatchObject({
+          denied: { status: "denied", reasonCode: "runtime-grant-missing" },
+          move: { status: "committed", commandId: "settle", eventCount: 1 },
+          initial: { coordinates: ["15000", "8000"] },
+          revision: result.move.revision,
+          pose: { frameId: "frame-grove", frameVersion: 1, coordinates: ["12500", "11000"] },
         });
         const scope = { version: 1, ...ready.scope };
         const traceId = "abcd1234".repeat(4);
@@ -325,8 +446,20 @@ it("plays the installed local world through the packed client and shuts down cle
           ],
         });
         const journal = await read("world_journal", { schemaVersion: 1, ...ready.scope });
+        const settled = journal.events.find(
+          (row: { type: string }) => row.type === "object.settled",
+        );
+        expect(settled).toMatchObject({ commandId: "settle", eventId: expect.any(String) });
+        expect(await read("event_why", { ...scope, eventId: settled.eventId })).toMatchObject({
+          commandId: "settle",
+          receiptStatus: "committed",
+          grounding: { citations: [{ kind: "journal_event", eventId: settled.eventId }] },
+        });
         const event = journal.events.find((row: { type: string }) => row.type === "WorldReady");
-        expect(event).toMatchObject({ eventId: expect.any(String), commandId: expect.any(String) });
+        expect(event).toMatchObject({
+          eventId: expect.any(String),
+          commandId: expect.any(String),
+        });
         expect(await read("event_why", { ...scope, eventId: event.eventId })).toMatchObject({
           commandId: event.commandId,
         });
@@ -339,7 +472,5 @@ it("plays the installed local world through the packed client and shuts down cle
       await exited;
     }
     expect(world.exitCode, logs).toBe(0);
-  } finally {
-    await rm(scratch, { recursive: true, force: true });
   }
 });

@@ -1,6 +1,9 @@
 import {
   array,
+  type BrowserScope,
   ContractDecodeError,
+  decodeBrowserScope,
+  decodeRunWalk,
   exactKeys,
   literal,
   nonNegativeInteger,
@@ -236,7 +239,7 @@ export const decodePrivateGameCallNote = fields({
 });
 export type PrivateGameCallNote = ReturnType<typeof decodePrivateGameCallNote>;
 
-export const decodePrivateGameModelCall = fields({
+const modelMetrics = {
   feature: string,
   requestedModel: string,
   servedModel: string,
@@ -245,10 +248,16 @@ export const decodePrivateGameModelCall = fields({
   costUsd: nullable(amount),
   latencyMs: amount,
   firstTextMs: nullable(amount),
-});
-export type PrivateGameModelCall = ReturnType<typeof decodePrivateGameModelCall>;
+};
+export const decodePrivateGameModelCall = fields({ ...modelMetrics, callId: string });
+export type PrivateGameModelCallRecord = ReturnType<typeof decodePrivateGameModelCall>;
 
-const modelCalls = list(decodePrivateGameModelCall);
+const modelCalls = list(
+  fields({
+    ...modelMetrics,
+    input: fields({ privacyClass: choice("conversation", "private_cognition"), text: string }),
+  }),
+);
 export const decodePrivateGameCallCompletion = fields(
   { answerBytes: nonNegativeInteger, elapsedMs: amount },
   { modelCalls },
@@ -273,7 +282,7 @@ export const decodePrivateGameCall = fields({
   traceId: string,
   answerBytes: nullable(nonNegativeInteger),
   elapsedMs: nullable(amount),
-  modelCalls,
+  modelCalls: list(decodePrivateGameModelCall),
 });
 export type PrivateGameCall = ReturnType<typeof decodePrivateGameCall>;
 
@@ -385,6 +394,28 @@ export const decodePrivateGameEventWhy = fields({ event: entry }, { cause: entry
 export type PrivateGameEventWhy = ReturnType<typeof decodePrivateGameEventWhy>;
 export type PrivateGameJournal = ReturnType<typeof decodePrivateGameJournal>;
 
+const inspectPath = "/v1/runtime/runs/inspect";
+/** A private inspection selects exactly one call in the game. */
+export function decodePrivateGamePrompt(value: unknown, path = "privateGame") {
+  const { entry, runs } = decodeRunWalk(value);
+  const [run] = runs;
+  if (
+    !("runId" in entry) ||
+    runs.length !== 1 ||
+    !run?.prompt ||
+    run.activation !== "private_game_call" ||
+    run.runId !== entry.runId ||
+    entry.runId !== `private:${run.sessionId}:${run.prompt.artifactId}` ||
+    run.wordLength === undefined ||
+    run.withheldReason === undefined
+  )
+    throw new ContractDecodeError(path, "expected one run for the selected call");
+  if ((run.prompt.text === null) !== (run.withheldReason !== null))
+    throw new ContractDecodeError(path, "expected a reason only for withheld content");
+  return { entry, runs: [run] } as const;
+}
+export type PrivateGamePrompt = ReturnType<typeof decodePrivateGamePrompt>;
+
 function gamePath(gameId: string) {
   if (gameId === "." || gameId === "..")
     throw new ContractDecodeError("gameId", "invalid path segment");
@@ -408,7 +439,8 @@ export class PrivateGameClient {
     return traced(
       options,
       async (send) => {
-        const response = await send(new URL(`/v1/private-games${path}`, this.origin), {
+        const route = path === inspectPath ? path : `/v1/private-games${path}`;
+        const response = await send(new URL(route, this.origin), {
           method,
           headers: {
             ...(token !== undefined ? { authorization: `Bearer ${string(token, "token")}` } : {}),
@@ -433,6 +465,30 @@ export class PrivateGameClient {
         return result;
       },
       this.fetch,
+    );
+  }
+
+  /** Read one model request under the linked owner's content ceiling. */
+  inspectPrompt(
+    scope: BrowserScope,
+    gameId: string,
+    callId: string,
+    credential: string,
+    options?: TraceOptions,
+  ): Traced<PrivateGamePrompt> {
+    const runId = `private:${string(gameId, "gameId")}:${string(callId, "callId")}`;
+    return this.request(
+      options,
+      inspectPath,
+      credential,
+      (value, path) => {
+        const result = decodePrivateGamePrompt(value, path);
+        if (result.entry.runId !== runId)
+          throw new ContractDecodeError(path, "unexpected private call");
+        return result;
+      },
+      "POST",
+      { version: 1, ...decodeBrowserScope(scope), runId },
     );
   }
 

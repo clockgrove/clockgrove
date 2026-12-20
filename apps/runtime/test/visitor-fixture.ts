@@ -22,11 +22,10 @@ import {
   withClient,
 } from "./world-fixture.js";
 
-export async function visitorFixture(
-  fixture: DatabaseFixture,
-  variant?: "sight" | "sound" | "sensory-targets" | "dark",
-) {
-  await applyMigrations(fixture.tools, fixture.environment);
+type VisitorVariant = "sight" | "sound" | "sensory-targets" | "dark";
+
+/** Share the installed policy between direct journal and native Worker journeys. */
+export async function visitorSource(variant?: VisitorVariant, soundCount = 1) {
   const source = await buildVisitorWorldSource(variant === "sight" || variant === "sound");
   if (variant === "sensory-targets" || variant === "dark") {
     const path = "policies/visitors.json";
@@ -37,17 +36,15 @@ export async function visitorFixture(
         spaces: visitors.spaces.map((space) =>
           space.id === "beacon.hall" ? { ...space, dark: true, lights: ["beacon.gallery"] } : space,
         ),
-        standingSounds: [
-          {
-            id: "hum",
-            spaceId: "beacon.tower",
-            radius: 2,
-            silentWhenBurningIn: ["beacon.hall", "beacon.gallery"],
-            description: "A low hum.",
-            stopped: "The hum stops.",
-            returned: "The hum returns.",
-          },
-        ],
+        standingSounds: Array.from({ length: soundCount }, (_, index) => ({
+          id: index ? `hum-${index}` : "hum",
+          spaceId: "beacon.tower",
+          radius: 2,
+          silentWhenBurningIn: ["beacon.hall", "beacon.gallery"],
+          description: "A low hum.",
+          stopped: index ? `Tone ${index} stops.` : "The hum stops.",
+          returned: index ? `Tone ${index} returns.` : "The hum returns.",
+        })),
       }),
       entities: visitors.entities.map((item) => {
         if (variant === "dark") {
@@ -78,6 +75,12 @@ export async function visitorFixture(
     source.manifest.policies.find((entry: { path: string }) => entry.path === path).sha256 =
       await sha256Hex(bytes);
   }
+  return source;
+}
+
+export async function visitorFixture(fixture: DatabaseFixture, variant?: VisitorVariant) {
+  await applyMigrations(fixture.tools, fixture.environment);
+  const source = await visitorSource(variant);
   const packed = await packWorld(source);
   if (!packed.behavior) throw new Error("missing fixture behavior");
   const world = { ...packed, behavior: packed.behavior };

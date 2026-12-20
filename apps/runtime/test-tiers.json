@@ -283,6 +283,11 @@
     "claim": "Two private Keeper sessions stay separate across browser restart and owner eviction",
     "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
   },
+  "test/darkness.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 5,
+    "claim": "Two hosted visitors replay private discoveries and distinct hearing evidence for the same light changes."
+  },
   "test/decision-cognition.journey.postgres.test.ts": {
     "tier": 1,
     "seconds": 18,
@@ -870,6 +875,11 @@
     "tier": 0,
     "seconds": 5,
     "claim": "A world owner copies a recorded journal turn into an isolated guest game with player-only reads and hints."
+  },
+  "test/private-game-prompts.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 10,
+    "claim": "The packed client opens audited private model requests only within the current owner's ceiling and the game's lifetime."
   },
   "test/private-games.journey.postgres.test.ts": {
     "tier": 0,

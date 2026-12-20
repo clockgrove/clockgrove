@@ -141,6 +141,28 @@ export function resolveVisitorOperands(
   return { ok: true, input: resolved } as const;
 }
 
+/** Use the same public handles and lit groups for look and the committed mobility receipt. */
+export function publicVisitorInventory(
+  policy: VisitorMap,
+  current: MobilityState,
+  spaceId: SpaceId,
+  visitor: VisitorObserver,
+) {
+  const held = visitorInventory(current.possessions, visitor.personaId);
+  if (!held.length || !policy.entities.some((item) => item.discoverBy || item.group)) return held;
+  const lit = !visitorDark(policy, spaceId, current.state, visitor.senses);
+  const items = new Map(policy.entities.map((item) => [item.id, item]));
+  const inventory = new Set(
+    held.flatMap((id) => {
+      const item = items.get(id);
+      if (!item?.discoverBy && !item?.group) return [id];
+      const view = visitorItem(policy, visitor, item, lit);
+      return view ? [view.id] : [];
+    }),
+  );
+  return [...inventory];
+}
+
 export function movePossessions(
   installed: InstalledVisitorPolicy,
   state: WorldState,
@@ -175,27 +197,16 @@ export function movePossessions(
   const evidence = { kind: resolved.kind, objectIds: result.objectIds, versions: result.versions };
   if (!result.ok) return { ...result, evidence };
   const next = createWorldState({ ...result.state, revision: state.revision + 1n });
-  const policy = installed.policy;
-  const lit = !visitorDark(
-    policy,
-    resolved.kind === "crossSpace" ? resolved.spaceId : spaceId,
-    next,
-    senses,
-  );
-  const items = new Map(policy.entities.map((item) => [item.id, item]));
-  const inventory = new Set(
-    visitorInventory(result.possessions, personaId).flatMap((id) => {
-      const item = items.get(id);
-      if (!item?.discoverBy && !item?.group) return [id];
-      const view = visitorItem(policy, { personaId, senses }, item, lit);
-      return view ? [view.id] : [];
-    }),
-  );
   return {
     ok: true as const,
     evidence,
     next,
-    inventory: [...inventory],
+    inventory: publicVisitorInventory(
+      installed.policy,
+      { state: next, possessions: result.possessions },
+      resolved.kind === "crossSpace" ? resolved.spaceId : spaceId,
+      { personaId, senses },
+    ),
     payload: {
       action: resolved,
       witnesses:

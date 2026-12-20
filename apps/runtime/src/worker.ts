@@ -46,9 +46,15 @@ import {
   safeMcpNetworkRefusal,
   speechReceipt,
   TokenRefusedError,
+  VISITOR_HEARING,
   VISITOR_MOBILITY,
+  VISITOR_REFEREE,
+  VISITOR_SENSE,
   VISITOR_SPEECH,
   VISITOR_TRANSITION,
+  VISITOR_USE,
+  type VisitorRefereePayload,
+  type VisitorUsePayload,
   WORLD_INGEST_GRANT,
   type WorldCommandResult,
   WorldContinuationPendingError,
@@ -1558,13 +1564,13 @@ export class RuntimeWorker {
     note: RequestNote,
     mcpClientId?: string,
   ): Promise<Response> {
-    let visitor = false;
+    let visitor: WorldCommandInput["command"] | undefined;
     return this.submitWorldCommand(
       request,
       note,
       async () => {
         const input = decodeWorldCommandInput(await request.json());
-        visitor = isVisitorCommand(input.command.type);
+        if (isVisitorCommand(input.command.type)) visitor = input.command;
         return { input: { ...input, ...(mcpClientId === undefined ? {} : { mcpClientId }) } };
       },
       (result, replayed) => worldResult(note, result, replayed, visitor),
@@ -3648,11 +3654,15 @@ function worldResult(
   note: RequestNote,
   result: WorldCommandResult,
   replayed?: "replayed",
-  visitor = false,
+  visitor?: WorldCommandInput["command"],
 ): Response {
   note.outcome = replayed ?? result.outcome;
   if (result.value.status === "committed") note.revision = result.value.revision;
-  const receipt = visitor ? visitorReceipt(result) : result;
+  const visible = {
+    ...result,
+    events: result.events.filter(({ type }) => type !== VISITOR_HEARING && type !== VISITOR_SENSE),
+  };
+  const receipt = visitor ? visitorReceipt(visible, visitor) : visible;
   return jsonResponse(encodeCanonicalNode(receipt), worldResultStatus(result));
 }
 
@@ -3674,7 +3684,7 @@ function decodeRefereeBudget(value: unknown) {
   return { scope: decodeBrowserScope(scope), enabled, limitMicrousd };
 }
 
-function visitorReceipt(result: WorldCommandResult) {
+function visitorReceipt(result: WorldCommandResult, command: WorldCommandInput["command"]) {
   if (result.value.status === "denied")
     return { ...result, value: { ...result.value, reason: VISITOR_DENIED } };
   const events = result.events.map((event) => {
@@ -3683,6 +3693,24 @@ function visitorReceipt(result: WorldCommandResult) {
       // Witnesses, nested contents and policy scopes belong to the journal.
       const payload = { kind: (event.payload as { kind: string }).kind };
       return { ...event, policyVersions: {}, payload, payloadHash: computePayloadHash(payload) };
+    }
+    // A successful use records resolved object IDs. Return the visitor's public operands.
+    if (event.type === VISITOR_USE || event.type === VISITOR_REFEREE) {
+      const { toolId, targetId } = command.payload as Pick<
+        VisitorUsePayload,
+        "toolId" | "targetId"
+      >;
+      if (event.type === VISITOR_USE) {
+        const payload = { ...(event.payload as VisitorUsePayload), toolId, targetId };
+        return { ...event, payload, payloadHash: computePayloadHash(payload) };
+      }
+      const { effect, outcome } = event.payload as VisitorRefereePayload;
+      if (!effect.transition) return event;
+      const payload = {
+        outcome,
+        effect: { ...effect, transition: { ...effect.transition, targetId } },
+      };
+      return { ...event, payload, payloadHash: computePayloadHash(payload) };
     }
     if (event.type !== VISITOR_TRANSITION) return event;
     const {

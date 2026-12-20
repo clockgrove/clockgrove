@@ -36,6 +36,8 @@ import type {
   WorldSemanticEvent,
 } from "@clockgrove/kernel";
 import {
+  audibleStandingSounds,
+  burningSpaces,
   canonicalBytes,
   cognitionTime,
   createDeterministicIdSource,
@@ -478,6 +480,7 @@ export type WorldCommandValue =
       visitorSpaceId?: SpaceId;
       inventory?: readonly string[];
       found?: SenseResult["found"];
+      sounds?: readonly string[];
       soundChanges?: SenseResult["changes"];
       clockPolicy?: TimelineClockPolicy;
     }>
@@ -1074,6 +1077,14 @@ function appendControl(
       simulationTime: simulationTime.toString(),
       complete: locked.continuation === undefined,
       eventCount,
+      ...(settlement?.action.kind === "listen" &&
+        settlement.policy.standingSounds?.length && {
+          sounds: audibleStandingSounds(
+            settlement.policy,
+            settlement.spaceId,
+            new Set(burningSpaces(settlement.current.state, settlement.senses)),
+          ),
+        }),
       ...(sensory?.found.length ? { found: sensory.found } : {}),
       ...(sensory?.changes.length ? { soundChanges: sensory.changes } : {}),
       ...(visitorSpaceId === undefined ? {} : { visitorSpaceId }),
