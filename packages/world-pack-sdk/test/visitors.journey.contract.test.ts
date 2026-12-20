@@ -89,6 +89,26 @@ async function source(value: unknown, withLarder = false) {
   };
 }
 
+it("accepts a speech hint and refuses ambiguous, oversized or factual narrator fields", async () => {
+  const voice = { id: "quiet", style: "Measured.", speechVoice: "alto" };
+  const narrator = { defaultId: "quiet", voices: [voice] };
+  expect(parseVisitorPolicy({ ...policy, narrator }).narrator).toEqual(narrator);
+  for (const [change, field] of [
+    [{ defaultId: "missing" }, "defaultId"],
+    [{ voices: [voice, voice] }, "voices[1].id"],
+    [{ voices: Array(17).fill(voice) }, "voices"],
+    [{ voices: [{ ...voice, style: "x".repeat(241) }] }, "voices[0].style"],
+    [{ voices: [{ ...voice, speechVoice: " " }] }, "voices[0].speechVoice"],
+    [{ voices: [{ ...voice, events: [] }] }, "voices[0].events"],
+  ] as const) {
+    const pack = await source({ ...policy, narrator: { ...narrator, ...change } });
+    expect(await validateWorldPack(pack, ports)).toMatchObject({
+      ok: false,
+      error: { code: "INVALID_POLICY", path: `manifest.policies[0].narrator.${field}` },
+    });
+  }
+});
+
 it("checks visitor routes, entry and descriptions against unambiguous pack identities", async () => {
   expect((await validateWorldPack(await source(policy), ports)).ok).toBe(true);
   const exit = { name: "out", to: hall.id };

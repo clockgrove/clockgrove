@@ -25,9 +25,23 @@ private games. All paths are relative to `/v1/private-games/cave`.
   `{"command":"take lantern"}`. Responses include `gameId`, `mode`, `actor` and
   `view`. Actions include `result`, either an accepted record or a refusal reason.
 
+When the pack declares a [narrator](../../packages/world-pack-sdk/docs/visitors.md#narrator),
+each successful response includes `narrator` alongside `view`. Use the client SDK to
+list `narrator.voices` and resolve the player's preferred ID.
+
+```ts
+import { decodeNarrator, selectNarratorVoice } from "@clockgrove/client";
+
+const narrator = body.narrator === undefined ? undefined : decodeNarrator(body.narrator);
+const voice = selectNarratorVoice(narrator, preferredId);
+```
+
+Keep the preference local to the player. A missing or unknown ID selects the pack's
+default. Use the voice only for presentation. All facts come from `view` and `result`.
+
 The host journals accepted commands and decisions under each visitor's identity,
-including clarification choices that leave the board unchanged. Only that
-visitor's view and action result are returned over HTTP.
+including clarification choices that leave the board unchanged. The host returns
+only the requesting visitor's own view and action result over HTTP.
 
 The local game directory stores cave journals separately by pack path, content
 hash and seed. One shared board and up to 1,024 private copies persist across
