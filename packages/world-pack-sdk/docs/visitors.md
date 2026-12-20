@@ -10,6 +10,8 @@ A pack may include one policy resource of type `clockgrove.visitor-policy` with 
   remains visible as a destination, but visitors cannot enter it. Write the reason for them.
 - `entities` lists public `id`, `name` and `description` records. Use current world placement
   to determine which described actors are present.
+- Optional `opening` is a premise of one or two sentences, at most 512 characters (the scene
+  protocol's limit on spoken text). A private game's start response carries it.
 
 Optional `presentation` carries a nonblank narrator direction in `voice` and an array of
 permitted media in `media`. Include `text` and optionally `image` or `audio`. These declarations

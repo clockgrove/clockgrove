@@ -65,7 +65,8 @@ Join again after expiry to begin a new game.
 ## Start and resume
 
 Send `POST /v1/private-games` with no body. The response contains `answer`, `identity`
-(with `issuer` and `subject`) and a guest bearer `token`. Save both `answer.gameId` and the
+(with `issuer` and `subject`) and a guest bearer `token`. It also has `opening` when the
+visitor policy gives one; show it before the first place. Save both `answer.gameId` and the
 token. The world's dedicated guest issuer signs it for 365 days so a local campaign can span
 sessions. Treat it as a secret. It grants no shared-world membership.
 
