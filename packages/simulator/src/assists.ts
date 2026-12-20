@@ -98,6 +98,7 @@ export function availableActions(
       if (resolves(view.id, item.id)) return view.id;
       if (view.name.trim() === view.name && resolves(view.name, item.id))
         return decodeOpaqueId(view.name, "ObjectId");
+      return undefined;
     };
     // Light commands always use visitor resolution, even in worlds with no hidden items.
     const target = protectedItems || item.light ? operand() : undefined;
