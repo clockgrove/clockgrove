@@ -1,6 +1,6 @@
 # @clockgrove/client
 
-This SDK handles scene sockets, snapshot and patch convergence, recovery, HTTP commands and reads, private games and Talk turns. It re-exports its sole package dependency, `@clockgrove/contracts/client`, including types and decoders. Browser and Node clients use platform `WebSocket` and `fetch` without DOM or framework types. See [settings](../../docs/protocols/settings.md), the [scene wire contract](../../docs/protocols/scene-protocol.md) and [realtime projection design](../../docs/protocols/realtime-projection.md).
+This SDK handles scene sockets, snapshot and patch convergence, recovery, HTTP commands and reads, private games and Talk turns. It re-exports its sole package dependency, `@clockgrove/contracts/client`. Browser and Node clients use platform `WebSocket` and `fetch` without DOM or framework types. See [settings](../../docs/protocols/settings.md), the [scene wire contract](../../docs/protocols/scene-protocol.md) and [realtime projection design](../../docs/protocols/realtime-projection.md).
 
 Requires Node.js 24 or newer.
 
@@ -167,11 +167,11 @@ const next = await games.act(answer.gameId, token, { kind: "move", exit: "north"
 if (next.refusal) console.log(await games.why(answer.gameId, token));
 ```
 
-Keep the game ID and secret guest token. Trusted visitors use `start(token)`.
+Keep `gameId` and guest token; trusted visitors use `start(token)`.
 
-[Players see only their perceptions](../../docs/protocols/private-games.md). `whyEvent` and `whyRefusal` take one-based `journal` and `refusals` positions. Newer codes decode with `unknownCode: true`; HTTP errors throw `ApiRefusal`.
+[Players see only their perceptions](../../docs/protocols/private-games.md). `whyEvent`/`whyRefusal` take one-based positions. Newer codes set `unknownCode: true`; HTTP errors throw `ApiRefusal`.
 
-`act` sends `referee` actions; `decodeRefereeRuling` reads their AI-disclosed `ruling`. `visitorRequest` builds `use` and `referee` commands.
+Answers add `people`, `speech`, `explanations` (`whyDecisions`), AI-disclosed `ruling` (`decodeRefereeRuling`). New actions: `talk`, `say`, `give`, `wait`, `deposit`, `referee`; `visitorRequest` builds `use`/`referee`. `perceptions` long-polls; shared caves: `mode`, `credit`, `burningLanterns`, `recall`.
 
 [Client calls](../../docs/protocols/private-games.md#client-calls) support `recordCall`, `completeCall` and owner-only `calls`. Player responses expose `callSequence`.
 

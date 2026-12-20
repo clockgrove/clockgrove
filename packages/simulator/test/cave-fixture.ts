@@ -19,7 +19,7 @@ import { type Json, sha256Hex } from "./fixtures/lamp-hall.js";
 /** A sealed six-room pack, optionally with no return passage from the gallery. */
 export async function caveFixture(
   trap = false,
-  variant?: "stairs" | "fork" | "recall-trap" | "spent-pin" | "renewal",
+  variant?: "stairs" | "fork" | "recall-trap" | "spent-pin" | "renewal" | "two-gates",
 ) {
   const { source } = await loadPack(join(import.meta.dirname, "fixtures/expedition"));
   const { manifest, resources } = source;
@@ -96,6 +96,18 @@ export async function caveFixture(
             ? "Strike the gate with the fork."
             : "Turn the key in the gate.",
       },
+      // The same gate also guards the way back, answering to the lantern there.
+      ...(variant === "two-gates"
+        ? [
+            {
+              from: "cave.stairs",
+              exit: "seep",
+              toolId: "cave.lantern",
+              targetId: "cave.gate",
+              refusal: "Lift the lantern to the gate.",
+            },
+          ]
+        : []),
       ...(variant === "stairs"
         ? [
             {

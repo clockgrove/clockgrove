@@ -128,7 +128,7 @@ it("replays a winning crossing and its undo without erasing the award or moving 
     look: { spaceId: "beacon.gallery" },
   });
   const undone = game.snapshot();
-  expect(undone.state.entities.find((entity) => entity.objectId === hammer)?.spaceId).toBe(
+  expect(undone.state?.entities.find((entity) => entity.objectId === hammer)?.spaceId).toBe(
     "beacon.gallery",
   );
   expect(undone.journal).toEqual([...won.journal, { kind: "undo", action: 5 }]);
@@ -820,7 +820,7 @@ it("offers only accepted commands on perceived targets without playing them", as
   expect(game.availableActions()).toEqual([]);
 });
 
-it("refuses guarded caves on ordinary start, resume and replay", async () => {
+it("plays a cave through start, resume and replay, refusing one with non-cave rules", async () => {
   const { world, issuer } = await lighthouse((policy) => ({
     ...policy,
     entities: policy.entities.map((entity) =>
@@ -866,7 +866,7 @@ it("refuses guarded caves on ordinary start, resume and replay", async () => {
     },
   }));
   const history = [{ kind: "started", ...issuer.issue() }] as const;
-  const refusal = "Use the cave session for this game";
+  const refusal = "Caves use only cave movement and item rules";
   expect(() => world.start(issuer)).toThrow(refusal);
   expect(() => world.resume(issuer, history)).toThrow(refusal);
   expect(() => world.replay(history)).toThrow(refusal);
