@@ -36,6 +36,11 @@ export {
   type GameEvent,
   type GameIssuer,
   type PrivateGameDefinition,
+  type PrivateGamePerception,
+  type PrivateGamePerson,
+  type PrivateGameSession,
+  type PrivateGameSnapshot,
+  type PrivateGameSpeech,
 } from "./private-game.js";
 export type {
   RunScenarioValue,

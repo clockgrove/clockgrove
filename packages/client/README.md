@@ -1,6 +1,6 @@
 # @clockgrove/client
 
-This SDK handles scene sockets, snapshot and patch convergence, recovery, HTTP commands and reads, private games and Talk turns. It re-exports its sole package dependency, `@clockgrove/contracts/client`, including types and decoders. Browser and Node clients use platform `WebSocket` and `fetch` without DOM or framework types. See [settings](../../docs/protocols/settings.md), the [scene wire contract](../../docs/protocols/scene-protocol.md) and [realtime projection design](../../docs/protocols/realtime-projection.md).
+This SDK handles scene sockets, snapshot and patch convergence, recovery, HTTP commands and reads, private games and Talk turns. It re-exports its sole package dependency, `@clockgrove/contracts/client`. Browser and Node clients use platform `WebSocket` and `fetch` without DOM or framework types. See [settings](../../docs/protocols/settings.md), the [scene wire contract](../../docs/protocols/scene-protocol.md) and [realtime projection design](../../docs/protocols/realtime-projection.md).
 
 Requires Node.js 24 or newer.
 
@@ -167,9 +167,11 @@ const next = await games.act(answer.gameId, token, { kind: "move", exit: "north"
 if (next.refusal) console.log(await games.why(answer.gameId, token));
 ```
 
-Save the game ID and secret guest token for `current`, `score`, `whyScore`, `hint`, `journal`, `undo`, `startOver` or `restart`. Trusted visitors use `start(token)`.
+Keep the game ID and guest token; trusted visitors use `start(token)`.
 
-[Players see only their perceptions](../../docs/protocols/private-games.md). `whyEvent(gameId, token, position)` and `whyRefusal(gameId, token, position)` take one-based `journal` and `refusals` positions. Newer refusal codes decode with `unknownCode: true`. HTTP errors throw `ApiRefusal`.
+[Players see only their perceptions](../../docs/protocols/private-games.md). `whyEvent` and `whyRefusal` take one-based `journal` and `refusals` positions. Newer refusal codes decode with `unknownCode: true`; HTTP errors throw `ApiRefusal`.
+
+Answers carry `people` and `speech`; actions add `talk`, `say`, `give`, `wait`. `perceptions(gameId, token, {after, waitMs})` long-polls what characters do.
 
 [Client calls](../../docs/protocols/private-games.md#client-calls) support `recordCall`, `completeCall` and owner-only `calls`. Player responses expose `callSequence`.
 

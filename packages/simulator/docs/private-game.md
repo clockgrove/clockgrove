@@ -360,3 +360,30 @@ or `why(turn)` with a one-based journal turn. The returned lines explain the
 patrol, learned inspections and choices, including why a fallback was used.
 A missing turn gives an empty list. Reading reasons neither advances the game
 nor contacts a model.
+
+### Characters in a private cave
+
+`world.start(issuer)`, `world.resume(issuer, history)` and `world.replay(history)`
+also serve a `game.cave` pack. The session has the same methods as an ordinary
+game (`PrivateGameSession`) and plays the cave with its fixed choices; the guest
+ID is the cave actor. Every answer lists `people` in the player's room, as
+`{ id, name, kind }` persons (`[]` in packs without characters). An accepted
+turn adds `speech` when someone spoke.
+
+The structured actions map onto cave commands: `move`, `pickup`, `drop` (a
+treasure is deposited; anything else may be left only at home), `use`, `light`,
+`listen`, `wait`, `say { text }`, `talk { characterId, topic? }` and
+`give { objectId, characterId }`. Talking to the hermit asks her for help;
+talking to the tinker corners him. Only the hermit takes a gift, and only her
+fork, which earns her clue. `put`, `touch` and `extinguish` are refused with
+`policy-denied`. An unknown character is refused with `unknown-character`, an
+absent one with `not-present` and any other gift with `declined`. A refusal never
+spends a turn or changes the journal.
+
+After each accepted action the journal holds a `perception` entry for each thing
+the player noticed in their room after the turn: the player's own words, the
+hermit's speech, the tinker's response or exchange, and the tinker's `arrived`
+or `left`. Each entry's `cause` is the action's journal position. Undo and start
+over work as in an ordinary game. `why()` lists one earned point per deposited
+treasure, caves offer no hints, and replay refuses a journal whose regenerated
+entries differ.

@@ -28,7 +28,17 @@ const actions = [
   "extinguish",
   "listen",
   "touch",
+  "talk",
+  "say",
+  "give",
+  "wait",
 ] as const;
+
+function text(value: unknown, path: string) {
+  const result = string(value, path);
+  if (!result) throw new ContractDecodeError(path, "expected a nonempty string");
+  return result;
+}
 
 function normalizedAction(value: unknown, path: string) {
   const kind = literal(record(value, path).kind, actions, path);
@@ -47,7 +57,14 @@ function normalizedAction(value: unknown, path: string) {
       return fields({ kind: choice(kind), target: string })(value, path);
     case "listen":
     case "touch":
+    case "wait":
       return fields({ kind: choice(kind) })(value, path);
+    case "talk":
+      return fields({ kind: choice(kind), characterId: string }, { topic: text })(value, path);
+    case "say":
+      return fields({ kind: choice(kind), text })(value, path);
+    case "give":
+      return fields({ kind: choice(kind), objectId: string, characterId: string })(value, path);
   }
 }
 
@@ -92,7 +109,11 @@ const refusalCodes = [
   "already-opened",
   "hints-off",
   "no-hint",
+  "unknown-character",
+  "not-present",
+  "declined",
 ] as const;
+export const privateGameRefusalCodes: readonly PrivateGameRefusalCode[] = refusalCodes;
 export type PrivateGameRefusalCode = (typeof refusalCodes)[number];
 const refusalFields = { code: string, reason: string };
 /** A code newer than this client decodes with its reason, marked `unknownCode: true`. */
@@ -131,6 +152,52 @@ function look(value: unknown, path: string) {
   )(value, path);
 }
 
+export const decodePrivateGamePerson = fields({
+  id: string,
+  name: string,
+  kind: choice("visitor", "inhabitant"),
+});
+export type PrivateGamePerson = ReturnType<typeof decodePrivateGamePerson>;
+
+export const decodePrivateGameSpeech = fields({ speaker: decodePrivateGamePerson, text: string });
+export type PrivateGameSpeech = ReturnType<typeof decodePrivateGameSpeech>;
+
+export function decodePrivateGamePerception(value: unknown, path = "perception") {
+  const kind = literal(record(value, path).kind, ["speech", "arrived", "left", "act"], path);
+  switch (kind) {
+    case "speech":
+      return fields({ kind: choice(kind), speaker: decodePrivateGamePerson, text: string })(
+        value,
+        path,
+      );
+    case "arrived":
+    case "left":
+      return fields({ kind: choice(kind), person: decodePrivateGamePerson })(value, path);
+    case "act":
+      return fields({ kind: choice(kind), person: decodePrivateGamePerson, text: string })(
+        value,
+        path,
+      );
+  }
+}
+export type PrivateGamePerception = ReturnType<typeof decodePrivateGamePerception>;
+
+export const decodePrivateGamePerceptions = fields({
+  perceptions: list(
+    fields({
+      position: positiveInteger,
+      cause: nonNegativeInteger,
+      perception: decodePrivateGamePerception,
+    }),
+  ),
+});
+export type PrivateGamePerceptions = ReturnType<typeof decodePrivateGamePerceptions>;
+
+export interface PrivateGamePerceptionsOptions {
+  readonly after?: number;
+  readonly waitMs?: number;
+}
+
 const player = { gameId: string, guestId: string };
 const score = { score: integer };
 const scoreDetails = { maximumScore: positiveInteger, rank: string };
@@ -142,9 +209,11 @@ export const decodePrivateGameAnswer = fields(
     outcome: choice("playing", "won"),
     look,
     inventory: list(string),
+    people: list(decodePrivateGamePerson),
   },
   {
     ...scoreDetails,
+    speech: list(decodePrivateGameSpeech),
     refusal,
     sounds: list(string),
     found: list(fields({ id: string, name: string })),
@@ -353,7 +422,17 @@ const visit = { place: string };
 function entry(value: unknown, path: string) {
   const kind = literal(
     record(value, path).kind,
-    ["started", "action", "hearing", "point", "undo", "start-over", "hint-request", "hint"],
+    [
+      "started",
+      "action",
+      "hearing",
+      "perception",
+      "point",
+      "undo",
+      "start-over",
+      "hint-request",
+      "hint",
+    ],
     path,
   );
   switch (kind) {
@@ -366,6 +445,12 @@ function entry(value: unknown, path: string) {
         value,
         path,
       );
+    case "perception":
+      return fields({
+        kind: choice(kind),
+        cause: nonNegativeInteger,
+        perception: decodePrivateGamePerception,
+      })(value, path);
     case "hint-request":
       return fields({ kind: choice(kind) })(value, path);
     case "hint":
@@ -588,6 +673,27 @@ export class PrivateGameClient {
     options?: PrivateGamePlayerOptions,
   ): PlayerResult<PrivateGameWhy> {
     return this.request(options, `${gamePath(gameId)}/why`, token, decodePrivateGameWhy);
+  }
+  /** Perception entries after journal position `after`, waiting up to `waitMs` for the next one. */
+  perceptions(
+    gameId: string,
+    token: string,
+    { after, waitMs }: PrivateGamePerceptionsOptions = {},
+    options?: PrivateGamePlayerOptions,
+  ): PlayerResult<PrivateGamePerceptions> {
+    const params = new URLSearchParams();
+    if (after !== undefined) params.set("after", String(nonNegativeInteger(after, "after")));
+    if (waitMs !== undefined) {
+      if (nonNegativeInteger(waitMs, "waitMs") > 30_000)
+        throw new ContractDecodeError("waitMs", "expected at most 30000");
+      params.set("waitMs", String(waitMs));
+    }
+    return this.request(
+      options,
+      `${gamePath(gameId)}/perceptions${params.size ? `?${params}` : ""}`,
+      token,
+      decodePrivateGamePerceptions,
+    );
   }
   whyEvent(
     gameId: string,

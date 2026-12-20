@@ -455,6 +455,7 @@ it("decodes a refusal code newer than the client as a refusal with the world's r
   const answer = decodePrivateGameAnswer({
     ...{ gameId: "game", guestId: "guest", score: 0, turn: 1, outcome: "playing", look },
     inventory: [],
+    people: [],
     refusal: { code: "newer-than-client", reason },
   });
   expect(answer.refusal).toEqual({ code: "newer-than-client", reason, unknownCode: true });

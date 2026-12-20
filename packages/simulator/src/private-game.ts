@@ -26,6 +26,7 @@ import {
 import type { GameFact, PrivateGameRules } from "@clockgrove/world-pack-sdk";
 import { bytesEqual } from "./canonical-decode.js";
 import { bindCave } from "./cave.js";
+import { caveSessions } from "./cave-game.js";
 import { caveGames } from "./cave-session.js";
 import { bindExpedition } from "./expedition.js";
 import { expeditionGames } from "./expedition-session.js";
@@ -46,7 +47,33 @@ export type GameAction =
       readonly toolId: ObjectId;
       readonly targetId: ObjectId;
       readonly use: ObjectUse;
-    };
+    }
+  | { readonly kind: "talk"; readonly characterId: string; readonly topic?: string }
+  | { readonly kind: "say"; readonly text: string }
+  | { readonly kind: "give"; readonly objectId: ObjectId; readonly characterId: string }
+  | { readonly kind: "wait" };
+
+export interface PrivateGamePerson {
+  readonly id: string;
+  readonly name: string;
+  readonly kind: "visitor" | "inhabitant";
+}
+
+export interface PrivateGameSpeech {
+  readonly speaker: PrivateGamePerson;
+  readonly text: string;
+}
+
+export type PrivateGamePerception =
+  | ({ readonly kind: "speech" } & PrivateGameSpeech)
+  | { readonly kind: "arrived" | "left"; readonly person: PrivateGamePerson }
+  | { readonly kind: "act"; readonly person: PrivateGamePerson; readonly text: string };
+
+type CharacterFact =
+  | { readonly kind: "talked"; readonly characterId: string }
+  | { readonly kind: "said" }
+  | { readonly kind: "gave"; readonly objectId: string; readonly characterId: string }
+  | { readonly kind: "waited" };
 
 type Space = Parameters<typeof decideVisitorMobility>[0]["spaceDefinitions"][number];
 export interface PrivateGameDefinition {
@@ -59,7 +86,7 @@ export interface PrivateGameDefinition {
   };
 }
 
-interface Guest {
+export interface Guest {
   readonly gameId: string;
   readonly guestId: string;
 }
@@ -75,15 +102,20 @@ export type GameEvent =
   | {
       readonly kind: "action";
       readonly action: GameAction;
-      readonly event: GameFact;
+      readonly event: GameFact | CharacterFact;
       readonly facts?: readonly VisitorSenseFact[];
+    }
+  | {
+      readonly kind: "perception";
+      readonly cause: number;
+      readonly perception: PrivateGamePerception;
     }
   | { readonly kind: "hearing"; readonly cause: number; readonly hearing: SoundHearing }
   | { readonly kind: "point"; readonly id: string; readonly cause: number }
   | { readonly kind: "undo"; readonly action: number | null }
   | { readonly kind: "start-over" };
 
-interface SoundExplanation {
+export interface SoundExplanation {
   readonly kind: SoundHearing["kind"];
   readonly text: string;
   readonly cause: number;
@@ -95,16 +127,18 @@ interface Turn extends MobilityState {
   readonly senses: VisitorSenses;
   readonly changes: readonly SoundExplanation[];
   readonly spaceId: SpaceId;
-  readonly earned: readonly {
-    readonly id: string;
-    readonly cause: number;
-    readonly event: GameFact;
-  }[];
+  readonly earned: readonly EarnedPoint[];
   readonly outcome: "playing" | "won";
   readonly action: number;
 }
 
-type Refusal = { readonly code: string; readonly reason: string };
+export interface EarnedPoint {
+  readonly id: string;
+  readonly cause: number;
+  readonly event: GameFact;
+}
+
+export type Refusal = { readonly code: string; readonly reason: string };
 
 export interface GameAnswer extends Guest {
   readonly turn: number;
@@ -114,17 +148,45 @@ export interface GameAnswer extends Guest {
   readonly outcome: Turn["outcome"];
   readonly look: ReturnType<typeof lookAsVisitor>;
   readonly inventory: readonly ObjectId[];
+  readonly people: readonly PrivateGamePerson[];
+  readonly speech?: readonly PrivateGameSpeech[];
   readonly refusal?: Refusal;
   readonly sounds?: readonly string[];
   readonly changes?: readonly SoundExplanation[];
   readonly found?: readonly { readonly id: ObjectId; readonly name: string }[];
 }
 
-interface GameSnapshot extends GameAnswer, MobilityState {
+export interface GameSnapshot extends GameAnswer, MobilityState {
   readonly senses: VisitorSenses;
   readonly spaceId: SpaceId;
   readonly earned: Turn["earned"];
   readonly journal: GameEvent[];
+}
+
+/** A cave snapshot is its answer and journal; only an ordinary game adds its world state. */
+export type PrivateGameSnapshot = GameAnswer & { readonly journal: GameEvent[] } & Partial<
+    Omit<GameSnapshot, keyof GameAnswer | "journal">
+  >;
+
+/** Ordinary and cave games share one session interface. */
+export interface PrivateGameSession {
+  read(): GameAnswer;
+  act(action: GameAction): GameAnswer;
+  undo(): GameAnswer;
+  startOver(): GameAnswer;
+  why(): EarnedPoint[];
+  hint(): HintResult;
+  hintCosts(): { cause: number; cost: number }[];
+  history(): { entry: GameEvent; place: string | undefined }[];
+  whySounds(): SoundExplanation[];
+  snapshot(): PrivateGameSnapshot;
+}
+
+/** Narrow a snapshot to an ordinary game's; walkthroughs explore only ordinary games. */
+export function ordinarySnapshot(snapshot: PrivateGameSnapshot): GameSnapshot {
+  if (!snapshot.state || !snapshot.possessions || !snapshot.senses || !snapshot.spaceId)
+    throw new Error("Expected an ordinary private game");
+  return snapshot as GameSnapshot;
 }
 
 function matches(pattern: GameFact, event: GameFact) {
@@ -177,7 +239,7 @@ export function createPrivateGameWorld(
     changes: [],
   };
 
-  function session({ gameId, guestId }: Guest, turns: Turn[] = [origin]) {
+  function session({ gameId, guestId }: Guest, turns: Turn[] = [origin]): PrivateGameSession {
     if (policy.game?.expedition) throw new Error("Use the expedition session for this game");
     if (policy.game?.cave) throw new Error("Use the cave session for this game");
     const personaId = decodeOpaqueId(guestId, "WorldPersonaId");
@@ -257,6 +319,7 @@ export function createPrivateGameWorld(
         outcome,
         look: lookAsVisitor(policy, spaceId, state, possessions, { personaId, senses }),
         inventory: [...new Set(visitorInventory(possessions, personaId).map(publicId))],
+        people: [],
         ...(hasSounds
           ? {
               sounds: audibleStandingSounds(
@@ -401,6 +464,15 @@ export function createPrivateGameWorld(
           event = { kind: "sensed", sense: kind };
           break;
         }
+        case "talk":
+        case "give":
+          return read({ code: "unknown-character", reason: "No one here answers to that name." });
+        case "say":
+        case "wait":
+          return read({
+            code: "policy-denied",
+            reason: "Nothing here listens or moves on its own.",
+          });
         default:
           throw new Error("Unknown game action");
       }
@@ -475,6 +547,8 @@ export function createPrivateGameWorld(
           case "touch":
           case "listen":
             return true;
+          default:
+            return false;
         }
       }
       turns.push({
@@ -525,7 +599,12 @@ export function createPrivateGameWorld(
     };
   }
 
-  function restore(history: readonly GameEvent[]) {
+  let caves: ReturnType<typeof caveSessions> | undefined;
+  function restore(history: readonly GameEvent[]): PrivateGameSession {
+    if (policy.game?.cave) {
+      caves ??= caveSessions({ policy, state }, origin.spaceId);
+      return caves.restore(history);
+    }
     const start = history[0];
     if (start?.kind !== "started") throw new Error("Missing game start");
     const game = session(start);
@@ -561,15 +640,19 @@ export function createPrivateGameWorld(
       if (issuer !== trustedIssuer) throw new Error("Untrusted game issuer");
       return expeditionGames(bindExpedition({ policy, state }, origin.spaceId), issuer);
     },
-    start(issuer: GameIssuer) {
+    start(issuer: GameIssuer): PrivateGameSession {
       if (issuer !== trustedIssuer) throw new Error("Untrusted game issuer");
+      if (policy.game?.cave) {
+        caves ??= caveSessions({ policy, state }, origin.spaceId);
+        return caves.start(issuer.issue());
+      }
       return session(issuer.issue());
     },
-    resume(issuer: GameIssuer, history: readonly GameEvent[]) {
+    resume(issuer: GameIssuer, history: readonly GameEvent[]): PrivateGameSession {
       if (issuer !== trustedIssuer) throw new Error("Untrusted game issuer");
       return restore(history);
     },
-    replay(history: readonly GameEvent[]) {
+    replay(history: readonly GameEvent[]): PrivateGameSnapshot {
       return restore(history).snapshot();
     },
   };
