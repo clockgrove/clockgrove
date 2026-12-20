@@ -313,7 +313,14 @@ export function decideVisitorSense(
   } else {
     const candidates = visitorDiscoveryCandidates(policy, current, visitor);
     if (!candidates) return unknown;
-    for (const { item, fact, rule } of candidates) {
+    const applicable = candidates.filter(({ item, rule }) =>
+      rule?.actions ? rule.actions.includes(action.kind) : item.discoverBy === action.kind,
+    );
+    if (!applicable.length) {
+      const refusal = candidates.find(({ rule }) => rule)?.rule;
+      if (refusal) return { ok: false, code: "state-condition", reason: refusal.reason } as const;
+    }
+    for (const { item, fact, rule } of applicable) {
       if (rule) {
         const denial = visitorConditionDenial(
           policy,
@@ -324,7 +331,7 @@ export function decideVisitorSense(
           action.kind,
         );
         if (denial) return denial;
-      } else if (item.discoverBy !== action.kind) continue;
+      }
       facts.push(fact);
       found.push({ id: decodeOpaqueId(handle(policy, item), "ObjectId"), name: item.name });
     }
