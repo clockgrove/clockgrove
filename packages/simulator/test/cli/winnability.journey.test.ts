@@ -91,7 +91,12 @@ it("finds a sensory win from the installed visitor policy", async () => {
 });
 
 it("finds a win from every cave position including every confirmed death recovery", async () => {
-  const run = await runExecutable(["pack", "winnability", "--pack", "worlds/fixture/expedition"]);
+  const run = await runExecutable([
+    "pack",
+    "winnability",
+    "--pack",
+    "packages/simulator/test/fixtures/expedition",
+  ]);
   expect(run.stderr).toBe("");
   expect(run.exitCode).toBe(0);
   expect(readEnvelope(run.stdout).result).toEqual({

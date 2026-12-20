@@ -12,7 +12,7 @@ import {
   type GameIssuer,
   seedGenesis,
 } from "../../src/index.js";
-import { loadPack, WORLDS_ROOT } from "../conformance/pack-source.js";
+import { loadPack } from "../conformance/pack-source.js";
 import { sha256Hex } from "./lamp-hall.js";
 
 type World = ReturnType<typeof createPrivateGameWorld>;
@@ -23,7 +23,7 @@ export async function loadExpedition(): Promise<{
   bind: (input?: VisitorPolicy) => World;
   expedition: ReturnType<World["expedition"]>;
 }> {
-  const { source } = await loadPack(join(WORLDS_ROOT, "fixture", "expedition"));
+  const { source } = await loadPack(join(import.meta.dirname, "expedition"));
   const ports = { sha256: sha256Hex };
   const packPorts = createSimulatorPackPorts(ports);
   const validated = await validateWorldPack(source, packPorts);

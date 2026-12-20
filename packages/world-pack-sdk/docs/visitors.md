@@ -139,7 +139,7 @@ override a denial or the archetype ceiling. These bindings confer no object-use 
 
 The visitor policy can include a `game` for [private play](../../simulator/docs/private-game.md).
 For a retrieval game, make `expedition` the only field of `game`. See the
-[fixture policy](../../../worlds/fixture/expedition/resources/policies/visitors.json).
+[fixture policy](../../simulator/test/fixtures/expedition/resources/policies/visitors.json).
 Name two distinct entities (`lightId`, `treasureId`) and two distinct spaces
 (`source`, `hazard`). Return the treasure to the entry space to win. The light
 and reservoir each hold `capacity` units (1–6 to bound exhaustive search).

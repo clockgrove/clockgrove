@@ -165,7 +165,7 @@ when no further hint is available.
 
 ## Play the humming stone cave
 
-Use the [fixture pack](../../../worlds/fixture/expedition/manifest.json) to create a private
+Use the [fixture pack](../test/fixtures/expedition/manifest.json) to create a private
 world as above. For a policy with `game.expedition`, use the issuer to open its expedition
 instead of an ordinary session. Give each visitor a separate game.
 
@@ -209,7 +209,7 @@ a separate game from it, so never accept visitor-supplied history as authority.
 
 ## Expedition winnability
 
-`pack winnability --pack worlds/fixture/expedition` checks the same seeded game. It explores every
+`pack winnability --pack packages/simulator/test/fixtures/expedition` checks the same seeded game. It explores every
 reachable physical position, accepting every fatal turn. Cancelling, undoing and restoring
 only revisit positions. The check follows edges backwards from wins to verify that every
 position, including every return to the hut after death, has a route to victory.
