@@ -18,7 +18,16 @@ export interface CaveState {
   readonly won: boolean;
 }
 
+export interface CaveRenewal {
+  readonly kind: "renewal";
+  readonly rule: "per-visitor";
+  readonly actor: string;
+  readonly cause: "first-accepted-command";
+  readonly turn: number;
+}
+
 export type CaveEvent =
+  | CaveRenewal
   | Exchange
   | Corner
   | ReturnType<typeof answer>
@@ -423,6 +432,7 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
     ]);
   }
   return {
+    renewal: rules.renewal,
     initial,
     turn,
     steps,

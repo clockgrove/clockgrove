@@ -2,6 +2,7 @@ import { decodeOpaqueId } from "@clockgrove/contracts";
 import { canonicalSerialize } from "@clockgrove/kernel";
 import { bindCave, type CaveState } from "../src/cave.js";
 import type { Rules } from "../src/cave-choices.js";
+import { caveGames } from "../src/cave-session.js";
 import {
   createPrivateGameWorld,
   type ExpeditionAction,
@@ -12,6 +13,8 @@ import {
 import { explore, type Position } from "../src/walkthrough.js";
 import { failed, succeed } from "./envelope.js";
 import { exploreShared } from "./shared-cave.js";
+
+const issuer = { issue: () => ({ gameId: "game-check", guestId: "guest-check" }) };
 
 export function checkWinnability(definition: PrivateGameDefinition) {
   const { win, expedition, cave, points = [] } = definition.policy.game ?? {};
@@ -37,7 +40,6 @@ export function checkWinnability(definition: PrivateGameDefinition) {
       path: "game.win",
       message: "The visitor policy needs a winning event or required points.",
     });
-  const issuer = { issue: () => ({ gameId: "game-check", guestId: "guest-check" }) };
   const world = createPrivateGameWorld(definition, issuer);
   if (expedition) {
     let game: ReturnType<typeof world.expedition>;
@@ -243,6 +245,46 @@ function checkCave(game: Cave, rules: Rules, home: string, hermitRoom: string) {
         { state: position.state, route: caveRoute(position) },
       );
   }
+  const walkthrough = caveRoute(first);
+  if (rules.renewal === "per-visitor") {
+    const board = caveGames(game, issuer).shared("game-check");
+    const visitor = (id: string) => board.visitor(decodeOpaqueId(id, "SubjectId"));
+    const firstVisitor = visitor("first");
+    const wins = (player: typeof firstVisitor) => {
+      const { won, credit } = player.view();
+      return won && credit === rules.treasures.length;
+    };
+    function arrives(id: string) {
+      const player = visitor(id);
+      return (
+        !player.view().won && walkthrough.every((action) => player.act(action).ok) && wins(player)
+      );
+    }
+
+    // Pause just before the final deposit, with the first visitor holding treasure.
+    const midGame =
+      walkthrough.slice(0, -1).every((action) => firstVisitor.act(action).ok) &&
+      !firstVisitor.view().won &&
+      arrives("mid-game");
+    const afterWin =
+      midGame &&
+      firstVisitor.act(walkthrough.at(-1)!).ok &&
+      wins(firstVisitor) &&
+      arrives("after-win") &&
+      wins(firstVisitor) &&
+      wins(visitor("mid-game"));
+    const shared = { midGame, afterWin };
+    if (!afterWin)
+      return failed(
+        {
+          code: "UNPROVEN_RECOVERY",
+          path: "game.cave.renewal",
+          message: "Cannot verify independent victories for arriving visitors.",
+        },
+        { shared },
+      );
+    return succeed({ walkthrough, positions: positions.size, shared });
+  }
   const { shared, recoveries } = exploreShared(game, rules, home, hermitRoom);
   // Report failures closest to a completed game first.
   const deposits = (s: CaveState) =>
@@ -258,7 +300,7 @@ function checkCave(game: Cave, rules: Rules, home: string, hermitRoom: string) {
         { state },
       );
   }
-  return succeed({ walkthrough: caveRoute(first), positions: positions.size, shared });
+  return succeed({ walkthrough, positions: positions.size, shared });
 }
 
 function canFinish(game: Cave, start: CaveState, proven: Map<string, CavePosition>) {

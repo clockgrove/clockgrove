@@ -70,6 +70,85 @@ it("recalls an abandoned key, preserves its holder's treasure and replays a shar
   );
 });
 
+it("renews a hunt on the first accepted command and explains its cause on replay", async () => {
+  const { definition } = await caveFixture(false, "renewal");
+  const games = createPrivateGameWorld(definition, issuer).cave(issuer);
+  const board = games.shared("mine");
+  const a = decodeOpaqueId("alice", "SubjectId");
+  const alice = board.visitor(a);
+  expect(alice.act("go mouth").ok).toBe(false);
+  alice.act("take key");
+  board.visitor(a).act("go mouth");
+  const history = board.journal();
+  const renewal = {
+    kind: "renewal",
+    actor: "alice",
+    rule: "per-visitor",
+    cause: "first-accepted-command",
+    turn: 1,
+  } as const;
+  expect(history.flatMap((r) => r.events.filter((e) => e.kind === "renewal"))).toEqual([renewal]);
+  expect(games.shared("mine", history).visitor(a).act("why?")).toMatchObject({
+    ok: true,
+    record: {
+      events: [],
+      message:
+        "alice's first accepted command on turn 1 renewed the treasures and puzzles under the per-visitor rule.",
+    },
+  });
+  expect(() =>
+    games.shared(
+      "mine",
+      history.with(0, {
+        ...history[0]!,
+        events: [{ ...renewal, turn: 2 }, ...history[0]!.events.slice(1)],
+      }),
+    ),
+  ).toThrow("Inconsistent cave journal");
+});
+
+it("lets another visitor win with a humming stone while a lantern burns below", async () => {
+  const { definition } = await caveFixture(false, "renewal");
+  const games = createPrivateGameWorld(definition, issuer).cave(issuer);
+  const board = games.shared("mine");
+  const a = decodeOpaqueId("alice", "SubjectId");
+  const alice = board.visitor(a);
+  for (const command of [
+    "take key",
+    "go mouth",
+    "take humming stone",
+    "go hut",
+    "take lantern",
+    "go mouth",
+    "go seep",
+    "go stairs",
+    "use key on gate",
+    "light",
+    "go ledge",
+  ])
+    expect(alice.act(command).ok).toBe(true);
+  const below = alice.view();
+  expect(below).toMatchObject({
+    place: "cave.ledge",
+    lit: true,
+    burningLanterns: ["alice"],
+    inventory: ["lantern", "key", "humming stone"],
+    won: false,
+  });
+  const bob = board.visitor(decodeOpaqueId("bob", "SubjectId"));
+  expect(bob.view()).toMatchObject({ burningLanterns: ["alice"], lit: false });
+  for (const command of [
+    "take key",
+    "go mouth",
+    "take humming stone",
+    "go hut",
+    "deposit humming stone",
+  ])
+    expect(bob.act(command).ok).toBe(true);
+  expect(bob.view()).toMatchObject({ credit: 1, won: true, burningLanterns: ["alice"] });
+  expect(games.shared("mine", board.journal()).visitor(a).view()).toEqual(below);
+});
+
 it("leaves the stone on a live pass and reconstructs that choice without the chooser", async () => {
   const game = cave.start();
   game.act("take key");
