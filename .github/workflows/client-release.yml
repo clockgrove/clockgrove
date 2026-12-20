@@ -48,7 +48,9 @@ jobs:
     needs: build
     if: ${{ needs.build.outputs.ready == 'true' }}
     runs-on: ubuntu-26.04
-    timeout-minutes: 10
+    # No job cap: the publish step ends when npm lists each version, which took about 9 minutes for
+    # the 23 MB create-clockgrove archive. Ending sooner left a version npm had accepted but not yet
+    # listed, and the next run then picked that same version again (#1657).
     environment:
       name: npm-release
     permissions:
