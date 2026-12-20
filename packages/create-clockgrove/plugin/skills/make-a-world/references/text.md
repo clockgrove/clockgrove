@@ -111,7 +111,7 @@ clockgrove pack check --pack text-pack
 ```
 
 The first command builds and runs the same check as `clockgrove pack winnability --pack text-pack`.
-On success, the second checks the pack and replays its generated opening scenario.
+On success, the second uses the toolchain’s Wrangler peer to check the pack and replay its generated opening scenario.
 Never edit the generated pack directly. Inspect the walkthrough against the intended
 solutions. On refusal keep the last good pack. Repair field errors, follow the reported
 route into a trap and add a way back, or restore a missing prerequisite for an unreachable
