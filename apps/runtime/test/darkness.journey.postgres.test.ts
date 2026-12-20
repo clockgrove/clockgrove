@@ -233,7 +233,7 @@ it("replays personal discoveries and hearing evidence after shared light changes
           {
             id: "visitor-group-7",
             name: "glasses",
-            description: "You cannot tell the glasses apart in the light.",
+            description: "A high-backed oak chair.",
           },
         ]),
       );

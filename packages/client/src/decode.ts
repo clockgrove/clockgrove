@@ -32,3 +32,24 @@ export function choice<T extends string>(...choices: T[]): Decode<T> {
 export function list<T>(decode: Decode<T>): Decode<readonly T[]> {
   return (v, p) => array(v, p, decode);
 }
+
+/**
+ * A value whose `code` comes from a closed list, or a code newer than this client: kept as sent and
+ * marked `unknownCode: true`. Narrow on `unknownCode` before an exhaustive switch over the known codes.
+ */
+export type Coded<D extends { readonly code: string }, T extends string> =
+  | (D & { readonly code: T; readonly unknownCode?: never })
+  | (D & { readonly unknownCode: true });
+
+/** Decodes with `decode`, then marks a `code` outside `codes` unknown instead of refusing it. */
+export function coded<D extends { readonly code: string }, T extends string>(
+  decode: Decode<D>,
+  ...codes: T[]
+): Decode<Coded<D, T>> {
+  const known = (value: D): value is D & { readonly code: T } =>
+    (codes as readonly string[]).includes(value.code);
+  return (v, p) => {
+    const value = decode(v, p);
+    return known(value) ? value : { ...value, unknownCode: true as const };
+  };
+}

@@ -9,7 +9,7 @@ import {
   record,
   string,
 } from "@clockgrove/contracts/client";
-import { choice, type Decode, type Decoded, fieldsAt, list } from "./decode.js";
+import { choice, coded, type Decode, fieldsAt, list } from "./decode.js";
 import { type Traced, type TraceOptions, traced } from "./trace.js";
 import { refusalFrom } from "./world-client.js";
 
@@ -64,43 +64,43 @@ export function decodePrivateGameAction(value: unknown, path = "action"): Privat
 }
 
 const travelCodes = ["not-joined", "unknown-space", "no-exit", "too-dark", "entry-denied"] as const;
-const refusal = {
-  code: choice(
-    ...travelCodes,
-    "won",
-    "turn-limit",
-    "unknown-target",
-    "group",
-    "not-light",
-    "state-condition",
-    "policy-denied",
-    "unavailable",
-    "anchored",
-    "space-only",
-    "invalid-crossing",
-    "wrong-placement",
-    "not-held",
-    "inaccessible",
-    "full",
-    "unknown-use",
-    "same-object",
-    "tool-unreachable",
-    "target-unreachable",
-    "tool-unsupported",
-    "target-unsupported",
-    "missing-physics",
-    "unusable",
-    "already-opened",
-    "hints-off",
-    "no-hint",
-  ),
-  reason: string,
-};
-export type PrivateGameRefusal = Decoded<typeof refusal>;
-export type PrivateGameRefusalCode = PrivateGameRefusal["code"];
+const refusalCodes = [
+  ...travelCodes,
+  "won",
+  "turn-limit",
+  "unknown-target",
+  "group",
+  "not-light",
+  "state-condition",
+  "policy-denied",
+  "unavailable",
+  "anchored",
+  "space-only",
+  "invalid-crossing",
+  "wrong-placement",
+  "not-held",
+  "inaccessible",
+  "full",
+  "unknown-use",
+  "same-object",
+  "tool-unreachable",
+  "target-unreachable",
+  "tool-unsupported",
+  "target-unsupported",
+  "missing-physics",
+  "unusable",
+  "already-opened",
+  "hints-off",
+  "no-hint",
+] as const;
+export type PrivateGameRefusalCode = (typeof refusalCodes)[number];
+const refusalFields = { code: string, reason: string };
+/** A code newer than this client decodes with its reason, marked `unknownCode: true`. */
+const refusal = coded(fields(refusalFields), ...refusalCodes);
+export type PrivateGameRefusal = ReturnType<typeof refusal>;
 
 const hintLevel = choice("nudge", "pointer", "answer");
-const hintRefusal = fields({ refusal: fields(refusal) });
+const hintRefusal = fields({ refusal });
 const hintAnswer = fields({
   hint: fields({ level: hintLevel, cost: nonNegativeInteger, text: string }),
 });
@@ -113,10 +113,10 @@ function look(value: unknown, path: string) {
   const { ok } = record(value, path);
   if (typeof ok !== "boolean") throw new ContractDecodeError(path, "expected a look result");
   if (!ok)
-    return fields({ ok: () => false as const, code: choice(...travelCodes), reason: string })(
-      value,
-      path,
-    );
+    return coded(
+      fields({ ok: () => false as const, code: string, reason: string }),
+      ...travelCodes,
+    )(value, path);
   return fields(
     {
       ok: () => true as const,
@@ -145,7 +145,7 @@ export const decodePrivateGameAnswer = fields(
   },
   {
     ...scoreDetails,
-    refusal: fields(refusal),
+    refusal,
     sounds: list(string),
     found: list(fields({ id: string, name: string })),
     changes: list(
@@ -297,7 +297,7 @@ function callHeader(note: PrivateGameCallNote) {
 
 export const decodePrivateGameScore = fields(score, scoreDetails);
 export type PrivateGameScore = ReturnType<typeof decodePrivateGameScore>;
-const explanation = fields(refusal, { rule: string });
+const explanation = coded(fields(refusalFields, { rule: string }), ...refusalCodes);
 export const decodePrivateGameWhy = fields({
   refusal: (value: unknown, path: string) => (value === null ? null : explanation(value, path)),
 });
