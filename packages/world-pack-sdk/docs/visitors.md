@@ -140,3 +140,29 @@ Use `kind` with these fields, referring to ids from this visitor policy.
 | `use` | `targetId`, `use` (`strike`, `open`, `pry`, `consume`) |
 | `sensed` | `sense` (`light`, `extinguish`, `listen`, `touch`) |
 | `sound-stopped`, `sound-returned` | `soundId` heard by this player |
+
+### Hints
+
+Omit `game.hints` or use `{ "policy": "off" }` to disable escalating hints.
+Use `{ "policy": "walkthrough" }` for the next step on a shortest route to victory.
+For authored hints, list one or more distinct game point ids in the order to help
+with unearned points. For the game above, `game.hints` might be
+
+```json
+{
+  "policy": "authored",
+  "cost": 1,
+  "points": [
+    {
+      "point": "listen",
+      "nudge": "Try another sense.",
+      "pointer": "What can you hear?",
+      "answer": "Listen."
+    }
+  ]
+}
+```
+
+Each hint shown costs `cost` points, a nonnegative safe integer defaulting to
+zero. Use `offReason` for the disabled sentence and `unseen` for the sentence
+shown when the next step requires something the guest has yet to perceive.

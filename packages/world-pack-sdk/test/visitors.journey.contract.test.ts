@@ -363,3 +363,28 @@ it("validates game awards, ranks and winning references in the installed visitor
     });
   }
 });
+
+it("validates hint policies and ties authored hints to declared game points", async () => {
+  const points = [{ id: "heard", when: { kind: "sensed", sense: "listen" } }];
+  const hint = { point: "heard", nudge: "Try.", pointer: "Hear?", answer: "Listen." };
+  const validate = async (hints: object) =>
+    validateWorldPack(await source({ ...policy, game: { points, hints } }), ports);
+  const authored = { policy: "authored", points: [hint] };
+  for (const hints of [
+    authored,
+    { policy: "off", offReason: "No." },
+    { policy: "walkthrough", cost: 1, unseen: "Explore." },
+  ]) {
+    expect((await validate(hints)).ok).toBe(true);
+  }
+  for (const [hints, field] of [
+    [{ ...authored, points: [{ ...hint, point: "missing" }] }, "points[0].point"],
+    [{ ...authored, cost: -1 }, "cost"],
+    [{ policy: "other" }, "policy"],
+  ] as const) {
+    expect(await validate(hints)).toMatchObject({
+      ok: false,
+      error: { code: "INVALID_POLICY", path: `manifest.policies[0].game.hints.${field}` },
+    });
+  }
+});
