@@ -107,6 +107,33 @@ const playWithMove = `
   }
 `;
 
+const look = `
+  import { readFileSync } from "node:fs";
+  import { SceneProjectionClient, sceneSocket } from "@clockgrove/client";
+  const { origin, scope, player } = JSON.parse(readFileSync(0, "utf8"));
+  const first = Promise.withResolvers();
+  const client = new SceneProjectionClient(scope,
+    () => sceneSocket(scope, async () => player.credential, origin),
+    (status, scene) => {
+      if (status === "ready") first.resolve(scene);
+      if (status === "unavailable") first.reject(new Error(status));
+    });
+  try {
+    await client.connect();
+    const scene = await first.promise;
+    console.log(JSON.stringify({ spaceId: scene.spaceId, objectIds: scene.entities.map(entity => entity.objectId) }));
+  } finally {
+    client.disconnect();
+  }
+`;
+
+async function listFiles(directory: string) {
+  const entries = await readdir(directory, { recursive: true, withFileTypes: true });
+  return entries
+    .filter((entry) => entry.isFile())
+    .map((entry) => relative(directory, join(entry.parentPath, entry.name)));
+}
+
 async function prepareShowcase(reference: string, sample: string) {
   await cp(reference, sample, { recursive: true });
   const scenarioPath = join(sample, "local-scenarios/showcase.json");
@@ -267,6 +294,17 @@ it("plays the installed local world through the packed client and shuts down cle
       path,
     ).toBe(true);
   }
+  const fixture = join(scratch, "node_modules/clockgrove/examples/fixture");
+  const pack = resolve(source, "..");
+  const shipped = (await listFiles(fixture)).sort();
+  const resources = (await listFiles(join(pack, "resources"))).map((path) =>
+    join("resources", path),
+  );
+  expect(shipped).toEqual(["README.md", "manifest.json", "runtime.json", ...resources].sort());
+  for (const path of shipped) {
+    const origin = join(pack, path === "runtime.json" ? "reference/runtime.json" : path);
+    expect((await readFile(join(fixture, path))).equals(await readFile(origin)), path).toBe(true);
+  }
   const postgres = execFileSync("pg_config", ["--bindir"], options).trim();
   const env = {
     ...options.env,
@@ -276,7 +314,28 @@ it("plays the installed local world through the packed client and shuts down cle
     // Restrict the launcher and its Node child to the installation and PostgreSQL tools.
     NODE_OPTIONS: `--permission --allow-fs-read="${scratch}" --allow-fs-write="${scratch}" --allow-fs-read="${postgres}" --allow-child-process ${NET.join(" ")}`,
   };
+  const runClient = async (script: string, input: string) => {
+    const pending = promisify(execFile)(process.execPath, ["--input-type=module", "-e", script], {
+      ...options,
+      env,
+    });
+    pending.child.stdin?.end(input);
+    return (await pending).stdout;
+  };
   await playWorld(["--example", "reference"], env);
+  const beacon = await startWorld(["--example", "fixture"], env);
+  let code: number | null;
+  try {
+    const ready = JSON.parse(beacon.value);
+    expect(ready.event).toBe("clockgrove.world.ready");
+    expect(ready.pack.id).toBe("clockgrove.test-world");
+    const scene = JSON.parse(await runClient(look, beacon.value));
+    expect(scene.spaceId).toBe("beacon.hall");
+    expect(scene.objectIds).toContain("beacon.lamp");
+  } finally {
+    code = await beacon.stop();
+  }
+  expect(code, beacon.logs()).toBe(0);
   await prepareShowcase(reference, join(scratch, "sample"));
   const provider = join(scratch, "provider.mjs");
   await writeFile(provider, gateway);
@@ -290,19 +349,10 @@ it("plays the installed local world through the packed client and shuts down cle
     },
   );
 
-  async function playWorld(args: string[], environment: NodeJS.ProcessEnv) {
+  async function startWorld(args: string[], environment: NodeJS.ProcessEnv) {
     const world = spawn(
       process.execPath,
-      [
-        "node_modules/.bin/clockgrove",
-        "world",
-        "dev",
-        ...args,
-        "--scenario",
-        "showcase",
-        "--port",
-        "0",
-      ],
+      ["node_modules/.bin/clockgrove", "world", "dev", ...args, "--port", "0"],
       { cwd: scratch, env: environment, timeout: options.timeout },
     );
     const exited = once(world, "close");
@@ -310,28 +360,35 @@ it("plays the installed local world through the packed client and shuts down cle
     world.stderr.setEncoding("utf8").on("data", (text) => {
       logs += text;
     });
+    const stop = async () => {
+      world.kill("SIGTERM");
+      await exited;
+      return world.exitCode;
+    };
     try {
       const lines = createInterface({ input: world.stdout });
       const { value } = await lines[Symbol.asyncIterator]().next();
       if (!value) throw new Error(`World exited before ready: ${logs}`);
+      return { value: value as string, logs: () => logs, stop };
+    } catch (error) {
+      await stop();
+      throw error;
+    }
+  }
+
+  async function playWorld(args: string[], environment: NodeJS.ProcessEnv) {
+    const { value, logs, stop } = await startWorld(
+      [...args, "--scenario", "showcase"],
+      environment,
+    );
+    let code: number | null;
+    try {
       const ready = JSON.parse(value);
       const edited = args.includes("--pack");
       const read = await inspection(value);
-      const runClient = async (script: string) => {
-        const pending = promisify(execFile)(
-          process.execPath,
-          ["--input-type=module", "-e", script],
-          {
-            ...options,
-            env,
-          },
-        );
-        pending.child.stdin?.end(value);
-        return (await pending).stdout;
-      };
       const game = Promise.resolve().then(async () => {
         if (!edited) return;
-        const result = await runClient(playGame);
+        const result = await runClient(playGame, value);
         const { answer, north, up } = JSON.parse(result);
         expect(answer.turn).toBe(0);
         expect(north).toMatchObject({ turn: 1, outcome: "playing", look: { name: "Store" } });
@@ -389,7 +446,7 @@ it("plays the installed local world through the packed client and shuts down cle
             expect(ready[role].credential.length).toBeGreaterThan(0);
           }
         }
-        const result = JSON.parse(await runClient(edited ? playWithMove : play));
+        const result = JSON.parse(await runClient(edited ? playWithMove : play, value));
         expect(result).toMatchObject({
           spaceId: "fixture.neighborhood",
           receipt: {
@@ -403,7 +460,9 @@ it("plays the installed local world through the packed client and shuts down cle
         });
         if (!edited) return;
         const { tenantId, worldId, timelineId } = ready.scope;
-        const grants = logs.split("\n").filter((line) => line.includes("clockgrove.local.grant"));
+        const grants = logs()
+          .split("\n")
+          .filter((line) => line.includes("clockgrove.local.grant"));
         expect(grants.map((line) => JSON.parse(line))).toEqual([
           {
             event: "clockgrove.local.grant",
@@ -539,9 +598,8 @@ it("plays the installed local world through the packed client and shuts down cle
         if (visit.status === "rejected") throw visit.reason;
       }
     } finally {
-      world.kill("SIGTERM");
-      await exited;
+      code = await stop();
     }
-    expect(world.exitCode, logs).toBe(0);
+    expect(code, logs()).toBe(0);
   }
 });
