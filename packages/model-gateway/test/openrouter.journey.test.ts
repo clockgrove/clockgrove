@@ -17,7 +17,8 @@ import {
 
 // Recorded OpenRouter answers in its published wire shapes: a chat-completions SSE stream whose
 // last chunk carries `usage.cost`, and a Decisions API response.
-const KEY = "sk-or-v1-recorded-fixture-key";
+// The key is synthetic and built at run time, so no key-shaped literal is committed.
+const KEY = `fixture-${crypto.randomUUID()}`;
 const MODEL = "anthropic/claude-opus-5.5";
 const ROUTE = "openrouter/claude-opus-5.5";
 const sse = (chunks: readonly object[]) =>
