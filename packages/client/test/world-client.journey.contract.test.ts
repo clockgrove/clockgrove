@@ -450,19 +450,25 @@ it("sends per-call trace parents and reports the response trace even for a primi
   }
 });
 
-it("decodes a refusal code newer than the client and a carried thing as its look entry", () => {
+it("decodes a refusal code newer than the client, the light and a carried thing as its look entry", () => {
   const reason = "Whatever hums here keeps quiet in the light. Try the dark.";
   const look = { ok: true, name: "Cave", description: "Dark.", exits: [], entities: [] };
   const hammer = { id: "visitor-object-9", name: "Hammer", description: "A heavy iron hammer." };
   const base = { gameId: "game", guestId: "guest", score: 0, turn: 1, outcome: "playing", look };
+  const lit = { ...base, light: "lantern" };
   const answer = decodePrivateGameAnswer({
-    ...base,
+    ...lit,
     inventory: [hammer],
     refusal: { code: "newer-than-client", reason },
   });
   expect(answer.refusal).toEqual({ code: "newer-than-client", reason, unknownCode: true });
   expect(answer.inventory).toEqual([hammer]);
-  expect(() => decodePrivateGameAnswer({ ...base, inventory: ["beacon.hammer"] })).toThrow(
+  expect(answer.light).toBe("lantern");
+  expect(() => decodePrivateGameAnswer({ ...lit, inventory: ["beacon.hammer"] })).toThrow(
     ContractDecodeError,
   );
+  for (const light of ["torch", undefined])
+    expect(() => decodePrivateGameAnswer({ ...base, light, inventory: [] })).toThrow(
+      ContractDecodeError,
+    );
 });

@@ -24,6 +24,11 @@ private games. All paths are relative to `/v1/private-games/cave`.
 - Send `GET` to the root to resume. Send `POST /act` with e.g.
   `{"command":"take lantern"}`. Responses include `gameId`, `mode`, `actor` and
   `view`. Actions include `result`, either an accepted record or a refusal reason.
+- `view.light` sits beside `view.lit` and is exactly one of the answer's
+  [`light`](#play) values: `daylight` in a room not marked dark, `lantern` in a
+  dark room while the lit lantern is held, otherwise `dark`.
+- Send `{"command":"extinguish"}` to put out a held lit lantern. It is offered
+  wherever `light` is: anywhere in a private copy, at home on the shared board.
 - Read `why` in the response for explanations of the latest turn you took.
   Send `GET ?why=1` to inspect your first journal entry if it was turn 1.
   Turn numbers are board-wide. Missing turns and other visitors' turns return
@@ -132,11 +137,20 @@ The usual authentication, body size and game capacity limits apply.
 ## Play
 
 Append the following paths to `/v1/private-games/{gameId}`. Responses are JSON. Of these play requests, send the JSON body shown below or an empty object for other POSTs. A game answer contains `gameId`, `guestId`, `turn`, `score`,
-`outcome` (`playing` or `won`), `look` and `inventory`. It may include `sounds`, `changes`,
-`found`, `ruling` and `refusal`. Both the answer and `GET /score` include `maximumScore` for scored
+`outcome` (`playing` or `won`), `look`, `light` and `inventory`. It may include `sounds`,
+`changes`, `found`, `ruling` and `refusal`. Both the answer and `GET /score` include `maximumScore` for scored
 games and `rank` when the player has reached a title's threshold. The highest qualifying
 threshold wins. Games without points omit both optional fields and start at `score: 0`.
 Hint costs still reduce that score.
+
+Every answer, from start, act, resume, look, undo, restart and copy alike, says how the place
+is lit. The engine decides `light` as exactly one of `daylight` (the place is not dark),
+`lantern` (a dark place reached by a burning light source the player or the place carries) or
+`dark` (nothing lights it). Any entity with `light: true` that burns counts as `lantern`: in
+this repository the Bellwater and expedition lanterns and the text-world fixture's torch, reed
+lamp and wax type. Switch on `light`; never infer it from names or descriptions. It is part
+of `PrivateGameAnswer`; decode a lone value with `decodePrivateGameLight`. The set is closed,
+and a new value needs an owner decision.
 
 | Request | Result |
 | --- | --- |

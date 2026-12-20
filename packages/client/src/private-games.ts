@@ -222,6 +222,12 @@ function look(value: unknown, path: string) {
   )(value, path);
 }
 
+const light = choice("daylight", "lantern", "dark");
+export function decodePrivateGameLight(value: unknown, path = "light") {
+  return light(value, path);
+}
+export type PrivateGameLight = ReturnType<typeof decodePrivateGameLight>;
+
 const player = { gameId: string, guestId: string };
 const score = { score: integer };
 const scoreDetails = { ...assisted, maximumScore: positiveInteger, rank: string };
@@ -232,6 +238,7 @@ export const decodePrivateGameAnswer = fields(
     turn: nonNegativeInteger,
     outcome: choice("playing", "won"),
     look,
+    light: decodePrivateGameLight,
     inventory: list(fields({ id: string, name: string, description: string })),
   },
   {
