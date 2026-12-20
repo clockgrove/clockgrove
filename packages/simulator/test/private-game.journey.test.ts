@@ -843,3 +843,48 @@ it("refuses guarded caves on ordinary start, resume and replay", async () => {
   expect(() => world.resume(issuer, history)).toThrow(refusal);
   expect(() => world.replay(history)).toThrow(refusal);
 });
+
+it("names a referee discovery in the dark and never offers a strike the shared world would confirm", async () => {
+  const action = "Sweep the floor with both hands.";
+  const { issuer, world } = await lighthouse((policy) => ({
+    ...policy,
+    spaces: policy.spaces.map((space) => ({ ...space, dark: space.id === "beacon.hall" })),
+    entities: policy.entities.map((item) =>
+      item.id === hammer ? { ...item, discoverBy: "touch" } : item,
+    ),
+    stateConditions: [
+      { entityId: hammer, state: "found", actions: ["referee", "touch"], reason: "Feel for it." },
+    ],
+  }));
+  const game = world.start(issuer);
+  const menu = game.referee({ action });
+  if (!menu.ok) throw new Error(JSON.stringify(menu.refusal));
+  const [offer] = menu.request.offers;
+  expect(offer).toMatchObject({ kind: "found" });
+  const found = game.act({ kind: "referee", action, ruling: offer! });
+  expect(found).toMatchObject({
+    turn: 1,
+    found: [{ id: "visitor-object-5", name: "Hammer" }],
+    ruling: { changed: true, reason: "You discovered Hammer." },
+  });
+  const objectId = decodeOpaqueId("visitor-object-5", "ObjectId");
+  expect(game.act({ kind: "pickup", objectId }).inventory).toEqual([objectId]);
+
+  const lit = await lighthouse((policy) => ({
+    ...policy,
+    entities: policy.entities.map((item) =>
+      item.id === "beacon.desk" ? { ...item, irreversibleUses: ["strike"] } : item,
+    ),
+  }));
+  const strike = lit.world.start(lit.issuer);
+  const pair = { toolId: hammer, targetId: decodeOpaqueId("beacon.desk", "ObjectId") };
+  expect(strike.referee({ action, ...pair })).toMatchObject({
+    ok: false,
+    refusal: { code: "no-effect" },
+  });
+  const ruling = { kind: "mark", grade: 1 } as const;
+  expect(strike.act({ kind: "referee", action, ...pair, ruling })).toMatchObject({
+    turn: 0,
+    refusal: { code: "no-effect" },
+  });
+});
