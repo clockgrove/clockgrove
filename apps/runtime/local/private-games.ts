@@ -61,6 +61,7 @@ const rules = new Map(
     group: "Individual discovery",
     "not-light": "Light source required",
     "policy-denied": "Visitor action policy",
+    "state-condition": "State change conditions",
     unavailable: "Local movable object required",
     anchored: "Fixed object",
     "space-only": "Room boundary",

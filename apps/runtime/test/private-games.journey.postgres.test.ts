@@ -411,6 +411,29 @@ it("isolates guest and visitor games, explains refusals and resumes a scored gam
   });
 }, 240_000);
 
+it("saves a pack condition refusal without advancing the private game", async ({ onTestFinished }) => {
+  const pack = await mkdtemp(join(tmpdir(), "private-world-"));
+  onTestFinished(() => rm(pack, { recursive: true, force: true }));
+  const reason = "The desk can only be marked in darkness.";
+  await writeLighthouseGame(
+    pack,
+    { points: [], win: { kind: "moved", spaceId: "beacon.gallery" } },
+    "cyclic",
+    [{ entityId: "beacon.desk", state: "marked", dark: true, reason }],
+  );
+  await serve(pack, async ({ origin, owner }) => {
+    const { answer, token } = await call(origin, "", undefined, {});
+    const id = `/${answer.gameId}`;
+    const refusal = { code: "state-condition", reason };
+    const strike = { kind: "use", use: "strike", toolId: "beacon.hammer", targetId: "beacon.desk" };
+    expect(await call(origin, `${id}/act`, token, strike)).toMatchObject({ turn: 0, refusal });
+    expect((await call(origin, `${id}/journal`, token)).refusals).toEqual([refusal]);
+    expect(await call(origin, `${id}/why?refusal=1`, owner.credential)).toEqual({
+      refusal: { ...refusal, rule: "State change conditions" },
+    });
+  });
+});
+
 it("keeps the denying mobility policy visible only to the world owner", async ({
   onTestFinished,
 }) => {
