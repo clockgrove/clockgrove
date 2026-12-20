@@ -298,6 +298,13 @@ it.skipIf(!isNativeWorldOwnerChild())(
           )
         ).status,
       ).toBe(200);
+      // The day's perceptions are recorded after the command answers. Settle them before the
+      // unscoped perception wake below is configured: its cursor starts at the actor's head, and a
+      // later perception would wake it in the background, joining the explicit wakes to that turn.
+      expect(
+        (await owner.request(`/scene/perception-passes?${new URLSearchParams(owner.scope)}`, null))
+          .status,
+      ).toBe(200);
       const post = (op: string, fields: object) =>
         owner.request(
           `/v1/runtime/activations/${op}`,
