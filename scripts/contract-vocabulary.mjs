@@ -267,6 +267,7 @@ export function assertProjectionContracts(sources, pinnedVocabularyDigest) {
         '{ readonly label: "hypothetical"; readonly outcome: PolicyWhyOutcome; readonly resultHash: string; }',
     },
     PublicVisitorUse: {
+      "confirmed?": "true",
       eventId: "EventId",
       use: '"strike" | "open" | "pry" | "consume"',
       toolId: "ObjectId",
@@ -343,7 +344,7 @@ export function assertProjectionContracts(sources, pinnedVocabularyDigest) {
   // Closed entry unions: each alias's exact text, whitespace-normalized.
   const aliases = {
     PublicVisitorReferee:
-      '{ readonly eventId: EventId; readonly reason: string; readonly disclosure: { readonly voiceMode: "interpreted"; readonly text: "AI referee decision" } } & ({ readonly changed: false } | { readonly changed: true; readonly mark: 1 | 2 | 3 })',
+      '{ readonly eventId: EventId; readonly reason: string; readonly disclosure: { readonly voiceMode: "interpreted"; readonly text: "AI referee decision" } } & ( | { readonly changed: false } | { readonly changed: true; readonly mark: 1 | 2 | 3; readonly confirmed?: true } )',
     RecordedWhy:
       'RecordedWhyBase & ( | { readonly privacyClass: "public_scene"; readonly counterfactual?: never } | { readonly privacyClass: "private_cognition"; readonly counterfactual: RecordedCounterfactualWhy } )',
     PolicyWhyOutcome: "(typeof POLICY_WHY_OUTCOMES)[number]",

@@ -1555,7 +1555,14 @@ export function decodeCounterfactualWhy(value: unknown): RecordedCounterfactualW
     hypothetical: side("hypothetical"),
   };
 }
+function decodeConfirmation(v: Record<string, unknown>, path: string) {
+  if (!Object.hasOwn(v, "confirmed")) return {};
+  if (v.confirmed !== true) throw new ContractDecodeError(`${path}.confirmed`, "expected true");
+  return { confirmed: true as const };
+}
+
 export interface PublicVisitorUse {
+  readonly confirmed?: true;
   readonly eventId: EventId;
   readonly use: "strike" | "open" | "pry" | "consume";
   readonly toolId: ObjectId;
@@ -1565,8 +1572,9 @@ export interface PublicVisitorUse {
 export function decodePublicVisitorUse(value: unknown): PublicVisitorUse {
   const path = "why.visitorUse";
   const v = record(value, path);
-  exactKeys(v, ["eventId", "use", "toolId", "targetId"], [], path);
+  exactKeys(v, ["eventId", "use", "toolId", "targetId"], ["confirmed"], path);
   return {
+    ...decodeConfirmation(v, path),
     eventId: decodeOpaqueId(v.eventId, "EventId", `${path}.eventId`),
     use: literal(v.use, ["strike", "open", "pry", "consume"], `${path}.use`),
     toolId: decodeOpaqueId(v.toolId, "ObjectId", `${path}.toolId`),
@@ -1578,7 +1586,10 @@ export type PublicVisitorReferee = {
   readonly eventId: EventId;
   readonly reason: string;
   readonly disclosure: { readonly voiceMode: "interpreted"; readonly text: "AI referee decision" };
-} & ({ readonly changed: false } | { readonly changed: true; readonly mark: 1 | 2 | 3 });
+} & (
+  | { readonly changed: false }
+  | { readonly changed: true; readonly mark: 1 | 2 | 3; readonly confirmed?: true }
+);
 
 export function decodePublicVisitorReferee(value: unknown): PublicVisitorReferee {
   const path = "why.visitorReferee";
@@ -1586,7 +1597,7 @@ export function decodePublicVisitorReferee(value: unknown): PublicVisitorReferee
   exactKeys(
     v,
     ["eventId", "changed", "reason", "disclosure"],
-    v.changed === true ? ["mark"] : [],
+    v.changed === true ? ["mark", "confirmed"] : [],
     path,
   );
   const disclosure = record(v.disclosure, `${path}.disclosure`);
@@ -1603,7 +1614,7 @@ export function decodePublicVisitorReferee(value: unknown): PublicVisitorReferee
   if (v.changed !== true) throw new ContractDecodeError(`${path}.changed`, "expected a boolean");
   if (v.mark !== 1 && v.mark !== 2 && v.mark !== 3)
     throw new ContractDecodeError(`${path}.mark`, "expected a mark grade from 1 to 3");
-  return { ...outcome, changed: true, mark: v.mark };
+  return { ...outcome, changed: true, mark: v.mark, ...decodeConfirmation(v, path) };
 }
 
 interface RecordedWhyBase extends BrowserScope {

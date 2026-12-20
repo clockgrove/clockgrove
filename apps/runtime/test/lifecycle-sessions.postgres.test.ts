@@ -3,6 +3,9 @@ import {
   decodeCanonicalNode,
   encodeCanonicalNode,
   executeWorldCommand,
+  inspectCommand,
+  JOURNAL_EVENT_REGISTRY,
+  JournalRangeReader,
   plainValue,
 } from "@clockgrove/application";
 import { decodeBrowserScope, decodeOpaqueId, decodePrivacyCeiling } from "@clockgrove/contracts";
@@ -15,6 +18,9 @@ import {
   PostgreSqlConversationStore,
   PostgreSqlDispatchStore,
   PostgreSqlGuideSharing,
+  PostgreSqlJournal,
+  PostgreSqlJournalRangeSource,
+  PostgreSqlPersistenceTransactionPort,
   PostgreSqlWorldCommandJournal,
   readActorHousehold,
   WebCryptoKeyring,
@@ -23,7 +29,9 @@ import {
 import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { applyMigrations, withDisposableDatabase } from "../../../scripts/database/lib.mjs";
+import { publicRecordedWhy } from "../src/inspector.js";
 import { catchUpDeath } from "../src/perceptions.js";
+import { journalRequest, openJournalDatabase, run } from "./journal-request.js";
 import {
   advanceCommand,
   commandRequest,
@@ -558,3 +566,146 @@ it("a committed death locks its sessions atomically with consumption and duplica
     }
   });
 });
+
+it("consumes a public death with private hearing evidence in the same receipt", async () => {
+  const db = await openJournalDatabase(1);
+  try {
+    const client = db.clients[0]!;
+    await db.truth(`INSERT INTO clockgrove.conversation_participants (tenant_id,session_id,principal_id,persona_id)
+      VALUES ('tenant-j-a','session','principal-j-a','listener');
+      INSERT INTO clockgrove.conversation_sessions
+      (tenant_id,session_id,world_id,timeline_id,partition_id,space_id,actor_id,voice_mode)
+      VALUES ('tenant-j-a','session','world-j-a','timeline-j-a','partition-j-a','space-j-a','keeper','cognitive');
+      INSERT INTO clockgrove.actor_activation_policies
+      (tenant_id,world_id,timeline_id,space_id,actor_id,principal_id,configurations)
+      VALUES ('tenant-j-a','world-j-a','timeline-j-a','space-j-a','keeper','principal-j-a','[{"enabled":true}]');
+      INSERT INTO clockgrove.actor_activations
+      (tenant_id,world_id,timeline_id,space_id,actor_id,causal_root,activation_id,principal_id,
+       configuration_id,reason,evidence,session_id,message_id,input,status,outcome)
+      VALUES ('tenant-j-a','world-j-a','timeline-j-a','space-j-a','keeper','root','activation',
+       'principal-j-a','wake','{"kind":"operator","commandId":"before-death"}','operator request',
+       'session','message','Consider the world','pending','admitted')`);
+    const request = journalRequest("a", "death", "public_scene", [
+      "public_scene",
+      "operator_evidence",
+    ]);
+    const first = request.events[0]!;
+    request.events = [
+      {
+        ...first,
+        type: "visitor.referee",
+        payload: {
+          outcome: {
+            confirmed: true,
+            changed: true,
+            mark: 3,
+            reason: "strike",
+            disclosure: { voiceMode: "interpreted", text: "AI referee decision" },
+          },
+        },
+      },
+      {
+        ...first,
+        eventId: "death",
+        type: "lifecycle.died",
+        payload: { lifecycleActorId: "keeper" },
+      },
+      {
+        ...first,
+        eventId: "command-death:event:2",
+        type: "visitor.hearing",
+        privacyClass: "operator_evidence",
+        payload: {
+          personaId: "listener",
+          principalId: "principal-j-a",
+          worldMembershipId: "member",
+          commandId: request.command.commandId,
+          spaceId: "space-j-a",
+          act: "referee",
+          kind: "sound-stopped",
+          soundId: "fire",
+          text: "The crackle stops.",
+        },
+      },
+    ].map((event) => ({ ...event, payloadHash: computePayloadHash(event.payload) }));
+    const dispatch = {
+      ...request.dispatches[0],
+      dispatchId: "command-death:dispatch:world-reactions",
+      payload: { eventId: first.eventId, eventCount: 2 },
+    };
+    request.dispatches = [dispatch];
+    await run(new PostgreSqlJournal(client), request);
+    expect(await db.truth("SELECT canonical_event_ids FROM clockgrove.command_receipts")).toBe(
+      "{event-death-j-a,death,command-death:event:2}",
+    );
+    const scope = decodeBrowserScope({
+      tenantId: "tenant-j-a",
+      worldId: "world-j-a",
+      timelineId: "timeline-j-a",
+      spaceId: "space-j-a",
+    });
+    const commandId = decodeOpaqueId(request.command.commandId, "CommandId");
+    const inspect = () =>
+      inspectCommand(
+        {
+          tenantId: scope.tenantId,
+          principalId: decodeOpaqueId("principal-j-a", "PrincipalId"),
+          privacyCeiling: decodePrivacyCeiling({ version: 1, allowedCategories: ["public_scene"] }),
+        },
+        commandId,
+        {
+          transactions: new PostgreSqlPersistenceTransactionPort(client),
+          events: (reader) =>
+            new JournalRangeReader(
+              new PostgreSqlJournalRangeSource(client, reader),
+              JOURNAL_EVENT_REGISTRY,
+            ),
+        },
+      );
+    const view = await inspect();
+    const why = await publicRecordedWhy({ scope, commandId }, view, async () => {
+      throw new Error("unexpected link");
+    });
+    expect(why.visitorReferee).toMatchObject({ changed: true, confirmed: true });
+    expect(why.grounding.citations).toEqual([
+      { kind: "journal_event", eventId: "event-death-j-a", privacyClass: "public_scene" },
+      { kind: "journal_event", eventId: "death", privacyClass: "public_scene" },
+    ]);
+    expect(view.receipt.result).toBeUndefined();
+    const envelope = JSON.parse(
+      await db.truth(`SELECT jsonb_build_object('schemaVersion',2,'messageId',d.dispatch_id,'channel',d.channel,
+      'tenantId',d.tenant_id,'worldId',d.world_id,'timelineId',d.timeline_id,'sourceEventId',d.event_id,
+      'correlationId',e.correlation_id,'payload',d.payload) FROM clockgrove.event_dispatches d
+      JOIN clockgrove.events e ON e.tenant_id=d.tenant_id AND e.event_id=d.event_id`),
+    );
+    const store = new PostgreSqlDispatchStore(client);
+    const through: bigint[] = [];
+    expect(
+      await store.consumeWorldReaction(envelope, async (_, __, sequence) => {
+        through.push(sequence);
+      }),
+    ).toBe("consumed");
+    expect(through).toEqual([2n]);
+    expect(
+      await db.truth(`SELECT state,configurations #>> '{0,enabled}',status,outcome
+       FROM clockgrove.conversation_sessions CROSS JOIN clockgrove.actor_activation_policies
+       CROSS JOIN clockgrove.actor_activations`),
+    ).toBe("locked|false|completed|actor_dead");
+    // Generic journal submissions retain every event. Visitor submissions omit hearing from result.events.
+    await db.truth(`SET session_replication_role=replica;
+      UPDATE clockgrove.command_receipts SET result = result #- '{events,2}' WHERE command_id='command-death'`);
+    expect((await inspect()).events.map((event) => event.eventId)).toEqual([
+      "event-death-j-a",
+      "death",
+    ]);
+    await db.truth(`SET session_replication_role=replica;
+      UPDATE clockgrove.command_receipts SET canonical_event_ids = ARRAY['death','event-death-j-a','command-death:event:2']
+      WHERE command_id='command-death'`);
+    await expect(inspect()).rejects.toMatchObject({
+      name: "InspectionIntegrityError",
+      reason: "events",
+    });
+  } finally {
+    await db.close();
+  }
+}, 30_000);

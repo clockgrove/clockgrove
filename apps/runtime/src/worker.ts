@@ -3688,6 +3688,11 @@ function visitorReceipt(result: WorldCommandResult, command: WorldCommandInput["
   if (result.value.status === "denied")
     return { ...result, value: { ...result.value, reason: VISITOR_DENIED } };
   const events = result.events.map((event) => {
+    // Secondary drafts carry canonical actor IDs even when the visitor used a protected handle.
+    if (command.type === VISITOR_REFEREE && event.type !== VISITOR_REFEREE) {
+      const payload = {};
+      return { ...event, policyVersions: {}, payload, payloadHash: computePayloadHash(payload) };
+    }
     if (event.type === VISITOR_SPEECH) return speechReceipt(event);
     if (event.type === VISITOR_MOBILITY) {
       // Witnesses, nested contents and policy scopes belong to the journal.

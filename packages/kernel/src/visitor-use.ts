@@ -31,22 +31,26 @@ function settle(
   target: PhysicsState,
   previous?: UseCondition,
   eventId?: EventId,
-): UseCondition {
-  if (use === "open") return { ...previous, opened: true };
-  if (use === "consume") return { ...previous, consumed: true };
+): { condition: UseCondition; grade?: 1 | 2 | 3 } {
+  if (use === "open") return { condition: { ...previous, opened: true } };
+  if (use === "consume") return { condition: { ...previous, consumed: true } };
   // Gameplay bands and force grades are defined in docs/protocols/visitor-anchors.md.
   const weight = tool.mass < 250 ? 1 : tool.mass < 750 ? 2 : 3;
   const force =
     weight + hardness(tool.material) - hardness(target.material) - (use === "pry" ? 1 : 0);
   const mark = force >= 3 ? 3 : force >= 2 ? 2 : 1;
   const broken = target.breakable && force >= 3;
-  if (previous?.mark && previous.mark >= mark && !broken) return previous;
+  if (previous?.mark && previous.mark >= mark && !broken)
+    return { condition: previous, grade: mark };
   const { damageEventId: _previousCause, ...condition } = previous ?? {};
   return {
-    ...condition,
-    mark,
-    ...(broken ? { broken: true } : {}),
-    ...(eventId && { damageEventId: eventId }),
+    grade: mark,
+    condition: {
+      ...condition,
+      mark,
+      ...(broken ? { broken: true } : {}),
+      ...(eventId && { damageEventId: eventId }),
+    },
   };
 }
 
@@ -139,13 +143,20 @@ export function decideVisitorUse(
     return refuse("unusable", "Broken or consumed objects cannot be used.");
   if (use === "open" && target.useCondition?.opened)
     return refuse("already-opened", "The target has already been opened.");
+  const { condition, grade } = settle(
+    use,
+    tool.physics,
+    target.physics,
+    target.useCondition,
+    eventId,
+  );
   const transition: VisitorUseTransition = {
     personaId,
     spaceId,
     toolId,
     targetId,
     use,
-    condition: settle(use, tool.physics, target.physics, target.useCondition, eventId),
+    condition,
   };
-  return { ok: true, transition, state: replayVisitorUse(state, transition) } as const;
+  return { ok: true, transition, grade, state: replayVisitorUse(state, transition) } as const;
 }

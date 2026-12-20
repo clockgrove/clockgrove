@@ -108,6 +108,7 @@ export function visitorAction(
   context?: { state: WorldState; senses: VisitorSenses },
 ) => ReturnType<typeof decideVisitorAction> & {
   readonly sense?: ReturnType<typeof decodeSense>;
+  readonly confirmCommandId?: string;
   readonly referee?: {
     readonly action: string;
     readonly toolId: import("@clockgrove/contracts").ObjectId;
@@ -185,9 +186,14 @@ export function visitorAction(
           ? { ok: false, code: "not-joined", reason: "Join as a visitor first." }
           : { ok: true, spaceId: anchor, transition: null, speech };
     }
+    const confirmation =
+      (command.type === VISITOR_REFEREE || command.type === VISITOR_USE) &&
+      "confirmCommandId" in payload
+        ? { confirmCommandId: decodeOpaqueId(payload.confirmCommandId, "CommandId") }
+        : undefined;
     if (
       command.type === VISITOR_REFEREE &&
-      Object.keys(payload).length === 4 &&
+      Object.keys(payload).length === (confirmation ? 5 : 4) &&
       "toolId" in payload &&
       "targetId" in payload &&
       "action" in payload &&
@@ -201,11 +207,11 @@ export function visitorAction(
       return (anchor) =>
         anchor === null
           ? { ok: false, code: "not-joined", reason: "Join as a visitor first." }
-          : { ok: true, spaceId: anchor, transition: null, referee };
+          : { ok: true, spaceId: anchor, transition: null, referee, ...confirmation };
     }
     if (
       command.type === VISITOR_USE &&
-      Object.keys(payload).length === 4 &&
+      Object.keys(payload).length === (confirmation ? 5 : 4) &&
       "toolId" in payload &&
       "targetId" in payload &&
       "use" in payload &&
@@ -219,7 +225,7 @@ export function visitorAction(
       return (anchor) =>
         anchor === null
           ? { ok: false as const, code: "not-joined" as const, reason: "Join as a visitor first." }
-          : { ok: true as const, spaceId: anchor, transition: null, objectUse };
+          : { ok: true as const, spaceId: anchor, transition: null, objectUse, ...confirmation };
     }
     if (
       command.type === "visitor.mobility" &&

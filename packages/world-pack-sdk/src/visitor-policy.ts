@@ -29,6 +29,8 @@ interface VisitorEntity extends Description {
   readonly toolUses?: readonly ObjectUse[];
   readonly targetUses?: readonly ObjectUse[];
   readonly visitorUses?: readonly ObjectUse[];
+  readonly irreversible?: boolean;
+  readonly irreversibleUses?: readonly ObjectUse[];
 }
 
 interface VisitorExit {
@@ -276,7 +278,16 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
     const entity = exact(
       raw,
       fields,
-      ["toolUses", "targetUses", "visitorUses", "light", "discoverBy", "group"],
+      [
+        "toolUses",
+        "targetUses",
+        "visitorUses",
+        "irreversible",
+        "irreversibleUses",
+        "light",
+        "discoverBy",
+        "group",
+      ],
       at,
       "INVALID_POLICY",
     );
@@ -296,6 +307,18 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
         ? { toolUses: useList(entity.toolUses, `${at}.toolUses`) }
         : {}),
       ...(targetUses ? { targetUses } : {}),
+      ...(Object.hasOwn(entity, "irreversible")
+        ? { irreversible: flag(entity.irreversible, `${at}.irreversible`) }
+        : {}),
+      ...(Object.hasOwn(entity, "irreversibleUses")
+        ? {
+            irreversibleUses: useList(
+              entity.irreversibleUses,
+              `${at}.irreversibleUses`,
+              targetUses ?? [],
+            ),
+          }
+        : {}),
       ...(Object.hasOwn(entity, "visitorUses")
         ? { visitorUses: useList(entity.visitorUses, `${at}.visitorUses`, targetUses ?? []) }
         : {}),

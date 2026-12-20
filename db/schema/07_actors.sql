@@ -130,6 +130,10 @@ DECLARE
   anchor clockgrove.events%ROWTYPE;
   receipt clockgrove.command_receipts%ROWTYPE;
   batch_ids text[];
+  public_count bigint;
+  last_public bigint;
+  first_private bigint;
+  has_death boolean;
   batch_valid boolean;
   principal text;
 BEGIN
@@ -161,30 +165,37 @@ BEGIN
   IF NOT FOUND OR receipt.status <> 'committed' OR receipt.committed_at IS NULL THEN
     RETURN 'invalid';
   END IF;
+  -- The definer verifies every receipt ID, but only the public prefix is dispatched.
   SELECT array_agg(event.event_id ORDER BY event.partition_sequence),
+         count(*) FILTER (WHERE event.privacy_class = 'public_scene'),
+         max(event.partition_sequence) FILTER (WHERE event.privacy_class = 'public_scene'),
+         (array_agg(event.partition_sequence ORDER BY event.partition_sequence)
+           FILTER (WHERE event.privacy_class <> 'public_scene'))[1],
+         bool_or(event.event_type = 'lifecycle.died'),
          bool_and(event.world_id = dispatch.world_id AND event.timeline_id = dispatch.timeline_id
            AND event.partition_id = dispatch.partition_id AND event.space_id = dispatch.space_id
-           AND event.privacy_class = 'public_scene'
            AND event.correlation_id = anchor.correlation_id
-           AND clockgrove.runtime_can_access(event.tenant_id, event.privacy_class))
-    INTO batch_ids, batch_valid
+           AND ((event.privacy_class = 'public_scene'
+                 AND clockgrove.runtime_can_access(event.tenant_id, event.privacy_class))
+                OR (event.privacy_class = 'operator_evidence' AND event.event_type = 'visitor.hearing')))
+    INTO batch_ids, public_count, last_public, first_private, has_death, batch_valid
     FROM clockgrove.events AS event
    WHERE event.tenant_id = dispatch.tenant_id AND event.command_id = anchor.command_id;
   IF batch_valid IS DISTINCT FROM true
      OR batch_ids IS DISTINCT FROM receipt.canonical_event_ids
      OR batch_ids[1] IS DISTINCT FROM dispatch.event_id
+     OR anchor.privacy_class IS DISTINCT FROM 'public_scene'
+     OR (first_private IS NOT NULL AND (NOT has_death OR first_private <= last_public))
      OR dispatch.dispatch_id IS DISTINCT FROM anchor.command_id || ':dispatch:world-reactions'
      OR dispatch.payload IS DISTINCT FROM jsonb_build_object(
-       'eventId', dispatch.event_id, 'eventCount', cardinality(batch_ids)) THEN
+       'eventId', dispatch.event_id, 'eventCount', public_count) THEN
     RETURN 'invalid';
   END IF;
   -- The row lock serializes concurrent duplicates. A retry after COMMIT observes this same result;
   -- no transport attempt count, event append or additional audit row participates in correctness.
   IF dispatch.consumed_at IS NOT NULL THEN RETURN 'duplicate'; END IF;
   -- Release the dispatch lock during replay. A crash leaves consumption pending.
-  IF NOT replayed AND EXISTS (SELECT 1 FROM clockgrove.events e
-      WHERE e.tenant_id=dispatch.tenant_id AND e.command_id=anchor.command_id
-        AND e.event_type='lifecycle.died') THEN RETURN 'catch_up'; END IF;
+  IF NOT replayed AND has_death THEN RETURN 'catch_up'; END IF;
   -- Session locks and consumption share the dispatch fence: neither survives alone.
   UPDATE clockgrove.conversation_sessions AS session SET state = 'locked'
    WHERE session.tenant_id = dispatch.tenant_id
