@@ -411,9 +411,9 @@ it("reports neighbouring illumination only to listeners within the source radius
   const map = {
     ...policy,
     spaces: [
-      { ...spaces[0], exits: [{ name: "east", to: hall }] },
-      { ...spaces[1], lights: [zone] },
-      spaces[2],
+      { ...spaces[0]!, exits: [{ name: "east", to: hall }] },
+      { ...spaces[1]!, lights: [zone] },
+      spaces[2]!,
     ],
     standingSounds: [
       {
