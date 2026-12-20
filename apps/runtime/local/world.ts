@@ -86,8 +86,11 @@ export interface LocalWorldOptions {
   readonly spendCapMicrousd?: number;
   /** Loopback stand-in for gateway journeys. Never set by a pack or CLI argument. */
   readonly gatewayOrigin?: string;
-  /** Prebuilt local Worker shared by journeys that start multiple isolated worlds. */
-  readonly workerScript?: string;
+  /**
+   * Prebuilt local Worker shared by journeys that start multiple isolated worlds. A pending bundle
+   * builds while each world's database starts.
+   */
+  readonly workerScript?: string | Promise<string>;
   /** The pack directory. */
   readonly pack: string;
   /** Persistent root for private games, independent of the disposable shared database. */

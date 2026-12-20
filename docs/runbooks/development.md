@@ -110,22 +110,13 @@ Approve each dispatch (#1344).
 
 Locally (unset `CLOCKGROVE_CLOUD_ENVIRONMENT`, pass `--out <dir>`), both report `hosted only` and exit 1.
 
-The rubric pilot spends Gateway credits and can change staging. Set staging variable `PILOT_RECIPIENT_CERT` to the authorized operator’s public RSA certificate (PEM).
+The rubric pilot spends Gateway credits and can change staging. Its scored records hold private dialogue, so a hosted run stores them only in private `clockgrove/internal`. Set staging secret `PILOT_EVIDENCE_TOKEN` to a fine-grained token with Contents read and write on `clockgrove/internal` and nothing else.
 
 ```sh
 gh workflow run qualification.yml --ref main -f hosted=qualify:wave5:pilot:staging
 ```
 
-Keep the private key outside Actions. Recover hosted evidence privately (OpenSSL 3):
-
-```sh
-dir=$(mktemp -d) || exit 1
-for i in 1 2 3; do
-  openssl cms -decrypt -binary -inform DER -inkey operator.key -in "out/pilot/scored-$i.json.cms" -out "$dir/scored-$i.json" || exit 1
-done
-```
-
-On the deployed commit, run `pnpm run qualify:wave5` with one `--pilot-evidence` per recovered file. Check digests against `out/pilot/summary.json`, then delete plaintext.
+The run keeps only `pilot/summary.json` (digests, and the `stored` folder under `clockgrove/internal/evidence/rubric-pilot/<commit>/`). To check the evidence, download the three `scored-<n>.json` files from that folder, then run `pnpm run qualify:wave5` on the deployed commit with one `--pilot-evidence` per file. Check digests against the summary, then delete the copies.
 
 ### CI
 
