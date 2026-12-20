@@ -1,8 +1,51 @@
-import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { decodeResource, encodeResource, parseVisitorPolicy } from "@clockgrove/world-pack-sdk";
 import { loadPack, WORLDS_ROOT } from "../conformance/pack-source.js";
 import { type FixtureSource, type Json, sha256Hex } from "./lamp-hall.js";
+
+/** The props the variant adds to the pack's visitor policy, and the mobility that moves them. */
+const PROPS = [
+  { id: "beacon.hammer", name: "Hammer", description: "A claw hammer with a worn ash handle.", toolUses: ["strike"] },
+  { id: "beacon.desk", name: "Desk", description: "A chart desk bolted to the floor.", targetUses: ["strike"], visitorUses: ["strike"] },
+  { id: "beacon.chair", name: "Chair", description: "A high-backed oak chair.", targetUses: ["strike"] },
+  { id: "beacon.chest", name: "Chest", description: "A sea chest with a hinged lid." },
+  { id: "beacon.axe-01", name: "Axe", description: "A sharp axe with a red head." },
+  { id: "beacon.glass", name: "Glass", description: "A clear drinking glass.", targetUses: ["strike"], visitorUses: ["strike"] },
+];
+const MOBILITY = {
+  archetypes: [
+    { id: "beacon.hammer-kind", mobility: "world" },
+    { id: "beacon.desk-kind", mobility: "anchored" },
+    { id: "beacon.chair-kind", mobility: "space" },
+    { id: "beacon.chest-kind", mobility: "anchored", container: { open: true } },
+    { id: "beacon.axe-01-kind", mobility: "world" },
+  ],
+  acceptsGifts: ["beacon.master"],
+  bindings: [
+    {
+      policyId: "lighthouse",
+      policyVersion: "1",
+      scopeType: "world",
+      scopeId: "clockgrove.visitor-world",
+      rules: {
+        pickup: "allow",
+        drop: "allow",
+        give: "allow",
+        moveWithinSpace: "allow",
+        crossSpace: "allow",
+        placeInContainer: "allow",
+        removeFromContainer: "allow",
+      },
+    },
+    {
+      policyId: "private-lantern-room",
+      policyVersion: "3",
+      scopeType: "space",
+      scopeId: "beacon.tower",
+      rules: { drop: "deny" },
+    },
+  ],
+};
 
 /** Materialize the visitor variant without changing the original hall's conformance inputs. */
 export async function buildVisitorWorldSource(perceptions = false, irreversible = false): Promise<FixtureSource> {
@@ -15,12 +58,24 @@ export async function buildVisitorWorldSource(perceptions = false, irreversible 
     resources[path] = bytes;
     return { path, version: 1, sha256: await sha256Hex(bytes) };
   };
-  const policy = parseVisitorPolicy(
-    decodeResource(await readFile(join(directory, "visitors.json")), "visitors.json"),
-  );
-  manifest.policies.push({
-    id: "beacon.visitors",
-    ...(await write("policies/visitors.json", perceptions ? {
+  // The pack names its gallery beacon.upper so that the hall stays its first space by ID.
+  for (const entry of [...manifest.spaces, ...manifest.policies]) {
+    const text = new TextDecoder().decode(resources[entry.path]!);
+    if (!text.includes('"beacon.upper"')) continue;
+    delete resources[entry.path];
+    if (entry.id === "beacon.upper") Object.assign(entry, { id: "beacon.gallery", path: "spaces/beacon.gallery.json" });
+    const bytes = new TextEncoder().encode(text.replaceAll('"beacon.upper"', '"beacon.gallery"'));
+    resources[entry.path] = bytes;
+    entry.sha256 = await sha256Hex(bytes);
+  }
+  const declared = read("policies/visitors.json");
+  const policy = parseVisitorPolicy({
+    ...declared,
+    entities: [...declared.entities, ...PROPS],
+    mobility: MOBILITY,
+  });
+  manifest.policies.find((item: Json) => item.path === "policies/visitors.json").sha256 = (
+    await write("policies/visitors.json", perceptions ? {
       ...policy,
       eventPhrasing: [
         { type: "containment.removed", text: "{target} drops {actor}. {actorDescription}" },
@@ -34,8 +89,8 @@ export async function buildVisitorWorldSource(perceptions = false, irreversible 
         if (entity.id === "beacon.chair") return { ...entity, visitorUses: ["strike"] };
         return entity;
       }),
-    } : policy)),
-  });
+    } : policy)
+  ).sha256;
   if (perceptions) manifest.policies.push({
     id: "beacon.perception",
     ...(await write("policies/perception.json", {
@@ -58,15 +113,6 @@ export async function buildVisitorWorldSource(perceptions = false, irreversible 
       },
     })),
   });
-  for (const { id } of policy.spaces) {
-    if (id === "beacon.hall") continue;
-    const space = read("spaces/hall.json");
-    space.id = id;
-    space.frame.frameId = id;
-    space.regions[0].frameId = id;
-    space.regions[0].regionId = id;
-    manifest.spaces.push({ id, ...(await write(`spaces/${id}.json`, space)) });
-  }
   for (const [actor, destination] of [["pilot", "beacon.gallery"], ["lamp", "beacon.tower"]]) {
     const path = `actors/${actor}.json`;
     const resource = read(path);
@@ -150,6 +196,8 @@ export async function buildVisitorWorldSource(perceptions = false, irreversible 
     manifest.actors.push({ id, ...(await write(`actors/${name}.json`, actor)) });
   }
   manifest.id = "clockgrove.visitor-world";
+  // The variant is its own pack: its version, and so its seed hashes, do not follow the hall's.
+  manifest.version = "1.6.0";
   manifest.expectedSeedProjectionHash = perceptions
     ? "2db3cac43d18a29f726825dfcba389c530aaf366a6cd85fd808d4e4b68681012"
     : "a365efe60078d2922b3d487a55f0f3c0f03e2bd251d80b6c826e8915355cc244";

@@ -284,15 +284,15 @@ it("uses durable schedule boundaries independently of caps, admission grouping a
   }
   expect(outcomes.slice(1)).toEqual([outcomes[0], outcomes[0], outcomes[0]]);
   expect(outcomes[0]).toEqual({
-    // Fixture 1.6.0 changes the physical state hash and command IDs. Revision, time and targets stay fixed.
-    hash: "b9d2fa2bd3fa993b75558b2c9566ce206e8f1862e504a0e064ff333784671b8b",
+    // Fixture 1.7.0 changes the physical state hash and command IDs. Revision, time and targets stay fixed.
+    hash: "22c4a25abd38bddbc4646da7235783d9587445e6c75a7cfa863e36a851fe6407",
     revision: 25n,
     simulationTime: 220000n,
     targets: [100000n, 160000n, 220000n],
     commands: [
-      "trusted:advance:timelineid_a18a832900582260:partitionid_59165ad6cd7c24a9:beacon.hall:0:100000",
-      "trusted:advance:timelineid_a18a832900582260:partitionid_59165ad6cd7c24a9:beacon.hall:4:160000",
-      "trusted:advance:timelineid_a18a832900582260:partitionid_59165ad6cd7c24a9:beacon.hall:14:220000",
+      "trusted:advance:timelineid_8db7b3bed70c557d:partitionid_34ccae15940118c2:beacon.hall:0:100000",
+      "trusted:advance:timelineid_8db7b3bed70c557d:partitionid_34ccae15940118c2:beacon.hall:4:160000",
+      "trusted:advance:timelineid_8db7b3bed70c557d:partitionid_34ccae15940118c2:beacon.hall:14:220000",
     ],
   });
 }, 120_000);
