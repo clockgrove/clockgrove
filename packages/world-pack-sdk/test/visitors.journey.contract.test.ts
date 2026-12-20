@@ -147,6 +147,16 @@ it("binds darkness, return passages, protected identities and sounds to visitor 
   const valid = { ...policy, spaces: [room], entities: [item], standingSounds: [sound] };
   expect((await validateWorldPack(await source(valid, true), ports)).ok).toBe(true);
   expect(parseVisitorPolicy(valid)).toEqual(valid);
+  const { spaceId: _room, silentWhenBurningIn: _lights, ...base } = sound;
+  const mobile = {
+    ...base,
+    entityId: item.id,
+    silentWhenLit: true,
+    fromByExit: { out: "from outside" },
+  };
+  const moving = { ...valid, standingSounds: [mobile] };
+  expect((await validateWorldPack(await source(moving, true), ports)).ok).toBe(true);
+  expect(parseVisitorPolicy(moving).standingSounds).toEqual([mobile]);
   const loft = { ...hall, id: "beacon.loft" };
   const adjacent = { ...room, lights: [loft.id], exits: [{ name: "up", to: loft.id }] };
   expect(parseVisitorPolicy({ ...valid, spaces: [adjacent, loft] }).spaces).toEqual([
@@ -167,6 +177,18 @@ it("binds darkness, return passages, protected identities and sounds to visitor 
     [{ entities: [{ ...item, light: 1 }] }, "entities[0].light"],
     [{ entities: [{ ...item, discoverBy: "look" }] }, "entities[0].discoverBy"],
     [{ entities: [{ ...item, name: "visitor-group-0" }] }, "entities[0].name"],
+    [{ standingSounds: [base] }, "standingSounds[0]"],
+    [{ standingSounds: [{ ...sound, entityId: item.id }] }, "standingSounds[0]"],
+    [{ standingSounds: [{ ...mobile, entityId: "beacon.ghost" }] }, "standingSounds[0].entityId"],
+    [{ standingSounds: [{ ...mobile, silentWhenLit: 1 }] }, "standingSounds[0].silentWhenLit"],
+    [
+      { standingSounds: [{ ...mobile, fromByExit: { up: "above" } }] },
+      "standingSounds[0].fromByExit.up",
+    ],
+    [
+      { standingSounds: [{ ...mobile, fromByExit: { out: "" } }] },
+      "standingSounds[0].fromByExit.out",
+    ],
     [{ standingSounds: [sound, sound] }, "standingSounds[1].id"],
     [{ standingSounds: [{ ...sound, radius: -1 }] }, "standingSounds[0].radius"],
     [{ standingSounds: [{ ...sound, spaceId: "beacon.loft" }] }, "standingSounds[0].spaceId"],
