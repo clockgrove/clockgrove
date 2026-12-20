@@ -70,6 +70,7 @@ export interface VisitorPolicy {
   readonly type: typeof VISITOR_POLICY_TYPE;
   readonly schemaVersion: 1;
   readonly entrySpaceId: string;
+  readonly opening?: string;
   readonly spaces: readonly (Description & {
     readonly exits: readonly VisitorExit[];
     readonly dark?: boolean;
@@ -308,6 +309,7 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
     value,
     ["type", "schemaVersion", "entrySpaceId", "spaces", "entities"],
     [
+      "opening",
       "mobility",
       "eventPhrasing",
       "standingSounds",
@@ -324,6 +326,12 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
   if (policy.schemaVersion !== 1)
     fail("INVALID_POLICY", `${path}.schemaVersion`, "expected visitor policy schema version 1");
   const entrySpaceId = text(policy.entrySpaceId, `${path}.entrySpaceId`, "INVALID_POLICY");
+  const opening = Object.hasOwn(policy, "opening")
+    ? text(policy.opening, `${path}.opening`, "INVALID_POLICY")
+    : undefined;
+  // The scene protocol's 512-character cap on spoken text.
+  if (opening !== undefined && opening.length > 512)
+    fail("INVALID_POLICY", `${path}.opening`, "expected at most 512 characters");
   const fields = ["id", "name", "description"];
   const spaceIds = new Set<string>();
   const spaces = list(policy.spaces, `${path}.spaces`).map((raw, i) => {
@@ -448,6 +456,7 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
     type: VISITOR_POLICY_TYPE,
     schemaVersion: 1,
     entrySpaceId,
+    ...(opening !== undefined && { opening }),
     spaces,
     entities,
     ...(Object.hasOwn(policy, "presentation")

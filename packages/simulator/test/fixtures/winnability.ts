@@ -27,12 +27,14 @@ export async function writeLighthouseGame(
   game: unknown,
   layout: "cyclic" | "trap" | "forward" | "forward-with-desk-strikes",
   stateConditions?: ReturnType<typeof parseVisitorPolicy>["stateConditions"],
+  opening?: string,
 ) {
   const forward = layout === "forward" || layout === "forward-with-desk-strikes";
   const { manifest, resources } = await lighthouseSource((policy) => ({
     ...policy,
     game,
     ...(stateConditions && { stateConditions }),
+    ...(opening && { opening }),
     // An anchored hammer can still strike the desk forever. Keep the one-shot glass strike.
     entities: policy.entities.map((item) => {
       if (layout !== "forward" || item.id !== "beacon.desk") return item;

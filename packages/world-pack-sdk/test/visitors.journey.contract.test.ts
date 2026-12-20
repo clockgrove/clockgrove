@@ -111,6 +111,8 @@ it("accepts a speech hint and refuses ambiguous, oversized or factual narrator f
 
 it("checks visitor routes, entry and descriptions against unambiguous pack identities", async () => {
   expect((await validateWorldPack(await source(policy), ports)).ok).toBe(true);
+  const opening = "x".repeat(512);
+  expect(parseVisitorPolicy({ ...policy, opening }).opening).toBe(opening);
   const exit = { name: "out", to: hall.id };
   for (const [change, field] of [
     [{ spaces: [{ ...hall, exits: [exit, exit] }] }, "spaces[0].exits[1].name"],
@@ -118,6 +120,7 @@ it("checks visitor routes, entry and descriptions against unambiguous pack ident
     [{ spaces: [{ ...hall, denyEntry: "Closed for repairs." }] }, "entrySpaceId"],
     [{ spaces: [hall, hall] }, "spaces[1].id"],
     [{ spaces: [{ ...hall, description: " " }] }, "spaces[0].description"],
+    [{ opening: `${opening}x` }, "opening"],
     [
       { entities: [{ id: "beacon.ghost", name: "Ghost", description: "A shadow." }] },
       "entities[0].id",
