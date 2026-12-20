@@ -228,6 +228,118 @@ export async function handleWorldMcpRequest(
   } catch {
     return refusal(413, "invalid_request_body");
   }
+  return answerStatelessMcp(
+    request,
+    body,
+    (server, fail) => {
+      for (const name of WORLD_MCP_READ_TOOLS) {
+        server.registerTool(
+          name,
+          {
+            inputSchema: fromJsonSchema(schemas[name]),
+            annotations: { readOnlyHint: name !== "decision_counterfactual" },
+            ...(readDescriptions[name] && { description: readDescriptions[name] }),
+          },
+          async (args) => {
+            const result = await readWorldMcpTool(
+              application,
+              { name, arguments: args },
+              credential,
+            );
+            const link = result.ok ? worldDebuggerLink(name, args) : undefined;
+            const text = JSON.stringify(
+              link === undefined ? result : { ...result, debugger: link },
+            );
+            if (!result.ok) fail(text);
+            return { content: [{ type: "text", text }], ...(!result.ok && { isError: true }) };
+          },
+        );
+      }
+      const games = application.games;
+      if (games) {
+        server.registerTool(
+          "game_client_calls",
+          {
+            inputSchema: fromJsonSchema(
+              envelope(
+                {
+                  gameId: { type: "string", pattern: "^[a-f0-9-]{36}$" },
+                  after: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
+                  limit: { type: "integer", minimum: 1, maximum: 100 },
+                },
+                ["gameId"],
+              ),
+            ),
+            annotations: { readOnlyHint: true },
+            description: "Inspect a private game's client calls after a sequence number.",
+          },
+          async (args) => {
+            const result = await readGameClientCalls(games, args, credential);
+            const text = JSON.stringify(result);
+            if (!result.ok) fail(text);
+            return { content: [{ type: "text", text }], ...(!result.ok && { isError: true }) };
+          },
+        );
+      }
+      for (const name of WORLD_MCP_OPERATION_TOOLS) {
+        server.registerTool(
+          name,
+          {
+            inputSchema: fromJsonSchema(operationSchemas[name]),
+            annotations: { readOnlyHint: name !== "runtime_action" },
+            ...((name === "changeset_prepare" || name === "changeset_apply") && {
+              description:
+                "Placeholder: unavailable until Wave 7; always refuses without mutation.",
+            }),
+          },
+          async (args) => {
+            const result = await operateWorldMcpTool(
+              application,
+              { name, arguments: args },
+              credential,
+            );
+            const text = JSON.stringify(result);
+            if (!result.ok) fail(text);
+            return { content: [{ type: "text", text }], ...(!result.ok && { isError: true }) };
+          },
+        );
+      }
+      server.registerTool(
+        "command_submit",
+        {
+          inputSchema: fromJsonSchema(commandSchema),
+          annotations: { readOnlyHint: false },
+          description:
+            "Submit an ordinary typed world command under current member authority; returns the web command receipt.",
+        },
+        async (args) => {
+          const result = await submitWorldMcpCommand(application, args, credential);
+          const text = JSON.stringify(result);
+          if (!result.ok) fail(text);
+          return { content: [{ type: "text", text }], ...(!result.ok && { isError: true }) };
+        },
+      );
+    },
+    {
+      name: "clockgrove-world",
+      instructions:
+        "Successful world reads carry `debugger`, a path into the world debugger on the origin serving this MCP endpoint. The debugger is owner-only and opens after signing in.",
+    },
+  );
+}
+
+/**
+ * One stateless MCP exchange over an already-read body: a fixed method allow-list, JSON answers
+ * (the legacy lane's event stream is read back to JSON), and masked protocol errors. A tool's own
+ * refusal survives only when its text was passed to `fail`; any other error result is reported
+ * as `invalid_tool_input`.
+ */
+export async function answerStatelessMcp(
+  request: Request,
+  body: string,
+  build: (server: McpServer, fail: (text: string) => void) => void,
+  info: { readonly name: string; readonly instructions: string },
+): Promise<Response> {
   try {
     const input: unknown = JSON.parse(body);
     if (typeof input !== "object" || input === null || Array.isArray(input))
@@ -249,105 +361,18 @@ export async function handleWorldMcpRequest(
     const handler = createMcpHandler(
       () => {
         const server = new McpServer(
-          { name: "clockgrove-world", version: "1.0.0" },
-          {
-            instructions:
-              "Successful world reads carry `debugger`, a path into the world debugger on the origin serving this MCP endpoint. The debugger is owner-only and opens after signing in.",
-          },
+          { name: info.name, version: "1.0.0" },
+          { instructions: info.instructions },
         );
-        for (const name of WORLD_MCP_READ_TOOLS) {
-          server.registerTool(
-            name,
-            {
-              inputSchema: fromJsonSchema(schemas[name]),
-              annotations: { readOnlyHint: name !== "decision_counterfactual" },
-              ...(readDescriptions[name] && { description: readDescriptions[name] }),
-            },
-            async (args) => {
-              const result = await readWorldMcpTool(
-                application,
-                { name, arguments: args },
-                credential,
-              );
-              const link = result.ok ? worldDebuggerLink(name, args) : undefined;
-              const text = JSON.stringify(
-                link === undefined ? result : { ...result, debugger: link },
-              );
-              if (!result.ok) applicationErrorText = text;
-              return { content: [{ type: "text", text }], ...(!result.ok && { isError: true }) };
-            },
-          );
-        }
-        const games = application.games;
-        if (games) {
-          server.registerTool(
-            "game_client_calls",
-            {
-              inputSchema: fromJsonSchema(
-                envelope(
-                  {
-                    gameId: { type: "string", pattern: "^[a-f0-9-]{36}$" },
-                    after: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
-                    limit: { type: "integer", minimum: 1, maximum: 100 },
-                  },
-                  ["gameId"],
-                ),
-              ),
-              annotations: { readOnlyHint: true },
-              description: "Inspect a private game's client calls after a sequence number.",
-            },
-            async (args) => {
-              const result = await readGameClientCalls(games, args, credential);
-              const text = JSON.stringify(result);
-              if (!result.ok) applicationErrorText = text;
-              return { content: [{ type: "text", text }], ...(!result.ok && { isError: true }) };
-            },
-          );
-        }
-        for (const name of WORLD_MCP_OPERATION_TOOLS) {
-          server.registerTool(
-            name,
-            {
-              inputSchema: fromJsonSchema(operationSchemas[name]),
-              annotations: { readOnlyHint: name !== "runtime_action" },
-              ...((name === "changeset_prepare" || name === "changeset_apply") && {
-                description:
-                  "Placeholder: unavailable until Wave 7; always refuses without mutation.",
-              }),
-            },
-            async (args) => {
-              const result = await operateWorldMcpTool(
-                application,
-                { name, arguments: args },
-                credential,
-              );
-              const text = JSON.stringify(result);
-              if (!result.ok) applicationErrorText = text;
-              return { content: [{ type: "text", text }], ...(!result.ok && { isError: true }) };
-            },
-          );
-        }
-        server.registerTool(
-          "command_submit",
-          {
-            inputSchema: fromJsonSchema(commandSchema),
-            annotations: { readOnlyHint: false },
-            description:
-              "Submit an ordinary typed world command under current member authority; returns the web command receipt.",
-          },
-          async (args) => {
-            const result = await submitWorldMcpCommand(application, args, credential);
-            const text = JSON.stringify(result);
-            if (!result.ok) applicationErrorText = text;
-            return { content: [{ type: "text", text }], ...(!result.ok && { isError: true }) };
-          },
-        );
+        build(server, (text) => {
+          applicationErrorText = text;
+        });
         return server;
       },
       {
         route: new URL(request.url).pathname,
         corsOptions: false,
-        // `handleWorldMcpEndpoint` has already admitted the Origin against exact origins (its own
+        // The caller (`handleWorldMcpEndpoint`, `handleGuestMcpRequest`) has already admitted the Origin against exact origins (its own
         // and the configured client origins); the SDK's hostname list would refuse all but localhost.
         allowedOriginHostnames: "*",
         // Owner decision (#327, 2026-11-25): 2025-era clients connect through the SDK's

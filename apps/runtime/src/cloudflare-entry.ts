@@ -162,10 +162,12 @@ import {
   runSourceGraphExtraction,
 } from "./graph-extraction.js";
 import { PostgreSqlGraphInspector } from "./graph-inspector.js";
+import { handleGuestMcpRequest } from "./guest-mcp.js";
 import { createHostedMcpNetwork, isHostedMcpNetwork } from "./hosted-mcp.js";
 import {
   isPrivateGamesRoute,
   type PrivateGameBucket,
+  type PrivateGameEnvironment,
   PrivateGameHost,
   servePrivateGames,
 } from "./hosted-private-games.js";
@@ -240,6 +242,7 @@ import {
   TypedQueueConsumer,
 } from "./queues.js";
 import {
+  ADMITTED_HEADER,
   admitPrivateGameRequest,
   admitRequest,
   type CallerVerifier,
@@ -3360,12 +3363,41 @@ const verifyTicketCaller =
     connectionTicketCaller(env.RUNTIME_SIGNING_SECRET ?? "", ticket);
 
 export default {
-  fetch(request: Request, env: RuntimeEnvironment): Promise<Response> {
+  async fetch(request: Request, env: RuntimeEnvironment): Promise<Response> {
+    const url = new URL(request.url);
+    const games = env.PRIVATE_GAME_DO;
+    if (
+      url.pathname === "/mcp" &&
+      !request.headers.has("authorization") &&
+      games &&
+      (env as PrivateGameEnvironment).PRIVATE_GAME_DEFINITION
+    ) {
+      // A caller with no credential plays as a guest, charged here once for the whole exchange.
+      const refused = refusePlainHttp(request, env);
+      if (refused !== undefined) return refused;
+      const admitted = await admitPrivateGameRequest(request, env, verifyCaller(env));
+      if (admitted instanceof Response) return admitted;
+      const guest = await handleGuestMcpRequest(admitted, {
+        games: (inner) => {
+          const headers = new Headers(inner.headers);
+          headers.set(ADMITTED_HEADER, "1");
+          return servePrivateGames(new Request(inner, { headers }), env, (digest) =>
+            durableObject(env, games, digest),
+          );
+        },
+        ownOrigin: env.RUNTIME_ORIGIN ?? url.origin,
+        clientOrigins: clientOrigins(env.CLIENT_ORIGINS),
+      });
+      if (guest instanceof Response) return guest;
+      // Not a guest call: today's path answers it, holding it to its own admission.
+      const headers = new Headers(guest.headers);
+      headers.delete(ADMITTED_HEADER);
+      request = new Request(guest, { headers });
+    }
     // Guest play needs neither PostgreSQL nor the runtime's own authentication, but is still held
     // to HTTPS and the caller's request budget; a guest's is spent in its game's Durable Object,
     // which alone holds the guest issuer's key.
-    if (isPrivateGamesRoute(new URL(request.url).pathname)) {
-      const games = env.PRIVATE_GAME_DO;
+    if (isPrivateGamesRoute(url.pathname)) {
       return (async () => {
         const refused = refusePlainHttp(request, env);
         if (refused !== undefined) return refused;
