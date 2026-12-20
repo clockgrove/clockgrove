@@ -156,7 +156,7 @@ export function createPrivateGameWorld(
   definition: PrivateGameDefinition,
   trustedIssuer: GameIssuer,
 ) {
-  const { policy, state, points = [], win } = clonePlain(definition);
+  const { policy, state, points = [], win } = structuredClone(definition);
   const protectedItems = policy.entities.some((item) => item.discoverBy || item.group);
   const hasSounds = !!policy.standingSounds?.length;
   const ids = new Set(points.map((point) => point.id));

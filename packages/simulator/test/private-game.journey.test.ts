@@ -395,6 +395,7 @@ it("follows a sounding object through carrying, daylight, dropping and placement
     definition: { policy, state },
   } = await lighthouse();
   const containerId = decodeOpaqueId("beacon.chest", "ObjectId");
+  const downExit = "__proto__";
   const world = createPrivateGameWorld(
     {
       state,
@@ -403,7 +404,11 @@ it("follows a sounding object through carrying, daylight, dropping and placement
         spaces: policy.spaces.map((room) => ({
           ...room,
           dark: room.id !== "beacon.tower",
-          exits: room.exits.map((exit) => ({ ...exit, lit: true })),
+          exits: room.exits.map((exit) => ({
+            ...exit,
+            name: exit.name === "down" ? downExit : exit.name,
+            lit: true,
+          })),
         })),
         entities: policy.entities.map((item) =>
           item.id === containerId ? { ...item, light: true } : item,
@@ -417,7 +422,11 @@ it("follows a sounding object through carrying, daylight, dropping and placement
             description: "Ringing",
             stopped: "Quiet.",
             returned: "Again.",
-            fromByExit: { north: "from the north.", down: "from below.", south: "from the south." },
+            fromByExit: {
+              north: "from the north.",
+              [downExit]: "from below.",
+              south: "from the south.",
+            },
           },
         ],
       },
@@ -426,7 +435,7 @@ it("follows a sounding object through carrying, daylight, dropping and placement
   );
   const game = world.start(issuer);
   const south = { kind: "move", exit: "south" } as const;
-  const down = { kind: "move", exit: "down" } as const;
+  const down = { kind: "move", exit: downExit } as const;
   expect(game.act(pickup).inventory).toEqual([hammer]);
   expect(game.act(north).sounds).toEqual(["Ringing"]);
   expect(game.act({ kind: "drop", objectId: hammer }).inventory).toEqual([]);
