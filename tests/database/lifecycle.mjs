@@ -29,20 +29,25 @@ export async function testDisposableDatabaseLifecycle() {
       );
     }
   }
-  assert(databaseTransport({}) === "socket", "socket is not the default transport");
+  // No pgvector: `world dev` prints this one line, which says how to install it.
+  assertStrict.throws(() => assertSupportedPgvectorVersion("", "available pgvector extension"), {
+    prerequisite: true,
+    message: /found none\. Install it .*apt-get install postgresql-18-pgvector/u,
+  });
+  // A machine that cannot listen on an abstract Unix socket (a sandbox refusing AF_UNIX) gets loopback.
+  const yes = async () => true;
+  const no = async () => false;
+  assert((await databaseTransport({}, yes)) === "socket", "socket is not the default transport");
+  assert((await databaseTransport({}, no)) === "loopback", "no Unix socket did not pick loopback");
   assert(
-    databaseTransport({ PENDULUM_LOCAL: "1" }) === "loopback",
-    "Pendulum local mode not loopback",
-  );
-  assert(
-    databaseTransport({ PENDULUM_LOCAL: "1", CLOCKGROVE_TEST_DB_TRANSPORT: "socket" }) === "socket",
+    (await databaseTransport({ CLOCKGROVE_TEST_DB_TRANSPORT: "socket" }, no)) === "socket",
     "the explicit transport did not win",
   );
-  assertStrict.throws(
-    () => databaseTransport({ CLOCKGROVE_TEST_DB_TRANSPORT: "tcp" }),
+  await assertStrict.rejects(
+    databaseTransport({ CLOCKGROVE_TEST_DB_TRANSPORT: "tcp" }, yes),
     /CLOCKGROVE_TEST_DB_TRANSPORT/u,
   );
-  const transport = databaseTransport();
+  const transport = await databaseTransport();
   const originalTmpdir = process.env.TMPDIR;
   // The supplied temporary root, not a fixed /tmp: sandboxes may provide only TMPDIR.
   const temporaryBase = tmpdir();
@@ -193,7 +198,7 @@ export async function testSharedDatabaseServer() {
  * listens and there is no bridge.
  */
 async function testSessionReuse() {
-  if (databaseTransport() !== "socket") return;
+  if ((await databaseTransport()) !== "socket") return;
   await withDisposableDatabase(async ({ tools, environment, withLoopbackTransport }) => {
     await withLoopbackTransport(
       async (port) => {

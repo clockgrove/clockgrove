@@ -10,7 +10,7 @@ Before 1.0, edit the owning baseline file; recreate deployed databases. A `stagi
 
 ## Local prerequisites and isolation
 
-Local and CI require PostgreSQL 18 (any minor) and pgvector 1.0.x or 0.8.6+.
+Local and CI require PostgreSQL 18 (any minor) and pgvector 1.0.x or 0.8.6+, or commands stop saying how to install it.
 
 The fixture finds `initdb`, `pg_ctl`, `postgres`, `psql`, `pg_config`, `pg_dump` and `pg_restore` on `PATH`, falling back to `pg_config --bindir` or PGDG's Debian/Ubuntu directory `/usr/lib/postgresql/18/bin`. Every executable must report PostgreSQL 18.
 
@@ -40,14 +40,14 @@ The shared cluster allows 500 connections and runs with `fsync`, `synchronous_co
 `databaseTransport` in `scripts/database/lib.mjs` picks the transport:
 
 1. A non-empty `CLOCKGROVE_TEST_DB_TRANSPORT` wins. Only `socket` and `loopback` are valid; anything else fails the run.
-2. Otherwise `PENDULUM_LOCAL=1` selects `loopback`. Pendulum's local mode sets it in every child process.
-3. Otherwise `socket`, the CI and ordinary local default.
+2. Otherwise `socket` if the process can listen on a Linux abstract Unix socket (`abstractUnixSocketAvailable`).
+3. Otherwise `loopback`.
 
 | | `socket` | `loopback` |
 | --- | --- | --- |
 | Listener | A uniquely named Linux abstract Unix socket, under the 107-byte limit; no TCP | `127.0.0.1` at the allocated port; empty `unix_socket_directories` |
 | Authentication | Trust, on that socket only | `--auth-host=scram-sha-256`, `--auth-local=reject` |
-| Why | Default | Pendulum's local sandboxes refuse every `AF_UNIX` socket with `EPERM` (owner decision, 2026-11-07) |
+| Why | Default | Sandboxes refuse every `AF_UNIX` socket with `EPERM` (owner decision, 2026-11-07) |
 
 In `loopback` mode each run draws a fresh 256-bit password. The admin password reaches `initdb` through a `0600` file deleted when `initdb` returns. Each login role gets it as a SCRAM verifier computed in the helper, so no SQL, error or log carries it. It is handed out only as `PGPASSWORD`, in `CLOCKGROVE_TEST_DATABASE_SERVER` and in URLs built from them.
 

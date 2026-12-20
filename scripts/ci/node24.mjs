@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { constants } from "node:fs";
+import { access, mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve, sep } from "node:path";
 import { createInterface } from "node:readline";
@@ -76,23 +77,72 @@ try {
   );
   assert.equal(JSON.parse(checked).status, "ok");
   // Match the installed-runtime journey's deadline. The ready line carries private credentials.
-  const child = spawn(cli, ["world", "dev", "--pack", "pack", "--port", "0"], {
-    cwd: world,
-    env,
-    timeout: 30_000,
-    stdio: ["ignore", "pipe", "inherit"],
-  });
-  const exited = once(child, "close");
-  try {
-    const lines = createInterface({ input: child.stdout });
-    const { value } = await lines[Symbol.asyncIterator]().next();
-    assert.ok(value, "World exited before ready");
-    assert.equal(JSON.parse(value).event, "clockgrove.world.ready");
-  } finally {
-    child.kill("SIGTERM");
-    await exited;
+  /** Starts `world dev` through `command`, waits for its ready line, stops it with `stop`. */
+  const play = async (command, args, stop) => {
+    const child = spawn(command, [...args, cli, "world", "dev", "--pack", "pack", "--port", "0"], {
+      cwd: world,
+      env,
+      stdio: ["ignore", "pipe", "inherit"],
+    });
+    const exited = once(child, "close");
+    const deadline = setTimeout(() => stop(child), 30_000);
+    try {
+      const lines = createInterface({ input: child.stdout });
+      const { value } = await lines[Symbol.asyncIterator]().next();
+      assert.ok(value, "World exited before ready");
+      assert.equal(JSON.parse(value).event, "clockgrove.world.ready");
+    } finally {
+      clearTimeout(deadline);
+      stop(child);
+      await exited;
+    }
+    assert.equal(child.exitCode, 0);
+  };
+  await play(process.execPath, [], (child) => child.kill("SIGTERM"));
+  // A third party's sandbox, container or CI job (issue 1696): a non-root user, no writable
+  // /var/run/postgresql, and a seccomp filter that refuses every AF_UNIX socket, as Pendulum's
+  // worker sandbox does. systemd's RestrictAddressFamilies is that filter; socketpair(), which
+  // Node's IPC uses, stays allowed there as in those sandboxes.
+  if (process.env.GITHUB_ACTIONS === "true") {
+    assert.notEqual(process.getuid(), 0);
+    await assert.rejects(access("/var/run/postgresql", constants.W_OK));
+    const unit = `clockgrove-world-dev-${process.pid}`;
+    const sandbox = (name) => [
+      "systemd-run",
+      "--quiet",
+      "--pipe",
+      "--wait",
+      "--collect",
+      `--unit=${name}`,
+      `--uid=${process.getuid()}`,
+      `--gid=${process.getgid()}`,
+      `--working-directory=${world}`,
+      "--property=RestrictAddressFamilies=AF_INET AF_INET6 AF_NETLINK",
+      ...["PATH", "HOME", "TMPDIR", "XDG_STATE_HOME", "VERCEL_AI_GATEWAY_API_KEY"].map(
+        (name) => `--setenv=${name}=${env[name] ?? ""}`,
+      ),
+    ];
+    // The filter holds: Node cannot listen on an abstract Unix socket inside it.
+    const refused = execFileSync(
+      "sudo",
+      [
+        ...sandbox(`${unit}-probe`),
+        "--",
+        process.execPath,
+        "-e",
+        `require("node:net").createServer().on("error", (e) => console.log(e.code)).on("listening", () => process.exit(3)).listen({ path: "\\0clockgrove-probe" })`,
+      ],
+      { cwd: world, encoding: "utf8" },
+    ).trim();
+    assert.ok(refused.length > 0, "the sandbox allowed an AF_UNIX socket");
+    // The launcher is the unit's main process; it stops the world and exits 0. Once it has
+    // exited the unit is gone and a second kill only fails.
+    await play("sudo", [...sandbox(unit), "--"], () =>
+      spawnSync("sudo", ["systemctl", "kill", "--kill-whom=main", "--signal=SIGTERM", unit], {
+        stdio: "ignore",
+      }),
+    );
   }
-  assert.equal(child.exitCode, 0);
   console.log("Node 24 installed world checked, started and stopped.");
 } finally {
   await rm(scratch, { recursive: true, force: true });
