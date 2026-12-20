@@ -316,9 +316,11 @@ Owner-only routes are not served hosted. These answer 501 `{"error":"owner-route
 
 - the list, `GET /v1/private-games`;
 - `GET /v1/private-games/{gameId}/costs` and `GET /v1/private-games/{gameId}/calls`;
-- `POST /v1/private-games/{gameId}/copy`;
-- `POST /v1/runtime/runs/inspect` with a `private:` run ID;
-- the private-game share of `POST /v1/runtime/model-costs/query`.
+- `POST /v1/private-games/{gameId}/copy`.
+
+The runtime's own routes have no private-game share hosted: `POST /v1/runtime/runs/inspect`
+answers a `private:` run ID as the runtime answers any run it does not hold, and
+`POST /v1/runtime/model-costs/query` counts the engine's calls only.
 
 A world without the `PRIVATE_GAME_DO` binding or without a published definition answers
 every private-games route 404 `{"error":"private-games-not-served"}`.
