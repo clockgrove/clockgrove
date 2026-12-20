@@ -266,6 +266,7 @@ it("rechecks a discovery against the sound source even when the visitor room sta
     ],
     stateConditions: [
       { entityId: "chime", state: "found", actions: ["referee", "touch"], soundId: "ring", reason },
+      { entityId: "chime", state: "marked", dark: false, reason: "Wait for daylight." },
     ],
   };
   const current = { state, possessions: [] };
@@ -275,6 +276,7 @@ it("rechecks a discovery against the sound source even when the visitor room sta
     spaceId,
     conditions: [
       { thing: "hidden-3", state: "found", actions: ["referee", "touch"], soundId: "ring", reason },
+      { thing: "hidden-3", state: "marked", dark: false, reason: "Wait for daylight." },
     ],
     offers: [scratch, { kind: "mark", grade: 2 }, proposal],
   });

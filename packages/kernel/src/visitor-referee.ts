@@ -199,20 +199,20 @@ export function visitorRefereeChoices(
   const limit = visitorUseLimit(policy, current, visitor, { ...pair, use: "strike" });
   if (!limit.ok) return limit;
   const { spaceId } = limit.transition;
-  const conditions = [];
+  const conditionsFor = (id: string, thing: string) =>
+    (policy.stateConditions ?? [])
+      .filter((rule) => rule.entityId === id)
+      .map(({ entityId: _id, ...facts }) => ({ thing, ...facts }));
+  const conditions = conditionsFor(pair.targetId, "target");
   const offers: ((typeof strikes)[number] | { kind: "found"; thing: string })[] = strikes.filter(
     (proposal) => ruleStrike(policy, current, visitor, limit, proposal, lifecycle).changed,
   );
-  for (const { entityId, ...rule } of policy.stateConditions ?? []) {
-    if (entityId === pair.targetId) conditions.push({ thing: "target", ...rule });
-  }
   for (const { thing, rule } of visitorDiscoveryCandidates(policy, current, {
     ...visitor,
     spaceId,
   }) ?? []) {
     if (!rule) continue;
-    const { entityId: _id, ...facts } = rule;
-    conditions.push({ thing, ...facts });
+    conditions.push(...conditionsFor(rule.entityId, thing));
     if (!visitorConditionDenial(policy, current.state, spaceId, visitor.senses, rule, "referee"))
       offers.push({ kind: "found", thing });
   }
