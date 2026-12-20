@@ -1,5 +1,7 @@
 export type { GameFact } from "@clockgrove/world-pack-sdk";
 export { decodeCanonicalBytes } from "./canonical-decode.js";
+export type { CaveEvent } from "./cave.js";
+export type { CaveRecord } from "./cave-session.js";
 export { GENESIS_BUNDLE_KIND, SIMULATOR_VERSION } from "./constants.js";
 export type {
   ExpeditionAction,

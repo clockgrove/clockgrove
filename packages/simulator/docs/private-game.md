@@ -258,3 +258,23 @@ lantern state, open passages, walk phase, ordered exchanges and victory. Command
 history and elapsed time cannot affect later moves. The only cache is home, so the
 number of possible item locations stays bounded even on a long route. Winning
 positions have no successors. Shared contention is checked separately.
+
+### Host a cave session
+
+For a seeded `game.cave` policy, keep `const cave = world.cave(issuer)` on the
+trusted host. Choose the mode at installation. For private play, `cave.start()`
+issues an isolated game. Save its `{ gameId, guestId }` with the host's ownership
+record and pass that pair and its journal to `cave.resume(pair, history)`.
+
+For shared play, open one `cave.shared(gameId, history)` per board, omitting history
+at genesis. Check sign-in and membership on the host before calling
+`board.visitor(subjectId)` with the verified subject. Only expose the resulting
+visitor's `view()` and `act(command)` to that player. The private game has the same
+two methods. The view includes the common score, personal credit and remaining goals.
+
+A refusal returns `{ ok: false, reason }` without advancing time. Success returns
+`{ ok: true, record }`. Serialize turns per game and persist the returned record
+before acknowledging it. The private game or shared board's `journal()` returns
+a detached copy. Replay starts at genesis and checks the ordered records, including
+character events. The host must supply authoritative identities and history.
+Replay checks consistency and cannot authenticate the writer.
