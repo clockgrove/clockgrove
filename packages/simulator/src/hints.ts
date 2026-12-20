@@ -175,6 +175,8 @@ function suggestion(step: GameAction, level: Hint["level"], seen: Seen, look: Ga
         )
       );
     }
+    case "referee":
+      return undefined;
   }
 }
 

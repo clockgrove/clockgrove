@@ -6,6 +6,8 @@ import {
   canonicalBytes,
   decideVisitorAction,
   decideVisitorMobility,
+  decideVisitorReferee,
+  decideVisitorRefereeFound,
   decideVisitorSense,
   decideVisitorUse,
   emptyVisitorSenses,
@@ -22,6 +24,8 @@ import {
   visitorDark,
   visitorInventory,
   visitorItem,
+  visitorRefereeChoices,
+  visitorRefereeDiscoveryChoices,
 } from "@clockgrove/kernel";
 import type { GameFact, PrivateGameRules } from "@clockgrove/world-pack-sdk";
 import { bytesEqual } from "./canonical-decode.js";
@@ -46,7 +50,52 @@ export type GameAction =
       readonly toolId: ObjectId;
       readonly targetId: ObjectId;
       readonly use: ObjectUse;
+    }
+  | {
+      readonly kind: "referee";
+      readonly action: string;
+      readonly toolId?: ObjectId;
+      readonly targetId?: ObjectId;
+      readonly ruling?: RefereeRuling;
     };
+
+export type RefereeProposal =
+  | { readonly kind: "none" }
+  | { readonly kind: "mark"; readonly grade: 1 | 2 | 3 }
+  | { readonly kind: "found"; readonly thing: string };
+
+export type RefereeRuling =
+  | RefereeProposal
+  | { readonly refused: "referee-off" | "referee-budget" | "referee-unavailable" };
+
+/** What the referee may decide for one described action; the model picks `none` or one offer. */
+export interface RefereeMenu {
+  readonly action: string;
+  readonly tool?: string;
+  readonly target?: string;
+  readonly conditions: ReturnType<typeof visitorRefereeDiscoveryChoices>["conditions"];
+  readonly offers: readonly Exclude<RefereeProposal, { kind: "none" }>[];
+}
+
+type RefereeInput = Pick<
+  Extract<GameAction, { kind: "referee" }>,
+  "action" | "toolId" | "targetId"
+>;
+
+type RefereeEvent = { readonly kind: "referee" };
+
+interface RefereeAnswer {
+  readonly changed: boolean;
+  readonly reason: string;
+  readonly mark?: 1 | 2 | 3;
+}
+
+const noEffect = "That action has no supported effect here.";
+const refereeRefusals = {
+  "referee-off": "The referee is off for this game.",
+  "referee-budget": "The referee has no budget left for this action.",
+  "referee-unavailable": "The referee could not decide this action.",
+} as const;
 
 type Space = Parameters<typeof decideVisitorMobility>[0]["spaceDefinitions"][number];
 export interface PrivateGameDefinition {
@@ -76,7 +125,8 @@ export type GameEvent =
   | {
       readonly kind: "action";
       readonly action: GameAction;
-      readonly event: GameFact;
+      readonly event: GameFact | RefereeEvent;
+      readonly ruling?: RefereeAnswer;
       readonly facts?: readonly VisitorSenseFact[];
     }
   | { readonly kind: "hearing"; readonly cause: number; readonly hearing: SoundHearing }
@@ -119,6 +169,7 @@ export interface GameAnswer extends Guest {
   readonly sounds?: readonly string[];
   readonly changes?: readonly SoundExplanation[];
   readonly found?: readonly { readonly id: ObjectId; readonly name: string }[];
+  readonly ruling?: RefereeAnswer;
 }
 
 interface GameSnapshot extends GameAnswer, MobilityState {
@@ -128,7 +179,7 @@ interface GameSnapshot extends GameAnswer, MobilityState {
   readonly journal: GameEvent[];
 }
 
-function matches(pattern: GameFact, event: GameFact) {
+function matches(pattern: GameFact, event: GameFact | RefereeEvent) {
   switch (pattern.kind) {
     case "moved":
       return event.kind === "moved" && pattern.spaceId === event.spaceId;
@@ -148,7 +199,12 @@ function matches(pattern: GameFact, event: GameFact) {
     case "sound-returned":
       return event.kind === pattern.kind && pattern.soundId === event.soundId;
     default:
-      return pattern.kind === event.kind && pattern.objectId === event.objectId;
+      return (
+        event.kind !== "referee" &&
+        pattern.kind === event.kind &&
+        "objectId" in event &&
+        pattern.objectId === event.objectId
+      );
   }
 }
 
@@ -226,7 +282,9 @@ export function createPrivateGameWorld(
       )!.id;
     }
     // Resolve handles while the player can still distinguish the targets.
-    function publicEvent(event: GameFact): GameFact {
+    function publicEvent<E extends GameFact | RefereeEvent>(event: E): E;
+    function publicEvent(event: GameFact | RefereeEvent): GameFact | RefereeEvent {
+      if (event.kind === "referee") return event;
       if (event.kind === "put")
         return {
           ...event,
@@ -244,6 +302,7 @@ export function createPrivateGameWorld(
       refusal?: Refusal,
       found?: GameAnswer["found"],
       changes?: Turn["changes"],
+      ruling?: RefereeAnswer,
     ): GameAnswer {
       const { spaceId, state, possessions, outcome, earned, senses } = current();
       const score = earned.reduce((sum, point) => sum + values.get(point.id)!, 0) - charges;
@@ -271,6 +330,7 @@ export function createPrivateGameWorld(
         ...(found?.length ? { found } : {}),
         ...(changes?.length ? { changes } : {}),
         ...(refusal ? { refusal: { code: refusal.code, reason: refusal.reason } } : {}),
+        ...(ruling && { ruling }),
       });
     }
     // Keep the view at each journal position, including visits later undone or reset.
@@ -281,27 +341,99 @@ export function createPrivateGameWorld(
       return answer;
     }
     remember(1, read());
-    function act(input: GameAction) {
-      const before = current();
-      if (before.outcome === "won")
-        return read({ code: "won", reason: "Undo or start over to play again." });
+    function blocked(): Refusal | undefined {
+      if (current().outcome === "won")
+        return { code: "won", reason: "Undo or start over to play again." };
       if (turns.length > SCENARIO_LIMITS.steps)
-        return read({ code: "turn-limit", reason: "Undo or start over to continue." });
-      const { kind } = input;
-      let action: GameAction;
-      const visitor = {
+        return { code: "turn-limit", reason: "Undo or start over to continue." };
+      return undefined;
+    }
+    function visitorOf(before: Turn) {
+      return {
         personaId,
         senses: before.senses,
         spaceId: before.spaceId,
         roles: ["visitor"],
         presentPersonas: [],
       };
-      let { spaceId, state, possessions } = before;
-      const resolve = (objectId: ObjectId) =>
+    }
+    function resolverOf(before: Turn) {
+      const visitor = visitorOf(before);
+      return (objectId: ObjectId) =>
         protectedItems
           ? resolveVisitorTarget(policy, before, visitor, objectId)
           : { ok: true as const, objectId };
-      let event: GameFact;
+    }
+    function refereeMenu(input: RefereeInput) {
+      const { action, toolId, targetId } = input;
+      // The HTTP layer validates first, so a bad text here is a caller bug.
+      if (
+        typeof action !== "string" ||
+        !action.trim() ||
+        action.length > 512 ||
+        action.includes("\u0000") ||
+        !action.isWellFormed()
+      )
+        throw new Error("Invalid referee action text");
+      if ((toolId === undefined) !== (targetId === undefined))
+        throw new Error("Referee tool and target go together");
+      const refused = (refusal: Refusal) => ({ ok: false, refusal }) as const;
+      const stop = blocked();
+      if (stop) return refused(stop);
+      const before = current();
+      const visitor = visitorOf(before);
+      let pair: { toolId: ObjectId; targetId: ObjectId } | undefined;
+      let menu: Pick<RefereeMenu, "conditions"> & {
+        offers: readonly ({ kind: string } & Partial<{ grade: 1 | 2 | 3; thing: string }>)[];
+      };
+      if (toolId !== undefined && targetId !== undefined) {
+        const resolve = resolverOf(before);
+        const tool = resolve(toolId);
+        const target = resolve(targetId);
+        if (!target.ok && target.code === "group") return refused(target);
+        if (!tool.ok) return refused(tool);
+        if (!target.ok) return refused(target);
+        pair = { toolId: tool.objectId, targetId: target.objectId };
+        const choices = visitorRefereeChoices(policy, before, visitor, pair);
+        if (!choices.ok) return refused(choices);
+        menu = choices;
+      } else menu = visitorRefereeDiscoveryChoices(policy, before, visitor);
+      const offers = menu.offers.flatMap((offer): RefereeMenu["offers"] =>
+        offer.kind === "mark"
+          ? [{ kind: "mark", grade: offer.grade! }]
+          : offer.kind === "found"
+            ? [{ kind: "found", thing: offer.thing! }]
+            : [],
+      );
+      if (!offers.length) return refused({ code: "no-effect", reason: noEffect });
+      const description = (id: ObjectId) => {
+        const item = policy.entities.find((item) => item.id === id)!;
+        return `${item.name}: ${item.description}`;
+      };
+      const request: RefereeMenu = {
+        action,
+        ...(pair && { tool: description(pair.toolId), target: description(pair.targetId) }),
+        conditions: menu.conditions,
+        offers,
+      };
+      return { ok: true, request, pair } as const;
+    }
+    function referee(input: RefereeInput) {
+      const menu = refereeMenu(input);
+      if (!menu.ok) return clonePlain({ ok: false, refusal: menu.refusal } as const);
+      return clonePlain({ ok: true, request: menu.request } as const);
+    }
+    function act(input: GameAction) {
+      const before = current();
+      const stop = blocked();
+      if (stop) return read(stop);
+      const { kind } = input;
+      let action: GameAction;
+      const visitor = visitorOf(before);
+      let { spaceId, state, possessions } = before;
+      const resolve = resolverOf(before);
+      let event: GameFact | RefereeEvent;
+      let ruling: RefereeAnswer | undefined;
       let senses = before.senses;
       let facts: readonly VisitorSenseFact[] = [];
       let found: GameAnswer["found"];
@@ -402,6 +534,65 @@ export function createPrivateGameWorld(
           event = { kind: "sensed", sense: kind };
           break;
         }
+        case "referee": {
+          const menu = refereeMenu(input);
+          if (!menu.ok) return read(menu.refusal);
+          const given = input.ruling;
+          if (!given) return read({ code: "referee-off", reason: refereeRefusals["referee-off"] });
+          if ("refused" in given)
+            return read({ code: given.refused, reason: refereeRefusals[given.refused] });
+          const proposal: RefereeProposal =
+            given.kind === "mark"
+              ? { kind: "mark", grade: given.grade }
+              : given.kind === "found"
+                ? { kind: "found", thing: given.thing }
+                : { kind: "none" };
+          if (
+            proposal.kind !== "none" &&
+            !menu.request.offers.some((offer) =>
+              offer.kind === "mark"
+                ? proposal.kind === "mark" && proposal.grade === offer.grade
+                : proposal.kind === "found" && proposal.thing === offer.thing,
+            )
+          )
+            throw new Error("Referee ruling was not offered");
+          action = {
+            kind,
+            action: input.action,
+            ...(input.toolId !== undefined && { toolId: input.toolId }),
+            ...(input.targetId !== undefined && { targetId: input.targetId }),
+            ruling: proposal,
+          };
+          event = { kind: "referee" };
+          ruling = { changed: false, reason: noEffect };
+          if (proposal.kind === "mark") {
+            const eventId = decodeOpaqueId(String(journal.length + 1), "EventId");
+            const result = decideVisitorReferee(
+              policy,
+              before,
+              visitor,
+              menu.pair!,
+              eventId,
+              proposal,
+            );
+            if (result.changed) {
+              state = result.state;
+              ruling = {
+                changed: true,
+                reason: "The tool left a mark on the target.",
+                mark: proposal.grade,
+              };
+            } else ruling = { changed: false, reason: result.reason };
+          } else if (proposal.kind === "found") {
+            const result = decideVisitorRefereeFound(policy, before, visitor, proposal)!;
+            if (result.changed) {
+              senses = replayVisitorSense(senses, result.fact);
+              facts = [result.fact];
+              ruling = { changed: true, reason: "You discovered something." };
+            } else ruling = { changed: false, reason: result.reason };
+          }
+          break;
+        }
         default:
           throw new Error("Unknown game action");
       }
@@ -409,9 +600,10 @@ export function createPrivateGameWorld(
         kind: "action",
         action,
         event,
+        ...(ruling && { ruling }),
         ...(facts.length ? { facts } : {}),
       });
-      const causes: { cause: number; event: GameFact }[] = [{ cause, event }];
+      const causes: { cause: number; event: GameFact | RefereeEvent }[] = [{ cause, event }];
       const changes: SoundExplanation[] = [];
       if (hasSounds) {
         const hearings = standingSoundChanges(
@@ -431,7 +623,7 @@ export function createPrivateGameWorld(
       const earned = [...before.earned];
       for (const { id, when } of points) {
         const match = causes.find(({ event }) => matches(when, event));
-        if (match && !earned.some((point) => point.id === id)) {
+        if (match && match.event.kind !== "referee" && !earned.some((point) => point.id === id)) {
           journal.push({ kind: "point", id, cause: match.cause });
           earned.push({ id, cause: match.cause, event: publicEvent(match.event) });
         }
@@ -476,6 +668,8 @@ export function createPrivateGameWorld(
           case "touch":
           case "listen":
             return true;
+          case "referee":
+            return false;
         }
       }
       turns.push({
@@ -489,7 +683,7 @@ export function createPrivateGameWorld(
         outcome: won ? "won" : "playing",
       });
       route = undefined;
-      return remember(cause, read(undefined, found, changes));
+      return remember(cause, read(undefined, found, changes, ruling));
     }
     function undo() {
       route = undefined;
@@ -514,6 +708,7 @@ export function createPrivateGameWorld(
     return {
       read: () => read(),
       act,
+      referee,
       undo,
       startOver,
       why,

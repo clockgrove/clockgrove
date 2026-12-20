@@ -36,6 +36,9 @@ export {
   type GameEvent,
   type GameIssuer,
   type PrivateGameDefinition,
+  type RefereeMenu,
+  type RefereeProposal,
+  type RefereeRuling,
 } from "./private-game.js";
 export type {
   RunScenarioValue,
