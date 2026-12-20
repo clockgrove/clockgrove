@@ -4,12 +4,25 @@ import {
   decodeResource,
   parseVisitorPolicy,
   validateWorldPack,
+  type VisitorPolicy,
 } from "@clockgrove/world-pack-sdk";
-import { createPrivateGameWorld, createSimulatorPackPorts, seedGenesis } from "../../src/index.js";
+import {
+  createPrivateGameWorld,
+  createSimulatorPackPorts,
+  type GameIssuer,
+  seedGenesis,
+} from "../../src/index.js";
 import { loadPack, WORLDS_ROOT } from "../conformance/pack-source.js";
 import { sha256Hex } from "./lamp-hall.js";
 
-export async function loadExpedition() {
+type World = ReturnType<typeof createPrivateGameWorld>;
+
+export async function loadExpedition(): Promise<{
+  issuer: GameIssuer;
+  policy: VisitorPolicy;
+  bind: (input?: VisitorPolicy) => World;
+  expedition: ReturnType<World["expedition"]>;
+}> {
   const { source } = await loadPack(join(WORLDS_ROOT, "fixture", "expedition"));
   const ports = { sha256: sha256Hex };
   const packPorts = createSimulatorPackPorts(ports);
@@ -25,10 +38,7 @@ export async function loadExpedition() {
   const issuer = { issue: () => ({ gameId: "game-1", guestId: "guest-1" }) };
   const state = seeded.value.bundle.state;
   function bind(input = policy) {
-    return createPrivateGameWorld(
-      { state, policy: { ...input, spaceDefinitions } },
-      issuer,
-    );
+    return createPrivateGameWorld({ state, policy: { ...input, spaceDefinitions } }, issuer);
   }
   return { issuer, policy, bind, expedition: bind().expedition(issuer) };
 }
