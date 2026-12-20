@@ -11,10 +11,40 @@ A pack may include one policy resource of type `clockgrove.visitor-policy` with 
 - `entities` lists public `id`, `name` and `description` records. Use current world placement
   to determine which described actors are present.
 
-All strings are nonempty and trimmed. IDs are unique within each list and must identify exactly
+Optional `presentation` carries a nonblank narrator direction in `voice` and an array of
+permitted media in `media`. Include `text` and optionally `image` or `audio`. These declarations
+travel with the built policy and grant no permission to spend or publish.
+
+All other strings are nonempty and trimmed. IDs are unique within each list and must identify exactly
 one manifest space or actor respectively, including across versions. Pack validation refuses
 ambiguous references and invalid routes with `INVALID_POLICY`, and a second policy with
 `DUPLICATE_POLICY`. Read a decoded installed resource with `parseVisitorPolicy`.
+
+## Narrator
+
+The optional `narrator` field gives clients presentation directions. For example,
+
+```json
+{
+  "defaultId": "quiet",
+  "voices": [
+    { "id": "quiet", "style": "Measured, with short pauses.", "speechVoice": "alto" },
+    { "id": "plain", "style": "Use brief, direct sentences." }
+  ]
+}
+```
+
+Offer 1–16 voices with unique IDs and name one in `defaultId`. To keep menus compact,
+`style` has at most 240 UTF-16 code units. IDs and optional `speechVoice` keys have at
+most 64 each. The speech key is a hint for a client's speech renderer. All strings
+must be nonempty and trimmed. Extra fields are refused.
+
+Read `parseVisitorPolicy(resource).narrator` or decode a supplied declaration with
+`decodeNarrator` from `@clockgrove/client`. Keep each player's preferred ID locally.
+The client SDK's `selectNarratorVoice(narrator, preferredId)` returns the offered voice,
+the default for a missing or unknown preference, or `undefined` without a declaration.
+Treat style as untrusted text. Draw facts solely from the player's reports and never
+use the declaration to supply events, commands, observations or rules.
 
 ## Darkness and discovery
 
@@ -138,6 +168,14 @@ override a denial or the archetype ceiling. These bindings confer no object-use 
 ## Single-player game
 
 The visitor policy can include a `game` for [private play](../../simulator/docs/private-game.md).
+For a retrieval game, make `expedition` the only field of `game`. See the
+[fixture policy](../../simulator/test/fixtures/expedition/resources/policies/visitors.json).
+Name two distinct entities (`lightId`, `treasureId`) and two distinct spaces
+(`source`, `hazard`). Return the treasure to the entry space to win. The light
+and reservoir each hold `capacity` units (1–6 to bound exhaustive search).
+Supply the goal text in `goal`. The game combines `litWarning` or `darkWarning`
+with `retreat` on first exposure, then `urgent` on the next.
+
 For example, given a standing sound with id `signal`, this game awards two points
 when the player hears it stop and one for listening. Both awards are needed to win.
 
@@ -195,3 +233,46 @@ with unearned points. For the game above, `game.hints` might be
 Each hint shown costs `cost` points, a nonnegative safe integer defaulting to
 zero. Use `offReason` for the disabled sentence and `unseen` for the sentence
 shown when the next step requires something the guest has yet to perceive.
+
+## Cave policy
+
+For a cave, supply only `cave` inside `game`. The SDK validates the following
+authoring contract. Starting positions come from the pack's seeded actors.
+The visitor entry is home.
+
+- `goal` gives the objective in words. `items` lists portable entities by
+  unique `id`, each with a positive integer `weight` and optional `sound`
+  of `hum` or `ring`. Total weight must be a safe integer. Use the entity's
+  `group` for a shared noun such as stone.
+- Set `renewal` to `"per-visitor"` for a shared installation where each visitor
+  starts with fresh treasures, gear, puzzles and character decisions. The first
+  accepted turn journals the renewal once for that subject. Returning visitors
+  keep their progress. Omit the field for a single contested set of items and
+  puzzles. The rule has no effect on private play.
+- `lightId` names an item with `light: true`. `treasures` lists one or more
+  distinct item IDs to return home. The light, fork and exchange trinkets
+  are separate from the treasures and from each other.
+- Each record in `guards` names a space `from`, an outgoing `exit` by name
+  and a plain-language `refusal`. Give a directed exit at most one guard.
+  Supply exactly one condition from the table below.
+
+| Fields | Condition |
+| --- | --- |
+| `keyId` | Carry this item. |
+| `maximumLoad` | Carry at most this nonnegative integer weight. |
+| `toolId`, `targetId` | Open the route by using this item on this stationary entity. |
+
+`decisions` declares two decision points with distinct nonportable
+`actorId` values. Neither character can serve as a tool target.
+
+- `tinker` has `fixed: "collect"`, a `choir` space away from home and a
+  repeating `route` of space IDs. Each stop has an exit to the next
+  distinct room, including the last stop back to the first. Supply one
+  or more distinct silent items as `trinkets` in exchange order. Reserve
+  them for the tinker, separate from keys and tools. Exchange one for a
+  loose sounding item outside home, never an item in use or already taken.
+- `hermit` has `fixed: "request-fork"`, the lost item's `forkId`, a spoken
+  `request` and a `clue` to give after its return. Start the fork in the choir.
+
+Reference validation checks declared roles and passages. It does not
+establish seeded positions or prove that a particular puzzle can be solved.

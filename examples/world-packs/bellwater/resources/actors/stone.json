@@ -1,0 +1,1 @@
+{"archetype":{"id":"bellwater.portable","version":1},"capabilities":[],"id":"bellwater.stone","overrides":[],"placement":{"coordinates":[{"$bigint":"10"},{"$bigint":"20"}],"space":{"id":"bellwater.vault","version":1}},"traits":[]}

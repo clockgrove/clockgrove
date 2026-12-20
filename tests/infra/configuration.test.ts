@@ -18,6 +18,7 @@ import {
   deploymentBounds,
   failedDeploymentStatus,
   mcpFixtureWorker,
+  privateGameVariables,
   providerMessage,
   provisionOptions,
   publishWorker,
@@ -117,6 +118,19 @@ it("publishes only the demo and pilot gateway bindings and only on fixture stagi
   expect(await gateway(root, "staging", key)).toEqual({});
   expect(await gateway(directory, "staging")).toEqual({});
   expect(await gateway(directory, "staging", "  ")).toEqual({});
+});
+
+it("always writes the private game definition, empty when the pack declares no visitor policy", () => {
+  const digest = "a".repeat(64);
+  expect(privateGameVariables({ OTHER: "kept" }, digest)).toEqual({
+    OTHER: "kept",
+    PRIVATE_GAME_DEFINITION: digest,
+  });
+  // A world file with keep_vars: true keeps any var the deploy leaves out, so an earlier digest is
+  // overwritten rather than omitted.
+  expect(privateGameVariables({ PRIVATE_GAME_DEFINITION: digest }, undefined)).toEqual({
+    PRIVATE_GAME_DEFINITION: "",
+  });
 });
 
 it("derives a stable MCP credential key only for the fixture staging world Worker", async () => {
@@ -336,6 +350,16 @@ describe("infrastructure validator", () => {
         authentication: { ...base.authentication, trustedIssuers: [{ ...issuer, callerKind }] },
       }).success;
     expect([kind("service"), kind("system")]).toEqual([true, false]);
+    // The world's private-game guest issuer takes its name; no trusted issuer may.
+    expect(() =>
+      fixtureSchema.parse({
+        ...base,
+        authentication: {
+          ...base.authentication,
+          trustedIssuers: [{ ...issuer, issuer: `https://${base.domains.runtime}/private-games` }],
+        },
+      }),
+    ).toThrow(/private-game guest issuer/u);
     // The test owner's issuer must be a shared-key issuer the world trusts.
     const owner = (trustedIssuers: unknown[]) =>
       fixtureSchema.safeParse({
@@ -410,6 +434,16 @@ describe("infrastructure validator", () => {
     const stagedManifest = await readJson(root, hosted("staging"));
     const checkStaged = () => verifyWrangler(staged, stagedManifest, surface, root, stagedFile);
     expect(staged.compatibility_flags).toEqual(["nodejs_compat", "global_fetch_strictly_public"]);
+    // The optional private-game object comes last, after the staged owner's; without it the file
+    // still passes.
+    expect(staged.durable_objects.bindings.at(-1)).toEqual({
+      name: "PRIVATE_GAME_DO",
+      class_name: "PrivateGameDO",
+    });
+    expect(staged.migrations.at(-1)).toEqual({ tag: "v3", new_sqlite_classes: ["PrivateGameDO"] });
+    expect(checkStaged).not.toThrow();
+    staged.durable_objects.bindings.pop();
+    staged.migrations.pop();
     expect(staged.durable_objects.bindings.at(-1)).toEqual({
       name: "MCP_OPERATOR_DO",
       class_name: "McpOperatorDO",

@@ -66,6 +66,15 @@ export function durableObjectLocationHint(region) {
   return durableObjectLocationHints[region];
 }
 
+// The runtime's optional Durable Objects a Wrangler file binds, by binding name. Only the binding
+// name decides: a wrong class under it is drift the full comparison refuses.
+export function optionalDurableObjects(config, manifest) {
+  const bound = new Set((config.durable_objects?.bindings ?? []).map(({ name }) => name));
+  return Object.fromEntries(
+    Object.entries(manifest.optionalDurableObjects).filter(([binding]) => bound.has(binding)),
+  );
+}
+
 export function verifyWrangler(config, manifest, surface, root, configPath) {
   assert.equal(
     path.resolve(root, path.dirname(configPath), config.main),
@@ -120,19 +129,25 @@ export function verifyWrangler(config, manifest, surface, root, configPath) {
       );
   const ownerObjects =
     manifest.environment === "local" || stagedMcp ? surface.manifest.localDurableObjects : {};
+  const optionalObjects = optionalDurableObjects(config, surface.manifest);
   assert.deepEqual(pairs(config.durable_objects.bindings, "name"), {
     ...surface.manifest.durableObjects,
     ...ownerObjects,
+    ...optionalObjects,
   });
   assert.deepEqual(pairs(config.workflows, "binding"), surface.manifest.workflows);
   const classes = Object.values(surface.manifest.durableObjects);
-  assert.deepEqual(config.migrations, [
-    { tag: "v1", new_sqlite_classes: classes },
-    ...(Object.keys(ownerObjects).length > 0
-      ? [{ tag: "v2", new_sqlite_classes: Object.values(ownerObjects) }]
-      : []),
-  ]);
-  for (const name of [...classes, ...Object.values(ownerObjects), ...Object.values(surface.manifest.workflows)])
+  // Each later group of classes is created by its own migration, appended after the tags before it.
+  const migrations = [classes, Object.values(ownerObjects), Object.values(optionalObjects)]
+    .filter((group) => group.length > 0)
+    .map((group, index) => ({ tag: `v${index + 1}`, new_sqlite_classes: group }));
+  assert.deepEqual(config.migrations, migrations, `${configPath}: Durable Object migrations`);
+  for (const name of [
+    ...classes,
+    ...Object.values(ownerObjects),
+    ...Object.values(optionalObjects),
+    ...Object.values(surface.manifest.workflows),
+  ])
     assert(surface.exports.has(name), `${name} must be exported`);
   assert.equal(new Set(config.workflows.map(({ name }) => name)).size, config.workflows.length);
   assert.deepEqual(Object.keys(config.vars).sort(), [...surface.manifest.variables].sort());

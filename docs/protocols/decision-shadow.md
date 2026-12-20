@@ -1,7 +1,6 @@
 # Decision shadow
 
-The decision-model tier of the [decision ladder](../adr/clockgrove-adr-actor-decision-ladder.md),
-in shadow mode: it records a model's choice and never changes the world.
+Shadow [decisions](../adr/clockgrove-adr-actor-decision-ladder.md) only record choices. [Live cave decisions](../../packages/simulator/docs/private-game.md#host-a-cave-session) affect play.
 
 Code: `packages/application/src/decision-shadow.ts`; gateway adapter `gatewayShadowDecider` in
 `apps/runtime/src/decision-shadow.ts`; model call `ModelGateway.decide`

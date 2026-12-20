@@ -1,6 +1,15 @@
 export type { GameFact } from "@clockgrove/world-pack-sdk";
 export { decodeCanonicalBytes } from "./canonical-decode.js";
+export type { CaveEvent } from "./cave.js";
+export type { CaveChooser, CaveRecord } from "./cave-session.js";
 export { GENESIS_BUNDLE_KIND, SIMULATOR_VERSION } from "./constants.js";
+export type {
+  ExpeditionAction,
+  ExpeditionEvent,
+  ExpeditionState,
+  ExpeditionTurn,
+} from "./expedition.js";
+export type { ExpeditionCommand, ExpeditionRecord, ExpeditionView } from "./expedition-session.js";
 export type {
   GenesisBundle,
   SeedFailure,

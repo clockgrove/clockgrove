@@ -1,4 +1,4 @@
-# Test-world fixture pack (`clockgrove.test-world@1.6.0`)
+# Test-world fixture pack (`clockgrove.test-world@1.7.0`)
 
 ## Purpose
 
@@ -7,7 +7,7 @@ Its `beacon.` identities expose engine assumptions about reference names, places
 
 ## Contents
 
-- space `beacon.hall` (one rectangular region);
+- space `beacon.hall` (one rectangular region), guest-only copies `beacon.upper`, `.tower`, `.store`;
 - `beacon.master`, a mobile subject with `beacon.needs`. Its `beacon.keeper-kind` archetype
   enables cognitive Talk.
 - `beacon.pilot`, a cognitive actor without autonomous needs. Its policy permits one
@@ -24,8 +24,9 @@ Its `beacon.` identities expose engine assumptions about reference names, places
 - clock and behaviour policies, and a `weather` random stream;
 - `beacon.crisis-referral`, placeholder crisis referral wording.
 - `beacon.ai-disclosure`, placeholder AI disclosure and minors warning wording.
+- `beacon.visitors`, private game [routes](resources/policies/visitors.json).
 
-The [visitor variant](../../packages/simulator/test/fixtures/visitor-world.ts) adds props and [routes](visitors.json) north to the pilot, up to the lamp and east from the hall to staff-only storage.
+The [visitor variant](../../packages/simulator/test/fixtures/visitor-world.ts) adds props, moving the pilot and lamp.
 
 ## Scenarios
 

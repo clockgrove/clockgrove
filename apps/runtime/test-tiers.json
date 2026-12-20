@@ -896,6 +896,11 @@
     "seconds": 10,
     "claim": "The packed client opens audited private model requests only within the current owner's ceiling and the game's lifetime."
   },
+  "test/cave-games.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 9,
+    "claim": "Private cave games isolate inventories and one shared treasure race replays with signed-in player identities."
+  },
   "test/private-games.journey.postgres.test.ts": {
     "tier": 0,
     "seconds": 9,
@@ -1159,6 +1164,11 @@
     "seconds": 9,
     "claim": "The Wave 5 MCP qualifier records a successful read and completed research without certifying local egress.",
     "reason": "A real-stack journey through the local Worker, queue, MCP fixture and PostgreSQL."
+  },
+  "test/hosted-private-games.journey.test.ts": {
+    "tier": 0,
+    "seconds": 7.5,
+    "claim": "A deployed world plays its published private game to guests with its own origin's tokens, keeps their games apart and across restarts, and serves none without a definition"
   },
   "test/wave5-hosted.journey.postgres.test.ts": {
     "tier": 1,

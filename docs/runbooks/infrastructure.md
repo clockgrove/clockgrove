@@ -50,6 +50,10 @@ A caller's workflow token cannot read Clockgrove's runs: the world repository's 
 
 **Guarded release** (`release.yml`) is the fixture world's caller, dispatched by hand with `environment`, `candidate` (the fixture's pin), `quality_run_id` and `artifact_id`. Clockgrove has no `production` deployment.
 
+### Private games
+
+To serve [private games](../protocols/private-games.md#deploy-files), a world's Wrangler files bind `PRIVATE_GAME_DO` (`PrivateGameDO`) and append its SQLite migration.
+
 ## Secrets
 
 The `<environment>.secrets.json` beside each manifest declares names and consumers; `local` and `ci` declare none. Hosted environments declare these:

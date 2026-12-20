@@ -10,6 +10,9 @@
 // When the runtime answers a Queue check's request with a server failure, the check's error also
 // carries that command's Workers Logs records, fixed-vocabulary fields only
 // (scripts/ci/workers-logs.mjs; the token needs Workers Observability Read).
+// A world whose pack declares a visitor policy and whose Worker binds `PRIVATE_GAME_DO` starts a
+// guest private game with no credential and plays one action; any other answers
+// `private-games-not-served`.
 // With a world (CLOCKGROVE_CLOUD_WORLD), its cloud check (scripts/world/cloud-check.mjs) confirms
 // queues, recovery, the database and limits, the Worker's rate-limiting binding included: for each
 // of its environments on `local` and `ci`, for the deployed one otherwise.
@@ -27,8 +30,10 @@ import { mintTestOwnerToken } from "../../apps/runtime/local/hosted-fixture.ts";
 import {
   localWorldBirth,
   localWorldSource,
+  privateGameDefinition,
   worldScope,
 } from "../../apps/runtime/local/world-pack.ts";
+import { guestGameProbe, privateGamesNotServed } from "../../apps/runtime/test/guest-game-probe.ts";
 import { ownerJourney } from "../../apps/runtime/test/owner-journey.ts";
 import { queueDeliveries, reconcilePublication } from "../../apps/runtime/test/queue-delivery.ts";
 import { advanceCommand } from "../../apps/runtime/test/world-fixture.ts";
@@ -130,6 +135,26 @@ describe.runIf(!zeroResource(target))(`deployed ${target} runtime`, () => {
       "the deployed runtime has no identity configuration (see identity_configuration_unavailable in Workers Logs)",
     ).toEqual([401, { error: "authentication_refused", reason: "malformed-token" }]);
   });
+
+  // Hosted private games are served where the pack defines one and the Worker binds its store.
+  it("starts a guest private game and plays one action, or serves none", async () => {
+    const { wrangler } = await readWorldEnvironment(world, target);
+    const bound = (wrangler.durable_objects?.bindings ?? []).some(
+      ({ name }) => name === "PRIVATE_GAME_DO",
+    );
+    const defined = await privateGameDefinition(await localWorldSource(world.directory));
+    if (!bound || defined === undefined) {
+      await privateGamesNotServed(origin);
+      return;
+    }
+    const { token, identity } = await guestGameProbe(origin);
+    const claims = JSON.parse(Buffer.from(token.split(".")[1] ?? "", "base64url").toString());
+    expect({ aud: claims.aud, iss: claims.iss, issuer: identity.issuer }).toEqual({
+      aud: origin,
+      iss: `${origin}/private-games`,
+      issuer: `${origin}/private-games`,
+    });
+  }, 60_000);
 
   const testOwner = config.authentication.testOwner;
   const ownerIssuer = () => {

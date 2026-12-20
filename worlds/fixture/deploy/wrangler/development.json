@@ -22,6 +22,10 @@
       {
         "name": "ACTOR_AGENT_DO",
         "class_name": "ActorAgentDO"
+      },
+      {
+        "name": "PRIVATE_GAME_DO",
+        "class_name": "PrivateGameDO"
       }
     ]
   },
@@ -29,6 +33,10 @@
     {
       "tag": "v1",
       "new_sqlite_classes": ["WorldDO", "SpaceDO", "ActorAgentDO"]
+    },
+    {
+      "tag": "v2",
+      "new_sqlite_classes": ["PrivateGameDO"]
     }
   ],
   "workflows": [

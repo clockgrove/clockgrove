@@ -4,7 +4,11 @@
 // what they allow but recovery or a queue cannot do without, and reports the rest.
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { deploymentSurface, requiredSecrets } from "../../infra/check-configuration.mjs";
+import {
+  deploymentSurface,
+  optionalDurableObjects,
+  requiredSecrets,
+} from "../../infra/check-configuration.mjs";
 import { shownValue } from "../check-secrets.mjs";
 import { deployScope, requestLimitBinding } from "../ci/deployment-authority.mjs";
 import { root } from "../ci/evidence.mjs";
@@ -75,6 +79,11 @@ export async function worldCloudCheck(world, environment) {
       requestLimit,
       requestsPerMinute: budgets.requestsPerMinute,
       modelMonthlyUsd: budgets.modelMonthlyUsd,
+    },
+    // Served only where the Wrangler file binds the private-game Durable Object.
+    privateGames: {
+      binding:
+        "PRIVATE_GAME_DO" in optionalDurableObjects(wrangler, manifest) ? "PRIVATE_GAME_DO" : null,
     },
   };
 }
