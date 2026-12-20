@@ -40,7 +40,7 @@
   "test/actor-model-route.journey.test.ts": {
     "tier": 0,
     "seconds": 0,
-    "claim": "The live gateway route answers the hosted actor's structured request with its safety identifier"
+    "claim": "The live gateway route answers the hosted actor's structured request and accepts every runtime structured-output schema"
   },
   "test/actor-long-session.journey.test.ts": {
     "tier": 0,
@@ -816,6 +816,11 @@
     "tier": 0,
     "seconds": 9.9,
     "claim": "A turn adopts a governed skill whose saved version compiles; each refusal is typed and writes nothing, and an operator archives the skill"
+  },
+  "test/structured-outputs.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.1,
+    "claim": "Every structured-output schema the runtime sends names a type in each subschema and closes each object"
   },
   "test/space-confinement.postgres.test.ts": {
     "tier": 0,

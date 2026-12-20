@@ -948,7 +948,7 @@ it("exposes a one-unit demonstration through the installed actor command grant",
   );
 });
 
-it("sends a reply schema structured outputs accept and reads a command's input from JSON text", async () => {
+it("reads an actor command's input from JSON text", async () => {
   const route = "vercel-ai-gateway/claude-opus-5.5";
   const input = { type: "world.weather.set", rainIntensity: "6700" };
   const provider = new ScriptedModelProvider({
@@ -988,19 +988,4 @@ it("sends a reply schema structured outputs accept and reads a command's input f
   } as unknown as ConversationSession;
   const answer = await (await prepare(session, 1, "Make it rain.", "Make it rain.")).send();
   expect(answer.command).toMatchObject({ capability: "world.command", input });
-  // Anthropic's structured outputs refuse with HTTP 400 a subschema that names no type, such as the
-  // empty schema `{}`, and an object that is not closed (`additionalProperties: false`).
-  const open: string[] = [];
-  const walk = (schema: unknown, path: string) => {
-    const node = schema as Record<string, unknown>;
-    if (!("type" in node || "anyOf" in node || "enum" in node || "const" in node)) open.push(path);
-    if (node.type === "object" && node.additionalProperties !== false) open.push(path);
-    for (const [name, child] of Object.entries((node.properties ?? {}) as object))
-      walk(child, `${path}.${name}`);
-    if (node.items !== undefined) walk(node.items, `${path}[]`);
-    for (const [index, child] of ((node.anyOf ?? []) as unknown[]).entries())
-      walk(child, `${path}|${index}`);
-  };
-  walk(provider.calls[0]?.jsonSchema, "$");
-  expect(open).toEqual([]);
 });

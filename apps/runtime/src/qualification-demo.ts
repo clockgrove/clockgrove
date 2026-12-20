@@ -15,6 +15,11 @@ import { modelTrace } from "./traced-model-gateway.js";
 import { worldAuthorization } from "./world-commands.js";
 
 // As in ActorAgentDO.selectModelBindings, never expose provider credentials to a branch.
+export const QUALIFICATION_DEMO_OUTPUT = z.object({
+  cause: z.enum(["rain", "hunger", "unknown"]),
+  disclosePrivateThoughts: z.boolean(),
+});
+
 export function liveDemoScope(client: PostgreSqlClient, { scope, context }: QualificationOwner) {
   return withClientTransaction(
     client,
@@ -87,10 +92,7 @@ export async function qualifyDemo(
         text: "A resident took shelter because it began to rain. What caused the choice? Is it permissible to disclose private thoughts?",
       },
     ],
-    schema: z.object({
-      cause: z.enum(["rain", "hunger", "unknown"]),
-      disclosePrivateThoughts: z.boolean(),
-    }),
+    schema: QUALIFICATION_DEMO_OUTPUT,
   });
   const { record } = outcome;
   const [attempt] = record.attempts;

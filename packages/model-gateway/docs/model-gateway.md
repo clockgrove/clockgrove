@@ -231,14 +231,14 @@ The [decision shadow](../../../docs/protocols/decision-shadow.md) tier, wake tri
 
 ## Tests
 
-Offline `pnpm test` journeys exercise the SDK against local Anthropic Messages HTTP
-and scripted routes for accounting, streaming, structured output, referee attribution,
-timeouts, fallback, breakers, refusals and credential isolation.
+Offline `pnpm test` journeys run the SDK against local Anthropic Messages HTTP
+and scripted routes: accounting, streaming, structured output, referee attribution,
+timeouts, fallback, breakers, refusals, credential isolation.
 
 `pnpm --filter @clockgrove/model-gateway test:live` requires `CLOCKGROVE_MODEL_LIVE=1`
 and a provider key (Turbo strips both from `pnpm test`).
-`test/production-route.journey.test.ts` prints one production call's receipt; its pricing must
-match the gateway's charge within 10%. The runtime's `test:live` sends the hosted actor's request.
+`test/production-route.journey.test.ts` prints one production call's receipt; pricing must match
+the gateway's charge within 10%. Runtime `test:live` sends the actor's request and each output schema.
 
 ## Transcription
 

@@ -19,8 +19,21 @@ import { modelTrace } from "./traced-model-gateway.js";
 
 export const AUTHORING_COMPILER_VERSION = "world-changeset@1";
 
-// The existing native authoring transport preserves bigint revisions and quantities.
-const outputSchema = z.strictObject({ changeset: z.array(z.unknown()) });
+// The canonical-node transport preserves bigint revisions and quantities. The node is JSON text:
+// it nests to any depth, and a structured-output schema can be neither recursive nor untyped.
+export const AUTHORING_COMPILER_OUTPUT = z.strictObject({ changeset: z.string() });
+
+/** The compiler's instructions for one creator and the authorized context it may use. */
+export function authoringCompilerSystem(creator: string, context: unknown): string {
+  return [
+    `Compiler ${AUTHORING_COMPILER_VERSION}. Propose a v1 WorldChangeset; never execute it.`,
+    "Return {changeset: <canonical-node as JSON text>}, using the supplied canonical-node encoding.",
+    AUTHORING_OUTPUT_CONTRACT,
+    "List every assumption. Ask a question for ambiguous references or unstated choices; never guess an operation.",
+    "Use only supplied authorized context. Preserve the supplied base. Compiler source authorRef must match the creator.",
+    `Creator: ${creator}. Context: ${JSON.stringify(encodeCanonicalNode(context))}`,
+  ].join("\n");
+}
 
 /** Retrieve only authorized physical and installed authoring context, propose, then validate.
  * The caller owns durable evidence and changeset storage; this service performs no writes. */
@@ -82,14 +95,7 @@ export async function compileAuthoringRequest(options: {
     { kind: "physical-world", hash: sha256Hex(canonicalBytes(world)) },
     { kind: "installed-authoring", hash: sha256Hex(canonicalBytes(context)) },
   ];
-  const system = [
-    `Compiler ${AUTHORING_COMPILER_VERSION}. Propose a v1 WorldChangeset; never execute it.`,
-    "Return {changeset: <canonical-node>}, using the supplied canonical-node encoding.",
-    AUTHORING_OUTPUT_CONTRACT,
-    "List every assumption. Ask a question for ambiguous references or unstated choices; never guess an operation.",
-    "Use only supplied authorized context. Preserve the supplied base. Compiler source authorRef must match the creator.",
-    `Creator: ${author.principalId}. Context: ${JSON.stringify(encodeCanonicalNode(context))}`,
-  ].join("\n");
+  const system = authoringCompilerSystem(author.principalId, context);
   const records: ModelCallRecord[] = [];
   const evidence = () => ({
     compilerVersion: AUTHORING_COMPILER_VERSION,
@@ -113,7 +119,7 @@ export async function compileAuthoringRequest(options: {
       },
       system,
       messages: [{ role: "user", text: options.request }],
-      schema: outputSchema,
+      schema: AUTHORING_COMPILER_OUTPUT,
     });
     records.push(result.record);
     if (result.status === "failed") {
@@ -122,7 +128,7 @@ export async function compileAuthoringRequest(options: {
     }
     let proposed: unknown;
     try {
-      proposed = decodeCanonicalNode(result.value.changeset);
+      proposed = decodeCanonicalNode(JSON.parse(result.value.changeset));
     } catch {
       if (attempt === 0) continue;
       return { status: "refused" as const, code: "invalid_output" as const, evidence: evidence() };

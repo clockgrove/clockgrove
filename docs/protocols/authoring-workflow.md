@@ -93,8 +93,8 @@ and preview.
 `compileAuthoringRequest` in `apps/runtime/src/authoring-compiler.ts` is the compilation
 service prerequisite. It requires the scoped world-author grant, retrieves installed
 authoring declarations and physical state, and excludes cognition from its prompt.
-It calls the structured model gateway with a strict `{changeset}` envelope containing
-the existing canonical-node transport (preserving bigint revisions and quantities).
+It calls the structured model gateway with a strict `{changeset}` envelope whose value is the
+canonical-node transport as JSON text (preserving bigint revisions and quantities).
 The v1 domain validator remains authoritative for decoded fields, references and rule cycles.
 A `proposed` result contains the validator plan, including refusals and clarification questions;
 it does not imply validity or permission to preview. Schema refusal permits one retry, as

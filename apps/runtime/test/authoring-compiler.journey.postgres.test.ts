@@ -45,11 +45,13 @@ it("retrieves authorized physical context and refuses invalid proposals through 
         ),
       ),
     ) as { changeset: Record<string, unknown> };
-    const valid = await call(JSON.stringify({ changeset: encodeCanonicalNode(stored.changeset) }));
+    const valid = await call(
+      JSON.stringify({ changeset: JSON.stringify(encodeCanonicalNode(stored.changeset)) }),
+    );
     expect(valid.status).toBe("proposed");
     expect(valid.plan?.status).toBe("applicable");
     const refused = await call(
-      JSON.stringify({ changeset: encodeCanonicalNode({ unexpected: "refused" }) }),
+      JSON.stringify({ changeset: JSON.stringify(encodeCanonicalNode({ unexpected: "refused" })) }),
     );
     expect(refused.status).toBe("proposed");
     expect(refused.plan?.status).toBe("refused");
@@ -85,7 +87,7 @@ it("retrieves authorized physical context and refuses invalid proposals through 
     };
     const workflow = async (id: string, edit: Record<string, unknown>) => {
       const output = JSON.stringify({
-        changeset: encodeCanonicalNode({ ...proposal, changesetId: id, ...edit }),
+        changeset: JSON.stringify(encodeCanonicalNode({ ...proposal, changesetId: id, ...edit })),
       });
       const invoke = async (route: string) => {
         const response = await owner.request(`/authoring/${route}`, {
@@ -229,12 +231,14 @@ it("retries a genuinely interrupted compiler from its durable state without appl
       now: "200",
       request: "Author reviewed rain without changing live weather.",
       output: JSON.stringify({
-        changeset: encodeCanonicalNode({
-          ...stored.changeset,
-          changesetId: id,
-          source: { kind: "compiler", authorRef: "principal-runtime" },
-          compiler: { name: "world-changeset", version: "1" },
-        }),
+        changeset: JSON.stringify(
+          encodeCanonicalNode({
+            ...stored.changeset,
+            changesetId: id,
+            source: { kind: "compiler", authorRef: "principal-runtime" },
+            compiler: { name: "world-changeset", version: "1" },
+          }),
+        ),
       }),
     };
     const invoke = (route: string, extra: object = {}) =>

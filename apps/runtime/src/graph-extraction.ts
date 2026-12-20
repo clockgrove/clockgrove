@@ -8,6 +8,38 @@ import {
 import { engineGateway } from "./engine-telemetry.js";
 import { featureCallId, modelTrace } from "./traced-model-gateway.js";
 
+export const GRAPH_EXTRACTION_OUTPUT = z
+  .array(
+    z
+      .object({
+        span: z
+          .object({
+            page: z.number().int().positive().optional(),
+            byteStart: z.number().int().nonnegative(),
+            byteEnd: z.number().int().positive(),
+          })
+          .strict(),
+        confidence: z.number().int().min(0).max(10000),
+        // A union, not a discriminated one: that renders as `oneOf`, which structured outputs refuse.
+        content: z.union([
+          z.object({ kind: z.literal("claim"), statement: z.string() }).strict(),
+          z
+            .object({
+              kind: z.literal("identity-link"),
+              mention: z.string(),
+              targetId: z.string(),
+            })
+            .strict(),
+        ]),
+      })
+      .strict(),
+  )
+  .max(GRAPH_MAX_SOURCE_PROPOSALS);
+
+export const GRAPH_CONTRADICTION_OUTPUT = z
+  .array(z.object({ proposalId: z.string(), evidenceEventId: z.string() }).strict())
+  .max(GRAPH_MAX_SOURCE_PROPOSALS);
+
 /** Provider-neutral structured gateway adapter; source attribution is added by the application decoder. */
 export function graphExtractionRoute(options: {
   readonly gateway: ModelGateway;
@@ -26,32 +58,7 @@ export function graphExtractionRoute(options: {
       system:
         "Extract attributed claims and identity mentions from the supplied text. Return proposals with page-local UTF-8 byte spans and confidence in basis points. Claims describe what this source asserts, including false assertions. Never supply source attribution or extractor metadata.",
       messages: [{ role: "user", text: JSON.stringify(input.pages) }],
-      schema: z
-        .array(
-          z
-            .object({
-              span: z
-                .object({
-                  page: z.number().int().positive().optional(),
-                  byteStart: z.number().int().nonnegative(),
-                  byteEnd: z.number().int().positive(),
-                })
-                .strict(),
-              confidence: z.number().int().min(0).max(10000),
-              content: z.discriminatedUnion("kind", [
-                z.object({ kind: z.literal("claim"), statement: z.string() }).strict(),
-                z
-                  .object({
-                    kind: z.literal("identity-link"),
-                    mention: z.string(),
-                    targetId: z.string(),
-                  })
-                  .strict(),
-              ]),
-            })
-            .strict(),
-        )
-        .max(GRAPH_MAX_SOURCE_PROPOSALS),
+      schema: GRAPH_EXTRACTION_OUTPUT,
     });
     if (result.status === "failed" && result.code === "refused") await options.refused?.();
     return result.status === "completed" ? result.value : undefined;
@@ -345,9 +352,7 @@ async function graphContradictions(
       },
     );
     if (facts.length === 0) return contradictions;
-    const schema = z
-      .array(z.object({ proposalId: z.string(), evidenceEventId: z.string() }).strict())
-      .max(GRAPH_MAX_SOURCE_PROPOSALS);
+    const schema = GRAPH_CONTRADICTION_OUTPUT;
     const jsonSchema = z.toJSONSchema(schema);
     const system =
       "Identify source claims that contradict the supplied canonical world facts. Return only proposal IDs and evidence IDs from the supplied lists. An absent or uncertain relationship is not a contradiction.";

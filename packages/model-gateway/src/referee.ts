@@ -4,7 +4,7 @@ import { inputTokenBound } from "./gateway.js";
 import type { ModelGateway, StructuredModelRequest } from "./port.js";
 
 const none = z.strictObject({ kind: z.literal("none") });
-const answer = z.strictObject({
+export const VISITOR_REFEREE_ANSWER = z.strictObject({
   proposal: z.union([
     none,
     z.strictObject({ kind: z.literal("destroy") }),
@@ -102,7 +102,7 @@ async function send(
   const candidates = request.conditions.filter(({ state }) => state === "found");
   const recognized = z.strictObject({
     proposal: z.union([
-      answer.shape.proposal,
+      VISITOR_REFEREE_ANSWER.shape.proposal,
       z.strictObject({
         kind: z.literal("found"),
         thing: z.string().refine((id) => candidates.some(({ thing }) => thing === id)),
@@ -166,7 +166,7 @@ function structuredRequest(
       ? z.strictObject({
           proposal: offers.length ? z.union([none, ...offers.map(offeredProposal)]) : none,
         })
-      : answer,
+      : VISITOR_REFEREE_ANSWER,
     admitFallback: async () => false,
   };
 }

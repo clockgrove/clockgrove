@@ -71,7 +71,7 @@ it("meets the approved authoring rubric with paired native previews and literal 
             commandId: `${id}:${route}`,
             now: "101",
             request: fixture.request,
-            output: JSON.stringify({ changeset: encodeCanonicalNode(proposal) }),
+            output: JSON.stringify({ changeset: JSON.stringify(encodeCanonicalNode(proposal)) }),
           });
           expect(response.status, JSON.stringify(response.body)).toBe(200);
           return decodeCanonicalNode(response.body as never) as AuthoringWorkflowSnapshot;
