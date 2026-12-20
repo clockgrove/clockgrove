@@ -192,10 +192,12 @@ Cognitive and interpreted entities offer Talk until death. Actors and canonical 
 
 Why’s optional [`visitorUse`](visitor-anchors.md#visitor-use-and-physical-condition) and `visitorReferee`
 require matching `public_scene` journal `eventId` in `grounding.citations`.
-Irreversible acts carry `confirmed: true` (referee requires `changed: true`).
+Irreversible acts carry `confirmed: true` (referee requires a marked outcome).
 `visitorReferee` reports `visitor.referee`’s `eventId`, engine `reason`, boolean `changed` and
 `disclosure` (`voiceMode: "interpreted"`, `text: "AI referee decision"`).
-Include `mark` (1–3) exactly when changed. Visitor text, identities and receipts stay private.
+Refusals may include a known `code` such as `state-condition`. Successful strikes carry
+`mark` (1–3). Discovery reports `changed: true` and “You discovered something.” without a
+mark or confirmation. Visitor text, identities and receipts stay private.
 
 ### Private cognition
 
