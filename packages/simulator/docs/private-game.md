@@ -273,8 +273,9 @@ the tinker trades (`simultaneousExchanges`).
 
 From any such board a new visitor at home can recall each holding and wait
 for walk phase zero. The search includes these turns. It checks a solo winning
-continuation for every resulting board, ignoring credit identity, optional
-silent trinkets and already-open passages, which can only help. A refusal
+continuation for every resulting board, preserving the locations of spent
+trinkets so the tinker cannot trade them twice. It ignores credit identity
+and treats passages as closed. A refusal
 `UNPROVEN_RECOVERY` gives the conservative board where this strategy failed
 and does not claim it is a reachable trap.
 

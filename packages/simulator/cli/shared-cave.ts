@@ -32,22 +32,18 @@ export function exploreShared(game: Cave, rules: Rules, home: string, hermitRoom
       if ("toolId" in guard && guard.toolId === id) places.add(guard.from);
     if (places.size) uses.set(index, places);
   });
-  const seed = game.initial();
   const recoveries = new Map<string, CaveState>();
   let simultaneous = 0;
   let simultaneousExchanges = 0;
-  visit(seed);
+  visit(game.initial());
   for (const { board, holders } of queue.values()) {
     if (holders > 1) simultaneous++;
     if (board.won) continue;
     // A new visitor at home can recall each item and wait for phase zero.
-    // Silent trinkets cannot be required. Closing all passages is conservative:
-    // replace a redundant use by a wait.
+    // Keep spent trinkets off the tinker so each can fund only one exchange.
+    // Closing passages is conservative: replace a redundant use by a wait.
     if (holders === 0 && board.phase === 0) {
-      const locations: CaveState["locations"] = board.locations.map((slot, i) =>
-        seed.locations[i] === "tinker" ? "tinker" : slot,
-      );
-      const state: CaveState = { ...board, opened: [], locations };
+      const state: CaveState = { ...board, opened: [] };
       recoveries.set(game.position(state), state);
     }
 
