@@ -14,7 +14,7 @@ commands retain the simulator CLI envelope and refusal paths. Hosted runtime com
 The installed `clockgrove` executable accepts `brief check --brief <file>` to validate a
 [world brief](../../simulator/docs/world-brief.md), `pack from-brief --brief <file> --out <directory>`
 to generate editable source and `pack build --pack <directory> --out <artifact>` to compile it.
-For a pack with a visitor policy and `game.json`, `clockgrove pack winnability --pack <directory>`
+For a pack with a visitor policy declaring `game.win`, `clockgrove pack winnability --pack <directory>`
 [checks the private game](../../simulator/docs/private-game.md#check-winnability) from visitor
 entry, including whether a win remains possible after detours.
 
@@ -92,11 +92,11 @@ a priced ceiling and take their unavailable paths in keyed local runs.
 
 ## Private games
 
-Run `clockgrove world dev --pack <directory>` with a visitor policy and an optional
-`game.json` win condition. Use the ready origin to [start a private game](../../../docs/protocols/private-games.md)
+Run `clockgrove world dev --pack <directory>` with a visitor policy. Its optional
+`game` defines scoring and the win condition. Use the ready origin to [start a private game](../../../docs/protocols/private-games.md)
 with `POST /v1/private-games`. Send the guest token as a bearer credential and post an
 action such as `{"kind":"move","exit":"north"}` to `/v1/private-games/{gameId}/act`.
-The private store survives shutdown. Reuse the same pack path, contents, seed and rules to resume.
+The private store survives shutdown. Reuse the same pack path, contents and seed to resume.
 
 Applications use `@clockgrove/client` to call the private-games HTTP API on the local world.
 The `clockgrove/text` MCP server provides MCP play through the same SDK and protocol.

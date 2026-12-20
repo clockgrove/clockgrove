@@ -57,7 +57,7 @@ const all = await client.list(owner);
 const first = await client.list(owner, { limit: 1 });
 const last = await client.list(owner, { limit: 1, cursor: first.nextCursor });
 const denied = await client.list(token).catch(({ status, reason }) => [status, reason]);
-const { score } = await client.score(...game);
+const { score, maximumScore, rank } = await client.score(...game);
 const { points } = await client.whyScore(...game);
 const { journal } = await client.journal(...game);
 const event = await client.whyEvent(...game, 3);
@@ -98,7 +98,8 @@ console.log(JSON.stringify({
   completed: [parsed, walked], page, next, missing, forbidden,
   parents, traces: [supplied.traceId, generated.traceId],
   start: [answer.turn, answer.outcome], refusal: [refused.turn, why.refusal, past.refusal], event,
-  result: [won.turn, won.outcome, score, current.turn], points,
+  result: [won.turn, won.outcome, won.score, won.maximumScore, won.rank, current.turn],
+  standing: { score, maximumScore, rank }, points,
   history: journal.map(entry => entry.kind), resets: [undo.turn, over.turn, restart.turn]
 }));
 `;
@@ -110,7 +111,12 @@ it("wins the local lighthouse game using only the packed client", async ({ onTes
   const when = { kind: "moved", spaceId: "beacon.gallery" };
   await writeLighthouseGame(
     pack,
-    { points: [{ id: "charts", when }], win: { points: ["charts"] } },
+    {
+      points: [{ id: "charts", when, value: 4 }],
+      maximumScore: 6,
+      ranks: [{ score: 3, title: "Navigator" }],
+      win: { points: ["charts"] },
+    },
     "cyclic",
   );
   const build = fileURLToPath(
@@ -260,7 +266,8 @@ it("wins the local lighthouse game using only the packed client", async ({ onTes
         event: { kind: "point", cause: 2 },
         cause: { kind: "action", action: { kind: "move", exit: "north" }, place: "Chart gallery" },
       },
-      result: [1, "won", 1, 1],
+      result: [1, "won", 4, 6, "Navigator", 1],
+      standing: { score: 4, maximumScore: 6, rank: "Navigator" },
       points: [{ cause: 2, event: { kind: "moved" } }],
       history: ["started", "action", "point"],
       resets: [0, 0, 0],

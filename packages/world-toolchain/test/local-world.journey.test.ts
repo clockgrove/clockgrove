@@ -174,6 +174,7 @@ async function prepareShowcase(reference: string, sample: string) {
     type: "clockgrove.visitor-policy",
     schemaVersion: 1,
     entrySpaceId: "fixture.neighborhood",
+    game: { win: { kind: "moved", spaceId: "fixture.neighborhood" } },
     spaces: [
       {
         id: "fixture.neighborhood",
@@ -198,10 +199,6 @@ async function prepareShowcase(reference: string, sample: string) {
     sha256: createHash("sha256").update(policy).digest("hex"),
   });
   await writeFile(manifestPath, JSON.stringify(manifest));
-  await writeFile(
-    join(sample, "game.json"),
-    JSON.stringify({ win: { kind: "moved", spaceId: "fixture.neighborhood" } }),
-  );
 }
 
 const playGame = `
