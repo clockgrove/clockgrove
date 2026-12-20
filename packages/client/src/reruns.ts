@@ -28,18 +28,24 @@ export const MODEL_RERUN_REFUSAL_CODES = [
 ] as const;
 export type ModelRerunRefusalCode = (typeof MODEL_RERUN_REFUSAL_CODES)[number];
 
-/** `pack` is the pack validator's refusal code for `invalid_pack`. */
+/**
+ * For `invalid_pack`, `pack` is the pack validator's refusal code, and `path` and `message` name the
+ * artifact field that failed and why, when the engine sends them.
+ */
 export interface ModelRerunRefusal {
   readonly status: "refused";
   readonly code: ModelRerunRefusalCode;
   readonly pack?: string;
+  readonly path?: string;
+  readonly message?: string;
 }
 
+// An inline pack over the request size limit is refused with 413 rather than 400.
 const httpRefusals = {
-  authorization_refused: 403,
-  inspection_rate_limited: 429,
-  invalid_inspection_request: 400,
-} as const satisfies Partial<Record<ModelRerunRefusalCode, number>>;
+  authorization_refused: [403],
+  inspection_rate_limited: [429],
+  invalid_inspection_request: [400, 413],
+} as const satisfies Partial<Record<ModelRerunRefusalCode, readonly number[]>>;
 
 function nullable<T>(decode: Decode<T>): Decode<T | null> {
   return (v, p) => (v === null ? null : decode(v, p));
@@ -157,10 +163,15 @@ export function decodeModelRerunAnswer(
       return { status: "refused", code: status };
     case "invalid_pack": {
       const { refusal } = fields({ status: choice(status), refusal: record })(value, path);
+      const at = `${path}.refusal`;
       return {
         status: "refused",
         code: status,
-        pack: string(refusal.code, `${path}.refusal.code`),
+        pack: string(refusal.code, `${at}.code`),
+        ...(refusal.path === undefined ? {} : { path: string(refusal.path, `${at}.path`) }),
+        ...(refusal.message === undefined
+          ? {}
+          : { message: string(refusal.message, `${at}.message`) }),
       };
     }
   }
@@ -180,8 +191,8 @@ export function decodeModelRerunBudget(
 export function modelRerunRefusal(status: number, body: unknown): ModelRerunRefusal | undefined {
   if (typeof body !== "object" || body === null) return undefined;
   const { error } = body as { error?: unknown };
-  for (const [code, httpStatus] of Object.entries(httpRefusals))
-    if (error === code && status === httpStatus)
+  for (const [code, statuses] of Object.entries(httpRefusals))
+    if (error === code && (statuses as readonly number[]).includes(status))
       return { status: "refused", code: code as keyof typeof httpRefusals };
   return undefined;
 }
@@ -263,24 +274,21 @@ export class ModelRerunClient {
     const feature = literal(request.feature, ["talk", "decision"], "feature");
     const callId = string(request.callId, "callId");
     const count = nonNegativeInteger(request.count, "count");
-    const variants = request.variants ?? [{}];
-    const bodies = variants.map((variant) => ({
-      version: 1,
-      ...ids,
-      feature,
-      callId,
-      count,
-      ...variantBody(variant),
-    }));
+    // Each variant is copied with its body now, so a caller mutating its array while the requests
+    // are pending cannot relabel the answers.
+    const sends = (request.variants ?? [{}]).map((variant) => {
+      const own = variantBody(variant);
+      return { variant: own, body: { version: 1, ...ids, feature, callId, count, ...own } };
+    });
     return traced(
       options,
       async (send) => {
         const results = [];
-        for (const [index, body] of bodies.entries()) {
+        for (const { variant, body } of sends) {
           const answer = await this.post(send, rerunPath, credential, body, (value) =>
             decodeModelRerunAnswer(value, feature),
           );
-          results.push({ variant: variants[index] as ModelRerunVariant, answer });
+          results.push({ variant, answer });
         }
         return { feature, callId, variants: results };
       },

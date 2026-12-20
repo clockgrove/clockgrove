@@ -51,8 +51,10 @@ applicable and `private_cognition` for private prompts. The inspector audits acc
 before dispatch. Missing rights return HTTP 403.
 SDK: `ModelRerunClient.rerun(scope, { feature, callId, count, variants }, credential)`
 sends one request per variant (`alias`, `system`, `pack`; none reuses the recorded
-request) and returns each variant's decoded answer. Refusals carry a typed `code`
-(`MODEL_RERUN_REFUSAL_CODES`), including `authorization_refused`.
+request) and returns each variant with its decoded answer. Refusals carry a typed `code`
+(`MODEL_RERUN_REFUSAL_CODES`), including `authorization_refused` and an oversized
+pack's HTTP 413 `invalid_inspection_request`; `invalid_pack` keeps the refusal's
+`path` and `message` beside its `pack` code.
 
 To try a changed pack on a recorded Talk or decision call, include `pack: { artifact, source }`.
 Use the artifact reference from the build and encode its source with
