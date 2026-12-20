@@ -84,7 +84,7 @@
 
     "scene-arrival.ts": "91247fceab25e548f1deafd98edbae90e91415671056ea8ea42b97a1ab0d64de",
 
-    "scene-connection.ts": "bc84212d6d907266ab9f4b543ea3b16b0702e8926053c56aeaef7d769fd17665",
+    "scene-connection.ts": "8975819d4cd2f3ca4e20fa87855a609390f626df92e4dd9bb35ef3755afe6256",
 
     "scene-interactions.ts": "1ba4a549fa6905cdfdac48681253b26cef424932ff1adfe60f83fe232df5e1a3",
 
@@ -122,7 +122,7 @@
   },
 
   "sceneSpecification": {
-    "document": "2756a8044b2359ac33549276eec5ed3ccda710b9a26f023c2e87fc2fd0b5a6ed",
+    "document": "68c594ed5db73fca5227ab5b59db9e53f582410a0efd78465744a3b18a2525f6",
 
     "sources": {
       "packages/contracts/schema/scene-connection.mjs": "494e73be8becd79d7c72f9f70c3bd97574cb21283c85838c88d65c3ff0717fa3",
@@ -137,7 +137,7 @@
 
       "packages/contracts/src/scene-protocol.ts": "5048ade606e95313a2316d571a8229a90fc9dc8432d3d512fcb67ca2e041c015",
 
-      "packages/contracts/src/scene-connection.ts": "bc84212d6d907266ab9f4b543ea3b16b0702e8926053c56aeaef7d769fd17665",
+      "packages/contracts/src/scene-connection.ts": "8975819d4cd2f3ca4e20fa87855a609390f626df92e4dd9bb35ef3755afe6256",
 
       "packages/contracts/src/scene-interactions.ts": "1ba4a549fa6905cdfdac48681253b26cef424932ff1adfe60f83fe232df5e1a3",
 
@@ -159,5 +159,5 @@
     }
   },
 
-  "successorVocabulary": "2a9cd14b434c6f9e18c057f0d824ae4dfe39c5c1a193acae7a39b1643371c83b"
+  "successorVocabulary": "741511640c420c320a1ef0049b9feea7b4f53e48b21a0992b2247a392fccf451"
 }
