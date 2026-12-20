@@ -30,15 +30,6 @@
 - `BUNDLE_HASH_MISMATCH` at `bundle.bundleHash`: the recorded hash differs from the recomputed one.
 - `BUNDLE_FIELD_MISMATCH` at `bundle.<field>`: the field differs from a fresh re-seeding.
 
-## Private game referee
-
-These codes are `{ refusal: { code, reason } }` answers ([Ask the referee](private-game.md#ask-the-referee)):
-
-- `no-effect`: the referee menu offers nothing for that action here.
-- `referee-off`: the action came without a ruling, or the referee is off for this game.
-- `referee-budget`: the referee has no budget left for this action.
-- `referee-unavailable`: the referee could not decide this action.
-
 ## `runScenario`
 
 Input-shape paths are rooted at `input` (`input`, `input.<extra>`, `input.scenario`). Refusals inside the
