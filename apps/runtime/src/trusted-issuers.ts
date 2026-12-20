@@ -554,6 +554,7 @@ export class TrustedIssuers implements AuthProviderPort, TokenVerifierPort {
       }),
       facts: engineFacts(token.claims, issuer.claims),
       ...(issuer.callerKind === "service" ? { callerKind: "service" as const } : {}),
+      tokenSubject: token.subject,
     });
   }
 }

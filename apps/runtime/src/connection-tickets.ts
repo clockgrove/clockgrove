@@ -47,6 +47,7 @@ export async function signConnectionTicket(
     auth: { ...identity.authentication },
     facts: { ...identity.facts },
     ...(identity.callerKind === "service" ? { kind: "service" } : {}),
+    ...(identity.tokenSubject === undefined ? {} : { caller: identity.tokenSubject }),
   })
     .setProtectedHeader({ alg: "HS256", typ: TYPE })
     .setIssuer(ISSUER)
@@ -78,7 +79,7 @@ function decodeClaims(payload: JWTPayload, scope: BrowserScope): VerifiedExterna
   exactKeys(
     payload,
     ["iss", "aud", "sub", "scope", "iat", "jti", "exp", "auth", "facts"],
-    ["kind"],
+    ["kind", "caller"],
     "ticket",
   );
   const claimed = decodeBrowserScope(payload.scope);
@@ -96,7 +97,13 @@ function decodeClaims(payload: JWTPayload, scope: BrowserScope): VerifiedExterna
     authentication: decodeAuthentication(payload.auth),
     facts: decodeEngineFacts(payload.facts, "ticket.facts"),
     ...(payload.kind === "service" ? { callerKind: "service" as const } : {}),
+    ...(payload.caller === undefined ? {} : { tokenSubject: callerOf(payload) }),
   };
+}
+
+/** The token subject a ticket was signed for; a ticket without one names no caller. */
+function callerOf(payload: JWTPayload): string {
+  return string(payload.caller, "ticket.caller");
 }
 
 /** The identity a ticket was signed for, when it is valid now for exactly `scope`. */
@@ -135,9 +142,10 @@ export async function verifyConnectionTicket(
 }
 
 /**
- * The caller a ticket was signed for (its token's issuer and subject), when its signature, issuer,
- * audience and expiry hold, whatever scope it names: the request budget's key for a scene upgrade,
- * which the scene route then verifies in full against the scope it asks for.
+ * The caller a ticket was signed for (its token's issuer and subject, never the Management link in
+ * `sub`), when its signature, issuer, audience and expiry hold, whatever scope it names: the request
+ * budget's key for a scene upgrade, the same key the token itself gets, which the scene route then
+ * verifies in full against the scope it asks for. A ticket naming no token subject is refused.
  */
 export async function connectionTicketCaller(
   secret: string,
@@ -155,5 +163,5 @@ export async function connectionTicketCaller(
     clockTolerance: 0,
     currentDate: new Date(now),
   });
-  return { issuer: decodeAuthentication(payload.auth).issuer, subject: String(payload.sub) };
+  return { issuer: decodeAuthentication(payload.auth).issuer, subject: callerOf(payload) };
 }

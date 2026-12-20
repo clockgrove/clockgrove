@@ -1,6 +1,7 @@
 import { SignJWT } from "jose";
 import { expect, it } from "vitest";
 import * as native from "../src/cloudflare-entry.js";
+import { signConnectionTicket } from "../src/connection-tickets.js";
 import { PrivateGameHost } from "../src/hosted-private-games.js";
 
 const recordingLimit = (success: boolean) => {
@@ -120,14 +121,16 @@ it("passes an admitted request on to routing and answers an HTTPS CORS preflight
   expect(limit.keys).toEqual(["https://world.example.test ip:198.51.100.4"]);
 });
 
-// A scene upgrade's connection ticket, signed as the runtime signs one for a verified caller.
+// A scene upgrade's connection ticket, signed as the runtime signs one for a verified caller: `sub`
+// is its Management link, `caller` the subject its token named.
 const SIGNING_SECRET = "a-runtime-signing-secret-32-byte";
-const ticket = (subject: string, secret = SIGNING_SECRET) =>
-  new SignJWT({ auth: { issuer: GAME, authenticatedAt: 0, expiresAt: 4_102_444_800_000 } })
+const auth = { issuer: GAME, authenticatedAt: 0, expiresAt: 4_102_444_800_000 };
+const ticket = (caller: string | undefined, secret = SIGNING_SECRET) =>
+  new SignJWT({ auth, ...(caller === undefined ? {} : { caller }) })
     .setProtectedHeader({ alg: "HS256", typ: "clockgrove-ticket+jwt" })
     .setIssuer("clockgrove:connection-ticket")
     .setAudience("clockgrove:scene")
-    .setSubject(subject)
+    .setSubject("identity-link")
     .setIssuedAt()
     .setJti(crypto.randomUUID())
     .setExpirationTime("1m")
@@ -151,13 +154,25 @@ it("counts each scene upgrade's verified ticket caller apart behind one IP, and 
     await upgrade(await ticket("guest-a")),
     await upgrade(await ticket("guest-b")),
     await upgrade(await ticket("guest-a", "not-the-runtime-signing-secret!!")),
+    await upgrade(await ticket(undefined)),
     await upgrade("not-a-ticket"),
+    // The runtime's own signer carries the token subject, never the identity link, as the caller.
+    await upgrade(
+      (
+        await signConnectionTicket(SIGNING_SECRET, {
+          identity: { externalIdentityId: "link-7", authentication: auth, tokenSubject: "guest-a" },
+          scope: { tenantId: "t", worldId: "w", timelineId: "l", spaceId: "s" },
+        } as unknown as Parameters<typeof signConnectionTicket>[1])
+      ).ticket,
+    ),
   ];
   expect(limit.keys).toEqual([
     "https://world.example.test sub:https://game.example.test guest-a",
     "https://world.example.test sub:https://game.example.test guest-b",
     "https://world.example.test ip:203.0.113.9",
     "https://world.example.test ip:203.0.113.9",
+    "https://world.example.test ip:203.0.113.9",
+    "https://world.example.test sub:https://game.example.test guest-a",
   ]);
   for (const response of responses)
     expect(await answer(response)).toEqual([429, "60", { error: "rate_limited" }]);
