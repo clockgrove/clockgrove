@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import { bindCave } from "../src/cave.js";
+import { createPrivateGameWorld } from "../src/index.js";
 import { caveFixture } from "./cave-fixture.js";
 
 it("spends only accepted turns, resolves local nouns and follows the exchange to the choir", async () => {
@@ -145,4 +146,61 @@ it("recalls a traded stone to the choir when its original stairs are inaccessibl
     play("bob", action);
   expect(state.collected).toEqual(["cave.stone"]);
   expect(cave.view(state, "bob")).toMatchObject({ won: true, credit: 1 });
+});
+
+it("replays a likely meaning, a cornered bluff and the hermit's guarded secret", async () => {
+  const { definition } = await caveFixture();
+  const issuer = { issue: () => ({ gameId: "cavern", guestId: "guest" }) };
+  const cave = createPrivateGameWorld(definition, issuer).cave(issuer);
+  const game = cave.start();
+  const play = async (command: string, ...choices: string[]) => {
+    const result = await game.actLive(command, async () => choices.shift() ?? null);
+    if (!result.ok) throw new Error(result.reason);
+    return result.record;
+  };
+  expect((await play("talk", "trust")).message).toBe("I trust you. Find my fork.");
+  await play("take key");
+  await play("go mouth");
+  expect(await game.actLive("take stone", async () => "take_fork")).toEqual({
+    ok: false,
+    reason: "Which one? singing stone or grey stone?",
+  });
+  const take = await play("take stone", "take_0");
+  expect(take.message).toBe("You take the singing stone.");
+  expect(take.decisions?.[0]?.options.map((o) => o.key)).toEqual(["take_0", "take_1", "clarify"]);
+  const corner = await play("corner tinker", "bluff");
+  expect(corner.decisions?.[0]?.options.map((o) => o.key)).toEqual([
+    "flee",
+    "hide",
+    "bargain",
+    "bluff",
+  ]);
+  expect(corner.events[0]).toMatchObject({
+    kind: "corner",
+    response: "bluff",
+    place: "cave.mouth",
+  });
+  await play("go hut");
+  await play("drop singing stone");
+  await play("go mouth");
+  await play("go seep");
+  await play("take fork");
+  await play("go mouth");
+  await play("go hut");
+  const guarded = await play("return fork", "trust", "withhold");
+  expect(guarded.message).toBe("My secret can wait.");
+  expect(guarded.decisions?.map((d) => d.pointId)).toEqual(["hermit.trust", "hermit.secret"]);
+  expect((await play("talk", "doubt")).message).toBe("I don't know you well enough yet.");
+  expect(game.act("talk")).toMatchObject({
+    record: {
+      message: "Follow the singing.",
+      decisions: [
+        { choice: "trust", status: "off" },
+        { choice: "share", status: "off" },
+      ],
+    },
+  });
+  const replay = cave.resume(game, game.journal());
+  expect(replay.journal()).toEqual(game.journal());
+  expect(replay.view()).toEqual(game.view());
 });

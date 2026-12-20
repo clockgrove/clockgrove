@@ -1,6 +1,6 @@
 import type { SpaceId } from "@clockgrove/contracts";
 import type { LiveDecisionPoint } from "@clockgrove/kernel";
-import { answer, collect, type Exchange } from "./cave-choices.js";
+import { answer, type Corner, collect, converse, corner, type Exchange } from "./cave-choices.js";
 import { choirHints, normalize, parseCommand, refusal } from "./cave-commands.js";
 import type { PrivateGameDefinition } from "./private-game.js";
 
@@ -19,6 +19,7 @@ export interface CaveState {
 
 export type CaveEvent =
   | Exchange
+  | Corner
   | ReturnType<typeof answer>
   | { kind: "walk"; actorId: string; place: string }
   | { kind: "deposit"; itemId: string; actor: string }
@@ -215,6 +216,8 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
             });
           });
       }
+      if (!shared && place === tinker.route[s.phase])
+        moves.push({ action: "corner tinker", message: "" });
       if (place === hermitRoom) {
         if (!shared) {
           const event = answer(hermit, slot(s, hermit.forkId) === "hermit");
@@ -294,12 +297,24 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
     actor: string,
   ): Generator<LiveDecisionPoint, CaveTurn, string> {
     if (state.won) return { ok: false, reason: "All treasures are home." };
-    const { visible, moves } = menu(state, actor);
-    const parsed = parseCommand(text, visible);
-    if (parsed.reason) return { ok: false, reason: parsed.reason };
+    const { visible, moves, place } = menu(state, actor);
+    const parsed = yield* parseCommand(text, visible, actor);
+    if ("reason" in parsed) return { ok: false, reason: parsed.reason };
     const move = moves.find((m) => normalize(m.action) === parsed.command);
     if (!move || move.reason)
       return { ok: false, reason: move?.reason ?? "You cannot do that here." };
+    if (move.action === "corner tinker") {
+      const event = yield* corner(tinker.actorId, place);
+      return yield* advance(state, { ...move, event, message: event.message });
+    }
+    if (move.event?.kind === "speech") {
+      const event = yield* converse(
+        hermit,
+        actor,
+        move.item?.to === "hermit" || slot(state, hermit.forkId) === "hermit",
+      );
+      return yield* advance(state, { ...move, event, message: event.message });
+    }
     return yield* advance(state, move);
   }
   function turn(state: CaveState, text: string, actor = "solo"): CaveTurn {

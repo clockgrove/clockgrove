@@ -311,3 +311,17 @@ pair is the fixed choice for `act`, an invalid key or a failed call. With no
 pair there is no choice or model call. When present, a record's `decisions` lists the
 menus, model outcomes and effective choices in order. Resume checks them against
 the board without contacting the model.
+
+When several loose objects match a noun, `visitor.meaning` offers just their
+take actions and `clarify`. The fixed clarification asks which one without
+spending a turn or adding a record. A selected take goes through the usual
+move check.
+
+Use `corner tinker` in his room. At `tinker.corner` he can flee (fixed), hide,
+bargain or bluff before continuing his walk. A bargain is an offer. Only the
+usual collection rule can move an object.
+
+On `talk` or returning the fork, `hermit.trust` evaluates the speaking visitor
+anew. By default she doubts them until the fork is returned. Only once it is
+back and she trusts them can `hermit.secret` share (fixed) or withhold the
+clue. Refusing to confide never prevents the return itself.
