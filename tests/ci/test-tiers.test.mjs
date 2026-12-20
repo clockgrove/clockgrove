@@ -218,6 +218,8 @@ export default class {
         ),
       );
     expect(printed).not.toMatch(/(?:allowed-64s|tier1-31s)\.fixture\.mjs took/u);
+    expect(printed).toMatch(/allowed-64s\.fixture\.mjs ran 64\.\d s of its 65 s per-file budget/u);
+    expect(printed).toMatch(/tier1-31s\.fixture\.mjs ran 31\.\d s of its 60 s per-file budget/u);
     expect(printed).toMatch(/unlisted\.fixture\.mjs has no tier/u);
     expect(printed).toMatch(/Test Files\s+1 failed \| 5 passed \(6\)/u);
     expect(reported.status, printed).toBe(1);

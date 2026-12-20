@@ -1,5 +1,6 @@
 // `pnpm world:deploy --plan` through the real CLI plans worlds/fixture with nothing applied; a pin
 // to another Clockgrove commit, or a pack the deploy cannot provision, is refused before any build.
+// The tests run at once, each its own CLI process, so the refusals overlap the fixture plan.
 
 import { readFile } from "node:fs/promises";
 import path from "node:path";
@@ -14,17 +15,17 @@ import * as scratch from "./scratch-worlds.mjs";
 
 afterAll(scratch.removeScratchWorlds);
 
-it("starts from a scratch world pack the SDK validates, builds and seeds as recorded", async () => {
+it.concurrent("starts from a scratch world pack the SDK validates, builds and seeds as recorded", async () => {
   const pack = await loadPack(await scratch.scratchWorld(scratch.head));
   await checkSeedGenesis(pack, await checkValidateAndBuild(pack));
 }, 120_000);
 
-it("plans worlds/fixture's staging through the same path", async () => {
+it.concurrent("plans worlds/fixture's staging through the same path", async () => {
   const { id, version } = JSON.parse(
     await readFile(path.join(root, "worlds/fixture/manifest.json"), "utf8"),
   );
   expect(id).toBe("clockgrove.test-world");
-  const result = scratch.worldDeploy("--world", "worlds/fixture", "--environment", "staging");
+  const result = await scratch.planDeploy("--world", "worlds/fixture", "--environment", "staging");
   scratch.expectPlanned(result, {
     world: { id, packVersion: version },
     environment: "staging",
@@ -32,21 +33,21 @@ it("plans worlds/fixture's staging through the same path", async () => {
   });
 }, 600_000);
 
-it("refuses a pack the deploy cannot provision before building or reaching an account", async () => {
+it.concurrent("refuses a pack the deploy cannot provision before building or reaching an account", async () => {
   const spaceless = await scratch.scratchWorld(scratch.head, {
     ...scratch.scratchManifest,
     spaces: [],
   });
-  const result = scratch.worldDeploy("--world", spaceless, "--environment", "production");
+  const result = await scratch.planDeploy("--world", spaceless, "--environment", "production");
   expect(result.status).toBe(1);
   expect(result.stdout).toBe("");
   expect(result.stderr).toContain("world pack cannot be provisioned;");
   expect(result.stderr).not.toContain("candidate build");
 }, 120_000);
 
-it("refuses a world pinned to another Clockgrove commit before building", async () => {
+it.concurrent("refuses a world pinned to another Clockgrove commit before building", async () => {
   const pin = "0".repeat(40);
-  const result = scratch.worldDeploy(
+  const result = await scratch.planDeploy(
     "--world",
     await scratch.scratchWorld(pin),
     "--environment",

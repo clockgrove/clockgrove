@@ -49,7 +49,12 @@ afterAll(({}, suite) => {
     );
   if (LONG_RUN_FILE.test(file)) return;
   const budget = fileBudgetSeconds(file, entry?.tier, budgets);
-  if (seconds <= budget) return;
+  // A file past half its budget prints its measured time, so a run's log shows how close it runs.
+  if (seconds <= budget) {
+    if (seconds > budget / 2)
+      console.log(`${file} ran ${seconds.toFixed(1)} s of its ${budget} s per-file budget`);
+    return;
+  }
   const over = `${file} took ${seconds.toFixed(1)} s, over the ${budget} s per-file budget of ${entry ? `tier ${entry.tier}` : "a test file"}`;
   if (timeLimitsFail()) throw new Error(`${over} (docs/runbooks/testing.md)`);
   console.warn(
