@@ -77,6 +77,7 @@ function kind(error) {
     ...(site ? [`at ${site[1]}:${site[2]}`] : []),
     ...(safe(error.route) ? [`on ${error.route}`] : []),
     ...(code ? [`code ${code}`] : []),
+    ...(safe(error.modelCall) ? [error.modelCall] : []),
     ...(status ? [`HTTP ${status}`] : []),
   ].join(" ");
 }

@@ -30,7 +30,36 @@ export class UnansweredTurn extends Error {
     this.code = run
       ? [`run:${state(run)}`, ...(attempt ? [`attempt:${state(attempt)}`] : [])].join("/")
       : "no_run";
+    this.runId = run?.runId;
   }
+}
+
+/**
+ * The run's newest model call as `call:<decision>/route:<outcome>:<HTTP status>`, from its first
+ * route attempt that did not complete (else its last); `call:none` when the run recorded no call.
+ */
+function modelCallCode(calls) {
+  const [call] = calls;
+  if (call === undefined) return "call:none";
+  const attempt =
+    call.attempts.find((entry) => entry.outcome !== "completed") ?? call.attempts.at(-1);
+  return [
+    `call:${call.decision}`,
+    ...(attempt ? [`route:${attempt.outcome}:${attempt.httpStatus ?? "none"}`] : []),
+  ].join("/");
+}
+
+/** Adds the unanswered run's model call to the failure, or `call:unread` if staging refused it. */
+export async function withModelCall(post, error) {
+  if (!(error instanceof UnansweredTurn) || error.runId === undefined) return error;
+  try {
+    error.modelCall = modelCallCode(
+      (await post("model-calls/search", { runId: error.runId })).calls,
+    );
+  } catch {
+    error.modelCall = "call:unread";
+  }
+  return error;
 }
 
 async function readTranscript(post, sessionId) {
@@ -134,7 +163,11 @@ export async function recordPilot({ post, sessionId, deploy, out }) {
     const steps = walk.runs.flatMap((run) => run.steps);
     const request = transcript.messages[turn.inputSequence - 1];
     const reply = transcript.messages[turn.outputSequence - 1];
-    costMicrousd += measureTurn(walk, turn, request, reply).cost;
+    try {
+      costMicrousd += measureTurn(walk, turn, request, reply).cost;
+    } catch (error) {
+      throw await withModelCall(post, error);
+    }
     walks.push(walk);
     const { command } = reply;
     const commits = steps.filter(

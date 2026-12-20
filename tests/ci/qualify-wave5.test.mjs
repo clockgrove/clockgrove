@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { expect, it, vi } from "vitest";
 import { hostedRecord, writeHostedEvidence } from "../../scripts/ci/hosted-qualification.mjs";
 import { wave5HostedQualification } from "../../scripts/ci/qualify-wave5-hosted.mjs";
-import { measureTurn } from "../../scripts/ci/record-rubric-pilot.mjs";
+import { measureTurn, withModelCall } from "../../scripts/ci/record-rubric-pilot.mjs";
 import { pilotEvidence, pilotRow } from "../../scripts/ci/rubric-pilot-evidence.mjs";
 import { pilotFailure, runRubricPilot } from "../../scripts/ci/run-rubric-pilot.mjs";
 
@@ -745,9 +745,10 @@ it("names the failed pilot step and the error's kind, never its message", async 
   }
 });
 
-it("names the outcome of a turn no run answered, without its dialogue", () => {
+it("names the outcome of a turn no run answered and its model call, without its dialogue", async () => {
   const attempt = { kind: "model_attempt", status: "failed", outcomeCode: "invalid_output" };
   const run = {
+    runId: "r1",
     inputMessageId: "m1",
     turn: null,
     status: "failed",
@@ -755,15 +756,30 @@ it("names the outcome of a turn no run answered, without its dialogue", () => {
     steps: [attempt],
   };
   const turn = { turn: 1, sessionId: "s1", model: "m" };
-  const failure = (runs) => {
+  const searched = [];
+  const failure = async (runs, calls) => {
     try {
       measureTurn({ runs }, turn, { messageId: "m1" }, {});
     } catch (error) {
-      return pilotFailure(error);
+      const post = async (route, fields) => {
+        searched.push([route, fields]);
+        if (calls === undefined) throw new Error("refused");
+        return { calls };
+      };
+      return pilotFailure(await withModelCall(post, error));
     }
   };
-  expect(failure([run])).toMatch(
-    /^Pilot failed at setup: UnansweredTurn at scripts\/ci\/record-rubric-pilot\.mjs:\d+ code run:failed:model_unavailable\/attempt:failed:invalid_output\.$/u,
+  const call = {
+    decision: "primary",
+    text: "never printed",
+    attempts: [{ routeId: "gateway/opus", outcome: "request_rejected", httpStatus: 400 }],
+  };
+  expect(await failure([run], [call])).toMatch(
+    /^Pilot failed at setup: UnansweredTurn at scripts\/ci\/record-rubric-pilot\.mjs:\d+ code run:failed:model_unavailable\/attempt:failed:invalid_output call:primary\/route:request_rejected:400\.$/u,
   );
-  expect(failure([])).toMatch(/ code no_run\.$/u);
+  expect(searched).toEqual([["model-calls/search", { runId: "r1" }]]);
+  expect(await failure([run], [])).toMatch(/ call:none\.$/u);
+  expect(await failure([run], undefined)).toMatch(/ call:unread\.$/u);
+  expect(await failure([])).toMatch(/ code no_run\.$/u);
+  expect(searched).toHaveLength(3);
 });
