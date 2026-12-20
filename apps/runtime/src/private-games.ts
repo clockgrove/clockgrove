@@ -15,6 +15,8 @@ import {
   type GameAnswer,
   type GameEvent,
   type PrivateGameDefinition,
+  type RefereeMenu,
+  type RefereeRuling,
 } from "@clockgrove/simulator";
 import { base64url, SignJWT } from "jose";
 import { now } from "./clock.js";
@@ -80,6 +82,10 @@ const rules = new Map(
     "not-present": "Character present",
     declined: "Character accepts the gift",
     "board-changed": "Unchanged game during a character's choice",
+    "no-effect": "Supported referee effect",
+    "referee-off": "Referee availability",
+    "referee-budget": "Referee spending cap",
+    "referee-unavailable": "Referee decision",
   }),
 );
 
@@ -196,6 +202,28 @@ export function action(value: unknown): GameAction | undefined {
       return;
     case "wait":
       return fields === 1 ? { kind } : undefined;
+    case "referee": {
+      // A player never supplies the ruling; the runtime asks the referee for it.
+      if (!("action" in value) || fields !== ("toolId" in value ? 4 : 2)) return;
+      if ("toolId" in value !== "targetId" in value) return;
+      const text = value.action;
+      if (
+        typeof text !== "string" ||
+        text.length > 512 ||
+        !text.trim() ||
+        text.includes("\u0000") ||
+        !text.isWellFormed()
+      )
+        return;
+      return "toolId" in value && "targetId" in value
+        ? {
+            kind,
+            action: text,
+            toolId: decodeOpaqueId(value.toolId, "ObjectId"),
+            targetId: decodeOpaqueId(value.targetId, "ObjectId"),
+          }
+        : { kind, action: text };
+    }
     default:
       return;
   }
@@ -270,6 +298,9 @@ function explain(refusal: NonNullable<GameAnswer["refusal"]>, inspect: boolean) 
   return inspect ? { code, reason, rule: rules.get(code) } : playerRefusal(refusal);
 }
 
+/** Decides a referee menu. Without one, a referee action is refused `referee-off`. */
+export type RefereePort = (menu: RefereeMenu) => Promise<RefereeRuling>;
+
 function json(value: unknown, status = 200) {
   return Response.json(value, { status, headers: { "cache-control": "no-store" } });
 }
@@ -288,6 +319,8 @@ export function openPrivateGames(options: {
   environment: string;
 }) {
   const pending = new Set<Promise<unknown>>();
+  // Referee calls in flight by game and action ID, so a retried action never pays twice.
+  const asking = new Set<string>();
   const host: EngineHost = {
     environment: options.telemetry,
     retain(work) {
@@ -421,6 +454,7 @@ export function openPrivateGames(options: {
     verifier: TrustedIssuers,
     inspectOwner: InspectOwner | undefined,
     choose: ((actor: string) => CaveChooser) | undefined,
+    referee: RefereePort | undefined,
     arrived?: number,
   ): Promise<Response> {
     const { pathname: path, searchParams } = new URL(request.url);
@@ -447,6 +481,8 @@ export function openPrivateGames(options: {
         "journal",
         "recap",
         "hint",
+        "way-back",
+        "actions",
         "calls",
         "costs",
         "perceptions",
@@ -454,7 +490,7 @@ export function openPrivateGames(options: {
     const copy = request.method === "POST" && operation === "copy";
     const write =
       request.method === "POST" &&
-      ["act", "undo", "start-over", "restart", "calls", "hint"].includes(operation);
+      ["act", "undo", "start-over", "restart", "calls", "hint", "assists"].includes(operation);
     const ownerOnly =
       list ||
       worldCosts ||
@@ -602,6 +638,7 @@ export function openPrivateGames(options: {
       note = undefined;
     }
     let input: GameAction | undefined;
+    let enabled: boolean | undefined;
     function validate() {
       if (!note) return "invalid-call";
       if (text === null) return "invalid-body";
@@ -634,6 +671,21 @@ export function openPrivateGames(options: {
         )
           end++;
         source = source.slice(0, end);
+      } else if (operation === "assists") {
+        try {
+          const value: unknown = JSON.parse(text);
+          if (
+            !value ||
+            typeof value !== "object" ||
+            Object.keys(value).length !== 1 ||
+            !("enabled" in value) ||
+            typeof value.enabled !== "boolean"
+          )
+            return "invalid-body";
+          enabled = value.enabled;
+        } catch {
+          return "invalid-body";
+        }
       } else if (operation === "act") {
         try {
           input = action(JSON.parse(text));
@@ -647,6 +699,39 @@ export function openPrivateGames(options: {
     const error = validate();
     if (error === "unknown-event") return json({ error }, 404);
     const invalid = () => json({ error }, error === "request-too-large" ? 413 : 400);
+    // Ask the referee before the store's transaction, then refuse to apply its ruling to a game
+    // that moved meanwhile.
+    let peeked: string | undefined;
+    const actionId = operation === "act" ? searchParams.get("actionId") : null;
+    // A malformed action ID is refused before any referee or character choice is paid for.
+    if (id && !copy && actionId !== null && !ACTION_ID.test(actionId))
+      return json({ error: "invalid-action-id" }, 400);
+    if (operation === "act" && id && !error && input?.kind === "referee") {
+      if (actionId !== null && !ACTION_ID.test(actionId))
+        return json({ error: "invalid-action-id" }, 400);
+      const journal = store.peek(id, owner);
+      if (journal) {
+        const key = actionId && `${id}/${actionId}`;
+        if (key && (asking.has(key) || store.acted(id, actionId)))
+          return json({ error: "duplicate-action" }, 409);
+        peeked = JSON.stringify(journal);
+        const menu = createPrivateGameWorld(options.definition, issuer)
+          .resume(issuer, journal)
+          .referee(input);
+        if (menu.ok) {
+          if (key) asking.add(key);
+          try {
+            const ruling: RefereeRuling = referee
+              ? await referee(menu.request)
+              : { refused: "referee-off" };
+            input = { ...input, ruling };
+          } finally {
+            // The store records the action ID before the next await, so a later copy meets it there.
+            if (key) asking.delete(key);
+          }
+        }
+      }
+    }
     let rejected = false;
     let stored = false;
     let idle = false;
@@ -684,7 +769,6 @@ export function openPrivateGames(options: {
           ) ?? json({ error: "world-full" }, 409)
         );
       }
-      const actionId = operation === "act" ? searchParams.get("actionId") : null;
       if (actionId !== null && !ACTION_ID.test(actionId))
         return json({ error: "invalid-action-id" }, 400);
       const result = store.play(id, owner, inspect, actionId, (saved) => {
@@ -697,8 +781,14 @@ export function openPrivateGames(options: {
             ),
           };
         if (operation === "calls") return { call: callRecord(note, "not-understood") };
-        const result = (data: unknown, status = 200, outcome = "ok") => ({
-          response: json(data, status),
+        if (peeked !== undefined && JSON.stringify(saved.journal) !== peeked)
+          return {
+            response: json({ error: "game-changed" }, 409),
+            call: callRecord(note, "game-changed"),
+          };
+        const tagged = (data: object) => (saved.assists ? { ...data, assists: true } : data);
+        const result = (data: object, status = 200, outcome = "ok") => ({
+          response: json(status === 200 ? tagged(data) : data, status),
           call: callRecord(note, outcome),
         });
         // An inspecting owner without conversation access never reads the player's words.
@@ -725,12 +815,45 @@ export function openPrivateGames(options: {
           return result({ perceptions });
         }
         const game = world.resume(issuer, saved.journal);
+        if (enabled !== undefined) {
+          return {
+            response: json({ assists: enabled }),
+            call: callRecord(note, "ok"),
+            next: { journal: saved.journal, answer: game.read(), assists: enabled },
+          };
+        }
+        if (!saved.assists && ["hint", "way-back", "actions"].includes(operation)) {
+          if (operation === "hint" && read) return result({ hint: null });
+          rejected = true;
+          return result(
+            { refusal: { code: "hints-off", reason: "Assists are off." } },
+            200,
+            "hints-off",
+          );
+        }
         let answer: GameAnswer;
         switch (operation) {
           case "answer":
             return result(inspect ? game.read() : playerAnswer(game.read(), narrator));
+          case "actions":
+            return result({ actions: game.availableActions() });
+          case "way-back": {
+            const place = searchParams.get("place");
+            const value = searchParams.get("occurrence");
+            const occurrence = value === null ? undefined : Number(value);
+            if (
+              !place ||
+              searchParams.size !== (value === null ? 1 : 2) ||
+              (value !== null && (!/^[1-9]\d*$/u.test(value) || !Number.isSafeInteger(occurrence)))
+            )
+              return result({ error: "invalid-query" }, 400, "invalid-query");
+            return result({ path: game.wayBack(place, occurrence) });
+          }
           case "hint": {
-            if (read) return result({ hint: playerHint(playerAnswer(game.read())) });
+            if (read) {
+              const off = options.definition.policy.game?.hints?.policy === "off";
+              return result({ hint: off ? null : playerHint(playerAnswer(game.read())) });
+            }
             const response = game.hint();
             if ("refusal" in response) {
               rejected = true;
@@ -739,7 +862,7 @@ export function openPrivateGames(options: {
             const journal = game.snapshot().journal;
             stored = true;
             return {
-              response: json(response),
+              response: json(tagged(response)),
               call: callRecord(note, "ok", saved.journal.length, journal),
               next: { journal, answer: game.read() },
             };
@@ -815,7 +938,7 @@ export function openPrivateGames(options: {
         const directWin = operation === "act" && answer.outcome === "won" && win && "kind" in win;
         stored = true;
         return {
-          response: json(playerAnswer(answer, narrator)),
+          response: json(tagged(playerAnswer(answer, narrator))),
           call: callRecord(
             note,
             answer.refusal?.code ?? (answer.outcome === "won" ? "won" : "ok"),
@@ -843,7 +966,14 @@ export function openPrivateGames(options: {
       if (closing) return first;
       // Read again as a new request: the credential and inspection grant are checked anew,
       // and a wake with nothing new waits on toward the same deadline.
-      return handle(new Request(request.url, request), verifier, inspectOwner, choose, deadline);
+      return handle(
+        new Request(request.url, request),
+        verifier,
+        inspectOwner,
+        choose,
+        referee,
+        deadline,
+      );
     }
     // Ask a cave's characters outside the store's transaction; never hold it over a model call.
     let live: { length: number; decisions: readonly LiveDecisionRecord[] } | undefined;
@@ -859,8 +989,7 @@ export function openPrivateGames(options: {
       const saved = store.peek(id, owner);
       if (saved) {
         // A used or in-flight action ID is refused before any billable choice.
-        const actionId = searchParams.get("actionId");
-        if (actionId !== null && ACTION_ID.test(actionId)) {
+        if (actionId !== null) {
           reserved = `${id}\n${actionId}`;
           if (inflight.has(reserved) || store.actionTaken(id, actionId)) {
             reserved = undefined;
@@ -924,12 +1053,14 @@ export function openPrivateGames(options: {
     },
     /**
      * Without `inspectOwner` (hosted), the owner-only routes answer 501. With `choose`, a
-     * cave's characters make live choices for the player `actor`, recorded for replay.
+     * cave's characters make live choices for the player `actor`, recorded for replay. Without
+     * `referee`, referee actions are refused.
      */
     bind(
       resolveIdentity: IdentityLinkResolver,
       inspectOwner?: InspectOwner,
       choose?: (actor: string) => CaveChooser,
+      referee?: RefereePort,
     ) {
       // Built outside the isolate's issuer cache, which holds the runtime's own issuers.
       const verifier = new TrustedIssuers(
@@ -942,7 +1073,7 @@ export function openPrivateGames(options: {
             ? inspectRun(request, verifier, inspectOwner)
             : withRequestTrace(
                 request,
-                () => handle(request, verifier, inspectOwner, choose),
+                () => handle(request, verifier, inspectOwner, choose, referee),
                 host,
               ),
         ledger: (request: Request, ownerPrincipal: Parameters<typeof ledger>[2]) =>

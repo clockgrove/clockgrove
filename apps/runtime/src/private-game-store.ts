@@ -30,6 +30,7 @@ function status({ outcome, turn }: GameAnswer) {
 }
 
 export interface RecordState {
+  assists: boolean;
   journal: GameEvent[];
   refusal: NonNullable<GameAnswer["refusal"]> | null;
   refusals: NonNullable<GameAnswer["refusal"]>[];
@@ -120,6 +121,7 @@ export function openGameStore(db: GameSql, now: () => number) {
     (...params: SqlValue[]): Record<string, SqlValue> | undefined =>
       db.query(sql, ...params)[0];
   const inspectGame = first("SELECT state FROM games WHERE id = ?");
+  const peekGame = first("SELECT state FROM games WHERE id = ? AND owner = ? AND expires_at > ?");
   const plays = first("SELECT 1 FROM games WHERE owner = ? LIMIT 1");
   const audit = statement(
     "INSERT INTO read_audit(viewer,game_id,operation,decision) VALUES(?,?,?,?)",
@@ -237,7 +239,7 @@ export function openGameStore(db: GameSql, now: () => number) {
     ) {
       const id = answer.gameId;
       const lifetime = (guest ? 14 : 365) * DAY_MS;
-      const state = JSON.stringify({ journal, refusal: null, refusals: [] });
+      const state = JSON.stringify({ journal, refusal: null, refusals: [], assists: false });
       return access((time) => {
         if (
           !insert(
@@ -273,6 +275,17 @@ export function openGameStore(db: GameSql, now: () => number) {
       const state: RecordState = JSON.parse(prior);
       return state.journal;
     },
+    /** Whether the game already committed an action under this ID. */
+    acted(id: string, actionId: string) {
+      return actionSequence(id, actionId) !== undefined;
+    },
+    /** The owner's saved journal, read without extending, recording or auditing anything. */
+    peek(id: string, owner: string) {
+      const prior = peekGame(id, owner, now())?.state;
+      if (typeof prior !== "string") return undefined;
+      const state: RecordState = JSON.parse(prior);
+      return state.journal;
+    },
     play(
       id: string,
       owner: string,
@@ -281,7 +294,7 @@ export function openGameStore(db: GameSql, now: () => number) {
       run: (saved: RecordState) => {
         response?: Response;
         call: Call;
-        next?: { answer: GameAnswer; journal: GameEvent[] };
+        next?: { answer: GameAnswer; journal: GameEvent[]; assists?: boolean };
       },
     ): Response | undefined {
       return access((time) => {
@@ -300,9 +313,11 @@ export function openGameStore(db: GameSql, now: () => number) {
         if (!player) return response;
         if (next) {
           const { answer, journal } = next;
-          const refusal = answer.refusal ?? null;
-          const refusals = refusal ? [...state.refusals, refusal] : state.refusals;
-          const updated = JSON.stringify({ journal, refusal, refusals });
+          const assists = next.assists ?? state.assists;
+          const refusal = next.assists === undefined ? (answer.refusal ?? null) : state.refusal;
+          const refusals =
+            next.assists === undefined && refusal ? [...state.refusals, refusal] : state.refusals;
+          const updated = JSON.stringify({ journal, refusal, refusals, assists });
           if (change(updated, answer.turn, status(answer), id, owner, prior).length !== 1)
             return Response.json(
               { error: "game-changed" },

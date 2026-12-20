@@ -560,6 +560,18 @@ BEGIN
     END IF;
     RETURN jsonb_build_object('status', 'decided', 'result', stored_receipt.result);
   END IF;
+  IF stored_receipt.utility_dispatch IS NOT NULL THEN
+    IF NOT v_aggregate OR v_visitor OR v_outcome <> 'allow'
+       OR stored_receipt.attribution IS DISTINCT FROM v_attribution
+       OR stored_receipt.utility_dispatch->'route' IS DISTINCT FROM p_request->'route'
+       OR stored_receipt.utility_dispatch->>'authorityDecisionId' IS DISTINCT FROM v_decision_id
+       OR stored_receipt.utility_dispatch->>'principalId' IS DISTINCT FROM clockgrove.runtime_principal_id() THEN
+      RAISE EXCEPTION 'utility dispatch scope mismatch' USING ERRCODE = '42501';
+    END IF;
+    IF stored_receipt.utility_answer IS NULL THEN
+      RAISE EXCEPTION 'utility dispatch pending' USING ERRCODE = '55P03';
+    END IF;
+  END IF;
   IF stored_receipt.referee_dispatch IS NOT NULL THEN
     IF NOT v_visitor OR v_outcome <> 'allow'
        OR stored_receipt.attribution IS DISTINCT FROM v_attribution
@@ -590,7 +602,8 @@ BEGIN
   END IF;
 
   -- The destination policy depends on the visitor anchor read under the partition lock.
-  IF NOT v_visitor OR v_outcome = 'deny' THEN
+  -- A utility claim committed the original authority decision before inference.
+  IF stored_receipt.utility_dispatch IS NULL AND (NOT v_visitor OR v_outcome = 'deny') THEN
     INSERT INTO clockgrove.authority_decisions (
       tenant_id, authority_decision_id, command_id, outcome, world_id, timeline_id, action_id,
       attribution, inputs, reason_code
@@ -724,6 +737,7 @@ BEGIN
     'basisRevision', CASE WHEN v_aggregate THEN to_jsonb(stored_state.revision::text) ELSE NULL END
   )::text, true);
   RETURN jsonb_build_object('status', 'begun', 'aggregate', aggregate,
+    'utilityAnswer', stored_receipt.utility_answer,
     'referee', CASE WHEN stored_receipt.referee_dispatch IS NOT NULL THEN
       jsonb_build_object('prepared', stored_receipt.referee_dispatch->'prepared', 'answer', stored_receipt.referee_answer)
     END);
@@ -856,6 +870,10 @@ BEGIN
     OR (OLD.authority_decision_id IS NOT NULL
       AND NEW.authority_decision_id IS DISTINCT FROM OLD.authority_decision_id) THEN
     RAISE EXCEPTION 'command receipt identity is immutable' USING ERRCODE = 'CG006';
+  END IF;
+  IF (OLD.utility_dispatch IS NOT NULL AND NEW.utility_dispatch IS DISTINCT FROM OLD.utility_dispatch)
+     OR (OLD.utility_answer IS NOT NULL AND NEW.utility_answer IS DISTINCT FROM OLD.utility_answer) THEN
+    RAISE EXCEPTION 'utility evidence is immutable' USING ERRCODE = 'CG006';
   END IF;
   IF (OLD.referee_dispatch IS NOT NULL AND NEW.referee_dispatch IS DISTINCT FROM OLD.referee_dispatch)
      OR (OLD.referee_answer IS NOT NULL AND NEW.referee_answer IS DISTINCT FROM OLD.referee_answer) THEN
@@ -1103,6 +1121,8 @@ CREATE TABLE clockgrove.command_receipts (
     command_id text NOT NULL,
     request_hash text NOT NULL,
     command_bytes bytea NOT NULL,
+    utility_dispatch jsonb,
+    utility_answer jsonb,
     referee_dispatch jsonb,
     referee_answer jsonb,
     target_address jsonb NOT NULL,

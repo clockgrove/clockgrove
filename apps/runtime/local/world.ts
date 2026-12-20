@@ -54,6 +54,7 @@ import {
 } from "./hosted-fixture.js";
 import { mcpFixtureEndpoints } from "./mcp-fixture.js";
 import type { openPrivateGames } from "./private-games.js";
+import { refereeDecisions } from "./referee-decisions.js";
 import { readScenario, runScenario } from "./scenario.js";
 import { localSpend } from "./spend.js";
 import { createTestIssuer } from "./test-issuer.js";
@@ -570,6 +571,9 @@ export async function runLocalWorld(
               });
             },
             choices,
+            spend && cap !== undefined
+              ? refereeDecisions(scope, spend, cap, options.onRuntimeLog)
+              : undefined,
           );
           // A shared board admits a signed-in member with the world-command grant in every space.
           const boardFetch = board?.bind(

@@ -50,7 +50,7 @@ beforeAll(async () => {
   const { policy } = published.definition;
   definition = serializePrivateGameDefinition({
     ...published.definition,
-    policy: { ...policy, opening },
+    policy: { ...policy, opening, game: { ...policy.game, hints: { policy: "off" } } },
   });
   digest = createHash("sha256").update(definition).digest("hex");
   issuer = testIssuer;
@@ -183,8 +183,17 @@ it("serves a published private game to guests across restarts, and only on its o
   expect(kinds.at(-1)).toBe("undo");
   expect(journal.refusals).toEqual([refused.refusal]);
   expect((await call(`${id}/recap`, token)).journal).toHaveLength(kinds.length);
-  expect(await call(`${id}/hint`, token)).toHaveProperty("hint");
-  await call(`${id}/hint`, token, {}, 200, "hint");
+  expect(await call(`${id}/hint`, token)).toEqual({ hint: null });
+  expect(await call(`${id}/hint`, token, {}, 200, "hint")).toEqual({
+    refusal: { code: "hints-off", reason: "Assists are off." },
+  });
+  expect(await call(`${id}/assists`, token, { enabled: true })).toEqual({ assists: true });
+  expect(await call(`${id}/why`, token)).toEqual({ assists: true, refusal: refused.refusal });
+  expect(await call(`${id}/hint`, token)).toEqual({ assists: true, hint: null });
+  expect(await call(`${id}/hint`, token, {}, 200, "hint")).toEqual({
+    assists: true,
+    refusal: { code: "hints-off", reason: "Hints are off." },
+  });
   const restarted = await call(`${id}/restart`, token, {}, 200, "restart");
   expect(restarted).toMatchObject({ turn: 0, outcome: "playing" });
   expect(await call(`${id}/start-over`, token, {}, 200, "again")).toEqual(restarted);

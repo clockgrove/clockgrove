@@ -167,11 +167,11 @@ const next = await games.act(answer.gameId, token, { kind: "move", exit: "north"
 if (next.refusal) console.log(await games.why(answer.gameId, token));
 ```
 
-Keep the game ID and guest token; trusted visitors use `start(token)`.
+Keep `gameId` and guest token; trusted visitors use `start(token)`.
 
-[Players see only their perceptions](../../docs/protocols/private-games.md). `whyEvent` and `whyRefusal` take one-based positions. Newer refusal codes decode with `unknownCode: true`; HTTP errors throw `ApiRefusal`.
+[Players see only their perceptions](../../docs/protocols/private-games.md). `whyEvent`/`whyRefusal` take one-based positions. Newer codes set `unknownCode: true`; HTTP errors throw `ApiRefusal`.
 
-Answers carry `people`, `speech` and `explanations` (`whyDecisions`); actions add `talk`, `say`, `give`, `wait`. `perceptions` long-polls; shared caves add `mode`, `credit`, `burningLanterns`, `recall`.
+Answers add `people`, `speech`, `explanations` (`whyDecisions`), AI-disclosed `ruling` (`decodeRefereeRuling`). New actions: `talk`, `say`, `give`, `wait`, `referee`; `visitorRequest` builds `use`/`referee`. `perceptions` long-polls; shared caves add `mode`, `credit`, `burningLanterns`, `recall`.
 
 [Client calls](../../docs/protocols/private-games.md#client-calls) support `recordCall`, `completeCall` and owner-only `calls`. Player responses expose `callSequence`.
 

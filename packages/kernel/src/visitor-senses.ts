@@ -109,7 +109,8 @@ export function visitorDark(
 
 type Item = VisitorMap["entities"][number];
 
-function handle(policy: VisitorMap, item: Item) {
+/** The public handle a visitor names an item by. */
+export function visitorHandle(policy: VisitorMap, item: Item) {
   return item.discoverBy || item.group
     ? `visitor-object-${policy.entities.indexOf(item)}`
     : item.id;
@@ -140,7 +141,7 @@ export function visitorItem(
   if (item.group && lit) return groupView(policy, item.group);
   if (item.discoverBy && !discovered(visitor, item.id)) return;
   return {
-    id: decodeOpaqueId(handle(policy, item), "ObjectId"),
+    id: decodeOpaqueId(visitorHandle(policy, item), "ObjectId"),
     name: item.name,
     description: item.description,
   };
@@ -229,7 +230,7 @@ export function resolveVisitorTarget(
       if (
         target === view.name ||
         target === view.id ||
-        (known && [item.name, item.id, handle(policy, item)].includes(target))
+        (known && [item.name, item.id, visitorHandle(policy, item)].includes(target))
       )
         return groupDenial(item.group);
     } else if (target === view.id || target === view.name) matches.add(entity.objectId);
@@ -338,7 +339,7 @@ export function decideVisitorSense(
         if (denial) return denial;
       }
       facts.push(fact);
-      found.push({ id: decodeOpaqueId(handle(policy, item), "ObjectId"), name: item.name });
+      found.push({ id: decodeOpaqueId(visitorHandle(policy, item), "ObjectId"), name: item.name });
     }
   }
   return { ok: true, facts, found } as const;

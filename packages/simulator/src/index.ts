@@ -41,6 +41,9 @@ export {
   type PrivateGameSession,
   type PrivateGameSnapshot,
   type PrivateGameSpeech,
+  type RefereeMenu,
+  type RefereeProposal,
+  type RefereeRuling,
 } from "./private-game.js";
 export type {
   RunScenarioValue,

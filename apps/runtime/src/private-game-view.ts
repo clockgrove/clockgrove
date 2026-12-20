@@ -9,13 +9,19 @@ import type {
 
 type Game = ReturnType<ReturnType<typeof createPrivateGameWorld>["resume"]>;
 
+const disclosure = { voiceMode: "interpreted", text: "AI referee decision" } as const;
+
 type PlayerAnswer = {
-  [K in Exclude<keyof GameAnswer, "look" | "speech" | "credit" | "burningLanterns">]: GameAnswer[K];
+  [K in Exclude<
+    keyof GameAnswer,
+    "look" | "speech" | "credit" | "burningLanterns" | "ruling"
+  >]: GameAnswer[K];
 } & {
   speech?: NonNullable<GameAnswer["speech"]>;
   credit?: number;
   burningLanterns?: readonly string[];
   narrator?: Narrator;
+  ruling?: NonNullable<GameAnswer["ruling"]> & { disclosure: typeof disclosure };
   look:
     | Extract<GameAnswer["look"], { ok: false }>
     | {
@@ -58,6 +64,7 @@ export function playerAnswer(answer: GameAnswer, narrator?: Narrator): PlayerAns
     refusal: answer.refusal && playerRefusal(answer.refusal),
     people: answer.people,
     ...(answer.speech === undefined ? {} : { speech: answer.speech }),
+    ...(answer.ruling && { ruling: { ...answer.ruling, disclosure } }),
     look: look.ok
       ? {
           ok: true,
@@ -107,8 +114,13 @@ export function gameJournal(game: Game, owner: boolean, conversation = true) {
     const entry = conversation ? raw : redactJournal([raw])[0]!;
     const { kind } = entry;
     switch (kind) {
-      case "action":
-        return { kind, action: entry.action, place };
+      case "action": {
+        const { action } = entry;
+        if (action.kind !== "referee" || !entry.ruling) return { kind, action, place };
+        // The journal keeps the model's proposal for replay; a reader sees only the ruling.
+        const { ruling: _proposal, ...described } = action;
+        return { kind, action: described, ruling: { ...entry.ruling, disclosure }, place };
+      }
       case "hearing":
         return { kind, cause: entry.cause, text: entry.hearing.text, change: entry.hearing.kind };
       case "perception":

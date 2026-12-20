@@ -148,6 +148,20 @@ trusted issuer and the owner's stored journal. This validates the same facts as 
 and returns a playable session with the original identities. Authorize the owner before
 restoring. A self-consistent journal does not authenticate its sender.
 
+## Find a way back or list actions
+
+The host can offer these reads when the player enables [assists](../../../docs/protocols/private-games.md).
+Neither spends a turn or changes the journal.
+
+- `game.wayBack("Lighthouse hall")` returns the shortest list of `{ exit, place }` steps
+  through rooms seen since start over, including visits later undone. It follows observed
+  exits and remembered passages, including paired returns in darkness, even if
+  carrying an object now prevents travel. Use `game.wayBack("Lighthouse hall", 2)`
+  for the second distinct room with that name in first-visit order. It returns an
+  empty list here and `null` for an unknown, ambiguous or unreachable destination.
+- `game.availableActions()` returns accepted actions using visible exits, public item
+  handles, local discoveries and inventory. After winning it returns an empty list.
+
 ## Request a hint
 
 Call `game.hint()` for the pack's [hint policy](../../world-pack-sdk/docs/visitors.md#hints).
@@ -162,6 +176,29 @@ lists active deductions and their request positions. Scores can be negative.
 Undo keeps deductions and start-over clears them. A refusal has
 `{ refusal: { code, reason } }` with `hints-off` for disabled hints or `no-hint`
 when no further hint is available.
+
+## Ask the referee
+
+A player can describe an action in free text. `game.referee({ action, toolId?, targetId? })`
+returns the menu without a turn: `{ ok: true, request: { action, tool?, target?, conditions,
+offers } }`. With a tool and target (public handles, both or neither) the offers are the marks
+that strike could leave, none on a target `irreversible` for strikes, and the things the player could discover where they stand. Without
+them, only discoveries are offered. `tool` and `target` are `name: description` texts. The
+action text must be 1 to 512 UTF-16 units of well-formed text without NUL; a bad text or a
+lone tool or target throws, so the caller validates first. A menu that offers nothing refuses
+with `no-effect`. `won` and `turn-limit` refuse first, then handles refuse as for `use`.
+
+The caller asks a model to pick `{ kind: "none" }` or one offer, then sends
+`{ kind: "referee", action, toolId?, targetId?, ruling }`. A ruling outside the menu throws.
+`mark` applies a recorded strike mark and `found` makes a discovery, named in `found`. `none` and a
+ruling the rules turn down still take a turn. The answer has `ruling: { changed,
+reason, mark? }`. The journal keeps the action with its proposal, the event
+`{ kind: "referee" }` and the ruling. The event never earns a point. `replay` and
+`resume` reapply the recorded proposal without a model.
+
+Without a ruling, the action refuses with `referee-off`. When the caller could not get one,
+send `ruling: { refused }` with `referee-off`, `referee-budget` or `referee-unavailable`.
+The action refuses with that code and takes no turn.
 
 ## Play the humming stone cave
 

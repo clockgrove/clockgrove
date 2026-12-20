@@ -34,12 +34,31 @@ const actions = [
   "give",
   "wait",
   "recall",
+  "referee",
 ] as const;
 
 function text(value: unknown, path: string) {
   const result = string(value, path);
   if (!result) throw new ContractDecodeError(path, "expected a nonempty string");
   return result;
+}
+
+/** Free text follows visitor speech rules: 1–512 UTF-16 code units, not blank, well-formed, no NUL. */
+function refereeText(value: unknown, path: string) {
+  const text = string(value, path);
+  if (text.length > 512 || text.trim() === "" || text.includes("\u0000") || !text.isWellFormed())
+    throw new ContractDecodeError(path, "expected 1-512 characters of well-formed text");
+  return text;
+}
+
+function refereeAction(value: unknown, path: string) {
+  const action = fields(
+    { kind: choice("referee"), action: refereeText },
+    { toolId: string, targetId: string },
+  )(value, path);
+  if ((action.toolId === undefined) !== (action.targetId === undefined))
+    throw new ContractDecodeError(path, "expected toolId and targetId together");
+  return action;
 }
 
 function normalizedAction(value: unknown, path: string) {
@@ -69,6 +88,8 @@ function normalizedAction(value: unknown, path: string) {
       return fields({ kind: choice(kind), text })(value, path);
     case "give":
       return fields({ kind: choice(kind), objectId: string, characterId: string })(value, path);
+    case "referee":
+      return refereeAction(value, path);
   }
 }
 
@@ -83,6 +104,43 @@ export function decodePrivateGameAction(value: unknown, path = "action"): Privat
   if (kind === "put-out") return fields({ kind: choice(kind), target: string })(value, path);
   return normalizedAction(value, path);
 }
+
+export const PRIVATE_GAME_REFEREE_REFUSAL_CODES = [
+  "no-effect",
+  "referee-off",
+  "referee-budget",
+  "referee-unavailable",
+] as const;
+export type PrivateGameRefereeRefusalCode = (typeof PRIVATE_GAME_REFEREE_REFUSAL_CODES)[number];
+
+function boolean(value: unknown, path: string) {
+  if (typeof value !== "boolean") throw new ContractDecodeError(path, "expected a boolean");
+  return value;
+}
+
+function mark(value: unknown, path: string) {
+  if (value !== 1 && value !== 2 && value !== 3)
+    throw new ContractDecodeError(path, "expected 1, 2 or 3");
+  return value;
+}
+
+/** The AI referee's decision on a free-text action, also the shared visitor referee outcome. */
+export const decodeRefereeRuling = fields(
+  {
+    changed: boolean,
+    reason: string,
+    disclosure: fields({ voiceMode: choice("interpreted"), text: string }),
+  },
+  {
+    mark,
+    code: string,
+    confirmed: (v: unknown, p: string) => {
+      if (v !== true) throw new ContractDecodeError(p, "expected true");
+      return v;
+    },
+  },
+);
+export type RefereeRuling = ReturnType<typeof decodeRefereeRuling>;
 
 const travelCodes = ["not-joined", "unknown-space", "no-exit", "too-dark", "entry-denied"] as const;
 const refusalCodes = [
@@ -117,6 +175,7 @@ const refusalCodes = [
   "not-present",
   "declined",
   "board-changed",
+  ...PRIVATE_GAME_REFEREE_REFUSAL_CODES,
 ] as const;
 export const privateGameRefusalCodes: readonly PrivateGameRefusalCode[] = refusalCodes;
 export type PrivateGameRefusalCode = (typeof refusalCodes)[number];
@@ -126,8 +185,40 @@ const refusal = coded(fields(refusalFields), ...refusalCodes);
 export type PrivateGameRefusal = ReturnType<typeof refusal>;
 
 const hintLevel = choice("nudge", "pointer", "answer");
-const hintRefusal = fields({ refusal });
+function flag(value: unknown, path: string) {
+  if (typeof value !== "boolean") throw new ContractDecodeError(path, "expected a boolean");
+  return value;
+}
+
+const assisted = {
+  assists(value: unknown, path: string): true {
+    if (value !== true) throw new ContractDecodeError(path, "expected true");
+    return value;
+  },
+};
+
+export const decodePrivateGameAssists = fields({ assists: flag });
+export type PrivateGameAssists = ReturnType<typeof decodePrivateGameAssists>;
+
+const assistsOff = fields({ refusal: fields({ code: choice("hints-off"), reason: string }) });
+const wayBack = fields({
+  ...assisted,
+  path: nullable(list(fields({ exit: string, place: string }))),
+});
+export function decodePrivateGameWayBack(value: unknown, path = "privateGame") {
+  return "refusal" in record(value, path) ? assistsOff(value, path) : wayBack(value, path);
+}
+export type PrivateGameWayBack = ReturnType<typeof decodePrivateGameWayBack>;
+
+const availableActions = fields({ ...assisted, actions: list(normalizedAction) });
+export function decodePrivateGameActions(value: unknown, path = "privateGame") {
+  return "refusal" in record(value, path) ? assistsOff(value, path) : availableActions(value, path);
+}
+export type PrivateGameActions = ReturnType<typeof decodePrivateGameActions>;
+
+const hintRefusal = fields({ refusal }, assisted);
 const hintAnswer = fields({
+  ...assisted,
   hint: fields({ level: hintLevel, cost: nonNegativeInteger, text: string }),
 });
 export function decodePrivateGameHint(value: unknown, path = "privateGame") {
@@ -205,7 +296,7 @@ export interface PrivateGamePerceptionsOptions {
 
 const player = { gameId: string, guestId: string };
 const score = { score: integer };
-const scoreDetails = { maximumScore: positiveInteger, rank: string };
+const scoreDetails = { ...assisted, maximumScore: positiveInteger, rank: string };
 export const decodePrivateGameAnswer = fields(
   {
     ...player,
@@ -221,6 +312,7 @@ export const decodePrivateGameAnswer = fields(
     speech: list(decodePrivateGameSpeech),
     narrator: decodeNarrator,
     refusal,
+    ruling: decodeRefereeRuling,
     sounds: list(string),
     found: list(fields({ id: string, name: string })),
     /** The recorded character choices behind the turn, live or with models off. */
@@ -381,9 +473,12 @@ function callHeader(note: PrivateGameCallNote) {
 export const decodePrivateGameScore = fields(score, scoreDetails);
 export type PrivateGameScore = ReturnType<typeof decodePrivateGameScore>;
 const explanation = coded(fields(refusalFields, { rule: string }), ...refusalCodes);
-export const decodePrivateGameWhy = fields({
-  refusal: (value: unknown, path: string) => (value === null ? null : explanation(value, path)),
-});
+export const decodePrivateGameWhy = fields(
+  {
+    refusal: (value: unknown, path: string) => (value === null ? null : explanation(value, path)),
+  },
+  assisted,
+);
 export type PrivateGameWhy = ReturnType<typeof decodePrivateGameWhy>;
 
 const factKind = choice(
@@ -427,9 +522,12 @@ function scorePoint(value: unknown, path: string) {
   if ("id" in record(value, path)) return fields({ ...point, ...award, event: fact })(value, path);
   return fields({ ...point, event: fields({ kind: factKind }) })(value, path);
 }
-export const decodePrivateGameWhyScore = fields({
-  points: list(scorePoint),
-});
+export const decodePrivateGameWhyScore = fields(
+  {
+    points: list(scorePoint),
+  },
+  assisted,
+);
 export type PrivateGameWhyScore = ReturnType<typeof decodePrivateGameWhyScore>;
 
 const visit = { place: string };
@@ -452,8 +550,18 @@ function entry(value: unknown, path: string) {
   switch (kind) {
     case "started":
       return fields({ kind: choice(kind), ...player }, visit)(value, path);
-    case "action":
-      return fields({ kind: choice(kind), action: normalizedAction }, visit)(value, path);
+    case "action": {
+      const result = fields(
+        { kind: choice(kind), action: normalizedAction },
+        { ...visit, ruling: decodeRefereeRuling },
+      )(value, path);
+      if (result.ruling && result.action.kind !== "referee")
+        throw new ContractDecodeError(
+          `${path}.ruling`,
+          "expected a ruling only on a referee action",
+        );
+      return result;
+    }
     case "hearing":
       return fields({ kind: choice(kind), cause: nonNegativeInteger, text: string, change: sound })(
         value,
@@ -489,14 +597,17 @@ function entry(value: unknown, path: string) {
       return fields({ kind: choice(kind) }, visit)(value, path);
   }
 }
-export const decodePrivateGameJournal = fields({
-  journal: list(entry),
-  refusals: list(explanation),
-});
+export const decodePrivateGameJournal = fields(
+  {
+    journal: list(entry),
+    refusals: list(explanation),
+  },
+  assisted,
+);
 /** The recorded character choices behind the action at a cause position. */
-export const decodePrivateGameDecisions = fields({ explanations: list(string) });
+export const decodePrivateGameDecisions = fields({ explanations: list(string) }, assisted);
 export type PrivateGameDecisions = ReturnType<typeof decodePrivateGameDecisions>;
-export const decodePrivateGameEventWhy = fields({ event: entry }, { cause: entry });
+export const decodePrivateGameEventWhy = fields({ event: entry }, { ...assisted, cause: entry });
 export type PrivateGameEventWhy = ReturnType<typeof decodePrivateGameEventWhy>;
 export type PrivateGameJournal = ReturnType<typeof decodePrivateGameJournal>;
 
@@ -765,6 +876,44 @@ export class PrivateGameClient {
     options?: PrivateGamePlayerOptions,
   ): PlayerResult<PrivateGameWhyScore> {
     return this.request(options, `${gamePath(gameId)}/why-score`, token, decodePrivateGameWhyScore);
+  }
+  setAssists(
+    gameId: string,
+    token: string,
+    enabled: boolean,
+    options?: PrivateGamePlayerOptions,
+  ): PlayerResult<PrivateGameAssists> {
+    return this.request(
+      options,
+      `${gamePath(gameId)}/assists`,
+      token,
+      decodePrivateGameAssists,
+      "POST",
+      { enabled: flag(enabled, "enabled") },
+    );
+  }
+  wayBack(
+    gameId: string,
+    token: string,
+    place: string,
+    options?: PrivateGamePlayerOptions & { readonly occurrence?: number },
+  ): PlayerResult<PrivateGameWayBack> {
+    const params = new URLSearchParams({ place: string(place, "place") });
+    if (options?.occurrence !== undefined)
+      params.set("occurrence", String(positiveInteger(options.occurrence, "occurrence")));
+    return this.request(
+      options,
+      `${gamePath(gameId)}/way-back?${params}`,
+      token,
+      decodePrivateGameWayBack,
+    );
+  }
+  availableActions(
+    gameId: string,
+    token: string,
+    options?: PrivateGamePlayerOptions,
+  ): PlayerResult<PrivateGameActions> {
+    return this.request(options, `${gamePath(gameId)}/actions`, token, decodePrivateGameActions);
   }
   hint(
     gameId: string,

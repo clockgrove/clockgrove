@@ -1,5 +1,46 @@
 import type { EventEnvelope, TenantId, TimelineId } from "@clockgrove/contracts";
 import { decodeActorTargetBinding, decodeEventBytes } from "@clockgrove/contracts";
+import {
+  canonicalBytes,
+  executeWorldKernel,
+  sha256Hex,
+  type UtilityDecisionResolution,
+  type WorldKernelInput,
+  type WorldKernelOutcome,
+} from "@clockgrove/kernel";
+import { decodeCanonicalNode, encodeCanonicalNode } from "./canonical-node.js";
+
+/** Retain the scored subject's digest without duplicating the full trace on the receipt. */
+export function encodeUtilityDecisions(decisions: readonly UtilityDecisionResolution[]) {
+  return encodeCanonicalNode(
+    decisions.map(({ trace, ...resolution }) => ({
+      ...resolution,
+      traceHash: sha256Hex(canonicalBytes(trace)),
+    })),
+  );
+}
+
+/** Replay the receipt's ordered menus, including a terminal trial deferred by the event limit. */
+export function replayUtilityCommand(
+  input: WorldKernelInput,
+  encoded: unknown,
+  kernel: (input: WorldKernelInput) => WorldKernelOutcome = executeWorldKernel,
+) {
+  const decisions = decodeCanonicalNode(encoded) as readonly Pick<
+    UtilityDecisionResolution,
+    "record"
+  >[];
+  if (!Array.isArray(decisions)) throw new Error("Missing utility decisions");
+  const outcome = kernel({ ...input, utilityAnswers: decisions.map((item) => item.record) });
+  // A different scored subject can offer identical keys. Bind the trace and dispatch order too.
+  if (
+    !outcome.ok ||
+    sha256Hex(canonicalBytes(encodeUtilityDecisions(outcome.result.utilityDecisions ?? []))) !==
+      sha256Hex(canonicalBytes(encoded))
+  )
+    throw new Error("Utility decisions changed during replay");
+  return outcome;
+}
 
 export interface JournalReplayScope {
   readonly tenantId: TenantId;

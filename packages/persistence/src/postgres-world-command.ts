@@ -44,6 +44,7 @@ import {
   PartitionStateIntegrityError,
   RefereePrepared,
   recordMetric,
+  UtilityPrepared,
   VISITOR_HEARING,
   VISITOR_SENSE,
 } from "@clockgrove/application";
@@ -263,6 +264,24 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
     private readonly ownerGeneration?: bigint,
     private readonly metrics: RuntimeMetrics = NO_METRICS,
   ) {}
+
+  async recordUtilityAnswer(request: JournalExecuteRequest, answer: unknown) {
+    await withClientTransaction(this.client, { authorization: request.authorization }, async () => {
+      const saved = await this.client.query(
+        `UPDATE clockgrove.command_receipts SET utility_answer=$4::jsonb
+          WHERE tenant_id=$1 AND command_id=$2 AND command_bytes=$3 AND status='pending'
+            AND utility_dispatch->>'principalId'=clockgrove.runtime_principal_id()
+            AND utility_answer IS NULL RETURNING command_id`,
+        [
+          request.authorization.tenantId,
+          request.command.commandId,
+          request.commandBytes,
+          JSON.stringify(answer),
+        ],
+      );
+      if (!saved.rows.length) throw new Error("Missing utility dispatch");
+    });
+  }
 
   async recordRefereeAnswer(
     request: JournalExecuteRequest,
@@ -724,6 +743,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           let stepped: WorldCommandAppend;
           try {
             stepped = step({
+              ...(opened.utilityAnswer != null ? { utilityAnswer: opened.utilityAnswer } : {}),
               ...(warningActHash ? { warningActHash } : {}),
               ...(saved
                 ? {
@@ -753,7 +773,8 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               ...(learned === undefined || learned === "malformed-row" ? {} : { learned }),
             });
           } catch (error) {
-            if (!(error instanceof RefereePrepared)) throw error;
+            if (!(error instanceof RefereePrepared || error instanceof UtilityPrepared))
+              throw error;
             return error;
           }
           if (
@@ -779,6 +800,24 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             );
           return stepped;
         });
+        if (append instanceof UtilityPrepared) {
+          const claim = await this.client.query(
+            `UPDATE clockgrove.command_receipts SET utility_dispatch=$3::jsonb
+              WHERE tenant_id=$1 AND command_id=$2 AND status='pending' AND utility_dispatch IS NULL
+              RETURNING command_id`,
+            [
+              request.authorization.tenantId,
+              request.command.commandId,
+              JSON.stringify({
+                route: request.route,
+                principalId: request.authorization.principalId,
+                authorityDecisionId: request.authorityDecision.authorityDecisionId,
+              }),
+            ],
+          );
+          if (!claim.rows.length) throw new Error("Utility dispatch already claimed");
+          return append;
+        }
         if (append instanceof RefereePrepared) {
           const claim = await this.client.query(
             `UPDATE clockgrove.command_receipts SET referee_dispatch=$3::jsonb
@@ -878,7 +917,8 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
         }
         return decodeResult(appended.rows[0]);
       });
-      if (completed instanceof RefereePrepared) throw completed;
+      if (completed instanceof RefereePrepared || completed instanceof UtilityPrepared)
+        throw completed;
       result = completed;
     } catch (error) {
       const mapped = mapDatabaseError(error, request);

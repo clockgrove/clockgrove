@@ -150,10 +150,9 @@ The usual authentication, body size and game capacity limits apply.
 
 ## Play
 
-Append the following paths to `/v1/private-games/{gameId}`. Responses are JSON. Of these play requests, only
-`POST /act` takes a body. A game answer contains `gameId`, `guestId`, `turn`, `score`,
+Append the following paths to `/v1/private-games/{gameId}`. Responses are JSON. Of these play requests, send the JSON body shown below or an empty object for other POSTs. A game answer contains `gameId`, `guestId`, `turn`, `score`,
 `outcome` (`playing` or `won`), `look` and `inventory`. It may include `sounds`, `changes`,
-`found` and `refusal`. Both the answer and `GET /score` include `maximumScore` for scored
+`found`, `ruling` and `refusal`. Both the answer and `GET /score` include `maximumScore` for scored
 games and `rank` when the player has reached a title's threshold. The highest qualifying
 threshold wins. Games without points omit both optional fields and start at `score: 0`.
 Hint costs still reduce that score.
@@ -165,6 +164,9 @@ Hint costs still reduce that score.
 | GET /why-score | `{points}` with active awards and hint costs, each giving its cause position and event kind |
 | GET /journal | `{journal, refusals}` with turn-zero start and superseded history |
 | GET /recap | `{journal}` in the player's view |
+| POST /assists | Send `{enabled: boolean}`. Returns `{assists: boolean}` |
+| GET /way-back?place=NAME | Shortest `path` of `{exit, place}` steps to a visited room by name |
+| GET /actions | `actions` accepted here now using perceived exits, items and inventory |
 | GET /hint | `{hint}` with a `move` action for the first visible exit, or `null` after a win or if no exit is visible |
 | POST /hint | Send `{}` to request a pack hint. Returns `{hint: {level, text, cost}}` or `{refusal: {code, reason}}`. SDK: `PrivateGameClient.hint(gameId, token)` |
 | GET /why | `{refusal}` with the last refusal's code and reason, or null |
@@ -173,6 +175,22 @@ Hint costs still reduce that score.
 | POST /act | Answer after one action |
 | POST /undo | Answer after undoing the last active turn, including points and win |
 | POST /start-over or POST /restart | Answer at turn zero under the same game id, retaining history |
+
+Assists start off for every game, including copies. Call `PrivateGameClient.setAssists(gameId, token, true)`
+to enable them. The setting survives undo, resume and restart. While enabled, every successful play
+response includes `assists: true`, including refusals. Pass `false` to turn them off. When off, GET /hint
+returns `{hint: null}` and POST /hint, GET /actions and GET /way-back refuse with `hints-off`.
+A world that explicitly sets its hint policy to `off` keeps GET /hint null and refuses
+POST /hint even after the player enables assists. These rules apply to local and hosted games.
+
+Use `wayBack(gameId, token, place)` and `availableActions(gameId, token)` on the same client.
+For duplicate names, pass `{ occurrence: 2 }` as the fourth argument to `wayBack`
+(`&occurrence=2` over HTTP) to select the second distinct room with that name in first-visit order.
+Routes follow visible exits and remembered passages, including paired returns in darkness,
+between rooms visited since the last restart, including visits later undone.
+The path is empty here and null for unknown, ambiguous or unreachable names. A route describes
+the map even if a carried item prevents travel. Only the actions list checks current conditions.
+No assist uses a model or takes a turn.
 
 Positions in `journal` and `refusals` each start at one. An invalid selector returns 400
 `invalid-query`, a missing position 404 `unknown-event`. The start, actions and controls
@@ -218,6 +236,7 @@ Use public handles for objects. All operands are strings.
 | use | toolId, targetId, use (strike, pry, open or consume) |
 | light, put-out (alias extinguish) | target |
 | listen, touch | none |
+| referee | action (free text), optional toolId and targetId together |
 | talk | characterId, optional topic |
 | say | text (at most 1000 characters) |
 | give | objectId, characterId |
@@ -237,6 +256,24 @@ know as a refusal with its raw `code`, its `reason` and `unknownCode: true`. The
 | State conditions | `state-condition` |
 | Mobility and policy | `policy-denied`, `unavailable`, `anchored`, `space-only`, `invalid-crossing`, `wrong-placement`, `not-held`, `inaccessible`, `full` |
 | Tool use | `unknown-use`, `same-object`, `tool-unreachable`, `target-unreachable`, `tool-unsupported`, `target-unsupported`, `missing-physics`, `unusable`, `already-opened` |
+| Referee | `no-effect`, `referee-off`, `referee-budget`, `referee-unavailable` |
+
+A `referee` action asks the AI referee to rule on a described attempt. Its `action` is 1 to 512
+UTF-16 units, not blank, without NUL and well formed. The runtime builds a closed menu with the
+same kernel limits as `visitor.referee`: marks for a tool and target pair, discoveries only
+without a pair, and never destroy, kill or a strike the shared world would ask to confirm
+(an `irreversible` target) in a private game. An action with nothing on the menu
+is refused `no-effect` without a model call. The model picks `none` or one offered effect and
+the engine applies it; a player never sends a ruling. Each ruling takes one turn, even when
+nothing changed. The answer carries `ruling: {changed, reason, mark?, disclosure}`, where
+`disclosure` is `{voiceMode: "interpreted", text: "AI referee decision"}`. The journal entry and
+`/why?event=N` show the action and that ruling, never the model's proposal. Undo, replay and
+copies reuse the recorded ruling without a model. The local world asks the model only with a
+gateway key (`VERCEL_AI_GATEWAY_API_KEY`) and `--spend-cap`, and shares that cap with cave choices. Without them, and on the hosted
+Worker, the action is refused `referee-off`. A spent cap refuses `referee-budget` and a failed
+or invalid decision `referee-unavailable`. If the game moved while the model decided, the request
+returns 409 `game-changed` and the ruling is discarded. An `actionId` already committed or
+still awaiting its ruling returns 409 `duplicate-action` before any model call.
 | Characters | `unknown-character`, `not-present`, `declined`, `board-changed` |
 
 ## Client calls
