@@ -39,7 +39,7 @@ export function playerAnswer(answer: GameAnswer): PlayerAnswer {
     turn: answer.turn,
     ...playerScore(answer),
     outcome: answer.outcome,
-    inventory: answer.inventory,
+    inventory: answer.inventory.map(({ id, name, description }) => ({ id, name, description })),
     sounds: answer.sounds,
     changes: answer.changes,
     found: answer.found,

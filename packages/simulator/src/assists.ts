@@ -80,7 +80,7 @@ export function availableActions(
   offer({ kind: "listen" });
   offer({ kind: "touch" });
 
-  const carried = new Set(inventory);
+  const carried = new Set<string>(inventory.map(({ id }) => id));
   const discovered = new Set<string>(visitor.senses.discoveries.map(({ objectId }) => objectId));
   const local = new Set<string>(
     state.entities
