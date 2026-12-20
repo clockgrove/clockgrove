@@ -277,6 +277,62 @@ export function workerVariables(config, vars) {
   };
 }
 
+// The private game definition the Worker's Durable Object serves from its assets bucket, keyed by
+// its sha256 so a published object never changes. The Worker version names the one it serves in
+// `PRIVATE_GAME_DEFINITION`, so its game activates with that version and a rollback restores the
+// earlier version's game; nothing is ever deleted, so a failed Worker publication leaves the live
+// version serving what it served.
+export const privateGameDefinitionKey = (digest) => `private-games/${digest}.json`;
+
+// The Worker's `PRIVATE_GAME_DEFINITION`: the published digest, or the empty string the Worker
+// refuses with `private-games-not-served` when the pack declares no visitor policy. It is always
+// written, never left out, so a world file with `keep_vars: true` cannot keep an earlier digest
+// serving a game after the policy is removed.
+export function privateGameVariables(vars, definition) {
+  return { ...vars, PRIVATE_GAME_DEFINITION: definition ?? "" };
+}
+
+export function privateGameDefinitionArguments(bucket, digest, file) {
+  return [
+    "r2",
+    "object",
+    "put",
+    `${bucket}/${privateGameDefinitionKey(digest)}`,
+    "--file",
+    file,
+    "--content-type",
+    "application/json",
+    "--remote",
+  ];
+}
+
+// Publishes the world pack's private game definition when it declares a visitor policy and answers
+// its digest, the Worker's `PRIVATE_GAME_DEFINITION`; undefined, and nothing published, when none.
+export async function publishPrivateGameDefinition(phase, executable, directory, bucket, work) {
+  let published;
+  try {
+    await import("../../packages/simulator/cli/typescript-hooks.mjs");
+    const { hostedPrivateGameDefinition } = await import(
+      "../../apps/runtime/local/hosted-fixture.ts"
+    );
+    published = await hostedPrivateGameDefinition(directory);
+  } catch (error) {
+    throw new assert.AssertionError({
+      message: `private game definition failed; ${worldFailureReason(error)}; other sensitive details withheld`,
+    });
+  }
+  if (!published) return undefined;
+  const file = path.join(work, "private-game-definition.json");
+  await writeFile(file, published.bytes);
+  await phase(
+    "Wrangler private game publication",
+    executable,
+    privateGameDefinitionArguments(bucket, published.digest, file),
+    { explain: (stdout, stderr) => wranglerDiagnostics(`${stdout ?? ""}\n${stderr ?? ""}`) },
+  );
+  return published.digest;
+}
+
 export async function publishWorker(phase, executable, configFile, secrets) {
   const secretsFile = path.join(path.dirname(configFile), "worker-secrets.json");
   // Wrangler uploads these bindings with this exact Worker version. A separate secret update
@@ -941,9 +997,18 @@ export async function runDeployment() {
         "provider environment mismatch",
       );
       wrangler.account_id = config.safeIds.cloudflareAccountId;
+      const wranglerBin = path.join(root, "node_modules/.bin/wrangler");
+      const definition = await publishPrivateGameDefinition(
+        phase,
+        wranglerBin,
+        world.directory,
+        config.resources.buckets.assets,
+        work,
+      );
+      if (definition) output.log(`private game definition: ${definition}`);
+      wrangler.vars = privateGameVariables(wrangler.vars, definition);
       const wranglerFile = path.join(work, "wrangler.json");
       await writeFile(wranglerFile, JSON.stringify(wrangler));
-      const wranglerBin = path.join(root, "node_modules/.bin/wrangler");
       if (fixture) {
         const file = path.join(work, "wrangler-mcp.json");
         await writeFile(file, JSON.stringify(fixture));

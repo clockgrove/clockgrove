@@ -10,7 +10,13 @@ import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { SignJWT } from "jose";
 import { Client } from "pg";
 import { HyperdrivePostgreSqlClient } from "../src/hyperdrive-postgres.js";
-import { FIXTURE_PACK, packWorld, WorldRefusal } from "./world-pack.js";
+import {
+  FIXTURE_PACK,
+  packWorld,
+  privateGameDefinition,
+  serializePrivateGameDefinition,
+  WorldRefusal,
+} from "./world-pack.js";
 
 /** The principal a hosted environment's test owner acts as. */
 export const TEST_OWNER_PRINCIPAL = "principal-test-owner";
@@ -322,6 +328,19 @@ async function linkHostedTestOwner(
  * A token of the environment's shared-key test issuer for its test owner (HS256, as a game backend
  * mints one), lasting `expiresIn` seconds. `keys` is the `TRUSTED_ISSUER_KEYS` secret.
  */
+/**
+ * The serialized private game definition a hosted world publishes for the pack at `pack`, and its
+ * sha256 hex; undefined when the pack declares no visitor policy.
+ */
+export async function hostedPrivateGameDefinition(
+  pack: string,
+): Promise<{ readonly bytes: Uint8Array; readonly digest: string } | undefined> {
+  const { source, birth } = await packWorld(pack);
+  const published = await privateGameDefinition(source, birth);
+  if (!published) return undefined;
+  return { bytes: serializePrivateGameDefinition(published.definition), digest: published.digest };
+}
+
 export async function mintTestOwnerToken(
   issuer: { readonly issuer: string; readonly audience: string },
   subject: string,

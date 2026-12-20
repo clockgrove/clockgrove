@@ -1,6 +1,7 @@
 import type { ProtectedPayload } from "@clockgrove/contracts";
 import { currentTrace } from "@clockgrove/persistence";
 import type { GameEvent } from "@clockgrove/simulator";
+import { base64url } from "jose";
 
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -13,8 +14,8 @@ function name(value: unknown): value is string {
 export function callNote(header: string | null, operation: string, maxBytes: number) {
   if (header === null) return { tool: operation, app: null, version: null, words: null };
   if (header.length > Math.ceil((maxBytes * 4) / 3)) return;
-  const bytes = Buffer.from(header, "base64url");
-  if (bytes.length > maxBytes || bytes.toString("base64url") !== header) return;
+  const bytes = base64url.decode(header);
+  if (bytes.length > maxBytes || base64url.encode(bytes) !== header) return;
   const value: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
   if (!record(value) || Object.keys(value).length !== 4) return;
   const { tool, app, version, words } = value;

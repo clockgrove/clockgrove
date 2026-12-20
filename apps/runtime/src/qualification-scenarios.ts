@@ -26,7 +26,7 @@ const inputs = new Set([
   // fixture/reference/differential-perception
   "408d214f2017ff1514af9a720d119f977b837e13354c34407f28d6a4ffda87fd",
   // fixture/neutral-conformance
-  "5fcb0d00528064389baef7aec35cc0e00af33e06f3b722af20bb1ee07051afd9",
+  "785391af72eaa2483d6a2ac920ad05ae35d15d30a441982edd16b138a87ede8b",
   // mirror-room/mirror-room-traces
   "f7d12759cc312f126c3a46d854fad4eda66e77dfaffa6da8370ef8b20529a22a",
   // playground/weathered-rock

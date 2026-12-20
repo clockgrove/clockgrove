@@ -125,7 +125,7 @@ export async function checkRetention(root) {
   for (const table of [...appendOnly].sort())
     if (typeof registry[table] !== "string" || registry[table].trim() === "")
       problems.push(`${table} is append-only but has no retention statement in db/retention.json`);
-  const store = await readFile(path.join(root, "apps/runtime/local/private-game-store.ts"), "utf8");
+  const store = await readFile(path.join(root, "apps/runtime/src/private-game-store.ts"), "utf8");
   for (const name of appendOnlyTables([store]).tables) {
     // The issuer holds the world's signing key and names no game.
     if (name === "issuer") continue;
