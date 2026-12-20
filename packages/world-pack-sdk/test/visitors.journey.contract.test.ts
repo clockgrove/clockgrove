@@ -144,7 +144,21 @@ it("binds darkness, return passages, protected identities and sounds to visitor 
     stopped: "Silence.",
     returned: "The hum returns.",
   };
-  const valid = { ...policy, spaces: [room], entities: [item], standingSounds: [sound] };
+  const condition = {
+    entityId: item.id,
+    state: "found",
+    actions: ["listen", "touch"],
+    dark: true,
+    soundId: sound.id,
+    reason: "You need to follow the hum in darkness.",
+  };
+  const valid = {
+    ...policy,
+    spaces: [room],
+    entities: [item],
+    standingSounds: [sound],
+    stateConditions: [condition],
+  };
   expect((await validateWorldPack(await source(valid, true), ports)).ok).toBe(true);
   expect(parseVisitorPolicy(valid)).toEqual(valid);
   const { spaceId: _room, silentWhenBurningIn: _lights, ...base } = sound;
@@ -177,6 +191,21 @@ it("binds darkness, return passages, protected identities and sounds to visitor 
     [{ entities: [{ ...item, light: 1 }] }, "entities[0].light"],
     [{ entities: [{ ...item, discoverBy: "look" }] }, "entities[0].discoverBy"],
     [{ entities: [{ ...item, name: "visitor-group-0" }] }, "entities[0].name"],
+    [
+      { stateConditions: [{ ...condition, entityId: "beacon.ghost" }] },
+      "stateConditions[0].entityId",
+    ],
+    [{ stateConditions: [{ ...condition, state: "lost" }] }, "stateConditions[0].state"],
+    [
+      { entities: [{ id: item.id, name: item.name, description: item.description }] },
+      "stateConditions[0].state",
+    ],
+    [{ stateConditions: [{ ...condition, actions: ["look"] }] }, "stateConditions[0].actions[0]"],
+    [{ stateConditions: [{ ...condition, actions: [] }] }, "stateConditions[0].actions"],
+    [{ stateConditions: [{ ...condition, soundId: "hiss" }] }, "stateConditions[0].soundId"],
+    [{ stateConditions: [{ ...condition, dark: 1 }] }, "stateConditions[0].dark"],
+    [{ stateConditions: [{ ...condition, reason: "" }] }, "stateConditions[0].reason"],
+    [{ stateConditions: [condition, condition] }, "stateConditions[1]"],
     [{ standingSounds: [base] }, "standingSounds[0]"],
     [{ standingSounds: [{ ...sound, entityId: item.id }] }, "standingSounds[0]"],
     [{ standingSounds: [{ ...mobile, entityId: "beacon.ghost" }] }, "standingSounds[0].entityId"],
