@@ -1,4 +1,14 @@
 {
+  "test/cave-play.journey.test.ts": {
+    "tier": 0,
+    "seconds": 1,
+    "claim": "Private cave games isolate guests and shared games replay attributed recall and treasure credit"
+  },
+  "test/cave-rules.journey.test.ts": {
+    "tier": 0,
+    "seconds": 1,
+    "claim": "Seeded cave turns enforce guards, exchange loose valuables and recover the fork and treasure"
+  },
   "test/cave-session.journey.test.ts": {
     "tier": 0,
     "seconds": 1,

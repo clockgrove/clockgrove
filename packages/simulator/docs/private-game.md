@@ -218,3 +218,74 @@ On success, `walkthrough` is a shortest winning route, `positions` counts distin
 `deaths` counts fatal transitions by action and `recoveries` counts distinct positions immediately
 after death. Exit 1 means no win exists (`UNREACHABLE_GOAL`) or a reachable position has no
 winning continuation (`TRAPPED`, with its `state` and a shortest `route` to it).
+
+## Cave turns
+
+A cave uses the visitor map and the active, uncontained actors in the seeded world.
+The entry must be lit by daylight and hold the lantern. Place the tinker and his
+trinkets at the first stop of his walk, the fork in the choir and each target beside
+its guarded exit. Use distinct item names and unambiguous tool and target pairs.
+Caves supply their own movement, visibility and use rules. Leave ordinary mobility,
+standing sounds, state conditions, entry restrictions and special visitor uses unset.
+
+The view gives the current room, exits, visible names, inventory, load, legal commands,
+goal, total score, personal credit and remaining treasures. Reading it costs no turn.
+Commands ignore case and repeated spaces. An ambiguous group such as `take the stone`
+asks which one. A refusal leaves the whole position unchanged.
+
+- `take NAME` picks up a loose item. At home, `drop NAME` sets one down and
+  `deposit NAME` banks a treasure permanently for one point. The last deposit ends play.
+- `go EXIT` checks the directed guard and requires a carried, burning lantern to
+  enter darkness. `light` lasts until the lantern leaves your hands. A carried key
+  permits passage, weight includes every carried item, and `use TOOL on TARGET`
+  opens that passage permanently. Trying to use a missing tool names what to hold.
+- `listen` points along a shortest path to the choir, even if a puzzle bars the way.
+  Take items there normally. At the hermit, `talk` hears her request and
+  `return NAME` gives her the fork. She repeats the clue thereafter.
+- At home in shared play, `recall NAME` puts another visitor's carried item back
+  in the choir if previously exchanged, or at its seed location otherwise.
+  Its holder returns home safely, even if disconnected.
+  The visitor keeps other holdings. Recall never awards points or resets exchange history.
+
+Each accepted command, including `wait`, advances the tinker one stop after the
+visitor acts. Away from home and the choir, he exchanges the first eligible loose
+humming or ringing object in item order for his next trinket. Held tools and lights,
+returned and deposited objects, and previous acquisitions are ineligible. Once out
+of trinkets he only walks. Both characters use their fixed decisions without a model.
+
+The single-player search uses the same command menu and complete turns. Its position
+key includes visitor locations, each item's location or owner or deposit credit,
+lantern state, open passages, walk phase, ordered exchanges and victory. Command
+history and elapsed time cannot affect later moves. The only cache is home, so the
+number of possible item locations stays bounded even on a long route. Winning
+positions have no successors. The position count and shortest walkthrough describe solo play.
+
+The checker also proves a shared recovery strategy. A fresh visitor at home
+can recall all holdings and wait until the walk returns to phase zero. No
+other visitor then affects that visitor's moves. The checker searches for a
+winning route from each possible resulting board, including exchanges,
+items dropped at home, deposits and a returned fork. It ignores credit
+identity, optional silent trinkets and already-open passages, which can only
+help. It includes combinations that may never arise together. A refusal
+`UNPROVEN_RECOVERY` gives the conservative board where this strategy failed
+and does not claim it is a reachable trap.
+
+### Host a cave session
+
+For a seeded `game.cave` policy, keep `const cave = world.cave(issuer)` on the
+trusted host. Choose the mode at installation. For private play, `cave.start()`
+issues an isolated game. Save its `{ gameId, guestId }` with the host's ownership
+record and pass that pair and its journal to `cave.resume(pair, history)`.
+
+For shared play, open one `cave.shared(gameId, history)` per board, omitting history
+at genesis. Check sign-in and membership on the host before calling
+`board.visitor(subjectId)` with the verified subject. Only expose the resulting
+visitor's `view()` and `act(command)` to that player. The private game has the same
+two methods. The view includes the common score, personal credit and remaining goals.
+
+A refusal returns `{ ok: false, reason }` without advancing time. Success returns
+`{ ok: true, record }`. Serialize turns per game and persist the returned record
+before acknowledging it. The private game or shared board's `journal()` returns
+a detached copy. Replay starts at genesis and checks the ordered records, including
+character events. The host must supply authoritative identities and history.
+Replay checks consistency and cannot authenticate the writer.
