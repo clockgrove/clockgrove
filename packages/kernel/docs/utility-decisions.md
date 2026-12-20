@@ -130,44 +130,33 @@ learns). `unseenFoodJudgement` admits only unperceived `seek-food` targets shari
 
 ## Planning requests
 
-Choice order: reflex, utility scoring, then planning requests for declared ambiguity/novelty.
-With `policy.utility.ambiguity` ([domain contract](../../domain/docs/utility.md#ambiguity-declaration)),
-check every dispatched `utility`-tier decision after fixed scoring; never check `reflex`.
-Record the first matching condition in kind order.
+After fixed utility scoring, apply [`policy.utility.ambiguity` v2](../../domain/docs/utility.md#ambiguity-declaration)
+in kind order. Reflexes (including family safety) bypass planning. First match wins.
 
-Declaration version 2, the only one admitted:
+- `score-margin` requires two eligible candidates with raw top-two gap
+  `margin <= best * maxMarginBp / 10000` (bigint division, zero requires ties).
+- `unperceived-target` requires a selected seek with zero `perceived`, `remembered` and `expectation`.
 
-- `score-margin`: requires at least two eligible candidates; selection-ordered top-two gap
-  `<= best * maxMarginBp / 10000` (bigint division). `maxMarginBp: 0` requires ties.
-- `unperceived-target`: selected seek target has `perceived`, `remembered`, `expectation` all 0.
-  Remembered/believed targets outside view are not novel.
-
-Emit a `planning-request` draft immediately after the `routine` draft:
+A match adds `planning-request` immediately after `routine` in `WorldKernelResult.decisionDrafts`
+(`DecisionDraft<DecisionTrace>`, discriminate by `kind`).
 
 `{schemaVersion: 1, requestId, status: "recorded", objectId, simulationTime, commandId,
-policyVersion, ambiguityVersion, condition, candidates, fallbackAction}`
+policyVersion, ambiguityVersion: 2, condition, candidates, fallbackAction}`
 
-- `commandId` is the dispatched `world.decision` command; `requestId` is `planning_<fnv1a64>` of
-  `["clockgrove-planning-request-v1", commandId]`.
-- `ambiguityVersion` is the declaration's `schemaVersion` (2).
-- `condition` is `{kind: "score-margin", maxMarginBp, margin}` or `{kind: "unperceived-target",
-  targetObjectId}`; `margin` is the raw top-two gap.
-- `candidates` are the trace's eligible candidates in order, with features and scores;
-  `fallbackAction` is the original fixed choice, even when the routine trace shows another action.
+- `requestId` is `planning_<fnv1a64>` of `["clockgrove-planning-request-v1", commandId]`
+  using the dispatched `world.decision` ID.
+- `condition` is `{kind: "score-margin", maxMarginBp, margin}` or `{kind: "unperceived-target", targetObjectId}`.
+- `candidates` preserves eligible trace order, features and scores. `fallbackAction` stays fixed.
 
-The first declared point matching the actor or archetype scope and request trigger gets a menu
-when at least two candidates are eligible and all eligible action keys are distinct. Reflexes,
-including family safety, never receive a menu. The host supplies `WorldKernelInput.utilityAnswers`
-in matching dispatch order within each call. A key selects the corresponding candidate. An absent
-answer (off), null (unavailable) or unknown key (invalid) selects the fallback. The kernel records
-only menu keys. A replay record must reproduce the regenerated menu and resolution.
+With two or more eligible candidates and unique keys, the first point matching actor/archetype
+scope and request trigger uses `WorldKernelInput.utilityAnswers` in per-call dispatch order.
+Only menu keys can be selected or recorded. Missing (off), null (unavailable) and unknown
+(invalid) answers use the fallback. Replay verifies menu and resolution.
 
-Trial and execution use the same answer for event sizing, planning, effects and scheduling.
-A repertoire pick uses its duration and the original jitter draw. Each dispatched point, including
-unchanged routines, adds its command, archetype, original trace and resolution to
-`WorldKernelResult.utilityDecisions`. A speculative trial consumes no answer. The kernel performs
-no model calls. Without declared ambiguity there is no request or live selection.
-`WorldKernelResult.decisionDrafts` retains `DecisionDraft<DecisionTrace>`; readers select by `kind`.
+Trial and execution share the answer for sizing, planning, effects and scheduling
+(selected duration plus original jitter for repertoire). Only dispatch consumes answers,
+appending command, archetype, fixed trace and resolution to `WorldKernelResult.utilityDecisions`
+even for unchanged routines. No kernel model calls.
 
 ## Plans and arrival
 
@@ -211,18 +200,15 @@ both events above.
 
 ## Material decisions
 
-Score, trace and reschedule every decision. Material decisions change actions or emit plan events.
-Repeated plans emit no selection events; lifecycle checkpoints may integrate water.
+Score, trace and reschedule every decision. Splitting preserves material events and final state
+except `revision`, incidental integrations and trace `inputRevision`.
 
-- Integration is split-independent, so material events and final state do not change; only
-  `revision` and incidental integration events differ.
-- Traces differ only in `inputRevision`.
-- An unchanged scheduled `world.decision` emits no action event and upserts its schedule. With repertoire and lifecycle, pending water integrations and any necessary `time.advanced` commit the observed horizon; moving commands omit this checkpoint.
-- Otherwise `simulationTime` stays unchanged; projections integrate from their `integratedAt`.
-
-**`routine.selected@2`.** Once per material decision, payload `{objectId, action}` sets
-`selectedAction`. Replay/rule evaluation read journaled events, refusing or skipping versions other
-than 2.
+- Action changes or plan events emit one `routine.selected@2` with `{objectId, action}` setting
+  `selectedAction`. Replay/rules refuse or skip other versions.
+- Unchanged `world.decision` upserts its schedule without selection events. With repertoire
+  and lifecycle, pending water integrations and necessary `time.advanced` commit the observed
+  horizon except during moves. Otherwise `simulationTime` holds and projections integrate
+  from `integratedAt`.
 
 ## Same-time order
 
@@ -299,10 +285,10 @@ arithmetic; [lifecycle](lifecycle.md) covers health death.
 
 ## Counterfactual scoring
 
-`replayUtilityCounterfactual` verifies captured scoring inputs, then replaces one hunger/thirst
-level (0..10000). Returns labelled actual/hypothetical traces or typed refusals; mismatched
-baselines reveal neither. The captured `utilityAnswer` revalidates a picked key against the
-original menu for the actual trace. The hypothetical uses fixed scoring without an answer. Excludes post-selection outcome links; unchanged means identical selection.
+`replayUtilityCounterfactual` verifies captured scoring and any `utilityAnswer` against the
+original menu, then replaces one hunger/thirst level (0..10000) using fixed scoring.
+Labelled actual/hypothetical traces exclude outcome links. Identical selections count as
+unchanged. Typed refusals, including baseline mismatches, reveal neither trace.
 Live commands atomically retain scoring state, manifest, named substream and learned inputs per
 draft in `decision_utility_inputs`. Preview reads verify original receipt trace and fork cut;
 speculative projections retain no inputs.
