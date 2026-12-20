@@ -11,7 +11,7 @@
   },
   "test/local-world.journey.test.ts": {
     "tier": 0,
-    "seconds": 20,
-    "claim": "Installed local world audits a player grant, streams settled poses with Why, refuses ungranted moves, records private play and Talk, restricts MCP inspection to the owner, ships the byte-identical fixture pack as examples/fixture whose world dev run streams the beacon hall, and shuts down cleanly"
+    "seconds": 25,
+    "claim": "Installed local world audits a player grant, streams settled poses with Why, refuses ungranted moves, records private play and Talk, restricts MCP inspection to the owner, re-runs a recorded decision under two variants through the installed SDK with typed budget and grant refusals, ships the byte-identical fixture pack as examples/fixture whose world dev run streams the beacon hall, and shuts down cleanly"
   }
 }
