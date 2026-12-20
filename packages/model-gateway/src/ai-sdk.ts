@@ -163,6 +163,7 @@ export class AiSdkDecisionAdapter implements DecisionAdapter {
     let usage: ProviderBilling | undefined;
     let responseModel: string | null = null;
     let primary: DecisionAnswer | undefined;
+    let invalidChoice = false;
     const observed: typeof model = {
       specificationVersion: model.specificationVersion,
       provider: model.provider,
@@ -182,8 +183,10 @@ export class AiSdkDecisionAdapter implements DecisionAdapter {
         const q = raw.answers.q;
         if (q?.type === question.type) {
           const answer = toAnswer(q);
+          invalidChoice =
+            question.type === "choice" && !Object.hasOwn(question.options, answer.label);
           if (
-            (question.type !== "choice" || Object.hasOwn(question.options, answer.label)) &&
+            !invalidChoice &&
             (question.type !== "score" ||
               (answer.type === "score" &&
                 answer.score >= 0 &&
@@ -219,7 +222,7 @@ export class AiSdkDecisionAdapter implements DecisionAdapter {
         error instanceof Experimental_DecisionRefusalError
           ? new ProviderFailure("refused", null, false, usage)
           : classify(error, usage);
-      throw new DecisionResponseFailure(failure, responseModel, primary);
+      throw new DecisionResponseFailure(failure, responseModel, primary, invalidChoice);
     }
     const billed: ProviderBilling = {
       kind: "usage",

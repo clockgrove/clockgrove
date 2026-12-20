@@ -53,6 +53,8 @@ export function caveDecisions(
         ),
       },
     });
-    return result.status === "completed" ? result.value.label : null;
+    if (result.status === "completed") return result.value.label;
+    // Cave keys are nonempty. Signal an invalid choice without forwarding provider text.
+    return result.invalidChoice ? "" : null;
   };
 }

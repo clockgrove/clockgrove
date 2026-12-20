@@ -31,8 +31,8 @@ it("isolates private caves and journals one signed-in winner of a shared treasur
           pack,
           caveMode,
           workerScript,
-          // Loopback tariff (spend.ts): 50 per token, reserving 1,024 and billing one.
-          ...(gatewayOrigin ? { gatewayOrigin, spendCapMicrousd: 50 * (1024 + 1) } : {}),
+          // Loopback tariff (spend.ts): 50 per token, reserve 1,024 after two one-token replies.
+          ...(gatewayOrigin ? { gatewayOrigin, spendCapMicrousd: 50 * (1024 + 2) } : {}),
           privateGameDirectory: store,
           port: 0,
           sessionMs: 5 * 60_000, // Same local session as private-game-http.ts.
@@ -56,6 +56,7 @@ it("isolates private caves and journals one signed-in winner of a shared treasur
       }
     }
     let live = "";
+    let rejected = "";
     const prompts: string[] = [];
     const gateway = createServer(async (req, res) => {
       let body = "";
@@ -68,7 +69,7 @@ it("isolates private caves and journals one signed-in winner of a shared treasur
           answers: {
             q: {
               type: "choice",
-              choice: trust ? "trust" : "pass",
+              choice: rejected ? "invented" : trust ? "trust" : "pass",
               probabilities: trust ? { trust: 1, doubt: 0 } : { exchange_0: 0, pass: 1 },
             },
           },
@@ -100,6 +101,12 @@ it("isolates private caves and journals one signed-in winner of a shared treasur
           expect(why[2]).toBe("bellwater.tinker (Model choice): Leave everything in place.");
           expect(prompts.join("")).not.toContain(start.actor);
           expect(prompts.join("")).not.toContain(live);
+          rejected = (await call(origin, "/cave", undefined, {})).token;
+          const invalid = await call(origin, "/cave/act", rejected, { command: "wait" });
+          expect(invalid.result.record.decisions).toMatchObject([
+            { status: "invalid", modelChoice: null, choice: "exchange_0" },
+          ]);
+          expect(JSON.stringify(invalid.result.record)).not.toContain("invented");
           const other = await call(origin, "/cave", undefined, {});
           const fallback = await call(origin, "/cave/act", other.token, { command: "wait" });
           expect(fallback.result.record.decisions).toMatchObject([
@@ -108,8 +115,8 @@ it("isolates private caves and journals one signed-in winner of a shared treasur
           const status = await fetch(`${origin}/v1/runtime/spend`, {
             headers: { authorization: `Bearer ${owner.credential}` },
           });
-          expect(await status.json()).toMatchObject({ spentMicrousd: 100, refusedCalls: 1 });
-          expect(prompts).toHaveLength(2);
+          expect(await status.json()).toMatchObject({ spentMicrousd: 150, refusedCalls: 1 });
+          expect(prompts).toHaveLength(3);
         },
         `http://127.0.0.1:${address.port}`,
       );
@@ -120,6 +127,9 @@ it("isolates private caves and journals one signed-in winner of a shared treasur
     await install("private", async ({ origin }) => {
       const resumed = await call(origin, "/cave?why=1", live);
       expect(resumed.why[2]).toBe("bellwater.tinker (Model choice): Leave everything in place.");
+      expect((await call(origin, "/cave?why=1", rejected)).why[1]).toBe(
+        "bellwater.tinker (Invalid choice, using the fallback): Take bellwater.bell (ring) to bellwater.choir and leave bellwater.pin in bellwater.gallery.",
+      );
       guest = (await call(origin, "/cave", undefined, {})).token;
       const other = await call(origin, "/cave", undefined, {});
       await call(origin, "/cave/act", guest, { command: "take lantern" });

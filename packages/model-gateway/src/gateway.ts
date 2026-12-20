@@ -212,10 +212,17 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
       retryable: boolean,
       fields: Partial<DecisionCallRecord> = {},
       httpStatus: number | null = null,
+      invalidChoice = false,
     ): Promise<DecisionOutcome> => {
       const record = recordOf(code, fields);
       await accounting?.recordDecision?.(record, { ...context, httpStatus });
-      return { status: "failed", code, retryable, record };
+      return {
+        status: "failed",
+        code,
+        retryable,
+        record,
+        ...(invalidChoice ? { invalidChoice: true as const } : {}),
+      };
     };
     const encoder = new TextEncoder();
     const bytes =
@@ -398,6 +405,7 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
             billing.kind === "none" ? 0 : billing.kind === "usage" ? billing.outputTokens : null,
         }),
         error instanceof ProviderFailure ? error.httpStatus : null,
+        kind === "unavailable" && error instanceof DecisionResponseFailure && error.invalidChoice,
       );
     } finally {
       outer?.removeEventListener("abort", abortFromOuter);
