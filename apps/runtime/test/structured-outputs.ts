@@ -1,4 +1,4 @@
-import { VISITOR_REFEREE_ANSWER, type z } from "@clockgrove/model-gateway";
+import { VISITOR_REFEREE_ANSWER, visitorRefereeOffer, type z } from "@clockgrove/model-gateway";
 import { OUTPUT } from "../src/actor-model.js";
 import { AUTHORING_COMPILER_OUTPUT } from "../src/authoring-compiler.js";
 import {
@@ -20,6 +20,12 @@ export const STRUCTURED_OUTPUTS: Readonly<Record<string, z.ZodType>> = {
   "consolidation guide or summary": CONSOLIDATION_GUIDE_OR_SUMMARY_OUTPUT,
   "qualification demo": QUALIFICATION_DEMO_OUTPUT,
   "visitor referee": VISITOR_REFEREE_ANSWER,
+  "visitor referee with offers": visitorRefereeOffer([
+    { kind: "found", thing: "thing-key" },
+    { kind: "mark", grade: 2 },
+    { kind: "kill" },
+  ]),
+  "visitor referee without offers": visitorRefereeOffer([]),
 };
 
 /** The paths in a JSON schema that Anthropic's structured outputs refuse with HTTP 400: a

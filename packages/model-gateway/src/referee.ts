@@ -39,6 +39,13 @@ function offeredProposal(offer: Offer) {
   }
 }
 
+/** The schema for a ruling on a conditional action: none, or exactly one of its offers. */
+export function visitorRefereeOffer(offers: readonly Offer[]) {
+  return z.strictObject({
+    proposal: offers.length ? z.union([none, ...offers.map(offeredProposal)]) : none,
+  });
+}
+
 const guidance = {
   found: "Propose found only if the action would reveal the specified thing.",
   mark: "Only propose a physical mark the tool would make on the target (1 light, 2 moderate, 3 deep).",
@@ -162,11 +169,7 @@ function structuredRequest(
     },
     system,
     messages: [{ role: "user", text: JSON.stringify({ action, tool, target, ...facts }) }],
-    schema: conditional
-      ? z.strictObject({
-          proposal: offers.length ? z.union([none, ...offers.map(offeredProposal)]) : none,
-        })
-      : VISITOR_REFEREE_ANSWER,
+    schema: conditional ? visitorRefereeOffer(offers) : VISITOR_REFEREE_ANSWER,
     admitFallback: async () => false,
   };
 }
