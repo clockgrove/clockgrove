@@ -52,7 +52,9 @@ export type GameAction =
   | { readonly kind: "talk"; readonly characterId: string; readonly topic?: string }
   | { readonly kind: "say"; readonly text: string }
   | { readonly kind: "give"; readonly objectId: ObjectId; readonly characterId: string }
-  | { readonly kind: "wait" };
+  | { readonly kind: "wait" }
+  /** On a shared cave board, call back a thing another visitor carries, from home. */
+  | { readonly kind: "recall"; readonly objectId: ObjectId };
 
 export interface PrivateGamePerson {
   readonly id: string;
@@ -74,7 +76,8 @@ type CharacterFact =
   | { readonly kind: "talked"; readonly characterId: string }
   | { readonly kind: "said" }
   | { readonly kind: "gave"; readonly objectId: string; readonly characterId: string }
-  | { readonly kind: "waited" };
+  | { readonly kind: "waited" }
+  | { readonly kind: "recalled"; readonly objectId: string };
 
 type Space = Parameters<typeof decideVisitorMobility>[0]["spaceDefinitions"][number];
 export interface PrivateGameDefinition {
@@ -158,8 +161,12 @@ export interface GameAnswer extends Guest {
   readonly sounds?: readonly string[];
   readonly changes?: readonly SoundExplanation[];
   readonly found?: readonly { readonly id: ObjectId; readonly name: string }[];
-  /** The recorded character choices behind this turn, when they were live or shared. */
+  /** The character choices and renewals behind this turn, recorded or fixed. */
   readonly explanations?: readonly string[];
+  /** A shared board's treasures this visitor deposited; `score` is the board's common score. */
+  readonly credit?: number;
+  /** A shared board's visitors whose own lanterns burn, under per-visitor renewal. */
+  readonly burningLanterns?: readonly string[];
 }
 
 export interface GameSnapshot extends GameAnswer, MobilityState {
@@ -177,8 +184,11 @@ export type PrivateGameSnapshot = GameAnswer & { readonly journal: GameEvent[] }
 /** Ordinary and cave games share one session interface. */
 export interface PrivateGameSession {
   read(): GameAnswer;
-  /** `decisions` replays live character choices made by `decide` against this same state. */
-  act(action: GameAction, decisions?: readonly LiveDecisionRecord[]): GameAnswer;
+  /**
+   * `decisions` replays live character choices made by `decide` against this same state. With
+   * `rebind`, it replays their choices against the menus regenerated for this game's guest.
+   */
+  act(action: GameAction, decisions?: readonly LiveDecisionRecord[], rebind?: boolean): GameAnswer;
   /** A cave asks `choose` for each character choice the action meets, without changing the game. */
   decide?(action: GameAction, choose: CaveChooser): Promise<readonly LiveDecisionRecord[]>;
   /** The recorded choices behind the action at a journal position, when it recorded any. */
@@ -480,6 +490,7 @@ export function createPrivateGameWorld(
           return read({ code: "unknown-character", reason: "No one here answers to that name." });
         case "say":
         case "wait":
+        case "recall":
           return read({
             code: "policy-denied",
             reason: "Nothing here listens or moves on its own.",

@@ -309,3 +309,55 @@ it("explains a pass and a corner response from their recorded choices", async ()
     "cave.tinker (Invalid choice, using the fallback): The tinker slips past you and runs.",
   );
 });
+
+it("keeps a shared board's common score, recall and renewal reasons in structured play", async () => {
+  const shared = world.sharedCave(issuer)("board-1");
+  const [alice, bob] = ["alice", "bob"].map((s) => shared.visitor(s));
+  alice!.act({ kind: "pickup", objectId: decodeOpaqueId("cave.key", "ObjectId") });
+  alice!.act({ kind: "move", exit: "mouth" });
+  alice!.act({ kind: "pickup", objectId: decodeOpaqueId("cave.stone", "ObjectId") });
+  const lantern = { kind: "recall", objectId: decodeOpaqueId("cave.lantern", "ObjectId") } as const;
+  expect(bob!.act(lantern).refusal?.code).toBe("unknown-target");
+  const key = { kind: "recall", objectId: decodeOpaqueId("cave.key", "ObjectId") } as const;
+  expect(bob!.act(key)).not.toHaveProperty("refusal");
+  expect(alice!.read()).toMatchObject({ look: { name: "hut" }, inventory: ["cave.stone"] });
+  alice!.act({ kind: "drop", objectId: decodeOpaqueId("cave.stone", "ObjectId") });
+  expect(alice!.read()).toMatchObject({ outcome: "won", score: 1, credit: 1 });
+  expect(bob!.read()).toMatchObject({ outcome: "won", score: 1, credit: 0 });
+
+  const { definition: renewing } = await caveFixture(false, "renewal");
+  const board = createPrivateGameWorld(renewing, issuer).sharedCave(issuer)("board-2");
+  const taken = board
+    .visitor("alice")
+    .act({ kind: "pickup", objectId: decodeOpaqueId("cave.key", "ObjectId") });
+  const renewed =
+    "alice's first accepted command on turn 1 renewed the treasures and puzzles under the per-visitor rule.";
+  expect(taken.explanations?.[0]).toBe(renewed);
+  expect(board.visitor("alice").explanations(1)?.[0]).toBe(renewed);
+  expect(board.visitor("alice").read().burningLanterns).toEqual([]);
+});
+
+it("explains fixed choices and rebinds recorded ones to a copy's guest", async () => {
+  const talk = { kind: "talk", characterId: "cave.hermit" } as const;
+  const fixed = world.start(issuer);
+  expect(fixed.act(talk).explanations).toEqual(
+    expect.arrayContaining([expect.stringMatching(/^cave\.hermit \(Models off/u)]),
+  );
+  const original = world.start(issuer);
+  const decisions = await original.decide!(talk, async (point) =>
+    point.pointId === "hermit.trust" ? "doubt" : null,
+  );
+  original.act(talk, decisions);
+  const recorded = original.snapshot().journal.find((entry) => entry.kind === "action");
+  if (recorded?.kind !== "action" || !recorded.decisions) throw new Error("Expected choices");
+  const copy = world.start(issuer);
+  expect(() => world.start(issuer).act(talk, recorded.decisions)).toThrow(
+    "Inconsistent decision journal",
+  );
+  copy.act(talk, recorded.decisions, true);
+  const copied = copy.snapshot().journal.find((entry) => entry.kind === "action");
+  expect(copied?.kind === "action" && copied.decisions?.map((d) => d.choice)).toEqual(
+    recorded.decisions.map((d) => d.choice),
+  );
+  expect(world.resume(issuer, copy.snapshot().journal).read()).toEqual(copy.read());
+});

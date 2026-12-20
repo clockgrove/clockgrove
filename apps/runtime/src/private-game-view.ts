@@ -10,9 +10,11 @@ import type {
 type Game = ReturnType<ReturnType<typeof createPrivateGameWorld>["resume"]>;
 
 type PlayerAnswer = {
-  [K in Exclude<keyof GameAnswer, "look" | "speech">]: GameAnswer[K];
+  [K in Exclude<keyof GameAnswer, "look" | "speech" | "credit" | "burningLanterns">]: GameAnswer[K];
 } & {
   speech?: NonNullable<GameAnswer["speech"]>;
+  credit?: number;
+  burningLanterns?: readonly string[];
   narrator?: Narrator;
   look:
     | Extract<GameAnswer["look"], { ok: false }>
@@ -51,6 +53,8 @@ export function playerAnswer(answer: GameAnswer, narrator?: Narrator): PlayerAns
     changes: answer.changes,
     found: answer.found,
     explanations: answer.explanations,
+    ...(answer.credit === undefined ? {} : { credit: answer.credit }),
+    ...(answer.burningLanterns === undefined ? {} : { burningLanterns: answer.burningLanterns }),
     refusal: answer.refusal && playerRefusal(answer.refusal),
     people: answer.people,
     ...(answer.speech === undefined ? {} : { speech: answer.speech }),

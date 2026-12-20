@@ -57,6 +57,11 @@ export function explain(record: Pick<CaveRecord, "events" | "decisions">) {
           `${event.actorId} looked in ${event.place} first because visitors left things there three times.`,
         );
         break;
+      case "renewal":
+        reasons.push(
+          `${event.actor}'s first accepted command on turn ${event.turn} renewed the treasures and puzzles under the ${event.rule} rule.`,
+        );
+        break;
       case "walk":
         reasons.push(`${event.actorId} walked to ${event.place}, the next stop on his patrol.`);
         decision("tinker.collect");

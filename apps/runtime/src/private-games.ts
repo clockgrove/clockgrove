@@ -85,7 +85,7 @@ const rules = new Map(
 
 // The longest request names only two objects. Leave room for long public handles.
 const MAX_BODY = 8 * 1024;
-const ACTION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
+export const ACTION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 // Reserve room for multiple 8 KiB gateway decisions, JSON escaping and receipt metadata.
 const MAX_COMPLETION = 1024 * 1024;
 async function body(request: Request, limit = MAX_BODY) {
@@ -130,6 +130,7 @@ export function action(value: unknown): GameAction | undefined {
     case "take":
     case "pickup":
     case "drop":
+    case "recall":
       if (fields === 2 && "objectId" in value)
         return {
           kind: kind === "take" ? "pickup" : kind,
@@ -219,14 +220,16 @@ function replayPrefix(
   game: ReturnType<ReturnType<typeof createPrivateGameWorld>["start"]>,
   journal: readonly GameEvent[],
 ) {
-  // Replay inputs only. Each turn regenerates its hearings and awards for the new guest.
+  // Replay inputs and choices. Each turn regenerates its hearings and awards for the new guest.
   for (const entry of journal) {
     switch (entry.kind) {
       case "hint-request":
         if ("refusal" in game.hint()) throw new Error("Inconsistent hint request");
         break;
       case "action":
-        if (game.act(entry.action).refusal) throw new Error("Inconsistent game journal");
+        // A cave's recorded character choices, made again on menus regenerated for the guest.
+        if (game.act(entry.action, entry.decisions, true).refusal)
+          throw new Error("Inconsistent game journal");
         break;
       case "undo":
         game.undo();
@@ -295,6 +298,8 @@ export function openPrivateGames(options: {
   const { store } = options;
   const { narrator } = options.definition.policy;
   const waiters = new Map<string, Set<() => void>>();
+  // Action IDs of turns whose character choices are still being asked for.
+  const inflight = new Set<string>();
   let closing = false;
   function notify(gameId: string) {
     const wakes = waiters.get(gameId);
@@ -416,8 +421,12 @@ export function openPrivateGames(options: {
     verifier: TrustedIssuers,
     inspectOwner: InspectOwner | undefined,
     choose: ((actor: string) => CaveChooser) | undefined,
+    arrived?: number,
   ): Promise<Response> {
     const { pathname: path, searchParams } = new URL(request.url);
+    // A feed wait's deadline is fixed once, when the request first arrives; every retry
+    // after an empty wake measures the time left against it.
+    const deadline = arrived ?? now() + (feedQuery(searchParams)?.waitMs ?? 0);
     // Only the local Worker forwards this request after the runtime inspector admits it.
     const worldCosts = request.method === "POST" && path === "/v1/runtime/model-costs/query";
     const list = request.method === "GET" && path === "/v1/private-games";
@@ -827,19 +836,18 @@ export function openPrivateGames(options: {
     if (operation === "perceptions" && id) {
       const first = play();
       if (!idle || !first.ok) return first;
-      const waitMs = feedQuery(searchParams)?.waitMs ?? 0;
-      const deadline = now() + waitMs;
-      await nextPerception(id, waitMs);
+      const left = deadline - now();
+      if (left <= 0) return first;
+      await nextPerception(id, left);
       // The store may already be closed when shutdown ends the wait.
       if (closing) return first;
       // Read again as a new request: the credential and inspection grant are checked anew,
-      // and a wake with nothing new waits on toward the original deadline.
-      const again = new URL(request.url);
-      again.searchParams.set("waitMs", String(Math.max(0, deadline - now())));
-      return handle(new Request(again, request), verifier, inspectOwner, choose);
+      // and a wake with nothing new waits on toward the same deadline.
+      return handle(new Request(request.url, request), verifier, inspectOwner, choose, deadline);
     }
     // Ask a cave's characters outside the store's transaction; never hold it over a model call.
     let live: { length: number; decisions: readonly LiveDecisionRecord[] } | undefined;
+    let reserved: string | undefined;
     if (
       choose &&
       operation === "act" &&
@@ -850,37 +858,60 @@ export function openPrivateGames(options: {
     ) {
       const saved = store.peek(id, owner);
       if (saved) {
-        const game = createPrivateGameWorld(options.definition, issuer).resume(issuer, saved);
-        live = {
-          length: saved.length,
-          decisions: (await game.decide?.(input, choose(owner))) ?? [],
-        };
+        // A used or in-flight action ID is refused before any billable choice.
+        const actionId = searchParams.get("actionId");
+        if (actionId !== null && ACTION_ID.test(actionId)) {
+          reserved = `${id}\n${actionId}`;
+          if (inflight.has(reserved) || store.actionTaken(id, actionId)) {
+            reserved = undefined;
+            return json({ error: "duplicate-action" }, 409);
+          }
+          inflight.add(reserved);
+        }
+        try {
+          const game = createPrivateGameWorld(options.definition, issuer).resume(issuer, saved);
+          live = {
+            length: saved.length,
+            decisions: (await game.decide?.(input, choose(owner))) ?? [],
+          };
+        } catch (error) {
+          if (reserved) inflight.delete(reserved);
+          throw error;
+        }
       }
     }
-    const parent = currentTrace();
-    if (read || operation === "calls" || !parent) return play();
-    const spanId = freshTraceId().slice(-16);
-    const startMs = now();
-    let outcome = "failed";
     try {
-      const response = withTrace({ traceId: parent.traceId, spanId }, play);
-      if (response.ok) outcome = rejected ? "rejected" : "succeeded";
-      return response;
+      return traced();
     } finally {
-      engineSpan(
-        {
-          kind: "command",
-          gameStarted: start && outcome === "succeeded",
-          name: "clockgrove.command",
-          traceId: parent.traceId,
-          parentSpanId: parent.spanId,
-          spanId,
-          worldId: options.worldId,
-          startMs,
-          outcome,
-        },
-        host,
-      );
+      if (reserved) inflight.delete(reserved);
+    }
+
+    function traced(): Response {
+      const parent = currentTrace();
+      if (read || operation === "calls" || !parent) return play();
+      const spanId = freshTraceId().slice(-16);
+      const startMs = now();
+      let outcome = "failed";
+      try {
+        const response = withTrace({ traceId: parent.traceId, spanId }, play);
+        if (response.ok) outcome = rejected ? "rejected" : "succeeded";
+        return response;
+      } finally {
+        engineSpan(
+          {
+            kind: "command",
+            gameStarted: start && outcome === "succeeded",
+            name: "clockgrove.command",
+            traceId: parent.traceId,
+            parentSpanId: parent.spanId,
+            spanId,
+            worldId: options.worldId,
+            startMs,
+            outcome,
+          },
+          host,
+        );
+      }
     }
   }
   return {

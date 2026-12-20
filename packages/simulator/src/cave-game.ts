@@ -45,6 +45,22 @@ const policyDenied = (reason: string) => deny("policy-denied", reason);
 
 const boardChanged = "The board changed.";
 
+/** The recorded choice `saved` made again on `point`, its menu regenerated for another guest. */
+function rebindLiveDecision(point: LiveDecisionPoint, saved: LiveDecisionRecord) {
+  if (saved.pointId !== point.pointId) throw new Error("Inconsistent decision journal");
+  const answer =
+    saved.status === "picked"
+      ? saved.modelChoice
+      : saved.status === "unavailable"
+        ? null
+        : saved.status === "invalid"
+          ? "\u0000"
+          : undefined;
+  const record = resolveLiveDecision(point, answer);
+  if (record.choice !== saved.choice) throw new Error("Inconsistent decision journal");
+  return record;
+}
+
 /** Run one cave command, taking each character choice from `decide`. */
 function run(
   steps: Generator<LiveDecisionPoint, CaveTurn, string>,
@@ -253,6 +269,18 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
           command: `return ${name(objectId)}`,
         };
       }
+      case "recall": {
+        const { objectId } = input;
+        const loc = index.has(objectId) ? s.locations[index.get(objectId)!] : undefined;
+        if (typeof loc !== "object" || !("holder" in loc) || loc.holder === actor)
+          return deny("unknown-target", "No one else is carrying that.");
+        if (where !== home) return policyDenied("You can call things back only from home.");
+        return {
+          action: { kind: "recall", objectId },
+          event: { kind: "recalled", objectId },
+          command: `recall ${name(objectId)}`,
+        };
+      }
       case "put":
       case "touch":
       case "extinguish":
@@ -360,7 +388,11 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
       return undefined;
     }
 
-    function act(input: GameAction, live?: readonly LiveDecisionRecord[]): GameAnswer {
+    function act(
+      input: GameAction,
+      live?: readonly LiveDecisionRecord[],
+      rebind = false,
+    ): GameAnswer {
       const before = current();
       const stop = blocked(before.state);
       if (stop) return read(stop);
@@ -372,12 +404,14 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
           if (!live) return resolveLiveDecision(point, undefined);
           const saved = live[i];
           if (!saved) throw new Error("Missing live decision");
-          return replayLiveDecision(point, saved);
+          return rebind ? rebindLiveDecision(point, saved) : replayLiveDecision(point, saved);
         },
       );
       if (live && decisions.length !== live.length) throw new Error("Unused live decision");
       if (!result.ok) return read((planned.refused ?? policyDenied)(result.reason));
       const recorded = live && decisions.length ? decisions : undefined;
+      // Fixed choices explain themselves as well as recorded ones.
+      const explanations = explain({ events: result.events, decisions });
       const cause = journal.push({
         kind: "action",
         action: planned.action,
@@ -400,15 +434,14 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
           earned.push({ id: event.itemId, cause, event: { kind: "drop", objectId: event.itemId } });
         }
       turns.push({ state: result.state, action: cause, earned });
-      const explanations = recorded && explain({ events: result.events, decisions: recorded });
-      if (explanations) reasons.set(cause, explanations);
+      if (explanations.length) reasons.set(cause, explanations);
       const speech = spoken(perceptions);
       return remember(
         cause,
         read(undefined, {
           ...(speech.length ? { speech } : {}),
           ...heard(planned, result.message),
-          ...(explanations ? { explanations } : {}),
+          ...(explanations.length ? { explanations } : {}),
         }),
       );
     }
@@ -479,16 +512,12 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
       perception: PrivateGamePerception;
     }[] = [];
     const reasons = new Map<number, readonly string[]>();
-    const scores = new Map<string, number>();
     function note(actor: string, before: CaveState, record: CaveRecord, said?: string) {
       const after = board.visitor(decodeOpaqueId(actor, "SubjectId")).state();
       const speaker: PrivateGamePerson = { id: actor, name: "you", kind: "visitor" };
       const perceptions = perceive(before, after, record.events, actor, speaker, said);
       for (const perception of perceptions)
         feed.push({ position: feed.length + 1, cause: record.turn, actor, perception });
-      for (const event of record.events)
-        if (event.kind === "deposit" && event.actor === actor)
-          scores.set(actor, (scores.get(actor) ?? 0) + 1);
       reasons.set(record.turn, explain(record));
       return perceptions;
     }
@@ -508,14 +537,20 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
         const s = board.visitor(id).state();
         const last = own().at(-1);
         const explanations = last && reasons.get(last.turn);
+        // The board's common score, with this visitor's own deposits and the lit lanterns.
+        const view = board.visitor(id).view();
+        const { score, credit } = view;
+        const burningLanterns = "burningLanterns" in view ? view.burningLanterns : undefined;
         return clonePlain({
           gameId,
           guestId: subject,
           turn: own().length,
-          score: scores.get(subject) ?? 0,
+          score,
           maximumScore: treasures.length,
           outcome: s.won ? "won" : "playing",
           ...scene(s, subject),
+          credit,
+          ...(burningLanterns ? { burningLanterns } : {}),
           ...(explanations?.length ? { explanations } : {}),
           ...extra,
           ...(refusal ? { refusal: { code: refusal.code, reason: refusal.reason } } : {}),

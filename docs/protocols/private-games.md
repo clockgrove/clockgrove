@@ -19,11 +19,13 @@ choices.
 With live choices (a local world given a gateway key and `--spend-cap`), each character choice
 an action meets is asked of the model before the turn is stored, within the spending cap. A
 refused, failed or invalid answer falls back to the fixed choice. The turn's journal entry records
-every choice, so resume and replay never call a model. The answer adds `explanations`, one line
-per choice and routine behind the turn, such as
-`bellwater.tinker (Model choice): Leave everything in place.` Send `GET /why?decisions=N` for the
-`{explanations}` of the action at journal position `N` (a perception's `cause`); an action without
-recorded choices answers 404 `unknown-event`. When another turn is stored while a character
+every choice, so resume and replay never call a model. An answer adds `explanations`, one line
+per choice and routine behind the turn, live or fixed, such as
+`bellwater.tinker (Model choice): Leave everything in place.` or, with models off,
+`bellwater.hermit (Models off, using the fallback): …`. Send `GET /why?decisions=N` for the
+`{explanations}` of the action at journal position `N` (a perception's `cause`); an action with
+nothing to explain answers 404 `unknown-event`. A retried `actionId` the game already stored, or
+one still being chosen, answers 409 `duplicate-action` before any character is asked. When another turn is stored while a character
 chooses, the action is refused with `board-changed` and nothing changes.
 
 A local world installed with `caveMode: "shared"` serves one board instead, to signed-in members
@@ -31,8 +33,14 @@ with the `runtime:world-command` grant in every space. `POST /v1/private-games` 
 member's own credential and returns `{answer, identity}` with no token; every answer is marked
 `mode: "shared"`. Members send the same actions to `POST /{gameId}/act` and read `GET /{gameId}`,
 `GET /{gameId}/perceptions` and `GET /{gameId}/why?decisions=N`, where `N` and each perception's
-`cause` are the board's turn numbers. Turns run one at a time. A member's treasures and puzzles
-renew on their first accepted turn when the pack's renewal rule is `per-visitor`. A member
+`cause` are the board's turn numbers. Turns run one at a time, and each `actionId` is stored with
+its turn, so a retry answers 409 `duplicate-action`. Answers show a player's projection, without
+space IDs or exit destinations. `score` is the board's common score and `credit` the treasures
+this member deposited. A member's treasures and puzzles renew on their first accepted turn when the
+pack's renewal rule is `per-visitor`; that turn's explanations say so, and `burningLanterns` lists
+the members whose own lanterns burn. At home, `recall` calls back a thing another member carries,
+sending its holder home (`unknown-target` when no one else carries it, `policy-denied` away from
+home). Any authorized access keeps the board a year from then. A member
 perceives only their own turns, `say` is refused with `policy-denied`, and the board offers no
 undo, start-over, hints, journal or copies (404 `unknown-route`). A member whose membership
 lapses during a turn or a queued read gets 403 `authorization_refused`, and their turn is not
@@ -53,7 +61,7 @@ Send `GET /perceptions?after=N&waitMs=M` to follow them. It answers
 (default 0), in journal order. When there is none and `M` (0 to 30000, default 0) is positive,
 the wait ends at the next perception or after `M` milliseconds (then `[]`). A turn with nothing
 for the player, such as a refusal, wakes the wait, which reads again and waits on to the same
-deadline. Each read after a wake checks the credential and the owner's inspection grant anew and
+deadline, fixed when the request arrived. Each read after a wake checks the credential and the owner's inspection grant anew and
 records its own read call. Any other parameter returns 400 `invalid-query`.
 
 An inspecting owner without conversation access reads the player's own words as `redacted`: the
@@ -131,7 +139,7 @@ It counts as one game and expires after 14 days of guest inactivity. Copying rec
 inspection without extending the original's lifetime or changing its journal or snapshot.
 
 Position 1 selects `started`. Replay includes actions and controls through the selected
-position. A turn is indivisible. Selecting an action or any hearing or point it caused
+position, with each action's recorded character choices made again for the copy's guest. A turn is indivisible. Selecting an action or any hearing or point it caused
 includes all consequences of that action. Refusals have no journal position, so the
 copy starts with an empty refusal history. The copy request is the first call on the new game.
 It leaves the source game’s call history unchanged.
@@ -214,6 +222,7 @@ Use public handles for objects. All operands are strings.
 | say | text (at most 1000 characters) |
 | give | objectId, characterId |
 | wait | none |
+| recall | objectId (a shared cave board only) |
 
 An accepted action advances exactly one turn. A legal request the game refuses still returns
 HTTP 200 with `refusal.code` and a sentence in `refusal.reason`. It appends to the refusal list without changing the turn

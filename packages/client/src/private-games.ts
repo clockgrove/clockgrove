@@ -33,6 +33,7 @@ const actions = [
   "say",
   "give",
   "wait",
+  "recall",
 ] as const;
 
 function text(value: unknown, path: string) {
@@ -48,6 +49,8 @@ function normalizedAction(value: unknown, path: string) {
       return fields({ kind: choice(kind), exit: string })(value, path);
     case "pickup":
     case "drop":
+    // On a shared cave board, from home: call back a thing another member carries.
+    case "recall":
       return fields({ kind: choice(kind), objectId: string })(value, path);
     case "put":
       return fields({ kind: choice(kind), objectId: string, containerId: string })(value, path);
@@ -224,6 +227,10 @@ export const decodePrivateGameAnswer = fields(
     explanations: list(string),
     /** `shared` on a cave's one board for signed-in members. */
     mode: choice("private", "shared"),
+    /** On a shared board, the treasures this member deposited; `score` is the board's. */
+    credit: nonNegativeInteger,
+    /** On a shared board under per-visitor renewal, the members whose own lanterns burn. */
+    burningLanterns: list(string),
     changes: list(
       fields({
         kind: sound,

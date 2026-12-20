@@ -318,6 +318,76 @@ it("retires a superseded definition's expired games at its alarm, with no reques
   }
 });
 
+it("answers a feed wait whose wakes all come back empty by its arrival deadline", async () => {
+  const origin = "https://deadline.example";
+  // The test's controlled clock: each storage statement costs `step` of it while `slow` is set.
+  let offset = 0;
+  let slow = false;
+  const step = 5;
+  installRuntimeClock(offsetClock(() => offset));
+  const clock = () => Date.now() + offset;
+  try {
+    const storage = objectStorage();
+    const exec = storage.sql.exec;
+    storage.sql.exec = (query: string, ...bindings: unknown[]) => {
+      if (slow) offset += step;
+      return exec(query, ...bindings);
+    };
+    const host = new PrivateGameHost(
+      { storage },
+      {
+        RUNTIME_ORIGIN: origin,
+        ASSETS_BUCKET: {
+          get: async (key) =>
+            key === privateGameDefinitionKey(digest)
+              ? { arrayBuffer: async () => new Uint8Array(definition).buffer }
+              : null,
+        },
+        TRUSTED_ISSUERS: "[]",
+      },
+    );
+    const fetcher = (url: string, init: RequestInit) => {
+      const headers = new Headers(init.headers);
+      headers.set("clockgrove-private-game-digest", digest);
+      return host.fetch(new Request(url, { ...init, headers }));
+    };
+    const { gameId, token } = await guestGameProbe(origin, fetcher);
+    const send = async (route: string, body?: object) => {
+      const response = await fetcher(`${origin}/v1/private-games/${gameId}${route}`, {
+        method: body ? "POST" : "GET",
+        headers: { authorization: `Bearer ${token}`, "Clockgrove-Call": note("look", "Look") },
+        ...(body && { body: JSON.stringify(body) }),
+      });
+      return { status: response.status, body: (await response.json()) as Record<string, unknown> };
+    };
+    // One read's processing on the controlled clock.
+    slow = true;
+    let before = clock();
+    expect((await send("/perceptions?after=0")).body).toEqual({ perceptions: [] });
+    const processing = clock() - before;
+    expect(processing).toBeGreaterThan(0);
+
+    // Every wake is a refused turn, which leaves the feed empty.
+    const waitMs = 1000;
+    before = clock();
+    let settled = false;
+    const quiet = send(`/perceptions?after=0&waitMs=${waitMs}`).finally(() => {
+      settled = true;
+    });
+    let wakes = 0;
+    for (; wakes < 100 && !settled; wakes++) {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      if (!settled) await send("/act", { kind: "move", exit: "nowhere" });
+    }
+    expect((await quiet).body).toEqual({ perceptions: [] });
+    expect(wakes).toBeGreaterThan(1);
+    // No later than its deadline plus one retry's processing, with timer slack.
+    expect(clock() - before).toBeLessThanOrEqual(waitMs + processing + 100);
+  } finally {
+    installRuntimeClock(undefined);
+  }
+});
+
 it("charges each guest behind one server its own request budget, verified in the game's object", async () => {
   const origin = "https://guests.example";
   const keys: string[] = [];

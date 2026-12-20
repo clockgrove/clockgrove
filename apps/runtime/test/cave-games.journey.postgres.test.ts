@@ -115,10 +115,21 @@ it("isolates private caves and journals one signed-in winner of a shared treasur
           expect(fallback.explanations[1]).toMatch(
             /^bellwater[.]tinker [(]Model unavailable, using the fallback[)]: Take bellwater[.]bell/u,
           );
-          const status = await fetch(`${origin}/v1/runtime/spend`, {
-            headers: { authorization: `Bearer ${owner.credential}` },
+          // A committed action ID is refused before the chooser asks again: the first wait of a
+          // fresh game meets the tinker's choice, and its retry asks no one.
+          const spend = async () =>
+            (await (
+              await fetch(`${origin}/v1/runtime/spend`, {
+                headers: { authorization: `Bearer ${owner.credential}` },
+              })
+            ).json()) as { spentMicrousd: number; refusedCalls: number };
+          const fresh = await call(origin, "", undefined, {});
+          const retried = `/${fresh.answer.gameId}/act?actionId=${crypto.randomUUID()}`;
+          await call(origin, retried, fresh.token, { kind: "wait" });
+          expect(await call(origin, retried, fresh.token, { kind: "wait" }, 409)).toEqual({
+            error: "duplicate-action",
           });
-          expect(await status.json()).toMatchObject({ spentMicrousd: 150, refusedCalls: 1 });
+          expect(await spend()).toMatchObject({ spentMicrousd: 150, refusedCalls: 2 });
           expect(prompts).toHaveLength(3);
         },
         `http://127.0.0.1:${address.port}`,
@@ -309,6 +320,83 @@ it("denies a live turn and a queued read when shared membership lapses during th
     expect((await read).status).toBe(403);
     active = true;
     expect(await (await handle(new Request(root, { headers }))).json()).toMatchObject({ turn: 0 });
+  } finally {
+    games.close();
+  }
+});
+
+it("projects, deduplicates, keeps alive and answers a shared feed wait by its arrival deadline", async () => {
+  using directory = mkdtempDisposableSync(join(tmpdir(), "cave-deadline-"));
+  const source = await localWorldSource(
+    join(import.meta.dirname, "../../../examples/world-packs/bellwater"),
+  );
+  const issuer = await createTestIssuer();
+  // The test's controlled clock: an authorization costs `step` of it while `slow` is set.
+  let offset = 0;
+  let slow = false;
+  const step = 200;
+  const clock = () => Date.now() + offset;
+  const games = openCaveBoard({
+    directory: directory.path,
+    definition: (await privateGameDefinition(source))!.definition,
+    now: clock,
+    issuers: [issuer.setting],
+    keys: {},
+  });
+  const member = (principal: string) =>
+    games.bind(
+      async () => decodeOpaqueId("identity-runtime", "ExternalIdentityId"),
+      async () => {
+        if (slow && principal === "principal-reader") offset += step;
+        return principal;
+      },
+    );
+  const [reader, mover] = [member("principal-reader"), member("principal-mover")];
+  const headers = { authorization: `Bearer ${await issuer.mint("visitor")}` };
+  const send = async (handle: typeof reader, path: string, body?: object) => {
+    const response = await handle(
+      new Request(`http://localhost/v1/private-games${path}`, {
+        method: body ? "POST" : "GET",
+        headers,
+        ...(body && { body: JSON.stringify(body) }),
+      }),
+    );
+    return { status: response.status, body: (await response.json()) as Record<string, any> };
+  };
+  try {
+    const opened = await send(mover, "", {});
+    const board = `/${opened.body.answer.gameId}`;
+    // Members see the player's projection: no space IDs or exit destinations.
+    expect(opened.body.answer.look).not.toHaveProperty("spaceId");
+    expect(Object.keys(opened.body.answer.look.exits[0]).sort()).toEqual(["name"]);
+    const actionId = crypto.randomUUID();
+    const wait = { kind: "wait" };
+    expect((await send(mover, `${board}/act?actionId=${actionId}`, wait)).status).toBe(200);
+    expect((await send(mover, `${board}/act?actionId=${actionId}`, wait)).body).toEqual({
+      error: "duplicate-action",
+    });
+    expect((await send(mover, board)).body.turn).toBe(1);
+    // A read keeps the board alive a year from the read, not from the last turn.
+    offset += 364 * 24 * 3_600_000;
+    expect((await send(reader, board)).status).toBe(200);
+    offset += 2 * 24 * 3_600_000;
+    expect((await send(reader, board)).status).toBe(200);
+
+    // Every wake comes back empty for the reader, and each retry costs `step`.
+    slow = true;
+    const waitMs = 1000;
+    const arrived = clock();
+    let settled = false;
+    const quiet = send(reader, `${board}/perceptions?after=0&waitMs=${waitMs}`).finally(() => {
+      settled = true;
+    });
+    for (let i = 0; i < 100 && !settled; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      if (!settled) await send(mover, `${board}/act`, wait);
+    }
+    expect((await quiet).body).toEqual({ perceptions: [] });
+    // No later than its deadline plus one retry's processing, with timer slack.
+    expect(clock() - arrived).toBeLessThanOrEqual(waitMs + step + 100);
   } finally {
     games.close();
   }

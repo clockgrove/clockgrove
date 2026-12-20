@@ -7,7 +7,11 @@ import {
 } from "@clockgrove/contracts";
 import { afterEach, expect, it, vi } from "vitest";
 import { connectionTicket } from "../src/credentials.js";
-import { decodePrivateGameAnswer, PrivateGameClient } from "../src/private-games.js";
+import {
+  decodePrivateGameAction,
+  decodePrivateGameAnswer,
+  PrivateGameClient,
+} from "../src/private-games.js";
 import { ConversationTurns, memoryTurnStore } from "../src/turns.js";
 import { ApiRefusal, type WorldAccess, WorldClient } from "../src/world-client.js";
 
@@ -459,4 +463,21 @@ it("decodes a refusal code newer than the client as a refusal with the world's r
     refusal: { code: "newer-than-client", reason },
   });
   expect(answer.refusal).toEqual({ code: "newer-than-client", reason, unknownCode: true });
+});
+
+it("decodes a shared board's recall action, common score, credit and burning lanterns", () => {
+  expect(decodePrivateGameAction({ kind: "recall", objectId: "bellwater.lantern" })).toEqual({
+    kind: "recall",
+    objectId: "bellwater.lantern",
+  });
+  const look = { ok: true, name: "Cave", description: "Dark.", exits: [], entities: [] };
+  const answer = decodePrivateGameAnswer({
+    ...{ gameId: "game", guestId: "guest", score: 1, turn: 2, outcome: "won", look },
+    inventory: [],
+    people: [],
+    mode: "shared",
+    credit: 0,
+    burningLanterns: ["principal-a"],
+  });
+  expect(answer).toMatchObject({ score: 1, credit: 0, burningLanterns: ["principal-a"] });
 });

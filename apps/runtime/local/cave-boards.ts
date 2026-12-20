@@ -9,9 +9,11 @@ import {
   type CaveRecord,
   createPrivateGameWorld,
   type GameAction,
+  type GameAnswer,
   type PrivateGameDefinition,
 } from "@clockgrove/simulator";
-import { action, feedQuery } from "../src/private-games.js";
+import { playerAnswer } from "../src/private-game-view.js";
+import { ACTION_ID, action, feedQuery } from "../src/private-games.js";
 import {
   composeIssuerPorts,
   type IdentityLinkResolver,
@@ -66,6 +68,9 @@ export function openCaveBoard(options: {
   db.exec(`CREATE TABLE IF NOT EXISTS caves (
     board TEXT PRIMARY KEY, game TEXT NOT NULL, guest TEXT, journal TEXT NOT NULL, expires INTEGER NOT NULL
   )`);
+  db.exec(`CREATE TABLE IF NOT EXISTS cave_actions (
+    game TEXT NOT NULL, action TEXT NOT NULL, PRIMARY KEY (game, action)
+  )`);
   // Turns on the board run one at a time; feed readers wait for the next stored turn.
   let active: Promise<void> = Promise.resolve();
   const waiters = new Set<() => void>();
@@ -94,23 +99,61 @@ export function openCaveBoard(options: {
     return { gameId, records, saved: saved ? String(saved.journal) : undefined };
   }
 
-  function save(gameId: string, journal: readonly CaveRecord[], prior: string | undefined) {
-    // Never hold a SQLite write lock over a model call. Another host may have advanced or
-    // expired the board while a character chose.
+  function used(gameId: string, actionId: string) {
+    return !!db
+      .prepare("SELECT 1 FROM cave_actions WHERE game = ? AND action = ?")
+      .get(gameId, actionId);
+  }
+
+  /** Refresh a live board's lifetime on an authorized access; false once it is gone. */
+  function touch(gameId: string) {
+    const time = now();
+    return (
+      db
+        .prepare("UPDATE caves SET expires = ? WHERE board = 'shared' AND game = ? AND expires > ?")
+        .run(time + LIFETIME, gameId, time).changes === 1
+    );
+  }
+
+  function save(
+    gameId: string,
+    journal: readonly CaveRecord[],
+    prior: string | undefined,
+    actionId?: string | null,
+  ): "saved" | "changed" | "duplicate" {
+    // Never hold a SQLite write lock over a model call. Another host may have advanced,
+    // expired or replaced the board while a character chose.
     db.exec("BEGIN IMMEDIATE");
     try {
-      const current = db.prepare("SELECT journal FROM caves WHERE board = 'shared'").get();
-      if ((current ? String(current.journal) : undefined) !== prior) {
+      const time = now();
+      const current = db
+        .prepare("SELECT game, journal, expires FROM caves WHERE board = 'shared'")
+        .get();
+      const same = current
+        ? prior !== undefined &&
+          String(current.game) === gameId &&
+          String(current.journal) === prior &&
+          Number(current.expires) > time
+        : prior === undefined;
+      if (!same) {
         db.exec("ROLLBACK");
-        return false;
+        return "changed";
       }
+      if (actionId) {
+        if (used(gameId, actionId)) {
+          db.exec("ROLLBACK");
+          return "duplicate";
+        }
+        db.prepare("INSERT INTO cave_actions VALUES (?, ?)").run(gameId, actionId);
+      }
+      if (!current) db.prepare("DELETE FROM cave_actions WHERE game <> ?").run(gameId);
       db.prepare("INSERT OR REPLACE INTO caves VALUES ('shared', ?, NULL, ?, ?)").run(
         gameId,
         JSON.stringify(journal),
-        now() + LIFETIME,
+        time + LIFETIME,
       );
       db.exec("COMMIT");
-      return true;
+      return "saved";
     } catch (error) {
       db.exec("ROLLBACK");
       throw error;
@@ -132,8 +175,10 @@ export function openCaveBoard(options: {
         composeIssuerPorts(JSON.stringify(options.issuers), JSON.stringify(options.keys), "local"),
         resolveIdentity,
       );
-      async function handle(request: Request): Promise<Response> {
+      async function handle(request: Request, arrived?: number): Promise<Response> {
         const url = new URL(request.url);
+        // A feed wait's deadline is fixed once, when the request first arrives.
+        const deadline = arrived ?? now() + (feedQuery(url.searchParams)?.waitMs ?? 0);
         const path = url.pathname;
         const start = request.method === "POST" && path === "/v1/private-games";
         const route = /^\/v1\/private-games\/([^/]+)(?:\/([^/]+))?$/u.exec(path);
@@ -155,6 +200,9 @@ export function openCaveBoard(options: {
         const stillAuthorized = async () => (await authorize(identity)) === principal;
 
         let input: GameAction | undefined;
+        const actionId = operation === "act" ? url.searchParams.get("actionId") : null;
+        if (actionId !== null && !ACTION_ID.test(actionId))
+          return reply({ error: "invalid-action-id" }, 400);
         if (operation === "act") {
           const text = await readBody(request).catch(() => null);
           if (text === undefined) return reply({ error: "request-too-large" }, 413);
@@ -172,18 +220,25 @@ export function openCaveBoard(options: {
           if (!loaded || (!start && loaded.gameId !== route?.[1]))
             return reply({ error: "unknown-game" }, 404);
           const { gameId, records, saved } = loaded;
+          // An authorized access keeps the board alive, as a turn does.
+          if (saved && !touch(gameId)) return reply({ error: "unknown-game" }, 404);
           const board = boards(gameId, records);
           const visitor = board.visitor(principal);
+          // Members see what a private game's player sees: no space IDs or exit destinations.
+          const shown = (answer: GameAnswer) => ({
+            ...playerAnswer(answer, narrator),
+            mode: "shared",
+          });
           switch (operation) {
             case "start":
-              if (!saved && !save(gameId, [], undefined))
+              if (!saved && save(gameId, [], undefined) !== "saved")
                 return reply({ error: "board-changed" }, 409);
               return reply({
-                answer: { ...visitor.read(), mode: "shared", ...(narrator && { narrator }) },
+                answer: shown(visitor.read()),
                 identity: { issuer: token.issuer, subject: token.subject },
               });
             case "answer":
-              return reply({ ...visitor.read(), mode: "shared", ...(narrator && { narrator }) });
+              return reply(shown(visitor.read()));
             case "perceptions": {
               const query = feedQuery(url.searchParams)!;
               return reply({ perceptions: visitor.perceptions(query.after) });
@@ -198,38 +253,43 @@ export function openCaveBoard(options: {
                 : reply({ error: "unknown-event" }, 404);
             }
           }
+          // A used action ID is refused before any billable choice.
+          if (actionId && used(gameId, actionId)) return reply({ error: "duplicate-action" }, 409);
           const answer = choose
             ? await visitor.actLive(input!, choose(principal))
             : visitor.act(input!);
           if (choose && !(await stillAuthorized()))
             return reply({ error: "authorization_refused" }, 403);
           const changed = board.journalSize() !== records.length;
-          if (changed && !save(gameId, board.journal(), saved))
-            return reply({
-              ...boards(gameId, load(false)?.records ?? records)
-                .visitor(principal)
-                .read(),
-              mode: "shared",
-              refusal: {
-                code: "board-changed",
-                reason: "Someone else moved first. Look again and retry.",
-              },
-            });
+          const outcome = changed ? save(gameId, board.journal(), saved, actionId) : "saved";
+          if (outcome === "duplicate") return reply({ error: "duplicate-action" }, 409);
+          if (outcome === "changed")
+            return reply(
+              shown({
+                ...boards(gameId, load(false)?.records ?? records)
+                  .visitor(principal)
+                  .read(),
+                refusal: {
+                  code: "board-changed",
+                  reason: "Someone else moved first. Look again and retry.",
+                },
+              }),
+            );
           if (changed) notify();
-          return reply({ ...answer, mode: "shared", ...(narrator && { narrator }) });
+          return reply(shown(answer));
         };
 
         if (operation === "perceptions") {
           const query = feedQuery(url.searchParams)!;
           const first = await turn();
           const { perceptions } = (await first.clone().json()) as { perceptions?: unknown[] };
-          if (!first.ok || perceptions?.length || query.waitMs === 0 || closing) return first;
-          const deadline = Date.now() + query.waitMs;
-          await nextTurn(query.waitMs);
+          const left = deadline - now();
+          if (!first.ok || perceptions?.length || query.waitMs === 0 || left <= 0 || closing)
+            return first;
+          await nextTurn(left);
           if (closing) return first;
           // A new read checks the credential and membership again and waits on to the deadline.
-          url.searchParams.set("waitMs", String(Math.max(0, deadline - Date.now())));
-          return handle(new Request(url, request));
+          return handle(new Request(url, request), deadline);
         }
         const previous = active;
         const next = Promise.withResolvers<void>();
