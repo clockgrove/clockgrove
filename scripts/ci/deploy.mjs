@@ -277,6 +277,53 @@ export function workerVariables(config, vars) {
   };
 }
 
+// The private game definition the Worker's Durable Object serves from its assets bucket. R2 object
+// metadata cannot be set through Wrangler, so the Worker hashes the object's bytes itself.
+export const PRIVATE_GAME_DEFINITION_KEY = "private-games/definition.json";
+
+export function privateGameDefinitionArguments(bucket, file) {
+  const object = `${bucket}/${PRIVATE_GAME_DEFINITION_KEY}`;
+  return file === undefined
+    ? ["r2", "object", "delete", object, "--remote"]
+    : [
+        "r2",
+        "object",
+        "put",
+        object,
+        "--file",
+        file,
+        "--content-type",
+        "application/json",
+        "--remote",
+      ];
+}
+
+// Publishes the world pack's private game definition when it declares a visitor policy, else
+// removes a previously published one (an R2 delete of an absent key succeeds).
+export async function publishPrivateGameDefinition(phase, executable, directory, bucket, work) {
+  let published;
+  try {
+    await import("../../packages/simulator/cli/typescript-hooks.mjs");
+    const { hostedPrivateGameDefinition } = await import(
+      "../../apps/runtime/local/hosted-fixture.ts"
+    );
+    published = await hostedPrivateGameDefinition(directory);
+  } catch (error) {
+    throw new assert.AssertionError({
+      message: `private game definition failed; ${worldFailureReason(error)}; other sensitive details withheld`,
+    });
+  }
+  const file = published && path.join(work, "private-game-definition.json");
+  if (file) await writeFile(file, published.bytes);
+  await phase(
+    published ? "Wrangler private game publication" : "Wrangler private game removal",
+    executable,
+    privateGameDefinitionArguments(bucket, file),
+    { explain: (stdout, stderr) => wranglerDiagnostics(`${stdout ?? ""}\n${stderr ?? ""}`) },
+  );
+  return published?.digest;
+}
+
 export async function publishWorker(phase, executable, configFile, secrets) {
   const secretsFile = path.join(path.dirname(configFile), "worker-secrets.json");
   // Wrangler uploads these bindings with this exact Worker version. A separate secret update
@@ -956,6 +1003,14 @@ export async function runDeployment() {
           },
         );
       }
+      const definition = await publishPrivateGameDefinition(
+        phase,
+        wranglerBin,
+        world.directory,
+        config.resources.buckets.assets,
+        work,
+      );
+      if (definition) output.log(`private game definition: ${definition}`);
       await publishWorker(phase, wranglerBin, wranglerFile, {
         ...workerSecrets(
           env.RUNTIME_SIGNING_SECRET,
