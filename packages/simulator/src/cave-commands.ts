@@ -1,4 +1,4 @@
-import type { VisitorMap } from "@clockgrove/kernel";
+import type { LiveDecisionPoint, VisitorMap } from "@clockgrove/kernel";
 import type { Rules } from "./cave-choices.js";
 
 type Room = VisitorMap["spaces"][number];
@@ -9,15 +9,32 @@ export function normalize(text: string) {
 }
 
 /** Resolve a group against the objects within reach, before spending a turn. */
-export function parseCommand(text: string, visible: readonly Entity[]) {
+export function* parseCommand(
+  text: string,
+  visible: readonly Entity[],
+  actorId: string,
+): Generator<LiveDecisionPoint, { command: string } | { reason: string }, string> {
   const command = normalize(text).replace(/^take the /, "take ");
   if (!command.startsWith("take ")) return { command };
   const noun = command.slice(5);
   const matches = visible.filter(
     (item) => normalize(item.name) === noun || (item.group && normalize(item.group) === noun),
   );
-  if (matches.length > 1)
+  if (matches.length > 1) {
+    const options = matches.map((item, i) => ({
+      key: `take_${i}`,
+      description: `Interpret "${noun}" as ${item.name}.`,
+    }));
+    const choice = yield {
+      pointId: "visitor.meaning",
+      actorId,
+      options: [...options, { key: "clarify", description: "Ask which one." }],
+      fallback: "clarify",
+    };
+    const match = matches[options.findIndex((o) => o.key === choice)];
+    if (match) return { command: `take ${normalize(match.name)}` };
     return { reason: `Which one? ${matches.map((item) => item.name).join(" or ")}?` };
+  }
   return { command: matches[0] ? `take ${normalize(matches[0].name)}` : command };
 }
 

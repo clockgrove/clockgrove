@@ -104,7 +104,8 @@ byte-exact. `goldens/*.actual.json` review copies are ignored.
   field paths as `brief check`. An existing output directory exits 2 and is left unchanged.
   It generates no image, audio or voice asset and makes no paid calls.
 - [`pack from-text --brief <draft.json> --out <dir>`](../../world-toolchain/docs/distribution.md) checks winnability before saving text worlds.
-- [`pack winnability --pack <dir>`](private-game.md#check-winnability) and [expeditions](private-game.md#expedition-winnability)
+- [`pack winnability --pack <dir>`](private-game.md#check-winnability), [expeditions](private-game.md#expedition-winnability)
+  and [shared caves](private-game.md#cave-turns).
 - `pack validate --pack <dir>`: runs `validateWorldPack` and `lintWorldPack`. `result` is
   `{ packId, version, findings }`; lint `findings` are advisory and never change the exit code. An SDK
   refusal (for example `HASH_MISMATCH` with its manifest path) exits 1. A directory without a readable

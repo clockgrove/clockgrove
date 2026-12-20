@@ -1,6 +1,6 @@
 import type { SpaceId } from "@clockgrove/contracts";
 import type { LiveDecisionPoint } from "@clockgrove/kernel";
-import { answer, collect, type Exchange } from "./cave-choices.js";
+import { answer, type Corner, collect, converse, corner, type Exchange } from "./cave-choices.js";
 import { choirHints, normalize, parseCommand, refusal } from "./cave-commands.js";
 import type { PrivateGameDefinition } from "./private-game.js";
 
@@ -13,13 +13,31 @@ export interface CaveState {
   readonly lit: boolean;
   readonly opened: readonly number[];
   readonly phase: number;
+  readonly homeDrops?: number;
   readonly collected: readonly string[];
   readonly won: boolean;
 }
 
+export interface CaveRenewal {
+  readonly kind: "renewal";
+  readonly rule: "per-visitor";
+  readonly actor: string;
+  readonly cause: "first-accepted-command";
+  readonly turn: number;
+}
+
 export type CaveEvent =
+  | CaveRenewal
   | Exchange
+  | Corner
   | ReturnType<typeof answer>
+  | {
+      kind: "inspect";
+      actorId: string;
+      place: string;
+      route: readonly string[];
+      found: readonly string[];
+    }
   | { kind: "walk"; actorId: string; place: string }
   | { kind: "deposit"; itemId: string; actor: string }
   | { kind: "recall"; itemId: string; holder: string };
@@ -35,6 +53,7 @@ type Move = {
   move?: { actor: string; place: string };
   item?: { index: number; to: Location };
   open?: number;
+  drop?: boolean;
   event?: CaveEvent;
 };
 
@@ -190,6 +209,7 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
           const i = index.get(id)!;
           moves.push({
             action: `drop ${name(id)}`,
+            drop: true,
             item: { index: i, to: { room: home } },
             message: `You leave the ${name(id)} at home.`,
           });
@@ -215,6 +235,8 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
             });
           });
       }
+      if (!shared && place === tinker.route[s.phase])
+        moves.push({ action: "corner tinker", message: "" });
       if (place === hermitRoom) {
         if (!shared) {
           const event = answer(hermit, slot(s, hermit.forkId) === "hermit");
@@ -240,14 +262,44 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
     return step.value;
   }
 
+  function path(from: string, to: string) {
+    const previous = new Map<string, string>([[from, from]]);
+    for (const place of previous.keys()) {
+      if (place === to) {
+        const route = [to];
+        while (route.at(-1) !== from) route.push(previous.get(route.at(-1)!)!);
+        return route.reverse();
+      }
+      for (const exit of rooms.get(place)!.exits)
+        if (!previous.has(exit.to)) previous.set(exit.to, place);
+    }
+    return undefined;
+  }
+
+  // Home is the only drop site. Inspection changes observations, never solver positions.
+  const learnedAfter = 3; // Three visitor drops, per the cave learning rule (#1512).
   const sounding = items.flatMap((item, i) => (item.sound ? [{ item, i }] : []));
   const trinkets = tinker.trinkets.map((id) => ({ id, i: index.get(id)! }));
-  function* advance(s: CaveState, m: Move) {
+  function* advance(s: CaveState, m: Move, observe = true) {
     const events: CaveEvent[] = m.event ? [m.event] : [];
     const visitors = m.move ? s.visitors.filter((v) => v.actor !== m.move!.actor) : s.visitors;
     const locations = m.item ? s.locations.with(m.item.index, m.item.to) : s.locations;
     const phase = (s.phase + 1) % tinker.route.length;
     const place = tinker.route[phase]!;
+    const homeDrops = observe ? Math.min(learnedAfter, (s.homeDrops ?? 0) + (m.drop ? 1 : 0)) : 0;
+    if (homeDrops === learnedAfter) {
+      const start = tinker.route[s.phase]!;
+      const outward = path(start, home);
+      const back = path(home, start);
+      if (outward && back)
+        events.push({
+          kind: "inspect",
+          actorId: tinker.actorId,
+          place: home,
+          route: [...outward, ...back.slice(1)],
+          found: items.filter((_, i) => loose(locations[i]!, home)).map((item) => item.id),
+        });
+    }
     events.push({ kind: "walk", actorId: tinker.actorId, place });
     let exchange: Exchange | undefined;
     if (
@@ -276,6 +328,7 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
     const state: CaveState = {
       visitors: m.move && m.move.place !== home ? [...visitors, m.move] : visitors,
       locations: after,
+      ...(homeDrops && { homeDrops }),
       phase,
       lit: m.action === "light" || (s.lit && m.item?.index !== index.get(lightId)),
       collected: exchange ? [...s.collected, exchange.itemId] : s.collected,
@@ -294,12 +347,24 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
     actor: string,
   ): Generator<LiveDecisionPoint, CaveTurn, string> {
     if (state.won) return { ok: false, reason: "All treasures are home." };
-    const { visible, moves } = menu(state, actor);
-    const parsed = parseCommand(text, visible);
-    if (parsed.reason) return { ok: false, reason: parsed.reason };
+    const { visible, moves, place } = menu(state, actor);
+    const parsed = yield* parseCommand(text, visible, actor);
+    if ("reason" in parsed) return { ok: false, reason: parsed.reason };
     const move = moves.find((m) => normalize(m.action) === parsed.command);
     if (!move || move.reason)
       return { ok: false, reason: move?.reason ?? "You cannot do that here." };
+    if (move.action === "corner tinker") {
+      const event = yield* corner(tinker.actorId, place);
+      return yield* advance(state, { ...move, event, message: event.message });
+    }
+    if (move.event?.kind === "speech") {
+      const event = yield* converse(
+        hermit,
+        actor,
+        move.item?.to === "hermit" || slot(state, hermit.forkId) === "hermit",
+      );
+      return yield* advance(state, { ...move, event, message: event.message });
+    }
     return yield* advance(state, move);
   }
   function turn(state: CaveState, text: string, actor = "solo"): CaveTurn {
@@ -314,7 +379,7 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
     const include = typeof filter === "function" ? filter : undefined;
     for (const m of menu(state, actor, shared).moves)
       if (!m.reason && (!include || include(m.action)))
-        yield { action: m.action, state: fixed(advance(state, m)).state };
+        yield { action: m.action, state: fixed(advance(state, m, false)).state };
   }
   function actions(state: CaveState, actor = "solo") {
     return menu(state, actor)
@@ -374,6 +439,7 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
     ]);
   }
   return {
+    renewal: rules.renewal,
     initial,
     turn,
     steps,
