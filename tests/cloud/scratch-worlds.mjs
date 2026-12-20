@@ -1,6 +1,6 @@
 // Two scratch world repositories in one zone, and the `world:deploy --plan` CLI. Not a test file.
 
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -265,14 +265,7 @@ export async function scratchWorld(pin, manifest = scratchManifest, world = harb
   return dir;
 }
 
-export const worldDeploy = (...args) =>
-  spawnSync(process.execPath, ["scripts/world-deploy.mjs", ...args, "--plan"], {
-    cwd: root,
-    encoding: "utf8",
-    maxBuffer: 64 * 1024 * 1024,
-  });
-
-// Asynchronous, so two worlds plan at once.
+// Asynchronous, so plans and refusals run at once.
 export async function planDeploy(...args) {
   const child = spawn(process.execPath, ["scripts/world-deploy.mjs", ...args, "--plan"], {
     cwd: root,
