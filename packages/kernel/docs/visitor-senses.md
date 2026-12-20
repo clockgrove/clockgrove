@@ -12,6 +12,13 @@ route never teaches a visitor a different route between the same rooms.
 
 `decideVisitorSense` lights or extinguishes a local loose or personally held `light`.
 Listening and touching find local things marked with the matching `discoverBy`.
+A found condition can override that sense with explicit actions. Free text
+requires explicit `referee` permission. A conditioned discovery, mark, break,
+opening or consumption checks the acting room's darkness and the named sound's
+active source and silence rules at the time of the action. Hearing range does
+not affect whether a sound exists. A failed condition refuses the entire action
+with `state-condition` and the authored sentence.
+
 Record the returned facts and successful crossings with their persona. Fold them with
 `replayVisitorSense` from `emptyVisitorSenses`. Keep these canonical facts private.
 Use `resolveVisitorTarget` for public names and handles before mobility or use decisions.
@@ -45,7 +52,7 @@ For an unmodelled action, resolve the tool and target from the visitor's public
 operands before calling `decideVisitorReferee`. Supply the authoritative pair,
 current possessions, visitor anchor and senses, and the journal event ID separately
 from the untrusted proposal. A proposal of `{"kind":"nothing"}` or any unsupported
-value leaves the state unchanged with a reason. The only effect proposal is
+value leaves the state unchanged with a reason. A mark proposal is
 `{"kind":"mark","grade":1}` with grade 1, 2 or 3 (the
 [visitor use grades](../../../docs/protocols/visitor-anchors.md)). Extra fields
 invalidate it.
@@ -56,3 +63,9 @@ apply a weaker grade that strengthens the existing mark. It cannot
 replace a stronger mark or change any other property. Record the resulting
 condition and its event ID. Use `replayVisitorReferee` with the recorded physical
 transition for replay, without the visitor's private identity or another proposal.
+
+`visitorRefereeChoices` checks each strike outcome separately, including
+destruction and lethal blows. It also offers `found` for eligible local hidden
+things under opaque references. Recheck the proposal against current facts
+with `decideVisitorReferee` or `decideVisitorRefereeFound`. Replay discovery
+through the same private sense facts as listening and touching.

@@ -2,10 +2,14 @@ import type { EventId, ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/con
 import { expect, it } from "vitest";
 import {
   decideVisitorReferee,
+  decideVisitorRefereeFound,
+  decideVisitorSense,
+  decideVisitorUse,
   emptyVisitorSenses,
   type MobilityState,
   replayVisitorReferee,
   type VisitorMap,
+  visitorRefereeChoices,
 } from "../src/index.js";
 import { FOUNDERS_SPEC, lifeWorld } from "./lifecycle.scenario.js";
 import { mover, spatialFixture } from "./spatial.scenario.js";
@@ -50,6 +54,31 @@ it("records only the proposed weaker mark even when a strike would break the tar
     state,
     reason: "A mark that deep would break the target.",
   });
+  const reason = "It only breaks in the dark.";
+  const guarded: VisitorMap = {
+    ...policy,
+    stateConditions: [{ entityId: "desk", state: "broken", dark: true, reason }],
+  };
+  expect(decideVisitorUse(guarded, current, visitor, { ...pair, use: "strike" })).toEqual({
+    ok: false,
+    code: "state-condition",
+    reason,
+  });
+  expect(visitorRefereeChoices(guarded, current, visitor, pair)).toEqual({
+    ok: true,
+    spaceId,
+    conditions: [{ thing: "target", state: "broken", dark: true, reason }],
+    offers: [scratch, { kind: "mark", grade: 2 }],
+  });
+  expect(decideVisitorReferee(guarded, current, visitor, pair, cause, { kind: "destroy" })).toEqual(
+    {
+      changed: false,
+      state,
+      code: "state-condition",
+      reason,
+    },
+  );
+  expect(decideVisitorReferee(guarded, current, visitor, pair, cause, scratch).changed).toBe(true);
   const result = decideVisitorReferee(policy, current, visitor, pair, cause, scratch);
   if (!result.changed) throw new Error(result.reason);
   const condition = { opened: true, mark: 1, damageEventId: "scratch" };
@@ -205,4 +234,76 @@ it("replays a lethal ruling only for a marked living strike target", async () =>
   expect(after.lifecycle?.entries.find((e) => e.objectId === target.objectId)?.death).toMatchObject(
     { cause: "health", diedAt: 0n },
   );
+});
+
+it("rechecks a discovery against the sound source even when the visitor room stays dark", async () => {
+  const {
+    partition: { state },
+  } = await spatialFixture([
+    mover("hammer", [0n, 0n], { physics }),
+    mover("desk", [0n, 0n], { physics }),
+    mover("chime", [0n, 0n], { physics }),
+    mover("bell", [0n, 0n], { physics }),
+  ]);
+  const reason = "Wait for the chime.";
+  const map: VisitorMap = {
+    ...policy,
+    spaces: [
+      { ...label(spaceId), dark: true, exits: [] },
+      { ...label("hall"), exits: [] },
+    ],
+    entities: [tool, desk, { ...label("chime"), discoverBy: "listen" }, label("bell")],
+    standingSounds: [
+      {
+        id: "ring",
+        entityId: "bell",
+        radius: 1,
+        silentWhenLit: true,
+        description: "Ring",
+        stopped: "Stopped",
+        returned: "Resumed",
+      },
+    ],
+    stateConditions: [
+      { entityId: "chime", state: "found", actions: ["referee", "touch"], soundId: "ring", reason },
+    ],
+  };
+  const current = { state, possessions: [] };
+  const proposal = { kind: "found", thing: "hidden-3" };
+  expect(visitorRefereeChoices(map, current, visitor, pair)).toEqual({
+    ok: true,
+    spaceId,
+    conditions: [
+      { thing: "hidden-3", state: "found", actions: ["referee", "touch"], soundId: "ring", reason },
+    ],
+    offers: [scratch, { kind: "mark", grade: 2 }, proposal],
+  });
+  const fact = { kind: "discovered", personaId, objectId: "chime" };
+  expect(decideVisitorRefereeFound(map, current, visitor, proposal)).toEqual({
+    changed: true,
+    fact,
+  });
+  expect(decideVisitorSense(map, current, visitor, { kind: "listen" })).toEqual({
+    ok: false,
+    code: "state-condition",
+    reason,
+  });
+  expect(decideVisitorSense(map, current, visitor, { kind: "touch" })).toMatchObject({
+    ok: true,
+    facts: [fact],
+  });
+  const silenced = {
+    ...current,
+    state: {
+      ...state,
+      entities: state.entities.map((e) =>
+        e.objectId === "bell" ? { ...e, spaceId: "hall" as SpaceId } : e,
+      ),
+    },
+  };
+  expect(decideVisitorRefereeFound(map, silenced, visitor, proposal)).toEqual({
+    changed: false,
+    code: "state-condition",
+    reason,
+  });
 });
