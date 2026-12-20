@@ -1,11 +1,8 @@
-import { createHmac, randomBytes } from "node:crypto";
-import { mkdirSync } from "node:fs";
-import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import type { RunView } from "@clockgrove/contracts";
 import { type GameAnswer, type GameEvent, SCENARIO_LIMITS } from "@clockgrove/simulator";
+import { base64url } from "jose";
 
-import { type CostRow, costTotals } from "../src/cost-totals.js";
+import { type CostRow, costTotals } from "./cost-totals.js";
 import { type callRecord, completion } from "./private-game-calls.js";
 
 type Call = ReturnType<typeof callRecord>;
@@ -32,15 +29,40 @@ function status({ outcome, turn }: GameAnswer) {
   return turn >= SCENARIO_LIMITS.steps ? "ended" : "playing";
 }
 
-interface RecordState {
+export interface RecordState {
   journal: GameEvent[];
   refusal: NonNullable<GameAnswer["refusal"]> | null;
   refusals: NonNullable<GameAnswer["refusal"]>[];
 }
 
-export function openGameStore(directory: string, now: () => number) {
-  mkdirSync(directory, { recursive: true, mode: 0o700 });
-  const db = new DatabaseSync(join(directory, "games.sqlite"));
+export type SqlValue = string | number | null;
+
+/**
+ * The synchronous SQL the store needs: Node's `node:sqlite` and a Durable Object's storage both
+ * provide it. `exec` runs unparameterized statements; `transaction` runs `run` atomically.
+ */
+export interface GameSql {
+  exec(sql: string): void;
+  query(sql: string, ...params: SqlValue[]): Record<string, SqlValue>[];
+  transaction<T>(run: () => T): T;
+}
+
+/** A Durable Object's SQL storage as the store's port. */
+export function durableObjectGameSql(storage: {
+  sql: { exec(query: string, ...bindings: unknown[]): { toArray(): Record<string, unknown>[] } };
+  transactionSync<T>(fn: () => T): T;
+}): GameSql {
+  return {
+    exec: (sql) => void storage.sql.exec(sql).toArray(),
+    query: (sql, ...params) =>
+      storage.sql.exec(sql, ...params).toArray() as Record<string, SqlValue>[],
+    transaction: (run) => storage.transactionSync(run),
+  };
+}
+
+export type GameStore = ReturnType<typeof openGameStore>;
+
+export function openGameStore(db: GameSql, now: () => number) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS issuer (id INTEGER PRIMARY KEY CHECK (id = 1), key TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS read_audit (
@@ -65,77 +87,98 @@ export function openGameStore(directory: string, now: () => number) {
     CREATE INDEX IF NOT EXISTS game_call_audit_game ON game_call_audit(game_id);
     CREATE INDEX IF NOT EXISTS games_owner ON games(owner);
   `);
-  db.prepare("INSERT OR IGNORE INTO issuer VALUES (1, ?)").run(
-    randomBytes(32).toString("base64url"),
+  db.query(
+    "INSERT OR IGNORE INTO issuer VALUES (1, ?)",
+    base64url.encode(crypto.getRandomValues(new Uint8Array(32))),
   );
-  const key = db.prepare("SELECT key FROM issuer WHERE id = 1").get()?.key;
+  const key = db.query("SELECT key FROM issuer WHERE id = 1")[0]?.key;
   if (typeof key !== "string") throw new Error("Missing guest issuer key");
-  const inspectGame = db.prepare("SELECT state FROM games WHERE id = ?");
-  const plays = db.prepare("SELECT 1 FROM games WHERE owner = ? LIMIT 1");
-  const audit = db.prepare(
+  let pseudonymKey: Promise<CryptoKey> | undefined;
+  async function pseudonym(owner: string) {
+    pseudonymKey ??= crypto.subtle.importKey(
+      "raw",
+      new Uint8Array(base64url.decode(key as string)),
+      { name: "HMAC", hash: "SHA-256" },
+      false,
+      ["sign"],
+    );
+    const digest = await crypto.subtle.sign(
+      "HMAC",
+      await pseudonymKey,
+      new TextEncoder().encode(`private-game-player:${owner}`),
+    );
+    return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join(
+      "",
+    );
+  }
+  const statement =
+    (sql: string) =>
+    (...params: SqlValue[]) =>
+      db.query(sql, ...params);
+  const first =
+    (sql: string) =>
+    (...params: SqlValue[]): Record<string, SqlValue> | undefined =>
+      db.query(sql, ...params)[0];
+  const inspectGame = first("SELECT state FROM games WHERE id = ?");
+  const plays = first("SELECT 1 FROM games WHERE owner = ? LIMIT 1");
+  const audit = statement(
     "INSERT INTO read_audit(viewer,game_id,operation,decision) VALUES(?,?,?,?)",
   );
-  const retire = db.prepare("DELETE FROM games WHERE expires_at <= ?");
+  const retire = statement("DELETE FROM games WHERE expires_at <= ?");
   // Serialize retirement with both refresh and the capacity check across server processes.
   function access<T>(run: (time: number) => T): T {
-    db.exec("BEGIN IMMEDIATE");
-    try {
+    return db.transaction(() => {
       const time = now();
-      retire.run(time);
-      const result = run(time);
-      db.exec("COMMIT");
-      return result;
-    } catch (error) {
-      db.exec("ROLLBACK");
-      throw error;
-    }
+      retire(time);
+      return run(time);
+    });
   }
-  const load = db.prepare(`
+  const load = first(`
     UPDATE games SET expires_at = max(expires_at, ? + lifetime_ms)
     WHERE id = ? AND owner = ? RETURNING state
   `);
-  const insert = db.prepare(`
+  const insert = statement(`
     INSERT INTO games (id, owner, state, lifetime_ms, expires_at, started_at, turn, status)
-    SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE (SELECT count(*) FROM games) < ?
+    SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE (SELECT count(*) FROM games) < ? RETURNING id
   `);
-  const summaries = db.prepare(`
+  const summaries = statement(`
     SELECT id, owner, started_at, expires_at - lifetime_ms AS active_at, turn, status
     FROM games WHERE (? IS NULL OR (expires_at - lifetime_ms, id) < (?, ?))
     ORDER BY active_at DESC, id DESC LIMIT ?
   `);
-  const append = db.prepare(`
+  const append = first(`
     INSERT INTO game_calls (game_id, sequence, record, action_id)
     SELECT ?, coalesce(max(sequence), 0) + 1, ?, ? FROM game_calls WHERE game_id = ?
     RETURNING sequence
   `);
-  const actionSequence = db.prepare(
+  const actionSequence = first(
     "SELECT sequence FROM game_calls WHERE game_id = ? AND action_id = ?",
   );
   function log(id: string, call: Call, response?: Response, actionId: string | null = null) {
-    const sequence = append.get(id, JSON.stringify(call), actionId, id)?.sequence;
+    const sequence = append(id, JSON.stringify(call), actionId, id)?.sequence;
     if (typeof sequence !== "number") throw new Error("Missing call sequence");
     response ??= Response.json({ sequence }, { headers: { "cache-control": "no-store" } });
     response.headers.set("Clockgrove-Call-Sequence", String(sequence));
     return response;
   }
-  const change = db.prepare(
-    "UPDATE games SET state = ?, turn = ?, status = ? WHERE id = ? AND owner = ? AND state = ?",
+  const change = statement(
+    "UPDATE games SET state = ?, turn = ?, status = ? WHERE id = ? AND owner = ? AND state = ? RETURNING id",
   );
-  const owns = db.prepare("SELECT 1 FROM games WHERE id = ? AND owner = ?");
-  const finish = db.prepare(
-    "UPDATE game_calls SET completion = ?, completed_at = ? WHERE game_id = ? AND sequence = ? AND completion IS NULL",
+  const owns = first("SELECT 1 FROM games WHERE id = ? AND owner = ?");
+  const finish = statement(
+    "UPDATE game_calls SET completion = ?, completed_at = ? WHERE game_id = ? AND sequence = ? AND completion IS NULL RETURNING sequence",
   );
-  const exists = db.prepare("SELECT 1 FROM game_calls WHERE game_id = ? AND sequence = ?");
-  const prompt = db.prepare(
+  const exists = first("SELECT 1 FROM game_calls WHERE game_id = ? AND sequence = ?");
+  const prompt = first(
     "SELECT record, completion, completed_at, owner FROM game_calls JOIN games ON games.id = game_id WHERE game_id = ? AND sequence = ?",
   );
-  const inspect = db.prepare(
+  const inspect = statement(
     "SELECT sequence, record, completion FROM game_calls WHERE game_id = ? AND sequence > ? ORDER BY sequence LIMIT ?",
   );
-  const completions = db.prepare(
+  const completions = statement(
     "SELECT completed_at, completion FROM game_calls WHERE completed_at >= ? AND completed_at < ?",
   );
-  const gameCompletions = db.prepare(
+  const gameCompletions = statement(
     "SELECT completed_at, completion FROM game_calls WHERE game_id = ? AND completed_at IS NOT NULL",
   );
 
@@ -143,8 +186,8 @@ export function openGameStore(directory: string, now: () => number) {
   function* costRows(target: string | Window): Generator<CostRow> {
     const records =
       typeof target === "string"
-        ? gameCompletions.iterate(target)
-        : completions.iterate(target.fromMs, target.toMs);
+        ? gameCompletions(target)
+        : completions(target.fromMs, target.toMs);
     for (const record of records) {
       const day = new Date(Number(record.completed_at)).toISOString().split("T")[0]!;
       const { modelCalls } = JSON.parse(String(record.completion));
@@ -166,13 +209,12 @@ export function openGameStore(directory: string, now: () => number) {
     }
   }
 
-  const callAudit = db.prepare("INSERT INTO game_call_audit VALUES (?, ?, ?, ?, ?, ?)");
+  const callAudit = statement("INSERT INTO game_call_audit VALUES (?, ?, ?, ?, ?, ?)");
   return {
     key,
-    close: () => db.close(),
-    plays: (viewer: string) => access(() => !!plays.get(viewer)),
+    plays: (viewer: string) => access(() => !!plays(viewer)),
     audit(viewer: string, gameId: string | null, operation: string, decision: "allow" | "deny") {
-      audit.run(viewer, gameId, operation, decision);
+      audit(viewer, gameId, operation, decision);
     },
     create(
       answer: GameAnswer,
@@ -187,7 +229,7 @@ export function openGameStore(directory: string, now: () => number) {
       const state = JSON.stringify({ journal, refusal: null, refusals: [] });
       return access((time) => {
         if (
-          !insert.run(
+          !insert(
             id,
             owner,
             state,
@@ -197,14 +239,14 @@ export function openGameStore(directory: string, now: () => number) {
             answer.turn,
             status(answer),
             MAX_GAMES,
-          ).changes
+          ).length
         )
           return;
         return log(id, call, response);
       });
     },
     inspectJournal(id: string) {
-      const prior = access(() => inspectGame.get(id)?.state);
+      const prior = access(() => inspectGame(id)?.state);
       if (typeof prior !== "string") return undefined;
       const state: RecordState = JSON.parse(prior);
       return state.journal;
@@ -221,10 +263,10 @@ export function openGameStore(directory: string, now: () => number) {
       },
     ): Response | undefined {
       return access((time) => {
-        const player = load.get(time, id, owner);
-        const prior = (player ?? (inspector ? inspectGame.get(id) : undefined))?.state;
+        const player = load(time, id, owner);
+        const prior = (player ?? (inspector ? inspectGame(id) : undefined))?.state;
         if (typeof prior !== "string") return;
-        if (actionId && actionSequence.get(id, actionId))
+        if (actionId && actionSequence(id, actionId))
           return Response.json(
             { error: "duplicate-action" },
             { status: 409, headers: { "cache-control": "no-store" } },
@@ -239,7 +281,7 @@ export function openGameStore(directory: string, now: () => number) {
           const refusal = answer.refusal ?? null;
           const refusals = refusal ? [...state.refusals, refusal] : state.refusals;
           const updated = JSON.stringify({ journal, refusal, refusals });
-          if (change.run(updated, answer.turn, status(answer), id, owner, prior).changes !== 1)
+          if (change(updated, answer.turn, status(answer), id, owner, prior).length !== 1)
             return Response.json(
               { error: "game-changed" },
               { status: 409, headers: { "cache-control": "no-store" } },
@@ -255,20 +297,19 @@ export function openGameStore(directory: string, now: () => number) {
       value: ReturnType<typeof completion>,
     ) {
       return access((time) => {
-        if (!owns.get(id, owner)) return "unknown-game";
+        if (!owns(id, owner)) return "unknown-game";
         if (!value) return "invalid-completion";
-        const sequence =
-          typeof target === "number" ? target : actionSequence.get(id, target)?.sequence;
+        const sequence = typeof target === "number" ? target : actionSequence(id, target)?.sequence;
         if (typeof sequence !== "number") return "unknown-call";
-        if (finish.run(JSON.stringify(value), time, id, sequence).changes) return sequence;
-        return exists.get(id, sequence) ? "call-completed" : "unknown-call";
+        if (finish(JSON.stringify(value), time, id, sequence).length) return sequence;
+        return exists(id, sequence) ? "call-completed" : "unknown-call";
       });
     },
-    list(viewer: string, limit: number, cursor?: { time: number; id: string }) {
-      return access(() => {
-        audit.run(viewer, null, "list", "allow");
+    async list(viewer: string, limit: number, cursor?: { time: number; id: string }) {
+      const { games, nextCursor } = access(() => {
+        audit(viewer, null, "list", "allow");
         const time = cursor?.time ?? null;
-        const rows = summaries.all(time, time, cursor?.id ?? null, limit + 1);
+        const rows = summaries(time, time, cursor?.id ?? null, limit + 1);
         const games = rows.slice(0, limit).map((row) => {
           const gameId = String(row.id);
           const totals = costTotals(costRows(gameId), "world");
@@ -280,9 +321,7 @@ export function openGameStore(directory: string, now: () => number) {
             lastActiveAtMs: Number(row.active_at),
             turn: Number(row.turn),
             status: String(row.status),
-            playerPseudonym: createHmac("sha256", Buffer.from(key, "base64url"))
-              .update(`private-game-player:${String(row.owner)}`)
-              .digest("hex"),
+            owner: String(row.owner),
             cost: { knownCostMicrousd, unknownCalls },
           };
         });
@@ -291,18 +330,28 @@ export function openGameStore(directory: string, now: () => number) {
           rows.length > limit && last ? `${last.lastActiveAtMs}.${last.gameId}` : null;
         return { games, nextCursor };
       });
+      return {
+        games: await Promise.all(
+          games.map(async ({ owner, cost, ...game }) => ({
+            ...game,
+            playerPseudonym: await pseudonym(owner),
+            cost,
+          })),
+        ),
+        nextCursor,
+      };
     },
     costs(target: string | Window, viewer: string) {
       return access(() => {
         const id = typeof target === "string" ? target : null;
-        const found = id === null || !!inspectGame.get(id);
-        audit.run(viewer, id, "costs", found ? "allow" : "deny");
+        const found = id === null || !!inspectGame(id);
+        audit(viewer, id, "costs", found ? "allow" : "deny");
         if (!found) return;
         return costTotals(costRows(target), typeof target === "string" ? "world" : target.groupBy);
       });
     },
     denyInspection(id: string, viewer: string, operation: "calls" | "copy" | "costs") {
-      access(() => audit.run(viewer, id, operation, "deny"));
+      access(() => audit(viewer, id, operation, "deny"));
     },
     prompt(
       entry: { gameId: string; callId: string },
@@ -312,12 +361,12 @@ export function openGameStore(directory: string, now: () => number) {
       return access(() => {
         const { gameId, callId } = entry;
         const [sequence, ordinal] = callId.split(".").map(Number);
-        const row = ceiling && prompt.get(gameId, sequence!);
+        const row = ceiling && prompt(gameId, sequence!);
         const model = row?.completion
           ? completion(JSON.parse(String(row.completion)))?.modelCalls[ordinal! - 1]
           : undefined;
         if (!row || !model?.input || !ceiling) {
-          audit.run(viewer, gameId, `prompt:${callId}`, "deny");
+          audit(viewer, gameId, `prompt:${callId}`, "deny");
           return;
         }
         const { privacyClass, text } = model.input;
@@ -326,7 +375,7 @@ export function openGameStore(directory: string, now: () => number) {
           : privacyClass === "private_cognition" && !ceiling.privateCognition
             ? "private_cognition"
             : null;
-        audit.run(viewer, gameId, `prompt:${callId}`, withheldReason ? "withheld" : "allow");
+        audit(viewer, gameId, `prompt:${callId}`, withheldReason ? "withheld" : "allow");
         const { wordLength }: Call = JSON.parse(String(row.record));
         const runId = `private:${gameId}:${callId}`;
         // The client reports one atomic receipt. Only its completion time is authoritative.
@@ -361,8 +410,8 @@ export function openGameStore(directory: string, now: () => number) {
     },
     inspect(id: string, principal: string, conversation: boolean, after: number, limit: number) {
       return access((time) => {
-        if (!db.prepare("SELECT 1 FROM games WHERE id = ?").get(id)) return;
-        const calls = inspect.all(id, after, limit).map((row) => {
+        if (!db.query("SELECT 1 FROM games WHERE id = ?", id).length) return;
+        const calls = inspect(id, after, limit).map((row) => {
           const call: Call = JSON.parse(String(row.record));
           const result =
             row.completion === null
@@ -380,7 +429,7 @@ export function openGameStore(directory: string, now: () => number) {
             words: conversation || call.words === null ? call.words : "redacted",
           };
         });
-        callAudit.run(id, principal, time, after, limit, Number(conversation));
+        callAudit(id, principal, time, after, limit, Number(conversation));
         return calls;
       });
     },

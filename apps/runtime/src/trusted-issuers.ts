@@ -347,9 +347,19 @@ export function trustedIssuersFromSettings(
     cached.now === options.now
   )
     return cached.issuers;
-  const issuers = Object.freeze(buildTrustedIssuers(settings, keys, environment, options));
+  const issuers = composeIssuerPorts(settings, keys, environment, options);
   composedIssuers = { settings, keys, environment, ...options, issuers };
   return issuers;
+}
+
+/** `trustedIssuersFromSettings` without the isolate's one-slot cache, for a second issuer set. */
+export function composeIssuerPorts(
+  settings: string | undefined,
+  keys: string | undefined,
+  environment: string | undefined,
+  options: IssuerOptions = {},
+): readonly TrustedIssuerPort[] {
+  return Object.freeze(buildTrustedIssuers(settings, keys, environment, options));
 }
 
 /**
