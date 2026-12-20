@@ -260,7 +260,14 @@ history and elapsed time cannot affect later moves. The only cache is home, so t
 number of possible item locations stays bounded even on a long route. Winning
 positions have no successors. The position count and shortest walkthrough describe solo play.
 
-Shared search starts from the same seed. It keeps distinct inventories,
+With per-visitor renewal, the checker first proves that every personal position
+has a winning continuation. It then plays the shortest walkthrough on a shared
+board. A second visitor wins while the first holds the last treasure
+(`shared.midGame`). The first finishes and a third wins too (`shared.afterWin`).
+Each must retain full personal credit. These checks replace the contested board
+counts. Failure gives `UNPROVEN_RECOVERY`.
+
+For contested items, shared search starts from the same seed. It keeps distinct inventories,
 numbering their holders by first item. Every holder and one empty-handed
 visitor can act. The latter covers any number of visitors without holdings.
 The checker allows each to be anywhere, so it includes extra combinations
