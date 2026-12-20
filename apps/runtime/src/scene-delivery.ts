@@ -459,9 +459,11 @@ export class SceneDelivery<A extends SceneAuthority = SceneAuthority> {
     const intent = this.intents.get(socket);
     if (intent === undefined) {
       if (this.fresh.has(socket) || this.retired.has(socket)) return;
-      // After hibernation only the attachment can confirm the last delivered page boundary.
+      // After hibernation only the attachment can confirm the last delivered page boundary. A
+      // complete page needs nothing more: its acknowledgement must not start a delivery that
+      // the next commit's fanout would find pending, dropping that commit's cues.
       const stored = decodeSceneConnectionAttachment(socket.deserializeAttachment());
-      if (stored.perceptionCursor !== cursor) return;
+      if (!stored.morePerceptions || stored.perceptionCursor !== cursor) return;
     } else if (!intent.feed.acknowledge(cursor)) return;
     await this.publish(socket);
   }

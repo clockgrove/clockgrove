@@ -229,7 +229,7 @@ Client-facing rules are in [connecting](scene-protocol.md#connecting). Server si
 The `acceptWebSocket` hibernation attachment
 (`SceneConnectionAttachment`) holds `principalId`, `audience`, `acknowledgedRevision` (`null`
 before the first ack) and `connectionVersion`, and optionally `acknowledgedAudienceHash`,
-[`perceptionCursor`](perception-feed.md), `stalledSince`, `callerKind`, `authentication` and
+[`perceptionCursor`](perception-feed.md), `morePerceptions`, `stalledSince`, `callerKind`, `authentication` and
 `talkRefused`. `audience` is the
 scope with `privacyClass: "public_scene"` and the requested `interest`. It holds no credential,
 provider identity, join assertion or execution context, and is not world state.
