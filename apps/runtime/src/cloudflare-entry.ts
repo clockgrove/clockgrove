@@ -254,6 +254,7 @@ import {
 import { PostgreSqlRuleFiringInspector } from "./rule-inspector.js";
 import { PostgreSqlRunInspector } from "./runs.js";
 import { SCENE_JOIN_HEADER, signSceneJoin } from "./scene-connections.js";
+import { type RequestBudget, sharedZoneRefusal } from "./shared-zone.js";
 import {
   type RuntimeAuthenticationDependencies,
   TrustedRuntimeRequestAuthenticator,
@@ -1622,6 +1623,8 @@ export async function cancelWorldProvisioning(env: RuntimeEnvironment, input: un
 }
 
 export interface RuntimeEnvironment {
+  /** Per-host request budget a world sharing its zone enforces itself (issue 1692). */
+  readonly REQUEST_BUDGET?: RequestBudget;
   readonly QUALIFICATION_VERSION?: { readonly id: string };
   readonly WORLD_MODEL_CONFIG?: string;
   /** The world owner's approver of protected writes, `{"principal":…}` or `{"role":…}` (issue 359). */
@@ -3301,8 +3304,11 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
 
 export default {
   fetch(request: Request, env: RuntimeEnvironment): Promise<Response> {
-    return withRequestTrace(request, () =>
-      withCors(request, clientOrigins(env.CLIENT_ORIGINS), () => runtimeFetch(request, env)),
+    return withRequestTrace(
+      request,
+      async () =>
+        (await sharedZoneRefusal(request, env.REQUEST_BUDGET)) ??
+        withCors(request, clientOrigins(env.CLIENT_ORIGINS), () => runtimeFetch(request, env)),
     );
   },
   async queue(batch: MessageBatch, env: RuntimeEnvironment): Promise<void> {
