@@ -93,10 +93,6 @@ committed, in name order; a golden is the scenario's reference file of hashes, n
 `bundleHash` is the SHA-256 of the canonical bytes without that field. Bytes that are not exactly the
 canonical encoding, another `kind`, or an open document are unreadable.
 
-## Cave
-
-- [`cave winnability`](private-game.md#cave-winnability)
-
 ## Pack commands
 
 A pack source directory has the [pack layout](conformance.md#pack-directory-layout) and is read
@@ -107,7 +103,7 @@ byte-exact. `goldens/*.actual.json` review copies are ignored.
   scripted quest scenario and its conformance reference. It uses the same brief validation and
   field paths as `brief check`. An existing output directory exits 2 and is left unchanged.
   It generates no image, audio or voice asset and makes no paid calls.
-- [`pack winnability --pack <dir>`](private-game.md#check-winnability)
+- [`pack winnability --pack <dir>`](private-game.md#check-winnability) and [expeditions](private-game.md#expedition-winnability)
 - `pack validate --pack <dir>`: runs `validateWorldPack` and `lintWorldPack`. `result` is
   `{ packId, version, findings }`; lint `findings` are advisory and never change the exit code. An SDK
   refusal (for example `HASH_MISMATCH` with its manifest path) exits 1. A directory without a readable
