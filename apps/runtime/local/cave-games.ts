@@ -118,7 +118,7 @@ export function openCaveGames(options: {
         composeIssuerPorts(JSON.stringify(options.issuers), JSON.stringify(options.keys), "local"),
         resolveIdentity,
       );
-      return async (request: Request) => {
+      return async (request: Request): Promise<Response> => {
         const path = new URL(request.url).pathname;
         const root = "/v1/private-games/cave";
         const start = request.method === "POST" && path === root;
