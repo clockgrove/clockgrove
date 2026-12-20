@@ -169,7 +169,9 @@ generator with `npm install --global clockgrove create-clockgrove`. The generato
 For [text-first worlds](../plugin/skills/make-a-world/references/text.md), the assistant keeps
 a JSON draft and compiles each revision with `clockgrove pack from-text` into a fresh directory
 beside the scaffold's web pack. Only a validated, winnable revision replaces the previous
-choice in Git. The text pack's `presentation.json` guides narration and permitted media.
+choice in Git. The built visitor policy carries the narrator's voice and permitted media,
+also available in `presentation.json`. The pack includes an opening scenario and golden
+reference for `clockgrove pack check`.
 The person approves the look and the estimated project limit separately before either is set.
 Neither approval authorizes publishing or generation.
 

@@ -1,6 +1,6 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
@@ -49,8 +49,18 @@ it("replays a guided printworks brief, rejects a broken puzzle and checks the re
   expect(idea.request).toContain("floating printworks");
   expect(idea.response).toContain("because the lamps will stand out");
   expect(approval.request).toContain("Yes to that look and text only");
+  // Supply the installed CLI's optional Wrangler peer from the offline workspace.
+  await symlink(
+    join(import.meta.dirname, "../../../node_modules/wrangler"),
+    join(cwd, "wrangler"),
+    "dir",
+  );
   const run = (status: number, ...args: string[]) => {
-    const result = spawnSync(commands.clockgrove[0], ["pack", ...args], { cwd, encoding: "utf8" });
+    const result = spawnSync(commands.clockgrove[0], ["pack", ...args], {
+      cwd,
+      encoding: "utf8",
+      env: { ...process.env, NODE_PATH: cwd },
+    });
     expect(result.status, result.stdout + result.stderr).toBe(status);
     return JSON.parse(result.stdout);
   };
@@ -73,7 +83,8 @@ it("replays a guided printworks brief, rejects a broken puzzle and checks the re
   expect((await compile(draft, "text-pack")).result.walkthrough).toEqual(route);
   const read = async (file: string) =>
     JSON.parse(await readFile(join(cwd, "text-pack", file), "utf8"));
-  expect(await read("resources/policies/visitors.json")).toEqual(draft.policy);
+  const policy = () => ({ ...draft.policy, presentation: draft.presentation });
+  expect(await read("resources/policies/visitors.json")).toEqual(policy());
   expect(await read("presentation.json")).toEqual(draft.presentation);
 
   Object.assign(draft.policy.stateConditions[1], edit.response);
@@ -84,6 +95,19 @@ it("replays a guided printworks brief, rejects a broken puzzle and checks the re
   Object.assign(draft.policy.stateConditions[1], repair.response);
   expect((await compile(draft, "repaired")).result.walkthrough).toEqual(route);
   expect(run(0, "validate", "--pack", "repaired").result.packId).toBe("press.dawn");
+  const { reports } = run(0, "check", "--pack", "repaired").result;
+  expect(reports).toMatchObject([
+    { pack: "repaired", runtime: `node/${process.version}` },
+    {
+      pack: "repaired",
+      runtime: "Cloudflare-Workers (workerd)",
+      bundleHash: reports[0].bundleHash,
+    },
+  ]);
+  run(0, "build", "--pack", "repaired", "--out", "artifact.json");
+  const artifact = JSON.parse(await readFile(join(cwd, "artifact.json"), "utf8"));
+  const visitors = Buffer.from(artifact.source.resources["policies/visitors.json"], "base64");
+  expect(JSON.parse(visitors.toString("utf8"))).toEqual(policy());
   expect(run(0, "winnability", "--pack", "repaired").result.walkthrough).toEqual(route);
 
   const rescue = await compile(salvage.response, "salvage");

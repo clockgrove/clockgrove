@@ -1,20 +1,22 @@
 import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import {
+  buildWorldPack,
   decodeResource,
   encodeResource,
   NAMED_RANDOM_ALGORITHM,
   parseVisitorPolicy,
   WorldPackError,
 } from "@clockgrove/world-pack-sdk";
-import { previewSeedProjection } from "../src/index.js";
+import { previewSeedProjection, runScenario } from "../src/index.js";
 import { type CommandSpec, optionValue } from "./args.js";
 import { BRIEF_DECISION_INTERVAL_MS } from "./brief-pack.js";
 import { winnability } from "./commands/winnability.js";
 import { failed, usage } from "./envelope.js";
 import { isFileSystemError, pathExists, readBytes } from "./input.js";
-import { ports } from "./ports.js";
+import { packPorts, ports } from "./ports.js";
 import { readingOption } from "./reading.js";
+import { referenceBytes, scenarioReference } from "./reference.js";
 
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -43,7 +45,10 @@ async function textSource(value: unknown) {
       "provide voice and media including text and optionally image or audio",
     );
 
-  const policy = parseVisitorPolicy(value.policy, "policy");
+  if (!record(value.policy))
+    throw new WorldPackError("invalid-input", "policy", "expected a visitor policy");
+  const visitor = { ...value.policy, presentation };
+  const policy = parseVisitorPolicy(visitor, "policy");
   const places = new Set(policy.spaces.map((space) => space.id));
   if (!record(placements) || Object.keys(placements).length !== policy.entities.length)
     throw new WorldPackError("invalid-input", "placements", "place each entity exactly once");
@@ -113,7 +118,7 @@ async function textSource(value: unknown) {
       simulationMillisecondsPerWallMillisecond: 1,
       decisionIntervalMs: BRIEF_DECISION_INTERVAL_MS,
     }),
-    await add("policies/visitors.json", "text.visitors", value.policy),
+    await add("policies/visitors.json", "text.visitors", visitor),
   ];
   const manifest = {
     id,
@@ -163,12 +168,54 @@ export const fromText: CommandSpec = {
         const preview = await previewSeedProjection(source, ports);
         if (!preview.ok) return failed(preview.error);
         source.manifest.expectedSeedProjectionHash = preview.value.actual;
+        const built = await buildWorldPack(source, packPorts);
+        if (!built.ok) return failed(built.error);
+        const { id, version } = source.manifest;
+        const scenario = {
+          kind: "clockgrove.scenario",
+          schemaVersion: 1,
+          name: "opening",
+          pack: { id, version },
+          steps: [
+            {
+              kind: "advance",
+              key: "first-interval",
+              mode: "fast-forward",
+              to: BRIEF_DECISION_INTERVAL_MS,
+            },
+          ],
+          assertions: [
+            {
+              id: "clock-advanced",
+              kind: "path",
+              run: "main",
+              path: ["finalState", "simulationTime"],
+              operator: "eq",
+              value: BRIEF_DECISION_INTERVAL_MS,
+            },
+          ],
+        };
+        const run = await runScenario({ source, artifact: built.value.artifact, scenario }, ports);
+        if (!run.ok) return failed(run.error);
+        if (run.value.bundle.assertions.some((assertion) => assertion.passed !== true))
+          return failed({
+            code: "ASSERTION_FAILED",
+            path: "scenario.assertions",
+            message: "the opening did not reach the first decision interval",
+          });
         await mkdir(dirname(out), { recursive: true });
         staging = await mkdtemp(join(dirname(out), ".text-"));
-        await writeFile(join(staging, "manifest.json"), encodeResource(source.manifest));
-        await writeFile(join(staging, "presentation.json"), encodeResource(presentation));
-        for (const [path, data] of Object.entries(source.resources)) {
-          const file = join(staging, "resources", path);
+        const files = {
+          "manifest.json": encodeResource(source.manifest),
+          "presentation.json": encodeResource(presentation),
+          "scenarios/opening.json": encodeResource(scenario),
+          "goldens/opening.json": referenceBytes(scenarioReference(run.value.bytes)),
+          ...Object.fromEntries(
+            Object.entries(source.resources).map(([path, bytes]) => [`resources/${path}`, bytes]),
+          ),
+        };
+        for (const [path, data] of Object.entries(files)) {
+          const file = join(staging, path);
           await mkdir(dirname(file), { recursive: true });
           await writeFile(file, data);
         }

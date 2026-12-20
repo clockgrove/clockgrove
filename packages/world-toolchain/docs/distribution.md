@@ -19,9 +19,11 @@ to generate editable source and `pack build --pack <directory> --out <artifact>`
 [visitor policy](../../world-pack-sdk/docs/visitors.md) in `policy`, `placements` mapping each
 entity ID to its starting space ID and `presentation` with a nonempty narrator `voice` and
 allowed `media` (an array containing `text` and optionally `image` or `audio`). Each entity
-has its own archetype named `<entity-id>-kind`. The output includes `presentation.json` for
-the narrator and media author alongside the simulation source. These preferences grant no
-permission to generate assets. The command runs pack winnability on the staged files, returns
+has its own archetype named `<entity-id>-kind`. The draft's top-level `presentation` sets the
+visitor policy's `presentation` in the built pack and is copied to `presentation.json` for
+authors. These preferences grant no permission to generate assets. The compiler runs an
+opening scenario through the first decision interval and saves it with its matching golden
+reference for `pack check`. The command runs pack winnability on the staged files, returns
 its result and saves the directory only on success. Supply a fresh output path for each edit.
 
 For a pack with a visitor policy declaring a win, expedition or cave game, `clockgrove pack winnability --pack <directory>`

@@ -27,9 +27,10 @@ change your suggestions. Ask about consequential tradeoffs before building aroun
 ## Write draft.json
 
 Use the following shape. Replace the example and extend the map to suit the idea.
-Use the narrator's voice throughout descriptions, clues and warnings. The pack's
-`presentation.json` records that direction for storytellers and clients. Include
-`text` and only the agreed additions from `image` and `audio`.
+Use the narrator's voice throughout descriptions, clues and warnings. Set the voice and
+media in the draft's top-level `presentation`. The compiler includes them in the built
+visitor policy and copies them to `presentation.json`. Include `text` and only the
+agreed additions from `image` and `audio`.
 
 ```json
 {
@@ -106,9 +107,11 @@ Use a fresh output name each time and the installed command array.
 
 ```sh
 clockgrove pack from-text --brief draft.json --out text-pack
+clockgrove pack check --pack text-pack
 ```
 
-This builds and runs the same check as `clockgrove pack winnability --pack text-pack`.
+The first command builds and runs the same check as `clockgrove pack winnability --pack text-pack`.
+On success, the second checks the pack and replays its generated opening scenario.
 Never edit the generated pack directly. Inspect the walkthrough against the intended
 solutions. On refusal keep the last good pack. Repair field errors, follow the reported
 route into a trap and add a way back, or restore a missing prerequisite for an unreachable
