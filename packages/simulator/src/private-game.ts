@@ -10,6 +10,7 @@ import {
   decideVisitorRefereeFound,
   decideVisitorSense,
   decideVisitorUse,
+  describeUseCondition,
   emptyVisitorSenses,
   type LiveDecisionRecord,
   lookAsVisitor,
@@ -215,7 +216,11 @@ export interface GameAnswer extends Guest {
   readonly rank?: string;
   readonly outcome: Turn["outcome"];
   readonly look: ReturnType<typeof lookAsVisitor>;
-  readonly inventory: readonly ObjectId[];
+  readonly inventory: readonly {
+    readonly id: ObjectId;
+    readonly name: string;
+    readonly description: string;
+  }[];
   readonly people: readonly PrivateGamePerson[];
   readonly speech?: readonly PrivateGameSpeech[];
   readonly refusal?: Refusal;
@@ -429,6 +434,26 @@ export function createPrivateGameWorld(
       if ("targetId" in event) return { ...event, targetId: publicId(event.targetId) };
       return event;
     }
+    // One entry per carried thing, each read as its `look.entities` entry did;
+    // grouped things share their group's handle, name and description.
+    function carried(): GameAnswer["inventory"] {
+      const { spaceId, state, possessions, senses } = current();
+      const lit = !visitorDark(policy, spaceId, state, senses);
+      const entries: GameAnswer["inventory"][number][] = [];
+      for (const id of visitorInventory(possessions, personaId)) {
+        const item = policy.entities.find((item) => item.id === id);
+        if (!item) continue;
+        const view = visitorItem(policy, { personaId, senses }, item, lit);
+        if (!view) continue;
+        const entity = state.entities.find((entity) => entity.objectId === id);
+        const description =
+          item.group && lit
+            ? view.description
+            : view.description + describeUseCondition(entity?.useCondition);
+        entries.push({ id: view.id, name: view.name, description });
+      }
+      return entries;
+    }
     function why() {
       return clonePlain([...current().earned]);
     }
@@ -450,7 +475,7 @@ export function createPrivateGameWorld(
         ...(rank && { rank }),
         outcome,
         look: lookAsVisitor(policy, spaceId, state, possessions, { personaId, senses }),
-        inventory: [...new Set(visitorInventory(possessions, personaId).map(publicId))],
+        inventory: carried(),
         people: [],
         ...(hasSounds
           ? {

@@ -40,7 +40,7 @@ function* actions(
     return view ? [{ entity, item, objectId: view.id }] : [];
   });
   for (const { entity, item, objectId } of local) {
-    const held = snapshot.inventory.includes(objectId);
+    const held = snapshot.inventory.some(({ id }) => id === objectId);
     if (entity.containment?.kind === "object") {
       yield { kind: held ? "drop" : "pickup", objectId };
     }
@@ -101,7 +101,7 @@ export function explore(
       spaceId,
       state.entities,
       snapshot.senses,
-      [...inventory].sort(),
+      inventory.map(({ id }) => id).sort(),
       earned.map(({ id }) => id).sort(),
       outcome,
     ]);

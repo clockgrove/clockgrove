@@ -285,7 +285,13 @@ it("isolates guest and visitor games, explains refusals and resumes a scored gam
       });
     expect(await act({ kind: "listen" })).toMatchObject({ turn: 1 });
     expect(await act({ kind: "touch" })).toMatchObject({ turn: 2 });
-    expect(await act({ kind: "take", objectId })).toMatchObject({ turn: 3, inventory: [objectId] });
+    const hammer = {
+      id: objectId,
+      name: "Hammer",
+      description: "A claw hammer with a worn ash handle.",
+    };
+    expect(guest.answer.look.entities).toContainEqual(hammer);
+    expect(await act({ kind: "take", objectId })).toMatchObject({ turn: 3, inventory: [hammer] });
     expect(await call(origin, `/${visitor.answer.gameId}`, player.credential)).toEqual(
       visitor.answer,
     );
@@ -296,14 +302,15 @@ it("isolates guest and visitor games, explains refusals and resumes a scored gam
     expect(await call(origin, `${id}/start-over`, guest.token, {})).toEqual(guest.answer);
     expect(await act(north)).toMatchObject({ turn: 1, score: 1, outcome: "won" });
     const visit = { kind: "action", action: north, place: "Chart gallery" };
-    for (const [credential, start, cause] of [
-      [guest.token, guest.answer, 7],
-      [player.credential, visitor.answer, 2],
+    for (const [credential, start, cause, carried] of [
+      [guest.token, guest.answer, 7, []],
+      [player.credential, visitor.answer, 3, [hammer]],
     ]) {
       const path = `/${start.gameId}`;
       const read = (suffix: string) => call(origin, path + suffix, credential);
       if (credential === player.credential) {
         await call(origin, `${path}/act`, credential, { kind: "move", exit: "up" });
+        await call(origin, `${path}/act`, credential, { kind: "take", objectId });
         await call(origin, `${path}/act`, credential, north);
       }
       const current = await read("");
@@ -320,7 +327,7 @@ it("isolates guest and visitor games, explains refusals and resumes a scored gam
           },
         ],
       });
-      expect(current.inventory).toEqual([]);
+      expect(current.inventory).toEqual(carried);
       const history = await read("/journal");
       const point = { kind: "point", cause };
       expect(history.journal.slice(-2)).toEqual([visit, point]);

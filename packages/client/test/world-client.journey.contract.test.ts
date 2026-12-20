@@ -1,5 +1,6 @@
 import { createServer } from "node:http";
 import {
+  ContractDecodeError,
   decodeBrowserScope,
   decodeWorldStatus,
   type ObjectId,
@@ -454,16 +455,24 @@ it("sends per-call trace parents and reports the response trace even for a primi
   }
 });
 
-it("decodes a refusal code newer than the client as a refusal with the world's reason", () => {
+it("decodes a refusal code newer than the client and a carried thing as its look entry", () => {
   const reason = "Whatever hums here keeps quiet in the light. Try the dark.";
   const look = { ok: true, name: "Cave", description: "Dark.", exits: [], entities: [] };
-  const answer = decodePrivateGameAnswer({
+  const hammer = { id: "visitor-object-9", name: "Hammer", description: "A heavy iron hammer." };
+  const base = {
     ...{ gameId: "game", guestId: "guest", score: 0, turn: 1, outcome: "playing", look },
-    inventory: [],
     people: [],
+  };
+  const answer = decodePrivateGameAnswer({
+    ...base,
+    inventory: [hammer],
     refusal: { code: "newer-than-client", reason },
   });
   expect(answer.refusal).toEqual({ code: "newer-than-client", reason, unknownCode: true });
+  expect(answer.inventory).toEqual([hammer]);
+  expect(() => decodePrivateGameAnswer({ ...base, inventory: ["beacon.hammer"] })).toThrow(
+    ContractDecodeError,
+  );
 });
 
 it("decodes a shared board's recall action, common score, credit and burning lanterns", () => {

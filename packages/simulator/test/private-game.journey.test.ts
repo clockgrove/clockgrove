@@ -52,12 +52,18 @@ it("isolates two trusted guests carrying the same hammer through independent win
   expect(() => world.start({ ...issuer })).toThrow("Untrusted game issuer");
   const first = world.start(issuer);
   const second = world.start(issuer);
+  const hall = first.read().look;
+  const seen = hall.ok ? hall.entities.find(({ id }) => id === hammer) : undefined;
+  const held = { id: hammer, name: "Hammer", description: "A claw hammer with a worn ash handle." };
+  expect(seen && { id: seen.id, name: seen.name, description: seen.description }).toEqual(held);
   expect(first.act(pickup)).toMatchObject({
     gameId: "game-1",
     guestId: "guest-1",
-    inventory: [hammer],
+    inventory: [{ id: hammer }],
   });
-  first.act(north);
+  const gallery = first.act(north);
+  expect(gallery.look).toMatchObject({ spaceId: "beacon.gallery" });
+  expect(gallery.inventory).toEqual([held]);
   expect(second.read()).toMatchObject({
     gameId: "game-2",
     guestId: "guest-2",
@@ -66,7 +72,7 @@ it("isolates two trusted guests carrying the same hammer through independent win
     inventory: [],
     look: { spaceId: "beacon.hall" },
   });
-  expect(second.act(pickup).inventory).toEqual([hammer]);
+  expect(second.act(pickup).inventory.map(({ id }) => id)).toEqual([hammer]);
   expect(first.act(up)).toMatchObject({
     outcome: "won",
     turn: 3,
@@ -185,14 +191,14 @@ it("scores resolved placement handles even when a name matches another handle", 
   guest.act({ kind: "listen" });
   const objectId = decodeOpaqueId("Hammer", "ObjectId");
   expect(guest.availableActions()).toContainEqual({ kind: "pickup", objectId });
-  expect(guest.act({ kind: "pickup", objectId }).inventory).toEqual([hammer]);
+  expect(guest.act({ kind: "pickup", objectId }).inventory.map(({ id }) => id)).toEqual([hammer]);
   expect(guest.availableActions()).toContainEqual({ kind: "drop", objectId });
   game.act(pickup);
   game.act(north);
   game.act({ kind: "drop", objectId: hammer });
   game.act({ kind: "move", exit: "south" });
   game.act({ kind: "listen" });
-  expect(game.act(pickup).inventory).toEqual(["visitor-object-9"]);
+  expect(game.act(pickup).inventory.map(({ id }) => id)).toEqual(["visitor-object-9"]);
   expect(game.act(placement)).toMatchObject({ turn: 7, score: 1, outcome: "playing" });
   const resumed = world.resume(issuer, game.snapshot().journal);
   expect(resumed.why()).toEqual([{ id: "axe", cause: 8, event: axe }]);
@@ -233,6 +239,26 @@ it("keeps distinct placement causes when light groups the objects after resume",
   ]);
 });
 
+it("lists each carried thing once even when light groups them under one handle", async () => {
+  const containerId = decodeOpaqueId("beacon.chest", "ObjectId");
+  const { issuer, world } = await lighthouse((policy) => ({
+    ...policy,
+    spaces: policy.spaces.map((space) => ({ ...space, dark: space.id === "beacon.hall" })),
+    entities: policy.entities.map((item) =>
+      item.id === hammer || item.id === "beacon.axe-01"
+        ? { ...item, group: "tools", discoverBy: "touch" as const }
+        : { ...item, light: item.id === containerId },
+    ),
+  }));
+  const game = world.start(issuer);
+  game.act({ kind: "touch" });
+  for (const handle of ["visitor-object-5", "visitor-object-9"])
+    game.act({ kind: "pickup", objectId: decodeOpaqueId(handle, "ObjectId") });
+  const { inventory } = game.act({ kind: "light", target: containerId });
+  expect(inventory).toHaveLength(2);
+  expect(inventory[1]).toEqual(inventory[0]);
+});
+
 it("retrieves a placed hammer from the open chest after resume", async () => {
   const { issuer, world } = await lighthouse();
   const game = world.start(issuer);
@@ -244,7 +270,7 @@ it("retrieves a placed hammer from the open chest after resume", async () => {
   });
   const resumed = world.resume(issuer, game.snapshot().journal);
   expect(resumed.availableActions()).toContainEqual(pickup);
-  expect(resumed.act(pickup)).toMatchObject({ turn: 3, inventory: [hammer] });
+  expect(resumed.act(pickup)).toMatchObject({ turn: 3, inventory: [{ id: hammer }] });
   expect(resumed.undo()).toMatchObject({ turn: 2, inventory: [] });
 });
 
@@ -270,7 +296,7 @@ it("restores a discovered light, remembers crossed exits and undoes placement in
   expect(game.act({ kind: "touch" }).found).toEqual([{ id: "visitor-object-5", name: "Hammer" }]);
   const objectId = decodeOpaqueId("visitor-object-5", "ObjectId");
   const containerId = decodeOpaqueId("visitor-object-8", "ObjectId");
-  expect(game.act({ kind: "pickup", objectId }).inventory).toEqual([objectId]);
+  expect(game.act({ kind: "pickup", objectId }).inventory.map(({ id }) => id)).toEqual([objectId]);
   expect(game.act({ kind: "light", target: objectId })).toMatchObject({
     turn: 4,
     look: { name: "Lighthouse hall" },
@@ -291,7 +317,7 @@ it("restores a discovered light, remembers crossed exits and undoes placement in
   });
   expect(continued.undo()).toMatchObject({
     turn: 4,
-    inventory: [objectId],
+    inventory: [{ id: objectId }],
     look: { name: "Lighthouse hall" },
   });
   continued.act(north);
@@ -404,10 +430,10 @@ it("replays discoveries, remembered passages and a score caused by hearing the h
   });
   expect(game.whySounds()).toEqual([silence, returns]);
   expect(game.act({ kind: "listen" }).found).toEqual([{ id: "visitor-object-9", name: "Axe" }]);
-  expect(game.act(takeAxe).inventory).toContain("visitor-object-9");
+  expect(game.act(takeAxe).inventory.map(({ id }) => id)).toContain("visitor-object-9");
   expect(game.why()[2]?.event).toEqual({ kind: "pickup", objectId: "visitor-object-9" });
   game.act({ kind: "drop", objectId: hammer });
-  expect(game.act(pickup).inventory).toContain(hammer);
+  expect(game.act(pickup).inventory.map(({ id }) => id)).toContain(hammer);
   game.act({ kind: "drop", objectId: hammer });
   expect(game.act(light).look).toMatchObject({ name: "Lighthouse hall" });
   expect(game.act(north).look).toMatchObject({ name: "Chart gallery" });
@@ -460,7 +486,7 @@ it("follows a sounding object through carrying, daylight, dropping and placement
   const game = world.start(issuer);
   const south = { kind: "move", exit: "south" } as const;
   const down = { kind: "move", exit: downExit } as const;
-  expect(game.act(pickup).inventory).toEqual([hammer]);
+  expect(game.act(pickup).inventory.map(({ id }) => id)).toEqual([hammer]);
   expect(game.act(north).sounds).toEqual(["Ringing"]);
   expect(game.act({ kind: "drop", objectId: hammer }).inventory).toEqual([]);
   expect(game.act(south).sounds).toEqual(["Ringing from the north."]);
@@ -603,7 +629,9 @@ it("restarts at a nudge after following the pending step by name despite an inte
   expect(game.hint()).toMatchObject({ hint: { level: "answer", text: "Pick up Hammer." } });
   expect(game.act({ kind: "listen" }).turn).toBe(1);
   expect(
-    game.act({ kind: "pickup", objectId: decodeOpaqueId("Hammer", "ObjectId") }).inventory,
+    game
+      .act({ kind: "pickup", objectId: decodeOpaqueId("Hammer", "ObjectId") })
+      .inventory.map(({ id }) => id),
   ).toEqual([hammer]);
   expect(game.hint()).toMatchObject({
     hint: { level: "nudge", text: "Consider where things belong." },
@@ -868,7 +896,7 @@ it("names a referee discovery in the dark and never offers a strike the shared w
     ruling: { changed: true, reason: "You discovered Hammer." },
   });
   const objectId = decodeOpaqueId("visitor-object-5", "ObjectId");
-  expect(game.act({ kind: "pickup", objectId }).inventory).toEqual([objectId]);
+  expect(game.act({ kind: "pickup", objectId }).inventory.map(({ id }) => id)).toEqual([objectId]);
 
   const lit = await lighthouse((policy) => ({
     ...policy,

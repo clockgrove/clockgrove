@@ -311,7 +311,7 @@ export const decodePrivateGameAnswer = fields(
     turn: nonNegativeInteger,
     outcome: choice("playing", "won"),
     look,
-    inventory: list(string),
+    inventory: list(fields({ id: string, name: string, description: string })),
     people: list(decodePrivateGamePerson),
   },
   {
