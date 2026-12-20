@@ -15,17 +15,19 @@ export function observations() {
   const names = new Map<string, string>();
   const places = new Set<string>();
   const placeNames = new Set<string>();
+  const exits = new Set<string>();
   function record({ look, found }: GameAnswer) {
     const size = names.size + places.size + placeNames.size;
     if (look.ok) {
       places.add(look.spaceId);
       placeNames.add(look.name);
+      for (const exit of look.exits) exits.add(exit.name.toLowerCase());
       for (const item of look.entities) names.set(item.id, item.name);
     }
     for (const item of found ?? []) names.set(item.id, item.name);
     return size < names.size + places.size + placeNames.size;
   }
-  return { names, places, placeNames, record };
+  return { names, places, placeNames, exits, record };
 }
 
 type Seen = ReturnType<typeof observations>;
@@ -45,7 +47,7 @@ function normalized(text: string) {
   );
 }
 
-function safe(policy: Policy, seen: Seen, text: string) {
+function safe(policy: Policy, seen: Seen, text: string, authored = true) {
   const sentence = ` ${normalized(text)} `;
   const mentions = (name: string) => sentence.includes(` ${normalized(name)} `);
   const visibleNames = new Set(
@@ -61,6 +63,13 @@ function safe(policy: Policy, seen: Seen, text: string) {
     if (!seen.names.has(`visitor-${match[1]}-${match[2]}`)) return false;
   }
   for (const room of policy.spaces) {
+    // Walkthrough moves already require a visible exit. Fixed verbs like "pick up" can
+    // otherwise be mistaken for an undiscovered direction.
+    if (
+      authored &&
+      room.exits.some(({ name }) => !seen.exits.has(name.toLowerCase()) && mentions(name))
+    )
+      return false;
     if (hiddenId(room.id) || (!visibleNames.has(room.name.toLowerCase()) && mentions(room.name)))
       return false;
   }
@@ -211,7 +220,7 @@ export function selectHint(
     if (!step) return unavailable;
     text = suggestion(step, level, seen, answer.look);
   }
-  if (!text || !safe(policy, seen, text))
+  if (!text || !safe(policy, seen, text, hints.policy === "authored"))
     text =
       hints.unseen && safe(policy, seen, hints.unseen)
         ? hints.unseen
