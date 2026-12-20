@@ -1,3 +1,9 @@
+import {
+  createModelGateway,
+  InMemoryModelBudget,
+  planVisitorRefereeCall,
+  ScriptedModelProvider,
+} from "@clockgrove/model-gateway";
 import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";
@@ -6,34 +12,44 @@ import type { DatabaseFixture } from "./world-fixture.js";
 
 it("journals a forbidden referee discovery and lets touch find the humming pebble in darkness", async () => {
   await withDisposableDatabase(async (fixture: DatabaseFixture) => {
-    const requests: unknown[] = [];
-    const { submit, identity, sql } = await visitorFixture(fixture, "pebble-day", {
+    const alias = {
       alias: "referee",
+      policyVersion: "fixture",
+      routes: [
+        {
+          id: "primary",
+          provider: "scripted",
+          model: "fixture@1",
+          credential: null,
+          priceUsdPerMTok: { input: 0, output: 5 },
+        },
+      ],
+      maxInputTokens: 4096,
+      maxOutputTokens: 64,
+      timeouts: { firstByteMs: 1000, idleMs: 1000, totalMs: 3000 },
+    } as const;
+    const scripted = new ScriptedModelProvider({
+      primary: [
+        {
+          kind: "reply",
+          chunks: ['{"proposal":{"kind":"found","thing":"hidden-10"}}'],
+          inputTokens: 30,
+          outputTokens: 8,
+        },
+      ],
+    });
+    const gateway = createModelGateway({
+      aliases: [alias],
+      adapters: { scripted },
+      budget: new InMemoryModelBudget(() => 1000),
+      accounting: { record: () => undefined },
+    });
+    const { submit, identity, sql } = await visitorFixture(fixture, "pebble-day", {
+      alias: alias.alias,
       async dispatch({ request }) {
-        requests.push(request);
-        const { alias, callId, tenantId, worldId, principalId, personaId, spaceId } = request;
-        return {
-          ok: true,
-          reply: {
-            status: "completed",
-            value: { proposal: { kind: "found", thing: "hidden-10" } },
-            record: {
-              alias,
-              callId,
-              decision: "completed",
-              attribution: {
-                tenantId,
-                worldId,
-                principalId,
-                personaId,
-                actorId: null,
-                audience: { kind: "space", id: spaceId },
-              },
-              attempts: [],
-              costMicrousd: 0,
-            },
-          },
-        };
+        const call = planVisitorRefereeCall(gateway, alias, request);
+        if (!call) throw new Error("Expected a planned referee call");
+        return { ok: true, reply: await call.send() };
       },
     });
     await submit("join");
@@ -46,7 +62,7 @@ it("journals a forbidden referee discovery and lets touch find the humming pebbl
       identity,
       "visitor.referee",
     );
-    expect(requests).toMatchObject([
+    expect(scripted.calls.map((call) => JSON.parse(call.messages[0]!.text))).toMatchObject([
       {
         action,
         conditions: [

@@ -118,7 +118,12 @@ it("attributes local referee proposals, accounts invalid replies and refuses fal
   ];
   const search = (id: string, offers: VisitorRefereeRequest["offers"] = []) =>
     ask(id, "Search it", "home", { conditions, offers });
-  expect(await search("day")).toMatchObject({ status: "failed", code: "invalid_output" });
+  expect(await search("day")).toMatchObject({
+    status: "failed",
+    code: "invalid_output",
+    rejectedProposal: { kind: "found", thing: "local-1" },
+    record: { attempts: [{ outcome: "invalid_output" }] },
+  });
   expect(scripted.calls[5]?.messages).toEqual([
     {
       role: "user",
@@ -128,7 +133,9 @@ it("attributes local referee proposals, accounts invalid replies and refuses fal
   expect(scripted.calls[5]?.system).not.toMatch(/found|destroy|kill|mark/);
   expect(JSON.stringify(scripted.calls[5]?.jsonSchema)).not.toMatch(/found|destroy|kill|mark/);
   const offers = [{ kind: "found", thing: "local-1" }] as const;
-  expect(await search("wrong", offers)).toMatchObject({ status: "failed", code: "invalid_output" });
+  const wrong = await search("wrong", offers);
+  expect(wrong).not.toHaveProperty("rejectedProposal");
+  expect(wrong).toMatchObject({ status: "failed", code: "invalid_output" });
   expect(await search("night", offers)).toMatchObject({
     status: "completed",
     value: { proposal: { kind: "found", thing: "local-1" } },

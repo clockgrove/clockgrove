@@ -52,7 +52,7 @@ interface Receipt {
 
 type Reply = { readonly record: Receipt } & (
   | { readonly status: "completed"; readonly value: { readonly proposal: unknown } }
-  | { readonly status: "failed"; readonly code?: string }
+  | { readonly status: "failed"; readonly code?: string; readonly rejectedProposal?: unknown }
 );
 
 /** The caller resolves visitor-facing handles before passing canonical IDs here. */
@@ -161,11 +161,19 @@ export function settleVisitorReferee(
     }) as const;
   if (state.revision !== prepared.revision || visitor.spaceId !== request.spaceId)
     return unchanged("The scene changed before the action could take effect.");
-  if (reply.status === "failed")
+  const notOffered = () => unchanged("That change was not offered to the referee.", "not-offered");
+  if (reply.status === "failed") {
+    const proposal = reply.rejectedProposal;
+    if (reply.code === "invalid_output" && request.conditions && proposal) {
+      const ruling =
+        decideVisitorRefereeFound(policy, current, visitor, proposal) ??
+        decideVisitorReferee(policy, current, visitor, pair, eventId, proposal, lifecycle);
+      return ruling.changed ? notOffered() : unchanged(ruling.reason, ruling.code);
+    }
     return unchanged("The referee could not decide this action.", reply.code);
+  }
 
   const { proposal } = reply.value;
-  const notOffered = () => unchanged("That change was not offered to the referee.", "not-offered");
   const discovery = decideVisitorRefereeFound(policy, current, visitor, proposal);
   if (discovery) {
     if (!discovery.changed) return unchanged(discovery.reason, discovery.code);

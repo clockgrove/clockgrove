@@ -180,8 +180,8 @@ resolver rejects the call. A provider block (`refused`) is never retried.
 
 `proposeVisitorReferee(gateway,request,signal?)` calls `generateObject` once without fallback.
 Attribute alias/callId, authenticated tenant/world/principal/persona, space audience, null actor.
-Send action/tool/target. Conditional requests add condition facts and exact offers
-(found/local-reference, mark/grade 1–3, destroy/kill). Schema permits only offers or none (none alone without offers).
+Send action/tool/target, conditional facts and exact offers. Conditional schemas allow offers or none.
+Recognized rejected proposals remain `invalid_output` and only explain refusals.
 Kernel checks `value.proposal` against pack policy. Destroy/kill require visitor confirmation.
 Explain refusals. Retain failure receipts/nullable costs.
 

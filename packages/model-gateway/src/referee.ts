@@ -73,7 +73,7 @@ export function proposeVisitorReferee(
   request: VisitorRefereeRequest,
   signal?: AbortSignal,
 ) {
-  return gateway.generateObject(structuredRequest(request), signal);
+  return send(gateway, request, structuredRequest(request), signal);
 }
 
 export function planVisitorRefereeCall(
@@ -88,8 +88,38 @@ export function planVisitorRefereeCall(
   if (input > alias.maxInputTokens) return undefined;
   return {
     ceilingMicrousd: routeCostCeilingMicrousd(alias, primary, input),
-    send: (signal?: AbortSignal) => gateway.generateObject(prepared, signal),
+    send: (signal?: AbortSignal) => send(gateway, request, prepared, signal),
   };
+}
+
+async function send(
+  gateway: ModelGateway,
+  request: VisitorRefereeRequest,
+  prepared: ReturnType<typeof structuredRequest>,
+  signal?: AbortSignal,
+) {
+  if (!request.conditions?.length) return gateway.generateObject(prepared, signal);
+  const candidates = request.conditions.filter(({ state }) => state === "found");
+  const recognized = z.strictObject({
+    proposal: z.union([
+      answer.shape.proposal,
+      z.strictObject({
+        kind: z.literal("found"),
+        thing: z.string().refine((id) => candidates.some(({ thing }) => thing === id)),
+      }),
+    ]),
+  });
+  // Keep only a recognized proposal for explaining a refusal. The provider sees
+  // the unchanged offer schema and the gateway still accounts for invalid output.
+  let proposal: z.infer<typeof recognized>["proposal"] | undefined;
+  const schema = z.preprocess((value) => {
+    proposal = recognized.safeParse(value).data?.proposal;
+    return value;
+  }, prepared.schema);
+  const result = await gateway.generateObject({ ...prepared, schema }, signal);
+  return result.status === "failed" && result.code === "invalid_output" && proposal
+    ? { ...result, rejectedProposal: proposal }
+    : result;
 }
 
 function structuredRequest(
