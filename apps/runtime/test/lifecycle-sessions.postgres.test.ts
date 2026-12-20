@@ -3,6 +3,9 @@ import {
   decodeCanonicalNode,
   encodeCanonicalNode,
   executeWorldCommand,
+  inspectCommand,
+  JOURNAL_EVENT_REGISTRY,
+  JournalRangeReader,
   plainValue,
 } from "@clockgrove/application";
 import { decodeBrowserScope, decodeOpaqueId, decodePrivacyCeiling } from "@clockgrove/contracts";
@@ -16,6 +19,8 @@ import {
   PostgreSqlDispatchStore,
   PostgreSqlGuideSharing,
   PostgreSqlJournal,
+  PostgreSqlJournalRangeSource,
+  PostgreSqlPersistenceTransactionPort,
   PostgreSqlWorldCommandJournal,
   readActorHousehold,
   WebCryptoKeyring,
@@ -24,6 +29,7 @@ import {
 import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { applyMigrations, withDisposableDatabase } from "../../../scripts/database/lib.mjs";
+import { publicRecordedWhy } from "../src/inspector.js";
 import { catchUpDeath } from "../src/perceptions.js";
 import { journalRequest, openJournalDatabase, run } from "./journal-request.js";
 import {
@@ -585,7 +591,19 @@ it("consumes a public death with private hearing evidence in the same receipt", 
     ]);
     const first = request.events[0]!;
     request.events = [
-      { ...first, type: "visitor.referee", payload: { outcome: { confirmed: true } } },
+      {
+        ...first,
+        type: "visitor.referee",
+        payload: {
+          outcome: {
+            confirmed: true,
+            changed: true,
+            mark: 3,
+            reason: "strike",
+            disclosure: { voiceMode: "interpreted", text: "AI referee decision" },
+          },
+        },
+      },
       {
         ...first,
         eventId: "death",
@@ -594,7 +612,7 @@ it("consumes a public death with private hearing evidence in the same receipt", 
       },
       {
         ...first,
-        eventId: "hearing",
+        eventId: "command-death:event:2",
         type: "visitor.hearing",
         privacyClass: "operator_evidence",
         payload: {
@@ -618,8 +636,42 @@ it("consumes a public death with private hearing evidence in the same receipt", 
     request.dispatches = [dispatch];
     await run(new PostgreSqlJournal(client), request);
     expect(await db.truth("SELECT canonical_event_ids FROM clockgrove.command_receipts")).toBe(
-      "{event-death-j-a,death,hearing}",
+      "{event-death-j-a,death,command-death:event:2}",
     );
+    const scope = decodeBrowserScope({
+      tenantId: "tenant-j-a",
+      worldId: "world-j-a",
+      timelineId: "timeline-j-a",
+      spaceId: "space-j-a",
+    });
+    const commandId = decodeOpaqueId(request.command.commandId, "CommandId");
+    const inspect = () =>
+      inspectCommand(
+        {
+          tenantId: scope.tenantId,
+          principalId: decodeOpaqueId("principal-j-a", "PrincipalId"),
+          privacyCeiling: decodePrivacyCeiling({ version: 1, allowedCategories: ["public_scene"] }),
+        },
+        commandId,
+        {
+          transactions: new PostgreSqlPersistenceTransactionPort(client),
+          events: (reader) =>
+            new JournalRangeReader(
+              new PostgreSqlJournalRangeSource(client, reader),
+              JOURNAL_EVENT_REGISTRY,
+            ),
+        },
+      );
+    const view = await inspect();
+    const why = await publicRecordedWhy({ scope, commandId }, view, async () => {
+      throw new Error("unexpected link");
+    });
+    expect(why.visitorReferee).toMatchObject({ changed: true, confirmed: true });
+    expect(why.grounding.citations).toEqual([
+      { kind: "journal_event", eventId: "event-death-j-a", privacyClass: "public_scene" },
+      { kind: "journal_event", eventId: "death", privacyClass: "public_scene" },
+    ]);
+    expect(view.receipt.result).toBeUndefined();
     const envelope = JSON.parse(
       await db.truth(`SELECT jsonb_build_object('schemaVersion',2,'messageId',d.dispatch_id,'channel',d.channel,
       'tenantId',d.tenant_id,'worldId',d.world_id,'timelineId',d.timeline_id,'sourceEventId',d.event_id,
@@ -639,6 +691,20 @@ it("consumes a public death with private hearing evidence in the same receipt", 
        FROM clockgrove.conversation_sessions CROSS JOIN clockgrove.actor_activation_policies
        CROSS JOIN clockgrove.actor_activations`),
     ).toBe("locked|false|completed|actor_dead");
+    // Generic journal submissions retain every event. Visitor submissions omit hearing from result.events.
+    await db.truth(`SET session_replication_role=replica;
+      UPDATE clockgrove.command_receipts SET result = result #- '{events,2}' WHERE command_id='command-death'`);
+    expect((await inspect()).events.map((event) => event.eventId)).toEqual([
+      "event-death-j-a",
+      "death",
+    ]);
+    await db.truth(`SET session_replication_role=replica;
+      UPDATE clockgrove.command_receipts SET canonical_event_ids = ARRAY['death','event-death-j-a','command-death:event:2']
+      WHERE command_id='command-death'`);
+    await expect(inspect()).rejects.toMatchObject({
+      name: "InspectionIntegrityError",
+      reason: "events",
+    });
   } finally {
     await db.close();
   }
