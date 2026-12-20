@@ -291,6 +291,15 @@ at genesis. Check sign-in and membership on the host before calling
 visitor's `view()` and `act(command)` to that player. The private game has the same
 two methods. The view includes the common score, personal credit and remaining goals.
 
+With `game.cave.renewal` set to `"per-visitor"`, shared visitors each play
+from the seed with their own items, puzzle progress, character turns and victory.
+No one can recall another's gear. The shared view lists subject IDs in
+`burningLanterns` in first-turn order. Viewing the seed or making a refused
+move never starts a hunt. Each subject's first accepted command records a
+`renewal` event before its effects, naming the rule, subject and triggering turn.
+The command `why?` explains that event, even after victory. It is journalled
+and can start a hunt but never advances the tinker.
+
 A refusal returns `{ ok: false, reason }` without advancing time. Success returns
 `{ ok: true, record }`. Serialize turns per game and persist the returned record
 before acknowledging it. The private game or shared board's `journal()` returns
