@@ -2973,12 +2973,12 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           ),
         summary: (scope, context, readThroughEventId, afterEventId) =>
           withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
-            new PostgreSqlAwaySummaryReader(client, composeWorldOwnerReader(env, client)).read(
-              scope,
-              context,
-              readThroughEventId,
-              afterEventId,
-            ),
+            new PostgreSqlAwaySummaryReader(
+              client,
+              composeWorldOwnerReader(env, client),
+              composeArtifactStore(env, client),
+              dependencies.authentication.physicalReadWorld ?? dependencies.authentication.world,
+            ).read(scope, context, readThroughEventId, afterEventId),
           ),
         marks: (request, context) =>
           withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>

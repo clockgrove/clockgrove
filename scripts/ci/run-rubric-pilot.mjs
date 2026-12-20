@@ -11,11 +11,11 @@
 // controls (null if undefined). It is descriptive. Average scores within one point and use the
 // median of three for larger differences. Offline tests replay staging and Gateway replies.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { parseArgs } from "node:util";
+import { Octokit } from "@octokit/rest";
 import { createPilotJudge } from "./judge-rubric-pilot.mjs";
 import { checkScriptedConversations, pilotEvidence } from "./rubric-pilot-evidence.mjs";
 import { runParticipant } from "./scripted-rubric-pilot.mjs";
@@ -23,6 +23,10 @@ import { stagingOwner } from "./staging-runtime.mjs";
 
 // The last judge resolves disputed items.
 const stagingJudges = ["openai/gpt-4.1", "google/gemini-3-flash", "anthropic/claude-sonnet-4.6"];
+
+// Scored records hold private dialogue, so a hosted run stores them only in this private repository.
+const EVIDENCE = { owner: "clockgrove", repo: "internal" };
+const quiet = { debug() {}, info() {}, warn() {}, error() {} };
 
 class PilotCredentialError extends Error {}
 
@@ -56,8 +60,8 @@ export async function runRubricPilot(args, env, transport = fetch) {
   if (!(await credential())?.trim())
     throw new PilotCredentialError("Missing CLOCKGROVE_STAGING_OWNER_TOKEN");
   const deploy = JSON.parse(env.CLOCKGROVE_STAGING_DEPLOY);
-  if (values.staging && !env.PILOT_RECIPIENT_CERT?.trim())
-    throw new PilotCredentialError("Missing PILOT_RECIPIENT_CERT");
+  if (values.staging && !env.PILOT_EVIDENCE_TOKEN?.trim())
+    throw new PilotCredentialError("Missing PILOT_EVIDENCE_TOKEN");
   const destination = values.staging ? join(values.out, "pilot") : values.out;
   await mkdir(destination, { mode: 0o700 });
   if (!values.staging)
@@ -65,34 +69,21 @@ export async function runRubricPilot(args, env, transport = fetch) {
       await score({ out: destination, models: values.judge, apiKey, transport, credential, deploy })
     ).summary;
 
-  // The hosted job retains its entire output even on failure or timeout.
+  // The hosted job retains its entire output even on failure or timeout, so scored records stay
+  // in a scratch directory and go only to the private evidence repository.
   const out = await mkdtemp(join(tmpdir(), "rubric-"));
   try {
-    const recipient = join(out, "recipient.pem");
-    await writeFile(recipient, env.PILOT_RECIPIENT_CERT, { mode: 0o600, flag: "wx" });
-    const encrypt = (input) =>
-      execFileSync(
-        "openssl",
-        [
-          "cms",
-          "-encrypt",
-          "-binary",
-          "-outform",
-          "DER",
-          "-aes-256-gcm",
-          "-recip",
-          recipient,
-          "-keyopt",
-          "rsa_padding_mode:oaep",
-          "-keyopt",
-          "rsa_oaep_md:sha256",
-        ],
-        { input, stdio: "pipe", timeout: 10000 },
-      );
+    const github = new Octokit({
+      auth: env.PILOT_EVIDENCE_TOKEN,
+      request: { fetch: transport },
+      log: quiet,
+    });
     try {
-      encrypt("preflight");
+      await github.rest.repos.get(EVIDENCE);
     } catch {
-      throw new PilotCredentialError("Check PILOT_RECIPIENT_CERT and OpenSSL 3");
+      throw new PilotCredentialError(
+        "Check PILOT_EVIDENCE_TOKEN: it needs Contents read and write on clockgrove/internal",
+      );
     }
     const { summary, files } = await score({
       out,
@@ -102,11 +93,20 @@ export async function runRubricPilot(args, env, transport = fetch) {
       credential,
       deploy,
     });
-    const publish = (name, data) =>
-      writeFile(join(destination, name), data, { flag: "wx", mode: 0o600 });
-    for (const file of files) await publish(`${basename(file)}.cms`, encrypt(await readFile(file)));
-    await publish("summary.json", `${JSON.stringify(summary)}\n`);
-    return summary;
+    const folder = `evidence/rubric-pilot/${deploy.commit}/run-${env.GITHUB_RUN_ID ?? "local"}-${env.GITHUB_RUN_ATTEMPT ?? "1"}`;
+    for (const file of files)
+      await github.rest.repos.createOrUpdateFileContents({
+        ...EVIDENCE,
+        path: `${folder}/${basename(file)}`,
+        message: `Rubric pilot evidence for ${deploy.commit.slice(0, 12)}`,
+        content: (await readFile(file)).toString("base64"),
+      });
+    const stored = { ...summary, stored: `${EVIDENCE.owner}/${EVIDENCE.repo}/${folder}` };
+    await writeFile(join(destination, "summary.json"), `${JSON.stringify(stored)}\n`, {
+      flag: "wx",
+      mode: 0o600,
+    });
+    return stored;
   } finally {
     await rm(out, { recursive: true, force: true });
   }

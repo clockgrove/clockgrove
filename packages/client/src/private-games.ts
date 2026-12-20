@@ -211,6 +211,102 @@ export interface PrivateGameListOptions {
   readonly limit?: number;
 }
 
+function nullable<T>(decode: Decode<T>): Decode<T | null> {
+  return (v, p) => (v === null ? null : decode(v, p));
+}
+
+function amount(value: unknown, path: string) {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0)
+    throw new ContractDecodeError(path, "expected a non-negative finite number");
+  return value;
+}
+
+function positiveInteger(value: unknown, path: string) {
+  const n = nonNegativeInteger(value, path);
+  if (!n) throw new ContractDecodeError(path, "expected a positive integer");
+  return n;
+}
+
+function words(value: unknown, path: string) {
+  return value === "" ? value : string(value, path);
+}
+
+export const decodePrivateGameCallNote = fields({
+  tool: string,
+  app: string,
+  version: string,
+  words,
+});
+export type PrivateGameCallNote = ReturnType<typeof decodePrivateGameCallNote>;
+
+const modelMetrics = {
+  feature: string,
+  requestedModel: string,
+  servedModel: string,
+  inputTokens: nonNegativeInteger,
+  outputTokens: nonNegativeInteger,
+  costUsd: nullable(amount),
+  latencyMs: amount,
+  firstTextMs: nullable(amount),
+};
+export const decodePrivateGameModelCall = fields({ ...modelMetrics, callId: string });
+export type PrivateGameModelCallRecord = ReturnType<typeof decodePrivateGameModelCall>;
+
+const modelCalls = list(
+  fields({
+    ...modelMetrics,
+    input: fields({ privacyClass: choice("conversation", "private_cognition"), text: string }),
+  }),
+);
+export const decodePrivateGameCallCompletion = fields(
+  { answerBytes: nonNegativeInteger, elapsedMs: amount },
+  { modelCalls },
+);
+export type PrivateGameCallCompletion = ReturnType<typeof decodePrivateGameCallCompletion>;
+
+export const decodePrivateGameCallReceipt = fields({ sequence: positiveInteger });
+export type PrivateGameCallReceipt = ReturnType<typeof decodePrivateGameCallReceipt>;
+
+export const decodePrivateGameCall = fields({
+  sequence: positiveInteger,
+  tool: string,
+  app: nullable(string),
+  version: nullable(string),
+  words: nullable(words),
+  wordLength: nullable(nonNegativeInteger),
+  outcome: string,
+  commandId: nullable(string),
+  journalPosition: nullable(positiveInteger),
+  points: list(string),
+  rule: nullable(string),
+  traceId: string,
+  answerBytes: nullable(nonNegativeInteger),
+  elapsedMs: nullable(amount),
+  modelCalls: list(decodePrivateGameModelCall),
+});
+export type PrivateGameCall = ReturnType<typeof decodePrivateGameCall>;
+
+export const decodePrivateGameCalls = fields({ calls: list(decodePrivateGameCall) });
+export type PrivateGameCalls = ReturnType<typeof decodePrivateGameCalls>;
+export const decodePrivateGameCallsOptions = fields(
+  {},
+  { after: nonNegativeInteger, limit: nonNegativeInteger },
+);
+export type PrivateGameCallsOptions = ReturnType<typeof decodePrivateGameCallsOptions>;
+
+export interface PrivateGamePlayerOptions extends TraceOptions {
+  readonly call?: PrivateGameCallNote;
+}
+
+type PlayerResult<T> = Traced<T & { readonly callSequence?: number }>;
+
+function callHeader(note: PrivateGameCallNote) {
+  const bytes = new TextEncoder().encode(JSON.stringify(decodePrivateGameCallNote(note)));
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/u, "");
+}
+
 export const decodePrivateGameScore = fields(score);
 export type PrivateGameScore = ReturnType<typeof decodePrivateGameScore>;
 const explanation = fields(refusal, { rule: string });
@@ -332,13 +428,13 @@ export class PrivateGameClient {
     private readonly fetch?: typeof globalThis.fetch,
   ) {}
 
-  private request<T>(
-    options: TraceOptions | undefined,
+  private request<T extends object>(
+    options: PrivateGamePlayerOptions | undefined,
     path: string,
     token: string | undefined,
     decode: Decode<T>,
     method = "GET",
-    body?: PrivateGameAction | (BrowserScope & { version: 1; runId: string }),
+    body?: object,
   ): Traced<T> {
     return traced(
       options,
@@ -348,12 +444,25 @@ export class PrivateGameClient {
           method,
           headers: {
             ...(token !== undefined ? { authorization: `Bearer ${string(token, "token")}` } : {}),
+            ...(options?.call !== undefined ? { "Clockgrove-Call": callHeader(options.call) } : {}),
             ...(body ? { "content-type": "application/json" } : {}),
           },
           ...(body ? { body: JSON.stringify(body) } : {}),
         });
-        if (!response.ok) throw await refusalFrom(response);
-        return decode(await response.json(), "privateGame");
+        const sequence = response.headers.get("Clockgrove-Call-Sequence");
+        if (!response.ok) {
+          const refusal = await refusalFrom(response);
+          const value = Number(sequence);
+          if (Number.isSafeInteger(value) && value > 0)
+            Object.defineProperty(refusal, "callSequence", { value });
+          throw refusal;
+        }
+        const result = decode(await response.json(), "privateGame");
+        if (sequence !== null)
+          Object.defineProperty(result, "callSequence", {
+            value: positiveInteger(Number(sequence), "Clockgrove-Call-Sequence"),
+          });
+        return result;
       },
       this.fetch,
     );
@@ -393,15 +502,66 @@ export class PrivateGameClient {
     if (limit !== undefined) params.set("limit", String(nonNegativeInteger(limit, "limit")));
     return this.request(options, params.size ? `?${params}` : "", token, decodePrivateGameList);
   }
-  start(token?: string, options?: TraceOptions): Traced<PrivateGameStart> {
+  recordCall(
+    gameId: string,
+    token: string,
+    note: PrivateGameCallNote,
+    options?: TraceOptions,
+  ): Traced<PrivateGameCallReceipt> {
+    return this.request(
+      { ...options, call: note },
+      `${gamePath(gameId)}/calls`,
+      token,
+      decodePrivateGameCallReceipt,
+      "POST",
+      {},
+    );
+  }
+
+  completeCall(
+    gameId: string,
+    token: string,
+    sequence: number,
+    completion: PrivateGameCallCompletion,
+    options?: TraceOptions,
+  ): Traced<PrivateGameCallReceipt> {
+    return this.request(
+      options,
+      `${gamePath(gameId)}/calls/${positiveInteger(sequence, "sequence")}/complete`,
+      token,
+      decodePrivateGameCallReceipt,
+      "POST",
+      decodePrivateGameCallCompletion(completion),
+    );
+  }
+
+  calls(
+    gameId: string,
+    token: string,
+    page: PrivateGameCallsOptions = {},
+    options?: TraceOptions,
+  ): Traced<PrivateGameCalls> {
+    const { after, limit } = decodePrivateGameCallsOptions(page);
+    const params = new URLSearchParams();
+    if (after !== undefined) params.set("after", String(after));
+    if (limit !== undefined) params.set("limit", String(limit));
+    return this.request(
+      options,
+      `${gamePath(gameId)}/calls${params.size ? `?${params}` : ""}`,
+      token,
+      decodePrivateGameCalls,
+    );
+  }
+
+  start(token?: string, options?: PrivateGamePlayerOptions): PlayerResult<PrivateGameStart> {
     return this.request(options, "", token, decodePrivateGameStart, "POST");
   }
   act(
     gameId: string,
     token: string,
     action: PrivateGameAction,
-    options?: TraceOptions,
-  ): Traced<PrivateGameAnswer> {
+    options?: PrivateGamePlayerOptions,
+  ): PlayerResult<PrivateGameAnswer> {
     return this.request(
       options,
       `${gamePath(gameId)}/act`,
@@ -411,18 +571,26 @@ export class PrivateGameClient {
       decodePrivateGameAction(action),
     );
   }
-  current(gameId: string, token: string, options?: TraceOptions): Traced<PrivateGameAnswer> {
+  current(
+    gameId: string,
+    token: string,
+    options?: PrivateGamePlayerOptions,
+  ): PlayerResult<PrivateGameAnswer> {
     return this.request(options, gamePath(gameId), token, decodePrivateGameAnswer);
   }
-  why(gameId: string, token: string, options?: TraceOptions): Traced<PrivateGameWhy> {
+  why(
+    gameId: string,
+    token: string,
+    options?: PrivateGamePlayerOptions,
+  ): PlayerResult<PrivateGameWhy> {
     return this.request(options, `${gamePath(gameId)}/why`, token, decodePrivateGameWhy);
   }
   whyEvent(
     gameId: string,
     token: string,
     position: number,
-    options?: TraceOptions,
-  ): Traced<PrivateGameEventWhy> {
+    options?: PrivateGamePlayerOptions,
+  ): PlayerResult<PrivateGameEventWhy> {
     return this.request(
       options,
       `${gamePath(gameId)}/why?event=${nonNegativeInteger(position, "position")}`,
@@ -434,8 +602,8 @@ export class PrivateGameClient {
     gameId: string,
     token: string,
     position: number,
-    options?: TraceOptions,
-  ): Traced<PrivateGameWhy> {
+    options?: PrivateGamePlayerOptions,
+  ): PlayerResult<PrivateGameWhy> {
     return this.request(
       options,
       `${gamePath(gameId)}/why?refusal=${nonNegativeInteger(position, "position")}`,
@@ -443,16 +611,32 @@ export class PrivateGameClient {
       decodePrivateGameWhy,
     );
   }
-  score(gameId: string, token: string, options?: TraceOptions): Traced<PrivateGameScore> {
+  score(
+    gameId: string,
+    token: string,
+    options?: PrivateGamePlayerOptions,
+  ): PlayerResult<PrivateGameScore> {
     return this.request(options, `${gamePath(gameId)}/score`, token, decodePrivateGameScore);
   }
-  whyScore(gameId: string, token: string, options?: TraceOptions): Traced<PrivateGameWhyScore> {
+  whyScore(
+    gameId: string,
+    token: string,
+    options?: PrivateGamePlayerOptions,
+  ): PlayerResult<PrivateGameWhyScore> {
     return this.request(options, `${gamePath(gameId)}/why-score`, token, decodePrivateGameWhyScore);
   }
-  journal(gameId: string, token: string, options?: TraceOptions): Traced<PrivateGameJournal> {
+  journal(
+    gameId: string,
+    token: string,
+    options?: PrivateGamePlayerOptions,
+  ): PlayerResult<PrivateGameJournal> {
     return this.request(options, `${gamePath(gameId)}/journal`, token, decodePrivateGameJournal);
   }
-  undo(gameId: string, token: string, options?: TraceOptions): Traced<PrivateGameAnswer> {
+  undo(
+    gameId: string,
+    token: string,
+    options?: PrivateGamePlayerOptions,
+  ): PlayerResult<PrivateGameAnswer> {
     return this.request(
       options,
       `${gamePath(gameId)}/undo`,
@@ -461,7 +645,11 @@ export class PrivateGameClient {
       "POST",
     );
   }
-  startOver(gameId: string, token: string, options?: TraceOptions): Traced<PrivateGameAnswer> {
+  startOver(
+    gameId: string,
+    token: string,
+    options?: PrivateGamePlayerOptions,
+  ): PlayerResult<PrivateGameAnswer> {
     return this.request(
       options,
       `${gamePath(gameId)}/start-over`,
@@ -470,7 +658,11 @@ export class PrivateGameClient {
       "POST",
     );
   }
-  restart(gameId: string, token: string, options?: TraceOptions): Traced<PrivateGameAnswer> {
+  restart(
+    gameId: string,
+    token: string,
+    options?: PrivateGamePlayerOptions,
+  ): PlayerResult<PrivateGameAnswer> {
     return this.request(
       options,
       `${gamePath(gameId)}/restart`,
