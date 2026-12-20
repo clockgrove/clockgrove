@@ -11,14 +11,15 @@ A world's protections live in its own Worker; its deploy owns no zone-wide rule.
 after a CORS preflight is answered and before any route, passes `request-admission.ts`:
 
 - **HTTPS only.** A hosted Worker (any `PROVIDER_ENVIRONMENT` but `local` and `ci`) refuses a
-  plain-HTTP request on every host it serves with `403 {"error":"https_required"}`.
+  plain-HTTP request on every host it serves, a CORS preflight too, with
+  `403 {"error":"https_required"}`.
 - **Request budget.** The `REQUEST_LIMIT` Workers Rate Limiting binding holds the world's
-  `budgets.requestsPerMinute` over 60 seconds. Each request spends one unit under the caller's key:
-  `sub:<iss> <sub>` from its bearer token (a guest token's subject is the guest), else
-  `ip:<cf-connecting-ip>`. The claims are read before verification; a forged subject spends only
-  its own budget and authentication still refuses it. An exhausted budget answers
-  `429 {"error":"rate_limited"}` with `retry-after: 60`. Each world has its own counters, so one
-  world's traffic never spends another's budget, and players behind one address are counted apart.
+  `budgets.requestsPerMinute` over 60 seconds. Each request spends one unit under the caller's key, prefixed
+  with the Worker's `RUNTIME_ORIGIN`: `sub:<iss> <sub>` from a bearer token the world's trusted
+  issuers verify (a guest token's subject is the guest), else `ip:<cf-connecting-ip>`, so a forged
+  or invalid token spends its sender's address budget, never the subject it names. An exhausted
+  budget answers `429 {"error":"rate_limited"}` with `retry-after: 60`. Each world has its own
+  namespace and key prefix, so one world's traffic never spends another's budget, and players behind one address are counted apart.
   Cloudflare counts per location, so the limit is approximate. Without the binding (`local`, `ci`)
   nothing is limited.
 

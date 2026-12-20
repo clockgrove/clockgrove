@@ -231,7 +231,12 @@ import {
   refusingRuntimeQueueConsumers,
   TypedQueueConsumer,
 } from "./queues.js";
-import { admitRequest, type RequestLimitBinding } from "./request-admission.js";
+import {
+  admitRequest,
+  type CallerVerifier,
+  type RequestLimitBinding,
+  refusePlainHttp,
+} from "./request-admission.js";
 import { withRequestTrace } from "./request-trace.js";
 import type { RerunEnvironment } from "./rerun-model.js";
 import {
@@ -3303,14 +3308,27 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
   return worker.fetch(request);
 }
 
+/**
+ * The request budget's caller check: the world's trusted issuers verify the token as authentication
+ * does (signature, issuer, audience, expiry), with no identity link needed to count it.
+ */
+const verifyCaller =
+  (env: RuntimeEnvironment): CallerVerifier =>
+  (credential) =>
+    composeTrustedIssuers(env, async () => undefined).verifyToken(credential);
+
 export default {
   fetch(request: Request, env: RuntimeEnvironment): Promise<Response> {
-    return withRequestTrace(request, () =>
-      withCors(
-        request,
-        clientOrigins(env.CLIENT_ORIGINS),
-        async () => (await admitRequest(request, env)) ?? runtimeFetch(request, env),
-      ),
+    return withRequestTrace(
+      request,
+      async () =>
+        refusePlainHttp(request, env) ??
+        withCors(
+          request,
+          clientOrigins(env.CLIENT_ORIGINS),
+          async () =>
+            (await admitRequest(request, env, verifyCaller(env))) ?? runtimeFetch(request, env),
+        ),
     );
   },
   async queue(batch: MessageBatch, env: RuntimeEnvironment): Promise<void> {

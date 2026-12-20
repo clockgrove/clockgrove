@@ -72,14 +72,15 @@ async function buildDigest() {
   }
 }
 
-// Every planned resource that lives in a zone, with its record name or route pattern.
-function zoneResources(proposed) {
+// Every planned resource that lives in the world's zone, with its record name or route pattern. An
+// account-scoped resource whose schema also has a `zone_id` plans it as null and is left out.
+function zoneResources(proposed, zoneId) {
   const resources = (module) => [
     ...(module?.resources ?? []),
     ...(module?.child_modules ?? []).flatMap(resources),
   ];
   return resources(proposed.planned_values?.root_module)
-    .filter(({ values }) => values?.zone_id !== undefined)
+    .filter(({ values }) => values?.zone_id === zoneId)
     .map(({ address, values }) => ({ address, name: values.name ?? values.pattern }))
     .sort((a, b) => a.address.localeCompare(b.address));
 }
@@ -108,7 +109,10 @@ export async function planWorldDeploy({ world: directory, environment }) {
     servedAt: `https://${config.domains.runtime}`,
     buildDigest: build,
     plan: summarizePlan(environment, proposed),
-    zone: { id: config.safeIds.cloudflareZoneId, resources: zoneResources(proposed) },
+    zone: {
+      id: config.safeIds.cloudflareZoneId,
+      resources: zoneResources(proposed, config.safeIds.cloudflareZoneId),
+    },
     applied: false,
   };
 }

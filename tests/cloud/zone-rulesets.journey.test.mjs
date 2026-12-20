@@ -7,7 +7,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, expect, it } from "vitest";
-import { verifyPlan } from "../../scripts/ci/deployment-authority.mjs";
+import { retainedZoneRulesetArgs, verifyPlan } from "../../scripts/ci/deployment-authority.mjs";
 import { root } from "../../scripts/ci/evidence.mjs";
 import { planWorldOffline } from "../../scripts/infra-plan.mjs";
 
@@ -72,7 +72,7 @@ const config = {
 
 // A state written before the world's limits moved into its Worker: it holds only the two zone
 // rulesets. The provider's ruleset schema is at version 500 (its v4-to-v5 state migration); with
-// `-refresh=false` and `ignore_changes = all` the attributes only need to decode.
+// `-refresh=false`, an excluded or deleted ruleset's attributes only need to decode.
 function ruleset(resource, id, phase) {
   return {
     mode: "managed",
@@ -116,40 +116,51 @@ async function stateWithRulesets() {
   return file;
 }
 
-// The stage variables as the deploy passes them (scripts/ci/deploy.mjs, `apply`).
-const stageVars = (stage, preserve, retained) => [
+// The stage arguments as the deploy passes them (scripts/ci/deploy.mjs, `apply`): a state holding
+// old zone rulesets has them excluded from every stage's plan but routing's.
+const stageArgs = (stage, preserve, inventory) => [
   `-var=activation_stage=${stage}`,
   `-var=preserve_bindings=${preserve}`,
   `-var=preserve_public_activation=${preserve}`,
-  `-var=retained_zone_rulesets=${JSON.stringify(retained)}`,
+  ...retainedZoneRulesetArgs(inventory, stage),
 ];
 const stages = ["provision", "bindings", "routing"];
+const rulesets = ["cloudflare_ruleset.rate_limit[0]", "cloudflare_ruleset.waf[0]"];
 const rulesetChanges = (plan) =>
   (plan.resource_changes ?? [])
     .filter(({ type }) => type === "cloudflare_ruleset")
     .map(({ address, change }) => ({ address, actions: change.actions }))
     .sort((a, b) => a.address.localeCompare(b.address));
+const heldRulesets = (plan) =>
+  (plan.prior_state?.values?.root_module?.resources ?? [])
+    .map(({ address }) => address)
+    .filter((address) => address.startsWith("cloudflare_ruleset."))
+    .sort();
 
 it("keeps a serving world's old zone rulesets through provision and bindings and deletes them at routing, and creates none for a new world", async () => {
   const state = await stateWithRulesets();
+  const inventory = rulesets.map((address) => ({ address }));
   // A serving world: its bindings and public activation are preserved.
   const redeploy = stages.map((stage) =>
-    planWorldOffline({ scope, config, vars: stageVars(stage, true, ["rate_limit", "waf"]), state }),
+    planWorldOffline({ scope, config, vars: stageArgs(stage, true, inventory), state }),
   );
   const fresh = stages.map((stage) =>
-    planWorldOffline({ scope, config, vars: stageVars(stage, false, []) }),
+    planWorldOffline({ scope, config, vars: stageArgs(stage, false, []) }),
   );
   const [provision, bindings, routing, ...fromNothing] = await Promise.all([...redeploy, ...fresh]);
-  const kept = [
-    { address: "cloudflare_ruleset.rate_limit[0]", actions: ["no-op"] },
-    { address: "cloudflare_ruleset.waf[0]", actions: ["no-op"] },
-  ];
-  expect(rulesetChanges(provision)).toEqual(kept);
-  expect(rulesetChanges(bindings)).toEqual(kept);
-  expect(rulesetChanges(routing)).toEqual([
-    { address: "cloudflare_ruleset.rate_limit[0]", actions: ["delete"] },
-    { address: "cloudflare_ruleset.waf[0]", actions: ["delete"] },
-  ]);
+  // Before publication the rulesets stay in the state and in force: no plan touches them.
+  for (const plan of [provision, bindings]) {
+    expect(heldRulesets(plan)).toEqual(rulesets);
+    expect(rulesetChanges(plan)).toEqual([]);
+  }
+  expect(rulesetChanges(routing)).toEqual(
+    rulesets.map((address) => ({ address, actions: ["delete"] })),
+  );
+  // Plan review passes OpenTofu's own deletions, prior rules and all.
+  const deletions = {
+    resource_changes: routing.resource_changes.filter(({ type }) => type === "cloudflare_ruleset"),
+  };
+  expect(() => verifyPlan(deletions, config, "routing", true)).not.toThrow();
   for (const plan of fromNothing) expect(rulesetChanges(plan)).toEqual([]);
 }, 120_000);
 
@@ -181,6 +192,31 @@ it("reviews a zone ruleset deletion as allowed only at routing, and no other del
   expect(() =>
     verifyPlan(plan(["cloudflare_ruleset.waf[0]", ["delete", "create"]]), config, "routing", true),
   ).toThrow("destructive infrastructure plan refused");
+  // A ruleset is deleted only while it holds only the rules this world wrote.
+  const withRules = (address, expressions) => ({
+    resource_changes: [
+      {
+        address,
+        change: {
+          actions: ["delete"],
+          before: { rules: expressions.map((expression) => ({ expression })) },
+        },
+      },
+    ],
+  });
+  const own = 'http.host eq "cave.example.com"';
+  const review = (address, expressions) => () =>
+    verifyPlan(withRules(address, expressions), config, "routing", true);
+  expect(review("cloudflare_ruleset.rate_limit[0]", [own])).not.toThrow();
+  expect(review("cloudflare_ruleset.waf[0]", [`${own} and not ssl`])).not.toThrow();
+  for (const [address, expressions] of [
+    ["cloudflare_ruleset.waf[0]", [`${own} and not ssl`, 'http.host eq "shop.example.com"']],
+    ["cloudflare_ruleset.rate_limit[0]", ['http.host eq "fixture.example.com"']],
+    ["cloudflare_ruleset.rate_limit[0]", [`${own} and not ssl`]],
+  ])
+    expect(review(address, expressions)).toThrow(
+      `zone ruleset deletion refused: ${address} holds rules this world did not write`,
+    );
 });
 
 // runDeployment exposes no phase list to inject, so this reads the order of its stage calls in

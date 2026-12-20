@@ -128,12 +128,18 @@ export function ownedInventory(state) {
   return resources.sort((a, b) => a.address.localeCompare(b.address));
 }
 
-// The zone rulesets a world's state still holds from before its limits moved into its Worker, as
-// the configuration's `retained_zone_rulesets` names them.
-export function retainedZoneRulesets(inventory) {
-  return inventory
-    .map((resource) => /^cloudflare_ruleset\.(rate_limit|waf)\[0\]$/u.exec(resource.address)?.[1])
+// The plan arguments that keep a world's old zone rulesets, which its state still holds from before
+// its limits moved into its Worker, in force through the provision and bindings stages: those
+// plans exclude them. The configuration declares none, so the routing plan, which runs only after
+// the Worker carrying the limits is published, deletes them.
+export function retainedZoneRulesetArgs(inventory, stage) {
+  if (stage === "routing") return [];
+  const addresses = inventory
+    .map(
+      (resource) => /^(cloudflare_ruleset\.(?:rate_limit|waf))\[0\]$/u.exec(resource.address)?.[1],
+    )
     .filter(Boolean);
+  return [...new Set(addresses)].map((address) => `-exclude=${address}`);
 }
 
 export function deploymentRoleKeys(config) {
@@ -181,6 +187,23 @@ export function restoresRetiredRoles(others, backup) {
   return instances(backup, "neon_role").some((key) => migrated.has(key));
 }
 
+// A zone's entry-point ruleset is the zone owner's too: a world's old one is deleted only while
+// every rule it holds (the plan's prior state) is one the world's configuration wrote before its
+// limits moved into its Worker, never with a rule the owner has added since.
+export function assertOwnZoneRules(change, config) {
+  if (!change.address.startsWith("cloudflare_ruleset.")) return;
+  const host = `http.host eq "${config.domains.runtime}"`;
+  const own =
+    {
+      "cloudflare_ruleset.rate_limit[0]": [host],
+      "cloudflare_ruleset.waf[0]": [`${host} and not ssl`],
+    }[change.address] ?? [];
+  assert(
+    (change.change.before?.rules ?? []).every((rule) => own.includes(rule?.expression)),
+    `zone ruleset deletion refused: ${change.address} holds rules this world did not write`,
+  );
+}
+
 export function verifyPlan(plan, config, stage, preservePublic) {
   const allowed = resourceAddresses(config);
   const changes = plan.resource_changes ?? [];
@@ -191,6 +214,7 @@ export function verifyPlan(plan, config, stage, preservePublic) {
     // A world's old zone rulesets are only ever kept or, once its Worker carrying the limits is
     // published, deleted.
     const deletable = ruleset && stage === "routing" && change.change.actions.join() === "delete";
+    if (deletable) assertOwnZoneRules(change, config);
     assert(
       deletable || !change.change.actions.includes("delete"),
       "destructive infrastructure plan refused",

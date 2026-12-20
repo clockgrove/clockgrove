@@ -145,6 +145,14 @@ export function verifyWrangler(config, manifest, surface, root, configPath) {
     undefined,
     `${configPath}: ratelimits is added by the deploy at publication`,
   );
+  // OpenTofu owns the Worker's one hostname binding (its route on the runtime host). A Wrangler
+  // route could claim another world's host in the same zone, so a committed file declares none.
+  for (const key of ["route", "routes"])
+    assert.equal(
+      config[key],
+      undefined,
+      `${configPath}: ${key} is refused; OpenTofu binds the Worker to its runtime host`,
+    );
   assert.deepEqual(
     config.queues.producers.map(({ binding }) => binding).sort(),
     [...surface.manifest.queues, ...surface.manifest.deadLetterQueues].sort(),

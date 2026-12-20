@@ -32,6 +32,7 @@ import {
   tofuLimits,
 } from "./ci/deploy.mjs";
 import {
+  assertOwnZoneRules,
   deployScope,
   hostedTofuEnv,
   stateBackend,
@@ -96,10 +97,12 @@ function pinnedClockgrove(worldRepository, commit, prefix, inCheckout) {
 
 // Every name the commit gave the environment: its manifest's resource names (but the metrics
 // dataset, which only ages out), its Worker and Workflow names, and the names main.tf builds from
-// the environment (the zone rulesets).
+// the environment, and the names of the zone rulesets a world's state may still hold from before
+// its limits moved into its Worker, which main.tf no longer declares.
 // `scope` is the (world, environment) pair; the commit's main.tf names resources from its prefix.
 export function commitNames(config, wrangler, mainTf, scope) {
   const { analytics: _metrics, database, queues, buckets, ...single } = config.resources;
+  const prefix = resourcePrefix(scope.world, scope.environment).slice(0, -1);
   const templated = [...mainTf.matchAll(/\bname\s*=\s*"([^"]*)"/gu)]
     .map(([, name]) => name)
     .filter((name) => /\$\{local\.prefix\}/u.test(name))
@@ -119,6 +122,8 @@ export function commitNames(config, wrangler, mainTf, scope) {
       wrangler.name,
       ...(wrangler.workflows ?? []).map(({ name }) => name),
       ...templated,
+      `${prefix}-rate-limit`,
+      `${prefix}-waf`,
     ]),
   ].sort();
 }
@@ -525,6 +530,7 @@ export async function retire(target, commit, options = {}) {
             `the destroy plan would ${change.change.actions.join("+")} ${change.address}; refused`,
           );
           if (!change.change.actions.includes("delete")) continue;
+          assertOwnZoneRules(change, old);
           const named = plannedNames(change);
           const foreign = named.filter((name) => !ownNames.has(name));
           assert(

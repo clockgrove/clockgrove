@@ -22,7 +22,7 @@ Tool pins are in the [development reference](development.md#tools).
 
 OpenTofu (`infra/opentofu/main.tf`) owns the queues and dead-letter queues, three R2 buckets (artifacts, assets, backups; expiry only under `ephemeral/`), Hyperdrive, AI Gateway, Turnstile, an Access service token, the runtime hostname's DNS record and Worker route (no zone setting or ruleset), the Neon project, branch, database and migration role, and other roles' generated passwords.
 
-A hosted Worker refuses plain HTTP (403 `https_required`); its `REQUEST_LIMIT` Rate Limiting binding allows `budgets.requestsPerMinute` per 60 s per token subject, else client IP, per Cloudflare location.
+A hosted Worker refuses plain HTTP (403 `https_required`); its `REQUEST_LIMIT` Rate Limiting binding allows `budgets.requestsPerMinute` per 60 s per verified token subject, else client IP, per Cloudflare location.
 
 The deploy adds the `HYPERDRIVE` binding at publication; the backups bucket stays unbound. Keep queue names, DLQ targets and `_QUEUE_NAME` values identical. Grants, pgvector and schema belong to the [database runbook](database.md#schema-ownership-and-roles).
 
@@ -109,12 +109,12 @@ Follow these steps in order.
    | Account | Turnstile: Edit | The abuse-verification widget |
    | Account | Access: Service Tokens: Edit | The operations service token |
    | Account | Workers R2 Storage: Edit | The R2 buckets |
-   | Account | Workers Observability: Read | Cloud-suite failure logs and Wave 3 invocation checks |
+   | Account | Workers Observability: Read | Diagnostics only: the cloud check's logs after a server failure, and Wave 3 invocation checks |
    | Zone (the world's zone) | DNS: Edit | The runtime hostname's DNS record |
    | Zone | Workers Routes: Edit | The hostname's Worker route |
    | Zone | Zone WAF: Edit | Removing a world's old zone rulesets (redeploy, retirement) |
 
-   A deploy and a redeploy use every row but Zone WAF: Edit; a retirement uses every row but that and Workers Observability: Read. A redeploy or retirement of a world whose state still holds old zone rulesets also uses Zone WAF: Edit, only to delete them.
+   A deploy and a redeploy use every row but Zone WAF: Edit and Workers Observability: Read, and so does a retirement. A token used only to deploy may omit Workers Observability: Read; the cloud check then cannot attach the Worker's logs to a server failure. A redeploy or retirement of a world whose state still holds old zone rulesets also uses Zone WAF: Edit, only to delete them; it refuses to delete one that holds a rule the world did not write, so move that rule out first.
 
    Wave 3 staging measurements additionally require [Account Analytics Read](https://developers.cloudflare.com/analytics/graphql-api/getting-started/authentication/api-token-auth/).
 

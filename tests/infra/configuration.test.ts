@@ -464,6 +464,21 @@ describe("infrastructure validator", () => {
       change(config);
       expect(() => verifyWrangler(config, manifest, surface, root, file)).toThrow();
     }
+    // OpenTofu owns the hostname binding: a Wrangler route could take another world's host.
+    for (const [key, value] of [
+      ["route", "fixture.example.com/*"],
+      ["routes", [{ pattern: "fixture.example.com/*", zone_name: "example.com" }]],
+      ["routes", [{ pattern: "fixture.example.com", custom_domain: true }]],
+    ] as const)
+      expect(() =>
+        verifyWrangler(
+          { ...structuredClone(original), [key]: value },
+          manifest,
+          surface,
+          root,
+          file,
+        ),
+      ).toThrow(`${key} is refused; OpenTofu binds the Worker to its runtime host`);
   });
   it("refuses a runtime Durable Object or Workflow bound to another world's Worker", async () => {
     const surface = deploymentSurface(
