@@ -137,9 +137,20 @@ export function resourceAddresses(config) {
     "cloudflare_zero_trust_access_service_token.operations[0]",
     "cloudflare_dns_record.runtime[0]",
     "cloudflare_workers_route.runtime[0]",
-    "cloudflare_ruleset.rate_limit[0]",
-    "cloudflare_ruleset.waf[0]",
+    ...(config.sharedZone ? [] : zoneRulesetAddresses),
   ]);
+}
+
+// The zone entry-point rulesets a world owns unless it shares its zone (infra/opentofu/main.tf).
+export const zoneRulesetAddresses = [
+  "cloudflare_ruleset.rate_limit[0]",
+  "cloudflare_ruleset.waf[0]",
+];
+
+// The rulesets a world in a shared zone may still hold in state, from before it moved there; its
+// plan deletes them.
+export function retiredZoneRulesetAddresses(config) {
+  return config.sharedZone ? zoneRulesetAddresses : [];
 }
 
 // Whether restoring `backup` (a raw OpenTofu state file) would bring a Neon API role back to an
@@ -158,9 +169,19 @@ export function restoresRetiredRoles(others, backup) {
 
 export function verifyPlan(plan, config, stage, preservePublic) {
   const allowed = resourceAddresses(config);
+  const retired = retiredZoneRulesetAddresses(config);
   const changes = plan.resource_changes ?? [];
-  assert(changes.length <= allowed.size, "infrastructure resource bound exceeded");
+  assert(changes.length <= allowed.size + retired.length, "infrastructure resource bound exceeded");
   for (const change of changes) {
+    // Moving a world into a shared zone deletes the zone rulesets it owned; nothing else may
+    // happen to them.
+    if (retired.includes(change.address)) {
+      assert(
+        change.change.actions.every((action) => ["delete", "no-op"].includes(action)),
+        "unreviewed infrastructure plan action refused",
+      );
+      continue;
+    }
     assert(allowed.has(change.address), "undeclared infrastructure resource");
     assert(!change.change.actions.includes("delete"), "destructive infrastructure plan refused");
     assert(

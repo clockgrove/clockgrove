@@ -140,6 +140,9 @@ const manifestShape = z.strictObject({
     // The Cloudflare plan of the zone serving `domains`: it decides which rate-limiting rule the
     // zone can hold. `paid` is Pro or higher.
     cloudflareZonePlan: z.enum(["free", "paid"]),
+    // The world shares its Cloudflare zone with other worlds. It then owns only its host there (DNS
+    // record, Worker route), and its Worker enforces its request budget and HTTPS-only rule.
+    sharedZone: z.boolean().optional(),
     // Public account and zone identifiers are routing metadata, never credentials.
     safeIds: z.strictObject({
       cloudflareAccountId: z.string().regex(/^[a-f0-9]{32}$/),

@@ -53,10 +53,30 @@ locals {
     { for key, role in neon_role.database : key => role.password },
     { for key, generated in random_password.database : key => generated.result },
   )
+  # Cloudflare allows one zone entry-point ruleset per phase, so a world sharing its zone with other
+  # worlds owns no ruleset there: its Worker enforces its request budget and HTTPS-only rule.
+  shared_zone = try(local.config.sharedZone, false)
+  # What the world owns in its Cloudflare zone.
+  zone = local.cloud ? {
+    zone_id = local.config.safeIds.cloudflareZoneId
+    shared  = local.shared_zone
+    host    = local.config.domains.runtime
+    dns_record = {
+      name    = local.config.domains.runtime
+      type    = "CNAME"
+      content = local.config.domains.dnsTarget
+      proxied = true
+    }
+    workers_route = {
+      pattern = "${local.config.domains.runtime}/*"
+      script  = local.config.resources.worker
+    }
+    rulesets = local.shared_zone ? [] : ["${local.prefix}-rate-limit", "${local.prefix}-waf"]
+  } : null
   # The zone's rate-limiting rule, chosen by the environment's Cloudflare zone plan. A Free zone
   # allows only the Path field with 10-second periods and timeouts, so its rule counts the runtime
   # API on every host of the zone. A paid zone (Pro and up) counts the runtime host per minute.
-  rate_limit_rule = {
+  rate_limit_rule = local.shared_zone ? null : {
     free = {
       expression         = "http.request.uri.path wildcard \"/v1/*\""
       period             = 10
@@ -203,7 +223,7 @@ resource "cloudflare_workers_route" "runtime" {
   script  = local.config.resources.worker
 }
 resource "cloudflare_ruleset" "rate_limit" {
-  count   = local.count
+  count   = local.cloud && !local.shared_zone ? 1 : 0
   zone_id = local.config.safeIds.cloudflareZoneId
   name    = "${local.prefix}-rate-limit"
   kind    = "zone"
@@ -221,7 +241,7 @@ resource "cloudflare_ruleset" "rate_limit" {
   }]
 }
 resource "cloudflare_ruleset" "waf" {
-  count   = local.count
+  count   = local.cloud && !local.shared_zone ? 1 : 0
   zone_id = local.config.safeIds.cloudflareZoneId
   name    = "${local.prefix}-waf"
   kind    = "zone"

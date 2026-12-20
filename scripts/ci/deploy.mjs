@@ -24,6 +24,7 @@ import {
   ownedInventory,
   resourceAddresses,
   restrictedRolePasswords,
+  retiredZoneRulesetAddresses,
   roleConnections,
   scopeVars,
   stateSecrets,
@@ -769,7 +770,10 @@ export async function runDeployment() {
             }),
           ),
         );
-        const allowed = resourceAddresses(config);
+        const allowed = new Set([
+          ...resourceAddresses(config),
+          ...retiredZoneRulesetAddresses(config),
+        ]);
         assert(
           owned.length <= allowed.size && owned.every((resource) => allowed.has(resource.address)),
           "persisted resource ownership bounds exceeded",
@@ -935,6 +939,9 @@ export async function runDeployment() {
       wrangler.main = path.join(evidenceDirectory, "build/worker/cloudflare-entry.js");
       wrangler.hyperdrive = [{ binding: "HYPERDRIVE", id: hyperdrive }];
       wrangler.vars = workerVariables(config, wrangler.vars);
+      const { requestBudgetBinding } = await import("../../infra/check-configuration.mjs");
+      const requestBudget = requestBudgetBinding(config);
+      if (requestBudget) wrangler.ratelimits = [requestBudget];
       assert.equal(
         config.authentication.providerEnvironment,
         target,

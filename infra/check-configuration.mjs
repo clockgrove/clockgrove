@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -232,7 +233,9 @@ export async function checkWorldWrangler(world, manifest, wrangler, file, root =
 // zone plan. Cloudflare Free allows only the Path field and 10-second periods and timeouts
 // (https://developers.cloudflare.com/waf/rate-limiting-rules/#availability); Pro and up also allow
 // the Host field and 60-second periods.
+// A world in a shared zone owns no zone ruleset, so it has none.
 export function expectedRateLimitRule(manifest) {
+  if (manifest.sharedZone) return null;
   const perMinute = manifest.budgets.requestsPerMinute;
   return manifest.cloudflareZonePlan === "free"
     ? {
@@ -247,6 +250,20 @@ export function expectedRateLimitRule(manifest) {
         requests: perMinute,
         mitigation_timeout: 60,
       };
+}
+
+// The Workers Rate Limiting binding (wrangler `ratelimits`) through which a world in a shared zone
+// enforces its own request budget, null for a world owning its zone. Wrangler accepts a period of
+// only 10 or 60 seconds, and the namespace_id must be a positive integer string unique in the
+// account, so it is derived from the account-unique Worker name.
+export function requestBudgetBinding(manifest) {
+  if (!manifest.sharedZone) return null;
+  const hash = createHash("sha256").update(manifest.resources.worker).digest("hex");
+  return {
+    name: "REQUEST_BUDGET",
+    namespace_id: String(Number.parseInt(hash.slice(0, 7), 16) + 1),
+    simple: { limit: manifest.budgets.requestsPerMinute, period: 60 },
+  };
 }
 
 export const requiredSecrets = Object.fromEntries([
