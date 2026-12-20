@@ -8,7 +8,8 @@ import { OUTPUTS_ROOT, outputsDirectory, packOutputsDirectory } from "../../cli/
 import { REPO_ROOT } from "../../cli/repo.js";
 import { decodeCanonicalBytes } from "../../src/canonical-decode.js";
 import { advance, SECTION_EPOCH } from "../scenario/harness.js";
-import { checkScenarioGoldenLayout } from "./checks.js";
+import { checkContractCoverage, checkScenarioGoldenLayout } from "./checks.js";
+import { checkExternalPack } from "./external.js";
 import { ConformanceFailure } from "./failure.js";
 import {
   FIXTURE_SCENARIO,
@@ -152,6 +153,17 @@ describe("conformance negative controls", () => {
       expect(existsSync(join(pack.directory, "goldens", `${FIXTURE_SCENARIO}.json`))).toBe(false);
       const layout = await failureOf(() => checkScenarioGoldenLayout(pack));
       expect(layout.message).toContain('check "scenario-golden-layout"');
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "passes a world pack without engine contract coverage through pack check, and fails it as an engine pack",
+    async () => {
+      const pack = await packWith("bare-pack", { bare: true });
+      const coverage = await failureOf(() => checkContractCoverage(pack));
+      expect(coverage.message).toContain('check "contract-coverage"');
+      expect(await checkExternalPack(pack.directory)).toHaveLength(2);
     },
     TIMEOUT,
   );
