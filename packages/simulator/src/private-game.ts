@@ -94,7 +94,12 @@ type CharacterFact =
   | { readonly kind: "waited" }
   | { readonly kind: "recalled"; readonly objectId: string }
   /** The expedition command a structured action played. */
-  | { readonly kind: "expedition"; readonly command: string };
+  | {
+      readonly kind: "expedition";
+      readonly command: string;
+      /** The action was fatal and answered `confirm`: it takes effect when repeated. */
+      readonly warned?: true;
+    };
 
 export type RefereeProposal =
   | { readonly kind: "none" }

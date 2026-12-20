@@ -12,6 +12,7 @@ import type {
   PrivateGameSession,
   Refusal,
 } from "./private-game.js";
+import { SCENARIO_LIMITS } from "./scenario/document.js";
 import { clonePlain } from "./scenario/support.js";
 
 /**
@@ -78,14 +79,16 @@ export function expeditionSessions(definition: PrivateGameDefinition, home: Spac
     let last: readonly ExpeditionEvent[] = [];
     const journal: GameEvent[] = [{ kind: "started", gameId, guestId }];
     const places = new Map<number, string>();
-    // The journal positions of the actions undo can still take back.
+    // The journal positions of the actions undo can still take back, and the active turn
+    // before each: a control (a warning, a cancel, undo) is no turn.
     const done: number[] = [];
+    const before: number[] = [];
+    let turn = 0;
 
     function read(refusal?: Refusal, extra?: Partial<GameAnswer>): GameAnswer {
       const { state: s, prompt } = game.view();
       const look = room(s.place);
       const here = (where: SpaceId | "carried") => where === s.place;
-      const turn = game.journal().at(-1)?.position ?? 0;
       return clonePlain({
         gameId,
         guestId,
@@ -95,11 +98,12 @@ export function expeditionSessions(definition: PrivateGameDefinition, home: Spac
         outcome: s.won ? "won" : "playing",
         look: {
           ...look,
-          entities: look.entities.filter(
-            (entity) =>
-              (entity.id !== lamp.id || here(s.lamp)) &&
-              (entity.id !== treasure.id || here(s.treasure)),
-          ),
+          // The fixtures from the world, the lamp and the treasure where they are now.
+          entities: [
+            ...look.entities.filter((entity) => entity.id !== lamp.id && entity.id !== treasure.id),
+            ...(here(s.lamp) ? [lamp] : []),
+            ...(here(s.treasure) ? [treasure] : []),
+          ],
         },
         inventory: [
           ...(s.lamp === "carried" ? [lamp.id] : []),
@@ -131,21 +135,52 @@ export function expeditionSessions(definition: PrivateGameDefinition, home: Spac
       last = [];
       const { state: s, prompt, commands } = game.view();
       if (s.won) return read({ code: "won", reason: "The treasure is home." });
-      const chosen = command(action, prompt ? bound.actions(s) : commands);
-      if (typeof chosen !== "string") return read(chosen);
+      const limit = turn >= SCENARIO_LIMITS.steps;
+      const chosen = limit
+        ? { code: "turn-limit", reason: "Undo or start over to continue." }
+        : command(action, prompt ? bound.actions(s) : commands);
+      if (typeof chosen !== "string") {
+        if (!prompt) return read(chosen);
+        // Any other action cancels a pending warning, a refused one too, and the journal
+        // keeps the cancel so resume and replay cancel it again.
+        game.act("cancel");
+        journal.push({ kind: "action", action, event: { kind: "expedition", command: "cancel" } });
+        return remember(read(chosen));
+      }
       if (prompt && prompt.command !== chosen) game.act("cancel");
       const record = game.act(prompt?.command === chosen ? "confirm" : chosen);
       if (!record) return read({ code: "policy-denied", reason: "That is not possible now." });
       last = record.events;
-      done.push(
-        journal.push({ kind: "action", action, event: { kind: "expedition", command: chosen } }),
-      );
+      const position = journal.push({
+        kind: "action",
+        action,
+        event: { kind: "expedition", command: chosen, ...(record.prompt ? { warned: true } : {}) },
+      });
+      // A warning is no turn; a death takes the undo history with it.
+      if (!record.prompt) {
+        if (record.events.some((event) => event.kind === "death")) {
+          done.length = 0;
+          before.length = 0;
+        } else {
+          done.push(position);
+          before.push(turn);
+        }
+        turn += 1;
+      }
       return remember(read());
     }
     function undo(): GameAnswer {
       last = [];
-      if (!game.view().commands.includes("undo")) return read();
+      // Undo cancels a pending warning first, and the journal keeps that cancel.
+      const cancelled = game.view().prompt !== null;
+      if (cancelled) game.act("cancel");
+      if (!game.view().commands.includes("undo")) {
+        if (!cancelled) return read();
+        journal.push({ kind: "undo", action: null });
+        return remember(read());
+      }
       game.act("undo");
+      turn = before.pop() ?? 0;
       journal.push({ kind: "undo", action: done.pop() ?? null });
       return remember(read());
     }
@@ -153,6 +188,8 @@ export function expeditionSessions(definition: PrivateGameDefinition, home: Spac
       last = [];
       game = games.start();
       done.length = 0;
+      before.length = 0;
+      turn = 0;
       journal.push({ kind: "start-over" });
       return remember(read());
     }

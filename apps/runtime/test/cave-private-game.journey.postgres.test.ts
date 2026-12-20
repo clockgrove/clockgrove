@@ -162,14 +162,17 @@ if (step === "start") {
   const game = JSON.parse(saved);
   const resumed = await client.current(...game);
   const walked = await act(game, { kind: "move", exit: "mouth" });
+  for (const exit of ["seep", "stairs", "ledge", "gallery"]) await act(game, { kind: "move", exit });
+  await act(game, { kind: "wait" });
+  // A fatal wait warns; a refused move cancels the warning; the next wait warns again.
+  const warned = await act(game, { kind: "wait" });
+  const cancelled = await act(game, { kind: "move", exit: "up" });
+  await act(game, { kind: "wait" });
   const { journal } = await client.journal(...game);
-  const copied = await fetch(origin + "/v1/private-games/" + game[0] + "/copy", {
-    method: "POST",
-    headers: { authorization: "Bearer " + process.env.LOCAL_OWNER, "content-type": "application/json" },
-    body: JSON.stringify({ position: journal.length })
-  }).then(response => response.json());
+  const copied = await client.copy(game[0], process.env.LOCAL_OWNER, journal.length);
   const copy = await client.current(copied.answer.gameId, copied.token);
-  console.log(JSON.stringify({ resumed, walked, journal, copy }));
+  const died = await client.act(copied.answer.gameId, copied.token, { kind: "wait" });
+  console.log(JSON.stringify({ resumed, walked, warned, cancelled, journal, copy, died }));
 }
 `;
 
@@ -198,15 +201,25 @@ it("starts, plays, resumes and replays an expedition pack through the packed cli
   expect(later.resumed).toMatchObject({ turn: 1, inventory: ["cave.lantern"] });
   expect(later.walked).toMatchObject({ turn: 2, inventory: ["cave.lantern"] });
   expect(later.walked.look.name).not.toBe(first.took.look.name);
+  expect(later.warned).toMatchObject({ turn: 7, refusal: { code: "confirm" } });
+  expect(later.cancelled).toMatchObject({ turn: 7, refusal: { code: "no-exit" } });
   expect(later.journal.map((entry: { kind: string }) => entry.kind)).toEqual([
     "started",
-    "action",
-    "action",
+    ...Array(10).fill("action"),
   ]);
   expect(later.journal[2]).toMatchObject({ action: { kind: "move", exit: "mouth" } });
+  // The warning, the cancelling refused move and the second warning are journaled.
+  expect(later.journal.slice(8).map((entry: { action: object }) => entry.action)).toEqual([
+    { kind: "wait" },
+    { kind: "move", exit: "up" },
+    { kind: "wait" },
+  ]);
+  // The owner's copy, made through the client, keeps the pending warning; waiting confirms it.
   expect(later.copy).toMatchObject({
-    turn: 2,
+    turn: 7,
     inventory: ["cave.lantern"],
-    look: later.walked.look,
+    refusal: { code: "confirm" },
   });
+  expect(later.died).toMatchObject({ turn: 8, inventory: [] });
+  expect(later.died).not.toHaveProperty("refusal");
 }, 240_000);

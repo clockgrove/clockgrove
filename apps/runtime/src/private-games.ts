@@ -246,6 +246,15 @@ export function feedQuery(params: URLSearchParams) {
   return query;
 }
 
+/**
+ * An expedition journals two refused actions: a fatal one's warning, answered `confirm`, and
+ * an action that cancelled a pending warning. Replay meets the same refusal for each.
+ */
+function expectedRefusal(event: Extract<GameEvent, { kind: "action" }>["event"], code: string) {
+  if (event.kind !== "expedition") return false;
+  return event.warned === true ? code === "confirm" : event.command === "cancel";
+}
+
 function replayPrefix(
   game: ReturnType<ReturnType<typeof createPrivateGameWorld>["start"]>,
   journal: readonly GameEvent[],
@@ -256,11 +265,13 @@ function replayPrefix(
       case "hint-request":
         if ("refusal" in game.hint()) throw new Error("Inconsistent hint request");
         break;
-      case "action":
+      case "action": {
         // A cave's recorded character choices, made again on menus regenerated for the guest.
-        if (game.act(entry.action, entry.decisions, true).refusal)
+        const { refusal } = game.act(entry.action, entry.decisions, true);
+        if (refusal && !expectedRefusal(entry.event, refusal.code))
           throw new Error("Inconsistent game journal");
         break;
+      }
       case "undo":
         game.undo();
         break;

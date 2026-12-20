@@ -55,6 +55,51 @@ it("plays an expedition through the structured private-game protocol", () => {
   expect(game.act({ kind: "referee", action: "dig" }).refusal?.code).toBe("referee-off");
 });
 
+it("counts active turns, cancels a warning on any action and shows dropped things", () => {
+  const world = bind();
+  const lantern = decodeOpaqueId("cave.lantern", "ObjectId");
+  const game = world.start(issuer);
+  // Each accepted action is one turn; undo takes one back; controls are none.
+  expect(game.act({ kind: "pickup", objectId: lantern }).turn).toBe(1);
+  expect(game.act({ kind: "light", target: "lantern" }).turn).toBe(2);
+  expect(game.undo().turn).toBe(1);
+  expect(game.act({ kind: "move", exit: "mouth" }).turn).toBe(2);
+  for (const exit of ["seep", "stairs", "ledge", "gallery"]) game.act({ kind: "move", exit });
+  expect(game.act({ kind: "wait" }).turn).toBe(7);
+  expect(game.act({ kind: "wait" }).refusal?.code).toBe("confirm");
+  // A refused action cancels the warning: the next wait warns again rather than kills.
+  expect(game.act({ kind: "move", exit: "up" })).toMatchObject({
+    turn: 7,
+    refusal: { code: "no-exit" },
+  });
+  const resumed = world.resume(issuer, game.snapshot().journal);
+  for (const copy of [game, resumed]) {
+    expect(copy.act({ kind: "wait" })).toMatchObject({ turn: 7, refusal: { code: "confirm" } });
+    expect(copy.undo()).toMatchObject({ turn: 6, inventory: [lantern] });
+  }
+  expect(world.replay(game.snapshot().journal)).toEqual(game.snapshot());
+  // Death drops the lantern on the approach, where the room now shows it.
+  game.act({ kind: "move", exit: "gallery" });
+  game.act({ kind: "wait" });
+  game.act({ kind: "wait" });
+  const died = game.act({ kind: "wait" });
+  expect(died).toMatchObject({ turn: 8, inventory: [] });
+  expect(died.look.ok && died.look.entities.map((e) => e.id)).not.toContain(lantern);
+  const route = ["mouth", "seep", "stairs", "ledge"];
+  const there = route.map((exit) => game.act({ kind: "move", exit })).at(-1)!;
+  expect(there.look.ok && there.look.entities.map((e) => e.id)).toContain(lantern);
+  expect(game.act({ kind: "pickup", objectId: lantern })).toMatchObject({ inventory: [lantern] });
+});
+
+it("refuses an expedition's turn past the simulator's limit until undo", () => {
+  const game = bind().start(issuer);
+  for (let i = 0; i < 256; i++) expect(game.act({ kind: "wait" })).not.toHaveProperty("refusal");
+  expect(game.act({ kind: "wait" })).toMatchObject({ turn: 256, refusal: { code: "turn-limit" } });
+  expect(game.undo().turn).toBe(255);
+  expect(game.act({ kind: "wait" })).toMatchObject({ turn: 256 });
+  expect(game.startOver().turn).toBe(0);
+});
+
 function travel(start: ExpeditionState, ...actions: ExpeditionAction[]) {
   let state = start;
   for (const action of actions) {

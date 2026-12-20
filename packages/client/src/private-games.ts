@@ -780,6 +780,25 @@ export class PrivateGameClient {
   start(token?: string, options?: PrivateGamePlayerOptions): PlayerResult<PrivateGameStart> {
     return this.request(options, "", token, decodePrivateGameStart, "POST");
   }
+  /**
+   * Copy a recorded game through journal `position` (1 selects `started`) with the world
+   * owner's bearer token. The answer is a guest start: play the copy with its token.
+   */
+  copy(
+    gameId: string,
+    ownerToken: string,
+    position: number,
+    options?: PrivateGamePlayerOptions,
+  ): PlayerResult<PrivateGameStart> {
+    return this.request(
+      options,
+      `${gamePath(gameId)}/copy`,
+      ownerToken,
+      decodePrivateGameStart,
+      "POST",
+      { position: positiveInteger(position, "position") },
+    );
+  }
   act(
     gameId: string,
     token: string,

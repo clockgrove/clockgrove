@@ -100,6 +100,12 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
     .filter(({ id }) => id === hermit.actorId || id === tinker.actorId)
     .map(({ id, name }): PrivateGamePerson => ({ id, name, kind: "inhabitant" }));
   const person = (id: string) => characters.find((character) => character.id === id)!;
+  /** Another member of a shared board, as a viewer perceives them. */
+  const visitorPerson = (id: string): PrivateGamePerson => ({
+    id,
+    name: "another visitor",
+    kind: "visitor",
+  });
   const roomOf = (s: CaveState, id: string) =>
     id === tinker.actorId ? tinker.route[s.phase]! : origin.get(id)!;
   const fixtures = policy.entities.filter(
@@ -299,6 +305,8 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
       case "touch":
       case "extinguish":
         return policyDenied("This cave does not allow that.");
+      case "referee":
+        return deny("referee-off", "The referee is off for this game.");
       default:
         throw new Error("Unknown game action");
     }
@@ -558,7 +566,13 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
       for (const [other, prior] of views) {
         if (other === actor) continue;
         const now = board.visitor(decodeOpaqueId(other, "SubjectId")).state();
-        for (const perception of perceive(prior, now, moves(prior, now), other, speaker))
+        const seen = perceive(prior, now, moves(prior, now), other, speaker);
+        // The acting visitor's own walk, perceived where the viewer is.
+        const there = place(now, other);
+        const was = place(before, actor) === there;
+        const is = place(after, actor) === there;
+        if (was !== is) seen.push({ kind: is ? "arrived" : "left", person: visitorPerson(actor) });
+        for (const perception of seen)
           feed.push({ position: feed.length + 1, cause: record.turn, actor: other, perception });
         views.set(other, now);
       }
@@ -575,6 +589,12 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
     if (!bytesEqual(canonicalBytes(history), canonicalBytes(board.journal())))
       throw new Error("Inconsistent cave journal");
 
+    /** The other members standing in `where`, each in their own state. */
+    const members = (subject: string, where: string) =>
+      [...views.keys()]
+        .filter((m) => m !== subject)
+        .filter((m) => place(board.visitor(decodeOpaqueId(m, "SubjectId")).state(), m) === where)
+        .map(visitorPerson);
     function visitor(subject: string) {
       const id = decodeOpaqueId(subject, "SubjectId");
       const own = () => board.journal().filter((record) => record.actor === subject);
@@ -594,6 +614,7 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
           maximumScore: treasures.length,
           outcome: s.won ? "won" : "playing",
           ...scene(s, subject),
+          people: [...present(s, place(s, subject)), ...members(subject, place(s, subject))],
           credit,
           ...(burningLanterns ? { burningLanterns } : {}),
           ...(explanations?.length ? { explanations } : {}),
