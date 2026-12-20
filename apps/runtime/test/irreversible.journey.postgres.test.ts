@@ -30,6 +30,7 @@ it("warns before a marked strike or destructive ruling and replays the confirmed
           payload: { schemaVersion: 1, ...fields },
         });
         expect(result.status, JSON.stringify(result.body)).toBe(status);
+        if (key === "lethal") expect(JSON.stringify(result.body)).not.toContain("beacon.master");
         return decodeCanonicalNode(result.body);
       };
       const why = async (eventId: string) => {
@@ -101,13 +102,43 @@ it("warns before a marked strike or destructive ruling and replays the confirmed
         changed: true,
         confirmed: true,
       });
-      await expectHistoryReplayInert(owner, async () => calls);
       expect(calls).toBe(1);
+      await issue("discover", null, "visitor.sense", { action: { kind: "listen" } });
+      const blow = {
+        toolId,
+        targetId: "visitor-object-0",
+        action: "Strike the keeper with the hammer.",
+      };
+      expect(await issue("warn", 3n, "visitor.referee", blow, 409)).toMatchObject(
+        warning("This will end Keeper’s life."),
+      );
+      const confirm = () =>
+        issue("lethal", 3n, "visitor.referee", { ...blow, confirmCommandId: "warn" });
+      const lethal = await confirm();
+      expect(lethal).toMatchObject({
+        events: [
+          {
+            type: "visitor.referee",
+            payload: { effect: { transition: { targetId: blow.targetId, killed: true } } },
+          },
+          { type: "lifecycle.died" },
+        ],
+      });
+      expect(
+        await owner.sql(
+          "SELECT payload->>'lifecycleActorId' FROM clockgrove.events WHERE event_id='lethal:event:1'",
+        ),
+      ).toBe("beacon.master");
+      expect(await confirm()).toEqual(lethal);
+      await expectHistoryReplayInert(owner, async () => calls);
+      expect(calls).toBe(2);
     },
     {
       async modelTransport() {
         calls++;
-        return recordedResponse('{"proposal":{"kind":"destroy"}}');
+        return recordedResponse(
+          calls === 1 ? '{"proposal":{"kind":"destroy"}}' : '{"proposal":{"kind":"kill"}}',
+        );
       },
     },
   );

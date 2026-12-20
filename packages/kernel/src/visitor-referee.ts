@@ -108,7 +108,7 @@ export function decideVisitorReferee(
       !target?.needs ||
       !lifecycle ||
       !lifecycleForKind(lifecycle, target.archetypeId) ||
-      target.lifecycle?.status !== "active" ||
+      (target.lifecycle !== undefined && target.lifecycle.status !== "active") ||
       target.movement?.status === "active" ||
       current.state.surfaces?.carried.some((row) => row.objectId === targetId) ||
       !current.state.lifecycle?.entries.some((e) => e.objectId === targetId && e.death === null) ||
