@@ -7,7 +7,12 @@ import {
   parseVisitorPolicy,
   validateWorldPack,
 } from "@clockgrove/world-pack-sdk";
-import { createSimulatorPackPorts, previewSeedProjection, seedGenesis } from "../src/index.js";
+import {
+  createSimulatorPackPorts,
+  type PrivateGameDefinition,
+  previewSeedProjection,
+  seedGenesis,
+} from "../src/index.js";
 import { loadPack } from "./conformance/pack-source.js";
 import { type Json, sha256Hex } from "./fixtures/lamp-hall.js";
 
@@ -116,12 +121,9 @@ export async function caveFixture(trap = false) {
   if (!built.ok) throw new Error(JSON.stringify(built.error));
   const seed = await seedGenesis({ artifact: built.value.artifact, source }, ports);
   if (!seed.ok) throw new Error(JSON.stringify(seed.error));
-  return {
-    source,
-    home: decodeOpaqueId(policy.entrySpaceId, "SpaceId"),
-    definition: {
-      state: seed.value.bundle.state,
-      policy: { ...policy, spaceDefinitions: validated.value.spaces },
-    },
+  const definition: PrivateGameDefinition = {
+    state: seed.value.bundle.state,
+    policy: { ...policy, spaceDefinitions: validated.value.spaces },
   };
+  return { source, home: decodeOpaqueId(policy.entrySpaceId, "SpaceId"), definition };
 }
