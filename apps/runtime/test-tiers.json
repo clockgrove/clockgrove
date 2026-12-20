@@ -214,6 +214,11 @@
     "claim": "The runtime fails closed during a canonical database outage and recovers when connections return",
     "reason": "Nightly (questions 3 and 4): a recovery claim whose time is the method (stopping and restarting a stack, an outage); it protects a stack claim the testing runbook keeps on the full stack."
   },
+  "test/cave-private-game.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 9,
+    "claim": "A player importing only the packed client talks, gives and hears Bellwater's characters, and follows them on the perception feed."
+  },
   "test/causal-entry-points.postgres.test.ts": {
     "tier": 0,
     "seconds": 2.5,
