@@ -190,12 +190,12 @@ once. Unsupported capabilities are absent. `reason` is
 `conversation_not_permitted` when a world safety rule refuses the viewer's free text.
 Cognitive and interpreted entities offer Talk until death. Actors and canonical entities offer Why.
 
-Optional Why fields [`visitorUse`](visitor-anchors.md#visitor-use-and-physical-condition) and
-`visitorReferee` require matching `public_scene` journal `eventId` values in `grounding.citations`.
-`confirmed: true` identifies confirmed irreversible acts (referee requires `changed: true`).
-`visitorReferee` reports `visitor.referee` `eventId`, engine `reason`, boolean `changed`,
-`disclosure` (`voiceMode: "interpreted"`, `text: "AI referee decision"`) and `mark` (1–3)
-exactly when changed. Visitor text, principal identity and model receipts stay private.
+Why’s optional [`visitorUse`](visitor-anchors.md#visitor-use-and-physical-condition) and `visitorReferee`
+require matching `public_scene` journal `eventId` in `grounding.citations`.
+Irreversible acts carry `confirmed: true` (referee requires `changed: true`).
+`visitorReferee` reports `visitor.referee`’s `eventId`, engine `reason`, boolean `changed` and
+`disclosure` (`voiceMode: "interpreted"`, `text: "AI referee decision"`).
+Include `mark` (1–3) exactly when changed. Visitor text, identities and receipts stay private.
 
 ### Private cognition
 
