@@ -17,7 +17,11 @@ import { basename, join } from "node:path";
 import { parseArgs } from "node:util";
 import { Octokit } from "@octokit/rest";
 import { createPilotJudge } from "./judge-rubric-pilot.mjs";
-import { checkScriptedConversations, pilotEvidence } from "./rubric-pilot-evidence.mjs";
+import {
+  checkConversation,
+  checkScriptedConversations,
+  pilotEvidence,
+} from "./rubric-pilot-evidence.mjs";
 import { runParticipant } from "./scripted-rubric-pilot.mjs";
 import { stagingOwner } from "./staging-runtime.mjs";
 
@@ -29,6 +33,55 @@ const EVIDENCE = { owner: "clockgrove", repo: "internal" };
 const quiet = { debug() {}, info() {}, warn() {}, error() {} };
 
 class PilotCredentialError extends Error {}
+
+// A failure names the step it happened in and the error's kind, never its message, stack or any
+// provider body: assertion errors and provider diagnostics can contain private dialogue.
+const failedStep = Symbol("pilot step");
+
+/**
+ * Runs `action`, labelling an error it throws or rejects with `name`, outermost label first. A
+ * synchronous action stays synchronous.
+ */
+function within(name, action) {
+  const label = (error) => {
+    if (error !== null && typeof error === "object" && Object.isExtensible(error)) {
+      const inner = error[failedStep];
+      error[failedStep] = inner ? `${name}: ${inner}` : name;
+    }
+    throw error;
+  };
+  try {
+    const result = action();
+    return typeof result?.then === "function" ? result.then(undefined, label) : result;
+  } catch (error) {
+    return label(error);
+  }
+}
+
+const safe = (value, pattern = /^[A-Za-z0-9_.:/-]{1,80}$/u) =>
+  typeof value === "string" && pattern.test(value) ? value : undefined;
+
+function kind(error) {
+  if (error === null || typeof error !== "object") return typeof error;
+  const name = safe(error.name, /^[A-Za-z][A-Za-z0-9_]{0,63}$/u) ?? "unnamed error";
+  const code = safe(error.code) ?? safe(error.type);
+  const status = [error.status, error.statusCode].find(Number.isInteger);
+  return [
+    name,
+    ...(safe(error.route) ? [`on ${error.route}`] : []),
+    ...(code ? [`code ${code}`] : []),
+    ...(status ? [`HTTP ${status}`] : []),
+  ].join(" ");
+}
+
+/** The one line a failed pilot prints: its step and the kind of the error and of its cause. */
+export function pilotFailure(error) {
+  if (error instanceof PilotCredentialError) return error.message;
+  // Every step after the arguments, deploy and output directory are read carries a label.
+  const step = error?.[failedStep] ?? "setup";
+  const cause = error?.cause === undefined ? "" : ` (cause: ${kind(error.cause)})`;
+  return `Pilot failed at ${step}: ${kind(error)}${cause}.`;
+}
 
 async function stagingCredential() {
   try {
@@ -71,7 +124,7 @@ export async function runRubricPilot(args, env, transport = fetch) {
 
   // The hosted job retains its entire output even on failure or timeout, so scored records stay
   // in a scratch directory and go only to the private evidence repository.
-  const out = await mkdtemp(join(tmpdir(), "rubric-"));
+  const out = await within("scratch directory", () => mkdtemp(join(tmpdir(), "rubric-")));
   try {
     const github = new Octokit({
       auth: env.PILOT_EVIDENCE_TOKEN,
@@ -94,18 +147,22 @@ export async function runRubricPilot(args, env, transport = fetch) {
       deploy,
     });
     const folder = `evidence/rubric-pilot/${deploy.commit}/run-${env.GITHUB_RUN_ID ?? "local"}-${env.GITHUB_RUN_ATTEMPT ?? "1"}`;
-    for (const file of files)
-      await github.rest.repos.createOrUpdateFileContents({
-        ...EVIDENCE,
-        path: `${folder}/${basename(file)}`,
-        message: `Rubric pilot evidence for ${deploy.commit.slice(0, 12)}`,
-        content: (await readFile(file)).toString("base64"),
-      });
+    for (const [index, file] of files.entries())
+      await within(`evidence upload ${index + 1}`, async () =>
+        github.rest.repos.createOrUpdateFileContents({
+          ...EVIDENCE,
+          path: `${folder}/${basename(file)}`,
+          message: `Rubric pilot evidence for ${deploy.commit.slice(0, 12)}`,
+          content: (await readFile(file)).toString("base64"),
+        }),
+      );
     const stored = { ...summary, stored: `${EVIDENCE.owner}/${EVIDENCE.repo}/${folder}` };
-    await writeFile(join(destination, "summary.json"), `${JSON.stringify(stored)}\n`, {
-      flag: "wx",
-      mode: 0o600,
-    });
+    await within("summary write", () =>
+      writeFile(join(destination, "summary.json"), `${JSON.stringify(stored)}\n`, {
+        flag: "wx",
+        mode: 0o600,
+      }),
+    );
     return stored;
   } finally {
     await rm(out, { recursive: true, force: true });
@@ -113,24 +170,28 @@ export async function runRubricPilot(args, env, transport = fetch) {
 }
 
 async function score({ out, models, apiKey, transport, credential, deploy }) {
-  const judge = await createPilotJudge({
-    models,
-    apiKey,
-    transport,
+  const judge = await within("judge calibration", () =>
+    createPilotJudge({ models, apiKey, transport, within }),
+  );
+  const records = await within("participant against staging", () =>
+    runParticipant({ credential, deploy, out, transport, within }),
+  );
+  await within("scripted-conversation check", async () => {
+    for (const [index, record] of records.entries())
+      await within(`conversation ${index + 1}`, () => checkConversation(record));
+    checkScriptedConversations(records);
   });
-  const records = await runParticipant({ credential, deploy, out, transport });
-  checkScriptedConversations(records);
   const files = [];
   for (const [index, record] of records.entries()) {
-    const scores = await judge(record);
+    const scores = await within(`judging record ${index + 1}`, () => judge(record, within));
     const file = join(out, `scored-${index + 1}.json`);
-    await writeFile(file, `${JSON.stringify({ ...record, scores })}\n`, {
-      flag: "wx",
-      mode: 0o600,
-    });
+    await within(`scored record ${index + 1} write`, () =>
+      writeFile(file, `${JSON.stringify({ ...record, scores })}\n`, { flag: "wx", mode: 0o600 }),
+    );
     files.push(file);
   }
-  const summary = { candidate: deploy.commit, evidence: await pilotEvidence(deploy.commit, files) };
+  const evidence = await within("evidence summary", () => pilotEvidence(deploy.commit, files));
+  const summary = { candidate: deploy.commit, evidence };
   return { summary, files };
 }
 
@@ -138,12 +199,7 @@ if (import.meta.main) {
   try {
     console.log(JSON.stringify(await runRubricPilot(process.argv.slice(2), process.env)));
   } catch (error) {
-    // Assertion errors and provider diagnostics can contain private dialogue.
-    console.error(
-      error instanceof PilotCredentialError
-        ? error.message
-        : "Pilot failed. Check credentials, deployment, output directory and judge calibration.",
-    );
+    console.error(pilotFailure(error));
     process.exitCode = 1;
   }
 }

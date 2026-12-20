@@ -161,6 +161,7 @@ function settle(input: Settlement | PhysicalSettlement) {
       rooms,
       new Set(burningSpaces(current.state, input.senses)),
       new Set(burningSpaces(after, senses)),
+      { before: current.state, after },
     )) {
       append(VISITOR_HEARING, {
         ...hearing,

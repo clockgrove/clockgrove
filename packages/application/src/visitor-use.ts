@@ -3,6 +3,7 @@ import { replayVisitorUse, type VisitorUseTransition } from "@clockgrove/kernel"
 import { PartitionStateIntegrityError } from "./partition-state.js";
 
 export type VisitorUsePayload = Omit<VisitorUseTransition, "personaId"> & {
+  readonly confirmed?: true;
   readonly revision: string;
   readonly simulationTime: string;
 };

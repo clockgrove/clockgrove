@@ -22,7 +22,7 @@ import {
   decodeCanonicalNode,
   encodeCanonicalNode,
 } from "./canonical-node.js";
-import { VISITOR_SPEECH } from "./event-registry.js";
+import { VISITOR_HEARING, VISITOR_REFEREE, VISITOR_SPEECH, VISITOR_USE } from "./event-registry.js";
 import type { JournalRangeReader, StoredEvent } from "./journal-reader.js";
 import { type PartitionReplayPorts, replayReached, replayToSequence } from "./partition-replay.js";
 import type {
@@ -217,6 +217,45 @@ export class InspectionIntegrityError extends Error {
   }
 }
 
+// Visitor receipts omit sensory evidence (03_journal.sql). Its IDs still occupy the
+// subsequent command indices, so a missing public lifecycle event cannot pass as private.
+function matchesVisitorProjection(
+  receipt: CommandReceipt,
+  events: readonly StoredEvent[],
+): boolean {
+  const { committedEventIds: ids, result } = receipt;
+  if (
+    (events[0]?.type !== VISITOR_REFEREE && events[0]?.type !== VISITOR_USE) ||
+    events.length >= ids.length ||
+    !result ||
+    typeof result !== "object" ||
+    !("events" in result) ||
+    !Array.isArray(result.events)
+  )
+    return false;
+  const stored: unknown[] = result.events;
+  if (stored.length !== events.length && stored.length !== ids.length) return false;
+  return ids.every((id, index) => {
+    const event = stored[index];
+    if (index >= stored.length) return id === `${receipt.commandId}:event:${index}`;
+    if (
+      !event ||
+      typeof event !== "object" ||
+      !("eventId" in event) ||
+      event.eventId !== id ||
+      !("privacyClass" in event) ||
+      !("type" in event)
+    )
+      return false;
+    const visible = events[index];
+    return visible
+      ? visible.eventId === id &&
+          visible.type === event.type &&
+          event.privacyClass === "public_scene"
+      : event.type === VISITOR_HEARING && event.privacyClass === "operator_evidence";
+  });
+}
+
 /**
  * Reads one command's causal chain under the caller's authorization: receipt and authority decision,
  * events through the verified range reader, schedules, dispatches, and the commands linked to it.
@@ -283,7 +322,14 @@ export async function inspectCommand(
           { from: span.from, to: span.to },
         );
   const eventIds = events.map((event) => event.eventId);
-  if (scene && eventIds.join("\n") !== receipt.committedEventIds.join("\n")) {
+  const partial = eventIds.length !== receipt.committedEventIds.length;
+  if (
+    scene &&
+    (partial
+      ? authorization.privacyCeiling.allowedCategories.includes("operator_evidence") ||
+        !matchesVisitorProjection(receipt, events)
+      : eventIds.some((id, index) => id !== receipt.committedEventIds[index]))
+  ) {
     throw new InspectionIntegrityError(commandId, "events");
   }
 
@@ -324,7 +370,8 @@ export async function inspectCommand(
   const speech = events.some((event) => event.type === VISITOR_SPEECH);
   return {
     evidence: COMMAND_VIEW_EVIDENCE,
-    receipt: scene && !speech && result !== undefined ? { ...identity, result } : identity,
+    receipt:
+      scene && !partial && !speech && result !== undefined ? { ...identity, result } : identity,
     ...(decision === undefined ? {} : { decision }),
     events: events.map((event) => (event.type === VISITOR_SPEECH ? speechReceipt(event) : event)),
     ...(scene ? { decisionTraces: retainedTraces(commandId, receipt.result) } : {}),

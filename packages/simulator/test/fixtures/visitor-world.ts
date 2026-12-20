@@ -5,7 +5,7 @@ import { loadPack, WORLDS_ROOT } from "../conformance/pack-source.js";
 import { type FixtureSource, type Json, sha256Hex } from "./lamp-hall.js";
 
 /** Materialize the visitor variant without changing the original hall's conformance inputs. */
-export async function buildVisitorWorldSource(perceptions = false): Promise<FixtureSource> {
+export async function buildVisitorWorldSource(perceptions = false, irreversible = false): Promise<FixtureSource> {
   const directory = join(WORLDS_ROOT, "fixture");
   const { source } = await loadPack(directory);
   const { manifest, resources } = source;
@@ -26,6 +26,14 @@ export async function buildVisitorWorldSource(perceptions = false): Promise<Fixt
         { type: "containment.removed", text: "{target} drops {actor}. {actorDescription}" },
         { type: "containment.transferred", text: "A".repeat(4096) },
       ],
+    } : irreversible ? {
+      ...policy,
+      entities: policy.entities.map((entity) => {
+        if (entity.id === "beacon.master") return { ...entity, discoverBy: "listen", visitorUses: ["strike"], targetUses: ["strike"], irreversible: true };
+        if (entity.id === "beacon.desk") return { ...entity, irreversibleUses: ["strike"] };
+        if (entity.id === "beacon.chair") return { ...entity, visitorUses: ["strike"] };
+        return entity;
+      }),
     } : policy)),
   });
   if (perceptions) manifest.policies.push({
@@ -78,6 +86,42 @@ export async function buildVisitorWorldSource(perceptions = false): Promise<Fixt
   }
   const physics = "clockgrove.physics";
   manifest.components.push({ type: physics, version: 1 });
+  if (irreversible) {
+    const update = async (entries: Json[], path: string, resource: Json) => {
+      entries.find(item => item.path === path)!.sha256 = (await write(path, resource)).sha256;
+    };
+    const keeper = read("archetypes/keeper.json");
+    keeper.components[physics] = {
+      type: physics, version: 1,
+      state: { movable: false, mass: 30000, material: "wood", breakable: false, shape: "box" },
+    };
+    await update(manifest.archetypes, "archetypes/keeper.json", keeper);
+    const master = read("actors/master.json");
+    master.lifecycle = { householdId: "beacon.family", parentIds: [], generation: 0, bornAt: 0n };
+    await update(manifest.actors, "actors/master.json", master);
+    const behavior = read("policies/behavior.json");
+    behavior.policy.lifecycle = {
+      schemaVersion: 2,
+      kinds: [{
+        archetypes: ["beacon.keeper-kind@1"],
+        stages: [{ name: "young", startsAtAgeMs: 0n }, { name: "adult", startsAtAgeMs: 10000n }],
+        lifespanMs: 10000000n,
+        deathHealth: 0,
+        reproduction: {
+          coParent: "none",
+          conceptionChance: 0,
+          conceptionIntervalMs: 600000n,
+          cooldownMs: 600000n,
+          fertileStages: ["adult"],
+          gestationMilestones: [{ atMs: 150000n, name: "showing" }],
+          gestationMs: 300000n,
+          maxPopulation: 8,
+        },
+        successorRule: null,
+      }],
+    };
+    await update(manifest.policies, "policies/behavior.json", behavior);
+  }
   const properties = {
     hammer: { movable: true, mass: 500, material: "steel", breakable: false },
     desk: { movable: false, mass: 30000, material: "wood", breakable: false },
@@ -109,5 +153,6 @@ export async function buildVisitorWorldSource(perceptions = false): Promise<Fixt
   manifest.expectedSeedProjectionHash = perceptions
     ? "2db3cac43d18a29f726825dfcba389c530aaf366a6cd85fd808d4e4b68681012"
     : "a365efe60078d2922b3d487a55f0f3c0f03e2bd251d80b6c826e8915355cc244";
+  if (irreversible) manifest.expectedSeedProjectionHash = "6079c346d9948d0b6ed72b48c25b560c0891752006b4695f712da914a4d0deb0";
   return source;
 }

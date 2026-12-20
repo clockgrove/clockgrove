@@ -533,6 +533,7 @@ export class PostgreSqlCommandOwner {
           policy,
           view.spaceId,
           new Set(burningSpaces(state.document.state, history.senses)),
+          state.document.state,
         ),
         soundChanges: history.soundChanges,
       }),

@@ -1,3 +1,4 @@
+export type { GameFact } from "@clockgrove/world-pack-sdk";
 export { decodeCanonicalBytes } from "./canonical-decode.js";
 export { GENESIS_BUNDLE_KIND, SIMULATOR_VERSION } from "./constants.js";
 export type {
@@ -24,7 +25,6 @@ export {
   type GameAction,
   type GameAnswer,
   type GameEvent,
-  type GameFact,
   type GameIssuer,
   type PrivateGameDefinition,
 } from "./private-game.js";

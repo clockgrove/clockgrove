@@ -17,7 +17,7 @@ Then, in order, on one frozen candidate:
 pnpm format                      # Biome write; pnpm check only verifies
 pnpm check                       # Biome, turbo check, depcruise, boundaries, test budget, doc links
 pnpm test                        # offline unit and short integration
-pnpm run test:db                 # needs PostgreSQL 18 (any minor release) with pgvector 0.8.6 or later in 0.8
+pnpm run test:db                 # needs PostgreSQL 18 (any minor release) with pgvector 1.0.x or 0.8.6+
 pnpm run db:verify
 pnpm run verify:docs             # ADR and wave-plan metadata; needs python3
 ```

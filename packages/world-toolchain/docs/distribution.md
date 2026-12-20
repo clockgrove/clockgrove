@@ -14,7 +14,7 @@ commands retain the simulator CLI envelope and refusal paths. Hosted runtime com
 The installed `clockgrove` executable accepts `brief check --brief <file>` to validate a
 [world brief](../../simulator/docs/world-brief.md), `pack from-brief --brief <file> --out <directory>`
 to generate editable source and `pack build --pack <directory> --out <artifact>` to compile it.
-For a pack with a visitor policy and `game.json`, `clockgrove pack winnability --pack <directory>`
+For a pack with a visitor policy declaring `game.win`, `clockgrove pack winnability --pack <directory>`
 [checks the private game](../../simulator/docs/private-game.md#check-winnability) from visitor
 entry, including whether a win remains possible after detours.
 
@@ -30,16 +30,18 @@ The conformance journey compares Node and workerd reports and verifies rejection
 
 `clockgrove world dev --pack <directory> --port 0` runs the
 [local world](../../../docs/runbooks/development.md#local-world) from a source pack with the
-same Wrangler peer as conformance and PostgreSQL 18 with pgvector 0.8.6 or later in 0.8 on
+same Wrangler peer as conformance and PostgreSQL 18 with pgvector 1.0.x or 0.8.6+ on
 `PATH`. Use `--port 0` for a free loopback port, `--seed` for repeatable play, `--scenario`
 for a named starting state and `--hours` for the lifetime (default four hours).
 Repeat `--client-origin` for browser origins or `--safety-rule` for additional safety rules.
 
 `clockgrove world dev --example reference` selects the bundled copy of `worlds/fixture/reference`
 at `examples/reference` in the installed package. It accepts the same local play options,
-including `--scenario showcase`. Choose either `--example reference` or `--pack <directory>`.
-The example is a complete source pack. Copy the directory to make changes and pass the copy
-to `--pack`.
+including `--scenario showcase`. `clockgrove world dev --example fixture` selects the bundled
+copy of `worlds/fixture` at `examples/fixture` (manifest, resources and `runtime.json`), a
+non-reference pack with no scenarios that starts at genesis. Choose either
+`--example reference`, `--example fixture` or `--pack <directory>`. Each example is a
+complete source pack. Copy the directory to make changes and pass the copy to `--pack`.
 
 The owner can add `--grant-player-move-object` at startup to let the local player
 settle objects in every space for this run. The grant is off by default.
@@ -90,11 +92,11 @@ a priced ceiling and take their unavailable paths in keyed local runs.
 
 ## Private games
 
-Run `clockgrove world dev --pack <directory>` with a visitor policy and an optional
-`game.json` win condition. Use the ready origin to [start a private game](../../../docs/protocols/private-games.md)
+Run `clockgrove world dev --pack <directory>` with a visitor policy. Its optional
+`game` defines scoring and the win condition. Use the ready origin to [start a private game](../../../docs/protocols/private-games.md)
 with `POST /v1/private-games`. Send the guest token as a bearer credential and post an
 action such as `{"kind":"move","exit":"north"}` to `/v1/private-games/{gameId}/act`.
-The private store survives shutdown. Reuse the same pack path, contents, seed and rules to resume.
+The private store survives shutdown. Reuse the same pack path, contents and seed to resume.
 
 Applications use `@clockgrove/client` to call the private-games HTTP API on the local world.
 The `clockgrove/text` MCP server provides MCP play through the same SDK and protocol.

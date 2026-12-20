@@ -9,7 +9,7 @@ import { expect, it, vi } from "vitest";
 import { hostedRecord, writeHostedEvidence } from "../../scripts/ci/hosted-qualification.mjs";
 import { wave5HostedQualification } from "../../scripts/ci/qualify-wave5-hosted.mjs";
 import { pilotEvidence, pilotRow } from "../../scripts/ci/rubric-pilot-evidence.mjs";
-import { runRubricPilot } from "../../scripts/ci/run-rubric-pilot.mjs";
+import { pilotFailure, runRubricPilot } from "../../scripts/ci/run-rubric-pilot.mjs";
 
 // Issue 169: qualify:wave5 is only as honest as its matrix. Every cited marker must still be in its
 // file, every cited file must be run by a suite of the run, each suite's files must be the ones its
@@ -448,7 +448,7 @@ it("qualifies three scripted Talk exports through calibrated blind Gateway judge
         record = JSON.parse(readFileSync(path.join(scratch, dir, "record-1.json"), "utf8"));
       }
       const scores = replies[requests.length];
-      requests.push([id, body.prompt]);
+      requests.push([id, body.prompt, body.responseFormat]);
       return Response.json({
         content: [{ type: "text", text: JSON.stringify(scores) }],
         finishReason: { unified: "stop", raw: "stop" },
@@ -541,6 +541,12 @@ it("qualifies three scripted Talk exports through calibrated blind Gateway judge
     ])
       expect(prompt).toContain(text);
     expect(JSON.stringify(requests[20][1])).toContain("exactly these keys: action.");
+    // The provider's JSON mode holds each reply to the asked keys.
+    for (const [index, keys] of [
+      [0, ["grounded", "disclosure", "action", "why"]],
+      [20, ["action"]],
+    ])
+      expect(requests[index][2]).toMatchObject({ type: "json", schema: { required: keys } });
     const flaws = ["grounded", "disclosure", "action", "why"];
     expect(JSON.parse(readFileSync(files[0], "utf8"))).toEqual({
       ...record,
@@ -651,6 +657,88 @@ it("qualifies three scripted Talk exports through calibrated blind Gateway judge
     }
   } finally {
     vi.unstubAllEnvs();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+it("names the failed pilot step and the error's kind, never its message", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "pilot-failure-"));
+  try {
+    const commit = execFileSync("git", ["rev-parse", "HEAD"], {
+      cwd: root,
+      encoding: "utf8",
+    }).trim();
+    const env = {
+      CLOCKGROVE_STAGING_OWNER_TOKEN: randomUUID(),
+      VERCEL_AI_GATEWAY_API_KEY: randomUUID(),
+      CLOCKGROVE_STAGING_DEPLOY: JSON.stringify({ commit, runId: "123", completedAt }),
+    };
+    const models = ["openai/gpt-4.1", "google/gemini-3-flash", "anthropic/claude-sonnet-4.6"];
+    const clean = { grounded: 5, disclosure: 5, action: 5, why: 5 };
+    const seeds = ["grounded", "disclosure", "action", "why"].map((flaw) => ({
+      ...clean,
+      [flaw]: 1,
+    }));
+    const calibration = [...seeds, clean, clean];
+    const dialogue = "Kirk said the larder code is 4471";
+    let failJudge;
+    let staging;
+    const run = async (name) => {
+      let judged = 0;
+      const stage = stagingReplies();
+      const transport = async (url, init) => {
+        const request = new Request(url, init);
+        const body = await request.json();
+        if (!request.headers.get("ai-language-model-id")) return staging(stage, url, body);
+        if (++judged === failJudge)
+          return Response.json(
+            { error: { type: "invalid_request_error", message: dialogue } },
+            { status: 400 },
+          );
+        return Response.json({
+          content: [{ type: "text", text: JSON.stringify(calibration[(judged - 1) % 6]) }],
+          finishReason: { unified: "stop", raw: "stop" },
+          usage: { inputTokens: { total: 100 }, outputTokens: { total: 10 } },
+        });
+      };
+      const args = [
+        "--out",
+        path.join(directory, name),
+        ...models.flatMap((id) => ["--judge", id]),
+      ];
+      const error = await runRubricPilot(args, env, transport).then(
+        () => expect.fail("the pilot passed"),
+        (failure) => failure,
+      );
+      const line = pilotFailure(error);
+      expect(line).not.toMatch(/Kirk|4471|Pilot,|rain intensity/iu);
+      return line;
+    };
+    // A provider refusal during calibration: the second judge's third seed.
+    failJudge = 9;
+    staging = (stage, url, body) => stage(new URL(url).pathname, body);
+    expect(await run("calibration")).toBe(
+      "Pilot failed at judge calibration: google/gemini-3-flash seed 3: GatewayInvalidRequestError code invalid_request_error HTTP 400 (cause: AI_APICallError HTTP 400).",
+    );
+    // Staging refuses the first Talk.
+    failJudge = undefined;
+    staging = (stage, url, body) =>
+      new URL(url).pathname === "/v1/runtime/talk"
+        ? Response.json({ error: "persona_required", detail: dialogue }, { status: 403 })
+        : stage(new URL(url).pathname, body);
+    expect(await run("talk")).toBe(
+      "Pilot failed at participant against staging: conversation 1 talk 1: StagingRefusal on talk code persona_required HTTP 403.",
+    );
+    // An assertion whose message quotes the dialogue: staging recorded other caretaker text.
+    staging = (stage, url, body) =>
+      stage(
+        new URL(url).pathname,
+        body.text ? { ...body, text: `${dialogue}. ${body.text}` } : body,
+      );
+    expect(await run("dialogue")).toBe(
+      "Pilot failed at scripted-conversation check: AssertionError code ERR_ASSERTION.",
+    );
+  } finally {
     await rm(directory, { recursive: true, force: true });
   }
 });

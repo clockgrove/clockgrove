@@ -262,14 +262,14 @@ export async function recordCommittedRuleFirings(
     const moved = await store.record(authorization, scope, cursor, through, carry, []);
     return { continue: moved === "recorded" && through < to };
   }
-  // A visitor command has one physical effect and no kernel rule triggers.
+  // A lethal referee strike precedes kernel lifecycle events in the same command.
   const visitor = command.find(
     (event) =>
       event.type === VISITOR_MOBILITY ||
       event.type === VISITOR_REFEREE ||
       event.type === VISITOR_USE,
   );
-  if (visitor) {
+  if (visitor && !command.some((event) => KERNEL_EVENT_TYPES.has(event.type))) {
     const cached = owner.reached?.state;
     const kept = reached(covered, cached?.packHash);
     const after =
@@ -350,7 +350,7 @@ export async function recordCommittedRuleFirings(
   }
 
   // The state at the cursor: where the owner's last pass left it, or else replayed.
-  const before =
+  const atCursor =
     reached(covered, packHash) ??
     (branch
       ? await branch.replay(covered, packHash)
@@ -361,8 +361,12 @@ export async function recordCommittedRuleFirings(
           birth: new PostgreSqlWorldProvisioningStore(client),
           decodeResource,
         }));
+  const before =
+    visitor?.type === VISITOR_REFEREE
+      ? replayRecordedReferee(atCursor.state, (visitor.payload as VisitorRefereePayload).effect)
+      : atCursor.state;
   const after: WorldState = replayWorldEvents(
-    before.state,
+    before,
     kernelEvents.map(({ event }) => event) as never,
   );
   const ruleEvents: readonly SourcedRuleEvent[] = kernelEvents.map(({ source, event }) => ({
@@ -373,7 +377,7 @@ export async function recordCommittedRuleFirings(
   }));
   // Scheduled work can inherit depth at the time a rule made it due. Later groups in the same
   // advance have only the command's own causal depth.
-  const from = before.state.simulationTime;
+  const from = before.simulationTime;
   const toTime = after.simulationTime;
   const cause = head?.ruleFiringId;
   const carried =
@@ -446,7 +450,7 @@ export async function recordCommittedRuleFirings(
       transition: {
         from,
         to: toTime,
-        before: before.state,
+        before,
         after,
         events: ruleEvents,
       },

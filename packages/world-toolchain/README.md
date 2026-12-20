@@ -26,7 +26,7 @@ and choose fresh output paths to build your own world.
 - Validate a brief, generate editable source in `pack/` and compile it into a single artifact.
 - Build a browser game with `clockgrove-web`. Add `--test` for the quest and feedback harness.
 - Find the shortest winning route for a private game with `npx clockgrove pack winnability --pack pack`.
-  This needs a visitor policy and a win condition in `game.json`. Read `result.walkthrough` or `refusal.code`.
+  This needs a visitor policy with a `game.win` condition. Read `result.walkthrough` or `refusal.code`.
 - Compare scenarios across Node and workerd against committed goldens with `npx clockgrove pack check --pack pack`.
 
 ### Run a local world
@@ -51,9 +51,9 @@ For [owner inspection](https://github.com/clockgrove/clockgrove/blob/main/packag
 connect an MCP client to `ready.mcpUrl` with `ready.owner.credential`. Start with
 `world_journal` and pass an event ID to `event_why` to see what caused it.
 
-### Test a client against the reference world
+### Test a client against the example worlds
 
-With the same Wrangler peer installed, run the bundled fixture world to test scenes,
+With the same Wrangler peer installed, run the bundled reference world to test scenes,
 talk to `fixture.keeper` and exercise client flows without an engine checkout.
 
 ```sh
@@ -68,11 +68,19 @@ cp -R node_modules/clockgrove/examples/reference my-world
 npx clockgrove world dev --pack my-world --port 0
 ```
 
+To test how a client presents a pack other than the reference one, run the bundled
+Fixture World. It has no scenarios and starts at genesis. Copy
+`node_modules/clockgrove/examples/fixture` the same way to customize it.
+
+```sh
+npx clockgrove world dev --example fixture --port 0
+```
+
 ## Requirements
 
 Node.js 24 or newer and curl for the example download. The CLI needs no Git, Git LFS
 or Chromium installation. Both `pack check` and `world dev` need Wrangler and a workerd-compatible
-machine. For `world dev`, put PostgreSQL 18 with pgvector 0.8.6 or later in the 0.8 series on `PATH`.
+machine. For `world dev`, put PostgreSQL 18 with pgvector 1.0.x or 0.8.6+ on `PATH`.
 
 ## Stability
 

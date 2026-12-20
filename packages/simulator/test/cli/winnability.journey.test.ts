@@ -98,3 +98,10 @@ it("reports the one-way step that strands the player away from the hammer", asyn
     goals: [],
   });
 });
+
+it("finds a sensory win from the installed visitor policy", async () => {
+  const check = await lighthouse({ win: { kind: "sensed", sense: "listen" } }, "forward");
+  const run = await check();
+  expect(run.exitCode).toBe(0);
+  expect(run.result).toEqual({ walkthrough: [{ kind: "listen" }] });
+});

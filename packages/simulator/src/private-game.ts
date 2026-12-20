@@ -23,6 +23,7 @@ import {
   visitorInventory,
   visitorItem,
 } from "@clockgrove/kernel";
+import type { GameFact, PrivateGameRules } from "@clockgrove/world-pack-sdk";
 import { bytesEqual } from "./canonical-decode.js";
 import { SCENARIO_LIMITS } from "./scenario/document.js";
 import { clonePlain } from "./scenario/support.js";
@@ -41,26 +42,15 @@ export type GameAction =
       readonly use: ObjectUse;
     };
 
-type HearingFact = Pick<SoundHearing, "kind" | "soundId">;
-
-export type GameFact =
-  | HearingFact
-  | { readonly kind: "sensed"; readonly sense: SenseAction["kind"] }
-  | { readonly kind: "moved"; readonly spaceId: string }
-  | { readonly kind: "put"; readonly objectId: string; readonly containerId: string }
-  | { readonly kind: "pickup" | "drop"; readonly objectId: string }
-  | { readonly kind: "use"; readonly use: ObjectUse; readonly targetId: string };
-
 type Space = Parameters<typeof decideVisitorMobility>[0]["spaceDefinitions"][number];
 export interface PrivateGameDefinition {
   readonly state: WorldState;
   readonly policy: VisitorMap & {
+    readonly game?: PrivateGameRules;
     readonly spaceDefinitions: readonly (Space & {
       readonly frame: { readonly frameId: string };
     })[];
   };
-  readonly points?: readonly { readonly id: string; readonly when: GameFact }[];
-  readonly win?: GameFact | { readonly points: readonly string[] };
 }
 
 interface Guest {
@@ -111,6 +101,8 @@ type Refusal = { readonly code: string; readonly reason: string };
 export interface GameAnswer extends Guest {
   readonly turn: number;
   readonly score: number;
+  readonly maximumScore?: number;
+  readonly rank?: string;
   readonly outcome: Turn["outcome"];
   readonly look: ReturnType<typeof lookAsVisitor>;
   readonly inventory: readonly ObjectId[];
@@ -156,16 +148,14 @@ export function createPrivateGameWorld(
   definition: PrivateGameDefinition,
   trustedIssuer: GameIssuer,
 ) {
-  const { policy, state, points = [], win } = clonePlain(definition);
+  const { policy, state } = structuredClone(definition);
+  const { points = [], win, ranks = [] } = policy.game ?? {};
+  const values = new Map(points.map(({ id, value }) => [id, value ?? 1]));
+  const maximumScore =
+    policy.game?.maximumScore ?? points.reduce((sum, point) => sum + (point.value ?? 1), 0);
+  const titles = [...ranks].sort((a, b) => b.score - a.score);
   const protectedItems = policy.entities.some((item) => item.discoverBy || item.group);
   const hasSounds = !!policy.standingSounds?.length;
-  const ids = new Set(points.map((point) => point.id));
-  if (
-    ids.size !== points.length ||
-    ids.has("") ||
-    (win && "points" in win && (!win.points.length || win.points.some((id) => !ids.has(id))))
-  )
-    throw new Error("Invalid game points");
   const join = decideVisitorAction(policy, null, { kind: "join" });
   if (!join.ok) throw new Error(join.reason);
   const origin: Turn = {
@@ -198,18 +188,20 @@ export function createPrivateGameWorld(
         !visitorDark(policy, spaceId, state, senses),
       )!.id;
     }
+    // Resolve handles while the player can still distinguish the targets.
+    function publicEvent(event: GameFact): GameFact {
+      if (event.kind === "put")
+        return {
+          ...event,
+          objectId: publicId(event.objectId),
+          containerId: publicId(event.containerId),
+        };
+      if ("objectId" in event) return { ...event, objectId: publicId(event.objectId) };
+      if ("targetId" in event) return { ...event, targetId: publicId(event.targetId) };
+      return event;
+    }
     function why() {
-      return clonePlain(
-        current().earned.map((point) => {
-          const { event } = point;
-          if (event.kind === "put") return point;
-          if ("objectId" in event)
-            return { ...point, event: { ...event, objectId: publicId(event.objectId) } };
-          if ("targetId" in event)
-            return { ...point, event: { ...event, targetId: publicId(event.targetId) } };
-          return point;
-        }),
-      );
+      return clonePlain([...current().earned]);
     }
     function read(
       refusal?: Refusal,
@@ -217,17 +209,26 @@ export function createPrivateGameWorld(
       changes?: Turn["changes"],
     ): GameAnswer {
       const { spaceId, state, possessions, outcome, earned, senses } = current();
+      const score = earned.reduce((sum, point) => sum + values.get(point.id)!, 0);
+      const rank = titles.find((title) => title.score <= score)?.title;
       return clonePlain({
         gameId,
         guestId,
         turn: turns.length - 1,
-        score: earned.length,
+        score,
+        ...(points.length && { maximumScore }),
+        ...(rank && { rank }),
         outcome,
         look: lookAsVisitor(policy, spaceId, state, possessions, { personaId, senses }),
         inventory: [...new Set(visitorInventory(possessions, personaId).map(publicId))],
         ...(hasSounds
           ? {
-              sounds: audibleStandingSounds(policy, spaceId, new Set(burningSpaces(state, senses))),
+              sounds: audibleStandingSounds(
+                policy,
+                spaceId,
+                new Set(burningSpaces(state, senses)),
+                state,
+              ),
             }
           : {}),
         ...(found?.length ? { found } : {}),
@@ -303,8 +304,8 @@ export function createPrivateGameWorld(
           action = { kind, objectId: input.objectId, containerId: input.containerId };
           event = {
             kind,
-            objectId: publicId(object.objectId),
-            containerId: publicId(container.objectId),
+            objectId: object.objectId,
+            containerId: container.objectId,
           };
           break;
         }
@@ -381,6 +382,7 @@ export function createPrivateGameWorld(
           new Map([[personaId, spaceId]]),
           new Set(burningSpaces(before.state, before.senses)),
           new Set(burningSpaces(state, senses)),
+          { before: before.state, after: state },
         );
         for (const hearing of hearings) {
           const position = journal.push({ kind: "hearing", cause, hearing });
@@ -393,7 +395,7 @@ export function createPrivateGameWorld(
         const match = causes.find(({ event }) => matches(when, event));
         if (match && !earned.some((point) => point.id === id)) {
           journal.push({ kind: "point", id, cause: match.cause });
-          earned.push({ id, ...match });
+          earned.push({ id, cause: match.cause, event: publicEvent(match.event) });
         }
       }
       const won =

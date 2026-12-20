@@ -1,4 +1,5 @@
-import { canonicalSerialize } from "@clockgrove/kernel";
+import { decodeOpaqueId } from "@clockgrove/contracts";
+import { canonicalSerialize, visitorDark, visitorItem } from "@clockgrove/kernel";
 import {
   createPrivateGameWorld,
   type GameAction,
@@ -16,16 +17,50 @@ function* actions(
 ): Generator<GameAction> {
   const room = policy.spaces.find(({ id }) => id === snapshot.spaceId)!;
   for (const { name } of room.exits) yield { kind: "move", exit: name };
-  const local = snapshot.state.entities.filter(({ spaceId }) => spaceId === snapshot.spaceId);
-  for (const { objectId, containment } of local) {
-    if (containment?.kind === "object") {
-      yield { kind: snapshot.inventory.includes(objectId) ? "drop" : "pickup", objectId };
+  const { points = [], win } = policy.game ?? {};
+  const facts = points.map(({ when }) => when);
+  if (win && "kind" in win) facts.push(win);
+  for (const kind of ["listen", "touch"] as const) {
+    if (
+      policy.entities.some((item) => item.discoverBy === kind) ||
+      facts.some((fact) => fact.kind === "sensed" && fact.sense === kind)
+    )
+      yield { kind };
+  }
+  const visitor = {
+    personaId: decodeOpaqueId(snapshot.guestId, "WorldPersonaId"),
+    senses: snapshot.senses,
+  };
+  const lit = !visitorDark(policy, snapshot.spaceId, snapshot.state, snapshot.senses);
+  const local = snapshot.state.entities.flatMap((entity) => {
+    if (entity.spaceId !== snapshot.spaceId) return [];
+    const item = policy.entities.find(({ id }) => id === entity.objectId);
+    if (!item || (item.group && lit)) return [];
+    const view = visitorItem(policy, visitor, item, lit);
+    return view ? [{ entity, item, objectId: view.id }] : [];
+  });
+  for (const { entity, item, objectId } of local) {
+    const held = snapshot.inventory.includes(objectId);
+    if (entity.containment?.kind === "object") {
+      yield { kind: held ? "drop" : "pickup", objectId };
     }
-    const tool = policy.entities.find(({ id }) => id === objectId);
-    for (const use of tool?.toolUses ?? []) {
-      for (const { objectId: targetId } of local) {
-        const target = policy.entities.find(({ id }) => id === targetId);
-        if (target?.visitorUses?.includes(use))
+    if (item.light) {
+      for (const kind of ["light", "extinguish"] as const) {
+        if (
+          snapshot.senses.burning.includes(entity.objectId) === (kind === "extinguish") ||
+          facts.some((fact) => fact.kind === "sensed" && fact.sense === kind)
+        )
+          yield { kind, target: objectId };
+      }
+    }
+    if (held) {
+      for (const { objectId: containerId } of local) {
+        if (objectId !== containerId) yield { kind: "put", objectId, containerId };
+      }
+    }
+    for (const use of item.toolUses ?? []) {
+      for (const { objectId: targetId, item: target } of local) {
+        if (target.visitorUses?.includes(use))
           yield { kind: "use", use, toolId: objectId, targetId };
       }
     }
@@ -45,9 +80,14 @@ interface Trail {
   prior: Trail | undefined;
 }
 
-export function checkWinnability(
-  definition: PrivateGameDefinition & { win: NonNullable<PrivateGameDefinition["win"]> },
-) {
+export function checkWinnability(definition: PrivateGameDefinition) {
+  const { win, points = [] } = definition.policy.game ?? {};
+  if (!win)
+    return failed({
+      code: "INVALID_GAME",
+      path: "game.win",
+      message: "The visitor policy needs a winning event or required points.",
+    });
   const issuer = { issue: () => ({ gameId: "game-check", guestId: "guest-check" }) };
   const world = createPrivateGameWorld(definition, issuer);
   const positions = new Map<string, Position>();
@@ -56,10 +96,11 @@ export function checkWinnability(
 
   function visit(snapshot: Snapshot, route: GameAction[]) {
     const { spaceId, state, inventory, earned, outcome } = snapshot;
-    // Only entities change in private games. Journal offsets and point order cannot affect a turn.
+    // Journal offsets and point order cannot affect a turn.
     const key = canonicalSerialize([
       spaceId,
       state.entities,
+      snapshot.senses,
       [...inventory].sort(),
       earned.map(({ id }) => id).sort(),
       outcome,
@@ -94,7 +135,6 @@ export function checkWinnability(
     }
   }
 
-  const { win, points = [] } = definition;
   const goals = points.filter(({ id }) => !reached.has(id));
   const first = winning[0];
   if (!first || goals.length) {
@@ -104,7 +144,7 @@ export function checkWinnability(
     return failed(
       {
         code: "UNREACHABLE_GOAL",
-        path: "game.json",
+        path: "game",
         message: "The listed goals or their required combination cannot be reached.",
       },
       { spaceId: start.spaceId, route: [], step: "start", goals },
@@ -131,7 +171,7 @@ export function checkWinnability(
           return failed(
             {
               code: "TRAPPED",
-              path: "game.json",
+              path: "game",
               message: "No winning continuation from this position.",
             },
             { spaceId: target.spaceId, route: route.reverse(), step: action, goals: [] },

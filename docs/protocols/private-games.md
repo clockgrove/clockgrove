@@ -4,10 +4,9 @@ The local world serves [private games](../../packages/simulator/docs/private-gam
 visitor pack at `/v1/private-games`. Each game begins at genesis. No action changes the shared world.
 
 Run `pnpm dev:world --pack <directory>` with a pack that declares a visitor policy.
-The service uses its first visitor policy and starts from the seeded pack. Add an optional
-`game.json` beside `manifest.json` with the same points and winning condition as the
-simulator's winnability command. Without it, play is open-ended. Packs without a visitor
-policy serve only the existing shared routes.
+The service starts from the seeded pack. The first visitor policy's optional `game`
+defines points, ranks and the win condition. Without a win condition, play is open-ended.
+Packs without a visitor policy serve only the existing shared routes.
 
 ## Start and resume
 
@@ -80,12 +79,14 @@ The usual authentication, body size and game capacity limits apply.
 Append the following paths to `/v1/private-games/{gameId}`. Responses are JSON. Of these play requests, only
 `POST /act` takes a body. A game answer contains `gameId`, `guestId`, `turn`, `score`,
 `outcome` (`playing` or `won`), `look` and `inventory`. It may include `sounds`, `changes`,
-`found` and `refusal`.
+`found` and `refusal`. Both the answer and `GET /score` include `maximumScore` for scored
+games and `rank` when the player has reached a title's threshold. The highest qualifying
+threshold wins. Games without points return `score: 0` and omit both optional fields.
 
 | Request | Result |
 | --- | --- |
 | GET on the game itself | Current answer |
-| GET /score | `{score}` |
+| GET /score | `score` and optional `maximumScore` and `rank` |
 | GET /why-score | `{points}` with active awards, each giving its cause position and event kind |
 | GET /journal | `{journal, refusals}` with turn-zero start and superseded history |
 | GET /recap | `{journal}` in the player's view |
@@ -253,8 +254,8 @@ directory. Disk usage and replay time grow with the number of actions, awards an
 
 Each world has a directory under `$XDG_STATE_HOME/clockgrove/private-games`
 (default `~/.local/state/clockgrove/private-games`). The directory name hashes the
-resolved pack path, content hash, seed option and game rules. Restart with the same
-pack, rules and seed to resume. The shared world's temporary database is independent.
+resolved pack path, content hash and seed option. Restart with the same
+pack and seed to resume. The shared world's temporary database is independent.
 
 Keep the world's private `games.sqlite` directory secure. It contains the guest signing key
 and private conversation records alongside the journals used to resume play after the server stops. To retire all games and their

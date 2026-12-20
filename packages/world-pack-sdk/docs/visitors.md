@@ -32,11 +32,22 @@ In light, requests for one member receive a collective answer. Policies using ei
 feature reserve the prefixes `visitor-object-` and `visitor-group-` in entity IDs,
 names and group names for generated handles. Keep private details out of public prose.
 
-Each optional `standingSounds` entry has a unique `id`, a listed origin `spaceId`,
-a `radius` (nonnegative safe integer counting outgoing exits through accessible
-spaces), and three visitor texts, `description`, `stopped` and `returned`. Its
-`silentWhenBurningIn` list names distinct visitor spaces. A burning light in any
-one silences the sound. An empty list leaves it audible.
+Each `standingSounds` entry has a unique `id`, a `radius` (nonnegative safe integer
+counting outgoing exits through accessible spaces), and three visitor texts,
+`description`, `stopped` and `returned`. Give exactly one listed source, a fixed
+`spaceId` or an `entityId` that moves with the object, including when carried or
+placed inside a container.
+
+Set `silentWhenLit: true` to silence a sound whenever the source room is lit,
+including by daylight or light from a neighbour. The optional `silentWhenBurningIn`
+list names distinct visitor spaces. A burning light in any listed space also
+silences the sound.
+
+Use `fromByExit` to map exit names to phrases, for example
+`{"north":"from the north","down":"from below"}`. A distant listener hears
+the description followed by a space and the phrase for the first exit on a
+shortest route toward the source. Exit order breaks ties. Without a matching
+phrase or route, listeners hear the description alone.
 
 ## Object use
 
@@ -50,6 +61,12 @@ Each supplied list must be a nonempty array of distinct strings chosen from
 For example, a hammer with `"toolUses": ["strike", "pry"]` can match a desk with
 `"targetUses": ["strike", "pry"]` and `"visitorUses": ["strike"]` for a visitor
 strike. The desk still denies prying.
+
+Set `"irreversible": true` on a target to require confirmation for all its
+uses, or list a subset of `targetUses` in `irreversibleUses` (for example,
+`["consume"]`). Neither grants a use. The referee treats a mark as a strike.
+Destruction always requires confirmation. A lethal strike also requires an
+irreversible strike target with a living lifecycle entry.
 
 ## Event descriptions
 
@@ -88,3 +105,38 @@ Rules may specify `pickup`, `drop`, `give`, `moveWithinSpace`, `crossSpace`,
 `placeInContainer` and `removeFromContainer`. Each value is `inherit` (also the meaning
 of omission), `allow` or `deny`. Restrictions narrow the world default. An allow cannot
 override a denial or the archetype ceiling. These bindings confer no object-use permission.
+
+## Single-player game
+
+The visitor policy can include a `game` for [private play](../../simulator/docs/private-game.md).
+For example, given a standing sound with id `signal`, this game awards two points
+when the player hears it stop and one for listening. Both awards are needed to win.
+
+```json
+{
+  "points": [
+    { "id": "quiet", "when": { "kind": "sound-stopped", "soundId": "signal" }, "value": 2 },
+    { "id": "listen", "when": { "kind": "sensed", "sense": "listen" } }
+  ],
+  "maximumScore": 3,
+  "ranks": [{ "score": 2, "title": "Guide" }],
+  "win": { "points": ["quiet", "listen"] }
+}
+```
+
+Each point id is distinct and pays once. Values are positive safe integers, defaulting
+to one. The maximum defaults to the sum and must cover all points. Ranks use distinct
+nonnegative score thresholds up to the maximum. The highest attained threshold gives
+the title. Omit points, maximum and ranks for unscored play. Omit `win` for open play.
+
+A win takes a nonempty set of point ids or a single event like a point's `when`.
+Use `kind` with these fields, referring to ids from this visitor policy.
+
+| Kind | Fields |
+| --- | --- |
+| `moved` | `spaceId` of the destination |
+| `pickup`, `drop` | `objectId` |
+| `put` | `objectId`, `containerId` |
+| `use` | `targetId`, `use` (`strike`, `open`, `pry`, `consume`) |
+| `sensed` | `sense` (`light`, `extinguish`, `listen`, `touch`) |
+| `sound-stopped`, `sound-returned` | `soundId` heard by this player |

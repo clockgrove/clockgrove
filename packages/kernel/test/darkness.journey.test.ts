@@ -405,3 +405,49 @@ it("attributes every distant silence and return and replays the sensory journal 
   });
   expect(journal.reduce(replayVisitorSense, emptyVisitorSenses)).toStrictEqual(visitor().senses);
 });
+
+it("reports neighbouring illumination only to listeners within the source radius", async () => {
+  const { state } = await visit();
+  const map = {
+    ...policy,
+    spaces: [
+      { ...spaces[0]!, exits: [{ name: "east", to: hall }] },
+      { ...spaces[1]!, lights: [zone] },
+      spaces[2]!,
+    ],
+    standingSounds: [
+      {
+        id: "pulse",
+        entityId: "key",
+        radius: 1,
+        silentWhenLit: true,
+        description: "A pulse",
+        stopped: "Gone.",
+        returned: "Back.",
+        fromByExit: { west: "from the west." },
+      },
+    ],
+  };
+  const listeners = new Map([
+    [ada, hall],
+    [ben, port],
+  ]);
+  expect(audibleStandingSounds(map, hall, new Set(), state)).toEqual(["A pulse from the west."]);
+  const command = "ignite" as CommandId;
+  const burning = new Set([hall]);
+  expect(
+    standingSoundChanges(map, command, listeners, new Set(), burning, {
+      before: state,
+      after: state,
+    }),
+  ).toEqual([
+    {
+      kind: "sound-stopped",
+      soundId: "pulse",
+      commandId: command,
+      personaId: ada,
+      spaceId: hall,
+      text: "Gone.",
+    },
+  ]);
+});

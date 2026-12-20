@@ -8,10 +8,21 @@ import {
 import { expect, it } from "vitest";
 import { createPrivateGameWorld, createSimulatorPackPorts, seedGenesis } from "../src/index.js";
 import { sha256Hex } from "./fixtures/lamp-hall.js";
-import { buildVisitorWorldSource } from "./fixtures/visitor-world.js";
+import { lighthouseSource } from "./fixtures/winnability.js";
 
-async function lighthouse() {
-  const source = await buildVisitorWorldSource();
+async function lighthouse(
+  edit: Parameters<typeof lighthouseSource>[0] = (policy) => ({
+    ...policy,
+    game: {
+      points: [
+        { id: "charts", when: { kind: "moved", spaceId: "beacon.gallery" } },
+        { id: "lens", when: { kind: "moved", spaceId: "beacon.tower" } },
+      ],
+      win: { points: ["charts", "lens"] },
+    },
+  }),
+) {
+  const source = await lighthouseSource(edit);
   const ports = { sha256: sha256Hex };
   const packPorts = createSimulatorPackPorts(ports);
   const built = await buildWorldPack(source, packPorts);
@@ -27,13 +38,8 @@ async function lighthouse() {
   const definition = {
     state: seeded.value.bundle.state,
     policy: { ...policy, spaceDefinitions: validated.value.spaces },
-    points: [
-      { id: "charts", when: { kind: "moved", spaceId: "beacon.gallery" } },
-      { id: "lens", when: { kind: "moved", spaceId: "beacon.tower" } },
-    ],
-    win: { points: ["charts", "lens"] },
   } as const;
-  return { issuer, world: createPrivateGameWorld(definition, issuer), definition };
+  return { issuer, world: createPrivateGameWorld(definition, issuer) };
 }
 
 const north = { kind: "move", exit: "north" } as const;
@@ -65,6 +71,7 @@ it("isolates two trusted guests carrying the same hammer through independent win
     outcome: "won",
     turn: 3,
     score: 2,
+    maximumScore: 2,
     look: { spaceId: "beacon.tower" },
   });
   expect(second.act(north)).toMatchObject({ outcome: "playing", turn: 2, score: 1 });
@@ -137,14 +144,13 @@ it("replays a winning crossing and its undo without erasing the award or moving 
 });
 
 it("starts over after an event win and keeps previous turns outside the new undo history", async () => {
-  const { issuer, definition } = await lighthouse();
-  const world = createPrivateGameWorld(
-    { ...definition, win: { kind: "pickup", objectId: hammer } },
-    issuer,
-  );
+  const { issuer, world } = await lighthouse((policy) => ({ ...policy, game: { win: pickup } }));
   const game = world.start(issuer);
   const initial = game.read();
-  expect(game.act(pickup).outcome).toBe("won");
+  const won = game.act(pickup);
+  expect(won).toMatchObject({ outcome: "won", score: 0 });
+  expect(won).not.toHaveProperty("maximumScore");
+  expect(won).not.toHaveProperty("rank");
   expect(game.startOver()).toEqual(initial);
   expect(game.undo()).toEqual(initial);
   const restarted = game.snapshot();
@@ -158,30 +164,22 @@ it("starts over after an event win and keeps previous turns outside the new undo
 });
 
 it("scores resolved placement handles even when a name matches another handle", async () => {
-  const { issuer, definition } = await lighthouse();
-  const { policy } = definition;
   const containerId = decodeOpaqueId("beacon.chest", "ObjectId");
   const placement = { kind: "put", objectId: hammer, containerId } as const;
   const axe = { ...placement, objectId: "visitor-object-9" };
-  const world = createPrivateGameWorld(
-    {
-      ...definition,
-      policy: {
-        ...policy,
-        entities: policy.entities.map((item) =>
-          item.id === "beacon.axe-01"
-            ? { ...item, name: hammer, discoverBy: "listen" as const }
-            : item,
-        ),
-      },
+  const { issuer, world } = await lighthouse((policy) => ({
+    ...policy,
+    entities: policy.entities.map((item) =>
+      item.id === "beacon.axe-01" ? { ...item, name: hammer, discoverBy: "listen" as const } : item,
+    ),
+    game: {
       points: [
         { id: "hammer", when: placement },
-        { id: "axe", when: axe },
+        { id: "axe", when: { ...axe, objectId: "beacon.axe-01" } },
       ],
       win: { points: ["hammer"] },
     },
-    issuer,
-  );
+  }));
   const game = world.start(issuer);
   game.act(pickup);
   game.act(north);
@@ -192,6 +190,41 @@ it("scores resolved placement handles even when a name matches another handle", 
   expect(game.act(placement)).toMatchObject({ turn: 7, score: 1, outcome: "playing" });
   const resumed = world.resume(issuer, game.snapshot().journal);
   expect(resumed.why()).toEqual([{ id: "axe", cause: 8, event: axe }]);
+});
+
+it("keeps distinct placement causes when light groups the objects after resume", async () => {
+  const containerId = decodeOpaqueId("beacon.chest", "ObjectId");
+  const put = { kind: "put", containerId } as const;
+  const { issuer, world } = await lighthouse((policy) => ({
+    ...policy,
+    spaces: policy.spaces.map((space) => ({ ...space, dark: space.id === "beacon.hall" })),
+    entities: policy.entities.map((item) =>
+      item.id === hammer || item.id === "beacon.axe-01"
+        ? { ...item, group: "tools", discoverBy: "touch" as const }
+        : { ...item, light: item.id === containerId },
+    ),
+    game: {
+      points: [
+        { id: "hammer", when: { ...put, objectId: hammer } },
+        { id: "axe", when: { ...put, objectId: "beacon.axe-01" } },
+      ],
+    },
+  }));
+  const game = world.start(issuer);
+  game.act({ kind: "touch" });
+  for (const handle of ["visitor-object-5", "visitor-object-9"]) {
+    const objectId = decodeOpaqueId(handle, "ObjectId");
+    game.act({ kind: "pickup", objectId });
+    game.act({ ...put, objectId });
+  }
+  const resumed = world.resume(issuer, game.snapshot().journal);
+  expect(resumed.act({ kind: "light", target: containerId }).look).toMatchObject({
+    name: "Lighthouse hall",
+  });
+  expect(resumed.why()).toEqual([
+    { id: "hammer", cause: 4, event: { ...put, objectId: "visitor-object-5" } },
+    { id: "axe", cause: 7, event: { ...put, objectId: "visitor-object-9" } },
+  ]);
 });
 
 it("retrieves a placed hammer from the open chest after resume", async () => {
@@ -209,23 +242,16 @@ it("retrieves a placed hammer from the open chest after resume", async () => {
 });
 
 it("restores a discovered light, remembers crossed exits and undoes placement in the dark", async () => {
-  const { issuer, definition } = await lighthouse();
-  const { policy } = definition;
-  const world = createPrivateGameWorld(
-    {
-      ...definition,
-      policy: {
-        ...policy,
-        spaces: policy.spaces.map((space) => ({ ...space, dark: space.id === "beacon.hall" })),
-        entities: policy.entities.map((item) => {
-          if (item.id === hammer) return { ...item, discoverBy: "touch", light: true };
-          if (item.id === "beacon.chest") return { ...item, discoverBy: "listen" };
-          return item;
-        }),
-      },
-    },
-    issuer,
-  );
+  const { issuer, world } = await lighthouse((policy) => ({
+    ...policy,
+    spaces: policy.spaces.map((space) => ({ ...space, dark: space.id === "beacon.hall" })),
+    entities: policy.entities.map((item) => {
+      if (item.id === hammer) return { ...item, discoverBy: "touch", light: true };
+      if (item.id === "beacon.chest") return { ...item, discoverBy: "listen" };
+      return item;
+    }),
+    game: { points: [{ id: "charts", when: { kind: "moved", spaceId: "beacon.gallery" } }] },
+  }));
   const game = world.start(issuer);
   const initial = game.read();
   expect(game.act(north)).toMatchObject({
@@ -273,45 +299,40 @@ it("restores a discovered light, remembers crossed exits and undoes placement in
 });
 
 it("replays discoveries, remembered passages and a score caused by hearing the hum stop", async () => {
-  const { issuer, definition } = await lighthouse();
-  const policy = definition.policy;
   const stopped = { kind: "sound-stopped", soundId: "hum" } as const;
-  const world = createPrivateGameWorld(
-    {
-      state: definition.state,
-      policy: {
-        ...policy,
-        spaces: policy.spaces.map((room) => ({
-          ...room,
-          dark: true,
-          ...(room.id === "beacon.hall" ? { lights: ["beacon.gallery"] } : {}),
-          exits: room.exits.map((exit) => ({ ...exit, lit: exit.name === "up" })),
-        })),
-        entities: policy.entities.map((item) => ({
-          ...item,
-          ...(item.id === hammer ? { light: true } : {}),
-          ...(item.id === "beacon.axe-01" ? { discoverBy: "listen" as const } : {}),
-          ...(["beacon.desk", "beacon.chair"].includes(item.id) ? { group: "shapes" } : {}),
-        })),
-        standingSounds: [
-          {
-            id: "hum",
-            spaceId: "beacon.tower",
-            radius: 2,
-            silentWhenBurningIn: ["beacon.hall", "beacon.gallery"],
-            description: "A low hum.",
-            stopped: "Silence.",
-            returned: "The hum returns.",
-          },
-        ],
+  const { issuer, world } = await lighthouse((policy) => ({
+    ...policy,
+    spaces: policy.spaces.map((room) => ({
+      ...room,
+      dark: true,
+      ...(room.id === "beacon.hall" ? { lights: ["beacon.gallery"] } : {}),
+      exits: room.exits.map((exit) => ({ ...exit, lit: exit.name === "up" })),
+    })),
+    entities: policy.entities.map((item) => ({
+      ...item,
+      ...(item.id === hammer ? { light: true } : {}),
+      ...(item.id === "beacon.axe-01" ? { discoverBy: "listen" as const } : {}),
+      ...(["beacon.desk", "beacon.chair"].includes(item.id) ? { group: "shapes" } : {}),
+    })),
+    standingSounds: [
+      {
+        id: "hum",
+        spaceId: "beacon.tower",
+        radius: 2,
+        silentWhenBurningIn: ["beacon.hall", "beacon.gallery"],
+        description: "A low hum.",
+        stopped: "Silence.",
+        returned: "The hum returns.",
       },
+    ],
+    game: {
       points: [
         { id: "quiet", when: stopped },
+        { id: "again", when: { kind: "sound-returned", soundId: "hum" } },
         { id: "found", when: { kind: "pickup", objectId: "beacon.axe-01" } },
       ],
     },
-    issuer,
-  );
+  }));
   const game = world.start(issuer);
   const initial = game.read();
   expect(initial).toMatchObject({
@@ -368,10 +389,15 @@ it("replays discoveries, remembered passages and a score caused by hearing the h
     position: 7,
   };
   expect(game.act(extinguish).changes).toEqual([returns]);
+  expect(game.why()[1]).toEqual({
+    id: "again",
+    cause: 7,
+    event: { kind: "sound-returned", soundId: "hum" },
+  });
   expect(game.whySounds()).toEqual([silence, returns]);
   expect(game.act({ kind: "listen" }).found).toEqual([{ id: "visitor-object-9", name: "Axe" }]);
   expect(game.act(takeAxe).inventory).toContain("visitor-object-9");
-  expect(game.why()[1]?.event).toEqual({ kind: "pickup", objectId: "visitor-object-9" });
+  expect(game.why()[2]?.event).toEqual({ kind: "pickup", objectId: "visitor-object-9" });
   game.act({ kind: "drop", objectId: hammer });
   expect(game.act(pickup).inventory).toContain(hammer);
   game.act({ kind: "drop", objectId: hammer });
@@ -387,4 +413,121 @@ it("replays discoveries, remembered passages and a score caused by hearing the h
   expect(game.whySounds()).toEqual([]);
   expect(game.act(takeAxe).refusal?.code).toBe("unknown-target");
   expect(world.replay(game.snapshot().journal)).toStrictEqual(game.snapshot());
+});
+
+it("follows a sounding object through carrying, daylight, dropping and placement", async () => {
+  const containerId = decodeOpaqueId("beacon.chest", "ObjectId");
+  const downExit = "__proto__";
+  const { issuer, world } = await lighthouse((policy) => ({
+    ...policy,
+    spaces: policy.spaces.map((room) => ({
+      ...room,
+      dark: room.id !== "beacon.tower",
+      exits: room.exits.map((exit) => ({
+        ...exit,
+        name: exit.name === "down" ? downExit : exit.name,
+        lit: true,
+      })),
+    })),
+    entities: policy.entities.map((item) =>
+      item.id === containerId ? { ...item, light: true } : item,
+    ),
+    standingSounds: [
+      {
+        id: "chime",
+        entityId: hammer,
+        radius: 1,
+        silentWhenLit: true,
+        description: "Ringing",
+        stopped: "Quiet.",
+        returned: "Again.",
+        fromByExit: {
+          north: "from the north.",
+          [downExit]: "from below.",
+          south: "from the south.",
+        },
+      },
+    ],
+  }));
+  const game = world.start(issuer);
+  const south = { kind: "move", exit: "south" } as const;
+  const down = { kind: "move", exit: downExit } as const;
+  expect(game.act(pickup).inventory).toEqual([hammer]);
+  expect(game.act(north).sounds).toEqual(["Ringing"]);
+  expect(game.act({ kind: "drop", objectId: hammer }).inventory).toEqual([]);
+  expect(game.act(south).sounds).toEqual(["Ringing from the north."]);
+  game.act(north);
+  expect(game.act(up).sounds).toEqual(["Ringing from below."]);
+  game.act(down);
+  game.act(pickup);
+  expect(game.act(up)).toMatchObject({
+    sounds: [],
+    changes: [{ kind: "sound-stopped", text: "Quiet.", act: "move" }],
+  });
+  expect(game.act(down)).toMatchObject({
+    sounds: ["Ringing"],
+    changes: [{ kind: "sound-returned", text: "Again.", act: "move" }],
+  });
+  game.act(south);
+  expect(game.act({ kind: "put", objectId: hammer, containerId })).toMatchObject({
+    inventory: [],
+    sounds: ["Ringing"],
+  });
+  expect(game.act({ kind: "light", target: containerId })).toMatchObject({
+    sounds: [],
+    changes: [{ kind: "sound-stopped", text: "Quiet.", act: "light" }],
+  });
+  expect(game.act({ kind: "extinguish", target: containerId })).toMatchObject({
+    sounds: ["Ringing"],
+    changes: [{ kind: "sound-returned", text: "Again.", act: "extinguish" }],
+  });
+  expect(game.act(north).sounds).toEqual(["Ringing from the south."]);
+  expect(game.act(up).sounds).toEqual([]);
+  const snapshot = game.snapshot();
+  expect(world.replay(snapshot.journal)).toStrictEqual(snapshot);
+});
+
+it("scores actions by weight and restores the previous rank on undo", async () => {
+  const { issuer, world } = await lighthouse((policy) => ({
+    ...policy,
+    entities: policy.entities.map((item) => (item.id === hammer ? { ...item, light: true } : item)),
+    game: {
+      points: [
+        ...["listen", "touch", "light", "extinguish"].map((sense) => ({
+          id: sense,
+          when: { kind: "sensed", sense },
+        })),
+        { id: "strike", value: 3, when: { kind: "use", use: "strike", targetId: "beacon.desk" } },
+        { id: "leave", when: { kind: "drop", objectId: hammer } },
+      ],
+      maximumScore: 10,
+      ranks: [
+        { score: 7, title: "Keeper" },
+        { score: 1, title: "Assistant" },
+      ],
+      win: { points: ["leave", "strike"] },
+    },
+  }));
+  const game = world.start(issuer);
+  expect(game.read()).not.toHaveProperty("rank");
+  expect(game.act({ kind: "listen" })).toMatchObject({ score: 1, rank: "Assistant" });
+  expect(game.act({ kind: "touch" }).score).toBe(2);
+  game.act(pickup);
+  expect(game.act({ kind: "light", target: hammer }).score).toBe(3);
+  expect(game.act({ kind: "extinguish", target: hammer }).score).toBe(4);
+  const strike = {
+    kind: "use",
+    use: "strike",
+    toolId: hammer,
+    targetId: decodeOpaqueId("beacon.desk", "ObjectId"),
+  } as const;
+  expect(game.act(strike)).toMatchObject({ score: 7, rank: "Keeper" });
+  expect(game.undo()).toMatchObject({ score: 4, rank: "Assistant" });
+  game.act(strike);
+  expect(game.act({ kind: "drop", objectId: hammer })).toMatchObject({
+    score: 8,
+    maximumScore: 10,
+    rank: "Keeper",
+    outcome: "won",
+  });
 });

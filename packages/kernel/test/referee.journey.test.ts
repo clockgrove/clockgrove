@@ -7,6 +7,7 @@ import {
   replayVisitorReferee,
   type VisitorMap,
 } from "../src/index.js";
+import { FOUNDERS_SPEC, lifeWorld } from "./lifecycle.scenario.js";
 import { mover, spatialFixture } from "./spatial.scenario.js";
 
 const spaceId = "zone" as SpaceId;
@@ -133,4 +134,75 @@ it("rejects gold, teleportation and edits outside the allowed local mark", async
     possessions: [],
   });
   expect(current).toEqual(before);
+});
+
+it("replays a lethal ruling only for a marked living strike target", async () => {
+  const { state, template } = await lifeWorld(FOUNDERS_SPEC);
+  const lifecycle = template.pack.pack.policy.lifecycle!;
+  const target = state.entities.find((e) => e.objectId === "b-resident")!;
+  const spaceId = target.spaceId;
+  const pair = { toolId: "a-resident" as ObjectId, targetId: target.objectId };
+  const current = {
+    state: {
+      ...state,
+      entities: state.entities.map((e) => ({
+        ...e,
+        physics: { ...physics, mass: 800 },
+      })),
+    },
+    possessions: [],
+  };
+  const decide = (irreversible: boolean, snapshot: MobilityState = current, policy = lifecycle) =>
+    decideVisitorReferee(
+      {
+        entrySpaceId: spaceId,
+        spaces: [{ ...label(spaceId), exits: [] }],
+        entities: [
+          { ...tool, id: pair.toolId },
+          { ...desk, id: pair.targetId, irreversible },
+        ],
+      },
+      snapshot,
+      { ...visitor, spaceId },
+      pair,
+      cause,
+      { kind: "kill" },
+      policy,
+    );
+  expect(decide(false).changed).toBe(false);
+  expect(
+    decide(true, current, {
+      ...lifecycle,
+      kinds: lifecycle.kinds.map((kind) => ({ ...kind, archetypes: ["other"] })),
+    }),
+  ).toMatchObject({ changed: false, reason: "This strike cannot end the target's life." });
+  expect(
+    decide(true, {
+      ...current,
+      state: {
+        ...current.state,
+        entities: current.state.entities.map((e) =>
+          e.objectId === pair.toolId
+            ? { ...e, physics: { ...physics, mass: 100 } }
+            : e.objectId === pair.targetId
+              ? { ...e, useCondition: { mark: 3 } }
+              : e,
+        ),
+      },
+    }),
+  ).toMatchObject({ changed: false, reason: "The tool cannot leave a mark that strong." });
+  const ruling = decide(true);
+  if (!ruling.changed) throw new Error(ruling.reason);
+  expect(ruling.transition.killed).toBe(true);
+  const after = replayVisitorReferee(current.state, ruling.transition);
+  expect(after.wellbeing?.entries.find((e) => e.objectId === target.objectId)).toMatchObject({
+    health: 0,
+    healthRemainder: 0n,
+  });
+  expect(after.entities.find((e) => e.objectId === target.objectId)?.lifecycle).toEqual({
+    status: "dead",
+  });
+  expect(after.lifecycle?.entries.find((e) => e.objectId === target.objectId)?.death).toMatchObject(
+    { cause: "health", diedAt: 0n },
+  );
 });

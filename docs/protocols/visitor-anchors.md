@@ -205,6 +205,15 @@ target's `targetUses` and its independent `visitorUses` must all include the ver
 Mobility permissions grant no right to use an object. A refused action returns
 409 with a plain-language `value.refusal.reason`.
 
+When a target is marked `irreversible` or its `irreversibleUses` includes the verb,
+a valid action first returns 409 with `value.refusal.code` set to
+`confirmation-required`. Display the loss named in `value.refusal.reason`.
+The rejected receipt records a binding digest but emits no event. To accept,
+send a new command ID with the same visitor, action, target, tool and partition
+revision, adding `payload.confirmCommandId` equal to the warning command ID.
+A different act cannot use the warning. The confirmed event payload and Why’s
+`visitorUse` carry `confirmed: true`. An exact retry reads its receipt.
+
 A successful action advances the partition revision and emits one public
 `visitor.use` event. Its payload records the two object IDs, use, space, resulting
 condition, revision and simulation time. The envelope identifies the persona.
@@ -241,18 +250,23 @@ without NUL). Only a pair eligible for a local strike produces a gateway request
 The caller assigns a unique call ID and supplies the alias. Only the action and
 the two pack descriptions are prompt data.
 
-Keep the prepared context on the server. After inference, settle against the
-current partition and visitor. A receipt for a different call, world or visitor
-is an integrity failure. A changed revision or anchor, a failed call or a
-disallowed proposal leaves the state unchanged. Only a stronger non-breaking
-mark within the strike limit advances the revision. Its damage cause is the
-decision event ID.
+Keep the prepared context private. Reject receipts for another call, world or
+visitor. A changed revision or anchor, failed call or disallowed proposal leaves
+state unchanged. A stronger non-breaking mark within the strike limit, permitted
+destruction or lethal blow advances the revision. The decision event ID identifies
+the damage cause. Pack strike warnings apply. Destruction and death always require
+confirmation. Recheck the saved ruling under lock without another inference.
+The confirmed outcome and Why’s `visitorReferee` carry `confirmed: true`.
 
-Keep the action, canonical pair and gateway receipt private, including unknown
-costs as null. The player-facing outcome carries the interpreted AI disclosure,
-a plain explanation and, for a change, the mark grade. Replay takes the recorded
-effect alone, including its revision and simulation time. It never asks a model
-or recalculates force.
+A lethal blow requires a living target with an installed lifecycle kind. The pack
+must mark the target irreversible for strikes. The new strike must reach grade 3. At the
+recorded simulation time the confirmed strike reduces health to zero, then
+`lifecycle.died` records death. Cancel the actor’s decision and record
+`lifecycle.successor-intended` when configured. Replay applies the recorded
+strike and subsequent events in order without inference or force calculation.
+
+Keep the action, canonical pair and gateway receipt private, with unknown costs
+as null. Show the interpreted AI disclosure, explanation and any new mark grade.
 
 For a free-text action that the client cannot map to a declared use, send
 `visitor.referee` over the authenticated world command route. Include

@@ -32,8 +32,6 @@ import {
   VISITOR_POLICY_TYPE,
   validateWorldPack,
 } from "@clockgrove/world-pack-sdk";
-import { readRules } from "../../../packages/simulator/cli/commands/winnability.js";
-import { pathExists } from "../../../packages/simulator/cli/input.js";
 // biome-ignore format: @ts-expect-error covers only the next line.
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import { applyMigrations, psqlQuery, withDisposableDatabase } from "../../../scripts/database/lib.mjs";
@@ -392,8 +390,6 @@ export async function runLocalWorld(
         }),
       );
       if (!validated.ok) throw new Error(validated.error.code);
-      const rules = (await pathExists(path.join(pack, "game.json"))) ? await readRules(pack) : {};
-      if (rules === null) throw new Error("Invalid game.json");
       const root =
         options.privateGameDirectory ??
         path.join(
@@ -402,7 +398,7 @@ export async function runLocalWorld(
           "private-games",
         );
       const scopeKey = createHash("sha256")
-        .update(JSON.stringify([pack, artifact.contentHash, options.seed, rules]))
+        .update(JSON.stringify([pack, artifact.contentHash, options.seed]))
         .digest("hex");
       const { openPrivateGames } = await import("./private-games.js");
       games = openPrivateGames({
@@ -411,7 +407,6 @@ export async function runLocalWorld(
         telemetry,
         worldId: scope.worldId,
         definition: {
-          ...rules,
           state: birth.state,
           policy: { ...parseVisitorPolicy(policy), spaceDefinitions: validated.value.spaces },
         },

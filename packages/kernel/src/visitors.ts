@@ -39,6 +39,8 @@ export interface VisitorMap {
     readonly toolUses?: readonly ObjectUse[];
     readonly targetUses?: readonly ObjectUse[];
     readonly visitorUses?: readonly ObjectUse[];
+    readonly irreversible?: boolean;
+    readonly irreversibleUses?: readonly ObjectUse[];
   })[];
 }
 

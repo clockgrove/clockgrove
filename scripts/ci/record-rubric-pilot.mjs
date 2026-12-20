@@ -3,6 +3,20 @@ import { writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
+/**
+ * Staging answered a pilot request with something other than its result: the route, the HTTP
+ * status when there was one and the runtime's refusal code, none of which hold dialogue.
+ */
+export class StagingRefusal extends Error {
+  name = "StagingRefusal";
+  constructor(route, status, code) {
+    super(`${route} refused${status === undefined ? "" : ` with HTTP ${status}`}`);
+    this.route = route;
+    this.status = status;
+    this.code = typeof code === "string" ? code : undefined;
+  }
+}
+
 async function readTranscript(post, sessionId) {
   const messages = [];
   const turns = [];
@@ -160,7 +174,10 @@ export async function stagingPilot({ credential, deploy, transport = fetch }) {
       },
       body: JSON.stringify({ version: 1, ...scope, ...fields }),
     });
-    assert(response.ok, `${route} failed`);
+    if (!response.ok) {
+      const body = await response.json().catch(() => undefined);
+      throw new StagingRefusal(route, response.status, body?.error);
+    }
     return response.json();
   };
   return { origin, scope, send, post };

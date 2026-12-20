@@ -1463,6 +1463,11 @@
     "seconds": 10,
     "claim": "Only pilot Talk reaches the gateway, grants decide yard commands and exhausted spend prevents dispatch."
   },
+  "test/irreversible.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 2,
+    "claim": "Marked strikes and destructive referee rulings require matching confirmation, appear in Why and replay without another model call."
+  },
   "test/referee.journey.postgres.test.ts": {
     "tier": 0,
     "seconds": 2,
