@@ -328,10 +328,29 @@ every private-games route 404 `{"error":"private-games-not-served"}`.
 At deploy, a pack that declares a visitor policy publishes its game definition to the
 world's assets bucket. The definition holds the genesis birth state, the parsed visitor
 policy and the validated spaces as canonical JSON. A pack without a visitor policy removes
-it. The Worker reads the object and hashes its bytes to name the Durable Object. The
-[infrastructure runbook](../runbooks/infrastructure.md#private-games) describes the
-binding, migration and deploy phases a world repository needs.
+it. The Worker reads the object and hashes its bytes to name the Durable Object. [Deploy files](#deploy-files) gives the binding, migration and deploy phases a world
+repository needs.
 
 Each world's rate limit counts requests per source IP. A hosted client that relays many
 players from one IP, such as an MCP server, shares one budget. Raise the world's
 `budgets.requestsPerMinute` for it.
+
+### Deploy files
+
+Each `deploy/wrangler/<environment>.json` that serves them adds this binding under `durable_objects.bindings`:
+
+```json
+{ "name": "PRIVATE_GAME_DO", "class_name": "PrivateGameDO" }
+```
+
+Append a migration after the existing tags, with the next tag number:
+
+```json
+{ "tag": "v3", "new_sqlite_classes": ["PrivateGameDO"] }
+```
+
+The fixture world's files in `worlds/fixture/deploy/wrangler/` show both. The binding is optional. Without it the world deploys as before and answers every private-games route 404 `private-games-not-served`. The configuration check refuses a binding whose migration is missing or not last.
+
+- **Publication.** When the pack declares a visitor policy, the deploy writes the game definition to the assets bucket (`resources.buckets.assets` of the [world's environment](../runbooks/infrastructure.md), bound as `ASSETS_BUCKET`) at `private-games/definition.json`. This is the "Wrangler private game publication" phase. When the pack declares none, the "Wrangler private game removal" phase deletes that object. A changed definition starts a fresh game store.
+- **Cloud check.** With a visitor policy and the binding, the world's cloud check starts a guest game without a credential and plays one action. Otherwise it expects `private-games-not-served`. The account-free report gives `privateGames.binding`.
+- **Rate limit.** The world's rate limit counts requests per source IP. A client that relays many players from one IP, such as an MCP server, shares one budget. Raise the environment's `budgets.requestsPerMinute` for it.
