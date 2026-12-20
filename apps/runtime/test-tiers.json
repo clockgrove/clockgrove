@@ -881,6 +881,11 @@
     "seconds": 10,
     "claim": "A player importing only the packed client wins a private game on a running local world."
   },
+  "test/private-game-referee.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 11,
+    "claim": "The packed client gets AI referee rulings from a recorded gateway stand-in, refuses them with the referee off or out of budget, and replays them without a model."
+  },
   "test/private-game-copy.journey.postgres.test.ts": {
     "tier": 0,
     "seconds": 5,
