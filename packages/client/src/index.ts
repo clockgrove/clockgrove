@@ -18,6 +18,7 @@ export {
 export { type LoopbackSceneSource, loopbackTransport } from "./loopback.js";
 export * from "./private-game-turn.js";
 export * from "./private-games.js";
+export * from "./reruns.js";
 export { applyScenePatch, livingSceneOf, sameSceneScope } from "./scene-patch.js";
 export {
   emptyScene,
