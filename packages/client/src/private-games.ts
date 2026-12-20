@@ -28,7 +28,26 @@ const actions = [
   "extinguish",
   "listen",
   "touch",
+  "referee",
 ] as const;
+
+/** Free text follows visitor speech rules: 1–512 UTF-16 code units, not blank, well-formed, no NUL. */
+function refereeText(value: unknown, path: string) {
+  const text = string(value, path);
+  if (text.length > 512 || text.trim() === "" || text.includes("\u0000") || !text.isWellFormed())
+    throw new ContractDecodeError(path, "expected 1-512 characters of well-formed text");
+  return text;
+}
+
+function refereeAction(value: unknown, path: string) {
+  const action = fields(
+    { kind: choice("referee"), action: refereeText },
+    { toolId: string, targetId: string },
+  )(value, path);
+  if ((action.toolId === undefined) !== (action.targetId === undefined))
+    throw new ContractDecodeError(path, "expected toolId and targetId together");
+  return action;
+}
 
 function normalizedAction(value: unknown, path: string) {
   const kind = literal(record(value, path).kind, actions, path);
@@ -48,6 +67,8 @@ function normalizedAction(value: unknown, path: string) {
     case "listen":
     case "touch":
       return fields({ kind: choice(kind) })(value, path);
+    case "referee":
+      return refereeAction(value, path);
   }
 }
 
@@ -62,6 +83,43 @@ export function decodePrivateGameAction(value: unknown, path = "action"): Privat
   if (kind === "put-out") return fields({ kind: choice(kind), target: string })(value, path);
   return normalizedAction(value, path);
 }
+
+export const PRIVATE_GAME_REFEREE_REFUSAL_CODES = [
+  "no-effect",
+  "referee-off",
+  "referee-budget",
+  "referee-unavailable",
+] as const;
+export type PrivateGameRefereeRefusalCode = (typeof PRIVATE_GAME_REFEREE_REFUSAL_CODES)[number];
+
+function boolean(value: unknown, path: string) {
+  if (typeof value !== "boolean") throw new ContractDecodeError(path, "expected a boolean");
+  return value;
+}
+
+function mark(value: unknown, path: string) {
+  if (value !== 1 && value !== 2 && value !== 3)
+    throw new ContractDecodeError(path, "expected 1, 2 or 3");
+  return value;
+}
+
+/** The AI referee's decision on a free-text action, also the shared visitor referee outcome. */
+export const decodeRefereeRuling = fields(
+  {
+    changed: boolean,
+    reason: string,
+    disclosure: fields({ voiceMode: choice("interpreted"), text: string }),
+  },
+  {
+    mark,
+    code: string,
+    confirmed: (v: unknown, p: string) => {
+      if (v !== true) throw new ContractDecodeError(p, "expected true");
+      return v;
+    },
+  },
+);
+export type RefereeRuling = ReturnType<typeof decodeRefereeRuling>;
 
 const travelCodes = ["not-joined", "unknown-space", "no-exit", "too-dark", "entry-denied"] as const;
 const refusalCodes = [
@@ -92,6 +150,7 @@ const refusalCodes = [
   "already-opened",
   "hints-off",
   "no-hint",
+  ...PRIVATE_GAME_REFEREE_REFUSAL_CODES,
 ] as const;
 export type PrivateGameRefusalCode = (typeof refusalCodes)[number];
 const refusalFields = { code: string, reason: string };
@@ -146,6 +205,7 @@ export const decodePrivateGameAnswer = fields(
   {
     ...scoreDetails,
     refusal,
+    ruling: decodeRefereeRuling,
     sounds: list(string),
     found: list(fields({ id: string, name: string })),
     changes: list(
@@ -359,8 +419,18 @@ function entry(value: unknown, path: string) {
   switch (kind) {
     case "started":
       return fields({ kind: choice(kind), ...player }, visit)(value, path);
-    case "action":
-      return fields({ kind: choice(kind), action: normalizedAction }, visit)(value, path);
+    case "action": {
+      const result = fields(
+        { kind: choice(kind), action: normalizedAction },
+        { ...visit, ruling: decodeRefereeRuling },
+      )(value, path);
+      if (result.ruling && result.action.kind !== "referee")
+        throw new ContractDecodeError(
+          `${path}.ruling`,
+          "expected a ruling only on a referee action",
+        );
+      return result;
+    }
     case "hearing":
       return fields({ kind: choice(kind), cause: nonNegativeInteger, text: string, change: sound })(
         value,

@@ -98,7 +98,21 @@ export type VisitorAction =
   | { kind: "join" }
   | { kind: "move"; exit: string }
   | { kind: "say" | "emote"; text: string }
-  | { kind: "whisper"; text: string; recipient: { kind: "persona"; personaId: string } };
+  | { kind: "whisper"; text: string; recipient: { kind: "persona"; personaId: string } }
+  | {
+      kind: "use";
+      toolId: string;
+      targetId: string;
+      use: "strike" | "pry" | "open" | "consume";
+      confirmCommandId?: string;
+    }
+  | {
+      kind: "referee";
+      action: string;
+      toolId: string;
+      targetId: string;
+      confirmCommandId?: string;
+    };
 
 export function visitorRequest(scope: BrowserScope, context: unknown, action: VisitorAction) {
   const source = record(context, "visitor context");
@@ -115,7 +129,8 @@ export function visitorRequest(scope: BrowserScope, context: unknown, action: Vi
   const personaId = decodeOpaqueId(source.personaId, "WorldPersonaId");
   const partitionRevision = BigInt(decimal(source.partitionRevision, "partitionRevision"));
   const commandId = crypto.randomUUID();
-  const { kind, ...payload } = action;
+  const { kind, ...fields } = action;
+  const payload = Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined));
   return {
     commandId,
     body: {
@@ -129,7 +144,8 @@ export function visitorRequest(scope: BrowserScope, context: unknown, action: Vi
         commandId,
         type: `visitor.${kind}`,
         target: { version: 1, tenantId, worldId, timelineId, kind: "world", id: worldId },
-        expected: kind === "move" ? { partitionRevision } : {},
+        expected:
+          kind === "move" || kind === "use" || kind === "referee" ? { partitionRevision } : {},
         issuedAt: new Date().toISOString(),
         context: { version: 1, correlationId: `correlation-${commandId}`, requestId: commandId },
         attribution: {

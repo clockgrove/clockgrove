@@ -171,6 +171,10 @@ Save the game ID and secret guest token for `current`, `score`, `whyScore`, `hin
 
 [Players see only their perceptions](../../docs/protocols/private-games.md). `whyEvent(gameId, token, position)` and `whyRefusal(gameId, token, position)` take one-based `journal` and `refusals` positions. Newer refusal codes decode with `unknownCode: true`. HTTP errors throw `ApiRefusal`.
 
+Free-text actions go to the AI referee: `act(gameId, token, { kind: "referee", action: "pry the lid with the knife", toolId, targetId })`, with `toolId` and `targetId` both given or both left out. `action` takes 1–512 characters of non-blank text. The answer and the journal's referee entries may carry a `ruling` (`decodeRefereeRuling`: `changed`, `reason`, optional `mark`, and a `disclosure` of `{ voiceMode: "interpreted", text: "AI referee decision" }` to show beside it). `PRIVATE_GAME_REFEREE_REFUSAL_CODES` lists the referee refusals: `no-effect`, `referee-off`, `referee-budget` and `referee-unavailable`.
+
+In a shared world, `visitorRequest(scope, context, action)` builds a visitor command. Besides `join`, `move` and speech, it builds `{ kind: "use", toolId, targetId, use }` and `{ kind: "referee", action, toolId, targetId }`. Each takes an optional `confirmCommandId`. The shared referee outcome decodes with `decodeRefereeRuling`.
+
 [Client calls](../../docs/protocols/private-games.md#client-calls) support `recordCall`, `completeCall` and owner-only `calls`. Player responses expose `callSequence`.
 
 ## Re-run a recorded model call
