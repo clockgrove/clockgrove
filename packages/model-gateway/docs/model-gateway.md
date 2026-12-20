@@ -82,7 +82,7 @@ A reply cut at the output cap completes with `finishReason` `length`; a structur
 
 `MODEL_GATEWAYS` (`src/gateways.ts`): `vercel` (provider `vercel-ai-gateway`, `VERCEL_AI_GATEWAY_API_KEY`)
 and `openrouter` (`OPENROUTER_API_KEY`). `modelGatewayName` maps unset or blank to `vercel`; an unknown
-name throws, listing known names. Both name models `vendor/model`, so ids pass through. `openrouter`
+name throws. Both name models `vendor/model`, so ids pass through. `openrouter`
 routes stream through `createOpenRouter().chat(model)` (`@openrouter/ai-sdk-provider`) and report
 cost from `usage.cost`.
 
@@ -208,7 +208,7 @@ or oversize. Before one `send(signal?)`, commit primary
 `decide(request, signal?)` asks a bounded Choice, Score or Boolean question: the caller lists the options
 (or score levels, or the yes/no question) and the model answers one label with a probability. It uses
 Vercel AI Gateway's decisions endpoint (`AiSdkDecisionAdapter`, AI SDK `experimental_decide`) or, on
-`openrouter`, OpenRouter's Decisions API (`experimental_evaluate`, `evaluationModel(model)`),
+`openrouter`, OpenRouter's Decisions API (`evaluationModel`, no output cap),
 with no streaming, structured output or fallback chain.
 
 - **Aliases.** `decisionAlias({ alias, model, ... })` maps a name to one route. Defaults: 8 KiB of input,
