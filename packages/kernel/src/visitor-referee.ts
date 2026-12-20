@@ -1,4 +1,10 @@
-import type { EventId, ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
+import {
+  decodeOpaqueId,
+  type EventId,
+  type ObjectId,
+  type SpaceId,
+  type WorldPersonaId,
+} from "@clockgrove/contracts";
 import {
   applyLifecycleDeath,
   type LifecyclePolicy,
@@ -10,6 +16,7 @@ import {
   type VisitorSenses,
   visitorConditionDenial,
   visitorDiscoveryCandidates,
+  visitorHandle,
 } from "./visitor-senses.js";
 import {
   replayVisitorUse,
@@ -287,5 +294,9 @@ export function decideVisitorRefereeFound(
     "referee",
   );
   if (denial) return { changed: false, code: denial.code, reason: denial.reason } as const;
-  return { changed: true, fact: candidate.fact } as const;
+  const found = {
+    id: decodeOpaqueId(visitorHandle(policy, candidate.item), "ObjectId"),
+    name: candidate.item.name,
+  };
+  return { changed: true, fact: candidate.fact, found } as const;
 }

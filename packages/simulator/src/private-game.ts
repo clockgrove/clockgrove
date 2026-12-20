@@ -398,9 +398,15 @@ export function createPrivateGameWorld(
         if (!choices.ok) return refused(choices);
         menu = choices;
       } else menu = visitorRefereeDiscoveryChoices(policy, before, visitor);
+      // The shared world asks to confirm a strike on an irreversible target; a private game has no
+      // confirmation step, so its referee never offers one.
+      const rule = pair && policy.entities.find((item) => item.id === pair.targetId);
+      const confirm = !!(rule?.irreversible || rule?.irreversibleUses?.includes("strike"));
       const offers = menu.offers.flatMap((offer): RefereeMenu["offers"] =>
         offer.kind === "mark"
-          ? [{ kind: "mark", grade: offer.grade! }]
+          ? confirm
+            ? []
+            : [{ kind: "mark", grade: offer.grade! }]
           : offer.kind === "found"
             ? [{ kind: "found", thing: offer.thing! }]
             : [],
@@ -588,7 +594,8 @@ export function createPrivateGameWorld(
             if (result.changed) {
               senses = replayVisitorSense(senses, result.fact);
               facts = [result.fact];
-              ruling = { changed: true, reason: "You discovered something." };
+              found = [result.found];
+              ruling = { changed: true, reason: `You discovered ${result.found.name}.` };
             } else ruling = { changed: false, reason: result.reason };
           }
           break;

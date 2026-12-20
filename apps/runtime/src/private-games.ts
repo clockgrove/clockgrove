@@ -252,6 +252,8 @@ export function openPrivateGames(options: {
   environment: string;
 }) {
   const pending = new Set<Promise<unknown>>();
+  // Referee calls in flight by game and action ID, so a retried action never pays twice.
+  const asking = new Set<string>();
   const host: EngineHost = {
     environment: options.telemetry,
     retain(work) {
@@ -582,18 +584,30 @@ export function openPrivateGames(options: {
     // Ask the referee before the store's transaction, then refuse to apply its ruling to a game
     // that moved meanwhile.
     let peeked: string | undefined;
+    const actionId = operation === "act" ? searchParams.get("actionId") : null;
     if (operation === "act" && id && !error && input?.kind === "referee") {
+      if (actionId !== null && !ACTION_ID.test(actionId))
+        return json({ error: "invalid-action-id" }, 400);
       const journal = store.peek(id, owner);
       if (journal) {
+        const key = actionId && `${id}/${actionId}`;
+        if (key && (asking.has(key) || store.acted(id, actionId)))
+          return json({ error: "duplicate-action" }, 409);
         peeked = JSON.stringify(journal);
         const menu = createPrivateGameWorld(options.definition, issuer)
           .resume(issuer, journal)
           .referee(input);
         if (menu.ok) {
-          const ruling: RefereeRuling = referee
-            ? await referee(menu.request)
-            : { refused: "referee-off" };
-          input = { ...input, ruling };
+          if (key) asking.add(key);
+          try {
+            const ruling: RefereeRuling = referee
+              ? await referee(menu.request)
+              : { refused: "referee-off" };
+            input = { ...input, ruling };
+          } finally {
+            // The store records the action ID before the next await, so a later copy meets it there.
+            if (key) asking.delete(key);
+          }
         }
       }
     }
@@ -631,7 +645,6 @@ export function openPrivateGames(options: {
           ) ?? json({ error: "world-full" }, 409)
         );
       }
-      const actionId = operation === "act" ? searchParams.get("actionId") : null;
       if (actionId !== null && !ACTION_ID.test(actionId))
         return json({ error: "invalid-action-id" }, 400);
       const result = store.play(id, owner, inspect, actionId, (saved) => {

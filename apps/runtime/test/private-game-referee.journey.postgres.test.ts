@@ -22,14 +22,26 @@ const client = new PrivateGameClient(process.argv[2]);
 const pair = ${JSON.stringify(pair)};
 const { answer, token } = await client.start();
 const game = [answer.gameId, token];
-const implausible = await client.act(...game, { kind: "referee", action: ${JSON.stringify(gold)}, ...pair });
+// One action ID sent twice: the retry must not reach the gateway again.
+const actionId = crypto.randomUUID();
+const once = new PrivateGameClient(process.argv[2], (url, init) => {
+  const target = new URL(url);
+  target.searchParams.set("actionId", actionId);
+  return fetch(target, init);
+});
+const golden = { kind: "referee", action: ${JSON.stringify(gold)}, ...pair };
+const implausible = await once.act(...game, golden);
+const retried = await once.act(...game, golden).then(
+  () => "accepted",
+  (refusal) => ({ status: refusal.status, reason: refusal.reason }),
+);
 const marked = await client.act(...game, { kind: "referee", action: ${JSON.stringify(scratch)}, ...pair });
 const spent = await client.act(...game, { kind: "referee", action: ${JSON.stringify(scratch)}, ...pair });
 const { journal } = await client.journal(...game);
 const position = journal.findLastIndex(entry => entry.action?.kind === "referee") + 1;
 const why = await client.whyEvent(...game, position);
 console.log(JSON.stringify({
-  gameId: answer.gameId, guestId: answer.guestId, token, answer, implausible, marked, spent,
+  gameId: answer.gameId, guestId: answer.guestId, token, answer, implausible, retried, marked, spent,
   decoded: decodeRefereeRuling(marked.ruling), position, why
 }));
 `;
@@ -127,6 +139,7 @@ it("rules a free-text referee action through the packed client and replays it wi
     reason: "That action has no supported effect here.",
     disclosure,
   });
+  expect(first.retried).toEqual({ status: 409, reason: "duplicate-action" });
   expect(first.marked.turn).toBe(2);
   const ruling = {
     changed: true,
@@ -135,6 +148,17 @@ it("rules a free-text referee action through the packed client and replays it wi
     disclosure,
   };
   expect(first.marked.ruling).toEqual(ruling);
+  const desk = (answer: { look: { entities: { id: string }[] } }) =>
+    answer.look.entities.find((item) => item.id === pair.targetId);
+  const plain = {
+    id: pair.targetId,
+    name: "Desk",
+    description: "A chart desk bolted to the floor.",
+  };
+  const marked = { ...plain, description: `${plain.description} It bears a light mark.` };
+  expect(desk(first.answer)).toEqual(plain);
+  expect(desk(first.implausible)).toEqual(plain);
+  expect(desk(first.marked)).toEqual(marked);
   expect(first.decoded).toEqual(ruling);
   expect(first.spent).toMatchObject({
     turn: 2,
@@ -157,6 +181,7 @@ it("rules a free-text referee action through the packed client and replays it wi
   const second = await world("replay.mjs", [first.gameId, first.token]);
   expect(second.current.turn).toBe(2);
   expect(second.current.look).toEqual(first.marked.look);
+  expect(desk(second.current)).toEqual(marked);
   expect(second.journal.filter((entry: { kind: string }) => entry.kind === "action")).toEqual([
     {
       kind: "action",
@@ -176,5 +201,6 @@ it("rules a free-text referee action through the packed client and replays it wi
     refusal: { code: "referee-off", reason: expect.any(String) },
   });
   expect(second.after).toEqual(second.current);
+  expect(desk(second.after)).toEqual(marked);
   expect(prompts).toHaveLength(2);
 }, 240_000);

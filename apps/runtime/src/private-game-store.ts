@@ -263,6 +263,10 @@ export function openGameStore(db: GameSql, now: () => number) {
       const state: RecordState = JSON.parse(prior);
       return state.journal;
     },
+    /** Whether the game already committed an action under this ID. */
+    acted(id: string, actionId: string) {
+      return actionSequence(id, actionId) !== undefined;
+    },
     /** The owner's saved journal, read without extending, recording or auditing anything. */
     peek(id: string, owner: string) {
       const prior = peekGame(id, owner, now())?.state;

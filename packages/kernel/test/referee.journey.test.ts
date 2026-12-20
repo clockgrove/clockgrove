@@ -284,6 +284,7 @@ it("rechecks a discovery against the sound source even when the visitor room sta
   expect(decideVisitorRefereeFound(map, current, visitor, proposal)).toEqual({
     changed: true,
     fact,
+    found: { id: "visitor-object-2", name: "chime" },
   });
   expect(decideVisitorSense(map, current, visitor, { kind: "listen" })).toEqual({
     ok: false,

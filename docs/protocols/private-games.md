@@ -219,7 +219,8 @@ know as a refusal with its raw `code`, its `reason` and `unknownCode: true`. The
 A `referee` action asks the AI referee to rule on a described attempt. Its `action` is 1 to 512
 UTF-16 units, not blank, without NUL and well formed. The runtime builds a closed menu with the
 same kernel limits as `visitor.referee`: marks for a tool and target pair, discoveries only
-without a pair, and never destroy or kill in a private game. An action with nothing on the menu
+without a pair, and never destroy, kill or a strike the shared world would ask to confirm
+(an `irreversible` target) in a private game. An action with nothing on the menu
 is refused `no-effect` without a model call. The model picks `none` or one offered effect and
 the engine applies it; a player never sends a ruling. Each ruling takes one turn, even when
 nothing changed. The answer carries `ruling: {changed, reason, mark?, disclosure}`, where
@@ -229,7 +230,8 @@ copies reuse the recorded ruling without a model. The local world asks the model
 gateway key (`VERCEL_AI_GATEWAY_API_KEY`) and `--spend-cap`, and shares that cap with cave choices. Without them, and on the hosted
 Worker, the action is refused `referee-off`. A spent cap refuses `referee-budget` and a failed
 or invalid decision `referee-unavailable`. If the game moved while the model decided, the request
-returns 409 `game-changed` and the ruling is discarded.
+returns 409 `game-changed` and the ruling is discarded. An `actionId` already committed or
+still awaiting its ruling returns 409 `duplicate-action` before any model call.
 
 ## Client calls
 
