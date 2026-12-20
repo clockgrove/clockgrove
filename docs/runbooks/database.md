@@ -10,14 +10,14 @@ Before 1.0, edit the owning baseline file; recreate deployed databases. A `stagi
 
 ## Local prerequisites and isolation
 
-Local and CI require PostgreSQL 18 (any minor) and pgvector 0.8.6+ in 0.8.
+Local and CI require PostgreSQL 18 (any minor) and pgvector 1.0.x or 0.8.6+.
 
 The fixture finds `initdb`, `pg_ctl`, `postgres`, `psql`, `pg_config`, `pg_dump` and `pg_restore` on `PATH`, falling back to `pg_config --bindir` or PGDG's Debian/Ubuntu directory `/usr/lib/postgresql/18/bin`. Every executable must report PostgreSQL 18.
 
 `scripts/ci/toolchain.sh` sets up the toolchain:
 
 - It installs `postgresql-18`, `postgresql-client-18` and `postgresql-server-dev-18` without a fixed package version from PGDG's signed Ubuntu 26.04 repository. CI skips `postgresql-server-dev-18` when it reuses a verified pgvector build.
-- It builds [pgvector 0.8.7](https://github.com/pgvector/pgvector/releases/tag/v0.8.7) from commit `f37c13f68b57d2c3472b2214fbcff699d6d34876`. It verifies the archive's SHA-256 (`83d673c3b287cddbf3879f86215f043f2c2b56c69d37b2a77504910db1ed6e56`) and `vector.control` before `make`.
+- It builds [pgvector 1.0.0](https://github.com/pgvector/pgvector/tree/v1.0.0) from commit `5ffa949c3f286ec8fe3b37ec4c17dd24d2522afc`. It verifies the archive's SHA-256 (`da29e434fa3eca443878bd6f7995b1ed9479130185a83d5e8dd7214e940dc247`) and `vector.control` before `make`.
 - It records the commit, source digest and installed `vector.so` digest, so a later run verifies the build instead of rebuilding it.
 
 `pnpm run test:db` and `pnpm run db:verify` each create a uniquely named cluster below the OS temporary directory on a free port, and on success or failure stop it and remove only its root. They never contact a pre-existing database, drop an inherited `PGPASSWORD`, and use no Docker or cloud database.

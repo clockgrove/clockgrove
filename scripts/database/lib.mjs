@@ -614,10 +614,13 @@ export function assertSupportedPostgresVersion(version, source) {
   }
 }
 
+// PGDG installs 1.0 and Neon hosts 0.8; the engine's vector, vector_norm and <=> behave alike on both.
 export function assertSupportedPgvectorVersion(version, source) {
-  const patch = /^0\.8\.(\d+)$/u.exec(version)?.[1];
-  if (patch === undefined || Number(patch) < 6) {
-    throw new Error(`${source} must be pgvector 0.8.x with patch >= 6; found ${version || "none"}`);
+  const [, line, patch] = /^(0\.8|1\.0)\.(\d+)$/u.exec(version) ?? [];
+  if (line === undefined || (line === "0.8" && Number(patch) < 6)) {
+    throw new Error(
+      `${source} must be pgvector 1.0.x, or 0.8.6 or later in 0.8; found ${version || "none"}`,
+    );
   }
 }
 

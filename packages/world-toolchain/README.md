@@ -72,7 +72,7 @@ npx clockgrove world dev --pack my-world --port 0
 
 Node.js 24 or newer and curl for the example download. The CLI needs no Git, Git LFS
 or Chromium installation. Both `pack check` and `world dev` need Wrangler and a workerd-compatible
-machine. For `world dev`, put PostgreSQL 18 with pgvector 0.8.6 or later in the 0.8 series on `PATH`.
+machine. For `world dev`, put PostgreSQL 18 with pgvector 1.0.x or 0.8.6+ on `PATH`.
 
 ## Stability
 

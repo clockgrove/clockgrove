@@ -30,7 +30,7 @@ The conformance journey compares Node and workerd reports and verifies rejection
 
 `clockgrove world dev --pack <directory> --port 0` runs the
 [local world](../../../docs/runbooks/development.md#local-world) from a source pack with the
-same Wrangler peer as conformance and PostgreSQL 18 with pgvector 0.8.6 or later in 0.8 on
+same Wrangler peer as conformance and PostgreSQL 18 with pgvector 1.0.x or 0.8.6+ on
 `PATH`. Use `--port 0` for a free loopback port, `--seed` for repeatable play, `--scenario`
 for a named starting state and `--hours` for the lifetime (default four hours).
 Repeat `--client-origin` for browser origins or `--safety-rule` for additional safety rules.
