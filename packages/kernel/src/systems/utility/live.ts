@@ -1,4 +1,9 @@
-import type { CommandId, SimTimeMs } from "@clockgrove/contracts";
+import {
+  type CommandId,
+  decodeCanonicalNode,
+  encodeCanonicalNode,
+  type SimTimeMs,
+} from "@clockgrove/contracts";
 import type {
   DecisionTrace,
   LearnedCognition,
@@ -18,12 +23,35 @@ import { actionKey, routineJitter, scoreUtility, type UtilityScoring } from "./s
 /** A host answer for a new dispatch or the complete recorded menu and resolution for replay. */
 export type UtilityAnswer = string | null | undefined | LiveDecisionRecord;
 
-/** The original scored subject and the engine's resolution, in dispatch order. */
+/** Read only the slot being planned. The empty key cannot match an action key. */
+export function utilityAnswerAt(
+  input: { readonly utilityAnswers?: readonly UtilityAnswer[] },
+  index: number,
+): UtilityAnswer {
+  const field = Object.getOwnPropertyDescriptor(input, "utilityAnswers");
+  if (!field) return undefined;
+  if (!("value" in field)) return "";
+  const answers: unknown = field.value;
+  if (answers === undefined) return undefined;
+  if (!Array.isArray(answers) || Object.getPrototypeOf(answers) !== Array.prototype) return "";
+  const slot = Object.getOwnPropertyDescriptor(answers, index);
+  if (!slot) return index < answers.length ? "" : undefined;
+  if (!slot.enumerable || !("value" in slot)) return "";
+  const value: unknown = slot.value;
+  if (value === null || value === undefined || typeof value === "string") return value;
+  if (typeof value !== "object") return "";
+  // Snapshot plain journal data before replay validates the menu and resolution.
+  return decodeCanonicalNode(encodeCanonicalNode(value)) as LiveDecisionRecord;
+}
+
+/** The original scored subject and the engine's resolution, in trial order. */
 export interface UtilityDecisionResolution {
   readonly commandId: CommandId;
   readonly archetype: string;
   readonly trace: DecisionTrace;
   readonly record: LiveDecisionRecord;
+  /** The event limit stopped this call before dispatch. */
+  readonly deferred?: true;
 }
 
 export interface RoutineSelection extends UtilityScoring {

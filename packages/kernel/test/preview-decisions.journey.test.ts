@@ -52,10 +52,11 @@ it("compares the first recorded choice with the no-pond control under both cogni
   });
 });
 
-it("executes a declared menu pick, retaining the fixed alternative for preview and replay", async () => {
+async function meal(distance = 0) {
   const world = await utilityWorld(
     WITH({
-      items: [food("bin-a", [0, 0]), food("bin-b", [0, 0])],
+      ...(distance ? { initial: [needs(8000, 0, 0)] } : {}),
+      items: [food("bin-a", [distance, 0]), food("bin-b", [distance, 0])],
       ambiguity: { schemaVersion: 2, conditions: [{ kind: "score-margin", maxMarginBp: 0 }] },
     }),
   );
@@ -72,8 +73,8 @@ it("executes a declared menu pick, retaining the fixed alternative for preview a
     budget: { maxCalls: 1, maxMicrousd: 100 },
     fallback: "utility-top-pick",
   } as const;
-  const run = (...answers: UtilityAnswer[]) => {
-    const input = advanceInput(world, "live-meal", 2500n, Math.max(answers.length, 1));
+  return (answers: UtilityAnswer[], maxInputs = Math.max(answers.length, 1), maxEvents = 4096) => {
+    const input = advanceInput(world, "live-meal", 2500n, maxInputs, maxEvents);
     const { pack } = input.pack;
     const utility = {
       ...pack.policy.utility!,
@@ -88,12 +89,17 @@ it("executes a declared menu pick, retaining the fixed alternative for preview a
       pack: { ...input.pack, pack: { ...pack, policy } },
       policies: { ...input.policies, policy },
       retainUtilityInputs: true,
-      ...(answers[0] === undefined ? {} : { utilityAnswers: answers }),
+      ...(answers.length ? { utilityAnswers: answers } : {}),
     });
     const outcome = call.calls[0]!.outcome;
     if (!outcome.ok) throw new Error("expected a dispatched meal");
     return outcome.result;
   };
+}
+
+it("executes a declared menu pick, retaining the fixed alternative for preview and replay", async () => {
+  const play = await meal();
+  const run = (...answers: UtilityAnswer[]) => play(answers[0] === undefined ? [] : answers);
   const fixed = { kind: "seek-food", targetObjectId: "bin-a" };
   const chosen = { kind: "seek-food", targetObjectId: "bin-b" };
   const live = run("seek-food:bin-b");
@@ -145,4 +151,32 @@ it("executes a declared menu pick, retaining the fixed alternative for preview a
       result.events.find((event) => event.type === "resource.consumed")?.payload,
     ).toMatchObject({ objectId: "bin-a", quantity: 2 });
   }
+});
+
+it("refuses an accessor answer without letting it change the planned meal", async () => {
+  const play = await meal();
+  let reads = 0;
+  const answers = Object.defineProperty([], 0, {
+    enumerable: true,
+    get: () => (++reads === 1 ? "seek-food:other" : "seek-food:bin-b"),
+  });
+  expect(play(answers)).toEqual(play(["seek-food:other"]));
+  expect(reads).toBe(0);
+});
+
+it("replays the event limit that deferred a change of routine", async () => {
+  const play = await meal(3000);
+  const live = play(["seek-food:bin-a", "stay:"], 2, 3);
+  expect(live.schedules.map((item) => item.dueAt)).toEqual([1000n]);
+  expect(
+    play(
+      live.utilityDecisions!.map(({ record }) => record),
+      2,
+      3,
+    ),
+  ).toEqual(live);
+  expect(live.utilityDecisions).toMatchObject([
+    { record: { choice: "seek-food:bin-a" } },
+    { record: { choice: "stay:" }, deferred: true },
+  ]);
 });

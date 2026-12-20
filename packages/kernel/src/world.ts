@@ -243,6 +243,7 @@ import {
   selectUtility,
   type UtilityAnswer,
   type UtilityDecisionResolution,
+  utilityAnswerAt,
 } from "./systems/utility/live.js";
 import { coversWalk, isProtectiveFamilyRefuge, rainProtectionOf } from "./systems/utility/score.js";
 import {
@@ -3258,6 +3259,10 @@ function runWorld(
         if (drain.time < target) continue;
         break;
       }
+      if (dispatched === payload.maxInputs) {
+        complete = false;
+        break;
+      }
       // A decision is decided on the due actor's integrated view first. It is material when it
       // selects a different action or its plan journals an event (a movement, location change or
       // arrival effect). An unchanged re-selection journals nothing: no integration and no
@@ -3270,6 +3275,7 @@ function runWorld(
       const viewActor = objectsOf(view, dueActor.objectId) as WorldEntity;
       let scoringState = view;
       let selection: RoutineSelection | undefined;
+      let answer: UtilityAnswer;
       let unchanged: DecisionTrace | undefined;
       const decisionRandom = lifecycleRandom;
       let routineRandom: NamedRandomState | undefined;
@@ -3282,6 +3288,7 @@ function runWorld(
       } else {
         // The decision is indivisible: its integrations, selection and plan fit whole or not at all.
         const commandId = (drain.dispatched as ScheduledKernelInput).commandId;
+        answer = utilityAnswerAt(input, utilityDecisions.length);
         const trial = selectUtility(
           view,
           viewActor,
@@ -3290,7 +3297,7 @@ function runWorld(
           commandId,
           input.learnedCognition,
           decisionRandom,
-          input.utilityAnswers?.[utilityDecisions.length],
+          answer,
         );
         selection = trial;
         routineRandom = trial.randomState;
@@ -3336,10 +3343,6 @@ function runWorld(
             );
         }
       }
-      if (dispatched === payload.maxInputs) {
-        complete = false;
-        break;
-      }
       const commitDecisionTime =
         unchanged !== undefined &&
         spec.move === undefined &&
@@ -3355,6 +3358,8 @@ function runWorld(
             : 0;
       if (context.eventCount() + requiredEvents > payload.maxEvents) {
         if (utilityPolicy !== undefined && context.eventCount() === 0) invalid("payload.maxEvents");
+        // Replay must size this same plan even though the action remains due.
+        if (selection?.live) utilityDecisions.push({ ...selection.live, deferred: true });
         complete = false;
         break;
       }
@@ -3402,7 +3407,7 @@ function runWorld(
           commandId,
           input.learnedCognition,
           decisionRandom,
-          input.utilityAnswers?.[utilityDecisions.length],
+          answer,
         );
         selection = scoring;
         routineRandom = scoring.randomState;

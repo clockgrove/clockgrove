@@ -149,14 +149,13 @@ policyVersion, ambiguityVersion: 2, condition, candidates, fallbackAction}`
 - `candidates` preserves eligible trace order, features and scores. `fallbackAction` stays fixed.
 
 With two or more eligible candidates and unique keys, the first point matching actor/archetype
-scope and request trigger uses `WorldKernelInput.utilityAnswers` in per-call dispatch order.
-Only menu keys can be selected or recorded. Missing (off), null (unavailable) and unknown
+scope and trigger reads `WorldKernelInput.utilityAnswers` in trial order.
+Only menu keys qualify. Missing (off), null (unavailable), accessor or unknown
 (invalid) answers use the fallback. Replay verifies menu and resolution.
 
-Trial and execution share the answer for sizing, planning, effects and scheduling
-(selected duration plus original jitter for repertoire). Only dispatch consumes answers,
-appending command, archetype, fixed trace and resolution to `WorldKernelResult.utilityDecisions`
-even for unchanged routines. No kernel model calls.
+Trial and execution share one captured answer, retaining original jitter.
+`WorldKernelResult.utilityDecisions` includes unchanged routines and, for replay,
+the final event-limited trial marked `deferred` (no dispatch). No kernel model calls.
 
 ## Plans and arrival
 
