@@ -4,7 +4,8 @@ export const AUTHORING_OUTPUT_CONTRACT = `
 Canonical-node transport: null=["null"], boolean=["boolean",value], string=["string",value],
 safe integer=["integer",decimal-string], bigint=["bigint",decimal-string],
 array=["array",nodes], object=["record",[[key,node],...]] with keys sorted lexicographically.
-Encode every nested value. Return exactly one JSON object with the key changeset.
+Encode every nested value. Return exactly one JSON object with the key changeset, whose value is
+the JSON text of the encoded WorldChangeset node.
 The decoded WorldChangeset has exactly these fields (no schemaVersion field):
 changesetId:string, source:{kind:"compiler",authorRef:creator-id}, base:the supplied base,
 intentSummary:string, assumptions:[{id:string,text:string}],

@@ -30,7 +30,7 @@ it("routes only pilot Talk, journals rain, refuses an ungranted command and stop
           };
     const delta = JSON.stringify({
       reply: "I'll ask for that change.",
-      command: { capability: "world.command", input },
+      command: { capability: "world.command", input: JSON.stringify(input) },
     });
     return new Response(
       [

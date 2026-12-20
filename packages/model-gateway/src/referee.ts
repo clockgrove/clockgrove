@@ -4,7 +4,7 @@ import { inputTokenBound } from "./gateway.js";
 import type { ModelGateway, StructuredModelRequest } from "./port.js";
 
 const none = z.strictObject({ kind: z.literal("none") });
-const answer = z.strictObject({
+export const VISITOR_REFEREE_ANSWER = z.strictObject({
   proposal: z.union([
     none,
     z.strictObject({ kind: z.literal("destroy") }),
@@ -37,6 +37,13 @@ function offeredProposal(offer: Offer) {
     default:
       return z.strictObject({ kind: z.literal(offer.kind) });
   }
+}
+
+/** The schema for a ruling on a conditional action: none, or exactly one of its offers. */
+export function visitorRefereeOffer(offers: readonly Offer[]) {
+  return z.strictObject({
+    proposal: offers.length ? z.union([none, ...offers.map(offeredProposal)]) : none,
+  });
 }
 
 const guidance = {
@@ -102,7 +109,7 @@ async function send(
   const candidates = request.conditions.filter(({ state }) => state === "found");
   const recognized = z.strictObject({
     proposal: z.union([
-      answer.shape.proposal,
+      VISITOR_REFEREE_ANSWER.shape.proposal,
       z.strictObject({
         kind: z.literal("found"),
         thing: z.string().refine((id) => candidates.some(({ thing }) => thing === id)),
@@ -162,11 +169,7 @@ function structuredRequest(
     },
     system,
     messages: [{ role: "user", text: JSON.stringify({ action, tool, target, ...facts }) }],
-    schema: conditional
-      ? z.strictObject({
-          proposal: offers.length ? z.union([none, ...offers.map(offeredProposal)]) : none,
-        })
-      : answer,
+    schema: conditional ? visitorRefereeOffer(offers) : VISITOR_REFEREE_ANSWER,
     admitFallback: async () => false,
   };
 }

@@ -449,6 +449,47 @@ export async function startDueConsolidation(
   }
 }
 
+export const CONSOLIDATION_GUIDE_OUTPUT = z
+  .object({
+    guide: z.object({
+      title: z.string().min(1),
+      audience: z.object({ kind: z.literal("actor"), actorId: z.string() }),
+      changes: z.object({ what: z.string().min(1), why: z.string().min(1) }),
+    }),
+    sentences: z
+      .array(
+        z
+          .object({
+            text: z.string(),
+            cites: z.array(z.string()).min(1),
+            confidence: z.number().int().min(0).max(10000),
+            limits: z.string().min(1),
+          })
+          .strict(),
+      )
+      .min(1),
+  })
+  .strict();
+export const CONSOLIDATION_SUMMARY_OUTPUT = z
+  .object({
+    sentences: z
+      .array(
+        z
+          .object({
+            text: z.string(),
+            cites: z.array(z.string()).min(1),
+          })
+          .strict(),
+      )
+      .min(1),
+  })
+  .strict();
+
+export const CONSOLIDATION_GUIDE_OR_SUMMARY_OUTPUT = z.union([
+  CONSOLIDATION_GUIDE_OUTPUT,
+  CONSOLIDATION_SUMMARY_OUTPUT,
+]);
+
 /** Model text remains untrusted; adoption independently verifies its manifest citations. */
 export function consolidationSummaryRoute(
   gateway: ModelGateway,
@@ -457,41 +498,6 @@ export function consolidationSummaryRoute(
 ): NonNullable<ConsolidationPorts["summarize"]> {
   return async ({ job, manifest, sources }) => {
     const selectedKind = kind ?? (job.actorId !== null && !job.rebuild ? "field-guide" : "summary");
-    const guideSchema = z
-      .object({
-        guide: z.object({
-          title: z.string().min(1),
-          audience: z.object({ kind: z.literal("actor"), actorId: z.string() }),
-          changes: z.object({ what: z.string().min(1), why: z.string().min(1) }),
-        }),
-        sentences: z
-          .array(
-            z
-              .object({
-                text: z.string(),
-                cites: z.array(z.string()).min(1),
-                confidence: z.number().int().min(0).max(10000),
-                limits: z.string().min(1),
-              })
-              .strict(),
-          )
-          .min(1),
-      })
-      .strict();
-    const summarySchema = z
-      .object({
-        sentences: z
-          .array(
-            z
-              .object({
-                text: z.string(),
-                cites: z.array(z.string()).min(1),
-              })
-              .strict(),
-          )
-          .min(1),
-      })
-      .strict();
     const result = await gateway.generateObject({
       alias: "consolidation.summary",
       callId: featureCallId(`${job.consolidationId}:summary`),
@@ -516,9 +522,9 @@ export function consolidationSummaryRoute(
       schema:
         selectedKind === "field-guide"
           ? kind === "field-guide"
-            ? guideSchema
-            : z.union([guideSchema, summarySchema])
-          : summarySchema,
+            ? CONSOLIDATION_GUIDE_OUTPUT
+            : CONSOLIDATION_GUIDE_OR_SUMMARY_OUTPUT
+          : CONSOLIDATION_SUMMARY_OUTPUT,
     });
     if (result.status !== "completed") throw new Error(`summary model failed: ${result.code}`);
     return result.value;

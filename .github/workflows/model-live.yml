@@ -57,7 +57,9 @@ jobs:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           # The organization secret keeps its name; the code reads VERCEL_AI_GATEWAY_API_KEY (#1046).
           VERCEL_AI_GATEWAY_API_KEY: ${{ secrets.AI_GATEWAY_API_KEY }}
-        run: pnpm --filter @clockgrove/model-gateway test:live
+        run: |
+          pnpm --filter @clockgrove/model-gateway test:live
+          pnpm --filter @clockgrove/runtime test:live
 
   # Collects the logged shadow data the decision-model confidence cuts are set from (#732): the
   # script caps its own spend (--max-usd, 3 by default) and writes one JSON file, kept as an artifact.
