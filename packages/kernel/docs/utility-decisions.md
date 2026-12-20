@@ -13,7 +13,7 @@ Optional `policy.utility` requires `wellbeing` ([domain contract](../../domain/d
 | `biteQuantity` | positive safe integer |
 | `hungerReliefPerUnit`, `thirstReliefPerUnit` | 1 to 10000 |
 | `ambiguity` | optional; see [Planning requests](#planning-requests) |
-| `decisionPoints` | optional; the kernel never reads them ([domain contract](../../domain/docs/utility.md#decision-points)) |
+| `decisionPoints` | optional scope and trigger for a live selection ([domain contract](../../domain/docs/utility.md#decision-points)) |
 
 ## Cognition inputs
 
@@ -132,7 +132,7 @@ learns). `unseenFoodJudgement` admits only unperceived `seek-food` targets shari
 
 Choice order: reflex, utility scoring, then planning requests for declared ambiguity/novelty.
 With `policy.utility.ambiguity` ([domain contract](../../domain/docs/utility.md#ambiguity-declaration)),
-check every dispatched `utility`-tier decision after finalizing its trace; never check `reflex`.
+check every dispatched `utility`-tier decision after fixed scoring; never check `reflex`.
 Record the first matching condition in kind order.
 
 Declaration version 2, the only one admitted:
@@ -153,10 +153,20 @@ policyVersion, ambiguityVersion, condition, candidates, fallbackAction}`
 - `condition` is `{kind: "score-margin", maxMarginBp, margin}` or `{kind: "unperceived-target",
   targetObjectId}`; `margin` is the raw top-two gap.
 - `candidates` are the trace's eligible candidates in order, with features and scores;
-  `fallbackAction` is the trace's `selectedAction`.
+  `fallbackAction` is the original fixed choice, even when the routine trace shows another action.
 
-Requests change no event/schedule/state: fallback is already selected, journaled and planned.
-Live steps/fast-forward record identical requests; undeclared ambiguity produces none.
+The first declared point matching the actor or archetype scope and request trigger gets a menu
+when at least two candidates are eligible and all eligible action keys are distinct. Reflexes,
+including family safety, never receive a menu. The host supplies `WorldKernelInput.utilityAnswers`
+in matching dispatch order within each call. A key selects the corresponding candidate. An absent
+answer (off), null (unavailable) or unknown key (invalid) selects the fallback. The kernel records
+only menu keys. A replay record must reproduce the regenerated menu and resolution.
+
+Trial and execution use the same answer for event sizing, planning, effects and scheduling.
+A repertoire pick uses its duration and the original jitter draw. Each dispatched point, including
+unchanged routines, adds its command, archetype, original trace and resolution to
+`WorldKernelResult.utilityDecisions`. A speculative trial consumes no answer. The kernel performs
+no model calls. Without declared ambiguity there is no request or live selection.
 `WorldKernelResult.decisionDrafts` retains `DecisionDraft<DecisionTrace>`; readers select by `kind`.
 
 ## Plans and arrival
@@ -291,7 +301,8 @@ arithmetic; [lifecycle](lifecycle.md) covers health death.
 
 `replayUtilityCounterfactual` verifies captured scoring inputs, then replaces one hunger/thirst
 level (0..10000). Returns labelled actual/hypothetical traces or typed refusals; mismatched
-baselines reveal neither. Excludes post-selection outcome links; unchanged means identical selection.
+baselines reveal neither. The captured `utilityAnswer` revalidates a picked key against the
+original menu for the actual trace. The hypothetical uses fixed scoring without an answer. Excludes post-selection outcome links; unchanged means identical selection.
 Live commands atomically retain scoring state, manifest, named substream and learned inputs per
 draft in `decision_utility_inputs`. Preview reads verify original receipt trace and fork cut;
 speculative projections retain no inputs.

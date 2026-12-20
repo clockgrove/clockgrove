@@ -1,0 +1,94 @@
+import type { CommandId, SimTimeMs } from "@clockgrove/contracts";
+import type {
+  DecisionTrace,
+  LearnedCognition,
+  NamedRandomState,
+  WorldBehaviorPolicy,
+  WorldEntity,
+  WorldState,
+} from "@clockgrove/domain";
+import {
+  type LiveDecisionRecord,
+  replayLiveDecision,
+  resolveLiveDecision,
+} from "../../live-decision.js";
+import { type PlanningRequest, planningRequestFor } from "./ambiguity.js";
+import { actionKey, routineJitter, scoreUtility, type UtilityScoring } from "./score.js";
+
+/** A host answer for a new dispatch or the complete recorded menu and resolution for replay. */
+export type UtilityAnswer = string | null | undefined | LiveDecisionRecord;
+
+/** The original scored subject and the engine's resolution, in dispatch order. */
+export interface UtilityDecisionResolution {
+  readonly commandId: CommandId;
+  readonly archetype: string;
+  readonly trace: DecisionTrace;
+  readonly record: LiveDecisionRecord;
+}
+
+export interface RoutineSelection extends UtilityScoring {
+  readonly request?: PlanningRequest;
+  readonly live?: UtilityDecisionResolution;
+}
+
+/** Resolve before planning, retaining the fixed scorer's request even when the action changes. */
+export function selectUtility(
+  state: WorldState,
+  actor: WorldEntity,
+  time: SimTimeMs,
+  policy: WorldBehaviorPolicy,
+  commandId: CommandId,
+  learned: LearnedCognition | undefined,
+  randomState: NamedRandomState,
+  answer: UtilityAnswer,
+): RoutineSelection {
+  const scored = scoreUtility(state, actor, time, policy, commandId, learned, randomState);
+  const utility = policy.utility;
+  if (!utility?.ambiguity) return scored;
+  const request = planningRequestFor(scored.trace, utility.ambiguity, commandId);
+  if (!request) return scored;
+  const fixed = { ...scored, request };
+  const point = utility.decisionPoints?.points.find(
+    ({ scope, trigger }) =>
+      (!scope ||
+        scope.actorIds?.includes(actor.objectId) ||
+        scope.archetypes?.includes(actor.archetypeId)) &&
+      (trigger.kind === "declared-ambiguity" ||
+        (request.condition.kind === "score-margin" &&
+          request.condition.margin <= trigger.maxMargin)),
+  );
+  if (!point || request.candidates.length < 2) return fixed;
+  const candidates = new Map(
+    request.candidates.map((candidate) => [actionKey(candidate), candidate]),
+  );
+  if (candidates.size !== request.candidates.length) return fixed;
+  const menu = {
+    actorId: actor.objectId,
+    pointId: point.id,
+    options: Array.from(candidates.keys(), (key) => ({ key, description: key })),
+    fallback: actionKey({ action: request.fallbackAction }),
+  };
+  const record =
+    typeof answer === "object" && answer !== null
+      ? replayLiveDecision(menu, answer)
+      : resolveLiveDecision(menu, answer);
+  const live = { commandId, archetype: actor.archetypeId, trace: scored.trace, record };
+  if (record.choice === record.fallback) return { ...fixed, live };
+
+  const { action } = candidates.get(record.choice)!;
+  const repertoire = utility.repertoire;
+  const duration = repertoire?.routines.find((routine) => routine.kind === action.kind)?.durationMs;
+  const jitter = repertoire
+    ? routineJitter(scored.trace.randomDraws[1]!.rawValue, repertoire.timingJitterMs)
+    : 0n;
+  return {
+    ...fixed,
+    live,
+    trace: Object.freeze({ ...scored.trace, selectedAction: action }),
+    target:
+      action.targetObjectId === undefined
+        ? undefined
+        : state.entities.find((entity) => entity.objectId === action.targetObjectId),
+    nextDecisionDelay: (duration ?? policy.decisionIntervalMs) + jitter,
+  };
+}

@@ -83,7 +83,12 @@ export function destinationFor(
   });
 }
 
-export function actionKey(candidate: RoutineCandidate): string {
+/** The timing stream is drawn once, including when a live pick changes the duration. */
+export function routineJitter(rawValue: bigint, maximum: bigint): bigint {
+  return (rawValue + 2147483648n) % (maximum + 1n);
+}
+
+export function actionKey(candidate: Pick<RoutineCandidate, "action">): string {
   return `${candidate.action.kind}:${candidate.action.targetObjectId ?? ""}`;
 }
 
@@ -574,7 +579,7 @@ export function scoreUtility(
     updatedRandom = timing.randomState;
     randomDraws.push(choice.draw, timing.draw);
     const unsigned = choice.draw.rawValue + 2147483648n;
-    const jitter = (timing.draw.rawValue + 2147483648n) % (repertoire.timingJitterMs + 1n);
+    const jitter = routineJitter(timing.draw.rawValue, repertoire.timingJitterMs);
     nextDecisionDelay = policy.decisionIntervalMs + jitter;
     const ordered = state.entities
       .filter((target) => {
