@@ -143,6 +143,7 @@ or the journal. The complete set of codes is as follows.
 | Progress | `won`, `turn-limit` |
 | Travel | `not-joined`, `unknown-space`, `no-exit`, `too-dark`, `entry-denied` |
 | Discovery | `unknown-target`, `group`, `not-light` |
+| State conditions | `state-condition` |
 | Mobility and policy | `policy-denied`, `unavailable`, `anchored`, `space-only`, `invalid-crossing`, `wrong-placement`, `not-held`, `inaccessible`, `full` |
 | Tool use | `unknown-use`, `same-object`, `tool-unreachable`, `target-unreachable`, `tool-unsupported`, `target-unsupported`, `missing-physics`, `unusable`, `already-opened` |
 
