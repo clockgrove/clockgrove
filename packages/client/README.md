@@ -167,9 +167,11 @@ const next = await games.act(answer.gameId, token, { kind: "move", exit: "north"
 if (next.refusal) console.log(await games.why(answer.gameId, token));
 ```
 
-Save the game ID and secret guest token for `current`, `score`, `whyScore`, `hint`, `journal`, `undo`, `startOver` or `restart`. Trusted visitors use `start(token)`.
+Keep the game ID and secret guest token. Trusted visitors use `start(token)`.
 
-[Players see only their perceptions](../../docs/protocols/private-games.md). `whyEvent(gameId, token, position)` and `whyRefusal(gameId, token, position)` take one-based `journal` and `refusals` positions. Newer refusal codes decode with `unknownCode: true`. HTTP errors throw `ApiRefusal`.
+[Players see only their perceptions](../../docs/protocols/private-games.md). `whyEvent` and `whyRefusal` take one-based `journal` and `refusals` positions. Newer codes decode with `unknownCode: true`; HTTP errors throw `ApiRefusal`.
+
+`act` sends `referee` actions; `decodeRefereeRuling` reads their AI-disclosed `ruling`. `visitorRequest` builds `use` and `referee` commands.
 
 [Client calls](../../docs/protocols/private-games.md#client-calls) support `recordCall`, `completeCall` and owner-only `calls`. Player responses expose `callSequence`.
 

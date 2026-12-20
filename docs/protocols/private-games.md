@@ -133,7 +133,7 @@ The usual authentication, body size and game capacity limits apply.
 
 Append the following paths to `/v1/private-games/{gameId}`. Responses are JSON. Of these play requests, send the JSON body shown below or an empty object for other POSTs. A game answer contains `gameId`, `guestId`, `turn`, `score`,
 `outcome` (`playing` or `won`), `look` and `inventory`. It may include `sounds`, `changes`,
-`found` and `refusal`. Both the answer and `GET /score` include `maximumScore` for scored
+`found`, `ruling` and `refusal`. Both the answer and `GET /score` include `maximumScore` for scored
 games and `rank` when the player has reached a title's threshold. The highest qualifying
 threshold wins. Games without points omit both optional fields and start at `score: 0`.
 Hint costs still reduce that score.
@@ -219,6 +219,7 @@ Use public handles for objects. All operands are strings.
 | use | toolId, targetId, use (strike, pry, open or consume) |
 | light, put-out (alias extinguish) | target |
 | listen, touch | none |
+| referee | action (free text), optional toolId and targetId together |
 
 An accepted action advances exactly one turn. A legal request the game refuses still returns
 HTTP 200 with `refusal.code` and a sentence in `refusal.reason`. It appends to the refusal list without changing the turn
@@ -233,6 +234,24 @@ know as a refusal with its raw `code`, its `reason` and `unknownCode: true`. The
 | State conditions | `state-condition` |
 | Mobility and policy | `policy-denied`, `unavailable`, `anchored`, `space-only`, `invalid-crossing`, `wrong-placement`, `not-held`, `inaccessible`, `full` |
 | Tool use | `unknown-use`, `same-object`, `tool-unreachable`, `target-unreachable`, `tool-unsupported`, `target-unsupported`, `missing-physics`, `unusable`, `already-opened` |
+| Referee | `no-effect`, `referee-off`, `referee-budget`, `referee-unavailable` |
+
+A `referee` action asks the AI referee to rule on a described attempt. Its `action` is 1 to 512
+UTF-16 units, not blank, without NUL and well formed. The runtime builds a closed menu with the
+same kernel limits as `visitor.referee`: marks for a tool and target pair, discoveries only
+without a pair, and never destroy, kill or a strike the shared world would ask to confirm
+(an `irreversible` target) in a private game. An action with nothing on the menu
+is refused `no-effect` without a model call. The model picks `none` or one offered effect and
+the engine applies it; a player never sends a ruling. Each ruling takes one turn, even when
+nothing changed. The answer carries `ruling: {changed, reason, mark?, disclosure}`, where
+`disclosure` is `{voiceMode: "interpreted", text: "AI referee decision"}`. The journal entry and
+`/why?event=N` show the action and that ruling, never the model's proposal. Undo, replay and
+copies reuse the recorded ruling without a model. The local world asks the model only with a
+gateway key (`VERCEL_AI_GATEWAY_API_KEY`) and `--spend-cap`, and shares that cap with cave choices. Without them, and on the hosted
+Worker, the action is refused `referee-off`. A spent cap refuses `referee-budget` and a failed
+or invalid decision `referee-unavailable`. If the game moved while the model decided, the request
+returns 409 `game-changed` and the ruling is discarded. An `actionId` already committed or
+still awaiting its ruling returns 409 `duplicate-action` before any model call.
 
 ## Client calls
 

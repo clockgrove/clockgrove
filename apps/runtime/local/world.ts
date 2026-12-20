@@ -54,6 +54,7 @@ import {
 } from "./hosted-fixture.js";
 import { mcpFixtureEndpoints } from "./mcp-fixture.js";
 import type { openPrivateGames } from "./private-games.js";
+import { refereeDecisions } from "./referee-decisions.js";
 import { readScenario, runScenario } from "./scenario.js";
 import { localSpend } from "./spend.js";
 import { createTestIssuer } from "./test-issuer.js";
@@ -593,6 +594,9 @@ export async function runLocalWorld(
                 return { principalId: principal, conversation, privateCognition };
               });
             },
+            spend && cap !== undefined
+              ? refereeDecisions(scope, spend, cap, options.onRuntimeLog)
+              : undefined,
           );
           // Miniflare resolves port zero only after startup. Never trust the request Host as our origin.
           let origin: string;

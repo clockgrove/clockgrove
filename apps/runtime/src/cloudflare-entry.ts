@@ -150,6 +150,7 @@ import type { ConsolidationConnection, ConsolidationWorkflowBinding } from "./co
 import type { ConversationStores, TurnOwners } from "./conversations.js";
 import { clientOrigins, withCors } from "./cors.js";
 import { PostgreSqlDecisionCognitionInspector } from "./decision-cognition.js";
+import type { UtilityDriver } from "./decision-shadow.js";
 import { handleEffectEndpoint, isEffectRoute } from "./effect-endpoint.js";
 import { installEngineTelemetry, observeAdapter } from "./engine-telemetry.js";
 import { capturedObservationPorts } from "./external-observations.js";
@@ -308,6 +309,7 @@ export function withCommandOwner<T>(
   notifier?: JournalPostCommitNotifier,
   activation?: OwnerActivation,
   model?: ReturnType<typeof refereeModel>,
+  utility?: UtilityDriver,
 ): Promise<T> {
   return withHyperdrivePostgreSqlClient(connectionString, (client) =>
     operation(
@@ -317,6 +319,7 @@ export function withCommandOwner<T>(
         notifier,
         undefined,
         model,
+        utility,
       ),
     ),
   );

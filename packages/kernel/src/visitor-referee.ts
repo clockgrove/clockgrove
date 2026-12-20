@@ -1,4 +1,10 @@
-import type { EventId, ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
+import {
+  decodeOpaqueId,
+  type EventId,
+  type ObjectId,
+  type SpaceId,
+  type WorldPersonaId,
+} from "@clockgrove/contracts";
 import {
   applyLifecycleDeath,
   type LifecyclePolicy,
@@ -10,6 +16,7 @@ import {
   type VisitorSenses,
   visitorConditionDenial,
   visitorDiscoveryCandidates,
+  visitorHandle,
 } from "./visitor-senses.js";
 import {
   replayVisitorUse,
@@ -199,24 +206,51 @@ export function visitorRefereeChoices(
   const limit = visitorUseLimit(policy, current, visitor, { ...pair, use: "strike" });
   if (!limit.ok) return limit;
   const { spaceId } = limit.transition;
-  const conditionsFor = (id: string, thing: string) =>
-    (policy.stateConditions ?? [])
-      .filter((rule) => rule.entityId === id)
-      .map(({ entityId: _id, ...facts }) => ({ thing, ...facts }));
-  const conditions = conditionsFor(pair.targetId, "target");
-  const offers: ((typeof strikes)[number] | { kind: "found"; thing: string })[] = strikes.filter(
+  const conditions = conditionsFor(policy, pair.targetId, "target");
+  const offers: RefereeOffer[] = strikes.filter(
     (proposal) => ruleStrike(policy, current, visitor, limit, proposal, lifecycle).changed,
   );
+  discover(policy, current, visitor, spaceId, conditions, offers);
+  return { ok: true, spaceId, conditions, offers } as const;
+}
+
+type RefereeOffer = (typeof strikes)[number] | { kind: "found"; thing: string };
+
+function conditionsFor(policy: VisitorMap, id: string, thing: string) {
+  return (policy.stateConditions ?? [])
+    .filter((rule) => rule.entityId === id)
+    .map(({ entityId: _id, ...facts }) => ({ thing, ...facts }));
+}
+
+function discover(
+  policy: VisitorMap,
+  current: MobilityState,
+  visitor: Visitor,
+  spaceId: SpaceId,
+  conditions: ReturnType<typeof conditionsFor>,
+  offers: RefereeOffer[],
+) {
   for (const { thing, rule } of visitorDiscoveryCandidates(policy, current, {
     ...visitor,
     spaceId,
   }) ?? []) {
     if (!rule) continue;
-    conditions.push(...conditionsFor(rule.entityId, thing));
+    conditions.push(...conditionsFor(policy, rule.entityId, thing));
     if (!visitorConditionDenial(policy, current.state, spaceId, visitor.senses, rule, "referee"))
       offers.push({ kind: "found", thing });
   }
-  return { ok: true, spaceId, conditions, offers } as const;
+}
+
+/** The referee menu without a tool and target: what the visitor could discover where they stand. */
+export function visitorRefereeDiscoveryChoices(
+  policy: VisitorMap,
+  current: MobilityState,
+  visitor: Visitor,
+) {
+  const conditions: ReturnType<typeof conditionsFor> = [];
+  const offers: RefereeOffer[] = [];
+  if (visitor.spaceId) discover(policy, current, visitor, visitor.spaceId, conditions, offers);
+  return { conditions, offers } as const;
 }
 
 export function decideVisitorRefereeFound(
@@ -260,5 +294,9 @@ export function decideVisitorRefereeFound(
     "referee",
   );
   if (denial) return { changed: false, code: denial.code, reason: denial.reason } as const;
-  return { changed: true, fact: candidate.fact } as const;
+  const found = {
+    id: decodeOpaqueId(visitorHandle(policy, candidate.item), "ObjectId"),
+    name: candidate.item.name,
+  };
+  return { changed: true, fact: candidate.fact, found } as const;
 }

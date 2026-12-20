@@ -49,9 +49,11 @@ export {
   decodeVisitorCommandResult,
   decodeVisitorReceipt,
   decodeVisitorRefusal,
+  type VisitorAction,
   type VisitorCommandResult,
   type VisitorReceipt,
   type VisitorRefusal,
+  visitorRequest,
 } from "./visitor-commands.js";
 export {
   ApiRefusal,

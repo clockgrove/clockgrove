@@ -31,6 +31,7 @@ import {
 import type {
   BeliefPolicy,
   RelationshipPolicy,
+  UtilityDecisionResolution,
   WorldKernelInput,
   WorldKernelOutcome,
   WorldSemanticEvent,
@@ -49,6 +50,7 @@ import {
   perceptionIdOf,
   RULE_FIRING_ID_PREFIX,
   requestSuccessorIntent,
+  resolveLiveDecision,
   resolveVisitorTarget,
   restoreNamedRandomState,
   serializeNamedRandomState,
@@ -104,6 +106,7 @@ import {
   scheduleChanges,
 } from "./partition-state.js";
 import type { RuntimeAuthorizationContext } from "./persistence.js";
+import { encodeUtilityDecisions, replayUtilityCommand } from "./replay.js";
 import { decodeRuleControl, isRuleControlCommand, type RuleControl } from "./rule-controls.js";
 import { BranchRefusedError } from "./timeline-branches.js";
 import type { ClockCommand, TimelineClockPolicy } from "./timeline-clock.js";
@@ -175,6 +178,7 @@ export interface LockedPartitionState {
   readonly warningActHash?: string;
   readonly visitorSenses?: Settlement["senses"];
   readonly visitorListeners?: Settlement["listeners"];
+  readonly utilityAnswer?: unknown;
   readonly refereeDecision?: { prepared: PreparedReferee; answer: RefereeAnswer };
   readonly holdings?: VisitorHoldings;
   readonly visitorAnchor?: SpaceId | null;
@@ -291,6 +295,10 @@ export type WorldCommandStep = (locked: LockedPartitionState) => WorldCommandApp
  * that is already decided, or denied, returns its stored outcome and `step` is not called.
  */
 export interface WorldCommandJournal {
+  recordUtilityAnswer?(
+    request: JournalExecuteRequest,
+    answer: ReturnType<typeof encodeUtilityDecisions>,
+  ): Promise<void>;
   recordRefereeAnswer?(request: JournalExecuteRequest, answer: RefereeAnswer): Promise<void>;
   executeWorldCommand(
     request: JournalExecuteRequest,
@@ -394,7 +402,18 @@ export class RefereePrepared extends Error {
   }
 }
 
+type UtilityPick = (subject: UtilityDecisionResolution) => Promise<string | null | undefined>;
+
+export class UtilityPrepared extends Error {
+  constructor(readonly resolve: () => Promise<readonly UtilityDecisionResolution[]>) {
+    super("Utility choices prepared");
+  }
+}
+
 export interface WorldCommandPorts {
+  readonly utilityRun?: (
+    policy: NonNullable<WorldBehaviorPack["policy"]["utility"]>,
+  ) => UtilityPick | undefined;
   readonly referee?: {
     readonly alias: string;
     dispatch(prepared: PreparedReferee, anchor: SpaceId): Promise<RefereeAnswer>;
@@ -745,6 +764,10 @@ async function runWorldCommand(
     request.clockCommand === undefined && (learners.length > 0 || lead)
       ? { actorIds: learners, ...(lead ? { lead } : {}) }
       : undefined;
+  const pick =
+    ports.utilityRun && ports.journal.recordUtilityAnswer && behavior?.policy.utility
+      ? ports.utilityRun(behavior.policy.utility)
+      : undefined;
   const execute = () =>
     ports.journal.executeWorldCommand(
       journalRequest,
@@ -812,6 +835,7 @@ async function runWorldCommand(
               }
             : undefined,
           placementPolicy,
+          pick,
         );
         if (request.previewStep && append.continuation) {
           return {
@@ -837,6 +861,11 @@ async function runWorldCommand(
       visit ? ports.visitors?.policy : placementPolicy,
     );
   const result = await execute().catch(async (error: unknown) => {
+    if (error instanceof UtilityPrepared && ports.journal.recordUtilityAnswer) {
+      const decisions = await error.resolve();
+      await ports.journal.recordUtilityAnswer(journalRequest, encodeUtilityDecisions(decisions));
+      return execute();
+    }
     if (!(error instanceof RefereePrepared) || !ports.referee || !ports.journal.recordRefereeAnswer)
       throw error;
     // The committed pending receipt owns the call. Persist the answer before reacquiring
@@ -1212,6 +1241,7 @@ function runKernel(
     speechPolicy: WorldPerceptionPolicy | undefined;
   },
   placementPolicy?: InstalledVisitorPolicy["policy"],
+  pick?: UtilityPick,
 ): WorldCommandAppend {
   if (locked.packContentHash !== behavior.contentHash) {
     throw new WorldBehaviorMismatchError(locked.packContentHash, behavior.contentHash);
@@ -1695,7 +1725,10 @@ function runKernel(
   const committedInput = locked.physicalBranch
     ? input
     : { ...input, retainUtilityInputs: true as const };
-  const outcome = kernel(committedInput);
+  const outcome =
+    locked.utilityAnswer !== undefined
+      ? replayUtilityCommand(committedInput, locked.utilityAnswer, kernel)
+      : kernel(committedInput);
   if (!outcome.ok) {
     const { code, path, check } = outcome.error;
     return {
@@ -1713,6 +1746,47 @@ function runKernel(
     };
   }
   const result = outcome.result;
+  if (
+    locked.utilityAnswer === undefined &&
+    pick &&
+    !locked.physicalBranch &&
+    !previewAccounting &&
+    result.utilityDecisions
+  ) {
+    // The journal commits a dispatch claim before provider I/O. Only a changed action invalidates
+    // the remaining trial menus. Each new trial starts with fresh random and ID sources.
+    const initial = result.utilityDecisions;
+    throw new UtilityPrepared(async () => {
+      let trial = initial;
+      const answers: (string | null | undefined)[] = [];
+      const decisions: UtilityDecisionResolution[] = [];
+      while (answers.length < trial.length) {
+        const subject = trial[answers.length]!;
+        const answer = await pick(subject);
+        answers.push(answer);
+        const record = resolveLiveDecision(subject.record, answer);
+        if (record.choice !== record.fallback) {
+          const next = kernel({ ...inputOf(kernelCommand, state), utilityAnswers: answers });
+          if (
+            !next.ok &&
+            next.error.code === "invalid-input" &&
+            next.error.path === "payload.maxEvents"
+          ) {
+            // The alternative cannot fit even the first dispatch. Keep the previous valid trial.
+            answers[answers.length - 1] = undefined;
+            decisions.push({ ...subject, record: { ...subject.record, status: "invalid" } });
+            continue;
+          }
+          if (!next.ok || !next.result.utilityDecisions) throw new Error("Utility trial failed");
+          trial = next.result.utilityDecisions;
+          const changed = trial[answers.length - 1];
+          if (!changed) throw new Error("Utility trial mismatch");
+          decisions.push(changed);
+        } else decisions.push({ ...subject, record });
+      }
+      return decisions;
+    });
+  }
   const possessionChange =
     locked.holdings?.possessions.length && changesPossessions(state, result.state, locked.holdings);
   if (
@@ -1842,6 +1916,9 @@ function runKernel(
               after: totalRandomDraws(result.updatedRandomState),
             },
           }
+        : {}),
+      ...(result.utilityDecisions && !locked.physicalBranch && !previewAccounting
+        ? { utilityDecisions: encodeUtilityDecisions(result.utilityDecisions) }
         : {}),
       decisionTraces: {
         drafts: encodeCanonicalNode(retainedDrafts),

@@ -2,9 +2,12 @@ import type { createPrivateGameWorld, GameAnswer } from "@clockgrove/simulator";
 
 type Game = ReturnType<ReturnType<typeof createPrivateGameWorld>["resume"]>;
 
+const disclosure = { voiceMode: "interpreted", text: "AI referee decision" } as const;
+
 type PlayerAnswer = {
-  [K in Exclude<keyof GameAnswer, "look">]: GameAnswer[K];
+  [K in Exclude<keyof GameAnswer, "look" | "ruling">]: GameAnswer[K];
 } & {
+  ruling?: NonNullable<GameAnswer["ruling"]> & { disclosure: typeof disclosure };
   look:
     | Extract<GameAnswer["look"], { ok: false }>
     | {
@@ -41,6 +44,7 @@ export function playerAnswer(answer: GameAnswer): PlayerAnswer {
     changes: answer.changes,
     found: answer.found,
     refusal: answer.refusal && playerRefusal(answer.refusal),
+    ...(answer.ruling && { ruling: { ...answer.ruling, disclosure } }),
     look: look.ok
       ? {
           ok: true,
@@ -62,8 +66,13 @@ export function gameJournal(game: Game, owner: boolean) {
   return game.history().map(({ entry, place }) => {
     const { kind } = entry;
     switch (kind) {
-      case "action":
-        return { kind, action: entry.action, place };
+      case "action": {
+        const { action } = entry;
+        if (action.kind !== "referee" || !entry.ruling) return { kind, action, place };
+        // The journal keeps the model's proposal for replay; a reader sees only the ruling.
+        const { ruling: _proposal, ...described } = action;
+        return { kind, action: described, ruling: { ...entry.ruling, disclosure }, place };
+      }
       case "hearing":
         return { kind, cause: entry.cause, text: entry.hearing.text, change: entry.hearing.kind };
       case "hint-request":
