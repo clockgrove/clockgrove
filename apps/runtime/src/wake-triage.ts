@@ -87,6 +87,7 @@ export function wakeTriageDecider(
 ): ShadowDecider | undefined {
   if (!adapter && !environment.VERCEL_AI_GATEWAY_API_KEY) return undefined;
   const alias = decisionAlias({
+    provider: adapter?.scripted ? "scripted" : "vercel-ai-gateway",
     alias: policy.modelAlias,
     model: policy.model,
     maxCostMicrousd: policy.maxCostMicrousd,
@@ -96,7 +97,7 @@ export function wakeTriageDecider(
     adapters: {},
     decisionAliases: [alias],
     decisionAdapters: {
-      "vercel-ai-gateway":
+      [alias.route.provider]:
         adapter ?? new AiSdkDecisionAdapter(() => environment.VERCEL_AI_GATEWAY_API_KEY),
     },
     budget: new InMemoryModelBudget(() => policy.maxCostMicrousd),

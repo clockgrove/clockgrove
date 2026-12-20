@@ -155,6 +155,8 @@ export class DecisionResponseFailure extends ProviderFailure {
 }
 
 export interface DecisionAdapter {
+  /** A local script needs neither a credential nor a paid dispatch reservation. */
+  readonly scripted?: true;
   /** Throws a `ProviderFailure` for a classified fault. */
   decide(call: DecisionCall): Promise<DecisionAdapterResult>;
 }
@@ -165,6 +167,7 @@ export interface DecisionAdapter {
  * With neither a reported cost nor a configured price, cost remains unknown.
  */
 export function decisionAlias(config: {
+  readonly provider?: "scripted" | "vercel-ai-gateway";
   readonly alias: string;
   readonly model: string;
   readonly credential?: string | null;
@@ -174,15 +177,21 @@ export function decisionAlias(config: {
   readonly maxCostMicrousd?: number;
   readonly priceUsdPerMTok?: Readonly<{ input: number; output: number }>;
 }): DecisionAliasDefinition {
+  const provider = config.provider ?? "vercel-ai-gateway";
   return {
     alias: config.alias,
     policyVersion: `${config.alias}@1`,
     priceConfigured: config.priceUsdPerMTok !== undefined,
     route: {
-      id: `vercel-ai-gateway/${config.model}`,
-      provider: "vercel-ai-gateway",
+      id: `${provider}/${config.model}`,
+      provider,
       model: config.model,
-      credential: config.credential === undefined ? "VERCEL_AI_GATEWAY_API_KEY" : config.credential,
+      credential:
+        provider === "scripted"
+          ? null
+          : config.credential === undefined
+            ? "VERCEL_AI_GATEWAY_API_KEY"
+            : config.credential,
       ...(config.baseURL === undefined ? {} : { baseURL: config.baseURL }),
       priceUsdPerMTok: config.priceUsdPerMTok ?? { input: 0, output: 0 },
     },

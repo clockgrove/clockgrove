@@ -255,9 +255,10 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
     }
     const inputLimit = request.maxInputBytes ?? alias.maxInputBytes;
     const outputLimit = request.maxOutputTokens ?? ACTOR_MAX_OUTPUT_TOKENS;
-    const local = hasLocalSpend()
-      ? await reserveLocal(route.model, inputLimit, outputLimit)
-      : undefined;
+    const local =
+      hasLocalSpend() && route.provider !== "scripted"
+        ? await reserveLocal(route.model, inputLimit, outputLimit)
+        : undefined;
     if (local === null) {
       options.budget.settle(reservation, 0);
       moved(routeBreaker.released(ticket), now());

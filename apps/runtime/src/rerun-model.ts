@@ -159,6 +159,7 @@ async function decisionRoute(
       : env.rerunDecisionAdapter.maxCostMicrousd;
   if (!maxCostMicrousd || !Number.isSafeInteger(maxCostMicrousd) || maxCostMicrousd < 1) return;
   const route = decisionAlias({
+    provider: env.rerunDecisionAdapter?.scripted ? "scripted" : "vercel-ai-gateway",
     alias,
     model,
     ...(source.request.maxInputBytes === undefined
@@ -226,7 +227,7 @@ export async function sampleReruns(
     adapters: { "vercel-ai-gateway": adapter, anthropic: adapter },
     decisionAliases: decision ? [decision] : [],
     decisionAdapters: {
-      "vercel-ai-gateway":
+      [decision?.route.provider ?? "vercel-ai-gateway"]:
         env.rerunDecisionAdapter ?? new AiSdkDecisionAdapter(() => env.VERCEL_AI_GATEWAY_API_KEY),
     },
     budget: new InMemoryModelBudget(() => held),

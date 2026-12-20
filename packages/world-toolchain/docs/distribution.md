@@ -45,6 +45,15 @@ The owner can add `--grant-player-move-object` at startup to let the local playe
 settle objects in every space for this run. The grant is off by default.
 See [object settlement](../../../docs/protocols/runtime-world-commands.md#authority-and-readiness).
 
+The disposable CLI owner has the full `owner` role in the local world. This lets you set
+the preview budget, moderate conversations and register usage webhooks. Running a local
+world grants no roles in hosted worlds.
+
+Local Talk turns, including scenario turns, record a scripted `wake.triage` shadow decision.
+Owners can [preview the recorded decision](../../../docs/protocols/model-costs.md#preview-a-recorded-model-call)
+using its call ID. Each sample costs 12 synthetic microdollars against the separate preview
+budget. The decision stays scripted even when Talk uses a gateway key.
+
 To use your own Vercel AI Gateway account, set `VERCEL_AI_GATEWAY_API_KEY` in the environment
 and run `clockgrove world dev --pack <directory> --spend-cap 1.50` for a $1.50 session limit.
 A key requires a positive dollar cap with up to six decimal places.

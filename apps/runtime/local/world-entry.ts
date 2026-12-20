@@ -13,11 +13,12 @@ import {
   decodeRunWalk,
   type RunInspectRequest,
 } from "@clockgrove/contracts";
-import { installLocalSpend } from "@clockgrove/model-gateway";
+import { type DecisionAdapter, installLocalSpend } from "@clockgrove/model-gateway";
 import { WebCryptoKeyring } from "@clockgrove/persistence";
 import worker, {
   composeRuntime,
   injectRuntimeComposition,
+  ActorAgentDO as ProductionActorAgentDO,
   McpOperatorDO as ProductionMcpOperatorDO,
   type RuntimeEnvironment,
 } from "../src/cloudflare-entry.js";
@@ -125,6 +126,27 @@ function compose(env: LocalEnvironment): Promise<void> {
   return composed;
 }
 
+// Same synthetic tariff and usage as the native decision preview journey.
+const scriptedDecision: DecisionAdapter & { maxCostMicrousd: number } = {
+  scripted: true,
+  maxCostMicrousd: 12,
+  async decide() {
+    return {
+      answer: { type: "choice", label: "full_turn", confidence: 0.82 },
+      inputTokens: 11,
+      outputTokens: 2,
+      reportedCostUsd: this.maxCostMicrousd / 1_000_000,
+      responseModel: "scripted/wake-triage",
+    };
+  },
+};
+
+export class ActorAgentDO extends ProductionActorAgentDO {
+  protected override triageAdapter(): DecisionAdapter {
+    return scriptedDecision;
+  }
+}
+
 export class McpOperatorDO extends ProductionMcpOperatorDO {
   declare protected env: LocalEnvironment;
   override async execute(...args: Parameters<ProductionMcpOperatorDO["execute"]>) {
@@ -206,6 +228,10 @@ export default {
     if (isWorldMcpRoute(pathname)) {
       const origin = await env.LOCAL_ORIGIN.fetch("https://local/origin");
       return worker.fetch(request, { ...env, RUNTIME_ORIGIN: await origin.text() });
+    }
+    if (pathname === "/v1/runtime/model-calls/rerun") {
+      const local = { ...env, rerunDecisionAdapter: scriptedDecision };
+      return worker.fetch(request, local);
     }
     return worker.fetch(request, env);
   },

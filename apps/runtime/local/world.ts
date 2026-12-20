@@ -671,6 +671,7 @@ export async function runLocalWorld(
               bindings: {
                 ...bindings,
                 ...telemetry,
+                WAKE_TRIAGE_CONFIG: JSON.stringify({ model: "scripted/wake-triage" }),
                 ...(spend ? { VERCEL_AI_GATEWAY_API_KEY: randomBytes(32).toString("hex") } : {}),
                 MANAGEMENT_DATABASE_URL: managementUrl,
                 WORLD_AUTHORIZATION_DATABASE_URL: worldUrl,
