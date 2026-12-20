@@ -1,5 +1,4 @@
 import { expect, it, onTestFinished } from "vitest";
-import { SCENARIO_LIMITS } from "../../src/index.js";
 import { writeLighthouseGame } from "../fixtures/winnability.js";
 import { readEnvelope, runExecutable, stableBytes, temporaryDirectory } from "./helpers.js";
 
@@ -37,20 +36,14 @@ it("prints a repeatable shortest walkthrough for all required points", async () 
   expect(first.result).toEqual({ walkthrough: [north, up] });
   expect(stableBytes(await check())).toEqual(stableBytes(first));
 
+  // A strike that changes nothing repeats a position; that wastes turns but traps nothing.
   const withStrikes = await lighthouse(game, "forward-with-desk-strikes");
-  const trapped = await withStrikes();
-  const strike = { kind: "use", use: "strike", toolId: "beacon.hammer", targetId: "beacon.desk" };
-  expect(trapped.exitCode).toBe(1);
-  expect(trapped.refusal?.code).toBe("TRAPPED");
-  expect(trapped.result).toEqual({
-    spaceId: "beacon.hall",
-    step: strike,
-    route: Array(SCENARIO_LIMITS.steps - 1).fill(strike),
-    goals: [],
-  });
+  const struck = await withStrikes();
+  expect(struck.exitCode).toBe(0);
+  expect(struck.result).toEqual({ walkthrough: [north, up] });
 });
 
-it("reports the first late arrival with too few turns left to win", async () => {
+it("finds the shortest win in a world the player can walk back through", async () => {
   const check = await lighthouse({
     points: [
       { id: "tool", when: pickup },
@@ -58,18 +51,9 @@ it("reports the first late arrival with too few turns left to win", async () => 
     ],
     win: { points: ["tool", "light"] },
   });
-  const failure = await check();
-  // From the gallery, south, pickup, north and up require four turns.
-  const south = { kind: "move", exit: "south" };
-  const loops = (SCENARIO_LIMITS.steps - 4) / 2;
-  expect(failure.exitCode).toBe(1);
-  expect(failure.refusal?.code).toBe("TRAPPED");
-  expect(failure.result).toEqual({
-    spaceId: "beacon.gallery",
-    step: north,
-    route: [...Array(loops).fill([north, south]).flat(), north],
-    goals: [],
-  });
+  const run = await check();
+  expect(run.exitCode).toBe(0);
+  expect(run.result).toEqual({ walkthrough: [pickup, north, up] });
 });
 
 it("identifies an unreachable store goal even with a winning route", async () => {

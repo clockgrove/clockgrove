@@ -93,9 +93,9 @@ value for `game`.
 The check seeds the pack and explores moves, pickups, drops, placements, uses, light changes
 and senses relevant to discovery, scoring or winning from visitor entry without calling a model. A win ends play. Every declared point must be attainable on
 some play before or at victory, including optional points. Every reachable position must
-allow a win within the [turn limit](#turns-and-history) on every arrival. A detour or
-repeated cycle can leave too few turns to win even when the space, world state, possessions,
-earned points and outcome are unchanged. Undo and restart are outside the check.
+allow a win within the [turn limit](#turns-and-history) when reached by its shortest route.
+Walking back, repeating an action or any other cycle only spends turns, so it never traps
+the player. Undo and restart are outside the check.
 
 On success (exit 0), pass each action in `result.walkthrough` to `act` in order. If the
 only available actions are to go north to the gallery and then up to the tower, the
@@ -112,7 +112,7 @@ A failed proof exits 1. Use `refusal.code` to interpret the evidence.
   winning event has ID `win`. If required points are individually reachable but cannot be
   combined, the list contains the whole required set.
 - `TRAPPED` gives the `spaceId` of a position where victory has become impossible, the
-  `step` that led there and the `route` of actions from entry. The `goals` array is empty.
+  `step` that led there and the shortest `route` of actions from entry. The `goals` array is empty.
 - `INVALID_GAME` indicates invalid game rules.
 - `MISSING_VISITOR_POLICY` indicates that the pack has no visitor policy.
 

@@ -1,16 +1,10 @@
 import {
   createPrivateGameWorld,
-  type GameAction,
   type PrivateGameDefinition,
   SCENARIO_LIMITS,
 } from "../src/index.js";
 import { explore, type Position } from "../src/walkthrough.js";
 import { failed, succeed } from "./envelope.js";
-
-interface Trail {
-  action: GameAction;
-  prior: Trail | undefined;
-}
 
 export function checkWinnability(definition: PrivateGameDefinition) {
   const { win, points = [] } = definition.policy.game ?? {};
@@ -52,28 +46,22 @@ export function checkWinnability(definition: PrivateGameDefinition) {
       winning.push(previous);
     }
   }
-  // Transitions repeat across turns, but a later arrival may leave too few turns to win.
-  let arrivals = new Map<Position, Trail | undefined>([[start, undefined]]);
-  for (let turn = 1; arrivals.size && turn <= SCENARIO_LIMITS.steps; turn++) {
-    const next = new Map<Position, Trail>();
-    for (const [position, prior] of arrivals) {
-      for (const { action, target } of position.moves) {
-        if (turn + target.remaining > SCENARIO_LIMITS.steps) {
-          const route = [action];
-          for (let trail = prior; trail; trail = trail.prior) route.push(trail.action);
-          return failed(
-            {
-              code: "TRAPPED",
-              path: "game",
-              message: "No winning continuation from this position.",
-            },
-            { spaceId: target.spaceId, route: route.reverse(), step: action, goals: [] },
-          );
-        }
-        if (!next.has(target)) next.set(target, { action, prior });
-      }
+  // A position is trapped when even its shortest arrival leaves too few turns to win from it.
+  // Later arrivals through a cycle only waste turns the player chose to spend.
+  const seen = new Set<Position>([start]);
+  for (const position of seen) {
+    if (position.route.length + position.remaining > SCENARIO_LIMITS.steps) {
+      const step = position.route.at(-1);
+      return failed(
+        {
+          code: "TRAPPED",
+          path: "game",
+          message: "No winning continuation from this position.",
+        },
+        { spaceId: position.spaceId, route: position.route, step: step ?? "start", goals: [] },
+      );
     }
-    arrivals = next;
+    for (const { target } of position.moves) seen.add(target);
   }
   return succeed({ walkthrough: first.route });
 }
