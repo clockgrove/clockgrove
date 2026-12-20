@@ -192,6 +192,41 @@ it("scores resolved placement handles even when a name matches another handle", 
   expect(resumed.why()).toEqual([{ id: "axe", cause: 8, event: axe }]);
 });
 
+it("keeps distinct placement causes when light groups the objects after resume", async () => {
+  const containerId = decodeOpaqueId("beacon.chest", "ObjectId");
+  const put = { kind: "put", containerId } as const;
+  const { issuer, world } = await lighthouse((policy) => ({
+    ...policy,
+    spaces: policy.spaces.map((space) => ({ ...space, dark: space.id === "beacon.hall" })),
+    entities: policy.entities.map((item) =>
+      item.id === hammer || item.id === "beacon.axe-01"
+        ? { ...item, group: "tools", discoverBy: "touch" as const }
+        : { ...item, light: item.id === containerId },
+    ),
+    game: {
+      points: [
+        { id: "hammer", when: { ...put, objectId: hammer } },
+        { id: "axe", when: { ...put, objectId: "beacon.axe-01" } },
+      ],
+    },
+  }));
+  const game = world.start(issuer);
+  game.act({ kind: "touch" });
+  for (const handle of ["visitor-object-5", "visitor-object-9"]) {
+    const objectId = decodeOpaqueId(handle, "ObjectId");
+    game.act({ kind: "pickup", objectId });
+    game.act({ ...put, objectId });
+  }
+  const resumed = world.resume(issuer, game.snapshot().journal);
+  expect(resumed.act({ kind: "light", target: containerId }).look).toMatchObject({
+    name: "Lighthouse hall",
+  });
+  expect(resumed.why()).toEqual([
+    { id: "hammer", cause: 4, event: { ...put, objectId: "visitor-object-5" } },
+    { id: "axe", cause: 7, event: { ...put, objectId: "visitor-object-9" } },
+  ]);
+});
+
 it("retrieves a placed hammer from the open chest after resume", async () => {
   const { issuer, world } = await lighthouse();
   const game = world.start(issuer);

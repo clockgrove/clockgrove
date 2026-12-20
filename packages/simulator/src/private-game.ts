@@ -188,26 +188,20 @@ export function createPrivateGameWorld(
         !visitorDark(policy, spaceId, state, senses),
       )!.id;
     }
+    // Resolve handles while the player can still distinguish the targets.
+    function publicEvent(event: GameFact): GameFact {
+      if (event.kind === "put")
+        return {
+          ...event,
+          objectId: publicId(event.objectId),
+          containerId: publicId(event.containerId),
+        };
+      if ("objectId" in event) return { ...event, objectId: publicId(event.objectId) };
+      if ("targetId" in event) return { ...event, targetId: publicId(event.targetId) };
+      return event;
+    }
     function why() {
-      return clonePlain(
-        current().earned.map((point) => {
-          const { event } = point;
-          if (event.kind === "put")
-            return {
-              ...point,
-              event: {
-                ...event,
-                objectId: publicId(event.objectId),
-                containerId: publicId(event.containerId),
-              },
-            };
-          if ("objectId" in event)
-            return { ...point, event: { ...event, objectId: publicId(event.objectId) } };
-          if ("targetId" in event)
-            return { ...point, event: { ...event, targetId: publicId(event.targetId) } };
-          return point;
-        }),
-      );
+      return clonePlain([...current().earned]);
     }
     function read(
       refusal?: Refusal,
@@ -401,7 +395,7 @@ export function createPrivateGameWorld(
         const match = causes.find(({ event }) => matches(when, event));
         if (match && !earned.some((point) => point.id === id)) {
           journal.push({ kind: "point", id, cause: match.cause });
-          earned.push({ id, ...match });
+          earned.push({ id, cause: match.cause, event: publicEvent(match.event) });
         }
       }
       const won =
