@@ -147,3 +147,18 @@ To continue after a host restart, call `world.resume(issuer, snapshot.journal)` 
 trusted issuer and the owner's stored journal. This validates the same facts as `replay`
 and returns a playable session with the original identities. Authorize the owner before
 restoring. A self-consistent journal does not authenticate its sender.
+
+## Request a hint
+
+Call `game.hint()` for the pack's [hint policy](../../world-pack-sdk/docs/visitors.md#hints).
+It returns `{ hint: { level, text, cost } }` without a turn. Repeat for a pointer,
+then the answer. Following the suggested step, finding something new or earning
+a point restores the nudge. A visible exit can be suggested without disclosing
+its destination. Unseen subjects or hidden names in authored text trigger the
+pack's fallback or the generic sentence.
+
+Each shown hint records a request and its consequence. `game.hintCosts()`
+lists active deductions and their request positions. Scores can be negative.
+Undo keeps deductions and start-over clears them. A refusal has
+`{ refusal: { code, reason } }` with `hints-off` for disabled hints or `no-hint`
+when no further hint is available.

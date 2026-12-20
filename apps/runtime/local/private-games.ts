@@ -165,6 +165,9 @@ function replayPrefix(
   // Replay inputs only. Each turn regenerates its hearings and awards for the new guest.
   for (const entry of journal) {
     switch (entry.kind) {
+      case "hint-request":
+        if ("refusal" in game.hint()) throw new Error("Inconsistent hint request");
+        break;
       case "action":
         if (game.act(entry.action).refusal) throw new Error("Inconsistent game journal");
         break;
@@ -352,7 +355,7 @@ export function openPrivateGames(options: {
     const copy = request.method === "POST" && operation === "copy";
     const write =
       request.method === "POST" &&
-      ["act", "undo", "start-over", "restart", "calls"].includes(operation);
+      ["act", "undo", "start-over", "restart", "calls", "hint"].includes(operation);
     if (!start && !list && !worldCosts && !(id && (read || write || copy || complete)))
       return json({ error: "unknown-route" }, 404);
 
@@ -515,7 +518,12 @@ export function openPrivateGames(options: {
         if (position < 1 || position > source.length) return "unknown-event";
         // Include all consequences of the selected action.
         let end = position;
-        while (source[end]?.kind === "hearing" || source[end]?.kind === "point") end++;
+        while (
+          source[end]?.kind === "hearing" ||
+          source[end]?.kind === "point" ||
+          source[end]?.kind === "hint"
+        )
+          end++;
         source = source.slice(0, end);
       } else if (operation === "act") {
         try {
@@ -580,8 +588,20 @@ export function openPrivateGames(options: {
         switch (operation) {
           case "answer":
             return result(inspect ? game.read() : playerAnswer(game.read()));
-          case "hint":
-            return result({ hint: playerHint(playerAnswer(game.read())) });
+          case "hint": {
+            if (read) return result({ hint: playerHint(playerAnswer(game.read())) });
+            const response = game.hint();
+            if ("refusal" in response) {
+              rejected = true;
+              return result(response, 200, response.refusal.code);
+            }
+            const journal = game.snapshot().journal;
+            return {
+              response: json(response),
+              call: callRecord(note, "ok", saved.journal.length, journal),
+              next: { journal, answer: game.read() },
+            };
+          }
           case "recap":
             return result({ journal: gameJournal(game, false) });
           case "score":

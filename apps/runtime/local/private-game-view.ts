@@ -66,6 +66,9 @@ export function gameJournal(game: Game, owner: boolean) {
         return { kind, action: entry.action, place };
       case "hearing":
         return { kind, cause: entry.cause, text: entry.hearing.text, change: entry.hearing.kind };
+      case "hint-request":
+      case "hint":
+        return { ...entry };
       case "point":
         return owner ? entry : { kind, cause: entry.cause };
       case "started":
@@ -77,8 +80,12 @@ export function gameJournal(game: Game, owner: boolean) {
 }
 
 export function scorePoints(game: Game, owner: boolean) {
-  return game.why().map(({ id, cause, event }) => {
+  const awards = game.why().map(({ id, cause, event }) => {
     if (!owner) return { cause, event: { kind: event.kind } };
     return { id, cause, event: "soundId" in event ? { kind: event.kind } : event };
   });
+  return [
+    ...awards,
+    ...game.hintCosts().map(({ cause, cost }) => ({ cause, cost, event: { kind: "hint" } })),
+  ];
 }
