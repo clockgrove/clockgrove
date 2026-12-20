@@ -43,9 +43,19 @@ export function installedVisitors(installed: InstalledWorldResources): Installed
   throw new AuthorizationRefusedError(VISITOR_DENIED);
 }
 
+/** Ordinary maps need no private history read. */
+export function usesVisitorSenses(policy: InstalledVisitorPolicy["policy"]): boolean {
+  return Boolean(
+    policy.standingSounds?.length ||
+      policy.spaces.some((room) => room.dark) ||
+      policy.entities.some((item) => item.light || item.discoverBy || item.group),
+  );
+}
+
 export function visitorPlaces(
   policy: InstalledVisitorPolicy["policy"],
   route: ReadonlyMap<string, ReadonlySet<string>>,
+  isDark: (spaceId: string) => boolean,
 ) {
   const rooms = new Map(
     policy.spaces.filter((room) => room.denyEntry === undefined).map((room) => [room.id, room]),
@@ -53,6 +63,7 @@ export function visitorPlaces(
   return Array.from(route).flatMap(([spaceId, taken]) => {
     const room = rooms.get(spaceId);
     if (!room) return [];
+    if (isDark(spaceId)) return [{ spaceId, name: "Darkness", exits: [] }];
     return [
       {
         spaceId,

@@ -13,6 +13,9 @@ import type { SceneSocket } from "./scene-delivery.js";
 import type { SceneFeedStart } from "./scene-perceptions.js";
 import type { PresenceRoom } from "./scene-presence.js";
 
+/** One recovery window in docs/protocols/perception-feed.md. */
+export const SCENE_FEED_WINDOW = 128;
+
 export interface SceneFeedRequest {
   readonly cursor?: string;
   readonly start?: SceneFeedStart;
@@ -44,6 +47,7 @@ export type SceneFeedReader<A> = (
 export class SceneFeed {
   private start: SceneFeedStart | undefined;
   private readonly outstanding: string[] = [];
+  private more = false;
 
   constructor(private cursor?: string) {}
 
@@ -58,23 +62,33 @@ export class SceneFeed {
     };
   }
 
-  acknowledge(cursor: string): void {
+  acknowledge(cursor: string): boolean {
     const index = this.outstanding.indexOf(cursor);
-    if (index !== -1) this.outstanding.splice(0, index + 1);
+    if (index === -1) return false;
+    this.outstanding.splice(0, index + 1);
+    return this.more && !this.outstanding.length;
   }
 
   send(socket: SceneSocket, result: SceneFeedResult): boolean {
-    // One full recovery window may be in flight. A silent receiver must reconnect
-    // with its own last accepted record instead of accumulating a server queue.
+    // Replay private bursts from the journal on acknowledgement. Never cache an
+    // unsent tail or advance the attachment past the last delivered perception.
+    const hasHearings = result.frames.some(
+      (frame) => frame.type === "perception" && frame.resolverVersion === "visitor-hearing@1",
+    );
+    this.more = false;
     for (const frame of result.frames) {
       if (frame.type === "perception") {
-        if (this.outstanding.length >= 128) return false;
+        if (this.outstanding.length >= SCENE_FEED_WINDOW) {
+          if (!hasHearings) return false;
+          this.more = true;
+          break;
+        }
         this.outstanding.push(frame.cursor);
       }
       socket.send(encodeSceneConnectionControl(frame));
     }
-    this.start = result.start;
-    this.cursor = result.cursor;
+    this.start = this.more ? undefined : result.start;
+    this.cursor = this.more ? this.outstanding.at(-1) : result.cursor;
     const { perceptionCursor, ...stored } = decodeSceneConnectionAttachment(
       socket.deserializeAttachment(),
     );

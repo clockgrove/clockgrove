@@ -38,6 +38,7 @@ import {
   type PartitionStateIntegrityReason,
   perceptionPolicyOf,
   plainValue,
+  publicVisitorInventory,
   type RelationshipPolicy,
   type RuleFiringCommand,
   type RuntimeAuthorizationContext,
@@ -83,14 +84,18 @@ import {
   WORLD_COMMAND_DEFINITIONS,
 } from "@clockgrove/domain";
 import {
+  audibleStandingSounds,
+  burningSpaces,
+  emptyVisitorSenses,
   executeWorldKernel,
   lookAsVisitor,
   sha256Hex,
-  visitorInventory,
+  visitorDark,
   worldContinuousAt,
 } from "@clockgrove/kernel";
 import {
   type ClockOwnerState,
+  currentVisitorSenses,
   currentVisitorView,
   databaseFailureClass,
   type PostgreSqlArtifactStore,
@@ -128,7 +133,13 @@ import {
   type RuntimeScope,
 } from "./types.js";
 import { dispatchVisitorReferee, type refereeModel } from "./visitor-referee.js";
-import { installedVisitors, VISITOR_DENIED, visitorPlaces, visitorPolicyOf } from "./visitors.js";
+import {
+  installedVisitors,
+  usesVisitorSenses,
+  VISITOR_DENIED,
+  visitorPlaces,
+  visitorPolicyOf,
+} from "./visitors.js";
 
 export interface WorldCommandInput {
   /** Set only by the paired preview runner, never accepted by the public command decoder. */
@@ -295,7 +306,8 @@ const privateRecipients = new WeakMap<
 export function privateVisitorReceipt(result: WorldCommandResult): boolean {
   const { value } = result;
   return (
-    value.status === "committed" && (value.found !== undefined || value.soundChanges !== undefined)
+    value.status === "committed" &&
+    (value.found !== undefined || value.soundChanges !== undefined || value.sounds !== undefined)
   );
 }
 
@@ -470,13 +482,26 @@ export class PostgreSqlCommandOwner {
       visitor,
       state.coveredHeadSequence,
     );
-    return { version: 1, ...scope, places: visitorPlaces(installed.policy, route) };
+    const { policy } = installed;
+    const history = policy.spaces.some((room) => room.dark && route.has(room.id))
+      ? await currentVisitorSenses(this.client, authorization, visitor, state.coveredHeadSequence)
+      : undefined;
+    const places = visitorPlaces(policy, route, (spaceId) =>
+      visitorDark(policy, spaceId, state.document.state, history?.senses),
+    );
+    return { version: 1, ...scope, places };
   }
 
   async look(
     scope: RuntimeScope,
     context: TrustedExecutionContext,
-  ): Promise<ReturnType<typeof lookAsVisitor> & { readonly inventory?: readonly string[] }> {
+  ): Promise<
+    ReturnType<typeof lookAsVisitor> & {
+      readonly inventory?: readonly string[];
+      readonly sounds?: readonly string[];
+      readonly soundChanges?: Awaited<ReturnType<typeof currentVisitorSenses>>["soundChanges"];
+    }
+  > {
     const { authorization, state, installed, visitor } = await this.visitorRead(scope, context);
     const { personaId } = visitor;
     const { anchor, possessions } = await currentVisitorView(
@@ -485,10 +510,33 @@ export class PostgreSqlCommandOwner {
       visitor,
       state.coveredHeadSequence,
     );
-    const view = lookAsVisitor(installed.policy, anchor, state.document.state, possessions);
-    return view.ok && installed.policy.mobility
-      ? { ...view, inventory: visitorInventory(possessions, personaId) }
-      : view;
+    const { policy } = installed;
+    const history =
+      anchor !== null && usesVisitorSenses(policy)
+        ? await currentVisitorSenses(this.client, authorization, visitor, state.coveredHeadSequence)
+        : undefined;
+    const observer = { personaId, senses: history?.senses ?? emptyVisitorSenses };
+    const view = lookAsVisitor(policy, anchor, state.document.state, possessions, observer);
+    if (!view.ok) return view;
+    return {
+      ...view,
+      ...(policy.mobility && {
+        inventory: publicVisitorInventory(
+          policy,
+          { state: state.document.state, possessions },
+          view.spaceId,
+          observer,
+        ),
+      }),
+      ...(history && {
+        sounds: audibleStandingSounds(
+          policy,
+          view.spaceId,
+          new Set(burningSpaces(state.document.state, history.senses)),
+        ),
+        soundChanges: history.soundChanges,
+      }),
+    };
   }
 
   async stored(input: WorldCommandInput, principalId: import("@clockgrove/contracts").PrincipalId) {
