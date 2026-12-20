@@ -93,7 +93,7 @@ export function openGameStore(db: GameSql, now: () => number) {
   );
   const key = db.query("SELECT key FROM issuer WHERE id = 1")[0]?.key;
   if (typeof key !== "string") throw new Error("Missing guest issuer key");
-  let pseudonymKey: Promise<CryptoKey> | undefined;
+  let pseudonymKey: ReturnType<typeof crypto.subtle.importKey> | undefined;
   async function pseudonym(owner: string) {
     pseudonymKey ??= crypto.subtle.importKey(
       "raw",

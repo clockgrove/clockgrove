@@ -1,9 +1,9 @@
 // A deployed world's private games (issue 1691): the definition the deploy publishes to the world's
 // assets bucket, played in one SQLite-backed Durable Object per definition digest. Guests need no
 // PostgreSQL; the world's own trusted issuers still verify its players' tokens.
-import { DurableObject } from "cloudflare:workers";
 import { decodeCanonicalNode } from "@clockgrove/contracts";
 import type { PrivateGameDefinition } from "@clockgrove/simulator";
+import { now } from "./clock.js";
 import { clientOrigins, withCors } from "./cors.js";
 import type { EngineEnvironment } from "./engine-telemetry.js";
 import { durableObjectGameSql, openGameStore } from "./private-game-store.js";
@@ -19,15 +19,12 @@ export interface PrivateGameBucket {
   get(key: string): Promise<{ arrayBuffer(): Promise<ArrayBuffer> } | null>;
 }
 
-interface PrivateGameNamespace {
-  idFromName(name: string): unknown;
-  get(id: unknown): { fetch(request: Request): Promise<Response> };
-}
+/** The Durable Object that plays one published definition's games, by its digest. */
+export type PrivateGameStub = (digest: string) => { fetch(request: Request): Promise<Response> };
 
 export interface PrivateGameEnvironment extends EngineEnvironment {
   readonly RUNTIME_ORIGIN?: string;
   readonly ASSETS_BUCKET?: PrivateGameBucket;
-  readonly PRIVATE_GAME_DO?: PrivateGameNamespace;
   readonly TRUSTED_ISSUERS?: string;
   readonly TRUSTED_ISSUER_KEYS?: string;
   readonly PROVIDER_ENVIRONMENT?: string;
@@ -59,19 +56,27 @@ async function definitionDigest(bucket: PrivateGameBucket) {
   return digest;
 }
 
-async function forward(request: Request, env: PrivateGameEnvironment) {
-  const { PRIVATE_GAME_DO: namespace, RUNTIME_ORIGIN: origin, ASSETS_BUCKET: bucket } = env;
-  const digest = namespace && origin && bucket && (await definitionDigest(bucket));
-  if (!namespace || !digest) return json({ error: "private-games-not-served" }, 404);
+async function forward(
+  request: Request,
+  env: PrivateGameEnvironment,
+  stub: PrivateGameStub | undefined,
+) {
+  const { RUNTIME_ORIGIN: origin, ASSETS_BUCKET: bucket } = env;
+  const digest = stub && origin && bucket && (await definitionDigest(bucket));
+  if (!stub || !digest) return json({ error: "private-games-not-served" }, 404);
   const headers = new Headers(request.headers);
   headers.set(DIGEST_HEADER, digest);
-  return namespace.get(namespace.idFromName(digest)).fetch(new Request(request, { headers }));
+  return stub(digest).fetch(new Request(request, { headers }));
 }
 
 /** `/v1/private-games*` on a deployed world, with the CORS the local world's entry gives it. */
-export async function servePrivateGames(request: Request, env: PrivateGameEnvironment) {
+export async function servePrivateGames(
+  request: Request,
+  env: PrivateGameEnvironment,
+  stub: PrivateGameStub | undefined,
+) {
   const response = await withCors(request, clientOrigins(env.CLIENT_ORIGINS), () =>
-    forward(request, env),
+    forward(request, env, stub),
   );
   if (response.headers.has("access-control-allow-headers"))
     response.headers.append("access-control-allow-headers", "clockgrove-call");
@@ -84,17 +89,16 @@ type Served = { readonly digest: string; readonly fetch: (request: Request) => P
 
 /**
  * One published definition's games, named by its digest. Its guest issuer is the world's origin and
- * signs with the store's own key, which never leaves this object's storage.
+ * signs with the store's own key, which never leaves its Durable Object's storage
+ * (`PrivateGameDO` in cloudflare-entry.ts).
  */
-export class PrivateGameDO extends DurableObject<PrivateGameEnvironment> {
+export class PrivateGameHost {
   private served: Promise<Served | Response> | undefined;
 
   constructor(
     private readonly state: { readonly storage: Parameters<typeof durableObjectGameSql>[0] },
     private readonly environment: PrivateGameEnvironment,
-  ) {
-    super(state, environment);
-  }
+  ) {}
 
   private async open(digest: string): Promise<Served | Response> {
     const env = this.environment;
@@ -115,7 +119,7 @@ export class PrivateGameDO extends DurableObject<PrivateGameEnvironment> {
       definition,
       worldId,
       telemetry: env,
-      store: openGameStore(durableObjectGameSql(this.state.storage), Date.now),
+      store: openGameStore(durableObjectGameSql(this.state.storage), now),
       guest: { issuer: `${origin}/private-games`, audience: origin },
       issuers: env.TRUSTED_ISSUERS
         ? (JSON.parse(env.TRUSTED_ISSUERS) as TrustedIssuerSetting[])

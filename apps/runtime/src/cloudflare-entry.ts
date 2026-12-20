@@ -164,7 +164,7 @@ import { createHostedMcpNetwork, isHostedMcpNetwork } from "./hosted-mcp.js";
 import {
   isPrivateGamesRoute,
   type PrivateGameBucket,
-  type PrivateGameDO,
+  PrivateGameHost,
   servePrivateGames,
 } from "./hosted-private-games.js";
 import {
@@ -363,7 +363,6 @@ export {
   WorldProvisioningWorkflow,
   WorldReadinessWorkflow,
 } from "./cloudflare-adapters.js";
-export { PrivateGameDO } from "./hosted-private-games.js";
 
 export interface DurableObjectNamespace<T> {
   idFromName(name: string): { readonly name?: string; toString(): string };
@@ -2185,6 +2184,23 @@ function composeGuardedMcpOperator(
   };
 }
 
+/** One published private-game definition's games (`hosted-private-games.ts`), named by its digest. */
+class PrivateGameDO extends DurableObject<RuntimeEnvironment> {
+  private readonly host: PrivateGameHost;
+
+  constructor(
+    state: ConstructorParameters<typeof PrivateGameHost>[0],
+    environment: RuntimeEnvironment,
+  ) {
+    super(state, environment);
+    this.host = new PrivateGameHost(state, environment);
+  }
+
+  fetch(request: Request): Promise<Response> {
+    return this.host.fetch(request);
+  }
+}
+
 /** Socket I/O belongs to this object across RPCs, never to a Worker request context. */
 class McpOperatorDO extends DurableObject<RuntimeEnvironment> {
   private operator: Promise<ReturnType<typeof composeOwnedMcpOperator>> | undefined;
@@ -2290,7 +2306,7 @@ class McpOperatorDO extends DurableObject<RuntimeEnvironment> {
   }
 }
 
-export { McpOperatorDO };
+export { McpOperatorDO, PrivateGameDO };
 
 function composeOwnedMcpOperator(
   env: RuntimeEnvironment,
@@ -3313,7 +3329,14 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
 export default {
   fetch(request: Request, env: RuntimeEnvironment): Promise<Response> {
     // Guest play needs neither PostgreSQL nor the runtime's own authentication.
-    if (isPrivateGamesRoute(new URL(request.url).pathname)) return servePrivateGames(request, env);
+    if (isPrivateGamesRoute(new URL(request.url).pathname)) {
+      const games = env.PRIVATE_GAME_DO;
+      return servePrivateGames(
+        request,
+        env,
+        games && ((digest) => durableObject(env, games, digest)),
+      );
+    }
     return withRequestTrace(request, () =>
       withCors(request, clientOrigins(env.CLIENT_ORIGINS), () => runtimeFetch(request, env)),
     );
