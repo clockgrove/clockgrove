@@ -5,6 +5,7 @@ import {
   type ModelCallRecord,
   proposeVisitorReferee,
   ScriptedModelProvider,
+  type VisitorRefereeRequest,
 } from "../src/index.js";
 
 it("attributes local referee proposals, accounts invalid replies and refuses fallback and overspend", async () => {
@@ -24,6 +25,9 @@ it("attributes local referee proposals, accounts invalid replies and refuses fal
       reply('{"proposal":{"kind":"mark","grade":2,"target":"tower"}}'),
       reply('{"proposal":{"kind":"mark","grade":4}}'),
       { kind: "http", status: 503 },
+      reply('{"proposal":{"kind":"found","thing":"local-1"}}'),
+      reply('{"proposal":{"kind":"found","thing":"local-2"}}'),
+      reply('{"proposal":{"kind":"found","thing":"local-1"}}'),
     ],
   });
   const budget = new InMemoryModelBudget((scope) => (scope === "tenant/home" ? 100_000 : 0));
@@ -43,7 +47,12 @@ it("attributes local referee proposals, accounts invalid replies and refuses fal
     budget,
     accounting: { record: (record) => void records.push(record) },
   });
-  const ask = (callId: string, action: string, worldId = "home") =>
+  const ask = (
+    callId: string,
+    action: string,
+    worldId = "home",
+    facts?: Pick<VisitorRefereeRequest, "conditions" | "offers">,
+  ) =>
     proposeVisitorReferee(gateway, {
       alias: "referee",
       callId,
@@ -55,6 +64,7 @@ it("attributes local referee proposals, accounts invalid replies and refuses fal
       action,
       tool: "hammer",
       target: "drawer",
+      ...facts,
     });
 
   const mark = await ask("one", "Pry it open");
@@ -102,4 +112,25 @@ it("attributes local referee proposals, accounts invalid replies and refuses fal
     record: { attempts: [], costMicrousd: 0 },
   });
   expect(scripted.calls).toHaveLength(5);
+
+  const conditions = [
+    { thing: "local-1", state: "found", dark: true, reason: "Only visible in darkness." },
+  ];
+  const search = (id: string, offers: VisitorRefereeRequest["offers"] = []) =>
+    ask(id, "Search it", "home", { conditions, offers });
+  expect(await search("day")).toMatchObject({ status: "failed", code: "invalid_output" });
+  expect(scripted.calls[5]?.messages).toEqual([
+    {
+      role: "user",
+      text: '{"action":"Search it","tool":"hammer","target":"drawer","conditions":[{"thing":"local-1","state":"found","dark":true,"reason":"Only visible in darkness."}],"offers":[]}',
+    },
+  ]);
+  expect(scripted.calls[5]?.system).not.toMatch(/found|destroy|kill|mark/);
+  expect(JSON.stringify(scripted.calls[5]?.jsonSchema)).not.toMatch(/found|destroy|kill|mark/);
+  const offers = [{ kind: "found", thing: "local-1" }] as const;
+  expect(await search("wrong", offers)).toMatchObject({ status: "failed", code: "invalid_output" });
+  expect(await search("night", offers)).toMatchObject({
+    status: "completed",
+    value: { proposal: { kind: "found", thing: "local-1" } },
+  });
 });
