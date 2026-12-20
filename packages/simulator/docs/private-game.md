@@ -7,8 +7,8 @@ Only the host needs the full world state. Send each player the answers from thei
 ## Declare a game
 
 Use the state from a successful `seedGenesis`, the parsed [visitor policy](../../world-pack-sdk/docs/visitors.md)
-and the validated spaces of that same pack. Supply the scoring and winning rules alongside them.
-The example assumes the lighthouse route from the visitor fixture.
+and the validated spaces of that same pack. Declare points and the win in the policy’s `game` field.
+The example uses the [lighthouse rules below](#check-winnability).
 
 ```ts
 import { createPrivateGameWorld } from "@clockgrove/simulator";
@@ -20,11 +20,6 @@ const world = createPrivateGameWorld(
   {
     state: seeded.value.bundle.state,
     policy: { ...visitorPolicy, spaceDefinitions: validated.value.spaces },
-    points: [
-      { id: "charts", when: { kind: "moved", spaceId: "beacon.gallery" } },
-      { id: "light", when: { kind: "moved", spaceId: "beacon.tower" } },
-    ],
-    win: { points: ["charts", "light"] },
   },
   issuer,
 );
@@ -46,13 +41,20 @@ Keep the session handle with its owner. The game id identifies a playthrough and
 ## Award points and explain the score
 
 Give each point a distinct, nonempty id and specify the event that earns it. For a move, match the
-destination. For pickup or drop, match the object. For use, match the verb and target. The
+destination. For pickup or drop, match the object. For put, match both object and container
+by their pack IDs. For use, match the verb and target. Match `sensed` by `sense` (listen, touch,
+light or extinguish), and `sound-stopped` or `sound-returned` by `soundId`. The
 winning rule can name a single event in the same form or require a nonempty list of declared
 point ids. For example, `win: { kind: "moved", spaceId: "beacon.tower" }` ends play on entry
 to the tower regardless of score.
 
-Each matching point adds one to the score and records a separate journal entry. Returning to the
-gallery earns no second charts point. `why()` explains each active point with its id, the event
+Each matching point adds its positive integer `value` (default 1) and records a separate journal
+entry. Answers include `score` and `maximumScore` (defaulting to the sum of values).
+Optional `ranks` entries such as `{ score: 2, title: "Keeper" }` set `rank` to the title at the
+highest threshold reached. Without points, answers report zero and omit maximum and rank.
+Returning to the gallery earns no second charts point.
+
+`why()` explains each active point with its id, the event
 that earned it and that event's one-based journal position. Undoing the move that earned a point
 makes it available again. Earning it again cites the new move.
 
@@ -74,10 +76,9 @@ point with `cause: 2` and `event: { kind: "moved", spaceId: "beacon.gallery" }`.
 ## Check winnability
 
 Run `clockgrove pack winnability --pack <dir>` on a source pack with a
-[visitor policy](../../world-pack-sdk/docs/visitors.md). Place `game.json` beside
-`manifest.json` with the private game rules. Supply `win` as an event or
-a list of required point IDs under `points`. The top-level `points` array is optional for an
-event win. For example, to require both lighthouse visits, use this file.
+[visitor policy](../../world-pack-sdk/docs/visitors.md). Set its `game.win` to an event or a list
+of required point IDs under `points`. For example, to require both lighthouse visits, use this
+value for `game`.
 
 ```json
 {
@@ -89,8 +90,8 @@ event win. For example, to require both lighthouse visits, use this file.
 }
 ```
 
-The check seeds the pack and explores accepted moves, pickups, drops and uses from visitor
-entry without calling a model. A win ends play. Every declared point must be attainable on
+The check seeds the pack and explores moves, pickups, drops, placements, uses, light changes
+and senses relevant to discovery, scoring or winning from visitor entry without calling a model. A win ends play. Every declared point must be attainable on
 some play before or at victory, including optional points. Every reachable position must
 allow a win within the [turn limit](#turns-and-history) on every arrival. A detour or
 repeated cycle can leave too few turns to win even when the space, world state, possessions,
