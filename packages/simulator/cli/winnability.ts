@@ -1,4 +1,6 @@
+import { decodeOpaqueId } from "@clockgrove/contracts";
 import { canonicalSerialize } from "@clockgrove/kernel";
+import { bindCave, type CaveState } from "../src/cave.js";
 import {
   createPrivateGameWorld,
   type ExpeditionAction,
@@ -11,6 +13,19 @@ import { failed, succeed } from "./envelope.js";
 
 export function checkWinnability(definition: PrivateGameDefinition) {
   const { win, expedition, points = [] } = definition.policy.game ?? {};
+  if (definition.policy.game?.cave) {
+    let game: ReturnType<typeof bindCave>;
+    try {
+      game = bindCave(definition, decodeOpaqueId(definition.policy.entrySpaceId, "SpaceId"));
+    } catch {
+      return failed({
+        code: "INVALID_GAME",
+        path: "game.cave",
+        message: "The visitor policy cannot run this cave.",
+      });
+    }
+    return checkCave(game);
+  }
   if (!win && !expedition)
     return failed({
       code: "INVALID_GAME",
@@ -158,4 +173,68 @@ function checkExpedition(
     deaths,
     recoveries: recoveries.size,
   });
+}
+
+interface CavePosition extends SearchPosition {
+  state: CaveState;
+  previous: CavePosition[];
+  action: string | undefined;
+}
+
+function caveRoute(position: CavePosition) {
+  const route: string[] = [];
+  // The first incoming edge discovered by BFS gives a shortest route, even in cycles.
+  while (position.action !== undefined) {
+    route.push(position.action);
+    position = position.previous[0]!;
+  }
+  return route.reverse();
+}
+
+function checkCave(game: ReturnType<typeof bindCave>) {
+  const positions = new Map<string, CavePosition>();
+  const winning: CavePosition[] = [];
+  function visit(state: CaveState, action?: string) {
+    const key = game.position(state);
+    const known = positions.get(key);
+    if (known) return known;
+    const position: CavePosition = {
+      state,
+      action,
+      previous: [],
+      remaining: state.won ? 0 : Infinity,
+    };
+    positions.set(key, position);
+    if (state.won) winning.push(position);
+    return position;
+  }
+
+  visit(game.initial());
+  for (const position of positions.values()) {
+    for (const { state, action } of game.transitions(position.state)) {
+      const target = visit(state, action);
+      if (target.previous.at(-1) !== position) target.previous.push(position);
+    }
+  }
+
+  const first = winning[0];
+  if (!first)
+    return failed({
+      code: "UNREACHABLE_GOAL",
+      path: "game.cave",
+      message: "The treasures cannot all be brought home.",
+    });
+  assignDistances(winning);
+  for (const position of positions.values()) {
+    if (position.remaining === Infinity)
+      return failed(
+        {
+          code: "TRAPPED",
+          path: "game.cave",
+          message: "No winning continuation from this position.",
+        },
+        { state: position.state, route: caveRoute(position) },
+      );
+  }
+  return succeed({ walkthrough: caveRoute(first), positions: positions.size });
 }

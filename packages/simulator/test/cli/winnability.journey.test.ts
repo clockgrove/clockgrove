@@ -1,4 +1,8 @@
+import { mkdir, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { encodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it, onTestFinished } from "vitest";
+import { caveFixture } from "../cave-fixture.js";
 import { writeLighthouseGame } from "../fixtures/winnability.js";
 import { readEnvelope, runExecutable, stableBytes, temporaryDirectory } from "./helpers.js";
 
@@ -118,5 +122,62 @@ it("finds a win from every cave position including every confirmed death recover
       "go mouth",
       "go hut",
     ],
+  });
+});
+
+async function caveCheck(trap = false) {
+  const { source } = await caveFixture(trap);
+  const { path, dispose } = await temporaryDirectory();
+  onTestFinished(dispose);
+  await writeFile(join(path, "manifest.json"), encodeResource(source.manifest));
+  for (const [name, bytes] of Object.entries(source.resources)) {
+    const file = join(path, "resources", name);
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, bytes);
+  }
+  const run = await runExecutable(["pack", "winnability", "--pack", path]);
+  expect(run.stderr).toBe("");
+  expect(run.exitCode).toBe(trap ? 1 : 0);
+  return readEnvelope(run.stdout);
+}
+
+it("checks every reachable cave position as the tinker walks and trades", async () => {
+  expect((await caveCheck()).result).toEqual({
+    positions: 16756,
+    walkthrough: ["take key", "go mouth", "take singing stone", "go hut", "deposit singing stone"],
+  });
+});
+
+it("reports a shortest route into a gallery with no return even when victory is possible", async () => {
+  const failure = await caveCheck(true);
+  expect(failure.refusal?.code).toBe("TRAPPED");
+  expect(failure.result).toEqual({
+    route: [
+      "take lantern",
+      "take key",
+      "go mouth",
+      "go seep",
+      "go stairs",
+      "use key on gate",
+      "light",
+      "go ledge",
+      "go gallery",
+    ],
+    state: {
+      visitors: [{ actor: "solo", place: "cave.gallery" }],
+      locations: [
+        { holder: "solo" },
+        { holder: "solo" },
+        { room: "cave.seep" },
+        { room: "cave.mouth" },
+        { room: "cave.seep" },
+        { room: "cave.mouth" },
+      ],
+      lit: true,
+      opened: [2],
+      phase: 1,
+      collected: ["cave.stone"],
+      won: false,
+    },
   });
 });
