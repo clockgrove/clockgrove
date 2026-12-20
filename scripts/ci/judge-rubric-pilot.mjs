@@ -110,19 +110,24 @@ function kappa(first, second) {
   return denominator === 0 ? null : (agreements * a.length - expected) / denominator;
 }
 
-function calibrate(results) {
+// `within` labels a failure with the step it happened in (run-rubric-pilot.mjs).
+const unlabelled = (_, action) => action();
+
+function calibrate(results, within = unlabelled) {
   assert(Array.isArray(results));
   assertJudgeModels(results.map(({ model }) => model));
   const flaws = seeds.filter(({ flaw }) => flaw);
-  const judges = results.map(({ model, scores }) => {
-    assert(Array.isArray(scores) && scores.length === seeds.length);
-    for (const score of scores) assertScore(score);
-    const caught = seeds.flatMap(({ flaw }, index) =>
-      flaw && scores[index][flaw] <= 2 ? [flaw] : [],
-    );
-    assert(flaws.length - caught.length <= 1, "judge failed seed calibration");
-    return { model, scores, caught };
-  });
+  const judges = results.map(({ model, scores }) =>
+    within(`${model} seed check`, () => {
+      assert(Array.isArray(scores) && scores.length === seeds.length);
+      for (const score of scores) assertScore(score);
+      const caught = seeds.flatMap(({ flaw }, index) =>
+        flaw && scores[index][flaw] <= 2 ? [flaw] : [],
+      );
+      assert(flaws.length - caught.length <= 1, "judge failed seed calibration");
+      return { model, scores, caught };
+    }),
+  );
   return { judges, kappa: kappa(judges[0], judges[1]) };
 }
 
@@ -161,10 +166,10 @@ export function assertPilotScores(scores) {
   );
 }
 
-export async function createPilotJudge({ models, apiKey, transport }) {
+export async function createPilotJudge({ models, apiKey, transport, within = unlabelled }) {
   assert(apiKey?.trim(), "missing gateway key");
   assertJudgeModels(models);
-  const { createGateway, generateText } = createRequire(
+  const { createGateway, generateText, jsonSchema, Output } = createRequire(
     new URL("../../packages/model-gateway/package.json", import.meta.url),
   )("ai");
   const gateway = createGateway({ apiKey, fetch: transport });
@@ -173,11 +178,21 @@ export async function createPilotJudge({ models, apiKey, transport }) {
       model: gateway(model),
       system: `${rubric}\nReturn exactly these keys: ${items.join(", ")}. Score only these items.`,
       prompt,
+      // The provider's JSON mode holds the reply to these keys, so no reply text needs unwrapping.
+      // assertScore checks the 1–5 range, which not every provider's schema support enforces.
+      output: Output.object({
+        schema: jsonSchema({
+          type: "object",
+          properties: Object.fromEntries(items.map((item) => [item, { type: "integer" }])),
+          required: items,
+          additionalProperties: false,
+        }),
+      }),
       maxRetries: 0,
       // Operator decision for #1411: bound each independent assessment to 30 seconds.
       abortSignal: AbortSignal.timeout(30_000),
     });
-    const scores = JSON.parse(answer.text);
+    const scores = answer.output;
     assertScore(scores, items);
     return scores;
   }
@@ -185,20 +200,25 @@ export async function createPilotJudge({ models, apiKey, transport }) {
   const results = [];
   for (const model of models) {
     const scores = [];
-    for (const { evidence } of seeds) scores.push(await assess(model, JSON.stringify(evidence)));
+    for (const [index, { evidence }] of seeds.entries())
+      scores.push(
+        await within(`${model} seed ${index + 1}`, () => assess(model, JSON.stringify(evidence))),
+      );
     results.push({ model, scores });
   }
-  const calibration = calibrate(results);
+  const calibration = calibrate(results, within);
   const [left, right, referee] = calibration.judges;
-  return async (record) => {
+  return async (record, label = unlabelled) => {
     assert(
       record.version === 1 && record.environment === "staging" && record.transcript.turns.length,
     );
     const prompt = blindPrompt(record);
-    const first = await assess(left.model, prompt);
-    const second = await assess(right.model, prompt);
+    const first = await label(left.model, () => assess(left.model, prompt));
+    const second = await label(right.model, () => assess(right.model, prompt));
     const items = disputes(first, second);
-    const third = items.length ? await assess(referee.model, prompt, items) : {};
+    const third = items.length
+      ? await label(`${referee.model} tie-break`, () => assess(referee.model, prompt, items))
+      : {};
     return combine(calibration, first, second, third);
   };
 }
