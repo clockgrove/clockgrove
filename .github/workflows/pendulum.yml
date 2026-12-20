@@ -69,7 +69,7 @@ jobs:
     if: >-
       (github.event_name == 'schedule' && github.event.schedule == '*/10 * * * *') || github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'issues' && (github.event.action == 'closed' || github.event.label.name == 'pendulum:objective' || github.event.label.name == 'pendulum:draft' || startsWith(github.event.label.name, 'pendulum:account:') || (github.event.action == 'labeled' && github.event.label.name == 'pendulum:restart') || (github.event.action == 'opened' && contains(join(github.event.issue.labels.*.name, ','), 'pendulum:objective')))) ||
-      (github.event_name == 'pull_request' && github.event.action == 'closed' && github.event.pull_request.merged == true && (startsWith(github.head_ref, 'pendulum/') || github.base_ref == github.event.repository.default_branch)) ||
+      (github.event_name == 'pull_request' && github.event.action == 'closed' && github.event.pull_request.merged == true && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'pendulum/') || github.base_ref == github.event.repository.default_branch)) ||
       (github.event_name == 'pull_request' && github.event.action == 'dequeued' && startsWith(github.head_ref, 'pendulum/') && github.event.pull_request.head.repo.full_name == github.repository) ||
       (github.event_name == 'pull_request_review' && github.event.review.user.type == 'Bot' && startsWith(github.event.pull_request.head.ref, 'pendulum/') && github.event.pull_request.head.repo.full_name == github.repository && !startsWith(github.event.review.body, '<!-- pendulum:')) ||
       (github.event_name == 'check_suite' && (github.event.check_suite.head_branch == github.event.repository.default_branch || startsWith(github.event.check_suite.head_branch, 'gh-readonly-queue/'))) ||
@@ -89,7 +89,7 @@ jobs:
       wake_at: "${{ steps.f.outputs.wake_at }}"
       wake_kind: "${{ steps.f.outputs.wake_kind }}"
     steps:
-      - uses: clockgrove/pendulum@ed53b27eebe3d58ca9cb776f8afa86dca832e3e7 # v1.0.0-rc.7
+      - uses: clockgrove/pendulum@b792c95537f8ff8e7b7da5450f58c26083ead4a1 # v1.0.0
         id: f
         with: { mode: dispatch, issue: "${{ inputs.issue }}", app_id: "${{ secrets.PENDULUM_APP_ID }}", app_private_key: "${{ secrets.PENDULUM_APP_PRIVATE_KEY }}", vars: "${{ toJSON(vars) }}" }
   queue-watch:
@@ -109,7 +109,7 @@ jobs:
     permissions: { contents: read, actions: write } # actions: write only for the dispatcher tick
     concurrency: { group: pendulum-queue-watch, cancel-in-progress: false }
     steps:
-      - uses: clockgrove/pendulum@ed53b27eebe3d58ca9cb776f8afa86dca832e3e7 # v1.0.0-rc.7
+      - uses: clockgrove/pendulum@b792c95537f8ff8e7b7da5450f58c26083ead4a1 # v1.0.0
         id: w
         with: { mode: watch, pr: "${{ needs.dispatch.outputs.queue_watch }}", app_id: "${{ secrets.PENDULUM_APP_ID }}", app_private_key: "${{ secrets.PENDULUM_APP_PRIVATE_KEY }}", vars: "${{ toJSON(vars) }}" }
       - name: Dispatch tick (a watched PR left the queue or stalled there, or the watch's time is up)
@@ -164,7 +164,7 @@ jobs:
     cache-mode: write
     concurrency: { group: "pendulum-pendulum/${{ matrix.issue }}", cancel-in-progress: false } # one job per Objective, with its review job (which merges): a repeat waits, siblings keep running
     steps:
-      - uses: clockgrove/pendulum@ed53b27eebe3d58ca9cb776f8afa86dca832e3e7 # v1.0.0-rc.7
+      - uses: clockgrove/pendulum@b792c95537f8ff8e7b7da5450f58c26083ead4a1 # v1.0.0
         id: account # several accounts (PENDULUM_ACCOUNTS): the one this stage runs on, so the step below gets only its secrets
         if: env.PENDULUM_ACCOUNTS != ''
         with: { mode: account, rendered_accounts: "", issue: "${{ matrix.issue }}", harness: "${{ inputs.harness }}", app_id: "${{ secrets.PENDULUM_APP_ID }}", app_private_key: "${{ secrets.PENDULUM_APP_PRIVATE_KEY }}", vars: "${{ toJSON(vars) }}" }
@@ -173,7 +173,7 @@ jobs:
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: store # the package managers' download stores an earlier job's install fetched (docs/INSTALL.md, Download store): every install still runs, fetching only what is new
         with: { path: "${{ runner.temp }}/pendulum-store", key: "pendulum-store-${{ runner.os }}-${{ hashFiles('**/package-lock.json', '**/pnpm-lock.yaml', '**/yarn.lock', '**/go.sum', '**/uv.lock', '**/poetry.lock') }}", restore-keys: "pendulum-store-${{ runner.os }}-" }
-      - uses: clockgrove/pendulum@ed53b27eebe3d58ca9cb776f8afa86dca832e3e7 # v1.0.0-rc.7
+      - uses: clockgrove/pendulum@b792c95537f8ff8e7b7da5450f58c26083ead4a1 # v1.0.0
         id: f
         with:
           vars: ${{ toJSON(vars) }} # the repository's variables: each PENDULUM_<NAME> one sets that setting over the env block (docs/INSTALL.md, Settings in layers)
@@ -212,7 +212,7 @@ jobs:
     permissions: { contents: read, issues: write, actions: write } # actions: write here, for the tick below, triage's rerun of failed CI jobs and path checks' dispatch
     concurrency: { group: "pendulum-${{ github.head_ref }}", cancel-in-progress: false } # the Objective's one group, with its work job (pendulum/<issue>)
     steps:
-      - uses: clockgrove/pendulum@ed53b27eebe3d58ca9cb776f8afa86dca832e3e7 # v1.0.0-rc.7
+      - uses: clockgrove/pendulum@b792c95537f8ff8e7b7da5450f58c26083ead4a1 # v1.0.0
         id: account # several accounts (PENDULUM_ACCOUNTS): the one this stage runs on, so the step below gets only its secrets
         if: env.PENDULUM_ACCOUNTS != ''
         with: { mode: account, rendered_accounts: "", pr: "${{ github.event.pull_request.number }}", harness: "${{ inputs.harness }}", app_id: "${{ secrets.PENDULUM_APP_ID }}", app_private_key: "${{ secrets.PENDULUM_APP_PRIVATE_KEY }}", vars: "${{ toJSON(vars) }}" }
@@ -221,7 +221,7 @@ jobs:
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: store # the work job's saved store (a PR's own save would serve that PR alone)
         with: { path: "${{ runner.temp }}/pendulum-store", key: "pendulum-store-${{ runner.os }}-${{ hashFiles('**/package-lock.json', '**/pnpm-lock.yaml', '**/yarn.lock', '**/go.sum', '**/uv.lock', '**/poetry.lock') }}", restore-keys: "pendulum-store-${{ runner.os }}-" }
-      - uses: clockgrove/pendulum@ed53b27eebe3d58ca9cb776f8afa86dca832e3e7 # v1.0.0-rc.7
+      - uses: clockgrove/pendulum@b792c95537f8ff8e7b7da5450f58c26083ead4a1 # v1.0.0
         id: f
         with:
           vars: ${{ toJSON(vars) }}
