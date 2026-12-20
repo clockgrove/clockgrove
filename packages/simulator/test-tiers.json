@@ -1,4 +1,9 @@
 {
+  "test/bellwater.journey.test.ts": {
+    "tier": 0,
+    "seconds": 2,
+    "claim": "Bellwater plays and replays without models and every reachable position has a winning continuation"
+  },
   "test/cave-play.journey.test.ts": {
     "tier": 0,
     "seconds": 1,
