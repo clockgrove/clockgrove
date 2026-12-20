@@ -1170,6 +1170,11 @@
     "claim": "The Wave 5 MCP qualifier records a successful read and completed research without certifying local egress.",
     "reason": "A real-stack journey through the local Worker, queue, MCP fixture and PostgreSQL."
   },
+  "test/guest-mcp.journey.test.ts": {
+    "tier": 0,
+    "seconds": 3.3,
+    "claim": "An MCP client with no token plays a world's cave through start_game, look and act on both protocol versions to a win at 3 of 3, never challenged, guests kept apart, owner tools still refused"
+  },
   "test/hosted-private-games.journey.test.ts": {
     "tier": 0,
     "seconds": 7.5,
