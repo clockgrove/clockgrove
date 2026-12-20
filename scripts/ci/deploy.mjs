@@ -367,6 +367,12 @@ export function providerMessage(detail) {
     .trim()
     .slice(0, 200);
 }
+// Names the world's Cloudflare account to every phase. Wrangler commands without a configuration
+// file (the R2 object put) otherwise pick the account from the token, and refuse one that reaches
+// more than one account.
+export function cloudflareAccountEnv(config) {
+  return config ? { CLOUDFLARE_ACCOUNT_ID: config.safeIds.cloudflareAccountId } : {};
+}
 // Wrangler's own error lines (`✘ [ERROR] ...` and the lines under it, which carry Cloudflare's
 // message and `[code: N]`), redacted as providerMessage redacts, so a failed Wrangler step says why.
 export function wranglerDiagnostics(output) {
@@ -760,6 +766,7 @@ export async function runDeployment() {
         cwd: work,
         env: {
           ...env,
+          ...cloudflareAccountEnv(config),
           ...(tofu ? hostedTofuEnv(env, providerIpc, work) : {}),
         },
         ...options,

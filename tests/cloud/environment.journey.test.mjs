@@ -123,7 +123,9 @@ describe.runIf(!zeroResource(target))(`deployed ${target} runtime`, () => {
   // Before any token: a credential that is no token. A runtime with identity configuration reads it
   // and refuses it as `malformed-token`. One without trusts no issuer and answers `unknown-issuer`
   // to everything; its `identity_configuration_unavailable` record in Workers Logs names the cause.
-  it("has identity configuration: a credential that is no token is refused as malformed", async () => {
+  // A world that declares no trusted issuer (guests only) is meant to answer that way.
+  const guestsOnly = config?.authentication.trustedIssuers?.length === 0;
+  it("has the identity configuration its world declares: a credential that is no token is refused", async () => {
     const response = await fetch(new URL("/v1/runtime/world-directory", origin), {
       method: "POST",
       headers: { authorization: "Bearer not-a-token", "content-type": "application/json" },
@@ -133,7 +135,13 @@ describe.runIf(!zeroResource(target))(`deployed ${target} runtime`, () => {
     expect(
       [response.status, await answered(response, "/v1/runtime/world-directory")],
       "the deployed runtime has no identity configuration (see identity_configuration_unavailable in Workers Logs)",
-    ).toEqual([401, { error: "authentication_refused", reason: "malformed-token" }]);
+    ).toEqual([
+      401,
+      {
+        error: "authentication_refused",
+        reason: guestsOnly ? "unknown-issuer" : "malformed-token",
+      },
+    ]);
   });
 
   // Hosted private games are served where the pack defines one and the Worker binds its store.
