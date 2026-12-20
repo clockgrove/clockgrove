@@ -274,6 +274,20 @@ history and elapsed time cannot affect later moves. The only cache is home, so t
 number of possible item locations stays bounded even on a long route. Winning
 positions have no successors. The position count and shortest walkthrough describe solo play.
 
+Run `clockgrove pack winnability-worst-case --pack <dir>` for the separate solo
+proof against live decisions. It checks every reachable position, including
+those reached when the tinker passes or picks another legal exchange. The
+visitor uses explicit names. Speech, corner responses and inspections have
+the same physical outcomes regardless of the answer. No model is called.
+A won position needs zero turns. A move guarantees victory only if every
+response leads to a guaranteed win. Its cost is one turn plus the longest
+such continuation, and the visitor can choose the least costly move.
+Success reports the number of distinct `positions` and the guaranteed
+`turns` from entry. A `TRAPPED` refusal gives the first unproven `state`
+and a shortest visitor `route` to it under some legal responses. This includes
+loops the tinker can sustain forever. Other game types give `INVALID_GAME`.
+The ordinary `pack winnability` checks fixed decisions and shared play.
+
 With per-visitor renewal, the checker first proves that every personal position
 has a winning continuation. It then plays the shortest walkthrough on a shared
 board. A second visitor wins while the first holds the last treasure
