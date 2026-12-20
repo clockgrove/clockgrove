@@ -82,6 +82,7 @@ const rules = new Map(
     "not-present": "Character present",
     declined: "Character accepts the gift",
     "board-changed": "Unchanged game during a character's choice",
+    confirm: "Confirmation of a fatal action",
     "no-effect": "Supported referee effect",
     "referee-off": "Referee availability",
     "referee-budget": "Referee spending cap",

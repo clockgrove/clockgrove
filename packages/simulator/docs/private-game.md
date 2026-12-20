@@ -216,6 +216,11 @@ const resumed = expedition.resume(game.journal());
 resumed.view().commands; // includes "go seep"
 ```
 
+`world.start(issuer)`, `resume` and `replay` also play an expedition in the structured actions
+of any private game, as the [HTTP protocol](../../../docs/protocols/private-games.md#expeditions)
+describes. Its journal records each action with the expedition command it played, so resume and
+replay rebuild the game and refuse a journal whose commands differ.
+
 The pack places a light at the entry and a treasure at the hazard. Commands use item
 names and exit names. Both items must be visible and distinctly named. Use plain spaces
 and items without darkness, hidden items, sounds, state conditions, mobility or object

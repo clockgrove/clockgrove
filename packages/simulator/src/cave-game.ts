@@ -335,6 +335,23 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
     return seen;
   }
 
+  /** The tinker's walk and exchange between two of one viewer's own states, if any. */
+  function moves(before: CaveState, after: CaveState): CaveEvents {
+    if (before.phase === after.phase) return [];
+    const place = tinker.route[after.phase]!;
+    const walk = { kind: "walk", actorId: tinker.actorId, place } as const;
+    const itemId = after.collected.find((id) => !before.collected.includes(id));
+    const trinketId =
+      itemId &&
+      items.find(({ id }) => {
+        const was = before.locations[index.get(id)!];
+        return was === "tinker" && loose(after, id, place);
+      })?.id;
+    return itemId && trinketId
+      ? [walk, { kind: "exchange", actorId: tinker.actorId, place, itemId, trinketId } as const]
+      : [walk];
+  }
+
   /** The cave's own words for a turn the player hears: its listening guidance. */
   const heard = (planned: Plan, message: string) =>
     planned.action.kind === "listen" && message ? { sounds: [message] } : {};
@@ -535,13 +552,13 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
       const perceptions = perceive(before, after, record.events, actor, speaker, said);
       for (const perception of perceptions)
         feed.push({ position: feed.length + 1, cause: record.turn, actor, perception });
-      // The characters' movements are shared: every other member perceives those in their own
-      // place, from their own view. Words and the actor's own deeds stay with the actor.
-      const shared = record.events.filter((e) => e.kind === "walk" || e.kind === "exchange");
+      // Every other member perceives the characters' movements in their own place, projected
+      // from their own character state: under per-visitor renewal another visitor's turn moves
+      // only that visitor's tinker. Words and the actor's own deeds stay with the actor.
       for (const [other, prior] of views) {
         if (other === actor) continue;
         const now = board.visitor(decodeOpaqueId(other, "SubjectId")).state();
-        for (const perception of perceive(prior, now, shared, other, speaker))
+        for (const perception of perceive(prior, now, moves(prior, now), other, speaker))
           feed.push({ position: feed.length + 1, cause: record.turn, actor: other, perception });
         views.set(other, now);
       }

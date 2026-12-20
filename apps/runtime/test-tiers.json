@@ -216,8 +216,8 @@
   },
   "test/cave-private-game.journey.postgres.test.ts": {
     "tier": 0,
-    "seconds": 9,
-    "claim": "A player importing only the packed client talks, gives and hears Bellwater's characters, and follows them on the perception feed."
+    "seconds": 15,
+    "claim": "A player importing only the packed client talks, gives and hears Bellwater's characters, follows them on the perception feed, and starts, resumes and replays an expedition pack."
   },
   "test/causal-entry-points.postgres.test.ts": {
     "tier": 0,

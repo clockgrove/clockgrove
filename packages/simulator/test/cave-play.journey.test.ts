@@ -394,6 +394,23 @@ it("projects the characters' shared movements into each member's own feed", () =
   expect(replayed.perceptions(0)).toEqual(alice!.perceptions(0));
 });
 
+it("projects another visitor's turns from the viewer's own tinker under per-visitor renewal", async () => {
+  const { definition: renewing } = await caveFixture(false, "renewal");
+  const shared = createPrivateGameWorld(renewing, issuer).sharedCave(issuer);
+  const board = shared("board-own");
+  const [alice, bob] = ["alice", "bob"].map((s) => board.visitor(s));
+  alice!.act({ kind: "pickup", objectId: decodeOpaqueId("cave.key", "ObjectId") });
+  expect(alice!.act({ kind: "move", exit: "mouth" })).not.toHaveProperty("refusal");
+  const own = alice!.read();
+  // Bob's tinker walks through the mouth and trades there; Alice's own tinker stays put.
+  for (let i = 0; i < 4; i++) expect(bob!.act({ kind: "wait" })).not.toHaveProperty("refusal");
+  const walks = board.journal().flatMap((r) => r.events.filter((e) => e.kind === "walk"));
+  expect(walks).toContainEqual(expect.objectContaining({ place: "cave.mouth" }));
+  expect(alice!.read()).toMatchObject({ people: own.people, look: own.look });
+  expect(alice!.perceptions(0)).toEqual([]);
+  expect(shared("board-own", board.journal()).visitor("alice").perceptions(0)).toEqual([]);
+});
+
 it("opens a gate with whichever of its guards' tools the visitor uses", async () => {
   const { definition: gates } = await caveFixture(false, "two-gates");
   const game = createPrivateGameWorld(gates, issuer).start(issuer);

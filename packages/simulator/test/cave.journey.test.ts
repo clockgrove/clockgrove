@@ -1,3 +1,4 @@
+import { decodeOpaqueId } from "@clockgrove/contracts";
 import { parseVisitorPolicy } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 import type { ExpeditionAction, ExpeditionState } from "../src/index.js";
@@ -15,11 +16,43 @@ it("binds the guest and fuel supply to the selected pack policy", () => {
   });
   const world = bind(variant);
   expect(() => world.expedition({ ...issuer })).toThrow("Untrusted game issuer");
-  expect(() => world.start(issuer)).toThrow("Use the expedition session for this game");
+  expect(world.start(issuer).read()).toMatchObject({ outcome: "playing", inventory: [] });
   const game = world.expedition(issuer).start();
   expect(game.view()).toMatchObject({ goal: "Return to the entrance.", state: { oil: 3 } });
   game.act("take lantern");
   expect(game.act("light")?.state.oil).toBe(2);
+});
+
+it("plays an expedition through the structured private-game protocol", () => {
+  const world = bind();
+  const lantern = decodeOpaqueId("cave.lantern", "ObjectId");
+  const game = world.start(issuer);
+  expect(game.act({ kind: "move", exit: "up" }).refusal?.code).toBe("no-exit");
+  expect(game.act({ kind: "light", target: "lantern" }).refusal?.code).toBe("not-held");
+  expect(game.act({ kind: "pickup", objectId: lantern })).toMatchObject({
+    turn: 1,
+    inventory: [lantern],
+    look: { name: expect.any(String) },
+  });
+  expect(game.act({ kind: "light", target: "lantern" })).not.toHaveProperty("refusal");
+  expect(game.undo()).toMatchObject({ turn: 1, inventory: [lantern] });
+  for (const exit of ["mouth", "seep", "stairs", "ledge", "gallery"])
+    expect(game.act({ kind: "move", exit })).not.toHaveProperty("refusal");
+  expect(game.act({ kind: "wait" }).sounds).toEqual([expect.stringContaining("Leave now")]);
+  // A fatal turn asks first: repeating it confirms; anything else would cancel it.
+  const warned = game.act({ kind: "wait" });
+  expect(warned.refusal).toMatchObject({ code: "confirm", reason: expect.stringContaining("die") });
+  const journal = game.snapshot().journal;
+  expect(world.resume(issuer, journal).read()).toEqual(game.read());
+  const died = game.act({ kind: "wait" });
+  expect(died).toMatchObject({ inventory: [], sounds: [expect.stringContaining("You die")] });
+  expect(died).not.toHaveProperty("refusal");
+  expect(world.replay(game.snapshot().journal)).toEqual(game.snapshot());
+  expect(() =>
+    world.replay(journal.with(2, { ...journal[2]!, event: { kind: "said" } } as never)),
+  ).toThrow("Inconsistent game journal");
+  expect(game.startOver()).toMatchObject({ turn: 0, inventory: [], outcome: "playing" });
+  expect(game.act({ kind: "referee", action: "dig" }).refusal?.code).toBe("referee-off");
 });
 
 function travel(start: ExpeditionState, ...actions: ExpeditionAction[]) {

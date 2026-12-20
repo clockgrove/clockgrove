@@ -49,11 +49,8 @@ console.log(JSON.stringify({
 }));
 `;
 
-it("plays a Bellwater cave with its characters through only the packed client", async ({
-  onTestFinished,
-}) => {
-  const work = await mkdtemp(join(tmpdir(), "cave-client-"));
-  onTestFinished(() => rm(work, { recursive: true, force: true }));
+/** Install the packed client into a scratch directory with `script` beside it. */
+async function install(work: string, script: string) {
   const build = fileURLToPath(
     new URL("../../../packages/client/release/pack.mjs", import.meta.url),
   );
@@ -67,18 +64,17 @@ it("plays a Bellwater cave with its characters through only the packed client", 
     "-C",
     installed,
   ]);
-  const script = join(work, "play.mjs");
-  await writeFile(script, player);
+  const path = join(work, "play.mjs");
+  await writeFile(path, script);
+  return path;
+}
 
+/** Run a local world on `pack` with its games kept in `work`, until `use` settles. */
+async function serve<T>(pack: string, work: string, use: (world: LocalWorldReady) => Promise<T>) {
   const ready = Promise.withResolvers<LocalWorldReady>();
   const stop = Promise.withResolvers<void>();
   const running = runLocalWorld(
-    {
-      pack: fileURLToPath(new URL("../../../examples/world-packs/bellwater", import.meta.url)),
-      port: 0,
-      privateGameDirectory: join(work, "state"),
-      sessionMs: 5 * 60_000,
-    },
+    { pack, port: 0, privateGameDirectory: join(work, "state"), sessionMs: 5 * 60_000 },
     ready.resolve,
     stop.promise,
     "",
@@ -86,50 +82,131 @@ it("plays a Bellwater cave with its characters through only the packed client", 
   try {
     const world = await Promise.race([ready.promise, running]);
     if (!world) throw new Error("Local world stopped before ready");
-    const result = await run(process.execPath, [script, world.origin], { cwd: work });
-    const { guestId, ...output } = JSON.parse(result.stdout);
-    const hermit = { id: "bellwater.hermit", name: "hermit", kind: "inhabitant" };
-    const tinker = { id: "bellwater.tinker", name: "tinker", kind: "inhabitant" };
-    const you = { id: guestId, name: "you", kind: "visitor" };
-    const request =
-      "The tinker took my tuning fork for his choir. Listen by the seep and bring it back to me, will you?";
-    const clue =
-      "Hear that low note? Take just the key and lantern up the stairs, past the ledge and gallery. Cross the span, carry the lit lantern through the kiln and melt the wax latch at the well for the pearl stone.";
-    const said = "I will find it.";
-    const heard = (cause: number, perception: object) => ({
-      kind: "perception",
-      cause,
-      perception,
-    });
-    expect(output).toEqual({
-      people: [hermit],
-      voice: "plain",
-      refusals: [
-        ["unknown-character", true, false],
-        ["not-held", true, false],
-        ["not-present", true, false],
-      ],
-      talked: [{ speaker: hermit, text: request }],
-      said: [{ speaker: you, text: said }],
-      gave: [{ speaker: hermit, text: clue }],
-      away: [],
-      waited: [tinker],
-      before: 22,
-      arrived: {
-        perceptions: [{ position: 24, cause: 23, perception: { kind: "arrived", person: tinker } }],
-      },
-      quiet: { perceptions: [] },
-      perceptions: [
-        heard(2, { kind: "speech", speaker: hermit, text: request }),
-        heard(4, { kind: "speech", speaker: you, text: said }),
-        heard(13, { kind: "speech", speaker: hermit, text: clue }),
-        heard(19, { kind: "arrived", person: tinker }),
-        heard(21, { kind: "left", person: tinker }),
-        heard(23, { kind: "arrived", person: tinker }),
-      ],
-    });
+    return await use(world);
   } finally {
     stop.resolve();
     await running;
   }
+}
+
+it("plays a Bellwater cave with its characters through only the packed client", async ({
+  onTestFinished,
+}) => {
+  const work = await mkdtemp(join(tmpdir(), "cave-client-"));
+  onTestFinished(() => rm(work, { recursive: true, force: true }));
+  const script = await install(work, player);
+  await serve(
+    fileURLToPath(new URL("../../../examples/world-packs/bellwater", import.meta.url)),
+    work,
+    async (world) => {
+      const result = await run(process.execPath, [script, world.origin], { cwd: work });
+      const { guestId, ...output } = JSON.parse(result.stdout);
+      const hermit = { id: "bellwater.hermit", name: "hermit", kind: "inhabitant" };
+      const tinker = { id: "bellwater.tinker", name: "tinker", kind: "inhabitant" };
+      const you = { id: guestId, name: "you", kind: "visitor" };
+      const request =
+        "The tinker took my tuning fork for his choir. Listen by the seep and bring it back to me, will you?";
+      const clue =
+        "Hear that low note? Take just the key and lantern up the stairs, past the ledge and gallery. Cross the span, carry the lit lantern through the kiln and melt the wax latch at the well for the pearl stone.";
+      const said = "I will find it.";
+      const heard = (cause: number, perception: object) => ({
+        kind: "perception",
+        cause,
+        perception,
+      });
+      expect(output).toEqual({
+        people: [hermit],
+        voice: "plain",
+        refusals: [
+          ["unknown-character", true, false],
+          ["not-held", true, false],
+          ["not-present", true, false],
+        ],
+        talked: [{ speaker: hermit, text: request }],
+        said: [{ speaker: you, text: said }],
+        gave: [{ speaker: hermit, text: clue }],
+        away: [],
+        waited: [tinker],
+        before: 22,
+        arrived: {
+          perceptions: [
+            { position: 24, cause: 23, perception: { kind: "arrived", person: tinker } },
+          ],
+        },
+        quiet: { perceptions: [] },
+        perceptions: [
+          heard(2, { kind: "speech", speaker: hermit, text: request }),
+          heard(4, { kind: "speech", speaker: you, text: said }),
+          heard(13, { kind: "speech", speaker: hermit, text: clue }),
+          heard(19, { kind: "arrived", person: tinker }),
+          heard(21, { kind: "left", person: tinker }),
+          heard(23, { kind: "arrived", person: tinker }),
+        ],
+      });
+    },
+  );
+}, 240_000);
+
+const expedition = `
+import { PrivateGameClient } from "@clockgrove/client";
+const [origin, step, saved] = process.argv.slice(2);
+const client = new PrivateGameClient(origin);
+const act = (game, action) => client.act(...game, action);
+if (step === "start") {
+  const { answer, token } = await client.start();
+  const game = [answer.gameId, token];
+  const refused = await act(game, { kind: "move", exit: "up" });
+  const took = await act(game, { kind: "pickup", objectId: "cave.lantern" });
+  console.log(JSON.stringify({ game, start: answer, refused: refused.refusal, took }));
+} else {
+  const game = JSON.parse(saved);
+  const resumed = await client.current(...game);
+  const walked = await act(game, { kind: "move", exit: "mouth" });
+  const { journal } = await client.journal(...game);
+  const copied = await fetch(origin + "/v1/private-games/" + game[0] + "/copy", {
+    method: "POST",
+    headers: { authorization: "Bearer " + process.env.LOCAL_OWNER, "content-type": "application/json" },
+    body: JSON.stringify({ position: journal.length })
+  }).then(response => response.json());
+  const copy = await client.current(copied.answer.gameId, copied.token);
+  console.log(JSON.stringify({ resumed, walked, journal, copy }));
+}
+`;
+
+it("starts, plays, resumes and replays an expedition pack through the packed client", async ({
+  onTestFinished,
+}) => {
+  const work = await mkdtemp(join(tmpdir(), "expedition-client-"));
+  onTestFinished(() => rm(work, { recursive: true, force: true }));
+  const script = await install(work, expedition);
+  const pack = fileURLToPath(
+    new URL("../../../packages/simulator/test/fixtures/expedition", import.meta.url),
+  );
+  const play = (world: LocalWorldReady, ...args: string[]) =>
+    run(process.execPath, [script, world.origin, ...args], {
+      cwd: work,
+      env: { ...process.env, LOCAL_OWNER: world.owner.credential },
+    }).then(({ stdout }) => JSON.parse(stdout));
+  const first = await serve(pack, work, (world) => play(world, "start"));
+  expect(first.start).toMatchObject({ turn: 0, outcome: "playing", inventory: [], people: [] });
+  expect(first.refused).toMatchObject({ code: "no-exit" });
+  expect(first.took).toMatchObject({ turn: 1, inventory: ["cave.lantern"] });
+  // A restarted world resumes the stored expedition and replays it into an owner's copy.
+  const later = await serve(pack, work, (world) =>
+    play(world, "resume", JSON.stringify(first.game)),
+  );
+  expect(later.resumed).toMatchObject({ turn: 1, inventory: ["cave.lantern"] });
+  expect(later.walked).toMatchObject({ turn: 2, inventory: ["cave.lantern"] });
+  expect(later.walked.look.name).not.toBe(first.took.look.name);
+  expect(later.journal.map((entry: { kind: string }) => entry.kind)).toEqual([
+    "started",
+    "action",
+    "action",
+  ]);
+  expect(later.journal[2]).toMatchObject({ action: { kind: "move", exit: "mouth" } });
+  expect(later.copy).toMatchObject({
+    turn: 2,
+    inventory: ["cave.lantern"],
+    look: later.walked.look,
+  });
 }, 240_000);

@@ -9,6 +9,15 @@ The service starts from the seeded pack. The first visitor policy's optional `ga
 defines points, ranks and the win condition. Without a win condition, play is open-ended.
 Packs without a visitor policy serve only the existing shared routes.
 
+## Expeditions
+
+A pack declaring `game.expedition` is played on the same routes too. `move` goes through an exit,
+`pickup` takes the light or the treasure, `light` and `extinguish` tend the carried light,
+`use` with the light as both tool and target refills it at the source, and `wait` spends a turn.
+An action that would kill the player is refused `confirm` with the warning as its reason and
+takes no turn. Sending the same action again confirms it; any other action cancels the warning
+first. Answers carry the hazard's warnings in `sounds`; `score` is 1 once the treasure is home.
+
 ## Characters
 
 A pack declaring `game.cave`, such as [Bellwater](../../examples/world-packs/bellwater/README.md),
@@ -277,6 +286,7 @@ or invalid decision `referee-unavailable`. If the game moved while the model dec
 returns 409 `game-changed` and the ruling is discarded. An `actionId` already committed or
 still awaiting its ruling returns 409 `duplicate-action` before any model call.
 | Characters | `unknown-character`, `not-present`, `declined`, `board-changed` |
+| Expeditions | `confirm` |
 
 ## Client calls
 

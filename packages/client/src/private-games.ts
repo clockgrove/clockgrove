@@ -178,6 +178,7 @@ const refusalCodes = [
   "not-present",
   "declined",
   "board-changed",
+  "confirm",
   ...PRIVATE_GAME_REFEREE_REFUSAL_CODES,
 ] as const;
 export const privateGameRefusalCodes: readonly PrivateGameRefusalCode[] = refusalCodes;

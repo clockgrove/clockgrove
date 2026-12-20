@@ -35,6 +35,7 @@ import { bindCave } from "./cave.js";
 import { caveSessions } from "./cave-game.js";
 import { type CaveChooser, caveGames } from "./cave-session.js";
 import { bindExpedition } from "./expedition.js";
+import { expeditionSessions } from "./expedition-game.js";
 import { expeditionGames } from "./expedition-session.js";
 import { type Hint, type HintResult, observations, selectHint } from "./hints.js";
 import { SCENARIO_LIMITS } from "./scenario/document.js";
@@ -91,7 +92,9 @@ type CharacterFact =
   | { readonly kind: "said" }
   | { readonly kind: "gave"; readonly objectId: string; readonly characterId: string }
   | { readonly kind: "waited" }
-  | { readonly kind: "recalled"; readonly objectId: string };
+  | { readonly kind: "recalled"; readonly objectId: string }
+  /** The expedition command a structured action played. */
+  | { readonly kind: "expedition"; readonly command: string };
 
 export type RefereeProposal =
   | { readonly kind: "none" }
@@ -274,7 +277,10 @@ export interface PlayableGameSession extends PrivateGameSession {
   availableActions(): ReturnType<typeof availableActions>;
 }
 
-/** A cave plays no referee actions and offers no assists; it refuses rather than fails. */
+/**
+ * A cave or an expedition plays no referee actions and offers no assists; it refuses rather
+ * than fails.
+ */
 function caveSession(cave: PrivateGameSession): PlayableGameSession {
   const off: Refusal = { code: "referee-off", reason: refereeRefusals["referee-off"] };
   const { decide } = cave;
@@ -945,7 +951,12 @@ export function createPrivateGameWorld(
   }
 
   let caves: ReturnType<typeof caveSessions> | undefined;
+  let expeditions: ReturnType<typeof expeditionSessions> | undefined;
   function restore(history: readonly GameEvent[]): PlayableGameSession {
+    if (policy.game?.expedition) {
+      expeditions ??= expeditionSessions({ policy, state }, origin.spaceId);
+      return caveSession(expeditions.restore(history));
+    }
     if (policy.game?.cave) {
       caves ??= caveSessions({ policy, state }, origin.spaceId);
       return caveSession(caves.restore(history));
@@ -1017,6 +1028,10 @@ export function createPrivateGameWorld(
       if (policy.game?.cave) {
         caves ??= caveSessions({ policy, state }, origin.spaceId);
         return caveSession(caves.start(issuer.issue()));
+      }
+      if (policy.game?.expedition) {
+        expeditions ??= expeditionSessions({ policy, state }, origin.spaceId);
+        return caveSession(expeditions.start(issuer.issue()));
       }
       return session(issuer.issue());
     },
