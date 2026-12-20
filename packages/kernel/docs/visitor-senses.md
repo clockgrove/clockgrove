@@ -22,8 +22,18 @@ members remain unknown. Public operands can reach contents through open, accessi
 containers. Lighting and discovery still require exposed objects.
 
 For `standingSounds`, `audibleStandingSounds` follows outgoing exits through accessible
-rooms up to the declared radius. Compare sets of `burningSpaces` immediately before
-and after each act with `standingSoundChanges`. Any flame in a room listed in
+rooms up to the declared radius. Pass the current world state after the burning spaces
+to locate each active `entityId` in its canonical space, including carried and contained
+objects. A fixed sound uses its `spaceId`. For a distant sound, append the pack's
+`fromByExit` phrase for the first exit on a shortest open route from listener to
+source. Ties follow exit order. Without a route or matching phrase, or at the
+source, use the description alone.
+
+Compare sets of `burningSpaces` immediately before and after each act with
+`standingSoundChanges`, supplying the corresponding states as `{ before, after }`.
+A sound with `silentWhenLit` falls silent in daylight or when an exposed flame
+lights its current room, including via a neighbour's `lights`.
+Any flame in a room listed in
 `silentWhenBurningIn` silences the sound. Supply post-act listener locations and the
 causing command ID. The result gives one fact per change and listener in policy then
 persona order. The command owner must journal these facts and deliver only each

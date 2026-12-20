@@ -1,11 +1,16 @@
 import type { CommandId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
+import type { WorldState } from "@clockgrove/domain";
+import { reachesLight } from "./visitor-senses.js";
 import type { VisitorMap } from "./visitors.js";
 
 export interface StandingSound {
   readonly id: string;
-  readonly spaceId: string;
+  readonly spaceId?: string;
+  readonly entityId?: string;
+  readonly silentWhenLit?: boolean;
+  readonly fromByExit?: Readonly<Record<string, string>>;
   readonly radius: number;
-  readonly silentWhenBurningIn: readonly string[];
+  readonly silentWhenBurningIn?: readonly string[];
   readonly description: string;
   readonly stopped: string;
   readonly returned: string;
@@ -30,39 +35,74 @@ function openRooms(policy: SoundMap) {
   );
 }
 
-function earshot(rooms: ReturnType<typeof openRooms>, sound: StandingSound) {
-  const heard = new Set<string>();
-  if (!rooms.has(sound.spaceId)) return heard;
-  heard.add(sound.spaceId);
-  let frontier = [sound.spaceId];
-  for (let depth = 0; depth < sound.radius && frontier.length; depth++) {
+type Rooms = ReturnType<typeof openRooms>;
+
+function source(sound: StandingSound, state?: WorldState) {
+  if (sound.entityId === undefined) return sound.spaceId;
+  const entity = state?.entities.find((item) => item.objectId === sound.entityId);
+  if (entity?.lifecycle && entity.lifecycle.status !== "active") return undefined;
+  return entity?.spaceId;
+}
+
+// The first exit on a shortest path, breaking ties in the pack's exit order.
+function routes(rooms: Rooms, start: string, radius: number) {
+  const exits = new Map<string, string | undefined>();
+  if (!rooms.has(start)) return exits;
+  exits.set(start, undefined);
+  let frontier = [start];
+  for (let depth = 0; depth < radius && frontier.length; depth++) {
     const next: string[] = [];
     for (const id of frontier) {
-      for (const { to } of rooms.get(id)!.exits) {
-        if (!rooms.has(to) || heard.has(to)) continue;
-        heard.add(to);
+      for (const { name, to } of rooms.get(id)!.exits) {
+        if (!rooms.has(to) || exits.has(to)) continue;
+        exits.set(to, exits.get(id) ?? name);
         next.push(to);
       }
     }
     frontier = next;
   }
-  return heard;
+  return exits;
 }
 
-function silent(sound: StandingSound, burning: ReadonlySet<string>) {
-  return sound.silentWhenBurningIn.some((id) => burning.has(id));
+function silent(
+  policy: SoundMap,
+  sound: StandingSound,
+  origin: string,
+  burning: ReadonlySet<string>,
+) {
+  if (sound.silentWhenBurningIn?.some((id) => burning.has(id))) return true;
+  return (
+    sound.silentWhenLit === true &&
+    (!policy.spaces.find((space) => space.id === origin)?.dark ||
+      reachesLight(policy, origin, burning))
+  );
 }
 
 export function audibleStandingSounds(
   policy: SoundMap,
   spaceId: SpaceId,
   burning: ReadonlySet<string>,
+  state?: WorldState,
 ): readonly string[] {
   if (!policy.standingSounds?.length) return [];
   const rooms = openRooms(policy);
-  return policy.standingSounds.flatMap((sound) =>
-    !silent(sound, burning) && earshot(rooms, sound).has(spaceId) ? [sound.description] : [],
-  );
+  let directions: ReturnType<typeof routes> | undefined;
+  return policy.standingSounds.flatMap((sound) => {
+    const origin = source(sound, state);
+    if (
+      !origin ||
+      silent(policy, sound, origin, burning) ||
+      !routes(rooms, origin, sound.radius).has(spaceId)
+    )
+      return [];
+    if (origin !== spaceId && sound.fromByExit) {
+      directions ??= routes(rooms, spaceId, rooms.size);
+      const exit = directions.get(origin);
+      if (exit && Object.hasOwn(sound.fromByExit, exit))
+        return [`${sound.description} ${sound.fromByExit[exit]}`];
+    }
+    return [sound.description];
+  });
 }
 
 /** Compare the whole act so moving a flame between two silencing rooms makes no false return. */
@@ -72,15 +112,19 @@ export function standingSoundChanges(
   listeners: ReadonlyMap<WorldPersonaId, SpaceId>,
   before: ReadonlySet<string>,
   after: ReadonlySet<string>,
+  states?: { readonly before: WorldState; readonly after: WorldState },
 ): readonly SoundHearing[] {
   if (!policy.standingSounds?.length || !listeners.size) return [];
   const changes: SoundHearing[] = [];
   const rooms = openRooms(policy);
   const personas = [...listeners.keys()].sort();
   for (const sound of policy.standingSounds) {
-    const stopped = silent(sound, after);
-    if (stopped === silent(sound, before)) continue;
-    const heard = earshot(rooms, sound);
+    const previous = source(sound, states?.before);
+    const origin = source(sound, states?.after);
+    if (!previous || !origin) continue;
+    const stopped = silent(policy, sound, origin, after);
+    if (stopped === silent(policy, sound, previous, before)) continue;
+    const heard = routes(rooms, origin, sound.radius);
     for (const personaId of personas) {
       const spaceId = listeners.get(personaId)!;
       if (heard.has(spaceId)) {

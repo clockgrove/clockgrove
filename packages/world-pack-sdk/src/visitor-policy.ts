@@ -2,7 +2,14 @@ import { fail } from "./errors.js";
 import { parseVisitorMobility, type VisitorMobility } from "./mobility-policy.js";
 import { validatePhrase } from "./perception-description.js";
 import { deepFreeze } from "./validation/collections.js";
-import { exact, nonNegativeInteger, type Rec, text } from "./validation/shape.js";
+import {
+  compareText,
+  exact,
+  isRecord,
+  nonNegativeInteger,
+  type Rec,
+  text,
+} from "./validation/shape.js";
 
 export const VISITOR_POLICY_TYPE = "clockgrove.visitor-policy";
 
@@ -33,9 +40,12 @@ interface VisitorExit {
 
 interface StandingSound {
   readonly id: string;
-  readonly spaceId: string;
+  readonly spaceId?: string;
+  readonly entityId?: string;
+  readonly silentWhenLit?: boolean;
+  readonly fromByExit?: Readonly<Record<string, string>>;
   readonly radius: number;
-  readonly silentWhenBurningIn: readonly string[];
+  readonly silentWhenBurningIn?: readonly string[];
   readonly description: string;
   readonly stopped: string;
   readonly returned: string;
@@ -111,25 +121,63 @@ function roomList(value: unknown, path: string, rooms: ReadonlySet<string>) {
   });
 }
 
-function sounds(value: unknown, path: string, rooms: ReadonlySet<string>): StandingSound[] {
+function directions(value: unknown, path: string, exits: ReadonlySet<string>) {
+  if (!isRecord(value)) fail("INVALID_POLICY", path, "expected exit names and phrases");
+  return Object.fromEntries(
+    Object.keys(value)
+      .sort(compareText)
+      .map((name) => {
+        const at = `${path}.${name}`;
+        if (!exits.has(name)) fail("INVALID_POLICY", at, "expected a listed exit name");
+        return [name, text(value[name], at, "INVALID_POLICY")];
+      }),
+  );
+}
+
+function sounds(
+  value: unknown,
+  path: string,
+  rooms: ReadonlySet<string>,
+  entities: ReadonlySet<string>,
+  spaces: VisitorPolicy["spaces"],
+): StandingSound[] {
+  const exits = new Set(spaces.flatMap((space) => space.exits.map((exit) => exit.name)));
   const ids = new Set<string>();
   return list(value, path).map((item, i) => {
     const at = `${path}[${i}]`;
     const sound = exact(
       item,
-      ["id", "spaceId", "radius", "silentWhenBurningIn", "description", "stopped", "returned"],
-      [],
+      ["id", "radius", "description", "stopped", "returned"],
+      ["spaceId", "entityId", "silentWhenBurningIn", "silentWhenLit", "fromByExit"],
       at,
       "INVALID_POLICY",
     );
-    const spaceId = text(sound.spaceId, `${at}.spaceId`, "INVALID_POLICY");
-    if (!rooms.has(spaceId))
-      fail("INVALID_POLICY", `${at}.spaceId`, "expected a listed visitor space");
+    const mobile = Object.hasOwn(sound, "entityId");
+    if (mobile === Object.hasOwn(sound, "spaceId"))
+      fail("INVALID_POLICY", at, "expected exactly one of spaceId and entityId");
+    const key = mobile ? "entityId" : "spaceId";
+    const source = text(sound[key], `${at}.${key}`, "INVALID_POLICY");
+    if (!(mobile ? entities : rooms).has(source))
+      fail("INVALID_POLICY", `${at}.${key}`, "expected a listed sound source");
     return {
       id: unique(sound.id, `${at}.id`, ids),
-      spaceId,
+      ...(mobile ? { entityId: source } : { spaceId: source }),
       radius: nonNegativeInteger(sound.radius, `${at}.radius`, "INVALID_POLICY"),
-      silentWhenBurningIn: roomList(sound.silentWhenBurningIn, `${at}.silentWhenBurningIn`, rooms),
+      ...(Object.hasOwn(sound, "silentWhenBurningIn")
+        ? {
+            silentWhenBurningIn: roomList(
+              sound.silentWhenBurningIn,
+              `${at}.silentWhenBurningIn`,
+              rooms,
+            ),
+          }
+        : {}),
+      ...(Object.hasOwn(sound, "silentWhenLit")
+        ? { silentWhenLit: flag(sound.silentWhenLit, `${at}.silentWhenLit`) }
+        : {}),
+      ...(Object.hasOwn(sound, "fromByExit")
+        ? { fromByExit: directions(sound.fromByExit, `${at}.fromByExit`, exits) }
+        : {}),
       description: text(sound.description, `${at}.description`, "INVALID_POLICY"),
       stopped: text(sound.stopped, `${at}.stopped`, "INVALID_POLICY"),
       returned: text(sound.returned, `${at}.returned`, "INVALID_POLICY"),
@@ -280,7 +328,15 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
     spaces,
     entities,
     ...(Object.hasOwn(policy, "standingSounds")
-      ? { standingSounds: sounds(policy.standingSounds, `${path}.standingSounds`, spaceIds) }
+      ? {
+          standingSounds: sounds(
+            policy.standingSounds,
+            `${path}.standingSounds`,
+            spaceIds,
+            entityIds,
+            spaces,
+          ),
+        }
       : {}),
     ...(Object.hasOwn(policy, "mobility")
       ? { mobility: parseVisitorMobility(policy.mobility, `${path}.mobility`, spaceIds, entityIds) }

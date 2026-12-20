@@ -388,3 +388,85 @@ it("replays discoveries, remembered passages and a score caused by hearing the h
   expect(game.act(takeAxe).refusal?.code).toBe("unknown-target");
   expect(world.replay(game.snapshot().journal)).toStrictEqual(game.snapshot());
 });
+
+it("follows a sounding object through carrying, daylight, dropping and placement", async () => {
+  const {
+    issuer,
+    definition: { policy, state },
+  } = await lighthouse();
+  const containerId = decodeOpaqueId("beacon.chest", "ObjectId");
+  const downExit = "__proto__";
+  const world = createPrivateGameWorld(
+    {
+      state,
+      policy: {
+        ...policy,
+        spaces: policy.spaces.map((room) => ({
+          ...room,
+          dark: room.id !== "beacon.tower",
+          exits: room.exits.map((exit) => ({
+            ...exit,
+            name: exit.name === "down" ? downExit : exit.name,
+            lit: true,
+          })),
+        })),
+        entities: policy.entities.map((item) =>
+          item.id === containerId ? { ...item, light: true } : item,
+        ),
+        standingSounds: [
+          {
+            id: "chime",
+            entityId: hammer,
+            radius: 1,
+            silentWhenLit: true,
+            description: "Ringing",
+            stopped: "Quiet.",
+            returned: "Again.",
+            fromByExit: {
+              north: "from the north.",
+              [downExit]: "from below.",
+              south: "from the south.",
+            },
+          },
+        ],
+      },
+    },
+    issuer,
+  );
+  const game = world.start(issuer);
+  const south = { kind: "move", exit: "south" } as const;
+  const down = { kind: "move", exit: downExit } as const;
+  expect(game.act(pickup).inventory).toEqual([hammer]);
+  expect(game.act(north).sounds).toEqual(["Ringing"]);
+  expect(game.act({ kind: "drop", objectId: hammer }).inventory).toEqual([]);
+  expect(game.act(south).sounds).toEqual(["Ringing from the north."]);
+  game.act(north);
+  expect(game.act(up).sounds).toEqual(["Ringing from below."]);
+  game.act(down);
+  game.act(pickup);
+  expect(game.act(up)).toMatchObject({
+    sounds: [],
+    changes: [{ kind: "sound-stopped", text: "Quiet.", act: "move" }],
+  });
+  expect(game.act(down)).toMatchObject({
+    sounds: ["Ringing"],
+    changes: [{ kind: "sound-returned", text: "Again.", act: "move" }],
+  });
+  game.act(south);
+  expect(game.act({ kind: "put", objectId: hammer, containerId })).toMatchObject({
+    inventory: [],
+    sounds: ["Ringing"],
+  });
+  expect(game.act({ kind: "light", target: containerId })).toMatchObject({
+    sounds: [],
+    changes: [{ kind: "sound-stopped", text: "Quiet.", act: "light" }],
+  });
+  expect(game.act({ kind: "extinguish", target: containerId })).toMatchObject({
+    sounds: ["Ringing"],
+    changes: [{ kind: "sound-returned", text: "Again.", act: "extinguish" }],
+  });
+  expect(game.act(north).sounds).toEqual(["Ringing from the south."]);
+  expect(game.act(up).sounds).toEqual([]);
+  const snapshot = game.snapshot();
+  expect(world.replay(snapshot.journal)).toStrictEqual(snapshot);
+});
