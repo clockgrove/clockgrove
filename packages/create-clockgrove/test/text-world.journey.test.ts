@@ -105,9 +105,10 @@ it("replays a guided printworks brief, rejects a broken puzzle and checks the re
     },
   ]);
   run(0, "build", "--pack", "repaired", "--out", "artifact.json");
-  const artifact = JSON.parse(await readFile(join(cwd, "artifact.json"), "utf8"));
-  const visitors = Buffer.from(artifact.source.resources["policies/visitors.json"], "base64");
+  const visitors = await readFile(join(cwd, "repaired/resources/policies/visitors.json"));
   expect(JSON.parse(visitors.toString("utf8"))).toEqual(policy());
+  const artifact = await readFile(join(cwd, "artifact.json"), "utf8");
+  expect(artifact).toContain(JSON.stringify(visitors.toString("base64")));
   expect(run(0, "winnability", "--pack", "repaired").result.walkthrough).toEqual(route);
 
   const rescue = await compile(salvage.response, "salvage");
