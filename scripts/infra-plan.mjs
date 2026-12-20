@@ -3,7 +3,9 @@
 // directory with no credentials or backend, and must stay empty. Any other environment is a world's
 // (`--world`): it plans the full configuration a completed deploy owns against the environment's R2
 // state, with the same checks
-// the deploy makes first: no held state lock and no owned resource that state lost track of. Only
+// the deploy makes first: no held state lock and no owned resource that state lost track of.
+// `planWorldOffline` plans a world's environment the same offline way, from no state (plan mode of
+// `pnpm world:deploy`). Only
 // resource addresses, actions and a digest of the change set are printed; saved plans hold sensitive
 // values and are removed with their temporary directory.
 import assert from "node:assert/strict";
@@ -166,6 +168,44 @@ async function zeroResourcePlans(target, operation) {
   });
 }
 
+// The stage variables of a completed deploy: every stage's resources.
+export const completedDeployVars = [
+  "-var=activation_stage=routing",
+  "-var=preserve_bindings=true",
+  "-var=preserve_public_activation=true",
+];
+
+/**
+ * Plans a world's environment offline, in a new temporary workspace holding only its configuration:
+ * no credentials, backend or HTTP, and no refresh, so placeholder tokens are never sent. `vars` are
+ * the stage variables (a completed deploy's by default); `state` is a state file to plan from, a
+ * new empty one by default, read and never written. Returns OpenTofu's plan (`tofu show -json`).
+ * @param {{ scope: { world: string, environment: string }, config: object, vars?: string[], state?: string }} options
+ * @returns {Promise<any>}
+ */
+export async function planWorldOffline({ scope, config, vars = completedDeployVars, state }) {
+  const name = scope.environment;
+  assert(!zeroResource(name), `${name} is Clockgrove's environment, not a world's`);
+  return withOfflineWorkspace([{ name, config }], async (options, temporary) => {
+    const plan = path.join(temporary, "world.tfplan");
+    await tofu(
+      [
+        "plan",
+        "-input=false",
+        "-lock=false",
+        "-refresh=false",
+        "-no-color",
+        ...scopeVars(scope),
+        ...vars,
+        `-state=${state ?? path.join(temporary, "world.tfstate")}`,
+        `-out=${plan}`,
+      ],
+      options(false, { CLOUDFLARE_API_TOKEN: "unused".padEnd(40, "0"), NEON_TOKEN: "unused" }),
+    );
+    return JSON.parse(await tofu(["show", "-json", plan], options(false)));
+  });
+}
+
 async function hostedPlans(scope, config, operation) {
   const target = scope.environment;
   const env = process.env;
@@ -192,9 +232,7 @@ async function hostedPlans(scope, config, operation) {
             "-input=false",
             "-no-color",
             ...scopeVars(scope),
-            "-var=activation_stage=routing",
-            "-var=preserve_bindings=true",
-            "-var=preserve_public_activation=true",
+            ...completedDeployVars,
             `-var=retained_zone_rulesets=${JSON.stringify(retainedZoneRulesets(inventory))}`,
             `-out=${plan}`,
           ],

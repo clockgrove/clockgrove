@@ -106,8 +106,8 @@
   },
   "cloud/world-deploy.journey.test.mjs": {
     "tier": 0,
-    "seconds": 15,
-    "claim": "A world repository outside the checkout and worlds/fixture each plan through pnpm world:deploy --plan to their own served origin with nothing applied, and a world pinned to another Clockgrove commit is refused before any build"
+    "seconds": 25,
+    "claim": "Two world repositories outside the checkout in one zone and worlds/fixture each plan through pnpm world:deploy --plan to their own served origin with nothing applied, each scratch world owning only its host's DNS record and Worker route, no zone ruleset and no Cloudflare name the other owns, and a world pinned to another Clockgrove commit is refused before any build"
   },
   "infra/configuration.test.ts": {
     "tier": 1,

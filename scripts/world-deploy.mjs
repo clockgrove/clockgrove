@@ -1,9 +1,9 @@
 // `pnpm world:deploy --world <dir> --environment <name> [--plan]`: deploys a developer's world
 // repository (a world pack, its `deploy/` environments and a `CLOCKGROVE_COMMIT` pin) through
 // Clockgrove's deploy tooling. With `--plan` it resolves the pin against this checkout, reads the
-// world's environment, builds the candidate worker and plans Clockgrove's no-account provision
-// (`infra:plan ci`), then reports on stdout what would be served where; nothing is applied and no
-// account is needed. Without it, it runs the deploy (scripts/ci/deploy.mjs) of the pinned commit
+// world's environment, builds the candidate worker and plans that environment offline from no state
+// (no account or credential), then reports on stdout what would be served where and every zone
+// resource the world would own; nothing is applied. Without it, it runs the deploy (scripts/ci/deploy.mjs) of the pinned commit
 // for that world and environment, with the evidence and secrets that deploy requires, and reports
 // where the world is served. Secret values and environment contents are never printed.
 import assert from "node:assert/strict";
@@ -16,8 +16,9 @@ import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
 import { maskedOutput } from "./check-secrets.mjs";
 import { assertProvisionableWorld, runDeployment } from "./ci/deploy.mjs";
+import { deployScope } from "./ci/deployment-authority.mjs";
 import { root } from "./ci/evidence.mjs";
-import { withEnvironmentPlans } from "./infra-plan.mjs";
+import { planWorldOffline, summarizePlan } from "./infra-plan.mjs";
 import { readWorld, readWorldEnvironment } from "./world/repository.mjs";
 
 const usage = "usage: pnpm world:deploy --world <dir> --environment <name> [--plan]";
@@ -71,23 +72,43 @@ async function buildDigest() {
   }
 }
 
+// Every planned resource that lives in a zone, with its record name or route pattern.
+function zoneResources(proposed) {
+  const resources = (module) => [
+    ...(module?.resources ?? []),
+    ...(module?.child_modules ?? []).flatMap(resources),
+  ];
+  return resources(proposed.planned_values?.root_module)
+    .filter(({ values }) => values?.zone_id !== undefined)
+    .map(({ address, values }) => ({ address, name: values.name ?? values.pattern }))
+    .sort((a, b) => a.address.localeCompare(b.address));
+}
+
 export async function planWorldDeploy({ world: directory, environment }) {
   const world = await readWorld(directory);
   const { config } = await readWorldEnvironment(world, environment);
   // The deploy would refuse this pack before touching an account; the plan says so too.
   await assertProvisionableWorld(world.directory);
-  // Neither reads the other's output: build the candidate and plan the provision together.
-  const [build, plan] = await Promise.all([
-    buildDigest(),
-    withEnvironmentPlans("ci", (next) => next()),
-  ]);
+  // Neither reads the other's output: build the candidate and plan the environment together. Both
+  // settle before any failure is reported, so a failed plan never exits under a running build,
+  // which would leave its fixed output directory in the checkout.
+  const [build, proposed] = (
+    await Promise.allSettled([
+      buildDigest(),
+      planWorldOffline({ scope: deployScope(world, environment), config }),
+    ])
+  ).map((settled) => {
+    if (settled.status === "rejected") throw settled.reason;
+    return settled.value;
+  });
   return {
     world: { id: world.id, packVersion: world.packVersion },
     clockgroveCommit: world.clockgroveCommit,
     environment,
     servedAt: `https://${config.domains.runtime}`,
     buildDigest: build,
-    plan,
+    plan: summarizePlan(environment, proposed),
+    zone: { id: config.safeIds.cloudflareZoneId, resources: zoneResources(proposed) },
     applied: false,
   };
 }
