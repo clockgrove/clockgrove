@@ -93,7 +93,7 @@ export async function* sceneHistory(
   pack: string | undefined,
   after: bigint,
   head: bigint,
-  request: SceneFeedRequest,
+  request: SceneFeedRequest & { readonly firstEventIsVisitor?: boolean },
   onComplete?: (state: WorldState) => void,
 ) {
   const source = new PostgreSqlJournalRangeSource(client, authorization);
@@ -113,7 +113,7 @@ export async function* sceneHistory(
             await snapshots.listRecent(
               authorization,
               scope,
-              after,
+              request.firstEventIsVisitor ? after + 1n : after,
               since > 0n ? since : 0n,
               FLASHBACK_BOUNDS.snapshotRefs,
             )
@@ -122,7 +122,9 @@ export async function* sceneHistory(
     if (latest && pack && artifacts) {
       state = (await loadPartitionSnapshot(authorization, latest, pack, { snapshots, artifacts }))
         .document.state;
-      through = latest.coveredPartitionSequence;
+      // VisitorTransition and VisitorSpeech leave physical state unchanged. Read the
+      // covered visitor row for its citation even when its state came from the snapshot.
+      through = latest.coveredPartitionSequence > after ? after : latest.coveredPartitionSequence;
     } else if (scope.timelineId.startsWith("branch:")) {
       const fork =
         artifacts &&

@@ -45,7 +45,9 @@ For stable errors, validate versions before shape. Absent versions are missing f
 
 SDK HTTP calls forward or generate W3C `traceparent`.
 `(await call.withTrace()).traceId` and `ApiRefusal.traceId` expose the latest
-`traceresponse` ID (`undefined` if unavailable or invalid), including decoding and validation refusals. `sceneSocket` traces ticket exchange separately from messages.
+`traceresponse` ID (`undefined` if unavailable or invalid), including decoding and validation refusals.
+Recorded private-game refusals expose `ApiRefusal.callSequence`.
+`sceneSocket` traces ticket exchange separately from messages.
 
 Exchange tokens for per-connection tickets. Browsers cannot set WebSocket headers.
 

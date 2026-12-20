@@ -1,4 +1,5 @@
 import {
+  type ArtifactStore,
   AuthorizationRefusedError,
   decodeCanonicalNode,
   installedWorldBehaviorPack,
@@ -12,6 +13,7 @@ import {
   type StoredEvent,
   VISITOR_REFEREE,
   VISITOR_USE,
+  type WorldAuthorizationPort,
 } from "@clockgrove/application";
 import {
   type BrowserScope,
@@ -74,6 +76,7 @@ import {
   ECOLOGY_ENVELOPE_POLICY_TYPE,
   parseEcologyEnvelopePolicy,
 } from "@clockgrove/world-pack-sdk";
+import { awayVisitors } from "./away-visitors.js";
 import { OBSERVE_GRANT } from "./inspector.js";
 import { interactionsOf } from "./interactions.js";
 import { installedMaterialityPolicy, rankMaterialFeed } from "./material-feed.js";
@@ -707,6 +710,8 @@ export class PostgreSqlAwaySummaryReader {
   constructor(
     private readonly client: PostgreSqlClient,
     private readonly reader = new PostgreSqlWorldOwnerReader(client),
+    private readonly artifacts?: ArtifactStore,
+    private readonly memberships?: WorldAuthorizationPort,
   ) {}
 
   async read(
@@ -766,8 +771,17 @@ export class PostgreSqlAwaySummaryReader {
       )
         acknowledgedTime = row.event.simulationTime;
     }
-    const materiality = installedMaterialityPolicy(
-      (await this.reader.installedResources(authorization, scope, "policies")).resources,
+    const installed = await this.reader.installedResources(authorization, scope, "policies");
+    const materiality = installedMaterialityPolicy(installed.resources);
+    const visitors = await awayVisitors(
+      this.client,
+      authorization,
+      scope,
+      rows,
+      installed,
+      this.artifacts,
+      context,
+      this.memberships,
     );
     const sources = new Map(
       rows.map(({ event, spaceId }) => [
@@ -801,7 +815,9 @@ export class PostgreSqlAwaySummaryReader {
         const status = PROMISE_STATUS[event.type];
         const needsAttention = status !== undefined && status !== "kept";
         let social = SOCIAL_SUMMARY_SENTENCES[event.type];
+        const visitor = visitors.get(event.eventId);
         const category =
+          visitor?.category ??
           worldEventFeedCategory(event.type) ??
           (social === undefined && status === undefined ? undefined : "routine");
         if (category === undefined) return [];
@@ -827,7 +843,11 @@ export class PostgreSqlAwaySummaryReader {
             category,
             eventType: event.type,
             objectId: concernedObjectId(event),
-            text: social ?? feedSentence(event.type, payload, FEED_FALLBACKS[category], (id) => id),
+            ...(visitor?.visitorMovement ? { visitorMovement: visitor.visitorMovement } : {}),
+            text:
+              visitor?.text ??
+              social ??
+              feedSentence(event.type, payload, FEED_FALLBACKS[category], (id) => id),
             signals: {
               semanticImportance: 1,
               unresolvedPromises: needsAttention ? 1 : 0,
