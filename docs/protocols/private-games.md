@@ -13,10 +13,11 @@ Packs without a visitor policy serve only the existing shared routes.
 
 A pack declaring `game.expedition` is played on the same routes too. `move` goes through an exit,
 `pickup` takes the light or the treasure, `light` and `extinguish` tend the carried light,
-`use` with the light as both tool and target refills it at the source, and `wait` spends a turn.
+named as their `target` (another target is refused `unusable`), `use` with the light as both tool and target refills it at the source, and `wait` spends a turn.
 An action that would kill the player is refused `confirm` with the warning as its reason and
 takes no turn. Sending the same action again confirms it; any other action cancels the warning
-first, a refused one or undo too. Only accepted actions count as active turns, up to the
+first, a refused one (a referee action answered `referee-off` included) or undo too, and the
+journal keeps that cancellation for resume and replay. Only accepted actions count as active turns, up to the
 simulator's limit; dropped things show in `look.entities` where they lie. Answers carry the hazard's warnings in `sounds`; `score` is 1 once the treasure is home.
 
 ## Characters

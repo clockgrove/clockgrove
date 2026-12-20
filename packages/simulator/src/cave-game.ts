@@ -547,9 +547,15 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
   /**
    * One shared board for signed-in visitors, journaled as cave records. Each visitor plays
    * the same structured actions as a private game. Each perceives their own turns, and the
-   * characters' movements in their own place on any member's turn.
+   * characters' movements in their own place on any member's turn. A visitor is a member from
+   * when they first come to the board, before any turn of their own: `joined` replays each
+   * such arrival at the journal size it came at, so a rebuilt board keeps the same feeds.
    */
-  function shared(gameId: string, history: readonly CaveRecord[] = []) {
+  function shared(
+    gameId: string,
+    history: readonly CaveRecord[] = [],
+    joined: readonly SharedMember[] = [],
+  ) {
     const board = boards.shared(gameId);
     const feed: {
       position: number;
@@ -560,6 +566,13 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
     const reasons = new Map<number, readonly string[]>();
     // Each member's own view after the last turn projected for them.
     const views = new Map<string, CaveState>();
+    // The members who came before a turn of their own, with the journal size they came at.
+    const arrived: SharedMember[] = [];
+    function join(subject: string, at: number) {
+      if (views.has(subject)) return;
+      views.set(subject, board.visitor(decodeOpaqueId(subject, "SubjectId")).state());
+      arrived.push({ subject, at });
+    }
     function note(actor: string, before: CaveState, record: CaveRecord, said?: string) {
       const after = board.visitor(decodeOpaqueId(actor, "SubjectId")).state();
       const speaker: PrivateGamePerson = { id: actor, name: "you", kind: "visitor" };
@@ -586,7 +599,15 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
       reasons.set(record.turn, explain(record));
       return perceptions;
     }
-    for (const record of history) {
+    const arrivals = [...joined].sort((a, b) => a.at - b.at);
+    const arrive = (size: number) => {
+      while (arrivals.length && arrivals[0]!.at <= size) {
+        const member = arrivals.shift()!;
+        join(member.subject, member.at);
+      }
+    };
+    for (const [index, record] of history.entries()) {
+      arrive(index);
       const visitor = board.visitor(decodeOpaqueId(record.actor, "SubjectId"), record.decisions);
       const before = visitor.state();
       const result = visitor.act(record.command);
@@ -594,6 +615,7 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
     }
     if (!bytesEqual(canonicalBytes(history), canonicalBytes(board.journal())))
       throw new Error("Inconsistent cave journal");
+    arrive(Number.POSITIVE_INFINITY);
 
     /** The other members standing in `where`, each in their own state. */
     const members = (subject: string, where: string) =>
@@ -603,6 +625,7 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
         .map(visitorPerson);
     function visitor(subject: string) {
       const id = decodeOpaqueId(subject, "SubjectId");
+      join(subject, board.journalSize());
       const own = () => board.journal().filter((record) => record.actor === subject);
       function read(refusal?: Refusal, extra?: Partial<GameAnswer>): GameAnswer {
         const s = board.visitor(id).state();
@@ -675,10 +698,22 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
           board.journal()[turn - 1]?.actor === subject ? reasons.get(turn) : undefined,
       };
     }
-    return { visitor, journal: board.journal, journalSize: board.journalSize };
+    return {
+      visitor,
+      journal: board.journal,
+      journalSize: board.journalSize,
+      /** The members who came before a turn of their own, to keep beside the journal. */
+      members: (): readonly SharedMember[] => clonePlain(arrived),
+    };
   }
 
   return { start: (guest: Guest) => session(guest), restore, shared };
+}
+
+/** A shared board's member who came at a journal size, before any turn of their own. */
+export interface SharedMember {
+  readonly subject: string;
+  readonly at: number;
 }
 
 type CaveEvents = Extract<CaveTurn, { ok: true }>["events"];

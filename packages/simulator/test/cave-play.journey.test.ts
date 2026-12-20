@@ -388,9 +388,15 @@ it("projects the characters' shared movements into each member's own feed", () =
     [8, "arrived"],
     [9, "left"],
   ]);
-  expect(bob!.perceptions(0)).toEqual([]);
+  // Bob, a member at home since he came, perceives Alice leave; his own turns are his.
+  const alicePerson = { id: "alice", name: "another visitor", kind: "visitor" };
+  expect(bob!.perceptions(0)).toEqual([
+    { position: 1, cause: 2, perception: { kind: "left", person: alicePerson } },
+  ]);
   // A board rebuilt from its journal projects the same feed.
-  const replayed = world.sharedCave(issuer)("board-feed", board.journal()).visitor("alice");
+  const replayed = world
+    .sharedCave(issuer)("board-feed", board.journal(), board.members())
+    .visitor("alice");
   expect(replayed.perceptions(0)).toEqual(alice!.perceptions(0));
 });
 
@@ -408,7 +414,9 @@ it("projects another visitor's turns from the viewer's own tinker under per-visi
   expect(walks).toContainEqual(expect.objectContaining({ place: "cave.mouth" }));
   expect(alice!.read()).toMatchObject({ people: own.people, look: own.look });
   expect(alice!.perceptions(0)).toEqual([]);
-  expect(shared("board-own", board.journal()).visitor("alice").perceptions(0)).toEqual([]);
+  expect(
+    shared("board-own", board.journal(), board.members()).visitor("alice").perceptions(0),
+  ).toEqual([]);
   // Bob walks into Alice's place: she perceives him arrive, then leave, and not his walk on.
   const visitor = { id: "bob", name: "another visitor", kind: "visitor" };
   bob!.act({ kind: "pickup", objectId: decodeOpaqueId("cave.key", "ObjectId") });
@@ -425,9 +433,29 @@ it("projects another visitor's turns from the viewer's own tinker under per-visi
     ["arrived", "left", "arrived", "left"].map((kind) => ({ kind, person: visitor })),
   );
   expect(alice!.read().people).not.toContainEqual(visitor);
-  expect(shared("board-own", board.journal()).visitor("alice").perceptions(0)).toEqual(
-    alice!.perceptions(0),
-  );
+  expect(
+    shared("board-own", board.journal(), board.members()).visitor("alice").perceptions(0),
+  ).toEqual(alice!.perceptions(0));
+});
+
+it("feeds a member who came before any turn of their own, live and after replay", async () => {
+  const { definition: renewing } = await caveFixture(false, "renewal");
+  const shared = createPrivateGameWorld(renewing, issuer).sharedCave(issuer);
+  const board = shared("board-joined");
+  // Bob leaves home first; Alice then comes to the board at home and takes no turn.
+  const bob = board.visitor("bob");
+  bob.act({ kind: "pickup", objectId: decodeOpaqueId("cave.key", "ObjectId") });
+  expect(bob.act({ kind: "move", exit: "mouth" })).not.toHaveProperty("refusal");
+  const alice = board.visitor("alice");
+  expect(board.members()).toContainEqual({ subject: "alice", at: board.journalSize() });
+  expect(alice.perceptions(0)).toEqual([]);
+  expect(bob.act({ kind: "move", exit: "hut" })).not.toHaveProperty("refusal");
+  const visitor = { id: "bob", name: "another visitor", kind: "visitor" };
+  expect(alice.read().people).toContainEqual(visitor);
+  const arrival = [{ kind: "arrived", person: visitor }];
+  expect(alice.perceptions(0).map(({ perception }) => perception)).toEqual(arrival);
+  const replayed = shared("board-joined", board.journal(), board.members()).visitor("alice");
+  expect(replayed.perceptions(0)).toEqual(alice.perceptions(0));
 });
 
 it("refuses a referee action on a shared board as referee-off", async () => {

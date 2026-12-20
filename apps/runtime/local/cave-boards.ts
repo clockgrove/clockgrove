@@ -11,6 +11,7 @@ import {
   type GameAction,
   type GameAnswer,
   type PrivateGameDefinition,
+  type SharedMember,
 } from "@clockgrove/simulator";
 import { playerAnswer } from "../src/private-game-view.js";
 import { ACTION_ID, action, feedQuery } from "../src/private-games.js";
@@ -71,6 +72,11 @@ export function openCaveBoard(options: {
   db.exec(`CREATE TABLE IF NOT EXISTS cave_actions (
     game TEXT NOT NULL, action TEXT NOT NULL, PRIMARY KEY (game, action)
   )`);
+  // Each member who came to the board before a turn of their own, at the journal size then,
+  // so a rebuilt board feeds them what they perceived since.
+  db.exec(`CREATE TABLE IF NOT EXISTS cave_members (
+    game TEXT NOT NULL, subject TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (game, subject)
+  )`);
   // Turns on the board run one at a time; feed readers wait for the next stored turn.
   let active: Promise<void> = Promise.resolve();
   const waiters = new Set<() => void>();
@@ -99,7 +105,36 @@ export function openCaveBoard(options: {
     if (!saved && !create) return undefined;
     const records: CaveRecord[] = saved ? JSON.parse(String(saved.journal)) : [];
     const gameId = saved ? String(saved.game) : randomUUID();
-    return { gameId, records, saved: saved ? String(saved.journal) : undefined };
+    const members = db
+      .prepare("SELECT subject, at FROM cave_members WHERE game = ?")
+      .all(gameId)
+      .map((row) => ({ subject: String(row.subject), at: Number(row.at) }));
+    return { gameId, records, members, saved: saved ? String(saved.journal) : undefined };
+  }
+
+  function enrol(gameId: string, members: readonly SharedMember[]) {
+    const insert = db.prepare("INSERT OR IGNORE INTO cave_members VALUES (?, ?, ?)");
+    for (const { subject, at } of members) insert.run(gameId, subject, at);
+  }
+
+  /**
+   * Use an action ID on a turn that stored nothing, as a refused one: "duplicate" when another
+   * turn used it first.
+   */
+  function claim(gameId: string, actionId: string): "saved" | "duplicate" {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      if (used(gameId, actionId)) {
+        db.exec("ROLLBACK");
+        return "duplicate";
+      }
+      db.prepare("INSERT INTO cave_actions VALUES (?, ?)").run(gameId, actionId);
+      db.exec("COMMIT");
+      return "saved";
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
   }
 
   function used(gameId: string, actionId: string) {
@@ -149,7 +184,10 @@ export function openCaveBoard(options: {
         }
         db.prepare("INSERT INTO cave_actions VALUES (?, ?)").run(gameId, actionId);
       }
-      if (!current) db.prepare("DELETE FROM cave_actions WHERE game <> ?").run(gameId);
+      if (!current) {
+        db.prepare("DELETE FROM cave_actions WHERE game <> ?").run(gameId);
+        db.prepare("DELETE FROM cave_members WHERE game <> ?").run(gameId);
+      }
       db.prepare("INSERT OR REPLACE INTO caves VALUES ('shared', ?, NULL, ?, ?)").run(
         gameId,
         JSON.stringify(journal),
@@ -226,11 +264,13 @@ export function openCaveBoard(options: {
           const loaded = load(start);
           if (!loaded || (!start && loaded.gameId !== route?.[1]))
             return reply({ error: "unknown-game" }, 404);
-          const { gameId, records, saved } = loaded;
+          const { gameId, records, members, saved } = loaded;
           // An authorized access keeps the board alive, as a turn does.
           if (saved && !touch(gameId)) return reply({ error: "unknown-game" }, 404);
-          const board = boards(gameId, records);
+          const board = boards(gameId, records, members);
+          // Coming to the board makes the visitor a member, whose feed starts here.
           const visitor = board.visitor(principal);
+          if (saved) enrol(gameId, board.members());
           // Members see what a private game's player sees: no space IDs or exit destinations.
           const shown = (answer: GameAnswer) => ({
             ...playerAnswer(answer, narrator),
@@ -240,6 +280,7 @@ export function openCaveBoard(options: {
             case "start":
               if (!saved && save(gameId, [], undefined) !== "saved")
                 return reply({ error: "board-changed" }, 409);
+              if (!saved) enrol(gameId, board.members());
               return reply({
                 answer: shown(visitor.read()),
                 identity: { issuer: token.issuer, subject: token.subject },
@@ -272,10 +313,14 @@ export function openCaveBoard(options: {
           const outcome =
             changed || actionId ? save(gameId, board.journal(), saved, actionId) : "saved";
           if (outcome === "duplicate") return reply({ error: "duplicate-action" }, 409);
-          if (outcome === "changed")
+          if (outcome === "changed") {
+            // The lost turn still uses its action ID, so a reuse is refused as a duplicate.
+            if (actionId && claim(gameId, actionId) === "duplicate")
+              return reply({ error: "duplicate-action" }, 409);
+            const current = load(false);
             return reply(
               shown({
-                ...boards(gameId, load(false)?.records ?? records)
+                ...boards(gameId, current?.records ?? records, current?.members ?? members)
                   .visitor(principal)
                   .read(),
                 refusal: {
@@ -284,6 +329,7 @@ export function openCaveBoard(options: {
                 },
               }),
             );
+          }
           if (changed) notify();
           return reply(shown(answer));
         };

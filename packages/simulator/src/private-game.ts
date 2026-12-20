@@ -296,10 +296,12 @@ function caveSession(cave: PrivateGameSession): PlayableGameSession {
   const { decide } = cave;
   return {
     ...cave,
-    act: (action, decisions, rebind) =>
-      action.kind === "referee"
-        ? { ...cave.read(), refusal: off }
-        : cave.act(action, decisions, rebind),
+    // The game itself refuses a referee action, so a refusal cancels a pending warning there
+    // and its journal keeps the cancel; the answer carries the protocol's referee-off reason.
+    act: (action, decisions, rebind) => {
+      const answer = cave.act(action, decisions, rebind);
+      return action.kind === "referee" ? { ...answer, refusal: off } : answer;
+    },
     ...(decide && {
       decide: async (action, choose) =>
         action.kind === "referee" ? [] : decide.call(cave, action, choose),
@@ -1029,8 +1031,12 @@ export function createPrivateGameWorld(
       caves ??= caveSessions({ policy, state }, origin.spaceId);
       const { shared } = caves;
       // A shared board has no referee either; it refuses a referee action rather than fails.
-      return (gameId: string, history?: Parameters<typeof shared>[1]) => {
-        const board = shared(gameId, history);
+      return (
+        gameId: string,
+        history?: Parameters<typeof shared>[1],
+        joined?: Parameters<typeof shared>[2],
+      ) => {
+        const board = shared(gameId, history, joined);
         return {
           ...board,
           visitor(subject: string) {

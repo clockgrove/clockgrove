@@ -54,6 +54,8 @@ export function expeditionSessions(definition: PrivateGameDefinition, home: Spac
       }
       case "light":
       case "extinguish":
+        // Only the lamp lights: another target is refused, so it cannot confirm a warning.
+        if (action.target !== lamp.id) return refused("unusable", "That does not light.");
         return available.includes(action.kind)
           ? action.kind
           : refused("not-held", `You cannot ${action.kind} the ${lamp.name} now.`);
@@ -140,21 +142,34 @@ export function expeditionSessions(definition: PrivateGameDefinition, home: Spac
       const chosen = limit
         ? { code: "turn-limit", reason: "Undo or start over to continue." }
         : command(action, prompt ? bound.actions(s) : commands);
+      // The journal keeps its own copy of the action: the caller may reuse theirs.
+      const recorded = clonePlain(action);
+      // Any other action cancels a pending warning, a refused one too, and the journal
+      // keeps the cancel so resume and replay cancel it again.
+      const cancel = (refusal: Refusal) => {
+        journal.push({
+          kind: "action",
+          action: recorded,
+          event: { kind: "expedition", command: "cancel" },
+        });
+        return remember(read(refusal));
+      };
       if (typeof chosen !== "string") {
         if (!prompt) return read(chosen);
-        // Any other action cancels a pending warning, a refused one too, and the journal
-        // keeps the cancel so resume and replay cancel it again.
         game.act("cancel");
-        journal.push({ kind: "action", action, event: { kind: "expedition", command: "cancel" } });
-        return remember(read(chosen));
+        return cancel(chosen);
       }
-      if (prompt && prompt.command !== chosen) game.act("cancel");
+      const cancelled = prompt !== null && prompt.command !== chosen;
+      if (cancelled) game.act("cancel");
       const record = game.act(prompt?.command === chosen ? "confirm" : chosen);
-      if (!record) return read({ code: "policy-denied", reason: "That is not possible now." });
+      if (!record) {
+        const refusal = { code: "policy-denied", reason: "That is not possible now." };
+        return cancelled ? cancel(refusal) : read(refusal);
+      }
       last = record.events;
       const position = journal.push({
         kind: "action",
-        action,
+        action: recorded,
         event: { kind: "expedition", command: chosen, ...(record.prompt ? { warned: true } : {}) },
       });
       // A warning is no turn; a death takes the undo history with it.

@@ -352,6 +352,74 @@ it("denies a live turn and a queued read when shared membership lapses during th
   }
 });
 
+it("uses a turn's action ID when another host's turn wins the board, and keeps who came", async () => {
+  using directory = mkdtempDisposableSync(join(tmpdir(), "cave-hosts-"));
+  const source = await localWorldSource(
+    join(import.meta.dirname, "../../../examples/world-packs/bellwater"),
+  );
+  const issuer = await createTestIssuer();
+  const definition = (await privateGameDefinition(source))!.definition;
+  const open = () =>
+    openCaveBoard({
+      directory: directory.path,
+      definition,
+      now: Date.now,
+      issuers: [issuer.setting],
+      keys: {},
+    });
+  const [first, second] = [open(), open()];
+  try {
+    const choosing = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const identity = async () => decodeOpaqueId("identity-runtime", "ExternalIdentityId");
+    const live = first.bind(
+      identity,
+      async () => "principal-live",
+      () => async () => {
+        choosing.resolve();
+        await release.promise;
+        return null;
+      },
+    );
+    const other = second.bind(identity, async () => "principal-other");
+    const headers = { authorization: `Bearer ${await issuer.mint("visitor")}` };
+    const send = (handle: typeof live, path: string, body?: object) =>
+      handle(
+        new Request(`http://localhost/v1/private-games${path}`, {
+          method: body ? "POST" : "GET",
+          headers,
+          ...(body && { body: JSON.stringify(body) }),
+        }),
+      );
+    const opened = (await (await send(other, "", {})).json()) as { answer: { gameId: string } };
+    const board = `/${opened.answer.gameId}`;
+    const wait = { kind: "wait" };
+    const actionId = crypto.randomUUID();
+    const lost = send(live, `${board}/act?actionId=${actionId}`, wait);
+    await choosing.promise;
+    expect((await send(other, `${board}/act`, wait)).status).toBe(200);
+    release.resolve();
+    const refused = (await (await lost).json()) as { refusal: { code: string } };
+    expect(refused.refusal.code).toBe("board-changed");
+    // The lost turn's ID is used: a wait under it is a duplicate and moves nothing.
+    expect(await (await send(live, `${board}/act?actionId=${actionId}`, wait)).json()).toEqual({
+      error: "duplicate-action",
+    });
+    expect(await (await send(other, board)).json()).toMatchObject({ turn: 1 });
+    // Each visitor who came to the board is kept as a member beside its journal.
+    const db = new DatabaseSync(join(directory.path, "caves.sqlite"));
+    const members = db.prepare("SELECT subject, at FROM cave_members ORDER BY subject").all();
+    db.close();
+    expect(members.map((row) => ({ ...row }))).toEqual([
+      { subject: "principal-live", at: 0 },
+      { subject: "principal-other", at: 0 },
+    ]);
+  } finally {
+    first.close();
+    second.close();
+  }
+});
+
 it("projects, deduplicates, keeps alive and answers a shared feed wait by its arrival deadline", async () => {
   using directory = mkdtempDisposableSync(join(tmpdir(), "cave-deadline-"));
   const source = await localWorldSource(
