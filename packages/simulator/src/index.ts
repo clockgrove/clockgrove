@@ -36,6 +36,7 @@ export {
   type GameEvent,
   type GameIssuer,
   type PrivateGameDefinition,
+  type PrivateGameLight,
   type RefereeMenu,
   type RefereeProposal,
   type RefereeRuling,

@@ -287,6 +287,7 @@ it("restores a discovered light, remembers crossed exits and undoes placement in
   }));
   const game = world.start(issuer);
   const initial = game.read();
+  expect(initial.light).toBe("dark");
   expect(game.act(north)).toMatchObject({
     turn: 0,
     refusal: { code: "too-dark", reason: "It is too dark to find that way." },
@@ -300,6 +301,7 @@ it("restores a discovered light, remembers crossed exits and undoes placement in
   expect(game.act({ kind: "light", target: objectId })).toMatchObject({
     turn: 4,
     look: { name: "Lighthouse hall" },
+    light: "lantern",
   });
   const { journal } = game.snapshot();
   expect(journal.flatMap((entry) => (entry.kind === "action" ? [entry.event] : []))).toEqual([
@@ -310,6 +312,7 @@ it("restores a discovered light, remembers crossed exits and undoes placement in
   ]);
   expect(() => world.resume({ ...issuer }, journal)).toThrow("Untrusted game issuer");
   const continued = world.resume(issuer, journal);
+  expect(continued.read().light).toBe("lantern");
   expect(continued.act({ kind: "put", objectId, containerId })).toMatchObject({
     turn: 5,
     inventory: [],
@@ -325,9 +328,10 @@ it("restores a discovered light, remembers crossed exits and undoes placement in
   expect(continued.act({ kind: "extinguish", target: objectId })).toMatchObject({
     turn: 7,
     look: { name: "Darkness" },
+    light: "dark",
   });
   expect(continued.availableActions()).toContainEqual(north);
-  expect(continued.act(north)).toMatchObject({ turn: 8, score: 1 });
+  expect(continued.act(north)).toMatchObject({ turn: 8, score: 1, light: "daylight" });
   expect(continued.startOver()).toEqual(initial);
   expect(continued.act({ kind: "pickup", objectId }).refusal?.code).toBe("unknown-target");
 });

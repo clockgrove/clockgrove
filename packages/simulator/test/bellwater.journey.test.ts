@@ -76,6 +76,7 @@ it("brings both Bellwater treasures home without models and replays the journey"
 
   expect(game.view()).toMatchObject({
     place: "bellwater.hut",
+    light: "daylight",
     goal: "Bring the tide bell and the pearl stone home to the hut. Deposit each for one point.",
     score: 0,
     remaining: ["tide bell", "pearl stone"],
@@ -118,7 +119,13 @@ it("brings both Bellwater treasures home without models and replays the journey"
   walk("mouth", "stairs", "ledge", "gallery", "span");
   refused("go kiln", "Light your lantern before entering the dark.");
   act("light");
-  walk("kiln", "well");
+  walk("kiln");
+  expect(game.view()).toMatchObject({ place: "bellwater.kiln", light: "lantern", lit: true });
+  act("extinguish");
+  expect(game.view()).toMatchObject({ place: "bellwater.kiln", light: "dark", lit: false });
+  refused("go well", "Light your lantern before entering the dark.");
+  act("light");
+  walk("well");
   refused("go vault", "The wax latch seals the vault. Warm it with the lantern.");
   act("use lantern on wax latch");
   walk("vault");
@@ -150,8 +157,8 @@ it("finds a win from every reachable Bellwater position including tinker turns",
   const { run, envelope } = await invoke(["pack", "winnability", "--pack", pack]);
   expect(run.exitCode).toBe(0);
   expect(envelope.result).toMatchObject({
-    positions: 45203,
-    shared: { boards: 178726, simultaneous: 156262, simultaneousExchanges: 26384 },
+    positions: 46667,
+    shared: { boards: 178726, simultaneous: 156262, simultaneousExchanges: 27048 },
   });
 });
 
