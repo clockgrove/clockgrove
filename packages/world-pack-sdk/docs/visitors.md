@@ -214,6 +214,11 @@ The visitor entry is home.
   unique `id`, each with a positive integer `weight` and optional `sound`
   of `hum` or `ring`. Total weight must be a safe integer. Use the entity's
   `group` for a shared noun such as stone.
+- Set `renewal` to `"per-visitor"` for a shared installation where each visitor
+  starts with fresh treasures, gear, puzzles and character decisions. The first
+  accepted turn journals the renewal once for that subject. Returning visitors
+  keep their progress. Omit the field for a single contested set of items and
+  puzzles. The rule has no effect on private play.
 - `lightId` names an item with `light: true`. `treasures` lists one or more
   distinct item IDs to return home. The light, fork and exchange trinkets
   are separate from the treasures and from each other.

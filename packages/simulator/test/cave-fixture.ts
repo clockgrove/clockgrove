@@ -17,7 +17,10 @@ import { loadPack } from "./conformance/pack-source.js";
 import { type Json, sha256Hex } from "./fixtures/lamp-hall.js";
 
 /** A sealed six-room pack, optionally with no return passage from the gallery. */
-export async function caveFixture(trap = false, variant?: "stairs" | "fork" | "recall-trap") {
+export async function caveFixture(
+  trap = false,
+  variant?: "stairs" | "fork" | "recall-trap" | "renewal",
+) {
   const { source } = await loadPack(join(import.meta.dirname, "fixtures/expedition"));
   const { manifest, resources } = source;
   const path = "policies/visitors.json";
@@ -47,15 +50,17 @@ export async function caveFixture(trap = false, variant?: "stairs" | "fork" | "r
     resources[path] = bytes;
     manifest.actors.push({ id, path, version: 1, sha256: await sha256Hex(bytes) });
   }
+  const stone = variant === "renewal" ? "humming stone" : "singing stone";
   const entities = actors.map(([name]) => ({
     id: `cave.${name}`,
-    name: name === "stone" ? "singing stone" : name === "slate" ? "grey stone" : name,
+    name: name === "stone" ? stone : name === "slate" ? "grey stone" : name,
     description: name,
     ...(name === "lantern" && { light: true }),
     ...((name === "stone" || name === "slate") && { group: "stone" }),
   }));
   const cave = {
-    goal: "Bring the singing stone home.",
+    ...(variant === "renewal" && { renewal: "per-visitor" }),
+    goal: `Bring the ${stone} home.`,
     lightId: "cave.lantern",
     items: [
       { id: "cave.lantern", weight: 1 },
