@@ -40,6 +40,7 @@ async function readCommand(request: Request) {
   );
   if (typeof body?.command === "string" && Object.keys(body).length === 1)
     return String(body.command);
+  return undefined;
 }
 
 function reply(data: unknown, status = 200) {
@@ -79,7 +80,7 @@ export function openCaveGames(options: {
     if (
       !saved &&
       !shared &&
-      Number(db.prepare("SELECT count(*) AS total FROM caves").get()?.total) >= MAX_GAMES
+      Number(db.prepare("SELECT count(guest) AS total FROM caves").get()?.total) >= MAX_GAMES
     )
       return reply({ error: "game-capacity" }, 429);
     const records: CaveRecord[] = saved ? JSON.parse(String(saved.journal)) : [];
