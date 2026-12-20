@@ -2,6 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
+import { PrivateGameClient } from "../../../packages/client/src/index.js";
 import { writeLighthouseGame } from "../../../packages/simulator/test/fixtures/winnability.js";
 import { call, serve } from "./private-game-http.js";
 
@@ -20,7 +21,8 @@ it("charges only the player for visible steps of the lighthouse win without taki
     expect(await call(origin, path + "/hint", owner.credential, {}, 404)).toEqual({
       error: "unknown-game",
     });
-    const ask = () => play("/hint", {});
+    const client = new PrivateGameClient(origin);
+    const ask = () => client.hint(answer.gameId, token);
     const request = { kind: "hint-request" };
     const nudge = { level: "nudge", text: "Consider another direction.", cost: 1 };
     const pointer = { level: "pointer", text: "Try one of the visible exits.", cost: 1 };
@@ -38,7 +40,7 @@ it("charges only the player for visible steps of the lighthouse win without taki
         });
         const copy = await call(origin, path + "/copy", owner.credential, { position: 2 });
         expect(copy.answer).toMatchObject({ turn: 0, score: -1 });
-        expect(await call(origin, `/${copy.answer.gameId}/hint`, copy.token, {})).toEqual({
+        expect(await client.hint(copy.answer.gameId, copy.token)).toEqual({
           hint: pointer,
         });
       }
@@ -65,7 +67,7 @@ it("refuses disabled hints in the pack's words without changing score or history
     const { answer, token } = await call(origin, "", undefined, {});
     const path = `/${answer.gameId}`;
     const before = await call(origin, path + "/journal", token);
-    expect(await call(origin, path + "/hint", token, {})).toEqual({
+    expect(await new PrivateGameClient(origin).hint(answer.gameId, token)).toEqual({
       refusal: { code: "hints-off", reason },
     });
     expect(await call(origin, path, token)).toEqual(answer);
