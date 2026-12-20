@@ -1,5 +1,6 @@
 import type { SpaceId } from "@clockgrove/contracts";
-import { answer, collect } from "./cave-choices.js";
+import type { LiveDecisionPoint } from "@clockgrove/kernel";
+import { answer, collect, type Exchange } from "./cave-choices.js";
 import { choirHints, normalize, parseCommand, refusal } from "./cave-commands.js";
 import type { PrivateGameDefinition } from "./private-game.js";
 
@@ -17,11 +18,15 @@ export interface CaveState {
 }
 
 export type CaveEvent =
-  | NonNullable<ReturnType<typeof collect>>
+  | Exchange
   | ReturnType<typeof answer>
   | { kind: "walk"; actorId: string; place: string }
   | { kind: "deposit"; itemId: string; actor: string }
   | { kind: "recall"; itemId: string; holder: string };
+
+// In shared exploration, movement and conversation project to the same board
+// as waiting. Only one visitor needs to wait or recall at home.
+type SharedProjection = { wait: boolean; recall: boolean };
 
 type Move = {
   action: string;
@@ -128,14 +133,14 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
   function loose(loc: Location, room: string) {
     return typeof loc === "object" && "room" in loc && loc.room === room;
   }
-  function menu(s: CaveState, actor: string) {
+  function menu(s: CaveState, actor: string, shared?: SharedProjection) {
     const place = s.visitors.find((v) => v.actor === actor)?.place ?? home;
     const room = rooms.get(place)!;
     function held(id: string) {
       const loc = slot(s, id);
       return typeof loc === "object" && "holder" in loc && loc.holder === actor;
     }
-    const inventory = items.filter((i) => held(i.id));
+    const inventory = shared && place !== home ? [] : items.filter((i) => held(i.id));
     const load = inventory.reduce((total, item) => total + item.weight, 0);
     const lit = held(lightId) && s.lit;
     const visible = items
@@ -143,23 +148,24 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
       .map((item) => entities.get(item.id)!);
     const moves: Move[] = [];
     if (!s.won) {
-      moves.push(
-        { action: "wait", message: "You wait." },
-        { action: "listen", message: hints.get(place) ?? "No choir is audible here." },
-      );
+      if (!shared || shared.wait) moves.push({ action: "wait", message: "You wait." });
+      if (!shared)
+        moves.push({ action: "listen", message: hints.get(place) ?? "No choir is audible here." });
       for (const exit of room.exits) {
         const i = guards.findIndex((g) => g.from === place && g.exit === exit.name);
         const guard = guards[i];
-        const target = rooms.get(exit.to)!;
-        const reason =
-          (guard && refusal(guard, held, load, s.opened, i)) ??
-          (target.dark && !lit ? "Light your lantern before entering the dark." : undefined);
-        moves.push({
-          action: `go ${exit.name}`,
-          move: { actor, place: exit.to },
-          message: target.description,
-          reason,
-        });
+        if (!shared) {
+          const target = rooms.get(exit.to)!;
+          const reason =
+            (guard && refusal(guard, held, load, s.opened, i)) ??
+            (target.dark && !lit ? "Light your lantern before entering the dark." : undefined);
+          moves.push({
+            action: `go ${exit.name}`,
+            move: { actor, place: exit.to },
+            message: target.description,
+            reason,
+          });
+        }
         if (guard && "toolId" in guard && !s.opened.includes(i)) {
           moves.push({
             action: `use ${name(guard.toolId)} on ${name(guard.targetId)}`,
@@ -177,7 +183,8 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
           item: { index: index.get(item.id)!, to: { holder: actor } },
           message: `You take the ${item.name}.`,
         });
-      if (held(lightId) && !lit) moves.push({ action: "light", message: "Your lantern shines." });
+      if ((!shared || place === home) && held(lightId) && !lit)
+        moves.push({ action: "light", message: "Your lantern shines." });
       if (place === home) {
         for (const { id } of inventory) {
           const i = index.get(id)!;
@@ -194,22 +201,25 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
               message: `You deposit the ${name(id)}.`,
             });
         }
-        s.locations.forEach((loc, i) => {
-          if (typeof loc !== "object" || !("holder" in loc) || loc.holder === actor) return;
-          const id = items[i]!.id;
-          const exchanged = s.collected.includes(id);
-          moves.push({
-            action: `recall ${name(id)}`,
-            move: { actor: loc.holder, place: home },
-            item: { index: i, to: exchanged ? { room: tinker.choir } : floor(id) },
-            event: { kind: "recall", holder: loc.holder, itemId: id },
-            message: `The ${name(id)} returns to ${exchanged ? "the choir" : "its starting place"}. Its holder returns home.`,
+        if (!shared || shared.recall)
+          s.locations.forEach((loc, i) => {
+            if (typeof loc !== "object" || !("holder" in loc) || loc.holder === actor) return;
+            const id = items[i]!.id;
+            const exchanged = s.collected.includes(id);
+            moves.push({
+              action: `recall ${name(id)}`,
+              move: { actor: loc.holder, place: home },
+              item: { index: i, to: exchanged ? { room: tinker.choir } : floor(id) },
+              event: { kind: "recall", holder: loc.holder, itemId: id },
+              message: `The ${name(id)} returns to ${exchanged ? "the choir" : "its starting place"}. Its holder returns home.`,
+            });
           });
-        });
       }
       if (place === hermitRoom) {
-        const event = answer(hermit, slot(s, hermit.forkId) === "hermit");
-        moves.push({ action: "talk", event, message: event.message });
+        if (!shared) {
+          const event = answer(hermit, slot(s, hermit.forkId) === "hermit");
+          moves.push({ action: "talk", event, message: event.message });
+        }
         if (held(hermit.forkId)) {
           const clue = answer(hermit, true);
           moves.push({
@@ -224,20 +234,38 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
     return { place, room, visible, inventory, load, lit, moves };
   }
 
-  function advance(s: CaveState, m: Move) {
+  function fixed<T>(steps: Generator<LiveDecisionPoint, T, string>) {
+    let step = steps.next();
+    while (!step.done) step = steps.next(step.value.fallback);
+    return step.value;
+  }
+
+  const sounding = items.flatMap((item, i) => (item.sound ? [{ item, i }] : []));
+  const trinkets = tinker.trinkets.map((id) => ({ id, i: index.get(id)! }));
+  function* advance(s: CaveState, m: Move) {
     const events: CaveEvent[] = m.event ? [m.event] : [];
     const visitors = m.move ? s.visitors.filter((v) => v.actor !== m.move!.actor) : s.visitors;
     const locations = m.item ? s.locations.with(m.item.index, m.item.to) : s.locations;
     const phase = (s.phase + 1) % tinker.route.length;
     const place = tinker.route[phase]!;
     events.push({ kind: "walk", actorId: tinker.actorId, place });
-    const exchange = collect(
-      tinker,
-      place,
-      home,
-      items.filter((item, i) => item.sound && loose(locations[i]!, place)),
-      s.collected,
-    );
+    let exchange: Exchange | undefined;
+    if (
+      place !== home &&
+      place !== tinker.choir &&
+      trinkets.some(({ i }) => locations[i] === "tinker")
+    ) {
+      const nearby = sounding.filter(({ i }) => loose(locations[i]!, place));
+      if (nearby.length)
+        exchange = yield* collect(
+          tinker,
+          place,
+          home,
+          nearby.map(({ item }) => item),
+          s.collected,
+          trinkets.filter(({ i }) => locations[i] === "tinker").map(({ id }) => id),
+        );
+    }
     let after = locations;
     if (exchange) {
       events.push(exchange);
@@ -260,7 +288,11 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
     return { state, events, message: m.message, ok: true } as const;
   }
 
-  function turn(state: CaveState, text: string, actor = "solo"): CaveTurn {
+  function* steps(
+    state: CaveState,
+    text: string,
+    actor: string,
+  ): Generator<LiveDecisionPoint, CaveTurn, string> {
     if (state.won) return { ok: false, reason: "All treasures are home." };
     const { visible, moves } = menu(state, actor);
     const parsed = parseCommand(text, visible);
@@ -268,11 +300,14 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
     const move = moves.find((m) => normalize(m.action) === parsed.command);
     if (!move || move.reason)
       return { ok: false, reason: move?.reason ?? "You cannot do that here." };
-    return advance(state, move);
+    return yield* advance(state, move);
   }
-  function* transitions(state: CaveState, actor = "solo") {
-    for (const m of menu(state, actor).moves)
-      if (!m.reason) yield { action: m.action, state: advance(state, m).state };
+  function turn(state: CaveState, text: string, actor = "solo"): CaveTurn {
+    return fixed(steps(state, text, actor));
+  }
+  function* transitions(state: CaveState, actor = "solo", shared?: SharedProjection) {
+    for (const m of menu(state, actor, shared).moves)
+      if (!m.reason) yield { action: m.action, state: fixed(advance(state, m)).state };
   }
   function actions(state: CaveState, actor = "solo") {
     return menu(state, actor)
@@ -334,6 +369,7 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
   return {
     initial,
     turn,
+    steps,
     actions,
     view,
     transitions,

@@ -68,3 +68,78 @@ it("recalls an abandoned key, preserves its holder's treasure and replays a shar
     "Inconsistent cave journal",
   );
 });
+
+it("leaves the stone on a live pass and reconstructs that choice without the chooser", async () => {
+  const game = cave.start();
+  game.act("take key");
+  game.act("go mouth");
+  game.act("wait");
+  await game.actLive("wait", async () => "pass");
+  const history = game.journal();
+  const turn = history[3]!;
+  const choice = {
+    actorId: "cave.tinker",
+    pointId: "tinker.collect",
+    options: [
+      {
+        key: "exchange_0",
+        description: "Take cave.stone (hum) to cave.seep and leave cave.pin in cave.mouth.",
+      },
+      { key: "pass", description: "Leave everything in place." },
+    ],
+    fallback: "exchange_0",
+    status: "picked",
+    modelChoice: "pass",
+    choice: "pass",
+  } as const;
+  expect(turn.decisions).toEqual([choice]);
+  const resumed = cave.resume(game, history);
+  expect(resumed.view().visible).toEqual(["singing stone", "grey stone", "tinker"]);
+  expect(resumed.journal()).toEqual(history);
+  expect(() =>
+    cave.resume(
+      game,
+      history.with(3, {
+        ...turn,
+        decisions: [{ ...choice, options: choice.options.slice(1) }],
+      }),
+    ),
+  ).toThrow("Inconsistent decision journal");
+});
+
+it("takes the fixed exchange when off, unavailable or given an invented option", async () => {
+  for (const status of ["off", "unavailable", "invalid"]) {
+    const game = cave.start();
+    game.act("take key");
+    game.act("go mouth");
+    game.act("wait");
+    if (status === "off") game.act("wait");
+    else
+      await game.actLive("wait", async (point) => {
+        if (status === "unavailable") throw new Error("offline");
+        Object.assign(point.options[0]!, { key: "take_key" });
+        return "take_key";
+      });
+    expect(game.journal()[3]!.decisions).toMatchObject([
+      { status, modelChoice: null, choice: "exchange_0" },
+    ]);
+    expect(cave.resume(game, game.journal()).view().visible).toEqual([
+      "grey stone",
+      "pin",
+      "tinker",
+    ]);
+  }
+});
+
+it("discards a shared answer if another visitor advanced the board", async () => {
+  const board = cave.shared("race");
+  const alice = board.visitor(decodeOpaqueId("alice", "SubjectId"));
+  const bob = board.visitor(decodeOpaqueId("bob", "SubjectId"));
+  alice.act("wait");
+  alice.act("wait");
+  alice.act("wait");
+  const pending = alice.actLive("wait", async () => "pass");
+  bob.act("wait");
+  expect(await pending).toEqual({ ok: false, reason: "The board changed." });
+  expect(board.journal().map((turn) => turn.actor)).toEqual(["alice", "alice", "alice", "bob"]);
+});
