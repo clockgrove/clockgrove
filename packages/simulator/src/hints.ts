@@ -14,39 +14,61 @@ export type HintResult =
 export function observations() {
   const names = new Map<string, string>();
   const places = new Set<string>();
+  const placeNames = new Set<string>();
   function record({ look, found }: GameAnswer) {
-    const size = names.size + places.size;
+    const size = names.size + places.size + placeNames.size;
     if (look.ok) {
-      places.add(look.name);
+      places.add(look.spaceId);
+      placeNames.add(look.name);
       for (const item of look.entities) names.set(item.id, item.name);
     }
     for (const item of found ?? []) names.set(item.id, item.name);
-    return size < names.size + places.size;
+    return size < names.size + places.size + placeNames.size;
   }
-  return { names, places, record };
+  return { names, places, placeNames, record };
 }
 
 type Seen = ReturnType<typeof observations>;
 
 function normalized(text: string) {
-  return text
-    .normalize("NFKC")
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, " ");
+  return (
+    text
+      .normalize("NFKC")
+      .toLowerCase()
+      // In continuous scripts a name may abut the rest of a sentence.
+      .replace(
+        /([\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}])/gu,
+        " $1 ",
+      )
+      .replace(/[^\p{L}\p{N}\p{M}]+/gu, " ")
+      .trim()
+  );
 }
 
 function safe(policy: Policy, seen: Seen, text: string) {
-  const sentence = " " + normalized(text) + " ";
-  const mentions = (name: string) => sentence.includes(" " + normalized(name).trim() + " ");
-  for (const room of policy.spaces) {
-    if (mentions(room.id) || (!seen.places.has(room.name) && mentions(room.name))) return false;
+  const sentence = ` ${normalized(text)} `;
+  const mentions = (name: string) => sentence.includes(` ${normalized(name)} `);
+  const visibleNames = new Set(
+    [...seen.placeNames, ...seen.names.values()].map((name) => name.toLowerCase()),
+  );
+  const publicWords = new Set([...visibleNames].map(normalized));
+  // A public name such as Beacon Hall can normalize to the private id beacon.hall.
+  const hiddenId = (id: string) =>
+    !visibleNames.has(id.toLowerCase()) &&
+    mentions(id) &&
+    (!publicWords.has(normalized(id)) || text.toLowerCase().includes(id.toLowerCase()));
+  for (const match of sentence.matchAll(/ visitor (object|group) ([0-9]+)(?= )/g)) {
+    if (!seen.names.has(`visitor-${match[1]}-${match[2]}`)) return false;
   }
-  const visibleNames = new Set(seen.names.values());
+  for (const room of policy.spaces) {
+    if (hiddenId(room.id) || (!visibleNames.has(room.name.toLowerCase()) && mentions(room.name)))
+      return false;
+  }
   for (const item of policy.entities) {
     if (
-      (!seen.names.has(item.id) && mentions(item.id)) ||
-      (!visibleNames.has(item.name) && mentions(item.name)) ||
-      (item.group && !visibleNames.has(item.group) && mentions(item.group))
+      (!seen.names.has(item.id) && hiddenId(item.id)) ||
+      (!visibleNames.has(item.name.toLowerCase()) && mentions(item.name)) ||
+      (item.group && !visibleNames.has(item.group.toLowerCase()) && mentions(item.group))
     )
       return false;
   }
@@ -54,35 +76,40 @@ function safe(policy: Policy, seen: Seen, text: string) {
 }
 
 function perceived(policy: Policy, seen: Seen, when: GameFact) {
-  function known(id: string) {
-    const index = policy.entities.findIndex((item) => item.id === id);
-    const item = policy.entities[index];
-    return (
-      item && seen.names.has(item.discoverBy || item.group ? "visitor-object-" + index : item.id)
-    );
-  }
+  const observed = (item: Policy["entities"][number], index: number) =>
+    seen.names.has(item.discoverBy || item.group ? `visitor-object-${index}` : item.id);
+  const known = (id: string) =>
+    policy.entities.some((item, index) => item.id === id && observed(item, index));
   switch (when.kind) {
     case "put":
       return known(when.objectId) && known(when.containerId);
     case "use":
-      return known(when.targetId);
+      return (
+        known(when.targetId) &&
+        policy.entities.some(
+          (item, index) =>
+            item.id !== when.targetId && item.toolUses?.includes(when.use) && observed(item, index),
+        )
+      );
     case "pickup":
     case "drop":
       return known(when.objectId);
     case "moved":
-      return policy.spaces.some((room) => room.id === when.spaceId && seen.places.has(room.name));
+      return seen.places.has(when.spaceId);
     case "sound-stopped":
     case "sound-returned": {
       const sound = policy.standingSounds?.find((s) => s.id === when.soundId);
       return (
         sound &&
-        (sound.entityId
-          ? known(sound.entityId)
-          : policy.spaces.some((room) => room.id === sound.spaceId && seen.places.has(room.name)))
+        (sound.entityId ? known(sound.entityId) : sound.spaceId && seen.places.has(sound.spaceId))
       );
     }
     case "sensed":
-      return true;
+      return (
+        when.sense === "listen" ||
+        when.sense === "touch" ||
+        policy.entities.some((item, index) => item.light && observed(item, index))
+      );
   }
 }
 

@@ -574,3 +574,115 @@ it("guards authored subjects and wording and replays only genuine hints", async 
   ).toThrow("Inconsistent game journal");
   expect(game.startOver().score).toBe(0);
 });
+
+it("restarts at a nudge after following the pending step by name despite an intervening listen", async () => {
+  const { issuer, world } = await lighthouse((policy) => ({
+    ...policy,
+    entities: policy.entities.map((item) =>
+      item.id === "beacon.axe-01" ? { ...item, discoverBy: "touch" } : item,
+    ),
+    game: {
+      points: [
+        { id: "store", when: { kind: "put", objectId: hammer, containerId: "beacon.chest" } },
+      ],
+      win: { points: ["store"] },
+      hints: { policy: "walkthrough" },
+    },
+  }));
+  const game = world.start(issuer);
+  game.hint();
+  game.hint();
+  expect(game.hint()).toMatchObject({ hint: { level: "answer", text: "Pick up Hammer." } });
+  expect(game.act({ kind: "listen" }).turn).toBe(1);
+  expect(
+    game.act({ kind: "pickup", objectId: decodeOpaqueId("Hammer", "ObjectId") }).inventory,
+  ).toEqual([hammer]);
+  expect(game.hint()).toMatchObject({
+    hint: { level: "nudge", text: "Consider where things belong." },
+  });
+});
+
+const unseenHint = { hint: { text: "Something you haven't found yet would help." } };
+
+it.each([
+  { kind: "use", use: "strike", targetId: "beacon.desk" },
+  { kind: "sensed", sense: "light" },
+  { kind: "sensed", sense: "extinguish" },
+  { kind: "moved", spaceId: "beacon.tower" },
+])("withholds an authored hint until its particular prerequisites are known: %j", async (when) => {
+  const { issuer, world } = await lighthouse((policy) => ({
+    ...policy,
+    spaces: policy.spaces.map((room) =>
+      room.id === "beacon.tower" ? { ...room, name: "Lighthouse hall" } : room,
+    ),
+    entities: policy.entities.map((item) =>
+      item.id === hammer ? { ...item, discoverBy: "touch", light: true } : item,
+    ),
+    game: {
+      points: [{ id: "next", when }],
+      hints: {
+        policy: "authored",
+        points: [
+          { point: "next", nudge: "Try again.", pointer: "Try harder.", answer: "Keep trying." },
+        ],
+      },
+    },
+  }));
+  const game = world.start(issuer);
+  expect(game.hint()).toMatchObject(unseenHint);
+  game.act({ kind: "touch" });
+  expect(game.hint()).toMatchObject(
+    when.kind === "moved" ? unseenHint : { hint: { text: "Try again." } },
+  );
+});
+
+it("filters embedded place names and undiscovered visitor handles in authored wording", async () => {
+  const { issuer, world } = await lighthouse((policy) => ({
+    ...policy,
+    spaces: policy.spaces.map((room) => ({
+      ...room,
+      dark: true,
+      name: room.id === "beacon.tower" ? "灯塔" : room.name,
+    })),
+    entities: policy.entities.map((item) =>
+      item.id === "beacon.axe-01"
+        ? { ...item, discoverBy: "touch" }
+        : item.id === "beacon.desk"
+          ? { ...item, group: "shapes" }
+          : item,
+    ),
+    game: {
+      points: [{ id: "hear", when: { kind: "sensed", sense: "listen" } }],
+      hints: {
+        policy: "authored",
+        points: [
+          {
+            point: "hear",
+            nudge: "去灯塔。",
+            pointer: "Take visitor-object-9.",
+            answer: "Take visitor-group-6.",
+          },
+        ],
+      },
+    },
+  }));
+  const game = world.start(issuer);
+  expect([game.hint(), game.hint(), game.hint()]).toMatchObject([
+    unseenHint,
+    unseenHint,
+    unseenHint,
+  ]);
+});
+
+it("keeps a hints-off sentence naming the visible hall even when its words match the room ID", async () => {
+  const { issuer, world } = await lighthouse((policy) => ({
+    ...policy,
+    spaces: policy.spaces.map((room) =>
+      room.id === "beacon.hall" ? { ...room, name: "Beacon Hall" } : room,
+    ),
+    game: { hints: { policy: "off", offReason: "No hints in Beacon Hall." } },
+  }));
+  expect(world.start(issuer).hint()).toEqual({
+    refusal: { code: "hints-off", reason: "No hints in Beacon Hall." },
+  });
+});

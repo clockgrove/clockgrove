@@ -183,6 +183,11 @@ export function createPrivateGameWorld(
     let charges = 0;
     const costs: { cause: number; cost: number }[] = [];
     let route: GameAction[] | undefined;
+    let pending: GameAction | undefined;
+    function progress() {
+      pending = undefined;
+      level = "nudge";
+    }
     function hint(): HintResult {
       const result = selectHint(policy, seen, read(), current().earned, level, () => {
         route ??= shortestWalkthrough(policy, () => session({ gameId, guestId }, [...turns]));
@@ -196,6 +201,7 @@ export function createPrivateGameWorld(
       journal.push({ kind: "hint", cause, ...result.hint });
       costs.push({ cause, cost });
       charges += cost;
+      pending = route?.[0];
       level = level === "nudge" ? "pointer" : "answer";
       return result;
     }
@@ -263,7 +269,7 @@ export function createPrivateGameWorld(
     // Keep the view at each journal position, including visits later undone or reset.
     const places = new Map<number, string>();
     function remember(position: number, answer: GameAnswer) {
-      if (seen.record(answer)) level = "nudge";
+      if (seen.record(answer)) progress();
       if (answer.look.ok) places.set(position, answer.look.name);
       return answer;
     }
@@ -428,6 +434,43 @@ export function createPrivateGameWorld(
         ("points" in win
           ? win.points.every((id) => earned.some((point) => point.id === id))
           : causes.some(({ event }) => matches(win, event)));
+      // Compare public operands before the action changes what can be resolved.
+      if (earned.length > before.earned.length || (pending && followed(pending))) progress();
+      function followed(step: GameAction) {
+        if (action.kind !== step.kind) return false;
+        function same(left: string, right: string) {
+          if (left === right) return true;
+          const a = resolveVisitorTarget(policy, before, visitor, left);
+          const b = resolveVisitorTarget(policy, before, visitor, right);
+          return a.ok && b.ok && a.objectId === b.objectId;
+        }
+        switch (step.kind) {
+          case "move":
+            return action.kind === "move" && action.exit === step.exit;
+          case "pickup":
+          case "drop":
+            return "objectId" in action && same(action.objectId, step.objectId);
+          case "put":
+            return (
+              action.kind === "put" &&
+              same(action.objectId, step.objectId) &&
+              same(action.containerId, step.containerId)
+            );
+          case "use":
+            return (
+              action.kind === "use" &&
+              action.use === step.use &&
+              same(action.toolId, step.toolId) &&
+              same(action.targetId, step.targetId)
+            );
+          case "light":
+          case "extinguish":
+            return "target" in action && same(action.target, step.target);
+          case "touch":
+          case "listen":
+            return true;
+        }
+      }
       turns.push({
         action: cause,
         senses,
@@ -438,11 +481,6 @@ export function createPrivateGameWorld(
         earned,
         outcome: won ? "won" : "playing",
       });
-      if (
-        earned.length > before.earned.length ||
-        (route?.[0] && bytesEqual(canonicalBytes(action), canonicalBytes(route[0])))
-      )
-        level = "nudge";
       route = undefined;
       return remember(cause, read(undefined, found, changes));
     }
@@ -453,7 +491,7 @@ export function createPrivateGameWorld(
       return remember(journal.length, read());
     }
     function startOver() {
-      level = "nudge";
+      progress();
       seen = observations();
       charges = 0;
       costs.length = 0;
