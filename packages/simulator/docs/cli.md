@@ -103,7 +103,12 @@ byte-exact. `goldens/*.actual.json` review copies are ignored.
   scripted quest scenario and its conformance reference. It uses the same brief validation and
   field paths as `brief check`. An existing output directory exits 2 and is left unchanged.
   It generates no image, audio or voice asset and makes no paid calls.
-- [`pack winnability --pack <dir>`](private-game.md#check-winnability) and [expeditions](private-game.md#expedition-winnability)
+- [`pack winnability --pack <dir>`](private-game.md#check-winnability) and [expeditions](private-game.md#expedition-winnability).
+  For a [cave](private-game.md#cave-turns) with per-visitor renewal, the check runs the shortest
+  walkthrough on a shared board after proving every personal position has a winning continuation.
+  A second visitor wins while the first holds the last treasure (`shared.midGame`). The first
+  finishes and a third wins too (`shared.afterWin`). Each must retain full personal credit.
+  These checks replace the contested board counts. Failure gives `UNPROVEN_RECOVERY`.
 - `pack validate --pack <dir>`: runs `validateWorldPack` and `lintWorldPack`. `result` is
   `{ packId, version, findings }`; lint `findings` are advisory and never change the exit code. An SDK
   refusal (for example `HASH_MISMATCH` with its manifest path) exits 1. A directory without a readable
