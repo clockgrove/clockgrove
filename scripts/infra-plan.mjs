@@ -163,6 +163,43 @@ export async function evaluatedRateLimitRules(environments) {
   });
 }
 
+/**
+ * What each of a world's environments owns in its Cloudflare zone (`local.zone`: zone id, whether
+ * the zone is shared, host, DNS record, Worker route and zone rulesets) and its zone rate-limiting
+ * rule (`local.rate_limit_rule`, null in a shared zone), as OpenTofu itself evaluates them from the
+ * environment's manifest for the world `world` (its slug): offline, with no state, credentials or
+ * HTTP, as evaluatedRateLimitRules does.
+ * @param {{ name: string, config: object }[]} environments
+ * @param {string} world
+ * @returns {Promise<Record<string, { zone: object | null, rateLimitRule: object | null }>>}
+ */
+export async function evaluatedZones(environments, world) {
+  return withOfflineWorkspace(environments, async (options, temporary) => {
+    const zones = {};
+    for (const { name } of environments) {
+      const output = await tofu(
+        [
+          "console",
+          "-no-color",
+          `-var=environment=${name}`,
+          `-var=world=${world}`,
+          `-state=${path.join(temporary, "console.tfstate")}`,
+        ],
+        {
+          ...options(false),
+          input: "jsonencode(local.zone)\njsonencode(local.rate_limit_rule)\n",
+        },
+      );
+      const [zone, rateLimitRule] = output
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(JSON.parse(line)));
+      zones[name] = { zone, rateLimitRule };
+    }
+    return zones;
+  });
+}
+
 async function zeroResourcePlans(target, operation) {
   return withOfflineWorkspace([], async (options, temporary) => {
     let count = 0;

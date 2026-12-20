@@ -1,7 +1,9 @@
 // `pnpm world:deploy --plan` through the real CLI: a world repository outside this checkout, and
 // Clockgrove's own worlds/fixture, resolve their pin, read their environment, build the candidate
 // worker and plan the no-account provision, reporting where each would be served with nothing
-// applied. A pin to another Clockgrove commit is refused before any build.
+// applied. Planned beside worlds/fixture's staging in the same Cloudflare zone, a second world owns
+// only its own host there, and its Worker counts its own request budget. A pin to another
+// Clockgrove commit is refused before any build.
 
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -9,6 +11,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, expect, it } from "vitest";
+import { sharedZoneRefusal } from "../../apps/runtime/src/shared-zone.ts";
 import { durableObjectLocationHint } from "../../infra/check-configuration.mjs";
 import {
   checkSeedGenesis,
@@ -22,8 +25,40 @@ const temporaries = [];
 afterAll(() => Promise.all(temporaries.map((dir) => rm(dir, { recursive: true, force: true }))));
 
 // The (world, environment) pair prefixes every name: world `scratch.harbour`, environment `production`.
-const prefix = "clockgrove-scratch-harbour--production--";
-const name = (suffix) => `${prefix}${suffix}`;
+const naming = (environment) => (suffix) => `clockgrove-scratch-harbour--${environment}--${suffix}`;
+const name = naming("production");
+// One environment of the scratch world, every name under its own pair's prefix.
+const scratchEnvironment = (environment, overrides) => {
+  const name = naming(environment);
+  const queue = (base) => ({ name: name(base), deadLetter: name(`${base}-dlq`) });
+  return {
+    ...production,
+    ...overrides,
+    environment,
+    resources: {
+      ...production.resources,
+      worker: name("runtime"),
+      queues: {
+        worldReactions: queue("reactions"),
+        cognitiveIndexing: queue("indexing"),
+        externalEffects: queue("effects"),
+      },
+      buckets: { artifacts: name("artifacts"), assets: name("assets"), backups: name("backups") },
+      hyperdrive: name("postgres"),
+      analytics: name("metrics"),
+      aiGateway: `clockgrove-scratch-harbour_${environment}_models`,
+      serviceToken: name("operations"),
+      turnstile: name("public"),
+      database: {
+        ...production.resources.database,
+        project: name("postgres"),
+        branch: name("main"),
+        database: name("world"),
+      },
+    },
+    authentication: { ...production.authentication, providerEnvironment: environment },
+  };
+};
 const queue = (base) => ({ name: name(base), deadLetter: name(`${base}-dlq`) });
 const production = {
   environment: "production",
@@ -169,14 +204,15 @@ const queueBindings = {
   COGNITIVE_INDEXING: "indexing",
   EXTERNAL_EFFECTS: "effects",
 };
-function scratchWrangler() {
-  const { authentication } = production;
+function scratchWrangler(config = production) {
+  const name = naming(config.environment);
+  const { authentication } = config;
   const objects = { WORLD_DO: "WorldDO", SPACE_DO: "SpaceDO", ACTOR_AGENT_DO: "ActorAgentDO" };
   return {
     name: name("runtime"),
-    compatibility_date: production.compatibilityDate,
+    compatibility_date: config.compatibilityDate,
     compatibility_flags: ["nodejs_compat"],
-    placement: { region: production.resources.database.region.replace("-", ":") },
+    placement: { region: config.resources.database.region.replace("-", ":") },
     workers_dev: false,
     preview_urls: false,
     durable_objects: {
@@ -210,12 +246,12 @@ function scratchWrangler() {
           name(base),
         ]),
       ),
-      RUNTIME_ORIGIN: `https://${production.domains.runtime}`,
+      RUNTIME_ORIGIN: `https://${config.domains.runtime}`,
       PROVIDER_ENVIRONMENT: authentication.providerEnvironment,
       TRUSTED_ISSUERS: JSON.stringify(authentication.trustedIssuers),
       CLIENT_ORIGINS: JSON.stringify(authentication.clientOrigins),
       SAFETY_RULES: JSON.stringify(authentication.safetyRules),
-      DURABLE_OBJECT_LOCATION_HINT: durableObjectLocationHint(production.resources.database.region),
+      DURABLE_OBJECT_LOCATION_HINT: durableObjectLocationHint(config.resources.database.region),
     },
     analytics_engine_datasets: [{ binding: "METRICS", dataset: name("metrics") }],
     r2_buckets: [
@@ -227,7 +263,8 @@ function scratchWrangler() {
   };
 }
 
-async function scratchWorld(pin, manifest = scratchManifest) {
+// `environments` maps each environment name to its manifest; production's by default.
+async function scratchWorld(pin, manifest = scratchManifest, environments = { production }) {
   const dir = await mkdtemp(path.join(os.tmpdir(), "clockgrove-scratch-world-"));
   temporaries.push(dir);
   await mkdir(path.join(dir, "deploy/environments"), { recursive: true });
@@ -239,9 +276,11 @@ async function scratchWorld(pin, manifest = scratchManifest) {
   await writeFile(path.join(dir, "resources/spaces/quay.json"), quaySpace);
   await write("manifest.json", manifest);
   await writeFile(path.join(dir, "CLOCKGROVE_COMMIT"), `${pin}\n`);
-  await write("deploy/environments/production.json", production);
-  await write("deploy/environments/production.secrets.json", secrets);
-  await write("deploy/wrangler/production.json", scratchWrangler());
+  for (const [environment, config] of Object.entries(environments)) {
+    await write(`deploy/environments/${environment}.json`, config);
+    await write(`deploy/environments/${environment}.secrets.json`, { ...secrets, environment });
+    await write(`deploy/wrangler/${environment}.json`, scratchWrangler(config));
+  }
   return dir;
 }
 
@@ -251,6 +290,79 @@ const worldDeploy = (...args) =>
     encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024,
   });
+
+const fixtureStagingZone = {
+  id: "e18af0fcffa47500d76130f5a36d9cd3",
+  shared: true,
+  host: "staging.clockgrove.dev",
+  dnsRecord: {
+    name: "staging.clockgrove.dev",
+    type: "CNAME",
+    content: "runtime.clockgrove.dev",
+    proxied: true,
+  },
+  workersRoute: {
+    pattern: "staging.clockgrove.dev/*",
+    script: "clockgrove-clockgrove-test-world--staging--runtime",
+  },
+  rulesets: [],
+  requestBudget: {
+    enforcedBy: "worker",
+    host: "staging.clockgrove.dev",
+    binding: {
+      name: "REQUEST_BUDGET",
+      namespace_id: "39595036",
+      simple: { limit: 60, period: 60 },
+    },
+  },
+};
+const harbourStagingZone = {
+  id: "e18af0fcffa47500d76130f5a36d9cd3",
+  shared: true,
+  host: "harbour.clockgrove.dev",
+  dnsRecord: {
+    name: "harbour.clockgrove.dev",
+    type: "CNAME",
+    content: "runtime.clockgrove.dev",
+    proxied: true,
+  },
+  workersRoute: {
+    pattern: "harbour.clockgrove.dev/*",
+    script: "clockgrove-scratch-harbour--staging--runtime",
+  },
+  rulesets: [],
+  requestBudget: {
+    enforcedBy: "worker",
+    host: "harbour.clockgrove.dev",
+    binding: { name: "REQUEST_BUDGET", namespace_id: "578714", simple: { limit: 120, period: 60 } },
+  },
+};
+
+// The scratch world's staging in worlds/fixture's staging account and zone, on its own host.
+const harbourStaging = scratchEnvironment("staging", {
+  domains: { runtime: "harbour.clockgrove.dev", dnsTarget: "runtime.clockgrove.dev" },
+  cloudflareZonePlan: "free",
+  sharedZone: true,
+  safeIds: {
+    cloudflareAccountId: "615b168aa61f6905a475eba2eac9413d",
+    cloudflareZoneId: "e18af0fcffa47500d76130f5a36d9cd3",
+  },
+  budgets: { ...production.budgets, requestsPerMinute: 120 },
+});
+
+// A Workers Rate Limiting binding in memory, as each world's reported binding configures it: one
+// count per key in its own namespace, admitted up to `simple.limit` (the test runs within a period).
+function fakeBudget(binding, namespaces) {
+  const counts = namespaces.get(binding.namespace_id) ?? new Map();
+  namespaces.set(binding.namespace_id, counts);
+  return {
+    async limit({ key }) {
+      const count = (counts.get(key) ?? 0) + 1;
+      counts.set(key, count);
+      return { success: count <= binding.simple.limit };
+    },
+  };
+}
 
 function expectPlanned(result, expected) {
   expect(result.status, result.stderr).toBe(0);
@@ -286,7 +398,47 @@ it("plans worlds/fixture's staging through the same path", async () => {
     environment: "staging",
     servedAt: "https://staging.clockgrove.dev",
   });
+  expect(JSON.parse(result.stdout).zone).toEqual(fixtureStagingZone);
 }, 600_000);
+
+it("plans a second world beside worlds/fixture's staging in one shared zone, each owning only its host", async () => {
+  const harbour = await scratchWorld(head, scratchManifest, { staging: harbourStaging });
+  const result = worldDeploy("--world", harbour, "--environment", "staging");
+  expectPlanned(result, {
+    world: { id: "scratch.harbour", packVersion: "0.4.0" },
+    environment: "staging",
+    servedAt: "https://harbour.clockgrove.dev",
+  });
+  // Beside the fixture's zone report (the test above): the same zone, and nothing of the other's.
+  expect(JSON.parse(result.stdout).zone).toEqual(harbourStagingZone);
+  expect(harbourStagingZone.id).toBe(fixtureStagingZone.id);
+}, 600_000);
+
+it("counts each world's request budget on its own host in the shared zone, HTTPS only", async () => {
+  const namespaces = new Map();
+  const budgets = [fixtureStagingZone, harbourStagingZone].map(({ requestBudget }) =>
+    fakeBudget(requestBudget.binding, namespaces),
+  );
+  const [fixture, harbour] = budgets;
+  const request = (host, scheme = "https") =>
+    new Request(`${scheme}://${host}/v1/worlds`, {
+      headers: { "cf-connecting-ip": "203.0.113.7" },
+    });
+  for (let count = 0; count < 120; count++)
+    expect(await sharedZoneRefusal(request("harbour.clockgrove.dev"), harbour)).toBeUndefined();
+  const exhausted = await sharedZoneRefusal(request("harbour.clockgrove.dev"), harbour);
+  expect(exhausted?.status).toBe(429);
+  expect(await exhausted?.json()).toEqual({ error: "request_budget_exceeded" });
+  expect(await sharedZoneRefusal(request("staging.clockgrove.dev"), fixture)).toBeUndefined();
+  for (const [host, budget] of [
+    ["staging.clockgrove.dev", fixture],
+    ["harbour.clockgrove.dev", harbour],
+  ]) {
+    const plain = await sharedZoneRefusal(request(host, "http"), budget);
+    expect(plain?.status).toBe(403);
+    expect(await plain?.json()).toEqual({ error: "https_required" });
+  }
+});
 
 it("refuses a pack the deploy cannot provision before building or reaching an account", async () => {
   const spaceless = await scratchWorld(head, { ...scratchManifest, spaces: [] });

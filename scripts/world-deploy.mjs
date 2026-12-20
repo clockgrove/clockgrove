@@ -2,10 +2,12 @@
 // repository (a world pack, its `deploy/` environments and a `CLOCKGROVE_COMMIT` pin) through
 // Clockgrove's deploy tooling. With `--plan` it resolves the pin against this checkout, reads the
 // world's environment, builds the candidate worker and plans Clockgrove's no-account provision
-// (`infra:plan ci`), then reports on stdout what would be served where; nothing is applied and no
-// account is needed. Without it, it runs the deploy (scripts/ci/deploy.mjs) of the pinned commit
-// for that world and environment, with the evidence and secrets that deploy requires, and reports
-// where the world is served. Secret values and environment contents are never printed.
+// (`infra:plan ci`), then reports on stdout what would be served where and what the world would own
+// in its Cloudflare zone (host, DNS record, Worker route, zone rulesets and how its request budget
+// is enforced: by its own Worker in a zone shared with other worlds, else by a zone ruleset), as
+// OpenTofu evaluates it offline; nothing is applied and no account is needed. Without it, it runs
+// the deploy (scripts/ci/deploy.mjs) of the pinned commit for that world and environment, with the
+// evidence and secrets that deploy requires, and reports where the world is served. Secret values and environment contents are never printed.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -14,10 +16,11 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
+import { requestBudgetBinding } from "../infra/check-configuration.mjs";
 import { maskedOutput } from "./check-secrets.mjs";
 import { assertProvisionableWorld, runDeployment } from "./ci/deploy.mjs";
 import { root } from "./ci/evidence.mjs";
-import { withEnvironmentPlans } from "./infra-plan.mjs";
+import { evaluatedZones, withEnvironmentPlans } from "./infra-plan.mjs";
 import { readWorld, readWorldEnvironment } from "./world/repository.mjs";
 
 const usage = "usage: pnpm world:deploy --world <dir> --environment <name> [--plan]";
@@ -76,11 +79,14 @@ export async function planWorldDeploy({ world: directory, environment }) {
   const { config } = await readWorldEnvironment(world, environment);
   // The deploy would refuse this pack before touching an account; the plan says so too.
   await assertProvisionableWorld(world.directory);
-  // Neither reads the other's output: build the candidate and plan the provision together.
-  const [build, plan] = await Promise.all([
+  // None reads another's output: build the candidate, plan the provision and evaluate the zone
+  // together.
+  const [build, plan, zones] = await Promise.all([
     buildDigest(),
     withEnvironmentPlans("ci", (next) => next()),
+    evaluatedZones([{ name: environment, config }], world.slug),
   ]);
+  const { zone, rateLimitRule } = zones[environment];
   return {
     world: { id: world.id, packVersion: world.packVersion },
     clockgroveCommit: world.clockgroveCommit,
@@ -88,6 +94,17 @@ export async function planWorldDeploy({ world: directory, environment }) {
     servedAt: `https://${config.domains.runtime}`,
     buildDigest: build,
     plan,
+    zone: {
+      id: zone.zone_id,
+      shared: zone.shared,
+      host: zone.host,
+      dnsRecord: zone.dns_record,
+      workersRoute: zone.workers_route,
+      rulesets: zone.rulesets,
+      requestBudget: zone.shared
+        ? { enforcedBy: "worker", host: zone.host, binding: requestBudgetBinding(config) }
+        : { enforcedBy: "zone ruleset", rule: rateLimitRule },
+    },
     applied: false,
   };
 }
