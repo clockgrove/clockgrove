@@ -205,6 +205,8 @@ it("binds darkness, return passages, protected identities and sounds to visitor 
     [{ stateConditions: [{ ...condition, soundId: "hiss" }] }, "stateConditions[0].soundId"],
     [{ stateConditions: [{ ...condition, dark: 1 }] }, "stateConditions[0].dark"],
     [{ stateConditions: [{ ...condition, reason: "" }] }, "stateConditions[0].reason"],
+    [{ stateConditions: [{ ...condition, reason: "a\0b" }] }, "stateConditions[0].reason"],
+    [{ stateConditions: [{ ...condition, reason: "\ud800" }] }, "stateConditions[0].reason"],
     [{ stateConditions: [condition, condition] }, "stateConditions[1]"],
     [{ standingSounds: [base] }, "standingSounds[0]"],
     [{ standingSounds: [{ ...sound, entityId: item.id }] }, "standingSounds[0]"],

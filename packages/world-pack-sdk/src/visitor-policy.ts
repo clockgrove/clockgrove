@@ -232,6 +232,9 @@ function stateConditions(
       : undefined;
     if (soundId && !soundIds.has(soundId))
       fail("INVALID_POLICY", `${at}.soundId`, "expected a listed standing sound");
+    const reason = text(row.reason, `${at}.reason`, "INVALID_POLICY");
+    if (reason.includes("\0") || /\p{Cs}/u.test(reason))
+      fail("INVALID_POLICY", `${at}.reason`, "jsonb holds no NUL or unpaired surrogate");
     return {
       entityId,
       state,
@@ -240,7 +243,7 @@ function stateConditions(
         : {}),
       ...(Object.hasOwn(row, "dark") ? { dark: flag(row.dark, `${at}.dark`) } : {}),
       ...(soundId && { soundId }),
-      reason: text(row.reason, `${at}.reason`, "INVALID_POLICY"),
+      reason,
     };
   });
 }
