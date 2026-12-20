@@ -121,6 +121,7 @@ it.concurrent("runs pnpm dev:world for the plain-text client and an MCP installa
       event: "clockgrove.world.ready",
       version: 1,
       origin: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+$/u),
+      mcpUrl: `${origin}/mcp`,
       scene: `${origin.replace("http:", "ws:")}/v1/projection`,
       scope: {
         tenantId: expect.any(String),
