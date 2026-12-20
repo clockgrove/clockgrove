@@ -154,6 +154,7 @@ describe("decision-model shadow tier over PostgreSQL and the native owner", () =
                 `SELECT result#>'{projectionDelta,utilityDecisions}' FROM clockgrove.command_receipts WHERE command_id='${key}'`,
               ),
             );
+            expect(JSON.stringify(encoded)).not.toContain("outside-the-menu");
             const replay = replayUtilityCommand(initial!, encoded).result;
             expect(result.value).toMatchObject({ stateHash: worldStateHash(replay.state) });
             expect(decodeCanonicalNode(encoded)).toMatchObject(
@@ -180,7 +181,6 @@ describe("decision-model shadow tier over PostgreSQL and the native owner", () =
             modelChoice: null,
             choice: second!.fallback,
           });
-          expect(JSON.stringify(replay.utilityDecisions)).not.toContain("outside-the-menu");
           const off = await run("live-off", 320_000n, new DeclaredOwner(client));
           expect(off.utilityDecisions?.length).toBeGreaterThan(0);
           for (const { record } of off.utilityDecisions!)
