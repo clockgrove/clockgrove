@@ -1,0 +1,127 @@
+import { join } from "node:path";
+import { decodeOpaqueId } from "@clockgrove/contracts";
+import {
+  buildWorldPack,
+  decodeResource,
+  encodeResource,
+  parseVisitorPolicy,
+  validateWorldPack,
+} from "@clockgrove/world-pack-sdk";
+import { createSimulatorPackPorts, previewSeedProjection, seedGenesis } from "../src/index.js";
+import { loadPack } from "./conformance/pack-source.js";
+import { type Json, sha256Hex } from "./fixtures/lamp-hall.js";
+
+/** A sealed six-room pack, optionally with no return passage from the gallery. */
+export async function caveFixture(trap = false) {
+  const { source } = await loadPack(join(import.meta.dirname, "fixtures/expedition"));
+  const { manifest, resources } = source;
+  const path = "policies/visitors.json";
+  const base = parseVisitorPolicy(decodeResource(resources[path]!, path));
+  const actors = [
+    ["lantern", "hut"],
+    ["key", "hut"],
+    ["stone", "mouth"],
+    ["slate", "mouth"],
+    ["fork", "seep"],
+    ["pin", "mouth"],
+    ["tinker", "mouth"],
+    ["hermit", "hut"],
+    ["gate", "stairs"],
+  ] as const;
+  const template = decodeResource(resources["actors/lantern.json"]!, "actors/lantern.json") as Json;
+  manifest.actors = [];
+  for (const [name, room] of actors) {
+    const id = `cave.${name}`;
+    const path = `actors/${name}.json`;
+    const bytes = encodeResource({
+      ...template,
+      id,
+      placement: { ...template.placement, space: { id: `cave.${room}`, version: 1 } },
+    });
+    resources[path] = bytes;
+    manifest.actors.push({ id, path, version: 1, sha256: await sha256Hex(bytes) });
+  }
+  const entities = actors.map(([name]) => ({
+    id: `cave.${name}`,
+    name: name === "stone" ? "singing stone" : name === "slate" ? "grey stone" : name,
+    description: name,
+    ...(name === "lantern" && { light: true }),
+    ...((name === "stone" || name === "slate") && { group: "stone" }),
+  }));
+  const cave = {
+    goal: "Bring the singing stone home.",
+    lightId: "cave.lantern",
+    items: [
+      { id: "cave.lantern", weight: 1 },
+      { id: "cave.key", weight: 1 },
+      { id: "cave.stone", weight: 1, sound: "hum" },
+      { id: "cave.slate", weight: 4 },
+      { id: "cave.fork", weight: 1, sound: "ring" },
+      { id: "cave.pin", weight: 1 },
+    ],
+    treasures: ["cave.stone"],
+    guards: [
+      { from: "cave.hut", exit: "mouth", keyId: "cave.key", refusal: "Bring the key." },
+      {
+        from: "cave.mouth",
+        exit: "seep",
+        maximumLoad: 3,
+        refusal: "Too heavy. Leave something at home.",
+      },
+      {
+        from: "cave.stairs",
+        exit: "ledge",
+        toolId: "cave.key",
+        targetId: "cave.gate",
+        refusal: "Turn the key in the gate.",
+      },
+    ],
+    decisions: {
+      tinker: {
+        actorId: "cave.tinker",
+        fixed: "collect",
+        route: ["cave.mouth", "cave.seep", "cave.stairs", "cave.seep"],
+        choir: "cave.seep",
+        trinkets: ["cave.pin"],
+      },
+      hermit: {
+        actorId: "cave.hermit",
+        fixed: "request-fork",
+        forkId: "cave.fork",
+        request: "Find my fork.",
+        clue: "Follow the singing.",
+      },
+    },
+  };
+  const policy = parseVisitorPolicy({
+    ...base,
+    entities,
+    spaces: base.spaces.map((room) => ({
+      ...room,
+      ...(room.id === "cave.ledge" && { dark: true }),
+      ...(trap && room.id === "cave.gallery" && { exits: [] }),
+    })),
+    game: { cave },
+  });
+  resources[path] = encodeResource(policy);
+  manifest.policies.find((p: Json) => p.path === path).sha256 = await sha256Hex(resources[path]);
+  const ports = { sha256: sha256Hex };
+  const packPorts = createSimulatorPackPorts(ports);
+  const preview = await previewSeedProjection(source, ports);
+  if (!preview.ok) throw new Error(JSON.stringify(preview.error));
+  manifest.expectedSeedProjectionHash = preview.value.actual;
+  const validated = await validateWorldPack(source, packPorts);
+  if (!validated.ok) throw new Error(JSON.stringify(validated.error));
+  const built = await buildWorldPack(source, packPorts);
+  if (!built.ok) throw new Error(JSON.stringify(built.error));
+  const seed = await seedGenesis({ artifact: built.value.artifact, source }, ports);
+  if (!seed.ok) throw new Error(JSON.stringify(seed.error));
+  return {
+    source,
+    home: decodeOpaqueId(policy.entrySpaceId, "SpaceId"),
+    definition: {
+      state: seed.value.bundle.state,
+      policy: { ...policy, spaceDefinitions: validated.value.spaces },
+    },
+  };
+}

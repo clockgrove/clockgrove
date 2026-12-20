@@ -1,4 +1,9 @@
 {
+  "test/cave-rules.journey.test.ts": {
+    "tier": 0,
+    "seconds": 1,
+    "claim": "Seeded cave turns enforce guards, exchange loose valuables and recover the fork and treasure"
+  },
   "test/cave-session.journey.test.ts": {
     "tier": 0,
     "seconds": 1,

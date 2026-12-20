@@ -1,0 +1,338 @@
+import type { SpaceId } from "@clockgrove/contracts";
+import { answer, collect } from "./cave-choices.js";
+import { choirHints, normalize, parseCommand, refusal } from "./cave-commands.js";
+import type { PrivateGameDefinition } from "./private-game.js";
+
+type Location = { room: string } | { holder: string } | { credit: string } | "hermit" | "tinker";
+
+/** Item slots follow the validated policy order. Absent visitors are at home. */
+export interface CaveState {
+  readonly visitors: readonly { actor: string; place: string }[];
+  readonly locations: readonly Location[];
+  readonly lit: boolean;
+  readonly opened: readonly number[];
+  readonly phase: number;
+  readonly collected: readonly string[];
+  readonly won: boolean;
+}
+
+export type CaveEvent =
+  | NonNullable<ReturnType<typeof collect>>
+  | ReturnType<typeof answer>
+  | { kind: "walk"; actorId: string; place: string }
+  | { kind: "deposit"; itemId: string; actor: string }
+  | { kind: "recall"; itemId: string; holder: string };
+
+type Move = {
+  action: string;
+  message: string;
+  reason?: string | undefined;
+  move?: { actor: string; place: string };
+  item?: { index: number; to: Location };
+  open?: number;
+  event?: CaveEvent;
+};
+
+export type CaveTurn =
+  | { ok: true; state: CaveState; events: readonly CaveEvent[]; message: string }
+  | { ok: false; reason: string };
+
+/** Bind only a seeded, validated cave. The host supplies identities, never command text. */
+export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: SpaceId) {
+  const rules = policy.game?.cave;
+  if (!rules || policy.entrySpaceId !== home)
+    throw new Error("Expected cave rules at the visitor entry");
+  const {
+    items,
+    guards,
+    lightId,
+    treasures,
+    decisions: { tinker, hermit },
+    goal,
+  } = rules;
+  const rooms = new Map(policy.spaces.map((room) => [room.id, room]));
+  const entities = new Map(policy.entities.map((item) => [item.id, item]));
+  const index = new Map(items.map((item, i) => [item.id, i]));
+  const name = (id: string) => entities.get(id)!.name;
+  const origin = new Map<string, string>();
+  if (
+    policy.mobility ||
+    policy.standingSounds ||
+    policy.stateConditions ||
+    policy.spaces.some(
+      (room) => room.denyEntry || room.lights || room.exits.some((e) => e.lit || e.reverse),
+    ) ||
+    policy.entities.some(
+      (item) =>
+        item.discoverBy ||
+        item.irreversible ||
+        item.irreversibleUses ||
+        item.toolUses ||
+        item.targetUses ||
+        item.visitorUses,
+    )
+  )
+    throw new Error("Caves use only cave movement and item rules");
+  for (const { id } of policy.entities) {
+    const actor = seed.entities.find((entity) => entity.objectId === id);
+    if (
+      !actor ||
+      !rooms.has(actor.spaceId) ||
+      actor.containment?.containerId ||
+      (actor.lifecycle && actor.lifecycle.status !== "active")
+    )
+      throw new Error(`Missing loose cave actor ${id}`);
+    origin.set(id, actor.spaceId);
+  }
+  const start = tinker.route[0]!;
+  const hermitRoom = origin.get(hermit.actorId)!;
+  if (
+    rooms.get(home)?.dark ||
+    origin.get(lightId) !== home ||
+    origin.get(tinker.actorId) !== start ||
+    origin.get(hermit.forkId) !== tinker.choir ||
+    tinker.trinkets.some((id) => origin.get(id) !== start) ||
+    guards.some((g) => "targetId" in g && origin.get(g.targetId) !== g.from)
+  )
+    throw new Error("Misplaced cave light, tinker, trinket, fork or target");
+  const uses = guards.flatMap((g) =>
+    "toolId" in g
+      ? [JSON.stringify([g.from, normalize(name(g.toolId)), normalize(name(g.targetId))])]
+      : [],
+  );
+  const names = items.map((item) => normalize(name(item.id)));
+  if (
+    new Set(uses).size !== uses.length ||
+    new Set(names).size !== items.length ||
+    names.some((n) => n.startsWith("the ") || n.includes(" on ")) ||
+    policy.entities.some((e) => e.group && names.includes(normalize(e.group))) ||
+    policy.spaces.some(
+      (room) => new Set(room.exits.map((e) => normalize(e.name))).size !== room.exits.length,
+    )
+  )
+    throw new Error("Cave commands must have distinct names");
+  const hints = choirHints(policy.spaces, tinker.choir);
+  const floor = (id: string): Location => ({ room: origin.get(id)! });
+  function initial(): CaveState {
+    return {
+      visitors: [],
+      locations: items.map(({ id }) => (tinker.trinkets.includes(id) ? "tinker" : floor(id))),
+      lit: false,
+      opened: [],
+      phase: 0,
+      collected: [],
+      won: false,
+    };
+  }
+  const slot = (s: CaveState, id: string) => s.locations[index.get(id)!]!;
+  function loose(loc: Location, room: string) {
+    return typeof loc === "object" && "room" in loc && loc.room === room;
+  }
+  function menu(s: CaveState, actor: string) {
+    const place = s.visitors.find((v) => v.actor === actor)?.place ?? home;
+    const room = rooms.get(place)!;
+    function held(id: string) {
+      const loc = slot(s, id);
+      return typeof loc === "object" && "holder" in loc && loc.holder === actor;
+    }
+    const inventory = items.filter((i) => held(i.id));
+    const load = inventory.reduce((total, item) => total + item.weight, 0);
+    const lit = held(lightId) && s.lit;
+    const visible = items
+      .filter((item) => loose(slot(s, item.id), place))
+      .map((item) => entities.get(item.id)!);
+    const moves: Move[] = [];
+    if (!s.won) {
+      moves.push(
+        { action: "wait", message: "You wait." },
+        { action: "listen", message: hints.get(place) ?? "No choir is audible here." },
+      );
+      for (const exit of room.exits) {
+        const i = guards.findIndex((g) => g.from === place && g.exit === exit.name);
+        const guard = guards[i];
+        const target = rooms.get(exit.to)!;
+        const reason =
+          (guard && refusal(guard, held, load, s.opened, i)) ??
+          (target.dark && !lit ? "Light your lantern before entering the dark." : undefined);
+        moves.push({
+          action: `go ${exit.name}`,
+          move: { actor, place: exit.to },
+          message: target.description,
+          reason,
+        });
+        if (guard && "toolId" in guard && held(guard.toolId) && !s.opened.includes(i)) {
+          moves.push({
+            action: `use ${name(guard.toolId)} on ${name(guard.targetId)}`,
+            open: i,
+            message: `You open the way toward ${exit.name}.`,
+          });
+        }
+      }
+      for (const item of visible)
+        moves.push({
+          action: `take ${item.name}`,
+          item: { index: index.get(item.id)!, to: { holder: actor } },
+          message: `You take the ${item.name}.`,
+        });
+      if (held(lightId) && !lit) moves.push({ action: "light", message: "Your lantern shines." });
+      if (place === home) {
+        for (const { id } of inventory) {
+          const i = index.get(id)!;
+          moves.push({
+            action: `drop ${name(id)}`,
+            item: { index: i, to: { room: home } },
+            message: `You leave the ${name(id)} at home.`,
+          });
+          if (treasures.includes(id))
+            moves.push({
+              action: `deposit ${name(id)}`,
+              item: { index: i, to: { credit: actor } },
+              event: { kind: "deposit", actor, itemId: id },
+              message: `You deposit the ${name(id)}.`,
+            });
+        }
+        s.locations.forEach((loc, i) => {
+          if (typeof loc !== "object" || !("holder" in loc) || loc.holder === actor) return;
+          const id = items[i]!.id;
+          moves.push({
+            action: `recall ${name(id)}`,
+            move: { actor: loc.holder, place: home },
+            item: { index: i, to: floor(id) },
+            event: { kind: "recall", holder: loc.holder, itemId: id },
+            message: `The ${name(id)} returns to its starting place. Its holder returns home.`,
+          });
+        });
+      }
+      if (place === hermitRoom) {
+        const event = answer(hermit, slot(s, hermit.forkId) === "hermit");
+        moves.push({ action: "talk", event, message: event.message });
+        if (held(hermit.forkId)) {
+          const clue = answer(hermit, true);
+          moves.push({
+            action: `return ${name(hermit.forkId)}`,
+            item: { index: index.get(hermit.forkId)!, to: "hermit" },
+            event: clue,
+            message: clue.message,
+          });
+        }
+      }
+    }
+    return { place, room, visible, inventory, load, lit, moves };
+  }
+
+  function advance(s: CaveState, m: Move) {
+    const events: CaveEvent[] = m.event ? [m.event] : [];
+    const visitors = m.move ? s.visitors.filter((v) => v.actor !== m.move!.actor) : s.visitors;
+    const locations = m.item ? s.locations.with(m.item.index, m.item.to) : s.locations;
+    const phase = (s.phase + 1) % tinker.route.length;
+    const place = tinker.route[phase]!;
+    events.push({ kind: "walk", actorId: tinker.actorId, place });
+    const exchange = collect(
+      tinker,
+      place,
+      home,
+      items.filter((item, i) => item.sound && loose(locations[i]!, place)),
+      s.collected,
+    );
+    let after = locations;
+    if (exchange) {
+      events.push(exchange);
+      after = locations
+        .with(index.get(exchange.itemId)!, { room: tinker.choir })
+        .with(index.get(exchange.trinketId)!, { room: place });
+    }
+    const state: CaveState = {
+      visitors: m.move && m.move.place !== home ? [...visitors, m.move] : visitors,
+      locations: after,
+      phase,
+      lit: m.action === "light" || (s.lit && m.item?.index !== index.get(lightId)),
+      collected: exchange ? [...s.collected, exchange.itemId] : s.collected,
+      opened: m.open === undefined ? s.opened : [...s.opened, m.open].sort((a, b) => a - b),
+      won: treasures.every((id) => {
+        const loc = after[index.get(id)!]!;
+        return typeof loc === "object" && "credit" in loc;
+      }),
+    };
+    return { state, events, message: m.message, ok: true } as const;
+  }
+
+  function turn(state: CaveState, text: string, actor = "solo"): CaveTurn {
+    if (state.won) return { ok: false, reason: "All treasures are home." };
+    const { visible, moves } = menu(state, actor);
+    const parsed = parseCommand(text, visible);
+    if (parsed.reason) return { ok: false, reason: parsed.reason };
+    const move = moves.find((m) => normalize(m.action) === parsed.command);
+    if (!move || move.reason)
+      return { ok: false, reason: move?.reason ?? "You cannot do that here." };
+    return advance(state, move);
+  }
+  function* transitions(state: CaveState, actor = "solo") {
+    for (const m of menu(state, actor).moves)
+      if (!m.reason) yield { action: m.action, state: advance(state, m).state };
+  }
+  function actions(state: CaveState, actor = "solo") {
+    return menu(state, actor)
+      .moves.filter((m) => !m.reason)
+      .map((m) => m.action);
+  }
+  function view(s: CaveState, actor = "solo") {
+    const { place, room, inventory, visible, lit, load, moves } = menu(s, actor);
+    const fixtures = policy.entities.filter(
+      (e) =>
+        !index.has(e.id) &&
+        (e.id === tinker.actorId ? tinker.route[s.phase] : origin.get(e.id)) === place,
+    );
+    const remaining = treasures
+      .filter((id) => {
+        const loc = slot(s, id);
+        return typeof loc !== "object" || !("credit" in loc);
+      })
+      .map(name);
+    const credit = s.locations.filter(
+      (loc) => typeof loc === "object" && "credit" in loc && loc.credit === actor,
+    ).length;
+    return {
+      place,
+      name: room.name,
+      description: room.description,
+      exits: room.exits.map((e) => e.name),
+      visible: [...visible, ...fixtures].map((e) => e.name),
+      inventory: inventory.map((i) => name(i.id)),
+      lit,
+      load,
+      goal,
+      remaining,
+      credit,
+      score: treasures.length - remaining.length,
+      won: s.won,
+      actions: moves.filter((m) => !m.reason).map((m) => m.action),
+    };
+  }
+  // A room number, a holder string and a one-element credit array cannot alias.
+  const roomNumbers = new Map(policy.spaces.map((room, i) => [room.id, i]));
+  function position(s: CaveState) {
+    return JSON.stringify([
+      s.visitors,
+      s.locations.map((loc) => {
+        if (loc === "hermit") return true;
+        if (loc === "tinker") return false;
+        if ("room" in loc) return roomNumbers.get(loc.room);
+        if ("holder" in loc) return loc.holder;
+        return [loc.credit];
+      }),
+      s.lit,
+      s.opened,
+      s.phase,
+      s.collected,
+      s.won,
+    ]);
+  }
+  return {
+    initial,
+    turn,
+    actions,
+    view,
+    transitions,
+    position,
+  };
+}
