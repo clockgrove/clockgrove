@@ -309,8 +309,8 @@ The command `why?` explains that event, even after victory. It is journalled
 and can start a hunt but never advances the tinker.
 
 A refusal returns `{ ok: false, reason }` without advancing time. Success returns
-`{ ok: true, record }`. Serialize turns per game and persist the returned record
-before acknowledging it. The private game or shared board's `journal()` returns
+`{ ok: true, record }`. Serialize commands per game and persist the journal
+whenever `journalSize()` grows before acknowledging the command. The private game or shared board's `journal()` returns
 a detached copy. Replay starts at genesis and checks the ordered records, including
 character events. The host must supply authoritative identities and history.
 Replay checks consistency and cannot authenticate the writer.
@@ -327,3 +327,36 @@ pair is the fixed choice for `act`, an invalid key or a failed call. With no
 pair there is no choice or model call. When present, a record's `decisions` lists the
 menus, model outcomes and effective choices in order. Resume checks them against
 the board without contacting the model.
+
+When several loose objects match a noun, `visitor.meaning` offers just their
+take actions and `clarify`. The fixed clarification asks which one without
+spending a physical turn. A clarification, whether chosen or fixed, records the
+question, decision and empty event list. Its `turn` is a one-based journal
+position. Refusals without a decision add no record. A selected take goes
+through the usual move check.
+
+Use `corner tinker` in his room. At `tinker.corner` he can flee (fixed), hide,
+bargain or bluff before continuing his walk. A bargain is an offer. Only the
+usual collection rule can move an object.
+
+On `talk` or returning the fork, `hermit.trust` evaluates the speaking visitor
+anew. By default she doubts them until the fork is returned. Only once it is
+back and she trusts them can `hermit.secret` share (fixed) or withhold the
+clue. Refusing to confide never prevents the return itself.
+
+### Tinker memory and Why?
+
+Only a successful `drop` at home counts toward the tinker's memory. Visitors
+on a shared board contribute together, even when each visitor has a separate
+hunt under per-visitor renewal. On the third drop and each subsequent
+turn he looks at home first, if he can get there and back by directed passages.
+The `inspect` event records his round trip from the current stop and the loose
+items he finds before his usual patrol step. The cache remains safe. Inspection
+changes no holdings or patrol phase, so the solver omits the saturated count
+from its position key.
+
+Call `why()` on a private game or shared visitor for the last turn's reasons,
+or `why(turn)` with a one-based journal turn. The returned lines explain the
+patrol, learned inspections and choices, including why a fallback was used.
+A missing turn gives an empty list. Reading reasons neither advances the game
+nor contacts a model.

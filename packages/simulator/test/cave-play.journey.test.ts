@@ -59,6 +59,7 @@ it("recalls an abandoned key, preserves its holder's treasure and replays a shar
   alice.act("deposit singing stone");
   expect(alice.view()).toMatchObject({ score: 1, credit: 1, remaining: [], won: true });
   expect(bob.view()).toMatchObject({ score: 1, credit: 0, inventory: ["key"], won: true });
+  expect(board.journalSize()).toBe(6);
   const history = board.journal();
   expect(history.map((r) => r.actor)).toEqual([a, a, a, b, b, a]);
   const replay = cave.shared("mine", history);
@@ -221,4 +222,90 @@ it("discards a shared answer if another visitor advanced the board", async () =>
   bob.act("wait");
   expect(await pending).toEqual({ ok: false, reason: "The board changed." });
   expect(board.journal().map((turn) => turn.actor)).toEqual(["alice", "alice", "alice", "bob"]);
+});
+
+it("shares drop memory across renewed hunts while keeping personal patrols", async () => {
+  const { definition } = await caveFixture(false, "renewal");
+  const games = createPrivateGameWorld(definition, issuer).cave(issuer);
+  const board = games.shared("learning");
+  const alice = board.visitor(decodeOpaqueId("alice", "SubjectId"));
+  const b = decodeOpaqueId("bob", "SubjectId");
+  const bob = board.visitor(b);
+  for (const visitor of [alice, bob, alice]) {
+    visitor.act("take key");
+    visitor.act("drop key");
+  }
+  const history = board.journal();
+  expect(history.map((r) => r.events[0]!.kind)).toEqual([
+    "renewal",
+    "walk",
+    "renewal",
+    "walk",
+    "walk",
+    "inspect",
+  ]);
+  expect(history[5]!.events[1]).toMatchObject({ kind: "walk", place: "cave.mouth" });
+  const resumed = games.shared("learning", history);
+  resumed.visitor(b).act("take key");
+  expect(resumed.journal()[6]!.events).toMatchObject([
+    { kind: "inspect", place: "cave.hut", found: ["cave.lantern"] },
+    { kind: "walk", place: "cave.seep" },
+  ]);
+});
+
+it("looks first at the third shared drop and explains the reconstructed round", () => {
+  const board = cave.shared("learning");
+  const alice = board.visitor(decodeOpaqueId("alice", "SubjectId"));
+  const bob = board.visitor(decodeOpaqueId("bob", "SubjectId"));
+  for (const visitor of [alice, bob]) {
+    visitor.act("take key");
+    visitor.act("drop key");
+  }
+  expect(alice.act("drop key").ok).toBe(false);
+  alice.act("take key");
+  expect(
+    board
+      .journal()
+      .flatMap((r) => r.events)
+      .filter((e) => e.kind === "inspect"),
+  ).toEqual([]);
+  alice.act("drop key");
+  expect(board.journal()[5]!.events).toEqual([
+    {
+      kind: "inspect",
+      actorId: "cave.tinker",
+      place: "cave.hut",
+      route: ["cave.seep", "cave.mouth", "cave.hut", "cave.mouth", "cave.seep"],
+      found: ["cave.lantern", "cave.key"],
+    },
+    { kind: "walk", actorId: "cave.tinker", place: "cave.stairs" },
+  ]);
+  const history = board.journal();
+  const restored = cave.shared("learning", history);
+  const visitor = restored.visitor(decodeOpaqueId("bob", "SubjectId"));
+  expect(visitor.why()).toEqual([
+    "cave.tinker looked in cave.hut first because visitors left things there three times.",
+    "cave.tinker walked to cave.stairs, the next stop on his patrol.",
+  ]);
+  expect(visitor.why(4)).toEqual([
+    "cave.tinker walked to cave.mouth, the next stop on his patrol.",
+    "cave.tinker (Models off, using the fallback): Take cave.stone (hum) to cave.seep and leave cave.pin in cave.mouth.",
+  ]);
+  expect(restored.journal()).toEqual(history);
+  visitor.act("talk");
+  expect(visitor.why()[0]).toBe(
+    "cave.hermit (Models off, using the fallback): Decline to confide in bob.",
+  );
+  expect(restored.journal()[6]!.events[1]).toMatchObject({ kind: "inspect", place: "cave.hut" });
+});
+
+it("explains a pass and a corner response from their recorded choices", async () => {
+  const game = cave.start();
+  for (const command of ["take key", "go mouth", "wait"]) game.act(command);
+  await game.actLive("wait", async () => "pass");
+  expect(game.why()[1]).toBe("cave.tinker (Model choice): Leave everything in place.");
+  await game.actLive("corner tinker", async () => "invented");
+  expect(game.why()[0]).toBe(
+    "cave.tinker (Invalid choice, using the fallback): The tinker slips past you and runs.",
+  );
 });

@@ -15,7 +15,7 @@ type Guest = ReturnType<GameIssuer["issue"]>;
 
 export type CaveChooser = (point: LiveDecisionPoint) => Promise<string | null>;
 
-/** One accepted command and all character decisions it triggered. */
+/** One accepted command or decision-bearing refusal. Turn indexes the journal. */
 export interface CaveRecord {
   readonly mode: "private" | "shared";
   readonly gameId: string;
@@ -25,6 +25,44 @@ export interface CaveRecord {
   readonly message: string;
   readonly events: readonly CaveEvent[];
   readonly decisions?: readonly LiveDecisionRecord[];
+}
+
+function explain(record: CaveRecord) {
+  const reasons: string[] = [];
+  const sources = {
+    picked: "Model choice",
+    invalid: "Invalid choice, using the fallback",
+    unavailable: "Model unavailable, using the fallback",
+    off: "Models off, using the fallback",
+  };
+  function decision(point: string) {
+    const d = record.decisions?.find((d) => d.pointId === point);
+    if (!d) return;
+    const option = d.options.find((o) => o.key === d.choice)!;
+    reasons.push(`${d.actorId} (${sources[d.status]}): ${option.description}`);
+  }
+  decision("visitor.meaning");
+  for (const event of record.events) {
+    switch (event.kind) {
+      case "speech":
+        decision("hermit.trust");
+        decision("hermit.secret");
+        break;
+      case "corner":
+        decision("tinker.corner");
+        break;
+      case "inspect":
+        reasons.push(
+          `${event.actorId} looked in ${event.place} first because visitors left things there three times.`,
+        );
+        break;
+      case "walk":
+        reasons.push(`${event.actorId} walked to ${event.place}, the next stop on his patrol.`);
+        decision("tinker.collect");
+        break;
+    }
+  }
+  return reasons;
 }
 
 /** Only the trusted host may open a board or bind an authenticated subject. */
@@ -57,7 +95,8 @@ export function caveGames(cave: ReturnType<typeof bindCave>, issuer: GameIssuer)
         );
       }
       function* stepsFor(command: string): Generator<LiveDecisionPoint, CaveTurn, string> {
-        const current = personal?.get(actor)?.state ?? state;
+        const progress = personal?.get(actor)?.state;
+        const current = progress ? { ...progress, homeDrops: state.homeDrops ?? 0 } : state;
         if (personal && normalize(command) === "why?") {
           const renewal = renewalForTurn()!;
           return {
@@ -70,22 +109,27 @@ export function caveGames(cave: ReturnType<typeof bindCave>, issuer: GameIssuer)
         return yield* cave.steps(current, command, actor);
       }
       function commit(command: string, result: CaveTurn, decisions: LiveDecisionRecord[]) {
-        if (!result.ok) return result;
+        if (!result.ok && !decisions.length) return result;
         const turn = records.length + 1;
-        const renewal = renewalForTurn();
+        const renewal = result.ok ? renewalForTurn() : undefined;
+        const events = result.ok ? result.events : [];
         const record: CaveRecord = {
           mode,
           gameId,
           actor,
           turn,
           command,
-          message: result.message,
-          events: renewal && renewal.turn === turn ? [renewal, ...result.events] : result.events,
+          message: result.ok ? result.message : result.reason,
+          events: renewal && renewal.turn === turn ? [renewal, ...events] : events,
           ...(decisions.length && { decisions }),
         };
-        if (personal && renewal) personal.set(actor, { state: result.state, renewal });
-        else state = result.state;
         records.push(record);
+        if (!result.ok) return result;
+        if (personal && renewal) {
+          const { homeDrops, ...progress } = result.state;
+          if (homeDrops) state = { ...state, homeDrops };
+          personal.set(actor, { state: progress, renewal });
+        } else state = result.state;
         return { ok: true, record: structuredClone(record) } as const;
       }
       function act(command: string) {
@@ -122,6 +166,10 @@ export function caveGames(cave: ReturnType<typeof bindCave>, issuer: GameIssuer)
         }
         return commit(command, step.value, decisions);
       }
+      function why(turn = records.length): readonly string[] {
+        const record = records[turn - 1];
+        return record ? explain(record) : [];
+      }
       function view() {
         const own = cave.view(personal?.get(actor)?.state ?? state, actor);
         if (!personal) return own;
@@ -130,17 +178,20 @@ export function caveGames(cave: ReturnType<typeof bindCave>, issuer: GameIssuer)
           if (progress.state.lit) burningLanterns.push(holder);
         return { ...own, burningLanterns, actions: [...own.actions, "why?"] };
       }
-      return { act, actLive, view };
+      return { act, actLive, why, view };
     }
 
     for (const record of history) {
-      const actual = visitor(record.actor, record.decisions).act(record.command);
-      if (!actual.ok || !bytesEqual(canonicalBytes(actual.record), canonicalBytes(record))) {
+      const index = records.length;
+      visitor(record.actor, record.decisions).act(record.command);
+      const actual = records[index];
+      if (!actual || !bytesEqual(canonicalBytes(actual), canonicalBytes(record))) {
         throw new Error("Inconsistent cave journal");
       }
     }
     return {
       visitor: (id: string) => visitor(id),
+      journalSize: () => records.length,
       journal: (): readonly CaveRecord[] => structuredClone(records),
     };
   }
@@ -148,12 +199,22 @@ export function caveGames(cave: ReturnType<typeof bindCave>, issuer: GameIssuer)
   function resume({ gameId, guestId }: Guest, history: readonly CaveRecord[]) {
     decodeOpaqueId(guestId, "WorldPersonaId");
     const game = board(gameId, guestId, history);
-    return { gameId, guestId, ...game.visitor(guestId), journal: game.journal };
+    return {
+      gameId,
+      guestId,
+      ...game.visitor(guestId),
+      journal: game.journal,
+      journalSize: game.journalSize,
+    };
   }
 
   function shared(gameId: string, history: readonly CaveRecord[] = []) {
     const game = board(gameId, null, history);
-    return { visitor: (subject: SubjectId) => game.visitor(subject), journal: game.journal };
+    return {
+      visitor: (subject: SubjectId) => game.visitor(subject),
+      journal: game.journal,
+      journalSize: game.journalSize,
+    };
   }
 
   return { start: () => resume(issuer.issue(), []), resume, shared };

@@ -94,7 +94,7 @@ export function openCaveGames(options: {
     const result = command === undefined ? undefined : visitor.act(command);
     const id = "gameId" in game ? game.gameId : gameId;
     const actor = "guestId" in game ? game.guestId : principal;
-    if (!saved || result?.ok) {
+    if (!saved || game.journalSize() !== records.length) {
       db.prepare("INSERT OR REPLACE INTO caves VALUES (?, ?, ?, ?, ?)").run(
         board,
         id,
