@@ -8,112 +8,100 @@ Code: `packages/application/src/decision-shadow.ts`; gateway adapter `gatewaySha
 
 ## Live utility decisions
 
-For a physical world command the kernel matches the first declared point in scope whose
-trigger holds, with at least two distinct eligible actions. A trusted owner may use the
-point's `modelAlias` when its primary `WORLD_MODEL_CONFIG` route uses the Vercel AI Gateway
-credential. The gateway checks the per-call reservation against the point's remaining
-command budget and applies the host spend cap. Missing routes and credentials leave the
-model off. Branches and previews run deterministically.
+For physical commands with at least two distinct eligible actions, the kernel takes the first
+in-scope declaration whose trigger holds. Only trusted owners with a Vercel AI Gateway
+credential on the primary `WORLD_MODEL_CONFIG` route for `modelAlias` can call models.
+Branches and previews stay deterministic. The gateway enforces host spend caps and checks
+each reservation against the point’s remaining command budget.
 
-The owner releases the trial transaction before calling the gateway. A different action
-changes the world used to score later menus, so the owner reruns the kernel with the
-ordered answers before asking the next question. The committing transaction checks the
-whole scored sequence again. A refused, unavailable, uncertain or invalid answer takes
-the scored fallback. Rejected text is discarded.
+Owners release trial transactions before calls. When choices change later menus, owners
+rerun the kernel with ordered answers. They always recheck the
+sequence at commit. Refusals, outages, uncertainty and invalid answers use the scored
+fallback. Discard rejected text.
 
-The command receipt's `projectionDelta.utilityDecisions` holds the canonical ordered
-subject hashes, offered keys, fallback, accepted model choice and actual resolution. A terminal
-`deferred` trial explains where the event budget stopped dispatch. It has no action effect.
-`replayUtilityCommand` checks this sequence against the original kernel input without a
-gateway. Partition replay folds the resulting committed events. Diagnostic shadow runs
-below operate independently and never dispatch actions.
+Receipt `projectionDelta.utilityDecisions` records canonical subject hashes, offered keys,
+fallbacks, accepted choices and resolutions in order. Terminal `deferred` marks event-budget
+exhaustion without dispatch. `replayUtilityCommand` verifies against original kernel input
+offline. Partition replay folds committed events. Independent shadow diagnostics never dispatch.
 
 ## Declaration
 
-Decision points are pack data under `policy.utility.decisionPoints`
-([domain contract](../../packages/domain/docs/utility.md#decision-points)).
-`decisionShadowDeclarations(policy)` returns them with the ambiguity declaration, or `undefined`
-(tier off).
+`decisionShadowDeclarations(policy)` returns pack [decision points](../../packages/domain/docs/utility.md#decision-points)
+(`policy.utility.decisionPoints`) with ambiguity, or `undefined` when disabled.
 
-- **Sampling.** The kernel requests planning under the pack’s `ambiguity` rule. An operator’s
-  `samplingMargin` overrides it, sampling top-two gaps within the raw margin. Failing both, the
-  kernel tries the optional `novelty` rule.
-- **Classification.** Gaps within `cohortMargin` (a raw bigint or `{maxMarginBp}` relative to
-  the best score) qualify. Fallback: `samplingMargin`, the ambiguity score-margin bound, then
-  unclassified. `utilityMargin.maxMargin` records the effective bound.
+- **Sampling.** Operator `samplingMargin` (raw top-two gap limit) overrides pack
+  `ambiguity` for kernel planning requests. Try optional `novelty` if neither matches.
+- **Classification.** `utilityMargin.maxMargin` bounds qualifying gaps by `cohortMargin`
+  (raw bigint or `{maxMarginBp}` relative to best score), then `samplingMargin`, then
+  ambiguity score-margin. Unbounded gaps are unclassified.
 
 ## Run
 
-`runDecisionShadow({subjects, declarations, decider})` reads committed `{commandId, trace}`
-decisions and returns `DecisionShadowRecord`s without writing the world.
+`runDecisionShadow({subjects, declarations, decider})` maps committed `{commandId, trace}`
+to `DecisionShadowRecord`s without world writes. Without a decider, return nothing.
 
-1. Utility decisions need two eligible candidates and a planning request from the trace
-   (`planningRequestFor`) or the raw `samplingMargin`.
-2. Use the first matching actor or archetype point. `score-margin` requires a top-two `margin`
-   within `maxMargin`. `declared-ambiguity` accepts any request.
-3. Exceeding per-run `maxCalls` or `maxMicrousd` records `over-budget` with detail `calls` or
-   `spend` and skips the call. Unknown cost charges `reservedMicrousd`, else the remaining
-   spend budget.
-4. The decider chooses among lexically ordered candidate keys and `cant_tell`, seeing the point’s
-   candidate features and every `level: "actor"` feature, never scores, ranking or fallback.
-   `UTILITY_FEATURE_SCALES` formats shares (`3372/10000 (33.72%)`), flags (`yes`/`no`) and
-   durations (`ms`), with a legend of units, ranges and meanings; unscaled features are refused.
-5. Outcomes: `picked` (confidence meets `confidenceThreshold`); `low-confidence` (absent or below);
-   `cant-tell`; `failed` (gateway failure or unknown label); `over-budget` (`shared-budget`: the
-   decider returned `budget_exceeded` before any provider call, using no point budget). Every outcome
-   but `picked` keeps the utility choice.
+1. Require two eligible utility candidates and either a trace planning request
+   (`planningRequestFor`) or raw `samplingMargin` qualification.
+2. Take the first matching actor/archetype point. `score-margin` requires top-two
+   `margin` within `maxMargin`. `declared-ambiguity` accepts any request.
+3. Exceeding per-run `maxCalls` or `maxMicrousd` skips the call as `over-budget`
+   (`calls` or `spend`). Unknown costs consume `reservedMicrousd` or remaining funds.
+4. Offer lexically sorted candidate keys and `cant_tell`. Show only declared candidate
+   features and all `level: "actor"` features, hiding scores, ranking and fallback.
+   `UTILITY_FEATURE_SCALES` rejects unscaled features and formats shares
+   (`3372/10000 (33.72%)`), flags (`yes`/`no`) and durations (`ms`) with units,
+   ranges and meanings.
+5. Only `picked` (confidence meets `confidenceThreshold`) replaces the utility choice.
+   Others include `low-confidence` (missing/below threshold), `cant-tell`, `failed`
+   (gateway failure/unknown label) and `over-budget` (`shared-budget` when the decider
+   returns `budget_exceeded` before provider dispatch, consuming no point budget).
 
-Without a decider (models off) it returns nothing.
-
-`decisionShadowSkips({subjects, declarations})` lists each decision steps 1 and 2 skipped, with
-reason `not-utility-tier`, `single-candidate`, `no-ambiguity-condition`, `out-of-point-scope` or
-`trigger-not-met`. It calls no model.
+`decisionShadowSkips({subjects, declarations})` lists steps 1–2 exclusions without model calls
+(`not-utility-tier`, `single-candidate`, `no-ambiguity-condition`, `out-of-point-scope`,
+`trigger-not-met`).
 
 ## Record
 
-`DecisionShadowRecord` is plain JSON: identity (`pointId`, `requestId`, `signature`, `objectId`, `commandId`, `simulationTime`,
-`policyVersion`); `trigger` with its margin; `candidates` (`key`, `score`, shown `features`, all
-strings); `utilityChoice`; `utilityMargin` (top-two gap, `maxMargin`, null without a bound,
-`withinDeclaredMargin`); `shadow` (`status`, `choice`, `confidenceBp`, `detail`); model alias,
-threshold, `model`, `latencyMs`, `costMicrousd` (null when unknown); and `llm`, `{status: "not-run"}`,
-reserved for an LLM planning choice.
+`DecisionShadowRecord` JSON includes identity (`pointId`, `requestId`, `signature`, `objectId`,
+`commandId`, `simulationTime`, `policyVersion`), `trigger` with margin, `candidates`
+(string `key`, `score`, shown `features`), `utilityChoice`, `utilityMargin` (top-two gap,
+nullable bound `maxMargin`, `withinDeclaredMargin`), `shadow` (`status`, `choice`,
+`confidenceBp`, `detail`), model alias, threshold, `model`, `latencyMs`, `costMicrousd`
+(null if unknown) and reserved planning field `llm` (`{status: "not-run"}`).
 
-The `signature` (tag `clockgrove-decision-signature-v3`) hashes:
+`signature` (`clockgrove-decision-signature-v3`) hashes recurring situations by
 
-- the point ID;
-- the actor, or its archetype when `signatureScope` is `archetype`;
-- the sorted candidate option IDs and the utility choice;
-- the margin bucket (`none`, `small` or `large`, by the point's `marginBuckets`), also stored as
-  `marginBucket`;
-- the band of each actor-level feature: the quarter (`0` to `3`) of its range, or `yes`/`no`.
+- point ID,
+- actor (archetype for `signatureScope` of `archetype`),
+- sorted candidate option IDs and utility choice,
+- stored `marginBucket` (`none`, `small`, `large` per point’s `marginBuckets`),
+- actor feature bands (range quarters `0`–`3` or `yes`/`no`).
 
-Scores, features, label, confidence, latency and cost are unhashed: a repeat signature is a recurring
-situation, not an exact match.
+Raw scores/features, label, confidence, latency and cost stay unhashed.
 
 ## Journal
 
-`journalDecisionShadow` appends the record as one `DecisionShadowRecorded` event (schema 2,
-`operator_evidence`). Its trusted command `trusted:decision-shadow:<digest>` derives from
-request, actor, time and point; no projection delta. An exact retry answers from the stored
-receipt. Partition replay ignores the event type and never calls a model.
+`journalDecisionShadow` appends one `DecisionShadowRecorded` (schema 2, `operator_evidence`)
+without projection delta. Trusted command `trusted:decision-shadow:<digest>` hashes request,
+actor, time and point. Exact retries reuse receipts. Partition replay ignores these events
+and never invokes models.
 
 ## Report
 
-`decisionShadowReport(records, skips)` gives per point decisions, answered, agreed, agreement rate,
-low-confidence, `cant-tell`, failed and over-budget counts; total and unknown cost; mean, p50 and p95
-latency (nearest rank, as `decisionShadowLatency` computes); `withinMargin`, `outsideMargin` and
-`unclassifiedMargin` agreement; `skipped` per reason; up to ten differing examples; and `review`,
-signatures seen twice or more where the tier disagreed, abstained or fell below the threshold.
+`decisionShadowReport(records, skips)` reports per-point decision, answer, agreement,
+low-confidence, `cant-tell`, failure and over-budget counts, agreement rate, total and unknown
+cost, mean and nearest-rank p50/p95 latency (`decisionShadowLatency`), `withinMargin`,
+`outsideMargin` and `unclassifiedMargin` agreement, `skipped` by reason, up to ten differing
+examples and `review` (repeated signatures showing disagreement, abstention
+or low confidence).
 
-Agreement is with the deterministic policy, not accuracy. Summaries count answers,
-low-confidence included, abstentions and failures apart. An uncalled over-budget record has
-no unknown cost.
+Agreement measures policy alignment, not accuracy. Answers include low-confidence picks.
+Count abstentions and failures separately. Uncalled over-budget records incur no unknown cost.
 
 The [offline shadow command](../runbooks/runtime.md#offline-decision-shadow-day)
-(`pnpm shadow:decision`) runs a pack and a labelled native-scored reference set under one spend
-cap. It samples broadly, classifies by the pack's declared margin, and reports each set's
-latency apart. The reference report adds expected picks, reasons, coverage and accuracy; labels
-never reach the model.
+(`pnpm shadow:decision`) broadly samples a pack and labelled native-scored reference
+set under one cap, classifies by pack margin and separates latencies. Reference reports
+add expected picks, reasons, coverage and accuracy. Models never see labels.
 
 ## Proof
 
