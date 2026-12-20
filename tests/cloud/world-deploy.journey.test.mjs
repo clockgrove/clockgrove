@@ -385,6 +385,35 @@ it("plans a world repository outside the checkout through the deploy path", asyn
     environment: "production",
     servedAt: "https://harbour.example.net",
   });
+  // Declaring no shared zone, it owns the zone's rulesets as before.
+  expect(JSON.parse(result.stdout).zone).toEqual({
+    id: "8f2e4a6c0b1d3f5e7a9c2b4d6e8f0a1c",
+    shared: false,
+    host: "harbour.example.net",
+    dnsRecord: {
+      name: "harbour.example.net",
+      type: "CNAME",
+      content: "example.net",
+      proxied: true,
+    },
+    workersRoute: {
+      pattern: "harbour.example.net/*",
+      script: "clockgrove-scratch-harbour--production--runtime",
+    },
+    rulesets: [
+      "clockgrove-scratch-harbour--production--rate-limit",
+      "clockgrove-scratch-harbour--production--waf",
+    ],
+    requestBudget: {
+      enforcedBy: "zone ruleset",
+      rule: {
+        expression: 'http.request.uri.path wildcard "/v1/*"',
+        period: 10,
+        requests: 10,
+        mitigation_timeout: 10,
+      },
+    },
+  });
 }, 600_000);
 
 it("plans worlds/fixture's staging through the same path", async () => {
