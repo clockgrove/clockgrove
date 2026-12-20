@@ -8,16 +8,17 @@ Code: `packages/application/src/decision-shadow.ts`; gateway adapter `gatewaySha
 
 ## Live utility decisions
 
-For physical commands with at least two distinct eligible actions, the kernel takes the first
-in-scope declaration whose trigger holds. Only trusted owners with a Vercel AI Gateway
-credential on the primary `WORLD_MODEL_CONFIG` route for `modelAlias` can call models.
-Branches and previews stay deterministic. The gateway enforces host spend caps and checks
-each reservation against the point’s remaining command budget.
+With at least two distinct eligible actions, physical commands use the first triggered
+in-scope declaration. Trusted owners need Vercel AI Gateway credentials for the primary
+`WORLD_MODEL_CONFIG` route for `modelAlias`. Branches and previews stay deterministic.
+Each call requires space admission. The gateway checks host spend caps and the point’s
+remaining command budget before reserving funds.
 
-Owners release trial transactions before calls. When choices change later menus, owners
-rerun the kernel with ordered answers. They always recheck the
-sequence at commit. Refusals, outages, uncertainty and invalid answers use the scored
-fallback. Discard rejected text.
+Owners commit a pending receipt claim before dispatch, persist resolutions before settlement
+and reuse them on retry without redispatch. When menus change, owners rerun the
+kernel with ordered answers.
+Commit rechecks the sequence. Refusals, outages, uncertainty, invalid answers and choices
+exceeding `maxEvents` use the scored fallback. Discard rejected text.
 
 Receipt `projectionDelta.utilityDecisions` records canonical subject hashes, offered keys,
 fallbacks, accepted choices and resolutions in order. Terminal `deferred` marks event-budget

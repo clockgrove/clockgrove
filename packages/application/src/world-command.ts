@@ -178,6 +178,7 @@ export interface LockedPartitionState {
   readonly warningActHash?: string;
   readonly visitorSenses?: Settlement["senses"];
   readonly visitorListeners?: Settlement["listeners"];
+  readonly utilityAnswer?: unknown;
   readonly refereeDecision?: { prepared: PreparedReferee; answer: RefereeAnswer };
   readonly holdings?: VisitorHoldings;
   readonly visitorAnchor?: SpaceId | null;
@@ -294,6 +295,10 @@ export type WorldCommandStep = (locked: LockedPartitionState) => WorldCommandApp
  * that is already decided, or denied, returns its stored outcome and `step` is not called.
  */
 export interface WorldCommandJournal {
+  recordUtilityAnswer?(
+    request: JournalExecuteRequest,
+    answer: ReturnType<typeof encodeUtilityDecisions>,
+  ): Promise<void>;
   recordRefereeAnswer?(request: JournalExecuteRequest, answer: RefereeAnswer): Promise<void>;
   executeWorldCommand(
     request: JournalExecuteRequest,
@@ -399,7 +404,7 @@ export class RefereePrepared extends Error {
 
 type UtilityPick = (subject: UtilityDecisionResolution) => Promise<string | null | undefined>;
 
-class UtilityPrepared extends Error {
+export class UtilityPrepared extends Error {
   constructor(readonly resolve: () => Promise<readonly UtilityDecisionResolution[]>) {
     super("Utility choices prepared");
   }
@@ -760,7 +765,7 @@ async function runWorldCommand(
       ? { actorIds: learners, ...(lead ? { lead } : {}) }
       : undefined;
   const pick = behavior?.policy.utility && ports.utilityRun?.(behavior.policy.utility);
-  const execute = (resolved?: readonly UtilityDecisionResolution[]) =>
+  const execute = () =>
     ports.journal.executeWorldCommand(
       journalRequest,
       (locked) => {
@@ -827,8 +832,7 @@ async function runWorldCommand(
               }
             : undefined,
           placementPolicy,
-          pick,
-          resolved,
+          ports.journal.recordUtilityAnswer ? pick : undefined,
         );
         if (request.previewStep && append.continuation) {
           return {
@@ -854,7 +858,11 @@ async function runWorldCommand(
       visit ? ports.visitors?.policy : placementPolicy,
     );
   const result = await execute().catch(async (error: unknown) => {
-    if (error instanceof UtilityPrepared) return execute(await error.resolve());
+    if (error instanceof UtilityPrepared && ports.journal.recordUtilityAnswer) {
+      const decisions = await error.resolve();
+      await ports.journal.recordUtilityAnswer(journalRequest, encodeUtilityDecisions(decisions));
+      return execute();
+    }
     if (!(error instanceof RefereePrepared) || !ports.referee || !ports.journal.recordRefereeAnswer)
       throw error;
     // The committed pending receipt owns the call. Persist the answer before reacquiring
@@ -1231,7 +1239,6 @@ function runKernel(
   },
   placementPolicy?: InstalledVisitorPolicy["policy"],
   pick?: UtilityPick,
-  resolved?: readonly UtilityDecisionResolution[],
 ): WorldCommandAppend {
   if (locked.packContentHash !== behavior.contentHash) {
     throw new WorldBehaviorMismatchError(locked.packContentHash, behavior.contentHash);
@@ -1715,9 +1722,10 @@ function runKernel(
   const committedInput = locked.physicalBranch
     ? input
     : { ...input, retainUtilityInputs: true as const };
-  const outcome = resolved
-    ? replayUtilityCommand(committedInput, encodeUtilityDecisions(resolved), kernel)
-    : kernel(committedInput);
+  const outcome =
+    locked.utilityAnswer !== undefined
+      ? replayUtilityCommand(committedInput, locked.utilityAnswer, kernel)
+      : kernel(committedInput);
   if (!outcome.ok) {
     const { code, path, check } = outcome.error;
     return {
@@ -1736,13 +1744,13 @@ function runKernel(
   }
   const result = outcome.result;
   if (
-    !resolved &&
+    locked.utilityAnswer === undefined &&
     pick &&
     !locked.physicalBranch &&
     !previewAccounting &&
     result.utilityDecisions
   ) {
-    // Throw through the transaction before any provider I/O. Only a changed action invalidates
+    // The journal commits a dispatch claim before provider I/O. Only a changed action invalidates
     // the remaining trial menus. Each new trial starts with fresh random and ID sources.
     const initial = result.utilityDecisions;
     throw new UtilityPrepared(async () => {
@@ -1756,6 +1764,16 @@ function runKernel(
         const record = resolveLiveDecision(subject.record, answer);
         if (record.choice !== record.fallback) {
           const next = kernel({ ...inputOf(kernelCommand, state), utilityAnswers: answers });
+          if (
+            !next.ok &&
+            next.error.code === "invalid-input" &&
+            next.error.path === "payload.maxEvents"
+          ) {
+            // The alternative cannot fit even the first dispatch. Keep the previous valid trial.
+            answers[answers.length - 1] = undefined;
+            decisions.push({ ...subject, record: { ...subject.record, status: "invalid" } });
+            continue;
+          }
           if (!next.ok || !next.result.utilityDecisions) throw new Error("Utility trial failed");
           trial = next.result.utilityDecisions;
           const changed = trial[answers.length - 1];

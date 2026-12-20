@@ -90,18 +90,21 @@ describe("decision-model shadow tier over PostgreSQL and the native owner", () =
           privacyCeiling: { version: 1, allowedCategories: ["public_scene"] },
         });
         const model = RUBRIC_PILOT_MODEL.aliases[0]!.routes[0]!.model;
-        const scripted = new ScriptedDecider({
-          [`vercel-ai-gateway/${model}`]: ["stay:", "outside-the-menu"].map((label) => ({
-            kind: "answer",
-            answer: { type: "choice", label, confidence: 1 },
-            costUsd: 0,
-          })),
-        });
-        const driver = utilityDriver(
-          { WORLD_MODEL_CONFIG: JSON.stringify(RUBRIC_PILOT_MODEL) },
-          (operation) => owner.withSqlClient(operation),
-          scripted,
-        );
+        const script = (...labels: string[]) =>
+          new ScriptedDecider({
+            [`vercel-ai-gateway/${model}`]: labels.map((label) => ({
+              kind: "answer",
+              answer: { type: "choice", label, confidence: 1 },
+              costUsd: 0,
+            })),
+          });
+        const scripted = script("stay:", "outside-the-menu");
+        const driverFor = (scripted: ScriptedDecider) =>
+          utilityDriver(
+            { WORLD_MODEL_CONFIG: JSON.stringify(RUBRIC_PILOT_MODEL) },
+            (operation) => owner.withSqlClient(operation),
+            scripted,
+          );
         const policy = declaredFromPack(world.behavior.policy);
         const utility = {
           ...world.behavior.policy.utility!,
@@ -116,6 +119,7 @@ describe("decision-model shadow tier over PostgreSQL and the native owner", () =
         };
         const pack = { ...world.behavior, policy: { ...world.behavior.policy, utility } };
         let initial: WorldKernelInput | undefined;
+        let interruptSettlement = true;
         class DeclaredOwner extends PostgreSqlCommandOwner {
           override behaviorPorts(...args: Parameters<PostgreSqlCommandOwner["behaviorPorts"]>) {
             const ports = super.behaviorPorts(...args);
@@ -124,11 +128,60 @@ describe("decision-model shadow tier over PostgreSQL and the native owner", () =
               behavior: { ...ports.behavior, behaviorFor: async () => pack },
               kernel: (input: WorldKernelInput) => {
                 initial ??= input;
+                if (interruptSettlement && typeof input.utilityAnswers?.[0] === "object") {
+                  interruptSettlement = false;
+                  throw new Error("interrupted utility settlement");
+                }
                 return executeWorldKernel(input);
               },
             };
           }
         }
+        const run = async (
+          key: string,
+          time: bigint,
+          commandOwner: DeclaredOwner,
+          maxEvents = 256,
+        ) => {
+          initial = undefined;
+          const input = decodeWorldCommandInput({
+            schemaVersion: 1,
+            ...scope,
+            routingEpoch: "1",
+            authorityEpoch: "1",
+            command: encodeCanonicalNode(
+              advanceCommand(world, key, time, null, { maxInputs: 64, maxEvents }),
+            ),
+          });
+          if (interruptSettlement) {
+            await expect(commandOwner.submit(input, context)).rejects.toThrow(
+              "interrupted utility settlement",
+            );
+            expect(scripted.calls).toHaveLength(2);
+            expect(
+              await sql(
+                `SELECT status || '|' || (utility_dispatch IS NOT NULL)::text || '|' ||
+                        (utility_answer IS NOT NULL)::text
+                   FROM clockgrove.command_receipts WHERE command_id='${key}'`,
+              ),
+            ).toBe("pending|true|true");
+          }
+          const result = await commandOwner.submit(input, context);
+          expect(result.outcome).toBe("committed");
+          const encoded: unknown = JSON.parse(
+            await sql(
+              `SELECT result#>'{projectionDelta,utilityDecisions}' FROM clockgrove.command_receipts WHERE command_id='${key}'`,
+            ),
+          );
+          expect(JSON.stringify(encoded)).not.toContain("outside-the-menu");
+          const replay = replayUtilityCommand(initial!, encoded).result;
+          expect(result.value).toMatchObject({ stateHash: worldStateHash(replay.state) });
+          expect(decodeCanonicalNode(encoded)).toMatchObject(
+            replay.utilityDecisions!.map(({ record }) => ({ record })),
+          );
+          expect((await commandOwner.submit(input, context)).value).toEqual(result.value);
+          return replay;
+        };
         await owner.withSqlClient(async (client) => {
           const commands = new DeclaredOwner(
             client,
@@ -136,33 +189,8 @@ describe("decision-model shadow tier over PostgreSQL and the native owner", () =
             undefined,
             undefined,
             undefined,
-            driver,
+            driverFor(scripted),
           );
-          const run = async (key: string, time: bigint, commandOwner: DeclaredOwner) => {
-            initial = undefined;
-            const input = decodeWorldCommandInput({
-              schemaVersion: 1,
-              ...scope,
-              routingEpoch: "1",
-              authorityEpoch: "1",
-              command: encodeCanonicalNode(advanceCommand(world, key, time, null)),
-            });
-            const result = await commandOwner.submit(input, context);
-            expect(result.outcome).toBe("committed");
-            const encoded: unknown = JSON.parse(
-              await sql(
-                `SELECT result#>'{projectionDelta,utilityDecisions}' FROM clockgrove.command_receipts WHERE command_id='${key}'`,
-              ),
-            );
-            expect(JSON.stringify(encoded)).not.toContain("outside-the-menu");
-            const replay = replayUtilityCommand(initial!, encoded).result;
-            expect(result.value).toMatchObject({ stateHash: worldStateHash(replay.state) });
-            expect(decodeCanonicalNode(encoded)).toMatchObject(
-              replay.utilityDecisions!.map(({ record }) => ({ record })),
-            );
-            expect((await commandOwner.submit(input, context)).value).toEqual(result.value);
-            return replay;
-          };
           const replay = await run("live-decisions", 160_000n, commands);
           const [first, second] = replay.utilityDecisions!.map((item) => item.record);
           expect(first).toMatchObject({
@@ -192,6 +220,36 @@ describe("decision-model shadow tier over PostgreSQL and the native owner", () =
           320_000n,
         );
         expect(scripted.calls).toHaveLength(2);
+
+        await owner.reset();
+        await owner.withSqlClient(async (client) => {
+          const bounded = script("stay:", "stay:");
+          const commands = new DeclaredOwner(
+            client,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            driverFor(bounded),
+          );
+          const limited = (await run("limited", 1_000n, commands, 3)).utilityDecisions![0]!.record;
+          expect(limited.options).toContainEqual({ key: "stay:", description: "stay:" });
+          expect(limited).toMatchObject({
+            status: "invalid",
+            modelChoice: null,
+            choice: limited.fallback,
+          });
+          expect(bounded.calls).toHaveLength(1);
+          await sql(
+            `INSERT INTO clockgrove.world_modes(tenant_id, world_id, timeline_id, space_id, mode, reason, principal_id)
+             SELECT tenant_id, world_id, timeline_id, space_id, 'restricted', 'subscription_lapsed', principal_id
+               FROM clockgrove.world_memberships WHERE principal_id='principal-runtime'`,
+          );
+          const restricted = (await run("restricted", 160_000n, commands)).utilityDecisions![0]!
+            .record;
+          expect(restricted).toMatchObject({ status: "unavailable", choice: restricted.fallback });
+          expect(bounded.calls).toHaveLength(1);
+        });
       });
     },
     210_000,
