@@ -410,6 +410,16 @@ describe("infrastructure validator", () => {
     const stagedManifest = await readJson(root, hosted("staging"));
     const checkStaged = () => verifyWrangler(staged, stagedManifest, surface, root, stagedFile);
     expect(staged.compatibility_flags).toEqual(["nodejs_compat", "global_fetch_strictly_public"]);
+    // The optional private-game object comes last, after the staged owner's; without it the file
+    // still passes.
+    expect(staged.durable_objects.bindings.at(-1)).toEqual({
+      name: "PRIVATE_GAME_DO",
+      class_name: "PrivateGameDO",
+    });
+    expect(staged.migrations.at(-1)).toEqual({ tag: "v3", new_sqlite_classes: ["PrivateGameDO"] });
+    expect(checkStaged).not.toThrow();
+    staged.durable_objects.bindings.pop();
+    staged.migrations.pop();
     expect(staged.durable_objects.bindings.at(-1)).toEqual({
       name: "MCP_OPERATOR_DO",
       class_name: "McpOperatorDO",
