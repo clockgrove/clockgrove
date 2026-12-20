@@ -15,6 +15,7 @@ import {
   applyStage,
   artifactKeyring,
   boundedDeploymentPhase,
+  cloudflareAccountEnv,
   deploymentBounds,
   failedDeploymentStatus,
   mcpFixtureWorker,
@@ -131,6 +132,14 @@ it("always writes the private game definition, empty when the pack declares no v
   expect(privateGameVariables({ PRIVATE_GAME_DEFINITION: digest }, undefined)).toEqual({
     PRIVATE_GAME_DEFINITION: "",
   });
+});
+
+it("names the world's Cloudflare account to deployment phases once its configuration is read", () => {
+  const cloudflareAccountId = "f".repeat(32);
+  expect(cloudflareAccountEnv({ safeIds: { cloudflareAccountId } })).toEqual({
+    CLOUDFLARE_ACCOUNT_ID: cloudflareAccountId,
+  });
+  expect(cloudflareAccountEnv(undefined)).toEqual({});
 });
 
 it("derives a stable MCP credential key only for the fixture staging world Worker", async () => {
