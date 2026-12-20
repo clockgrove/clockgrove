@@ -2,6 +2,7 @@ import type { VerifiedExternalIdentity } from "@clockgrove/application";
 import {
   decodeOpaqueId,
   decodeRunInspectRequest,
+  type Narrator,
   type RunInspectRequest,
   type RunWalk,
 } from "@clockgrove/contracts";
@@ -267,7 +268,7 @@ function json(value: unknown, status = 200) {
 export function openPrivateGames(options: {
   scope: { tenantId: string; worldId: string; timelineId: string };
   spaces: readonly string[];
-  definition: PrivateGameDefinition;
+  definition: PrivateGameDefinition & { readonly policy: { readonly narrator?: Narrator } };
   worldId: string;
   telemetry: EngineEnvironment;
   store: GameStore;
@@ -286,6 +287,7 @@ export function openPrivateGames(options: {
     },
   };
   const { store } = options;
+  const { narrator } = options.definition.policy;
   const waiters = new Map<string, Set<() => void>>();
   let closing = false;
   function notify(gameId: string) {
@@ -653,7 +655,7 @@ export function openPrivateGames(options: {
             journal,
             identity.issuer === guest.issuer,
             callRecord(note, "started", 0, journal),
-            json({ answer: playerAnswer(answer), identity, token }),
+            json({ answer: playerAnswer(answer, narrator), identity, token }),
           ) ?? json({ error: "world-full" }, 409)
         );
       }
@@ -689,7 +691,7 @@ export function openPrivateGames(options: {
         let answer: GameAnswer;
         switch (operation) {
           case "answer":
-            return result(inspect ? game.read() : playerAnswer(game.read()));
+            return result(inspect ? game.read() : playerAnswer(game.read(), narrator));
           case "hint": {
             if (read) return result({ hint: playerHint(playerAnswer(game.read())) });
             const response = game.hint();
@@ -759,7 +761,7 @@ export function openPrivateGames(options: {
         const directWin = operation === "act" && answer.outcome === "won" && win && "kind" in win;
         stored = true;
         return {
-          response: json(playerAnswer(answer)),
+          response: json(playerAnswer(answer, narrator)),
           call: callRecord(
             note,
             answer.refusal?.code ?? (answer.outcome === "won" ? "won" : "ok"),

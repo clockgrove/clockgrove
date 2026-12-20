@@ -1,3 +1,4 @@
+import type { Narrator } from "@clockgrove/contracts";
 import type { createPrivateGameWorld, GameAnswer } from "@clockgrove/simulator";
 
 type Game = ReturnType<ReturnType<typeof createPrivateGameWorld>["resume"]>;
@@ -6,6 +7,7 @@ type PlayerAnswer = {
   [K in Exclude<keyof GameAnswer, "look" | "speech">]: GameAnswer[K];
 } & {
   speech?: NonNullable<GameAnswer["speech"]>;
+  narrator?: Narrator;
   look:
     | Extract<GameAnswer["look"], { ok: false }>
     | {
@@ -29,9 +31,10 @@ export function playerScore({ score, maximumScore, rank }: GameAnswer) {
   return { score, maximumScore, rank };
 }
 
-export function playerAnswer(answer: GameAnswer): PlayerAnswer {
+export function playerAnswer(answer: GameAnswer, narrator?: Narrator): PlayerAnswer {
   const { look } = answer;
   return {
+    ...(narrator === undefined ? {} : { narrator }),
     gameId: answer.gameId,
     guestId: answer.guestId,
     turn: answer.turn,

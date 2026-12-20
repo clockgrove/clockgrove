@@ -9,7 +9,7 @@ import { type LocalWorldReady, runLocalWorld } from "../local/world.js";
 
 const run = promisify(execFile);
 const player = `
-import { PrivateGameClient, privateGameRefusalCodes } from "@clockgrove/client";
+import { PrivateGameClient, privateGameRefusalCodes, selectNarratorVoice } from "@clockgrove/client";
 const client = new PrivateGameClient(process.argv[2]);
 const { answer, token } = await client.start();
 const game = [answer.gameId, token];
@@ -42,6 +42,7 @@ const quiet = await client.perceptions(...game, { after: latest, waitMs: 200 });
 const { journal } = await client.journal(...game);
 console.log(JSON.stringify({
   guestId: answer.guestId, people: answer.people, refusals,
+  voice: selectNarratorVoice(talked.narrator, "plain").id,
   talked: talked.speech, said: said.speech, gave: gave.speech,
   away: away.people, waited: waited.people, before, arrived, quiet,
   perceptions: journal.filter(entry => entry.kind === "perception")
@@ -102,6 +103,7 @@ it("plays a Bellwater cave with its characters through only the packed client", 
     });
     expect(output).toEqual({
       people: [hermit],
+      voice: "plain",
       refusals: [
         ["unknown-character", true, false],
         ["not-held", true, false],

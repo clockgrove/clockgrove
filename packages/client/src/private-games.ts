@@ -2,6 +2,7 @@ import {
   type BrowserScope,
   ContractDecodeError,
   decodeBrowserScope,
+  decodeNarrator,
   decodeRunWalk,
   integer,
   literal,
@@ -214,6 +215,7 @@ export const decodePrivateGameAnswer = fields(
   {
     ...scoreDetails,
     speech: list(decodePrivateGameSpeech),
+    narrator: decodeNarrator,
     refusal,
     sounds: list(string),
     found: list(fields({ id: string, name: string })),

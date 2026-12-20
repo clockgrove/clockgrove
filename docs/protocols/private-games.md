@@ -32,6 +32,19 @@ the wait ends at the game's next stored turn or after `M` milliseconds, and the 
 again (possibly `[]`). A woken wait records a second read call. Any other parameter returns 400
 `invalid-query`.
 
+When the pack declares a [narrator](../../packages/world-pack-sdk/docs/visitors.md#narrator),
+every answer includes `narrator`. Use the client SDK to list `narrator.voices` and resolve the
+player's preferred ID.
+
+```ts
+import { selectNarratorVoice } from "@clockgrove/client";
+
+const voice = selectNarratorVoice(answer.narrator, preferredId);
+```
+
+Keep the preference local to the player. A missing or unknown ID selects the pack's
+default. Use the voice only for presentation. All facts come from the rest of the answer.
+
 ## Start and resume
 
 Send `POST /v1/private-games` with no body. The response contains `answer`, `identity`
