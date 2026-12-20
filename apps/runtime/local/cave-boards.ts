@@ -75,7 +75,10 @@ export function openCaveBoard(options: {
   let active: Promise<void> = Promise.resolve();
   const waiters = new Set<() => void>();
   let closing = false;
+  // Counts stored turns, so a reader whose read raced a turn reads again instead of waiting.
+  let revision = 0;
   function notify() {
+    revision++;
     for (const wake of [...waiters]) wake();
   }
   function nextTurn(ms: number) {
@@ -175,10 +178,14 @@ export function openCaveBoard(options: {
         composeIssuerPorts(JSON.stringify(options.issuers), JSON.stringify(options.keys), "local"),
         resolveIdentity,
       );
-      async function handle(request: Request, arrived?: number): Promise<Response> {
+      // A feed wait's deadline is fixed once, when the request first arrives, and carried in
+      // this closure: the binding takes one argument, as Miniflare passes its own second one.
+      async function handle(request: Request): Promise<Response> {
         const url = new URL(request.url);
-        // A feed wait's deadline is fixed once, when the request first arrives.
-        const deadline = arrived ?? now() + (feedQuery(url.searchParams)?.waitMs ?? 0);
+        return serve(request, now() + (feedQuery(url.searchParams)?.waitMs ?? 0));
+      }
+      async function serve(request: Request, deadline: number): Promise<Response> {
+        const url = new URL(request.url);
         const path = url.pathname;
         const start = request.method === "POST" && path === "/v1/private-games";
         const route = /^\/v1\/private-games\/([^/]+)(?:\/([^/]+))?$/u.exec(path);
@@ -261,7 +268,9 @@ export function openCaveBoard(options: {
           if (choose && !(await stillAuthorized()))
             return reply({ error: "authorization_refused" }, 403);
           const changed = board.journalSize() !== records.length;
-          const outcome = changed ? save(gameId, board.journal(), saved, actionId) : "saved";
+          // A refused turn leaves the journal as it was but still uses its action ID.
+          const outcome =
+            changed || actionId ? save(gameId, board.journal(), saved, actionId) : "saved";
           if (outcome === "duplicate") return reply({ error: "duplicate-action" }, 409);
           if (outcome === "changed")
             return reply(
@@ -281,15 +290,17 @@ export function openCaveBoard(options: {
 
         if (operation === "perceptions") {
           const query = feedQuery(url.searchParams)!;
+          const seen = revision;
           const first = await turn();
           const { perceptions } = (await first.clone().json()) as { perceptions?: unknown[] };
           const left = deadline - now();
           if (!first.ok || perceptions?.length || query.waitMs === 0 || left <= 0 || closing)
             return first;
-          await nextTurn(left);
+          // A turn stored while this read was in flight is read at once, not waited for.
+          if (revision === seen) await nextTurn(left);
           if (closing) return first;
           // A new read checks the credential and membership again and waits on to the deadline.
-          return handle(new Request(url, request), deadline);
+          return serve(new Request(url, request), deadline);
         }
         const previous = active;
         const next = Promise.withResolvers<void>();

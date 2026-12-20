@@ -131,6 +131,19 @@ it("isolates private caves and journals one signed-in winner of a shared treasur
           });
           expect(await spend()).toMatchObject({ spentMicrousd: 150, refusedCalls: 2 });
           expect(prompts).toHaveLength(3);
+          // A malformed action ID is refused before any character is asked.
+          expect(
+            await call(
+              origin,
+              `/${fresh.answer.gameId}/act?actionId=bad`,
+              fresh.token,
+              {
+                kind: "wait",
+              },
+              400,
+            ),
+          ).toEqual({ error: "invalid-action-id" });
+          expect(prompts).toHaveLength(3);
         },
         `http://127.0.0.1:${address.port}`,
       );
@@ -225,6 +238,16 @@ it("isolates private caves and journals one signed-in winner of a shared treasur
             await call(origin, `/${board}/act`, token, { kind: "move", exit }),
           ).not.toHaveProperty("refusal");
       }
+      // Through the Miniflare binding, a feed wait still answers by its own deadline.
+      const began = Date.now();
+      const quiet = await call(
+        origin,
+        `/${board}/perceptions?after=99&waitMs=300`,
+        owner.credential,
+      );
+      expect(quiet).toEqual({ perceptions: [] });
+      expect(Date.now() - began).toBeGreaterThanOrEqual(250);
+      expect(Date.now() - began).toBeLessThan(5000);
       await call(origin, `/${board}/journal`, owner.credential, undefined, 404);
       await call(origin, `/${board}/why?decisions=1`, player.credential, undefined, 404);
       const why = await call(origin, `/${board}/why?decisions=1`, owner.credential);
@@ -374,6 +397,18 @@ it("projects, deduplicates, keeps alive and answers a shared feed wait by its ar
     expect((await send(mover, `${board}/act?actionId=${actionId}`, wait)).status).toBe(200);
     expect((await send(mover, `${board}/act?actionId=${actionId}`, wait)).body).toEqual({
       error: "duplicate-action",
+    });
+    expect((await send(mover, board)).body.turn).toBe(1);
+    // A refused turn uses its action ID too: a wait under it is a duplicate and moves nothing.
+    const refusedId = crypto.randomUUID();
+    const nowhere = await send(mover, `${board}/act?actionId=${refusedId}`, {
+      kind: "move",
+      exit: "nowhere",
+    });
+    expect(nowhere.body.refusal.code).toBe("no-exit");
+    expect(await send(mover, `${board}/act?actionId=${refusedId}`, wait)).toEqual({
+      status: 409,
+      body: { error: "duplicate-action" },
     });
     expect((await send(mover, board)).body.turn).toBe(1);
     // A read keeps the board alive a year from the read, not from the last turn.

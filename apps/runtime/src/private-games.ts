@@ -136,6 +136,7 @@ export function action(value: unknown): GameAction | undefined {
     case "take":
     case "pickup":
     case "drop":
+    case "deposit":
     case "recall":
       if (fields === 2 && "objectId" in value)
         return {

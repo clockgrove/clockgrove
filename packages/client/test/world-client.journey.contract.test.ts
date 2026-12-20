@@ -10,6 +10,7 @@ import { connectionTicket } from "../src/credentials.js";
 import {
   decodePrivateGameAction,
   decodePrivateGameAnswer,
+  decodePrivateGamePerceptions,
   PrivateGameClient,
 } from "../src/private-games.js";
 import { ConversationTurns, memoryTurnStore } from "../src/turns.js";
@@ -480,4 +481,15 @@ it("decodes a shared board's recall action, common score, credit and burning lan
     burningLanterns: ["principal-a"],
   });
   expect(answer).toMatchObject({ score: 1, credit: 0, burningLanterns: ["principal-a"] });
+});
+
+it("decodes a cave's deposit and an assisted game's perception feed", () => {
+  expect(decodePrivateGameAction({ kind: "deposit", objectId: "bellwater.bell" })).toEqual({
+    kind: "deposit",
+    objectId: "bellwater.bell",
+  });
+  expect(decodePrivateGamePerceptions({ perceptions: [], assists: true })).toEqual({
+    perceptions: [],
+    assists: true,
+  });
 });

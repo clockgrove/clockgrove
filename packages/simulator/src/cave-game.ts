@@ -191,19 +191,33 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
         return {
           action: { kind: "drop", objectId },
           event: { kind: "drop", objectId },
-          command: `${treasures.includes(objectId) ? "deposit" : "drop"} ${name(objectId)}`,
+          command: `drop ${name(objectId)}`,
+        };
+      }
+      case "deposit": {
+        const { objectId } = input;
+        if (!holds(s, actor, objectId))
+          return deny("not-held", "You are not carrying that object.");
+        if (where !== home) return policyDenied("You can deposit treasures only at home.");
+        if (!treasures.includes(objectId))
+          return deny("unusable", `The ${name(objectId)} is no treasure to deposit.`);
+        return {
+          action: { kind: "deposit", objectId },
+          event: { kind: "drop", objectId },
+          command: `deposit ${name(objectId)}`,
         };
       }
       case "use": {
         const { toolId, targetId, use } = input;
         if (!holds(s, actor, toolId)) return deny("not-held", "You are not carrying that object.");
-        // Only a guard's own tool opens its own target in the guard's room.
-        const guard = guards.find(
-          (g) => "targetId" in g && g.targetId === targetId && g.from === where,
+        // Only a guard's own tool opens its own target in the guard's room. Two exits there
+        // may share a target with different tools, so the whole pair picks the guard.
+        const here = guards.filter(
+          (g) => "targetId" in g && "toolId" in g && g.targetId === targetId && g.from === where,
         );
-        if (!guard || !("toolId" in guard))
-          return deny("unknown-target", "There is no such thing here.");
-        if (guard.toolId !== toolId || use !== "open")
+        if (!here.length) return deny("unknown-target", "There is no such thing here.");
+        const guard = here.find((g) => "toolId" in g && g.toolId === toolId);
+        if (!guard || use !== "open")
           return deny(
             "target-unsupported",
             `The ${name(targetId)} does not answer to that use of the ${name(toolId)}.`,
@@ -501,7 +515,8 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
 
   /**
    * One shared board for signed-in visitors, journaled as cave records. Each visitor plays
-   * the same structured actions as a private game and perceives only their own turns.
+   * the same structured actions as a private game. Each perceives their own turns, and the
+   * characters' movements in their own place on any member's turn.
    */
   function shared(gameId: string, history: readonly CaveRecord[] = []) {
     const board = boards.shared(gameId);
@@ -512,12 +527,25 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
       perception: PrivateGamePerception;
     }[] = [];
     const reasons = new Map<number, readonly string[]>();
+    // Each member's own view after the last turn projected for them.
+    const views = new Map<string, CaveState>();
     function note(actor: string, before: CaveState, record: CaveRecord, said?: string) {
       const after = board.visitor(decodeOpaqueId(actor, "SubjectId")).state();
       const speaker: PrivateGamePerson = { id: actor, name: "you", kind: "visitor" };
       const perceptions = perceive(before, after, record.events, actor, speaker, said);
       for (const perception of perceptions)
         feed.push({ position: feed.length + 1, cause: record.turn, actor, perception });
+      // The characters' movements are shared: every other member perceives those in their own
+      // place, from their own view. Words and the actor's own deeds stay with the actor.
+      const shared = record.events.filter((e) => e.kind === "walk" || e.kind === "exchange");
+      for (const [other, prior] of views) {
+        if (other === actor) continue;
+        const now = board.visitor(decodeOpaqueId(other, "SubjectId")).state();
+        for (const perception of perceive(prior, now, shared, other, speaker))
+          feed.push({ position: feed.length + 1, cause: record.turn, actor: other, perception });
+        views.set(other, now);
+      }
+      views.set(actor, after);
       reasons.set(record.turn, explain(record));
       return perceptions;
     }

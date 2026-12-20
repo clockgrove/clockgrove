@@ -34,6 +34,7 @@ const actions = [
   "give",
   "wait",
   "recall",
+  "deposit",
   "referee",
 ] as const;
 
@@ -70,6 +71,8 @@ function normalizedAction(value: unknown, path: string) {
     case "drop":
     // On a shared cave board, from home: call back a thing another member carries.
     case "recall":
+    // In a cave, at home: bank a carried treasure; drop only sets a thing down.
+    case "deposit":
       return fields({ kind: choice(kind), objectId: string })(value, path);
     case "put":
       return fields({ kind: choice(kind), objectId: string, containerId: string })(value, path);
@@ -278,15 +281,18 @@ export function decodePrivateGamePerception(value: unknown, path = "perception")
 }
 export type PrivateGamePerception = ReturnType<typeof decodePrivateGamePerception>;
 
-export const decodePrivateGamePerceptions = fields({
-  perceptions: list(
-    fields({
-      position: positiveInteger,
-      cause: nonNegativeInteger,
-      perception: decodePrivateGamePerception,
-    }),
-  ),
-});
+export const decodePrivateGamePerceptions = fields(
+  {
+    perceptions: list(
+      fields({
+        position: positiveInteger,
+        cause: nonNegativeInteger,
+        perception: decodePrivateGamePerception,
+      }),
+    ),
+  },
+  assisted,
+);
 export type PrivateGamePerceptions = ReturnType<typeof decodePrivateGamePerceptions>;
 
 export interface PrivateGamePerceptionsOptions {

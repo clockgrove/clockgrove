@@ -60,6 +60,8 @@ export type GameAction =
   | { readonly kind: "wait" }
   /** On a shared cave board, call back a thing another visitor carries, from home. */
   | { readonly kind: "recall"; readonly objectId: ObjectId }
+  /** In a cave, bank a carried treasure at home; `drop` only sets a thing down there. */
+  | { readonly kind: "deposit"; readonly objectId: ObjectId }
   | {
       readonly kind: "referee";
       readonly action: string;
@@ -675,6 +677,12 @@ export function createPrivateGameWorld(
             ok: false,
             code: "unknown-character",
             reason: "No one here answers to that name.",
+          } as const;
+        case "deposit":
+          return {
+            ok: false,
+            code: "policy-denied",
+            reason: "Nothing here takes deposits.",
           } as const;
         case "say":
         case "wait":

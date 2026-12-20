@@ -41,7 +41,8 @@ pack's renewal rule is `per-visitor`; that turn's explanations say so, and `burn
 the members whose own lanterns burn. At home, `recall` calls back a thing another member carries,
 sending its holder home (`unknown-target` when no one else carries it, `policy-denied` away from
 home). Any authorized access keeps the board a year from then. A member
-perceives only their own turns, `say` is refused with `policy-denied`, and the board offers no
+perceives their own turns and, in their own feed, the characters arriving, leaving or trading in
+their place on anyone's turn; `say` is refused with `policy-denied`, and the board offers no
 undo, start-over, hints, journal or copies (404 `unknown-route`). A member whose membership
 lapses during a turn or a queued read gets 403 `authorization_refused`, and their turn is not
 stored. Answers record every choice's explanation, with models off by default.
@@ -242,6 +243,7 @@ Use public handles for objects. All operands are strings.
 | give | objectId, characterId |
 | wait | none |
 | recall | objectId (a shared cave board only) |
+| deposit | objectId (a cave's treasure, at home; `drop` there only sets a thing down) |
 
 An accepted action advances exactly one turn. A legal request the game refuses still returns
 HTTP 200 with `refusal.code` and a sentence in `refusal.reason`. It appends to the refusal list without changing the turn

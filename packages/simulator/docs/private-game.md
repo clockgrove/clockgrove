@@ -407,8 +407,8 @@ ID is the cave actor. Every answer lists `people` in the player's room, as
 `{ id, name, kind }` persons (`[]` in packs without characters). An accepted
 turn adds `speech` when someone spoke.
 
-The structured actions map onto cave commands: `move`, `pickup`, `drop` (a
-treasure is deposited; anything else may be left only at home), `use`, `light`,
+The structured actions map onto cave commands: `move`, `pickup`, `drop` (sets
+a thing down, only at home), `deposit` (banks a carried treasure at home), `use`, `light`,
 `listen`, `wait`, `say { text }`, `talk { characterId, topic? }` and
 `give { objectId, characterId }`. A `use` opens a guarded route only with
 `use: "open"`, the guard's own tool and its own target in the guard's room: an

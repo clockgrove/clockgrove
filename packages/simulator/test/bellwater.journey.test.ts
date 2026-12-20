@@ -205,9 +205,9 @@ it("plays Bellwater's structured session with guidance, guarded uses, points and
     characterId: "bellwater.hermit",
   });
   const cause = game.snapshot().journal.length + 1;
-  expect(ok({ kind: "drop", objectId: decodeOpaqueId("bellwater.bell", "ObjectId") }).score).toBe(
-    1,
-  );
+  expect(
+    ok({ kind: "deposit", objectId: decodeOpaqueId("bellwater.bell", "ObjectId") }).score,
+  ).toBe(1);
   expect(game.snapshot().journal.slice(cause - 1)).toContainEqual({
     kind: "point",
     id: "bellwater.bell",
