@@ -4,12 +4,9 @@
 // what they allow but recovery or a queue cannot do without, and reports the rest.
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import {
-  deploymentSurface,
-  expectedRateLimitRule,
-  requiredSecrets,
-} from "../../infra/check-configuration.mjs";
+import { deploymentSurface, requiredSecrets } from "../../infra/check-configuration.mjs";
 import { shownValue } from "../check-secrets.mjs";
+import { deployScope, requestLimitBinding } from "../ci/deployment-authority.mjs";
 import { root } from "../ci/evidence.mjs";
 import { readWorldEnvironment } from "./repository.mjs";
 
@@ -51,6 +48,10 @@ export async function worldCloudCheck(world, environment) {
     refuse("database", "DATABASE_URL", "is not declared as the Hyperdrive runtime connection");
   const { project, branch, database, roles } = resources.database;
 
+  const requestLimit = requestLimitBinding(config, deployScope(world, environment));
+  if (!(manifest.rateLimits ?? []).includes(requestLimit.name))
+    refuse("limits", requestLimit.name, "is not a rate-limiting binding of the runtime entry");
+
   return {
     world: { id: world.id, packVersion: world.packVersion },
     clockgroveCommit: world.clockgroveCommit,
@@ -71,7 +72,7 @@ export async function worldCloudCheck(world, environment) {
       computeUnits: { min: budgets.databaseMinCu, max: budgets.databaseMaxCu },
     },
     limits: {
-      rateLimit: expectedRateLimitRule(config),
+      requestLimit,
       requestsPerMinute: budgets.requestsPerMinute,
       modelMonthlyUsd: budgets.modelMonthlyUsd,
     },

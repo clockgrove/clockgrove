@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { cp, mkdtemp, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { restrictedRoleKeys } from "../database/deployment-roles.mjs";
+import { resourcePrefix } from "../world/repository.mjs";
 import { root } from "./evidence.mjs";
 import { scopeKeys, stateStore } from "./state-store.mjs";
 
@@ -19,6 +21,21 @@ export const scopeVars = (scope) => [
   `-var=environment=${scope.environment}`,
   `-var=world=${scope.world}`,
 ];
+
+// The Worker's Workers Rate Limiting binding (Wrangler's `ratelimits` entry), which holds
+// `budgets.requestsPerMinute` per caller over Cloudflare's 60-second period. Counters are shared by
+// every Worker in an account that names the same namespace, so the namespace is derived from the
+// (world, environment) prefix: a positive 31-bit integer from its SHA-256, distinct per pair.
+export function requestLimitBinding(config, scope) {
+  const digest = createHash("sha256")
+    .update(resourcePrefix(scope.world, scope.environment))
+    .digest();
+  return {
+    name: "REQUEST_LIMIT",
+    namespace_id: String((digest.readUInt32BE(0) % 0x7fffffff) + 1),
+    simple: { limit: config.budgets.requestsPerMinute, period: 60 },
+  };
+}
 
 // OpenTofu state in a Cloudflare R2 bucket through the S3-compatible backend, one object per
 // (world, environment) pair, locked with a conditional-write lock object. R2 encrypts objects at rest; state

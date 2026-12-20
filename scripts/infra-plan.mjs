@@ -136,33 +136,6 @@ async function withOfflineWorkspace(environments, operation) {
   }
 }
 
-/**
- * Each of a world's environments' rate-limiting rule as OpenTofu itself evaluates it from the
- * environment's manifest (`local.rate_limit_rule`, which the zone's ruleset applies): offline, with
- * no state, credentials or HTTP, as infra:validate evaluates it. The cloud check compares its
- * report with this, so a rule OpenTofu would apply differently is caught.
- * @param {{ name: string, config: object }[]} environments
- * @returns {Promise<Record<string, object>>}
- */
-export async function evaluatedRateLimitRules(environments) {
-  return withOfflineWorkspace(environments, async (options, temporary) => {
-    const rules = {};
-    for (const { name } of environments) {
-      const output = await tofu(
-        [
-          "console",
-          "-no-color",
-          `-var=environment=${name}`,
-          `-state=${path.join(temporary, "console.tfstate")}`,
-        ],
-        { ...options(false), input: "jsonencode(local.rate_limit_rule)\n" },
-      );
-      rules[name] = JSON.parse(JSON.parse(output.trim()));
-    }
-    return rules;
-  });
-}
-
 async function zeroResourcePlans(target, operation) {
   return withOfflineWorkspace([], async (options, temporary) => {
     let count = 0;

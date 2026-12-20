@@ -65,7 +65,6 @@ const production = {
     safetyRules: [],
   },
   domains: { runtime: "harbour.example.net", dnsTarget: "example.net" },
-  cloudflareZonePlan: "free",
   safeIds: {
     cloudflareAccountId: "3c1d9a7e5b2f4d6c8e0a1b3d5f7c9e2a",
     cloudflareZoneId: "8f2e4a6c0b1d3f5e7a9c2b4d6e8f0a1c",

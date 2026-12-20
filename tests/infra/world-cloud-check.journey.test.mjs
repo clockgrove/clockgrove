@@ -23,6 +23,20 @@ it.each(["staging", "development"])("worlds/fixture %s passes the cloud check", 
   );
   expect(report.recovery.backupsBucket).toBe(`${prefix}backups`);
   expect(report.database.hyperdrive).toBe(`${prefix}postgres`);
+  expect(report.limits.requestLimit).toEqual({
+    name: "REQUEST_LIMIT",
+    namespace_id: { staging: "816285449", development: "924139710" }[name],
+    simple: { limit: 60, period: 60 },
+  });
+});
+
+it("gives each fixture environment its own rate-limiting namespace", async () => {
+  const [staging, development] = await Promise.all(
+    ["staging", "development"].map((name) => worldCloudCheck(fixture, name)),
+  );
+  expect(staging.limits.requestLimit.namespace_id).not.toBe(
+    development.limits.requestLimit.namespace_id,
+  );
 });
 
 it("refuses a world environment that keeps no database history to restore from", async () => {
