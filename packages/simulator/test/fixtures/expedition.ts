@@ -23,9 +23,10 @@ export async function loadExpedition() {
   const policy = parseVisitorPolicy(decodeResource(source.resources[path]!, path));
   const spaceDefinitions = validated.value.spaces;
   const issuer = { issue: () => ({ gameId: "game-1", guestId: "guest-1" }) };
+  const state = seeded.value.bundle.state;
   function bind(input = policy) {
     return createPrivateGameWorld(
-      { state: seeded.value.bundle.state, policy: { ...input, spaceDefinitions } },
+      { state, policy: { ...input, spaceDefinitions } },
       issuer,
     );
   }
