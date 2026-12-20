@@ -163,7 +163,11 @@ export function caveGames(cave: ReturnType<typeof bindCave>, issuer: GameIssuer)
 
   function shared(gameId: string, history: readonly CaveRecord[] = []) {
     const game = board(gameId, null, history);
-    return { visitor: (subject: SubjectId) => game.visitor(subject), journal: game.journal };
+    return {
+      visitor: (subject: SubjectId) => game.visitor(subject),
+      journal: game.journal,
+      journalSize: game.journalSize,
+    };
   }
 
   return { start: () => resume(issuer.issue(), []), resume, shared };

@@ -59,6 +59,7 @@ it("recalls an abandoned key, preserves its holder's treasure and replays a shar
   alice.act("deposit singing stone");
   expect(alice.view()).toMatchObject({ score: 1, credit: 1, remaining: [], won: true });
   expect(bob.view()).toMatchObject({ score: 1, credit: 0, inventory: ["key"], won: true });
+  expect(board.journalSize()).toBe(6);
   const history = board.journal();
   expect(history.map((r) => r.actor)).toEqual([a, a, a, b, b, a]);
   const replay = cave.shared("mine", history);
