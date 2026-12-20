@@ -203,3 +203,41 @@ with unearned points. For the game above, `game.hints` might be
 Each hint shown costs `cost` points, a nonnegative safe integer defaulting to
 zero. Use `offReason` for the disabled sentence and `unseen` for the sentence
 shown when the next step requires something the guest has yet to perceive.
+
+## Cave policy
+
+For a cave, supply only `cave` inside `game`. The SDK validates the following
+authoring contract. Starting positions come from the pack's seeded actors.
+The visitor entry is home.
+
+- `goal` gives the objective in words. `items` lists portable entities by
+  unique `id`, each with a positive integer `weight` and optional `sound`
+  of `hum` or `ring`. Total weight must be a safe integer. Use the entity's
+  `group` for a shared noun such as stone.
+- `lightId` names an item with `light: true`. `treasures` lists one or more
+  distinct item IDs to return home. The light, fork and exchange trinkets
+  are separate from the treasures and from each other.
+- Each record in `guards` names a space `from`, an outgoing `exit` by name
+  and a plain-language `refusal`. Give a directed exit at most one guard.
+  Supply exactly one condition from the table below.
+
+| Fields | Condition |
+| --- | --- |
+| `keyId` | Carry this item. |
+| `maximumLoad` | Carry at most this nonnegative integer weight. |
+| `toolId`, `targetId` | Open the route by using this item on this stationary entity. |
+
+`decisions` declares two decision points with distinct nonportable
+`actorId` values. Neither character can serve as a tool target.
+
+- `tinker` has `fixed: "collect"`, a `choir` space away from home and a
+  repeating `route` of space IDs. Each stop has an exit to the next
+  distinct room, including the last stop back to the first. Supply one
+  or more distinct silent items as `trinkets` in exchange order. Reserve
+  them for the tinker, separate from keys and tools. Exchange one for a
+  loose sounding item outside home, never an item in use or already taken.
+- `hermit` has `fixed: "request-fork"`, the lost item's `forkId`, a spoken
+  `request` and a `clue` to give after its return. Start the fork in the choir.
+
+Reference validation checks declared roles and passages. It does not
+establish seeded positions or prove that a particular puzzle can be solved.

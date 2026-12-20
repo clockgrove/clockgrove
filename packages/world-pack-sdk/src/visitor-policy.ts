@@ -433,6 +433,7 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
             spaceIds,
             entityIds,
             new Set(standingSounds?.map((sound) => sound.id)),
+            { spaces, entities, entrySpaceId },
           ),
         }
       : {}),
