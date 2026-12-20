@@ -876,6 +876,11 @@
     "seconds": 5,
     "claim": "A world owner copies a recorded journal turn into an isolated guest game with player-only reads and hints."
   },
+  "test/private-game-hints.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 5,
+    "claim": "A private player asks for progressively stronger hints without taking turns, disclosing unseen names or bypassing pack costs."
+  },
   "test/private-game-prompts.journey.postgres.test.ts": {
     "tier": 0,
     "seconds": 10,

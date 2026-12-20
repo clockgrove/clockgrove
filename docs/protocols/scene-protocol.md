@@ -365,11 +365,11 @@ All carry `protocolVersion: 1`.
 
 - `who_is_here`: request roster and subscribe through hibernation.
 - `describe_space`: request the anchor’s `space_description`. No parameters.
-- `perception_ack`: accepted `cursor`, independent of projection. First `resume` per socket
-  may include `lastPerceptionCursor` to resume after that record. Validate against authorized
-  persona and view. The SDK clears the cursor on audience change, lost authority, wire
-  incompatibility or explicit disconnect. A patch that changes the audience clears the cursor
-  before the replacement snapshot arrives.
+- `perception_ack`: accepted `cursor`, independent of projection. Acknowledging a page cut at
+  the limit continues the [feed](perception-feed.md). A socket's first `resume` may
+  resume after `lastPerceptionCursor`. Validate against authorized persona and view.
+  The SDK clears the cursor on audience change (for a patch, before its replacement snapshot arrives),
+  lost authority, wire incompatibility or explicit disconnect.
 - `resume` `{type, lastAppliedRevision}`: start or restart delivery from this revision (`null` requests
   snapshot). Server may substitute its stored cursor or a snapshot.
 

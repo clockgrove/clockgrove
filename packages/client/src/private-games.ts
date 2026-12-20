@@ -5,6 +5,7 @@ import {
   decodeBrowserScope,
   decodeRunWalk,
   exactKeys,
+  integer,
   literal,
   nonNegativeInteger,
   record,
@@ -147,7 +148,7 @@ function look(value: unknown, path: string) {
 }
 
 const player = { gameId: string, guestId: string };
-const score = { score: nonNegativeInteger };
+const score = { score: integer };
 const scoreDetails = { maximumScore: positiveInteger, rank: string };
 export const decodePrivateGameAnswer = fields(
   {
@@ -350,6 +351,12 @@ function fact(value: unknown, path: string) {
 const point = { cause: nonNegativeInteger };
 const award = { id: string };
 function scorePoint(value: unknown, path: string) {
+  if ("cost" in record(value, path))
+    return fields({
+      cause: positiveInteger,
+      cost: nonNegativeInteger,
+      event: fields({ kind: choice("hint") }),
+    })(value, path);
   if ("id" in record(value, path)) return fields({ ...point, ...award, event: fact })(value, path);
   return fields({ ...point, event: fields({ kind: factKind }) })(value, path);
 }
@@ -362,7 +369,7 @@ const visit = { place: string };
 function entry(value: unknown, path: string) {
   const kind = literal(
     record(value, path).kind,
-    ["started", "action", "hearing", "point", "undo", "start-over"],
+    ["started", "action", "hearing", "point", "undo", "start-over", "hint-request", "hint"],
     path,
   );
   switch (kind) {
@@ -375,6 +382,16 @@ function entry(value: unknown, path: string) {
         value,
         path,
       );
+    case "hint-request":
+      return fields({ kind: choice(kind) })(value, path);
+    case "hint":
+      return fields({
+        kind: choice(kind),
+        cause: positiveInteger,
+        level: choice("nudge", "pointer", "answer"),
+        cost: nonNegativeInteger,
+        text: string,
+      })(value, path);
     case "point":
       return fields({ kind: choice(kind), ...point }, award)(value, path);
     case "undo":

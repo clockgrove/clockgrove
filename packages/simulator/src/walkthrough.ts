@@ -1,0 +1,138 @@
+import { decodeOpaqueId } from "@clockgrove/contracts";
+import { canonicalSerialize, visitorDark, visitorItem } from "@clockgrove/kernel";
+import type { createPrivateGameWorld, GameAction, PrivateGameDefinition } from "./private-game.js";
+import { SCENARIO_LIMITS } from "./scenario/document.js";
+
+type Game = ReturnType<ReturnType<typeof createPrivateGameWorld>["start"]>;
+type Snapshot = ReturnType<Game["snapshot"]>;
+
+function* actions(
+  policy: PrivateGameDefinition["policy"],
+  snapshot: Snapshot,
+): Generator<GameAction> {
+  const room = policy.spaces.find(({ id }) => id === snapshot.spaceId)!;
+  for (const { name } of room.exits) yield { kind: "move", exit: name };
+  const { points = [], win } = policy.game ?? {};
+  const facts = points.map(({ when }) => when);
+  if (win && "kind" in win) facts.push(win);
+  for (const kind of ["listen", "touch"] as const) {
+    if (
+      policy.entities.some((item) => item.discoverBy === kind) ||
+      facts.some((fact) => fact.kind === "sensed" && fact.sense === kind)
+    )
+      yield { kind };
+  }
+  const visitor = {
+    personaId: decodeOpaqueId(snapshot.guestId, "WorldPersonaId"),
+    senses: snapshot.senses,
+  };
+  const lit = !visitorDark(policy, snapshot.spaceId, snapshot.state, snapshot.senses);
+  const local = snapshot.state.entities.flatMap((entity) => {
+    if (entity.spaceId !== snapshot.spaceId) return [];
+    const item = policy.entities.find(({ id }) => id === entity.objectId);
+    if (!item || (item.group && lit)) return [];
+    const view = visitorItem(policy, visitor, item, lit);
+    return view ? [{ entity, item, objectId: view.id }] : [];
+  });
+  for (const { entity, item, objectId } of local) {
+    const held = snapshot.inventory.includes(objectId);
+    if (entity.containment?.kind === "object") {
+      yield { kind: held ? "drop" : "pickup", objectId };
+    }
+    if (item.light) {
+      for (const kind of ["light", "extinguish"] as const) {
+        if (
+          snapshot.senses.burning.includes(entity.objectId) === (kind === "extinguish") ||
+          facts.some((fact) => fact.kind === "sensed" && fact.sense === kind)
+        )
+          yield { kind, target: objectId };
+      }
+    }
+    if (held) {
+      for (const { objectId: containerId } of local) {
+        if (objectId !== containerId) yield { kind: "put", objectId, containerId };
+      }
+    }
+    for (const use of item.toolUses ?? []) {
+      for (const { objectId: targetId, item: target } of local) {
+        if (target.visitorUses?.includes(use))
+          yield { kind: "use", use, toolId: objectId, targetId };
+      }
+    }
+  }
+}
+
+export interface Position {
+  spaceId: string;
+  route: GameAction[];
+  previous: Position[];
+  moves: { action: GameAction; target: Position }[];
+  remaining: number;
+}
+
+type Fork = () => Pick<Game, "act" | "undo" | "snapshot">;
+
+export function shortestWalkthrough(
+  policy: PrivateGameDefinition["policy"],
+  fork: Fork,
+): GameAction[] | undefined {
+  if (!policy.game?.win) return undefined;
+  return explore(policy, fork, "first-win").winning[0]?.route;
+}
+
+export function explore(
+  policy: PrivateGameDefinition["policy"],
+  fork: Fork,
+  mode: "first-win" | "complete",
+) {
+  const positions = new Map<string, Position>();
+  const reached = new Set<string>();
+  const winning: Position[] = [];
+
+  function visit(snapshot: Snapshot, route: GameAction[]) {
+    const { spaceId, state, inventory, earned, outcome } = snapshot;
+    // Journal offsets and point order cannot affect a turn.
+    const key = canonicalSerialize([
+      spaceId,
+      state.entities,
+      snapshot.senses,
+      [...inventory].sort(),
+      earned.map(({ id }) => id).sort(),
+      outcome,
+    ]);
+    const known = positions.get(key);
+    if (known) return known;
+    for (const point of earned) reached.add(point.id);
+    const position: Position = {
+      spaceId,
+      route,
+      previous: [],
+      moves: [],
+      remaining: outcome === "won" ? 0 : Infinity,
+    };
+    positions.set(key, position);
+    if (outcome === "won") winning.push(position);
+    return position;
+  }
+
+  // Map iteration picks up newly discovered positions in BFS order, so first arrival is shortest.
+  const initial = fork().snapshot();
+  const start = visit(initial, []);
+  search: for (const position of positions.values()) {
+    if (!position.remaining || initial.turn + position.route.length >= SCENARIO_LIMITS.steps)
+      continue;
+    const game = fork();
+    for (const action of position.route) game.act(action);
+    for (const action of actions(policy, game.snapshot())) {
+      if (game.act(action).refusal) continue;
+      const target = visit(game.snapshot(), [...position.route, action]);
+      if (mode === "complete") {
+        target.previous.push(position);
+        position.moves.push({ action, target });
+      } else if (!target.remaining) break search;
+      game.undo();
+    }
+  }
+
+  return { start, winning, reached };
+}
