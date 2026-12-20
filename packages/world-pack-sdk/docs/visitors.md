@@ -11,7 +11,11 @@ A pack may include one policy resource of type `clockgrove.visitor-policy` with 
 - `entities` lists public `id`, `name` and `description` records. Use current world placement
   to determine which described actors are present.
 
-All strings are nonempty and trimmed. IDs are unique within each list and must identify exactly
+Optional `presentation` carries a nonblank narrator direction in `voice` and an array of
+permitted media in `media`. Include `text` and optionally `image` or `audio`. These declarations
+travel with the built policy and grant no permission to spend or publish.
+
+All other strings are nonempty and trimmed. IDs are unique within each list and must identify exactly
 one manifest space or actor respectively, including across versions. Pack validation refuses
 ambiguous references and invalid routes with `INVALID_POLICY`, and a second policy with
 `DUPLICATE_POLICY`. Read a decoded installed resource with `parseVisitorPolicy`.

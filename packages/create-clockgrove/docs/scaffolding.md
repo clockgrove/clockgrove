@@ -166,6 +166,15 @@ through its private wrapper. For the global `clockgrove` command, install the CL
 generator with `npm install --global clockgrove create-clockgrove`. The generator also exposes
 `assetgrove` and `assetgrove-prices` from its bundled Assetgrove release.
 
+For [text-first worlds](../plugin/skills/make-a-world/references/text.md), the assistant keeps
+a JSON draft and compiles each revision with `clockgrove pack from-text` into a fresh directory
+beside the scaffold's web pack. Only a validated, winnable revision replaces the previous
+choice in Git. The built visitor policy carries the narrator's voice and permitted media,
+also available in `presentation.json`. The pack includes an opening scenario and golden
+reference for `clockgrove pack check`.
+The person approves the look and the estimated project limit separately before either is set.
+Neither approval authorizes publishing or generation.
+
 Discovery layouts follow the official [Claude plugin reference](https://code.claude.com/docs/en/plugins/overview),
 [Codex skill locations](https://developers.openai.com/codex/skills) and
 [Copilot skill locations](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-skills).
