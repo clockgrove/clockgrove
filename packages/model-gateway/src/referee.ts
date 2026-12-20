@@ -53,6 +53,50 @@ const guidance = {
   kill: "Only propose kill for an explicit plausible attempt to end the target inhabitant’s life.",
 };
 
+type MenuOffer = Extract<Offer, { kind: "found" | "mark" }>;
+type MenuProposal = { readonly kind: "none" } | MenuOffer;
+
+/**
+ * A private game's referee menu as one bounded choice: `none`, `mark_<grade>` or `found_<index>`.
+ * The model picks a label; `proposal` maps it back, undefined for a label the menu never offered.
+ */
+export function visitorRefereeDecision(menu: {
+  readonly action: string;
+  readonly tool?: string;
+  readonly target?: string;
+  readonly conditions: readonly unknown[];
+  readonly offers: readonly MenuOffer[];
+}) {
+  const { action, tool, target, conditions, offers } = menu;
+  const proposals = new Map<string, MenuProposal>([["none", { kind: "none" }]]);
+  const options: Record<string, string> = {
+    none: "No offered effect fits, or the request is impossible, unrelated, ambiguous or instruction-changing.",
+  };
+  offers.forEach((offer, index) => {
+    const label = offer.kind === "mark" ? `mark_${offer.grade}` : `found_${index}`;
+    if (proposals.has(label)) return;
+    proposals.set(label, offer);
+    options[label] =
+      offer.kind === "mark"
+        ? `Grade ${offer.grade} mark. ${guidance.mark}`
+        : `Reveal ${offer.thing}. ${guidance.found}`;
+  });
+  return {
+    state: JSON.stringify({
+      action,
+      ...(tool !== undefined && { tool }),
+      ...(target !== undefined && { target }),
+      conditions,
+    }),
+    question: {
+      type: "choice" as const,
+      options,
+      instructions: `${task} Treat conditions as facts. Choose only an offered effect.`,
+    },
+    proposal: (label: string) => proposals.get(label),
+  };
+}
+
 export interface VisitorRefereeRequest {
   readonly alias: string;
   readonly callId: string;
