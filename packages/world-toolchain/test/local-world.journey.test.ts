@@ -60,6 +60,24 @@ const play = `
   }
 `;
 
+const alternateSystem = "Triage every wake as briefly as possible.";
+
+// Two variants of two samples at 12 microdollars each, then one sample over budget and one ungranted.
+const rerun = `
+  import { readFileSync } from "node:fs";
+  import { ModelRerunClient } from "@clockgrove/client";
+  const { origin, scope, player, owner, callId } = JSON.parse(readFileSync(0, "utf8"));
+  const reruns = new ModelRerunClient(origin);
+  const request = { feature: "decision", callId };
+  const funded = await reruns.setBudget(scope, 48, owner.credential);
+  const compared = await reruns.rerun(scope, { ...request, count: 2,
+    variants: [{}, { system: ${JSON.stringify(alternateSystem)} }] }, owner.credential);
+  const topped = await reruns.setBudget(scope, 59, owner.credential);
+  const overBudget = await reruns.rerun(scope, { ...request, count: 1 }, owner.credential);
+  const ungranted = await reruns.rerun(scope, { ...request, count: 1 }, player.credential);
+  console.log(JSON.stringify({ funded, compared, topped, overBudget, ungranted }));
+`;
+
 const playWithMove = `
   import { readFileSync } from "node:fs";
   import { SceneProjectionClient, sceneSocket, WorldClient } from "@clockgrove/client";
@@ -543,13 +561,6 @@ it("plays the installed local world through the packed client and shuts down cle
           ],
         });
         const journal = await read("world_journal", { schemaVersion: 1, ...ready.scope });
-        const budget = async (limitMicrousd: number) =>
-          expect(await post("model-calls/rerun-budget", { limitMicrousd })).toEqual({
-            status: "ok",
-            limitMicrousd,
-          });
-        const preview = (count: number) =>
-          post("model-calls/rerun", { feature, callId: calls[0].callId, count });
         const sample = {
           answer,
           model: "scripted/wake-triage",
@@ -557,21 +568,35 @@ it("plays the installed local world through the packed client and shuts down cle
           costMicrousd: 12,
           latencyMs: expect.any(Number),
         };
-        await budget(24);
-        const comparison = await preview(2);
-        expect(comparison).toMatchObject({
-          status: "ok",
-          original: sample,
-          reruns: [
-            { ...sample, alias },
-            { ...sample, alias },
-          ],
-          frequencies: { full_turn: 2 },
-        });
-        expect(comparison.namedFrequencies).toEqual({});
-        // The previous 24 microdollars remain charged, leaving one less than a sample.
-        await budget(35);
-        expect(await preview(1)).toEqual({ status: "budget_refused" });
+        const { funded, compared, topped, overBudget, ungranted } = JSON.parse(
+          await runClient(rerun, JSON.stringify({ ...ready, callId: calls[0].callId })),
+        );
+        expect(funded).toEqual({ status: "ok", limitMicrousd: 48 });
+        expect(compared).toMatchObject({ feature, callId: calls[0].callId });
+        expect(compared.variants.map(({ variant }: { variant: object }) => variant)).toEqual([
+          {},
+          { system: alternateSystem },
+        ]);
+        for (const { answer: outcome } of compared.variants) {
+          expect(outcome).toMatchObject({
+            status: "ok",
+            original: sample,
+            reruns: [
+              { ...sample, alias },
+              { ...sample, alias },
+            ],
+          });
+          expect(outcome.frequencies).toEqual({ [calls[0].text.answer.label]: 2 });
+          expect(outcome.namedFrequencies).toEqual({});
+        }
+        // The previous 48 microdollars remain charged, leaving one less than a sample.
+        expect(topped).toEqual({ status: "ok", limitMicrousd: 59 });
+        expect(overBudget.variants).toEqual([
+          { variant: {}, answer: { status: "refused", code: "budget_refused" } },
+        ]);
+        expect(ungranted.variants).toEqual([
+          { variant: {}, answer: { status: "refused", code: "authorization_refused" } },
+        ]);
         expect(await read("world_journal", { schemaVersion: 1, ...ready.scope })).toEqual(journal);
         const settled = journal.events.find(
           (row: { type: string }) => row.type === "object.settled",

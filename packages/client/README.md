@@ -6,7 +6,7 @@ Requires Node.js 24 or newer.
 
 ## Connect
 
-The SDK stores no token. Supply a `CredentialProvider` (`src/credentials.ts`) such as `() => game.token()`. It supplies fresh tokens on scene connections, reconnections, HTTP requests (including Talk resends) and ticket renewal within 5 s of expiry (`TICKET_RENEW_MARGIN_MS`). Measuring `expiresInMs` from exchange send time avoids device clock skew.
+The SDK stores no token. Supply a `CredentialProvider` (`src/credentials.ts`) such as `() => game.token()`. It supplies fresh tokens on scene connections, reconnections, HTTP requests (including Talk resends) and ticket renewal within 5 s of expiry (`TICKET_RENEW_MARGIN_MS`). Measuring `expiresInMs` from exchange send avoids device clock skew.
 
 Players use their own tokens. Game backends use service tokens from issuers marked `"callerKind": "service"` in the world's [`TRUSTED_ISSUERS`](../../docs/runbooks/runtime.md#trusted-token-issuers).
 
@@ -23,9 +23,9 @@ Exchange retries:
 | 401 `membership-banned` | none; final |
 | any other 401 | once, with a fresh token |
 
-A refused exchange (401 after that retry, or 403) makes the scene `authorization_lost` with no reconnect; the thrown `ApiRefusal` carries the answer's `reason`. Other failures follow the reconnect schedule below. The 30 s open timeout (`SCENE_OPEN_TIMEOUT_MS`) starts with the exchange, so a stalled exchange is a loss. `disconnect()` aborts an exchange in flight, even one waiting on the credential provider. `webSocketTransport(url, protocols)` wraps the platform `WebSocket`; tests or other runtimes can pass any `SceneSocketFactory`.
+A refused exchange (401 after that retry, or 403) makes the scene `authorization_lost` with no reconnect; the thrown `ApiRefusal` carries the answer's `reason`. Other failures follow the reconnect schedule below. The 30 s open timeout (`SCENE_OPEN_TIMEOUT_MS`) starts with the exchange, so stalled exchanges are losses. `disconnect()` aborts an exchange in flight, even one waiting on the credential provider. `webSocketTransport(url, protocols)` wraps the platform `WebSocket`; tests or other runtimes can pass any `SceneSocketFactory`.
 
-`SceneProjectionClient(scope, open, changed, telemetry?, cue?)` (`src/scene-stream.ts`) holds one current socket for the scope. `open(signal)` returns a socket or a promise of one; `signal` aborts when that connect is retired or times out. `connect()` retires any previous socket first. `disconnect()` retires it and stops every timer. A socket that arrives after `disconnect()` or a newer `connect()` is closed, and late messages from a retired socket are ignored. `cue` receives each transient cue, at most once per dedupe key for that cue's lifetime.
+`SceneProjectionClient(scope, open, changed, telemetry?, cue?)` (`src/scene-stream.ts`) holds one current socket for the scope. `open(signal)` returns a socket or a promise of one; `signal` aborts when that connect is retired or times out. `connect()` first retires any previous socket; `disconnect()` retires it and stops every timer. A socket that arrives after `disconnect()` or a newer `connect()` is closed, and late messages from a retired socket are ignored. `cue` receives each transient cue, at most once per dedupe key for that cue's lifetime.
 
 ```ts
 import { SceneProjectionClient, sceneSocket } from "@clockgrove/client";
@@ -50,22 +50,22 @@ To switch worlds, disconnect and create a `SceneProjectionClient` with hosted sc
 
 ## Receive the feed
 
-`changed(status, livingScene, projection)` sees only committed projections: a snapshot, or a patch starting at the last applied revision. Out-of-order patches are buffered until contiguous; a partial patch is never published. `status` is a `SceneStreamStatus`:
+`changed(status, livingScene, projection)` sees only committed projections: a snapshot, or a patch starting at the last applied revision. Out-of-order patches wait until contiguous; partial patches are never published. `status` is a `SceneStreamStatus`:
 
 - `connecting`: a socket is opening; no scene yet.
 - `ready`: the projection is committed and current.
 - `recovering`: a gap or lost connection is being repaired; the last committed scene is kept.
 - `unavailable`: reconnection gave up; call `connect()` to retry.
 - `authorization_lost`: the runtime refused the credential or the observe grant.
-- a `SceneCompatibilityCode` (for example `unsupported_protocol_version`): final; the projection is discarded and the client retired.
+- a `SceneCompatibilityCode` (e.g. `unsupported_protocol_version`): final; the projection is discarded and the client retired.
 
 The pure reducer (`initialConvergence(scope)`, `reduceProjection(state, action)` in `src/convergence.ts`) returns recovery requests without sockets, clocks or network access. For manual patching, use `applyScenePatch`, `livingSceneOf` and `sameSceneScope` (`src/scene-patch.ts`).
 
 ## Recover after a dropped connection
 
 - A close, back-pressure, a lost server ledger or a rejoin reconnects on a fresh socket with jittered exponential backoff (`SCENE_RECONNECT`: 1 s first delay, doubling over 5 attempts, each cut by up to half at random). The new socket resumes from the last applied revision. An applied projection resets the count; the sixth loss in a row is `unavailable`.
-- A socket is replaced without backoff, using a fresh token, 5 s before its token's authentication expires (the ticket answer's `authenticationExpiresInMs`), and at once on `disconnect/authentication_expired`. The scene is kept, `recovering` until the new socket delivers.
-- A patch gap is repaired on the current socket (`SCENE_RECOVERY`: at most 4 buffered patches and a 64-revision gap, 1 s to wait for reordered predecessors). The client requests a backfill; 30 s without progress escalates to a snapshot request, and a stalled snapshot request to a reconnect.
+- A socket is replaced without backoff, using a fresh token, 5 s before its token's authentication expires (the ticket answer's `authenticationExpiresInMs`), and at once on `disconnect/authentication_expired`. The scene stays `recovering` until the new socket delivers.
+- A patch gap is repaired on the current socket (`SCENE_RECOVERY`: at most 4 buffered patches and a 64-revision gap, 1 s to wait for reordered predecessors). The client requests a backfill; 30 s without progress escalates to a snapshot request, and a stalled one to a reconnect.
 - A server older than the client (a deployment swap) is waited out: the scene is discarded and the client reconnects without an attempt cap, the delay capped at `SCENE_OLDER_SERVER_MAX_DELAY_MS` (16 s).
 - A newer or unknown version is final at once, reported as its `SceneCompatibilityCode`.
 
@@ -101,7 +101,7 @@ if ("refused" in receipt) console.log(receipt.refused); // e.g. "world_mode_refu
 - [Shared visitor commands](../../docs/protocols/visitor-anchors.md)
 - **`changeViewedSpace`** returns a `FollowDisposition` of `"changed"` on acceptance, `"denied"` for missing tokens or 401/403, otherwise `"failed"` (including transport failures and 401 `issuer-unavailable`). It never calls `unauthorized`.
 - **Reads** (`readDirectory`, `readWorldStatus`, `readWorldReadiness`, `readEntity`, `readWhy`, `readFlashback`, `readMarks`, `readViewTrace`) take an `AbortSignal` and throw `ApiRefusal` with HTTP status and `reason` (fallback `error`). Transport/decoding failures and 401 `issuer-unavailable` map to 503, missing tokens to 401, mismatched scopes, entities, zones or journal entries to 403.
-- **Talk** (`ConversationTurns`, `src/turns.ts`) streams a turn as NDJSON. Deltas go to `onProvisional` for display only. If the stream ends without a receipt or refusal, the client reads durable turn status and retries up to 3 times with the same message id. A tool or approval wait polls that status once a second for up to 180 s. `PendingTurnStore` keeps the pending turn in memory by default. Browser hosts can pass `sessionStorage` so `resumeTurn` settles it after reload.
+- **Talk** (`ConversationTurns`, `src/turns.ts`) streams a turn as NDJSON. Deltas go to `onProvisional` for display only. If the stream ends without a receipt or refusal, the client reads durable turn status and retries up to 3 times with the same message id. A tool or approval wait polls that status each second for up to 180 s. `PendingTurnStore` keeps the pending turn in memory by default. Browser hosts can pass `sessionStorage` so `resumeTurn` settles it after reload.
 
 `tasks <applicationRunId>` reads existing authoring workflow state/deadline/evidence under `runtime:world-author`, without transitions. Quote opaque IDs containing whitespace/escapes with `JSON.stringify(runId)`; refusals allow subsequent commands. SDK exports: `decodeAuthoringWorkflowRequest`, `decodeAuthoringWorkflowView`, `decodeAuthoringWorkflowSnapshot`, `WorldClient.readAuthoringWorkflow`.
 
@@ -128,7 +128,7 @@ Scene poses remain authoritative.
 
 ## Run a local world
 
-Client tests launch a world process and connect only through its protocol. From a checkout pinned to the client's supported commit, run `node <checkout>/scripts/dev-world.mjs --port 0 [--pack <dir>] [--seed <text>]`; programs launch Node directly instead of `pnpm dev:world`. The world prints one JSON ready line on stdout when accepting connections; SIGTERM removes everything it created and exits 0. Identical packs and seeds reproduce worlds. The [development runbook](../../docs/runbooks/development.md#local-world) lists every option and ready-line field.
+Client tests launch a world process and connect only through its protocol. From a checkout pinned to the client's supported commit, run `node <checkout>/scripts/dev-world.mjs --port 0 [--pack <dir>] [--seed <text>]`; programs launch Node directly instead of `pnpm dev:world`. The world prints one JSON ready line on stdout once accepting connections; SIGTERM removes everything it created and exits 0. Identical packs and seeds reproduce worlds. The [development runbook](../../docs/runbooks/development.md#local-world) lists every option and ready-line field.
 
 ```ts
 import { spawn } from "node:child_process";
@@ -153,7 +153,7 @@ world.kill("SIGTERM"); // wait for its exit (code 0) before starting the next wo
 
 - **Owner controls.** With `owner.credential`, an owner tool manages MCP servers (`POST {origin}/v1/runtime/mcp/<action>`) and effect approvals (`POST {origin}/v1/runtime/effects/<action>`). This package exports their request and answer shapes and decoders (`McpBindRequest`, `decodeMcpInstallationsAnswer`, `EffectDecisionRequest`, `decodeEffectApprovalsAnswer` and the rest, from `packages/contracts/src/owner-controls.ts`). The world reaches only its own deterministic MCP server, so tests need no network.
 - **Scenarios.** `--scenario <name>` starts the world in a state the pack names (`runs`, `grants`, `conversations`, `approvals`, `research` in the fixture world). See [local world scenarios](../../docs/runbooks/runtime.md#local-world-scenarios).
-- **Clock.** The world starts paused. The owner advances one space at a time with `POST {origin}/v1/runtime/clock/advance` and `{ ...scope, spanMs }`, or the repeat-safe `{ ...scope, throughMs }`; the watching `SceneProjectionClient` receives the patches. See [local world clock](../../docs/runbooks/runtime.md#local-world-clock).
+- **Clock.** The world starts paused. The owner advances one space at a time with `POST {origin}/v1/runtime/clock/advance` and `{ ...scope, spanMs }`, or the repeat-safe `{ ...scope, throughMs }`; the watching `SceneProjectionClient` receives patches. See [local world clock](../../docs/runbooks/runtime.md#local-world-clock).
 
 ## Play a private game
 
@@ -173,13 +173,17 @@ Save the game ID and secret guest token for `current`, `score`, `whyScore`, `hin
 
 [Client calls](../../docs/protocols/private-games.md#client-calls) support `recordCall`, `completeCall` and owner-only `calls`. Player responses expose `callSequence`.
 
+## Re-run a recorded model call
+
+`ModelRerunClient.rerun` sends [`POST /v1/runtime/model-calls/rerun`](../../docs/protocols/model-costs.md#preview-a-recorded-model-call) once per variant; `setBudget` sends `/rerun-budget`.
+
 ## Conformance suite
 
 Run [`clockgrove-conformance` from npm](release/README.md#test-a-client-in-any-language) or [from source](conformance/README.md) with `node packages/client/conformance/cli.mjs -- <adapter command>`. PRs test this SDK.
 
 ## Plain-text client
 
-`pnpm text-client --tenant <id> --world <id> --timeline <id> --space <id> [--origin <url>]` (`text/`, launched by `bin/clockgrove-text.mjs`) connects to a world. `--origin` defaults to `pnpm dev:world`'s `http://127.0.0.1:8787`; the ids and a credential come from its ready line. It prints each committed scene (clock, spaces, occupants, events and actor activities) and reads `say`, `influence`, `go`, `home`, `journal`, [`residents <actorId> [beforeSequence]`](../../docs/protocols/resident-history.md), [`ecology`](../../docs/protocols/ecology-observation.md), `tasks`, `help` and `quit` from stdin. `home` prints the caller's world directory and the current scope's complete public world status as labeled JSON text; refusals print and leave the client ready for another command. `journal [afterEventId]` prints the complete permitted feed and one away-summary page, including its read-through and optional continuation cursor. It never marks the summary read; pass the returned continuation to read the next page. The cursor may be a JSON string: enter `journal ` followed by `JSON.stringify(returnedCursor)` to preserve whitespace, quotes and backslashes exactly (for example, `journal "rain  storm:event:0"`). The credential comes from `--credential` or `CLOCKGROVE_CREDENTIAL` and is never printed. It imports only this package's public entry, enforced by dependency-cruiser.
+`pnpm text-client --tenant <id> --world <id> --timeline <id> --space <id> [--origin <url>]` (`text/`, launched by `bin/clockgrove-text.mjs`) connects to a world. `--origin` defaults to `pnpm dev:world`'s `http://127.0.0.1:8787`; the ids and a credential come from its ready line. It prints each committed scene (clock, spaces, occupants, events and actor activities) and reads `say`, `influence`, `go`, `home`, `journal`, [`residents <actorId> [beforeSequence]`](../../docs/protocols/resident-history.md), [`ecology`](../../docs/protocols/ecology-observation.md), `tasks`, `help` and `quit` from stdin. `home` prints the caller's world directory and the current scope's complete public world status as labeled JSON text; refusals print and the client keeps reading. `journal [afterEventId]` prints the complete permitted feed and one away-summary page, including its read-through and optional continuation cursor. It never marks the summary read; pass the continuation for the next page. The cursor may be a JSON string: enter `journal ` followed by `JSON.stringify(returnedCursor)` to preserve whitespace, quotes and backslashes exactly (for example, `journal "rain  storm:event:0"`). The credential comes from `--credential` or `CLOCKGROVE_CREDENTIAL` and is never printed. It imports only this package's public entry, enforced by dependency-cruiser.
 
 ## Published package
 
@@ -187,7 +191,7 @@ Only `@clockgrove/client` has a public workspace manifest. Its exports target Ty
 
 - `release/pack.mjs` packages compiled client and reachable contracts modules (`dist/` JavaScript and declarations), `release/README.md`, MIT licence and dependency-free manifest.
 - It also ships the contracts' realtime-projection goldens at `golden/realtime-projection/`.
-- `release/verify.mjs` verifies checksum and contents, installs outside the workspace in an empty project, runs `release/consumer/client.ts` and type-checks the npm README example.
+- `release/verify.mjs` verifies checksum and contents, installs in an empty project outside the workspace, runs `release/consumer/client.ts` and type-checks the npm README example.
 - `release/check.mjs` refuses a version already on the registry and any other package.
 
 CI publishes with provenance; see the [release runbook](../../docs/runbooks/release.md).

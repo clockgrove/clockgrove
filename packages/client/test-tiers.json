@@ -63,5 +63,10 @@
     "tier": 0,
     "seconds": 0.2,
     "claim": "The unchanged client converges over real WebSocket and loopback with bounded scene lifecycle"
+  },
+  "test/reruns.journey.contract.test.ts": {
+    "tier": 0,
+    "seconds": 0.1,
+    "claim": "Rerun answers keep their submitted variant, invalid-pack path and message, and a 413 oversized-pack refusal"
   }
 }
