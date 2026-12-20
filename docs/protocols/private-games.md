@@ -2,6 +2,7 @@
 
 The local world serves [private games](../../packages/simulator/docs/private-game.md) from its
 visitor pack at `/v1/private-games`. Each game begins at genesis. No action changes the shared world.
+A deployed world serves the same player routes when it is set up for them; see [Hosted](#hosted).
 
 Run `pnpm dev:world --pack <directory>` with a pack that declares a visitor policy.
 The service starts from the seeded pack. The first visitor policy's optional `game`
@@ -254,7 +255,7 @@ Each lookup records the viewer digest, game ID, `prompt:<callId>` and decision
 
 Malformed bodies return 400. Completions allow 1 MiB for multiple escaped model
 requests and metrics. Other bodies allow 8 KiB. Excess returns 413. The simulator allows 256
-active turns. Local storage allows 1,024 games per world. Starting or copying a game at
+active turns. Local and hosted storage allow 1,024 games per world. Starting or copying a game at
 capacity returns 409 `world-full`. The server serializes competing updates and assigns
 each call its sequence number in the same transaction as the game update.
 
@@ -264,7 +265,7 @@ no event count limit that could prevent undo, start over or restart. Refusal his
 expires with the game. Read audits accumulate until the operator removes the private
 directory. Disk usage and replay time grow with the number of actions, awards and controls.
 
-Each world has a directory under `$XDG_STATE_HOME/clockgrove/private-games`
+Locally, each world has a directory under `$XDG_STATE_HOME/clockgrove/private-games`
 (default `~/.local/state/clockgrove/private-games`). The directory name hashes the
 resolved pack path, content hash and seed option. Restart with the same
 pack and seed to resume. The shared world's temporary database is independent.
@@ -289,3 +290,46 @@ games, using the server's completion time for windows and UTC dates. The runtime
 and private ledgers are read in sequence, so a concurrent completion may be newer
 than the runtime snapshot. Inspection is audited in `read_audit` under `costs` and
 does not extend a game's lifetime.
+
+## Hosted
+
+A deployed world's Worker serves `/v1/private-games` with the same player routes and
+answers as the local world. It handles these routes before the runtime's authentication.
+PostgreSQL is not involved.
+
+Games live in a `PrivateGameDO` Durable Object with SQLite storage. It has the same tables
+as the local store: `issuer`, `games`, `game_calls`, `game_call_audit` and `read_audit`.
+There is one per world and published definition, named by the sha256 of the definition's
+bytes. Games persist across Worker restarts and redeploys of the same pack. A deploy whose
+pack changes the definition starts a fresh store, which refuses earlier guest tokens.
+The local limits apply: 1,024 games, and 14 days of guest or 365 days of other inactivity.
+
+A start without a credential returns a guest token as described in
+[Start and resume](#start-and-resume). The token is HS256 with issuer
+`<RUNTIME_ORIGIN>/private-games` and audience `RUNTIME_ORIGIN`. Locally the issuer is
+`urn:clockgrove:private-games` and the audience `clockgrove-local`. Each store makes a
+random signing key and keeps it in the Durable Object's storage. A token from one deployed
+world is refused by another. The runtime's own trusted issuers never accept a guest token.
+A caller with a token from one of the world's `TRUSTED_ISSUERS` plays as that visitor.
+
+Owner-only routes are not served hosted. These answer 501 `{"error":"owner-route-not-hosted"}`:
+
+- the list, `GET /v1/private-games`;
+- `GET /v1/private-games/{gameId}/costs` and `GET /v1/private-games/{gameId}/calls`;
+- `POST /v1/private-games/{gameId}/copy`;
+- `POST /v1/runtime/runs/inspect` with a `private:` run ID;
+- the private-game share of `POST /v1/runtime/model-costs/query`.
+
+A world without the `PRIVATE_GAME_DO` binding or without a published definition answers
+every private-games route 404 `{"error":"private-games-not-served"}`.
+
+At deploy, a pack that declares a visitor policy publishes its game definition to the
+world's assets bucket. The definition holds the genesis birth state, the parsed visitor
+policy and the validated spaces as canonical JSON. A pack without a visitor policy removes
+it. The Worker reads the object and hashes its bytes to name the Durable Object. The
+[infrastructure runbook](../runbooks/infrastructure.md#private-games) describes the
+binding, migration and deploy phases a world repository needs.
+
+Each world's rate limit counts requests per source IP. A hosted client that relays many
+players from one IP, such as an MCP server, shares one budget. Raise the world's
+`budgets.requestsPerMinute` for it.

@@ -48,6 +48,26 @@ A caller's workflow token cannot read Clockgrove's runs: the world repository's 
 
 **Guarded release** (`release.yml`) is the fixture world's caller, dispatched by hand with `environment`, `candidate` (the fixture's pin), `quality_run_id` and `artifact_id`. Clockgrove has no `production` deployment.
 
+### Private games
+
+A deployed world can serve [private games](../protocols/private-games.md#hosted). Each `deploy/wrangler/<environment>.json` that serves them adds this binding under `durable_objects.bindings`:
+
+```json
+{ "name": "PRIVATE_GAME_DO", "class_name": "PrivateGameDO" }
+```
+
+Append a migration after the existing tags, with the next tag number:
+
+```json
+{ "tag": "v3", "new_sqlite_classes": ["PrivateGameDO"] }
+```
+
+The fixture world's files in `worlds/fixture/deploy/wrangler/` show both. The binding is optional. Without it the world deploys as before and answers every private-games route 404 `private-games-not-served`. The configuration check refuses a binding whose migration is missing or not last.
+
+- **Publication.** When the pack declares a visitor policy, the deploy writes the game definition to the assets bucket (`resources.buckets.assets`, bound as `ASSETS_BUCKET`) at `private-games/definition.json`. This is the "Wrangler private game publication" phase. When the pack declares none, the "Wrangler private game removal" phase deletes that object. A changed definition starts a fresh game store.
+- **Cloud check.** With a visitor policy and the binding, the world's cloud check starts a guest game without a credential and plays one action. Otherwise it expects `private-games-not-served`. The account-free report gives `privateGames.binding`.
+- **Rate limit.** The world's rate limit counts requests per source IP. A client that relays many players from one IP, such as an MCP server, shares one budget. Raise the environment's `budgets.requestsPerMinute` for it.
+
 ## Secrets
 
 The `<environment>.secrets.json` beside each manifest declares names and consumers; `local` and `ci` declare none. Hosted environments declare these:
