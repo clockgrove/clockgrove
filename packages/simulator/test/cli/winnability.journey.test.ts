@@ -125,7 +125,10 @@ it("finds a win from every cave position including every confirmed death recover
   });
 });
 
-async function caveCheck(trap = false, variant?: "stairs" | "recall-trap" | "renewal") {
+async function caveCheck(
+  trap = false,
+  variant?: "stairs" | "recall-trap" | "spent-pin" | "renewal",
+) {
   const { source } = await caveFixture(trap, variant);
   const { path, dispose } = await temporaryDirectory();
   onTestFinished(dispose);
@@ -137,7 +140,7 @@ async function caveCheck(trap = false, variant?: "stairs" | "recall-trap" | "ren
   }
   const run = await runExecutable(["pack", "winnability", "--pack", path]);
   expect(run.stderr).toBe("");
-  expect(run.exitCode).toBe(trap || variant === "recall-trap" ? 1 : 0);
+  expect(run.exitCode).toBe(trap || variant === "recall-trap" || variant === "spent-pin" ? 1 : 0);
   return readEnvelope(run.stdout);
 }
 
@@ -210,6 +213,26 @@ it("rejects a shared recovery that bypasses the only way to open the return pass
         { credit: "solo" },
         { room: "cave.seep" },
         "tinker",
+      ],
+    },
+  });
+});
+
+it("cannot spend the same pin twice to recover a treasure after shared recall", async () => {
+  // The tinker trades his only pin for the key before reaching the ledge.
+  // Once the gate tool is banked, he cannot trade again to rescue the stone.
+  const failure = await caveCheck(false, "spent-pin");
+  expect(failure.refusal?.code).toBe("UNPROVEN_RECOVERY");
+  expect(failure.result).toMatchObject({
+    state: {
+      collected: ["cave.key"],
+      locations: [
+        { room: "cave.hut" },
+        { room: "cave.seep" },
+        { room: "cave.ledge" },
+        { credit: "solo" },
+        { room: "cave.seep" },
+        { room: "cave.stairs" },
       ],
     },
   });

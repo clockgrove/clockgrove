@@ -1,0 +1,231 @@
+import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import {
+  buildWorldPack,
+  decodeResource,
+  encodeResource,
+  NAMED_RANDOM_ALGORITHM,
+  parseVisitorPolicy,
+  WorldPackError,
+} from "@clockgrove/world-pack-sdk";
+import { previewSeedProjection, runScenario } from "../src/index.js";
+import { type CommandSpec, optionValue } from "./args.js";
+import { BRIEF_DECISION_INTERVAL_MS } from "./brief-pack.js";
+import { winnability } from "./commands/winnability.js";
+import { failed, usage } from "./envelope.js";
+import { isFileSystemError, pathExists, readBytes } from "./input.js";
+import { packPorts, ports } from "./ports.js";
+import { readingOption } from "./reading.js";
+import { referenceBytes, scenarioReference } from "./reference.js";
+
+function record(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+async function textSource(value: unknown) {
+  if (!record(value) || typeof value.id !== "string" || Object.keys(value).length !== 4)
+    throw new WorldPackError(
+      "invalid-input",
+      "--brief",
+      "expected id, policy, placements and presentation",
+    );
+  const { id, placements, presentation } = value;
+  if (
+    !record(presentation) ||
+    Object.keys(presentation).length !== 2 ||
+    typeof presentation.voice !== "string" ||
+    !presentation.voice.trim() ||
+    !Array.isArray(presentation.media) ||
+    !presentation.media.includes("text") ||
+    presentation.media.some((item) => !["text", "image", "audio"].includes(item))
+  )
+    throw new WorldPackError(
+      "invalid-input",
+      "presentation",
+      "provide voice and media including text and optionally image or audio",
+    );
+
+  if (!record(value.policy))
+    throw new WorldPackError("invalid-input", "policy", "expected a visitor policy");
+  const visitor = { ...value.policy, presentation };
+  const policy = parseVisitorPolicy(visitor, "policy");
+  const places = new Set(policy.spaces.map((space) => space.id));
+  if (!record(placements) || Object.keys(placements).length !== policy.entities.length)
+    throw new WorldPackError("invalid-input", "placements", "place each entity exactly once");
+
+  const resources: Record<string, Uint8Array> = {};
+  async function add(path: string, id: string, data: unknown) {
+    const bytes = encodeResource(data);
+    resources[path] = bytes;
+    return { id, version: 1, path, sha256: await ports.sha256(bytes) };
+  }
+
+  const actors = [];
+  const archetypes = [];
+  const spaces = [];
+  for (const [index, { id }] of policy.entities.entries()) {
+    const place = placements[id];
+    if (typeof place !== "string" || !places.has(place))
+      throw new WorldPackError("invalid-input", `placements.${id}`, "expected a listed space ID");
+    const archetype = { id: `${id}-kind`, version: 1 };
+    archetypes.push(
+      await add(`archetypes/${index}.json`, archetype.id, {
+        ...archetype,
+        traits: [],
+        components: {},
+      }),
+    );
+    actors.push(
+      await add(`actors/${index}.json`, id, {
+        id,
+        archetype,
+        traits: [],
+        capabilities: [],
+        overrides: [],
+        placement: { space: { id: place, version: 1 }, coordinates: [0n, 0n] },
+      }),
+    );
+  }
+  for (const [index, { id }] of policy.spaces.entries()) {
+    spaces.push(
+      await add(`spaces/${index}.json`, id, {
+        id,
+        version: 1,
+        regions: [],
+        anchorGraph: null,
+        frame: {
+          frameId: `text.frame-${index}`,
+          version: 1,
+          dimensions: 2,
+          unit: { name: "meter", fractionalDigits: 0 },
+          axes: {
+            axes: [
+              { name: "x", positiveDirection: "east" },
+              { name: "y", positiveDirection: "north" },
+            ],
+          },
+          origin: [0n, 0n],
+          gravity: { kind: "constant-vector", vector: [0n, 0n] },
+        },
+      }),
+    );
+  }
+  const policies = [
+    await add("policies/clock.json", "text.clock", {
+      type: "clockgrove.clock-policy",
+      epoch: 0n,
+      wallEpoch: "2026-01-01T00:00:00.000Z",
+      simulationMillisecondsPerWallMillisecond: 1,
+      decisionIntervalMs: BRIEF_DECISION_INTERVAL_MS,
+    }),
+    await add("policies/visitors.json", "text.visitors", visitor),
+  ];
+  const manifest = {
+    id,
+    schemaVersion: 2,
+    version: "1.0.0",
+    engineCompatibility: ">=1.0.0 <2.0.0",
+    actors,
+    archetypes,
+    spaces,
+    policies,
+    dependencies: [],
+    components: [],
+    traits: [],
+    cognitiveSeeds: [],
+    rules: [],
+    capabilities: [],
+    assets: [],
+    migrations: [],
+    seedCommands: [],
+    // Use the same pinned starting stream as the visual brief generator.
+    randomStreams: [
+      {
+        name: "weather",
+        algorithm: NAMED_RANDOM_ALGORITHM,
+        algorithmVersion: 1,
+        seed: "brief-1",
+        state: [-1, 5, -6, 7],
+        draws: 0,
+      },
+    ],
+    expectedSeedProjectionHash: "0".repeat(64),
+  };
+  return { source: { manifest, resources, dependencyArtifacts: [] }, presentation };
+}
+
+export const fromText: CommandSpec = {
+  options: ["--brief", "--out"],
+  run: (options) =>
+    readingOption("--brief", async () => {
+      const out = optionValue(options, "--out");
+      const exists = () => usage("OUT_EXISTS", "--out", "the output path already exists");
+      if (await pathExists(out)) return exists();
+      const bytes = await readBytes(optionValue(options, "--brief"));
+      let staging: string | undefined;
+      try {
+        const { source, presentation } = await textSource(decodeResource(bytes, "--brief"));
+        const preview = await previewSeedProjection(source, ports);
+        if (!preview.ok) return failed(preview.error);
+        source.manifest.expectedSeedProjectionHash = preview.value.actual;
+        const built = await buildWorldPack(source, packPorts);
+        if (!built.ok) return failed(built.error);
+        const { id, version } = source.manifest;
+        const scenario = {
+          kind: "clockgrove.scenario",
+          schemaVersion: 1,
+          name: "opening",
+          pack: { id, version },
+          // These packs have no behaviour policy, so replay genesis without kernel steps.
+          steps: [],
+          assertions: [
+            {
+              id: "opening-epoch",
+              kind: "path",
+              run: "main",
+              path: ["finalState", "simulationTime"],
+              operator: "eq",
+              value: 0n,
+            },
+          ],
+        };
+        const run = await runScenario({ source, artifact: built.value.artifact, scenario }, ports);
+        if (!run.ok) return failed(run.error);
+        if (run.value.bundle.assertions.some((assertion) => assertion.passed !== true))
+          return failed({
+            code: "ASSERTION_FAILED",
+            path: "scenario.assertions",
+            message: "the opening clock did not start at the pack epoch",
+          });
+        await mkdir(dirname(out), { recursive: true });
+        staging = await mkdtemp(join(dirname(out), ".text-"));
+        const files = {
+          "manifest.json": encodeResource(source.manifest),
+          "presentation.json": encodeResource(presentation),
+          "scenarios/opening.json": encodeResource(scenario),
+          "goldens/opening.json": referenceBytes(scenarioReference(run.value.bytes)),
+          ...Object.fromEntries(
+            Object.entries(source.resources).map(([path, bytes]) => [`resources/${path}`, bytes]),
+          ),
+        };
+        for (const [path, data] of Object.entries(files)) {
+          const file = join(staging, path);
+          await mkdir(dirname(file), { recursive: true });
+          await writeFile(file, data);
+        }
+        const checked = await winnability.run({ "--pack": staging });
+        if (checked.status !== "ok") return checked;
+        if (await pathExists(out)) return exists();
+        await rename(staging, out);
+        staging = undefined;
+        return checked;
+      } catch (error) {
+        if (error instanceof WorldPackError) return failed(error);
+        if (isFileSystemError(error))
+          return usage("OUT_UNWRITABLE", "--out", "the output directory cannot be created");
+        throw error;
+      } finally {
+        if (staging !== undefined) await rm(staging, { recursive: true, force: true });
+      }
+    }),
+};
