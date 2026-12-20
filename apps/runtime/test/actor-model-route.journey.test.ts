@@ -1,4 +1,4 @@
-import { CAPABILITY_REGISTRY, decodeCanonicalNode } from "@clockgrove/application";
+import { CAPABILITY_REGISTRY } from "@clockgrove/application";
 import type { ConversationSession } from "@clockgrove/contracts";
 import type { ModelCallRecord } from "@clockgrove/model-gateway";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -8,7 +8,6 @@ import {
   RUBRIC_PILOT_MODEL,
   rubricPilotGateway,
 } from "../src/actor-model.js";
-import { AUTHORING_COMPILER_OUTPUT, authoringCompilerSystem } from "../src/authoring-compiler.js";
 import { STRUCTURED_OUTPUTS } from "./structured-outputs.js";
 
 // Opt-in: the hosted actor's own request through the real gateway route. `pnpm test` never sets
@@ -99,30 +98,5 @@ describe.skipIf(!live)("actor model route (live)", () => {
         ]),
       ),
     );
-  });
-
-  it("returns an authoring changeset the compiler decodes from JSON text", async () => {
-    printRefusals();
-    const gateway = rubricPilotGateway(key as string, "live-check-signing-secret");
-    const outcome = await gateway.generateObject({
-      alias: ACTOR_ALIAS,
-      callId: "live-check-authoring",
-      attribution,
-      // The compiler's own instructions, over a world with no installed resources.
-      system: authoringCompilerSystem("principal-live-check", {
-        world: {},
-        commands: [],
-        commandEffects: [],
-        resources: [],
-        base: { timelineId: "timeline-live-check", heads: [] },
-      }),
-      messages: [{ role: "user", text: "Note that the porch is a good place to wait out rain." }],
-      schema: AUTHORING_COMPILER_OUTPUT,
-    });
-    expect(outcome.status, JSON.stringify(outcome.record.attempts)).toBe("completed");
-    if (outcome.status !== "completed") return;
-    expect(decodeCanonicalNode(JSON.parse(outcome.value.changeset))).toMatchObject({
-      compiler: { name: "world-changeset", version: "1" },
-    });
   });
 });

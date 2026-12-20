@@ -23,18 +23,6 @@ export const AUTHORING_COMPILER_VERSION = "world-changeset@1";
 // it nests to any depth, and a structured-output schema can be neither recursive nor untyped.
 export const AUTHORING_COMPILER_OUTPUT = z.strictObject({ changeset: z.string() });
 
-/** The compiler's instructions for one creator and the authorized context it may use. */
-export function authoringCompilerSystem(creator: string, context: unknown): string {
-  return [
-    `Compiler ${AUTHORING_COMPILER_VERSION}. Propose a v1 WorldChangeset; never execute it.`,
-    "Return {changeset: <canonical-node as JSON text>}, using the supplied canonical-node encoding.",
-    AUTHORING_OUTPUT_CONTRACT,
-    "List every assumption. Ask a question for ambiguous references or unstated choices; never guess an operation.",
-    "Use only supplied authorized context. Preserve the supplied base. Compiler source authorRef must match the creator.",
-    `Creator: ${creator}. Context: ${JSON.stringify(encodeCanonicalNode(context))}`,
-  ].join("\n");
-}
-
 /** Retrieve only authorized physical and installed authoring context, propose, then validate.
  * The caller owns durable evidence and changeset storage; this service performs no writes. */
 export async function compileAuthoringRequest(options: {
@@ -95,7 +83,14 @@ export async function compileAuthoringRequest(options: {
     { kind: "physical-world", hash: sha256Hex(canonicalBytes(world)) },
     { kind: "installed-authoring", hash: sha256Hex(canonicalBytes(context)) },
   ];
-  const system = authoringCompilerSystem(author.principalId, context);
+  const system = [
+    `Compiler ${AUTHORING_COMPILER_VERSION}. Propose a v1 WorldChangeset; never execute it.`,
+    "Return {changeset: <canonical-node as JSON text>}, using the supplied canonical-node encoding.",
+    AUTHORING_OUTPUT_CONTRACT,
+    "List every assumption. Ask a question for ambiguous references or unstated choices; never guess an operation.",
+    "Use only supplied authorized context. Preserve the supplied base. Compiler source authorRef must match the creator.",
+    `Creator: ${author.principalId}. Context: ${JSON.stringify(encodeCanonicalNode(context))}`,
+  ].join("\n");
   const records: ModelCallRecord[] = [];
   const evidence = () => ({
     compilerVersion: AUTHORING_COMPILER_VERSION,
