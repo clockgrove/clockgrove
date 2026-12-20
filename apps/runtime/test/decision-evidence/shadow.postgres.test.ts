@@ -1,14 +1,19 @@
 import {
   decisionShadowDeclarations,
   decisionShadowReport,
+  decodeCanonicalNode,
+  encodeCanonicalNode,
   JOURNAL_EVENT_REGISTRY,
   journalDecisionShadow,
+  replayUtilityCommand,
   runDecisionShadow,
   VerifiedJournal,
+  worldStateHash,
 } from "@clockgrove/application";
 import { decodeOpaqueId, decodePrivacyCeiling } from "@clockgrove/contracts";
+import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import { type DecisionTrace, decodeWorldScenario, validateUtilityPolicy } from "@clockgrove/domain";
-import { planningRequestFor } from "@clockgrove/kernel";
+import { executeWorldKernel, planningRequestFor, type WorldKernelInput } from "@clockgrove/kernel";
 import {
   createModelGateway,
   decisionAlias,
@@ -17,8 +22,11 @@ import {
 } from "@clockgrove/model-gateway";
 import { PostgreSqlJournal } from "@clockgrove/persistence";
 import { describe, expect, it } from "vitest";
-import { gatewayShadowDecider } from "../../src/decision-shadow.js";
+import { RUBRIC_PILOT_MODEL } from "../../src/actor-model.js";
+import { gatewayShadowDecider, utilityDriver } from "../../src/decision-shadow.js";
+import { decodeWorldCommandInput, PostgreSqlCommandOwner } from "../../src/world-commands.js";
 import { advanceCommand, kernelModel, pureStep } from "../world-fixture.js";
+import { fixtureForkAuthor } from "../world-owner/fork.js";
 import {
   inspectNativeWorldOwner,
   isNativeWorldOwnerChild,
@@ -67,6 +75,124 @@ describe("decision-model shadow tier over PostgreSQL and the native owner", () =
     "owns the native runtime and PostgreSQL",
     async () => {
       await runNativeWorldOwnerProcess(FILE);
+    },
+    210_000,
+  );
+
+  it.skipIf(!isNativeWorldOwnerChild())(
+    "acts on admitted utility choices and replays ordered receipts without calling the gateway",
+    async () => {
+      await withNativeWorldOwner(async (owner) => {
+        const { world, scope, sql } = owner;
+        const context = constructTrustedExecutionContext({
+          ...fixtureForkAuthor(owner, "live-decisions"),
+          grants: ["runtime:world-command"],
+          privacyCeiling: { version: 1, allowedCategories: ["public_scene"] },
+        });
+        const model = RUBRIC_PILOT_MODEL.aliases[0]!.routes[0]!.model;
+        const scripted = new ScriptedDecider({
+          [`vercel-ai-gateway/${model}`]: ["stay:", "outside-the-menu"].map((label) => ({
+            kind: "answer",
+            answer: { type: "choice", label, confidence: 1 },
+            costUsd: 0,
+          })),
+        });
+        const driver = utilityDriver(
+          { WORLD_MODEL_CONFIG: JSON.stringify(RUBRIC_PILOT_MODEL) },
+          (operation) => owner.withSqlClient(operation),
+          scripted,
+        );
+        const policy = declaredFromPack(world.behavior.policy);
+        const utility = {
+          ...world.behavior.policy.utility!,
+          ambiguity: policy.ambiguity,
+          decisionPoints: {
+            ...policy.decisionPoints,
+            points: policy.decisionPoints.points.map((point) => ({
+              ...point,
+              modelAlias: RUBRIC_PILOT_MODEL.alias,
+            })),
+          },
+        };
+        const pack = { ...world.behavior, policy: { ...world.behavior.policy, utility } };
+        let initial: WorldKernelInput | undefined;
+        class DeclaredOwner extends PostgreSqlCommandOwner {
+          override behaviorPorts(...args: Parameters<PostgreSqlCommandOwner["behaviorPorts"]>) {
+            const ports = super.behaviorPorts(...args);
+            return {
+              ...ports,
+              behavior: { ...ports.behavior, behaviorFor: async () => pack },
+              kernel: (input: WorldKernelInput) => {
+                initial ??= input;
+                return executeWorldKernel(input);
+              },
+            };
+          }
+        }
+        await owner.withSqlClient(async (client) => {
+          const commands = new DeclaredOwner(
+            client,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            driver,
+          );
+          const run = async (key: string, time: bigint, commandOwner: DeclaredOwner) => {
+            initial = undefined;
+            const input = decodeWorldCommandInput({
+              schemaVersion: 1,
+              ...scope,
+              routingEpoch: "1",
+              authorityEpoch: "1",
+              command: encodeCanonicalNode(advanceCommand(world, key, time, null)),
+            });
+            const result = await commandOwner.submit(input, context);
+            expect(result.outcome).toBe("committed");
+            const encoded: unknown = JSON.parse(
+              await sql(
+                `SELECT result#>'{projectionDelta,utilityDecisions}' FROM clockgrove.command_receipts WHERE command_id='${key}'`,
+              ),
+            );
+            const replay = replayUtilityCommand(initial!, encoded).result;
+            expect(result.value).toMatchObject({ stateHash: worldStateHash(replay.state) });
+            expect(decodeCanonicalNode(encoded)).toMatchObject(
+              replay.utilityDecisions!.map(({ record }) => ({ record })),
+            );
+            expect((await commandOwner.submit(input, context)).value).toEqual(result.value);
+            return replay;
+          };
+          const replay = await run("live-decisions", 160_000n, commands);
+          const [first, second] = replay.utilityDecisions!.map((item) => item.record);
+          expect(first).toMatchObject({
+            pointId: "routine.close-call",
+            status: "picked",
+            modelChoice: "stay:",
+            choice: "stay:",
+          });
+          expect(first!.fallback).not.toBe("stay:");
+          expect(first!.options).toContainEqual({ key: "stay:", description: "stay:" });
+          expect(
+            replay.decisionDrafts.filter((d) => d.kind === "routine")[0]?.decision,
+          ).toMatchObject({ selectedAction: { kind: "stay" } });
+          expect(second).toMatchObject({
+            status: "invalid",
+            modelChoice: null,
+            choice: second!.fallback,
+          });
+          expect(JSON.stringify(replay.utilityDecisions)).not.toContain("outside-the-menu");
+          const off = await run("live-off", 320_000n, new DeclaredOwner(client));
+          expect(off.utilityDecisions?.length).toBeGreaterThan(0);
+          for (const { record } of off.utilityDecisions!)
+            expect(record).toMatchObject({ status: "off", choice: record.fallback });
+          expect(scripted.calls).toHaveLength(2);
+        });
+        await owner.replace(true);
+        expect((await inspectNativeWorldOwner(owner)).partition.document.state.simulationTime).toBe(
+          320_000n,
+        );
+        expect(scripted.calls).toHaveLength(2);
+      });
     },
     210_000,
   );

@@ -115,6 +115,7 @@ import {
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { now } from "./clock.js";
+import type { UtilityDriver } from "./decision-shadow.js";
 import { runEcologyInterventionPass } from "./ecology-interventions.js";
 import type { EcologyMeasurementWindow } from "./ecology-measurements.js";
 import { OwnerMailboxError, type OwnerMailboxRefusal } from "./mailbox.js";
@@ -430,6 +431,7 @@ export class PostgreSqlCommandOwner {
     private readonly notifier?: JournalPostCommitNotifier,
     readonly reader = new PostgreSqlWorldOwnerReader(client),
     private readonly model?: ReturnType<typeof refereeModel>,
+    private readonly utility?: UtilityDriver,
   ) {}
   private async visitorRead(scope: RuntimeScope, context: TrustedExecutionContext) {
     assertWorldCommandContext(context, scope);
@@ -1854,6 +1856,7 @@ export class PostgreSqlCommandOwner {
       return installed;
     };
     return {
+      ...(this.utility ? { utilityRun: this.utility(scope) } : {}),
       behavior: {
         behaviorFor: async () => (await read()).pack,
         visitorPolicyFor: async () => (await read()).visitorPolicy,

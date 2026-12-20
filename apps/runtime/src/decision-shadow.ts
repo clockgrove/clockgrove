@@ -1,10 +1,24 @@
-import type { ShadowDecider } from "@clockgrove/application";
+import {
+  liveUtilityRun,
+  type ShadowDecider,
+  type WorldCommandPorts,
+} from "@clockgrove/application";
 import type {
   DecisionOutcome,
   DecisionRequest,
   ModelAttribution,
   ModelGateway,
 } from "@clockgrove/model-gateway";
+import {
+  AiSdkDecisionAdapter,
+  type DecisionAdapter,
+  decisionAlias,
+  InMemoryModelBudget,
+} from "@clockgrove/model-gateway";
+import { type ActorModelKeys, actorModelConfiguration } from "./actor-model.js";
+import { now } from "./clock.js";
+import { engineGateway } from "./engine-telemetry.js";
+import { type FeatureConnection, featureAccounting } from "./model-accounting.js";
 import { featureCallId, modelTrace } from "./traced-model-gateway.js";
 
 export type DecisionRecorder = (
@@ -83,7 +97,12 @@ export function gatewayShadowDecider(
         },
       };
       if (outcome.status === "failed")
-        return { status: "failed", code: outcome.code, ...accounting };
+        return {
+          status: "failed",
+          code: outcome.code,
+          ...(outcome.invalidChoice ? { invalidChoice: true } : {}),
+          ...accounting,
+        };
       return {
         status: "completed",
         label: outcome.value.label,
@@ -101,5 +120,62 @@ export function gatewayShadowDecider(
         ...accounting,
       };
     },
+  };
+}
+
+type UtilityScope = Parameters<typeof featureAccounting>[1];
+export type UtilityDriver = (scope: UtilityScope) => NonNullable<WorldCommandPorts["utilityRun"]>;
+
+/** A pack may name a configured Decisions route, never a provider or a credential. */
+export function utilityDriver(
+  keys: ActorModelKeys,
+  connect: FeatureConnection,
+  adapter?: DecisionAdapter,
+): UtilityDriver | undefined {
+  if (!keys.VERCEL_AI_GATEWAY_API_KEY && !adapter) return undefined;
+  return (scope) => (policy) => {
+    if (!policy.decisionPoints) return undefined;
+    let configured: ReturnType<typeof actorModelConfiguration>;
+    try {
+      configured = actorModelConfiguration(keys.WORLD_MODEL_CONFIG);
+    } catch {
+      return undefined;
+    }
+    return liveUtilityRun(policy, (subject, remaining) => {
+      const name = policy.decisionPoints?.points.find(
+        (p) => p.id === subject.record.pointId,
+      )?.modelAlias;
+      const route = configured.aliases.find((entry) => entry.alias === name)?.routes[0];
+      if (
+        !name ||
+        route?.provider !== "vercel-ai-gateway" ||
+        route.credential !== "VERCEL_AI_GATEWAY_API_KEY"
+      )
+        return undefined;
+      const alias = decisionAlias({
+        alias: name,
+        model: route.model,
+        priceUsdPerMTok: route.priceUsdPerMTok,
+        ...(route.baseURL ? { baseURL: route.baseURL } : {}),
+      });
+      const gateway = engineGateway("utility", {
+        aliases: [],
+        adapters: {},
+        decisionAliases: [alias],
+        decisionAdapters: {
+          "vercel-ai-gateway":
+            adapter ?? new AiSdkDecisionAdapter(() => keys.VERCEL_AI_GATEWAY_API_KEY),
+        },
+        budget: new InMemoryModelBudget(() => remaining),
+        accounting: featureAccounting(connect, scope, "utility"),
+        now,
+      });
+      return gatewayShadowDecider(gateway, {
+        tenantId: scope.tenantId,
+        worldId: scope.worldId,
+        actorId: subject.record.actorId,
+        commandId: subject.commandId,
+      });
+    });
   };
 }

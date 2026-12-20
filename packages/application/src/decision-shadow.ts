@@ -21,6 +21,7 @@ import {
   sha256Hex,
   UTILITY_ACTOR_FEATURES,
   UTILITY_FEATURE_SCALES,
+  type UtilityDecisionResolution,
   utilityFeatureBand,
 } from "@clockgrove/kernel";
 import { allowDecision, callerDecisionInputs, TRUSTED_ID_PREFIX } from "./authority-decision.js";
@@ -69,6 +70,7 @@ export type ShadowModelOutcome =
   | Readonly<{
       status: "failed";
       code: string;
+      invalidChoice?: true;
       model: string;
       latencyMs: number;
       costMicrousd: number | null;
@@ -504,6 +506,53 @@ export function decisionShadowLatency(
   };
 }
 
+type PointSpend = Map<string, { calls: number; microusd: number }>;
+
+/** One command owns the point budgets, including across changes to subsequent menus. */
+export function liveUtilityRun(
+  policy: Parameters<typeof decisionShadowDeclarations>[0],
+  route: (
+    subject: UtilityDecisionResolution,
+    remainingMicrousd: number,
+  ) => ShadowDecider | undefined,
+) {
+  const declarations = decisionShadowDeclarations(policy);
+  if (!declarations) return undefined;
+  const used: PointSpend = new Map();
+  return async (subject: UtilityDecisionResolution) => {
+    const point = declarations.decisionPoints.points.find((p) => p.id === subject.record.pointId);
+    if (!point) throw new Error("Unknown utility point");
+    const remaining = point.budget.maxMicrousd - (used.get(point.id)?.microusd ?? 0);
+    const decider = route(subject, remaining);
+    if (!decider) return undefined;
+    const live: ShadowDecider = {
+      async pick(request) {
+        try {
+          const outcome = await decider.pick({ ...request, promptVersion: "utility-live@1" });
+          return outcome.status === "failed" && outcome.invalidChoice
+            ? { ...outcome, code: "unknown-label" }
+            : outcome;
+        } catch {
+          // An interrupted call may have spent the entire remaining budget.
+          return {
+            status: "failed",
+            code: "unavailable",
+            model: point.modelAlias,
+            costMicrousd: null,
+            latencyMs: 0,
+          };
+        }
+      },
+    };
+    const [answer] = await evaluateChoices(
+      { subjects: [subject], declarations, decider: live },
+      used,
+    );
+    if (answer?.shadow.status === "picked") return answer.shadow.choice;
+    return answer?.shadow.detail === "unknown-label" ? "" : null;
+  };
+}
+
 /**
  * Runs the shadow tier over committed decisions. Pure of the world: it reads traces and calls the
  * decider, never writing physical state. Without a decider (models off) it returns nothing, so the
@@ -517,9 +566,12 @@ export async function runDecisionShadow(input: {
   readonly declarations: DecisionShadowDeclarations;
   readonly decider: ShadowDecider | undefined;
 }): Promise<readonly DecisionShadowRecord[]> {
+  return evaluateChoices(input, new Map());
+}
+
+async function evaluateChoices(input: Parameters<typeof runDecisionShadow>[0], used: PointSpend) {
   const { decider, declarations } = input;
   if (decider === undefined) return [];
-  const used = new Map<string, { calls: number; microusd: number }>();
   const records: DecisionShadowRecord[] = [];
   const declared = declarations.ambiguity?.conditions.find(
     (condition) => condition.kind === "score-margin",

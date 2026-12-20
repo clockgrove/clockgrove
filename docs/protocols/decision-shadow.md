@@ -6,6 +6,28 @@ Code: `packages/application/src/decision-shadow.ts`; gateway adapter `gatewaySha
 `apps/runtime/src/decision-shadow.ts`; model call `ModelGateway.decide`
 ([model gateway](../../packages/model-gateway/docs/model-gateway.md#decide)).
 
+## Live utility decisions
+
+For a physical world command the kernel matches the first declared point in scope whose
+trigger holds, with at least two distinct eligible actions. A trusted owner may use the
+point's `modelAlias` when its primary `WORLD_MODEL_CONFIG` route uses the Vercel AI Gateway
+credential. The gateway checks the per-call reservation against the point's remaining
+command budget and applies the host spend cap. Missing routes and credentials leave the
+model off. Branches and previews run deterministically.
+
+The owner releases the trial transaction before calling the gateway. A different action
+changes the world used to score later menus, so the owner reruns the kernel with the
+ordered answers before asking the next question. The committing transaction checks the
+whole scored sequence again. A refused, unavailable, uncertain or invalid answer takes
+the scored fallback. Rejected text is discarded.
+
+The command receipt's `projectionDelta.utilityDecisions` holds the canonical ordered
+subject hashes, offered keys, fallback, accepted model choice and actual resolution. A terminal
+`deferred` trial explains where the event budget stopped dispatch. It has no action effect.
+`replayUtilityCommand` checks this sequence against the original kernel input without a
+gateway. Partition replay folds the resulting committed events. Diagnostic shadow runs
+below operate independently and never dispatch actions.
+
 ## Declaration
 
 Decision points are pack data under `policy.utility.decisionPoints`
