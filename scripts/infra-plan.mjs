@@ -200,7 +200,7 @@ export async function planWorldOffline({ scope, config, vars = completedDeployVa
         `-state=${state ?? path.join(temporary, "world.tfstate")}`,
         `-out=${plan}`,
       ],
-      options(false, { CLOUDFLARE_API_TOKEN: "unused".padEnd(40, "0"), NEON_TOKEN: "unused" }),
+      options(false, { CLOUDFLARE_API_TOKEN: "unused", NEON_TOKEN: "unused" }),
     );
     return JSON.parse(await tofu(["show", "-json", plan], options(false)));
   });
