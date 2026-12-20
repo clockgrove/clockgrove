@@ -1,4 +1,9 @@
 {
+  "test/text-world.journey.test.ts": {
+    "tier": 0,
+    "claim": "Installed skill turns recorded text drafts into checked games and rejects unwinnable edits",
+    "seconds": 4
+  },
   "test/capabilities.journey.test.ts": {
     "tier": 0,
     "claim": "Runtime catalogue CLI filters declarations and rejects incomplete client metadata",

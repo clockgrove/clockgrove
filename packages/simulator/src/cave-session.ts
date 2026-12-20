@@ -1,10 +1,18 @@
 import { decodeOpaqueId, type SubjectId } from "@clockgrove/contracts";
-import { canonicalBytes } from "@clockgrove/kernel";
+import {
+  canonicalBytes,
+  type LiveDecisionPoint,
+  type LiveDecisionRecord,
+  replayLiveDecision,
+  resolveLiveDecision,
+} from "@clockgrove/kernel";
 import { bytesEqual } from "./canonical-decode.js";
-import type { bindCave, CaveEvent } from "./cave.js";
+import type { bindCave, CaveEvent, CaveTurn } from "./cave.js";
 import type { GameIssuer } from "./private-game.js";
 
 type Guest = ReturnType<GameIssuer["issue"]>;
+
+export type CaveChooser = (point: LiveDecisionPoint) => Promise<string | null>;
 
 /** One accepted command and all character decisions it triggered. */
 export interface CaveRecord {
@@ -15,6 +23,7 @@ export interface CaveRecord {
   readonly command: string;
   readonly message: string;
   readonly events: readonly CaveEvent[];
+  readonly decisions?: readonly LiveDecisionRecord[];
 }
 
 /** Only the trusted host may open a board or bind an authenticated subject. */
@@ -25,13 +34,12 @@ export function caveGames(cave: ReturnType<typeof bindCave>, issuer: GameIssuer)
     const records: CaveRecord[] = [];
     let state = cave.initial();
 
-    function visitor(id: string) {
+    function visitor(id: string, replay?: readonly LiveDecisionRecord[]) {
       const actor = decodeOpaqueId(
         guestId ?? id,
         guestId === null ? "SubjectId" : "WorldPersonaId",
       );
-      function act(command: string) {
-        const result = cave.turn(state, command, actor);
+      function commit(command: string, result: CaveTurn, decisions: LiveDecisionRecord[]) {
         if (!result.ok) return result;
         const record: CaveRecord = {
           mode,
@@ -41,21 +49,58 @@ export function caveGames(cave: ReturnType<typeof bindCave>, issuer: GameIssuer)
           command,
           message: result.message,
           events: result.events,
+          ...(decisions.length && { decisions }),
         };
         state = result.state;
         records.push(record);
         return { ok: true, record: structuredClone(record) } as const;
       }
-      return { act, view: () => cave.view(state, actor) };
+      function act(command: string) {
+        const steps = cave.steps(state, command, actor);
+        const decisions: LiveDecisionRecord[] = [];
+        let step = steps.next();
+        while (!step.done) {
+          const saved = replay?.[decisions.length];
+          const record = saved
+            ? replayLiveDecision(step.value, saved)
+            : resolveLiveDecision(step.value, undefined);
+          decisions.push(record);
+          step = steps.next(record.choice);
+        }
+        return commit(command, step.value, decisions);
+      }
+      async function actLive(command: string, choose: CaveChooser) {
+        const before = state;
+        const steps = cave.steps(before, command, actor);
+        const decisions: LiveDecisionRecord[] = [];
+        let step = steps.next();
+        while (!step.done) {
+          let answer: string | null;
+          try {
+            answer = await choose(structuredClone(step.value));
+          } catch {
+            answer = null;
+          }
+          if (state !== before) return { ok: false, reason: "The board changed." } as const;
+          const record = resolveLiveDecision(step.value, answer ?? null);
+          decisions.push(record);
+          step = steps.next(record.choice);
+        }
+        return commit(command, step.value, decisions);
+      }
+      return { act, actLive, view: () => cave.view(state, actor) };
     }
 
     for (const record of history) {
-      const actual = visitor(record.actor).act(record.command);
+      const actual = visitor(record.actor, record.decisions).act(record.command);
       if (!actual.ok || !bytesEqual(canonicalBytes(actual.record), canonicalBytes(record))) {
         throw new Error("Inconsistent cave journal");
       }
     }
-    return { visitor, journal: (): readonly CaveRecord[] => structuredClone(records) };
+    return {
+      visitor: (id: string) => visitor(id),
+      journal: (): readonly CaveRecord[] => structuredClone(records),
+    };
   }
 
   function resume({ gameId, guestId }: Guest, history: readonly CaveRecord[]) {

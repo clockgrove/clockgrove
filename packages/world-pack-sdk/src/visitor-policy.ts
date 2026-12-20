@@ -77,6 +77,10 @@ export interface VisitorPolicy {
     readonly denyEntry?: string;
   })[];
   readonly narrator?: Narrator;
+  readonly presentation?: {
+    readonly voice: string;
+    readonly media: readonly ("text" | "image" | "audio")[];
+  };
   readonly game?: PrivateGameRules;
   readonly stateConditions?: readonly StateCondition[];
   readonly standingSounds?: readonly StandingSound[];
@@ -88,6 +92,19 @@ export interface VisitorPolicy {
 function list(value: unknown, path: string): unknown[] {
   if (!Array.isArray(value)) fail("INVALID_POLICY", path, "expected an array");
   return value;
+}
+
+function presentation(value: unknown, path: string): NonNullable<VisitorPolicy["presentation"]> {
+  const { voice, media } = exact(value, ["voice", "media"], [], path, "INVALID_POLICY");
+  if (typeof voice !== "string" || !voice.trim())
+    fail("INVALID_POLICY", `${path}.voice`, "expected a nonblank narrator voice");
+  const allowed = list(media, `${path}.media`).map((item, i) => {
+    if (item !== "text" && item !== "image" && item !== "audio")
+      fail("INVALID_POLICY", `${path}.media[${i}]`, "expected text, image or audio");
+    return item;
+  });
+  if (!allowed.includes("text")) fail("INVALID_POLICY", `${path}.media`, "text is required");
+  return { voice, media: allowed };
 }
 
 function unique(value: unknown, path: string, seen: Set<string>): string {
@@ -290,7 +307,15 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
   const policy = exact(
     value,
     ["type", "schemaVersion", "entrySpaceId", "spaces", "entities"],
-    ["mobility", "eventPhrasing", "standingSounds", "stateConditions", "game", "narrator"],
+    [
+      "mobility",
+      "eventPhrasing",
+      "standingSounds",
+      "stateConditions",
+      "game",
+      "presentation",
+      "narrator",
+    ],
     path,
     "INVALID_POLICY",
   );
@@ -425,6 +450,9 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
     entrySpaceId,
     spaces,
     entities,
+    ...(Object.hasOwn(policy, "presentation")
+      ? { presentation: presentation(policy.presentation, `${path}.presentation`) }
+      : {}),
     ...(standingSounds && { standingSounds }),
     ...(Object.hasOwn(policy, "narrator")
       ? { narrator: parseNarrator(policy.narrator, `${path}.narrator`) }
