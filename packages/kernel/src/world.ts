@@ -232,14 +232,19 @@ import {
   PLANNING_REQUEST_KIND,
   type PlanningRequest,
   planFor,
-  planningRequestFor,
   reachedInPlace,
-  scoreUtility,
   UTILITY_SCORER,
   UTILITY_SCORER_VERSION,
   utilityPlanDisagreement,
   utilityRegistryIdentity,
 } from "./systems/utility/index.js";
+import {
+  type RoutineSelection,
+  selectUtility,
+  type UtilityAnswer,
+  type UtilityDecisionResolution,
+  utilityAnswerAt,
+} from "./systems/utility/live.js";
 import { coversWalk, isProtectiveFamilyRefuge, rainProtectionOf } from "./systems/utility/score.js";
 import {
   createWellbeingSystem,
@@ -256,6 +261,8 @@ import type {
   ScheduleMutation,
   SemanticEventDraft,
 } from "./transition.js";
+
+export type { UtilityAnswer, UtilityDecisionResolution } from "./systems/utility/live.js";
 
 export interface WorldCommandPayload {
   readonly schemaVersion: 1 | 2;
@@ -320,6 +327,8 @@ export interface WorldKernelInput
   readonly learnedCognition?: LearnedCognition;
   /** Ask for the private inputs of committed utility drafts, in the same routine-draft order. */
   readonly retainUtilityInputs?: true;
+  /** Host answers in matching point order for this call. Null means unavailable. */
+  readonly utilityAnswers?: readonly UtilityAnswer[];
   /** Verified against the durable run evaluation by the command transaction. */
   readonly policyProposalAuthorized?: boolean;
   /** An original full perception read by the owner for this recipient and invitation. */
@@ -343,6 +352,7 @@ export interface WorldKernelResult
   readonly schedules: ScheduleQueue<WorldScheduledPayload>;
   readonly complete: boolean;
   readonly utilityInputs?: readonly CapturedUtilityDecision[];
+  readonly utilityDecisions?: readonly UtilityDecisionResolution[];
   readonly continuation?: WorldContinuation;
 }
 /** Refusals are stable `{ code, path, check? }` envelopes; they never carry exception text. */
@@ -586,6 +596,7 @@ function policyOf(input: unknown): WorldBehaviorPolicy | undefined {
 
 interface WorldHandlerExtra {
   readonly utilityInputs?: readonly CapturedUtilityDecision[];
+  readonly utilityDecisions?: readonly UtilityDecisionResolution[];
   readonly schedules: ScheduleQueue<WorldScheduledPayload>;
   readonly complete: boolean;
   readonly stage: WorldContinuation["stage"];
@@ -1280,6 +1291,7 @@ function runWorld(
   const scheduleMutations: WorldScheduleMutation[] = [];
   const decisionDrafts: DecisionDraft<DecisionTrace | ConceptionDecision | PlanningRequest>[] = [];
   const utilityInputs: CapturedUtilityDecision[] = [];
+  const utilityDecisions: UtilityDecisionResolution[] = [];
   /** Simulation time each lifecycle draft/draw belongs to, for rollback to the final time. */
   const draftTimes: bigint[] = [];
   const lifecyclePolicy = policy.lifecycle;
@@ -3247,6 +3259,10 @@ function runWorld(
         if (drain.time < target) continue;
         break;
       }
+      if (dispatched === payload.maxInputs) {
+        complete = false;
+        break;
+      }
       // A decision is decided on the due actor's integrated view first. It is material when it
       // selects a different action or its plan journals an event (a movement, location change or
       // arrival effect). An unchanged re-selection journals nothing: no integration and no
@@ -3258,6 +3274,8 @@ function runWorld(
       const view = waterViewAt(viewAt(dueActor.objectId, item.dueAt), item.dueAt);
       const viewActor = objectsOf(view, dueActor.objectId) as WorldEntity;
       let scoringState = view;
+      let selection: RoutineSelection | undefined;
+      let answer: UtilityAnswer;
       let unchanged: DecisionTrace | undefined;
       const decisionRandom = lifecycleRandom;
       let routineRandom: NamedRandomState | undefined;
@@ -3270,7 +3288,8 @@ function runWorld(
       } else {
         // The decision is indivisible: its integrations, selection and plan fit whole or not at all.
         const commandId = (drain.dispatched as ScheduledKernelInput).commandId;
-        const trial = scoreUtility(
+        answer = utilityAnswerAt(input, utilityDecisions.length);
+        const trial = selectUtility(
           view,
           viewActor,
           item.dueAt,
@@ -3278,7 +3297,9 @@ function runWorld(
           commandId,
           input.learnedCognition,
           decisionRandom,
+          answer,
         );
+        selection = trial;
         routineRandom = trial.randomState;
         nextDecisionDelay = trial.nextDecisionDelay ?? policy.decisionIntervalMs;
         const trialPlan = planDecision(
@@ -3322,10 +3343,6 @@ function runWorld(
             );
         }
       }
-      if (dispatched === payload.maxInputs) {
-        complete = false;
-        break;
-      }
       const commitDecisionTime =
         unchanged !== undefined &&
         spec.move === undefined &&
@@ -3341,6 +3358,8 @@ function runWorld(
             : 0;
       if (context.eventCount() + requiredEvents > payload.maxEvents) {
         if (utilityPolicy !== undefined && context.eventCount() === 0) invalid("payload.maxEvents");
+        // Replay must size this same plan even though the action remains due.
+        if (selection?.live) utilityDecisions.push({ ...selection.live, deferred: true });
         complete = false;
         break;
       }
@@ -3380,7 +3399,7 @@ function runWorld(
         const currentActor = currentActorOf(actor.objectId);
         const commandId = (drain.dispatched as ScheduledKernelInput).commandId;
         scoringState = current();
-        const scoring = scoreUtility(
+        const scoring = selectUtility(
           scoringState,
           currentActor,
           item.dueAt,
@@ -3388,7 +3407,9 @@ function runWorld(
           commandId,
           input.learnedCognition,
           decisionRandom,
+          answer,
         );
+        selection = scoring;
         routineRandom = scoring.randomState;
         nextDecisionDelay = scoring.nextDecisionDelay ?? policy.decisionIntervalMs;
         emit(
@@ -3416,6 +3437,7 @@ function runWorld(
           shelterChanged = false;
         } else refreshRun(engine, [actor.objectId]);
       }
+      if (selection?.live) utilityDecisions.push(selection.live);
       if (input.retainUtilityInputs && utilityPolicy !== undefined) {
         utilityInputs.push({
           schemaVersion: 1,
@@ -3429,6 +3451,9 @@ function runWorld(
           ),
           simulationTime: item.dueAt,
           randomState: decisionRandom,
+          ...(selection?.live?.record.status === "picked"
+            ? { utilityAnswer: selection.live.record.choice }
+            : {}),
           ...(input.learnedCognition ? { learnedCognition: input.learnedCognition } : {}),
         });
       }
@@ -3437,15 +3462,11 @@ function runWorld(
         randomLog.push({ time: item.dueAt, random: routineRandom, dispatched: true });
       }
       pushDraft(Object.freeze({ kind: "routine", decision }), item.dueAt);
-      // A policy-declared ambiguity is recorded beside the trace, never executed: the decision
-      // above has already taken the deterministic fallback, so nothing waits on the request.
-      const ambiguity = utilityPolicy?.ambiguity;
-      if (ambiguity !== undefined) {
-        const commandId = (drain.dispatched as ScheduledKernelInput).commandId;
-        const request = planningRequestFor(decision, ambiguity, commandId);
-        if (request !== undefined)
-          pushDraft(Object.freeze({ kind: PLANNING_REQUEST_KIND, decision: request }), item.dueAt);
-      }
+      if (selection?.request)
+        pushDraft(
+          Object.freeze({ kind: PLANNING_REQUEST_KIND, decision: selection.request }),
+          item.dueAt,
+        );
       const nextDueAt = item.dueAt + nextDecisionDelay;
       if (utilityPolicy?.repertoire !== undefined && nextDueAt > MAX_TIME)
         throw new RefusalSignal(
@@ -3730,6 +3751,7 @@ function runWorld(
       complete,
       stage,
       inputIdentity,
+      ...(utilityDecisions.length ? { utilityDecisions: Object.freeze(utilityDecisions) } : {}),
       ...(utilityInputs.length ? { utilityInputs: Object.freeze(utilityInputs) } : {}),
     }),
   });
@@ -5441,6 +5463,7 @@ export function executeWorldKernel(
         events: execution.events as readonly WorldSemanticEvent[],
         scheduleMutations: execution.scheduleMutations as readonly WorldScheduleMutation[],
         decisionDrafts: execution.decisionDrafts as readonly DecisionDraft<DecisionTrace>[],
+        ...(extra.utilityDecisions ? { utilityDecisions: extra.utilityDecisions } : {}),
         ...(extra.utilityInputs ? { utilityInputs: extra.utilityInputs } : {}),
         schedules: extra.schedules,
         complete: extra.complete,
