@@ -764,7 +764,10 @@ async function runWorldCommand(
     request.clockCommand === undefined && (learners.length > 0 || lead)
       ? { actorIds: learners, ...(lead ? { lead } : {}) }
       : undefined;
-  const pick = behavior?.policy.utility && ports.utilityRun?.(behavior.policy.utility);
+  const pick =
+    ports.utilityRun && ports.journal.recordUtilityAnswer && behavior?.policy.utility
+      ? ports.utilityRun(behavior.policy.utility)
+      : undefined;
   const execute = () =>
     ports.journal.executeWorldCommand(
       journalRequest,
@@ -832,7 +835,7 @@ async function runWorldCommand(
               }
             : undefined,
           placementPolicy,
-          ports.journal.recordUtilityAnswer ? pick : undefined,
+          pick,
         );
         if (request.previewStep && append.continuation) {
           return {

@@ -1563,7 +1563,9 @@ export class SpaceDO extends OwnerAdapter {
       typeof journal === "object" && journal.command.type === "visitor.referee"
         ? refereeModel(this.environment)
         : undefined,
-      utilityDriver(this.environment, runtimeConnection(this.environment)),
+      utilityDriver(this.environment, (operation) =>
+        runtimeConnection(this.environment)(operation),
+      ),
     );
   }
   /** Each hint only schedules its work; one failing never skips the other. */
