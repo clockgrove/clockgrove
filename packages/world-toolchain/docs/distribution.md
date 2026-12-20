@@ -37,9 +37,11 @@ Repeat `--client-origin` for browser origins or `--safety-rule` for additional s
 
 `clockgrove world dev --example reference` selects the bundled copy of `worlds/fixture/reference`
 at `examples/reference` in the installed package. It accepts the same local play options,
-including `--scenario showcase`. Choose either `--example reference` or `--pack <directory>`.
-The example is a complete source pack. Copy the directory to make changes and pass the copy
-to `--pack`.
+including `--scenario showcase`. `clockgrove world dev --example fixture` selects the bundled
+copy of `worlds/fixture` at `examples/fixture` (manifest, resources and `runtime.json`), a
+non-reference pack with no scenarios that starts at genesis. Choose either
+`--example reference`, `--example fixture` or `--pack <directory>`. Each example is a
+complete source pack. Copy the directory to make changes and pass the copy to `--pack`.
 
 The owner can add `--grant-player-move-object` at startup to let the local player
 settle objects in every space for this run. The grant is off by default.
