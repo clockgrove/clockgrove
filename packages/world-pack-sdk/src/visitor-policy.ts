@@ -1,4 +1,5 @@
 import { fail } from "./errors.js";
+import { type PrivateGameRules, parseGame, uses } from "./game.js";
 import { parseVisitorMobility, type VisitorMobility } from "./mobility-policy.js";
 import { validatePhrase } from "./perception-description.js";
 import { deepFreeze } from "./validation/collections.js";
@@ -19,7 +20,6 @@ interface Description {
   readonly description: string;
 }
 
-const uses = ["strike", "open", "pry", "consume"] as const;
 type ObjectUse = (typeof uses)[number];
 
 interface VisitorEntity extends Description {
@@ -63,6 +63,7 @@ export interface VisitorPolicy {
     readonly lights?: readonly string[];
     readonly denyEntry?: string;
   })[];
+  readonly game?: PrivateGameRules;
   readonly standingSounds?: readonly StandingSound[];
   readonly mobility?: VisitorMobility;
   readonly entities: readonly VisitorEntity[];
@@ -218,7 +219,7 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
   const policy = exact(
     value,
     ["type", "schemaVersion", "entrySpaceId", "spaces", "entities"],
-    ["mobility", "eventPhrasing", "standingSounds"],
+    ["mobility", "eventPhrasing", "standingSounds", "game"],
     path,
     "INVALID_POLICY",
   );
@@ -344,20 +345,24 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
         return { type, text: wording };
       })
     : undefined;
+  const standingSounds = Object.hasOwn(policy, "standingSounds")
+    ? sounds(policy.standingSounds, `${path}.standingSounds`, spaceIds, entityIds, spaces)
+    : undefined;
   return deepFreeze<VisitorPolicy>({
     type: VISITOR_POLICY_TYPE,
     schemaVersion: 1,
     entrySpaceId,
     spaces,
     entities,
-    ...(Object.hasOwn(policy, "standingSounds")
+    ...(standingSounds && { standingSounds }),
+    ...(Object.hasOwn(policy, "game")
       ? {
-          standingSounds: sounds(
-            policy.standingSounds,
-            `${path}.standingSounds`,
+          game: parseGame(
+            policy.game,
+            `${path}.game`,
             spaceIds,
             entityIds,
-            spaces,
+            new Set(standingSounds?.map((sound) => sound.id)),
           ),
         }
       : {}),

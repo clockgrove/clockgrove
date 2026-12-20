@@ -147,6 +147,7 @@ function look(value: unknown, path: string) {
 
 const player = { gameId: string, guestId: string };
 const score = { score: nonNegativeInteger };
+const scoreDetails = { maximumScore: positiveInteger, rank: string };
 export const decodePrivateGameAnswer = fields(
   {
     ...player,
@@ -157,6 +158,7 @@ export const decodePrivateGameAnswer = fields(
     inventory: list(string),
   },
   {
+    ...scoreDetails,
     refusal: fields(refusal),
     sounds: list(string),
     found: list(fields({ id: string, name: string })),
@@ -307,7 +309,7 @@ function callHeader(note: PrivateGameCallNote) {
   return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/u, "");
 }
 
-export const decodePrivateGameScore = fields(score);
+export const decodePrivateGameScore = fields(score, scoreDetails);
 export type PrivateGameScore = ReturnType<typeof decodePrivateGameScore>;
 const explanation = fields(refusal, { rule: string });
 export const decodePrivateGameWhy = fields({

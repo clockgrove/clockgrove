@@ -24,13 +24,17 @@ export function playerRefusal({ code, reason }: NonNullable<GameAnswer["refusal"
   };
 }
 
+export function playerScore({ score, maximumScore, rank }: GameAnswer) {
+  return { score, maximumScore, rank };
+}
+
 export function playerAnswer(answer: GameAnswer): PlayerAnswer {
   const { look } = answer;
   return {
     gameId: answer.gameId,
     guestId: answer.guestId,
     turn: answer.turn,
-    score: answer.score,
+    ...playerScore(answer),
     outcome: answer.outcome,
     inventory: answer.inventory,
     sounds: answer.sounds,

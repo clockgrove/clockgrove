@@ -333,7 +333,7 @@ it("isolates guest and visitor games, explains refusals and resumes a scored gam
         await read("/why"),
       ];
       expect(answers.slice(-3)).toEqual([
-        { score: 1 },
+        { score: 1, maximumScore: 1 },
         { points: [{ cause, event: { kind: "moved" } }] },
         { refusal: null },
       ]);
@@ -373,7 +373,7 @@ it("isolates guest and visitor games, explains refusals and resumes a scored gam
     });
     const read = (suffix: string) => call(origin, `/${answer.gameId}${suffix}`, token);
     const post = (op: string, body = {}) => call(origin, `/${answer.gameId}/${op}`, token, body);
-    expect(await read("/score")).toEqual({ score: 1 });
+    expect(await read("/score")).toEqual({ score: 1, maximumScore: 1 });
     expect(await read("/why-score")).toEqual({
       points: [{ cause: 7, event: { kind: "moved" } }],
     });
@@ -601,6 +601,7 @@ it("retires guest and signed-in games from the last player read or action", asyn
       const denied = { error: "authorization_refused" };
       now = 10 * day;
       expect(await call(origin, `/${read.gameId}`, token)).toEqual(read);
+      expect(await call(origin, `/${read.gameId}/score`, token)).toEqual({ score: 0 });
       expect(
         await call(origin, `/${acted.gameId}/act`, token, { kind: "move", exit: "north" }),
       ).toMatchObject({ turn: 1 });

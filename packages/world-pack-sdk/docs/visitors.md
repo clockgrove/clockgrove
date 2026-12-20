@@ -105,3 +105,38 @@ Rules may specify `pickup`, `drop`, `give`, `moveWithinSpace`, `crossSpace`,
 `placeInContainer` and `removeFromContainer`. Each value is `inherit` (also the meaning
 of omission), `allow` or `deny`. Restrictions narrow the world default. An allow cannot
 override a denial or the archetype ceiling. These bindings confer no object-use permission.
+
+## Single-player game
+
+The visitor policy can include a `game` for [private play](../../simulator/docs/private-game.md).
+For example, given a standing sound with id `signal`, this game awards two points
+when the player hears it stop and one for listening. Both awards are needed to win.
+
+```json
+{
+  "points": [
+    { "id": "quiet", "when": { "kind": "sound-stopped", "soundId": "signal" }, "value": 2 },
+    { "id": "listen", "when": { "kind": "sensed", "sense": "listen" } }
+  ],
+  "maximumScore": 3,
+  "ranks": [{ "score": 2, "title": "Guide" }],
+  "win": { "points": ["quiet", "listen"] }
+}
+```
+
+Each point id is distinct and pays once. Values are positive safe integers, defaulting
+to one. The maximum defaults to the sum and must cover all points. Ranks use distinct
+nonnegative score thresholds up to the maximum. The highest attained threshold gives
+the title. Omit points, maximum and ranks for unscored play. Omit `win` for open play.
+
+A win takes a nonempty set of point ids or a single event like a point's `when`.
+Use `kind` with these fields, referring to ids from this visitor policy.
+
+| Kind | Fields |
+| --- | --- |
+| `moved` | `spaceId` of the destination |
+| `pickup`, `drop` | `objectId` |
+| `put` | `objectId`, `containerId` |
+| `use` | `targetId`, `use` (`strike`, `open`, `pry`, `consume`) |
+| `sensed` | `sense` (`light`, `extinguish`, `listen`, `touch`) |
+| `sound-stopped`, `sound-returned` | `soundId` heard by this player |

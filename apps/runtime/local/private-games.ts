@@ -38,6 +38,7 @@ import {
   playerAnswer,
   playerHint,
   playerRefusal,
+  playerScore,
   scorePoints,
 } from "./private-game-view.js";
 
@@ -584,7 +585,7 @@ export function openPrivateGames(options: {
           case "recap":
             return result({ journal: gameJournal(game, false) });
           case "score":
-            return result({ score: game.read().score });
+            return result(playerScore(game.read()));
           case "why-score":
             return result({ points: scorePoints(game, inspect) });
           case "journal":
@@ -631,7 +632,7 @@ export function openPrivateGames(options: {
         if (answer.refusal && !rules.has(answer.refusal.code))
           throw new Error("Unknown refusal code");
         const journal = game.snapshot().journal;
-        const { win } = options.definition;
+        const win = options.definition.policy.game?.win;
         const directWin = operation === "act" && answer.outcome === "won" && win && "kind" in win;
         return {
           response: json(playerAnswer(answer)),
