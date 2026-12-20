@@ -15,6 +15,7 @@ import {
 } from "../local/world-pack.js";
 import { installRuntimeClock, offsetClock } from "../src/clock.js";
 import { PrivateGameHost, privateGameDefinitionKey } from "../src/hosted-private-games.js";
+import { redactJournal } from "../src/private-game-view.js";
 import { ADMITTED_HEADER, admitPrivateGameRequest } from "../src/request-admission.js";
 import { guestGameProbe, privateGamesNotServed } from "./guest-game-probe.js";
 
@@ -446,4 +447,19 @@ it("charges each guest behind one server its own request budget, verified in the
     headers: { authorization: "Bearer not-a-guest-token", [ADMITTED_HEADER]: "1" },
   });
   expect(keys).toEqual([ip]);
+});
+
+it("redacts a journaled referee description, a refused one's cancellation kept, for readers without conversation", () => {
+  const cancel = {
+    kind: "action",
+    action: { kind: "referee", action: "pray to the lantern" },
+    event: { kind: "expedition", command: "cancel" },
+  } as unknown as Parameters<typeof redactJournal>[0][number];
+  expect(redactJournal([cancel])).toEqual([
+    {
+      kind: "action",
+      action: { kind: "referee", action: "redacted" },
+      event: { kind: "expedition", command: "cancel" },
+    },
+  ]);
 });

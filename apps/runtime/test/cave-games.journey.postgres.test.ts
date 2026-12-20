@@ -508,3 +508,92 @@ it("projects, deduplicates, keeps alive and answers a shared feed wait by its ar
     games.close();
   }
 });
+
+it("lists who came during a live choice, and never another game's people under an expired game's ID", async () => {
+  using directory = mkdtempDisposableSync(join(tmpdir(), "cave-people-"));
+  const source = await localWorldSource(
+    join(import.meta.dirname, "../../../examples/world-packs/bellwater"),
+  );
+  const issuer = await createTestIssuer();
+  let offset = 0;
+  const definition = (await privateGameDefinition(source))!.definition;
+  const open = () =>
+    openCaveBoard({
+      directory: directory.path,
+      definition,
+      now: () => Date.now() + offset,
+      issuers: [issuer.setting],
+      keys: {},
+    });
+  // Bob comes through another host, whose turns don't queue behind Alice's.
+  const [games, host] = [open(), open()];
+  try {
+    const identity = async () => decodeOpaqueId("identity-runtime", "ExternalIdentityId");
+    const choosing = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    // Runs at a turn's third authorization: the check after its character chose.
+    let during: (() => Promise<void>) | undefined;
+    let calls = 0;
+    const alice = games.bind(
+      identity,
+      async () => {
+        if (during && ++calls === 3) await during();
+        return "principal-alice";
+      },
+      () => async () => {
+        choosing.resolve();
+        await release.promise;
+        return null;
+      },
+    );
+    const plain = (principal: string) => games.bind(identity, async () => principal);
+    const headers = { authorization: `Bearer ${await issuer.mint("visitor")}` };
+    const send = async (handle: typeof alice, path: string, body?: object) => {
+      const response = await handle(
+        new Request(`http://localhost/v1/private-games${path}`, {
+          method: body ? "POST" : "GET",
+          headers,
+          ...(body && { body: JSON.stringify(body) }),
+        }),
+      );
+      return { status: response.status, body: (await response.json()) as Record<string, any> };
+    };
+    const opened = await send(alice, "", {});
+    const board = `/${opened.body.answer.gameId}`;
+    const wait = { kind: "wait" };
+
+    // Charlie comes, through a feed read, while Alice's character chooses.
+    const turn = send(alice, `${board}/act`, wait);
+    await choosing.promise;
+    expect((await send(plain("principal-charlie"), `${board}/perceptions?after=0`)).status).toBe(
+      200,
+    );
+    release.resolve();
+    const answered = await turn;
+    expect(answered.body.turn).toBe(1);
+    const read = await send(alice, board);
+    const visitors = (answer: Record<string, any>) =>
+      answer.people.filter((person: { kind: string }) => person.kind === "visitor");
+    expect(visitors(read.body)).toEqual([expect.objectContaining({ id: "principal-charlie" })]);
+    expect(answered.body.people).toEqual(read.body.people);
+
+    // Alice's board expires while her character chooses; Bob starts a new one.
+    let replaced: Record<string, any> | undefined;
+    during = async () => {
+      offset += 366 * 24 * 3_600_000;
+      replaced = await send(
+        host.bind(identity, async () => "principal-bob"),
+        "",
+        {},
+      );
+    };
+    expect(await send(alice, `${board}/act`, wait)).toEqual({
+      status: 404,
+      body: { error: "unknown-game" },
+    });
+    expect(replaced!.body.answer.gameId).not.toBe(opened.body.answer.gameId);
+  } finally {
+    games.close();
+    host.close();
+  }
+});

@@ -317,12 +317,13 @@ export function openCaveBoard(options: {
             // The lost turn still uses its action ID, so a reuse is refused as a duplicate.
             if (actionId && claim(gameId, actionId) === "duplicate")
               return reply({ error: "duplicate-action" }, 409);
+            // The player's own game may have expired and been replaced meanwhile: never
+            // project another game's records or members under this game's ID.
             const current = load(false);
+            if (current?.gameId !== gameId) return reply({ error: "unknown-game" }, 404);
             return reply(
               shown({
-                ...boards(gameId, current?.records ?? records, current?.members ?? members)
-                  .visitor(principal)
-                  .read(),
+                ...boards(gameId, current.records, current.members).visitor(principal).read(),
                 refusal: {
                   code: "board-changed",
                   reason: "Someone else moved first. Look again and retry.",
@@ -331,7 +332,12 @@ export function openCaveBoard(options: {
             );
           }
           if (changed) notify();
-          return reply(shown(answer));
+          // Members may have come while the character chose: list the people as the board
+          // stands now, keeping this turn's speech and explanations.
+          const after = load(false);
+          if (after?.gameId !== gameId) return reply({ error: "unknown-game" }, 404);
+          const { people } = boards(gameId, after.records, after.members).visitor(principal).read();
+          return reply(shown({ ...answer, people }));
         };
 
         if (operation === "perceptions") {

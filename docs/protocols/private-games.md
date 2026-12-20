@@ -37,7 +37,9 @@ per choice and routine behind the turn, live or fixed, such as
 `{explanations}` of the action at journal position `N` (a perception's `cause`); an action with
 nothing to explain answers 404 `unknown-event`. A retried `actionId` the game already stored, or
 one still being chosen, answers 409 `duplicate-action` before any character is asked. When another turn is stored while a character
-chooses, the action is refused with `board-changed` and nothing changes.
+chooses, the action is refused with `board-changed` and nothing changes. On the shared board, a
+turn's answer lists the people as the board stands once it is stored, and a turn whose board
+expired while a character chose answers 404 `unknown-game`.
 
 A local world installed with `caveMode: "shared"` serves one board instead, to signed-in members
 with the `runtime:world-command` grant in every space. `POST /v1/private-games` joins it with the
@@ -77,7 +79,8 @@ deadline, fixed when the request arrived. Each read after a wake checks the cred
 records its own read call. Any other parameter returns 400 `invalid-query`.
 
 An inspecting owner without conversation access reads the player's own words as `redacted`: the
-text of a `say` perception and action and a `talk` topic, in this feed, the journal, the recap,
+text of a `say` perception and action, a `talk` topic and a `referee` action's description
+(a refused one's journaled cancellation kept), in this feed, the journal, the recap,
 event explanations and a copy of the game, as on the calls route.
 
 When the pack declares a [narrator](../../packages/world-pack-sdk/docs/visitors.md#narrator),
