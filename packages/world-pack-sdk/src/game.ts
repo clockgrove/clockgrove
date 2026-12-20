@@ -1,5 +1,7 @@
+import { type CaveRules, parseCave } from "./cave.js";
 import { fail } from "./errors.js";
 import { exact, isRecord, nonNegativeInteger, text } from "./validation/shape.js";
+import type { VisitorPolicy } from "./visitor-policy.js";
 
 export const uses = ["strike", "open", "pry", "consume"] as const;
 const senses = ["listen", "touch", "light", "extinguish"] as const;
@@ -30,6 +32,7 @@ type GameHints = {
 );
 
 export interface PrivateGameRules {
+  readonly cave?: CaveRules;
   readonly expedition?: {
     readonly lightId: string;
     readonly treasureId: string;
@@ -115,7 +118,12 @@ export function parseGame(
   spaces: ReadonlySet<string>,
   entities: ReadonlySet<string>,
   sounds: ReadonlySet<string>,
+  visitor: Pick<VisitorPolicy, "spaces" | "entities" | "entrySpaceId">,
 ): PrivateGameRules {
+  if (isRecord(value) && Object.hasOwn(value, "cave")) {
+    exact(value, ["cave"], [], path, code);
+    return { cave: parseCave(value.cave, `${path}.cave`, visitor) };
+  }
   if (isRecord(value) && Object.hasOwn(value, "expedition")) {
     exact(value, ["expedition"], [], path, code);
     const at = `${path}.expedition`;

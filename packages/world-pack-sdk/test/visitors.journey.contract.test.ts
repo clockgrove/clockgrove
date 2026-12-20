@@ -419,3 +419,92 @@ it("validates hint policies and ties authored hints to declared game points", as
     });
   }
 });
+
+it("binds cave guards and fixed decisions to the visitor map and distinct item roles", () => {
+  const spaces = [
+    {
+      ...hall,
+      exits: [
+        { name: "down", to: "pit" },
+        { name: "span", to: "pit" },
+      ],
+    },
+    { ...hall, id: "pit", name: "Pit", exits: [{ name: "up", to: hall.id }] },
+  ];
+  const items = [
+    { id: "lamp", weight: 1 },
+    { id: "key", weight: 1 },
+    { id: "fork", weight: 1, sound: "ring" },
+    { id: "stone", weight: 3, sound: "hum" },
+    { id: "pin", weight: 1 },
+  ];
+  const entities = [...items.map((item) => item.id), "gate", "tinker", "hermit"].map((id) => ({
+    id,
+    name: id,
+    description: id,
+    ...(id === "lamp" && { light: true }),
+  }));
+  const guards = [
+    { from: hall.id, exit: "down", keyId: "key", refusal: "Bring the key." },
+    {
+      from: hall.id,
+      exit: "span",
+      maximumLoad: 2,
+      refusal: "The rope is fraying. Drop something.",
+    },
+    {
+      from: "pit",
+      exit: "up",
+      toolId: "key",
+      targetId: "gate",
+      refusal: "Turn the key in the gate.",
+    },
+  ];
+  const tinker = {
+    actorId: "tinker",
+    fixed: "collect",
+    route: [hall.id, "pit"],
+    choir: "pit",
+    trinkets: ["pin"],
+  };
+  const hermit = {
+    actorId: "hermit",
+    fixed: "request-fork",
+    forkId: "fork",
+    request: "Find my fork.",
+    clue: "Go down.",
+  };
+  const cave = {
+    goal: "Bring back the stone.",
+    lightId: "lamp",
+    items,
+    treasures: ["stone"],
+    guards,
+    decisions: { tinker, hermit },
+  };
+  const parse = (game: unknown) => parseVisitorPolicy({ ...policy, spaces, entities, game });
+  expect(parse({ cave }).game).toEqual({ cave });
+  expect(() => parse({ cave, expedition: {} })).toThrowError(
+    expect.objectContaining({ code: "UNKNOWN_FIELD", path: "visitorPolicy.game.expedition" }),
+  );
+  for (const [change, field] of [
+    [{ items: [...items, { id: "key", weight: 2 }] }, "items[5].id"],
+    [{ items: [{ id: "key", weight: 0 }] }, "items[0].weight"],
+    [{ treasures: ["pin"] }, "treasures[0]"],
+    [{ guards: [{ ...guards[0], exit: "up" }] }, "guards[0].exit"],
+    [{ guards: [{ ...guards[2], targetId: "hermit" }] }, "guards[0].targetId"],
+    [
+      { decisions: { hermit, tinker: { ...tinker, route: [hall.id, "pit", "pit"] } } },
+      "decisions.tinker.route[1]",
+    ],
+    [
+      { decisions: { hermit, tinker: { ...tinker, trinkets: ["stone"] } } },
+      "decisions.tinker.trinkets[0]",
+    ],
+    [{ decisions: { hermit: { ...hermit, fixed: "speak" }, tinker } }, "decisions.hermit.fixed"],
+  ] as const) {
+    expect(() => parse({ cave: { ...cave, ...change } })).toThrowError(
+      expect.objectContaining({ code: "INVALID_POLICY", path: `visitorPolicy.game.cave.${field}` }),
+    );
+  }
+});
