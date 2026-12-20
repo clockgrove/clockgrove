@@ -41,6 +41,10 @@ including `--scenario showcase`. Choose either `--example reference` or `--pack 
 The example is a complete source pack. Copy the directory to make changes and pass the copy
 to `--pack`.
 
+The owner can add `--grant-player-move-object` at startup to let the local player
+settle objects in every space for this run. The grant is off by default.
+See [object settlement](../../../docs/protocols/runtime-world-commands.md#authority-and-readiness).
+
 To use your own Vercel AI Gateway account, set `VERCEL_AI_GATEWAY_API_KEY` in the environment
 and run `clockgrove world dev --pack <directory> --spend-cap 1.50` for a $1.50 session limit.
 A key requires a positive dollar cap with up to six decimal places.
