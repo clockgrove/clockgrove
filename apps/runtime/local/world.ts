@@ -336,6 +336,7 @@ export async function runLocalWorld(
       const { openPrivateGames } = await import("./private-games.js");
       games = openPrivateGames({
         scope,
+        spaces,
         telemetry,
         worldId: scope.worldId,
         definition: {
@@ -447,13 +448,14 @@ export async function runLocalWorld(
               management((reader) => reader.resolveIdentity(provider, subject)),
             async (identity, token) => {
               const expected = ownerPrincipal(token);
-              if (!expected) return undefined;
+              if (!expected || spaces.length === 0) return undefined;
               const principal = await management((reader) => reader.resolvePrincipal(identity));
               if (!principal || principal !== expected) return undefined;
               // A game spans the entire pack. A grant limited to one room cannot inspect it.
               return withHyperdrivePostgreSqlClient(worldUrl, async (client) => {
                 const memberships = new PostgreSqlWorldAuthorizationReader(client);
                 let conversation = options.privateGameOwnerConversation !== false;
+                let privateCognition = true;
                 for (const spaceId of spaces) {
                   const membership = await memberships.resolveWorld(principal, {
                     tenantId: decodeOpaqueId(scope.tenantId, "TenantId"),
@@ -470,8 +472,10 @@ export async function runLocalWorld(
                     return undefined;
                   conversation &&=
                     membership.privacyCeiling.allowedCategories.includes("conversation");
+                  privateCognition &&=
+                    membership.privacyCeiling.allowedCategories.includes("private_cognition");
                 }
-                return { principalId: principal, conversation };
+                return { principalId: principal, conversation, privateCognition };
               });
             },
           );

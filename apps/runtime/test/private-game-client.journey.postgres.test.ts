@@ -11,7 +11,7 @@ import { type LocalWorldReady, runLocalWorld } from "../local/world.js";
 const run = promisify(execFile);
 const parent = "00-11223344556677889900aabbccddeeff-0123456789abcdef-01";
 const player = `
-import { ApiRefusal, PrivateGameClient, WorldClient } from "@clockgrove/client";
+import { ApiRefusal, PrivateGameClient, WorldClient, playPrivateGameTurn } from "@clockgrove/client";
 const parents = [];
 const world = new WorldClient(process.argv[2], {
   fetch(input, init) {
@@ -38,7 +38,8 @@ const parsed = await client.completeCall(...game, unknown.sequence, {
   answerBytes: 28, elapsedMs: 21.5,
   modelCalls: [{
     feature: "parse", requestedModel: "a", servedModel: "b",
-    inputTokens: 12, outputTokens: 2, costUsd: null, latencyMs: 15, firstTextMs: 10
+    inputTokens: 12, outputTokens: 2, costUsd: null, latencyMs: 15, firstTextMs: 10,
+    input: { privacyClass: "conversation", text: "Parse: 🐝?" }
   }]
 });
 const won = await client.act(...game, { kind: "move", exit: "north" }, {
@@ -65,7 +66,31 @@ const current = await client.current(...game);
 const undo = await client.undo(...game);
 const over = await client.startOver(...game);
 const restart = await client.restart(...game);
+const gameId = other.answer.gameId;
+const lost = await playPrivateGameTurn({
+  origin: process.argv[2], gameId, token: other.token,
+  note: {tool: "move", app: "text", version: "1", words: "north"},
+  async decide(call) {
+    return call({feature: "decision", requestedModel: "fixture", privacyClass: "conversation",
+      request: {exit: "north"}, execute: async () => ({
+        servedModel: "fixture", inputTokens: 2, outputTokens: 1,
+        costUsd: null, latencyMs: 1, firstTextMs: null, value: {kind: "move", exit: "north"}
+      })});
+  },
+  async answer() { throw new Error("unexpected answer"); },
+  async fetch(url, init) {
+    const response = await fetch(url, init);
+    if (new URL(url).pathname.endsWith("/act") && response.ok) {
+      await response.text();
+      await client.current(gameId, other.token);
+      throw new Error("lost action response");
+    }
+    return response;
+  }
+}).catch(error => error.message);
+const {calls} = await client.calls(gameId, owner, { after: 1 });
 console.log(JSON.stringify({
+  lost, receipts: calls.map(c => [c.sequence, c.outcome, c.modelCalls.map(m => m.callId)]),
   ids: [answer.gameId, other.answer.gameId],
   before: before.games.map(game => game.gameId),
   all, first, last, denied,
@@ -161,6 +186,11 @@ it("wins the local lighthouse game using only the packed client", async ({ onTes
     ]);
     expect(callTraces[0]).not.toBe(callTraces[1]);
     expect(output).toEqual({
+      lost: "lost action response",
+      receipts: [
+        [2, "won", ["2.1"]],
+        [3, "ok", []],
+      ],
       completed: [{ sequence: 4 }, { sequence: 5 }],
       missing: [true, 404, "unknown-event", { sequence: 6 }],
       forbidden: [true, 403, "forbidden"],
@@ -183,6 +213,7 @@ it("wins the local lighthouse game using only the packed client", async ({ onTes
             elapsedMs: 21.5,
             modelCalls: [
               {
+                callId: "4.1",
                 feature: "parse",
                 requestedModel: "a",
                 servedModel: "b",

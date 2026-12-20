@@ -147,11 +147,26 @@ or the journal. The complete set of codes is as follows.
 
 ## Client calls
 
+The client exports `playPrivateGameTurn({origin, gameId, token, note, decide, answer})`.
+Return an action from `decide(call)` and reply text from `answer(gameAnswer, call)`.
+Await each `call({feature, privacyClass, request, requestedModel, execute})` in order.
+It captures the prompt or JSON-serializes a decision before passing that text to
+`execute`, which returns the model value and usage. The helper completes the call
+and returns `{answer, text}`.
+
 On any player request, optionally send `Clockgrove-Call` with base64url-encoded UTF-8 JSON
 such as `{"tool":"walk","app":"text","version":"1","words":"Go north"}`. Preserve the
 player's spelling and whitespace. Never send credentials in a note. Even without a note,
 the server records the operation and returns its per-game `Clockgrove-Call-Sequence`.
 Sequences start at one and include reads and refusals. The trace id matches `traceresponse`.
+
+The helper sends a fresh lowercase UUID v4 as `?actionId=` on each `POST /act`.
+The game stores it with the action in the same transaction. Reuse in the same game
+returns 409 `duplicate-action`. If the response is lost, the player can submit
+`POST /calls/{actionId}/complete` once in place of the sequence form. The server
+resolves the original sequence within that game before writing the receipt, returning
+404 if no action committed. The helper propagates the transport failure after
+completion. It never replays the action or interprets a lost response as a failed decision.
 
 For words the client could not interpret, send the note with `POST /calls` and `{}`.
 This returns `{sequence}` and records `not-understood` without changing the turn or journal.
@@ -164,13 +179,19 @@ After answering, send `POST /calls/{sequence}/complete` with a body like this on
   "modelCalls": [{
     "feature": "parse", "requestedModel": "a", "servedModel": "b",
     "inputTokens": 12, "outputTokens": 2, "costUsd": null,
-    "latencyMs": 15, "firstTextMs": 10
+    "latencyMs": 15, "firstTextMs": 10,
+    "input": { "privacyClass": "conversation", "text": "Which exit did the visitor name?" }
   }]
 }
 ```
 
-Measure elapsed time from receiving the call through answering. Omit `modelCalls` if unused.
-Use null for unknown cost or unavailable time to first text. Send no prompts or answers.
+Measure elapsed time from receiving the call through answering. Timing alone is valid without `modelCalls`.
+Use null for unknown cost or unavailable time to first text. Every model receipt must
+include classified `input`. Missing input returns HTTP 400 `{"error":"invalid-completion"}`.
+Capture the exact prompt or serialized decision request in `input.text` at invocation.
+Set `input.privacyClass` to `private_cognition` for private actor material and
+`conversation` otherwise. Only the player supplies these records. The engine cannot
+verify their content or classification. Never send answers.
 Completion returns `{sequence}` once. A repeat returns 409 and an unknown call returns 404.
 Completion and inspection create no player calls.
 
@@ -190,9 +211,36 @@ an action's decimal position gives its string `commandId`, and `points` lists aw
 Neither inspection nor call completion refreshes the game. Call records and their read
 audit expire with it.
 
+## Opening a model request
+
+The calls list omits model inputs. Each model record carries a `callId`
+such as `2.1` for the first model call in player call 2. Both positions start at one.
+Use the linked owner's bearer header with [run inspection](runs.md#inspector-api).
+
+```http
+POST /v1/runtime/runs/inspect
+Content-Type: application/json
+Authorization: Bearer <owner credential>
+
+{"version":1,"tenantId":"local","worldId":"lighthouse","timelineId":"main","spaceId":"beacon.gallery","runId":"private:cba66b11-fab5-4200-95da-8a586205c2c6:2.1"}
+```
+
+Set `runId` to `private:<gameId>:<callId>`. The response echoes `{runId}` in `entry`
+and contains one run with `prompt`
+(`artifactId` equal to the call ID, `privacyClass` and `text`), `wordLength` from the
+player note and `withheldReason`. The last field is null when text is visible.
+The owner needs `runtime:world-inspect` and `operator_evidence` in every space.
+Without `conversation`, the server sets text to null and gives `conversation` as
+the reason. Private actor material also requires `private_cognition` in every space,
+with that category as the reason if missing. Other callers receive 403
+`authorization_refused`. Missing or expired requests return 404 `run_not_found`.
+Each lookup records the viewer digest, game ID, `prompt:<callId>` and decision
+(`allow`, `withheld` or `deny`) in `read_audit`. Inputs expire with the game.
+
 ## Storage and limits
 
-Malformed bodies return 400 and bodies over 8 KiB return 413. The simulator allows 256
+Malformed bodies return 400. Completions allow 1 MiB for multiple escaped model
+requests and metrics. Other bodies allow 8 KiB. Excess returns 413. The simulator allows 256
 active turns. Local storage allows 1,024 games per world. Starting or copying a game at
 capacity returns 409 `world-full`. The server serializes competing updates and assigns
 each call its sequence number in the same transaction as the game update.

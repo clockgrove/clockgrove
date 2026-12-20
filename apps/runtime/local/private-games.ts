@@ -1,6 +1,11 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { VerifiedExternalIdentity } from "@clockgrove/application";
-import { decodeOpaqueId } from "@clockgrove/contracts";
+import {
+  decodeOpaqueId,
+  decodeRunInspectRequest,
+  type RunInspectRequest,
+  type RunWalk,
+} from "@clockgrove/contracts";
 import { currentTrace, freshTraceId, withTrace } from "@clockgrove/persistence";
 import {
   createPrivateGameWorld,
@@ -25,7 +30,7 @@ import {
   TrustedIssuers,
   trustedIssuersFromSettings,
 } from "../src/trusted-issuers.js";
-import { callNote, callRecord, completion, page } from "./private-game-calls.js";
+import { callNote, callRecord, completion, page, promptEntry } from "./private-game-calls.js";
 import { microdollars, openGameStore } from "./private-game-store.js";
 
 import {
@@ -77,15 +82,18 @@ const rules = new Map(
 
 // The longest request names only two objects. Leave room for long public handles.
 const MAX_BODY = 8 * 1024;
-async function body(request: Request) {
+const ACTION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
+// Reserve room for multiple 8 KiB gateway decisions, JSON escaping and receipt metadata.
+const MAX_COMPLETION = 1024 * 1024;
+async function body(request: Request, limit = MAX_BODY) {
   const reader = request.body?.getReader();
   if (!reader) return "";
-  const bytes = new Uint8Array(MAX_BODY);
+  const bytes = new Uint8Array(limit);
   let length = 0;
   for (;;) {
     const { done, value } = await reader.read();
     if (done) return new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, length));
-    if (length + value.length > MAX_BODY) {
+    if (length + value.length > limit) {
       await reader.cancel();
       return undefined;
     }
@@ -200,6 +208,7 @@ function json(value: unknown, status = 200) {
 
 export function openPrivateGames(options: {
   scope: { tenantId: string; worldId: string; timelineId: string };
+  spaces: readonly string[];
   definition: PrivateGameDefinition;
   worldId: string;
   telemetry: EngineEnvironment;
@@ -222,7 +231,9 @@ export function openPrivateGames(options: {
   type InspectOwner = (
     identity: VerifiedExternalIdentity,
     token: IssuedToken,
-  ) => Promise<{ principalId: string; conversation: boolean } | undefined>;
+  ) => Promise<
+    { principalId: string; conversation: boolean; privateCognition: boolean } | undefined
+  >;
 
   async function ledger(
     request: Request,
@@ -242,6 +253,72 @@ export function openPrivateGames(options: {
     return new Response(null, { status: 204 });
   }
 
+  async function inspector(
+    verifier: TrustedIssuers,
+    inspectOwner: InspectOwner,
+    credential: string,
+    player: IssuedToken,
+  ) {
+    const linked = await verifier.authenticate(credential).catch(() => undefined);
+    if (linked && linked.callerKind !== "service") return inspectOwner(linked, player);
+    return undefined;
+  }
+
+  async function inspectRun(
+    request: Request,
+    verifier: TrustedIssuers,
+    inspectOwner: InspectOwner,
+  ): Promise<Response> {
+    // Leave shared run IDs and other selectors to the runtime inspector.
+    const value: unknown = await body(request)
+      .then((text) => text && JSON.parse(text))
+      .catch(() => undefined);
+    if (
+      !value ||
+      typeof value !== "object" ||
+      !("runId" in value) ||
+      typeof value.runId !== "string" ||
+      !value.runId.startsWith("private:")
+    )
+      return new Response(null, { status: 204 });
+    return withRequestTrace(
+      request,
+      async () => {
+        let input: RunInspectRequest | undefined;
+        try {
+          input = decodeRunInspectRequest(value);
+        } catch {
+          input = undefined;
+        }
+        const bearer = /^Bearer (\S+)$/iu.exec(request.headers.get("authorization") ?? "")?.[1];
+        const token = bearer && (await verifier.verifyToken(bearer).catch(() => undefined));
+        const actor = token ? viewerId(token) : "anonymous";
+        const entry = input && "runId" in input.entry && promptEntry(input.entry.runId);
+        if (!input || !entry) {
+          store.audit(actor, null, "prompt", "deny");
+          return json({ error: "invalid_inspection_request" }, 400);
+        }
+        const { tenantId, worldId, timelineId, spaceId } = input.scope;
+        const ceiling =
+          tenantId === options.scope.tenantId &&
+          worldId === options.scope.worldId &&
+          timelineId === options.scope.timelineId &&
+          options.spaces.includes(spaceId) &&
+          bearer &&
+          token &&
+          token.callerKind !== "service"
+            ? await inspector(verifier, inspectOwner, bearer, token)
+            : undefined;
+        const run = store.prompt(entry, actor, ceiling);
+        if (!ceiling) return denied();
+        return run
+          ? json({ entry: input.entry, runs: [run] } satisfies RunWalk)
+          : json({ error: "run_not_found" }, 404);
+      },
+      host,
+    );
+  }
+
   async function handle(
     request: Request,
     verifier: TrustedIssuers,
@@ -255,7 +332,7 @@ export function openPrivateGames(options: {
     const route = /^\/v1\/private-games\/([^/]+)(?:\/([^/]+))?$/u.exec(path);
     const complete =
       request.method === "POST" &&
-      /^\/v1\/private-games\/([^/]+)\/calls\/([1-9]\d*)\/complete$/u.exec(path);
+      /^\/v1\/private-games\/([^/]+)\/calls\/([1-9]\d*|[0-9a-f-]{36})\/complete$/u.exec(path);
     const id = complete ? complete[1] : route?.[1];
     const operation = start ? "start" : (route?.[2] ?? "answer");
     const read =
@@ -279,11 +356,6 @@ export function openPrivateGames(options: {
       return json({ error: "unknown-route" }, 404);
 
     const auth = request.headers.get("authorization");
-    async function inspector(credential: string, player: IssuedToken) {
-      const linked = await verifier.authenticate(credential).catch(() => undefined);
-      if (linked && linked.callerKind !== "service") return inspectOwner(linked, player);
-      return undefined;
-    }
     let token: string | undefined;
     let source: GameEvent[] | undefined;
     if (copy && id) {
@@ -291,7 +363,7 @@ export function openPrivateGames(options: {
       if (!bearer) return json({ error: "invalid-token" }, 401);
       const caller = await verifier.verifyToken(bearer).catch(() => undefined);
       if (!caller || caller.callerKind === "service") return json({ error: "invalid-token" }, 401);
-      if (!(await inspector(bearer, caller))) {
+      if (!(await inspector(verifier, inspectOwner, bearer, caller))) {
         store.denyInspection(id, viewerId(caller), operation);
         return denied();
       }
@@ -317,7 +389,10 @@ export function openPrivateGames(options: {
     }
     const verified = await verifier.verifyToken(credential).catch(() => undefined);
     const player = verified && verified.callerKind !== "service" ? verified : undefined;
-    const viewer = (read || list || worldCosts) && player && (await inspector(credential, player));
+    const viewer =
+      (read || list || worldCosts) &&
+      player &&
+      (await inspector(verifier, inspectOwner, credential, player));
     const missing = () => json({ error: "unknown-game" }, 404);
     if (list) {
       const actor = verified ? viewerId(verified) : "anonymous";
@@ -381,25 +456,27 @@ export function openPrivateGames(options: {
     const inspect = !!viewer;
     let text: string | undefined | null;
     try {
-      text = await body(request);
+      text = await body(request, complete ? MAX_COMPLETION : MAX_BODY);
     } catch {
       text = null;
     }
     if (complete && id) {
-      const sequence = Number(complete[2]);
+      const target = ACTION_ID.test(complete[2]!) ? complete[2]! : Number(complete[2]);
       let value: ReturnType<typeof completion>;
       try {
-        if (text && Number.isSafeInteger(sequence)) value = completion(JSON.parse(text));
+        if (text && (typeof target === "string" || Number.isSafeInteger(target)))
+          value = completion(JSON.parse(text));
       } catch {
         value = undefined;
       }
-      const error = store.complete(id, owner, sequence, value);
-      if (error === "ok") {
+      const result = store.complete(id, owner, target, value);
+      if (typeof result === "number") {
         if (value?.modelCalls.length) {
           observePrivateCalls(options.worldId, value.modelCalls, microdollars, host);
         }
-        return json({ sequence });
+        return json({ sequence: result });
       }
+      const error = result;
       if (error === "invalid-completion")
         return text === undefined
           ? json({ error: "request-too-large" }, 413)
@@ -480,7 +557,10 @@ export function openPrivateGames(options: {
           ) ?? json({ error: "world-full" }, 409)
         );
       }
-      const result = store.play(id, owner, inspect, (saved) => {
+      const actionId = operation === "act" ? searchParams.get("actionId") : null;
+      if (actionId !== null && !ACTION_ID.test(actionId))
+        return json({ error: "invalid-action-id" }, 400);
+      const result = store.play(id, owner, inspect, actionId, (saved) => {
         if (error || !note)
           return {
             response: invalid(),
@@ -611,7 +691,9 @@ export function openPrivateGames(options: {
       );
       return {
         fetch: (request: Request) =>
-          withRequestTrace(request, () => handle(request, verifier, inspectOwner), host),
+          request.method === "POST" && new URL(request.url).pathname === "/v1/runtime/runs/inspect"
+            ? inspectRun(request, verifier, inspectOwner)
+            : withRequestTrace(request, () => handle(request, verifier, inspectOwner), host),
         ledger: (request: Request, ownerPrincipal: Parameters<typeof ledger>[2]) =>
           ledger(request, verifier, ownerPrincipal),
       };
