@@ -1,0 +1,315 @@
+import { once } from "node:events";
+import { mkdtempDisposableSync } from "node:fs";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { decodeOpaqueId } from "@clockgrove/contracts";
+import { expect, it } from "vitest";
+import { openCaveBoard } from "../local/cave-boards.js";
+import { createTestIssuer } from "../local/test-issuer.js";
+import { bundleLocalWorker, type LocalWorldReady, runLocalWorld } from "../local/world.js";
+import { localWorldSource, privateGameDefinition } from "../local/world-pack.js";
+import { call } from "./private-game-http.js";
+
+it("isolates private caves and journals one signed-in winner of a shared treasure race across restarts", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "cave-world-"));
+  try {
+    const workerScript = await bundleLocalWorker(directory);
+    const store = join(directory, "state");
+    const pack = join(import.meta.dirname, "../../../examples/world-packs/bellwater");
+    async function install(
+      caveMode: "private" | "shared",
+      play: (world: LocalWorldReady) => Promise<void>,
+      gatewayOrigin?: string,
+      privateGameOwnerConversation?: boolean,
+    ) {
+      const stop = Promise.withResolvers<void>();
+      const ready = Promise.withResolvers<LocalWorldReady>();
+      const running = runLocalWorld(
+        {
+          pack,
+          caveMode,
+          workerScript,
+          ...(privateGameOwnerConversation === false ? { privateGameOwnerConversation } : {}),
+          // Loopback tariff (spend.ts): 50 per token, reserve 1,024 after two one-token replies.
+          ...(gatewayOrigin ? { gatewayOrigin, spendCapMicrousd: 50 * (1024 + 2) } : {}),
+          privateGameDirectory: store,
+          port: 0,
+          sessionMs: 5 * 60_000, // Same local session as private-game-http.ts.
+        },
+        ready.resolve,
+        stop.promise,
+        gatewayOrigin ? crypto.randomUUID() : "",
+      );
+      try {
+        await play(
+          await Promise.race([
+            ready.promise,
+            running.then(() => {
+              throw new Error("Stopped before ready");
+            }),
+          ]),
+        );
+      } finally {
+        stop.resolve();
+        await running;
+      }
+    }
+    let live: string[] = [];
+    let rejected: string[] = [];
+    const prompts: string[] = [];
+    const gateway = createServer(async (req, res) => {
+      let body = "";
+      for await (const chunk of req) body += chunk;
+      prompts.push(body);
+      const trust = body.includes("hermit.trust");
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(
+        JSON.stringify({
+          answers: {
+            q: {
+              type: "choice",
+              choice: rejected.length ? "invented" : trust ? "trust" : "pass",
+              probabilities: trust ? { trust: 1, doubt: 0 } : { exchange_0: 0, pass: 1 },
+            },
+          },
+          usage: { inputTokens: 10, outputTokens: 1 },
+        }),
+      );
+    });
+    try {
+      gateway.listen(0, "127.0.0.1");
+      await once(gateway, "listening");
+      const address = gateway.address();
+      if (!address || typeof address === "string") throw new Error("missing gateway port");
+      await install(
+        "private",
+        async ({ origin, owner }) => {
+          const start = await call(origin, "", undefined, {});
+          live = [start.answer.gameId, start.token];
+          const talked = await call(origin, `/${live[0]}/act`, live[1], {
+            kind: "talk",
+            characterId: "bellwater.hermit",
+          });
+          expect(talked.speech[0].text).toMatch(/^I trust you[.]/);
+          expect(talked.explanations).toEqual([
+            `bellwater.hermit (Model choice): Trust ${talked.guestId}. The fork is missing.`,
+            "bellwater.tinker walked to bellwater.gallery, the next stop on his patrol.",
+            "bellwater.tinker (Model choice): Leave everything in place.",
+          ]);
+          expect(prompts.join("")).not.toContain(start.answer.guestId);
+          expect(prompts.join("")).not.toContain(live[1]);
+          const second = await call(origin, "", undefined, {});
+          rejected = [second.answer.gameId, second.token];
+          const invalid = await call(origin, `/${rejected[0]}/act`, rejected[1], { kind: "wait" });
+          expect(invalid.explanations[1]).toBe(
+            "bellwater.tinker (Invalid choice, using the fallback): Take bellwater.bell (ring) to bellwater.choir and leave bellwater.pin in bellwater.gallery.",
+          );
+          expect(JSON.stringify(invalid)).not.toContain("invented");
+          const other = await call(origin, "", undefined, {});
+          const fallback = await call(origin, `/${other.answer.gameId}/act`, other.token, {
+            kind: "wait",
+          });
+          expect(fallback.explanations[1]).toMatch(
+            /^bellwater[.]tinker [(]Model unavailable, using the fallback[)]: Take bellwater[.]bell/u,
+          );
+          const status = await fetch(`${origin}/v1/runtime/spend`, {
+            headers: { authorization: `Bearer ${owner.credential}` },
+          });
+          expect(await status.json()).toMatchObject({ spentMicrousd: 150, refusedCalls: 1 });
+          expect(prompts).toHaveLength(3);
+        },
+        `http://127.0.0.1:${address.port}`,
+      );
+    } finally {
+      gateway.close();
+    }
+    let guest: string;
+    await install(
+      "private",
+      async ({ origin, owner }) => {
+        // The talk is the game's second journal entry, after its start.
+        const resumed = await call(origin, `/${live[0]}/why?decisions=2`, live[1]);
+        expect(resumed.explanations[2]).toBe(
+          "bellwater.tinker (Model choice): Leave everything in place.",
+        );
+        expect(
+          (await call(origin, `/${rejected[0]}/why?decisions=2`, rejected[1])).explanations[1],
+        ).toBe(
+          "bellwater.tinker (Invalid choice, using the fallback): Take bellwater.bell (ring) to bellwater.choir and leave bellwater.pin in bellwater.gallery.",
+        );
+        const start = await call(origin, "", undefined, {});
+        guest = start.token;
+        const id = start.answer.gameId;
+        expect(start.answer.narrator).toEqual({
+          defaultId: "documentary",
+          voices: [
+            {
+              id: "documentary",
+              style:
+                "Formal British documentary commentary. Keep a measured pace and a dry wit. Let understatement do the work.",
+            },
+            { id: "plain", style: "Use short, direct sentences and everyday words." },
+          ],
+        });
+        const other = await call(origin, "", undefined, {});
+        const lantern = { kind: "pickup", objectId: "bellwater.lantern" };
+        await call(origin, `/${id}/act`, guest, lantern);
+        expect((await call(origin, `/${id}`, guest)).inventory).toEqual(["bellwater.lantern"]);
+        const otherId = other.answer.gameId;
+        expect((await call(origin, `/${otherId}`, other.token)).inventory).toEqual([]);
+        expect(await call(origin, `/${otherId}/act`, other.token, lantern)).not.toHaveProperty(
+          "refusal",
+        );
+
+        // A refused turn wakes a waiting reader, which waits on to its own deadline.
+        const after = (await call(origin, `/${id}/journal`, guest)).journal.length;
+        const began = Date.now();
+        const quiet = call(origin, `/${id}/perceptions?after=${after}&waitMs=1500`, guest);
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        const unknown = { kind: "talk", characterId: "bellwater.nobody" };
+        expect((await call(origin, `/${id}/act`, guest, unknown)).refusal.code).toBe(
+          "unknown-character",
+        );
+        expect((await quiet).perceptions).toEqual([]);
+        expect(Date.now() - began).toBeGreaterThanOrEqual(1400);
+
+        // An owner without conversation access never reads the player's own words.
+        const words = { kind: "say", text: "My secret plan." };
+        expect((await call(origin, `/${id}/act`, guest, words)).speech[0].text).toBe(
+          "My secret plan.",
+        );
+        const heard = await call(origin, `/${id}/perceptions?after=${after}`, guest);
+        expect(heard.perceptions[0].perception.text).toBe("My secret plan.");
+        const inspected = await call(origin, `/${id}/perceptions?after=${after}`, owner.credential);
+        expect(inspected.perceptions[0].perception).toMatchObject({
+          kind: "speech",
+          speaker: { kind: "visitor" },
+          text: "redacted",
+        });
+        const journal = await call(origin, `/${id}/journal`, owner.credential);
+        expect(JSON.stringify(journal)).not.toContain("secret");
+        const recap = await call(origin, `/${id}/recap`, guest);
+        expect(JSON.stringify(recap)).toContain("My secret plan.");
+      },
+      undefined,
+      false,
+    );
+    let winner = "";
+    let boardId = "";
+    await install("shared", async ({ origin, owner, player }) => {
+      await call(origin, "", undefined, {}, 401);
+      await call(origin, "", guest, {}, 401);
+      const people = [owner.credential, player.credential];
+      let board = "";
+      for (const token of people) {
+        const { answer } = await call(origin, "", token, {});
+        expect(answer.mode).toBe("shared");
+        board ||= answer.gameId;
+        expect(answer.gameId).toBe(board);
+        for (const exit of ["mouth", "seep", "choir"])
+          expect(
+            await call(origin, `/${board}/act`, token, { kind: "move", exit }),
+          ).not.toHaveProperty("refusal");
+      }
+      await call(origin, `/${board}/journal`, owner.credential, undefined, 404);
+      await call(origin, `/${board}/why?decisions=1`, player.credential, undefined, 404);
+      const why = await call(origin, `/${board}/why?decisions=1`, owner.credential);
+      expect(why.explanations[1]).toContain("Models off");
+      const bell = { kind: "pickup", objectId: "bellwater.bell" };
+      await call(
+        origin,
+        `/${board}/act`,
+        player.credential,
+        { ...bell, actor: "principal-runtime" },
+        400,
+      );
+      const race = await Promise.all(
+        people.map((token) => call(origin, `/${board}/act`, token, bell)),
+      );
+      expect(race.map((r) => "refusal" in r).sort()).toEqual([false, true]);
+      winner = "refusal" in race[0] ? "principal-player" : "principal-runtime";
+      boardId = board;
+    });
+    await install("shared", async ({ origin, player }) => {
+      const answer = await call(origin, `/${boardId}`, player.credential);
+      expect(answer.look.name).toBe("Choir of cups");
+      expect(answer.inventory).toEqual(winner === "principal-player" ? ["bellwater.bell"] : []);
+    });
+    const [scope] = await readdir(store);
+    if (!scope) throw new Error("missing cave installation");
+    using db = new DatabaseSync(join(store, scope, "caves.sqlite"), { readOnly: true });
+    const row = db.prepare("SELECT journal FROM caves WHERE board = 'shared'").get();
+    const journal = JSON.parse(String(row?.journal));
+    expect(journal.map((r: { actor: string; command: string }) => [r.actor, r.command])).toEqual([
+      ["principal-runtime", "go mouth"],
+      ["principal-runtime", "go seep"],
+      ["principal-runtime", "go choir"],
+      ["principal-player", "go mouth"],
+      ["principal-player", "go seep"],
+      ["principal-player", "go choir"],
+      [winner, "take tide bell"],
+    ]);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+it("denies a live turn and a queued read when shared membership lapses during the choice", async () => {
+  using directory = mkdtempDisposableSync(join(tmpdir(), "cave-revocation-"));
+  const source = await localWorldSource(
+    join(import.meta.dirname, "../../../examples/world-packs/bellwater"),
+  );
+  const issuer = await createTestIssuer();
+  const games = openCaveBoard({
+    directory: directory.path,
+    definition: (await privateGameDefinition(source))!.definition,
+    now: Date.now,
+    issuers: [issuer.setting],
+    keys: {},
+  });
+  try {
+    const choosing = Promise.withResolvers<void>();
+    const admitted = Promise.withResolvers<void>();
+    let active = true;
+    let waiting = false;
+    const handle = games.bind(
+      async () => decodeOpaqueId("identity-runtime", "ExternalIdentityId"),
+      async () => {
+        if (waiting) admitted.resolve();
+        return active ? "principal-runtime" : undefined;
+      },
+      () => async () => {
+        choosing.resolve();
+        await admitted.promise;
+        return null;
+      },
+    );
+    const headers = { authorization: `Bearer ${await issuer.mint("visitor")}` };
+    const opened = await handle(
+      new Request("http://localhost/v1/private-games", { method: "POST", headers }),
+    );
+    expect(opened.status).toBe(200);
+    const root = `http://localhost/v1/private-games/${((await opened.json()) as { answer: { gameId: string } }).answer.gameId}`;
+    const turn = handle(
+      new Request(`${root}/act`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ kind: "wait" }),
+      }),
+    );
+    await choosing.promise;
+    waiting = true;
+    const read = handle(new Request(root, { headers }));
+    await admitted.promise;
+    active = false;
+    expect((await turn).status).toBe(403);
+    expect((await read).status).toBe(403);
+    active = true;
+    expect(await (await handle(new Request(root, { headers }))).json()).toMatchObject({ turn: 0 });
+  } finally {
+    games.close();
+  }
+});

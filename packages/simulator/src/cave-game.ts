@@ -1,7 +1,14 @@
 import { decodeOpaqueId, type SpaceId } from "@clockgrove/contracts";
-import { canonicalBytes } from "@clockgrove/kernel";
+import {
+  canonicalBytes,
+  type LiveDecisionPoint,
+  type LiveDecisionRecord,
+  replayLiveDecision,
+  resolveLiveDecision,
+} from "@clockgrove/kernel";
 import { bytesEqual } from "./canonical-decode.js";
-import { bindCave, type CaveState } from "./cave.js";
+import { bindCave, type CaveState, type CaveTurn } from "./cave.js";
+import { type CaveChooser, type CaveRecord, caveGames, explain } from "./cave-session.js";
 import type {
   EarnedPoint,
   GameAction,
@@ -36,7 +43,24 @@ interface Plan {
 const deny = (code: string, reason: string): Refusal => ({ code, reason });
 const policyDenied = (reason: string) => deny("policy-denied", reason);
 
-/** Play a `game.cave` pack through the private game session interface, with fixed choices. */
+const boardChanged = "The board changed.";
+
+/** Run one cave command, taking each character choice from `decide`. */
+function run(
+  steps: Generator<LiveDecisionPoint, CaveTurn, string>,
+  decide: (point: LiveDecisionPoint, index: number) => LiveDecisionRecord,
+) {
+  const decisions: LiveDecisionRecord[] = [];
+  let step = steps.next();
+  while (!step.done) {
+    const record = decide(step.value, decisions.length);
+    decisions.push(record);
+    step = steps.next(record.choice);
+  }
+  return { result: step.value, decisions };
+}
+
+/** Play a `game.cave` pack through the private game session interface, and its shared board. */
 export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
   const cave = bindCave(definition, home);
   const { policy, state: seed } = definition;
@@ -46,6 +70,7 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
     items,
     treasures,
     lightId,
+    guards,
     decisions: { tinker, hermit },
   } = rules;
   const rooms = new Map(policy.spaces.map((room) => [room.id, room]));
@@ -64,6 +89,235 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
   const fixtures = policy.entities.filter(
     ({ id }) => !index.has(id) && !characters.some((character) => character.id === id),
   );
+  const place = (s: CaveState, actor: string) =>
+    s.visitors.find((v) => v.actor === actor)?.place ?? home;
+  function holds(s: CaveState, actor: string, id: string) {
+    const loc = index.has(id) ? s.locations[index.get(id)!] : undefined;
+    return typeof loc === "object" && "holder" in loc && loc.holder === actor;
+  }
+  function loose(s: CaveState, id: string, room: string) {
+    const loc = index.has(id) ? s.locations[index.get(id)!] : undefined;
+    return typeof loc === "object" && "room" in loc && loc.room === room;
+  }
+  const present = (s: CaveState, where: string) =>
+    characters.filter(({ id }) => roomOf(s, id) === where);
+
+  /** What the visitor `actor` perceives in `s`: the room, what they carry and who is there. */
+  function scene(s: CaveState, actor: string) {
+    const where = place(s, actor);
+    const room = rooms.get(where)!;
+    const seen = [
+      ...items.filter(({ id }) => loose(s, id, where)).map(({ id }) => entities.get(id)!),
+      ...fixtures.filter(({ id }) => origin.get(id) === where),
+    ];
+    return {
+      look: {
+        ok: true as const,
+        spaceId: decodeOpaqueId(where, "SpaceId"),
+        name: room.name,
+        description: room.description,
+        exits: room.exits.map((exit) => ({
+          name: exit.name,
+          to: decodeOpaqueId(exit.to, "SpaceId"),
+          destination: rooms.get(exit.to)!.name,
+        })),
+        entities: seen.map((entity) => ({
+          id: decodeOpaqueId(entity.id, "ObjectId"),
+          name: entity.name,
+          description: entity.description,
+        })),
+      },
+      inventory: items
+        .filter(({ id }) => holds(s, actor, id))
+        .map(({ id }) => decodeOpaqueId(id, "ObjectId")),
+      people: present(s, where),
+    };
+  }
+
+  function plan(input: GameAction, s: CaveState, actor: string): Plan | Refusal {
+    const where = place(s, actor);
+    const room = rooms.get(where)!;
+    switch (input.kind) {
+      case "move": {
+        const exit = room.exits.find((e) => e.name === input.exit);
+        if (!exit) return deny("no-exit", "There is no such exit here.");
+        return {
+          action: { kind: "move", exit: input.exit },
+          event: { kind: "moved", spaceId: exit.to },
+          command: `go ${exit.name}`,
+          refused: (reason) =>
+            rooms.get(exit.to)?.dark && reason.startsWith("Light your lantern")
+              ? deny("too-dark", reason)
+              : deny("entry-denied", reason),
+        };
+      }
+      case "pickup": {
+        const { objectId } = input;
+        if (!loose(s, objectId, where)) {
+          const anchored =
+            fixtures.some(({ id }) => id === objectId && origin.get(id) === where) ||
+            present(s, where).some(({ id }) => id === objectId);
+          return anchored
+            ? deny("anchored", "That object is fixed in place.")
+            : deny("unknown-target", "There is no such thing here.");
+        }
+        return {
+          action: { kind: "pickup", objectId },
+          event: { kind: "pickup", objectId },
+          command: `take ${name(objectId)}`,
+        };
+      }
+      case "drop": {
+        const { objectId } = input;
+        if (!holds(s, actor, objectId))
+          return deny("not-held", "You are not carrying that object.");
+        if (where !== home) return policyDenied("You can leave things only at home.");
+        return {
+          action: { kind: "drop", objectId },
+          event: { kind: "drop", objectId },
+          command: `${treasures.includes(objectId) ? "deposit" : "drop"} ${name(objectId)}`,
+        };
+      }
+      case "use": {
+        const { toolId, targetId, use } = input;
+        if (!holds(s, actor, toolId)) return deny("not-held", "You are not carrying that object.");
+        // Only a guard's own tool opens its own target in the guard's room.
+        const guard = guards.find(
+          (g) => "targetId" in g && g.targetId === targetId && g.from === where,
+        );
+        if (!guard || !("toolId" in guard))
+          return deny("unknown-target", "There is no such thing here.");
+        if (guard.toolId !== toolId || use !== "open")
+          return deny(
+            "target-unsupported",
+            `The ${name(targetId)} does not answer to that use of the ${name(toolId)}.`,
+          );
+        return {
+          action: { kind: "use", toolId, targetId, use },
+          event: { kind: "use", targetId, use },
+          command: `use ${name(toolId)} on ${name(targetId)}`,
+          refused: (reason) => deny("target-unsupported", reason),
+        };
+      }
+      case "light": {
+        const { target } = input;
+        if (!holds(s, actor, target)) return deny("not-held", "You are not carrying that object.");
+        if (target !== lightId) return deny("unusable", "That does not light.");
+        return {
+          action: { kind: "light", target },
+          event: { kind: "sensed", sense: "light" },
+          command: "light",
+          refused: (reason) => deny("unusable", reason),
+        };
+      }
+      case "listen":
+        return {
+          action: { kind: "listen" },
+          event: { kind: "sensed", sense: "listen" },
+          command: "listen",
+        };
+      case "wait":
+        return { action: { kind: "wait" }, event: { kind: "waited" }, command: "wait" };
+      case "say":
+        return {
+          action: { kind: "say", text: input.text },
+          event: { kind: "said" },
+          command: "wait",
+          said: input.text,
+        };
+      case "talk": {
+        const { characterId, topic } = input;
+        if (!characters.some(({ id }) => id === characterId))
+          return deny("unknown-character", "No one here answers to that name.");
+        if (roomOf(s, characterId) !== where)
+          return deny("not-present", `The ${name(characterId)} is not here.`);
+        return {
+          action: { kind: "talk", characterId, ...(topic === undefined ? {} : { topic }) },
+          event: { kind: "talked", characterId },
+          command: characterId === hermit.actorId ? "talk" : "corner tinker",
+        };
+      }
+      case "give": {
+        const { objectId, characterId } = input;
+        if (!characters.some(({ id }) => id === characterId))
+          return deny("unknown-character", "No one here answers to that name.");
+        if (!holds(s, actor, objectId))
+          return deny("not-held", "You are not carrying that object.");
+        if (roomOf(s, characterId) !== where)
+          return deny("not-present", `The ${name(characterId)} is not here.`);
+        if (characterId !== hermit.actorId || objectId !== hermit.forkId)
+          return deny("declined", `The ${name(characterId)} does not take the ${name(objectId)}.`);
+        return {
+          action: { kind: "give", objectId, characterId },
+          event: { kind: "gave", objectId, characterId },
+          command: `return ${name(objectId)}`,
+        };
+      }
+      case "put":
+      case "touch":
+      case "extinguish":
+        return policyDenied("This cave does not allow that.");
+      default:
+        throw new Error("Unknown game action");
+    }
+  }
+
+  function perceive(
+    before: CaveState,
+    after: CaveState,
+    events: CaveEvents,
+    actor: string,
+    speaker: PrivateGamePerson,
+    said?: string,
+  ) {
+    const here = place(after, actor);
+    const seen: PrivateGamePerception[] = [];
+    if (said !== undefined) seen.push({ kind: "speech", speaker, text: said });
+    for (const event of events) {
+      if (event.kind === "speech")
+        seen.push({ kind: "speech", speaker: person(hermit.actorId), text: event.message });
+      else if (event.kind === "corner")
+        seen.push({ kind: "act", person: person(tinker.actorId), text: event.message });
+      else if (event.kind === "walk") {
+        const was = tinker.route[before.phase] === here;
+        const is = event.place === here;
+        if (was !== is)
+          seen.push({ kind: is ? "arrived" : "left", person: person(tinker.actorId) });
+      } else if (event.kind === "exchange" && event.place === here)
+        seen.push({
+          kind: "act",
+          person: person(tinker.actorId),
+          text: `The tinker takes the ${name(event.itemId)} and leaves the ${name(event.trinketId)}.`,
+        });
+    }
+    return seen;
+  }
+
+  /** The cave's own words for a turn the player hears: its listening guidance. */
+  const heard = (planned: Plan, message: string) =>
+    planned.action.kind === "listen" && message ? { sounds: [message] } : {};
+
+  const spoken = (perceptions: readonly PrivateGamePerception[]) =>
+    perceptions.flatMap((p) => (p.kind === "speech" ? [{ speaker: p.speaker, text: p.text }] : []));
+
+  /** Ask `choose` for each choice a command meets in `s`. A failed call falls back. */
+  async function choices(s: CaveState, command: string, actor: string, choose: CaveChooser) {
+    const steps = cave.steps(s, command, actor);
+    const decisions: LiveDecisionRecord[] = [];
+    let step = steps.next();
+    while (!step.done) {
+      let answer: string | null;
+      try {
+        answer = await choose(structuredClone(step.value));
+      } catch {
+        answer = null;
+      }
+      const record = resolveLiveDecision(step.value, answer ?? null);
+      decisions.push(record);
+      step = steps.next(record.choice);
+    }
+    return decisions;
+  }
 
   function session({ gameId, guestId }: Guest): PrivateGameSession {
     decodeOpaqueId(guestId, "WorldPersonaId");
@@ -72,27 +326,11 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
     const guest: PrivateGamePerson = { id: guestId, name: "you", kind: "visitor" };
     const turns: Turn[] = [{ state: cave.initial(), action: 0, earned: [] }];
     const journal: GameEvent[] = [{ kind: "started", gameId, guestId }];
+    const reasons = new Map<number, readonly string[]>();
     const current = () => turns[turns.length - 1]!;
-    const place = (s: CaveState) => s.visitors.find((v) => v.actor === actor)?.place ?? home;
-    function holds(s: CaveState, id: string) {
-      const loc = index.has(id) ? s.locations[index.get(id)!] : undefined;
-      return typeof loc === "object" && "holder" in loc && loc.holder === actor;
-    }
-    function loose(s: CaveState, id: string, room: string) {
-      const loc = index.has(id) ? s.locations[index.get(id)!] : undefined;
-      return typeof loc === "object" && "room" in loc && loc.room === room;
-    }
-    const present = (s: CaveState, where: string) =>
-      characters.filter(({ id }) => roomOf(s, id) === where);
 
-    function read(refusal?: Refusal, speech?: GameAnswer["speech"]): GameAnswer {
+    function read(refusal?: Refusal, extra?: Partial<GameAnswer>): GameAnswer {
       const { state: s, earned } = current();
-      const where = place(s);
-      const room = rooms.get(where)!;
-      const seen = [
-        ...items.filter(({ id }) => loose(s, id, where)).map(({ id }) => entities.get(id)!),
-        ...fixtures.filter(({ id }) => origin.get(id) === where),
-      ];
       return clonePlain({
         gameId,
         guestId,
@@ -100,171 +338,10 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
         score: earned.length,
         maximumScore: treasures.length,
         outcome: s.won ? "won" : "playing",
-        look: {
-          ok: true,
-          spaceId: decodeOpaqueId(where, "SpaceId"),
-          name: room.name,
-          description: room.description,
-          exits: room.exits.map((exit) => ({
-            name: exit.name,
-            to: decodeOpaqueId(exit.to, "SpaceId"),
-            destination: rooms.get(exit.to)!.name,
-          })),
-          entities: seen.map((entity) => ({
-            id: decodeOpaqueId(entity.id, "ObjectId"),
-            name: entity.name,
-            description: entity.description,
-          })),
-        },
-        inventory: items
-          .filter(({ id }) => holds(s, id))
-          .map(({ id }) => decodeOpaqueId(id, "ObjectId")),
-        people: present(s, where),
-        ...(speech?.length ? { speech } : {}),
+        ...scene(s, actor),
+        ...extra,
         ...(refusal ? { refusal: { code: refusal.code, reason: refusal.reason } } : {}),
       });
-    }
-
-    function plan(input: GameAction, s: CaveState): Plan | Refusal {
-      const where = place(s);
-      const room = rooms.get(where)!;
-      switch (input.kind) {
-        case "move": {
-          const exit = room.exits.find((e) => e.name === input.exit);
-          if (!exit) return deny("no-exit", "There is no such exit here.");
-          return {
-            action: { kind: "move", exit: input.exit },
-            event: { kind: "moved", spaceId: exit.to },
-            command: `go ${exit.name}`,
-            refused: (reason) =>
-              rooms.get(exit.to)?.dark && reason.startsWith("Light your lantern")
-                ? deny("too-dark", reason)
-                : deny("entry-denied", reason),
-          };
-        }
-        case "pickup": {
-          const { objectId } = input;
-          if (!loose(s, objectId, where)) {
-            const anchored =
-              fixtures.some(({ id }) => id === objectId && origin.get(id) === where) ||
-              present(s, where).some(({ id }) => id === objectId);
-            return anchored
-              ? deny("anchored", "That object is fixed in place.")
-              : deny("unknown-target", "There is no such thing here.");
-          }
-          return {
-            action: { kind: "pickup", objectId },
-            event: { kind: "pickup", objectId },
-            command: `take ${name(objectId)}`,
-          };
-        }
-        case "drop": {
-          const { objectId } = input;
-          if (!holds(s, objectId)) return deny("not-held", "You are not carrying that object.");
-          if (where !== home) return policyDenied("You can leave things only at home.");
-          return {
-            action: { kind: "drop", objectId },
-            event: { kind: "drop", objectId },
-            command: `${treasures.includes(objectId) ? "deposit" : "drop"} ${name(objectId)}`,
-          };
-        }
-        case "use": {
-          const { toolId, targetId, use } = input;
-          if (!holds(s, toolId)) return deny("not-held", "You are not carrying that object.");
-          return {
-            action: { kind: "use", toolId, targetId, use },
-            event: { kind: "use", targetId, use },
-            command: `use ${name(toolId)} on ${name(targetId)}`,
-            refused: (reason) => deny("target-unsupported", reason),
-          };
-        }
-        case "light": {
-          const { target } = input;
-          if (!holds(s, target)) return deny("not-held", "You are not carrying that object.");
-          if (target !== lightId) return deny("unusable", "That does not light.");
-          return {
-            action: { kind: "light", target },
-            event: { kind: "sensed", sense: "light" },
-            command: "light",
-            refused: (reason) => deny("unusable", reason),
-          };
-        }
-        case "listen":
-          return {
-            action: { kind: "listen" },
-            event: { kind: "sensed", sense: "listen" },
-            command: "listen",
-          };
-        case "wait":
-          return { action: { kind: "wait" }, event: { kind: "waited" }, command: "wait" };
-        case "say":
-          return {
-            action: { kind: "say", text: input.text },
-            event: { kind: "said" },
-            command: "wait",
-            said: input.text,
-          };
-        case "talk": {
-          const { characterId, topic } = input;
-          if (!characters.some(({ id }) => id === characterId))
-            return deny("unknown-character", "No one here answers to that name.");
-          if (roomOf(s, characterId) !== where)
-            return deny("not-present", `The ${name(characterId)} is not here.`);
-          return {
-            action: { kind: "talk", characterId, ...(topic === undefined ? {} : { topic }) },
-            event: { kind: "talked", characterId },
-            command: characterId === hermit.actorId ? "talk" : "corner tinker",
-          };
-        }
-        case "give": {
-          const { objectId, characterId } = input;
-          if (!characters.some(({ id }) => id === characterId))
-            return deny("unknown-character", "No one here answers to that name.");
-          if (!holds(s, objectId)) return deny("not-held", "You are not carrying that object.");
-          if (roomOf(s, characterId) !== where)
-            return deny("not-present", `The ${name(characterId)} is not here.`);
-          if (characterId !== hermit.actorId || objectId !== hermit.forkId)
-            return deny(
-              "declined",
-              `The ${name(characterId)} does not take the ${name(objectId)}.`,
-            );
-          return {
-            action: { kind: "give", objectId, characterId },
-            event: { kind: "gave", objectId, characterId },
-            command: `return ${name(objectId)}`,
-          };
-        }
-        case "put":
-        case "touch":
-        case "extinguish":
-          return policyDenied("This cave does not allow that.");
-        default:
-          throw new Error("Unknown game action");
-      }
-    }
-
-    function perceive(before: CaveState, after: CaveState, events: CaveEvents, said?: string) {
-      const here = place(after);
-      const seen: PrivateGamePerception[] = [];
-      if (said !== undefined) seen.push({ kind: "speech", speaker: guest, text: said });
-      for (const event of events) {
-        if (event.kind === "speech")
-          seen.push({ kind: "speech", speaker: person(hermit.actorId), text: event.message });
-        else if (event.kind === "corner")
-          seen.push({ kind: "act", person: person(tinker.actorId), text: event.message });
-        else if (event.kind === "walk") {
-          const was = tinker.route[before.phase] === here;
-          const is = event.place === here;
-          if (was !== is)
-            seen.push({ kind: is ? "arrived" : "left", person: person(tinker.actorId) });
-        } else if (event.kind === "exchange" && event.place === here)
-          seen.push({
-            kind: "act",
-            person: person(tinker.actorId),
-            text: `The tinker takes the ${name(event.itemId)} and leaves the ${name(event.trinketId)}.`,
-          });
-      }
-      return seen;
     }
 
     // Keep the room at each journal position, including visits later undone or reset.
@@ -276,27 +353,71 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
     }
     remember(1, read());
 
-    function act(input: GameAction): GameAnswer {
-      const before = current();
-      if (before.state.won) return read(deny("won", "All treasures are home."));
+    function blocked(s: CaveState) {
+      if (s.won) return deny("won", "All treasures are home.");
       if (turns.length > SCENARIO_LIMITS.steps)
-        return read(deny("turn-limit", "Undo or start over to continue."));
-      const planned = plan(input, before.state);
+        return deny("turn-limit", "Undo or start over to continue.");
+      return undefined;
+    }
+
+    function act(input: GameAction, live?: readonly LiveDecisionRecord[]): GameAnswer {
+      const before = current();
+      const stop = blocked(before.state);
+      if (stop) return read(stop);
+      const planned = plan(input, before.state, actor);
       if ("code" in planned) return read(planned);
-      const result = cave.turn(before.state, planned.command, actor);
+      const { result, decisions } = run(
+        cave.steps(before.state, planned.command, actor),
+        (point, i) => {
+          if (!live) return resolveLiveDecision(point, undefined);
+          const saved = live[i];
+          if (!saved) throw new Error("Missing live decision");
+          return replayLiveDecision(point, saved);
+        },
+      );
+      if (live && decisions.length !== live.length) throw new Error("Unused live decision");
       if (!result.ok) return read((planned.refused ?? policyDenied)(result.reason));
-      const cause = journal.push({ kind: "action", action: planned.action, event: planned.event });
-      const perceptions = perceive(before.state, result.state, result.events, planned.said);
+      const recorded = live && decisions.length ? decisions : undefined;
+      const cause = journal.push({
+        kind: "action",
+        action: planned.action,
+        event: planned.event,
+        ...(recorded ? { decisions: recorded } : {}),
+      });
+      const perceptions = perceive(
+        before.state,
+        result.state,
+        result.events,
+        actor,
+        guest,
+        planned.said,
+      );
       for (const perception of perceptions) journal.push({ kind: "perception", cause, perception });
       const earned = [...before.earned];
       for (const event of result.events)
-        if (event.kind === "deposit" && event.actor === actor)
+        if (event.kind === "deposit" && event.actor === actor) {
+          journal.push({ kind: "point", id: event.itemId, cause });
           earned.push({ id: event.itemId, cause, event: { kind: "drop", objectId: event.itemId } });
+        }
       turns.push({ state: result.state, action: cause, earned });
-      const speech = perceptions.flatMap((p) =>
-        p.kind === "speech" ? [{ speaker: p.speaker, text: p.text }] : [],
+      const explanations = recorded && explain({ events: result.events, decisions: recorded });
+      if (explanations) reasons.set(cause, explanations);
+      const speech = spoken(perceptions);
+      return remember(
+        cause,
+        read(undefined, {
+          ...(speech.length ? { speech } : {}),
+          ...heard(planned, result.message),
+          ...(explanations ? { explanations } : {}),
+        }),
       );
-      return remember(cause, read(undefined, speech));
+    }
+    async function decide(input: GameAction, choose: CaveChooser) {
+      const { state: s } = current();
+      if (blocked(s)) return [];
+      const planned = plan(input, s, actor);
+      if ("code" in planned) return [];
+      return choices(s, planned.command, actor, choose);
     }
     function undo() {
       const removed = turns.length > 1 ? turns.pop() : undefined;
@@ -311,6 +432,8 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
     return {
       read: () => read(),
       act,
+      decide,
+      explanations: (position: number) => reasons.get(position),
       undo,
       startOver,
       why: () => clonePlain([...current().earned]),
@@ -328,7 +451,7 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
     if (start?.kind !== "started") throw new Error("Missing game start");
     const game = session(start);
     for (const entry of history) {
-      if (entry.kind === "action") game.act(entry.action);
+      if (entry.kind === "action") game.act(entry.action, entry.decisions);
       else if (entry.kind === "undo") game.undo();
       else if (entry.kind === "start-over") game.startOver();
     }
@@ -337,7 +460,118 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
     return game;
   }
 
-  return { start: (guest: Guest) => session(guest), restore };
+  const boards = caveGames(cave, {
+    issue: () => {
+      throw new Error("A shared board issues no guests");
+    },
+  });
+
+  /**
+   * One shared board for signed-in visitors, journaled as cave records. Each visitor plays
+   * the same structured actions as a private game and perceives only their own turns.
+   */
+  function shared(gameId: string, history: readonly CaveRecord[] = []) {
+    const board = boards.shared(gameId);
+    const feed: {
+      position: number;
+      cause: number;
+      actor: string;
+      perception: PrivateGamePerception;
+    }[] = [];
+    const reasons = new Map<number, readonly string[]>();
+    const scores = new Map<string, number>();
+    function note(actor: string, before: CaveState, record: CaveRecord, said?: string) {
+      const after = board.visitor(decodeOpaqueId(actor, "SubjectId")).state();
+      const speaker: PrivateGamePerson = { id: actor, name: "you", kind: "visitor" };
+      const perceptions = perceive(before, after, record.events, actor, speaker, said);
+      for (const perception of perceptions)
+        feed.push({ position: feed.length + 1, cause: record.turn, actor, perception });
+      for (const event of record.events)
+        if (event.kind === "deposit" && event.actor === actor)
+          scores.set(actor, (scores.get(actor) ?? 0) + 1);
+      reasons.set(record.turn, explain(record));
+      return perceptions;
+    }
+    for (const record of history) {
+      const visitor = board.visitor(decodeOpaqueId(record.actor, "SubjectId"), record.decisions);
+      const before = visitor.state();
+      const result = visitor.act(record.command);
+      if (result.ok) note(record.actor, before, result.record);
+    }
+    if (!bytesEqual(canonicalBytes(history), canonicalBytes(board.journal())))
+      throw new Error("Inconsistent cave journal");
+
+    function visitor(subject: string) {
+      const id = decodeOpaqueId(subject, "SubjectId");
+      const own = () => board.journal().filter((record) => record.actor === subject);
+      function read(refusal?: Refusal, extra?: Partial<GameAnswer>): GameAnswer {
+        const s = board.visitor(id).state();
+        const last = own().at(-1);
+        const explanations = last && reasons.get(last.turn);
+        return clonePlain({
+          gameId,
+          guestId: subject,
+          turn: own().length,
+          score: scores.get(subject) ?? 0,
+          maximumScore: treasures.length,
+          outcome: s.won ? "won" : "playing",
+          ...scene(s, subject),
+          ...(explanations?.length ? { explanations } : {}),
+          ...extra,
+          ...(refusal ? { refusal: { code: refusal.code, reason: refusal.reason } } : {}),
+        });
+      }
+      function prepare(input: GameAction) {
+        const before = board.visitor(id).state();
+        if (before.won) return deny("won", "All treasures are home.");
+        if (input.kind === "say")
+          return policyDenied("Speech is not shared on this board. Talk to someone instead.");
+        const planned = plan(input, before, subject);
+        return "code" in planned ? planned : { planned, before };
+      }
+      function finish(
+        { planned, before }: { planned: Plan; before: CaveState },
+        result: Awaited<ReturnType<ReturnType<typeof board.visitor>["actLive"]>>,
+      ) {
+        if (!result.ok)
+          return read(
+            result.reason === boardChanged
+              ? deny("board-changed", "Someone else moved first. Look again and retry.")
+              : (planned.refused ?? policyDenied)(result.reason),
+          );
+        const speech = spoken(note(subject, before, result.record));
+        const explanations = reasons.get(result.record.turn);
+        return read(undefined, {
+          ...(speech.length ? { speech } : {}),
+          ...heard(planned, result.record.message),
+          ...(explanations?.length ? { explanations } : { explanations: [] }),
+        });
+      }
+      return {
+        read: () => read(),
+        act(input: GameAction): GameAnswer {
+          const prepared = prepare(input);
+          if ("code" in prepared) return read(prepared);
+          return finish(prepared, board.visitor(id).act(prepared.planned.command));
+        },
+        async actLive(input: GameAction, choose: CaveChooser): Promise<GameAnswer> {
+          const prepared = prepare(input);
+          if ("code" in prepared) return read(prepared);
+          const result = await board.visitor(id).actLive(prepared.planned.command, choose);
+          return finish(prepared, result);
+        },
+        perceptions: (after: number) =>
+          feed
+            .filter((entry) => entry.actor === subject && entry.position > after)
+            .map(({ position, cause, perception }) => clonePlain({ position, cause, perception })),
+        explanations: (turn: number) =>
+          board.journal()[turn - 1]?.actor === subject ? reasons.get(turn) : undefined,
+      };
+    }
+    return { visitor, journal: board.journal, journalSize: board.journalSize };
+  }
+
+  return { start: (guest: Guest) => session(guest), restore, shared };
 }
 
-type CaveEvents = Extract<ReturnType<ReturnType<typeof bindCave>["turn"]>, { ok: true }>["events"];
+type CaveEvents = Extract<CaveTurn, { ok: true }>["events"];

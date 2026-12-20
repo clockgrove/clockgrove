@@ -113,6 +113,7 @@ const refusalCodes = [
   "unknown-character",
   "not-present",
   "declined",
+  "board-changed",
 ] as const;
 export const privateGameRefusalCodes: readonly PrivateGameRefusalCode[] = refusalCodes;
 export type PrivateGameRefusalCode = (typeof refusalCodes)[number];
@@ -219,6 +220,10 @@ export const decodePrivateGameAnswer = fields(
     refusal,
     sounds: list(string),
     found: list(fields({ id: string, name: string })),
+    /** The recorded character choices behind the turn, live or with models off. */
+    explanations: list(string),
+    /** `shared` on a cave's one board for signed-in members. */
+    mode: choice("private", "shared"),
     changes: list(
       fields({
         kind: sound,
@@ -481,6 +486,9 @@ export const decodePrivateGameJournal = fields({
   journal: list(entry),
   refusals: list(explanation),
 });
+/** The recorded character choices behind the action at a cause position. */
+export const decodePrivateGameDecisions = fields({ explanations: list(string) });
+export type PrivateGameDecisions = ReturnType<typeof decodePrivateGameDecisions>;
 export const decodePrivateGameEventWhy = fields({ event: entry }, { cause: entry });
 export type PrivateGameEventWhy = ReturnType<typeof decodePrivateGameEventWhy>;
 export type PrivateGameJournal = ReturnType<typeof decodePrivateGameJournal>;
@@ -708,6 +716,20 @@ export class PrivateGameClient {
       `${gamePath(gameId)}/why?event=${nonNegativeInteger(position, "position")}`,
       token,
       decodePrivateGameEventWhy,
+    );
+  }
+  /** Why the characters acted as they did for the action at `cause`, a perception's cause. */
+  whyDecisions(
+    gameId: string,
+    token: string,
+    cause: number,
+    options?: PrivateGamePlayerOptions,
+  ): PlayerResult<PrivateGameDecisions> {
+    return this.request(
+      options,
+      `${gamePath(gameId)}/why?decisions=${nonNegativeInteger(cause, "cause")}`,
+      token,
+      decodePrivateGameDecisions,
     );
   }
   whyRefusal(

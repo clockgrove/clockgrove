@@ -6,8 +6,10 @@ import {
   type RunInspectRequest,
   type RunWalk,
 } from "@clockgrove/contracts";
+import type { LiveDecisionRecord } from "@clockgrove/kernel";
 import { currentTrace, freshTraceId, withTrace } from "@clockgrove/persistence";
 import {
+  type CaveChooser,
   createPrivateGameWorld,
   type GameAction,
   type GameAnswer,
@@ -30,6 +32,8 @@ import {
   playerHint,
   playerRefusal,
   playerScore,
+  redactJournal,
+  redactPerception,
   scorePoints,
 } from "./private-game-view.js";
 import { withRequestTrace } from "./request-trace.js";
@@ -75,6 +79,7 @@ const rules = new Map(
     "unknown-character": "Known character",
     "not-present": "Character present",
     declined: "Character accepts the gift",
+    "board-changed": "Unchanged game during a character's choice",
   }),
 );
 
@@ -100,7 +105,8 @@ async function body(request: Request, limit = MAX_BODY) {
   }
 }
 
-function action(value: unknown): GameAction | undefined {
+/** One structured private-game action, or undefined. */
+export function action(value: unknown): GameAction | undefined {
   if (!value || typeof value !== "object" || !("kind" in value)) return;
   const fields = Object.keys(value).length;
   const { kind } = value;
@@ -197,7 +203,7 @@ function action(value: unknown): GameAction | undefined {
 const MAX_WAIT_MS = 30_000;
 const COUNT = /^(0|[1-9]\d*)$/u;
 
-function feedQuery(params: URLSearchParams) {
+export function feedQuery(params: URLSearchParams) {
   const names = [...params.keys()];
   if (new Set(names).size !== names.length) return;
   if (names.some((name) => name !== "after" && name !== "waitMs")) return;
@@ -409,6 +415,7 @@ export function openPrivateGames(options: {
     request: Request,
     verifier: TrustedIssuers,
     inspectOwner: InspectOwner | undefined,
+    choose: ((actor: string) => CaveChooser) | undefined,
   ): Promise<Response> {
     const { pathname: path, searchParams } = new URL(request.url);
     // Only the local Worker forwards this request after the runtime inspector admits it.
@@ -450,13 +457,15 @@ export function openPrivateGames(options: {
     const auth = request.headers.get("authorization");
     let token: string | undefined;
     let source: GameEvent[] | undefined;
+    let copier: Awaited<ReturnType<InspectOwner>>;
     if (copy && id) {
       const bearer = /^Bearer (\S+)$/iu.exec(auth ?? "")?.[1];
       if (!bearer) return json({ error: "invalid-token" }, 401);
       const caller = await verifier.verifyToken(bearer).catch(() => undefined);
       if (!caller || caller.callerKind === "service") return json({ error: "invalid-token" }, 401);
       const callerId = await viewerId(caller);
-      if (!(await inspector(verifier, inspectOwner, bearer, caller))) {
+      copier = await inspector(verifier, inspectOwner, bearer, caller);
+      if (!copier) {
         store.denyInspection(id, callerId, operation);
         return denied();
       }
@@ -645,7 +654,8 @@ export function openPrivateGames(options: {
           } catch {
             return json({ error: "durable_state_corrupt" }, 500);
           }
-          replayPrefix(game, source);
+          // A copier without conversation access gets the player's words redacted.
+          replayPrefix(game, copier?.conversation === false ? redactJournal(source) : source);
         }
         const answer = game.read();
         const journal = game.snapshot().journal;
@@ -682,12 +692,24 @@ export function openPrivateGames(options: {
           response: json(data, status),
           call: callRecord(note, outcome),
         });
+        // An inspecting owner without conversation access never reads the player's words.
+        const start = saved.journal[0];
+        const conversation =
+          !viewer || viewer.conversation || (start?.kind === "started" && start.guestId === owner);
         if (operation === "perceptions") {
           const query = feedQuery(searchParams);
           if (!query) return result({ error: "invalid-query" }, 400, "invalid-query");
           const perceptions = saved.journal.flatMap((entry, index) =>
             entry.kind === "perception" && index + 1 > query.after
-              ? [{ position: index + 1, cause: entry.cause, perception: entry.perception }]
+              ? [
+                  {
+                    position: index + 1,
+                    cause: entry.cause,
+                    perception: conversation
+                      ? entry.perception
+                      : redactPerception(entry.perception),
+                  },
+                ]
               : [],
           );
           idle = perceptions.length === 0 && query.waitMs > 0;
@@ -714,29 +736,36 @@ export function openPrivateGames(options: {
             };
           }
           case "recap":
-            return result({ journal: gameJournal(game, false) });
+            return result({ journal: gameJournal(game, false, conversation) });
           case "score":
             return result(playerScore(game.read()));
           case "why-score":
             return result({ points: scorePoints(game, inspect) });
           case "journal":
             return result({
-              journal: gameJournal(game, inspect),
+              journal: gameJournal(game, inspect, conversation),
               refusals: saved.refusals.map((r) => explain(r, inspect)),
             });
           case "why": {
             if (!searchParams.size)
               return result({ refusal: saved.refusal && explain(saved.refusal, inspect) });
-            const index = searchParams.get("event") ?? searchParams.get("refusal");
+            const index =
+              searchParams.get("event") ??
+              searchParams.get("refusal") ??
+              searchParams.get("decisions");
             if (searchParams.size !== 1 || !index || !/^[1-9]\d*$/u.test(index))
               return result({ error: "invalid-query" }, 400, "invalid-query");
             const offset = Number(index) - 1;
             const missing = () => result({ error: "unknown-event" }, 404, "unknown-event");
+            if (searchParams.has("decisions")) {
+              const explanations = game.explanations?.(offset + 1);
+              return explanations ? result({ explanations }) : missing();
+            }
             if (searchParams.has("refusal")) {
               const refusal = saved.refusals[offset];
               return refusal ? result({ refusal: explain(refusal, inspect) }) : missing();
             }
-            const journal = gameJournal(game, inspect);
+            const journal = gameJournal(game, inspect, conversation);
             const event = journal[offset];
             if (!event) return missing();
             const entry = saved.journal[offset];
@@ -757,7 +786,17 @@ export function openPrivateGames(options: {
             break;
           default:
             if (!input) throw new Error("Missing validated action");
-            answer = game.act(input);
+            // A character chose against this journal; a turn stored meanwhile voids the choice.
+            answer =
+              live && live.length !== saved.journal.length
+                ? {
+                    ...game.read(),
+                    refusal: {
+                      code: "board-changed",
+                      reason: "The game changed while a character chose. Look again and retry.",
+                    },
+                  }
+                : game.act(input, live?.decisions);
         }
         rejected = !!answer.refusal;
         if (answer.refusal && !rules.has(answer.refusal.code))
@@ -788,9 +827,35 @@ export function openPrivateGames(options: {
     if (operation === "perceptions" && id) {
       const first = play();
       if (!idle || !first.ok) return first;
-      await nextPerception(id, feedQuery(searchParams)?.waitMs ?? 0);
+      const waitMs = feedQuery(searchParams)?.waitMs ?? 0;
+      const deadline = now() + waitMs;
+      await nextPerception(id, waitMs);
       // The store may already be closed when shutdown ends the wait.
-      return closing ? first : play();
+      if (closing) return first;
+      // Read again as a new request: the credential and inspection grant are checked anew,
+      // and a wake with nothing new waits on toward the original deadline.
+      const again = new URL(request.url);
+      again.searchParams.set("waitMs", String(Math.max(0, deadline - now())));
+      return handle(new Request(again, request), verifier, inspectOwner, choose);
+    }
+    // Ask a cave's characters outside the store's transaction; never hold it over a model call.
+    let live: { length: number; decisions: readonly LiveDecisionRecord[] } | undefined;
+    if (
+      choose &&
+      operation === "act" &&
+      id &&
+      input &&
+      !error &&
+      options.definition.policy.game?.cave
+    ) {
+      const saved = store.peek(id, owner);
+      if (saved) {
+        const game = createPrivateGameWorld(options.definition, issuer).resume(issuer, saved);
+        live = {
+          length: saved.length,
+          decisions: (await game.decide?.(input, choose(owner))) ?? [],
+        };
+      }
     }
     const parent = currentTrace();
     if (read || operation === "calls" || !parent) return play();
@@ -826,8 +891,15 @@ export function openPrivateGames(options: {
       for (const gameId of [...waiters.keys()]) notify(gameId);
       await Promise.allSettled(pending);
     },
-    /** Without `inspectOwner` (hosted), the owner-only routes answer 501. */
-    bind(resolveIdentity: IdentityLinkResolver, inspectOwner?: InspectOwner) {
+    /**
+     * Without `inspectOwner` (hosted), the owner-only routes answer 501. With `choose`, a
+     * cave's characters make live choices for the player `actor`, recorded for replay.
+     */
+    bind(
+      resolveIdentity: IdentityLinkResolver,
+      inspectOwner?: InspectOwner,
+      choose?: (actor: string) => CaveChooser,
+    ) {
       // Built outside the isolate's issuer cache, which holds the runtime's own issuers.
       const verifier = new TrustedIssuers(
         composeIssuerPorts(JSON.stringify(issuers), JSON.stringify(keys), options.environment),
@@ -837,7 +909,11 @@ export function openPrivateGames(options: {
         fetch: (request: Request) =>
           request.method === "POST" && new URL(request.url).pathname === "/v1/runtime/runs/inspect"
             ? inspectRun(request, verifier, inspectOwner)
-            : withRequestTrace(request, () => handle(request, verifier, inspectOwner), host),
+            : withRequestTrace(
+                request,
+                () => handle(request, verifier, inspectOwner, choose),
+                host,
+              ),
         ledger: (request: Request, ownerPrincipal: Parameters<typeof ledger>[2]) =>
           ledger(request, verifier, ownerPrincipal),
       };

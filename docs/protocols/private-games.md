@@ -13,7 +13,30 @@ Packs without a visitor policy serve only the existing shared routes.
 
 A pack declaring `game.cave`, such as [Bellwater](../../examples/world-packs/bellwater/README.md),
 is played on the same routes as any private game. Each game is the player's own copy of the cave.
-The hermit and the tinker act by the pack's fixed choices; private games call no model.
+The hermit and the tinker act by the pack's fixed choices unless the installation allows live
+choices.
+
+With live choices (a local world given a gateway key and `--spend-cap`), each character choice
+an action meets is asked of the model before the turn is stored, within the spending cap. A
+refused, failed or invalid answer falls back to the fixed choice. The turn's journal entry records
+every choice, so resume and replay never call a model. The answer adds `explanations`, one line
+per choice and routine behind the turn, such as
+`bellwater.tinker (Model choice): Leave everything in place.` Send `GET /why?decisions=N` for the
+`{explanations}` of the action at journal position `N` (a perception's `cause`); an action without
+recorded choices answers 404 `unknown-event`. When another turn is stored while a character
+chooses, the action is refused with `board-changed` and nothing changes.
+
+A local world installed with `caveMode: "shared"` serves one board instead, to signed-in members
+with the `runtime:world-command` grant in every space. `POST /v1/private-games` joins it with the
+member's own credential and returns `{answer, identity}` with no token; every answer is marked
+`mode: "shared"`. Members send the same actions to `POST /{gameId}/act` and read `GET /{gameId}`,
+`GET /{gameId}/perceptions` and `GET /{gameId}/why?decisions=N`, where `N` and each perception's
+`cause` are the board's turn numbers. Turns run one at a time. A member's treasures and puzzles
+renew on their first accepted turn when the pack's renewal rule is `per-visitor`. A member
+perceives only their own turns, `say` is refused with `policy-denied`, and the board offers no
+undo, start-over, hints, journal or copies (404 `unknown-route`). A member whose membership
+lapses during a turn or a queued read gets 403 `authorization_refused`, and their turn is not
+stored. Answers record every choice's explanation, with models off by default.
 
 Every answer lists `people`: each person the player perceives now, as `{id, name, kind}` with
 `kind` `visitor` or `inhabitant`, never the player (`[]` in packs without characters). An
@@ -28,9 +51,14 @@ the tinker's arrival or departure (`arrived`, `left`) and the player's own `say`
 Send `GET /perceptions?after=N&waitMs=M` to follow them. It answers
 `{perceptions: [{position, cause, perception}]}` for each perception entry after position `N`
 (default 0), in journal order. When there is none and `M` (0 to 30000, default 0) is positive,
-the wait ends at the game's next stored turn or after `M` milliseconds, and the list is read
-again (possibly `[]`). A woken wait records a second read call. Any other parameter returns 400
-`invalid-query`.
+the wait ends at the next perception or after `M` milliseconds (then `[]`). A turn with nothing
+for the player, such as a refusal, wakes the wait, which reads again and waits on to the same
+deadline. Each read after a wake checks the credential and the owner's inspection grant anew and
+records its own read call. Any other parameter returns 400 `invalid-query`.
+
+An inspecting owner without conversation access reads the player's own words as `redacted`: the
+text of a `say` perception and action and a `talk` topic, in this feed, the journal, the recap,
+event explanations and a copy of the game, as on the calls route.
 
 When the pack declares a [narrator](../../packages/world-pack-sdk/docs/visitors.md#narrator),
 every answer includes `narrator`. Use the client SDK to list `narrator.voices` and resolve the
@@ -200,7 +228,7 @@ know as a refusal with its raw `code`, its `reason` and `unknownCode: true`. The
 | State conditions | `state-condition` |
 | Mobility and policy | `policy-denied`, `unavailable`, `anchored`, `space-only`, `invalid-crossing`, `wrong-placement`, `not-held`, `inaccessible`, `full` |
 | Tool use | `unknown-use`, `same-object`, `tool-unreachable`, `target-unreachable`, `tool-unsupported`, `target-unsupported`, `missing-physics`, `unusable`, `already-opened` |
-| Characters | `unknown-character`, `not-present`, `declined` |
+| Characters | `unknown-character`, `not-present`, `declined`, `board-changed` |
 
 ## Client calls
 

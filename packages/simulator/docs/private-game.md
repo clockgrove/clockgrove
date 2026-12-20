@@ -373,7 +373,11 @@ turn adds `speech` when someone spoke.
 The structured actions map onto cave commands: `move`, `pickup`, `drop` (a
 treasure is deposited; anything else may be left only at home), `use`, `light`,
 `listen`, `wait`, `say { text }`, `talk { characterId, topic? }` and
-`give { objectId, characterId }`. Talking to the hermit asks her for help;
+`give { objectId, characterId }`. A `use` opens a guarded route only with
+`use: "open"`, the guard's own tool and its own target in the guard's room: an
+unknown or misplaced target is refused with `unknown-target`, any other tool or
+use with `target-unsupported`. `listen` adds the cave's guidance to the answer's
+`sounds`. Talking to the hermit asks her for help;
 talking to the tinker corners him. Only the hermit takes a gift, and only her
 fork, which earns her clue. `put`, `touch` and `extinguish` are refused with
 `policy-denied`. An unknown character is refused with `unknown-character`, an
@@ -384,6 +388,21 @@ After each accepted action the journal holds a `perception` entry for each thing
 the player noticed in their room after the turn: the player's own words, the
 hermit's speech, the tinker's response or exchange, and the tinker's `arrived`
 or `left`. Each entry's `cause` is the action's journal position. Undo and start
-over work as in an ordinary game. `why()` lists one earned point per deposited
-treasure, caves offer no hints, and replay refuses a journal whose regenerated
-entries differ.
+over work as in an ordinary game. Each deposit adds a `point` entry with the
+treasure's ID and the deposit as its `cause`; `why()` lists one earned point per
+deposited treasure, caves offer no hints, and replay refuses a journal whose
+regenerated entries differ.
+
+For live choices, `await session.decide(action, choose)` asks `choose` for each
+choice the action meets without changing the game, and `session.act(action,
+decisions)` replays them. A failed or invalid answer falls back. The action
+entry keeps its `decisions` for resume, the answer adds `explanations`, and
+`session.explanations(position)` returns them for the action at a journal
+position.
+
+`world.sharedCave(issuer)(gameId, records)` opens the cave's shared board, a
+`world.cave` journal of `CaveRecord`s, in the same actions and answers. Each
+`visitor(subjectId)` has `read()`, `act(action)`, `actLive(action, choose)`,
+`perceptions(after)` and `explanations(turn)`. A visitor perceives only their own
+turns, and `say` is refused. A choice interrupted by another turn is refused with
+`board-changed`.

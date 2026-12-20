@@ -9,6 +9,7 @@ import {
   decideVisitorSense,
   decideVisitorUse,
   emptyVisitorSenses,
+  type LiveDecisionRecord,
   lookAsVisitor,
   type MobilityState,
   type ObjectUse,
@@ -27,7 +28,7 @@ import type { GameFact, PrivateGameRules } from "@clockgrove/world-pack-sdk";
 import { bytesEqual } from "./canonical-decode.js";
 import { bindCave } from "./cave.js";
 import { caveSessions } from "./cave-game.js";
-import { caveGames } from "./cave-session.js";
+import { type CaveChooser, caveGames } from "./cave-session.js";
 import { bindExpedition } from "./expedition.js";
 import { expeditionGames } from "./expedition-session.js";
 import { type Hint, type HintResult, observations, selectHint } from "./hints.js";
@@ -105,6 +106,8 @@ export type GameEvent =
       readonly action: GameAction;
       readonly event: GameFact | CharacterFact;
       readonly facts?: readonly VisitorSenseFact[];
+      /** A cave's live character choices for this action, replayed on resume. */
+      readonly decisions?: readonly LiveDecisionRecord[];
     }
   | {
       readonly kind: "perception";
@@ -155,6 +158,8 @@ export interface GameAnswer extends Guest {
   readonly sounds?: readonly string[];
   readonly changes?: readonly SoundExplanation[];
   readonly found?: readonly { readonly id: ObjectId; readonly name: string }[];
+  /** The recorded character choices behind this turn, when they were live or shared. */
+  readonly explanations?: readonly string[];
 }
 
 export interface GameSnapshot extends GameAnswer, MobilityState {
@@ -172,7 +177,12 @@ export type PrivateGameSnapshot = GameAnswer & { readonly journal: GameEvent[] }
 /** Ordinary and cave games share one session interface. */
 export interface PrivateGameSession {
   read(): GameAnswer;
-  act(action: GameAction): GameAnswer;
+  /** `decisions` replays live character choices made by `decide` against this same state. */
+  act(action: GameAction, decisions?: readonly LiveDecisionRecord[]): GameAnswer;
+  /** A cave asks `choose` for each character choice the action meets, without changing the game. */
+  decide?(action: GameAction, choose: CaveChooser): Promise<readonly LiveDecisionRecord[]>;
+  /** The recorded choices behind the action at a journal position, when it recorded any. */
+  explanations?(position: number): readonly string[] | undefined;
   undo(): GameAnswer;
   startOver(): GameAnswer;
   why(): EarnedPoint[];
@@ -636,6 +646,13 @@ export function createPrivateGameWorld(
     cave(issuer: GameIssuer) {
       if (issuer !== trustedIssuer) throw new Error("Untrusted game issuer");
       return caveGames(bindCave({ policy, state }, origin.spaceId), issuer);
+    },
+    /** The cave's one shared board, in the private-game protocol's actions and answers. */
+    sharedCave(issuer: GameIssuer) {
+      if (issuer !== trustedIssuer) throw new Error("Untrusted game issuer");
+      if (!policy.game?.cave) throw new Error("Expected cave rules");
+      caves ??= caveSessions({ policy, state }, origin.spaceId);
+      return caves.shared;
     },
     expedition(issuer: GameIssuer) {
       if (issuer !== trustedIssuer) throw new Error("Untrusted game issuer");

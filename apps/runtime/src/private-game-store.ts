@@ -256,6 +256,13 @@ export function openGameStore(db: GameSql, now: () => number) {
         return log(id, call, response);
       });
     },
+    /** The player's own journal, read without recording a call. */
+    peek(id: string, owner: string): GameEvent[] | undefined {
+      const prior = access((time) => load(time, id, owner)?.state);
+      if (typeof prior !== "string") return undefined;
+      const state: RecordState = JSON.parse(prior);
+      return state.journal;
+    },
     inspectJournal(id: string) {
       const prior = access(() => inspectGame(id)?.state);
       if (typeof prior !== "string") return undefined;

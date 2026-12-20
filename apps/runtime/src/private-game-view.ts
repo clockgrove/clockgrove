@@ -1,5 +1,11 @@
 import type { Narrator } from "@clockgrove/contracts";
-import type { createPrivateGameWorld, GameAnswer } from "@clockgrove/simulator";
+import type {
+  createPrivateGameWorld,
+  GameAction,
+  GameAnswer,
+  GameEvent,
+  PrivateGamePerception,
+} from "@clockgrove/simulator";
 
 type Game = ReturnType<ReturnType<typeof createPrivateGameWorld>["resume"]>;
 
@@ -44,6 +50,7 @@ export function playerAnswer(answer: GameAnswer, narrator?: Narrator): PlayerAns
     sounds: answer.sounds,
     changes: answer.changes,
     found: answer.found,
+    explanations: answer.explanations,
     refusal: answer.refusal && playerRefusal(answer.refusal),
     people: answer.people,
     ...(answer.speech === undefined ? {} : { speech: answer.speech }),
@@ -64,8 +71,36 @@ export function playerHint({ look, outcome }: PlayerAnswer) {
   return outcome === "playing" && exit ? { kind: "move", exit: exit.name } : null;
 }
 
-export function gameJournal(game: Game, owner: boolean) {
-  return game.history().map(({ entry, place }) => {
+/** The redaction mark private-game-store.ts gives words beyond a conversation ceiling. */
+const REDACTED = "redacted";
+
+/** Hide what the player said or asked about from a viewer without conversation access. */
+export function redactAction(action: GameAction): GameAction {
+  if (action.kind === "say") return { ...action, text: REDACTED };
+  if (action.kind === "talk" && action.topic !== undefined) return { ...action, topic: REDACTED };
+  return action;
+}
+
+export function redactPerception(perception: PrivateGamePerception): PrivateGamePerception {
+  return perception.kind === "speech" && perception.speaker.kind === "visitor"
+    ? { ...perception, text: REDACTED }
+    : perception;
+}
+
+export function redactJournal(journal: readonly GameEvent[]): GameEvent[] {
+  return journal.map((entry) =>
+    entry.kind === "action"
+      ? { ...entry, action: redactAction(entry.action) }
+      : entry.kind === "perception"
+        ? { ...entry, perception: redactPerception(entry.perception) }
+        : entry,
+  );
+}
+
+/** `conversation: false` redacts the player's own words, as the calls route does. */
+export function gameJournal(game: Game, owner: boolean, conversation = true) {
+  return game.history().map(({ entry: raw, place }) => {
+    const entry = conversation ? raw : redactJournal([raw])[0]!;
     const { kind } = entry;
     switch (kind) {
       case "action":
