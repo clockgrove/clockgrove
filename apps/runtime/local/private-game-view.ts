@@ -68,7 +68,7 @@ export function gameJournal(game: Game, owner: boolean) {
         return { kind, cause: entry.cause, text: entry.hearing.text, change: entry.hearing.kind };
       case "hint-request":
       case "hint":
-        return entry;
+        return { ...entry };
       case "point":
         return owner ? entry : { kind, cause: entry.cause };
       case "started":

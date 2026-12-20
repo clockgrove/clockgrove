@@ -81,7 +81,8 @@ Append the following paths to `/v1/private-games/{gameId}`. Responses are JSON. 
 `outcome` (`playing` or `won`), `look` and `inventory`. It may include `sounds`, `changes`,
 `found` and `refusal`. Both the answer and `GET /score` include `maximumScore` for scored
 games and `rank` when the player has reached a title's threshold. The highest qualifying
-threshold wins. Games without points return `score: 0` and omit both optional fields.
+threshold wins. Games without points omit both optional fields and start at `score: 0`.
+Hint costs still reduce that score.
 
 | Request | Result |
 | --- | --- |
