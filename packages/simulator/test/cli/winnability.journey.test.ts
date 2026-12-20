@@ -144,6 +144,7 @@ async function caveCheck(trap = false, variant?: "stairs" | "recall-trap") {
 it("checks every reachable cave position as the tinker walks and trades", async () => {
   expect((await caveCheck()).result).toEqual({
     positions: 16756,
+    shared: { boards: 49201, simultaneous: 40128, simultaneousExchanges: 3243 },
     walkthrough: ["take key", "go mouth", "take singing stone", "go hut", "deposit singing stone"],
   });
 });

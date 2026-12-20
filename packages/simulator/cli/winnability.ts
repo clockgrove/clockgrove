@@ -11,10 +11,11 @@ import {
 } from "../src/index.js";
 import { explore, type Position } from "../src/walkthrough.js";
 import { failed, succeed } from "./envelope.js";
+import { exploreShared } from "./shared-cave.js";
 
 export function checkWinnability(definition: PrivateGameDefinition) {
-  const { win, expedition, points = [] } = definition.policy.game ?? {};
-  if (definition.policy.game?.cave) {
+  const { win, expedition, cave, points = [] } = definition.policy.game ?? {};
+  if (cave) {
     let game: ReturnType<typeof bindCave>;
     try {
       game = bindCave(definition, decodeOpaqueId(definition.policy.entrySpaceId, "SpaceId"));
@@ -25,7 +26,10 @@ export function checkWinnability(definition: PrivateGameDefinition) {
         message: "The visitor policy cannot run this cave.",
       });
     }
-    return checkCave(game, definition.policy.game.cave, definition.policy.entrySpaceId);
+    const hermit = definition.state.entities.find(
+      (e) => e.objectId === cave.decisions.hermit.actorId,
+    )!;
+    return checkCave(game, cave, definition.policy.entrySpaceId, hermit.spaceId);
   }
   if (!win && !expedition)
     return failed({
@@ -194,7 +198,7 @@ function caveRoute(position: CavePosition) {
 
 type Cave = ReturnType<typeof bindCave>;
 
-function checkCave(game: Cave, rules: Rules, home: string) {
+function checkCave(game: Cave, rules: Rules, home: string, hermitRoom: string) {
   const positions = new Map<string, CavePosition>();
   const winning: CavePosition[] = [];
   function visit(state: CaveState, action?: string) {
@@ -239,7 +243,11 @@ function checkCave(game: Cave, rules: Rules, home: string) {
         { state: position.state, route: caveRoute(position) },
       );
   }
-  for (const state of recoveryBoards(game, rules, home)) {
+  const { shared, recoveries } = exploreShared(game, rules, home, hermitRoom);
+  // Report failures closest to a completed game first.
+  const deposits = (s: CaveState) =>
+    s.locations.filter((slot) => typeof slot === "object" && "credit" in slot).length;
+  for (const state of [...recoveries.values()].sort((a, b) => deposits(b) - deposits(a))) {
     if (!canFinish(game, state, positions))
       return failed(
         {
@@ -250,80 +258,7 @@ function checkCave(game: Cave, rules: Rules, home: string) {
         { state },
       );
   }
-  return succeed({ walkthrough: caveRoute(first), positions: positions.size });
-}
-
-// A fresh visitor at home can recall every holding. Other visitors then have
-// no effect on this visitor's turns. Include even boards whose combination of
-// deposits, drops and exchanges might not occur together. Closing every gate
-// can only make a solution harder (replace a redundant use by a wait).
-function* recoveryBoards(
-  game: Cave,
-  { items, treasures, decisions: { tinker, hermit } }: Rules,
-  home: string,
-) {
-  const seed = game.initial();
-  const treasureIndices = treasures.map((id) => items.findIndex((item) => item.id === id));
-  function* combinations(i: number, board: CaveState): Generator<CaveState> {
-    const item = items[i];
-    if (!item) {
-      if (
-        !treasureIndices.every((index) => {
-          const slot = board.locations[index]!;
-          return typeof slot === "object" && "credit" in slot;
-        })
-      )
-        yield board;
-      return;
-    }
-
-    const origin = seed.locations[i]!;
-    // Silent trinkets are never required. Their position and the order of
-    // past exchanges do not affect future collections or a winning route.
-    if (typeof origin !== "object" || !("room" in origin)) {
-      yield* combinations(i + 1, board);
-      return;
-    }
-    const histories = [board];
-    if (
-      item.sound &&
-      origin.room !== home &&
-      origin.room !== tinker.choir &&
-      tinker.route.includes(origin.room) &&
-      board.collected.length < tinker.trinkets.length
-    ) {
-      // Recall the sole holding to determine the exchanged item's recovery
-      // location. Other walk effects are covered by the remaining choices.
-      const collected = [...board.collected, item.id];
-      const held = { ...board, collected, locations: board.locations.with(i, { holder: "other" }) };
-      const recall = Array.from(game.transitions(held)).find((move) =>
-        move.action.startsWith("recall "),
-      )!;
-      histories.push({
-        ...board,
-        collected,
-        locations: board.locations.with(i, recall.state.locations[i]!),
-      });
-    }
-    for (const state of histories) {
-      yield* combinations(i + 1, state);
-      if (treasures.includes(item.id))
-        yield* combinations(i + 1, {
-          ...state,
-          locations: state.locations.with(i, { credit: "solo" }),
-        });
-      if (item.id === hermit.forkId)
-        yield* combinations(i + 1, { ...state, locations: state.locations.with(i, "hermit") });
-      if (origin.room !== home)
-        yield* combinations(i + 1, {
-          ...state,
-          locations: state.locations.with(i, { room: home }),
-        });
-    }
-  }
-  // At any phase the rescuer can wait until phase zero. Every resulting
-  // exchange is already covered by the choices above.
-  yield* combinations(0, seed);
+  return succeed({ walkthrough: caveRoute(first), positions: positions.size, shared });
 }
 
 function canFinish(game: Cave, start: CaveState, proven: Map<string, CavePosition>) {
