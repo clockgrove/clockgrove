@@ -277,29 +277,29 @@ export function workerVariables(config, vars) {
   };
 }
 
-// The private game definition the Worker's Durable Object serves from its assets bucket. R2 object
-// metadata cannot be set through Wrangler, so the Worker hashes the object's bytes itself.
-export const PRIVATE_GAME_DEFINITION_KEY = "private-games/definition.json";
+// The private game definition the Worker's Durable Object serves from its assets bucket, keyed by
+// its sha256 so a published object never changes. The Worker version names the one it serves in
+// `PRIVATE_GAME_DEFINITION`, so its game activates with that version and a rollback restores the
+// earlier version's game; nothing is ever deleted, so a failed Worker publication leaves the live
+// version serving what it served.
+export const privateGameDefinitionKey = (digest) => `private-games/${digest}.json`;
 
-export function privateGameDefinitionArguments(bucket, file) {
-  const object = `${bucket}/${PRIVATE_GAME_DEFINITION_KEY}`;
-  return file === undefined
-    ? ["r2", "object", "delete", object, "--remote"]
-    : [
-        "r2",
-        "object",
-        "put",
-        object,
-        "--file",
-        file,
-        "--content-type",
-        "application/json",
-        "--remote",
-      ];
+export function privateGameDefinitionArguments(bucket, digest, file) {
+  return [
+    "r2",
+    "object",
+    "put",
+    `${bucket}/${privateGameDefinitionKey(digest)}`,
+    "--file",
+    file,
+    "--content-type",
+    "application/json",
+    "--remote",
+  ];
 }
 
-// Publishes the world pack's private game definition when it declares a visitor policy, else
-// removes a previously published one (an R2 delete of an absent key succeeds).
+// Publishes the world pack's private game definition when it declares a visitor policy and answers
+// its digest, the Worker's `PRIVATE_GAME_DEFINITION`; undefined, and nothing published, when none.
 export async function publishPrivateGameDefinition(phase, executable, directory, bucket, work) {
   let published;
   try {
@@ -313,15 +313,16 @@ export async function publishPrivateGameDefinition(phase, executable, directory,
       message: `private game definition failed; ${worldFailureReason(error)}; other sensitive details withheld`,
     });
   }
-  const file = published && path.join(work, "private-game-definition.json");
-  if (file) await writeFile(file, published.bytes);
+  if (!published) return undefined;
+  const file = path.join(work, "private-game-definition.json");
+  await writeFile(file, published.bytes);
   await phase(
-    published ? "Wrangler private game publication" : "Wrangler private game removal",
+    "Wrangler private game publication",
     executable,
-    privateGameDefinitionArguments(bucket, file),
+    privateGameDefinitionArguments(bucket, published.digest, file),
     { explain: (stdout, stderr) => wranglerDiagnostics(`${stdout ?? ""}\n${stderr ?? ""}`) },
   );
-  return published?.digest;
+  return published.digest;
 }
 
 export async function publishWorker(phase, executable, configFile, secrets) {
@@ -988,9 +989,20 @@ export async function runDeployment() {
         "provider environment mismatch",
       );
       wrangler.account_id = config.safeIds.cloudflareAccountId;
+      const wranglerBin = path.join(root, "node_modules/.bin/wrangler");
+      const definition = await publishPrivateGameDefinition(
+        phase,
+        wranglerBin,
+        world.directory,
+        config.resources.buckets.assets,
+        work,
+      );
+      if (definition) {
+        output.log(`private game definition: ${definition}`);
+        wrangler.vars.PRIVATE_GAME_DEFINITION = definition;
+      } else delete wrangler.vars.PRIVATE_GAME_DEFINITION;
       const wranglerFile = path.join(work, "wrangler.json");
       await writeFile(wranglerFile, JSON.stringify(wrangler));
-      const wranglerBin = path.join(root, "node_modules/.bin/wrangler");
       if (fixture) {
         const file = path.join(work, "wrangler-mcp.json");
         await writeFile(file, JSON.stringify(fixture));
@@ -1003,14 +1015,6 @@ export async function runDeployment() {
           },
         );
       }
-      const definition = await publishPrivateGameDefinition(
-        phase,
-        wranglerBin,
-        world.directory,
-        config.resources.buckets.assets,
-        work,
-      );
-      if (definition) output.log(`private game definition: ${definition}`);
       await publishWorker(phase, wranglerBin, wranglerFile, {
         ...workerSecrets(
           env.RUNTIME_SIGNING_SECRET,

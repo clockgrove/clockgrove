@@ -2,6 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { decodeJwt } from "jose";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { createTestIssuer, TEST_ISSUER } from "../local/test-issuer.js";
@@ -11,6 +12,8 @@ import {
   privateGameDefinition,
   serializePrivateGameDefinition,
 } from "../local/world-pack.js";
+import { installRuntimeClock, offsetClock } from "../src/clock.js";
+import { PrivateGameHost, privateGameDefinitionKey } from "../src/hosted-private-games.js";
 import { guestGameProbe, privateGamesNotServed } from "./guest-game-probe.js";
 
 const require = createRequire(import.meta.url);
@@ -21,13 +24,13 @@ type World = InstanceType<typeof Miniflare>;
 const ENTRY = path.resolve(import.meta.dirname, "../src/cloudflare-entry.ts");
 // The pack the fixture world deploys to staging, whose visitor policy defines its private game.
 const FIXTURE_WORLD = path.resolve(import.meta.dirname, "../../../worlds/fixture");
-const DEFINITION_KEY = "private-games/definition.json";
 const note = (tool: string, words: string) =>
   Buffer.from(JSON.stringify({ tool, app: "text", version: "1", words })).toString("base64url");
 
 let owner: string;
 let script: string;
 let definition: Uint8Array;
+let digest: string;
 let trusted: string;
 let issuer: Awaited<ReturnType<typeof createTestIssuer>>;
 const running = new Set<World>();
@@ -42,6 +45,7 @@ beforeAll(async () => {
   if (!published) throw new Error("the fixture world defines no private game");
   script = bundled;
   definition = serializePrivateGameDefinition(published.definition);
+  digest = published.digest;
   issuer = testIssuer;
   trusted = JSON.stringify([issuer.setting]);
 }, 60_000);
@@ -51,11 +55,19 @@ afterAll(async () => {
   await rm(owner, { recursive: true, force: true });
 });
 
-/** The hosted entry in workerd, as a deployed world binds it; `games: false` binds no game object. */
+/**
+ * The hosted entry in workerd, as a deployed world binds it: `games: false` binds no game object,
+ * `defined: false` is a Worker version that names no definition, `publish: false` leaves the bucket
+ * as an earlier deploy left it.
+ */
 async function start(
   origin: string,
   persistence: string,
-  { games = true, publish = true } = {},
+  {
+    games = true,
+    defined = true,
+    publish = defined,
+  }: { games?: boolean; defined?: boolean; publish?: boolean } = {},
 ): Promise<World> {
   const world = new Miniflare(
     convertV4MiniflareOptions({
@@ -73,13 +85,22 @@ async function start(
         durableObjects: { PRIVATE_GAME_DO: { className: "PrivateGameDO", useSQLite: true } },
       }),
       r2Buckets: ["ASSETS_BUCKET"],
-      bindings: { RUNTIME_ORIGIN: origin, TRUSTED_ISSUERS: trusted, PROVIDER_ENVIRONMENT: "local" },
+      bindings: {
+        RUNTIME_ORIGIN: origin,
+        TRUSTED_ISSUERS: trusted,
+        PROVIDER_ENVIRONMENT: "local",
+        ...(defined && { PRIVATE_GAME_DEFINITION: digest }),
+      },
     }),
   );
   running.add(world);
   await world.ready;
-  // The deploy's publication: the serialized definition's bytes, nothing else.
-  if (publish) await (await world.getR2Bucket("ASSETS_BUCKET")).put(DEFINITION_KEY, definition);
+  // The deploy's publication: the serialized definition's bytes under their digest, nothing else.
+  if (publish)
+    await (await world.getR2Bucket("ASSETS_BUCKET")).put(
+      privateGameDefinitionKey(digest),
+      definition,
+    );
   return world;
 }
 
@@ -114,7 +135,7 @@ it("serves a published private game to guests across restarts, and only on its o
   let worldA = await start(a, "a");
   const [worldB, empty, unbound] = await Promise.all([
     start(b, "b"),
-    start("https://empty.example", "empty", { publish: false }),
+    start("https://empty.example", "empty", { defined: false, publish: true }),
     start("https://unbound.example", "unbound", { games: false }),
   ]);
 
@@ -210,3 +231,81 @@ it("serves a published private game to guests across restarts, and only on its o
   worldA = await start(a, "a", { publish: false });
   expect(await client(worldA, a)(`${id}/journal`, token)).toEqual(before);
 }, 60_000);
+
+/** A Durable Object's SQL storage and alarm over node:sqlite, as `PrivateGameHost` uses them. */
+function objectStorage() {
+  const db = new DatabaseSync(":memory:");
+  let alarm: number | null = null;
+  return {
+    db,
+    sql: {
+      exec(query: string, ...bindings: unknown[]) {
+        const many = query.split(";").filter((part) => part.trim()).length > 1;
+        if (many) db.exec(query);
+        const rows = many ? [] : db.prepare(query).all(...(bindings as never[]));
+        return { toArray: () => rows as Record<string, unknown>[] };
+      },
+    },
+    transactionSync<T>(run: () => T): T {
+      db.exec("BEGIN");
+      try {
+        const result = run();
+        db.exec("COMMIT");
+        return result;
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
+    },
+    getAlarm: async () => alarm,
+    setAlarm: async (time: number) => {
+      alarm = time;
+    },
+  };
+}
+
+it("retires a superseded definition's expired games at its alarm, with no request to it", async () => {
+  const origin = "https://retired.example";
+  let offset = 0;
+  installRuntimeClock(offsetClock(() => offset));
+  try {
+    const storage = objectStorage();
+    const host = new PrivateGameHost(
+      { storage },
+      {
+        RUNTIME_ORIGIN: origin,
+        ASSETS_BUCKET: {
+          get: async (key) =>
+            key === privateGameDefinitionKey(digest)
+              ? { arrayBuffer: async () => new Uint8Array(definition).buffer }
+              : null,
+        },
+        // A configured issuer that takes the guest issuer's name is not trusted, and breaks nothing.
+        TRUSTED_ISSUERS: JSON.stringify([
+          { kind: "shared-key", issuer: `${origin}/private-games`, audience: origin },
+        ]),
+      },
+    );
+    const probe = await guestGameProbe(origin, (url, init) => {
+      const headers = new Headers(init.headers);
+      headers.set("clockgrove-private-game-digest", digest);
+      return host.fetch(new Request(url, { ...init, headers }));
+    });
+    expect(probe.identity.issuer).toBe(`${origin}/private-games`);
+    const games = () => storage.db.prepare("SELECT count(*) AS n FROM games").get()?.n;
+    const calls = () => storage.db.prepare("SELECT count(*) AS n FROM game_calls").get()?.n;
+    expect([games(), calls()]).toEqual([1, 2]);
+    // A guest game lasts 14 days from its last action. The alarm the start set fires early, keeps
+    // the game the action refreshed, and waits for its new expiry.
+    const expiry = Number(storage.db.prepare("SELECT expires_at AS at FROM games").get()?.at);
+    expect(await storage.getAlarm()).toBeLessThan(expiry);
+    await host.alarm();
+    expect([games(), await storage.getAlarm()]).toEqual([1, expiry]);
+    // The next deploy names another definition, so no request reaches this object again.
+    offset = 15 * 24 * 3_600_000;
+    await host.alarm();
+    expect([games(), calls()]).toEqual([0, 0]);
+  } finally {
+    installRuntimeClock(undefined);
+  }
+});

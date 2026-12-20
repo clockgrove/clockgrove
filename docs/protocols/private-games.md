@@ -303,6 +303,9 @@ There is one per world and published definition, named by the sha256 of the defi
 bytes. Games persist across Worker restarts and redeploys of the same pack. A deploy whose
 pack changes the definition starts a fresh store, which refuses earlier guest tokens.
 The local limits apply: 1,024 games, and 14 days of guest or 365 days of other inactivity.
+Each store also keeps a Durable Object alarm at its next game's expiry, which deletes
+expired games, their journals and calls on time. A store no request reaches any more, such
+as a superseded definition's, still retires its games so.
 
 A start without a credential returns a guest token as described in
 [Start and resume](#start-and-resume). The token is HS256 with issuer
@@ -310,6 +313,8 @@ A start without a credential returns a guest token as described in
 `urn:clockgrove:private-games` and the audience `clockgrove-local`. Each store makes a
 random signing key and keeps it in the Durable Object's storage. A token from one deployed
 world is refused by another. The runtime's own trusted issuers never accept a guest token.
+The guest issuer's name is reserved: the environment schema refuses a trusted issuer named
+`<RUNTIME_ORIGIN>/private-games`, and the Worker trusts none of that name but its own.
 A caller with a token from one of the world's `TRUSTED_ISSUERS` plays as that visitor.
 
 Owner-only routes are not served hosted. These answer 501 `{"error":"owner-route-not-hosted"}`:
@@ -322,13 +327,18 @@ The runtime's own routes have no private-game share hosted: `POST /v1/runtime/ru
 answers a `private:` run ID as the runtime answers any run it does not hold, and
 `POST /v1/runtime/model-costs/query` counts the engine's calls only.
 
-A world without the `PRIVATE_GAME_DO` binding or without a published definition answers
+A world without the `PRIVATE_GAME_DO` binding or whose Worker names no definition answers
 every private-games route 404 `{"error":"private-games-not-served"}`.
 
 At deploy, a pack that declares a visitor policy publishes its game definition to the
 world's assets bucket. The definition holds the genesis birth state, the parsed visitor
-policy and the validated spaces as canonical JSON. A pack without a visitor policy removes
-it. The Worker reads the object and hashes its bytes to name the Durable Object. [Deploy files](#deploy-files) gives the binding, migration and deploy phases a world
+policy and the validated spaces as canonical JSON. Its key is `private-games/<sha256>.json`,
+and the deploy sets the Worker version's `PRIVATE_GAME_DEFINITION` variable to that sha256.
+A pack without a visitor policy publishes nothing and leaves the variable unset. A published
+object never changes and is never deleted, so the game activates with its Worker version: a
+failed Worker publication leaves the live version serving what it served, and a rollback
+restores the earlier version's game. The Worker checks the bytes against the digest and
+names the Durable Object by it. [Deploy files](#deploy-files) gives the binding, migration and deploy phases a world
 repository needs.
 
 Each world's rate limit counts requests per source IP. A hosted client that relays many
@@ -351,6 +361,6 @@ Append a migration after the existing tags, with the next tag number:
 
 The fixture world's files in `worlds/fixture/deploy/wrangler/` show both, and its pack declares the visitor policy `beacon.visitors`, so staging serves its guest game. The binding is optional. Without it the world deploys as before and answers every private-games route 404 `private-games-not-served`. The configuration check refuses a binding whose migration is missing or not last.
 
-- **Publication.** When the pack declares a visitor policy, the deploy writes the game definition to the assets bucket (`resources.buckets.assets` of the [world's environment](../runbooks/infrastructure.md), bound as `ASSETS_BUCKET`) at `private-games/definition.json`. This is the "Wrangler private game publication" phase. When the pack declares none, the "Wrangler private game removal" phase deletes that object. A changed definition starts a fresh game store.
+- **Publication.** When the pack declares a visitor policy, the deploy writes the game definition to the assets bucket (`resources.buckets.assets` of the [world's environment](../runbooks/infrastructure.md), bound as `ASSETS_BUCKET`) at `private-games/<sha256>.json`, before the Worker publication, and names it in the Worker's `PRIVATE_GAME_DEFINITION`. This is the "Wrangler private game publication" phase. When the pack declares none, the deploy publishes nothing and the Worker version names no definition. A changed definition starts a fresh game store.
 - **Cloud check.** With a visitor policy and the binding, the world's cloud check starts a guest game without a credential and plays one action. Otherwise it expects `private-games-not-served`. The account-free report gives `privateGames.binding`.
 - **Rate limit.** The world's rate limit counts requests per source IP. A client that relays many players from one IP, such as an MCP server, shares one budget. Raise the environment's `budgets.requestsPerMinute` for it.

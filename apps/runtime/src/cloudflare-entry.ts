@@ -2199,6 +2199,10 @@ class PrivateGameDO extends DurableObject<RuntimeEnvironment> {
   fetch(request: Request): Promise<Response> {
     return this.host.fetch(request);
   }
+
+  alarm(): Promise<void> {
+    return this.host.alarm();
+  }
 }
 
 /** Socket I/O belongs to this object across RPCs, never to a Worker request context. */

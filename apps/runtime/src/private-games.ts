@@ -230,7 +230,8 @@ export function openPrivateGames(options: {
   };
   const { store } = options;
   const guest = { kind: "shared-key", ...options.guest } as const;
-  const issuers = [...options.issuers, guest];
+  // The guest issuer's name is reserved: a configured issuer of that name is not trusted here.
+  const issuers = [...options.issuers.filter(({ issuer }) => issuer !== guest.issuer), guest];
   const keys = { ...options.keys, [guest.issuer]: store.key };
   type InspectOwner = (
     identity: VerifiedExternalIdentity,

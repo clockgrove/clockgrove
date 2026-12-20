@@ -213,6 +213,17 @@ export function openGameStore(db: GameSql, now: () => number) {
   return {
     key,
     plays: (viewer: string) => access(() => !!plays(viewer)),
+    /**
+     * Retires expired games, their calls and call audits with them, and answers when the next
+     * remaining game expires; undefined when none remains. A hosted store's alarm runs it, so a
+     * store no request reaches any more (a superseded definition's) still retires its games.
+     */
+    expiry(): number | undefined {
+      return access(() => {
+        const next = first("SELECT min(expires_at) AS next FROM games")()?.next;
+        return next === null || next === undefined ? undefined : Number(next);
+      });
+    },
     audit(viewer: string, gameId: string | null, operation: string, decision: "allow" | "deny") {
       audit(viewer, gameId, operation, decision);
     },

@@ -3,19 +3,23 @@
 // PostgreSQL; the world's own trusted issuers still verify its players' tokens.
 import { decodeCanonicalNode } from "@clockgrove/contracts";
 import type { PrivateGameDefinition } from "@clockgrove/simulator";
-import { now } from "./clock.js";
+import { fromPlatform, now, toPlatform } from "./clock.js";
 import { clientOrigins, withCors } from "./cors.js";
 import type { EngineEnvironment } from "./engine-telemetry.js";
-import { durableObjectGameSql, openGameStore } from "./private-game-store.js";
+import { durableObjectGameSql, type GameStore, openGameStore } from "./private-game-store.js";
 import { openPrivateGames } from "./private-games.js";
 import type { TrustedIssuerSetting } from "./trusted-issuers.js";
 
-/** Where `scripts/ci/deploy.mjs` publishes the definition in `ASSETS_BUCKET`. */
-export const PRIVATE_GAME_DEFINITION_KEY = "private-games/definition.json";
+/**
+ * Where `scripts/ci/deploy.mjs` publishes a definition in `ASSETS_BUCKET`: by its sha256, so each
+ * Worker version reads the one its own `PRIVATE_GAME_DEFINITION` names, and a rollback to an earlier
+ * version restores that version's game with it.
+ */
+export const privateGameDefinitionKey = (digest: string) => `private-games/${digest}.json`;
 const DIGEST_HEADER = "clockgrove-private-game-digest";
+const DIGEST = /^[0-9a-f]{64}$/u;
 
 export interface PrivateGameBucket {
-  head(key: string): Promise<{ readonly etag: string } | null>;
   get(key: string): Promise<{ arrayBuffer(): Promise<ArrayBuffer> } | null>;
 }
 
@@ -25,6 +29,8 @@ export type PrivateGameStub = (digest: string) => { fetch(request: Request): Pro
 export interface PrivateGameEnvironment extends EngineEnvironment {
   readonly RUNTIME_ORIGIN?: string;
   readonly ASSETS_BUCKET?: PrivateGameBucket;
+  /** The digest of the definition this Worker version serves; unset, it serves none. */
+  readonly PRIVATE_GAME_DEFINITION?: string;
   readonly TRUSTED_ISSUERS?: string;
   readonly TRUSTED_ISSUER_KEYS?: string;
   readonly PROVIDER_ENVIRONMENT?: string;
@@ -42,28 +48,14 @@ async function sha256Hex(bytes: ArrayBuffer) {
 export const isPrivateGamesRoute = (pathname: string) =>
   /^\/v1\/private-games(?:\/|$)/u.test(pathname);
 
-// The isolate's last definition digest, by the object's etag: a request heads the object only.
-let published: { readonly etag: string; readonly digest: string } | undefined;
-
-async function definitionDigest(bucket: PrivateGameBucket) {
-  const head = await bucket.head(PRIVATE_GAME_DEFINITION_KEY);
-  if (!head) return undefined;
-  if (published?.etag === head.etag) return published.digest;
-  const object = await bucket.get(PRIVATE_GAME_DEFINITION_KEY);
-  if (!object) return undefined;
-  const digest = await sha256Hex(await object.arrayBuffer());
-  published = { etag: head.etag, digest };
-  return digest;
-}
-
 async function forward(
   request: Request,
   env: PrivateGameEnvironment,
   stub: PrivateGameStub | undefined,
 ) {
-  const { RUNTIME_ORIGIN: origin, ASSETS_BUCKET: bucket } = env;
-  const digest = stub && origin && bucket && (await definitionDigest(bucket));
-  if (!stub || !digest) return json({ error: "private-games-not-served" }, 404);
+  const { RUNTIME_ORIGIN: origin, ASSETS_BUCKET: bucket, PRIVATE_GAME_DEFINITION: digest } = env;
+  if (!stub || !origin || !bucket || !digest || !DIGEST.test(digest))
+    return json({ error: "private-games-not-served" }, 404);
   const headers = new Headers(request.headers);
   headers.set(DIGEST_HEADER, digest);
   return stub(digest).fetch(new Request(request, { headers }));
@@ -94,16 +86,46 @@ type Served = { readonly digest: string; readonly fetch: (request: Request) => P
  */
 export class PrivateGameHost {
   private served: Promise<Served | Response> | undefined;
+  private opened: GameStore | undefined;
 
   constructor(
-    private readonly state: { readonly storage: Parameters<typeof durableObjectGameSql>[0] },
+    private readonly state: {
+      readonly storage: Parameters<typeof durableObjectGameSql>[0] & {
+        getAlarm(): Promise<number | null>;
+        setAlarm(time: number): Promise<void>;
+      };
+    },
     private readonly environment: PrivateGameEnvironment,
   ) {}
+
+  private get store() {
+    this.opened ??= openGameStore(durableObjectGameSql(this.state.storage), now);
+    return this.opened;
+  }
+
+  /**
+   * Keeps an alarm at the next game's expiry, so expired games are retired on time even when no
+   * request reaches this definition's object again. A game's expiry only moves later, so an alarm
+   * already set no later than the next expiry stands; one that fires early sets the next.
+   */
+  private async schedule() {
+    const next = this.store.expiry();
+    if (next === undefined) return;
+    const alarm = await this.state.storage.getAlarm();
+    if (alarm === null || fromPlatform(alarm) > next)
+      await this.state.storage.setAlarm(toPlatform(next));
+  }
+
+  /** The object's alarm: retire what expired and wait for the next expiry. */
+  async alarm(): Promise<void> {
+    const next = this.store.expiry();
+    if (next !== undefined) await this.state.storage.setAlarm(toPlatform(next));
+  }
 
   private async open(digest: string): Promise<Served | Response> {
     const env = this.environment;
     const origin = env.RUNTIME_ORIGIN;
-    const object = await env.ASSETS_BUCKET?.get(PRIVATE_GAME_DEFINITION_KEY);
+    const object = await env.ASSETS_BUCKET?.get(privateGameDefinitionKey(digest));
     if (!origin || !object) return json({ error: "private-games-not-served" }, 404);
     const bytes = await object.arrayBuffer();
     if ((await sha256Hex(bytes)) !== digest)
@@ -119,7 +141,7 @@ export class PrivateGameHost {
       definition,
       worldId,
       telemetry: env,
-      store: openGameStore(durableObjectGameSql(this.state.storage), now),
+      store: this.store,
       guest: { issuer: `${origin}/private-games`, audience: origin },
       issuers: env.TRUSTED_ISSUERS
         ? (JSON.parse(env.TRUSTED_ISSUERS) as TrustedIssuerSetting[])
@@ -150,6 +172,8 @@ export class PrivateGameHost {
       return served;
     }
     if (served.digest !== digest) return json({ error: "private-game-definition-mismatch" }, 503);
-    return served.fetch(request);
+    const response = await served.fetch(request);
+    await this.schedule();
+    return response;
   }
 }

@@ -336,6 +336,16 @@ describe("infrastructure validator", () => {
         authentication: { ...base.authentication, trustedIssuers: [{ ...issuer, callerKind }] },
       }).success;
     expect([kind("service"), kind("system")]).toEqual([true, false]);
+    // The world's private-game guest issuer takes its name; no trusted issuer may.
+    expect(() =>
+      fixtureSchema.parse({
+        ...base,
+        authentication: {
+          ...base.authentication,
+          trustedIssuers: [{ ...issuer, issuer: `https://${base.domains.runtime}/private-games` }],
+        },
+      }),
+    ).toThrow(/private-game guest issuer/u);
     // The test owner's issuer must be a shared-key issuer the world trusts.
     const owner = (trustedIssuers: unknown[]) =>
       fixtureSchema.safeParse({
