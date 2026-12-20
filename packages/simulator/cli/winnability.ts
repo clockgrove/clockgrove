@@ -11,12 +11,16 @@ import {
   SCENARIO_LIMITS,
 } from "../src/index.js";
 import { explore, type Position } from "../src/walkthrough.js";
+import { caveStrategy } from "./cave-strategy.js";
 import { failed, succeed } from "./envelope.js";
 import { exploreShared } from "./shared-cave.js";
 
 const issuer = { issue: () => ({ gameId: "game-check", guestId: "guest-check" }) };
 
-export function checkWinnability(definition: PrivateGameDefinition) {
+export function checkWinnability(
+  definition: PrivateGameDefinition,
+  decisions: "fixed" | "worst-case" = "fixed",
+) {
   const { win, expedition, cave, points = [] } = definition.policy.game ?? {};
   if (cave) {
     let game: ReturnType<typeof bindCave>;
@@ -29,11 +33,30 @@ export function checkWinnability(definition: PrivateGameDefinition) {
         message: "The visitor policy cannot run this cave.",
       });
     }
+    if (decisions === "worst-case") {
+      const proof = caveStrategy(game);
+      if (proof.trapped)
+        return failed(
+          {
+            code: "TRAPPED",
+            path: "game.cave",
+            message: "No guaranteed win against every legal decision.",
+          },
+          { state: proof.state, route: proof.route },
+        );
+      return succeed({ positions: proof.positions, turns: proof.turns });
+    }
     const hermit = definition.state.entities.find(
       (e) => e.objectId === cave.decisions.hermit.actorId,
     )!;
     return checkCave(game, cave, definition.policy.entrySpaceId, hermit.spaceId);
   }
+  if (decisions === "worst-case")
+    return failed({
+      code: "INVALID_GAME",
+      path: "game.cave",
+      message: "Worst-case decisions require a cave.",
+    });
   if (!win && !expedition)
     return failed({
       code: "INVALID_GAME",

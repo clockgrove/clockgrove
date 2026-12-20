@@ -128,6 +128,7 @@ it("finds a win from every cave position including every confirmed death recover
 async function caveCheck(
   trap = false,
   variant?: "stairs" | "recall-trap" | "spent-pin" | "renewal",
+  command: "winnability" | "winnability-worst-case" = "winnability",
 ) {
   const { source } = await caveFixture(trap, variant);
   const { path, dispose } = await temporaryDirectory();
@@ -138,9 +139,16 @@ async function caveCheck(
     await mkdir(dirname(file), { recursive: true });
     await writeFile(file, bytes);
   }
-  const run = await runExecutable(["pack", "winnability", "--pack", path]);
+  const run = await runExecutable(["pack", command, "--pack", path]);
   expect(run.stderr).toBe("");
-  expect(run.exitCode).toBe(trap || variant === "recall-trap" || variant === "spent-pin" ? 1 : 0);
+  expect(run.exitCode).toBe(
+    (command === "winnability-worst-case" && variant === "stairs") ||
+      trap ||
+      variant === "recall-trap" ||
+      variant === "spent-pin"
+      ? 1
+      : 0,
+  );
   return readEnvelope(run.stdout);
 }
 
@@ -196,6 +204,17 @@ it("reports a shortest route into a gallery with no return even when victory is 
 
 it("checks an exchanged treasure recalled behind an impassable entrance", async () => {
   expect((await caveCheck(false, "stairs")).result).toMatchObject({ positions: 1876 });
+});
+
+it("rejects reliance on a tinker who can always pass", async () => {
+  // The visitor must carry the key. Only the tinker can bring the stone
+  // across the stairs' zero-load guard.
+  const failure = await caveCheck(false, "stairs", "winnability-worst-case");
+  expect(failure.refusal?.code).toBe("TRAPPED");
+  expect(failure.result).toMatchObject({
+    route: [],
+    state: { phase: 0, collected: [], won: false },
+  });
 });
 
 it("rejects a shared recovery that bypasses the only way to open the return passage", async () => {

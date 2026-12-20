@@ -154,3 +154,11 @@ it("finds a win from every reachable Bellwater position including tinker turns",
     shared: { boards: 178726, simultaneous: 156262, simultaneousExchanges: 26384 },
   });
 });
+
+it("guarantees both treasures against the worst legal Bellwater decisions", async () => {
+  const { run, envelope } = await invoke(["pack", "winnability-worst-case", "--pack", pack]);
+  expect(run.exitCode).toBe(0);
+  // Sixteen moves to the vault and back, four more for the choir detour,
+  // four pickups, two deposits, lighting the lantern and opening the latch.
+  expect(envelope.result).toMatchObject({ turns: 28 });
+});
