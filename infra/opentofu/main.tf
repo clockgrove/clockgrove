@@ -53,23 +53,6 @@ locals {
     { for key, role in neon_role.database : key => role.password },
     { for key, generated in random_password.database : key => generated.result },
   )
-  # The zone's rate-limiting rule, chosen by the environment's Cloudflare zone plan. A Free zone
-  # allows only the Path field with 10-second periods and timeouts, so its rule counts the runtime
-  # API on every host of the zone. A paid zone (Pro and up) counts the runtime host per minute.
-  rate_limit_rule = {
-    free = {
-      expression         = "http.request.uri.path wildcard \"/v1/*\""
-      period             = 10
-      requests           = ceil(local.config.budgets.requestsPerMinute / 6)
-      mitigation_timeout = 10
-    }
-    paid = {
-      expression         = "http.host eq \"${local.config.domains.runtime}\""
-      period             = 60
-      requests           = local.config.budgets.requestsPerMinute
-      mitigation_timeout = 60
-    }
-  }[local.config.cloudflareZonePlan]
 }
 # Local and CI deliberately create no cloud resources; every world environment does.
 resource "cloudflare_queue" "runtime" {
@@ -202,36 +185,11 @@ resource "cloudflare_workers_route" "runtime" {
   pattern = "${local.config.domains.runtime}/*"
   script  = local.config.resources.worker
 }
-resource "cloudflare_ruleset" "rate_limit" {
-  count   = local.count
-  zone_id = local.config.safeIds.cloudflareZoneId
-  name    = "${local.prefix}-rate-limit"
-  kind    = "zone"
-  phase   = "http_ratelimit"
-  rules = [{
-    action     = "block"
-    expression = local.rate_limit_rule.expression
-    enabled    = true
-    ratelimit = {
-      characteristics     = ["cf.colo.id", "ip.src"]
-      period              = local.rate_limit_rule.period
-      requests_per_period = local.rate_limit_rule.requests
-      mitigation_timeout  = local.rate_limit_rule.mitigation_timeout
-    }
-  }]
-}
-resource "cloudflare_ruleset" "waf" {
-  count   = local.count
-  zone_id = local.config.safeIds.cloudflareZoneId
-  name    = "${local.prefix}-waf"
-  kind    = "zone"
-  phase   = "http_request_firewall_custom"
-  rules = [{
-    action     = "block"
-    expression = "http.host eq \"${local.config.domains.runtime}\" and not ssl"
-    enabled    = true
-  }]
-}
+# A world owns no zone-wide resources; its limits live in its Worker, and no ruleset is declared
+# here. A state from before then still holds `cloudflare_ruleset.rate_limit[0]` and
+# `cloudflare_ruleset.waf[0]`: the deploy excludes them from its provision and bindings plans, so
+# they stay in force, and its routing plan, after the Worker carrying the limits is published,
+# deletes them as resources no longer declared (`scripts/ci/deploy.mjs`, `applyStage`).
 output "hyperdrive_id" {
   value = local.cloud && (var.preserve_bindings || var.activation_stage != "provision") ? cloudflare_hyperdrive_config.world[0].id : null
 }

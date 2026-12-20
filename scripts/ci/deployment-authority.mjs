@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { cp, mkdtemp, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { restrictedRoleKeys } from "../database/deployment-roles.mjs";
+import { resourcePrefix } from "../world/repository.mjs";
 import { root } from "./evidence.mjs";
 import { scopeKeys, stateStore } from "./state-store.mjs";
 
@@ -19,6 +21,21 @@ export const scopeVars = (scope) => [
   `-var=environment=${scope.environment}`,
   `-var=world=${scope.world}`,
 ];
+
+// The Worker's Workers Rate Limiting binding (Wrangler's `ratelimits` entry), which holds
+// `budgets.requestsPerMinute` per caller over Cloudflare's 60-second period. Counters are shared by
+// every Worker in an account that names the same namespace, so the namespace is derived from the
+// (world, environment) prefix: a positive 31-bit integer from its SHA-256, distinct per pair.
+export function requestLimitBinding(config, scope) {
+  const digest = createHash("sha256")
+    .update(resourcePrefix(scope.world, scope.environment))
+    .digest();
+  return {
+    name: "REQUEST_LIMIT",
+    namespace_id: String((digest.readUInt32BE(0) % 0x7fffffff) + 1),
+    simple: { limit: config.budgets.requestsPerMinute, period: 60 },
+  };
+}
 
 // OpenTofu state in a Cloudflare R2 bucket through the S3-compatible backend, one object per
 // (world, environment) pair, locked with a conditional-write lock object. R2 encrypts objects at rest; state
@@ -111,6 +128,20 @@ export function ownedInventory(state) {
   return resources.sort((a, b) => a.address.localeCompare(b.address));
 }
 
+// The plan arguments that keep a world's old zone rulesets, which its state still holds from before
+// its limits moved into its Worker, in force through the provision and bindings stages: those
+// plans exclude them. The configuration declares none, so the routing plan, which runs only after
+// the Worker carrying the limits is published, deletes them.
+export function retainedZoneRulesetArgs(inventory, stage) {
+  if (stage === "routing") return [];
+  const addresses = inventory
+    .map(
+      (resource) => /^(cloudflare_ruleset\.(?:rate_limit|waf))\[0\]$/u.exec(resource.address)?.[1],
+    )
+    .filter(Boolean);
+  return [...new Set(addresses)].map((address) => `-exclude=${address}`);
+}
+
 export function deploymentRoleKeys(config) {
   return config.resources.database.roles.mcpSecrets
     ? [...restrictedRoleKeys, "mcpSecrets", "researchExecutor"]
@@ -156,19 +187,74 @@ export function restoresRetiredRoles(others, backup) {
   return instances(backup, "neon_role").some((key) => migrated.has(key));
 }
 
+// A zone's entry-point ruleset is the zone owner's too: a world's old one is deleted only while
+// every rule it holds (the plan's prior state) is one the world's configuration wrote before its
+// limits moved into its Worker, never with a rule the owner has added since. Those are the rules
+// matching only the world's runtime host and, for a zone on Cloudflare's Free plan, which allowed
+// only the Path field, the engine's own runtime API rate limit, recognised by its whole shape.
+const freeZoneRateLimit = {
+  action: "block",
+  expression: 'http.request.uri.path wildcard "/v1/*"',
+  characteristics: ["cf.colo.id", "ip.src"],
+  period: 10,
+  mitigationTimeout: 10,
+};
+function isFreeZoneRateLimit(rule) {
+  const limit = rule?.ratelimit ?? {};
+  return (
+    rule?.action === freeZoneRateLimit.action &&
+    rule?.expression === freeZoneRateLimit.expression &&
+    JSON.stringify(limit.characteristics) === JSON.stringify(freeZoneRateLimit.characteristics) &&
+    limit.period === freeZoneRateLimit.period &&
+    limit.mitigation_timeout === freeZoneRateLimit.mitigationTimeout
+  );
+}
+export function assertOwnZoneRules(change, config) {
+  if (!change.address.startsWith("cloudflare_ruleset.")) return;
+  const host = `http.host eq "${config.domains.runtime}"`;
+  const rules = change.change.before?.rules ?? [];
+  // The Free zone's rule was the ruleset's only rule; beside any other, it is refused.
+  const freeZone =
+    change.address === "cloudflare_ruleset.rate_limit[0]" &&
+    rules.length === 1 &&
+    isFreeZoneRateLimit(rules[0]);
+  const own = {
+    "cloudflare_ruleset.rate_limit[0]": (rule) => rule?.expression === host,
+    "cloudflare_ruleset.waf[0]": (rule) => rule?.expression === `${host} and not ssl`,
+  }[change.address];
+  assert(
+    own && (freeZone || rules.every(own)),
+    `zone ruleset deletion refused: ${change.address} holds rules this world did not write`,
+  );
+}
+
 export function verifyPlan(plan, config, stage, preservePublic) {
   const allowed = resourceAddresses(config);
   const changes = plan.resource_changes ?? [];
   assert(changes.length <= allowed.size, "infrastructure resource bound exceeded");
   for (const change of changes) {
     assert(allowed.has(change.address), "undeclared infrastructure resource");
-    assert(!change.change.actions.includes("delete"), "destructive infrastructure plan refused");
+    const ruleset = change.address.startsWith("cloudflare_ruleset.");
+    // A world's old zone rulesets are only ever kept or, once its Worker carrying the limits is
+    // published, deleted.
+    const deletable = ruleset && stage === "routing" && change.change.actions.join() === "delete";
+    if (deletable) assertOwnZoneRules(change, config);
     assert(
-      change.change.actions.every((action) =>
-        ["no-op", "create", "read", "update"].includes(action),
+      deletable || !change.change.actions.includes("delete"),
+      "destructive infrastructure plan refused",
+    );
+    assert(
+      change.change.actions.every(
+        (action) => ["no-op", "create", "read", "update"].includes(action) || deletable,
       ),
       "unreviewed infrastructure plan action refused",
     );
+    if (ruleset) {
+      assert(
+        change.change.actions.every((action) => ["no-op", "delete"].includes(action)),
+        "zone ruleset creation or change refused",
+      );
+    }
     if (stage === "provision" && change.address === "cloudflare_hyperdrive_config.world[0]") {
       assert(
         change.change.actions.every((action) => action === "no-op"),

@@ -498,6 +498,21 @@ describe("infrastructure validator", () => {
       change(config);
       expect(() => verifyWrangler(config, manifest, surface, root, file)).toThrow();
     }
+    // OpenTofu owns the hostname binding: a Wrangler route could take another world's host.
+    for (const [key, value] of [
+      ["route", "fixture.example.com/*"],
+      ["routes", [{ pattern: "fixture.example.com/*", zone_name: "example.com" }]],
+      ["routes", [{ pattern: "fixture.example.com", custom_domain: true }]],
+    ] as const)
+      expect(() =>
+        verifyWrangler(
+          { ...structuredClone(original), [key]: value },
+          manifest,
+          surface,
+          root,
+          file,
+        ),
+      ).toThrow(`${key} is refused; OpenTofu binds the Worker to its runtime host`);
   });
   it("refuses a runtime Durable Object or Workflow bound to another world's Worker", async () => {
     const surface = deploymentSurface(
@@ -659,6 +674,26 @@ describe("restricted database roles", () => {
       /unreviewed infrastructure plan action/u,
     );
     expect(review('random_password.database["support"]', ["create"])).not.toThrow();
+  });
+
+  it("plan review deletes a world's old zone rulesets only in routing and never creates or changes one", async () => {
+    const config = await readJson(root, hosted("staging"));
+    const review = (address: string, actions: string[], stage: string) => () =>
+      verifyPlan({ resource_changes: [{ address, change: { actions } }] }, config, stage, false);
+    for (const address of ["cloudflare_ruleset.rate_limit[0]", "cloudflare_ruleset.waf[0]"]) {
+      expect(review(address, ["delete"], "routing")).not.toThrow();
+      for (const stage of ["provision", "bindings", "routing"]) {
+        expect(review(address, ["no-op"], stage)).not.toThrow();
+        expect(review(address, ["create"], stage)).toThrow(/zone ruleset creation or change/u);
+        expect(review(address, ["update"], stage)).toThrow(/zone ruleset creation or change/u);
+        expect(review(address, ["delete", "create"], stage)).toThrow(/destructive/u);
+      }
+      for (const stage of ["provision", "bindings"])
+        expect(review(address, ["delete"], stage)).toThrow(/destructive/u);
+    }
+    expect(review("cloudflare_dns_record.runtime[0]", ["delete"], "routing")).toThrow(
+      /destructive/u,
+    );
   });
 
   it("refuses to restore a pre-migration backup into a migrated environment, its state present or lost", async () => {

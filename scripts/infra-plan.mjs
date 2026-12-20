@@ -3,7 +3,9 @@
 // directory with no credentials or backend, and must stay empty. Any other environment is a world's
 // (`--world`): it plans the full configuration a completed deploy owns against the environment's R2
 // state, with the same checks
-// the deploy makes first: no held state lock and no owned resource that state lost track of. Only
+// the deploy makes first: no held state lock and no owned resource that state lost track of.
+// `planWorldOffline` plans a world's environment the same offline way, from no state (plan mode of
+// `pnpm world:deploy`). Only
 // resource addresses, actions and a digest of the change set are printed; saved plans hold sensitive
 // values and are removed with their temporary directory.
 import assert from "node:assert/strict";
@@ -136,33 +138,6 @@ async function withOfflineWorkspace(environments, operation) {
   }
 }
 
-/**
- * Each of a world's environments' rate-limiting rule as OpenTofu itself evaluates it from the
- * environment's manifest (`local.rate_limit_rule`, which the zone's ruleset applies): offline, with
- * no state, credentials or HTTP, as infra:validate evaluates it. The cloud check compares its
- * report with this, so a rule OpenTofu would apply differently is caught.
- * @param {{ name: string, config: object }[]} environments
- * @returns {Promise<Record<string, object>>}
- */
-export async function evaluatedRateLimitRules(environments) {
-  return withOfflineWorkspace(environments, async (options, temporary) => {
-    const rules = {};
-    for (const { name } of environments) {
-      const output = await tofu(
-        [
-          "console",
-          "-no-color",
-          `-var=environment=${name}`,
-          `-state=${path.join(temporary, "console.tfstate")}`,
-        ],
-        { ...options(false), input: "jsonencode(local.rate_limit_rule)\n" },
-      );
-      rules[name] = JSON.parse(JSON.parse(output.trim()));
-    }
-    return rules;
-  });
-}
-
 async function zeroResourcePlans(target, operation) {
   return withOfflineWorkspace([], async (options, temporary) => {
     let count = 0;
@@ -192,6 +167,47 @@ async function zeroResourcePlans(target, operation) {
   });
 }
 
+// The stage variables of a completed deploy: every stage's resources.
+export const completedDeployVars = [
+  "-var=activation_stage=routing",
+  "-var=preserve_bindings=true",
+  "-var=preserve_public_activation=true",
+];
+
+// Both providers refuse to configure without a token; this one is never sent (HTTP is refused).
+const unsentToken = "unused";
+
+/**
+ * Plans a world's environment offline, in a new temporary workspace holding only its configuration:
+ * no credentials, backend or HTTP, and no refresh, so placeholder tokens are never sent. `vars` are
+ * the stage variables (a completed deploy's by default); `state` is a state file to plan from, a
+ * new empty one by default, read and never written. Returns OpenTofu's plan (`tofu show -json`).
+ * @param {{ scope: { world: string, environment: string }, config: object, vars?: string[], state?: string }} options
+ * @returns {Promise<any>}
+ */
+export async function planWorldOffline({ scope, config, vars = completedDeployVars, state }) {
+  const name = scope.environment;
+  assert(!zeroResource(name), `${name} is Clockgrove's environment, not a world's`);
+  return withOfflineWorkspace([{ name, config }], async (options, temporary) => {
+    const plan = path.join(temporary, "world.tfplan");
+    await tofu(
+      [
+        "plan",
+        "-input=false",
+        "-lock=false",
+        "-refresh=false",
+        "-no-color",
+        ...scopeVars(scope),
+        ...vars,
+        `-state=${state ?? path.join(temporary, "world.tfstate")}`,
+        `-out=${plan}`,
+      ],
+      options(false, { CLOUDFLARE_API_TOKEN: unsentToken, NEON_TOKEN: unsentToken }),
+    );
+    return JSON.parse(await tofu(["show", "-json", plan], options(false)));
+  });
+}
+
 async function hostedPlans(scope, config, operation) {
   const target = scope.environment;
   const env = process.env;
@@ -210,16 +226,15 @@ async function hostedPlans(scope, config, operation) {
       return operation(async () => {
         const plan = path.join(work, `plan-${++count}.tfplan`);
         // The full configuration of a completed deploy: every stage's resources, so an applied
-        // environment plans with no pending change.
+        // environment plans with no pending change but the deletion of old zone rulesets, the only
+        // deletion review allows here.
         await tofu(
           [
             "plan",
             "-input=false",
             "-no-color",
             ...scopeVars(scope),
-            "-var=activation_stage=routing",
-            "-var=preserve_bindings=true",
-            "-var=preserve_public_activation=true",
+            ...completedDeployVars,
             `-out=${plan}`,
           ],
           options,

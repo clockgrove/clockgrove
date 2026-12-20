@@ -916,6 +916,9 @@ export function openPrivateGames(options: {
               ),
         ledger: (request: Request, ownerPrincipal: Parameters<typeof ledger>[2]) =>
           ledger(request, verifier, ownerPrincipal),
+
+        /** The game's own token check: the world's trusted issuers and its guest issuer. */
+        verifyToken: (credential: string) => verifier.verifyToken(credential),
       };
     },
   };

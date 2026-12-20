@@ -22,8 +22,10 @@ import {
   deployScope,
   hostedTofuEnv,
   ownedInventory,
+  requestLimitBinding,
   resourceAddresses,
   restrictedRolePasswords,
+  retainedZoneRulesetArgs,
   roleConnections,
   scopeVars,
   stateSecrets,
@@ -851,6 +853,7 @@ export async function runDeployment() {
             `-var=activation_stage=${stage}`,
             `-var=preserve_bindings=${preserveBindings}`,
             `-var=preserve_public_activation=${preservePublic}`,
+            ...retainedZoneRulesetArgs(inventory, stage),
           ],
           review: (proposed) => verifyPlan(proposed, config, stage, preservePublic),
           ...options,
@@ -990,6 +993,7 @@ export async function runDeployment() {
       );
       wrangler.main = path.join(evidenceDirectory, "build/worker/cloudflare-entry.js");
       wrangler.hyperdrive = [{ binding: "HYPERDRIVE", id: hyperdrive }];
+      wrangler.ratelimits = [requestLimitBinding(config, scope)];
       wrangler.vars = workerVariables(config, wrangler.vars);
       assert.equal(
         config.authentication.providerEnvironment,

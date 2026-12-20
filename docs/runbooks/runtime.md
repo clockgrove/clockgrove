@@ -5,6 +5,25 @@ the PostgreSQL journal. Local tests run production Worker and Durable Object ada
 (Miniflare) with disposable PostgreSQL 18.x and pgvector 1.0.x or 0.8.6+.
 See [Staging evidence](#staging-evidence) for Cloudflare checks.
 
+## Request admission
+
+A world's protections live in its own Worker; its deploy owns no zone-wide rule. Every request,
+after a CORS preflight is answered and before any route, passes `request-admission.ts`:
+
+- **HTTPS only.** A hosted Worker (any `PROVIDER_ENVIRONMENT` but `local` and `ci`) refuses a
+  plain-HTTP request on every host it serves, a CORS preflight too, with
+  `403 {"error":"https_required"}`.
+- **Request budget.** The `REQUEST_LIMIT` Workers Rate Limiting binding holds the world's
+  `budgets.requestsPerMinute` over 60 seconds. Each request spends one unit under the caller's key, prefixed
+  with the Worker's `RUNTIME_ORIGIN`: `sub:<iss> <sub>` from a bearer token the world's trusted
+  issuers verify, else `ip:<cf-connecting-ip>`, so a forged
+  or invalid token spends its sender's address budget, never the subject it names. An exhausted
+  budget answers `429 {"error":"rate_limited"}` with `retry-after: 60`. Each world has its own
+  namespace and key prefix, so worlds never share budgets, and players behind one address are counted apart.
+  A private-game guest token is verified, and charged, in its game's Durable Object, which holds its key.
+  Cloudflare counts per location, so the limit is approximate. Without the binding (`local`, `ci`)
+  nothing is limited.
+
 ## Trusted token issuers
 
 The engine authenticates; it signs no one up or in. The game's app signs players in

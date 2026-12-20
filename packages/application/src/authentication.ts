@@ -36,6 +36,11 @@ export interface VerifiedExternalIdentity {
    * when the deployment marks the issuer a service issuer, never by a token's claim.
    */
   readonly callerKind?: "service";
+  /**
+   * The subject the verified token named, under `authentication.issuer`: the caller a request
+   * budget counts, which `externalIdentityId` (the Management link) is not.
+   */
+  readonly tokenSubject?: string;
 }
 
 /** How and when an identity was authenticated: the issuer, the token's issue and expiry times. */

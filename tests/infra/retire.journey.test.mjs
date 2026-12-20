@@ -171,6 +171,8 @@ function fakeWorld() {
     requests: 0,
     // Reads of the Cloudflare API: none may come before the state shows the commit's deployment.
     cloudflareReads: 0,
+    // The Cloudflare listings read, by endpoint.
+    listings: [],
     changes: [],
     lifted: undefined,
     // A destroy apply's failure at one address, `{ address, detail }`, after destroying the rest.
@@ -267,6 +269,7 @@ function fakeWorld() {
           buckets: [...world.buckets.keys()].map((name) => ({ name })),
         },
       });
+    world.listings.push(route);
     expect(names).toHaveProperty([route]);
     return listed(names[route]);
   };
@@ -466,6 +469,20 @@ it("deletes in the runbook's order and leaves no old name", async () => {
   expect([...world.scripts]).toEqual(["another-worker"]);
   expect([...world.buckets.keys()]).toEqual(["clockgrove-staging-state"]);
   expect([...world.state.keys()]).toContain(backup);
+  expect(lines.at(-1)).toBe(
+    `retired staging from ${oldCommit}: no name from it remains but the metrics dataset clockgrove-clockgrove-test-world--staging--metrics`,
+  );
+});
+
+it("lists zone rulesets only when the retired state held one", async () => {
+  const held = fakeWorld();
+  await retireWith(held, oldCommit, true);
+  expect(held.listings).toContain("rulesets");
+  const none = fakeWorld();
+  none.tofu.delete("cloudflare_ruleset.waf[0]");
+  const lines = await retireWith(none, oldCommit, true);
+  expect(none.listings).not.toContain("rulesets");
+  expect(none.listings).toContain("workers/routes");
   expect(lines.at(-1)).toBe(
     `retired staging from ${oldCommit}: no name from it remains but the metrics dataset clockgrove-clockgrove-test-world--staging--metrics`,
   );

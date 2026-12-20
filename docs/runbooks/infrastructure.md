@@ -20,7 +20,9 @@ Tool pins are in the [development reference](development.md#tools).
 - the `ARTIFACTS_BUCKET` and `ASSETS_BUCKET` R2 bindings and the `METRICS` Analytics Engine dataset (created on first write);
 - crons, Worker observability and placement beside the database: `placement.region`, and `DURABLE_OBJECT_LOCATION_HINT` where new Durable Objects are created.
 
-OpenTofu (`infra/opentofu/main.tf`) owns the queues and dead-letter queues, three R2 buckets (artifacts, assets, backups; expiry only under `ephemeral/`), Hyperdrive, AI Gateway, Turnstile, an Access service token, DNS, the Worker route, the WAF and rate-limit rulesets, the Neon project, branch, database and migration role, and other roles' generated passwords.
+OpenTofu (`infra/opentofu/main.tf`) owns the queues and dead-letter queues, three R2 buckets (artifacts, assets, backups; expiry only under `ephemeral/`), Hyperdrive, AI Gateway, Turnstile, an Access service token, the runtime hostname's DNS record and Worker route (no zone setting or ruleset), the Neon project, branch, database and migration role, and other roles' generated passwords.
+
+A hosted Worker refuses plain HTTP (403 `https_required`); its `REQUEST_LIMIT` Rate Limiting binding allows `budgets.requestsPerMinute` per 60 s per verified token subject, else client IP, per Cloudflare location.
 
 The deploy adds the `HYPERDRIVE` binding at publication; the backups bucket stays unbound. Keep queue names, DLQ targets and `_QUEUE_NAME` values identical. Grants, pgvector and schema belong to the [database runbook](database.md#schema-ownership-and-roles).
 
@@ -84,7 +86,7 @@ The `<environment>.secrets.json` beside each manifest declares names and consume
 
 ## Planning and cloud tests
 
-`pnpm infra:plan <environment> [--world <dir>]` reports only addresses, actions, resource count and change-set digest. This read-only plan rejects deletions and undeclared resources.
+`pnpm infra:plan <environment> [--world <dir>]` reports only addresses, actions, resource count and change-set digest. This read-only plan rejects undeclared resources and deletions except of a world's old `cloudflare_ruleset` in routing.
 
 - `local` and `ci` plan offline without credentials and must be empty.
 - `development` and `staging` need `CLOUDFLARE_API_TOKEN`, `NEON_API_KEY`, routing metadata and the [state settings](#opentofu-state).
@@ -96,7 +98,7 @@ The `<environment>.secrets.json` beside each manifest declares names and consume
 Follow these steps in order.
 
 1. **GitHub billing.** Keep a valid payment method on the organization. A billing lock refuses every Actions job. Leave `QUALITY_RUNNER` at `ubuntu-26.04` unless you choose a paid runner.
-2. **Cloudflare account and zone.** Put the IDs in `safeIds`, the plan in `cloudflareZonePlan`, and the domains, in the world's `deploy/environments/<environment>.json`. Use a zone no other application uses.
+2. **Cloudflare account and zone.** Put the IDs in `safeIds` and the domains in the world's `deploy/environments/<environment>.json`. The zone may be [shared](#putting-a-world-in-a-zone-you-already-use).
 3. **Cloudflare Zero Trust.** Choose a team name and plan in the dashboard (Free suffices).
 3a. **workers.dev subdomain.** Register the account's `*.workers.dev` subdomain once (`https://dash.cloudflare.com/<account ID>/workers/onboarding`). Wrangler in CI will not publish a Worker with Workflows without one.
 3b. **Runtime host.** Use a first-level name, such as `staging.example.org`. Free Universal SSL skips deeper names.
@@ -111,10 +113,12 @@ Follow these steps in order.
    | Account | Turnstile: Edit | The abuse-verification widget |
    | Account | Access: Service Tokens: Edit | The operations service token |
    | Account | Workers R2 Storage: Edit | The R2 buckets |
-   | Account | Workers Observability: Read | Cloud-suite failure logs and Wave 3 invocation checks |
-   | Zone (the environment's zone) | DNS: Edit | The DNS record |
-   | Zone | Workers Routes: Edit | Routing the zone to the Worker |
-   | Zone | Zone WAF: Edit | The rate-limit and firewall rules |
+   | Account | Workers Observability: Read | Diagnostics only: the cloud check's logs after a server failure, and Wave 3 invocation checks |
+   | Zone (the world's zone) | DNS: Edit | The runtime hostname's DNS record |
+   | Zone | Workers Routes: Edit | The hostname's Worker route |
+   | Zone | Zone WAF: Edit | Removing a world's old zone rulesets (redeploy, retirement) |
+
+   A deploy, a redeploy and a retirement use every row but Zone WAF: Edit and Workers Observability: Read; without the latter the cloud check cannot attach the Worker's logs to a server failure. Zone WAF: Edit only deletes a world's old zone rulesets on a redeploy or retirement. A ruleset holding a rule the engine did not write (its own match only the world's host, or a Free zone's `/v1/*`) is refused: move that rule out first.
 
    Wave 3 staging measurements additionally require [Account Analytics Read](https://developers.cloudflare.com/analytics/graphql-api/getting-started/authentication/api-token-auth/).
 
@@ -141,9 +145,19 @@ The deploy prints the cause, never secrets:
 | `world provisioning failed; <reason>` | What `<reason>` names | Fix it; dispatch again |
 | No successful dispatched Quality run | No candidate cut or finished | [Cut one](release.md#release-candidates) |
 
+### Putting a world in a zone you already use
+
+A world owns only its hostname (`domains.runtime`, unused elsewhere): a proxied CNAME to `domains.dnsTarget` and the route `<host>/*`. It changes no zone setting, ruleset or WAF rule; those stay the owner's.
+
+- **Routes.** The most specific route wins: `*.example.com/*` yields to the world's, but a route like `<host>/api/*` shadows it. The world's route matches no other host.
+- **SSL/TLS.** Full or Full (strict); the Worker refuses plain HTTP itself.
+- **Several worlds.** `cave.example.com` and `fixture.example.com` share nothing; redeploying or retiring one leaves the other serving.
+
+A world's old zone rulesets stay until its redeploy publishes the Worker; routing then deletes them. An earlier failure keeps them.
+
 ### Moving a deployment to the Clockgrove names
 
-Resources are named `clockgrove-<world>--<environment>--<resource>`, `<world>` being the manifest `id`'s slug (`scripts/world/repository.mjs`); no two pairs share one. The AI Gateway, refused with `--`, is `clockgrove-<world>_<environment>_models`. Names over 63 characters are refused. A rename cannot happen in place (`prevent_destroy`, one ruleset per phase, a renamed Worker is new): retire, then deploy fresh. The old names are in the last-deployed commit's files.
+Resources are named `clockgrove-<world>--<environment>--<resource>`, `<world>` being the manifest `id`'s slug (`scripts/world/repository.mjs`); no two pairs share one. The AI Gateway, refused with `--`, is `clockgrove-<world>_<environment>_models`. Names over 63 characters are refused. A rename cannot happen in place (`prevent_destroy`, a renamed Worker is new): retire, then deploy fresh. The old names are in the last-deployed commit's files.
 
 **What it loses:** Durable Objects and Workflows; queued messages; uncopied R2 objects; the Neon database and its restore window; metrics history; generated passwords, Turnstile keys and the Access token; hand-set Worker secrets; availability from step 3 to step 6. The state bucket, GitHub environment, secrets and variables stay.
 
@@ -279,7 +293,7 @@ Preflight checks five required secrets, routing metadata, both readiness variabl
 - Fixture staging alone publishes nonblank `VERCEL_AI_GATEWAY_API_KEY` as `QUALIFICATION_DEMO_GATEWAY_KEY` (Wave 8) and `RUBRIC_PILOT_GATEWAY_KEY` (conversation pilot). To preserve scripted probes, omit Worker-wide `VERCEL_AI_GATEWAY_API_KEY` and `ANTHROPIC_API_KEY` bindings.
 - `RUNTIME_ORIGIN` is `https://` plus `domains.runtime`. `PROVIDER_ENVIRONMENT` matches the manifest environment.
 
-Each OpenTofu stage (provision, bindings, routing) applies its saved, reviewed plan unchanged. Review permits only declared resources and create/read/update/no-op actions. Routing requires role checks, migrations and Worker publication.
+Each OpenTofu stage (provision, bindings, routing) applies its saved, reviewed plan unchanged. Review permits only declared resources and create/read/update/no-op actions; routing may also delete old `cloudflare_ruleset`s. Routing requires role checks, migrations and Worker publication.
 
 Provision uses `-parallelism=1` because Neon rejects concurrency (HTTP 423). Retry Neon-only apply failures after 15, 30 and 60 seconds (four runs maximum, `provisionRetry` in `scripts/ci/evidence.mjs`). Never retry failed Neon project creation.
 
