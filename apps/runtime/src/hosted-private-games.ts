@@ -8,6 +8,11 @@ import { clientOrigins, withCors } from "./cors.js";
 import type { EngineEnvironment } from "./engine-telemetry.js";
 import { durableObjectGameSql, type GameStore, openGameStore } from "./private-game-store.js";
 import { openPrivateGames } from "./private-games.js";
+import {
+  admitDeferred,
+  type CallerVerifier,
+  type RequestAdmissionEnvironment,
+} from "./request-admission.js";
 import type { TrustedIssuerSetting } from "./trusted-issuers.js";
 
 /**
@@ -26,7 +31,7 @@ export interface PrivateGameBucket {
 /** The Durable Object that plays one published definition's games, by its digest. */
 export type PrivateGameStub = (digest: string) => { fetch(request: Request): Promise<Response> };
 
-export interface PrivateGameEnvironment extends EngineEnvironment {
+export interface PrivateGameEnvironment extends EngineEnvironment, RequestAdmissionEnvironment {
   readonly RUNTIME_ORIGIN?: string;
   readonly ASSETS_BUCKET?: PrivateGameBucket;
   /** The digest of the definition this Worker version serves; unset, it serves none. */
@@ -77,7 +82,11 @@ export async function servePrivateGames(
   return response;
 }
 
-type Served = { readonly digest: string; readonly fetch: (request: Request) => Promise<Response> };
+type Served = {
+  readonly digest: string;
+  readonly fetch: (request: Request) => Promise<Response>;
+  readonly verify: CallerVerifier;
+};
 
 /**
  * One published definition's games, named by its digest. Its guest issuer is the world's origin and
@@ -152,8 +161,8 @@ export class PrivateGameHost {
       environment: env.PROVIDER_ENVIRONMENT ?? "",
     });
     // No identity links and no owner inspection are hosted: owner-only routes answer 501.
-    const { fetch } = games.bind(async () => undefined);
-    return { digest, fetch };
+    const { fetch, verifyToken } = games.bind(async () => undefined);
+    return { digest, fetch, verify: verifyToken };
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -172,6 +181,9 @@ export class PrivateGameHost {
       return served;
     }
     if (served.digest !== digest) return json({ error: "private-game-definition-mismatch" }, 503);
+    // A guest's token is verified only here, so its request budget is spent here too.
+    const refused = await admitDeferred(request, this.environment, served.verify);
+    if (refused !== undefined) return refused;
     const response = await served.fetch(request);
     await this.schedule();
     return response;

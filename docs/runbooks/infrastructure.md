@@ -118,7 +118,7 @@ Follow these steps in order.
    | Zone | Workers Routes: Edit | The hostname's Worker route |
    | Zone | Zone WAF: Edit | Removing a world's old zone rulesets (redeploy, retirement) |
 
-   A deploy and a redeploy use every row but Zone WAF: Edit and Workers Observability: Read, and so does a retirement. A token used only to deploy may omit Workers Observability: Read; the cloud check then cannot attach the Worker's logs to a server failure. A redeploy or retirement of a world whose state still holds old zone rulesets also uses Zone WAF: Edit, only to delete them; it refuses to delete one that holds a rule the world did not write, so move that rule out first.
+   A deploy, a redeploy and a retirement use every row but Zone WAF: Edit and Workers Observability: Read; without the latter the cloud check cannot attach the Worker's logs to a server failure. Zone WAF: Edit only deletes a world's old zone rulesets on a redeploy or retirement. A ruleset holding a rule the engine did not write (its own match only the world's host, or a Free zone's `/v1/*`) is refused: move that rule out first.
 
    Wave 3 staging measurements additionally require [Account Analytics Read](https://developers.cloudflare.com/analytics/graphql-api/getting-started/authentication/api-token-auth/).
 
@@ -153,7 +153,7 @@ A world owns only its hostname (`domains.runtime`, unused elsewhere): a proxied 
 - **SSL/TLS.** Full or Full (strict); the Worker refuses plain HTTP itself.
 - **Several worlds.** `cave.example.com` and `fixture.example.com` share nothing; redeploying or retiring one leaves the other serving.
 
-A world's old zone rulesets stay until its redeploy publishes the Worker; routing then deletes them. A deploy failing earlier keeps them.
+A world's old zone rulesets stay until its redeploy publishes the Worker; routing then deletes them. An earlier failure keeps them.
 
 ### Moving a deployment to the Clockgrove names
 

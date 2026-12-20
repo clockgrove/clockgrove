@@ -238,6 +238,7 @@ import {
   TypedQueueConsumer,
 } from "./queues.js";
 import {
+  admitPrivateGameRequest,
   admitRequest,
   type CallerVerifier,
   type RequestLimitBinding,
@@ -3351,17 +3352,21 @@ const verifyCaller =
 export default {
   fetch(request: Request, env: RuntimeEnvironment): Promise<Response> {
     // Guest play needs neither PostgreSQL nor the runtime's own authentication, but is still held
-    // to HTTPS and the caller's request budget.
+    // to HTTPS and the caller's request budget; a guest's is spent in its game's Durable Object,
+    // which alone holds the guest issuer's key.
     if (isPrivateGamesRoute(new URL(request.url).pathname)) {
       const games = env.PRIVATE_GAME_DO;
-      return (async () =>
-        refusePlainHttp(request, env) ??
-        (await admitRequest(request, env, verifyCaller(env))) ??
-        servePrivateGames(
-          request,
+      return (async () => {
+        const refused = refusePlainHttp(request, env);
+        if (refused !== undefined) return refused;
+        const admitted = await admitPrivateGameRequest(request, env, verifyCaller(env));
+        if (admitted instanceof Response) return admitted;
+        return servePrivateGames(
+          admitted,
           env,
           games && ((digest) => durableObject(env, games, digest)),
-        ))();
+        );
+      })();
     }
     return withRequestTrace(
       request,

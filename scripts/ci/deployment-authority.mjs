@@ -189,17 +189,36 @@ export function restoresRetiredRoles(others, backup) {
 
 // A zone's entry-point ruleset is the zone owner's too: a world's old one is deleted only while
 // every rule it holds (the plan's prior state) is one the world's configuration wrote before its
-// limits moved into its Worker, never with a rule the owner has added since.
+// limits moved into its Worker, never with a rule the owner has added since. Those are the rules
+// matching only the world's runtime host and, for a zone on Cloudflare's Free plan, which allowed
+// only the Path field, the engine's own runtime API rate limit, recognised by its whole shape.
+const freeZoneRateLimit = {
+  action: "block",
+  expression: 'http.request.uri.path wildcard "/v1/*"',
+  characteristics: ["cf.colo.id", "ip.src"],
+  period: 10,
+  mitigationTimeout: 10,
+};
+function isFreeZoneRateLimit(rule) {
+  const limit = rule?.ratelimit ?? {};
+  return (
+    rule?.action === freeZoneRateLimit.action &&
+    rule?.expression === freeZoneRateLimit.expression &&
+    JSON.stringify(limit.characteristics) === JSON.stringify(freeZoneRateLimit.characteristics) &&
+    limit.period === freeZoneRateLimit.period &&
+    limit.mitigation_timeout === freeZoneRateLimit.mitigationTimeout
+  );
+}
 export function assertOwnZoneRules(change, config) {
   if (!change.address.startsWith("cloudflare_ruleset.")) return;
   const host = `http.host eq "${config.domains.runtime}"`;
-  const own =
-    {
-      "cloudflare_ruleset.rate_limit[0]": [host],
-      "cloudflare_ruleset.waf[0]": [`${host} and not ssl`],
-    }[change.address] ?? [];
+  const own = {
+    "cloudflare_ruleset.rate_limit[0]": (rule) =>
+      rule?.expression === host || isFreeZoneRateLimit(rule),
+    "cloudflare_ruleset.waf[0]": (rule) => rule?.expression === `${host} and not ssl`,
+  }[change.address];
   assert(
-    (change.change.before?.rules ?? []).every((rule) => own.includes(rule?.expression)),
+    own && (change.change.before?.rules ?? []).every(own),
     `zone ruleset deletion refused: ${change.address} holds rules this world did not write`,
   );
 }

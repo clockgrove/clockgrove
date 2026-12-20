@@ -16,10 +16,11 @@ after a CORS preflight is answered and before any route, passes `request-admissi
 - **Request budget.** The `REQUEST_LIMIT` Workers Rate Limiting binding holds the world's
   `budgets.requestsPerMinute` over 60 seconds. Each request spends one unit under the caller's key, prefixed
   with the Worker's `RUNTIME_ORIGIN`: `sub:<iss> <sub>` from a bearer token the world's trusted
-  issuers verify (a guest token's subject is the guest), else `ip:<cf-connecting-ip>`, so a forged
+  issuers verify, else `ip:<cf-connecting-ip>`, so a forged
   or invalid token spends its sender's address budget, never the subject it names. An exhausted
   budget answers `429 {"error":"rate_limited"}` with `retry-after: 60`. Each world has its own
-  namespace and key prefix, so one world's traffic never spends another's budget, and players behind one address are counted apart.
+  namespace and key prefix, so worlds never share budgets, and players behind one address are counted apart.
+  A private-game guest token is verified, and charged, in its game's Durable Object, which holds its key.
   Cloudflare counts per location, so the limit is approximate. Without the binding (`local`, `ci`)
   nothing is limited.
 

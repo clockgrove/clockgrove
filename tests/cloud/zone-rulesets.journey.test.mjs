@@ -217,6 +217,48 @@ it("reviews a zone ruleset deletion as allowed only at routing, and no other del
     expect(review(address, expressions)).toThrow(
       `zone ruleset deletion refused: ${address} holds rules this world did not write`,
     );
+  // A Free zone's old rule counted the runtime API by path; the engine's own is deleted, recognised
+  // by its whole shape, and a rule only like it, or beside a tenant's, is refused.
+  const freeRule = {
+    action: "block",
+    expression: 'http.request.uri.path wildcard "/v1/*"',
+    enabled: true,
+    ratelimit: {
+      characteristics: ["cf.colo.id", "ip.src"],
+      period: 10,
+      requests_per_period: 20,
+      mitigation_timeout: 10,
+    },
+  };
+  const reviewRules = (address, rules) => () =>
+    verifyPlan(
+      {
+        resource_changes: [{ address, change: { actions: ["delete"], before: { rules } } }],
+      },
+      config,
+      "routing",
+      true,
+    );
+  expect(reviewRules("cloudflare_ruleset.rate_limit[0]", [freeRule])).not.toThrow();
+  for (const [address, rules] of [
+    ["cloudflare_ruleset.rate_limit[0]", [{ ...freeRule, action: "managed_challenge" }]],
+    [
+      "cloudflare_ruleset.rate_limit[0]",
+      [{ ...freeRule, expression: 'http.request.uri.path wildcard "/*"' }],
+    ],
+    [
+      "cloudflare_ruleset.rate_limit[0]",
+      [{ ...freeRule, ratelimit: { ...freeRule.ratelimit, period: 60 } }],
+    ],
+    [
+      "cloudflare_ruleset.rate_limit[0]",
+      [freeRule, { expression: 'http.host eq "shop.example.com"' }],
+    ],
+    ["cloudflare_ruleset.waf[0]", [freeRule]],
+  ])
+    expect(reviewRules(address, rules)).toThrow(
+      `zone ruleset deletion refused: ${address} holds rules this world did not write`,
+    );
 });
 
 // runDeployment exposes no phase list to inject, so this reads the order of its stage calls in
