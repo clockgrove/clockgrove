@@ -234,15 +234,24 @@ export default {
         games &&
         !env.CAVE_GAMES &&
         pathname === "/mcp" &&
+        request.method !== "OPTIONS" &&
         !request.headers.has("authorization")
       ) {
-        const guest = await handleGuestMcpRequest(request, {
-          games: (inner) => games.fetch(inner),
-          ownOrigin: origin,
-          clientOrigins: clientOrigins(env.CLIENT_ORIGINS),
+        // A preflight goes on to the worker, whose CORS answers it.
+        const origins = clientOrigins(env.CLIENT_ORIGINS);
+        let owner: Request | undefined;
+        const answer = await withCors(request, origins, async () => {
+          const guest = await handleGuestMcpRequest(request, {
+            games: (inner) => games.fetch(inner),
+            ownOrigin: origin,
+            clientOrigins: origins,
+          });
+          if (guest instanceof Response) return guest;
+          owner = guest;
+          return new Response(null, { status: 204 });
         });
-        if (guest instanceof Response) return guest;
-        request = guest;
+        if (owner === undefined) return answer;
+        request = owner;
       }
       return worker.fetch(request, { ...env, RUNTIME_ORIGIN: origin });
     }

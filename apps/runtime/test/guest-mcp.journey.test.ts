@@ -26,6 +26,7 @@ type Pin = "2026-07-28" | "2025-11-25";
 
 const ENTRY = path.resolve(import.meta.dirname, "../src/cloudflare-entry.ts");
 const ORIGIN = "https://cave.example";
+const APP = "https://app.example";
 
 let owner: string;
 let script: string;
@@ -35,7 +36,8 @@ const running = new Set<World>();
 
 beforeAll(async () => {
   owner = await mkdtemp(path.join(tmpdir(), "guest-mcp-"));
-  // The cave: a dark hall whose hammer, found by touch, is a light; reaching the gallery wins.
+  // The cave: a dark hall whose hammer, found by touch, is a light. Three points win it: touching
+  // in the dark, taking the hammer and reaching the gallery.
   const source = await lighthouseSource((policy) => ({
     ...policy,
     opening: "You wake in a dark cave.",
@@ -44,8 +46,12 @@ beforeAll(async () => {
       item.id === "beacon.hammer" ? { ...item, discoverBy: "touch", light: true } : item,
     ),
     game: {
-      points: [{ id: "charts", when: { kind: "moved", spaceId: "beacon.gallery" } }],
-      win: { points: ["charts"] },
+      points: [
+        { id: "felt", when: { kind: "sensed", sense: "touch" } },
+        { id: "hammer", when: { kind: "pickup", objectId: "beacon.hammer" } },
+        { id: "charts", when: { kind: "moved", spaceId: "beacon.gallery" } },
+      ],
+      win: { points: ["felt", "hammer", "charts"] },
     },
   }));
   const [bundled, published] = await Promise.all([
@@ -64,7 +70,7 @@ afterAll(async () => {
 });
 
 /** The hosted entry in workerd as a deployed world binds it; `games: false` serves no game. */
-async function start(persistence: string, games = true): Promise<World> {
+async function start(persistence: string, games = true, budget?: number): Promise<World> {
   const world = new Miniflare(
     convertV4MiniflareOptions({
       name: "guest-mcp",
@@ -81,8 +87,14 @@ async function start(persistence: string, games = true): Promise<World> {
         durableObjects: { PRIVATE_GAME_DO: { className: "PrivateGameDO", useSQLite: true } },
       }),
       r2Buckets: ["ASSETS_BUCKET"],
+      ...(budget !== undefined && {
+        ratelimits: {
+          REQUEST_LIMIT: { namespace_id: "1001", simple: { limit: budget, period: 60 } },
+        },
+      }),
       bindings: {
         RUNTIME_ORIGIN: ORIGIN,
+        CLIENT_ORIGINS: JSON.stringify([APP]),
         TRUSTED_ISSUERS: "[]",
         PROVIDER_ENVIRONMENT: "local",
         ...(games && { PRIVATE_GAME_DEFINITION: digest }),
@@ -158,7 +170,7 @@ async function playToWin(player: Guest) {
     const action = view.actions.find((candidate: { kind: string }) => candidate.kind === kind);
     expect(action, `${kind} in ${JSON.stringify(view.actions)}`).toBeDefined();
     const ids = view.things.map(({ id }: { id: string }) => id);
-    const exits = view.exits.map(({ name }: { name: string }) => name);
+    const exits = view.exits.map(({ id }: { id: string }) => id);
     for (const [key, operand] of Object.entries(action))
       if (key !== "kind") expect(key === "exit" ? exits : ids).toContain(operand);
     last = await player.act(action);
@@ -205,6 +217,24 @@ it("plays the cave as a guest over the world's /mcp on both protocol versions", 
   ]);
   expect(dark.actions).toContainEqual({ kind: "pickup", objectId: "visitor-object-5" });
   expect(dark.actions).toContainEqual({ kind: "touch" });
+  expect(dark.place).toEqual({
+    id: expect.stringMatching(/^visitor-place-\d+$/u),
+    name: "Darkness",
+    description: "It is too dark to see.",
+  });
+
+  // A name is never an operand: the hammer by its name is refused, and the turn stays.
+  const named = await a.act({ kind: "pickup", objectId: "Hammer" });
+  expect([named.error, named.value]).toEqual([
+    true,
+    {
+      ok: false,
+      status: 422,
+      error: "unknown-id",
+      reason: "Hammer is not an id the current look lists.",
+    },
+  ]);
+  expect((await a.look()).value.answer.turn).toBe(1);
 
   // A's token reaches neither B's look nor B's act, and B's game is unchanged.
   const bBefore = (await b.look()).value;
@@ -217,7 +247,7 @@ it("plays the cave as a guest over the world's /mcp on both protocol versions", 
   const push = await a.act({ kind: "listen" }, foreign);
   expect([push.error, push.value]).toEqual([
     true,
-    { ok: false, status: 404, error: "unknown-game" },
+    { ok: false, status: 403, error: "authorization_refused" },
   ]);
   expect((await b.look()).value).toEqual(bBefore);
 
@@ -228,6 +258,7 @@ it("plays the cave as a guest over the world's /mcp on both protocol versions", 
     expect((await b.act({ kind: "listen" })).error).toBe(false);
     const won = await playToWin(player);
     expect(won.value.outcome).toBe("won");
+    expect(won.value).toMatchObject({ score: 3, maximumScore: 3 });
     results.push(won.texts.includes("You have won."));
     await player.client.close();
   }
@@ -241,6 +272,27 @@ it("plays the cave as a guest over the world's /mcp on both protocol versions", 
   expect(statuses.filter((status) => status === 401)).toEqual([]);
   expect(challenges).toEqual([]);
   await Promise.all([a.client.close(), b.client.close()]);
+
+  // A browser client's preflight is answered, and a guest call carries its CORS headers.
+  const preflight = await world.dispatchFetch(`${ORIGIN}/mcp`, {
+    method: "OPTIONS",
+    headers: { origin: APP, "access-control-request-method": "POST" },
+  });
+  expect(preflight.status).toBe(204);
+  expect(preflight.headers.get("access-control-allow-origin")).toBe(APP);
+  const listed = await world.dispatchFetch(`${ORIGIN}/mcp`, {
+    method: "POST",
+    headers: {
+      origin: APP,
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+      "mcp-protocol-version": "2025-11-25",
+    },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
+  });
+  expect(listed.status).toBe(200);
+  expect(listed.headers.get("access-control-allow-origin")).toBe(APP);
+  await listed.arrayBuffer();
 
   // An owner tool without a credential takes today's path, as on a world serving no games.
   const ownerCall = async (target: World) => {
@@ -267,4 +319,10 @@ it("plays the cave as a guest over the world's /mcp on both protocol versions", 
   expect(served).toEqual(today);
   // Neither world binds the owner's MCP backend, so today's path answers that it is unavailable.
   expect(served).toEqual({ status: 503, challenge: null, body: '{"error":"mcp_unavailable"}' });
+
+  // With one request left in the caller's budget, the owner call spends it once and still gets
+  // today's answer, not a 429 from charging the same request twice.
+  const last = await start("last", true, 1);
+  expect(await ownerCall(last)).toEqual(served);
+  expect((await ownerCall(last)).status).toBe(429);
 }, 60_000);

@@ -90,8 +90,8 @@ of an owner tool, and any request with a bearer, take the token path. A no-beare
 | Tool | Returns |
 | --- | --- |
 | `start_game` `{}` | A new guest's game (`POST /v1/private-games`): `{gameId, token, opening?, answer}`, `opening` only if the visitor policy gives one, `answer` the [private-game answer](private-games.md#play). |
-| `look` `{gameId, token}` | `GET .../{gameId}/look`: `{answer, exits, things, actions}`. `exits` are `{name}`, the `move` operand; `things` in reach, even in the dark, are `{id, name, description, carried}`; `actions` are those accepted now. Works with assists off. |
-| `act` `{gameId, token, action}` | One typed action except `referee`, naming things by `look` ids; the next answer with the world's text (place, `changes`, `found`, `sounds`) or `refusal: {code, reason}`. |
+| `look` `{gameId, token}` | `GET .../{gameId}/look`: `{answer, place, exits, things, actions}`. `place` and `exits` are `{id, name, description}`, an exit's `id` the `move` operand; `things` in reach, even in the dark, are `{id, name, description, carried}`; `actions` are those accepted now. Works with assists off. |
+| `act` `{gameId, token, action}` | One typed action except `referee`, naming things only by current `look` ids (else `unknown-id`); the next answer with the world's text (place, `changes`, `found`, `sounds`) or `refusal: {code, reason}`. |
 
 The token is the guest's secret: it reaches only its own game (another's answers as unknown) and
 expires with the game after 14 idle days. A failed call is a tool error `{ok: false, status,

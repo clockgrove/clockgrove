@@ -790,10 +790,13 @@ export function createPrivateGameWorld(
       const { spaceId, state, senses } = before;
       const visitor = { personaId, spaceId, senses };
       const exits = rooms.exits(spaceId);
+      const answer = read();
       return {
+        spaceId,
+        answer,
         exits,
         ...actionScene(
-          read(),
+          answer,
           exits,
           seen.names,
           policy,
@@ -824,8 +827,30 @@ export function createPrivateGameWorld(
         rooms.wayBack(current().spaceId, place, occurrence),
       availableActions: () => scene().actions,
       scene() {
-        const { exits, things, actions } = scene();
-        return { exits: [...exits].map((name) => ({ name })), things, actions };
+        const { spaceId, answer, exits, things, actions } = scene();
+        const { look } = answer;
+        // Public handles only: a place by its pack position, an exit by the name `move` takes.
+        const place = look.ok && {
+          id: `visitor-place-${policy.spaces.findIndex(({ id }) => id === spaceId)}`,
+          name: look.name,
+          description: look.description,
+        };
+        return {
+          ...(place && { place }),
+          exits: [...exits].map((name) => {
+            const to =
+              (look.ok ? look.exits.find((exit) => exit.name === name)?.destination : undefined) ??
+              rooms.leadsTo(spaceId, name);
+            return {
+              id: name,
+              name,
+              description:
+                to === undefined ? "You have not been this way yet." : `It leads to ${to}.`,
+            };
+          }),
+          things,
+          actions,
+        };
       },
       hintCosts: () => clonePlain(costs),
       history: () =>

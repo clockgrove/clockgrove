@@ -161,8 +161,9 @@ Neither spends a turn or changes the journal.
   empty list here and `null` for an unknown, ambiguous or unreachable destination.
 - `game.availableActions()` returns accepted actions using visible exits, public item
   handles, local discoveries and inventory. After winning it returns an empty list.
-- `game.scene()` returns `{ exits, things, actions }`: the exits the player can take now
-  as `{ name }`, the items behind those actions as `{ id, name, description, carried }`,
+- `game.scene()` returns `{ place, exits, things, actions }`: the place as `{ id, name,
+  description }` with a public `visitor-place-<n>` id, the exits the player can take now (a
+  lit one even in the dark) as `{ id, name, description }`, `id` the `move` operand, the items behind those actions as `{ id, name, description, carried }`,
   including things found in the dark and after winning, and `availableActions()`.
 
 ## Request a hint

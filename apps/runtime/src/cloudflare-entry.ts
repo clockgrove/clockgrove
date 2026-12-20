@@ -3366,34 +3366,13 @@ export default {
   async fetch(request: Request, env: RuntimeEnvironment): Promise<Response> {
     const url = new URL(request.url);
     const games = env.PRIVATE_GAME_DO;
-    if (
+    // A caller with no credential plays as a guest; a preflight is answered by CORS below.
+    const guestMcp =
       url.pathname === "/mcp" &&
+      request.method !== "OPTIONS" &&
       !request.headers.has("authorization") &&
-      games &&
-      (env as PrivateGameEnvironment).PRIVATE_GAME_DEFINITION
-    ) {
-      // A caller with no credential plays as a guest, charged here once for the whole exchange.
-      const refused = refusePlainHttp(request, env);
-      if (refused !== undefined) return refused;
-      const admitted = await admitPrivateGameRequest(request, env, verifyCaller(env));
-      if (admitted instanceof Response) return admitted;
-      const guest = await handleGuestMcpRequest(admitted, {
-        games: (inner) => {
-          const headers = new Headers(inner.headers);
-          headers.set(ADMITTED_HEADER, "1");
-          return servePrivateGames(new Request(inner, { headers }), env, (digest) =>
-            durableObject(env, games, digest),
-          );
-        },
-        ownOrigin: env.RUNTIME_ORIGIN ?? url.origin,
-        clientOrigins: clientOrigins(env.CLIENT_ORIGINS),
-      });
-      if (guest instanceof Response) return guest;
-      // Not a guest call: today's path answers it, holding it to its own admission.
-      const headers = new Headers(guest.headers);
-      headers.delete(ADMITTED_HEADER);
-      request = new Request(guest, { headers });
-    }
+      games !== undefined &&
+      Boolean((env as PrivateGameEnvironment).PRIVATE_GAME_DEFINITION);
     // Guest play needs neither PostgreSQL nor the runtime's own authentication, but is still held
     // to HTTPS and the caller's request budget; a guest's is spent in its game's Durable Object,
     // which alone holds the guest issuer's key.
@@ -3414,13 +3393,32 @@ export default {
       request,
       async () =>
         refusePlainHttp(request, env) ??
-        withCors(
-          request,
-          clientOrigins(env.CLIENT_ORIGINS),
-          async () =>
-            (await admitRequest(request, env, verifyCaller(env), verifyTicketCaller(env))) ??
-            runtimeFetch(request, env),
-        ),
+        withCors(request, clientOrigins(env.CLIENT_ORIGINS), async () => {
+          if (!guestMcp || games === undefined)
+            return (
+              (await admitRequest(request, env, verifyCaller(env), verifyTicketCaller(env))) ??
+              runtimeFetch(request, env)
+            );
+          // Charged here once for the whole exchange, an owner tool's fallback included.
+          const admitted = await admitPrivateGameRequest(request, env, verifyCaller(env));
+          if (admitted instanceof Response) return admitted;
+          const guest = await handleGuestMcpRequest(admitted, {
+            games: (inner) => {
+              const headers = new Headers(inner.headers);
+              headers.set(ADMITTED_HEADER, "1");
+              return servePrivateGames(new Request(inner, { headers }), env, (digest) =>
+                durableObject(env, games, digest),
+              );
+            },
+            ownOrigin: env.RUNTIME_ORIGIN ?? url.origin,
+            clientOrigins: clientOrigins(env.CLIENT_ORIGINS),
+          });
+          if (guest instanceof Response) return guest;
+          // Not a guest call: today's path answers it (its challenge), already admitted above.
+          const headers = new Headers(guest.headers);
+          headers.delete(ADMITTED_HEADER);
+          return runtimeFetch(new Request(guest, { headers }), env);
+        }),
     );
   },
   async queue(batch: MessageBatch, env: RuntimeEnvironment): Promise<void> {

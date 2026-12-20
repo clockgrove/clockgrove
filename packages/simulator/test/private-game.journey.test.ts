@@ -820,6 +820,36 @@ it("offers only accepted commands on perceived targets without playing them", as
   expect(game.availableActions()).toEqual([]);
 });
 
+it("offers a lit exit of a dark room on first entry, with public place and exit handles", async () => {
+  const { issuer, world } = await lighthouse((policy) => ({
+    ...policy,
+    spaces: policy.spaces.map((room) => ({
+      ...room,
+      dark: room.id === "beacon.hall",
+      exits: room.exits.map((exit) => ({ ...exit, lit: exit.name === "north" })),
+    })),
+  }));
+  const game = world.start(issuer);
+  const dark = game.scene();
+  expect(dark.place).toEqual({
+    id: expect.stringMatching(/^visitor-place-\d+$/u),
+    name: "Darkness",
+    description: "It is too dark to see.",
+  });
+  expect(dark.exits).toEqual([
+    { id: "north", name: "north", description: "You have not been this way yet." },
+  ]);
+  expect(dark.actions).toContainEqual(north);
+  expect(game.act(north).refusal).toBeUndefined();
+  const tower = game.scene();
+  expect(tower.place?.id).not.toBe(dark.place?.id);
+  expect(tower.exits).toContainEqual({
+    id: "south",
+    name: "south",
+    description: "It leads to Lighthouse hall.",
+  });
+});
+
 it("refuses guarded caves on ordinary start, resume and replay", async () => {
   const { world, issuer } = await lighthouse((policy) => ({
     ...policy,

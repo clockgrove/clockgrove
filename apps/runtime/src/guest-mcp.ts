@@ -48,6 +48,23 @@ const message = (body: unknown) =>
     ? (body as Record<string, unknown>)
     : undefined;
 
+const ids = (list: unknown) =>
+  new Set(Array.isArray(list) ? list.map((entry) => message(entry)?.id) : []);
+
+/**
+ * The first thing `action` names that is not a thing's id `look` listed. An exit's id is the name
+ * `move` takes, so a move goes to the world, which refuses an exit it does not offer (`too-dark`,
+ * `no-exit`) itself.
+ */
+function unlistedOperand(action: unknown, look: Record<string, unknown> | undefined) {
+  const things = ids(look?.things);
+  for (const [field, value] of Object.entries(message(action) ?? {})) {
+    if (field === "kind" || field === "use" || field === "exit") continue;
+    if (!things.has(value)) return String(value);
+  }
+  return undefined;
+}
+
 /**
  * A world's `/mcp` for a caller with no credential: guest play of the world's private games, with
  * no session and never an authorization challenge. A call to any other tool is handed back as a
@@ -153,6 +170,20 @@ export async function handleGuestMcpRequest(
             token: string;
             action: unknown;
           };
+          // Ids only: an operand must be one the current look lists, so no name ever resolves.
+          const seen = await call(`/${gameId}/look`, token);
+          if (!seen.ok) return answer(seen, (body) => body);
+          const unknown = unlistedOperand(action, message(await seen.json()));
+          if (unknown !== undefined) {
+            const text = JSON.stringify({
+              ok: false,
+              status: 422,
+              error: "unknown-id",
+              reason: `${unknown} is not an id the current look lists.`,
+            });
+            fail(text);
+            return { content: [{ type: "text" as const, text }], isError: true };
+          }
           const response = await call(`/${gameId}/act`, token, {
             method: "POST",
             body: JSON.stringify(action),

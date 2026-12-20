@@ -18,7 +18,8 @@ export function visitedRooms(policy: PrivateGameDefinition["policy"]) {
     if (!dark) room.name = look.name;
     const source = policy.spaces.find(({ id }) => id === look.spaceId)!;
     for (const exit of source.exits) {
-      if (!dark || remembersVisitorExit(policy, visitor, source, exit))
+      // A lit exit shows even in the dark, and the kernel lets a visitor take it there.
+      if (!dark || exit.lit || remembersVisitorExit(policy, visitor, source, exit))
         room.exits.set(exit.name, decodeOpaqueId(exit.to, "SpaceId"));
     }
     rooms.set(look.spaceId, room);
@@ -57,7 +58,12 @@ export function visitedRooms(policy: PrivateGameDefinition["policy"]) {
   function exits(id: SpaceId) {
     return new Set(rooms.get(id)?.exits.keys());
   }
-  return { record, wayBack, exits };
+  /** The place an exit leads to, by the name it was last seen under, once the visitor has been. */
+  function leadsTo(id: SpaceId, exit: string) {
+    const to = rooms.get(id)?.exits.get(exit);
+    return to === undefined ? undefined : rooms.get(to)?.name;
+  }
+  return { record, wayBack, exits, leadsTo };
 }
 
 export type SceneThing = { id: string; name: string; description: string; carried: boolean };
