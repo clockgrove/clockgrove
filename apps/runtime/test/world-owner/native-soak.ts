@@ -7,6 +7,8 @@ import {
   type RuntimeMetricPoint,
 } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
+// @ts-expect-error -- repository-local qualification helper has no declarations.
+import { calibrate, hostBound } from "../../../../packages/testkit/src/host-calibration.mjs";
 // biome-ignore format: @ts-expect-error covers only the next line.
 // @ts-expect-error -- repository-local qualification helper has no declarations.
 import { NATIVE_SOAK_MEASURES, startNativeSoak } from "../../../../packages/testkit/src/soak/native.mjs";
@@ -44,10 +46,14 @@ const DAY = 86_400_000n;
 const FILE = "packages/testkit/src/soak/native-year.mjs";
 // Same overlapping resident workload as the scenario year qualification.
 const ARRIVALS = SOAK_ARRIVAL_DAYS;
-// Existing native reference qualification uses a25-minute subprocess deadline.
-const ROUTE_TIMEOUT_MS = 25 * 60_000;
+// Decision: each route gets the native reference qualification's 25-minute subprocess deadline on
+// the reference host, stretched on a slower host by its calibration: GitHub's runners take from
+// about 1,000 s to over 1,500 s for the same route (#1637).
+const BASE_ROUTE_TIMEOUT_MS = 25 * 60_000;
 
 export async function runNativeSoak(directory: string, horizonDays: number) {
+  const calibrationMs = calibrate();
+  const routeTimeoutMs = hostBound(BASE_ROUTE_TIMEOUT_MS, calibrationMs);
   const manifest = {
     kind: "clockgrove.native-year-qualification",
     horizonDays,
@@ -57,10 +63,10 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
   try {
     for (const route of ["off", "scripted"] as const) {
       const routeStarted = performance.now();
-      const deadline = routeStarted + ROUTE_TIMEOUT_MS;
+      const deadline = routeStarted + routeTimeoutMs;
       let controls: Awaited<ReturnType<typeof runNativeSoakModes>> | undefined;
       await runNativeWorldOwnerProcess(FILE, "fixture/reference+soak-learning-off", {
-        timeoutMs: ROUTE_TIMEOUT_MS,
+        timeoutMs: routeTimeoutMs,
         prepare: grantPolicyAccess,
         qualification: () =>
           withNativeWorldOwner(
@@ -432,7 +438,8 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
               // Wall time against the route's deadline: the two mode runs, then the measured year.
               const now = performance.now();
               const timing = {
-                budgetMs: ROUTE_TIMEOUT_MS,
+                budgetMs: routeTimeoutMs,
+                calibrationMs,
                 controlModesMs: Math.round(controlsEnded - routeStarted),
                 referenceModesMs: Math.round(referenceEnded - controlsEnded),
                 measuredMs: Math.round(now - referenceEnded),
