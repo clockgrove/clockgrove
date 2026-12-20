@@ -76,8 +76,7 @@ The usual authentication, body size and game capacity limits apply.
 
 ## Play
 
-Append the following paths to `/v1/private-games/{gameId}`. Responses are JSON. Of these play requests, only
-`POST /act` takes a body. A game answer contains `gameId`, `guestId`, `turn`, `score`,
+Append the following paths to `/v1/private-games/{gameId}`. Responses are JSON. Of these play requests, send the JSON body shown below or an empty object for other POSTs. A game answer contains `gameId`, `guestId`, `turn`, `score`,
 `outcome` (`playing` or `won`), `look` and `inventory`. It may include `sounds`, `changes`,
 `found` and `refusal`. Both the answer and `GET /score` include `maximumScore` for scored
 games and `rank` when the player has reached a title's threshold. The highest qualifying
@@ -91,6 +90,9 @@ Hint costs still reduce that score.
 | GET /why-score | `{points}` with active awards and hint costs, each giving its cause position and event kind |
 | GET /journal | `{journal, refusals}` with turn-zero start and superseded history |
 | GET /recap | `{journal}` in the player's view |
+| POST /assists | Send `{enabled: boolean}`. Returns `{assists: boolean}` |
+| GET /way-back?place=NAME | Shortest `path` of `{exit, place}` steps to a visited room by name |
+| GET /actions | `actions` accepted here now using perceived exits, items and inventory |
 | GET /hint | `{hint}` with a `move` action for the first visible exit, or `null` after a win or if no exit is visible |
 | POST /hint | Send `{}` to request a pack hint. Returns `{hint: {level, text, cost}}` or `{refusal: {code, reason}}`. SDK: `PrivateGameClient.hint(gameId, token)` |
 | GET /why | `{refusal}` with the last refusal's code and reason, or null |
@@ -99,6 +101,17 @@ Hint costs still reduce that score.
 | POST /act | Answer after one action |
 | POST /undo | Answer after undoing the last active turn, including points and win |
 | POST /start-over or POST /restart | Answer at turn zero under the same game id, retaining history |
+
+Assists start off for every game, including copies. Call `PrivateGameClient.setAssists(gameId, token, true)`
+to enable them. The setting survives undo, resume and restart. While enabled, every successful play
+response includes `assists: true`, including refusals. Pass `false` to turn them off. When off, GET /hint
+returns `{hint: null}` and POST /hint, /actions and /way-back refuse with `hints-off`.
+
+Use `wayBack(gameId, token, place)` and `availableActions(gameId, token)` on the same client.
+Routes follow public exits between rooms seen since the last restart, including visits later undone.
+The path is empty here and null for unknown, ambiguous or unreachable names. A route describes
+the map even if a carried item prevents travel. Only the actions list checks current conditions.
+No assist uses a model or takes a turn.
 
 Positions in `journal` and `refusals` each start at one. An invalid selector returns 400
 `invalid-query`, a missing position 404 `unknown-event`. The start, actions and controls

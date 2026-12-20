@@ -350,13 +350,15 @@ export function openPrivateGames(options: {
         "journal",
         "recap",
         "hint",
+        "way-back",
+        "actions",
         "calls",
         "costs",
       ].includes(operation);
     const copy = request.method === "POST" && operation === "copy";
     const write =
       request.method === "POST" &&
-      ["act", "undo", "start-over", "restart", "calls", "hint"].includes(operation);
+      ["act", "undo", "start-over", "restart", "calls", "hint", "assists"].includes(operation);
     if (!start && !list && !worldCosts && !(id && (read || write || copy || complete)))
       return json({ error: "unknown-route" }, 404);
 
@@ -495,6 +497,7 @@ export function openPrivateGames(options: {
       note = undefined;
     }
     let input: GameAction | undefined;
+    let enabled: boolean | undefined;
     function validate() {
       if (!note) return "invalid-call";
       if (text === null) return "invalid-body";
@@ -526,6 +529,21 @@ export function openPrivateGames(options: {
         )
           end++;
         source = source.slice(0, end);
+      } else if (operation === "assists") {
+        try {
+          const value: unknown = JSON.parse(text);
+          if (
+            !value ||
+            typeof value !== "object" ||
+            Object.keys(value).length !== 1 ||
+            !("enabled" in value) ||
+            typeof value.enabled !== "boolean"
+          )
+            return "invalid-body";
+          enabled = value.enabled;
+        } catch {
+          return "invalid-body";
+        }
       } else if (operation === "act") {
         try {
           input = action(JSON.parse(text));
@@ -580,15 +598,40 @@ export function openPrivateGames(options: {
             ),
           };
         if (operation === "calls") return { call: callRecord(note, "not-understood") };
-        const result = (data: unknown, status = 200, outcome = "ok") => ({
-          response: json(data, status),
+        const tagged = (data: object) => (saved.assists ? { ...data, assists: true } : data);
+        const result = (data: object, status = 200, outcome = "ok") => ({
+          response: json(status === 200 ? tagged(data) : data, status),
           call: callRecord(note, outcome),
         });
         const game = world.resume(issuer, saved.journal);
+        if (enabled !== undefined) {
+          return {
+            response: json({ assists: enabled }),
+            call: callRecord(note, "ok"),
+            next: { journal: saved.journal, answer: game.read(), assists: enabled },
+          };
+        }
+        if (!saved.assists && ["hint", "way-back", "actions"].includes(operation)) {
+          if (operation === "hint" && read) return result({ hint: null });
+          rejected = true;
+          return result(
+            { refusal: { code: "hints-off", reason: "Assists are off." } },
+            200,
+            "hints-off",
+          );
+        }
         let answer: GameAnswer;
         switch (operation) {
           case "answer":
             return result(inspect ? game.read() : playerAnswer(game.read()));
+          case "actions":
+            return result({ actions: game.availableActions() });
+          case "way-back": {
+            const place = searchParams.get("place");
+            if (!place || searchParams.size !== 1)
+              return result({ error: "invalid-query" }, 400, "invalid-query");
+            return result({ path: game.wayBack(place) });
+          }
           case "hint": {
             if (read) return result({ hint: playerHint(playerAnswer(game.read())) });
             const response = game.hint();
@@ -598,7 +641,7 @@ export function openPrivateGames(options: {
             }
             const journal = game.snapshot().journal;
             return {
-              response: json(response),
+              response: json(tagged(response)),
               call: callRecord(note, "ok", saved.journal.length, journal),
               next: { journal, answer: game.read() },
             };
@@ -656,7 +699,7 @@ export function openPrivateGames(options: {
         const win = options.definition.policy.game?.win;
         const directWin = operation === "act" && answer.outcome === "won" && win && "kind" in win;
         return {
-          response: json(playerAnswer(answer)),
+          response: json(tagged(playerAnswer(answer))),
           call: callRecord(
             note,
             answer.refusal?.code ?? (answer.outcome === "won" ? "won" : "ok"),
