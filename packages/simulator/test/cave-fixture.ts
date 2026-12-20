@@ -17,16 +17,17 @@ import { loadPack } from "./conformance/pack-source.js";
 import { type Json, sha256Hex } from "./fixtures/lamp-hall.js";
 
 /** A sealed six-room pack, optionally with no return passage from the gallery. */
-export async function caveFixture(trap = false, variant?: "stairs" | "fork") {
+export async function caveFixture(trap = false, variant?: "stairs" | "fork" | "recall-trap") {
   const { source } = await loadPack(join(import.meta.dirname, "fixtures/expedition"));
   const { manifest, resources } = source;
   const path = "policies/visitors.json";
   const base = parseVisitorPolicy(decodeResource(resources[path]!, path));
+  const recallTrap = variant === "recall-trap";
   const actors = [
     ["lantern", "hut"],
     ["key", "hut"],
-    ["stone", variant === "stairs" ? "stairs" : "mouth"],
-    ["slate", "mouth"],
+    ["stone", recallTrap ? "ledge" : variant === "stairs" ? "stairs" : "mouth"],
+    ["slate", recallTrap ? "stairs" : "mouth"],
     ["fork", "seep"],
     ["pin", "mouth"],
     ["tinker", "mouth"],
@@ -59,12 +60,12 @@ export async function caveFixture(trap = false, variant?: "stairs" | "fork") {
     items: [
       { id: "cave.lantern", weight: 1 },
       { id: "cave.key", weight: 1 },
-      { id: "cave.stone", weight: 1, sound: "hum" },
+      { id: "cave.stone", weight: 1, ...(!recallTrap && { sound: "hum" }) },
       { id: "cave.slate", weight: 4 },
       { id: "cave.fork", weight: 1, sound: "ring" },
       { id: "cave.pin", weight: 1 },
     ],
-    treasures: ["cave.stone"],
+    treasures: recallTrap ? ["cave.stone", "cave.slate"] : ["cave.stone"],
     guards: [
       { from: "cave.hut", exit: "mouth", keyId: "cave.key", refusal: "Bring the key." },
       {
@@ -76,10 +77,13 @@ export async function caveFixture(trap = false, variant?: "stairs" | "fork") {
       {
         from: "cave.stairs",
         exit: "ledge",
-        toolId: variant === "fork" ? "cave.fork" : "cave.key",
+        toolId: recallTrap ? "cave.slate" : variant === "fork" ? "cave.fork" : "cave.key",
         targetId: "cave.gate",
-        refusal:
-          variant === "fork" ? "Strike the gate with the fork." : "Turn the key in the gate.",
+        refusal: recallTrap
+          ? "Use the grey stone."
+          : variant === "fork"
+            ? "Strike the gate with the fork."
+            : "Turn the key in the gate.",
       },
       ...(variant === "stairs"
         ? [
@@ -96,7 +100,9 @@ export async function caveFixture(trap = false, variant?: "stairs" | "fork") {
       tinker: {
         actorId: "cave.tinker",
         fixed: "collect",
-        route: ["cave.mouth", "cave.seep", "cave.stairs", "cave.seep"],
+        route: recallTrap
+          ? ["cave.mouth", "cave.seep"]
+          : ["cave.mouth", "cave.seep", "cave.stairs", "cave.seep"],
         choir: "cave.seep",
         trinkets: ["cave.pin"],
       },
@@ -114,7 +120,10 @@ export async function caveFixture(trap = false, variant?: "stairs" | "fork") {
     entities,
     spaces: base.spaces.map((room) => ({
       ...room,
-      ...(room.id === "cave.ledge" && { dark: true }),
+      ...(room.id === "cave.ledge" && !recallTrap && { dark: true }),
+      ...(recallTrap &&
+        room.id === "cave.stairs" && { exits: room.exits.filter((e) => e.name === "ledge") }),
+      ...(recallTrap && room.id === "cave.ledge" && { exits: [{ name: "seep", to: "cave.seep" }] }),
       ...(trap && room.id === "cave.gallery" && { exits: [] }),
     })),
     game: { cave },

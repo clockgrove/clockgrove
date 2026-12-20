@@ -258,7 +258,17 @@ key includes visitor locations, each item's location or owner or deposit credit,
 lantern state, open passages, walk phase, ordered exchanges and victory. Command
 history and elapsed time cannot affect later moves. The only cache is home, so the
 number of possible item locations stays bounded even on a long route. Winning
-positions have no successors. Shared contention is checked separately.
+positions have no successors. The position count and shortest walkthrough describe solo play.
+
+The checker also proves a shared recovery strategy. A fresh visitor at home
+can recall all holdings and wait until the walk returns to phase zero. No
+other visitor then affects that visitor's moves. The checker searches for a
+winning route from each possible resulting board, including exchanges,
+items dropped at home, deposits and a returned fork. It ignores credit
+identity, optional silent trinkets and already-open passages, which can only
+help. It includes combinations that may never arise together. A refusal
+`UNPROVEN_RECOVERY` gives the conservative board where this strategy failed
+and does not claim it is a reachable trap.
 
 ### Host a cave session
 

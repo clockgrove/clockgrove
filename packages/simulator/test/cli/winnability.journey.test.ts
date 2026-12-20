@@ -125,8 +125,8 @@ it("finds a win from every cave position including every confirmed death recover
   });
 });
 
-async function caveCheck(trap = false) {
-  const { source } = await caveFixture(trap);
+async function caveCheck(trap = false, variant?: "stairs" | "recall-trap") {
+  const { source } = await caveFixture(trap, variant);
   const { path, dispose } = await temporaryDirectory();
   onTestFinished(dispose);
   await writeFile(join(path, "manifest.json"), encodeResource(source.manifest));
@@ -137,7 +137,7 @@ async function caveCheck(trap = false) {
   }
   const run = await runExecutable(["pack", "winnability", "--pack", path]);
   expect(run.stderr).toBe("");
-  expect(run.exitCode).toBe(trap ? 1 : 0);
+  expect(run.exitCode).toBe(trap || variant === "recall-trap" ? 1 : 0);
   return readEnvelope(run.stdout);
 }
 
@@ -178,6 +178,30 @@ it("reports a shortest route into a gallery with no return even when victory is 
       phase: 1,
       collected: ["cave.stone"],
       won: false,
+    },
+  });
+});
+
+it("checks an exchanged treasure recalled behind an impassable entrance", async () => {
+  expect((await caveCheck(false, "stairs")).result).toMatchObject({ positions: 1876 });
+});
+
+it("rejects a shared recovery that bypasses the only way to open the return passage", async () => {
+  // Alice takes the grey stone on the stairs. Bob recalls her key, bringing her
+  // home before she opens the exit. Banking the grey stone strands the other one.
+  const failure = await caveCheck(false, "recall-trap");
+  expect(failure.refusal?.code).toBe("UNPROVEN_RECOVERY");
+  expect(failure.result).toMatchObject({
+    state: {
+      opened: [],
+      locations: [
+        { room: "cave.hut" },
+        { room: "cave.hut" },
+        { room: "cave.ledge" },
+        { credit: "solo" },
+        { room: "cave.seep" },
+        "tinker",
+      ],
     },
   });
 });
