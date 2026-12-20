@@ -2,16 +2,71 @@
 
 The local world serves [private games](../../packages/simulator/docs/private-game.md) from its
 visitor pack at `/v1/private-games`. Each game begins at genesis. No action changes the shared world.
+A deployed world serves the same player routes when it is set up for them; see [Hosted](#hosted).
 
 Run `pnpm dev:world --pack <directory>` with a pack that declares a visitor policy.
 The service starts from the seeded pack. The first visitor policy's optional `game`
 defines points, ranks and the win condition. Without a win condition, play is open-ended.
 Packs without a visitor policy serve only the existing shared routes.
 
+## Install a local cave
+
+Pass the [Bellwater pack](../../examples/world-packs/bellwater/README.md) to
+`runLocalWorld` with `caveMode: "private"` (default) or `caveMode: "shared"`.
+A pack declaring `game.cave` uses the following routes in place of ordinary
+private games. All paths are relative to `/v1/private-games/cave`.
+
+- Send `POST` to this root to start a private copy or join the shared board.
+  Private starts issue a fresh secret bearer `token`. Save it for subsequent
+  requests. Only its digest is stored. Shared requests, including joins, require
+  a signed-in personal bearer with a linked principal and active
+  `runtime:world-command` membership in every space. Guests cannot join.
+- Send `GET` to the root to resume. Send `POST /act` with e.g.
+  `{"command":"take lantern"}`. Responses include `gameId`, `mode`, `actor` and
+  `view`. Actions include `result`, either an accepted record or a refusal reason.
+- Read `why` in the response for explanations of the latest turn you took.
+  Send `GET ?why=1` to inspect your first journal entry if it was turn 1.
+  Turn numbers are board-wide. Missing turns and other visitors' turns return
+  an empty list. Asking for an explanation never advances play.
+
+With a [keyed, capped session](../../packages/world-toolchain/docs/distribution.md#session-spend),
+the host asks the Decisions gateway to select a label from each legal menu.
+It sends the point and option descriptions with the visitor's identifier removed.
+Disabled models, unavailable or invalid answers and exhausted funds use the
+pack's fixed choices. Resuming replays the recorded answers without spending.
+One host orders requests per board. If another host changes or expires that
+board during a choice, the first host returns `409 board-changed` and discards
+the stale result without retrying the call.
+
+When the pack declares a [narrator](../../packages/world-pack-sdk/docs/visitors.md#narrator),
+each successful response includes `narrator` alongside `view`. Use the client SDK to
+list `narrator.voices` and resolve the player's preferred ID.
+
+```ts
+import { decodeNarrator, selectNarratorVoice } from "@clockgrove/client";
+
+const narrator = body.narrator === undefined ? undefined : decodeNarrator(body.narrator);
+const voice = selectNarratorVoice(narrator, preferredId);
+```
+
+Keep the preference local to the player. A missing or unknown ID selects the pack's
+default. Use the voice only for presentation. All facts come from `view` and `result`.
+
+The host journals accepted commands and decisions under each visitor's identity,
+including clarification choices that leave the board unchanged. The host returns
+only the requesting visitor's own view and action result over HTTP.
+
+The local game directory stores cave journals separately by pack path, content
+hash and seed. One shared board and up to 1,024 private copies persist across
+server restarts. Access refreshes the board's inactivity interval (14 days for
+private copies, 365 days for shared play). Access also clears expired boards.
+Join again after expiry to begin a new game.
+
 ## Start and resume
 
 Send `POST /v1/private-games` with no body. The response contains `answer`, `identity`
-(with `issuer` and `subject`) and a guest bearer `token`. Save both `answer.gameId` and the
+(with `issuer` and `subject`) and a guest bearer `token`. It also has `opening` when the
+visitor policy gives one; show it before the first place. Save both `answer.gameId` and the
 token. The world's dedicated guest issuer signs it for 365 days so a local campaign can span
 sessions. Treat it as a secret. It grants no shared-world membership.
 
@@ -160,7 +215,8 @@ Use public handles for objects. All operands are strings.
 
 An accepted action advances exactly one turn. A legal request the game refuses still returns
 HTTP 200 with `refusal.code` and a sentence in `refusal.reason`. It appends to the refusal list without changing the turn
-or the journal. The complete set of codes is as follows.
+or the journal. A newer engine may add codes, so `@clockgrove/client` decodes a code it does not
+know as a refusal with its raw `code`, its `reason` and `unknownCode: true`. The codes are as follows.
 
 | Rule family | Codes |
 | --- | --- |
@@ -267,7 +323,7 @@ Each lookup records the viewer digest, game ID, `prompt:<callId>` and decision
 
 Malformed bodies return 400. Completions allow 1 MiB for multiple escaped model
 requests and metrics. Other bodies allow 8 KiB. Excess returns 413. The simulator allows 256
-active turns. Local storage allows 1,024 games per world. Starting or copying a game at
+active turns. Local and hosted storage allow 1,024 games per world. Starting or copying a game at
 capacity returns 409 `world-full`. The server serializes competing updates and assigns
 each call its sequence number in the same transaction as the game update.
 
@@ -277,7 +333,7 @@ no event count limit that could prevent undo, start over or restart. Refusal his
 expires with the game. Read audits accumulate until the operator removes the private
 directory. Disk usage and replay time grow with the number of actions, awards and controls.
 
-Each world has a directory under `$XDG_STATE_HOME/clockgrove/private-games`
+Locally, each world has a directory under `$XDG_STATE_HOME/clockgrove/private-games`
 (default `~/.local/state/clockgrove/private-games`). The directory name hashes the
 resolved pack path, content hash and seed option. Restart with the same
 pack and seed to resume. The shared world's temporary database is independent.
@@ -302,3 +358,77 @@ games, using the server's completion time for windows and UTC dates. The runtime
 and private ledgers are read in sequence, so a concurrent completion may be newer
 than the runtime snapshot. Inspection is audited in `read_audit` under `costs` and
 does not extend a game's lifetime.
+
+## Hosted
+
+A deployed world's Worker serves `/v1/private-games` with the same player routes and
+answers as the local world. It handles these routes before the runtime's authentication.
+PostgreSQL is not involved.
+
+Games live in a `PrivateGameDO` Durable Object with SQLite storage. It has the same tables
+as the local store: `issuer`, `games`, `game_calls`, `game_call_audit` and `read_audit`.
+There is one per world and published definition, named by the sha256 of the definition's
+bytes. Games persist across Worker restarts and redeploys of the same pack. A deploy whose
+pack changes the definition starts a fresh store, which refuses earlier guest tokens.
+The local limits apply: 1,024 games, and 14 days of guest or 365 days of other inactivity.
+Each store also keeps a Durable Object alarm at its next game's expiry, which deletes
+expired games, their journals and calls on time. A store no request reaches any more, such
+as a superseded definition's, still retires its games so.
+
+A start without a credential returns a guest token as described in
+[Start and resume](#start-and-resume). The token is HS256 with issuer
+`<RUNTIME_ORIGIN>/private-games` and audience `RUNTIME_ORIGIN`. Locally the issuer is
+`urn:clockgrove:private-games` and the audience `clockgrove-local`. Each store makes a
+random signing key and keeps it in the Durable Object's storage. A token from one deployed
+world is refused by another. The runtime's own trusted issuers never accept a guest token.
+The guest issuer's name is reserved: the environment schema refuses a trusted issuer named
+`<RUNTIME_ORIGIN>/private-games`, and the Worker trusts none of that name but its own.
+A caller with a token from one of the world's `TRUSTED_ISSUERS` plays as that visitor.
+
+Owner-only routes are not served hosted. These answer 501 `{"error":"owner-route-not-hosted"}`:
+
+- the list, `GET /v1/private-games`;
+- `GET /v1/private-games/{gameId}/costs` and `GET /v1/private-games/{gameId}/calls`;
+- `POST /v1/private-games/{gameId}/copy`.
+
+The runtime's own routes have no private-game share hosted: `POST /v1/runtime/runs/inspect`
+answers a `private:` run ID as the runtime answers any run it does not hold, and
+`POST /v1/runtime/model-costs/query` counts the engine's calls only.
+
+A world without the `PRIVATE_GAME_DO` binding or whose Worker names no definition answers
+every private-games route 404 `{"error":"private-games-not-served"}`.
+
+At deploy, a pack that declares a visitor policy publishes its game definition to the
+world's assets bucket. The definition holds the genesis birth state, the parsed visitor
+policy and the validated spaces as canonical JSON. Its key is `private-games/<sha256>.json`,
+and the deploy sets the Worker version's `PRIVATE_GAME_DEFINITION` variable to that sha256.
+A pack without a visitor policy publishes nothing and leaves the variable unset. A published
+object never changes and is never deleted, so the game activates with its Worker version: a
+failed Worker publication leaves the live version serving what it served, and a rollback
+restores the earlier version's game. The Worker checks the bytes against the digest and
+names the Durable Object by it. [Deploy files](#deploy-files) gives the binding, migration and deploy phases a world
+repository needs.
+
+Each world's rate limit counts requests per source IP. A hosted client that relays many
+players from one IP, such as an MCP server, shares one budget. Raise the world's
+`budgets.requestsPerMinute` for it.
+
+### Deploy files
+
+Each `deploy/wrangler/<environment>.json` that serves them adds this binding under `durable_objects.bindings`:
+
+```json
+{ "name": "PRIVATE_GAME_DO", "class_name": "PrivateGameDO" }
+```
+
+Append a migration after the existing tags, with the next tag number:
+
+```json
+{ "tag": "v3", "new_sqlite_classes": ["PrivateGameDO"] }
+```
+
+The fixture world's files in `worlds/fixture/deploy/wrangler/` show both, and its pack declares the visitor policy `beacon.visitors`, so staging serves its guest game. The binding is optional. Without it the world deploys as before and answers every private-games route 404 `private-games-not-served`. The configuration check refuses a binding whose migration is missing or not last.
+
+- **Publication.** When the pack declares a visitor policy, the deploy writes the game definition to the assets bucket (`resources.buckets.assets` of the [world's environment](../runbooks/infrastructure.md), bound as `ASSETS_BUCKET`) at `private-games/<sha256>.json`, before the Worker publication, and names it in the Worker's `PRIVATE_GAME_DEFINITION`. This is the "Wrangler private game publication" phase. When the pack declares none, the deploy publishes nothing and the Worker version names no definition. A changed definition starts a fresh game store.
+- **Cloud check.** With a visitor policy and the binding, the world's cloud check starts a guest game without a credential and plays one action. Otherwise it expects `private-games-not-served`. The account-free report gives `privateGames.binding`.
+- **Rate limit.** The world's rate limit counts requests per source IP. A client that relays many players from one IP, such as an MCP server, shares one budget. Raise the environment's `budgets.requestsPerMinute` for it.

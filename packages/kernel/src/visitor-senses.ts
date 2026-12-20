@@ -116,15 +116,20 @@ function handle(policy: VisitorMap, item: Item) {
 }
 
 function groupView(policy: VisitorMap, name: string) {
+  const first = policy.entities.findIndex((e) => e.group === name);
   return {
-    id: decodeOpaqueId(
-      `visitor-group-${policy.entities.findIndex((e) => e.group === name)}`,
-      "ObjectId",
-    ),
+    id: decodeOpaqueId(`visitor-group-${first}`, "ObjectId"),
     name,
-    description: `You cannot tell the ${name} apart in the light.`,
+    description: policy.entities[first]!.description,
   };
 }
+
+const groupDenial = (name: string) =>
+  ({
+    ok: false,
+    code: "group",
+    reason: `You cannot tell the ${name} apart in the light.`,
+  }) as const;
 
 export function visitorItem(
   policy: VisitorMap,
@@ -198,7 +203,7 @@ export function visitorTargetDenial(
   const item = policy.entities.find((e) => e.id === objectId);
   if (!item) return;
   if (item.group && !visitorDark(policy, spaceId, state, visitor?.senses))
-    return { ok: false, code: "group", reason: groupView(policy, item.group).description } as const;
+    return groupDenial(item.group);
   if (item.discoverBy && !discovered(visitor, objectId)) return unknown;
   return;
 }
@@ -226,7 +231,7 @@ export function resolveVisitorTarget(
         target === view.id ||
         (known && [item.name, item.id, handle(policy, item)].includes(target))
       )
-        return { ok: false, code: "group", reason: view.description } as const;
+        return groupDenial(item.group);
     } else if (target === view.id || target === view.name) matches.add(entity.objectId);
   }
   const [objectId] = matches;

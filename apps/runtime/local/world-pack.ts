@@ -4,9 +4,20 @@
 // worlds and a hosted environment's provisioning (./hosted-fixture.ts) read their packs through it.
 import { realpath } from "node:fs/promises";
 import path from "node:path";
+import { encodeCanonicalNode } from "@clockgrove/contracts";
 import { initializeNamedRandomStreams, sha256Hex } from "@clockgrove/kernel";
-import { createSimulatorPackPorts, previewSeedProjection } from "@clockgrove/simulator";
-import { buildWorldPack } from "@clockgrove/world-pack-sdk";
+import {
+  createSimulatorPackPorts,
+  type PrivateGameDefinition,
+  previewSeedProjection,
+} from "@clockgrove/simulator";
+import {
+  buildWorldPack,
+  decodeResource,
+  parseVisitorPolicy,
+  VISITOR_POLICY_TYPE,
+  validateWorldPack,
+} from "@clockgrove/world-pack-sdk";
 import { readPackDirectory, sdkSource } from "../../../packages/simulator/cli/pack-source.js";
 import { seedProvisioningBirth } from "../src/provisioning-birth.js";
 import { rewriteFixture, showcaseVariant } from "./showcase.js";
@@ -89,6 +100,46 @@ export async function localWorldBirth(source: PackSource) {
   const seeded = await seedProvisioningBirth(artifact, source);
   if (!seeded.ok) throw new WorldRefusal(`the pack cannot be seeded: ${seeded.refusal.code}`);
   return { artifact, birth: seeded.birth };
+}
+
+type WorldBirth = Awaited<ReturnType<typeof localWorldBirth>>["birth"];
+
+/**
+ * The bytes a private game definition is published and verified as: the JSON of its canonical node,
+ * since its genesis state holds bigints. `decodeCanonicalNode(JSON.parse(text))` reads it back.
+ */
+export const serializePrivateGameDefinition = (definition: PrivateGameDefinition): Uint8Array =>
+  new TextEncoder().encode(JSON.stringify(encodeCanonicalNode(definition)));
+
+/**
+ * The private game a pack's visitor policy defines, over its genesis state, and the sha256 hex of
+ * its serialized bytes; undefined when the pack declares no visitor policy. `birth` is the
+ * source's genesis birth when the caller has already seeded it.
+ */
+export async function privateGameDefinition(
+  source: PackSource,
+  birth?: WorldBirth,
+): Promise<{ readonly definition: PrivateGameDefinition; readonly digest: string } | undefined> {
+  const seeded = birth ?? (await localWorldBirth(source)).birth;
+  for (const resource of seeded.resources) {
+    if (resource.kind !== "policies") continue;
+    const policy = decodeResource(resource.bytes, resource.path);
+    if (
+      !policy ||
+      typeof policy !== "object" ||
+      !("type" in policy) ||
+      policy.type !== VISITOR_POLICY_TYPE
+    )
+      continue;
+    const validated = await validateWorldPack(source, createSimulatorPackPorts(hashPorts));
+    if (!validated.ok) throw new WorldRefusal(`the pack is invalid: ${validated.error.code}`);
+    const definition: PrivateGameDefinition = {
+      state: seeded.state,
+      policy: { ...parseVisitorPolicy(policy), spaceDefinitions: validated.value.spaces },
+    };
+    return { definition, digest: sha256Hex(serializePrivateGameDefinition(definition)) };
+  }
+  return undefined;
 }
 
 /** The pack's source, artifact and birth, refused when it declares no space. */

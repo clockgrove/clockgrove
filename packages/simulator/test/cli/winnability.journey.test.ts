@@ -1,4 +1,8 @@
+import { mkdir, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { encodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it, onTestFinished } from "vitest";
+import { caveFixture } from "../cave-fixture.js";
 import { writeLighthouseGame } from "../fixtures/winnability.js";
 import { readEnvelope, runExecutable, stableBytes, temporaryDirectory } from "./helpers.js";
 
@@ -88,4 +92,148 @@ it("finds a sensory win from the installed visitor policy", async () => {
   const run = await check();
   expect(run.exitCode).toBe(0);
   expect(run.result).toEqual({ walkthrough: [{ kind: "listen" }] });
+});
+
+it("finds a win from every cave position including every confirmed death recovery", async () => {
+  const run = await runExecutable([
+    "pack",
+    "winnability",
+    "--pack",
+    "packages/simulator/test/fixtures/expedition",
+  ]);
+  expect(run.stderr).toBe("");
+  expect(run.exitCode).toBe(0);
+  expect(readEnvelope(run.stdout).result).toEqual({
+    positions: 3313,
+    deaths: { wait: 360, light: 162, extinguish: 135, "take stone": 45 },
+    recoveries: 119,
+    walkthrough: [
+      "take lantern",
+      "go mouth",
+      "go seep",
+      "go stairs",
+      "go ledge",
+      "light",
+      "go gallery",
+      "take stone",
+      "go ledge",
+      "go stairs",
+      "go seep",
+      "go mouth",
+      "go hut",
+    ],
+  });
+});
+
+async function caveCheck(
+  trap = false,
+  variant?: "stairs" | "recall-trap" | "spent-pin" | "renewal",
+) {
+  const { source } = await caveFixture(trap, variant);
+  const { path, dispose } = await temporaryDirectory();
+  onTestFinished(dispose);
+  await writeFile(join(path, "manifest.json"), encodeResource(source.manifest));
+  for (const [name, bytes] of Object.entries(source.resources)) {
+    const file = join(path, "resources", name);
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, bytes);
+  }
+  const run = await runExecutable(["pack", "winnability", "--pack", path]);
+  expect(run.stderr).toBe("");
+  expect(run.exitCode).toBe(trap || variant === "recall-trap" || variant === "spent-pin" ? 1 : 0);
+  return readEnvelope(run.stdout);
+}
+
+it("checks every reachable cave position as the tinker walks and trades", async () => {
+  expect((await caveCheck()).result).toEqual({
+    positions: 16756,
+    shared: { boards: 49201, simultaneous: 40128, simultaneousExchanges: 3243 },
+    walkthrough: ["take key", "go mouth", "take singing stone", "go hut", "deposit singing stone"],
+  });
+});
+
+it("checks personal wins for visitors arriving mid-game and after victory", async () => {
+  expect((await caveCheck(false, "renewal")).result).toEqual({
+    positions: 16756,
+    shared: { midGame: true, afterWin: true },
+    walkthrough: ["take key", "go mouth", "take humming stone", "go hut", "deposit humming stone"],
+  });
+});
+
+it("reports a shortest route into a gallery with no return even when victory is possible", async () => {
+  const failure = await caveCheck(true);
+  expect(failure.refusal?.code).toBe("TRAPPED");
+  expect(failure.result).toEqual({
+    route: [
+      "take lantern",
+      "take key",
+      "go mouth",
+      "go seep",
+      "go stairs",
+      "use key on gate",
+      "light",
+      "go ledge",
+      "go gallery",
+    ],
+    state: {
+      visitors: [{ actor: "solo", place: "cave.gallery" }],
+      locations: [
+        { holder: "solo" },
+        { holder: "solo" },
+        { room: "cave.seep" },
+        { room: "cave.mouth" },
+        { room: "cave.seep" },
+        { room: "cave.mouth" },
+      ],
+      lit: true,
+      opened: [2],
+      phase: 1,
+      collected: ["cave.stone"],
+      won: false,
+    },
+  });
+});
+
+it("checks an exchanged treasure recalled behind an impassable entrance", async () => {
+  expect((await caveCheck(false, "stairs")).result).toMatchObject({ positions: 1876 });
+});
+
+it("rejects a shared recovery that bypasses the only way to open the return passage", async () => {
+  // Alice takes the grey stone on the stairs. Bob recalls her key, bringing her
+  // home before she opens the exit. Banking the grey stone strands the other one.
+  const failure = await caveCheck(false, "recall-trap");
+  expect(failure.refusal?.code).toBe("UNPROVEN_RECOVERY");
+  expect(failure.result).toMatchObject({
+    state: {
+      opened: [],
+      locations: [
+        { room: "cave.hut" },
+        { room: "cave.hut" },
+        { room: "cave.ledge" },
+        { credit: "solo" },
+        { room: "cave.seep" },
+        "tinker",
+      ],
+    },
+  });
+});
+
+it("cannot spend the same pin twice to recover a treasure after shared recall", async () => {
+  // The tinker trades his only pin for the key before reaching the ledge.
+  // Once the gate tool is banked, he cannot trade again to rescue the stone.
+  const failure = await caveCheck(false, "spent-pin");
+  expect(failure.refusal?.code).toBe("UNPROVEN_RECOVERY");
+  expect(failure.result).toMatchObject({
+    state: {
+      collected: ["cave.key"],
+      locations: [
+        { room: "cave.hut" },
+        { room: "cave.seep" },
+        { room: "cave.ledge" },
+        { credit: "solo" },
+        { room: "cave.seep" },
+        { room: "cave.stairs" },
+      ],
+    },
+  });
 });

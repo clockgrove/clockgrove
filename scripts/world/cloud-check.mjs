@@ -7,6 +7,7 @@ import path from "node:path";
 import {
   deploymentSurface,
   expectedRateLimitRule,
+  optionalDurableObjects,
   requiredSecrets,
 } from "../../infra/check-configuration.mjs";
 import { shownValue } from "../check-secrets.mjs";
@@ -74,6 +75,11 @@ export async function worldCloudCheck(world, environment) {
       rateLimit: expectedRateLimitRule(config),
       requestsPerMinute: budgets.requestsPerMinute,
       modelMonthlyUsd: budgets.modelMonthlyUsd,
+    },
+    // Served only where the Wrangler file binds the private-game Durable Object.
+    privateGames: {
+      binding:
+        "PRIVATE_GAME_DO" in optionalDurableObjects(wrangler, manifest) ? "PRIVATE_GAME_DO" : null,
     },
   };
 }

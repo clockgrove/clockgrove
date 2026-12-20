@@ -92,6 +92,8 @@ export type DecisionOutcome =
       status: "failed";
       code: ModelFailureCode;
       retryable: boolean;
+      /** The provider selected a label outside the primary choice menu. */
+      invalidChoice?: true;
       record: DecisionCallRecord;
     }>;
 
@@ -149,6 +151,7 @@ export class DecisionResponseFailure extends ProviderFailure {
     failure: ProviderFailure,
     readonly responseModel: string | null,
     readonly answer: DecisionAnswer | undefined,
+    readonly invalidChoice = false,
   ) {
     super(failure.kind, failure.httpStatus, failure.retryable, failure.billing);
   }

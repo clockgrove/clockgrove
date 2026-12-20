@@ -1,0 +1,156 @@
+import { join } from "node:path";
+import { decodeNarrator, selectNarratorVoice } from "@clockgrove/client";
+import {
+  buildWorldPack,
+  decodeResource,
+  parseVisitorPolicy,
+  validateWorldPack,
+} from "@clockgrove/world-pack-sdk";
+import { expect, it } from "vitest";
+import { createPrivateGameWorld, createSimulatorPackPorts, seedGenesis } from "../src/index.js";
+import { invoke } from "./cli/helpers.js";
+import { loadPack, REPO_ROOT } from "./conformance/pack-source.js";
+import { sha256Hex } from "./fixtures/lamp-hall.js";
+
+const pack = "examples/world-packs/bellwater";
+
+it("brings both Bellwater treasures home without models and replays the journey", async () => {
+  const { source } = await loadPack(join(REPO_ROOT, pack));
+  const ports = { sha256: sha256Hex };
+  const packPorts = createSimulatorPackPorts(ports);
+  const validated = await validateWorldPack(source, packPorts);
+  if (!validated.ok) throw new Error(JSON.stringify(validated.error));
+  const built = await buildWorldPack(source, packPorts);
+  if (!built.ok) throw new Error(JSON.stringify(built.error));
+  const seeded = await seedGenesis({ artifact: built.value.artifact, source }, ports);
+  if (!seeded.ok) throw new Error(JSON.stringify(seeded.error));
+  const path = "policies/visitors.json";
+  const policy = parseVisitorPolicy(decodeResource(source.resources[path]!, path));
+  const { narrator, ...withoutNarrator } = policy;
+  const offers = decodeNarrator(narrator);
+  const documentary = {
+    id: "documentary",
+    style:
+      "Formal British documentary commentary. Keep a measured pace and a dry wit. Let understatement do the work.",
+  };
+  expect(selectNarratorVoice(offers, "plain")).toEqual({
+    id: "plain",
+    style: "Use short, direct sentences and everyday words.",
+  });
+  expect(selectNarratorVoice(offers)).toEqual(documentary);
+  expect(selectNarratorVoice(offers, "unlisted")).toEqual(documentary);
+  expect(selectNarratorVoice(undefined)).toBeUndefined();
+  expect(policy.game?.cave?.decisions).toMatchObject({
+    tinker: { fixed: "collect" },
+    hermit: { fixed: "request-fork" },
+  });
+  const issuer = { issue: () => ({ gameId: "bellwater", guestId: "guest" }) };
+  const world = createPrivateGameWorld(
+    {
+      state: seeded.value.bundle.state,
+      policy: { ...policy, spaceDefinitions: validated.value.spaces },
+    },
+    issuer,
+  );
+  const cave = world.cave(issuer);
+  const game = cave.start();
+  const descriptions = new Map<string, string>();
+  function act(command: string) {
+    const result = game.act(command);
+    if (!result.ok) throw new Error(`${command}: ${result.reason}`);
+    const { place, description } = game.view();
+    descriptions.set(place, description);
+    return result.record;
+  }
+  function walk(...exits: string[]) {
+    for (const exit of exits) {
+      act(`go ${exit}`);
+      expect(game.view().place).toBe(`bellwater.${exit}`);
+    }
+  }
+  function refused(command: string, reason: string) {
+    const before = game.view();
+    expect(game.act(command)).toEqual({ ok: false, reason });
+    expect(game.view()).toEqual(before);
+  }
+
+  expect(game.view()).toMatchObject({
+    place: "bellwater.hut",
+    goal: "Bring the tide bell and the pearl stone home to the hut. Deposit each for one point.",
+    score: 0,
+    remaining: ["tide bell", "pearl stone"],
+  });
+  const request =
+    "The tinker took my tuning fork for his choir. Listen by the seep and bring it back to me, will you?";
+  expect(act("talk").events).toEqual([
+    { kind: "speech", actorId: "bellwater.hermit", message: request },
+    { kind: "walk", actorId: "bellwater.tinker", place: "bellwater.gallery" },
+    {
+      kind: "exchange",
+      actorId: "bellwater.tinker",
+      place: "bellwater.gallery",
+      itemId: "bellwater.bell",
+      trinketId: "bellwater.pin",
+    },
+  ]);
+  act("take lantern");
+  walk("mouth");
+  refused("go stairs", "The stair gate is locked. Bring the key from the hut.");
+  expect(act("listen").message).toBe("The choir sounds louder toward seep.");
+  walk("seep");
+  expect(act("listen").message).toBe("The choir sounds louder toward choir.");
+  walk("choir");
+  expect(game.view().visible).toEqual(["tuning fork", "tide bell"]);
+  act("take tuning fork");
+  act("take tide bell");
+  walk("seep", "mouth", "hut");
+  expect(act("return tuning fork").message).toBe(
+    "Hear that low note? Take just the key and lantern up the stairs, past the ledge and gallery. Cross the span, carry the lit lantern through the kiln and melt the wax latch at the well for the pearl stone.",
+  );
+  act("take key");
+  walk("mouth", "stairs", "ledge", "gallery");
+  expect(game.view().visible).toContain("pin");
+  walk("roost", "gallery");
+  refused("go span", "The span can bear only two units of baggage. Leave the rest at the hut.");
+  walk("ledge", "stairs", "mouth", "hut");
+  act("deposit tide bell");
+  expect(game.view()).toMatchObject({ score: 1, remaining: ["pearl stone"], load: 2 });
+  walk("mouth", "stairs", "ledge", "gallery", "span");
+  refused("go kiln", "Light your lantern before entering the dark.");
+  act("light");
+  walk("kiln", "well");
+  refused("go vault", "The wax latch seals the vault. Warm it with the lantern.");
+  act("use lantern on wax latch");
+  walk("vault");
+  refused("Take the stone", "Which one? pearl stone or chalk stone?");
+  act("take pearl stone");
+  walk("well", "kiln", "span", "gallery", "ledge", "stairs", "mouth", "hut");
+  act("deposit pearl stone");
+  expect(game.view()).toMatchObject({ score: 2, credit: 2, remaining: [], won: true });
+  expect(descriptions.size).toBe(12);
+  expect(new Set(descriptions.values()).size).toBe(12);
+  const journal = game.journal();
+  const replay = cave.resume(game, journal);
+  expect(replay.journal()).toEqual(journal);
+  expect(replay.view()).toEqual(game.view());
+
+  const silent = createPrivateGameWorld(
+    {
+      state: seeded.value.bundle.state,
+      policy: { ...withoutNarrator, spaceDefinitions: validated.value.spaces },
+    },
+    issuer,
+  ).cave(issuer);
+  const unstyled = silent.resume(game, journal);
+  expect(unstyled.journal()).toEqual(journal);
+  expect(unstyled.view()).toEqual(game.view());
+});
+
+it("finds a win from every reachable Bellwater position including tinker turns", async () => {
+  const { run, envelope } = await invoke(["pack", "winnability", "--pack", pack]);
+  expect(run.exitCode).toBe(0);
+  expect(envelope.result).toMatchObject({
+    positions: 45203,
+    shared: { boards: 178726, simultaneous: 156262, simultaneousExchanges: 26384 },
+  });
+});

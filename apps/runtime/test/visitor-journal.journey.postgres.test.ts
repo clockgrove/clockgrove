@@ -30,7 +30,7 @@ import {
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
-import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";
+import { needsOwnDatabaseServer, withDisposableDatabase } from "../../../scripts/database/lib.mjs";
 import { installedChangesetCatalog } from "../src/authoring-catalog.js";
 import { applyBranchChangeset } from "../src/branch-changesets.js";
 import { PostgreSqlAwaySummaryReader } from "../src/observation.js";
@@ -46,6 +46,8 @@ import {
   type DatabaseFixture,
   withClient,
 } from "./world-fixture.js";
+
+needsOwnDatabaseServer("summary visibility depends on the cluster-wide snapshot xmin");
 
 async function observeAsReader({
   sql,

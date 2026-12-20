@@ -26,6 +26,10 @@ import {
 import type { GameFact, PrivateGameRules } from "@clockgrove/world-pack-sdk";
 import { availableActions, visitedRooms } from "./assists.js";
 import { bytesEqual } from "./canonical-decode.js";
+import { bindCave } from "./cave.js";
+import { caveGames } from "./cave-session.js";
+import { bindExpedition } from "./expedition.js";
+import { expeditionGames } from "./expedition-session.js";
 import { type Hint, type HintResult, observations, selectHint } from "./hints.js";
 import { SCENARIO_LIMITS } from "./scenario/document.js";
 import { clonePlain } from "./scenario/support.js";
@@ -49,6 +53,7 @@ type Space = Parameters<typeof decideVisitorMobility>[0]["spaceDefinitions"][num
 export interface PrivateGameDefinition {
   readonly state: WorldState;
   readonly policy: VisitorMap & {
+    readonly opening?: string;
     readonly game?: PrivateGameRules;
     readonly spaceDefinitions: readonly (Space & {
       readonly frame: { readonly frameId: string };
@@ -175,6 +180,8 @@ export function createPrivateGameWorld(
   };
 
   function session({ gameId, guestId }: Guest, turns: Turn[] = [origin]) {
+    if (policy.game?.expedition) throw new Error("Use the expedition session for this game");
+    if (policy.game?.cave) throw new Error("Use the cave session for this game");
     const personaId = decodeOpaqueId(guestId, "WorldPersonaId");
     decodeOpaqueId(gameId, "GameId");
     const journal: GameEvent[] = [{ kind: "started", gameId, guestId }];
@@ -601,6 +608,14 @@ export function createPrivateGameWorld(
   }
 
   return {
+    cave(issuer: GameIssuer) {
+      if (issuer !== trustedIssuer) throw new Error("Untrusted game issuer");
+      return caveGames(bindCave({ policy, state }, origin.spaceId), issuer);
+    },
+    expedition(issuer: GameIssuer) {
+      if (issuer !== trustedIssuer) throw new Error("Untrusted game issuer");
+      return expeditionGames(bindExpedition({ policy, state }, origin.spaceId), issuer);
+    },
     start(issuer: GameIssuer) {
       if (issuer !== trustedIssuer) throw new Error("Untrusted game issuer");
       return session(issuer.issue());

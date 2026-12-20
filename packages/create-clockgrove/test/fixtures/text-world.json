@@ -1,0 +1,78 @@
+{
+  "calls": [
+    {
+      "request": "Make a text-first night shift in a floating printworks. I want to find a lamp by touch and another by ear, scoring for each passage I restore before delivering the dawn sheet. Give me a guide and six stops. Keep it local and free.",
+      "response": "I suggest indigo paper with saffron lines because the lamps will stand out. Shall I use that look? I suggest text alone because the player needs to notice sound and texture."
+    },
+    {
+      "request": "Yes to that look and text only. Don't publish or spend.",
+      "response": {
+        "id": "press.dawn",
+        "presentation": { "voice": "A sleepy typesetter speaking in short imperatives.", "media": ["text"] },
+        "placements": { "press.wick": "press.tray", "press.reed": "press.flue", "press.ori": "press.deck" },
+        "policy": {
+          "type": "clockgrove.visitor-policy",
+          "schemaVersion": 1,
+          "entrySpaceId": "press.deck",
+          "spaces": [
+            { "id": "press.deck", "name": "Ink pier", "description": "Step aboard the bobbing press. Find both lights and carry the dawn sheet to the kite.", "exits": [{ "name": "below", "to": "press.tray" }] },
+            { "id": "press.tray", "name": "Type tray", "dark": true, "description": "Read the raised letters under your fingertips.", "exits": [{ "name": "slide", "to": "press.belt" }] },
+            { "id": "press.belt", "name": "Felt belt", "description": "Follow the printed ribbon.", "exits": [{ "name": "forward", "to": "press.drum" }] },
+            { "id": "press.drum", "name": "Brass roller", "description": "The next lamp whistles. Listen for its pitch.", "exits": [{ "name": "up", "to": "press.flue" }] },
+            { "id": "press.flue", "name": "Draft pipe", "dark": true, "description": "Catch the note above the roar.", "exits": [{ "name": "float", "to": "press.kite" }] },
+            { "id": "press.kite", "name": "Dispatch kite", "description": "Release the morning edition.", "exits": [] }
+          ],
+          "entities": [
+            { "id": "press.wick", "name": "wax type", "description": "A wick pokes through a raised Q.", "light": true, "discoverBy": "touch" },
+            { "id": "press.reed", "name": "reed lamp", "description": "A whistle crowns its chimney.", "light": true, "discoverBy": "listen" },
+            { "id": "press.ori", "name": "Ori", "description": "The binder gestures below. Feel for the wick among the letters." }
+          ],
+          "stateConditions": [
+            { "entityId": "press.wick", "state": "found", "dark": true, "reason": "Shade the tray first." },
+            { "entityId": "press.reed", "state": "found", "dark": true, "reason": "The whistle only sounds in darkness." }
+          ],
+          "game": {
+            "points": [
+              { "id": "type", "when": { "kind": "moved", "spaceId": "press.belt" } },
+              { "id": "dispatch", "when": { "kind": "moved", "spaceId": "press.kite" } }
+            ],
+            "maximumScore": 2,
+            "win": { "points": ["type", "dispatch"] }
+          }
+        }
+      }
+    },
+    { "request": "Make the whistle work by daylight.", "response": { "dark": false } },
+    { "request": "UNREACHABLE_GOAL: keep the pipe dark and restore its original puzzle.", "response": { "dark": true } },
+    {
+      "request": "Add a separate salvage expedition. Risk the steam in the final bay to recover the lost stamp.",
+      "response": {
+        "id": "press.salvage",
+        "presentation": { "voice": "A cautious boiler tender.", "media": ["text"] },
+        "placements": { "press.torch": "press.raft", "press.stamp": "press.bay" },
+        "policy": {
+          "type": "clockgrove.visitor-policy",
+          "schemaVersion": 1,
+          "entrySpaceId": "press.raft",
+          "spaces": [
+            { "id": "press.raft", "name": "Patch raft", "description": "Spare boards ride the swells.", "exits": [{ "name": "in", "to": "press.pump" }] },
+            { "id": "press.pump", "name": "Oil pump", "description": "A valve spits fuel.", "exits": [{ "name": "out", "to": "press.raft" }, { "name": "aft", "to": "press.bay" }] },
+            { "id": "press.bay", "name": "Boiler bay", "description": "The gauges are red.", "exits": [{ "name": "fore", "to": "press.pump" }] }
+          ],
+          "entities": [
+            { "id": "press.torch", "name": "torch", "description": "A coil of oily cord.", "light": true },
+            { "id": "press.stamp", "name": "stamp", "description": "The seal of the press." }
+          ],
+          "game": {
+            "expedition": {
+              "lightId": "press.torch", "treasureId": "press.stamp", "capacity": 4,
+              "source": "press.pump", "hazard": "press.bay", "goal": "Return the stamp to the raft.",
+              "litWarning": "The steam gleams.", "darkWarning": "The pipes hiss.",
+              "retreat": "Go fore to escape the steam.", "urgent": "Leave now or boil."
+            }
+          }
+        }
+      }
+    }
+  ]
+}

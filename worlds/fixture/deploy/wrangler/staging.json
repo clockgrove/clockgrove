@@ -28,6 +28,10 @@
       {
         "name": "MCP_OPERATOR_DO",
         "class_name": "McpOperatorDO"
+      },
+      {
+        "name": "PRIVATE_GAME_DO",
+        "class_name": "PrivateGameDO"
       }
     ]
   },
@@ -39,6 +43,10 @@
     {
       "tag": "v2",
       "new_sqlite_classes": ["McpOperatorDO"]
+    },
+    {
+      "tag": "v3",
+      "new_sqlite_classes": ["PrivateGameDO"]
     }
   ],
   "workflows": [

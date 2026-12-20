@@ -174,3 +174,201 @@ lists active deductions and their request positions. Scores can be negative.
 Undo keeps deductions and start-over clears them. A refusal has
 `{ refusal: { code, reason } }` with `hints-off` for disabled hints or `no-hint`
 when no further hint is available.
+
+## Play the humming stone cave
+
+Use the [fixture pack](../test/fixtures/expedition/manifest.json) to create a private
+world as above. For a policy with `game.expedition`, use the issuer to open its expedition
+instead of an ordinary session. Give each visitor a separate game.
+
+```ts
+const expedition = world.expedition(issuer);
+const game = expedition.start();
+game.act("take lantern");
+game.act("go mouth");
+game.act("save");
+const resumed = expedition.resume(game.journal());
+resumed.view().commands; // includes "go seep"
+```
+
+The pack places a light at the entry and a treasure at the hazard. Commands use item
+names and exit names. Both items must be visible and distinctly named. Use plain spaces
+and items without darkness, hidden items, sounds, state conditions, mobility or object
+uses. The hazard needs one safe approach with a return passage. Bring the treasure to
+the entry to win.
+
+Bring the humming stone from the gallery to the hut. Follow the mouth, seep, stairs and
+ledge to reach the gallery. Use `light` before `take stone`. The lantern burns one of six
+oil units per lit turn, including lighting. Use `extinguish` to conserve oil. At the seep,
+`refill` draws from a basin that collects one unit every two turns up to six. You can
+`wait` for oil and always retrace your steps in darkness.
+
+Show the visitor the goal, state, available commands and pending prompt from `view()`.
+Display the events returned by `act(command)` in order, including both bad air warnings.
+Leave with `go ledge` after the second warning or the next turn will be fatal.
+An unavailable command returns `undefined`. During a prompt only `confirm` and `cancel`
+work. Asking and cancelling cost no turns.
+
+Use `undo` to reverse a turn, even a win. One `save` holds the position and its undo
+history. Replacing it or using `restore` to abandon another position requires confirmation.
+Confirmed death drops carried items on the ledge, puts out the lantern and returns you
+to the hut with no save or undo history. You can save again there.
+
+Keep the complete in-memory journal with the trusted host until disposal. Undo and restore
+append records. Replay recomputes and checks each record, including control targets and
+pending prompts. It checks consistency only. A host with an earlier journal can start
+a separate game from it, so never accept visitor-supplied history as authority.
+
+## Expedition winnability
+
+`pack winnability --pack packages/simulator/test/fixtures/expedition` checks the same seeded game. It explores every
+reachable physical position, accepting every fatal turn. Cancelling, undoing and restoring
+only revisit positions. The check follows edges backwards from wins to verify that every
+position, including every return to the hut after death, has a route to victory.
+
+On success, `walkthrough` is a shortest winning route, `positions` counts distinct positions,
+`deaths` counts fatal transitions by action and `recoveries` counts distinct positions immediately
+after death. Exit 1 means no win exists (`UNREACHABLE_GOAL`) or a reachable position has no
+winning continuation (`TRAPPED`, with its `state` and a shortest `route` to it).
+
+## Cave turns
+
+A cave uses the visitor map and the active, uncontained actors in the seeded world.
+The entry must be lit by daylight and hold the lantern. Place the tinker and his
+trinkets at the first stop of his walk, the fork in the choir and each target beside
+its guarded exit. Use distinct item names and unambiguous tool and target pairs.
+Caves supply their own movement, visibility and use rules. Leave ordinary mobility,
+standing sounds, state conditions, entry restrictions and special visitor uses unset.
+
+The view gives the current room, exits, visible names, inventory, load, legal commands,
+goal, total score, personal credit and remaining treasures. Reading it costs no turn.
+Commands ignore case and repeated spaces. An ambiguous group such as `take the stone`
+asks which one. A refusal leaves the whole position unchanged.
+
+- `take NAME` picks up a loose item. At home, `drop NAME` sets one down and
+  `deposit NAME` banks a treasure permanently for one point. The last deposit ends play.
+- `go EXIT` checks the directed guard and requires a carried, burning lantern to
+  enter darkness. `light` lasts until the lantern leaves your hands. A carried key
+  permits passage, weight includes every carried item, and `use TOOL on TARGET`
+  opens that passage permanently. Trying to use a missing tool names what to hold.
+- `listen` points along a shortest path to the choir, even if a puzzle bars the way.
+  Take items there normally. At the hermit, `talk` hears her request and
+  `return NAME` gives her the fork. She repeats the clue thereafter.
+- At home in shared play, `recall NAME` puts another visitor's carried item back
+  in the choir if previously exchanged, or at its seed location otherwise.
+  Its holder returns home safely, even if disconnected.
+  The visitor keeps other holdings. Recall never awards points or resets exchange history.
+
+Each accepted command, including `wait`, advances the tinker one stop after the
+visitor acts. Away from home and the choir, he exchanges the first eligible loose
+humming or ringing object in item order for his next trinket. Held tools and lights,
+returned and deposited objects, and previous acquisitions are ineligible. Once out
+of trinkets he only walks. Both characters use their fixed decisions without a model.
+
+The single-player search uses the same command menu and complete turns. Its position
+key includes visitor locations, each item's location or owner or deposit credit,
+lantern state, open passages, walk phase, ordered exchanges and victory. Command
+history and elapsed time cannot affect later moves. The only cache is home, so the
+number of possible item locations stays bounded even on a long route. Winning
+positions have no successors. The position count and shortest walkthrough describe solo play.
+
+With per-visitor renewal, the checker first proves that every personal position
+has a winning continuation. It then plays the shortest walkthrough on a shared
+board. A second visitor wins while the first holds the last treasure
+(`shared.midGame`). The first finishes and a third wins too (`shared.afterWin`).
+Each must retain full personal credit. These checks replace the contested board
+counts. Failure gives `UNPROVEN_RECOVERY`.
+
+For contested items, shared search starts from the same seed. It keeps distinct inventories,
+numbering their holders by first item. Every holder and one empty-handed
+visitor can act. The latter covers any number of visitors without holdings.
+The checker allows each to be anywhere, so it includes extra combinations
+but cannot miss a reachable one. Travel, listening and conversation have
+the same board effect as waiting. It runs the actual turns at home, at loose
+items and where tools or the fork can be used, including each tinker step.
+The result reports shared board count (`shared.boards`), boards with multiple
+holders (`simultaneous`) and representative turns from those boards on which
+the tinker trades (`simultaneousExchanges`).
+
+From any such board a new visitor at home can recall each holding and wait
+for walk phase zero. The search includes these turns. It checks a solo winning
+continuation for every resulting board, preserving the locations of spent
+trinkets so the tinker cannot trade them twice. It ignores credit identity
+and treats passages as closed. A refusal
+`UNPROVEN_RECOVERY` gives the conservative board where this strategy failed
+and does not claim it is a reachable trap.
+
+### Host a cave session
+
+For a seeded `game.cave` policy, keep `const cave = world.cave(issuer)` on the
+trusted host. Choose the mode at installation. For private play, `cave.start()`
+issues an isolated game. Save its `{ gameId, guestId }` with the host's ownership
+record and pass that pair and its journal to `cave.resume(pair, history)`.
+
+For shared play, open one `cave.shared(gameId, history)` per board, omitting history
+at genesis. Check sign-in and membership on the host before calling
+`board.visitor(subjectId)` with the verified subject. Only expose the resulting
+visitor's `view()` and `act(command)` to that player. The private game has the same
+two methods. The view includes the common score, personal credit and remaining goals.
+
+With `game.cave.renewal` set to `"per-visitor"`, shared visitors each play
+from the seed with their own items, puzzle progress, character turns and victory.
+No one can recall another's gear. The shared view lists subject IDs in
+`burningLanterns` in first-turn order. Viewing the seed or making a refused
+move never starts a hunt. Each subject's first accepted command records a
+`renewal` event before its effects, naming the rule, subject and triggering turn.
+The command `why?` explains that event, even after victory. It is journalled
+and can start a hunt but never advances the tinker.
+
+A refusal returns `{ ok: false, reason }` without advancing time. Success returns
+`{ ok: true, record }`. Serialize commands per game and persist the journal
+whenever `journalSize()` grows before acknowledging the command. The private game or shared board's `journal()` returns
+a detached copy. Replay starts at genesis and checks the ordered records, including
+character events. The host must supply authoritative identities and history.
+Replay checks consistency and cannot authenticate the writer.
+
+The host can use `await game.actLive(command, choose)` or the shared visitor's
+equivalent. Keep `choose` on the host. This async function receives a detached
+decision point and returns one offered key, or `null` when unavailable. Bound
+the model call with the provider deadline. Serialize play even while waiting.
+A stale answer returns a refusal if another turn committed first.
+
+At `tinker.collect`, the menu pairs each eligible loose sounding object with
+each trinket still carried, in declaration order, and offers `pass`. The first
+pair is the fixed choice for `act`, an invalid key or a failed call. With no
+pair there is no choice or model call. When present, a record's `decisions` lists the
+menus, model outcomes and effective choices in order. Resume checks them against
+the board without contacting the model.
+
+When several loose objects match a noun, `visitor.meaning` offers just their
+take actions and `clarify`. The fixed clarification asks which one without
+spending a physical turn. A clarification, whether chosen or fixed, records the
+question, decision and empty event list. Its `turn` is a one-based journal
+position. Refusals without a decision add no record. A selected take goes
+through the usual move check.
+
+Use `corner tinker` in his room. At `tinker.corner` he can flee (fixed), hide,
+bargain or bluff before continuing his walk. A bargain is an offer. Only the
+usual collection rule can move an object.
+
+On `talk` or returning the fork, `hermit.trust` evaluates the speaking visitor
+anew. By default she doubts them until the fork is returned. Only once it is
+back and she trusts them can `hermit.secret` share (fixed) or withhold the
+clue. Refusing to confide never prevents the return itself.
+
+### Tinker memory and Why?
+
+Only a successful `drop` at home counts toward the tinker's memory. Visitors
+on a shared board contribute together, even when each visitor has a separate
+hunt under per-visitor renewal. On the third drop and each subsequent
+turn he looks at home first, if he can get there and back by directed passages.
+The `inspect` event records his round trip from the current stop and the loose
+items he finds before his usual patrol step. The cache remains safe. Inspection
+changes no holdings or patrol phase, so the solver omits the saturated count
+from its position key.
+
+Call `why()` on a private game or shared visitor for the last turn's reasons,
+or `why(turn)` with a one-based journal turn. The returned lines explain the
+patrol, learned inspections and choices, including why a fallback was used.
+A missing turn gives an empty list. Reading reasons neither advances the game
+nor contacts a model.

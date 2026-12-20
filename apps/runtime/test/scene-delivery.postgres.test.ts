@@ -103,44 +103,57 @@ function expectedWeather({ document: { state } }: HydratedWorldOwner) {
 /** Independent oracle: raw PostgreSQL state, not either production projection builder. */
 function expectedOperations(canonical: HydratedWorldOwner): ScenePatchOperation[] {
   const state = canonical.document.state;
+  const entities = state.entities.filter((entity) => entity.spaceId === canonical.spaceId);
+  // The scene carries the frames its entities stand in and their ancestors, not other spaces'.
+  const parents = new Map<string, string | undefined>(
+    state.spatialFrames.map((frame) => [frame.frameId, frame.parentFrameId]),
+  );
+  const shown = new Set<string>();
+  for (const frameId of entities.map((entity) => entity.pose.frameId))
+    for (
+      let id: string | undefined = frameId;
+      id !== undefined && !shown.has(id);
+      id = parents.get(id)
+    )
+      shown.add(id);
   return [
-    ...state.spatialFrames.map((frame): ScenePatchOperation => {
-      const { parentTransform, ...base } = frame;
-      return {
-        op: "upsert_frame",
-        frame: {
-          ...base,
-          origin: frame.origin.map(String),
-          gravity: { ...frame.gravity, vector: frame.gravity.vector.map(String) },
-          ...(parentTransform === undefined
-            ? {}
-            : {
-                parentTransform: {
-                  ...parentTransform,
-                  translation: parentTransform.translation.map(String),
-                  basis: parentTransform.basis.map((row) => row.map(String)),
-                },
-              }),
-        },
-      };
-    }),
-    ...state.entities
-      .filter((entity) => entity.spaceId === canonical.spaceId)
-      .map(
-        (entity): ScenePatchOperation => ({
-          op: "upsert_entity",
-          entity: {
-            objectId: entity.objectId,
-            archetypeId: entity.archetypeId,
-            pose: {
-              frameId: entity.pose.frameId,
-              frameVersion: entity.pose.frameVersion,
-              coordinates: entity.pose.coordinates.map(String),
-            },
-            presentation: { kind: "placeholder", label: entity.objectId },
+    ...state.spatialFrames
+      .filter((frame) => shown.has(frame.frameId))
+      .map((frame): ScenePatchOperation => {
+        const { parentTransform, ...base } = frame;
+        return {
+          op: "upsert_frame",
+          frame: {
+            ...base,
+            origin: frame.origin.map(String),
+            gravity: { ...frame.gravity, vector: frame.gravity.vector.map(String) },
+            ...(parentTransform === undefined
+              ? {}
+              : {
+                  parentTransform: {
+                    ...parentTransform,
+                    translation: parentTransform.translation.map(String),
+                    basis: parentTransform.basis.map((row) => row.map(String)),
+                  },
+                }),
           },
-        }),
-      ),
+        };
+      }),
+    ...entities.map(
+      (entity): ScenePatchOperation => ({
+        op: "upsert_entity",
+        entity: {
+          objectId: entity.objectId,
+          archetypeId: entity.archetypeId,
+          pose: {
+            frameId: entity.pose.frameId,
+            frameVersion: entity.pose.frameVersion,
+            coordinates: entity.pose.coordinates.map(String),
+          },
+          presentation: { kind: "placeholder", label: entity.objectId },
+        },
+      }),
+    ),
     { op: "upsert_space", space: { spaceId: canonical.spaceId, label: canonical.spaceId } },
     // The fixture's one declared region nests under the space it is projected in.
     {
@@ -421,6 +434,8 @@ describe("native recoverable bounded scene delivery", () => {
         };
         const resumed = {
           ...admitted,
+          // The fixture's visitor policy gives a present persona the hall's perceptions.
+          perceptionCursor: expect.any(String),
           presence: {
             id: "persona-runtime",
             spaceId: "beacon.hall",
@@ -705,7 +720,10 @@ describe("native recoverable bounded scene delivery", () => {
         expect(redeployed.payload.operations.filter(({ op }) => op === "set_clock")).toEqual([
           { op: "set_clock", simulationTime: redeployTime },
         ]);
-        expect(await attachments()).toEqual([savedAttachment]);
+        // The resumed feed has delivered the perceptions committed before the redeploy.
+        expect(await attachments()).toEqual([
+          { ...savedAttachment, perceptionCursor: expect.any(String) },
+        ]);
 
         // A recipient's stored grant cannot authorize serialization after membership revocation.
         await owner.sql(

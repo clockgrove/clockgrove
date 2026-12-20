@@ -7,7 +7,7 @@ import {
 } from "@clockgrove/contracts";
 import { afterEach, expect, it, vi } from "vitest";
 import { connectionTicket } from "../src/credentials.js";
-import { PrivateGameClient } from "../src/private-games.js";
+import { decodePrivateGameAnswer, PrivateGameClient } from "../src/private-games.js";
 import { ConversationTurns, memoryTurnStore } from "../src/turns.js";
 import { ApiRefusal, type WorldAccess, WorldClient } from "../src/world-client.js";
 
@@ -447,4 +447,15 @@ it("sends per-call trace parents and reports the response trace even for a primi
   } finally {
     server.close();
   }
+});
+
+it("decodes a refusal code newer than the client as a refusal with the world's reason", () => {
+  const reason = "Whatever hums here keeps quiet in the light. Try the dark.";
+  const look = { ok: true, name: "Cave", description: "Dark.", exits: [], entities: [] };
+  const answer = decodePrivateGameAnswer({
+    ...{ gameId: "game", guestId: "guest", score: 0, turn: 1, outcome: "playing", look },
+    inventory: [],
+    refusal: { code: "newer-than-client", reason },
+  });
+  expect(answer.refusal).toEqual({ code: "newer-than-client", reason, unknownCode: true });
 });

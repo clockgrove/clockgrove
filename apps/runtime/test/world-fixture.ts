@@ -412,7 +412,7 @@ const soakPack = {
 
 const PACK_VARIANTS: Readonly<Record<string, PackVariant>> = {
   "fixture+short-day": {
-    expectedSeedProjectionHash: "c3a5c7fedf3ccb5b0d453d37cd26f134a43b8dcbd16542a5be2a9577f86d7912",
+    expectedSeedProjectionHash: "5439b01dedc9103e21ec84985aea4b34dcc3f7800add1c6cccd1992b0efa8263",
     base: "fixture",
     rewrites: {
       "policies/behavior.json": (resource) => {

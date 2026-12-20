@@ -20,11 +20,7 @@ export type PlanningRequestCondition =
   | Readonly<{ kind: "score-margin"; maxMarginBp: number; margin: bigint }>
   | Readonly<{ kind: "unperceived-target"; targetObjectId: ObjectId }>;
 
-/**
- * A durable description of a routine choice the policy declares ambiguous or novel, for a later
- * planner (Wave 5). It is data in the kernel result: it is recorded, never executed, and the
- * decision it belongs to has already taken `fallbackAction`.
- */
+/** Fixed scoring evidence for a routine choice the policy declares ambiguous or novel. */
 export interface PlanningRequest {
   readonly schemaVersion: 1;
   /** Derived from the dispatched decision's command id only; no wall-clock or random input. */
@@ -40,7 +36,7 @@ export interface PlanningRequest {
   readonly condition: PlanningRequestCondition;
   /** The eligible candidates in trace order, with their fixed-point features and scores. */
   readonly candidates: readonly RoutineCandidate[];
-  /** The deterministic choice the routine decision already selected. */
+  /** The deterministic choice before resolving any live answer. */
   readonly fallbackAction: RoutineAction;
 }
 

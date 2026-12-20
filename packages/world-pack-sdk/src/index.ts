@@ -1,3 +1,4 @@
+export type { Narrator, NarratorVoice } from "@clockgrove/contracts";
 export type { WorldPackBuild, WorldPackResult } from "./build.js";
 export { buildWorldPack, validateWorldPack } from "./build.js";
 export type {

@@ -1,0 +1,1 @@
+{"archetype":{"id":"cave.portable","version":1},"capabilities":[],"id":"cave.stone","overrides":[],"placement":{"coordinates":[{"$bigint":"10"},{"$bigint":"20"}],"space":{"id":"cave.gallery","version":1}},"traits":[]}

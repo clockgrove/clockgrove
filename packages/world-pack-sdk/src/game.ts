@@ -1,5 +1,7 @@
+import { type CaveRules, parseCave } from "./cave.js";
 import { fail } from "./errors.js";
 import { exact, isRecord, nonNegativeInteger, text } from "./validation/shape.js";
+import type { VisitorPolicy } from "./visitor-policy.js";
 
 export const uses = ["strike", "open", "pry", "consume"] as const;
 const senses = ["listen", "touch", "light", "extinguish"] as const;
@@ -30,6 +32,19 @@ type GameHints = {
 );
 
 export interface PrivateGameRules {
+  readonly cave?: CaveRules;
+  readonly expedition?: {
+    readonly lightId: string;
+    readonly treasureId: string;
+    readonly source: string;
+    readonly hazard: string;
+    readonly capacity: number;
+    readonly goal: string;
+    readonly litWarning: string;
+    readonly darkWarning: string;
+    readonly retreat: string;
+    readonly urgent: string;
+  };
   readonly hints?: GameHints;
   readonly points?: readonly {
     readonly id: string;
@@ -103,7 +118,58 @@ export function parseGame(
   spaces: ReadonlySet<string>,
   entities: ReadonlySet<string>,
   sounds: ReadonlySet<string>,
+  visitor: Pick<VisitorPolicy, "spaces" | "entities" | "entrySpaceId">,
 ): PrivateGameRules {
+  if (isRecord(value) && Object.hasOwn(value, "cave")) {
+    exact(value, ["cave"], [], path, code);
+    return { cave: parseCave(value.cave, `${path}.cave`, visitor) };
+  }
+  if (isRecord(value) && Object.hasOwn(value, "expedition")) {
+    exact(value, ["expedition"], [], path, code);
+    const at = `${path}.expedition`;
+    const rules = exact(
+      value.expedition,
+      [
+        "lightId",
+        "treasureId",
+        "source",
+        "hazard",
+        "capacity",
+        "goal",
+        "litWarning",
+        "darkWarning",
+        "retreat",
+        "urgent",
+      ],
+      [],
+      at,
+      code,
+    );
+    const lightId = reference(rules.lightId, `${at}.lightId`, entities);
+    const treasureId = reference(rules.treasureId, `${at}.treasureId`, entities);
+    if (lightId === treasureId)
+      fail(code, `${at}.treasureId`, "expected distinct expedition items");
+    const source = reference(rules.source, `${at}.source`, spaces);
+    const hazard = reference(rules.hazard, `${at}.hazard`, spaces);
+    if (source === hazard) fail(code, `${at}.source`, "expected a safe fuel source");
+    const capacity = positive(rules.capacity, `${at}.capacity`);
+    // Bound the fuel and reservoir dimensions of exhaustive expedition search.
+    if (capacity > 6) fail(code, `${at}.capacity`, "expected at most six units");
+    return {
+      expedition: {
+        lightId,
+        treasureId,
+        source,
+        hazard,
+        capacity,
+        goal: text(rules.goal, `${at}.goal`, code),
+        litWarning: text(rules.litWarning, `${at}.litWarning`, code),
+        darkWarning: text(rules.darkWarning, `${at}.darkWarning`, code),
+        retreat: text(rules.retreat, `${at}.retreat`, code),
+        urgent: text(rules.urgent, `${at}.urgent`, code),
+      },
+    };
+  }
   const game = exact(value, [], ["points", "win", "maximumScore", "ranks", "hints"], path, code);
   function fact(raw: unknown, at: string): GameFact {
     if (!isRecord(raw)) fail(code, at, "expected a game event");
