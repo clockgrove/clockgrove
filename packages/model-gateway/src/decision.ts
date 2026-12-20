@@ -1,5 +1,6 @@
 import { ProviderFailure } from "./adapter.js";
 import type { ModelRoute } from "./aliases.js";
+import { MODEL_GATEWAYS } from "./gateways.js";
 import type { BreakerTransition, ModelAttribution, ModelFailureCode } from "./port.js";
 
 /** A bounded question: the caller lists the options; the model never invents one. */
@@ -170,7 +171,7 @@ export interface DecisionAdapter {
  * With neither a reported cost nor a configured price, cost remains unknown.
  */
 export function decisionAlias(config: {
-  readonly provider?: "scripted" | "vercel-ai-gateway";
+  readonly provider?: "scripted" | "vercel-ai-gateway" | "openrouter";
   readonly alias: string;
   readonly model: string;
   readonly credential?: string | null;
@@ -193,7 +194,8 @@ export function decisionAlias(config: {
         provider === "scripted"
           ? null
           : config.credential === undefined
-            ? "VERCEL_AI_GATEWAY_API_KEY"
+            ? (provider === "openrouter" ? MODEL_GATEWAYS.openrouter : MODEL_GATEWAYS.vercel)
+                .credential
             : config.credential,
       ...(config.baseURL === undefined ? {} : { baseURL: config.baseURL }),
       priceUsdPerMTok: config.priceUsdPerMTok ?? { input: 0, output: 0 },

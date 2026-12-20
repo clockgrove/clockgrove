@@ -1,6 +1,7 @@
 // The only module that imports provider SDKs. Their types never leave it.
 
 import { createAnthropic } from "@ai-sdk/anthropic";
+import { createOpenRouter } from "@openrouter/ai-sdk-provider";
 import {
   createGateway,
   Experimental_DecisionRefusalError,
@@ -35,6 +36,7 @@ import {
   type EmbeddingResult,
   normalizeEmbedding,
 } from "./embedding.js";
+import { MODEL_GATEWAYS, type ModelGatewayName } from "./gateways.js";
 import type {
   AudioTranscription,
   CredentialResolver,
@@ -50,8 +52,9 @@ export const environmentCredentials: CredentialResolver = (reference) => {
 };
 
 /**
- * One Vercel AI SDK adapter for both production providers: Vercel AI Gateway (which also routes
- * generation models) and Anthropic directly. Retries belong to the gateway, so the SDK makes none.
+ * One Vercel AI SDK adapter for the production providers: Vercel AI Gateway (which also routes
+ * generation models), OpenRouter and Anthropic directly. Retries belong to the gateway, so the SDK
+ * makes none.
  */
 export class AiSdkRouteAdapter implements RouteAdapter {
   constructor(
@@ -72,7 +75,10 @@ export class AiSdkRouteAdapter implements RouteAdapter {
     const model =
       route.provider === "anthropic"
         ? createAnthropic(settings)(route.model)
-        : createGateway(settings)(route.model);
+        : route.provider === "openrouter"
+          ? // Strict mode asks OpenRouter for the streamed usage that carries the call's cost.
+            createOpenRouter({ ...settings, compatibility: "strict" }).chat(route.model)
+          : createGateway(settings)(route.model);
     const result = streamText({
       model,
       system: call.system,
@@ -144,13 +150,13 @@ export class AiSdkDecisionAdapter implements DecisionAdapter {
             }
             return (send ?? globalThis.fetch)(url, init);
           };
-    const provider = createGateway({
+    const settings = {
       apiKey,
       ...(call[dispatch] || hasLocalSpend() || route.baseURL === undefined
         ? {}
         : { baseURL: route.baseURL }),
       ...(fetch === undefined ? {} : { fetch }),
-    });
+    };
     const questions = Object.fromEntries(
       Object.entries({ ...call.questions, q: question }).map(([name, item]) => [
         name,
@@ -159,51 +165,44 @@ export class AiSdkDecisionAdapter implements DecisionAdapter {
     );
     // The provider's own result, kept as it arrives: when the SDK then refuses it (a model refusal,
     // an answer that fails validation), its usage still says what the call billed.
-    const model = provider.decision(route.model);
     let usage: ProviderBilling | undefined;
     let responseModel: string | null = null;
     let primary: DecisionAnswer | undefined;
     let invalidChoice = false;
-    const observed: typeof model = {
-      specificationVersion: model.specificationVersion,
-      provider: model.provider,
-      modelId: model.modelId,
-      supportedQuestionTypes: model.supportedQuestionTypes,
-      doDecide: async (options) => {
-        const raw = await model.doDecide(options);
-        // The SDK fills in modelId from the request when the provider omits its model.
-        const body = raw.response?.body;
-        responseModel =
-          typeof body === "object" &&
-          body !== null &&
-          "model" in body &&
-          typeof body.model === "string"
-            ? body.model
-            : null;
-        const q = raw.answers.q;
-        if (q?.type === question.type) {
-          const answer = toAnswer(q);
-          invalidChoice =
-            question.type === "choice" && !Object.hasOwn(question.options, answer.label);
-          if (
-            !invalidChoice &&
-            (question.type !== "score" ||
-              (answer.type === "score" &&
-                answer.score >= 0 &&
-                answer.score <= question.levels.length - 1)) &&
-            (answer.confidence === null || (answer.confidence >= 0 && answer.confidence <= 1))
-          )
-            primary = answer;
-        }
-        usage = {
-          kind: "usage",
-          inputTokens: raw.usage?.inputTokens ?? null,
-          outputTokens: raw.usage?.outputTokens ?? null,
-          reportedCostUsd: reportedCost(raw.providerMetadata),
-        };
-        return raw;
-      },
+    const record = <R extends ProviderDecision>(raw: R): R => {
+      // The SDK fills in modelId from the request when the provider omits its model.
+      const body = raw.response?.body;
+      responseModel =
+        typeof body === "object" &&
+        body !== null &&
+        "model" in body &&
+        typeof body.model === "string"
+          ? body.model
+          : null;
+      const q = raw.answers.q;
+      if (q?.type === question.type) {
+        const answer = toAnswer(q);
+        invalidChoice =
+          question.type === "choice" && !Object.hasOwn(question.options, answer.label);
+        if (
+          !invalidChoice &&
+          (question.type !== "score" ||
+            (answer.type === "score" &&
+              answer.score >= 0 &&
+              answer.score <= question.levels.length - 1)) &&
+          (answer.confidence === null || (answer.confidence >= 0 && answer.confidence <= 1))
+        )
+          primary = answer;
+      }
+      usage = {
+        kind: "usage",
+        inputTokens: raw.usage?.inputTokens ?? null,
+        outputTokens: raw.usage?.outputTokens ?? null,
+        reportedCostUsd: reportedCost(raw.providerMetadata),
+      };
+      return raw;
     };
+    const observed = observedDecisionModel(route.provider, route.model, settings, record);
     let result: Awaited<ReturnType<typeof experimental_decide>>;
     try {
       result = await experimental_decide({
@@ -211,7 +210,10 @@ export class AiSdkDecisionAdapter implements DecisionAdapter {
         state: call.state,
         questions,
         maxRetries: 0,
-        ...(call.maxOutputTokens === undefined ? {} : { maxOutputTokens: call.maxOutputTokens }),
+        // OpenRouter's Decisions API takes no output cap.
+        ...(call.maxOutputTokens === undefined || route.provider === "openrouter"
+          ? {}
+          : { maxOutputTokens: call.maxOutputTokens }),
         abortSignal: call.signal,
         ...safetyProviderOptions(route.provider, call.safetyIdentifier),
       });
@@ -260,12 +262,71 @@ export class AiSdkDecisionAdapter implements DecisionAdapter {
   }
 }
 
+/** What `decide` reads of a provider's raw decision result, whichever gateway answered it. */
+type ProviderDecision = {
+  readonly answers: Readonly<Record<string, Record<string, unknown>>>;
+  readonly usage?: { readonly inputTokens?: number; readonly outputTokens?: number };
+  readonly providerMetadata?: unknown;
+  readonly response?: { readonly body?: unknown };
+};
+
+type GatewayDecisionModel = ReturnType<ReturnType<typeof createGateway>["decision"]>;
+type EvaluationOptions = Parameters<
+  ReturnType<ReturnType<typeof createOpenRouter>["evaluationModel"]>["doEvaluate"]
+>[0];
+
+/**
+ * The route's decision model, with each raw result passed through `record` as it arrives:
+ * OpenRouter's Decisions API as an evaluation model, otherwise Vercel AI Gateway's decisions.
+ */
+function observedDecisionModel(
+  provider: ProviderKind,
+  modelId: string,
+  settings: { apiKey: string; baseURL?: string; fetch?: typeof globalThis.fetch },
+  record: <R extends ProviderDecision>(raw: R) => R,
+): GatewayDecisionModel {
+  if (provider === "openrouter") {
+    const model = createOpenRouter(settings).evaluationModel(modelId);
+    return {
+      specificationVersion: model.specificationVersion,
+      provider: model.provider,
+      modelId: model.modelId,
+      supportedQuestionTypes: model.supportedQuestionTypes,
+      doDecide: async ({ state, questions, abortSignal, headers, providerOptions }) => {
+        // The SDK hands the call's text state over as text parts; OpenRouter's evaluation model
+        // takes the text itself, and sends a question's absent instructions as absent.
+        const text = state.map((part) => (part.type === "text" ? part.text : undefined));
+        if (text.some((part) => part === undefined)) throw new Error("decision state must be text");
+        return record(
+          await model.doEvaluate({
+            state: text.join(""),
+            questions: questions as unknown as EvaluationOptions["questions"],
+            ...(abortSignal === undefined ? {} : { abortSignal }),
+            ...(headers === undefined ? {} : { headers }),
+            ...(providerOptions === undefined ? {} : { providerOptions }),
+          }),
+        );
+      },
+    };
+  }
+  const model = createGateway(settings).decision(modelId);
+  const observed: GatewayDecisionModel = {
+    specificationVersion: model.specificationVersion,
+    provider: model.provider,
+    modelId: model.modelId,
+    supportedQuestionTypes: model.supportedQuestionTypes,
+    doDecide: async (options) => record(await model.doDecide(options)),
+  };
+  return observed;
+}
+
 /**
  * The principal's safety identifier in each vendor's own field. Vercel AI Gateway passes the
- * provider keys through to the provider it routes to.
+ * provider keys through to the provider it routes to; OpenRouter takes only its own `user`.
  */
 function safetyProviderOptions(provider: ProviderKind, id: string | undefined) {
   if (id === undefined) return {};
+  if (provider === "openrouter") return { providerOptions: { openrouter: { user: id } } };
   const anthropic = { metadata: { userId: id } };
   return {
     providerOptions:
@@ -326,22 +387,30 @@ function classify(error: unknown, observed?: ProviderBilling): ProviderFailure {
 }
 
 function reportedCost(metadata: unknown): number | null {
-  const cost = (metadata as { gateway?: { cost?: unknown } } | undefined)?.gateway?.cost;
+  const reported = metadata as
+    | { gateway?: { cost?: unknown }; openrouter?: { usage?: { cost?: unknown } } }
+    | undefined;
+  const cost = reported?.gateway?.cost ?? reported?.openrouter?.usage?.cost;
   const value = typeof cost === "string" || typeof cost === "number" ? Number(cost) : Number.NaN;
   return Number.isFinite(value) ? value : null;
 }
 
-/** Pinned Scribe route through the same gateway credential as decision models. */
+/**
+ * Pinned Scribe route through the same gateway credential as decision models. OpenRouter serves
+ * no transcription, so under it every call is unavailable without a request.
+ */
 export class AiSdkTranscriptionAdapter implements TranscriptionPort {
   constructor(
     private readonly credentials: CredentialResolver,
     private readonly fetch?: typeof globalThis.fetch,
+    private readonly gateway: ModelGatewayName = "vercel",
   ) {}
 
   async transcribe(
     request: Parameters<TranscriptionPort["transcribe"]>[0],
   ): Promise<AudioTranscription> {
-    const apiKey = this.credentials("VERCEL_AI_GATEWAY_API_KEY");
+    if (this.gateway === "openrouter") throw new Error("transcription_unavailable");
+    const apiKey = this.credentials(MODEL_GATEWAYS[this.gateway].credential);
     if (hasLocalSpend() || !apiKey) throw new Error("transcription_unavailable");
     const provider = createGateway({ apiKey, ...(this.fetch ? { fetch: this.fetch } : {}) });
     const result = await transcribe({
@@ -381,19 +450,29 @@ export class AiSdkEmbeddingAdapter implements EmbeddingPort {
   constructor(
     private readonly credentials: CredentialResolver,
     private readonly fetch?: typeof globalThis.fetch,
+    private readonly gateway: ModelGatewayName = "vercel",
   ) {}
 
   async embed(request: Parameters<EmbeddingPort["embed"]>[0]): Promise<EmbeddingResult> {
     request.signal.throwIfAborted();
-    const apiKey = this.credentials("VERCEL_AI_GATEWAY_API_KEY");
+    const apiKey = this.credentials(MODEL_GATEWAYS[this.gateway].credential);
     if (hasLocalSpend() || !apiKey) throw new Error("vector_unavailable");
     try {
-      const provider = createGateway({ apiKey, ...(this.fetch ? { fetch: this.fetch } : {}) });
+      const settings = { apiKey, ...(this.fetch ? { fetch: this.fetch } : {}) };
+      // OpenRouter's embedding model reads neither call options nor `dimensions`: the end-user
+      // id and the dimension travel in its model settings.
+      const model =
+        this.gateway === "openrouter"
+          ? createOpenRouter(settings).textEmbeddingModel(EMBEDDING_ROUTE.model, {
+              ...(request.safetyIdentifier === undefined ? {} : { user: request.safetyIdentifier }),
+              extraBody: { dimensions: EMBEDDING_ROUTE.dimension },
+            })
+          : createGateway(settings).embeddingModel(EMBEDDING_ROUTE.model);
       const result = await embed({
-        model: provider.embeddingModel(EMBEDDING_ROUTE.model),
+        model,
         value: request.text,
         dimensions: EMBEDDING_ROUTE.dimension,
-        ...(request.safetyIdentifier === undefined
+        ...(request.safetyIdentifier === undefined || this.gateway === "openrouter"
           ? {}
           : { providerOptions: gatewayUser(request.safetyIdentifier) }),
         maxRetries: 0,
