@@ -176,22 +176,16 @@ export const fromText: CommandSpec = {
           schemaVersion: 1,
           name: "opening",
           pack: { id, version },
-          steps: [
-            {
-              kind: "advance",
-              key: "first-interval",
-              mode: "fast-forward",
-              to: BRIEF_DECISION_INTERVAL_MS,
-            },
-          ],
+          // These packs have no behaviour policy, so replay genesis without kernel steps.
+          steps: [],
           assertions: [
             {
-              id: "clock-advanced",
+              id: "opening-epoch",
               kind: "path",
               run: "main",
               path: ["finalState", "simulationTime"],
               operator: "eq",
-              value: BRIEF_DECISION_INTERVAL_MS,
+              value: 0n,
             },
           ],
         };
@@ -201,7 +195,7 @@ export const fromText: CommandSpec = {
           return failed({
             code: "ASSERTION_FAILED",
             path: "scenario.assertions",
-            message: "the opening did not reach the first decision interval",
+            message: "the opening clock did not start at the pack epoch",
           });
         await mkdir(dirname(out), { recursive: true });
         staging = await mkdtemp(join(dirname(out), ".text-"));
