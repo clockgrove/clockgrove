@@ -415,8 +415,20 @@ it("qualifies three scripted Talk exports through calibrated blind Gateway judge
     vi.stubEnv("TMPDIR", scratch);
     let record;
     const tokens = new Set([env.CLOCKGROVE_STAGING_OWNER_TOKEN]);
+    const uploads = new Map();
     const transport = vi.fn(async (url, init) => {
       const request = new Request(url, init);
+      if (new URL(url).host === "api.github.com") {
+        expect(request.headers.get("authorization")).toBe(`token ${env.PILOT_EVIDENCE_TOKEN}`);
+        const { pathname } = new URL(url);
+        if (request.method === "GET") {
+          expect(pathname).toBe("/repos/clockgrove/internal");
+          return Response.json({ full_name: "clockgrove/internal", private: true });
+        }
+        const { content } = await request.json();
+        uploads.set(decodeURIComponent(pathname), Buffer.from(content, "base64"));
+        return Response.json({ content: { path: pathname } }, { status: 201 });
+      }
       const body = await request.json();
       const id = request.headers.get("ai-language-model-id");
       if (!id) {
@@ -469,14 +481,10 @@ it("qualifies three scripted Talk exports through calibrated blind Gateway judge
       "TRUSTED_ISSUER_KEYS",
       JSON.stringify({ "https://staging.clockgrove.dev/fixture-test-issuer": randomUUID() }),
     );
-    await expect(runRubricPilot(args, env, transport)).rejects.toThrow("PILOT_RECIPIENT_CERT");
+    await expect(runRubricPilot(args, env, transport)).rejects.toThrow("PILOT_EVIDENCE_TOKEN");
     expect(transport).not.toHaveBeenCalled();
-    const key = path.join(directory, "key.pem");
-    env.PILOT_RECIPIENT_CERT = execFileSync(
-      "openssl",
-      ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=pilot", "-keyout", key],
-      { encoding: "utf8", stdio: "pipe" },
-    );
+    env.PILOT_EVIDENCE_TOKEN = randomUUID();
+    tokens.add(env.PILOT_EVIDENCE_TOKEN);
     const failed = await mkdtemp(path.join(directory, "partial-"));
     replies[21] = { ...first, action: 6 };
     await expect(runRubricPilot(["--staging", "--out", failed], env, transport)).rejects.toThrow(
@@ -488,13 +496,16 @@ it("qualifies three scripted Talk exports through calibrated blind Gateway judge
     replies[21] = first;
     const summary = await runRubricPilot(args, env, transport);
     expect(readdirSync(scratch)).toEqual([]);
+    // Nothing private stays in the retained output: the scored records went to clockgrove/internal.
     expect(readdirSync(hosted, { recursive: true }).sort()).toEqual([
       "pilot",
-      "pilot/scored-1.json.cms",
-      "pilot/scored-2.json.cms",
-      "pilot/scored-3.json.cms",
       "pilot/summary.json",
     ]);
+    const folder = `evidence/rubric-pilot/${commit}/run-local-1`;
+    expect(summary.stored).toBe(`clockgrove/internal/${folder}`);
+    expect([...uploads.keys()]).toEqual(
+      [1, 2, 3].map((i) => `/repos/clockgrove/internal/contents/${folder}/scored-${i}.json`),
+    );
     expect(JSON.parse(readFileSync(path.join(hosted, "pilot", "summary.json"), "utf8"))).toEqual(
       summary,
     );
@@ -503,24 +514,11 @@ it("qualifies three scripted Talk exports through calibrated blind Gateway judge
     expect(statSync(path.join(hosted, "pilot")).mode & 0o777).toBe(0o700);
     for (const i of [1, 2, 3]) {
       const name = `scored-${i}.json`;
-      const ciphertext = path.join(hosted, "pilot", `${name}.cms`);
-      expect(statSync(ciphertext).mode & 0o777).toBe(0o600);
       const file = path.join(directory, name);
-      await writeFile(
-        file,
-        execFileSync("openssl", [
-          "cms",
-          "-decrypt",
-          "-binary",
-          "-inform",
-          "DER",
-          "-inkey",
-          key,
-          "-in",
-          ciphertext,
-        ]),
-        { mode: 0o600, flag: "wx" },
-      );
+      await writeFile(file, uploads.get(`/repos/clockgrove/internal/contents/${folder}/${name}`), {
+        mode: 0o600,
+        flag: "wx",
+      });
       files.push(file);
     }
     expect(requests.map(([id]) => id)).toEqual([

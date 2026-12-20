@@ -46,7 +46,9 @@ export async function verifyLfs(directory = root) {
 }
 export async function prerequisites() {
   assert.equal(process.platform, "linux", "supported Linux host required");
-  assert.equal(process.versions.node, "24.21.0", "Node 24.21.0 required");
+  // The repository's one Node pin is package.json `engines.node`.
+  const { engines } = JSON.parse(await readFile(path.join(root, "package.json"), "utf8"));
+  assert.equal(process.versions.node, engines.node, `Node ${engines.node} required`);
   assert.equal(execFileSync("pnpm", ["--version"], { encoding: "utf8" }).trim(), "12.9.1");
   for (const [tool, args] of [
     ["corepack", ["--version"]],

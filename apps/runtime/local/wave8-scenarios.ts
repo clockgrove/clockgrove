@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { readPackDirectory } from "../../../packages/simulator/cli/pack-source.js";
 import { parseReference } from "../../../packages/simulator/cli/reference.js";
@@ -80,17 +81,26 @@ async function load(pack: string, scenario: string) {
 
 async function replays(
   candidate: string,
-  owner: () => Promise<Owner>,
+  owners: readonly (() => Promise<Owner>)[],
   staging: boolean,
   products: boolean,
 ) {
   const { ids, runs } = await plans();
-  const results = [];
-  const journal = [];
+  const loaded = await Promise.all(runs.map(({ pack, scenario }) => load(pack, scenario)));
+  // Each owner's Worker replays one scenario at a time, so its owners share the queue, longest
+  // first: a replay's time follows the size of the output it reproduces (the golden's `size`).
+  const queue = loaded
+    .map((run, index) => ({ index, size: run.reference.size }))
+    .sort((left, right) => right.size - left.size || left.index - right.index)
+    .map(({ index }) => index);
+  const results: ({ pack: string } & (typeof loaded)[number]["expected"])[] = [];
+  const journal: unknown[] = [];
   let version: string | undefined;
-  for (const { pack, scenario } of runs) {
+  let failed = false;
+  async function replay(index: number, owner: () => Promise<Owner>) {
+    const { pack, scenario } = runs[index] as (typeof runs)[number];
+    const { input, expected, reference } = loaded[index] as (typeof loaded)[number];
     const product = products && scenario !== "neutral-conformance";
-    const { input, expected, reference } = await load(pack, scenario);
     // Mint a fresh short-lived owner token for each request on staging.
     const { origin, scope, token } = await owner();
     if (staging) assert.equal(origin, "https://staging.clockgrove.dev");
@@ -107,27 +117,39 @@ async function replays(
     });
     assert.equal(response.status, 200, `Qualification failed for ${scenario}`);
     const { plans: actual, ...result } = (await response.json()) as Record<string, unknown>;
-    if (product) journal.push({ pack, ...expected, plans: journalEvidence(reference, actual) });
+    if (product) journal[index] = { pack, ...expected, plans: journalEvidence(reference, actual) };
     else assert.equal(actual, undefined);
     assert(typeof result.version === "string");
     if (staging) assert(/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/iu.test(result.version));
     else assert.equal(result.version, "hosted only");
     version ??= result.version;
     assert.deepEqual(result, { candidate, version, ...expected });
-    results.push({ pack, ...expected });
+    results[index] = { pack, ...expected };
   }
+  await Promise.all(
+    owners.map(async (owner) => {
+      try {
+        for (let index = queue.shift(); index !== undefined && !failed; index = queue.shift())
+          await replay(index, owner);
+      } catch (error) {
+        failed = true;
+        throw error;
+      }
+    }),
+  );
+  assert.equal(results.filter(Boolean).length, runs.length);
   // The entry counts only neutral-conformance toward the tenth scenario's assertions.
   const primary = results.slice(0, ids.length);
   const assertions = primary.reduce((total, result) => total + result.assertions, 0);
   assert.equal(assertions, 195);
-  if (products) assert.equal(journal.length, 11);
+  if (products) assert.equal(journal.filter(Boolean).length, 11);
   return {
     version,
     ids,
     assertions,
     primary,
     additional: results.slice(ids.length),
-    ...(products ? { journal } : {}),
+    ...(products ? { journal: journal.filter(Boolean) } : {}),
   };
 }
 
@@ -136,40 +158,56 @@ export function hostedScenarioReplays(
   owner: () => Promise<Owner>,
   products = false,
 ) {
-  return replays(candidate, owner, true, products);
+  return replays(candidate, [owner], true, products);
 }
 
 export async function localScenarioReplays(candidate: string, products = false) {
-  const { runLocalWorld } = await import("./world.js");
-  const ready = Promise.withResolvers<LocalWorldReady>();
+  const { bundleLocalWorker, runLocalWorld } = await import("./world.js");
+  const options = products
+    ? // Product runs need the reference tenant free and the Journal long-run session bound.
+      {
+        pack: path.dirname(FIXTURE_PACK),
+        qualificationTenants: await qualificationTenants(),
+        sessionMs: 15 * 60_000,
+      }
+    : { pack: FIXTURE_PACK, sessionMs: timeout };
+  // A world's Worker runs one CPU-bound replay at a time. Plain replays split the queue between two
+  // worlds, the two CPUs of one runtime Vitest lane (`availableParallelism() / 2` lanes): the
+  // longest replay, months-fast-forward, is over 40% of the work, so a third world would barely
+  // shorten the run. Product runs, a tier 2 long run, keep one world.
+  const directory = await mkdtemp(path.join(tmpdir(), "clockgrove-wave8-"));
+  const workerScript = bundleLocalWorker(directory);
+  workerScript.catch(() => undefined);
   const stop = Promise.withResolvers<void>();
-  const running = runLocalWorld(
-    {
-      // Product runs need the reference tenant free and the Journal long-run session bound.
-      ...(products
-        ? {
-            pack: path.dirname(FIXTURE_PACK),
-            qualificationTenants: await qualificationTenants(),
-            sessionMs: 15 * 60_000,
-          }
-        : { pack: FIXTURE_PACK, sessionMs: timeout }),
-      port: 0,
-      onRuntimeLog: () => {},
-    },
-    ready.resolve,
-    stop.promise,
-  );
+  const worlds = Array.from({ length: products ? 1 : 2 }, () => {
+    const ready = Promise.withResolvers<LocalWorldReady>();
+    const running = runLocalWorld(
+      { ...options, workerScript, port: 0, onRuntimeLog: () => {} },
+      ready.resolve,
+      stop.promise,
+    );
+    const world = Promise.race([ready.promise, running]).then((world) => {
+      assert(world);
+      return world;
+    });
+    world.catch(() => undefined);
+    return { running, world };
+  });
   try {
-    const world = await Promise.race([ready.promise, running]);
-    assert(world);
     return await replays(
       candidate,
-      async () => ({ origin: world.origin, scope: world.scope, token: world.owner.credential }),
+      worlds.map(({ world }) => async () => {
+        const { origin, scope, owner } = await world;
+        return { origin, scope, token: owner.credential };
+      }),
       false,
       products,
     );
   } finally {
     stop.resolve();
-    await running;
+    const running = worlds.map((world) => world.running);
+    await Promise.allSettled(running);
+    await rm(directory, { recursive: true, force: true });
+    await Promise.all(running);
   }
 }
