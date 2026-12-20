@@ -40,7 +40,7 @@ const attribution = {
 };
 
 describe.skipIf(!live)("actor model route (live)", () => {
-  it("answers the hosted actor's structured request with its safety identifier", async () => {
+  it("answers the hosted actor's structured request and parses its proposed command", async () => {
     printRefusals();
     // The composition the Worker builds for the pilot actor: its aliases, adapters and the
     // per-principal safety identifier keyed by a signing secret.
@@ -50,8 +50,12 @@ describe.skipIf(!live)("actor model route (live)", () => {
       researchEnabled: true,
       configuration: RUBRIC_PILOT_MODEL,
       gateway,
+      // The pilot's own actor-command policy, so the prompt asks for the command's JSON text.
       grants: () =>
-        CAPABILITY_REGISTRY.grantsFor(["runtime:world-observe", "runtime:world-command"]),
+        CAPABILITY_REGISTRY.grantsFor(["runtime:world-observe", "runtime:world-command"], {
+          commands: ["world.weather.set"],
+          callsPerTurn: 1,
+        }),
       perceive: async () => undefined,
       recordCall: async (_participant, _session, _runId, record) => void records.push(record),
     });
@@ -61,12 +65,17 @@ describe.skipIf(!live)("actor model route (live)", () => {
       participants: [{ principalId: "principal-live-check", personaId: "persona-live-check" }],
       scope: { tenantId: "tenant-live-check", worldId: "world-live-check" },
     } as unknown as ConversationSession;
-    const step = await prepare(session, 1, "Who am I speaking to?", "Who am I speaking to?", {
+    const step = await prepare(session, 1, "Please make it rain.", "Please make it rain.", {
       runId: "run-live-check",
     });
     const answered = await step.send();
     expect(answered.outcomeCode, JSON.stringify(records.at(-1)?.attempts)).toBeUndefined();
     expect(answered.text.length).toBeGreaterThan(0);
+    // The real model's input JSON text, parsed by the runtime into the proposal's input object.
+    expect(answered.command).toMatchObject({
+      capability: "world.command",
+      input: { type: "world.weather.set", rainIntensity: expect.any(String) },
+    });
     expect(records.at(-1)?.attempts.at(-1)).toMatchObject({
       routeId: "vercel-ai-gateway/claude-opus-5.5",
       outcome: "completed",
@@ -76,20 +85,24 @@ describe.skipIf(!live)("actor model route (live)", () => {
   it("accepts every structured-output schema the runtime sends", async () => {
     printRefusals();
     const gateway = rubricPilotGateway(key as string, "live-check-signing-secret");
-    const answered: Record<string, string | undefined> = {};
-    for (const [name, schema] of Object.entries(STRUCTURED_OUTPUTS)) {
-      const outcome = await gateway.generateObject({
-        alias: ACTOR_ALIAS,
-        callId: `live-check-schema-${name}`,
-        attribution,
-        system: "Return one short example that fits the response format.",
-        messages: [{ role: "user", text: "Example." }],
-        schema,
-      });
-      // The provider took the schema and answered; whether a made-up example passes the caller's
-      // own validation is not this check's claim.
-      answered[name] = outcome.record.attempts.map((attempt) => attempt.outcome).join(",");
-    }
+    // Concurrently: the pilot alias's budget covers every reservation at once.
+    const answered = Object.fromEntries(
+      await Promise.all(
+        Object.entries(STRUCTURED_OUTPUTS).map(async ([name, schema]) => {
+          const outcome = await gateway.generateObject({
+            alias: ACTOR_ALIAS,
+            callId: `live-check-schema-${name}`,
+            attribution,
+            system: "Return one short example that fits the response format.",
+            messages: [{ role: "user", text: "Example." }],
+            schema,
+          });
+          // The provider took the schema and answered; whether a made-up example passes the
+          // caller's own validation is not this check's claim.
+          return [name, outcome.record.attempts.map((attempt) => attempt.outcome).join(",")];
+        }),
+      ),
+    );
     expect(answered).toEqual(
       Object.fromEntries(
         Object.keys(STRUCTURED_OUTPUTS).map((name) => [

@@ -40,7 +40,7 @@
   "test/actor-model-route.journey.test.ts": {
     "tier": 0,
     "seconds": 0,
-    "claim": "The live gateway route answers the hosted actor's structured request and accepts every runtime structured-output schema"
+    "claim": "The live gateway route answers the hosted actor's request with a parsed command proposal and accepts every runtime structured-output schema"
   },
   "test/actor-long-session.journey.test.ts": {
     "tier": 0,
